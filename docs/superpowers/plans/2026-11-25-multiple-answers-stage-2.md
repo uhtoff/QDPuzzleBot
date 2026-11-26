@@ -27,7 +27,7 @@
 ## Decisions taken in this plan (confirm at review)
 
 1. The default count 1 is never declared (see Global Constraints).
-2. `!remove_answer` removes that answer and **never changes the count** (user decision, 2026-11-26). On a solved puzzle the answers drop below the count, so it reopens through the leave-solved path: the sheet is restored and the channel moves back. Removing the last answer is allowed and reopens it with no answers, unlike `!unsolve`, which also resets the count to 1.
+2. `!remove_answer` is the **partial unsolve**: it removes that answer and **never changes the count** (user decision, 2026-11-26). On a solved puzzle the answers drop below the count, so it reopens through the leave-solved path: the sheet is restored and the channel moves back. Removing the last answer is allowed and reopens it with no answers, unlike `!unsolve`, which also resets the count to 1.
 3. `!mark_as_complete` on a puzzle that already has answers keeps them, with expected = their count (stage 1 behaviour). Expected becomes 0 only when there are no answers, so "2 of 0" can't happen.
 4. `!add_solution` on an unsolved puzzle now *adds* (`!add_answer` semantics) instead of falling back to `!partial`. On a fresh puzzle that solves it, as the spec's `!add_answer` rule says.
 5. Replacing one of several answers from Discord stays `!change_solution A/FIXED` (whole list, ids kept by position). Per-answer edit is a dashboard chip action (`PATCH` by answer id).
@@ -214,7 +214,7 @@ This is a restructure only. Move the code unchanged so the next task can reach i
   - When `!solve` lowered a guessed count (expected before > answers after, not declared), the reply adds "Answer count set to {n}."
   - Rename the command `add_solution` to `add_answer`, with aliases `add_solution`, `add_to_solution`. Remove the unsolved → partial fallback for `mode="add"`; keep the `change` → solve fallback.
   - New `!answers <N|N?>` (`aliases=["expected_answers"]`): `parse_expected`, then `service.set_expected_answers(…, by=ctx.author.display_name)`, then `_present_answer_write(mode="answers")`. A `ValueError` gets the usage reply.
-  - New `!remove_answer <answer|position>`: `find_answer`, then `service.remove_answer`. `LookupError`/`ValueError` get a reply that lists the answers with their positions.
+  - New `!remove_answer <answer|position>`: `find_answer`, then `service.remove_answer`. `LookupError`/`ValueError` get a reply that lists the answers with their positions. Its docstring and the help embed describe it as a **partial unsolve**: "take back one answer; the count stays, so a solved puzzle reopens". `!unsolve` stays the way to clear everything.
   - `partial`'s `answer` and `add_answer` pass `by=ctx.author.display_name`.
   - Update the `!ps` help line near `"`!ps SOLUTION` will mark this puzzle as partially solved"` and the command docstrings to the new rules.
 - Test: `tests/test_answer_commands.py` (new; follow the cog-test patterns in `tests/test_change_add_solution_impl.py`):
