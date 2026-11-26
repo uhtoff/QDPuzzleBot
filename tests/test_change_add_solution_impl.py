@@ -29,9 +29,12 @@ class TestChangeOrAddSolutionImpl:
         cog.service.change_solution = AsyncMock()
         ctx = make_ctx()
 
+        ctx.author.display_name = "Ann"
+
         await cog._change_or_add_solution_impl(ctx, "new answer", mode="change")
 
         cog.service.change_solution.assert_awaited_once()
+        assert cog.service.change_solution.await_args.kwargs["by"] == "Ann"
         embed = ctx.send.call_args.kwargs["embed"]
         assert embed.title == "PUZZLE SOLUTION UPDATED!"
         assert any(f.name == "Follow-up" for f in embed.fields)

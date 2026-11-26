@@ -4104,7 +4104,11 @@ class Puzzles(commands.Cog):
 
         if text is None:
             if mode == "answers":
-                text = answer_progress(puzzle) or (f"{n} answer" if n == 1 else f"{n} answers")
+                # The count SET, not the answers recorded; keep a guess's "?".
+                count = puzzle.expected_answers
+                mark = "" if puzzle.expected_answers_confirmed else "?"
+                text = answer_progress(puzzle) or (
+                    f"{count} answer{mark}" if count == 1 else f"{count} answers{mark}")
             elif mode == "removed":
                 text = puzzle.solution or "(none)"
             else:
@@ -4302,7 +4306,8 @@ class Puzzles(commands.Cog):
         sheet_warning = None
         try:
             if mode == "change":
-                await self.service.change_solution(self.get_guild(ctx), hunt, puzzle, solution)
+                await self.service.change_solution(self.get_guild(ctx), hunt, puzzle, solution,
+                                                   by=ctx.author.display_name)
             else:
                 await self.service.add_solution(self.get_guild(ctx), hunt, puzzle, solution,
                                                 by=ctx.author.display_name)

@@ -263,6 +263,37 @@ class TestAnswersCommand:
         assert "2 of 3" in embed.description
 
 
+    @staticmethod
+    def _setter():
+        async def _set(guild, hunt, p, count, *, confirmed, by=None):
+            p.expected_answers = count
+            p.expected_answers_confirmed = confirmed
+        return AsyncMock(side_effect=_set)
+
+    @pytest.mark.asyncio
+    async def test_answers_one_on_empty_puzzle_says_one(self):
+        puzzle = make_puzzle(id=1, solved=False)
+        puzzle.answers = []
+        cog = _wire(make_cog(puzzle=puzzle))
+        cog.service.set_expected_answers = self._setter()
+        ctx = make_ctx()
+        await cog.answers.callback(cog, ctx, count="1")
+        desc = ctx.send.call_args_list[-1].kwargs["embed"].description
+        assert "expects 1 answer." in desc
+        assert "0" not in desc
+
+    @pytest.mark.asyncio
+    async def test_answers_one_guess_keeps_mark(self):
+        puzzle = make_puzzle(id=1, solved=False)
+        puzzle.answers = []
+        cog = _wire(make_cog(puzzle=puzzle))
+        cog.service.set_expected_answers = self._setter()
+        ctx = make_ctx()
+        await cog.answers.callback(cog, ctx, count="1?")
+        desc = ctx.send.call_args_list[-1].kwargs["embed"].description
+        assert "expects 1 answer?" in desc
+
+
 class TestAddAnswer:
     def test_add_answer_is_the_command_name_with_old_aliases(self):
         from bot.cogs.puzzles import Puzzles
