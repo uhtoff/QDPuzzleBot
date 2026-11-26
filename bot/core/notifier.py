@@ -58,8 +58,12 @@ class Notifier(abc.ABC):
     @abc.abstractmethod
     async def feeder_answer_changed(self, guild, puzzle, targets, kind, old, new) -> None:
         """Announce `puzzle`'s answer change in each of `targets` (the puzzles it
-        feeds). `kind` is "solved", "added", "changed" or "unsolved"; `old` and
-        `new` are the full solution strings before and after."""
+        feeds). `kind` is one of "solved", "added" (another answer on a solved
+        puzzle), "partial" (an answer on an unsolved one), "changed", "removed",
+        "removed_reopened" (a take-back that reopened it), "reopened" (the count
+        rose above its answers), "unsolved" or "cleared" (an unsolved puzzle's
+        partial answers wiped); `old` and `new` are the full solution strings
+        before and after."""
 
 
 # ------------------------------------------------------------------ null
@@ -305,13 +309,26 @@ def build_feeder_announcement(puzzle, kind, old, new) -> str:
     who = f"<#{puzzle.channel_id}>" if puzzle.channel_id else f"**{puzzle.name}**"
     if kind == "solved":
         return f"✅ {who} solved: `{new}`"
-    if kind == "added":
+    if kind in ("added", "partial"):
         added = new[len(old) + 1:] if old and new.startswith(old + "/") else new
-        return f"➕ {who} has another answer: `{added}` (now `{new}`)"
+        if kind == "added":
+            return f"➕ {who} has another answer: `{added}` (now `{new}`)"
+        from bot.core.answers import answer_progress
+        progress = answer_progress(puzzle)
+        return f"🧩 {who} has a partial answer: `{added}`" + (f" ({progress})" if progress else "")
     if kind == "changed":
         return f"✏️ {who} answer changed: `{old}` → `{new}`"
+    if kind in ("removed", "removed_reopened"):
+        kept = (new or "").split("/")
+        taken = "/".join(f for f in (old or "").split("/") if f not in kept) or old
+        text = f"➖ {who} answer taken back: `{taken}`" + (f" (now `{new}`)" if new else "")
+        return text + " — reopened" if kind == "removed_reopened" else text
+    if kind == "reopened":
+        return f"↩️ {who} reopened, more answers to come" + (f" (has `{new}`)" if new else "")
     if kind == "unsolved":
         return f"↩️ {who} unsolved (was `{old}`)" if old else f"↩️ {who} unsolved"
+    if kind == "cleared":
+        return f"↩️ {who} partial answers cleared (was `{old}`)"
     raise ValueError(f"unknown announcement kind {kind!r}")
 
 

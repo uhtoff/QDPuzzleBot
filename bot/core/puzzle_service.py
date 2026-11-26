@@ -2022,8 +2022,11 @@ class PuzzleService:
         puzzle.solved_by = None
 
         async def _announce():
-            if was_solved:   # clearing a partial stays quiet, as partials do
+            # Every answer change is announced, partials too (user, 2026-11-26).
+            if was_solved:
                 await self._announce_to_fed(guild, puzzle, "unsolved", old_solution, "")
+            elif old_solution:
+                await self._announce_to_fed(guild, puzzle, "cleared", old_solution, "")
 
         failed_group_ids, failed_puzzle_ids = await self._leave_solved(guild, hunt, puzzle, after_commit=_announce)
 
@@ -2516,9 +2519,12 @@ class PuzzleService:
         """The shared tail of every answer write, after its record_* call (which
         set solved/status). Entering solved runs the full solve side effects,
         leaving solved the full unsolve ones (answers kept); otherwise the metas
-        and the puzzle's own sheet are refreshed. `kind` ("added"/"changed") is
-        the announcement (and solve_time restamp) for a text change while
-        staying solved; any other kind does neither. Raises
+        and the puzzle's own sheet are refreshed. `kind` ("added"/"changed"/
+        "removed") is the announcement for a text change without a transition,
+        solved or not (user, 2026-11-26; "added" reads "partial" on an unsolved
+        puzzle); only "added"/"changed" restamp solve_time on a solved one. "count"
+        announces nothing without a transition. Leaving solved announces
+        "removed_reopened" for a take-back, else "reopened", answers kept. Raises
         SheetRefreshError last, once every side effect has run."""
         if puzzle.solved and not was_solved:
             puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
@@ -2532,7 +2538,9 @@ class PuzzleService:
             puzzle.solved_by = None
 
             async def _announce():
-                await self._announce_to_fed(guild, puzzle, "unsolved", old_solution, "")
+                reopen_kind = "removed_reopened" if kind == "removed" else "reopened"
+                await self._announce_to_fed(guild, puzzle, reopen_kind, old_solution,
+                                            puzzle.solution or "")
 
             # No commit first: _leave_solved commits after the sheet restore,
             # which rewrites the page ids.
@@ -2557,8 +2565,10 @@ class PuzzleService:
                 # Nothing a sheet shows changed (e.g. a count change on the
                 # same side of the line): spare the Sheets quota.
                 return
-            if puzzle.solved:
-                await self._announce_to_fed(guild, puzzle, kind, old_solution, puzzle.solution)
+            if kind in ("added", "changed", "removed"):
+                announce_kind = "partial" if kind == "added" and not puzzle.solved else kind
+                await self._announce_to_fed(guild, puzzle, announce_kind, old_solution,
+                                            puzzle.solution or "")
             tag_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
             failed_group_ids = await self.refresh_targets(hunt, tag_groups)
             failed_puzzle_ids = []
@@ -2634,7 +2644,7 @@ class PuzzleService:
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
         record_remove(puzzle, answer_id)
         await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="changed", by=None)
+                                        old_solution=old_solution, kind="removed", by=None)
 
     @pushes_board()
     async def edit_answer(self, guild, hunt, puzzle, answer_id: int, text: str):
