@@ -306,3 +306,14 @@ The modal's behaviour (chips, the 409 choice and the reset on puzzle change) has
 ## Rollback
 
 066 only repairs data toward the stage 1 rules, so old code reads it correctly. To roll back, revert the code commits. Counts set with `!answers` while stage 2 ran stay in the column. Stage 1 code ignores them for solving, and its next seam write overwrites them.
+
+## Carried forward
+
+For stage 3 (per-answer placement):
+
+- The drift heal in `ensure_loaded` (rows and count) is removed when stage 3's placements make the rows the authority.
+- `!change_solution` replaces answers by position; once rows carry placements that is unsafe, so stage 3 needs an id-based replace.
+- The sheet header shows no "k of n", and writes that leave a puzzle unsolved (partials, adds below the count) never touch the sheet's solution cell. In compact layout that cell is the status cell (ruling in Task 4). A reopened puzzle's kept answers are therefore not shown on its sheet.
+- `remove_answer` on a puzzle that stays solved restamps `solve_time` and announces "changed"; a dedicated "removed" kind may be wanted.
+- `_leave_solved`'s non-files sheet restore is not wrapped in try/except (inherited from `unsolve`), and now more paths reach it (`!answers`, `!remove_answer`).
+- Per-placement announcements (`_announce_to_fed` per target) arrive with placements in stage 3.
