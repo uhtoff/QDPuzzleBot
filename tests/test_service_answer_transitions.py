@@ -1,0 +1,223 @@
+"""Every answer write can move a puzzle into or out of the solved state through
+PuzzleService._finish_answer_write (solve, partial, add, change, set expected,
+remove one, edit one). Patch block follows tests/test_solve_equivalence.py."""
+import datetime
+from contextlib import contextmanager
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from bot.core.answers import AnswerCountShort
+from bot.store.answer_data import AnswerData
+from tests.conftest import make_hunt, make_puzzle, make_round
+
+
+def _gsheet():
+    cog = MagicMock()
+    cog.move_puzzle_to_solved_sheet = AsyncMock()
+    cog.restore_puzzle_from_solved_sheet = AsyncMock()
+    cog.update_solution = AsyncMock()
+    cog.compute_insert_index = AsyncMock(return_value=0)
+    cog.mini_insert_index = AsyncMock(return_value=0)
+    return cog
+
+
+def _service(gsheet):
+    from bot.cogs.puzzles import Puzzles
+
+    bot = MagicMock()
+    bot.get_cog.return_value = gsheet
+    svc = Puzzles(bot).service
+    svc.refresh_target = AsyncMock()
+    svc.refresh_targets = AsyncMock(return_value=[])
+    svc._refresh_minis_header_links = AsyncMock()
+    return svc
+
+
+@contextmanager
+def _db(groups_by_id=None):
+    groups_by_id = groups_by_id or {}
+
+    def fake_group_get(**kwargs):
+        return groups_by_id.get(list(kwargs.values())[0])
+
+    with patch("bot.cogs.puzzles.PuzzleJsonDb") as mock_pdb, \
+         patch("bot.cogs.puzzles.TagGroupJsonDb") as mock_rdb, \
+         patch("bot.cogs.puzzles.HuntJsonDb") as mock_hdb, \
+         patch("bot.cogs.puzzles.GuildSettingsDb") as mock_gsdb, \
+         patch("bot.core.puzzle_service.PuzzleJsonDb", mock_pdb), \
+         patch("bot.core.puzzle_service.TagGroupJsonDb", mock_rdb), \
+         patch("bot.core.puzzle_service.HuntJsonDb", mock_hdb), \
+         patch("bot.core.puzzle_service.GuildSettingsDb", mock_gsdb), \
+         patch("bot.core.puzzle_service.SheetsJsonDb"):
+        mock_rdb.get_by_attr.side_effect = fake_group_get
+        mock_pdb.get_by_attr.return_value = None
+        mock_pdb.get_all_from_hunt.return_value = []
+        mock_hdb.get_by_attr.return_value = make_hunt()
+        mock_gsdb.get.return_value = None
+        yield mock_pdb
+
+
+def _with_answers(texts, *, solved, expected, confirmed=True, **kw):
+    p = make_puzzle(solved=solved, solution="/".join(texts) or None,
+                    status="solved" if solved else ("partially solved" if texts else ""), **kw)
+    p.answers = [AnswerData(id=i + 1, answer=t, position=i + 1) for i, t in enumerate(texts)]
+    p.expected_answers = expected
+    p.expected_answers_confirmed = confirmed
+    if solved:
+        p.solve_time = datetime.datetime.now(tz=datetime.timezone.utc)
+        p.solved_by = "Bob"
+    return p
+
+
+def _assert_full_solve(gsheet, p, by):
+    gsheet.move_puzzle_to_solved_sheet.assert_awaited_once()
+    gsheet.restore_puzzle_from_solved_sheet.assert_not_awaited()
+    assert p.solved is True
+    assert p.status == "solved"
+    assert p.solve_time is not None
+    assert p.solved_by == by
+
+
+@pytest.mark.asyncio
+async def test_solve_default_count_never_raises_short():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    p = make_puzzle(solved=False, solution=None)
+    with _db():
+        assert await svc.solve(None, make_hunt(), p, "kiwi") is True
+    assert p.solution == "KIWI"
+
+
+@pytest.mark.asyncio
+async def test_solve_short_raises_before_writing():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    p = _with_answers(["A"], solved=False, expected=3)
+    with _db() as pdb:
+        with pytest.raises(AnswerCountShort) as exc:
+            await svc.solve(None, make_hunt(), p, "b")
+        pdb.commit.assert_not_called()
+    assert (exc.value.have, exc.value.expected) == (2, 3)
+    assert [a.answer for a in p.answers] == ["A"]
+    assert p.solution == "A"
+    assert p.solved is False
+    assert p.expected_answers == 3
+    gsheet.move_puzzle_to_solved_sheet.assert_not_awaited()
+
+    with _db():
+        assert await svc.solve(None, make_hunt(), p, "b", allow_short=True) is True
+    assert [a.answer for a in p.answers] == ["A", "B"]
+    assert p.expected_answers == 2
+    assert p.solved is True
+    gsheet.move_puzzle_to_solved_sheet.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_add_solution_on_fresh_puzzle_runs_full_solve():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    p = make_puzzle(solved=False, solution=None)
+    with _db():
+        await svc.add_solution(None, make_hunt(), p, "kiwi", by="Ann")
+    _assert_full_solve(gsheet, p, "Ann")
+    assert p.solution == "KIWI"
+
+
+@pytest.mark.asyncio
+async def test_partial_completing_declared_count_runs_full_solve():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    p = _with_answers(["A"], solved=False, expected=2)
+    with _db():
+        await svc.add_partial(None, make_hunt(), p, "b", by="Ann")
+    _assert_full_solve(gsheet, p, "Ann")
+    assert p.solution == "A/B"
+
+
+@pytest.mark.asyncio
+async def test_raise_count_reopens_keeping_answers():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    p = _with_answers(["A", "B"], solved=True, expected=2, id=1, tags=[5])
+    group = make_round(id=5, target_puzzle_id=1)
+    group.solve_time = datetime.datetime.now(tz=datetime.timezone.utc)
+    group.status = "solved"
+    with _db({5: group}):
+        await svc.set_expected_answers(None, make_hunt(), p, 3, confirmed=True)
+    gsheet.restore_puzzle_from_solved_sheet.assert_awaited_once()
+    gsheet.move_puzzle_to_solved_sheet.assert_not_awaited()
+    assert group.solve_time is None
+    assert p.solved is False
+    assert p.solved_by is None
+    assert p.solve_time is None
+    assert [a.answer for a in p.answers] == ["A", "B"]
+    assert p.status == "partially solved"
+    assert p.expected_answers == 3
+
+
+@pytest.mark.asyncio
+async def test_lower_count_solves():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    p = _with_answers(["A", "B"], solved=False, expected=3)
+    with _db():
+        await svc.set_expected_answers(None, make_hunt(), p, 2, confirmed=True, by="Ann")
+    _assert_full_solve(gsheet, p, "Ann")
+    assert p.expected_answers == 2
+
+
+@pytest.mark.asyncio
+async def test_remove_answer_on_solved_reopens():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    p = _with_answers(["A", "B"], solved=True, expected=2)
+    with _db():
+        await svc.remove_answer(None, make_hunt(), p, 1)
+    gsheet.restore_puzzle_from_solved_sheet.assert_awaited_once()
+    gsheet.move_puzzle_to_solved_sheet.assert_not_awaited()
+    assert p.solved is False
+    assert p.solved_by is None
+    assert p.solve_time is None
+    assert [a.answer for a in p.answers] == ["B"]
+    assert p.solution == "B"
+    assert p.expected_answers == 2
+
+
+@pytest.mark.asyncio
+async def test_remove_answer_on_unsolved_refreshes_without_transition():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    p = _with_answers(["A", "B"], solved=False, expected=3)
+    with _db() as pdb:
+        await svc.remove_answer(None, make_hunt(), p, 2)
+        pdb.commit.assert_called()
+    gsheet.move_puzzle_to_solved_sheet.assert_not_awaited()
+    gsheet.restore_puzzle_from_solved_sheet.assert_not_awaited()
+    gsheet.update_solution.assert_awaited_once_with(p)
+    svc.refresh_targets.assert_awaited_once()
+    assert [a.answer for a in p.answers] == ["A"]
+    assert p.expected_answers == 3
+    assert p.solved is False
+
+
+@pytest.mark.asyncio
+async def test_add_records_created_by_on_every_path():
+    hunt = make_hunt()
+    with _db():
+        svc = _service(_gsheet())
+        p1 = make_puzzle(solved=False, solution=None)
+        await svc.add_partial(None, hunt, p1, "fig", by="Ann")
+        assert [(a.answer, a.created_by) for a in p1.answers] == [("FIG", "Ann")]
+
+        svc = _service(_gsheet())
+        p2 = make_puzzle(solved=False, solution=None)
+        await svc.add_solution(None, hunt, p2, "kiwi", by="Ann")
+        assert [(a.answer, a.created_by) for a in p2.answers] == [("KIWI", "Ann")]
+
+        svc = _service(_gsheet())
+        p3 = make_puzzle(solved=False, solution=None)
+        await svc.set_expected_answers(None, hunt, p3, 3, confirmed=True, by="Ann")
+        await svc.add_solution(None, hunt, p3, "lime", by="Ann")
+        assert [(a.answer, a.created_by) for a in p3.answers] == [("LIME", "Ann")]
+        assert p3.solved is False
