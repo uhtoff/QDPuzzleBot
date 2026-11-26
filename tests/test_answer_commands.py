@@ -156,7 +156,13 @@ class TestSolveCutShort:
         assert cog.service.add_solution.await_args.kwargs["by"] == "Ann"
         cog.move_to_solved.assert_not_awaited()
         embed = ctx.send.call_args_list[-1].kwargs.get("embed")
-        assert embed is not None and embed.title == "EXTRA PUZZLE SOLUTION ADDED!"
+        # Still open: an "answer added" note with progress, not the solved-
+        # puzzle "EXTRA PUZZLE SOLUTION ADDED!" wording.
+        assert embed is not None and embed.title == "ANSWER ADDED"
+        assert embed.description == ":x: Added `KIWI` — 2 of 3"
+        follow_up = embed.fields[0].value
+        assert "!unsolve" not in follow_up
+        assert "!remove_answer" in follow_up
         cog.info.assert_awaited_once_with(ctx, update=True)
 
 
@@ -343,7 +349,9 @@ class TestAddAnswer:
         cog.move_to_solved.assert_not_awaited()
         cog.move_to_bottom.assert_not_awaited()
         embed = ctx.send.call_args_list[0].kwargs["embed"]
-        assert embed.title == "EXTRA PUZZLE SOLUTION ADDED!"
+        assert embed.title == "ANSWER ADDED"
+        assert embed.description == ":x: Added `KIWI` — 1 of 3"
+        assert "!unsolve" not in embed.fields[0].value
 
 
 class TestRemoveAnswer:

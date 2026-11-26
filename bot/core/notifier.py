@@ -328,6 +328,12 @@ _SOLUTION_UPDATE_WORDING = {
         "EXTRA PUZZLE SOLUTION ADDED!",
         "{emoji} :partying_face: Great work! I've updated the solution to `{solution}`",
     ),
+    # An "add" that leaves the puzzle open (below its count): the caller passes
+    # the new answer as solution and the progress ("2 of 3", else "more to come").
+    "added_open": (
+        "ANSWER ADDED",
+        "{emoji} Added `{solution}` — {progress}",
+    ),
     # The caller passes the progress text ("2 of 3?") or "N answers".
     "answers": (
         "ANSWER COUNT UPDATED",
@@ -346,7 +352,7 @@ _SOLUTION_UPDATE_WORDING = {
 }
 
 
-def build_solution_update_embed(mode, emoji, solution, follow_up):
+def build_solution_update_embed(mode, emoji, solution, follow_up, progress=""):
     """Shared partial/change/add embed formula, the same treatment #79 gave
     "solved" in build_solved_embed. The title and description were copied
     verbatim between the bang !partial/!change_solution/!add_solution commands
@@ -357,7 +363,7 @@ def build_solution_update_embed(mode, emoji, solution, follow_up):
     title, description = _SOLUTION_UPDATE_WORDING[mode]
     embed = __import__("discord").Embed(
         title=title,
-        description=description.format(emoji=emoji, solution=solution),
+        description=description.format(emoji=emoji, solution=solution, progress=progress),
     )
     embed.add_field(name="Follow-up", value=follow_up)
     return embed

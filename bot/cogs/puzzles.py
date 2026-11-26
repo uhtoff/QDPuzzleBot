@@ -142,6 +142,15 @@ def _voice_id(row) -> int:
     return vid if isinstance(vid, int) and not isinstance(vid, bool) else 0
 
 
+def _added_open_parts(puzzle) -> tuple[str, str]:
+    """(new answer, progress) for an "add" that left the puzzle open: the answer
+    is the last by position (an add appends), the progress "k of n", else
+    "more to come". Shared by the bang and dashboard presentations."""
+    rows = sorted(puzzle.answers or [], key=lambda r: r.position)
+    added = rows[-1].answer if rows else (puzzle.solution or "")
+    return added, answer_progress(puzzle) or "more to come"
+
+
 def _is_organiser(ctx):
     """Does the author pass the Organiser tier here? True when the guild has
     nothing standing for that tier (role_gate.organiser_gate_active). For a
@@ -1384,7 +1393,11 @@ class Puzzles(commands.Cog):
             emoji = guild_data.discord_bot_emoji if guild_data else ""
             from bot.core.notifier import build_solution_update_embed
             text = puzzle.solution
-            if mode == "answers":
+            progress = ""
+            if mode == "add" and not puzzle.solved:
+                mode = "added_open"
+                text, progress = _added_open_parts(puzzle)
+            elif mode == "answers":
                 # The count SET, not the answers recorded; keep a guess's "?".
                 count = puzzle.expected_answers
                 mark = "" if puzzle.expected_answers_confirmed else "?"
@@ -1393,7 +1406,7 @@ class Puzzles(commands.Cog):
             elif mode == "removed":
                 text = puzzle.solution or "(none)"
             embed = build_solution_update_embed(
-                mode, emoji, text, "Updated from the dashboard.")
+                mode, emoji, text, "Updated from the dashboard.", progress=progress)
             try:
                 await channel.send(embed=embed)
             except Exception:
@@ -4155,6 +4168,12 @@ class Puzzles(commands.Cog):
                 await ctx.send(":white_check_mark: Sheets all restored.")
             return
 
+        progress = ""
+        if mode == "add" and not puzzle.solved:
+            # Still open below its count: not an extra SOLUTION, and nothing
+            # to !unsolve.
+            mode = "added_open"
+            text, progress = _added_open_parts(puzzle)
         if text is None:
             if mode == "answers":
                 # The count SET, not the answers recorded; keep a guess's "?".
@@ -4170,10 +4189,11 @@ class Puzzles(commands.Cog):
             "partial": "If you need to clear the partial solutions then use !unsolve and they will all be wiped. ",
             "answers": "Record answers with `!partial`; take one back with `!remove_answer`. ",
             "removed": "Use `!partial` to add an answer back, or `!unsolve` to clear them all. ",
+            "added_open": "Use `!remove_answer` to take it back. ",
         }.get(mode, (
             "If the solution was entered incorrectly, please use `!update_solution` to update it, "
             "if the puzzle isn't actually solved at all then use `!unsolve`. "))
-        embed = build_solution_update_embed(mode, emoji, text, follow_up)
+        embed = build_solution_update_embed(mode, emoji, text, follow_up, progress=progress)
         await ctx.send(embed=embed)
         await self.info(ctx, update=True)
         if sheet_warning:
