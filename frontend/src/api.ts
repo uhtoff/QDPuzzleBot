@@ -516,11 +516,11 @@ export function useUpdatePuzzle(uid: string) {
 export function useSolvePuzzle(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ puzzleId, solution, mode }: { puzzleId: number; solution: string; mode?: SolveMode }) =>
-      apiSend<{ ok: boolean; solution: string; sheet_warning?: string }>(
+    mutationFn: ({ puzzleId, solution, mode, allowShort }: { puzzleId: number; solution: string; mode?: SolveMode; allowShort?: boolean }) =>
+      apiSend<{ ok: boolean; solution: string; solved: boolean; sheet_warning?: string }>(
         `/api/puzzles/${puzzleId}/solve`,
         "POST",
-        { solution, mode: mode ?? "full" }
+        { solution, mode: mode ?? "full", ...(allowShort ? { allow_short: true } : {}) }
       ),
     onMutate: async ({ puzzleId, solution, mode }) => {
       await qc.cancelQueries({ queryKey: ["hunt", uid] });
@@ -543,6 +543,35 @@ export function useSolvePuzzle(uid: string) {
     onError: (_e, _v, ctx) => {
       if (ctx?.previous) qc.setQueryData(["hunt", uid], ctx.previous);
     },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** Set the expected answer count; `guess` leaves it marked unconfirmed. */
+export function useSetExpectedAnswers(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ puzzleId, count, guess }: { puzzleId: number; count: number; guess: boolean }) =>
+      apiSend<{ ok: boolean }>(`/api/puzzles/${puzzleId}/answers/expected`, "POST", { count, guess }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+export function useEditAnswer(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ puzzleId, answerId, answer }: { puzzleId: number; answerId: number; answer: string }) =>
+      apiSend<{ ok: boolean; solved?: boolean }>(`/api/puzzles/${puzzleId}/answers/${answerId}`, "PATCH", { answer }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** Take back one answer. On a solved puzzle this reopens it. */
+export function useRemoveAnswer(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ puzzleId, answerId }: { puzzleId: number; answerId: number }) =>
+      apiSend<{ ok: boolean; solved?: boolean }>(`/api/puzzles/${puzzleId}/answers/${answerId}`, "DELETE"),
     onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }

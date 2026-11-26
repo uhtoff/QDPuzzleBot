@@ -129,11 +129,20 @@ export interface HuntSheet {
   url: string | null;
 }
 
+export interface PuzzleAnswer {
+  id: number;
+  answer: string;
+  position: number;
+}
+
 export interface MiniPuzzle {
   id: number;
   name: string;
   solved: boolean;
   solution: string | null;
+  answers: PuzzleAnswer[];
+  expected_answers: number;
+  expected_answers_confirmed: boolean;
   channel_id: string | null;
   /** Media ids of the mini's own images (it has no board row to carry them). */
   image_media_ids: number[];
@@ -155,6 +164,9 @@ export interface Puzzle {
   solved: boolean;
   on_solved_sheet: boolean;
   solution: string | null;
+  answers: PuzzleAnswer[];
+  expected_answers: number;
+  expected_answers_confirmed: boolean;
   priority: string | null;
   puzzle_type: string | null;
   notes: string[];
