@@ -16,3 +16,14 @@ export function answerProgress(
   const mark = p.expected_answers_confirmed ? "" : "?";
   return `${have} of ${p.expected_answers}${mark}`;
 }
+
+/**
+ * Whether the solve modal may send `text` in `mode`. Every mode needs an
+ * answer (an empty Partial used to be a no-op that claimed success), and
+ * Solve / Partial are for an open puzzle only; Add works either way.
+ */
+export function canSubmitAnswer(mode: "full" | "partial" | "change" | "add", text: string, solved: boolean): boolean {
+  if (!text.trim()) return false;
+  if ((mode === "full" || mode === "partial") && solved) return false;
+  return true;
+}

@@ -146,7 +146,12 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
           </Button>
         </Group>
       </Stack>
-      <SolveModal puzzle={minis.find((m) => m.id === solveMini) ?? null} uid={uid} onClose={() => setSolveMini(null)} />
+      <SolveModal
+        puzzle={minis.find((m) => m.id === solveMini) ?? null}
+        uid={uid}
+        onClose={() => setSolveMini(null)}
+        mini
+      />
       <ConfirmModal
         opened={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}

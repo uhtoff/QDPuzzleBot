@@ -278,3 +278,15 @@ async def test_tab_hunt_restore_failure_still_commits_and_reports():
         pdb.commit.assert_called_with(p)
     assert exc.value.failed_puzzle_ids == [7]
     assert p.solved is False
+
+
+@pytest.mark.asyncio
+async def test_set_expected_answers_refuses_a_mini():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    p = make_puzzle(solved=False, solution=None, parent_puzzle_id=5)
+    with _db() as pdb:
+        with pytest.raises(ValueError, match="Mini puzzles have one answer"):
+            await svc.set_expected_answers(None, make_hunt(), p, 3, confirmed=True)
+        pdb.commit.assert_not_called()
+    assert p.expected_answers == 1

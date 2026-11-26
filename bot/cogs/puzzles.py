@@ -151,6 +151,16 @@ def _added_open_parts(puzzle) -> tuple[str, str]:
     return added, answer_progress(puzzle) or "more to come"
 
 
+def _count_set_text(puzzle) -> str:
+    """The `!answers` reply text: the count SET ("3 answers", a guess keeps its
+    "?"), plus how many are in when any are ("3 answers (2 in)")."""
+    count = puzzle.expected_answers
+    mark = "" if puzzle.expected_answers_confirmed else "?"
+    text = f"{count} answer{mark}" if count == 1 else f"{count} answers{mark}"
+    have = len(puzzle.answers or [])
+    return f"{text} ({have} in)" if have else text
+
+
 def _is_organiser(ctx):
     """Does the author pass the Organiser tier here? True when the guild has
     nothing standing for that tier (role_gate.organiser_gate_active). For a
@@ -1398,11 +1408,7 @@ class Puzzles(commands.Cog):
                 mode = "added_open"
                 text, progress = _added_open_parts(puzzle)
             elif mode == "answers":
-                # The count SET, not the answers recorded; keep a guess's "?".
-                count = puzzle.expected_answers
-                mark = "" if puzzle.expected_answers_confirmed else "?"
-                text = answer_progress(puzzle) or (
-                    f"{count} answer{mark}" if count == 1 else f"{count} answers{mark}")
+                text = _count_set_text(puzzle)
             elif mode == "removed":
                 text = puzzle.solution or "(none)"
             embed = build_solution_update_embed(
@@ -4176,11 +4182,7 @@ class Puzzles(commands.Cog):
             text, progress = _added_open_parts(puzzle)
         if text is None:
             if mode == "answers":
-                # The count SET, not the answers recorded; keep a guess's "?".
-                count = puzzle.expected_answers
-                mark = "" if puzzle.expected_answers_confirmed else "?"
-                text = answer_progress(puzzle) or (
-                    f"{count} answer{mark}" if count == 1 else f"{count} answers{mark}")
+                text = _count_set_text(puzzle)
             elif mode == "removed":
                 text = puzzle.solution or "(none)"
             else:
@@ -4223,6 +4225,9 @@ class Puzzles(commands.Cog):
 
     async def _partial_impl(self, ctx, *args):
         solution = self._normalize_solution(args)
+        if solution == "":
+            await ctx.send(":x: Give the partial answer, e.g. `!partial BLUE`")
+            return
         puzzle = self.get_puzzle(ctx)
         assert puzzle is not None  # the commands calling this guard non-puzzle channels
         hunt = self.get_hunt(ctx)
@@ -4445,6 +4450,10 @@ class Puzzles(commands.Cog):
                                                     by=ctx.author.display_name)
         except SheetRefreshError as exc:
             sheet_warning = exc
+        except ValueError as exc:
+            # Refused before any write (a mini puzzle has one answer).
+            await ctx.send(f":x: {exc}.")
+            return
         await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="answers",
                                          sheet_warning=sheet_warning)
 
@@ -4468,6 +4477,9 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             await self.send_not_puzzle_channel(ctx)
+            return
+        if not ref.strip():
+            await ctx.send(":x: Usage: `!remove_answer answer` or `!remove_answer position`")
             return
         try:
             target = find_answer(puzzle, ref)

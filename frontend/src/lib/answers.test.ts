@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerProgress } from "./answers";
+import { answerProgress, canSubmitAnswer } from "./answers";
 
 const row = (n: number) => ({ id: n, answer: `A${n}`, position: n });
 const p = (answers: number, expected: number, confirmed: boolean) => ({
@@ -26,5 +26,24 @@ describe("answerProgress", () => {
   });
   it("shows progress when more answers than expected", () => {
     expect(answerProgress(p(2, 1, false))).toBe("2 of 1?");
+  });
+});
+
+describe("canSubmitAnswer", () => {
+  it("refuses an empty or blank answer in every mode, partial included", () => {
+    for (const mode of ["full", "partial", "add"] as const) {
+      expect(canSubmitAnswer(mode, "", false)).toBe(false);
+      expect(canSubmitAnswer(mode, "   ", false)).toBe(false);
+    }
+  });
+  it("allows a real answer on an open puzzle", () => {
+    expect(canSubmitAnswer("full", "KIWI", false)).toBe(true);
+    expect(canSubmitAnswer("partial", "KIWI", false)).toBe(true);
+    expect(canSubmitAnswer("add", "KIWI", false)).toBe(true);
+  });
+  it("refuses solve and partial on a solved puzzle, but allows add", () => {
+    expect(canSubmitAnswer("full", "KIWI", true)).toBe(false);
+    expect(canSubmitAnswer("partial", "KIWI", true)).toBe(false);
+    expect(canSubmitAnswer("add", "KIWI", true)).toBe(true);
   });
 });

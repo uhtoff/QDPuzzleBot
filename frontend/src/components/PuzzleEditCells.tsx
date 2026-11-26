@@ -21,7 +21,7 @@ import { notifications } from "@mantine/notifications";
 import { IconChevronDown, IconChevronUp, IconPencil, IconX } from "@tabler/icons-react";
 import type { Puzzle } from "../types";
 import { ApiError, useEditAnswer, useRemoveAnswer, useSetExpectedAnswers, useSolvePuzzle, useUnsolvePuzzle, type SolveMode } from "../api";
-import { answerProgress } from "../lib/answers";
+import { answerProgress, canSubmitAnswer } from "../lib/answers";
 import { notifyError, showSheetWarning, priorityColor, statusColor, formatStatus, formatPriority } from "../util";
 
 // Stored (lowercase) values -- these go to the API verbatim. The Title Case a
@@ -194,7 +194,18 @@ export const TypeCell = memo(function TypeCell({
  * then offers the three-way choice (solve short / just add / cancel).
  * Solved puzzles keep **Mark unsolved**; **Mark complete** stays under Advanced.
  */
-export function SolveModal({ puzzle, uid, onClose }: { puzzle: SolveTarget | null; uid: string; onClose: () => void }) {
+export function SolveModal({
+  puzzle,
+  uid,
+  onClose,
+  mini = false,
+}: {
+  puzzle: SolveTarget | null;
+  uid: string;
+  onClose: () => void;
+  /** A mini puzzle has one answer: no Expected answers editor (the server refuses a count). */
+  mini?: boolean;
+}) {
   const solve = useSolvePuzzle(uid);
   const unsolve = useUnsolvePuzzle(uid);
   const setExpected = useSetExpectedAnswers(uid);
@@ -245,8 +256,7 @@ export function SolveModal({ puzzle, uid, onClose }: { puzzle: SolveTarget | nul
   function submit(mode: SolveMode) {
     if (!puzzle || busy) return;
     const value = answerText.trim();
-    if (mode !== "partial" && !value) return; // an answer is optional for partial only
-    if ((mode === "full" || mode === "partial") && puzzle.solved) return; // already solved
+    if (!canSubmitAnswer(mode, value, puzzle.solved)) return;
     send(mode, value);
   }
 
@@ -466,7 +476,13 @@ export function SolveModal({ puzzle, uid, onClose }: { puzzle: SolveTarget | nul
                 </Button>
               )}
               {!isSolved && (
-                <Button color="blue" variant="light" onClick={() => submit("partial")} loading={solve.isPending}>
+                <Button
+                  color="blue"
+                  variant="light"
+                  onClick={() => submit("partial")}
+                  loading={solve.isPending}
+                  disabled={!answerText.trim()}
+                >
                   Partial
                 </Button>
               )}
@@ -482,28 +498,30 @@ export function SolveModal({ puzzle, uid, onClose }: { puzzle: SolveTarget | nul
             </Group>
           )}
 
-          <Group align="flex-end" gap="xs">
-            <NumberInput
-              label="Expected answers"
-              min={1}
-              max={50}
-              allowDecimal={false}
-              value={expectedDraft}
-              onChange={setExpectedDraft}
-              disabled={busy}
-              w={140}
-            />
-            <Switch
-              label="guess"
-              checked={guessDraft}
-              onChange={(e) => setGuessDraft(e.currentTarget.checked)}
-              disabled={busy}
-              mb={8}
-            />
-            <Button variant="light" onClick={saveExpected} loading={setExpected.isPending}>
-              Save
-            </Button>
-          </Group>
+          {!mini && (
+            <Group align="flex-end" gap="xs">
+              <NumberInput
+                label="Expected answers"
+                min={1}
+                max={50}
+                allowDecimal={false}
+                value={expectedDraft}
+                onChange={setExpectedDraft}
+                disabled={busy}
+                w={140}
+              />
+              <Switch
+                label="guess"
+                checked={guessDraft}
+                onChange={(e) => setGuessDraft(e.currentTarget.checked)}
+                disabled={busy}
+                mb={8}
+              />
+              <Button variant="light" onClick={saveExpected} loading={setExpected.isPending}>
+                Save
+              </Button>
+            </Group>
+          )}
 
           {isSolved && (
             <>

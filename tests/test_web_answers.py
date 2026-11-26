@@ -244,3 +244,23 @@ async def test_present_dispatches_on_solved_transition():
         await cog.web_present_answer_write(guild, MagicMock(), p, was_solved=False, mode="answers")
     assert channel.send.call_args.kwargs["embed"].title == "ANSWER COUNT UPDATED"
     cog._apply_unsolved_move.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_partial_refuses_empty_solution(web):
+    web.pdb.get_by_attr.return_value = make_puzzle(id=9, solved=False, solution="A")
+    resp = await web.client.post("/api/puzzles/9/solve", json={"solution": "  ", "mode": "partial"})
+    assert resp.status_code == 400
+    assert (await resp.get_json())["error"] == "empty_solution"
+    web.cog.service.add_partial.assert_not_awaited()
+    web.cog.web_present_answer_write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_expected_route_maps_mini_refusal_to_bad_count(web):
+    web.pdb.get_by_attr.return_value = make_puzzle(id=9, parent_puzzle_id=5)
+    web.cog.service.set_expected_answers.side_effect = ValueError("Mini puzzles have one answer")
+    resp = await web.client.post("/api/puzzles/9/answers/expected", json={"count": 3})
+    assert resp.status_code == 400
+    assert (await resp.get_json())["error"] == "bad_count"
+    web.cog.web_present_answer_write.assert_not_awaited()

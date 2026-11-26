@@ -504,3 +504,54 @@ class TestEmbeds:
         e = build_solution_update_embed("reopened", ":t:", "2 of 3", "f")
         assert e.title == "PUZZLE REOPENED"
         assert e.description == ":t: More answers to come: 2 of 3."
+
+
+class TestFinalReviewMinors:
+    @pytest.mark.asyncio
+    async def test_partial_refuses_empty_answer(self):
+        puzzle = make_puzzle(id=1, solved=False)
+        cog = _wire(make_cog(puzzle=puzzle))
+        cog.service.add_partial = AsyncMock()
+        ctx = make_ctx()
+        await cog.partial.callback(cog, ctx, answer="   ")
+        cog.service.add_partial.assert_not_awaited()
+        assert _sent_texts(ctx) == [":x: Give the partial answer, e.g. `!partial BLUE`"]
+
+    @pytest.mark.asyncio
+    async def test_answers_names_the_count_and_answers_in(self):
+        puzzle = make_puzzle(id=1, solved=False, solution="APPLE/KIWI", status="partially solved")
+        puzzle.answers = _rows("APPLE", "KIWI")
+        cog = _wire(make_cog(puzzle=puzzle))
+        cog.service.set_expected_answers = TestAnswersCommand._setter()
+        ctx = make_ctx()
+        await cog.answers.callback(cog, ctx, count="3")
+        desc = ctx.send.call_args_list[-1].kwargs["embed"].description
+        assert desc == ":x: This puzzle now expects 3 answers (2 in)."
+
+        ctx = make_ctx()
+        await cog.answers.callback(cog, ctx, count="4?")
+        desc = ctx.send.call_args_list[-1].kwargs["embed"].description
+        assert desc == ":x: This puzzle now expects 4 answers? (2 in)."
+
+    @pytest.mark.asyncio
+    async def test_answers_on_mini_replies_with_the_refusal(self):
+        puzzle = make_puzzle(id=1, solved=False, parent_puzzle_id=5)
+        cog = _wire(make_cog(puzzle=puzzle))
+        cog.service.set_expected_answers = AsyncMock(
+            side_effect=ValueError("Mini puzzles have one answer"))
+        ctx = make_ctx()
+        await cog.answers.callback(cog, ctx, count="3")
+        assert _sent_texts(ctx) == [":x: Mini puzzles have one answer."]
+        assert not [c for c in ctx.send.call_args_list if "embed" in c.kwargs]
+
+    @pytest.mark.asyncio
+    async def test_remove_answer_empty_sends_usage(self):
+        puzzle = make_puzzle(id=1, solved=False, solution="APPLE", status="partially solved")
+        puzzle.answers = _rows("APPLE")
+        cog = _wire(make_cog(puzzle=puzzle))
+        cog.service.remove_answer = AsyncMock()
+        ctx = make_ctx()
+        await cog.remove_answer.callback(cog, ctx, ref="  ")
+        cog.service.remove_answer.assert_not_awaited()
+        texts = _sent_texts(ctx)
+        assert texts == [":x: Usage: `!remove_answer answer` or `!remove_answer position`"]

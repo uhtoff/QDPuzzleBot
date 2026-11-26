@@ -4,13 +4,14 @@
 -- lowercase rows, counts that disagree with the rows) before readers rely on it.
 --
 -- Safe to re-run: every statement only touches rows that are inconsistent.
--- Rows beside an empty or tick-only solution are cleared on purpose: the solution string wins, as in stage 1.
+-- Rows beside an empty, NULL or tick-only solution are cleared on purpose: the solution string wins, as in stage 1.
 --
 -- PRE-FLIGHT (run in EVERY environment; note the count, these are the puzzles step 2 rebuilds):
+--   The DB user needs CREATE TEMPORARY TABLES (normally included in ALL on the database).
 --   SELECT COUNT(*) FROM puzzles p JOIN (SELECT puzzle_id,
 --       GROUP_CONCAT(answer ORDER BY position SEPARATOR '/') j
 --       FROM puzzle_answers GROUP BY puzzle_id) a ON a.puzzle_id = p.id
---     WHERE REPLACE(a.j,' ','') <> REPLACE(TRIM(BOTH '/' FROM p.solution),' ','');
+--     WHERE REPLACE(a.j,' ','') <> REPLACE(TRIM(BOTH '/' FROM COALESCE(p.solution,'')),' ','');
 --
 -- POST-CHECK: the query above, and 065's first POST-CHECK, should each return 0
 -- (or only rows explained by an empty middle fragment such as 'A//B', which
@@ -31,7 +32,7 @@ INSERT INTO `repair_066` (`puzzle_id`)
 SELECT p.id FROM `puzzles` p
 JOIN (SELECT `puzzle_id`, GROUP_CONCAT(`answer` ORDER BY `position` SEPARATOR '/') j
       FROM `puzzle_answers` GROUP BY `puzzle_id`) a ON a.puzzle_id = p.id
-WHERE REPLACE(a.j, ' ', '') <> REPLACE(TRIM(BOTH '/' FROM p.solution), ' ', '');
+WHERE REPLACE(a.j, ' ', '') <> REPLACE(TRIM(BOTH '/' FROM COALESCE(p.solution, '')), ' ', '');
 
 DELETE a FROM `puzzle_answers` a JOIN `repair_066` r ON r.puzzle_id = a.puzzle_id;
 

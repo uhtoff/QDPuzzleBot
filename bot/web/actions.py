@@ -566,7 +566,7 @@ async def solve_puzzle(puzzle_id):
         # Empty-solution guards (mirrors cog's guards per mode).
         if mode == "full" and not solution and not puzzle.solution:
             return jsonify({"error": "empty_solution"}), 400
-        if mode in ("change", "add") and not solution:
+        if mode in ("partial", "change", "add") and not solution:
             return jsonify({"error": "empty_solution"}), 400
 
         warning = None

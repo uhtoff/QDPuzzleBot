@@ -2604,7 +2604,11 @@ class PuzzleService:
     @pushes_board()
     async def set_expected_answers(self, guild, hunt, puzzle, count: int, *, confirmed: bool, by=None):
         """Set the expected answer count. Meeting it solves the puzzle; raising
-        it above the answers on a solved puzzle reopens it, answers kept."""
+        it above the answers on a solved puzzle reopens it, answers kept.
+        ValueError before any write for a mini puzzle, which has one answer
+        (`!solve_mini` cannot meet a larger count)."""
+        if puzzle.parent_puzzle_id is not None:
+            raise ValueError("Mini puzzles have one answer")
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
         record_set_expected(puzzle, count, confirmed=confirmed)
         # "count": no text changed, so staying solved neither announces nor

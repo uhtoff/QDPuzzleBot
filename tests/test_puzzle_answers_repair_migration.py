@@ -131,3 +131,12 @@ def test_repair_clears_rows_beside_empty_solution():
 
 def test_repair_solved_no_rows_default_count_becomes_zero():
     _check([], 0, 1, solution="", solved=1, status="solved", expected=1)
+
+
+def test_repair_clears_rows_beside_null_solution():
+    # NULL <> 'FIG' is NULL, not true: the drift check must treat a NULL
+    # solution as '' or these rows survive beside a puzzle with no solution.
+    _check(
+        [], 2, 0,
+        solution=None, solved=0, status="unsolved", expected=2, confirmed=0, answers=["FIG"],
+    )

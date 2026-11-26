@@ -334,7 +334,7 @@ _SOLUTION_UPDATE_WORDING = {
         "ANSWER ADDED",
         "{emoji} Added `{solution}` — {progress}",
     ),
-    # The caller passes the progress text ("2 of 3?") or "N answers".
+    # The caller passes the count set, e.g. "3 answers (2 in)" or "2 answers?".
     "answers": (
         "ANSWER COUNT UPDATED",
         "{emoji} This puzzle now expects {solution}.",
