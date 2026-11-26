@@ -214,7 +214,10 @@ def record_change(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) ->
     was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
     _replace_by_position(puzzle, rows, split_answers(text), by)
-    puzzle.expected_answers = len(puzzle.answers or [])
+    if was_solved:
+        puzzle.expected_answers = len(puzzle.answers or [])
+    else:
+        puzzle.solved = len(puzzle.answers or []) >= puzzle.expected_answers
     _finish(puzzle, was_solved)
 
 

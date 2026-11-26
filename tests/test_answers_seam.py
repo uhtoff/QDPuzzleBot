@@ -169,6 +169,9 @@ def test_invariant_holds_after_every_operation():
         lambda: record_remove(p, p.answers[0].id),
         lambda: record_add(p, "e"),
         lambda: record_edit(p, p.answers[0].id, "z"),
+        lambda: record_set_expected(p, 4, confirmed=True),
+        lambda: record_change(p, "x/y"),
+        lambda: record_change(p, "x/y/z/w"),
     ]
     for step in steps:
         step()
@@ -334,3 +337,14 @@ def test_answer_progress():
     r = make_puzzle()
     record_set_expected(r, 3, confirmed=True)
     assert answer_progress(r) == "0 of 3"
+
+
+def test_change_on_unsolved_keeps_count_and_derives_solved():
+    p = make_puzzle()
+    record_set_expected(p, 3, confirmed=True)
+    record_partial(p, "a")
+    record_partial(p, "b")
+    record_change(p, "x/y")
+    assert full(p) == ("X/Y", ["X", "Y"], 3, True, False, "partially solved")
+    record_change(p, "x/y/z")
+    assert full(p) == ("X/Y/Z", ["X", "Y", "Z"], 3, True, True, "solved")
