@@ -257,3 +257,24 @@ async def test_count_change_without_transition_skips_sheet_work(texts, solved, e
     gsheet.update_solution.assert_not_awaited()
     gsheet.move_puzzle_to_solved_sheet.assert_not_awaited()
     gsheet.restore_puzzle_from_solved_sheet.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_tab_hunt_restore_failure_still_commits_and_reports():
+    """A failed sheet restore in a tab hunt (e.g. a Sheets 429) must not skip
+    the commit: the reopen is applied and the failure comes back as a
+    SheetRefreshError naming the puzzle, as the files branch does."""
+    from bot.core.errors import SheetRefreshError
+
+    gsheet = _gsheet()
+    gsheet.restore_puzzle_from_solved_sheet = AsyncMock(side_effect=RuntimeError("429"))
+    svc = _service(gsheet)
+    p = _with_answers(["A", "B"], solved=True, expected=2, id=7)
+    hunt = make_hunt()
+    assert getattr(hunt, "sheet_mode", "tabs") == "tabs"
+    with _db() as pdb:
+        with pytest.raises(SheetRefreshError) as exc:
+            await svc.remove_answer(None, hunt, p, 1)
+        pdb.commit.assert_called_with(p)
+    assert exc.value.failed_puzzle_ids == [7]
+    assert p.solved is False

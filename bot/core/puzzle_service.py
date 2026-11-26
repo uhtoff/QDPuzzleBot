@@ -1902,9 +1902,16 @@ class PuzzleService:
             # the solved end (not yet moved), so including it would anchor the zone
             # at the wrong position.
             existing = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.id != puzzle.id]
-            # Where the tab lands, not where it is: the live spreadsheet (None).
-            restore_idx = await gsheet_cog.compute_insert_index(puzzle.is_target, existing)
-            await gsheet_cog.restore_puzzle_from_solved_sheet(puzzle, restore_index=restore_idx)
+            try:
+                # Where the tab lands, not where it is: the live spreadsheet (None).
+                restore_idx = await gsheet_cog.compute_insert_index(puzzle.is_target, existing)
+                await gsheet_cog.restore_puzzle_from_solved_sheet(puzzle, restore_index=restore_idx)
+            except Exception:
+                # As the files branch: a failed restore (e.g. a Sheets quota
+                # 429) is badged, not fatal -- the DB state below is still
+                # committed, so the caller's "saved" message is true.
+                logger.exception("unsolve: sheet restore failed for puzzle %s", puzzle.id)
+                failed_puzzle_ids.append(puzzle.id)
 
         # Commit AFTER the sheet restore (mirrors solve()'s ordering): restore
         # mutates puzzle.on_solved_sheet/google_page_id and each additional sheet's
