@@ -165,7 +165,8 @@ deleting a puzzle or a round removes the deleted puzzles' voice channels at once
 
 Each entry is one answer: a `/` you type is part of it (`!solve AC/DC` records the one
 answer `AC/DC`). For several answers enter each separately, e.g. `!partial AC` then
-`!solve DC`; they are shown joined with `/`.
+`!solve DC`; they are shown joined with `/`, or with ` / ` when one of them holds a `/`
+(`FIG/APPLE / PEAR` is two answers, `FIG/APPLE/PEAR` three).
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|

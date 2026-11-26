@@ -209,3 +209,8 @@ def test_repair_rejoins_a_wrongly_split_barrier():
     pieces = [p.strip() for p in BARRIER_TWO.split("/") if p.strip()]
     _check([(BARRIER_TWO, 1)], 1, 1, solution=BARRIER_TWO, solved=1, status="solved",
            answers=pieces)
+
+
+def test_repair_keeps_a_spaced_join_of_slash_answers():
+    # The derivation joins with ' / ' when any answer holds a '/'; 066 must agree.
+    _check_untouched("FIG/APPLE / PEAR", ["FIG/APPLE", "PEAR"], 2)

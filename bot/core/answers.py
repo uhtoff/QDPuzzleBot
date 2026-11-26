@@ -154,7 +154,11 @@ def _heal_count(puzzle: PuzzleData, rows: List[AnswerData]) -> None:
 def derive_solution(puzzle: PuzzleData) -> str:
     rows = sorted(puzzle.answers or [], key=lambda r: r.position)
     if rows:
-        return "/".join(r.answer for r in rows)
+        # A '/' can be part of one answer, so when any answer holds one the
+        # answers are joined with ' / ' (user, 2026-11-26): FIG/APPLE + PEAR reads
+        # "FIG/APPLE / PEAR", not FIG + APPLE + PEAR. Otherwise plain '/', as before.
+        sep = " / " if any("/" in r.answer for r in rows) else "/"
+        return sep.join(r.answer for r in rows)
     if puzzle.expected_answers == 0 and puzzle.solved:
         return COMPLETE_MARK
     return ""

@@ -327,7 +327,7 @@ async def test_adding_a_slash_answer_announces_it_whole():
     p = _answered(["X"], solved=True, expected=1)
     with _db([META_A]):
         await svc.add_solution(None, make_hunt(), p, "ac/dc")
-    announce.assert_awaited_once_with(None, p, [META_A], "added", "X", "X/AC/DC", answer="AC/DC")
+    announce.assert_awaited_once_with(None, p, [META_A], "added", "X", "X / AC/DC", answer="AC/DC")
 
 
 @pytest.mark.asyncio
@@ -336,7 +336,7 @@ async def test_a_slash_partial_is_announced_whole():
     p = _answered(["X"], solved=False, expected=3)
     with _db([META_A]):
         await svc.add_partial(None, make_hunt(), p, "1/2")
-    announce.assert_awaited_once_with(None, p, [META_A], "partial", "X", "X/1/2", answer="1/2")
+    announce.assert_awaited_once_with(None, p, [META_A], "partial", "X", "X / 1/2", answer="1/2")
 
 
 @pytest.mark.asyncio

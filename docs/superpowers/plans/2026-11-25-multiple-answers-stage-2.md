@@ -328,7 +328,8 @@ the tasks above (`split_answers` on input, the string winning in `ensure_loaded`
    `normalize_answer` (strip + upper-case, no split); `record_solve`/`record_partial`/`record_add`
    append one answer.
 2. The answer rows are the truth. `puzzles.solution` is derived from them (joined with `/` in
-   position order) and never split back into answers, apart from the one-time backfill of old data
+   position order, or with ` / ` when any answer holds a `/` — user, 2026-11-26 — so
+   `FIG/APPLE` + `PEAR` reads `FIG/APPLE / PEAR`; 066's drift check joins the same way) and never split back into answers, apart from the one-time backfill of old data
    (065/066). The backfill's split rules survive only as the private `_legacy_rows_from_solution`,
    for an in-memory puzzle whose rows were never loaded (no store load produces one; it logs a
    warning). `answer_count(puzzle)` is the one pure count used by `solve_shortfall`,

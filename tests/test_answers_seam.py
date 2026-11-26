@@ -420,7 +420,7 @@ def test_add_with_a_slash_is_one_answer():
     p = make_puzzle()
     record_solve(p, "x")
     record_add(p, "1/2")
-    assert state(p) == ("X/1/2", ["X", "1/2"], 2, True, True)
+    assert state(p) == ("X / 1/2", ["X", "1/2"], 2, True, True)
 
 
 def test_partial_with_a_slash_is_one_answer():
@@ -435,7 +435,7 @@ def test_edit_to_a_slash_answer_is_one_row():
     p.expected_answers = 2
     record_edit(p, 2, "n/a")
     assert [(a.id, a.answer) for a in p.answers] == [(1, "A"), (2, "N/A")]
-    assert p.solution == "A/N/A"
+    assert p.solution == "A / N/A"
     with pytest.raises(ValueError):
         record_edit(p, 2, "  ")
 
@@ -476,7 +476,7 @@ def test_hydrated_slash_answer_stays_one_row_through_every_write(caplog):
         record_set_expected(p, 1, confirmed=True)
         assert state(p) == ("AC/DC", ["AC/DC"], 1, True, True)
         record_add(p, "x")
-        assert state(p) == ("AC/DC/X", ["AC/DC", "X"], 2, True, True)
+        assert state(p) == ("AC/DC / X", ["AC/DC", "X"], 2, True, True)
         record_remove(p, p.answers[1].id)
         assert [a.answer for a in p.answers] == ["AC/DC"]
         record_edit(p, 1, "ac/dc")
@@ -541,3 +541,14 @@ def test_would_reopen_counts_rows_not_the_string():
     q.answers = []
     q.expected_answers = 2   # inconsistent on purpose: only the rows may count
     assert would_reopen_on_remove(q) is False    # no rows: nothing to take back
+
+
+def test_derive_solution_spaces_the_separator_only_when_an_answer_has_a_slash():
+    # User, 2026-11-26: FIG/APPLE + PEAR must not look like FIG + APPLE + PEAR.
+    def solution_of(texts):
+        p = make_puzzle(solved=True)
+        p.answers = [AnswerData(id=i + 1, answer=t, position=i + 1) for i, t in enumerate(texts)]
+        return derive_solution(p)
+    assert solution_of(["FIG/APPLE", "PEAR"]) == "FIG/APPLE / PEAR"
+    assert solution_of(["FIG", "APPLE", "PEAR"]) == "FIG/APPLE/PEAR"
+    assert solution_of(["AC/DC"]) == "AC/DC"

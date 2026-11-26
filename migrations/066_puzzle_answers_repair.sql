@@ -9,8 +9,9 @@
 --
 -- One entry, one answer (user decision 2026-11-26): a '/' can be part of ONE
 -- answer, and from stage 2 the rows are the truth, so this never re-splits an
--- answer 065 kept whole. A puzzle has drifted when its rows, joined with '/' in
--- position order, are not EXACTLY (BINARY) its solution: no TRIM, no REPLACE.
+-- answer 065 kept whole. A puzzle has drifted when its rows, joined in position
+-- order by the derivation rule ('/', or ' / ' when any answer holds a '/'), are
+-- not EXACTLY (BINARY) its solution: no TRIM, no REPLACE.
 -- A correct whole row for one of the six single answers containing '/' that 065
 -- lists by HEX equals its solution, so it is never selected; one that old 065
 -- (before 3652821) or stage 1 code already split IS selected, and rebuilds as
@@ -24,7 +25,9 @@
 -- PRE-FLIGHT (run in EVERY environment; note the count, these are the puzzles step 2 rebuilds):
 --   The DB user needs CREATE TEMPORARY TABLES (normally included in ALL on the database).
 --   SELECT COUNT(*) FROM puzzles p JOIN (SELECT puzzle_id,
---       GROUP_CONCAT(answer ORDER BY position SEPARATOR '/') j
+--       CASE WHEN MAX(INSTR(answer, '/')) > 0
+--            THEN GROUP_CONCAT(answer ORDER BY position SEPARATOR ' / ')
+--            ELSE GROUP_CONCAT(answer ORDER BY position SEPARATOR '/') END j
 --       FROM puzzle_answers GROUP BY puzzle_id) a ON a.puzzle_id = p.id
 --     WHERE BINARY a.j <> BINARY COALESCE(p.solution,'');
 --
@@ -45,7 +48,10 @@ DELETE FROM `repair_066`;
 
 INSERT INTO `repair_066` (`puzzle_id`)
 SELECT p.id FROM `puzzles` p
-JOIN (SELECT `puzzle_id`, GROUP_CONCAT(`answer` ORDER BY `position` SEPARATOR '/') j
+JOIN (SELECT `puzzle_id`,
+             CASE WHEN MAX(INSTR(`answer`, '/')) > 0
+                  THEN GROUP_CONCAT(`answer` ORDER BY `position` SEPARATOR ' / ')
+                  ELSE GROUP_CONCAT(`answer` ORDER BY `position` SEPARATOR '/') END j
       FROM `puzzle_answers` GROUP BY `puzzle_id`) a ON a.puzzle_id = p.id
 WHERE BINARY a.j <> BINARY COALESCE(p.solution, '');
 
