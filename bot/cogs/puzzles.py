@@ -50,7 +50,10 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzles_lock, convert_lock_ids,
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES
 from bot.cogs.ui import ChoiceView, ConfirmView
-from bot.core.answers import AnswerCountShort, answer_progress, find_answer, is_declared, parse_expected
+from bot.core.answers import (
+    AnswerCountShort, answer_progress, find_answer, is_declared, parse_expected, split_answers,
+    would_reopen_on_remove,
+)
 
 # Settings columns !update_settings refuses to write, mapped to what to do
 # instead (M4). This command is a raw escape hatch: it setattrs whatever string
@@ -4491,6 +4494,18 @@ class Puzzles(commands.Cog):
             await ctx.send(f":x: No answer matches `{ref.strip().upper()}`.\n"
                            f"{self._list_answers(puzzle)}")
             return
+
+        if would_reopen_on_remove(puzzle):
+            have = len(puzzle.answers or split_answers(puzzle.solution)) - 1
+            view = ConfirmView(ctx.author.id, confirm_label="Take back and reopen")
+            view.message = await ctx.send(
+                f"Taking back `{target.answer}` leaves {have} of {puzzle.expected_answers} "
+                "answers, so this puzzle reopens: its channel and sheet go back to unsolved.",
+                view=view)
+            await view.wait()
+            if view.value is not True:
+                await ctx.send(":x: Cancelled — nothing changed.")
+                return
 
         hunt = self.get_hunt(ctx)
         was_solved = puzzle.solved

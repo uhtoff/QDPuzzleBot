@@ -27,3 +27,13 @@ export function canSubmitAnswer(mode: "full" | "partial" | "change" | "add", tex
   if ((mode === "full" || mode === "partial") && solved) return false;
   return true;
 }
+
+/**
+ * Whether taking back one answer would reopen a solved puzzle (the count never
+ * changes on a remove). Mirrors bot/core/answers.py `would_reopen_on_remove`:
+ * a solved puzzle with no answers (the completion mark) has nothing to take back.
+ */
+export function wouldReopenOnRemove(p: Pick<Puzzle, "solved" | "answers" | "expected_answers">): boolean {
+  const have = p.answers.length;
+  return p.solved && have > 0 && have - 1 < p.expected_answers;
+}

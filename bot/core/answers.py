@@ -263,6 +263,15 @@ def record_edit(puzzle: PuzzleData, answer_id: int, text: str) -> None:
     _finish(puzzle, was_solved)
 
 
+def would_reopen_on_remove(puzzle: PuzzleData) -> bool:
+    """Whether taking back one answer would drop a solved puzzle below its count
+    (the count never changes on a remove). Pure: counts the loaded rows, else the
+    solution string, and mutates nothing. A solved puzzle with no answers (the
+    completion mark) has nothing to take back, so False."""
+    have = len(puzzle.answers or split_answers(puzzle.solution))
+    return bool(puzzle.solved and have > 0 and have - 1 < puzzle.expected_answers)
+
+
 def find_answer(puzzle: PuzzleData, ref: str) -> AnswerData:
     rows = sorted(ensure_loaded(puzzle), key=lambda r: r.position)
     needle = ref.strip().upper()

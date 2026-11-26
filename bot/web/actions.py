@@ -41,7 +41,7 @@ from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb
 from bot.web import team_access
 from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids,
                             group_lock, hunt_create_lock, hunt_sheet_lock)
-from bot.core.answers import AnswerCountShort
+from bot.core.answers import AnswerCountShort, would_reopen_on_remove
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_tiling import run_bounded_image_work, schedule_tiling
@@ -618,11 +618,13 @@ async def solve_puzzle(puzzle_id):
         return jsonify(resp)
 
 
-async def _answer_write_route(puzzle_id, audit_name, mode, write, errors=()):
+async def _answer_write_route(puzzle_id, audit_name, mode, write, errors=(), precheck=None):
     """Shared body of the per-answer routes: ctx, lock, the service call, then
     present / refresh / audit exactly as solve_puzzle does. `write(cog, guild,
     hunt_obj, puzzle)` performs the service call; `errors` maps exception types
-    it may raise to (slug, status) JSON errors, raised before any commit."""
+    it may raise to (slug, status) JSON errors, raised before any commit.
+    `precheck(puzzle)`, run inside the lock before the write, may return a
+    response to send instead, with nothing written."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
     if err:
         return err
@@ -634,6 +636,10 @@ async def _answer_write_route(puzzle_id, audit_name, mode, write, errors=()):
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
         if puzzle is None:
             return jsonify({"error": "puzzle_not_found"}), 404
+        if precheck is not None:
+            early = precheck(puzzle)
+            if early is not None:
+                return early
 
         was_solved = bool(puzzle.solved)
         prev_solution = puzzle.solution or ""
@@ -711,13 +717,32 @@ async def edit_puzzle_answer(puzzle_id, answer_id):
 @login_required
 async def remove_puzzle_answer(puzzle_id, answer_id):
     """Remove one answer by id. The count never changes, so removing from a
-    solved puzzle reopens it (the response's "solved" says which)."""
+    solved puzzle reopens it (the response's "solved" says which).
+
+    A take-back that would reopen a solved puzzle needs `confirm_reopen` (JSON
+    body {"confirm_reopen": true} or ?confirm_reopen=1); without it the answer
+    is 409 {"error": "would_reopen", "answer", "have", "expected"} and nothing
+    is written. An unknown answer id skips the check and 404s as before."""
+    body = await request.get_json(silent=True)
+    confirmed = ((isinstance(body, dict) and body.get("confirm_reopen") is True)
+                 or request.args.get("confirm_reopen", "").lower() in ("1", "true"))
+
+    def precheck(puzzle):
+        if confirmed or not would_reopen_on_remove(puzzle):
+            return None
+        text = next((a.answer for a in (puzzle.answers or []) if a.id == answer_id), None)
+        if text is None:
+            return None
+        have = len(puzzle.answers or []) - 1
+        return jsonify({"error": "would_reopen", "answer": text,
+                        "have": have, "expected": puzzle.expected_answers}), 409
+
     async def write(cog, guild, hunt_obj, puzzle):
         await cog.service.remove_answer(guild, hunt_obj, puzzle, answer_id)
 
     return await _answer_write_route(
         puzzle_id, "answer_remove", "removed", write,
-        errors=((LookupError, ("answer_not_found", 404)),))
+        errors=((LookupError, ("answer_not_found", 404)),), precheck=precheck)
 
 
 # --- Link a puzzle (any member of the hunt's guild) ------------------------

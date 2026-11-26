@@ -6,7 +6,7 @@ from bot.core.answers import (
     answer_progress, derive_solution, ensure_loaded, find_answer, parse_expected,
     record_add, record_change, record_edit, record_partial, record_remove,
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
-    split_answers,
+    split_answers, would_reopen_on_remove,
 )
 from bot.store.answer_data import AnswerData
 from tests.conftest import make_puzzle
@@ -348,3 +348,30 @@ def test_change_on_unsolved_keeps_count_and_derives_solved():
     assert full(p) == ("X/Y", ["X", "Y"], 3, True, False, "partially solved")
     record_change(p, "x/y/z")
     assert full(p) == ("X/Y/Z", ["X", "Y", "Z"], 3, True, True, "solved")
+
+
+def test_would_reopen_on_remove():
+    def solved(texts, expected, *, rows=True):
+        p = make_puzzle(solved=True, solution="/".join(texts), status="solved")
+        p.answers = ([AnswerData(id=i + 1, answer=t, position=i + 1) for i, t in enumerate(texts)]
+                     if rows else None)
+        p.expected_answers = expected
+        return p
+
+    assert would_reopen_on_remove(solved(["A", "B"], 2)) is True      # 1 of 2 left
+    assert would_reopen_on_remove(solved(["A"], 1)) is True           # the last answer
+    assert would_reopen_on_remove(solved(["A", "B", "C"], 2)) is False  # 2 of 2 left
+    unsolved = make_puzzle(solved=False, solution="A/B", status="partially solved")
+    unsolved.answers = [AnswerData(id=1, answer="A", position=1),
+                        AnswerData(id=2, answer="B", position=2)]
+    unsolved.expected_answers = 3
+    assert would_reopen_on_remove(unsolved) is False
+    complete = make_puzzle(solved=True, solution="✅", status="solved")   # nothing to remove
+    complete.answers, complete.expected_answers = [], 0
+    assert would_reopen_on_remove(complete) is False
+
+    # Not loaded: counts the solution string, and stays pure.
+    legacy = solved(["A", "B"], 2, rows=False)
+    assert would_reopen_on_remove(legacy) is True
+    assert legacy.answers is None and legacy.answers_dirty is False
+    assert would_reopen_on_remove(solved(["A", "B", "C"], 2, rows=False)) is False

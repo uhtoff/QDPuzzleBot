@@ -3,6 +3,7 @@ import {
   ActionIcon,
   Badge,
   Button,
+  Code,
   Collapse,
   Divider,
   Group,
@@ -21,7 +22,7 @@ import { notifications } from "@mantine/notifications";
 import { IconChevronDown, IconChevronUp, IconPencil, IconX } from "@tabler/icons-react";
 import type { Puzzle } from "../types";
 import { ApiError, useEditAnswer, useRemoveAnswer, useSetExpectedAnswers, useSolvePuzzle, useUnsolvePuzzle, type SolveMode } from "../api";
-import { answerProgress, canSubmitAnswer } from "../lib/answers";
+import { answerProgress, canSubmitAnswer, wouldReopenOnRemove } from "../lib/answers";
 import { notifyError, showSheetWarning, priorityColor, statusColor, formatStatus, formatPriority } from "../util";
 
 // Stored (lowercase) values -- these go to the API verbatim. The Title Case a
@@ -222,6 +223,10 @@ export function SolveModal({
   const [guessDraft, setGuessDraft] = useState(true);
   // Set when the server refused a solve that would fall short of the count.
   const [short, setShort] = useState<{ have: number; expected: number; mode: SolveMode; text: string } | null>(null);
+  // Set when taking back a chip would reopen the solved puzzle: confirm first.
+  const [reopen, setReopen] = useState<{ answerId: number; answer: string; have: number; expected: number } | null>(
+    null,
+  );
   // Secondary actions live behind an "Advanced" collapse (mirrors NewHuntModal).
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
@@ -309,9 +314,38 @@ export function SolveModal({
     );
   }
 
-  function removeChip(answerId: number) {
+  function removeChip(answerId: number, confirmReopen = false) {
     if (!puzzle || busy) return;
-    removeAnswer.mutate({ puzzleId: puzzle.id, answerId }, { onError: notifyError });
+    const chip = puzzle.answers.find((a) => a.id === answerId);
+    if (!confirmReopen && chip && wouldReopenOnRemove(puzzle)) {
+      setReopen({
+        answerId,
+        answer: chip.answer,
+        have: puzzle.answers.length - 1,
+        expected: puzzle.expected_answers,
+      });
+      return;
+    }
+    removeAnswer.mutate(
+      { puzzleId: puzzle.id, answerId, confirmReopen: confirmReopen || undefined },
+      {
+        onSuccess: () => setReopen(null),
+        onError: (e) => {
+          // Stale state: the server says this take-back reopens after all.
+          if (e instanceof ApiError && e.slug === "would_reopen") {
+            setReopen({
+              answerId,
+              answer: String(e.detail.answer ?? chip?.answer ?? ""),
+              have: Number(e.detail.have),
+              expected: Number(e.detail.expected),
+            });
+            return;
+          }
+          setReopen(null);
+          notifyError(e);
+        },
+      },
+    );
   }
 
   // Every field below is a draft for ONE puzzle, and this modal is a
@@ -328,6 +362,7 @@ export function SolveModal({
     setEditingId(null);
     setEditText("");
     setShort(null);
+    setReopen(null);
     setExpectedDraft(Math.max(1, puzzle?.expected_answers ?? 1));
     setGuessDraft(!(puzzle?.expected_answers_confirmed ?? false));
     setAdvancedOpen(false);
@@ -400,7 +435,7 @@ export function SolveModal({
                       color="green"
                       tt="none"
                       rightSection={
-                        <Tooltip label={isSolved ? "Take back this answer (reopens the puzzle)" : "Take back this answer"}>
+                        <Tooltip label={wouldReopenOnRemove(puzzle) ? "Take back this answer (reopens the puzzle)" : "Take back this answer"}>
                           <ActionIcon
                             size="xs"
                             variant="transparent"
@@ -435,6 +470,26 @@ export function SolveModal({
                   ),
                 )}
               </Group>
+            )}
+            {reopen && (
+              <Stack gap="xs">
+                <Text size="sm">
+                  Taking back <Code>{reopen.answer}</Code> leaves {reopen.have} of {reopen.expected} answers, so this
+                  puzzle reopens: its channel and sheet go back to unsolved.
+                </Text>
+                <Group gap="xs">
+                  <Button
+                    color="red"
+                    onClick={() => removeChip(reopen.answerId, true)}
+                    loading={removeAnswer.isPending}
+                  >
+                    Take back and reopen
+                  </Button>
+                  <Button variant="subtle" color="gray" onClick={() => setReopen(null)}>
+                    Cancel
+                  </Button>
+                </Group>
+              </Stack>
             )}
           </Stack>
 

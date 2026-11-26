@@ -43,6 +43,24 @@ def _fake_choice_view(value):
     return _View, made
 
 
+def _fake_confirm_view(value):
+    """A ConfirmView stand-in whose wait() resolves to `value` (None = timeout)."""
+    made = []
+
+    class _View:
+        def __init__(self, author_id, *, timeout=30.0, confirm_label="Confirm delete"):
+            self.author_id = author_id
+            self.confirm_label = confirm_label
+            self.value = None
+            self.message = None
+            made.append(self)
+
+        async def wait(self):
+            self.value = value
+
+    return _View, made
+
+
 def _sent_texts(ctx):
     out = []
     for call in ctx.send.call_args_list:
@@ -399,13 +417,89 @@ class TestRemoveAnswer:
 
         cog.service.remove_answer = AsyncMock(side_effect=_remove)
         ctx = make_ctx()
-        await cog.remove_answer.callback(cog, ctx, ref="2")
+        view_cls, _made = _fake_confirm_view(True)      # this take-back reopens: confirm it
+        with patch("bot.cogs.puzzles.ConfirmView", view_cls):
+            await cog.remove_answer.callback(cog, ctx, ref="2")
 
         assert cog.service.remove_answer.await_args.args[3] == 2
         cog.move_to_bottom.assert_awaited_once()
         embed = [c.kwargs["embed"] for c in ctx.send.call_args_list if "embed" in c.kwargs][0]
         assert embed.title == "PUZZLE REOPENED"
         assert "1 of 2" in embed.description
+
+    def _reopening(self):
+        puzzle = make_puzzle(id=1, solved=True, solution="APPLE/KIWI", status="solved")
+        puzzle.answers = _rows("APPLE", "KIWI")
+        puzzle.expected_answers = 2
+        cog = _wire(make_cog(puzzle=puzzle))
+        cog.service.remove_answer = AsyncMock()
+        cog._present_answer_write = AsyncMock()
+        return puzzle, cog
+
+    @pytest.mark.asyncio
+    async def test_remove_that_would_reopen_asks_and_proceeds_on_confirm(self):
+        puzzle, cog = self._reopening()
+        ctx = make_ctx()
+        view_cls, made = _fake_confirm_view(True)
+        with patch("bot.cogs.puzzles.ConfirmView", view_cls):
+            await cog.remove_answer.callback(cog, ctx, ref="kiwi")
+
+        assert len(made) == 1
+        assert made[0].author_id == ctx.author.id
+        assert made[0].confirm_label == "Take back and reopen"
+        prompt = ctx.send.call_args_list[0]
+        assert prompt.args[0] == (
+            "Taking back `KIWI` leaves 1 of 2 answers, so this puzzle reopens: "
+            "its channel and sheet go back to unsolved.")
+        assert prompt.kwargs["view"] is made[0]
+        assert made[0].message is ctx.send.return_value
+        cog.service.remove_answer.assert_awaited_once()
+        assert cog.service.remove_answer.await_args.args[3] == 2
+        cog._present_answer_write.assert_awaited_once()
+
+    @pytest.mark.parametrize("value", [None, False])     # timeout, cancel
+    @pytest.mark.asyncio
+    async def test_remove_that_would_reopen_changes_nothing_unless_confirmed(self, value):
+        puzzle, cog = self._reopening()
+        ctx = make_ctx()
+        view_cls, made = _fake_confirm_view(value)
+        with patch("bot.cogs.puzzles.ConfirmView", view_cls):
+            await cog.remove_answer.callback(cog, ctx, ref="1")
+
+        assert len(made) == 1
+        assert "Taking back `APPLE` leaves 1 of 2 answers" in ctx.send.call_args_list[0].args[0]
+        cog.service.remove_answer.assert_not_awaited()
+        cog._present_answer_write.assert_not_awaited()
+        assert ctx.send.call_args_list[-1].args == (":x: Cancelled — nothing changed.",)
+        assert puzzle.solved is True and puzzle.solution == "APPLE/KIWI"
+
+    @pytest.mark.asyncio
+    async def test_remove_that_keeps_it_solved_does_not_ask(self):
+        puzzle = make_puzzle(id=1, solved=True, solution="APPLE/KIWI/LIME", status="solved")
+        puzzle.answers = _rows("APPLE", "KIWI", "LIME")
+        puzzle.expected_answers = 2
+        cog = _wire(make_cog(puzzle=puzzle))
+        cog.service.remove_answer = AsyncMock()
+        cog._present_answer_write = AsyncMock()
+        view_cls, made = _fake_confirm_view(False)
+        with patch("bot.cogs.puzzles.ConfirmView", view_cls):
+            await cog.remove_answer.callback(cog, make_ctx(), ref="lime")
+        assert made == []
+        cog.service.remove_answer.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_remove_on_an_unsolved_puzzle_does_not_ask(self):
+        puzzle = make_puzzle(id=1, solved=False, solution="APPLE/KIWI", status="partially solved")
+        puzzle.answers = _rows("APPLE", "KIWI")
+        puzzle.expected_answers = 3
+        cog = _wire(make_cog(puzzle=puzzle))
+        cog.service.remove_answer = AsyncMock()
+        cog._present_answer_write = AsyncMock()
+        view_cls, made = _fake_confirm_view(False)
+        with patch("bot.cogs.puzzles.ConfirmView", view_cls):
+            await cog.remove_answer.callback(cog, make_ctx(), ref="kiwi")
+        assert made == []
+        cog.service.remove_answer.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_remove_answer_on_unsolved_shows_removed(self):

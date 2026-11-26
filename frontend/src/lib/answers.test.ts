@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerProgress, canSubmitAnswer } from "./answers";
+import { answerProgress, canSubmitAnswer, wouldReopenOnRemove } from "./answers";
 
 const row = (n: number) => ({ id: n, answer: `A${n}`, position: n });
 const p = (answers: number, expected: number, confirmed: boolean) => ({
@@ -45,5 +45,24 @@ describe("canSubmitAnswer", () => {
     expect(canSubmitAnswer("full", "KIWI", true)).toBe(false);
     expect(canSubmitAnswer("partial", "KIWI", true)).toBe(false);
     expect(canSubmitAnswer("add", "KIWI", true)).toBe(true);
+  });
+});
+
+describe("wouldReopenOnRemove", () => {
+  const s = (answers: number, expected: number, solved: boolean) => ({ ...p(answers, expected, true), solved });
+  it("is true when a solved puzzle would drop below its count", () => {
+    expect(wouldReopenOnRemove(s(2, 2, true))).toBe(true);
+  });
+  it("is true for the last answer of an ordinary solved puzzle", () => {
+    expect(wouldReopenOnRemove(s(1, 1, true))).toBe(true);
+  });
+  it("is false when the answers left still meet the count", () => {
+    expect(wouldReopenOnRemove(s(3, 2, true))).toBe(false);
+  });
+  it("is false on an unsolved puzzle", () => {
+    expect(wouldReopenOnRemove(s(2, 3, false))).toBe(false);
+  });
+  it("is false for a complete-marked puzzle (no answers to take back)", () => {
+    expect(wouldReopenOnRemove(s(0, 0, true))).toBe(false);
   });
 });

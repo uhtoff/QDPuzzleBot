@@ -76,7 +76,7 @@ async function apiUpload<T>(path: string, form: FormData): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string; have?: number; expected?: number }, status: number): string {
+export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string; have?: number; expected?: number; answer?: string }, status: number): string {
   switch (d.error) {
     case "archived":
       return "This hunt is archived (read-only).";
@@ -191,6 +191,10 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Enter the answer text.";
     case "answer_not_found":
       return "That answer no longer exists — refresh and try again.";
+    case "would_reopen":
+      return d.answer != null && d.have != null && d.expected != null
+        ? `Taking back \`${d.answer}\` leaves ${d.have} of ${d.expected} answers, so this puzzle reopens: its channel and sheet go back to unsolved.`
+        : "Taking back that answer reopens this puzzle — confirm to go ahead.";
     default:
       return d.error || `${status}`;
   }
@@ -570,8 +574,12 @@ export function useEditAnswer(uid: string) {
 export function useRemoveAnswer(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ puzzleId, answerId }: { puzzleId: number; answerId: number }) =>
-      apiSend<{ ok: boolean; solved?: boolean }>(`/api/puzzles/${puzzleId}/answers/${answerId}`, "DELETE"),
+    mutationFn: ({ puzzleId, answerId, confirmReopen }: { puzzleId: number; answerId: number; confirmReopen?: boolean }) =>
+      apiSend<{ ok: boolean; solved?: boolean }>(
+        `/api/puzzles/${puzzleId}/answers/${answerId}`,
+        "DELETE",
+        confirmReopen ? { confirm_reopen: true } : undefined,
+      ),
     onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }

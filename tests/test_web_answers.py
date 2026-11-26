@@ -148,6 +148,54 @@ async def test_patch_and_delete_answer_routes(web):
     assert resp.status_code == 404 and (await resp.get_json())["error"] == "puzzle_not_found"
 
 
+def _solved_two():
+    puzzle = make_puzzle(id=9, solved=True, solution="A/B", status="solved")
+    puzzle.answers = [AnswerData(id=5, answer="A", position=1),
+                      AnswerData(id=6, answer="B", position=2)]
+    puzzle.expected_answers = 2
+    return puzzle
+
+
+@pytest.mark.asyncio
+async def test_delete_that_would_reopen_returns_409_and_writes_nothing(web):
+    web.pdb.get_by_attr.return_value = _solved_two()
+
+    resp = await web.client.delete("/api/puzzles/9/answers/6")
+
+    assert resp.status_code == 409
+    assert await resp.get_json() == {"error": "would_reopen", "answer": "B",
+                                     "have": 1, "expected": 2}
+    web.cog.service.remove_answer.assert_not_awaited()
+    web.cog.web_present_answer_write.assert_not_awaited()
+
+
+@pytest.mark.parametrize("how", ["json", "query"])
+@pytest.mark.asyncio
+async def test_delete_that_would_reopen_proceeds_when_confirmed(web, how):
+    web.pdb.get_by_attr.return_value = _solved_two()
+
+    if how == "json":
+        resp = await web.client.delete("/api/puzzles/9/answers/6", json={"confirm_reopen": True})
+    else:
+        resp = await web.client.delete("/api/puzzles/9/answers/6?confirm_reopen=1")
+
+    assert resp.status_code == 200
+    web.cog.service.remove_answer.assert_awaited_once()
+    assert web.cog.service.remove_answer.await_args.args[3] == 6
+
+
+@pytest.mark.asyncio
+async def test_delete_that_keeps_it_solved_needs_no_confirm(web):
+    puzzle = _solved_two()
+    puzzle.expected_answers = 1
+    web.pdb.get_by_attr.return_value = puzzle
+
+    resp = await web.client.delete("/api/puzzles/9/answers/6")
+
+    assert resp.status_code == 200
+    web.cog.service.remove_answer.assert_awaited_once()
+
+
 @pytest.mark.asyncio
 async def test_add_on_unsolved_no_longer_partial(web):
     web.pdb.get_by_attr.return_value = make_puzzle(id=9)

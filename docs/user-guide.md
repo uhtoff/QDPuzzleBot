@@ -196,7 +196,7 @@ toggle (not shown for a mini, which always has one answer).
 | Say how many answers there are | **Expected answers**, tick **guess** if unsure, **Save** | `!answers 3` (or `!answers 3?` for a guess) |
 | Add another valid answer | type it under **Answer**, then **Add answer** | `!add_answer ANSWER` |
 | Fix one recorded answer | the pencil on its chip | `!change_solution A/FIXED` (the whole list) |
-| Take back one answer | the ✕ on its chip (a solved puzzle reopens) | `!remove_answer ANSWER` or `!remove_answer 2` |
+| Take back one answer | the ✕ on its chip (if that reopens a solved puzzle, confirm with **Take back and reopen**) | `!remove_answer ANSWER` or `!remove_answer 2` (asks the same) |
 | Mark solved when there's no text answer | **Advanced** → **Mark complete (no answer)** | `!mark_as_complete` |
 | Undo a solve | on a solved puzzle, **Mark unsolved** | `!unsolve` |
 
@@ -213,9 +213,10 @@ meta's roll-up.
 
 The bot also posts one line in the channel of every meta the puzzle **feeds** (a mini's
 minimeta included), e.g. `✅ #feeder solved: APPLE`, so meta solvers see answers arrive
-without watching the sheet. Added answers, corrected answers and unsolves are posted the same
-way, from Discord or the dashboard alike. Partials and informs-only tags stay quiet, and
-nobody is pinged.
+without watching the sheet. A meta may use only one of a puzzle's answers, so every answer
+change is posted the same way, solved or not: partial answers, added and corrected answers,
+answers taken back, reopenings and unsolves, from Discord or the dashboard alike.
+Informs-only tags stay quiet, and nobody is pinged.
 
 ---
 
