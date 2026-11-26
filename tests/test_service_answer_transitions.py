@@ -147,6 +147,10 @@ async def test_raise_count_reopens_keeping_answers():
         await svc.set_expected_answers(None, make_hunt(), p, 3, confirmed=True)
     gsheet.restore_puzzle_from_solved_sheet.assert_awaited_once()
     gsheet.move_puzzle_to_solved_sheet.assert_not_awaited()
+    # The restore blanks the header; the kept answers are written back after it.
+    gsheet.update_solution.assert_awaited_once_with(p)
+    names = [c[0] for c in gsheet.mock_calls]
+    assert names.index("update_solution") > names.index("restore_puzzle_from_solved_sheet")
     assert group.solve_time is None
     assert p.solved is False
     assert p.solved_by is None
@@ -194,9 +198,9 @@ async def test_remove_answer_on_unsolved_refreshes_without_transition():
         pdb.commit.assert_called()
     gsheet.move_puzzle_to_solved_sheet.assert_not_awaited()
     gsheet.restore_puzzle_from_solved_sheet.assert_not_awaited()
-    # Unsolved writes never touch the puzzle's own sheet: in compact layout
-    # update_solution writes the status cell, which would overwrite "Unsolved".
-    gsheet.update_solution.assert_not_awaited()
+    # Partials show in the sheet header (user, 2026-11-26): the value is
+    # written, the formatting stays unsolved (update_solution is value-only).
+    gsheet.update_solution.assert_awaited_once_with(p)
     svc.refresh_targets.assert_awaited_once()
     assert [a.answer for a in p.answers] == ["A"]
     assert p.expected_answers == 3
@@ -226,7 +230,7 @@ async def test_add_records_created_by_on_every_path():
 
 
 @pytest.mark.asyncio
-async def test_partial_staying_unsolved_does_not_write_sheet():
+async def test_partial_staying_unsolved_writes_answers_to_sheet():
     gsheet = _gsheet()
     svc = _service(gsheet)
     p = make_puzzle(solved=False, solution=None)
@@ -234,7 +238,8 @@ async def test_partial_staying_unsolved_does_not_write_sheet():
         await svc.add_partial(None, make_hunt(), p, "fig")
         pdb.commit.assert_called()
     assert p.solved is False
-    gsheet.update_solution.assert_not_awaited()
+    assert p.solution == "FIG"
+    gsheet.update_solution.assert_awaited_once_with(p)
     gsheet.move_puzzle_to_solved_sheet.assert_not_awaited()
     svc.refresh_targets.assert_awaited_once()
 
@@ -290,3 +295,16 @@ async def test_set_expected_answers_refuses_a_mini():
             await svc.set_expected_answers(None, make_hunt(), p, 3, confirmed=True)
         pdb.commit.assert_not_called()
     assert p.expected_answers == 1
+
+
+@pytest.mark.asyncio
+async def test_reopen_with_no_answers_left_skips_the_header_write():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    p = _with_answers(["KIWI"], solved=True, expected=1)
+    with _db():
+        await svc.remove_answer(None, make_hunt(), p, p.answers[0].id)
+    assert p.solved is False
+    gsheet.restore_puzzle_from_solved_sheet.assert_awaited_once()
+    # The restore already put the empty/"Unsolved" header back.
+    gsheet.update_solution.assert_not_awaited()

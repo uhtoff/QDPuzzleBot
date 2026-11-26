@@ -778,3 +778,26 @@ def test_solved_compact_tab_keeps_its_green_answer_after_the_band_grey():
     assert len(fmts) >= 2          # the band grey and the status cell
     assert fmts[-1]["backgroundColor"] == GoogleSheets.SOLUTION_GREEN
     assert fmts[-1]["textFormat"]["bold"] is True
+
+
+def test_compact_tab_shows_partial_answers_on_grey():
+    # Partials show in the header (user, 2026-11-26) without the solved look.
+    cog = _cog()
+    calls = _capture_batch(cog)
+    puzzle = _compact(name="Alpha", solved=False, solution="FIG")
+    asyncio.run(cog.generate_puzzle_tab(
+        puzzle, is_target=False, header_links=[Link("Alpha Meta", "U1")]))
+    a2 = _cell_at(_reqs(calls), 1, 0)["updateCells"]["rows"][0]["values"][0]
+    assert a2["userEnteredValue"] == {"stringValue": "FIG"}
+    assert a2["userEnteredFormat"]["backgroundColor"] == GoogleSheets.HEADER_GREY
+    assert a2["userEnteredFormat"]["textFormat"] == {"bold": False}
+
+
+def test_compact_update_solution_with_no_answers_writes_unsolved():
+    rec = Recorder()
+    p = _compact_own(solution="", solved=False)
+    rec.run(_logged_cog(rec).update_solution(p))
+    reqs = rec.batches[0][2]["requests"]
+    assert all(r["updateCells"]["rows"][0]["values"]["userEnteredValue"]
+               == {"stringValue": "Unsolved"} for r in reqs)
+    assert all(r["updateCells"]["fields"] == "userEnteredValue" for r in reqs)

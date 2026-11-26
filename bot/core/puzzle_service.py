@@ -2538,6 +2538,17 @@ class PuzzleService:
             # which rewrites the page ids.
             failed_group_ids, failed_puzzle_ids = await self._leave_solved(
                 guild, hunt, puzzle, after_commit=_announce)
+            # The restore blanked the header; put the kept answers back (value
+            # only, so it stays un-green). With none left the restore's
+            # empty/"Unsolved" header is already right.
+            gsheet_cog = self._gsheet_cog(hunt)
+            if gsheet_cog is not None and puzzle.solution and puzzle.id not in failed_puzzle_ids:
+                try:
+                    await gsheet_cog.update_solution(puzzle)
+                except Exception:
+                    logger.exception("answer write: failed to rewrite answers for reopened puzzle %s",
+                                     puzzle.id)
+                    failed_puzzle_ids.append(puzzle.id)
         else:
             if puzzle.solved and kind in ("added", "changed"):
                 puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
@@ -2552,10 +2563,10 @@ class PuzzleService:
             failed_group_ids = await self.refresh_targets(hunt, tag_groups)
             failed_puzzle_ids = []
             gsheet_cog = self._gsheet_cog(hunt)
-            # Only a solved puzzle's own sheet shows its answers. In compact
-            # layout update_solution writes the status cell, so on an unsolved
-            # puzzle it would overwrite "Unsolved" (partials never wrote it).
-            if gsheet_cog is not None and puzzle.solved:
+            # Partials show in the header too (user, 2026-11-26). update_solution
+            # writes the value only, so an unsolved puzzle's cell stays un-green;
+            # in compact layout no answers reads "Unsolved".
+            if gsheet_cog is not None:
                 # Failure isolation (same reasoning as solve()'s archive call):
                 # the answer write is already committed, so a Sheets failure
                 # here must not swallow the metas already collected above, nor
