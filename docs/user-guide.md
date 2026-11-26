@@ -185,14 +185,26 @@ wrong:
 **Mark solved** in its drawer, to open the solve window. **In Discord,** use the commands
 from the puzzle's own channel.
 
+The solve window shows each recorded answer as a chip, one **Answer** box with **Solve**,
+**Partial** and **Add answer** buttons, and an **Expected answers** box with a **guess**
+toggle (not shown for a mini, which always has one answer).
+
 | You want to… | On the dashboard (solve window) | In Discord |
 |---|---|---|
 | Record the answer | type it under **Answer**, then **Solve** | `!s ANSWER` (alias of `!solve`) |
-| Record a partial/intermediate answer | **Advanced** → **Mark partial** | `!partial ANSWER` |
+| Record one answer of several | type it under **Answer**, then **Partial** | `!partial ANSWER` |
+| Say how many answers there are | **Expected answers**, tick **guess** if unsure, **Save** | `!answers 3` (or `!answers 3?` for a guess) |
+| Add another valid answer | type it under **Answer**, then **Add answer** | `!add_answer ANSWER` |
+| Fix one recorded answer | the pencil on its chip | `!change_solution A/FIXED` (the whole list) |
+| Take back one answer | the ✕ on its chip (a solved puzzle reopens) | `!remove_answer ANSWER` or `!remove_answer 2` |
 | Mark solved when there's no text answer | **Advanced** → **Mark complete (no answer)** | `!mark_as_complete` |
-| Add a second valid answer | on a solved puzzle, **Advanced** → **Add solution** | `!add_solution ANSWER` |
-| Replace a wrong recorded answer | on a solved puzzle, **Advanced** → **Change solution** | `!change_solution ANSWER` |
 | Undo a solve | on a solved puzzle, **Mark unsolved** | `!unsolve` |
+
+Once the puzzle's answers reach the expected count it is solved; it starts at one, so an
+ordinary puzzle works exactly as before. If you **Solve** a puzzle that would still be short
+of a declared count, you're told "this puzzle has N answers and only k would be in" and
+asked to choose: solve it anyway (the count drops to the answers in), just add the answer,
+or cancel. Discord's `!solve` asks the same.
 
 When a puzzle is solved (either way), the bot records the answer, updates the sheet,
 celebrates in channel, and moves the channel to the solved section (and, if the hunt uses a separate solved-puzzles
