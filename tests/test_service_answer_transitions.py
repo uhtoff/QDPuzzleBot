@@ -194,7 +194,9 @@ async def test_remove_answer_on_unsolved_refreshes_without_transition():
         pdb.commit.assert_called()
     gsheet.move_puzzle_to_solved_sheet.assert_not_awaited()
     gsheet.restore_puzzle_from_solved_sheet.assert_not_awaited()
-    gsheet.update_solution.assert_awaited_once_with(p)
+    # Unsolved writes never touch the puzzle's own sheet: in compact layout
+    # update_solution writes the status cell, which would overwrite "Unsolved".
+    gsheet.update_solution.assert_not_awaited()
     svc.refresh_targets.assert_awaited_once()
     assert [a.answer for a in p.answers] == ["A"]
     assert p.expected_answers == 3
@@ -221,3 +223,37 @@ async def test_add_records_created_by_on_every_path():
         await svc.add_solution(None, hunt, p3, "lime", by="Ann")
         assert [(a.answer, a.created_by) for a in p3.answers] == [("LIME", "Ann")]
         assert p3.solved is False
+
+
+@pytest.mark.asyncio
+async def test_partial_staying_unsolved_does_not_write_sheet():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    p = make_puzzle(solved=False, solution=None)
+    with _db() as pdb:
+        await svc.add_partial(None, make_hunt(), p, "fig")
+        pdb.commit.assert_called()
+    assert p.solved is False
+    gsheet.update_solution.assert_not_awaited()
+    gsheet.move_puzzle_to_solved_sheet.assert_not_awaited()
+    svc.refresh_targets.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("texts,solved,expected,new_count", [
+    (["A", "B"], True, 2, 1),      # lowering on a solved puzzle stays solved
+    (["A"], False, 3, 4),          # raising on an unsolved puzzle stays unsolved
+])
+async def test_count_change_without_transition_skips_sheet_work(texts, solved, expected, new_count):
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    p = _with_answers(texts, solved=solved, expected=expected)
+    with _db() as pdb:
+        await svc.set_expected_answers(None, make_hunt(), p, new_count, confirmed=True)
+        pdb.commit.assert_called()
+    assert p.solved is solved
+    assert p.expected_answers == new_count
+    svc.refresh_targets.assert_not_awaited()
+    gsheet.update_solution.assert_not_awaited()
+    gsheet.move_puzzle_to_solved_sheet.assert_not_awaited()
+    gsheet.restore_puzzle_from_solved_sheet.assert_not_awaited()

@@ -2535,13 +2535,20 @@ class PuzzleService:
             if puzzle.solved and kind in ("added", "changed"):
                 puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
             PuzzleJsonDb.commit(puzzle)
-            if puzzle.solved and puzzle.solution != old_solution:
+            if puzzle.solution == old_solution:
+                # Nothing a sheet shows changed (e.g. a count change on the
+                # same side of the line): spare the Sheets quota.
+                return
+            if puzzle.solved:
                 await self._announce_to_fed(guild, puzzle, kind, old_solution, puzzle.solution)
             tag_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
             failed_group_ids = await self.refresh_targets(hunt, tag_groups)
             failed_puzzle_ids = []
             gsheet_cog = self._gsheet_cog(hunt)
-            if gsheet_cog is not None:
+            # Only a solved puzzle's own sheet shows its answers. In compact
+            # layout update_solution writes the status cell, so on an unsolved
+            # puzzle it would overwrite "Unsolved" (partials never wrote it).
+            if gsheet_cog is not None and puzzle.solved:
                 # Failure isolation (same reasoning as solve()'s archive call):
                 # the answer write is already committed, so a Sheets failure
                 # here must not swallow the metas already collected above, nor
