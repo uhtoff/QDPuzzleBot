@@ -119,3 +119,15 @@ def test_repair_is_rerunnable():
     finally:
         _delete(pid)
         _delete(pid2)
+
+
+def test_repair_clears_rows_beside_empty_solution():
+    _check(
+        [], 2, 0,
+        solution="", solved=0, status="unsolved", expected=2, confirmed=0, answers=["FIG"],
+    )
+    _check([], 0, 1, solution="✅", solved=1, status="solved", expected=1, answers=["X"])
+
+
+def test_repair_solved_no_rows_default_count_becomes_zero():
+    _check([], 0, 1, solution="", solved=1, status="solved", expected=1)

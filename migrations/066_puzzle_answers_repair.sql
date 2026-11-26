@@ -4,6 +4,7 @@
 -- lowercase rows, counts that disagree with the rows) before readers rely on it.
 --
 -- Safe to re-run: every statement only touches rows that are inconsistent.
+-- Rows beside an empty or tick-only solution are cleared on purpose: the solution string wins, as in stage 1.
 --
 -- PRE-FLIGHT (run in EVERY environment; note the count, these are the puzzles step 2 rebuilds):
 --   SELECT COUNT(*) FROM puzzles p JOIN (SELECT puzzle_id,
