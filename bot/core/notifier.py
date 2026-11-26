@@ -324,7 +324,7 @@ def build_feeder_announcement(puzzle, kind, old, new, *, answer=None) -> str:
             return f"➕ {who} has another answer: `{added}` (now `{new}`)"
         from bot.core.answers import answer_progress
         progress = answer_progress(puzzle)
-        return f"🧩 {who} has a partial answer: `{added}`" + (f" ({progress})" if progress else "")
+        return f"🧩 {who} is partially solved: `{added}`" + (f" ({progress})" if progress else "")
     if kind == "changed":
         return f"✏️ {who} answer changed: `{old}` → `{new}`"
     if kind in ("removed", "removed_reopened"):

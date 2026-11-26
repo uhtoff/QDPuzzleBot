@@ -237,10 +237,10 @@ def test_announcement_wording_partial():
     p.answers = [AnswerData(id=1, answer="APP", position=1), AnswerData(id=2, answer="LE", position=2)]
     p.expected_answers, p.expected_answers_confirmed = 3, True
     assert build_feeder_announcement(p, "partial", "APP", "APP/LE") == \
-        "🧩 <#111> has a partial answer: `LE` (2 of 3)"
+        "🧩 <#111> is partially solved: `LE` (2 of 3)"
     q = make_puzzle(id=2, name="Feeder", channel_id=111)     # no progress to show
     assert build_feeder_announcement(q, "partial", "", "APP") == \
-        "🧩 <#111> has a partial answer: `APP`"
+        "🧩 <#111> is partially solved: `APP`"
 
 
 def test_announcement_wording_removed():
@@ -359,7 +359,7 @@ def test_announcement_wording_uses_the_answer_given():
         "➖ <#111> answer taken back: `AC/DC` (now `AC`) — reopened"
     q = make_puzzle(id=2, name="Feeder", channel_id=111)
     assert build_feeder_announcement(q, "partial", "N", "N/N/A", answer="N/A") == \
-        "🧩 <#111> has a partial answer: `N/A`"
+        "🧩 <#111> is partially solved: `N/A`"
 
 
 @pytest.mark.asyncio
