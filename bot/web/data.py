@@ -421,6 +421,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "EXISTS(SELECT 1 FROM tag_group mt WHERE mt.target_puzzle_id = puzzles.id) AS is_target, "
         "puzzles.status, puzzles.solved, puzzles.on_solved_sheet, puzzles.solution, "
         "puzzles.priority, puzzles.puzzle_type, puzzles.notes, "
+        "puzzles.expected_answers, puzzles.expected_answers_confirmed, "
         "puzzles.start_time, puzzles.solve_time, puzzles.solved_by, puzzles.voice_channel_id, "
         "tag_group.id AS tag_group_id, tag_group.name AS tag_group_name, "
         "tag_group.target_puzzle_id AS tag_group_target_puzzle_id, tag_group.group_code AS tag_group_group_code, "
@@ -464,6 +465,9 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                 "solved": bool(row["solved"]),
                 "on_solved_sheet": bool(row["on_solved_sheet"]),
                 "solution": row["solution"],
+                "answers": [],
+                "expected_answers": row.get("expected_answers", 1),
+                "expected_answers_confirmed": bool(row.get("expected_answers_confirmed", 1)),
                 "priority": row["priority"],
                 "puzzle_type": row["puzzle_type"],
                 "notes": _load_notes(row["notes"]),
@@ -522,24 +526,44 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
     mini_rows = await fetch_all(
         "SELECT id, name, solved, solution, channel_id, parent_puzzle_id, "
         "(SELECT GROUP_CONCAT(pi.media_id) FROM puzzle_images pi "
-        " WHERE pi.puzzle_id = puzzles.id) AS image_media_ids "
+        " WHERE pi.puzzle_id = puzzles.id) AS image_media_ids, "
+        "expected_answers, expected_answers_confirmed "
         "FROM puzzles WHERE hunt_id = %s AND parent_puzzle_id IS NOT NULL "
         "ORDER BY id ASC",
         (hunt_id,),
     )
+    minis_by_id = {}
     for m in mini_rows:
         parent = puzzles.get(m["parent_puzzle_id"])
         if parent is not None:
-            parent["mini_puzzles"].append({
+            mini = {
                 "id": m["id"],
                 "name": m["name"],
                 "solved": bool(m["solved"]),
                 "solution": m["solution"],
+                "answers": [],
+                "expected_answers": m.get("expected_answers", 1),
+                "expected_answers_confirmed": bool(m.get("expected_answers_confirmed", 1)),
                 "channel_id": str(m["channel_id"]) if m["channel_id"] else None,
                 # A mini isn't on the board, so its own images reach it only
                 # here: the board checks an image-only link against them.
                 "image_media_ids": _id_list(m.get("image_media_ids")),
-            })
+            }
+            parent["mini_puzzles"].append(mini)
+            minis_by_id[m["id"]] = mini
+
+    # Every answer of the hunt, in position order, for top-level puzzles and minis.
+    answer_rows = await fetch_all(
+        "SELECT a.id, a.puzzle_id, a.answer, a.position "
+        "FROM puzzle_answers a JOIN puzzles p ON p.id = a.puzzle_id "
+        "WHERE p.hunt_id = %s ORDER BY a.puzzle_id, a.position, a.id",
+        (hunt_id,),
+    )
+    for a in answer_rows:
+        owner = puzzles.get(a["puzzle_id"]) or minis_by_id.get(a["puzzle_id"])
+        if owner is not None:
+            owner["answers"].append(
+                {"id": a["id"], "answer": a["answer"], "position": a["position"]})
 
     # Puzzle-keyed (minimeta) rollups — excluded from get_rollups_by_tag_group since
     # they are not group badges. Attach stale/error directly to each minimeta puzzle.

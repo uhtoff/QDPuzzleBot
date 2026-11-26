@@ -35,3 +35,14 @@ describe("friendlyError voice slugs", () => {
     expect(friendlyError({ error: "archived" }, 409)).toMatch(/archived/);
   });
 });
+
+describe("friendlyError answers slugs", () => {
+  it("names the shortfall for answers_short", () => {
+    expect(friendlyError({ error: "answers_short", have: 1, expected: 3 }, 409)).toMatch(/1 of 3/);
+  });
+  it("has copy for the other answer slugs", () => {
+    for (const slug of ["bad_count", "bad_answer", "answer_not_found"]) {
+      expect(friendlyError({ error: slug }, 400)).not.toBe(slug);
+    }
+  });
+});

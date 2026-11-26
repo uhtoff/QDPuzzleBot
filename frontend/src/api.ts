@@ -76,7 +76,7 @@ async function apiUpload<T>(path: string, form: FormData): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string }, status: number): string {
+export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string; have?: number; expected?: number }, status: number): string {
   switch (d.error) {
     case "archived":
       return "This hunt is archived (read-only).";
@@ -181,6 +181,16 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Enter a team role name.";
     case "google_oauth_not_configured":
       return "Google account linking is not configured on this server.";
+    case "answers_short":
+      return d.have != null && d.expected != null
+        ? `Only ${d.have} of ${d.expected} answers so far — add the rest, or solve anyway.`
+        : "Fewer answers than expected so far — add the rest, or solve anyway.";
+    case "bad_count":
+      return "The number of answers must be between 1 and 50.";
+    case "bad_answer":
+      return "Enter the answer text.";
+    case "answer_not_found":
+      return "That answer no longer exists — refresh and try again.";
     default:
       return d.error || `${status}`;
   }

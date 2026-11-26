@@ -25,6 +25,7 @@ def web():
     cog.service.add_solution = AsyncMock()
     cog.web_post_solved_embed = AsyncMock()
     cog.web_post_solution_update_embed = AsyncMock()
+    cog.web_present_answer_write = AsyncMock()
     cog.service.refresh_unassigned_safe = AsyncMock()
 
     app = make_web_app("actions", cog=cog)
@@ -79,19 +80,19 @@ async def test_change_on_unsolved_puzzle_falls_back_to_solve(web):
     assert resp.status_code == 200
     web.cog.service.solve.assert_awaited_once()
     web.cog.service.change_solution.assert_not_awaited()
-    web.cog.web_post_solved_embed.assert_awaited_once()
+    web.cog.web_present_answer_write.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_add_on_unsolved_puzzle_falls_back_to_partial(web):
+async def test_add_on_unsolved_puzzle_adds_the_answer(web):
     web.pdb.get_by_attr.return_value = make_puzzle(id=9, solved=False, solution=None)
 
     resp = await web.client.post("/api/puzzles/9/solve", json={"solution": "GREY", "mode": "add"})
 
     assert resp.status_code == 200
-    web.cog.service.add_partial.assert_awaited_once()
-    web.cog.service.add_solution.assert_not_awaited()
-    web.cog.web_post_solution_update_embed.assert_awaited_once()
+    web.cog.service.add_solution.assert_awaited_once()
+    web.cog.service.add_partial.assert_not_awaited()
+    web.cog.web_present_answer_write.assert_awaited_once()
 
 
 @pytest.mark.asyncio

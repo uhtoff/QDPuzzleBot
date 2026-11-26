@@ -1370,7 +1370,8 @@ class Puzzles(commands.Cog):
 
     async def web_post_solution_update_embed(self, guild, hunt, puzzle, mode):
         """Best-effort dashboard-side presentation after service.add_partial/
-        change_solution/add_solution (mode in "partial"/"change"/"add"): post the
+        change_solution/add_solution and the answer-count/edit/remove routes
+        (mode in "partial"/"change"/"add"/"answers"/"removed"): post the
         mode-appropriate embed in the puzzle channel, mirroring the bang
         !partial/!change_solution/!add_solution messages, and refresh the pinned
         info. Never raises. Unlike web_post_solved_embed/web_post_unsolved, these
@@ -1382,8 +1383,17 @@ class Puzzles(commands.Cog):
             guild_data = GuildSettingsDb.get(guild.id)
             emoji = guild_data.discord_bot_emoji if guild_data else ""
             from bot.core.notifier import build_solution_update_embed
+            text = puzzle.solution
+            if mode == "answers":
+                # The count SET, not the answers recorded; keep a guess's "?".
+                count = puzzle.expected_answers
+                mark = "" if puzzle.expected_answers_confirmed else "?"
+                text = answer_progress(puzzle) or (
+                    f"{count} answer{mark}" if count == 1 else f"{count} answers{mark}")
+            elif mode == "removed":
+                text = puzzle.solution or "(none)"
             embed = build_solution_update_embed(
-                mode, emoji, puzzle.solution, "Updated from the dashboard.")
+                mode, emoji, text, "Updated from the dashboard.")
             try:
                 await channel.send(embed=embed)
             except Exception:
@@ -1412,12 +1422,55 @@ class Puzzles(commands.Cog):
                 await channel.send(embed=embed)
             except Exception:
                 logger.exception("web_post_unsolved: failed to post unsolved message")
+        await self._web_move_unsolved(guild, channel, "web_post_unsolved")
+        await self.web_refresh_info(guild, hunt, puzzle)
+
+    async def _web_move_unsolved(self, guild, channel, caller):
+        """Best-effort move of a channel back to the unsolved section (threads
+        and uncategorised channels stay put). Never raises."""
         if channel is not None and not isinstance(channel, discord.Thread) and channel.category is not None:
             try:
                 await self._apply_unsolved_move(guild, channel)
             except Exception:
-                logger.exception("web_post_unsolved: failed to reposition channel")
+                logger.exception("%s: failed to reposition channel", caller)
+
+    async def web_post_reopened(self, guild, hunt, puzzle):
+        """Best-effort dashboard-side presentation of an answer write that took a
+        solved puzzle back below its count: the "reopened" embed, the channel
+        moved back to unsolved, and the pin refreshed. Never raises."""
+        channel = guild.get_channel_or_thread(puzzle.channel_id) if (guild and puzzle.channel_id) else None
+        if channel is not None:
+            guild_data = GuildSettingsDb.get(guild.id)
+            emoji = guild_data.discord_bot_emoji if guild_data else ""
+            from bot.core.notifier import build_solution_update_embed
+            n = len(puzzle.answers or [])
+            progress = answer_progress(puzzle) or f"{n} of {puzzle.expected_answers}"
+            embed = build_solution_update_embed(
+                "reopened", emoji, progress,
+                "Updated from the dashboard. Restoring the sheets…")
+            try:
+                await channel.send(embed=embed)
+            except Exception:
+                logger.exception("web_post_reopened: failed to post reopened message")
+        await self._web_move_unsolved(guild, channel, "web_post_reopened")
         await self.web_refresh_info(guild, hunt, puzzle)
+
+    async def web_present_answer_write(self, guild, hunt, puzzle, *, was_solved, mode, prev_solution=""):
+        """Present any dashboard answer write by where it left the puzzle
+        (`was_solved` captured before the service call, `puzzle.solved` read
+        after): entering solved -> the solved embed + move; leaving solved -> the
+        "reopened" embed + move back; otherwise the `mode` update embed. Never
+        raises, like the web_post_* helpers it dispatches to. `prev_solution` is
+        the text before the write, for callers that want it."""
+        try:
+            if puzzle.solved and not was_solved:
+                await self.web_post_solved_embed(guild, hunt, puzzle)
+            elif was_solved and not puzzle.solved:
+                await self.web_post_reopened(guild, hunt, puzzle)
+            else:
+                await self.web_post_solution_update_embed(guild, hunt, puzzle, mode)
+        except Exception:
+            logger.exception("web_present_answer_write failed for puzzle %s", puzzle.id)
 
     def _tag_group_for_channel(self, channel):
         """Resolve the tag_group owning a channel's category — primary category

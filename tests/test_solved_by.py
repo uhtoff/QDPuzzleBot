@@ -58,7 +58,7 @@ async def test_bang_solve_passes_the_authors_display_name():
 async def test_web_solve_passes_the_users_display_name():
     cog = MagicMock()
     cog.service.solve = AsyncMock()
-    cog.web_post_solved_embed = AsyncMock()
+    cog.web_present_answer_write = AsyncMock()
     cog.service.refresh_unassigned_safe = AsyncMock()
     app = make_web_app("actions", cog=cog)
     pdb = MagicMock()
