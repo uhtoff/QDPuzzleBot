@@ -1773,14 +1773,18 @@ class PuzzleService:
                     stack.append(child)        # this feeder is a meta — descend into its feeders
         return puzzles
 
-    async def _announce_to_fed(self, guild, puzzle, kind, old, new):
+    async def _announce_to_fed(self, guild, puzzle, kind, old, new, *, answer=None):
         """Announce an answer change in the channel of every puzzle `puzzle` feeds
         (a mini's minimeta included; informs-only links stay quiet). Best-effort:
-        the answer change is already committed, so a failure here is only logged."""
+        the answer change is already committed, so a failure here is only logged.
+        `answer` is the one answer added or taken back, passed on only when
+        known (a '/' can be part of an answer, so the strings can't say)."""
         try:
             targets = feeds_targets(puzzle)
             if targets:
-                await self.notifier.feeder_answer_changed(guild, puzzle, targets, kind, old, new)
+                extra = {"answer": answer} if answer is not None else {}
+                await self.notifier.feeder_answer_changed(guild, puzzle, targets, kind, old, new,
+                                                          **extra)
         except Exception:
             logger.exception("Failed to announce %s answer change for puzzle %s", kind, puzzle.id)
 
@@ -1993,14 +1997,15 @@ class PuzzleService:
 
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
         puzzle.status = "solved"
-        record_solve(puzzle, solution, by=solved_by)
+        added = record_solve(puzzle, solution, by=solved_by)
         puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
         puzzle.solved_by = solved_by
         PuzzleJsonDb.commit(puzzle)
         if not was_solved:
             await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution)
         elif puzzle.solution != old_solution:
-            await self._announce_to_fed(guild, puzzle, "added", old_solution, puzzle.solution)
+            await self._announce_to_fed(guild, puzzle, "added", old_solution, puzzle.solution,
+                                        answer=added)
 
         failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
 
@@ -2515,7 +2520,8 @@ class PuzzleService:
         )
 
     async def _finish_answer_write(self, guild, hunt, puzzle, *, was_solved: bool,
-                                   old_solution: str, kind: str, by: str | None) -> None:
+                                   old_solution: str, kind: str, by: str | None,
+                                   answer: str | None = None) -> None:
         """The shared tail of every answer write, after its record_* call (which
         set solved/status). Entering solved runs the full solve side effects,
         leaving solved the full unsolve ones (answers kept); otherwise the metas
@@ -2525,7 +2531,8 @@ class PuzzleService:
         puzzle); only "added"/"changed" restamp solve_time on a solved one. "count"
         announces nothing without a transition. Leaving solved announces
         "removed_reopened" for a take-back, else "reopened", answers kept. Raises
-        SheetRefreshError last, once every side effect has run."""
+        SheetRefreshError last, once every side effect has run. `answer` is the
+        answer added or taken back, for the announcement."""
         if puzzle.solved and not was_solved:
             puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
             puzzle.solved_by = by
@@ -2540,7 +2547,7 @@ class PuzzleService:
             async def _announce():
                 reopen_kind = "removed_reopened" if kind == "removed" else "reopened"
                 await self._announce_to_fed(guild, puzzle, reopen_kind, old_solution,
-                                            puzzle.solution or "")
+                                            puzzle.solution or "", answer=answer)
 
             # No commit first: _leave_solved commits after the sheet restore,
             # which rewrites the page ids.
@@ -2568,7 +2575,7 @@ class PuzzleService:
             if kind in ("added", "changed", "removed"):
                 announce_kind = "partial" if kind == "added" and not puzzle.solved else kind
                 await self._announce_to_fed(guild, puzzle, announce_kind, old_solution,
-                                            puzzle.solution or "")
+                                            puzzle.solution or "", answer=answer)
             tag_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
             failed_group_ids = await self.refresh_targets(hunt, tag_groups)
             failed_puzzle_ids = []
@@ -2596,15 +2603,17 @@ class PuzzleService:
         count, which solves the puzzle through the full solve tail."""
         solution = solution.strip().upper()
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        record_partial(puzzle, solution, by=by)
+        added = record_partial(puzzle, solution, by=by)
         await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="added", by=by)
+                                        old_solution=old_solution, kind="added", by=by,
+                                        answer=added)
 
     @pushes_board()
     async def change_solution(self, guild, hunt, puzzle, solution, *, by=None):
-        """Replace the whole answer list (ids kept by position). On a solved
-        puzzle the count follows the new list; on an unsolved one the count is
-        kept and the puzzle solves if the list meets it."""
+        """Replace a one-answer puzzle's answer (one entry, one answer; a '/' is
+        part of it), keeping its id. ValueError before any write when the
+        puzzle has several answers. On a solved puzzle the count follows; on an
+        unsolved one the count is kept and the puzzle solves if it is met."""
         solution = solution.strip().upper()
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
         record_change(puzzle, solution, by=by)
@@ -2618,9 +2627,10 @@ class PuzzleService:
         (a fresh puzzle's count is 1)."""
         solution = solution.strip().upper()
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        record_add(puzzle, solution, by=by)
+        added = record_add(puzzle, solution, by=by)
         await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="added", by=by)
+                                        old_solution=old_solution, kind="added", by=by,
+                                        answer=added)
 
     @pushes_board()
     async def set_expected_answers(self, guild, hunt, puzzle, count: int, *, confirmed: bool, by=None):
@@ -2642,14 +2652,15 @@ class PuzzleService:
         """Remove one answer by id; the count never changes, so a solved puzzle
         drops below it and reopens. LookupError (unknown id) before any commit."""
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        record_remove(puzzle, answer_id)
+        taken = record_remove(puzzle, answer_id)
         await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="removed", by=None)
+                                        old_solution=old_solution, kind="removed", by=None,
+                                        answer=taken)
 
     @pushes_board()
     async def edit_answer(self, guild, hunt, puzzle, answer_id: int, text: str):
         """Replace one answer's text by id. LookupError (unknown id) or
-        ValueError (not exactly one answer) before any commit."""
+        ValueError (empty text) before any commit. A '/' is part of the answer."""
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
         record_edit(puzzle, answer_id, text)
         await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,

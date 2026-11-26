@@ -42,5 +42,5 @@ class WebNotifier(Notifier):
         return None
 
     async def feeder_answer_changed(self, guild=None, puzzle=None, targets=None,
-                                    kind=None, old=None, new=None) -> None:
+                                    kind=None, old=None, new=None, *, answer=None) -> None:
         return None

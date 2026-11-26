@@ -58,6 +58,26 @@ class TestChangeOrAddSolutionImpl:
         cog.info.assert_awaited_once_with(ctx, update=True)
 
     @pytest.mark.asyncio
+    async def test_change_mode_on_several_answers_explains_and_writes_nothing(self):
+        """One entry, one answer: !change_solution replaces a one-answer
+        puzzle's answer; with several it says how to fix one instead."""
+        from bot.store.answer_data import AnswerData
+        puzzle = make_puzzle(id=1, solved=True, solution="A/B", status="solved")
+        puzzle.answers = [AnswerData(id=1, answer="A", position=1),
+                          AnswerData(id=2, answer="B", position=2)]
+        puzzle.expected_answers = 2
+        cog = _wire_for_embed(make_cog(puzzle=puzzle))
+        cog.service.change_solution = AsyncMock()
+        ctx = make_ctx()
+
+        await cog._change_or_add_solution_impl(ctx, "c", mode="change")
+
+        cog.service.change_solution.assert_not_awaited()
+        ctx.send.assert_awaited_once_with(
+            ":x: This puzzle has 2 answers — take one back with `!remove_answer` and add "
+            "the right one with `!add_answer`, or edit it on the dashboard.")
+
+    @pytest.mark.asyncio
     async def test_change_mode_falls_back_to_solve_impl_when_unsolved(self):
         puzzle = make_puzzle(id=1, solved=False)
         cog = _wire_for_embed(make_cog(puzzle=puzzle))

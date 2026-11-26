@@ -41,7 +41,7 @@ from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb
 from bot.web import team_access
 from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids,
                             group_lock, hunt_create_lock, hunt_sheet_lock)
-from bot.core.answers import AnswerCountShort, would_reopen_on_remove
+from bot.core.answers import AnswerCountShort, answer_count, would_reopen_on_remove
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_tiling import run_bounded_image_work, schedule_tiling
@@ -562,6 +562,10 @@ async def solve_puzzle(puzzle_id):
             return jsonify({"error": "already_solved"}), 400
         if mode == "change" and not puzzle.solved:
             mode = "full"
+        # One entry, one answer: a change replaces a one-answer puzzle's
+        # answer; with several, the dashboard edits one by id instead.
+        if mode == "change" and answer_count(puzzle) > 1:
+            return jsonify({"error": "change_needs_one"}), 400
 
         # Empty-solution guards (mirrors cog's guards per mode).
         if mode == "full" and not solution and not puzzle.solution:
@@ -733,7 +737,7 @@ async def remove_puzzle_answer(puzzle_id, answer_id):
         text = next((a.answer for a in (puzzle.answers or []) if a.id == answer_id), None)
         if text is None:
             return None
-        have = len(puzzle.answers or []) - 1
+        have = answer_count(puzzle) - 1
         return jsonify({"error": "would_reopen", "answer": text,
                         "have": have, "expected": puzzle.expected_answers}), 409
 

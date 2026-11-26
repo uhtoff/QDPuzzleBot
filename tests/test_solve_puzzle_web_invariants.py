@@ -104,3 +104,22 @@ async def test_change_on_solved_puzzle_still_calls_change(web):
     assert resp.status_code == 200
     web.cog.service.change_solution.assert_awaited_once()
     web.cog.service.solve.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_change_on_several_answers_is_refused(web):
+    """One entry, one answer: a change replaces a one-answer puzzle's answer;
+    with several the dashboard edits one by id instead."""
+    from bot.store.answer_data import AnswerData
+    puzzle = make_puzzle(id=9, solved=True, solution="A/B", status="solved")
+    puzzle.answers = [AnswerData(id=1, answer="A", position=1),
+                      AnswerData(id=2, answer="B", position=2)]
+    puzzle.expected_answers = 2
+    web.pdb.get_by_attr.return_value = puzzle
+
+    resp = await web.client.post("/api/puzzles/9/solve", json={"solution": "C", "mode": "change"})
+
+    assert resp.status_code == 400
+    assert (await resp.get_json())["error"] == "change_needs_one"
+    web.cog.service.change_solution.assert_not_awaited()
+    web.cog.web_present_answer_write.assert_not_awaited()

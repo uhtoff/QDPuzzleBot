@@ -56,14 +56,17 @@ class Notifier(abc.ABC):
         """Notify that the board state has changed for this hunt (Phase B)."""
 
     @abc.abstractmethod
-    async def feeder_answer_changed(self, guild, puzzle, targets, kind, old, new) -> None:
+    async def feeder_answer_changed(self, guild, puzzle, targets, kind, old, new, *,
+                                    answer: "Optional[str]" = None) -> None:
         """Announce `puzzle`'s answer change in each of `targets` (the puzzles it
         feeds). `kind` is one of "solved", "added" (another answer on a solved
         puzzle), "partial" (an answer on an unsolved one), "changed", "removed",
         "removed_reopened" (a take-back that reopened it), "reopened" (the count
         rose above its answers), "unsolved" or "cleared" (an unsolved puzzle's
         partial answers wiped); `old` and `new` are the full solution strings
-        before and after."""
+        before and after. `answer` is the one answer added or taken back (for
+        "added", "partial", "removed", "removed_reopened"): a '/' can be part of
+        an answer, so it is never worked out by splitting the strings."""
 
 
 # ------------------------------------------------------------------ null
@@ -83,7 +86,7 @@ class NullNotifier(Notifier):
         return None
 
     async def feeder_answer_changed(self, guild=None, puzzle=None, targets=None,
-                                    kind=None, old=None, new=None) -> None:
+                                    kind=None, old=None, new=None, *, answer=None) -> None:
         return None
 
 
@@ -100,13 +103,14 @@ class DiscordNotifier(Notifier):
     async def board_changed(self, hunt=None) -> None:
         return None
 
-    async def feeder_answer_changed(self, guild, puzzle, targets, kind, old, new) -> None:
+    async def feeder_answer_changed(self, guild, puzzle, targets, kind, old, new, *,
+                                    answer=None) -> None:
         """Post one plain line, with no pings, in each target's channel. Each send
         is best-effort: one missing channel or failed send skips only that target."""
         if guild is None:
             return
         import discord
-        text = build_feeder_announcement(puzzle, kind, old, new)
+        text = build_feeder_announcement(puzzle, kind, old, new, answer=answer)
         for target in targets:
             channel = guild.get_channel_or_thread(target.channel_id) if target.channel_id else None
             if channel is None:
@@ -296,21 +300,26 @@ class CompositeNotifier(Notifier):
         for n in self._notifiers:
             await n.board_changed(hunt)
 
-    async def feeder_answer_changed(self, guild, puzzle, targets, kind, old, new) -> None:
+    async def feeder_answer_changed(self, guild, puzzle, targets, kind, old, new, *,
+                                    answer=None) -> None:
         for n in self._notifiers:
-            await n.feeder_answer_changed(guild, puzzle, targets, kind, old, new)
+            await n.feeder_answer_changed(guild, puzzle, targets, kind, old, new, answer=answer)
 
 
 # ------------------------------------------------------------------ helpers
-def build_feeder_announcement(puzzle, kind, old, new) -> str:
+def build_feeder_announcement(puzzle, kind, old, new, *, answer=None) -> str:
     """The one-line feeder announcement posted in each meta it feeds. The feeder
     is a channel link (a mini's thread links too), or its bold name if it has no
-    channel."""
+    channel. `answer` names the answer added or taken back; the string
+    arithmetic on `old`/`new` is only a fallback when it is not given."""
     who = f"<#{puzzle.channel_id}>" if puzzle.channel_id else f"**{puzzle.name}**"
     if kind == "solved":
         return f"✅ {who} solved: `{new}`"
     if kind in ("added", "partial"):
-        added = new[len(old) + 1:] if old and new.startswith(old + "/") else new
+        if answer is not None:
+            added = answer
+        else:
+            added = new[len(old) + 1:] if old and new.startswith(old + "/") else new
         if kind == "added":
             return f"➕ {who} has another answer: `{added}` (now `{new}`)"
         from bot.core.answers import answer_progress
@@ -319,8 +328,11 @@ def build_feeder_announcement(puzzle, kind, old, new) -> str:
     if kind == "changed":
         return f"✏️ {who} answer changed: `{old}` → `{new}`"
     if kind in ("removed", "removed_reopened"):
-        kept = (new or "").split("/")
-        taken = "/".join(f for f in (old or "").split("/") if f not in kept) or old
+        if answer is not None:
+            taken = answer
+        else:
+            kept = (new or "").split("/")
+            taken = "/".join(f for f in (old or "").split("/") if f not in kept) or old
         text = f"➖ {who} answer taken back: `{taken}`" + (f" (now `{new}`)" if new else "")
         return text + " — reopened" if kind == "removed_reopened" else text
     if kind == "reopened":

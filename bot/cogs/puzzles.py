@@ -51,7 +51,7 @@ from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES
 from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.answers import (
-    AnswerCountShort, answer_progress, find_answer, is_declared, parse_expected, split_answers,
+    AnswerCountShort, answer_count, answer_progress, find_answer, is_declared, parse_expected,
     would_reopen_on_remove,
 )
 
@@ -4374,6 +4374,12 @@ class Puzzles(commands.Cog):
         elif not puzzle.solved and mode == "change":
             await self._solve_impl(ctx, *answer.split())
             return
+        elif mode == "change" and answer_count(puzzle) > 1:
+            # One entry, one answer: a change replaces a one-answer puzzle's answer.
+            await ctx.send(f":x: This puzzle has {answer_count(puzzle)} answers — take one back "
+                           "with `!remove_answer` and add the right one with `!add_answer`, "
+                           "or edit it on the dashboard.")
+            return
 
         solution = self._normalize_solution(answer.split())
 
@@ -4405,8 +4411,9 @@ class Puzzles(commands.Cog):
 
         Usage: `!change_solution answer`
         Example: `!change_solution BLUE WHALE`
-        Replaces the whole list: `!change_solution APPLE/KIWI` for several
-        answers. If the puzzle wasn't solved yet it solves it. Run in the
+        For a puzzle with one answer; a `/` is part of the answer. With several
+        answers, take one back with `!remove_answer` and add the right one with
+        `!add_answer`. If the puzzle wasn't solved yet it solves it. Run in the
         puzzle's channel. Aliases: `!update_solution`, `!update_answer`."""
         await self._change_or_add_solution_impl(ctx, answer, mode="change")
 
@@ -4496,7 +4503,7 @@ class Puzzles(commands.Cog):
             return
 
         if would_reopen_on_remove(puzzle):
-            have = len(puzzle.answers or split_answers(puzzle.solution)) - 1
+            have = answer_count(puzzle) - 1
             view = ConfirmView(ctx.author.id, confirm_label="Take back and reopen")
             view.message = await ctx.send(
                 f"Taking back `{target.answer}` leaves {have} of {puzzle.expected_answers} "

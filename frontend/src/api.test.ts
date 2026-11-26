@@ -41,7 +41,7 @@ describe("friendlyError answers slugs", () => {
     expect(friendlyError({ error: "answers_short", have: 1, expected: 3 }, 409)).toMatch(/1 of 3/);
   });
   it("has copy for the other answer slugs", () => {
-    for (const slug of ["bad_count", "bad_answer", "answer_not_found"]) {
+    for (const slug of ["bad_count", "bad_answer", "answer_not_found", "change_needs_one"]) {
       expect(friendlyError({ error: slug }, 400)).not.toBe(slug);
     }
   });

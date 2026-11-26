@@ -191,6 +191,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Enter the answer text.";
     case "answer_not_found":
       return "That answer no longer exists — refresh and try again.";
+    case "change_needs_one":
+      return "This puzzle has several answers — edit or take back one of them instead.";
     case "would_reopen":
       return d.answer != null && d.have != null && d.expected != null
         ? `Taking back \`${d.answer}\` leaves ${d.have} of ${d.expected} answers, so this puzzle reopens: its channel and sheet go back to unsolved.`

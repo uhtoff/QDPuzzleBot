@@ -4,6 +4,11 @@ Keeps ``puzzle.solution`` (the derived display string), ``solved`` and the
 expected-answer count consistent with each other. Pure: no DB, Discord or sheets
 calls, and it never commits. Callers persist ``puzzle.answers`` when
 ``puzzle.answers_dirty`` is set.
+
+One entry, one answer (user decision, 2026-11-26): a '/' typed in an answer is
+part of it (``AC/DC``, ``1/2``, ``N/A``); several answers come only from
+separate entries. The rows are the truth: ``puzzle.solution`` is derived from
+them (joined with '/' in position order) and is never split back into answers.
 """
 import datetime
 import logging
@@ -45,16 +50,46 @@ def parse_expected(text: str) -> tuple[int, bool]:
     return count, confirmed
 
 
-def split_answers(text: Optional[str]) -> List[str]:
-    """Split on '/', strip, upper-case; drop empty fragments and the completion mark."""
+def normalize_answer(text: Optional[str]) -> str:
+    """One typed answer: stripped and upper-cased, never split ('' for empty)."""
+    return (text or "").strip().upper()
+
+
+# Stored solutions known to be ONE answer containing '/', by the HEX of their
+# exact UTF-8 bytes -- the same list as migrations 065/066 (live audit,
+# 2026-11-26: Spacewalk - meta and the five Ocarina 'Barrier' puzzles).
+_WHOLE_ANSWER_HEX = frozenset({
+    "282FE29795E383AEE29795292F",
+    "602F2F2F2F205C2F205C5C2F5C2F202F205C2F2F60",
+    "605C2F2F2F2F5C2F5C205C202F2F202F5C2F5C60",
+    "605C2F2F2F5C2F5C5C5C5C5C2F5C2F5C2F5C5C5C2F60",
+    "602F2F202F205C5C5C2F202F2060",
+    "602F2F5C5C2F5C2F5C2F5C5C5C5C60",
+})
+
+
+def _legacy_rows_from_solution(text: Optional[str]) -> List[str]:
+    """The backfill's (065) split rules, for a puzzle whose rows were never
+    loaded: split on '/', strip, upper-case, drop empty pieces and the
+    completion mark; a listed whole answer stays one. Never used on input."""
     if not text:
         return []
+    if text.encode("utf-8").hex().upper() in _WHOLE_ANSWER_HEX:
+        return [text.strip().upper()]
     out = []
     for frag in text.split("/"):
         frag = frag.strip().upper()
         if frag and frag != COMPLETE_MARK:
             out.append(frag)
     return out
+
+
+def answer_count(puzzle: PuzzleData) -> int:
+    """How many answers the puzzle has: its rows, or (never loaded) the legacy
+    rows its solution would build. Pure: mutates nothing."""
+    if puzzle.answers is not None:
+        return len(puzzle.answers)
+    return len(_legacy_rows_from_solution(puzzle.solution))
 
 
 def _new_row(text: str, position: int, by: Optional[str]) -> AnswerData:
@@ -84,21 +119,18 @@ def _replace_by_position(puzzle: PuzzleData, rows: List[AnswerData], texts: List
 
 
 def ensure_loaded(puzzle: PuzzleData) -> List[AnswerData]:
-    """Return puzzle.answers, never None. The solution string wins on drift."""
-    from_string = split_answers(puzzle.solution)
+    """Return puzzle.answers, never None. The rows win: the solution string is
+    re-derived from them on every write and never read back. Every store load
+    hydrates the rows, so answers None is an in-memory object only; its rows are
+    built from the solution by the backfill's rules, with a warning."""
     if puzzle.answers is None:
+        logger.warning("puzzle %s: answers were never loaded; built rows from solution %r",
+                       puzzle.id, puzzle.solution)
         fresh: List[AnswerData] = []
-        _replace_by_position(puzzle, fresh, from_string, None)
+        _replace_by_position(puzzle, fresh, _legacy_rows_from_solution(puzzle.solution), None)
         _heal_count(puzzle, fresh)
         return fresh
     rows = puzzle.answers
-    current = [a.answer.strip().upper() for a in sorted(rows, key=lambda r: r.position)]
-    if current != from_string:
-        logger.warning(
-            "puzzle %s: answers rows %r drifted from solution %r; the string wins",
-            puzzle.id, current, puzzle.solution,
-        )
-        _replace_by_position(puzzle, rows, from_string, None)
     _heal_count(puzzle, rows)
     return rows
 
@@ -128,11 +160,14 @@ def derive_solution(puzzle: PuzzleData) -> str:
     return ""
 
 
-def _append(rows: List[AnswerData], texts: List[str], by: Optional[str]) -> None:
-    next_pos = max((r.position for r in rows), default=0) + 1
-    for text in texts:
-        rows.append(_new_row(text, next_pos, by))
-        next_pos += 1
+def _append(rows: List[AnswerData], text: str, by: Optional[str]) -> Optional[str]:
+    """Append ONE normalised answer; nothing for empty text or the completion
+    mark. Returns the answer appended, or None."""
+    answer = normalize_answer(text)
+    if not answer or answer == COMPLETE_MARK:
+        return None
+    rows.append(_new_row(answer, max((r.position for r in rows), default=0) + 1, by))
+    return answer
 
 
 def sync_status(puzzle: PuzzleData, *, was_solved: bool) -> None:
@@ -156,9 +191,10 @@ def answer_progress(puzzle: PuzzleData) -> Optional[str]:
 
 def solve_shortfall(puzzle: PuzzleData, text: str) -> Optional[tuple[int, int]]:
     """(have_after, expected) when solving with text would fall short of a declared count."""
-    if not is_declared(puzzle) or text.strip() == COMPLETE_MARK:
+    typed = normalize_answer(text)
+    if not is_declared(puzzle) or typed == COMPLETE_MARK:
         return None
-    have = len(split_answers(puzzle.solution)) + len(split_answers(text))
+    have = answer_count(puzzle) + (1 if typed else 0)
     if have < puzzle.expected_answers:
         return have, puzzle.expected_answers
     return None
@@ -170,23 +206,27 @@ def _finish(puzzle: PuzzleData, was_solved: bool) -> None:
     sync_status(puzzle, was_solved=was_solved)
 
 
-def record_solve(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> None:
+def record_solve(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> Optional[str]:
+    """Returns the answer appended (one entry, one answer), or None."""
     was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
-    if text.strip() == COMPLETE_MARK and not rows:
+    added = None
+    if normalize_answer(text) == COMPLETE_MARK and not rows:
         puzzle.expected_answers = 0
     else:
-        _append(rows, split_answers(text), by)
+        added = _append(rows, text, by)
         puzzle.expected_answers = len(rows)
     puzzle.expected_answers_confirmed = True
     puzzle.solved = True
     _finish(puzzle, was_solved)
+    return added
 
 
-def record_partial(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> None:
+def record_partial(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> Optional[str]:
+    """Returns the answer appended, or None."""
     was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
-    _append(rows, split_answers(text), by)
+    added = _append(rows, text, by)
     if len(rows) >= puzzle.expected_answers:
         if is_declared(puzzle):
             puzzle.solved = True
@@ -197,23 +237,36 @@ def record_partial(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -
     else:
         puzzle.solved = False
     _finish(puzzle, was_solved)
+    return added
 
 
-def record_add(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> None:
+def record_add(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> Optional[str]:
+    """Returns the answer appended, or None."""
     was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
-    _append(rows, split_answers(text), by)
+    added = _append(rows, text, by)
     if was_solved:
         puzzle.expected_answers = len(rows)
     else:
         puzzle.solved = len(rows) >= puzzle.expected_answers
     _finish(puzzle, was_solved)
+    return added
 
 
 def record_change(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> None:
+    """Replace a puzzle's one answer (one entry, one answer): with no answers it
+    adds one, with one it replaces its text (id, position and created_* kept).
+    ValueError, before any change, for empty text or several answers -- those
+    take one back and add one, or edit it by id."""
+    answer = normalize_answer(text)
+    if not answer:
+        raise ValueError("a change must give an answer")
+    have = answer_count(puzzle)
+    if have > 1:
+        raise ValueError(f"this puzzle has {have} answers; change one by id")
     was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
-    _replace_by_position(puzzle, rows, split_answers(text), by)
+    _replace_by_position(puzzle, rows, [answer], by)
     if was_solved:
         puzzle.expected_answers = len(puzzle.answers or [])
     else:
@@ -239,7 +292,8 @@ def record_set_expected(puzzle: PuzzleData, count: int, *, confirmed: bool) -> N
     _finish(puzzle, was_solved)
 
 
-def record_remove(puzzle: PuzzleData, answer_id: int) -> None:
+def record_remove(puzzle: PuzzleData, answer_id: int) -> str:
+    """Returns the text of the answer taken back."""
     was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
     target = next((r for r in rows if r.id == answer_id), None)
@@ -248,27 +302,28 @@ def record_remove(puzzle: PuzzleData, answer_id: int) -> None:
     rows.remove(target)
     puzzle.solved = len(rows) >= puzzle.expected_answers
     _finish(puzzle, was_solved)
+    return target.answer
 
 
 def record_edit(puzzle: PuzzleData, answer_id: int, text: str) -> None:
-    texts = split_answers(text)
-    if len(texts) != 1:
-        raise ValueError("an edit must give exactly one answer")
+    answer = normalize_answer(text)
+    if not answer:
+        raise ValueError("an edit must give an answer")
     was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
     target = next((r for r in rows if r.id == answer_id), None)
     if target is None:
         raise LookupError(f"no answer with id {answer_id}")
-    target.answer = texts[0]
+    target.answer = answer
     _finish(puzzle, was_solved)
 
 
 def would_reopen_on_remove(puzzle: PuzzleData) -> bool:
     """Whether taking back one answer would drop a solved puzzle below its count
-    (the count never changes on a remove). Pure: counts the loaded rows, else the
-    solution string, and mutates nothing. A solved puzzle with no answers (the
-    completion mark) has nothing to take back, so False."""
-    have = len(puzzle.answers or split_answers(puzzle.solution))
+    (the count never changes on a remove). Pure: counts the rows (answer_count)
+    and mutates nothing. A solved puzzle with no answers (the completion mark)
+    has nothing to take back, so False."""
+    have = answer_count(puzzle)
     return bool(puzzle.solved and have > 0 and have - 1 < puzzle.expected_answers)
 
 
