@@ -163,11 +163,15 @@ deleting a puzzle or a round removes the deleted puzzles' voice channels at once
 
 ## Solving
 
+Each entry is one answer: a `/` you type is part of it (`!solve AC/DC` records the one
+answer `AC/DC`). For several answers enter each separately, e.g. `!partial AC` then
+`!solve DC`; they are shown joined with `/`.
+
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
 | `!solve` *(slash)* | `!s` | `answer` | unsolved puzzle | anyone | Mark fully solved, record the answer, move to solved section. If `!answers N` set a count this answer would fall short of, it warns first and offers *Solve with k answers* (the count drops to the answers in), *Just add the answer*, or *Cancel*. |
-| `!partial` *(slash)* | `!ps` | `partial answer` | unsolved puzzle | anyone | Record one answer of several (repeats append, joined with `/`). Solves the puzzle if it meets a count set with `!answers N`. |
-| `!change_solution` *(slash)* | `!update_solution`, `!update_answer` | `answer` | puzzle channel | anyone | Replace the recorded solution (solves if not yet solved). |
+| `!partial` *(slash)* | `!ps` | `partial answer` | unsolved puzzle | anyone | Record one answer of several; each `!partial` adds one more (shown joined with `/`). Solves the puzzle if it meets a count set with `!answers N`. |
+| `!change_solution` *(slash)* | `!update_solution`, `!update_answer` | `answer` | puzzle channel | anyone | Replace the answer of a puzzle that has one (solves if not yet solved). With several answers it refuses: take the wrong one back with `!remove_answer` and add the right one with `!add_answer`, or edit it on the dashboard. |
 | `!add_answer` *(slash)* | `!add_solution`, `!add_to_solution` | `answer` | puzzle channel | anyone | Add another answer. On a solved puzzle the count grows with it; on an unsolved one it adds the answer and solves when the expected count is reached (a fresh puzzle expects one). |
 | `!answers` *(slash)* | `!expected_answers` | `N` or `N?` | puzzle channel | anyone | Say how many answers the puzzle has (1–50; `N?` records a guess). Meeting the count solves it; raising it above the answers on a solved puzzle reopens it, answers kept. Refused for a mini. |
 | `!remove_answer` *(slash)* | | `answer` or `position` | puzzle channel | anyone | The partial unsolve: take back one answer. The count stays, so a solved puzzle reopens (sheet restored, channel moved back); when it would, you're asked to confirm first (**Take back and reopen** / Cancel). Removing the last answer is allowed; `!unsolve` clears them all and resets the count. Every metapuzzle the puzzle feeds is told, solved or not. |

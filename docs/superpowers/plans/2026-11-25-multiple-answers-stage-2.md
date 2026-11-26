@@ -17,7 +17,7 @@
 - **"Declared count"** = `expected_answers_confirmed and expected_answers > 1`. The default 1 is never declared, even though it is stored confirmed. This reconciles two spec lines: "silently when the count is a guess or the default 1", and `!partial` "If the count is confirmed and this answer meets it, the puzzle solves". Without it, `!partial X` on every fresh puzzle would solve it.
 - Invariant after every seam call: `puzzle.solved == (len(answers) >= expected_answers)` and `puzzle.solution == derive_solution(puzzle)`.
 - `!answers N`: N is an integer from 1 to 50. `!complete` is the only way to reach 0.
-- Answer text is upper-cased and stripped, as in stage 1. `created_by` is the adder's display name on **every** add path (stage 1 filled it only on `solve`).
+- Answer text is upper-cased and stripped, as in stage 1, and never split on `/` (one entry, one answer: see the Amendment at the end, which supersedes any `split_answers` use in the tasks below). `created_by` is the adder's display name on **every** add path (stage 1 filled it only on `solve`).
 - Common case unchanged: a fresh puzzle (expected 1) that gets `!solve X` produces the same messages, sheet values and channel moves as today. No "1 of 1" anywhere.
 - Both entrypoints go through `PuzzleService`. Every mutating service method keeps `@pushes_board()`.
 - Find code by the quoted text in each task, not by line number. A quoted anchor that is missing is a blocker to report, not something to guess around.
@@ -30,7 +30,7 @@
 2. `!remove_answer` is the **partial unsolve**: it removes that answer and **never changes the count** (user decision, 2026-11-26). On a solved puzzle the answers drop below the count, so it reopens through the leave-solved path: the sheet is restored and the channel moves back. Removing the last answer is allowed and reopens it with no answers, unlike `!unsolve`, which also resets the count to 1.
 3. `!mark_as_complete` on a puzzle that already has answers keeps them, with expected = their count (stage 1 behaviour). Expected becomes 0 only when there are no answers, so "2 of 0" can't happen.
 4. `!add_solution` on an unsolved puzzle now *adds* (`!add_answer` semantics) instead of falling back to `!partial`. On a fresh puzzle that solves it, as the spec's `!add_answer` rule says.
-5. Replacing one of several answers from Discord stays `!change_solution A/FIXED` (whole list, ids kept by position). Per-answer edit is a dashboard chip action (`PATCH` by answer id).
+5. ~~Replacing one of several answers from Discord stays `!change_solution A/FIXED` (whole list, ids kept by position).~~ Superseded by the Amendment (2026-11-26): `!change_solution` works on a one-answer puzzle only; with several, `!remove_answer` + `!add_answer`. Per-answer edit is a dashboard chip action (`PATCH` by answer id).
 6. Leaving solved (via `!answers`, or removing below a declared count) keeps the answers. The status becomes `partially solved`, `solve_time` and `solved_by` are cleared, and the sheet is restored as `unsolve` does.
 
 ## Review Focus
@@ -311,8 +311,41 @@ The modal's behaviour (chips, the 409 choice and the reset on puzzle change) has
 
 For stage 3 (per-answer placement):
 
-- The drift heal in `ensure_loaded` (rows and count) is removed when stage 3's placements make the rows the authority.
-- `!change_solution` replaces answers by position; once rows carry placements that is unsafe, so stage 3 needs an id-based replace.
+- The count heal in `ensure_loaded` (from the stored `solved` flag) is removed when stage 3's placements make the rows the authority; the rows-from-string heal is already gone (Amendment, 2026-11-26).
+- ~~`!change_solution` replaces answers by position~~: since the Amendment it changes only a one-answer puzzle's answer (id kept), so no position-based replace is left for stage 3 to fix.
 - The sheet header shows no "k of n". Partial answers do show in it (user, 2026-11-26), written value-only so the cell stays un-green until the puzzle solves; a reopened puzzle's kept answers are written back after the restore.
 - `remove_answer` on a puzzle that stays solved restamps `solve_time` and announces "changed"; a dedicated "removed" kind may be wanted.
 - Per-placement announcements (`_announce_to_fed` per target) arrive with placements in stage 3.
+
+## Amendment (2026-11-26): one entry, one answer
+
+User decision, recorded in the spec's "One entry, one answer". It supersedes the slash-splitting in
+the tasks above (`split_answers` on input, the string winning in `ensure_loaded`, Decision 5).
+
+1. A `/` typed in `!solve`, `!partial`, `!add_solution`/`!add_answer`, `!change_solution` or any
+   dashboard answer box is part of that answer (`AC/DC`, `1/2`, `N/A`), never a separator. Several
+   answers come only from separate entries (`!partial AC`, then `!solve DC`). Input goes through
+   `normalize_answer` (strip + upper-case, no split); `record_solve`/`record_partial`/`record_add`
+   append one answer.
+2. The answer rows are the truth. `puzzles.solution` is derived from them (joined with `/` in
+   position order) and never split back into answers, apart from the one-time backfill of old data
+   (065/066). The backfill's split rules survive only as the private `_legacy_rows_from_solution`,
+   for an in-memory puzzle whose rows were never loaded (no store load produces one; it logs a
+   warning). `answer_count(puzzle)` is the one pure count used by `solve_shortfall`,
+   `would_reopen_on_remove`, the `!remove_answer` prompt and the web `would_reopen` 409.
+
+- **`record_change`:** on a puzzle with 0 or 1 answers that one answer becomes the text (the row's
+  id, position and `created_*` kept); with several it raises `ValueError` and changes nothing.
+  Discord `!change_solution` then explains `!remove_answer` + `!add_answer`; the web `/solve` mode
+  "change" answers 400 `change_needs_one`. `record_edit` no longer splits (`ValueError` only for
+  empty text).
+- **`ensure_loaded`:** the rows-from-string drift heal is removed (rows win; the solution is
+  re-derived on each write). The count heal from the stored `solved` flag stays.
+- **Announcements** carry the added or taken-back answer (`answer=`) instead of working it out by
+  splitting the strings.
+- **Migration 066:** a puzzle has drifted when its rows, joined with `/` in position order, are not
+  exactly (`BINARY`) `COALESCE(solution, '')` — no `TRIM`, no `REPLACE` — and its solution is not
+  one of the six HEX-listed whole answers. A drifted puzzle is rebuilt by 065's own `INSERT`s (the
+  kept-whole rule included, plus `UPPER`). Quirky solutions 065 splits on purpose (trailing `/`,
+  spaces, a tick piece) are re-selected and rebuilt to the same texts with new row ids, which is
+  harmless before stage 3.

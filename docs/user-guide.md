@@ -195,10 +195,15 @@ toggle (not shown for a mini, which always has one answer).
 | Record one answer of several | type it under **Answer**, then **Partial** | `!partial ANSWER` |
 | Say how many answers there are | **Expected answers**, tick **guess** if unsure, **Save** | `!answers 3` (or `!answers 3?` for a guess) |
 | Add another valid answer | type it under **Answer**, then **Add answer** | `!add_answer ANSWER` |
-| Fix one recorded answer | the pencil on its chip | `!change_solution A/FIXED` (the whole list) |
+| Fix one recorded answer | the pencil on its chip | `!change_solution FIXED` on a puzzle with one answer; with several, `!remove_answer` the wrong one and `!add_answer` the right one |
 | Take back one answer | the ✕ on its chip (if that reopens a solved puzzle, confirm with **Take back and reopen**) | `!remove_answer ANSWER` or `!remove_answer 2` (asks the same) |
 | Mark solved when there's no text answer | **Advanced** → **Mark complete (no answer)** | `!mark_as_complete` |
 | Undo a solve | on a solved puzzle, **Mark unsolved** | `!unsolve` |
+
+Each entry is one answer, and a `/` you type is part of it: `!solve AC/DC` records the one
+answer `AC/DC` (likewise `1/2` or `N/A`, and the same in the solve window). For several
+answers, enter each separately: `!partial AC`, then `!solve DC`. The sheet and the
+dashboard show them joined with `/` (`AC/DC`).
 
 Once the puzzle's answers reach the expected count it is solved; it starts at one, so an
 ordinary puzzle works exactly as before. If you **Solve** a puzzle that would still be short
