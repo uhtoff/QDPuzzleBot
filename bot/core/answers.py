@@ -9,11 +9,40 @@ import datetime
 import logging
 from typing import List, Optional
 
-from bot.core.constants import COMPLETE_MARK
+from bot.core.constants import COMPLETE_MARK, PARTIAL_STATUS, UNSOLVED_STATUS
 from bot.store.answer_data import AnswerData
 from bot.store.puzzle_data import PuzzleData
 
 logger = logging.getLogger(__name__)
+
+
+class AnswerCountShort(Exception):
+    """A solve would leave fewer answers than the declared count."""
+
+    def __init__(self, have: int, expected: int) -> None:
+        super().__init__(f"{have} of {expected} answers")
+        self.have = have
+        self.expected = expected
+
+
+def is_declared(puzzle: PuzzleData) -> bool:
+    """A count someone stated, not the default 1 and not a guess."""
+    return bool(puzzle.expected_answers_confirmed and puzzle.expected_answers > 1)
+
+
+def parse_expected(text: str) -> tuple[int, bool]:
+    """Parse '3' -> (3, True) or '3?' -> (3, False); ValueError outside 1-50."""
+    raw = text.strip()
+    confirmed = True
+    if raw.endswith("?"):
+        confirmed = False
+        raw = raw[:-1].strip()
+    if not raw.isdigit():
+        raise ValueError(f"not a number: {text!r}")
+    count = int(raw)
+    if not 1 <= count <= 50:
+        raise ValueError("the count must be between 1 and 50")
+    return count, confirmed
 
 
 def split_answers(text: Optional[str]) -> List[str]:
@@ -60,6 +89,7 @@ def ensure_loaded(puzzle: PuzzleData) -> List[AnswerData]:
     if puzzle.answers is None:
         fresh: List[AnswerData] = []
         _replace_by_position(puzzle, fresh, from_string, None)
+        _heal_count(puzzle, fresh)
         return fresh
     rows = puzzle.answers
     current = [a.answer.strip().upper() for a in sorted(rows, key=lambda r: r.position)]
@@ -69,7 +99,24 @@ def ensure_loaded(puzzle: PuzzleData) -> List[AnswerData]:
             puzzle.id, current, puzzle.solution,
         )
         _replace_by_position(puzzle, rows, from_string, None)
+    _heal_count(puzzle, rows)
     return rows
+
+
+def _heal_count(puzzle: PuzzleData, rows: List[AnswerData]) -> None:
+    """Make the count agree with the stored solved flag, which wins."""
+    have = len(rows)
+    if puzzle.solved and have < puzzle.expected_answers:
+        logger.warning("puzzle %s: solved with %d of %d answers; count lowered",
+                       puzzle.id, have, puzzle.expected_answers)
+        puzzle.expected_answers = have
+        puzzle.answers_dirty = True
+    elif not puzzle.solved and have > 0 and have >= puzzle.expected_answers:
+        logger.warning("puzzle %s: unsolved with %d of %d answers; count raised",
+                       puzzle.id, have, puzzle.expected_answers)
+        puzzle.expected_answers = have + 1
+        puzzle.expected_answers_confirmed = False
+        puzzle.answers_dirty = True
 
 
 def derive_solution(puzzle: PuzzleData) -> str:
@@ -88,7 +135,43 @@ def _append(rows: List[AnswerData], texts: List[str], by: Optional[str]) -> None
         next_pos += 1
 
 
+def sync_status(puzzle: PuzzleData, *, was_solved: bool) -> None:
+    has_answers = bool(puzzle.answers)
+    if puzzle.solved:
+        if not was_solved:
+            puzzle.status = "solved"
+    elif was_solved or has_answers:
+        puzzle.status = PARTIAL_STATUS if has_answers else UNSOLVED_STATUS
+    elif puzzle.status == PARTIAL_STATUS:
+        puzzle.status = UNSOLVED_STATUS
+
+
+def answer_progress(puzzle: PuzzleData) -> Optional[str]:
+    have = len(puzzle.answers or [])
+    if puzzle.expected_answers <= 1 and have <= 1:
+        return None
+    mark = "" if puzzle.expected_answers_confirmed else "?"
+    return f"{have} of {puzzle.expected_answers}{mark}"
+
+
+def solve_shortfall(puzzle: PuzzleData, text: str) -> Optional[tuple[int, int]]:
+    """(have_after, expected) when solving with text would fall short of a declared count."""
+    if not is_declared(puzzle) or text.strip() == COMPLETE_MARK:
+        return None
+    have = len(split_answers(puzzle.solution)) + len(split_answers(text))
+    if have < puzzle.expected_answers:
+        return have, puzzle.expected_answers
+    return None
+
+
+def _finish(puzzle: PuzzleData, was_solved: bool) -> None:
+    puzzle.solution = derive_solution(puzzle)
+    puzzle.answers_dirty = True
+    sync_status(puzzle, was_solved=was_solved)
+
+
 def record_solve(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> None:
+    was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
     if text.strip() == COMPLETE_MARK and not rows:
         puzzle.expected_answers = 0
@@ -97,40 +180,94 @@ def record_solve(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> 
         puzzle.expected_answers = len(rows)
     puzzle.expected_answers_confirmed = True
     puzzle.solved = True
-    puzzle.solution = derive_solution(puzzle)
-    puzzle.answers_dirty = True
+    _finish(puzzle, was_solved)
 
 
 def record_partial(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> None:
+    was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
     _append(rows, split_answers(text), by)
-    puzzle.expected_answers = len(rows) + 1
-    puzzle.expected_answers_confirmed = False
-    puzzle.solved = False
-    puzzle.solution = derive_solution(puzzle)
-    puzzle.answers_dirty = True
+    if len(rows) >= puzzle.expected_answers:
+        if is_declared(puzzle):
+            puzzle.solved = True
+        else:
+            puzzle.expected_answers = len(rows) + 1
+            puzzle.expected_answers_confirmed = False
+            puzzle.solved = False
+    else:
+        puzzle.solved = False
+    _finish(puzzle, was_solved)
 
 
 def record_add(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> None:
+    was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
     _append(rows, split_answers(text), by)
-    puzzle.expected_answers = len(rows)
-    puzzle.solution = derive_solution(puzzle)
-    puzzle.answers_dirty = True
+    if was_solved:
+        puzzle.expected_answers = len(rows)
+    else:
+        puzzle.solved = len(rows) >= puzzle.expected_answers
+    _finish(puzzle, was_solved)
 
 
 def record_change(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> None:
+    was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
     _replace_by_position(puzzle, rows, split_answers(text), by)
     puzzle.expected_answers = len(puzzle.answers or [])
-    puzzle.solution = derive_solution(puzzle)
-    puzzle.answers_dirty = True
+    _finish(puzzle, was_solved)
 
 
 def record_unsolve(puzzle: PuzzleData) -> None:
+    was_solved = puzzle.solved
     puzzle.answers = []
     puzzle.expected_answers = 1
     puzzle.expected_answers_confirmed = True
     puzzle.solved = False
-    puzzle.solution = ""
-    puzzle.answers_dirty = True
+    _finish(puzzle, was_solved)
+
+
+def record_set_expected(puzzle: PuzzleData, count: int, *, confirmed: bool) -> None:
+    was_solved = puzzle.solved
+    rows = ensure_loaded(puzzle)
+    puzzle.expected_answers = count
+    puzzle.expected_answers_confirmed = confirmed
+    puzzle.solved = len(rows) >= count
+    _finish(puzzle, was_solved)
+
+
+def record_remove(puzzle: PuzzleData, answer_id: int) -> None:
+    was_solved = puzzle.solved
+    rows = ensure_loaded(puzzle)
+    target = next((r for r in rows if r.id == answer_id), None)
+    if target is None:
+        raise LookupError(f"no answer with id {answer_id}")
+    rows.remove(target)
+    puzzle.solved = len(rows) >= puzzle.expected_answers
+    _finish(puzzle, was_solved)
+
+
+def record_edit(puzzle: PuzzleData, answer_id: int, text: str) -> None:
+    texts = split_answers(text)
+    if len(texts) != 1:
+        raise ValueError("an edit must give exactly one answer")
+    was_solved = puzzle.solved
+    rows = ensure_loaded(puzzle)
+    target = next((r for r in rows if r.id == answer_id), None)
+    if target is None:
+        raise LookupError(f"no answer with id {answer_id}")
+    target.answer = texts[0]
+    _finish(puzzle, was_solved)
+
+
+def find_answer(puzzle: PuzzleData, ref: str) -> AnswerData:
+    rows = sorted(ensure_loaded(puzzle), key=lambda r: r.position)
+    needle = ref.strip().upper()
+    hits = [r for r in rows if r.answer.strip().upper() == needle]
+    if len(hits) > 1:
+        raise ValueError(f"{ref!r} matches more than one answer")
+    if hits:
+        return hits[0]
+    if needle.isdigit() and 1 <= int(needle) <= len(rows):
+        return rows[int(needle) - 1]
+    raise LookupError(f"no answer matches {ref!r}")
