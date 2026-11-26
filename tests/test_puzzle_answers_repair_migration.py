@@ -140,3 +140,59 @@ def test_repair_clears_rows_beside_null_solution():
         [], 2, 0,
         solution=None, solved=0, status="unsolved", expected=2, confirmed=0, answers=["FIG"],
     )
+
+
+# One entry, one answer (user decision 2026-11-26): a '/' can be part of ONE
+# answer, so the repair compares rows to the solution exactly and never
+# re-splits the answers 065 kept whole. Built from their UTF-8 bytes so no
+# backslash escaping can change them on the way here.
+SPACEWALK = bytes.fromhex("282FE29795E383AEE29795292F").decode("utf-8")       # (/◕ヮ◕)/
+BARRIER_TWO = bytes.fromhex("602F2F5C5C2F5C2F5C2F5C5C5C5C60").decode("utf-8")  # `//\\/\/\/\\\\`
+
+
+def _rows_with_ids(pid):
+    cur = mydb.cursor()
+    cur.execute("SELECT id, answer, position FROM puzzle_answers WHERE puzzle_id = %s ORDER BY position",
+                (pid,))
+    rows = cur.fetchall()
+    cur.close()
+    mydb.commit()
+    return rows
+
+
+def _check_untouched(solution, answers, expected):
+    pid = _insert(solution, 1, "solved", expected=expected, answers=answers)
+    try:
+        before = _rows_with_ids(pid)
+        _run_repair()
+        assert _rows_with_ids(pid) == before
+        assert [r[1] for r in before] == list(answers)
+        assert _state(pid)[1] == (expected, 1)
+    finally:
+        _delete(pid)
+
+
+def test_repair_keeps_spacewalk_whole():
+    _check_untouched(SPACEWALK, [SPACEWALK], 1)
+
+
+def test_repair_keeps_barrier_whole():
+    _check_untouched(BARRIER_TWO, [BARRIER_TWO], 1)
+
+
+def test_repair_still_splits_a_look_alike():
+    # Only the exact listed bytes are whole answers; anything else still splits.
+    _check([("(", 1), ("X)", 2)], 2, 1, solution="(/X)/", solved=1, status="solved")
+    _check([("(", 1), ("X)", 2)], 2, 1, solution="(/X)/", solved=1, status="solved",
+           answers=["WRONG"])
+
+
+def test_repair_rebuilds_a_quirky_solution_to_the_same_texts():
+    # Exact comparison re-selects 'A /B/' (spaces, trailing '/'): it is rebuilt
+    # by 065's rules to the same answers, which is harmless before stage 3.
+    _check([("A", 1), ("B", 2)], 2, 1, solution="A /B/", solved=1, status="solved",
+           expected=2, answers=["A", "B"])
+
+
+def test_repair_keeps_repeated_answers():
+    _check_untouched("THIRTEEN/THIRTEEN", ["THIRTEEN", "THIRTEEN"], 2)

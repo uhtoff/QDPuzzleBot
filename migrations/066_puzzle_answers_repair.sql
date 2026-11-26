@@ -4,18 +4,35 @@
 -- lowercase rows, counts that disagree with the rows) before readers rely on it.
 --
 -- Safe to re-run: every statement only touches rows that are inconsistent.
--- Rows beside an empty, NULL or tick-only solution are cleared on purpose: the solution string wins, as in stage 1.
+-- Rows beside an empty, NULL or tick-only solution are cleared on purpose: before
+-- stage 2 ships, the solution string is the record stage 1 kept.
+--
+-- One entry, one answer (user decision 2026-11-26): a '/' can be part of ONE
+-- answer, and from stage 2 the rows are the truth, so this never re-splits an
+-- answer 065 kept whole. A puzzle has drifted when its rows, joined with '/' in
+-- position order, are not EXACTLY (BINARY) its solution: no TRIM, no REPLACE.
+-- The six single answers containing '/' that 065 lists by HEX are never
+-- selected. A drifted puzzle is rebuilt by 065's own INSERTs (copied below,
+-- the kept-whole rule included, plus UPPER), so it gets exactly what the
+-- backfill would give. Exact comparison also re-selects quirky solutions that
+-- 065 split on purpose (a trailing '/', spaces around '/', a tick piece, a
+-- lower-case solution) and rebuilds them to the same texts: new row ids, same
+-- answers -- harmless before stage 3, when nothing refers to row ids yet.
 --
 -- PRE-FLIGHT (run in EVERY environment; note the count, these are the puzzles step 2 rebuilds):
 --   The DB user needs CREATE TEMPORARY TABLES (normally included in ALL on the database).
 --   SELECT COUNT(*) FROM puzzles p JOIN (SELECT puzzle_id,
 --       GROUP_CONCAT(answer ORDER BY position SEPARATOR '/') j
 --       FROM puzzle_answers GROUP BY puzzle_id) a ON a.puzzle_id = p.id
---     WHERE REPLACE(a.j,' ','') <> REPLACE(TRIM(BOTH '/' FROM COALESCE(p.solution,'')),' ','');
+--     WHERE BINARY a.j <> BINARY COALESCE(p.solution,'')
+--       AND (p.solution IS NULL OR HEX(p.solution) NOT IN ('282FE29795E383AEE29795292F',
+--         '602F2F2F2F205C2F205C5C2F5C2F202F205C2F2F60', '605C2F2F2F2F5C2F5C205C202F2F202F5C2F5C60',
+--         '605C2F2F2F5C2F5C5C5C5C5C2F5C2F5C2F5C5C5C2F60', '602F2F202F205C5C5C2F202F2060',
+--         '602F2F5C5C2F5C2F5C2F5C5C5C5C60'));
 --
--- POST-CHECK: the query above, and 065's first POST-CHECK, should each return 0
--- (or only rows explained by an empty middle fragment such as 'A//B', which
--- rebuild to the same rows every run).
+-- POST-CHECK: 065's first POST-CHECK should return 0. The query above returns
+-- only puzzles whose solution 065 splits on purpose (quirks above, an empty
+-- middle fragment such as 'A//B'); they rebuild to the same texts every run.
 --
 -- The TEMPORARY table avoids MySQL error 1093 (deleting from a table the same
 -- statement reads). migrate.py runs every statement on one connection, so it lives
@@ -32,7 +49,14 @@ INSERT INTO `repair_066` (`puzzle_id`)
 SELECT p.id FROM `puzzles` p
 JOIN (SELECT `puzzle_id`, GROUP_CONCAT(`answer` ORDER BY `position` SEPARATOR '/') j
       FROM `puzzle_answers` GROUP BY `puzzle_id`) a ON a.puzzle_id = p.id
-WHERE REPLACE(a.j, ' ', '') <> REPLACE(TRIM(BOTH '/' FROM COALESCE(p.solution, '')), ' ', '');
+WHERE BINARY a.j <> BINARY COALESCE(p.solution, '')
+  AND (p.solution IS NULL OR HEX(p.solution) NOT IN (
+  '282FE29795E383AEE29795292F',
+  '602F2F2F2F205C2F205C5C2F5C2F202F205C2F2F60',
+  '605C2F2F2F2F5C2F5C205C202F2F202F5C2F5C60',
+  '605C2F2F2F5C2F5C5C5C5C5C2F5C2F5C2F5C5C5C2F60',
+  '602F2F202F205C5C5C2F202F2060',
+  '602F2F5C5C2F5C2F5C2F5C5C5C5C60'));
 
 DELETE a FROM `puzzle_answers` a JOIN `repair_066` r ON r.puzzle_id = a.puzzle_id;
 
@@ -49,9 +73,28 @@ FROM (
     UNION ALL SELECT 16 UNION ALL SELECT 17 UNION ALL SELECT 18 UNION ALL SELECT 19 UNION ALL SELECT 20
   ) nums ON nums.n <= LENGTH(p.solution) - LENGTH(REPLACE(p.solution, '/', '')) + 1
   WHERE p.solution IS NOT NULL AND p.solution <> ''
+    AND HEX(p.solution) NOT IN (
+  '282FE29795E383AEE29795292F',
+  '602F2F2F2F205C2F205C5C2F5C2F202F205C2F2F60',
+  '605C2F2F2F2F5C2F5C205C202F2F202F5C2F5C60',
+  '605C2F2F2F5C2F5C5C5C5C5C2F5C2F5C2F5C5C5C2F60',
+  '602F2F202F205C5C5C2F202F2060',
+  '602F2F5C5C2F5C2F5C2F5C5C5C5C60')
     AND NOT EXISTS (SELECT 1 FROM `puzzle_answers` a WHERE a.puzzle_id = p.id)
 ) f
 WHERE f.frag <> '' AND f.frag <> '✅';
+
+INSERT INTO `puzzle_answers` (`puzzle_id`, `answer`, `position`, `created_at`)
+SELECT p.id, UPPER(TRIM(p.solution)), 1, p.solve_time
+FROM `puzzles` p
+WHERE HEX(p.solution) IN (
+  '282FE29795E383AEE29795292F',
+  '602F2F2F2F205C2F205C5C2F5C2F202F205C2F2F60',
+  '605C2F2F2F2F5C2F5C205C202F2F202F5C2F5C60',
+  '605C2F2F2F5C2F5C5C5C5C5C2F5C2F5C2F5C5C5C2F60',
+  '602F2F202F205C5C5C2F202F2060',
+  '602F2F5C5C2F5C2F5C2F5C5C5C5C60')
+  AND NOT EXISTS (SELECT 1 FROM `puzzle_answers` a WHERE a.puzzle_id = p.id);
 
 UPDATE `puzzles` p
 SET p.expected_answers = (SELECT COUNT(*) FROM `puzzle_answers` a WHERE a.puzzle_id = p.id)
