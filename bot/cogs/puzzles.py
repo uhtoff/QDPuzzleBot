@@ -104,8 +104,8 @@ def is_admin():
     return commands.check(predicate)
 
 
-# Fields the generic commit never writes (the stores' SPECIAL_ATTR), keyed by the
-# object !update_settings resolved. Each needs its own command; this says which.
+# Fields the generic commit never writes, or that only their own commands may write,
+# keyed by the object !update_settings resolved. Each needs its own command; this says which.
 # test_update_settings_voice checks every SPECIAL_ATTR entry is listed here.
 _UNSTORED_SETTING_KEYS = {
     PuzzleData: {
@@ -117,6 +117,10 @@ _UNSTORED_SETTING_KEYS = {
         "additional_sheets": "Use `!add_sheet` / `!remove_sheet`.",
         "answers": "Use `!solve` / `!partial` / `!add_solution` / `!change_solution`.",
         "answers_dirty": "It's internal bookkeeping for answer writes, not a setting.",
+        "solution": "Use `!solve` / `!partial` / `!add_answer` / `!unsolve`.",
+        "solved": "Use `!solve` / `!partial` / `!add_answer` / `!unsolve`.",
+        "expected_answers": "Use `!answers N` (or `N?` for a guess).",
+        "expected_answers_confirmed": "Use `!answers N` (or `N?` for a guess).",
         "voice_channel_id": "The bot manages voice channels: use `!voice` (`!vc`) and "
                             "`!voice_cleanup`.",
         "header_layout": "It's fixed when the puzzle is created, from the hunt's "
