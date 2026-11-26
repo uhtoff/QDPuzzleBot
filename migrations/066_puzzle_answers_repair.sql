@@ -11,10 +11,12 @@
 -- answer, and from stage 2 the rows are the truth, so this never re-splits an
 -- answer 065 kept whole. A puzzle has drifted when its rows, joined with '/' in
 -- position order, are not EXACTLY (BINARY) its solution: no TRIM, no REPLACE.
--- The six single answers containing '/' that 065 lists by HEX are never
--- selected. A drifted puzzle is rebuilt by 065's own INSERTs (copied below,
--- the kept-whole rule included, plus UPPER), so it gets exactly what the
--- backfill would give. Exact comparison also re-selects quirky solutions that
+-- A correct whole row for one of the six single answers containing '/' that 065
+-- lists by HEX equals its solution, so it is never selected; one that old 065
+-- (before 3652821) or stage 1 code already split IS selected, and rebuilds as
+-- ONE row. A drifted puzzle is rebuilt by 065's own INSERTs (copied below, the
+-- kept-whole rule included, plus UPPER), so it gets exactly what the backfill
+-- would give. Exact comparison also re-selects quirky solutions that
 -- 065 split on purpose (a trailing '/', spaces around '/', a tick piece, a
 -- lower-case solution) and rebuilds them to the same texts: new row ids, same
 -- answers -- harmless before stage 3, when nothing refers to row ids yet.
@@ -24,11 +26,7 @@
 --   SELECT COUNT(*) FROM puzzles p JOIN (SELECT puzzle_id,
 --       GROUP_CONCAT(answer ORDER BY position SEPARATOR '/') j
 --       FROM puzzle_answers GROUP BY puzzle_id) a ON a.puzzle_id = p.id
---     WHERE BINARY a.j <> BINARY COALESCE(p.solution,'')
---       AND (p.solution IS NULL OR HEX(p.solution) NOT IN ('282FE29795E383AEE29795292F',
---         '602F2F2F2F205C2F205C5C2F5C2F202F205C2F2F60', '605C2F2F2F2F5C2F5C205C202F2F202F5C2F5C60',
---         '605C2F2F2F5C2F5C5C5C5C5C2F5C2F5C2F5C5C5C2F60', '602F2F202F205C5C5C2F202F2060',
---         '602F2F5C5C2F5C2F5C2F5C5C5C5C60'));
+--     WHERE BINARY a.j <> BINARY COALESCE(p.solution,'');
 --
 -- POST-CHECK: 065's first POST-CHECK should return 0. The query above returns
 -- only puzzles whose solution 065 splits on purpose (quirks above, an empty
@@ -49,14 +47,7 @@ INSERT INTO `repair_066` (`puzzle_id`)
 SELECT p.id FROM `puzzles` p
 JOIN (SELECT `puzzle_id`, GROUP_CONCAT(`answer` ORDER BY `position` SEPARATOR '/') j
       FROM `puzzle_answers` GROUP BY `puzzle_id`) a ON a.puzzle_id = p.id
-WHERE BINARY a.j <> BINARY COALESCE(p.solution, '')
-  AND (p.solution IS NULL OR HEX(p.solution) NOT IN (
-  '282FE29795E383AEE29795292F',
-  '602F2F2F2F205C2F205C5C2F5C2F202F205C2F2F60',
-  '605C2F2F2F2F5C2F5C205C202F2F202F5C2F5C60',
-  '605C2F2F2F5C2F5C5C5C5C5C2F5C2F5C2F5C5C5C2F60',
-  '602F2F202F205C5C5C2F202F2060',
-  '602F2F5C5C2F5C2F5C2F5C5C5C5C60'));
+WHERE BINARY a.j <> BINARY COALESCE(p.solution, '');
 
 DELETE a FROM `puzzle_answers` a JOIN `repair_066` r ON r.puzzle_id = a.puzzle_id;
 

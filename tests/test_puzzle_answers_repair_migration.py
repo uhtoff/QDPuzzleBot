@@ -196,3 +196,16 @@ def test_repair_rebuilds_a_quirky_solution_to_the_same_texts():
 
 def test_repair_keeps_repeated_answers():
     _check_untouched("THIRTEEN/THIRTEEN", ["THIRTEEN", "THIRTEEN"], 2)
+
+
+def test_repair_rejoins_a_wrongly_split_spacewalk():
+    # Old 065 (or stage 1 code) may already have split a listed whole answer:
+    # the drift selection must still pick it up, and the rebuild keeps it whole.
+    _check([(SPACEWALK, 1)], 1, 1, solution=SPACEWALK, solved=1, status="solved",
+           answers=["(", bytes.fromhex("E29795E383AEE29795").decode("utf-8") + ")"])
+
+
+def test_repair_rejoins_a_wrongly_split_barrier():
+    pieces = [p.strip() for p in BARRIER_TWO.split("/") if p.strip()]
+    _check([(BARRIER_TWO, 1)], 1, 1, solution=BARRIER_TWO, solved=1, status="solved",
+           answers=pieces)
