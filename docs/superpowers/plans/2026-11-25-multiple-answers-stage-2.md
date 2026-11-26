@@ -27,7 +27,7 @@
 ## Decisions taken in this plan (confirm at review)
 
 1. The default count 1 is never declared (see Global Constraints).
-2. `!remove_answer` on a **solved** puzzle lowers the count with it, so the puzzle stays solved. Removing its **last** answer is refused ("use `!unsolve`"). On an unsolved puzzle the count is left alone.
+2. `!remove_answer` removes that answer and **never changes the count** (user decision, 2026-11-26). On a solved puzzle the answers drop below the count, so it reopens through the leave-solved path: the sheet is restored and the channel moves back. Removing the last answer is allowed and reopens it with no answers, unlike `!unsolve`, which also resets the count to 1.
 3. `!mark_as_complete` on a puzzle that already has answers keeps them, with expected = their count (stage 1 behaviour). Expected becomes 0 only when there are no answers, so "2 of 0" can't happen.
 4. `!add_solution` on an unsolved puzzle now *adds* (`!add_answer` semantics) instead of falling back to `!partial`. On a fresh puzzle that solves it, as the spec's `!add_answer` rule says.
 5. Replacing one of several answers from Discord stays `!change_solution A/FIXED` (whole list, ids kept by position). Per-answer edit is a dashboard chip action (`PATCH` by answer id).
@@ -97,13 +97,13 @@ This discharges "Carried forward" items 1 and 4. Task 2's seam heal covers write
 - `record_partial`: append. If len ≥ expected: when `is_declared`, set solved True; otherwise expected = len + 1, confirmed False, solved False. If len < expected: leave the count alone, solved False.
 - `record_add`: append. If the puzzle was solved: expected = len, still solved. Otherwise solved = len ≥ expected.
 - `record_set_expected(puzzle, count: int, *, confirmed: bool) -> None`: sets both, then solved = len ≥ count.
-- `record_remove(puzzle, answer_id: int) -> None`: raises `LookupError` for an unknown id. If the puzzle is solved and this is its only answer, raises `ValueError`. Removes the row. If solved: expected = len. Positions are not renumbered.
+- `record_remove(puzzle, answer_id: int) -> None`: raises `LookupError` for an unknown id. Removes the row; `expected_answers` and `expected_answers_confirmed` are untouched; solved = len ≥ expected. Positions are not renumbered.
 - `record_edit(puzzle, answer_id: int, text: str) -> None`: `split_answers(text)` must give exactly one answer, else `ValueError`. Sets that row's text; id and position are kept.
 - `find_answer(puzzle, ref: str) -> AnswerData`: matches the text case-insensitively first. If `ref` is all digits and no text matches, it is a 1-based index into position order. Raises `LookupError` for no match and `ValueError` when the text matches more than one row.
 - `sync_status(puzzle, *, was_solved: bool) -> None`, called by every `record_*`:
   - entering solved → `"solved"`;
   - staying solved → status unchanged (keeps `backsolved`);
-  - leaving solved, or unsolved with answers → `PARTIAL_STATUS`;
+  - leaving solved, or unsolved with answers → `PARTIAL_STATUS` when there are answers, else `UNSOLVED_STATUS`;
   - unsolved with no answers and status `PARTIAL_STATUS` → `UNSOLVED_STATUS`;
   - otherwise unchanged.
 - `answer_progress(puzzle) -> str | None`: `None` when `expected_answers <= 1` and len ≤ 1; else `f"{len} of {expected}"`, plus `"?"` when not confirmed.
@@ -114,8 +114,8 @@ This discharges "Carried forward" items 1 and 4. Task 2's seam heal covers write
   - `test_partial_below_declared_count_leaves_it`: declared 3, partial `"a"` → expected 3, confirmed True.
   - `test_add_on_unsolved_solves_at_count`: fresh, add `"kiwi"` → solved, expected 1. Declared 2, add `"a"` → unsolved, `"partially solved"`.
   - `test_set_expected_lower_solves_raise_reopens`: two answers, unsolved, expected 3 → set 2 → solved `"solved"`; set 3 → unsolved `"partially solved"`, answers kept.
-  - `test_remove_on_solved_lowers_count`: solved with `A`, `B` (expected 2), remove B → `("A", ["A"], 1, True, True, …)`.
-  - `test_remove_last_answer_of_solved_refused`: raises `ValueError`, nothing changed.
+  - `test_remove_on_solved_keeps_count_and_reopens`: solved with `A`, `B` (expected 2, confirmed), remove B → `("A", ["A"], 2, True, False, "partially solved")`.
+  - `test_remove_last_answer_of_solved_reopens_empty`: solved with `KIWI` (expected 1), remove it → `("", [], 1, True, False, "unsolved")`.
   - `test_remove_on_unsolved_keeps_count_and_status_falls_back`: declared 3 with `A`; remove A → expected 3, status `"unsolved"`.
   - `test_edit_one_keeps_id`: rows A (id 11), B (id 12); edit 12 → `"c"` → texts `["A","C"]`, ids `[11,12]`. Edit to `"x/y"` → `ValueError`.
   - `test_find_answer_text_then_position`: rows `["2","PEAR"]`: `"2"` → the row with text `"2"`; `"pear"` → PEAR; rows `["A","B"]`, `"2"` → B; duplicate texts → `ValueError`; `"zzz"` → `LookupError`.
@@ -171,7 +171,8 @@ This is a restructure only. Move the code unchanged so the next task can reach i
   - `test_partial_completing_declared_count_runs_full_solve`: same assertions.
   - `test_raise_count_reopens_keeping_answers` (Review Focus 2): solved with two answers, the round meta of a group; `set_expected_answers(3, confirmed=True)` → `restore_puzzle_from_solved_sheet` awaited, the group's `solve_time` is None, `puzzle.solved_by` is None, answers kept, status `"partially solved"`.
   - `test_lower_count_solves`: unsolved, two answers, declared 3 → set 2 → full solve ran.
-  - `test_remove_answer_on_solved_refreshes_without_transition`: neither `move_puzzle_to_solved_sheet` nor `restore_puzzle_from_solved_sheet` awaited; `update_solution` awaited.
+  - `test_remove_answer_on_solved_reopens`: solved with two answers, expected 2; remove one → `restore_puzzle_from_solved_sheet` awaited, `solved_by` None, the remaining answer kept, expected still 2.
+  - `test_remove_answer_on_unsolved_refreshes_without_transition`: declared 3 with two answers; remove one → neither sheet move awaited, `update_solution` awaited, expected still 3.
   - `test_add_records_created_by_on_every_path`: partial, add and set_expected-then-add with `by="Ann"` → each new row's `created_by == "Ann"`.
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3:** Implement.
@@ -244,9 +245,9 @@ This is a restructure only. Move the code unchanged so the next task can reach i
     - pass `by=_display_name(...)` on the partial and add paths.
   - `POST /puzzles/<id>/answers/expected`, body `{"count": int, "guess": bool}` → 400 `bad_count` outside 1–50.
   - `PATCH /puzzles/<id>/answers/<answer_id>`, body `{"answer": str}` → 400 `bad_answer` on the seam's `ValueError`, 404 `answer_not_found` on `LookupError`.
-  - `DELETE /puzzles/<id>/answers/<answer_id>` → 400 `last_answer` / 404 `answer_not_found`.
+  - `DELETE /puzzles/<id>/answers/<answer_id>` → 404 `answer_not_found`; response carries `"solved"`.
   - Each new route uses `_route_ctx`, `puzzle_lock`, `_audit`, `refresh_unassigned_safe` and `web_present_answer_write`, exactly as `solve_puzzle` does.
-- Modify: `frontend/src/api.ts` error copy for `answers_short`, `bad_count`, `bad_answer`, `last_answer`, `answer_not_found`.
+- Modify: `frontend/src/api.ts` error copy for `answers_short`, `bad_count`, `bad_answer`, `answer_not_found`.
 - Test: `tests/test_web_answers.py` (new; follow `tests/test_solve_puzzle_web_invariants.py`):
   - `test_solve_short_returns_409_and_writes_nothing`;
   - `test_solve_allow_short_solves`;
@@ -299,7 +300,7 @@ The modal's behaviour (chips, the 409 choice and the reset on puzzle change) has
   - `!answers 3`, then `!partial A`, then `!solve B` → three buttons;
   - `!answers 2` → solves;
   - `!answers 3` → reopens and moves the channel back;
-  - `!remove_answer`;
+  - `!remove_answer` on a solved puzzle → reopens, count unchanged;
   - the dashboard modal does the same, and the board card shows "1 of 3".
 
 ## Rollback
