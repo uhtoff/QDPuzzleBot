@@ -313,7 +313,6 @@ For stage 3 (per-answer placement):
 
 - The drift heal in `ensure_loaded` (rows and count) is removed when stage 3's placements make the rows the authority.
 - `!change_solution` replaces answers by position; once rows carry placements that is unsafe, so stage 3 needs an id-based replace.
-- The sheet header shows no "k of n", and writes that leave a puzzle unsolved (partials, adds below the count) never touch the sheet's solution cell. In compact layout that cell is the status cell (decided during Task 4: unsolved writes leave the sheet alone). A reopened puzzle's kept answers are therefore not shown on its sheet.
+- The sheet header shows no "k of n". Partial answers do show in it (user, 2026-11-26), written value-only so the cell stays un-green until the puzzle solves; a reopened puzzle's kept answers are written back after the restore.
 - `remove_answer` on a puzzle that stays solved restamps `solve_time` and announces "changed"; a dedicated "removed" kind may be wanted.
-- `_leave_solved`'s non-files sheet restore is not wrapped in try/except (inherited from `unsolve`), and now more paths reach it (`!answers`, `!remove_answer`).
 - Per-placement announcements (`_announce_to_fed` per target) arrive with placements in stage 3.
