@@ -54,7 +54,7 @@ WHERE f.frag <> '' AND f.frag <> '✅';
 UPDATE `puzzles` p
 SET p.expected_answers = (SELECT COUNT(*) FROM `puzzle_answers` a WHERE a.puzzle_id = p.id)
 WHERE p.solved = 1
-  AND p.expected_answers > (SELECT COUNT(*) FROM `puzzle_answers` a WHERE a.puzzle_id = p.id);
+  AND p.expected_answers <> (SELECT COUNT(*) FROM `puzzle_answers` a WHERE a.puzzle_id = p.id);
 
 UPDATE `puzzles` p
 SET p.expected_answers = (SELECT COUNT(*) FROM `puzzle_answers` a WHERE a.puzzle_id = p.id) + 1,

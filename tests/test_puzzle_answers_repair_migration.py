@@ -76,9 +76,9 @@ def test_repair_uppercases_legacy_rows():
     _check([("FIG", 1)], 1, 1, solution="FIG", solved=1, status="solved", answers=["fig "])
 
 
-def test_repair_rebuilds_drifted_rows_from_string():
+def test_repair_raises_count_on_solved_rebuild():
     _check(
-        [("FIG", 1), ("LEMON", 2)], 1, 1,
+        [("FIG", 1), ("LEMON", 2)], 2, 1,
         solution="FIG/LEMON", solved=1, status="solved", expected=1, answers=["FIG"],
     )
 
