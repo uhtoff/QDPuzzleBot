@@ -49,7 +49,8 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzles_lock, convert_lock_ids,
                             hunt_create_lock, hunt_sheet_lock)
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES
-from bot.cogs.ui import ConfirmView
+from bot.cogs.ui import ChoiceView, ConfirmView
+from bot.core.answers import AnswerCountShort, answer_progress, find_answer, is_declared, parse_expected
 
 # Settings columns !update_settings refuses to write, mapped to what to do
 # instead (M4). This command is a raw escape hatch: it setattrs whatever string
@@ -115,7 +116,7 @@ _UNSTORED_SETTING_KEYS = {
         "tags": "Use `!feeds` / `!informs` / `!groups_with` / `!remove_from`.",
         "tag_edges": "Use `!feeds` / `!informs` / `!groups_with` / `!remove_from`.",
         "additional_sheets": "Use `!add_sheet` / `!remove_sheet`.",
-        "answers": "Use `!solve` / `!partial` / `!add_solution` / `!change_solution`.",
+        "answers": "Use `!solve` / `!partial` / `!add_answer` / `!change_solution` / `!remove_answer`.",
         "answers_dirty": "It's internal bookkeeping for answer writes, not a setting.",
         "solution": "Use `!solve` / `!partial` / `!add_answer` / `!unsolve`.",
         "solved": "Use `!solve` / `!partial` / `!add_answer` / `!unsolve`.",
@@ -3458,9 +3459,12 @@ class Puzzles(commands.Cog):
     # _solve_commands_field_value). Single source so the two pins can't drift.
     _SOLVE_COMMAND_BULLETS = (
         "`!s SOLUTION` will mark this puzzle as solved and archive this channel",
-        "`!ps SOLUTION` will mark this puzzle as partially solved, multiple answers will be "
-        "separated by slashes, mark as completed with !s SOLUTION with the final solution or "
-        "just !s if all answers entered",
+        "`!ps SOLUTION` will record one of several answers without solving (it solves once "
+        "the answers meet a count set with `!answers N`); finish with !s SOLUTION with the "
+        "final answer, or just !s if all answers are in",
+        "`!answers N` says how many answers this puzzle has (`N?` for a guess); "
+        "`!remove_answer ANSWER` takes back one answer — the count stays, so a solved "
+        "puzzle reopens (`!unsolve` clears them all)",
         "`!mark_as_complete` will mark the puzzle solved with a tick (for interactions or "
         "puzzles without a traditional answer)",
         "`!add_sheet <name>` will add an additional working sheet to the puzzle, for "
@@ -3613,6 +3617,9 @@ class Puzzles(commands.Cog):
             embed.add_field(name="Status", value=format_status(puzzle.status) or "?", inline=False,)
             if puzzle.solution:
                 embed.add_field(name="Solution", value=puzzle.solution, inline=False,)
+            progress = answer_progress(puzzle)
+            if progress is not None:
+                embed.add_field(name="Answers", value=progress, inline=False,)
             embed.add_field(name="Type", value=puzzle.puzzle_type or "?", inline=False,)
             embed.add_field(name="Priority", value=format_priority(puzzle.priority) or "?", inline=False,)
         except Exception:
@@ -4057,39 +4064,114 @@ class Puzzles(commands.Cog):
         base = (getattr(guild_data, "website_url", "") or "").rstrip("/")
         return f"{base}/hunts/{hunt.uid or hunt.id}"
 
-    async def _partial_impl(self, ctx, *args):
-        solution = self._normalize_solution(args)
-        puzzle = self.get_puzzle(ctx)
-        hunt = self.get_hunt(ctx)
+    async def _present_answer_write(self, ctx, puzzle, *, was_solved: bool, mode: str,
+                                    sheet_warning=None, text=None):
+        """Present any answer write by where it left the puzzle. `was_solved` is
+        captured before the service call; `puzzle.solved` is read after it.
 
-        sheet_warning = None
-        try:
-            await self.service.add_partial(self.get_guild(ctx), hunt, puzzle, solution)
-        except SheetRefreshError as exc:
-            sheet_warning = exc
+        - entering solved: the !solve presentation (solved embed, move to solved,
+          pin refresh, unassigned refresh);
+        - leaving solved: the "reopened" embed, move back to unsolved, pin refresh;
+        - otherwise: the `mode` update embed and a pin refresh.
+
+        `text` overrides the update embed's text (the !partial embed names the
+        answer just added rather than the whole list)."""
+        if puzzle.solved and not was_solved:
+            await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning)
+            return
 
         guild_data = self.get_guild_data(ctx)
         assert guild_data is not None  # guilds running hunt commands always have a settings row
         emoji = guild_data.discord_bot_emoji
         from bot.core.notifier import build_solution_update_embed
-        embed = build_solution_update_embed(
-            "partial", emoji, solution,
-            "If you need to clear the partial solutions then use !unsolve and they will all be wiped. ",
-        )
+        n = len(puzzle.answers or [])
+
+        if was_solved and not puzzle.solved:
+            progress = answer_progress(puzzle) or f"{n} of {puzzle.expected_answers}"
+            embed = build_solution_update_embed(
+                "reopened", emoji, progress,
+                "Add the rest with `!partial`, or fix the count with `!answers N`. "
+                "Give me a sec to restore the sheets.",
+            )
+            await ctx.send(embed=embed)
+            await self.move_to_bottom(ctx)
+            await self.info(ctx, update=True)
+            if sheet_warning:
+                await self._warn_stale_sheets(ctx, sheet_warning)
+            else:
+                await ctx.send(":white_check_mark: Sheets all restored.")
+            return
+
+        if text is None:
+            if mode == "answers":
+                text = answer_progress(puzzle) or (f"{n} answer" if n == 1 else f"{n} answers")
+            elif mode == "removed":
+                text = puzzle.solution or "(none)"
+            else:
+                text = puzzle.solution
+        follow_up = {
+            "partial": "If you need to clear the partial solutions then use !unsolve and they will all be wiped. ",
+            "answers": "Record answers with `!partial`; take one back with `!remove_answer`. ",
+            "removed": "Use `!partial` to add an answer back, or `!unsolve` to clear them all. ",
+        }.get(mode, (
+            "If the solution was entered incorrectly, please use `!update_solution` to update it, "
+            "if the puzzle isn't actually solved at all then use `!unsolve`. "))
+        embed = build_solution_update_embed(mode, emoji, text, follow_up)
         await ctx.send(embed=embed)
-        await self.send_initial_puzzle_channel_messages(ctx, ctx.channel, update=True)
+        await self.info(ctx, update=True)
         if sheet_warning:
             await self._warn_stale_sheets(ctx, sheet_warning)
 
-    @commands.hybrid_command(aliases=["ps"], description="Record a partial solution without marking the puzzle solved")
+    async def _present_solved(self, ctx, puzzle, *, sheet_warning=None, note=None):
+        """The !solve presentation: solved embed, move to solved, pin refresh,
+        sheets note, and the unassigned-feeders refresh."""
+        from bot.core.notifier import build_solved_embed
+        guild_data = self.get_guild_data(ctx)
+        assert guild_data is not None  # guilds running hunt commands always have a settings row
+        emoji = guild_data.discord_bot_emoji
+        embed = build_solved_embed(
+            emoji, puzzle,
+            "If the solution was entered incorrectly, please use `!update_solution` to update it, if the puzzle isn't actually solved at all then use `!unsolve`.  \nGive me a sec to tidy up the sheets."
+        )
+        if note:
+            embed.description = f"{embed.description}\n{note}"
+        await ctx.send(embed=embed)
+        await self.move_to_solved(ctx)
+        await self.info(ctx, update=True)
+        if sheet_warning:
+            await self._warn_stale_sheets(ctx, sheet_warning)
+        else:
+            await ctx.send(":white_check_mark: Sheets all tidied away.")
+        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+
+    async def _partial_impl(self, ctx, *args):
+        solution = self._normalize_solution(args)
+        puzzle = self.get_puzzle(ctx)
+        assert puzzle is not None  # the commands calling this guard non-puzzle channels
+        hunt = self.get_hunt(ctx)
+
+        was_solved = puzzle.solved
+        sheet_warning = None
+        try:
+            await self.service.add_partial(self.get_guild(ctx), hunt, puzzle, solution,
+                                           by=ctx.author.display_name)
+        except SheetRefreshError as exc:
+            sheet_warning = exc
+
+        await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="partial",
+                                         sheet_warning=sheet_warning, text=solution)
+
+    @commands.hybrid_command(aliases=["ps"], description="Record one answer of several without marking the puzzle solved")
     @with_puzzle_mutex(wait=False)
     async def partial(self, ctx, *, answer: str = ""):
-        """*Record a partial solution without marking the puzzle solved.*
+        """*Record one answer of several without marking the puzzle solved.*
 
-        Usage: `!partial partial answer`
+        Usage: `!partial answer`
         Example: `!partial BLUE`
-        Repeated use appends, joining answers with a slash. Run in an unsolved puzzle channel.
-        Alias: `!ps`. Clear partials with `!unsolve`."""
+        Repeated use appends, joining answers with a slash. If `!answers N` set
+        a count and this answer meets it, the puzzle solves. Run in an unsolved
+        puzzle channel. Alias: `!ps`. Take one back with `!remove_answer`; clear
+        them all with `!unsolve`."""
 
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
@@ -4103,10 +4185,12 @@ class Puzzles(commands.Cog):
 
 
     async def _solve_impl(self, ctx, *args):
-        from bot.core.notifier import build_solved_embed
         solution = self._normalize_solution(args)
         puzzle = self.get_puzzle(ctx)
+        assert puzzle is not None  # the commands calling this guard non-puzzle channels
         hunt = self.get_hunt(ctx)
+        expected_before = puzzle.expected_answers
+        declared_before = is_declared(puzzle)
 
         sheet_warning = None
         try:
@@ -4117,25 +4201,56 @@ class Puzzles(commands.Cog):
             # badged on the dashboard). Tell the channel rather than tracebacking.
             applied = True
             sheet_warning = exc
+        except AnswerCountShort as short:
+            await self._solve_cut_short(ctx, puzzle, hunt, solution, short)
+            return
         if not applied:
             await ctx.send(":x: Nice try, but you need to give a solution!")
             return
 
-        guild_data = self.get_guild_data(ctx)
-        assert guild_data is not None  # guilds running hunt commands always have a settings row
-        emoji = guild_data.discord_bot_emoji
-        embed = build_solved_embed(
-            emoji, puzzle,
-            "If the solution was entered incorrectly, please use `!update_solution` to update it, if the puzzle isn't actually solved at all then use `!unsolve`.  \nGive me a sec to tidy up the sheets."
+        # A guessed count the solve lowered to the answers actually recorded.
+        n = len(puzzle.answers or [])
+        note = None
+        if not declared_before and n and expected_before > n:
+            note = f"Answer count set to {n}."
+        await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning, note=note)
+
+    async def _solve_cut_short(self, ctx, puzzle, hunt, solution, short):
+        """!solve would leave fewer answers than the declared count: ask whether
+        to solve anyway (the count drops to the answers in), just add the
+        answer, or cancel. Nothing is written until a choice is made."""
+        have_txt = f"{short.have} answer" if short.have == 1 else f"{short.have} answers"
+        view = ChoiceView(ctx.author.id, [
+            ("solve", f"Solve with {have_txt}", discord.ButtonStyle.success),
+            ("add", "Just add the answer", discord.ButtonStyle.primary),
+            ("cancel", "Cancel", discord.ButtonStyle.secondary),
+        ])
+        view.message = await ctx.send(
+            f"This puzzle has {short.expected} answers and only {short.have} would be in.",
+            view=view,
         )
-        await ctx.send(embed=embed)
-        await self.move_to_solved(ctx)
-        await self.info(ctx, update=True)
-        if sheet_warning:
-            await self._warn_stale_sheets(ctx, sheet_warning)
+        await view.wait()
+
+        if view.value == "solve":
+            sheet_warning = None
+            try:
+                await self.service.solve(self.get_guild(ctx), hunt, puzzle, solution,
+                                         solved_by=ctx.author.display_name, allow_short=True)
+            except SheetRefreshError as exc:
+                sheet_warning = exc
+            await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning)
+        elif view.value == "add":
+            was_solved = puzzle.solved
+            sheet_warning = None
+            try:
+                await self.service.add_solution(self.get_guild(ctx), hunt, puzzle, solution,
+                                                by=ctx.author.display_name)
+            except SheetRefreshError as exc:
+                sheet_warning = exc
+            await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="add",
+                                             sheet_warning=sheet_warning)
         else:
-            await ctx.send(":white_check_mark: Sheets all tidied away.")
-        asyncio.create_task(self.service.refresh_unassigned_safe(hunt))
+            await ctx.send(":x: Cancelled — nothing recorded.")
 
     @commands.hybrid_command(aliases=["s"], description="Mark this puzzle solved, record the answer and move it to solved")
     @with_puzzle_mutex(wait=False)
@@ -4144,8 +4259,10 @@ class Puzzles(commands.Cog):
 
         Usage: `!solve answer`
         Example: `!solve BLUE WHALE`
-        Run in an unsolved puzzle channel. Alias: `!s`.
-        Fix a typo with `!change_solution`; undo with `!unsolve`."""
+        Run in an unsolved puzzle channel. Alias: `!s`. If `!answers N` set a
+        count this would fall short of, you're asked to solve anyway, just add
+        the answer, or cancel. Fix a typo with `!change_solution`; undo with
+        `!unsolve`."""
 
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
@@ -4158,22 +4275,19 @@ class Puzzles(commands.Cog):
 
 
     async def _change_or_add_solution_impl(self, ctx, answer, *, mode):
-        """Shared tail for !change_solution and !add_solution: not-a-puzzle guard,
-        unsolved fallback (to _solve_impl/_partial_impl), normalize, empty-solution
-        guard, service call, SheetRefreshError capture, celebration embed, pin
-        refresh. `mode` is "change" or "add" — the two commands differ only in the
-        service method, the embed title, and the unsolved fallback (#80: these had
-        drifted into two ~30-line near-copies, missing the Follow-up field on
-        !add_solution that the other three variants all include)."""
+        """Shared tail for !change_solution and !add_answer: not-a-puzzle guard,
+        the change-on-unsolved fallback to _solve_impl, normalize, empty-solution
+        guard, service call, SheetRefreshError capture, then presentation by
+        where the write left the puzzle (_present_answer_write). `mode` is
+        "change" or "add" (#80: these had drifted into two ~30-line
+        near-copies). !add_answer on an unsolved puzzle adds the answer, which
+        solves it once the answers meet the count (a fresh puzzle's is 1)."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             await self.send_not_puzzle_channel(ctx)
             return
-        elif not puzzle.solved:
-            if mode == "change":
-                await self._solve_impl(ctx, *answer.split())
-            else:
-                await self._partial_impl(ctx, *answer.split())
+        elif not puzzle.solved and mode == "change":
+            await self._solve_impl(ctx, *answer.split())
             return
 
         solution = self._normalize_solution(answer.split())
@@ -4184,28 +4298,19 @@ class Puzzles(commands.Cog):
             await ctx.send(":x: Nice try, but you need to give a solution!")
             return
 
+        was_solved = puzzle.solved
         sheet_warning = None
         try:
             if mode == "change":
                 await self.service.change_solution(self.get_guild(ctx), hunt, puzzle, solution)
             else:
-                await self.service.add_solution(self.get_guild(ctx), hunt, puzzle, solution)
+                await self.service.add_solution(self.get_guild(ctx), hunt, puzzle, solution,
+                                                by=ctx.author.display_name)
         except SheetRefreshError as exc:
             sheet_warning = exc
 
-        guild_data = self.get_guild_data(ctx)
-        assert guild_data is not None  # guilds running hunt commands always have a settings row
-        emoji = guild_data.discord_bot_emoji
-        from bot.core.notifier import build_solution_update_embed
-        embed = build_solution_update_embed(
-            mode, emoji, puzzle.solution,
-            "If the solution was entered incorrectly, please use `!update_solution` to update it, "
-            "if the puzzle isn't actually solved at all then use `!unsolve`. ",
-        )
-        await ctx.send(embed=embed)
-        await self.info(ctx, update=True)
-        if sheet_warning:
-            await self._warn_stale_sheets(ctx, sheet_warning)
+        await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode=mode,
+                                         sheet_warning=sheet_warning)
 
     @commands.hybrid_command(aliases=["update_solution","update_answer"], description="Replace this puzzle's recorded solution (e.g. fix a typo)")
     @with_puzzle_mutex(wait=False)
@@ -4214,20 +4319,98 @@ class Puzzles(commands.Cog):
 
         Usage: `!change_solution answer`
         Example: `!change_solution BLUE WHALE`
-        If the puzzle wasn't solved yet it solves it. Run in the puzzle's channel.
-        Aliases: `!update_solution`, `!update_answer`."""
+        Replaces the whole list: `!change_solution APPLE/KIWI` for several
+        answers. If the puzzle wasn't solved yet it solves it. Run in the
+        puzzle's channel. Aliases: `!update_solution`, `!update_answer`."""
         await self._change_or_add_solution_impl(ctx, answer, mode="change")
 
-    @commands.hybrid_command(aliases=["add_to_solution"], description="Add an extra solution to an already-solved puzzle")
+    @commands.hybrid_command(aliases=["add_solution", "add_to_solution"], description="Add another answer to this puzzle")
     @with_puzzle_mutex(wait=False)
-    async def add_solution(self, ctx, *, answer: str = ""):
-        """*Add an extra solution to an already-solved puzzle (e.g. a second valid answer).*
+    async def add_answer(self, ctx, *, answer: str = ""):
+        """*Add another answer to this puzzle (e.g. a second valid answer).*
 
-        Usage: `!add_solution answer`
-        Example: `!add_solution GREY WHALE`
-        If the puzzle isn't solved yet this records a partial instead. Run in the puzzle's channel.
-        Alias: `!add_to_solution`."""
+        Usage: `!add_answer answer`
+        Example: `!add_answer GREY WHALE`
+        On a solved puzzle the answer count grows with it. On an unsolved one it
+        solves the puzzle once the answers meet the count (a fresh puzzle
+        expects one). Run in the puzzle's channel.
+        Aliases: `!add_solution`, `!add_to_solution`."""
         await self._change_or_add_solution_impl(ctx, answer, mode="add")
+
+    @commands.hybrid_command(aliases=["expected_answers"], description="Say how many answers this puzzle has (N, or N? for a guess)")
+    @with_puzzle_mutex(wait=False)
+    async def answers(self, ctx, *, count: str = ""):
+        """*Say how many answers this puzzle has.*
+
+        Usage: `!answers N` (or `!answers N?` for a guess), N from 1 to 50
+        Example: `!answers 3`
+        Meeting the count solves the puzzle; raising it above the answers on a
+        solved puzzle reopens it, answers kept. Run in the puzzle's channel.
+        Alias: `!expected_answers`."""
+        puzzle = self.get_puzzle(ctx)
+        if not puzzle:
+            await self.send_not_puzzle_channel(ctx)
+            return
+        try:
+            n, confirmed = parse_expected(count)
+        except ValueError:
+            await ctx.send(":x: Usage: `!answers N` (or `!answers N?` for a guess), "
+                           "where N is a whole number from 1 to 50.")
+            return
+
+        hunt = self.get_hunt(ctx)
+        was_solved = puzzle.solved
+        sheet_warning = None
+        try:
+            await self.service.set_expected_answers(self.get_guild(ctx), hunt, puzzle, n,
+                                                    confirmed=confirmed,
+                                                    by=ctx.author.display_name)
+        except SheetRefreshError as exc:
+            sheet_warning = exc
+        await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="answers",
+                                         sheet_warning=sheet_warning)
+
+    @staticmethod
+    def _list_answers(puzzle):
+        rows = sorted(puzzle.answers or [], key=lambda r: r.position)
+        if not rows:
+            return "This puzzle has no answers recorded."
+        listed = "\n".join(f"{i}. `{r.answer}`" for i, r in enumerate(rows, start=1))
+        return f"The answers are:\n{listed}"
+
+    @commands.hybrid_command(description="Take back one answer (a partial unsolve); the count stays")
+    @with_puzzle_mutex(wait=False)
+    async def remove_answer(self, ctx, *, ref: str = ""):
+        """*Partial unsolve: take back one answer; the count stays, so a solved puzzle reopens.*
+
+        Usage: `!remove_answer answer` or `!remove_answer position`
+        Example: `!remove_answer GREY WHALE` or `!remove_answer 2`
+        Removing the last answer is allowed. `!unsolve` stays the way to clear
+        every answer and reset the count. Run in the puzzle's channel."""
+        puzzle = self.get_puzzle(ctx)
+        if not puzzle:
+            await self.send_not_puzzle_channel(ctx)
+            return
+        try:
+            target = find_answer(puzzle, ref)
+        except ValueError:
+            await ctx.send(f":x: `{ref.strip().upper()}` matches more than one answer — "
+                           f"give its position instead.\n{self._list_answers(puzzle)}")
+            return
+        except LookupError:
+            await ctx.send(f":x: No answer matches `{ref.strip().upper()}`.\n"
+                           f"{self._list_answers(puzzle)}")
+            return
+
+        hunt = self.get_hunt(ctx)
+        was_solved = puzzle.solved
+        sheet_warning = None
+        try:
+            await self.service.remove_answer(self.get_guild(ctx), hunt, puzzle, target.id)
+        except SheetRefreshError as exc:
+            sheet_warning = exc
+        await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="removed",
+                                         sheet_warning=sheet_warning)
 
     @commands.hybrid_command(name="mark_as_complete", aliases=["mark_as_solved","complete"], description="Mark this puzzle solved with a tick when there's no text answer")
     @with_puzzle_mutex(wait=False)

@@ -1,4 +1,4 @@
-"""!change_solution and !add_solution share one implementation (#80): both were
+"""!change_solution and !add_answer (was !add_solution) share one implementation (#80): both were
 independently-copied ~30-line tails that had already drifted (add_solution's
 embed was missing the Follow-up field the other three solve variants include).
 Also covers #79: the "PUZZLE SOLVED!" embed is now built by one shared
@@ -68,16 +68,21 @@ class TestChangeOrAddSolutionImpl:
         cog._partial_impl.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_add_mode_falls_back_to_partial_impl_when_unsolved(self):
+    async def test_add_mode_on_unsolved_adds_instead_of_falling_back(self):
+        """Stage 2 (Decision 4): !add_answer on an unsolved puzzle adds the
+        answer through service.add_solution, no longer routing to !partial."""
         puzzle = make_puzzle(id=1, solved=False)
         cog = _wire_for_embed(make_cog(puzzle=puzzle))
         cog._solve_impl = AsyncMock()
         cog._partial_impl = AsyncMock()
+        cog.service.add_solution = AsyncMock()
         ctx = make_ctx()
 
         await cog._change_or_add_solution_impl(ctx, "answer", mode="add")
 
-        cog._partial_impl.assert_awaited_once()
+        cog.service.add_solution.assert_awaited_once()
+        assert cog.service.add_solution.await_args.args[3] == "answer"
+        cog._partial_impl.assert_not_awaited()
         cog._solve_impl.assert_not_awaited()
 
 

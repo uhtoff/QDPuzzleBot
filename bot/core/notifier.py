@@ -328,6 +328,21 @@ _SOLUTION_UPDATE_WORDING = {
         "EXTRA PUZZLE SOLUTION ADDED!",
         "{emoji} :partying_face: Great work! I've updated the solution to `{solution}`",
     ),
+    # The caller passes the progress text ("2 of 3?") or "N answers".
+    "answers": (
+        "ANSWER COUNT UPDATED",
+        "{emoji} This puzzle now expects {solution}.",
+    ),
+    # The caller passes the remaining answers, or "(none)".
+    "removed": (
+        "ANSWER REMOVED",
+        "{emoji} The answers are now `{solution}`",
+    ),
+    # A solved puzzle dropped below its count; the caller passes e.g. "2 of 3".
+    "reopened": (
+        "PUZZLE REOPENED",
+        "{emoji} More answers to come: {solution}.",
+    ),
 }
 
 
@@ -382,6 +397,11 @@ def build_solved_embed(emoji, puzzle, follow_up):
     dashboard copy is deliberately different)."""
     discord = __import__("discord")
     description = f"{emoji} :partying_face: Great work! Marked the solution as `{puzzle.solution}`"
+    # "k of n" only for a multi-answer puzzle; a single answer reads as before.
+    from bot.core.answers import answer_progress
+    progress = answer_progress(puzzle)
+    if progress is not None:
+        description += f" ({progress})"
     # Who solved it (migration 063): a dashboard solve has no !s message above it.
     solver = getattr(puzzle, "solved_by", None)
     if solver:
