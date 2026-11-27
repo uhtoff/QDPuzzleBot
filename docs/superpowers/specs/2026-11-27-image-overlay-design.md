@@ -19,7 +19,8 @@ It is a single-person scratch pad, not a shared editor.
    small transparent-PNG stickers, each with a ⊕ crosshair at its centre and a north marker
    at its top. Each sticker is scaled to the map, rotated, and its crosshair placed on a
    town. Afterwards the team drew arrows between them — **that is done in the existing
-   mark-up editor on the saved result, not in this tool** (user, 2026-11-27).
+   mark-up editor on the saved result, not in this tool** (user, 2026-11-27). Mark-up an
+   image already has is brought in as a flattened snapshot (see "Where it lives").
 2. **Missing-image shapes over logos (Puzzle Boat 10).** Each given image is a solid white
    shape (triangle, rectangle, ellipse, tilted square) carrying a number and a broken-image
    icon. The background is a logo the solver found online and pasted in. The shape has to
@@ -97,13 +98,21 @@ It is a single-person scratch pad, not a shared editor.
 - An **Overlay** button in the puzzle images strip, beside the add-image button, shown when
   `editable`. It opens a full-screen modal (`OverlayModal`, same shape as `MarkupModal`).
 - If the puzzle has images, the modal opens on a picker: choose one as background and tick
-  any as layers. An image that has mark-up (arrows, notes drawn in the mark-up editor) is
-  flagged in the picker: "Has mark-up — not included". Mark-up is stored separately from
-  the image file and is **not** brought into the overlay (user, 2026-11-27); the expected
-  order is overlay first, then mark-up on the saved result. The puzzle images payload has no
-  mark-up count today; fetching `useMarkup(mediaId)` per image in the picker is fine at
-  hunt scale (a handful of images). Adding a count to the payload instead is the
-  builder's call. "Skip" opens empty. In the empty state the canvas says
+  any as layers. **Mark-up comes along as a flattened snapshot** (user, 2026-11-27,
+  superseding the earlier "not included" ruling): an image that has mark-up (arrows, notes
+  drawn in the mark-up editor) shows an **"Include mark-up"** checkbox in the picker,
+  **ticked by default**. Ticked, the image enters the overlay already flattened with its
+  mark-up — the same drawing Post to Discord uses (`drawMarkup` in
+  `lib/markupSnapshot.ts`), but at full size, not capped at 4096 px. Unticked, the clean
+  image is used (e.g. for a Difference comparison the arrows would spoil). The mark-up is
+  baked into pixels: it is not editable in the overlay, and the stored mark-up is
+  untouched. The snapshot grows to take in mark-up drawn in the editor's margin, exactly
+  as the Discord snapshot does, **including for the background** — so a background with a
+  note in the margin is that bigger picture, transparent around the original image, and
+  "one output pixel = one background pixel" refers to the flattened picture. The puzzle
+  images payload has no mark-up count today; fetching `useMarkup(mediaId)` per image in
+  the picker is fine at hunt scale (a handful of images). Adding a count to the payload
+  instead is the builder's call. "Skip" opens empty. In the empty state the canvas says
   "Paste, drop or choose an image for the background".
 - **The first image added becomes the background**; every later one is a layer. Any layer
   can be promoted with "Use as background", which demotes the old background to a layer.
@@ -284,8 +293,12 @@ change, specified in `2026-11-27-markup-margin-design.md`. Neither depends on th
   transform, `globalAlpha`, `globalCompositeOperation`, crop source rectangle) — tested
   against a recording fake context, since jsdom has no real canvas. Pixel-level blend
   results are left to the manual check below.
+- Mark-up snapshot: the shared flatten (used by both Post to Discord and the overlay) is
+  tested with a recording fake context — canvas sized to the margin-grown bounds at the
+  scale given, then the same `drawMarkup` calls; Post to Discord's 4096 px cap unchanged.
 - A manual check list for the user on their desktop: both driving examples end to end,
-  including Save → open in mark-up editor.
+  including Save → open in mark-up editor, and an image with mark-up (one note in the
+  margin) brought in both ticked and unticked, as background and as a layer.
 
 ## Left to the builder
 
