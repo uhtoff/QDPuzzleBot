@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { exportCheck } from "./output";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { copyPng, exportCheck } from "./output";
 import { exportBounds } from "./geometry";
 import type { Background, Layer, Scene } from "./types";
 
@@ -74,5 +74,40 @@ describe("exportCheck", () => {
       ok: false,
       message: "Nothing to save",
     });
+  });
+});
+
+describe("copyPng", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  const stubClipboard = (write: (items: unknown[]) => Promise<void>) => {
+    vi.stubGlobal("ClipboardItem", class { constructor(public data: Record<string, unknown>) {} });
+    vi.stubGlobal("navigator", { clipboard: { write: vi.fn(write) } });
+    return (globalThis.navigator as unknown as { clipboard: { write: ReturnType<typeof vi.fn> } }).clipboard.write;
+  };
+
+  it("starts the clipboard write at once with a PNG still rendering", async () => {
+    let resolve!: (b: Blob) => void;
+    const png = new Promise<Blob>((r) => (resolve = r));
+    const write = stubClipboard(async (items) => {
+      await (items[0] as { data: Record<string, Promise<Blob>> }).data["image/png"];
+    });
+    const result = copyPng(png);
+    // Synchronously, in the caller's gesture: before the PNG exists.
+    expect(write).toHaveBeenCalledTimes(1);
+    expect((write.mock.calls[0][0] as { data: Record<string, unknown> }[])[0].data["image/png"]).toBe(png);
+    resolve(new Blob(["x"]));
+    await expect(result).resolves.toBe("copied");
+  });
+  it("never throws: a failed render or a refusing clipboard is 'unsupported'", async () => {
+    stubClipboard(async (items) => {
+      await (items[0] as { data: Record<string, Promise<Blob>> }).data["image/png"];
+    });
+    await expect(copyPng(Promise.reject(new Error("render")))).resolves.toBe("unsupported");
+    stubClipboard(() => Promise.reject(new Error("denied")));
+    await expect(copyPng(new Blob(["x"]))).resolves.toBe("unsupported");
+    vi.stubGlobal("ClipboardItem", undefined);
+    await expect(copyPng(new Blob(["x"]))).resolves.toBe("unsupported");
   });
 });

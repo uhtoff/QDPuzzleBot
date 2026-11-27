@@ -62,14 +62,19 @@ export function renderExport(
   );
 }
 
-export async function copyPng(blob: Blob): Promise<"copied" | "unsupported"> {
+/** Put a PNG on the clipboard; never throws. `png` may still be rendering:
+ *  call this synchronously in the user's gesture (Safari drops the gesture
+ *  across an await), and the clipboard waits for the promise. */
+export async function copyPng(png: Blob | Promise<Blob>): Promise<"copied" | "unsupported"> {
   try {
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
     return "copied";
   } catch {
     return "unsupported"; // incl. ClipboardItem undefined (ReferenceError)
   }
 }
+
+const DOWNLOAD_URL_LIFETIME_MS = 10_000;
 
 export function downloadPng(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -79,5 +84,7 @@ export function downloadPng(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  // Not at once: the download may not have read the blob yet, and Download
+  // is the way out when Copy and Save fail.
+  setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
 }

@@ -430,8 +430,19 @@ describe("resetTransform", () => {
       id: "bg", label: "bg", srcW: 900, srcH: 600, crop: { x: 0, y: 0, w: 900, h: 600 },
       flipX: false, w: 900, h: 600, opacity: 1, visible: true,
     };
-    const l = mk({ srcW: 400, srcH: 100, rot: 33, sx: 2, sy: 0.7, cx: 5, cy: 6 });
+    const l = mk({
+      srcW: 400, srcH: 100, crop: { x: 0, y: 0, w: 400, h: 100 }, rot: 33, sx: 2, sy: 0.7, cx: 5, cy: 6,
+    });
     // longer side 400 → a third of 600 = 200 → 0.5
+    expect(resetTransform(l, bg)).toEqual({ rot: 0, sx: 0.5, sy: 0.5 });
+  });
+  it("sizes a cropped layer by its crop, not its whole source", () => {
+    const bg: Background = {
+      id: "bg", label: "bg", srcW: 900, srcH: 600, crop: { x: 0, y: 0, w: 900, h: 600 },
+      flipX: false, w: 900, h: 600, opacity: 1, visible: true,
+    };
+    const l = mk({ srcW: 2000, srcH: 1000, crop: { x: 300, y: 200, w: 400, h: 150 }, rot: 10, sx: 3, sy: 3 });
+    // crop's longer side 400 → 200 / 400 = 0.5 (the whole source would give 0.1)
     expect(resetTransform(l, bg)).toEqual({ rot: 0, sx: 0.5, sy: 0.5 });
   });
 });

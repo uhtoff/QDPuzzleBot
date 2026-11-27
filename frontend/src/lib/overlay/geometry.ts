@@ -361,12 +361,12 @@ export function scaleFromPercent(
     : { sx: Math.max(MIN_SCALE, v / ratio), sy: v };
 }
 
-/** "Reset transform": no rotation, and the size a new layer would get. The
- *  centre, crop and flip are kept. */
+/** "Reset transform": no rotation, and the size a new layer of the cropped
+ *  image would get. The centre, crop and flip are kept. */
 export function resetTransform(
   l: Layer,
   bg: Background | null,
 ): Pick<Layer, "rot" | "sx" | "sy"> {
-  const { sx, sy } = initialPlacement(l.srcW, l.srcH, bg, { x: l.cx, y: l.cy });
+  const { sx, sy } = initialPlacement(l.crop.w, l.crop.h, bg, { x: l.cx, y: l.cy });
   return { rot: 0, sx, sy };
 }
