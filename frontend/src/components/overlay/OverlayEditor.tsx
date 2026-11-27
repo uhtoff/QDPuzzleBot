@@ -17,9 +17,9 @@ import { drawChrome, drawScene, drawUnderlay } from "../../lib/overlay/draw";
 import { dragLayer, fitView, handleAt, handlePoints, nudge } from "../../lib/overlay/geometry";
 import { pickLayer } from "../../lib/overlay/hitTest";
 import {
-  buildAlphaMap, CANVAS_ATTR, checkerPattern, CONTROLS_ATTR, cursorFor, fetchBlob, keyScope,
-  loadSource, sampleAlpha, scaledCtx, type AlphaMap, type KeyScope, type KeyTargetLike,
-  type LoadedSource,
+  buildAlphaMap, CANVAS_ATTR, checkerPattern, controlKeyAction, CONTROLS_ATTR, cursorFor, fetchBlob,
+  keyScope, loadSource, modifierAction, sampleAlpha, scaledCtx, type AlphaMap, type KeyScope,
+  type KeyTargetLike, type LoadedSource,
 } from "../../lib/overlay/load";
 import {
   applyCropActions, initialOverlayState, overlayReducer, type OverlayAction, type OverlayState,
@@ -74,6 +74,8 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   const imagesRef = useRef(images);
   imagesRef.current = images;
   const spaceRef = useRef(false);
+  /** Codes of held keys whose repeats make one undo step (arrows, + − [ ]). */
+  const heldKeys = useRef(new Set<string>());
 
   const { ref: sizeRef, width, height } = useElementSize();
   const sizeNow = useRef({ w: 0, h: 0 });
@@ -106,6 +108,12 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
 
   // Fit once per background (first load, and after "Use as background").
   const bg = state.scene.background;
+  // hasBackground runs ahead of state within a batch of adds; it follows
+  // state back when undo takes the background away, so the next image
+  // becomes the background (and its reduction notice is shown).
+  useEffect(() => {
+    if (!bg) hasBackground.current = false;
+  }, [bg]);
   useEffect(() => {
     if (!bg || width <= 0 || height <= 0 || fittedFor.current === bg.id) return;
     fittedFor.current = bg.id;
@@ -161,10 +169,14 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
         initial.map(async (im) => loadSource(await fetchBlob(im.url), im.marks)),
       );
       if (cancelled) return;
+      // Only the initial batch so far: nothing to discard, so the session
+      // starts clean (an image pasted or dropped meanwhile keeps it dirty).
+      const untouched = counters.current.added === 0;
       results.forEach((r, i) => {
         if (r.status === "fulfilled") addLoaded(initial[i].id, initial[i].label, r.value);
         else notifyError(r.reason);
       });
+      if (untouched) dispatch({ type: "markSaved" });
     })();
     return () => {
       cancelled = true;
@@ -390,22 +402,29 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     const handle = (e: KeyboardEvent, scope: KeyScope): boolean => {
       const s = stateRef.current;
       if (scope === "text" || scope === "elsewhere") return false;
+      /** Undo / redo / copy; false (copy only) when page text is selected. */
+      const runModifier = (action: "undo" | "redo" | "copy"): boolean => {
+        if (action !== "copy") dispatch({ type: action });
+        else if (window.getSelection()?.toString()) return false;
+        else void copyResult();
+        return true;
+      };
       if (scope === "control") {
-        // A focused control keeps its keys (slider arrows, Space on a button,
-        // dnd-kit's keyboard sensor). Only cancelling crop mode is ours, so
-        // Esc after pressing the Crop button cancels the crop, not the modal.
-        if (e.key !== "Escape" || !s.cropMode || e.ctrlKey || e.metaKey || e.altKey) return false;
-        dispatch({ type: "setCropMode", on: false });
+        // A focused control keeps its own keys (slider arrows, Space on a
+        // button, dnd-kit's keyboard sensor); see controlKeyAction for the
+        // ones that stay the editor's. An Esc a Mantine dropdown claims is its own.
+        const target = e.target as Element | null;
+        if (e.key === "Escape" && target?.getAttribute?.("data-mantine-stop-propagation") === "true") return false;
+        const action = controlKeyAction(e, s);
+        if (action === "cancelCrop") dispatch({ type: "setCropMode", on: false });
+        else if (action === "deselect") dispatch({ type: "select", id: null });
+        else if (action) return runModifier(action);
+        else return false;
         return true;
       }
       if (e.ctrlKey || e.metaKey) {
-        if (e.altKey) return false;
-        const k = e.key.toLowerCase();
-        if (k === "z") dispatch({ type: e.shiftKey ? "redo" : "undo" });
-        else if (k === "y" && !e.shiftKey) dispatch({ type: "redo" });
-        else if (k === "c" && !e.shiftKey && !window.getSelection()?.toString()) void copyResult();
-        else return false;
-        return true;
+        const action = modifierAction(e);
+        return action ? runModifier(action) : false;
       }
       if (e.altKey) return false;
       if (e.code === "Space") {
@@ -446,17 +465,26 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       const sel = s.scene.layers.find((l) => l.id === s.selectedId);
       if (!sel) return false;
       const update = (patch: Partial<Layer>) => dispatch({ type: "updateLayer", id: sel.id, patch });
+      /** A change from a key that auto-repeats when held: the whole hold,
+       *  from first press to release, is one gesture and so one undo step.
+       *  beginGesture is idempotent, and reopens the gesture if something
+       *  (a drag, an undo) closed it mid-hold. */
+      const held = (patch: Partial<Layer>) => {
+        dispatch({ type: "beginGesture" });
+        heldKeys.current.add(e.code);
+        update(patch);
+      };
       const step = e.shiftKey ? 10 : 1;
       const v = viewRef.current;
       switch (e.key) {
-        case "ArrowLeft": update(nudge(sel, -step, 0, v)); return true;
-        case "ArrowRight": update(nudge(sel, step, 0, v)); return true;
-        case "ArrowUp": update(nudge(sel, 0, -step, v)); return true;
-        case "ArrowDown": update(nudge(sel, 0, step, v)); return true;
+        case "ArrowLeft": held(nudge(sel, -step, 0, v)); return true;
+        case "ArrowRight": held(nudge(sel, step, 0, v)); return true;
+        case "ArrowUp": held(nudge(sel, 0, -step, v)); return true;
+        case "ArrowDown": held(nudge(sel, 0, step, v)); return true;
         case "+": case "=":
-          update({ sx: sel.sx * SCALE_STEP, sy: sel.sy * SCALE_STEP }); return true;
+          held({ sx: sel.sx * SCALE_STEP, sy: sel.sy * SCALE_STEP }); return true;
         case "-": case "_":
-          update({ sx: sel.sx / SCALE_STEP, sy: sel.sy / SCALE_STEP }); return true;
+          held({ sx: sel.sx / SCALE_STEP, sy: sel.sy / SCALE_STEP }); return true;
         case "Delete": case "Backspace":
           dispatch({ type: "remove", id: sel.id }); return true;
         case "h": case "H":
@@ -464,7 +492,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       }
       if (e.code === "BracketLeft" || e.code === "BracketRight") {
         const deg = (e.shiftKey ? 15 : 1) * (e.code === "BracketLeft" ? -1 : 1);
-        update({ rot: sel.rot + deg });
+        held({ rot: sel.rot + deg });
         return true;
       }
       if (/^[0-9]$/.test(e.key)) {
@@ -488,16 +516,28 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       spaceRef.current = false;
       setSpaceHeld(false);
     };
+    /** Close a held key's gesture once no such key is held any more. */
+    const releaseHeld = (code: string | null) => {
+      if (heldKeys.current.size === 0) return;
+      if (code === null) heldKeys.current.clear();
+      else heldKeys.current.delete(code);
+      if (heldKeys.current.size === 0) dispatch({ type: "endGesture" });
+    };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") releaseSpace();
+      releaseHeld(e.code);
+    };
+    const onBlur = () => {
+      releaseSpace();
+      releaseHeld(null);
     };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp, true);
-    window.addEventListener("blur", releaseSpace);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
-      window.removeEventListener("blur", releaseSpace);
+      window.removeEventListener("blur", onBlur);
     };
   }, [fit, copyResult]);
 

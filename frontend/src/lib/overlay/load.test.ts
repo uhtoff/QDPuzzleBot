@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  alphaFromRgba, alphaMapSize, cursorFor, keyScope, sampleAlpha, scaledCtx, type AlphaMap,
+  alphaFromRgba, alphaMapSize, controlKeyAction, cursorFor, keyScope, modifierAction, sampleAlpha, scaledCtx, type AlphaMap,
 } from "./load";
 
 describe("alphaMapSize", () => {
@@ -143,5 +143,44 @@ describe("keyScope", () => {
     const other = fake("SECTION", { role: "dialog" }, body);
     expect(keyScope(fake("BUTTON", {}, other), editor)).toBe("elsewhere");
     expect(keyScope(other, editor)).toBe("elsewhere");
+  });
+});
+
+describe("shortcuts on a focused control", () => {
+  const key = (k: string, mods: Partial<Record<"ctrlKey" | "metaKey" | "altKey" | "shiftKey", boolean>> = {}) => ({
+    key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods,
+  });
+  const idle = { cropMode: false, selectedId: null };
+  const selected = { cropMode: false, selectedId: "L" };
+  const cropping = { cropMode: true, selectedId: "L" };
+
+  it("undo, redo and copy stay the editor's, with Ctrl or ⌘", () => {
+    for (const mod of ["ctrlKey", "metaKey"] as const) {
+      expect(controlKeyAction(key("z", { [mod]: true }), selected)).toBe("undo");
+      expect(controlKeyAction(key("Z", { [mod]: true, shiftKey: true }), selected)).toBe("redo");
+      expect(controlKeyAction(key("y", { [mod]: true }), idle)).toBe("redo");
+      expect(controlKeyAction(key("c", { [mod]: true }), idle)).toBe("copy");
+    }
+  });
+  it("leaves the control's own keys and other chords alone", () => {
+    for (const k of ["ArrowLeft", " ", "Enter", "Tab", "Delete", "z", "c", "1", "["]) {
+      expect(controlKeyAction(key(k), selected)).toBeNull();
+    }
+    expect(controlKeyAction(key("z", { ctrlKey: true, altKey: true }), selected)).toBeNull();
+    expect(controlKeyAction(key("y", { ctrlKey: true, shiftKey: true }), selected)).toBeNull();
+    expect(controlKeyAction(key("C", { ctrlKey: true, shiftKey: true }), selected)).toBeNull();
+    expect(controlKeyAction(key("v", { ctrlKey: true }), selected)).toBeNull();
+  });
+  it("Esc cancels crop, else deselects, else is the modal's", () => {
+    expect(controlKeyAction(key("Escape"), cropping)).toBe("cancelCrop");
+    expect(controlKeyAction(key("Escape"), selected)).toBe("deselect");
+    expect(controlKeyAction(key("Escape"), idle)).toBeNull();
+    expect(controlKeyAction(key("Escape", { ctrlKey: true }), selected)).toBeNull();
+    expect(controlKeyAction(key("Escape", { altKey: true }), cropping)).toBeNull();
+  });
+  it("modifierAction is the same Ctrl/⌘ rule the canvas uses", () => {
+    expect(modifierAction(key("z", { metaKey: true }))).toBe("undo");
+    expect(modifierAction(key("z"))).toBeNull();
+    expect(modifierAction(key("Escape"))).toBeNull();
   });
 });

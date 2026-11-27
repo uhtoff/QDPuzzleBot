@@ -95,7 +95,7 @@ export type KeyTargetLike = {
  * - "page": some other non-control element of the editor's dialog — every
  *   shortcut except Tab, which keeps moving focus;
  * - "control": a focused button, slider, checkbox, list handle… — the control
- *   keeps its keys (only Esc in crop mode is the editor's);
+ *   keeps its keys, except undo / redo / copy and Esc (see controlKeyAction);
  * - "text": a text field — nothing;
  * - "elsewhere": inside a different dialog (e.g. a confirm on top) — nothing.
  */
@@ -111,6 +111,41 @@ export function keyScope(target: KeyTargetLike | null, editorRoot: unknown): Key
   if (tag === "input" || tag === "textarea" || target.isContentEditable) return "text";
   if (closest(CONTROL_SELECTOR)) return "control";
   return "page";
+}
+
+/** The parts of a KeyboardEvent the shortcut rules read. */
+export type KeyLike = { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean };
+
+/** Ctrl/⌘ shortcuts: Z undo, Shift+Z / Y redo, C copy. Null for any other
+ *  key, without Ctrl/⌘, or with Alt. */
+export function modifierAction(e: KeyLike): "undo" | "redo" | "copy" | null {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
+  const k = e.key.toLowerCase();
+  if (k === "z") return e.shiftKey ? "redo" : "undo";
+  if (k === "y" && !e.shiftKey) return "redo";
+  if (k === "c" && !e.shiftKey) return "copy";
+  return null;
+}
+
+/**
+ * The editor's action for a key in "control" scope (a focused button,
+ * slider, radio…), or null to leave the key to the control. The control
+ * keeps its own keys (slider arrows, Space on a button, list handles), but
+ * none of them uses undo / redo / copy, so those stay the editor's; Esc
+ * cancels crop mode, else clears the selection, else (null) falls through
+ * to the modal. Text fields are "text" scope and never get here, so native
+ * text undo and copy are untouched.
+ */
+export function controlKeyAction(
+  e: KeyLike,
+  s: { cropMode: boolean; selectedId: string | null },
+): "undo" | "redo" | "copy" | "cancelCrop" | "deselect" | null {
+  const mod = modifierAction(e);
+  if (mod) return mod;
+  if (e.key !== "Escape" || e.ctrlKey || e.metaKey || e.altKey) return null;
+  if (s.cropMode) return "cancelCrop";
+  if (s.selectedId) return "deselect";
+  return null;
 }
 
 // ---- DOM ----
