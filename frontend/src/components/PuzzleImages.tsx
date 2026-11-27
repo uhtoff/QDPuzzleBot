@@ -53,6 +53,8 @@ interface Props {
   openMediaId?: number | null;
   /** Called once the deep link has been acted on (opened, or reported gone). */
   onOpened?: () => void;
+  /** Whether a full-screen modal (mark-up or overlay) is open from here. */
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 /** An evidence thumbnail: a source-evidence image pinned to this puzzle. Not
@@ -198,7 +200,7 @@ function SortableThumb({
 /** Horizontal strip of a puzzle's images: fetched on its own (not folded into
  *  the board payload, which every client gets pushed over the WS for every
  *  puzzle). Click opens MarkupModal; drag reorders; FileButton adds one. */
-export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId = null, onOpened }: Props) {
+export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId = null, onOpened, onModalOpenChange }: Props) {
   const { data: images = [], isLoading, isError: imagesError } = usePuzzleImages(puzzleId);
   const uploadMedia = useUploadMedia(uid);
   const attach = useAttachPuzzleImage(puzzleId);
@@ -213,6 +215,12 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceItem | null>(null);
   const [removeTarget, setRemoveTarget] = useState<PuzzleImage | null>(null);
   const [overlayOpen, setOverlayOpen] = useState(false);
+
+  const modalOpen = overlayOpen || markupMediaId != null;
+  useEffect(() => {
+    onModalOpenChange?.(modalOpen);
+  }, [modalOpen, onModalOpenChange]);
+  useEffect(() => () => onModalOpenChange?.(false), [onModalOpenChange]);
 
   const evidenceItems = useMemo(
     () =>
