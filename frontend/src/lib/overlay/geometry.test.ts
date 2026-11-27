@@ -7,8 +7,16 @@ import {
   layerCorners,
   layerToBg,
   bgToLayer,
+  handlePoints,
+  handleAt,
+  dragLayer,
+  nudge,
+  setCrop,
+  promoteToBackground,
+  HANDLE_PX,
+  ROTATE_OFFSET_PX,
 } from "./geometry";
-import type { Background, Layer } from "./types";
+import type { Background, Handle, Layer } from "./types";
 
 function mk(p: Partial<Layer> = {}): Layer {
   return {
@@ -56,6 +64,9 @@ describe("layerToBg / bgToLayer", () => {
   });
   it("rotates clockwise on screen", () => {
     expectPt(layerToBg(mk({ rot: 90 }), { x: 50, y: 0 }), 0, 50);
+  });
+  it("scales before rotating", () => {
+    expectPt(layerToBg(mk({ sx: 2, rot: 90 }), { x: 50, y: 0 }), 0, 100);
   });
   it("flips X", () => {
     expectPt(layerToBg(mk({ flipX: true }), { x: 50, y: 0 }), -50, 0);
@@ -171,5 +182,208 @@ describe("fitView", () => {
     const v = fitView(mkBg(100, 100), 300, 300);
     expect(v.scale).toBeCloseTo(2, 9);
     expectPt({ x: 0 * v.scale + v.offset.x, y: 0 * v.scale + v.offset.y }, 50, 50);
+  });
+  it("centres a non-square background", () => {
+    const v = fitView(mkBg(200, 100), 300, 300);
+    expect(v.scale).toBeCloseTo(1, 9);
+    expectPt({ x: 0 * v.scale + v.offset.x, y: 0 * v.scale + v.offset.y }, 50, 100);
+  });
+});
+
+const ident = { scale: 1, offset: { x: 0, y: 0 } };
+const HANDLES: Exclude<Handle, "body">[] = [
+  "nw", "n", "ne", "e", "se", "s", "sw", "w", "rotate",
+];
+const dist = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+  Math.hypot(a.x - b.x, a.y - b.y);
+
+describe("handlePoints / handleAt", () => {
+  const l = mk({
+    sx: 2,
+    sy: 0.5,
+    rot: 33,
+    cx: 300,
+    cy: 200,
+    crop: { x: 10, y: 5, w: 60, h: 30 },
+  });
+  const view = { scale: 1.5, offset: { x: 20, y: -10 } };
+  it("places the rotate handle beyond the top midpoint along up", () => {
+    const hp = handlePoints(mk({ cx: 100, cy: 100 }), ident);
+    // crop 100x50 at rot 0: top midpoint (100, 75); up is -y
+    expectPt(hp.n, 100, 75);
+    expectPt(hp.rotate, 100, 75 - ROTATE_OFFSET_PX);
+    const hr = handlePoints(l, view);
+    expect(dist(hr.rotate, hr.n)).toBeCloseTo(ROTATE_OFFSET_PX, 6);
+  });
+  it("hit-tests every handle on a scaled, rotated, cropped layer", () => {
+    const hp = handlePoints(l, view);
+    for (const h of HANDLES) {
+      expect(handleAt(l, view, hp[h])).toBe(h);
+    }
+  });
+  it("returns body at the centre and null far away", () => {
+    const c = {
+      x: l.cx * view.scale + view.offset.x,
+      y: l.cy * view.scale + view.offset.y,
+    };
+    expect(handleAt(l, view, c)).toBe("body");
+    expect(handleAt(l, view, { x: c.x + 5000, y: c.y })).toBeNull();
+    expect(HANDLE_PX).toBeGreaterThan(0);
+  });
+});
+
+describe("dragLayer", () => {
+  const l = mk({ cx: 40, cy: 30, rot: 30 });
+  it("never moves the centre except for body", () => {
+    for (const h of HANDLES) {
+      const r = dragLayer(l, h, { x: 100, y: 60 }, { x: 130, y: 90 }, { shift: false });
+      expect(r.cx).toBe(40);
+      expect(r.cy).toBe(30);
+    }
+  });
+  it("scales uniformly from a corner", () => {
+    const s = mk({ cx: 0, cy: 0 });
+    const r = dragLayer(s, "se", { x: 10, y: 0 }, { x: 20, y: 0 }, { shift: false });
+    expect(r.sx).toBeCloseTo(2, 9);
+    expect(r.sy).toBeCloseTo(2, 9);
+  });
+  it("stretches one axis from a side", () => {
+    const r = dragLayer(
+      mk(),
+      "e",
+      { x: 50, y: 0 },
+      { x: 100, y: 40 },
+      { shift: false },
+    );
+    expect(r.sx).toBeCloseTo(2, 9);
+    expect(r.sy).toBe(1);
+  });
+  it("stretches vertically from n/s using the local y axis", () => {
+    const r = dragLayer(
+      mk({ rot: 90 }),
+      "s",
+      { x: -20, y: 0 },
+      { x: -60, y: 0 },
+      { shift: false },
+    );
+    expect(r.sy).toBeCloseTo(3, 9);
+    expect(r.sx).toBe(1);
+  });
+  it("rotates by the angle swept", () => {
+    const r = dragLayer(
+      mk(),
+      "rotate",
+      { x: 50, y: 0 },
+      { x: 0, y: 50 },
+      { shift: false },
+    );
+    expect(r.rot).toBeCloseTo(90, 6);
+  });
+  it("snaps rotation to 15 degrees with shift", () => {
+    const a = 50 * (Math.PI / 180);
+    const to = { x: 10 * Math.cos(a), y: 10 * Math.sin(a) };
+    const free = dragLayer(mk(), "rotate", { x: 10, y: 0 }, to, { shift: false });
+    const snap = dragLayer(mk(), "rotate", { x: 10, y: 0 }, to, { shift: true });
+    expect(free.rot).toBeCloseTo(50, 6);
+    expect(snap.rot).toBeCloseTo(45, 6);
+  });
+  it("floors scale at 0.01", () => {
+    const r = dragLayer(
+      mk({ cx: 0, cy: 0 }),
+      "se",
+      { x: 100, y: 0 },
+      { x: 0.0001, y: 0 },
+      { shift: false },
+    );
+    expect(r.sx).toBe(0.01);
+    expect(r.sy).toBe(0.01);
+  });
+  it("moves the body by the pointer delta", () => {
+    const r = dragLayer(l, "body", { x: 5, y: 5 }, { x: 12, y: 1 }, { shift: false });
+    expect(r.cx).toBe(47);
+    expect(r.cy).toBe(26);
+  });
+});
+
+describe("nudge", () => {
+  it("converts screen px to background px", () => {
+    expect(nudge(mk(), 1, 0, { scale: 4, offset: { x: 0, y: 0 } }).cx).toBeCloseTo(0.25, 9);
+    expect(nudge(mk(), 1, 0, { scale: 0.5, offset: { x: 0, y: 0 } }).cx).toBeCloseTo(2, 9);
+    expect(nudge(mk(), 0, -2, { scale: 4, offset: { x: 0, y: 0 } }).cy).toBeCloseTo(-0.5, 9);
+  });
+});
+
+describe("setCrop", () => {
+  const base = mk({
+    srcW: 100,
+    srcH: 100,
+    cx: 50,
+    cy: 50,
+    crop: { x: 0, y: 0, w: 100, h: 100 },
+  });
+  it("keeps visible content in place", () => {
+    const r = setCrop(base, { x: 50, y: 0, w: 50, h: 100 });
+    expect(r.cx).toBeCloseTo(75, 9);
+    expect(r.cy).toBeCloseTo(50, 9);
+    expect(r.crop).toEqual({ x: 50, y: 0, w: 50, h: 100 });
+  });
+  it("accounts for scale", () => {
+    const r = setCrop({ ...base, sx: 2 }, { x: 50, y: 0, w: 50, h: 100 });
+    expect(r.cx).toBeCloseTo(100, 9);
+  });
+  it("accounts for a flip", () => {
+    const r = setCrop({ ...base, flipX: true }, { x: 50, y: 0, w: 50, h: 100 });
+    expect(r.cx).toBeCloseTo(25, 9);
+  });
+});
+
+describe("promoteToBackground", () => {
+  const oldBg = mkBg(200, 100);
+  const P = mk({
+    id: "P",
+    srcW: 50,
+    srcH: 50,
+    cx: 100,
+    cy: 50,
+    sx: 2,
+    sy: 2,
+    crop: { x: 0, y: 0, w: 50, h: 50 },
+  });
+  const M = mk({ id: "M", cx: 150, cy: 50 });
+  it("re-bases the scene on the promoted layer", () => {
+    const r = promoteToBackground({ background: oldBg, layers: [P, M] }, "P");
+    expect(r.background?.id).toBe("P");
+    expect(r.background?.w).toBe(50);
+    expect(r.background?.h).toBe(50);
+    expect(r.layers.map((x) => x.id)).toEqual(["bg", "M"]);
+    const m = r.layers[1];
+    expectPt({ x: m.cx, y: m.cy }, 50, 25);
+    expect(m.sx).toBeCloseTo(0.5, 9);
+    const old = r.layers[0];
+    expectPt({ x: old.cx, y: old.cy }, 25, 25);
+    expect(old.sx).toBeCloseTo(0.5, 9);
+    expect(old.sy).toBeCloseTo(0.5, 9);
+  });
+  it("keeps a layer's world position when the promoted layer is rotated and flipped", () => {
+    const Pf = mk({
+      id: "P",
+      srcW: 50,
+      srcH: 50,
+      cx: 100,
+      cy: 50,
+      sx: 2,
+      sy: 2,
+      rot: 40,
+      flipX: true,
+      crop: { x: 0, y: 0, w: 50, h: 50 },
+    });
+    const Mr = mk({ id: "M", cx: 130, cy: 70, rot: 15, sx: 1.5, sy: 1.5 });
+    const r = promoteToBackground({ background: oldBg, layers: [Pf, Mr] }, "P");
+    const m = r.layers[1];
+    for (const p of [{ x: 10, y: -5 }, { x: -30, y: 12 }]) {
+      const world = layerToBg(Mr, p);
+      const lp = bgToLayer(Pf, world);
+      expectPt(layerToBg(m, p), -lp.x + 25, lp.y + 25);
+    }
   });
 });
