@@ -14,8 +14,9 @@ import { drawChrome, drawScene, drawUnderlay } from "../../lib/overlay/draw";
 import { dragLayer, fitView, handleAt, handlePoints, nudge } from "../../lib/overlay/geometry";
 import { pickLayer } from "../../lib/overlay/hitTest";
 import {
-  buildAlphaMap, checkerPattern, cursorFor, fetchBlob, loadSource, sampleAlpha, scaledCtx,
-  type AlphaMap, type LoadedSource,
+  buildAlphaMap, CANVAS_ATTR, checkerPattern, CONTROLS_ATTR, cursorFor, fetchBlob, keyScope,
+  loadSource, sampleAlpha, scaledCtx, type AlphaMap, type KeyScope, type KeyTargetLike,
+  type LoadedSource,
 } from "../../lib/overlay/load";
 import { copyPng, downloadPng, exportCheck, renderExport } from "../../lib/overlay/output";
 import {
@@ -23,7 +24,7 @@ import {
 } from "../../lib/overlay/state";
 import type { Handle, Layer, Point } from "../../lib/overlay/types";
 import type { MediaMark } from "../../types";
-import { imageFromClipboard, isTextEntryTarget, notifyError, notifySuccess } from "../../util";
+import { imageFromClipboard, notifyError, notifySuccess } from "../../util";
 
 export type OverlayImages = Map<string, CanvasImageSource>;
 
@@ -248,6 +249,8 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Explicit: the middle-button mousedown preventDefault also stops focusing.
+    e.currentTarget.focus({ preventScroll: true });
     if (drag.current) return;
     const p = localPoint(e);
     if (e.button === 1 || (e.button === 0 && spaceRef.current)) {
@@ -348,9 +351,19 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   }, []);
 
   useEffect(() => {
-    /** Returns whether the key was handled (then it goes no further). */
-    const handle = (e: KeyboardEvent): boolean => {
+    /** Returns whether the key was handled (then it goes no further).
+     *  `scope` says where focus is; see keyScope. */
+    const handle = (e: KeyboardEvent, scope: KeyScope): boolean => {
       const s = stateRef.current;
+      if (scope === "text" || scope === "elsewhere") return false;
+      if (scope === "control") {
+        // A focused control keeps its keys (slider arrows, Space on a button,
+        // dnd-kit's keyboard sensor). Only cancelling crop mode is ours, so
+        // Esc after pressing the Crop button cancels the crop, not the modal.
+        if (e.key !== "Escape" || !s.cropMode || e.ctrlKey || e.metaKey || e.altKey) return false;
+        dispatch({ type: "setCropMode", on: false });
+        return true;
+      }
       if (e.ctrlKey || e.metaKey) {
         if (e.altKey) return false;
         const k = e.key.toLowerCase();
@@ -375,6 +388,9 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
         return true;
       }
       if (e.key === "Tab") {
+        // Only from the canvas area (or nothing focused): elsewhere Tab must
+        // keep moving focus, or the sidebar could never be reached by keyboard.
+        if (scope !== "canvas") return false;
         // List order is top of the stack first; Tab walks down it.
         const order = s.scene.layers.filter((l) => l.visible).reverse();
         if (order.length === 0) return false;
@@ -421,10 +437,11 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       return false;
     };
     // Capture phase: the modal's focus trap (Tab) and close (Esc) must not
-    // also act on a key the editor has used.
+    // also act on a key the editor has used. Keys aimed at a focused control
+    // are left alone (handle returns false), so they reach it untouched.
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isTextEntryTarget(e.target)) return;
-      if (handle(e)) {
+      const scope = keyScope(e.target as KeyTargetLike | null, containerRef.current);
+      if (handle(e, scope)) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -451,7 +468,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   return (
     <Group align="stretch" gap="sm" wrap="nowrap" style={{ flex: 1, minHeight: 0 }}>
       <Stack gap="xs" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-        <Group gap="xs">
+        <Group gap="xs" {...{ [CONTROLS_ATTR]: "" }}>
           <FileButton multiple accept="image/*" onChange={(files) => void addFiles(files, false)}>
             {(props) => (
               <Button {...props} size="xs" variant="light" leftSection={<IconPhotoPlus size={16} />}>
@@ -467,6 +484,11 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
         </Group>
         <div
           ref={containerRefs}
+          // Focusable, so clicking the canvas takes keyboard control back from
+          // a sidebar control; data-autofocus makes it the modal's first focus.
+          tabIndex={0}
+          data-autofocus
+          {...{ [CANVAS_ATTR]: "" }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -477,7 +499,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
           onDrop={onDrop}
           style={{
             position: "relative", flex: 1, minHeight: 0, overflow: "hidden",
-            touchAction: "none", userSelect: "none", cursor: shownCursor,
+            touchAction: "none", userSelect: "none", cursor: shownCursor, outline: "none",
           }}
         >
           <canvas ref={underRef} style={CANVAS_STYLE} />
@@ -490,7 +512,9 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
           )}
         </div>
       </Stack>
-      {renderSidebar(state, dispatch, images)}
+      <div {...{ [CONTROLS_ATTR]: "" }} style={{ display: "contents" }}>
+        {renderSidebar(state, dispatch, images)}
+      </div>
     </Group>
   );
 }

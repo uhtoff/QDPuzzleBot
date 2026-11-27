@@ -71,6 +71,48 @@ export function cursorFor(handle: string | null, angle: number): string {
   return ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"][bucket];
 }
 
+/** Marks the editor's canvas area; keys there are always the editor's. */
+export const CANVAS_ATTR = "data-overlay-canvas";
+/** Marks containers of the editor's own controls (sidebar, toolbar). */
+export const CONTROLS_ATTR = "data-overlay-controls";
+
+const CONTROL_SELECTOR = [
+  "button", "select", "a[href]",
+  "[role=button]", "[role=slider]", "[role=checkbox]", "[role=radio]", "[role=switch]",
+  "[role=tab]", "[role=option]", "[role=menuitem]", `[${CONTROLS_ATTR}]`,
+].join(",");
+
+/** The parts of an Element that keyScope reads, so it can be tested without a DOM. */
+export type KeyTargetLike = {
+  tagName?: string;
+  isContentEditable?: boolean;
+  closest?: (selector: string) => { contains?: (other: unknown) => boolean } | null;
+};
+
+/**
+ * Where a key event's target sits, for deciding which editor shortcuts apply:
+ * - "canvas": the canvas area, or nothing focused (body) — every shortcut;
+ * - "page": some other non-control element of the editor's dialog — every
+ *   shortcut except Tab, which keeps moving focus;
+ * - "control": a focused button, slider, checkbox, list handle… — the control
+ *   keeps its keys (only Esc in crop mode is the editor's);
+ * - "text": a text field — nothing;
+ * - "elsewhere": inside a different dialog (e.g. a confirm on top) — nothing.
+ */
+export type KeyScope = "canvas" | "page" | "control" | "text" | "elsewhere";
+
+export function keyScope(target: KeyTargetLike | null, editorRoot: unknown): KeyScope {
+  const tag = typeof target?.tagName === "string" ? target.tagName.toLowerCase() : null;
+  if (!target || tag === null || tag === "body" || tag === "html") return "canvas";
+  const closest = (sel: string) => (target.closest ? target.closest(sel) : null);
+  if (closest(`[${CANVAS_ATTR}]`)) return "canvas";
+  const dialog = closest("[role=dialog]");
+  if (dialog && editorRoot && dialog.contains && !dialog.contains(editorRoot)) return "elsewhere";
+  if (tag === "input" || tag === "textarea" || target.isContentEditable) return "text";
+  if (closest(CONTROL_SELECTOR)) return "control";
+  return "page";
+}
+
 // ---- DOM ----
 
 export type LoadedSource = {

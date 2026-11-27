@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { alphaFromRgba, alphaMapSize, cursorFor, sampleAlpha, scaledCtx, type AlphaMap } from "./load";
+import {
+  alphaFromRgba, alphaMapSize, cursorFor, keyScope, sampleAlpha, scaledCtx, type AlphaMap,
+} from "./load";
 
 describe("alphaMapSize", () => {
   it("caps the longest side and keeps the aspect", () => {
@@ -67,5 +69,79 @@ describe("cursorFor", () => {
     expect(cursorFor("ne", -45)).toBe("nesw-resize");
     // A layer rotated 90°: its east handle points down the screen.
     expect(cursorFor("e", 90)).toBe("ns-resize");
+  });
+});
+
+// A fake element: tag, attributes, parent. closest() understands the simple
+// selectors keyScope uses: `tag`, `[attr]`, `[attr=value]`, `tag[attr]`.
+type Fake = {
+  tagName: string;
+  attrs: Record<string, string>;
+  parent: Fake | null;
+  isContentEditable?: boolean;
+  closest: (sel: string) => Fake | null;
+  contains: (o: unknown) => boolean;
+};
+function matches(el: Fake, sel: string): boolean {
+  const m = /^([a-z]*)(?:\[([a-z-]+)(?:=([a-z-]+))?\])?$/.exec(sel.trim());
+  if (!m) throw new Error(`unsupported selector ${sel}`);
+  const [, tag, attr, value] = m;
+  if (tag && el.tagName.toLowerCase() !== tag) return false;
+  if (attr && !(attr in el.attrs)) return false;
+  if (attr && value !== undefined && el.attrs[attr] !== value) return false;
+  return true;
+}
+function fake(tagName: string, attrs: Record<string, string> = {}, parent: Fake | null = null): Fake {
+  const el: Fake = {
+    tagName, attrs, parent,
+    closest(sel) {
+      for (let e: Fake | null = el; e; e = e.parent) if (sel.split(",").some((s) => matches(e!, s))) return e;
+      return null;
+    },
+    contains(o) {
+      for (let e = o as Fake | null; e; e = e.parent) if (e === el) return true;
+      return false;
+    },
+  };
+  return el;
+}
+
+describe("keyScope", () => {
+  const body = fake("BODY");
+  const dialog = fake("SECTION", { role: "dialog" }, body);
+  const editor = fake("DIV", {}, dialog);
+  const canvas = fake("DIV", { "data-overlay-canvas": "" }, editor);
+  const sidebar = fake("DIV", { "data-overlay-controls": "" }, editor);
+  const plain = fake("DIV", {}, editor);
+
+  it("hands every key to the editor on the canvas area and on body", () => {
+    expect(keyScope(canvas, editor)).toBe("canvas");
+    expect(keyScope(fake("CANVAS", {}, canvas), editor)).toBe("canvas");
+    expect(keyScope(body, editor)).toBe("canvas");
+    expect(keyScope(null, editor)).toBe("canvas");
+  });
+  it("leaves focused controls alone", () => {
+    expect(keyScope(fake("DIV", { role: "slider" }, sidebar), editor)).toBe("control");
+    expect(keyScope(fake("DIV", { role: "slider" }, plain), editor)).toBe("control");
+    expect(keyScope(fake("BUTTON", {}, editor), editor)).toBe("control");
+    expect(keyScope(fake("SPAN", {}, fake("BUTTON", {}, editor)), editor)).toBe("control");
+    expect(keyScope(fake("DIV", { role: "button", tabindex: "0" }, editor), editor)).toBe("control");
+    expect(keyScope(fake("DIV", {}, sidebar), editor)).toBe("control");
+  });
+  it("treats text fields as text, not shortcuts", () => {
+    expect(keyScope(fake("INPUT", {}, sidebar), editor)).toBe("text");
+    expect(keyScope(fake("TEXTAREA", {}, editor), editor)).toBe("text");
+    const ce = fake("DIV", {}, editor);
+    ce.isContentEditable = true;
+    expect(keyScope(ce, editor)).toBe("text");
+  });
+  it("a plain element of the editor's dialog is 'page'", () => {
+    expect(keyScope(plain, editor)).toBe("page");
+    expect(keyScope(dialog, editor)).toBe("page");
+  });
+  it("anything inside another dialog is 'elsewhere'", () => {
+    const other = fake("SECTION", { role: "dialog" }, body);
+    expect(keyScope(fake("BUTTON", {}, other), editor)).toBe("elsewhere");
+    expect(keyScope(other, editor)).toBe("elsewhere");
   });
 });
