@@ -15,7 +15,7 @@ import { StampGlyph } from "./StampGlyph";
 import { STAMP_SYMBOLS, isStampSymbol, type StampSymbol } from "../lib/stamps";
 import { cycleIndex } from "../lib/cycleIndex";
 import { useWheelZoom } from "../hooks/useZoomPan";
-import { drawMarkup, encodeSnapshot, snapshotBounds, snapshotScale } from "../lib/markupSnapshot";
+import { encodeSnapshot, flattenMarkup, snapshotScale } from "../lib/markupSnapshot";
 import { buildPostForm } from "../lib/postToDiscord";
 import { notifyError, notifySuccess } from "../util";
 import { PostToDiscordModal } from "./PostToDiscordModal";
@@ -535,26 +535,9 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       throw new Error("The image hasn't finished loading yet.");
     }
     const w = img.naturalWidth, h = img.naturalHeight;
-    const opts = {
-      rightEdge: 1 + MARKUP_MARGIN,
-      lineHeight: TEXT_LINE_HEIGHT,
-      fontFamily: textLayerRef.current
-        ? getComputedStyle(textLayerRef.current).fontFamily : "sans-serif",
-    };
-    const m = marks.data ?? [];
-    // Measure at NATURAL size, then size the canvas to the bounds * scale.
-    const mctx = document.createElement("canvas").getContext("2d");
-    if (!mctx) throw new Error("Canvas isn't available in this browser.");
-    const b = snapshotBounds(mctx, m, w, h, opts);
-    const s = snapshotScale(b.w, b.h);
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.ceil(b.w * s);
-    canvas.height = Math.ceil(b.h * s);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas isn't available in this browser.");
-    ctx.scale(s, s);
-    ctx.translate(-b.x, -b.y);
-    drawMarkup(ctx, img, m, w, h, opts);
+    const fontFamily = textLayerRef.current
+      ? getComputedStyle(textLayerRef.current).fontFamily : "sans-serif";
+    const canvas = flattenMarkup(img, marks.data ?? [], w, h, { fontFamily, scaleFor: snapshotScale });
     const enc = await encodeSnapshot(canvas);
     if ("error" in enc) throw enc;
     await postImage.mutateAsync(buildPostForm(enc.blob, enc.ext, content, postTarget));

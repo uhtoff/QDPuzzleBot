@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MediaMark } from "../types";
-import { MARKUP_MARGIN } from "./canvasMath";
-import { drawMarkup, snapshotBounds, snapshotScale, wrapLines, type SnapshotCtx } from "./markupSnapshot";
+import { MARKUP_MARGIN, TEXT_LINE_HEIGHT } from "./canvasMath";
+import { drawMarkup, flattenInto, snapshotBounds, snapshotScale, wrapLines, type SnapshotCtx } from "./markupSnapshot";
 
 type Call = { op: string; args: unknown[]; state: Record<string, unknown> };
 
@@ -207,5 +207,54 @@ describe("drawMarkup", () => {
     expect(seq).toEqual(["S", "S", "first", "second"]);
     const xs = calls.filter((c) => c.op === "moveTo").map((c) => c.args[0]);
     expect(xs).toEqual([0.2, 0.3]);
+  });
+});
+
+describe("flattenInto", () => {
+  type FakeCanvas = { width: number; height: number };
+  const run = (imgW: number, imgH: number, scaleFor: (w: number, h: number) => number,
+               measureCtx: SnapshotCtx | null = fakeCtx().ctx, withText = true) => {
+    const drawn = fakeCtx();
+    const canvas: FakeCanvas = { width: 0, height: 0 };
+    const img = {} as CanvasImageSource;
+    const text = mark({ kind: "text", text: "hello", shape: { points: [[1.1, 0.2]], size: 0.05 } });
+    const fopts = { fontFamily: "Arial", scaleFor };
+    const out = flattenInto(
+      (w, h) => { canvas.width = w; canvas.height = h; return { canvas, ctx: drawn.ctx }; },
+      measureCtx, img, withText ? [text] : [], imgW, imgH, fopts);
+    const b = snapshotBounds(fakeCtx().ctx, withText ? [text] : [], imgW, imgH,
+      { rightEdge: 1 + MARKUP_MARGIN, fontFamily: "Arial", lineHeight: TEXT_LINE_HEIGHT });
+    return { out, canvas, calls: drawn.calls, b, img };
+  };
+
+  it("sizes the canvas to the margin-grown bounds times the scale", () => {
+    const { out, canvas, b } = run(1000, 500, () => 0.5);
+    expect(out).toBe(canvas);
+    expect(b.w).toBeGreaterThan(1000); // the note really sticks out right
+    expect(canvas.width).toBe(Math.ceil(b.w * 0.5));
+    expect(canvas.height).toBe(Math.ceil(b.h * 0.5));
+  });
+
+  it("scales, translates by the bounds origin, then draws the image", () => {
+    const { calls, b, img } = run(1000, 500, () => 0.5);
+    expect(calls.slice(0, 3).map((c) => [c.op, c.args])).toEqual([
+      ["scale", [0.5, 0.5]],
+      ["translate", [-b.x, -b.y]],
+      ["drawImage", [img, 0, 0, 1000, 500]],
+    ]);
+  });
+
+  it("caps a bare 8000x2000 image to 4096x1024 with snapshotScale, and leaves it at 1:1 otherwise", () => {
+    const capped = run(8000, 2000, snapshotScale, undefined, false);
+    expect([capped.canvas.width, capped.canvas.height]).toEqual([4096, 1024]);
+    const full = run(8000, 2000, () => 1, undefined, false);
+    expect([full.canvas.width, full.canvas.height]).toEqual([8000, 2000]);
+  });
+
+  it("throws when either context is unavailable", () => {
+    expect(() => run(10, 10, () => 1, null)).toThrow("Canvas isn't available in this browser.");
+    expect(() => flattenInto(() => ({ canvas: {}, ctx: null }), fakeCtx().ctx,
+      {} as CanvasImageSource, [], 10, 10, { fontFamily: "Arial", scaleFor: () => 1 }))
+      .toThrow("Canvas isn't available in this browser.");
   });
 });
