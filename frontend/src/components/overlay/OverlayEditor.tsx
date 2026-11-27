@@ -277,6 +277,12 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Blur a focused panel field first, so its onBlur endGesture is
+    // dispatched before any gesture this press opens: otherwise the field's
+    // gesture would absorb the drag's beginGesture and close under it,
+    // leaving every pointer move its own undo step.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== e.currentTarget) active.blur();
     // Explicit: the middle-button mousedown preventDefault also stops focusing.
     e.currentTarget.focus({ preventScroll: true });
     if (drag.current) return;

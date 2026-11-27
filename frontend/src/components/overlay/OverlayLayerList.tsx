@@ -95,6 +95,11 @@ function LayerRow({
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      // Not a focus stop: there is no keyboard sensor, and a focused row would
+      // count as a control and keep the editor's layer keys (arrows, H, …)
+      // from working after a click. Focus falls to the dialog ("page" scope).
+      tabIndex={-1}
+      role={undefined}
       onClick={() => dispatch({ type: "select", id })}
       style={{
         ...rowStyle(selected),
