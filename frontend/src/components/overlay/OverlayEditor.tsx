@@ -10,6 +10,9 @@ import { IconFocusCentered, IconPhotoPlus } from "@tabler/icons-react";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { useWheelZoom } from "../../hooks/useZoomPan";
 import { zoomAt, type ViewTransform } from "../../lib/canvasMath";
+import {
+  bgToCropSource, cropHandleAt, cropHandlePoints, dragCrop, sceneForCanvas, type CropHandle,
+} from "../../lib/overlay/crop";
 import { drawChrome, drawScene, drawUnderlay } from "../../lib/overlay/draw";
 import { dragLayer, fitView, handleAt, handlePoints, nudge } from "../../lib/overlay/geometry";
 import { pickLayer } from "../../lib/overlay/hitTest";
@@ -20,9 +23,9 @@ import {
 } from "../../lib/overlay/load";
 import { copyPng, downloadPng, exportCheck, renderExport } from "../../lib/overlay/output";
 import {
-  initialOverlayState, overlayReducer, type OverlayAction, type OverlayState,
+  applyCropActions, initialOverlayState, overlayReducer, type OverlayAction, type OverlayState,
 } from "../../lib/overlay/state";
-import type { Handle, Layer, Point } from "../../lib/overlay/types";
+import type { Crop, Handle, Layer, Point } from "../../lib/overlay/types";
 import type { MediaMark } from "../../types";
 import { imageFromClipboard, notifyError, notifySuccess } from "../../util";
 
@@ -40,7 +43,9 @@ type Props = {
 
 type Drag =
   | { kind: "pan"; pointerId: number; from: Point; start: ViewTransform }
-  | { kind: "layer"; pointerId: number; id: string; handle: Handle; start: Layer; from: Point };
+  | { kind: "layer"; pointerId: number; id: string; handle: Handle; start: Layer; from: Point }
+  /** `from` is in the layer's source px (crop-mode frame). */
+  | { kind: "crop"; pointerId: number; layer: Layer; handle: CropHandle; start: Crop; from: Point };
 
 const SCALE_STEP = 1.02;
 
@@ -194,11 +199,17 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
         checker.current ??= checkerPattern(under);
         drawUnderlay(under, background, view, size, checker.current);
       }
-      if (scene) drawScene(scene, state.scene, images, view, size);
-      if (chrome) drawChrome(chrome, state.scene, state.selectedId, view, size, { cropMode: state.cropMode });
+      if (scene) drawScene(scene, sceneForCanvas(state.scene, state.selectedId, state.cropMode), images, view, size);
+      if (chrome) {
+        drawChrome(chrome, state.scene, state.selectedId, view, size, {
+          cropMode: state.cropMode,
+          cropDraft: state.cropDraft,
+          cropImage: state.selectedId ? images.get(state.selectedId) : undefined,
+        });
+      }
     });
     return () => cancelAnimationFrame(frame);
-  }, [state.scene, state.selectedId, state.cropMode, view, width, height, images]);
+  }, [state.scene, state.selectedId, state.cropMode, state.cropDraft, view, width, height, images]);
 
   // ---- view: wheel zoom and scroll ----
   const zoom = useCallback((factor: number, ax: number, ay: number) => {
@@ -233,9 +244,26 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
   };
 
+  /** In crop mode: the layer being cropped and its draft, if any. */
+  const cropTarget = (s: OverlayState) => {
+    const layer = s.cropMode ? s.scene.layers.find((l) => l.id === s.selectedId) : undefined;
+    return layer && s.cropDraft ? { layer, draft: s.cropDraft } : null;
+  };
+
   const hoverCursor = (p: Point) => {
     const s = stateRef.current;
     const v = viewRef.current;
+    const ct = cropTarget(s);
+    if (ct) {
+      const h = cropHandleAt(ct.layer, ct.draft, v, p);
+      let angle = 0;
+      if (h && h !== "body") {
+        const hp = cropHandlePoints(ct.layer, ct.draft, v);
+        const mid = { x: (hp.nw.x + hp.se.x) / 2, y: (hp.nw.y + hp.se.y) / 2 };
+        angle = (Math.atan2(hp[h].y - mid.y, hp[h].x - mid.x) * 180) / Math.PI;
+      }
+      return setCursor(cursorFor(h, angle));
+    }
     const sel = s.scene.layers.find((l) => l.id === s.selectedId && l.visible);
     if (!sel || s.cropMode) return setCursor("default");
     const h = handleAt(sel, v, p);
@@ -262,8 +290,19 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     }
     if (e.button !== 0) return;
     const s = stateRef.current;
-    if (s.cropMode) return; // crop-mode input is the layer panel's (Task 8)
     const v = viewRef.current;
+    if (s.cropMode) {
+      // Only the crop rect takes input; clicks elsewhere do nothing.
+      const ct = cropTarget(s);
+      const handle = ct ? cropHandleAt(ct.layer, ct.draft, v, p) : null;
+      if (!ct || !handle) return;
+      drag.current = {
+        kind: "crop", pointerId: e.pointerId, layer: ct.layer, handle, start: ct.draft,
+        from: bgToCropSource(ct.layer, toBg(p, v)),
+      };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
     const sel = s.scene.layers.find((l) => l.id === s.selectedId && l.visible);
     let id: string | null = null;
     let handle: Handle | null = sel ? handleAt(sel, v, p) : null;
@@ -291,6 +330,10 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
         scale: d.start.scale,
         offset: { x: d.start.offset.x + p.x - d.from.x, y: d.start.offset.y + p.y - d.from.y },
       });
+    } else if (d.kind === "crop") {
+      const to = bgToCropSource(d.layer, toBg(p, viewRef.current));
+      const crop = dragCrop(d.start, d.handle, d.from, to, d.layer.srcW, d.layer.srcH);
+      dispatch({ type: "setCropDraft", crop });
     } else {
       const next = dragLayer(d.start, d.handle, d.from, toBg(p, viewRef.current), { shift: e.shiftKey });
       dispatch({ type: "updateLayer", id: d.id, patch: next });
@@ -404,7 +447,11 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
         fit();
         return true;
       }
-      if (s.cropMode) return false;
+      if (s.cropMode) {
+        if (e.key !== "Enter") return false;
+        applyCropActions(s).forEach(dispatch);
+        return true;
+      }
       const sel = s.scene.layers.find((l) => l.id === s.selectedId);
       if (!sel) return false;
       const update = (patch: Partial<Layer>) => dispatch({ type: "updateLayer", id: sel.id, patch });

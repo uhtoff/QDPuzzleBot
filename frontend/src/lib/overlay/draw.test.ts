@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   BLEND_OP,
+  CROP_DIM_ALPHA,
   drawChrome,
   drawScene,
   drawUnderlay,
   exportView,
   type DrawCtx,
 } from "./draw";
+import { cropHandlePoints } from "./crop";
 import { exportBounds } from "./geometry";
 import type { Background, Layer, Scene } from "./types";
 
@@ -312,5 +314,56 @@ describe("drawUnderlay / drawChrome", () => {
         true,
       );
     }
+  });
+});
+
+describe("drawChrome in crop mode", () => {
+  const img = { tag: "img" } as unknown as CanvasImageSource;
+  const sel = layer("a", { rot: 30, sx: 2, sy: 3, cx: 60, cy: 70, crop: { x: 10, y: 5, w: 40, h: 20 } });
+  const scene: Scene = { background: bg, layers: [sel] };
+  const draft = { x: 4, y: 6, w: 30, h: 12 };
+
+  it("draws the whole image dimmed, then the draft rect bright, unrotated in source px", () => {
+    const { ctx, log } = fakeCtx();
+    drawChrome(ctx, scene, "a", view, size, { cropMode: true, cropDraft: draft, cropImage: img });
+    const ops = log.filter((r) =>
+      ["rotate", "drawImage", "set:globalAlpha", "translate", "scale"].includes(r.op),
+    );
+    expect(ops.some((r) => r.op === "rotate")).toBe(false);
+    expect(ops).toEqual([
+      { op: "translate", args: [60, 70] },
+      { op: "scale", args: [2, 3] },
+      { op: "translate", args: [-30, -15] }, // applied crop's centre
+      { op: "set:globalAlpha", args: [CROP_DIM_ALPHA] },
+      { op: "drawImage", args: [img, 0, 0, 80, 40, 0, 0, 80, 40] },
+      { op: "set:globalAlpha", args: [1] },
+      { op: "drawImage", args: [img, 4, 6, 30, 12, 4, 6, 30, 12] },
+    ]);
+  });
+
+  it("mirrors a flipped layer", () => {
+    const { ctx, log } = fakeCtx();
+    drawChrome(ctx, { background: bg, layers: [{ ...sel, flipX: true }] }, "a", view, size,
+      { cropMode: true, cropDraft: draft, cropImage: img });
+    expect(log.find((r) => r.op === "scale")?.args).toEqual([-2, 3]);
+  });
+
+  it("draws the eight edge handles of the draft, not the transform handles", () => {
+    const { ctx, log } = fakeCtx();
+    drawChrome(ctx, scene, "a", view, size, { cropMode: true, cropDraft: draft, cropImage: img });
+    const rects = log.filter((r) => r.op === "fillRect").map((r) => r.args.slice(0, 2));
+    const hp = cropHandlePoints(sel, draft, view);
+    expect(rects).toHaveLength(8);
+    for (const p of Object.values(hp)) {
+      expect(rects).toContainEqual([p.x - 4, p.y - 4]);
+    }
+    expect(log.some((r) => r.op === "arc")).toBe(false);
+  });
+
+  it("without an image still draws the rect and handles", () => {
+    const { ctx, log } = fakeCtx();
+    drawChrome(ctx, scene, "a", view, size, { cropMode: true, cropDraft: draft });
+    expect(log.some((r) => r.op === "drawImage")).toBe(false);
+    expect(log.filter((r) => r.op === "fillRect")).toHaveLength(8);
   });
 });

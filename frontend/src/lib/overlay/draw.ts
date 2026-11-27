@@ -8,7 +8,8 @@ import {
   exportBounds,
   layerCorners,
 } from "./geometry";
-import type { Background, Blend, Bounds, Scene } from "./types";
+import { cropHandlePoints } from "./crop";
+import type { Background, Blend, Bounds, Crop, Layer, Scene } from "./types";
 
 export type DrawCtx = Pick<
   CanvasRenderingContext2D,
@@ -144,14 +145,58 @@ function strokeBounds(ctx: DrawCtx, b: Bounds, view: ViewTransform) {
   );
 }
 
-/** Screen-space overlay: export-bounds outline, selected layer box + handles. */
+export const CROP_DIM_ALPHA = 0.35;
+
+function squareHandle(ctx: DrawCtx, p: { x: number; y: number }) {
+  ctx.fillRect(p.x - HANDLE_PX / 2, p.y - HANDLE_PX / 2, HANDLE_PX, HANDLE_PX);
+  ctx.strokeRect(p.x - HANDLE_PX / 2, p.y - HANDLE_PX / 2, HANDLE_PX, HANDLE_PX);
+}
+
+/** Crop mode: the layer unrotated (at its scale and flip), the whole image
+ *  dimmed, the draft rect at full strength, and the rect's edge handles. */
+function drawCropChrome(
+  ctx: DrawCtx,
+  l: Layer,
+  draft: Crop,
+  image: CanvasImageSource | undefined,
+  view: ViewTransform,
+) {
+  if (image) {
+    ctx.save();
+    setView(ctx, view);
+    ctx.translate(l.cx, l.cy);
+    ctx.scale(l.sx * (l.flipX ? -1 : 1), l.sy);
+    ctx.translate(-(l.crop.x + l.crop.w / 2), -(l.crop.y + l.crop.h / 2)); // now in source px
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = CROP_DIM_ALPHA;
+    ctx.drawImage(image, 0, 0, l.srcW, l.srcH, 0, 0, l.srcW, l.srcH);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(image, draft.x, draft.y, draft.w, draft.h, draft.x, draft.y, draft.w, draft.h);
+    ctx.restore();
+  }
+  const hp = cropHandlePoints(l, draft, view);
+  ctx.strokeStyle = ACCENT;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(hp.nw.x, hp.nw.y);
+  for (const c of [hp.ne, hp.se, hp.sw]) ctx.lineTo(c.x, c.y);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "#ffffff";
+  for (const p of Object.values(hp)) squareHandle(ctx, p);
+}
+
+/** Screen-space overlay: export-bounds outline, selected layer box + handles.
+ *  In crop mode with a draft, the selected layer is shown for cropping
+ *  instead (the caller leaves it out of the scene canvas meanwhile). */
 export function drawChrome(
   ctx: DrawCtx,
   scene: Scene,
   selectedId: string | null,
   view: ViewTransform,
   size: Size,
-  opts: { cropMode: boolean },
+  opts: { cropMode: boolean; cropDraft?: Crop | null; cropImage?: CanvasImageSource },
 ): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, size.w, size.h);
@@ -163,7 +208,9 @@ export function drawChrome(
   ctx.setLineDash([]);
 
   const sel = scene.layers.find((l) => l.id === selectedId);
-  if (sel) {
+  if (sel && opts.cropMode && opts.cropDraft) {
+    drawCropChrome(ctx, sel, opts.cropDraft, opts.cropImage, view);
+  } else if (sel) {
     const corners = layerCorners(sel).map((p) => ({
       x: p.x * view.scale + view.offset.x,
       y: p.y * view.scale + view.offset.y,
@@ -191,18 +238,7 @@ export function drawChrome(
           ctx.fill();
           ctx.stroke();
         } else {
-          ctx.fillRect(
-            p.x - HANDLE_PX / 2,
-            p.y - HANDLE_PX / 2,
-            HANDLE_PX,
-            HANDLE_PX,
-          );
-          ctx.strokeRect(
-            p.x - HANDLE_PX / 2,
-            p.y - HANDLE_PX / 2,
-            HANDLE_PX,
-            HANDLE_PX,
-          );
+          squareHandle(ctx, p);
         }
       }
     }

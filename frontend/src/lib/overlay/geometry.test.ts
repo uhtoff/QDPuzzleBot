@@ -13,6 +13,9 @@ import {
   nudge,
   setCrop,
   promoteToBackground,
+  normalizeDeg,
+  scaleFromPercent,
+  resetTransform,
   HANDLE_PX,
   ROTATE_OFFSET_PX,
 } from "./geometry";
@@ -385,5 +388,50 @@ describe("promoteToBackground", () => {
       const lp = bgToLayer(Pf, world);
       expectPt(layerToBg(m, p), -lp.x + 25, lp.y + 25);
     }
+  });
+});
+
+describe("normalizeDeg", () => {
+  it("maps into (−180, 180]", () => {
+    expect(normalizeDeg(0)).toBe(0);
+    expect(normalizeDeg(180)).toBe(180);
+    expect(normalizeDeg(-180)).toBe(180);
+    expect(normalizeDeg(181)).toBe(-179);
+    expect(normalizeDeg(-181)).toBe(179);
+    expect(normalizeDeg(725)).toBe(5);
+    expect(normalizeDeg(-725)).toBe(-5);
+    expect(normalizeDeg(540)).toBe(180);
+  });
+});
+
+describe("scaleFromPercent", () => {
+  const cur = { sx: 0.5, sy: 1.5 };
+  it("unlocked changes only its own axis", () => {
+    expect(scaleFromPercent("x", 80, false, cur, 3)).toEqual({ sx: 0.8, sy: 1.5 });
+    expect(scaleFromPercent("y", 80, false, cur, 3)).toEqual({ sx: 0.5, sy: 0.8 });
+  });
+  it("locked keeps the given ratio sy/sx", () => {
+    const a = scaleFromPercent("x", 80, true, cur, 3);
+    expect(a.sx).toBeCloseTo(0.8);
+    expect(a.sy).toBeCloseTo(2.4);
+    const b = scaleFromPercent("y", 90, true, cur, 3);
+    expect(b.sx).toBeCloseTo(0.3);
+    expect(b.sy).toBeCloseTo(0.9);
+  });
+  it("never goes below the minimum scale", () => {
+    expect(scaleFromPercent("x", 0, false, cur, 3).sx).toBeGreaterThan(0);
+    expect(scaleFromPercent("x", 0, true, cur, 0.5).sy).toBeGreaterThan(0);
+  });
+});
+
+describe("resetTransform", () => {
+  it("clears rotation and restores the new-layer size, keeping the rest", () => {
+    const bg: Background = {
+      id: "bg", label: "bg", srcW: 900, srcH: 600, crop: { x: 0, y: 0, w: 900, h: 600 },
+      flipX: false, w: 900, h: 600, opacity: 1, visible: true,
+    };
+    const l = mk({ srcW: 400, srcH: 100, rot: 33, sx: 2, sy: 0.7, cx: 5, cy: 6 });
+    // longer side 400 → a third of 600 = 200 → 0.5
+    expect(resetTransform(l, bg)).toEqual({ rot: 0, sx: 0.5, sy: 0.5 });
   });
 });

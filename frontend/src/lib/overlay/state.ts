@@ -5,6 +5,8 @@ export type OverlayState = {
   scene: Scene;
   selectedId: string | null;
   cropMode: boolean;
+  /** The crop being adjusted in crop mode (source px of the selected layer); null outside it. */
+  cropDraft: Crop | null;
   past: Scene[];
   future: Scene[];
   gestureStart: Scene | null;
@@ -17,6 +19,7 @@ export const initialOverlayState: OverlayState = {
   scene: { background: null, layers: [] },
   selectedId: null,
   cropMode: false,
+  cropDraft: null,
   past: [],
   future: [],
   gestureStart: null,
@@ -38,7 +41,8 @@ export type OverlayAction =
   | { type: "reorder"; from: number; to: number } // indices into scene.layers (bottom → top)
   | { type: "promote"; id: string }
   | { type: "setCrop"; id: string; crop: Crop }
-  | { type: "setCropMode"; on: boolean }
+  | { type: "setCropMode"; on: boolean } // on: needs a selected layer; starts the draft from its crop
+  | { type: "setCropDraft"; crop: Crop } // crop mode only
   | { type: "copySize" }
   | { type: "pasteSize" }
   | { type: "undo" }
@@ -105,7 +109,19 @@ function travel(s: OverlayState, from: "past" | "future"): OverlayState {
   };
 }
 
+/** Crop mode belongs to the selected layer: it ends when that layer is no
+ *  longer selected or no longer exists. */
+function endStaleCropMode(s: OverlayState): OverlayState {
+  if (!s.cropMode) return s;
+  if (s.scene.layers.some((l) => l.id === s.selectedId)) return s;
+  return { ...s, cropMode: false, cropDraft: null };
+}
+
 export function overlayReducer(s: OverlayState, a: OverlayAction): OverlayState {
+  return endStaleCropMode(reduce(s, a));
+}
+
+function reduce(s: OverlayState, a: OverlayAction): OverlayState {
   switch (a.type) {
     case "addImage": {
       const { background } = s.scene;
@@ -127,7 +143,8 @@ export function overlayReducer(s: OverlayState, a: OverlayAction): OverlayState 
       return commit(s, { ...s.scene, layers: [...s.scene.layers, layer] }, { selectedId: a.id });
     }
     case "select":
-      return { ...s, selectedId: a.id };
+      if (a.id === s.selectedId) return s;
+      return { ...s, selectedId: a.id, cropMode: false, cropDraft: null };
     case "beginGesture":
       return s.gestureStart ? s : { ...s, gestureStart: s.scene };
     case "endGesture": {
@@ -177,8 +194,13 @@ export function overlayReducer(s: OverlayState, a: OverlayAction): OverlayState 
     }
     case "setCrop":
       return commit(s, mapLayer(s.scene, a.id, (l) => setCrop(l, a.crop)));
-    case "setCropMode":
-      return { ...s, cropMode: a.on };
+    case "setCropMode": {
+      if (!a.on) return { ...s, cropMode: false, cropDraft: null };
+      const l = s.scene.layers.find((x) => x.id === s.selectedId);
+      return l ? { ...s, cropMode: true, cropDraft: { ...l.crop } } : s;
+    }
+    case "setCropDraft":
+      return s.cropMode ? { ...s, cropDraft: { ...a.crop } } : s;
     case "copySize": {
       const l = s.scene.layers.find((x) => x.id === s.selectedId);
       return l ? { ...s, copiedSize: { sx: l.sx, sy: l.sy } } : s;
@@ -195,4 +217,14 @@ export function overlayReducer(s: OverlayState, a: OverlayAction): OverlayState 
     case "markSaved":
       return { ...s, dirty: false };
   }
+}
+
+/** Applying crop mode's draft to the selected layer: setCrop (one undo step),
+ *  then leave crop mode (not history). Empty outside crop mode. */
+export function applyCropActions(s: OverlayState): OverlayAction[] {
+  if (!s.cropMode || !s.cropDraft || !s.selectedId) return [];
+  return [
+    { type: "setCrop", id: s.selectedId, crop: s.cropDraft },
+    { type: "setCropMode", on: false },
+  ];
 }

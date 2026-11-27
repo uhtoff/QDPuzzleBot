@@ -211,7 +211,7 @@ export function handleAt(
   return null;
 }
 
-const MIN_SCALE = 0.01;
+export const MIN_SCALE = 0.01;
 const angleDeg = (v: Point) => (Math.atan2(v.y, v.x) * 180) / Math.PI;
 
 /** `from`/`to` are background px. The centre only moves for "body". */
@@ -337,4 +337,36 @@ export function promoteToBackground(scene: Scene, layerId: string): Scene {
     : [];
   const layers = [...oldAsLayer, ...scene.layers.filter((l) => l.id !== layerId)];
   return { background, layers: layers.map(reproject) };
+}
+
+/** Degrees normalised to (−180, 180]; rotation itself is stored unbounded. */
+export function normalizeDeg(deg: number): number {
+  const r = deg - 360 * Math.ceil((deg - 180) / 360);
+  return r === -180 ? 180 : r;
+}
+
+/** Scale from a width % or height % entry. With `locked`, the other axis
+ *  follows so `ratio` (start sy / start sx) is kept. Never below MIN_SCALE. */
+export function scaleFromPercent(
+  axis: "x" | "y",
+  percent: number,
+  locked: boolean,
+  current: { sx: number; sy: number },
+  ratio: number,
+): { sx: number; sy: number } {
+  const v = Math.max(MIN_SCALE, percent / 100);
+  if (!locked) return axis === "x" ? { sx: v, sy: current.sy } : { sx: current.sx, sy: v };
+  return axis === "x"
+    ? { sx: v, sy: Math.max(MIN_SCALE, v * ratio) }
+    : { sx: Math.max(MIN_SCALE, v / ratio), sy: v };
+}
+
+/** "Reset transform": no rotation, and the size a new layer would get. The
+ *  centre, crop and flip are kept. */
+export function resetTransform(
+  l: Layer,
+  bg: Background | null,
+): Pick<Layer, "rot" | "sx" | "sy"> {
+  const { sx, sy } = initialPlacement(l.srcW, l.srcH, bg, { x: l.cx, y: l.cy });
+  return { rot: 0, sx, sy };
 }

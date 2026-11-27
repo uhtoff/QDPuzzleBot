@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { initialOverlayState, overlayReducer, type OverlayAction, type OverlayState } from "./state";
+import {
+  applyCropActions, initialOverlayState, overlayReducer, type OverlayAction, type OverlayState,
+} from "./state";
 
 const run = (s: OverlayState, ...as: OverlayAction[]) => as.reduce(overlayReducer, s);
 const add = (id: string, w = 300, h = 200): OverlayAction => ({
@@ -164,5 +166,80 @@ describe("solo", () => {
     const s = run(s0, { type: "solo", id: "B" }, { type: "undo" });
     expect(vis(s)).toEqual(vis(s0));
     expect(s.solo).toBeNull();
+  });
+});
+
+describe("crop mode", () => {
+  const withL = () => run(initialOverlayState, add("bg", 900, 600), add("L"), add("M"), { type: "select", id: "L" });
+
+  it("entering starts the draft from the selected layer's crop, without history", () => {
+    const s0 = run(withL(), { type: "setCrop", id: "L", crop: { x: 10, y: 20, w: 100, h: 50 } });
+    const s = run(s0, { type: "setCropMode", on: true });
+    expect(s.cropMode).toBe(true);
+    expect(s.cropDraft).toEqual({ x: 10, y: 20, w: 100, h: 50 });
+    expect(s.past).toBe(s0.past);
+  });
+
+  it("cannot be entered with nothing selected", () => {
+    const s = run(withL(), { type: "select", id: null }, { type: "setCropMode", on: true });
+    expect(s.cropMode).toBe(false);
+    expect(s.cropDraft).toBeNull();
+  });
+
+  it("the draft changes only in crop mode and never touches the scene", () => {
+    const crop = { x: 1, y: 2, w: 3, h: 4 };
+    const s0 = withL();
+    expect(run(s0, { type: "setCropDraft", crop }).cropDraft).toBeNull();
+    const s = run(s0, { type: "setCropMode", on: true }, { type: "setCropDraft", crop });
+    expect(s.cropDraft).toEqual(crop);
+    expect(s.scene).toBe(s0.scene);
+  });
+
+  it("leaving drops the draft and leaves the layer's crop as it was (cancel)", () => {
+    const s0 = withL();
+    const s = run(
+      s0,
+      { type: "setCropMode", on: true },
+      { type: "setCropDraft", crop: { x: 1, y: 2, w: 3, h: 4 } },
+      { type: "setCropMode", on: false },
+    );
+    expect(s.cropMode).toBe(false);
+    expect(s.cropDraft).toBeNull();
+    expect(s.scene).toBe(s0.scene);
+  });
+
+  it("applying is setCrop with the draft then leaving: one undo step", () => {
+    const s0 = withL();
+    let s = run(s0, { type: "setCropMode", on: true }, { type: "setCropDraft", crop: { x: 0, y: 0, w: 150, h: 200 } });
+    s = run(s, ...applyCropActions(s));
+    expect(s).toMatchObject({ cropMode: false, cropDraft: null });
+    expect(s.scene.layers.find((l) => l.id === "L")!.crop).toEqual({ x: 0, y: 0, w: 150, h: 200 });
+    expect(s.past).toHaveLength(s0.past.length + 1);
+    expect(run(s, { type: "undo" }).scene).toEqual(s0.scene);
+  });
+
+  it("applying outside crop mode does nothing", () => {
+    expect(applyCropActions(withL())).toEqual([]);
+  });
+
+  it("ends when another layer is selected, but not on re-selecting the same one", () => {
+    const s = run(withL(), { type: "setCropMode", on: true });
+    expect(run(s, { type: "select", id: "L" }).cropMode).toBe(true);
+    const t = run(s, { type: "select", id: "M" });
+    expect(t.cropMode).toBe(false);
+    expect(t.cropDraft).toBeNull();
+  });
+
+  it("ends when the layer is removed or promoted, but not when another is", () => {
+    const s = run(withL(), { type: "setCropMode", on: true });
+    expect(run(s, { type: "remove", id: "M" }).cropMode).toBe(true);
+    expect(run(s, { type: "remove", id: "L" })).toMatchObject({ cropMode: false, cropDraft: null });
+    expect(run(s, { type: "promote", id: "L" })).toMatchObject({ cropMode: false, cropDraft: null });
+  });
+
+  it("ends when undo takes the layer away", () => {
+    const s0 = run(initialOverlayState, add("bg", 900, 600));
+    const s = run(s0, add("L"), { type: "setCropMode", on: true }, { type: "undo" });
+    expect(s).toMatchObject({ cropMode: false, cropDraft: null, selectedId: null });
   });
 });
