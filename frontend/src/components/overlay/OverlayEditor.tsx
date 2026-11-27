@@ -1,0 +1,496 @@
+/** The overlay tool's editing surface: three stacked canvases (underlay,
+ *  scene, chrome), the view (fit, zoom, pan), pointer and keyboard input,
+ *  and adding images by paste, drop or file picker. State lives in
+ *  overlayReducer; the layer list / panel render through `renderSidebar`,
+ *  the modal's buttons through `renderToolbar`. Nothing here uploads. */
+import { Button, Center, FileButton, Group, Stack, Text } from "@mantine/core";
+import { useElementSize, useMergedRef } from "@mantine/hooks";
+import { notifications } from "@mantine/notifications";
+import { IconFocusCentered, IconPhotoPlus } from "@tabler/icons-react";
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useWheelZoom } from "../../hooks/useZoomPan";
+import { zoomAt, type ViewTransform } from "../../lib/canvasMath";
+import { drawChrome, drawScene, drawUnderlay } from "../../lib/overlay/draw";
+import { dragLayer, fitView, handleAt, handlePoints, nudge } from "../../lib/overlay/geometry";
+import { pickLayer } from "../../lib/overlay/hitTest";
+import {
+  buildAlphaMap, checkerPattern, cursorFor, fetchBlob, loadSource, sampleAlpha, scaledCtx,
+  type AlphaMap, type LoadedSource,
+} from "../../lib/overlay/load";
+import { copyPng, downloadPng, exportCheck, renderExport } from "../../lib/overlay/output";
+import {
+  initialOverlayState, overlayReducer, type OverlayAction, type OverlayState,
+} from "../../lib/overlay/state";
+import type { Handle, Layer, Point } from "../../lib/overlay/types";
+import type { MediaMark } from "../../types";
+import { imageFromClipboard, isTextEntryTarget, notifyError, notifySuccess } from "../../util";
+
+export type OverlayImages = Map<string, CanvasImageSource>;
+
+type Props = {
+  /** `initial[0]` (if any) is the background. */
+  initial: { id: string; label: string; url: string; marks?: MediaMark[] }[];
+  onDirtyChange: (dirty: boolean) => void;
+  renderSidebar: (s: OverlayState, dispatch: React.Dispatch<OverlayAction>, images: OverlayImages) => ReactNode;
+  renderToolbar?: (
+    s: OverlayState, dispatch: React.Dispatch<OverlayAction>, images: OverlayImages, fit: () => void,
+  ) => ReactNode;
+};
+
+type Drag =
+  | { kind: "pan"; pointerId: number; from: Point; start: ViewTransform }
+  | { kind: "layer"; pointerId: number; id: string; handle: Handle; start: Layer; from: Point };
+
+const SCALE_STEP = 1.02;
+
+const CANVAS_STYLE: React.CSSProperties = {
+  position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none",
+};
+
+const toBg = (p: Point, v: ViewTransform): Point => ({
+  x: (p.x - v.offset.x) / v.scale,
+  y: (p.y - v.offset.y) / v.scale,
+});
+
+export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToolbar }: Props) {
+  const [state, dispatch] = useReducer(overlayReducer, initialOverlayState);
+  const [images, setImages] = useState<OverlayImages>(() => new Map());
+  const [view, setView] = useState<ViewTransform>({ scale: 1, offset: { x: 0, y: 0 } });
+  const [cursor, setCursor] = useState("default");
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const [panning, setPanning] = useState(false);
+
+  // Window/document listeners read these rather than re-subscribing per render.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const imagesRef = useRef(images);
+  imagesRef.current = images;
+  const spaceRef = useRef(false);
+
+  const { ref: sizeRef, width, height } = useElementSize();
+  const sizeNow = useRef({ w: 0, h: 0 });
+  sizeNow.current = { w: width, h: height };
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
+  const underRef = useRef<HTMLCanvasElement>(null);
+  const sceneRef = useRef<HTMLCanvasElement>(null);
+  const chromeRef = useRef<HTMLCanvasElement>(null);
+  const checker = useRef<CanvasPattern | string | null>(null);
+
+  const alphaMaps = useRef(new Map<string, AlphaMap>());
+  const drag = useRef<Drag | null>(null);
+  const hasBackground = useRef(false);
+  const bgCentre = useRef<Point>({ x: 0, y: 0 });
+  const fittedFor = useRef<string | null>(null);
+  const counters = useRef({ added: 0, pasted: 0 });
+
+  const onDirtyRef = useRef(onDirtyChange);
+  onDirtyRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyRef.current(state.dirty);
+  }, [state.dirty]);
+
+  const fit = useCallback(() => {
+    const bg = stateRef.current.scene.background;
+    const { w, h } = sizeNow.current;
+    if (bg && w > 0 && h > 0) setView(fitView(bg, w, h));
+  }, []);
+
+  // Fit once per background (first load, and after "Use as background").
+  const bg = state.scene.background;
+  useEffect(() => {
+    if (!bg || width <= 0 || height <= 0 || fittedFor.current === bg.id) return;
+    fittedFor.current = bg.id;
+    setView(fitView(bg, width, height));
+  }, [bg, width, height]);
+
+  /** Store a prepared source and add it to the scene (background if none yet). */
+  const addLoaded = useCallback((id: string, label: string, src: LoadedSource) => {
+    const becomesBackground = !hasBackground.current;
+    hasBackground.current = true;
+    try {
+      alphaMaps.current.set(id, buildAlphaMap(src.source, src.w, src.h));
+    } catch {
+      // No alpha map (no canvas): the layer is then picked by its rectangle.
+    }
+    setImages((m) => new Map(m).set(id, src.source));
+    let at: Point;
+    if (becomesBackground) {
+      bgCentre.current = { x: src.w / 2, y: src.h / 2 };
+      at = bgCentre.current;
+    } else if (fittedFor.current === null) {
+      // Added in the same batch as the background, before the first fit.
+      at = bgCentre.current;
+    } else {
+      const { w, h } = sizeNow.current;
+      at = toBg({ x: w / 2, y: h / 2 }, viewRef.current);
+    }
+    dispatch({ type: "addImage", id, label, srcW: src.w, srcH: src.h, w: src.w, h: src.h, at });
+    if (becomesBackground && src.reduced) {
+      notifications.show({ message: `Background reduced to ${src.w}×${src.h} for editing` });
+    }
+  }, []);
+
+  /** Add files in order, so the first becomes the background if there is none. */
+  const addFiles = useCallback(async (files: File[], pasted: boolean) => {
+    for (const f of files) {
+      try {
+        const src = await loadSource(f, undefined);
+        const c = counters.current;
+        const label = pasted ? `Pasted ${++c.pasted}` : f.name || `Image ${c.added + 1}`;
+        addLoaded(`added-${++c.added}`, label, src);
+      } catch (e) {
+        notifyError(e);
+      }
+    }
+  }, [addLoaded]);
+
+  // Initial images: load in parallel, add in the given order. Read once, on mount.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const results = await Promise.allSettled(
+        initial.map(async (im) => loadSource(await fetchBlob(im.url), im.marks)),
+      );
+      if (cancelled) return;
+      results.forEach((r, i) => {
+        if (r.status === "fulfilled") addLoaded(initial[i].id, initial[i].label, r.value);
+        else notifyError(r.reason);
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ---- drawing ----
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const dpr = window.devicePixelRatio || 1;
+      const size = { w: width, h: height };
+      const ctxs = [underRef, sceneRef, chromeRef].map((r) => {
+        const c = r.current;
+        if (!c) return null;
+        const W = Math.max(1, Math.round(width * dpr));
+        const H = Math.max(1, Math.round(height * dpr));
+        if (c.width !== W) c.width = W;
+        if (c.height !== H) c.height = H;
+        const ctx = c.getContext("2d");
+        return ctx ? scaledCtx(ctx, dpr) : null;
+      });
+      const [under, scene, chrome] = ctxs;
+      const background = state.scene.background;
+      if (!background) {
+        for (const c of ctxs) {
+          c?.setTransform(1, 0, 0, 1, 0, 0);
+          c?.clearRect(0, 0, width, height);
+        }
+        return;
+      }
+      if (under) {
+        checker.current ??= checkerPattern(under);
+        drawUnderlay(under, background, view, size, checker.current);
+      }
+      if (scene) drawScene(scene, state.scene, images, view, size);
+      if (chrome) drawChrome(chrome, state.scene, state.selectedId, view, size, { cropMode: state.cropMode });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [state.scene, state.selectedId, state.cropMode, view, width, height, images]);
+
+  // ---- view: wheel zoom and scroll ----
+  const zoom = useCallback((factor: number, ax: number, ay: number) => {
+    setView((v) => zoomAt(v, factor, ax, ay));
+  }, []);
+  const wheelZoomRef = useWheelZoom(zoom);
+  const containerRefs = useMergedRef(containerRef, sizeRef, wheelZoomRef, setContainerEl);
+
+  useEffect(() => {
+    if (!containerEl) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return; // useWheelZoom's
+      e.preventDefault();
+      const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? containerEl.clientHeight : 1;
+      // Some browsers already turn Shift+wheel into deltaX; take whichever is set.
+      const dx = (e.shiftKey ? e.deltaY || e.deltaX : e.deltaX) * k;
+      const dy = (e.shiftKey ? 0 : e.deltaY) * k;
+      setView((v) => ({ scale: v.scale, offset: { x: v.offset.x - dx, y: v.offset.y - dy } }));
+    };
+    containerEl.addEventListener("wheel", onWheel, { passive: false });
+    return () => containerEl.removeEventListener("wheel", onWheel);
+  }, [containerEl]);
+
+  // ---- pointer ----
+  const alphaAt = useCallback((id: string, x: number, y: number) => {
+    const m = alphaMaps.current.get(id);
+    return m ? sampleAlpha(m, x, y) : 255;
+  }, []);
+
+  const localPoint = (e: React.PointerEvent): Point => {
+    const r = containerRef.current?.getBoundingClientRect();
+    return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
+  };
+
+  const hoverCursor = (p: Point) => {
+    const s = stateRef.current;
+    const v = viewRef.current;
+    const sel = s.scene.layers.find((l) => l.id === s.selectedId && l.visible);
+    if (!sel || s.cropMode) return setCursor("default");
+    const h = handleAt(sel, v, p);
+    let angle = 0;
+    if (h && h !== "body" && h !== "rotate") {
+      const hp = handlePoints(sel, v)[h];
+      const c = { x: sel.cx * v.scale + v.offset.x, y: sel.cy * v.scale + v.offset.y };
+      angle = (Math.atan2(hp.y - c.y, hp.x - c.x) * 180) / Math.PI;
+    }
+    setCursor(cursorFor(h, angle));
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (drag.current) return;
+    const p = localPoint(e);
+    if (e.button === 1 || (e.button === 0 && spaceRef.current)) {
+      e.preventDefault();
+      drag.current = { kind: "pan", pointerId: e.pointerId, from: p, start: viewRef.current };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      setPanning(true);
+      return;
+    }
+    if (e.button !== 0) return;
+    const s = stateRef.current;
+    if (s.cropMode) return; // crop-mode input is the layer panel's (Task 8)
+    const v = viewRef.current;
+    const sel = s.scene.layers.find((l) => l.id === s.selectedId && l.visible);
+    let id: string | null = null;
+    let handle: Handle | null = sel ? handleAt(sel, v, p) : null;
+    if (sel && handle) {
+      id = sel.id;
+    } else {
+      id = pickLayer(s.scene.layers, toBg(p, v), alphaAt);
+      handle = id ? "body" : null;
+    }
+    if (id !== s.selectedId) dispatch({ type: "select", id });
+    const start = s.scene.layers.find((l) => l.id === id);
+    if (!start || !handle) return;
+    dispatch({ type: "beginGesture" });
+    drag.current = { kind: "layer", pointerId: e.pointerId, id: start.id, handle, start, from: toBg(p, v) };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    const p = localPoint(e);
+    if (!d) return hoverCursor(p);
+    if (d.pointerId !== e.pointerId) return;
+    if (d.kind === "pan") {
+      setView({
+        scale: d.start.scale,
+        offset: { x: d.start.offset.x + p.x - d.from.x, y: d.start.offset.y + p.y - d.from.y },
+      });
+    } else {
+      const next = dragLayer(d.start, d.handle, d.from, toBg(p, viewRef.current), { shift: e.shiftKey });
+      dispatch({ type: "updateLayer", id: d.id, patch: next });
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    if (d.kind === "layer") dispatch({ type: "endGesture" });
+    drag.current = null;
+    setPanning(false);
+    hoverCursor(localPoint(e));
+  };
+
+  // ---- drop ----
+  const onDragOver = (e: React.DragEvent) => {
+    if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+  };
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
+    if (files.length > 0) void addFiles(files, false);
+  };
+
+  // ---- paste: capture phase, so PuzzleImages' document listener never sees it ----
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const file = imageFromClipboard(e.clipboardData);
+      if (!file) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void addFiles([file], true);
+    };
+    document.addEventListener("paste", onPaste, true);
+    return () => document.removeEventListener("paste", onPaste, true);
+  }, [addFiles]);
+
+  // ---- keyboard ----
+  const copyResult = useCallback(async () => {
+    const s = stateRef.current;
+    const check = exportCheck(s.scene);
+    if (!check.ok) {
+      notifications.show({ color: "red", message: check.message });
+      return;
+    }
+    try {
+      const blob = await renderExport(s.scene, imagesRef.current, check.bounds);
+      if ((await copyPng(blob)) === "unsupported") {
+        downloadPng(blob, "overlay.png");
+        notifications.show({ message: "Clipboard not available — downloaded instead" });
+      } else {
+        notifySuccess("Copied");
+      }
+    } catch (err) {
+      notifyError(err);
+    }
+  }, []);
+
+  useEffect(() => {
+    /** Returns whether the key was handled (then it goes no further). */
+    const handle = (e: KeyboardEvent): boolean => {
+      const s = stateRef.current;
+      if (e.ctrlKey || e.metaKey) {
+        if (e.altKey) return false;
+        const k = e.key.toLowerCase();
+        if (k === "z") dispatch({ type: e.shiftKey ? "redo" : "undo" });
+        else if (k === "y" && !e.shiftKey) dispatch({ type: "redo" });
+        else if (k === "c" && !e.shiftKey && !window.getSelection()?.toString()) void copyResult();
+        else return false;
+        return true;
+      }
+      if (e.altKey) return false;
+      if (e.code === "Space") {
+        if (!spaceRef.current) {
+          spaceRef.current = true;
+          setSpaceHeld(true);
+        }
+        return true;
+      }
+      if (e.key === "Escape") {
+        if (s.cropMode) dispatch({ type: "setCropMode", on: false });
+        else if (s.selectedId) dispatch({ type: "select", id: null });
+        else return false; // let the modal have it
+        return true;
+      }
+      if (e.key === "Tab") {
+        // List order is top of the stack first; Tab walks down it.
+        const order = s.scene.layers.filter((l) => l.visible).reverse();
+        if (order.length === 0) return false;
+        const i = order.findIndex((l) => l.id === s.selectedId);
+        const step = e.shiftKey ? -1 : 1;
+        const next = i < 0 ? (e.shiftKey ? order.length - 1 : 0) : (i + step + order.length) % order.length;
+        dispatch({ type: "select", id: order[next].id });
+        return true;
+      }
+      if (e.key === "f" || e.key === "F") {
+        fit();
+        return true;
+      }
+      if (s.cropMode) return false;
+      const sel = s.scene.layers.find((l) => l.id === s.selectedId);
+      if (!sel) return false;
+      const update = (patch: Partial<Layer>) => dispatch({ type: "updateLayer", id: sel.id, patch });
+      const step = e.shiftKey ? 10 : 1;
+      const v = viewRef.current;
+      switch (e.key) {
+        case "ArrowLeft": update(nudge(sel, -step, 0, v)); return true;
+        case "ArrowRight": update(nudge(sel, step, 0, v)); return true;
+        case "ArrowUp": update(nudge(sel, 0, -step, v)); return true;
+        case "ArrowDown": update(nudge(sel, 0, step, v)); return true;
+        case "+": case "=":
+          update({ sx: sel.sx * SCALE_STEP, sy: sel.sy * SCALE_STEP }); return true;
+        case "-": case "_":
+          update({ sx: sel.sx / SCALE_STEP, sy: sel.sy / SCALE_STEP }); return true;
+        case "Delete": case "Backspace":
+          dispatch({ type: "remove", id: sel.id }); return true;
+        case "h": case "H":
+          dispatch({ type: "toggleVisible", id: sel.id }); return true;
+      }
+      if (e.code === "BracketLeft" || e.code === "BracketRight") {
+        const deg = (e.shiftKey ? 15 : 1) * (e.code === "BracketLeft" ? -1 : 1);
+        update({ rot: sel.rot + deg });
+        return true;
+      }
+      if (/^[0-9]$/.test(e.key)) {
+        const d = Number(e.key);
+        update({ opacity: d === 0 ? 1 : d / 10 });
+        return true;
+      }
+      return false;
+    };
+    // Capture phase: the modal's focus trap (Tab) and close (Esc) must not
+    // also act on a key the editor has used.
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isTextEntryTarget(e.target)) return;
+      if (handle(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    const releaseSpace = () => {
+      spaceRef.current = false;
+      setSpaceHeld(false);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") releaseSpace();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", releaseSpace);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", releaseSpace);
+    };
+  }, [fit, copyResult]);
+
+  const shownCursor = panning ? "grabbing" : spaceHeld ? "grab" : cursor;
+
+  return (
+    <Group align="stretch" gap="sm" wrap="nowrap" style={{ flex: 1, minHeight: 0 }}>
+      <Stack gap="xs" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+        <Group gap="xs">
+          <FileButton multiple accept="image/*" onChange={(files) => void addFiles(files, false)}>
+            {(props) => (
+              <Button {...props} size="xs" variant="light" leftSection={<IconPhotoPlus size={16} />}>
+                Add images
+              </Button>
+            )}
+          </FileButton>
+          <Button size="xs" variant="light" leftSection={<IconFocusCentered size={16} />}
+                  onClick={fit} disabled={!bg}>
+            Fit (F)
+          </Button>
+          {renderToolbar?.(state, dispatch, images, fit)}
+        </Group>
+        <div
+          ref={containerRefs}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          // Stops middle-button autoscroll, which pointerdown cannot.
+          onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+          onDragOver={onDragOver}
+          onDrop={onDrop}
+          style={{
+            position: "relative", flex: 1, minHeight: 0, overflow: "hidden",
+            touchAction: "none", userSelect: "none", cursor: shownCursor,
+          }}
+        >
+          <canvas ref={underRef} style={CANVAS_STYLE} />
+          <canvas ref={sceneRef} style={CANVAS_STYLE} />
+          <canvas ref={chromeRef} style={CANVAS_STYLE} />
+          {!bg && (
+            <Center style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+              <Text c="dimmed">Paste, drop or add images to start</Text>
+            </Center>
+          )}
+        </div>
+      </Stack>
+      {renderSidebar(state, dispatch, images)}
+    </Group>
+  );
+}
