@@ -1,0 +1,168 @@
+import { describe, expect, it } from "vitest";
+import { initialOverlayState, overlayReducer, type OverlayAction, type OverlayState } from "./state";
+
+const run = (s: OverlayState, ...as: OverlayAction[]) => as.reduce(overlayReducer, s);
+const add = (id: string, w = 300, h = 200): OverlayAction => ({
+  type: "addImage", id, label: id, srcW: w, srcH: h, w, h, at: { x: 50, y: 60 },
+});
+const vis = (s: OverlayState) => ({
+  bg: s.scene.background?.visible,
+  ...Object.fromEntries(s.scene.layers.map((l) => [l.id, l.visible])),
+});
+const withABC = () => {
+  let s = run(initialOverlayState, add("bg", 900, 600), add("A"), add("B"), add("C"));
+  s = run(s, { type: "toggleVisible", id: "B" });
+  return { ...s, past: [], future: [], solo: null, dirty: false };
+};
+
+describe("addImage", () => {
+  it("first image becomes the background, the next a selected layer", () => {
+    const s1 = run(initialOverlayState, add("bg", 900, 600));
+    expect(s1.scene.background).toMatchObject({
+      id: "bg", srcW: 900, srcH: 600, w: 900, h: 600, opacity: 1, visible: true, flipX: false,
+      crop: { x: 0, y: 0, w: 900, h: 600 },
+    });
+    expect(s1.scene.layers).toEqual([]);
+    const s2 = overlayReducer(s1, add("L"));
+    expect(s2.scene.layers).toHaveLength(1);
+    expect(s2.scene.layers[0]).toMatchObject({
+      id: "L", cx: 50, cy: 60, rot: 0, opacity: 1, blend: "normal", flipX: false, visible: true,
+      crop: { x: 0, y: 0, w: 300, h: 200 },
+    });
+    expect(s2.selectedId).toBe("L");
+  });
+});
+
+describe("history", () => {
+  it("a 20-step gesture is one undo entry and redoes back", () => {
+    const s0 = run(initialOverlayState, add("bg", 900, 600), add("L"));
+    let s = run(s0, { type: "beginGesture" });
+    for (let i = 1; i <= 20; i++) s = overlayReducer(s, { type: "updateLayer", id: "L", patch: { cx: i } });
+    s = run(s, { type: "endGesture" });
+    expect(s.past.length).toBe(s0.past.length + 1);
+    const undone = overlayReducer(s, { type: "undo" });
+    expect(undone.scene.layers[0].cx).toBe(50);
+    const redone = overlayReducer(undone, { type: "redo" });
+    expect(redone.scene.layers[0].cx).toBe(20);
+  });
+
+  it("a gesture that changes nothing pushes no entry", () => {
+    const s0 = run(initialOverlayState, add("bg"));
+    const s = run(s0, { type: "beginGesture" }, { type: "endGesture" });
+    expect(s.past).toEqual(s0.past);
+  });
+
+  it("a new change clears redo", () => {
+    let s = run(initialOverlayState, add("bg"), add("L"), { type: "updateLayer", id: "L", patch: { cx: 1 } });
+    s = run(s, { type: "undo" });
+    expect(s.future).toHaveLength(1);
+    s = run(s, { type: "updateLayer", id: "L", patch: { cx: 2 } });
+    expect(s.future).toEqual([]);
+  });
+
+  it("caps history at 100", () => {
+    let s = run(initialOverlayState, add("bg"), add("L"));
+    for (let i = 0; i < 150; i++) s = overlayReducer(s, { type: "updateLayer", id: "L", patch: { cx: i } });
+    expect(s.past).toHaveLength(100);
+  });
+
+  it("undo restores the selection check, clears solo, and marks dirty", () => {
+    let s = run(initialOverlayState, add("bg"), add("L"));
+    s = { ...s, dirty: false };
+    s = overlayReducer(s, { type: "undo" }); // undoes adding L
+    expect(s.scene.layers).toEqual([]);
+    expect(s.selectedId).toBeNull();
+    expect(s.dirty).toBe(true);
+  });
+});
+
+describe("dirty", () => {
+  it("set by updateLayer, cleared by markSaved, untouched by select", () => {
+    let s = run(initialOverlayState, add("bg"), add("L"), { type: "markSaved" });
+    expect(s.dirty).toBe(false);
+    s = overlayReducer(s, { type: "select", id: null });
+    expect(s.dirty).toBe(false);
+    s = overlayReducer(s, { type: "updateLayer", id: "L", patch: { opacity: 0.5 } });
+    expect(s.dirty).toBe(true);
+    expect(overlayReducer(s, { type: "markSaved" }).dirty).toBe(false);
+  });
+});
+
+describe("copy/paste size", () => {
+  it("copies A's scale onto B", () => {
+    let s = run(initialOverlayState, add("bg", 900, 600), add("A"), add("B"));
+    s = run(s, { type: "updateLayer", id: "A", patch: { sx: 2, sy: 3 } }, { type: "select", id: "A" }, { type: "copySize" });
+    s = run(s, { type: "select", id: "B" }, { type: "pasteSize" });
+    const B = s.scene.layers.find((l) => l.id === "B")!;
+    expect([B.sx, B.sy]).toEqual([2, 3]);
+  });
+});
+
+describe("remove / reorder / background", () => {
+  it("removing the selected layer clears selection; background id is a no-op", () => {
+    let s = run(initialOverlayState, add("bg"), add("L"));
+    s = overlayReducer(s, { type: "remove", id: "bg" });
+    expect(s.scene.background?.id).toBe("bg");
+    s = overlayReducer(s, { type: "remove", id: "L" });
+    expect(s.scene.layers).toEqual([]);
+    expect(s.selectedId).toBeNull();
+  });
+
+  it("reorders by index, bottom to top", () => {
+    const s = run(withABC(), { type: "reorder", from: 0, to: 2 });
+    expect(s.scene.layers.map((l) => l.id)).toEqual(["B", "C", "A"]);
+  });
+
+  it("updateBackground patches opacity", () => {
+    const s = run(initialOverlayState, add("bg"), { type: "updateBackground", patch: { opacity: 0.4 } });
+    expect(s.scene.background?.opacity).toBe(0.4);
+  });
+
+  it("promote makes the layer the background and deselects it", () => {
+    let s = run(initialOverlayState, add("bg", 900, 600), add("L"));
+    s = overlayReducer(s, { type: "promote", id: "L" });
+    expect(s.scene.background?.id).toBe("L");
+    expect(s.selectedId).toBeNull();
+  });
+
+  it("setCrop delegates to geometry", () => {
+    let s = run(initialOverlayState, add("bg", 900, 600), add("L"));
+    s = overlayReducer(s, { type: "setCrop", id: "L", crop: { x: 0, y: 0, w: 100, h: 100 } });
+    expect(s.scene.layers[0].crop).toEqual({ x: 0, y: 0, w: 100, h: 100 });
+  });
+});
+
+describe("solo", () => {
+  it("solo B shows only B; solo B again restores", () => {
+    let s = run(withABC(), { type: "solo", id: "B" });
+    expect(vis(s)).toEqual({ bg: false, A: false, B: true, C: false });
+    s = overlayReducer(s, { type: "solo", id: "B" });
+    expect(vis(s)).toEqual({ bg: true, A: true, B: false, C: true });
+    expect(s.solo).toBeNull();
+  });
+
+  it("solo of another id keeps the original before-state", () => {
+    let s = run(withABC(), { type: "solo", id: "A" }, { type: "solo", id: "C" });
+    expect(vis(s)).toEqual({ bg: false, A: false, B: false, C: true });
+    s = overlayReducer(s, { type: "solo", id: "C" });
+    expect(vis(s)).toEqual({ bg: true, A: true, B: false, C: true });
+  });
+
+  it("solo of the background shows only the background", () => {
+    const s = run(withABC(), { type: "solo", id: "bg" });
+    expect(vis(s)).toEqual({ bg: true, A: false, B: false, C: false });
+  });
+
+  it("toggleVisible after solo clears solo without restoring", () => {
+    const s = run(withABC(), { type: "solo", id: "A" }, { type: "toggleVisible", id: "C" });
+    expect(s.solo).toBeNull();
+    expect(vis(s)).toEqual({ bg: false, A: true, B: false, C: true });
+  });
+
+  it("solo is one undo entry", () => {
+    const s0 = withABC();
+    const s = run(s0, { type: "solo", id: "B" }, { type: "undo" });
+    expect(vis(s)).toEqual(vis(s0));
+    expect(s.solo).toBeNull();
+  });
+});
