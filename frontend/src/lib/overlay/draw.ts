@@ -33,8 +33,8 @@ export type DrawCtx = Pick<
 > & {
   globalAlpha: number;
   globalCompositeOperation: GlobalCompositeOperation;
-  fillStyle: string | CanvasPattern;
-  strokeStyle: string;
+  fillStyle: string | CanvasGradient | CanvasPattern;
+  strokeStyle: string | CanvasGradient | CanvasPattern;
   lineWidth: number;
 };
 
