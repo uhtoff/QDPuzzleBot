@@ -21,13 +21,13 @@ import {
   loadSource, sampleAlpha, scaledCtx, type AlphaMap, type KeyScope, type KeyTargetLike,
   type LoadedSource,
 } from "../../lib/overlay/load";
-import { copyPng, downloadPng, exportCheck, renderExport } from "../../lib/overlay/output";
 import {
   applyCropActions, initialOverlayState, overlayReducer, type OverlayAction, type OverlayState,
 } from "../../lib/overlay/state";
 import type { Crop, Handle, Layer, Point } from "../../lib/overlay/types";
 import type { MediaMark } from "../../types";
-import { imageFromClipboard, notifyError, notifySuccess } from "../../util";
+import { imageFromClipboard, notifyError } from "../../util";
+import { copyOverlay } from "./overlayExport";
 
 export type OverlayImages = Map<string, CanvasImageSource>;
 
@@ -379,25 +379,10 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   }, [addFiles]);
 
   // ---- keyboard ----
-  const copyResult = useCallback(async () => {
-    const s = stateRef.current;
-    const check = exportCheck(s.scene);
-    if (!check.ok) {
-      notifications.show({ color: "red", message: check.message });
-      return;
-    }
-    try {
-      const blob = await renderExport(s.scene, imagesRef.current, check.bounds);
-      if ((await copyPng(blob)) === "unsupported") {
-        downloadPng(blob, "overlay.png");
-        notifications.show({ message: "Clipboard not available — downloaded instead" });
-      } else {
-        notifySuccess("Copied");
-      }
-    } catch (err) {
-      notifyError(err);
-    }
-  }, []);
+  const copyResult = useCallback(
+    () => copyOverlay(stateRef.current.scene, imagesRef.current),
+    [],
+  );
 
   useEffect(() => {
     /** Returns whether the key was handled (then it goes no further).
@@ -560,7 +545,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
           <canvas ref={chromeRef} style={CANVAS_STYLE} />
           {!bg && (
             <Center style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
-              <Text c="dimmed">Paste, drop or add images to start</Text>
+              <Text c="dimmed">Paste, drop or choose an image for the background</Text>
             </Center>
           )}
         </div>

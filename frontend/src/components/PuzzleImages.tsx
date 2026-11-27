@@ -25,7 +25,7 @@ import {
   UnstyledButton,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconMessage, IconPlus, IconTrash, IconVectorTriangle } from "@tabler/icons-react";
+import { IconLayersSubtract, IconMessage, IconPlus, IconTrash, IconVectorTriangle } from "@tabler/icons-react";
 import { DiscordMarkdown } from "./DiscordMarkdown";
 import type { EvidenceItem, PostTarget, PuzzleImage } from "../types";
 import { postDestination } from "../lib/postToDiscord";
@@ -42,6 +42,7 @@ import { imageFromClipboard, isTextEntryTarget, notifyError } from "../util";
 import { ARCHIVED_NOTICE, resolveDeepLink, stripItems } from "../lib/stripItems";
 import { ConfirmModal } from "./ConfirmModal";
 import { MarkupModal } from "./MarkupModal";
+import { OverlayModal } from "./overlay/OverlayModal";
 
 interface Props {
   puzzleId: number;
@@ -211,6 +212,7 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
   const [markupMediaId, setMarkupMediaId] = useState<number | null>(null);
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceItem | null>(null);
   const [removeTarget, setRemoveTarget] = useState<PuzzleImage | null>(null);
+  const [overlayOpen, setOverlayOpen] = useState(false);
 
   const evidenceItems = useMemo(
     () =>
@@ -356,6 +358,19 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
               )}
             </FileButton>
           )}
+          {editable && (
+            <Tooltip label="Overlay">
+              <ActionIcon
+                size={64}
+                variant="light"
+                radius="sm"
+                aria-label="Overlay"
+                onClick={() => setOverlayOpen(true)}
+              >
+                <IconLayersSubtract size={20} />
+              </ActionIcon>
+            </Tooltip>
+          )}
         </Group>
       )}
 
@@ -366,6 +381,16 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
         postTarget={postTarget}
         postDestination={postTarget ? postDestination(postTarget, true) : undefined}
       />
+
+      {editable && (
+        <OverlayModal
+          opened={overlayOpen}
+          onClose={() => setOverlayOpen(false)}
+          puzzleId={puzzleId}
+          uid={uid}
+          images={images}
+        />
+      )}
 
       <ConfirmModal
         opened={evidenceTarget != null}
