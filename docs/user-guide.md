@@ -43,6 +43,11 @@ folders or spreadsheets with your Google email (without sending Drive notificati
 other solvers see your name on Google Sheets cursors instead of "Anonymous Animal". You can
 switch accounts or unlink at any time from the same menu.
 
+The first time you link, Google emails you "You shared some Google Account data with" this
+site. That is Google's standard notice for signing in with Google, and Puzzbot only receives
+your email address. Drive's activity panel may also show "Due to a change in a parent folder,
+an item was shared" when a hunt is shared with you. Neither needs any action.
+
 ### Your hunts
 
 The front page lists active hunts by server. Old hunts move to an archived list when
