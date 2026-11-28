@@ -61,3 +61,13 @@ Read-only unless marked; nothing was run in a browser, live Discord or live Driv
 12. **Note — the privacy text does not say a linked email is visible to other editors in Drive's share dialog.** Who Drive shows that list to was not checked.
 
 The overlay components (`OverlayEditor`, `OverlayModal`, the panels and picker) have no tests; only the pure helpers in `lib/overlay` do.
+
+## Fixes (28 November 2026, on staging after `48b0f0b`)
+
+Original findings: 1 fixed (unlinking again retries the revoke; `457912b`), 2 fixed without a schema change (hunt delete revokes the recorded permissions on any file it could not delete before the records cascade, and logs any it could not revoke; `9b1eb09`), 3 fixed (a role removal reads the member's current roles; `9b1eb09`), 5 fixed (`663b40b`). 4 is open: it needs the board to know a mini's own images, and no UI path reaches it.
+
+Second pass: 1 fixed (startup reconcile, gated on the guild's member list being loaded; `051e2a9`), 2 fixed (`3a24d6e`), 4 and 5 fixed (`9b1eb09`), 8 fixed (`fd4aba7`), 9 fixed for the lost congratulation (a failed hub update takes the finish back so the retry is a fresh finish; `3583f4e`), 10 fixed (a "run it again" reply; `2cebbee`), 11 fixed for the paste position and undo mid-drag (`3b85d65`).
+
+Left open: 3 (4× export size; follows the spec), 6 (the lock window is the one `convert_lock_ids` already documents), 7 (a half-done promote needs a recovery design), 11's unclosed bitmaps (closing them on unmount is unsafe under React's development double-mount), 12 (privacy wording), and mark/unmark/mark repeating the congratulation.
+
+The two overlay component fixes and the Save guard are checked by type-check and reading only.
