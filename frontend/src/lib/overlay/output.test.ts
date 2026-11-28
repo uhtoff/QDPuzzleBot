@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { copyPng, EXPORT_SCALE_MAX, exportCheck, exportScale } from "./output";
+import { copyPng, EXPORT_SCALE_MAX, exportCheck, exportScale, uploadSharpest } from "./output";
 import { exportBounds, MAX_AREA, MAX_SIDE } from "./geometry";
 import type { Background, Layer, Scene } from "./types";
 
@@ -167,5 +167,55 @@ describe("copyPng", () => {
     await expect(copyPng(new Blob(["x"]))).resolves.toBe("unsupported");
     vi.stubGlobal("ClipboardItem", undefined);
     await expect(copyPng(new Blob(["x"]))).resolves.toBe("unsupported");
+  });
+});
+
+describe("uploadSharpest", () => {
+  const blobOf = (scale: number) => new Blob([`x${scale}`]);
+  const scaleOf = async (b: Blob) => Number((await b.text()).slice(1));
+
+  it("uploads the sharp export when the upload takes it", async () => {
+    const rendered: number[] = [];
+    const out = await uploadSharpest(
+      3,
+      async (k) => { rendered.push(k); return blobOf(k); },
+      async (b) => `id-${await scaleOf(b)}`,
+    );
+    expect(out).toEqual({ result: "id-3", scale: 3 });
+    expect(rendered).toEqual([3]);
+  });
+
+  it("falls back to 1× once when the sharp upload is refused", async () => {
+    const tried: number[] = [];
+    const out = await uploadSharpest(
+      4,
+      async (k) => blobOf(k),
+      async (b) => {
+        const k = await scaleOf(b);
+        tried.push(k);
+        if (k > 1) throw new Error("File too large");
+        return `id-${k}`;
+      },
+    );
+    expect(out).toEqual({ result: "id-1", scale: 1 });
+    expect(tried).toEqual([4, 1]);
+  });
+
+  it("does not retry a 1× export, and reports the failure", async () => {
+    let tries = 0;
+    await expect(uploadSharpest(
+      1,
+      async (k) => blobOf(k),
+      async () => { tries++; throw new Error("offline"); },
+    )).rejects.toThrow("offline");
+    expect(tries).toBe(1);
+  });
+
+  it("reports the 1× failure when both are refused", async () => {
+    await expect(uploadSharpest(
+      2,
+      async (k) => blobOf(k),
+      async (b) => { throw new Error(`refused at ${await scaleOf(b)}`); },
+    )).rejects.toThrow("refused at 1");
   });
 });

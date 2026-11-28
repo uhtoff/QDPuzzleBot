@@ -12,7 +12,8 @@ import type { PuzzleImage } from "../../types";
 import { imageFromClipboard, notifyError, notifySuccess } from "../../util";
 import { ConfirmModal } from "../ConfirmModal";
 import { OverlayEditor, type OverlayImages } from "./OverlayEditor";
-import { copyOverlay, downloadOverlay, exportOverlayPng, OVERLAY_FILENAME } from "./overlayExport";
+import { renderExport, uploadSharpest } from "../../lib/overlay/output";
+import { checkedBounds, copyOverlay, downloadOverlay, OVERLAY_FILENAME } from "./overlayExport";
 import { OverlayLayerList } from "./OverlayLayerList";
 import { OverlayLayerPanel } from "./OverlayLayerPanel";
 import { OverlayPicker, type OverlayStart } from "./OverlayPicker";
@@ -48,11 +49,17 @@ function OverlayToolbar({ state, dispatch, images, puzzleId, uid }: {
     setSaving(true);
     const scene = state.scene;
     try {
-      const blob = await exportOverlayPng(scene, images);
-      if (!blob) return;
-      const media = await upload(new File([blob], OVERLAY_FILENAME, { type: "image/png" }));
+      const out = checkedBounds(scene);
+      if (!out) return;
+      const { result: media, scale } = await uploadSharpest(
+        out.scale,
+        (k) => renderExport(scene, images, out.bounds, k),
+        (png) => upload(new File([png], OVERLAY_FILENAME, { type: "image/png" })),
+      );
       await attach(media.id);
-      notifySuccess("Saved to puzzle images");
+      notifySuccess(scale < out.scale
+        ? "Saved to puzzle images at normal size (the sharper copy was too large)"
+        : "Saved to puzzle images");
       // Edits made while the upload ran are still unsaved.
       if (sceneNow.current === scene) dispatch({ type: "markSaved" });
     } catch (err) {

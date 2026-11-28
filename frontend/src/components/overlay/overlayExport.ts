@@ -9,7 +9,7 @@ import { notifyError, notifySuccess } from "../../util";
 export const OVERLAY_FILENAME = "overlay.png";
 
 /** The export bounds and scale, or null after telling the user why the scene can't be exported. */
-function checkedBounds(scene: Scene): { bounds: Bounds; scale: number } | null {
+export function checkedBounds(scene: Scene): { bounds: Bounds; scale: number } | null {
   const check = exportCheck(scene);
   if (check.ok) return { bounds: check.bounds, scale: check.scale };
   notifications.show({ color: "red", message: check.message });
