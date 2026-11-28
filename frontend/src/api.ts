@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { onAuthLost } from "./queryClient";
 import type { CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkKind, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
 import type { SiteInfo } from "./lib/siteInfo";
+import { cutShortPrompt } from "./lib/answers";
 
 function csrfToken(): string {
   return document.cookie.match(/(?:^|; )csrf_token=([^;]*)/)?.[1] ?? "";
@@ -183,7 +184,7 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Google account linking is not configured on this server.";
     case "answers_short":
       return d.have != null && d.expected != null
-        ? `Only ${d.have} of ${d.expected} answers so far — add the rest, or solve anyway.`
+        ? cutShortPrompt(d.have, d.expected)
         : "Fewer answers than expected so far — add the rest, or solve anyway.";
     case "bad_count":
       return "The number of answers must be between 1 and 50.";

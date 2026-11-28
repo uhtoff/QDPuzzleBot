@@ -208,7 +208,8 @@ dashboard show them joined with `/` (`AC/DC`); when one of a puzzle's answers it
 
 Once the puzzle's answers reach the expected count it is solved; it starts at one, so an
 ordinary puzzle works exactly as before. If you **Solve** a puzzle that would still be short
-of a declared count, you're told "this puzzle has N answers and only k would be in" and
+of a declared count, you're told "this puzzle is expecting N answers and this would only be
+the k-th" and
 asked to choose: solve it anyway (the count drops to the answers in), just add the answer,
 or cancel. Discord's `!solve` asks the same.
 

@@ -51,7 +51,8 @@ from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES
 from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.answers import (
-    AnswerCountShort, answer_count, answer_progress, find_answer, is_declared, parse_expected,
+    AnswerCountShort, answer_count, answer_progress, find_answer, is_declared, ordinal,
+    parse_expected,
     would_reopen_on_remove,
 )
 
@@ -4311,7 +4312,8 @@ class Puzzles(commands.Cog):
             ("cancel", "Cancel", discord.ButtonStyle.secondary),
         ])
         view.message = await ctx.send(
-            f"This puzzle has {short.expected} answers and only {short.have} would be in.",
+            f"This puzzle is expecting {short.expected} answers and this would only be "
+            f"the {ordinal(short.have)}.",
             view=view,
         )
         await view.wait()

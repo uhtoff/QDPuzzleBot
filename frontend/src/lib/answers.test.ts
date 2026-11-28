@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerProgress, canSubmitAnswer, wouldReopenOnRemove } from "./answers";
+import { answerProgress, canSubmitAnswer, cutShortPrompt, ordinal, wouldReopenOnRemove } from "./answers";
 
 const row = (n: number) => ({ id: n, answer: `A${n}`, position: n });
 const p = (answers: number, expected: number, confirmed: boolean) => ({
@@ -64,5 +64,24 @@ describe("wouldReopenOnRemove", () => {
   });
   it("is false for a complete-marked puzzle (no answers to take back)", () => {
     expect(wouldReopenOnRemove(s(0, 0, true))).toBe(false);
+  });
+});
+
+describe("ordinal", () => {
+  const cases: [number, string][] = [
+    [1, "1st"], [2, "2nd"], [3, "3rd"], [4, "4th"], [10, "10th"],
+    [11, "11th"], [12, "12th"], [13, "13th"], [14, "14th"],
+    [21, "21st"], [22, "22nd"], [23, "23rd"], [24, "24th"],
+    [101, "101st"], [111, "111th"], [112, "112th"], [113, "113th"], [122, "122nd"],
+  ];
+  for (const [n, text] of cases) {
+    it(`${n} -> ${text}`, () => expect(ordinal(n)).toBe(text));
+  }
+});
+
+describe("cutShortPrompt", () => {
+  it("mirrors the bot's !solve cut-short sentence", () => {
+    expect(cutShortPrompt(2, 3)).toBe("This puzzle is expecting 3 answers and this would only be the 2nd.");
+    expect(cutShortPrompt(1, 4)).toBe("This puzzle is expecting 4 answers and this would only be the 1st.");
   });
 });

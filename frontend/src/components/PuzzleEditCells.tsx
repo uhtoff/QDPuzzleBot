@@ -22,7 +22,7 @@ import { notifications } from "@mantine/notifications";
 import { IconChevronDown, IconChevronUp, IconPencil, IconX } from "@tabler/icons-react";
 import type { Puzzle } from "../types";
 import { ApiError, useEditAnswer, useRemoveAnswer, useSetExpectedAnswers, useSolvePuzzle, useUnsolvePuzzle, type SolveMode } from "../api";
-import { answerProgress, canSubmitAnswer, wouldReopenOnRemove } from "../lib/answers";
+import { answerProgress, canSubmitAnswer, cutShortPrompt, wouldReopenOnRemove } from "../lib/answers";
 import { notifyError, showSheetWarning, priorityColor, statusColor, formatStatus, formatPriority } from "../util";
 
 // Stored (lowercase) values -- these go to the API verbatim. The Title Case a
@@ -511,7 +511,7 @@ export function SolveModal({
           {short ? (
             <Stack gap="xs">
               <Text size="sm">
-                This puzzle has {short.expected} answers and only {short.have} would be in.
+                {cutShortPrompt(short.have, short.expected)}
               </Text>
               <Button color="green" onClick={() => send(short.mode, short.text, true)} loading={solve.isPending}>
                 Solve with {short.have} answers

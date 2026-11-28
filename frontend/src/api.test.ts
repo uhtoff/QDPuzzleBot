@@ -38,7 +38,9 @@ describe("friendlyError voice slugs", () => {
 
 describe("friendlyError answers slugs", () => {
   it("names the shortfall for answers_short", () => {
-    expect(friendlyError({ error: "answers_short", have: 1, expected: 3 }, 409)).toMatch(/1 of 3/);
+    expect(friendlyError({ error: "answers_short", have: 2, expected: 3 }, 409)).toBe(
+      "This puzzle is expecting 3 answers and this would only be the 2nd.",
+    );
   });
   it("has copy for the other answer slugs", () => {
     for (const slug of ["bad_count", "bad_answer", "answer_not_found", "change_needs_one"]) {

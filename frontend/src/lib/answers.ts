@@ -37,3 +37,18 @@ export function wouldReopenOnRemove(p: Pick<Puzzle, "solved" | "answers" | "expe
   const have = p.answers.length;
   return p.solved && have > 0 && have - 1 < p.expected_answers;
 }
+
+/** English ordinal: 1st 2nd 3rd 4th … 11th 12th 13th … 21st. Mirrors bot/core/answers.py `ordinal`. */
+export function ordinal(n: number): string {
+  const tens = n % 100;
+  const suffix = tens >= 11 && tens <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+  return `${n}${suffix}`;
+}
+
+/**
+ * The cut-short prompt: a solve would leave `have` answers (counting this one)
+ * against a declared `expected`. Mirrors the bot's !solve prompt word for word.
+ */
+export function cutShortPrompt(have: number, expected: number): string {
+  return `This puzzle is expecting ${expected} answers and this would only be the ${ordinal(have)}.`;
+}

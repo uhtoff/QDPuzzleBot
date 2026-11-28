@@ -30,6 +30,15 @@ class AnswerCountShort(Exception):
         self.expected = expected
 
 
+def ordinal(n: int) -> str:
+    """English ordinal: 1st 2nd 3rd 4th ... 11th 12th 13th ... 21st 22nd ..."""
+    if n % 100 in (11, 12, 13):
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
 def is_declared(puzzle: PuzzleData) -> bool:
     """A count someone stated, not the default 1 and not a guess."""
     return bool(puzzle.expected_answers_confirmed and puzzle.expected_answers > 1)

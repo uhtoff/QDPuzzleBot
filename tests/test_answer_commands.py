@@ -96,7 +96,7 @@ class TestSolveCutShort:
         cog.service.add_solution.assert_not_awaited()
         cog.move_to_solved.assert_not_awaited()
         assert ":x: Cancelled — nothing recorded." in _sent_texts(ctx)
-        assert "This puzzle has 3 answers and only 2 would be in." in _sent_texts(ctx)
+        assert "This puzzle is expecting 3 answers and this would only be the 2nd." in _sent_texts(ctx)
         assert [c[0] for c in made[0].choices] == ["solve", "add", "cancel"]
 
     @pytest.mark.asyncio
