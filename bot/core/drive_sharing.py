@@ -416,6 +416,31 @@ async def sync_hunt_shares(bot: Any, hunt: Any, *, guild: Any = None) -> None:
     await preshare_hunt(bot, hunt, guild=guild)
 
 
+async def reconcile_active_hunts(bot: Any) -> None:
+    """Bring every active hunt's Drive shares in line with who may see it now.
+    Run once at startup: a role removal or departure while the bot was down
+    (every deploy restarts it) arrived as no event, and a revoke that failed
+    earlier gets another go.
+
+    Only for a guild whose member list is loaded. Access is read from the
+    member cache, where an unloaded list reads as "nobody is a member" and
+    would revoke every share; a guild the bot cannot see is skipped the same."""
+    if bot is None:
+        return
+    for hunt, guild_snowflake in HuntJsonDb.get_all_active_with_guild():
+        guild = bot.get_guild(guild_snowflake)
+        if guild is None or not guild.chunked:
+            logger.info(
+                "drive_sharing: startup reconcile skipped hunt %s (guild %s members not loaded)",
+                hunt.id, guild_snowflake,
+            )
+            continue
+        try:
+            await sync_hunt_shares(bot, hunt, guild=guild)
+        except Exception:
+            logger.exception("drive_sharing: startup reconcile failed for hunt %s", hunt.id)
+
+
 async def preshare_user_active_hunts(bot: Any, discord_user_id: int) -> None:
     """Share every currently active hunt visible to *discord_user_id* (called
     after linking or switching their Google account)."""
@@ -551,6 +576,10 @@ def schedule_sync_hunt_shares(bot: Any, hunt: Any, *, guild: Any = None) -> Opti
         sync_hunt_shares(bot, hunt, guild=guild),
         f"sync-hunt-{hunt_id}",
     )
+
+
+def schedule_reconcile_active_hunts(bot: Any) -> Optional[asyncio.Task[Any]]:
+    return _spawn(reconcile_active_hunts(bot), "startup-reconcile")
 
 
 def schedule_preshare_user_active_hunts(bot: Any, discord_user_id: int) -> Optional[asyncio.Task[Any]]:

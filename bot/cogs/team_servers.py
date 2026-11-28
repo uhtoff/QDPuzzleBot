@@ -25,6 +25,9 @@ class TeamServers(commands.Cog):
             await startup_check.run(self.bot)
         except Exception:
             logger.exception("startup team-server check failed")
+        # Member lists are loaded by now (on_ready waits for them). Scheduled,
+        # not awaited: it may call Drive, with retries.
+        drive_sharing.schedule_reconcile_active_hunts(self.bot)
 
     @commands.Cog.listener()
     async def on_member_join(self, member):

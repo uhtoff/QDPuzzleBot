@@ -486,6 +486,46 @@ async def test_sync_hunt_shares_revokes_only_users_who_lost_access_then_preshare
     preshare.assert_awaited_once_with(bot, hunt, guild="G")
 
 
+# --- Startup reconcile: catch changes missed while the bot was down ------------
+
+def _guild(gid: int, *, chunked: bool):
+    g = MagicMock()
+    g.id = gid
+    g.chunked = chunked
+    return g
+
+
+async def test_reconcile_syncs_only_hunts_whose_guild_has_its_members_loaded():
+    ready, loading = _guild(100, chunked=True), _guild(200, chunked=False)
+    bot = _make_bot(MagicMock(), guilds=[ready, loading])
+    h_ready, h_loading, h_gone = make_hunt(id=1), make_hunt(id=2), make_hunt(id=3)
+
+    with patch("bot.core.drive_sharing.HuntJsonDb") as hdb, \
+            patch("bot.core.drive_sharing.sync_hunt_shares", new=AsyncMock()) as sync:
+        hdb.get_all_active_with_guild.return_value = [
+            (h_loading, 200), (h_gone, 300), (h_ready, 100),
+        ]
+        await drive_sharing.reconcile_active_hunts(bot)
+
+    # An unloaded member list reads as "nobody is a member": syncing against it
+    # would revoke every share. Same for a guild the bot cannot see right now.
+    sync.assert_awaited_once_with(bot, h_ready, guild=ready)
+
+
+async def test_reconcile_carries_on_after_one_hunt_fails():
+    guild = _guild(100, chunked=True)
+    bot = _make_bot(MagicMock(), guilds=[guild])
+    first, second = make_hunt(id=1), make_hunt(id=2)
+
+    with patch("bot.core.drive_sharing.HuntJsonDb") as hdb, \
+            patch("bot.core.drive_sharing.sync_hunt_shares",
+                  new=AsyncMock(side_effect=[RuntimeError("boom"), None])) as sync:
+        hdb.get_all_active_with_guild.return_value = [(first, 100), (second, 100)]
+        await drive_sharing.reconcile_active_hunts(bot)
+
+    assert [c.args[1] for c in sync.await_args_list] == [first, second]
+
+
 async def test_set_hunt_role_schedules_a_full_sync_not_just_a_preshare():
     service = PuzzleService(_make_bot())
     hunt = make_hunt(id=5, role_id=0)
