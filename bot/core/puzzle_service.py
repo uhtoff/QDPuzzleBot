@@ -1722,11 +1722,23 @@ class PuzzleService:
         if adopted and self.notifier is not None:
             await self.notifier.refresh_info(guild, hunt, puzzle)
 
-        default_sm = TYPE_DEFAULTS[new_type]["default_source_mode"]
-        await self.set_source_mode(hunt, tag_group, default_sm)
-        default_edge = TYPE_DEFAULTS[new_type]["default_edge"]
-        summary = await self.bulk_re_edge(tag_group, default_edge, hunt)
+        summary = await self._attach_target(hunt, tag_group, puzzle, new_type)
         return tag_group, summary
+
+    async def _attach_target(self, hunt, tag_group, puzzle, new_type) -> str:
+        """Record *puzzle* as the group's target, re-edge the members to the type's
+        default edge, then set the default source_mode LAST (its render is the only
+        one, so the sheet reflects the final membership). Returns the re-edge summary.
+
+        Ordering: the durable re-edge runs before the render that can raise a
+        Sheets error; the old promote path rendered (set_source_mode) first."""
+        tag_group.target_puzzle_id = puzzle.id
+        TagGroupJsonDb.commit(tag_group)
+        defaults = TYPE_DEFAULTS[new_type]
+        summary = await self.bulk_re_edge(
+            tag_group, defaults["default_edge"], hunt, refresh=False)
+        await self.set_source_mode(hunt, tag_group, defaults["default_source_mode"])
+        return summary
 
     async def _teardown_group_target(self, guild, hunt, tag_group, target):
         """Convert a targeted group into a bare Group: delete the target meta's

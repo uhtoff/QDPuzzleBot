@@ -62,3 +62,32 @@ async def test_make_target_in_place_adds_target_edge_and_promotes_tab():
     db.commit.assert_called_once_with(puzzle)
     db.tag_puzzle_with_edge.assert_called_once_with(5, 9, "target")
     cog.promote_tab_to_group.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_attach_target_re_edges_before_render():
+    from bot.core.errors import SheetRefreshError
+    svc = _svc()
+    hunt = make_hunt(id=1)
+    puzzle = make_puzzle(id=5)
+    group = make_round(id=9, target_puzzle_id=0)
+    order = []
+
+    async def re_edge(*a, **k):
+        order.append(("re_edge", group.target_puzzle_id, k))
+        return "flipped"
+
+    async def render(*a, **k):
+        order.append(("render",))
+        raise SheetRefreshError("sheet down")
+
+    svc.bulk_re_edge = AsyncMock(side_effect=re_edge)
+    svc.set_source_mode = AsyncMock(side_effect=render)
+    with patch("bot.core.puzzle_service.TagGroupJsonDb") as db:
+        with pytest.raises(SheetRefreshError):
+            await svc._attach_target(hunt, group, puzzle, "Metapuzzle")
+    assert group.target_puzzle_id == 5
+    db.commit.assert_called_once_with(group)
+    assert [o[0] for o in order] == ["re_edge", "render"]
+    assert order[0][1] == 5
+    assert order[0][2] == {"refresh": False}
