@@ -1270,9 +1270,11 @@ export function usePostImage(mediaId: number) {
 export function useUpdateMark(mediaId: number) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ markId, style, text }:
-      { markId: number; style: Partial<MarkStyle>; text?: string }) =>
-      apiSend<MediaMark>(`/api/media/${mediaId}/markup/${markId}`, "PATCH", { style, text }),
+    mutationFn: ({ markId, style, text, points }:
+      { markId: number; style?: Partial<MarkStyle>; text?: string; points?: [number, number][] }) =>
+      apiSend<MediaMark>(`/api/media/${mediaId}/markup/${markId}`, "PATCH", { style, text, points }),
+    // Returned, so the mutation settles only after the refetch: a moved mark's
+    // drag preview is cleared on settle, and must not snap back in between.
     onSuccess: () => qc.invalidateQueries({ queryKey: ["markup", mediaId] }),
   });
 }
