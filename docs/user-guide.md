@@ -554,8 +554,9 @@ cropped:
 - The panel on the right sets **opacity** and the **blend**: **Normal**, **Multiply**
   (white disappears, dark lines stay — for line art on a white page), **Screen** (black
   disappears) and **Difference** (where two pictures match, it goes black). It also has
-  exact X, Y, width, height and rotation, **Flip**, **Crop**, **Reset**, **Use as
-  background**, and **Copy size** / **Paste size** to make several layers the same width.
+  exact X, Y, width, height and rotation, **Flip horizontal**, **Crop**, **Reset
+  transform**, **Use as background**, and **Copy size** / **Paste size** to make several
+  layers the same width.
 - The **layer list** shows the stack, top first: drag to reorder, click the eye to hide a
   layer, **Shift+click** an eye to see that layer alone (and again to bring the rest back).
 
