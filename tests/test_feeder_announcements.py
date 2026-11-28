@@ -20,6 +20,7 @@ from bot.core.notifier import (
     build_feeder_announcement,
 )
 from bot.store.answer_data import AnswerData
+from bot.store.tag_group_data import TagGroupData
 from tests.conftest import make_hunt, make_puzzle
 
 
@@ -35,11 +36,19 @@ def _service():
 
 
 @contextmanager
-def _db(targets):
+def _db(targets, feeding=None):
+    """`feeding`: give that puzzle a real feeds edge from each of its tags to the
+    matching target, so a new answer auto-places (stage 3): solved/added/partial
+    announce only to the metas the new answer is placed on."""
+    groups = {}
+    if feeding is not None:
+        for gid, target in zip(feeding.tags, targets):
+            feeding.add_edge(gid, "feeds")
+            groups[gid] = TagGroupData(id=gid, target_puzzle_id=target.id)
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as tdb, \
          patch("bot.core.puzzle_service.feeds_targets", return_value=targets):
-        tdb.get_by_attr.return_value = None
+        tdb.get_by_attr.side_effect = lambda id=None, **_: groups.get(id)
         pdb.get_by_attr.return_value = None
         pdb.get_all_from_hunt.return_value = []
         pdb.get_children.return_value = []
@@ -51,19 +60,28 @@ META_B = make_puzzle(id=60, name="Meta B", channel_id=600, is_target=True)
 
 
 @pytest.mark.asyncio
-async def test_first_solve_announces_solved_to_every_fed_target():
+async def test_first_solve_announces_solved_to_the_fed_target():
+    svc, announce = _service()
+    p = make_puzzle(id=1, tags=[1])
+    with _db([META_A], p):
+        assert await svc.solve(None, make_hunt(), p, "apple") is True
+    announce.assert_awaited_once_with(None, p, [META_A], "solved", "", "APPLE")
+
+
+@pytest.mark.asyncio
+async def test_first_solve_with_two_fed_targets_lands_unplaced_and_announces_nowhere():
     svc, announce = _service()
     p = make_puzzle(id=1, tags=[1, 2])
-    with _db([META_A, META_B]):
+    with _db([META_A, META_B], p):
         assert await svc.solve(None, make_hunt(), p, "apple") is True
-    announce.assert_awaited_once_with(None, p, [META_A, META_B], "solved", "", "APPLE")
+    announce.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_solve_after_partial_announces_the_full_answer_as_solved():
     svc, announce = _service()
     p = make_puzzle(id=1, tags=[1], status="partial", solution="APP")
-    with _db([META_A]):
+    with _db([META_A], p):
         await svc.solve(None, make_hunt(), p, "le")
     announce.assert_awaited_once_with(None, p, [META_A], "solved", "APP", "APP/LE")
 
@@ -72,7 +90,7 @@ async def test_solve_after_partial_announces_the_full_answer_as_solved():
 async def test_solving_an_already_solved_puzzle_announces_an_added_answer():
     svc, announce = _service()
     p = make_puzzle(id=1, tags=[1], solved=True, status="solved", solution="APPLE")
-    with _db([META_A]):
+    with _db([META_A], p):
         await svc.solve(None, make_hunt(), p, "pear")
     announce.assert_awaited_once_with(None, p, [META_A], "added", "APPLE", "APPLE/PEAR", answer="PEAR")
 
@@ -91,7 +109,7 @@ async def test_add_solution_and_change_solution_announce():
     p = make_puzzle(id=1, tags=[1], solved=True, status="solved", solution="APPLE")
     # One entry, one answer: a change replaces a one-answer puzzle's answer,
     # so it runs before the add (a change on two answers is refused).
-    with _db([META_A]):
+    with _db([META_A], p):
         await svc.change_solution(None, make_hunt(), p, "plum")
         await svc.add_solution(None, make_hunt(), p, "pear")
     assert [c.args[3:] for c in announce.await_args_list] == [
@@ -126,7 +144,7 @@ def _answered(texts, *, solved, expected, confirmed=True):
 async def test_a_partial_answer_is_announced():
     svc, announce = _service()
     p = make_puzzle(id=1, tags=[1])
-    with _db([META_A]):
+    with _db([META_A], p):
         await svc.add_partial(None, make_hunt(), p, "app")
     announce.assert_awaited_once_with(None, p, [META_A], "partial", "", "APP", answer="APP")
 
@@ -135,7 +153,7 @@ async def test_a_partial_answer_is_announced():
 async def test_a_second_partial_is_announced_with_the_full_list():
     svc, announce = _service()
     p = _answered(["APP"], solved=False, expected=3)
-    with _db([META_A]):
+    with _db([META_A], p):
         await svc.add_partial(None, make_hunt(), p, "le")
     announce.assert_awaited_once_with(None, p, [META_A], "partial", "APP", "APP/LE", answer="LE")
 
@@ -325,7 +343,7 @@ async def test_composite_fans_the_announcement_out():
 async def test_adding_a_slash_answer_announces_it_whole():
     svc, announce = _service()
     p = _answered(["X"], solved=True, expected=1)
-    with _db([META_A]):
+    with _db([META_A], p):
         await svc.add_solution(None, make_hunt(), p, "ac/dc")
     announce.assert_awaited_once_with(None, p, [META_A], "added", "X", "X / AC/DC", answer="AC/DC")
 
@@ -334,7 +352,7 @@ async def test_adding_a_slash_answer_announces_it_whole():
 async def test_a_slash_partial_is_announced_whole():
     svc, announce = _service()
     p = _answered(["X"], solved=False, expected=3)
-    with _db([META_A]):
+    with _db([META_A], p):
         await svc.add_partial(None, make_hunt(), p, "1/2")
     announce.assert_awaited_once_with(None, p, [META_A], "partial", "X", "X / 1/2", answer="1/2")
 

@@ -25,6 +25,10 @@ from bot.core.answers import (
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
 )
 from bot.core import category_layout, drive_sharing, hunt_archive, media_gc, mod_invite, voice
+from bot.core.placements import (
+    auto_place, effective_placements, eligible_targets, place, place_all, set_answer_no_meta,
+    set_puzzle_no_meta, unplace, unplace_all,
+)
 from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
@@ -1325,13 +1329,19 @@ class PuzzleService:
         return failed
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
-    async def tag_with_edge(self, puzzle, group, edge, *, refresh_headers=True):
+    async def tag_with_edge(self, puzzle, group, edge, *, refresh_headers=True,
+                            place_answers: bool = True):
         """Upsert an edge for (puzzle, group) in the DB, then keep in-memory
         ``puzzle.tags`` + ``puzzle.tag_edges`` in sync.
 
         Mirrors add_to_meta's path but with typed edges. ``refresh_headers=False``
         skips the Feeds-line write, for a caller looping over many puzzles that
         writes them all once afterwards (refresh_header_links).
+
+        A bare ``feeds`` tag to a group with a target places every answer there
+        (in addition to wherever it already is) and clears "feeds nothing" on
+        the puzzle and its answers. ``place_answers=False`` (place_answer adding
+        the tag for one answer) places nothing.
         """
         fed_before = self._feeds_target_ids(puzzle)
         PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, group.id, edge)
@@ -1353,6 +1363,9 @@ class PuzzleService:
                 for e in ("feeds", "informs"):
                     self._drop_local_edge(puzzle, group, e)
         puzzle.add_edge(group.id, edge)
+        if edge == "feeds" and place_answers and (group.target_puzzle_id or 0) > 0:
+            place_all(puzzle, group.id, only=False)
+            set_puzzle_no_meta(puzzle, False)
         PuzzleJsonDb.commit(puzzle)
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         failed = await self.refresh_targets(hunt, [group])
@@ -1360,6 +1373,46 @@ class PuzzleService:
             await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
+
+    def _eligible(self, puzzle) -> list[int]:
+        """The groups an answer of `puzzle` can be placed on: its feeds-edge
+        groups that have a target (placements.eligible_targets)."""
+        def target_of(gid):
+            group = TagGroupJsonDb.get_by_attr(id=gid)
+            return (group.target_puzzle_id or 0) if group is not None else 0
+        return eligible_targets(puzzle, target_of)
+
+    @staticmethod
+    def _find_answer_row(puzzle, answer_id):
+        row = next((a for a in puzzle.answers or [] if a.id == answer_id), None)
+        if row is None:
+            raise LookupError(f"no answer with id {answer_id}")
+        return row
+
+    def _auto_place_new(self, puzzle) -> list:
+        """Auto-place every answer not yet committed (id 0), before the write's
+        first commit. Returns those rows. A mini's answers are never placed."""
+        new_rows = [a for a in puzzle.answers or [] if a.id == 0]
+        if new_rows and not puzzle.parent_puzzle_id:
+            eligible = self._eligible(puzzle)
+            for row in new_rows:
+                auto_place(puzzle, row, eligible)
+        return new_rows
+
+    def _placed_targets(self, puzzle, rows):
+        """The fed metas `rows` are effectively placed on, for a solved/added/
+        partial announcement (Decision 7). None (announce to every fed meta, as
+        before) for a mini, or when the write added no answer."""
+        if not rows or puzzle.parent_puzzle_id:
+            return None
+        eligible = self._eligible(puzzle)
+        gids = {g for r in rows for g in effective_placements(r, eligible)}
+        target_ids = set()
+        for gid in gids:
+            group = TagGroupJsonDb.get_by_attr(id=gid)
+            if group is not None:
+                target_ids.add(group.target_puzzle_id)
+        return [t for t in feeds_targets(puzzle) if t.id in target_ids]
 
     async def _refresh_header_if_fed_changed(self, hunt, puzzle, fed_before):
         """Rewrite `puzzle`'s Feeds line unless its targets are unchanged -- an
@@ -1372,6 +1425,8 @@ class PuzzleService:
         if puzzle.has_edge(group.id, edge):
             PuzzleJsonDb.delete_tag_edge(puzzle.id, group.id, edge)
             puzzle.remove_edge(group.id, edge)
+            if edge == "feeds":
+                unplace_all(puzzle, group.id)
 
     async def tag_edge_only(self, puzzle, group, edge, guild=None, *, refresh_headers=True):
         """Tag *puzzle* into *group* with *edge*, removing any other edges
@@ -1434,6 +1489,8 @@ class PuzzleService:
         ):
             raise ValueError("cannot remove the last tag from a metapuzzle")
         fed_before = self._feeds_target_ids(puzzle)
+        if edge == "feeds" or (edge is None and puzzle.has_edge(group.id, "feeds")):
+            unplace_all(puzzle, group.id)
         if edge is None:
             PuzzleJsonDb.delete_tag(puzzle.id, group.id)
             puzzle.tag_edges.pop(group.id, None)
@@ -1447,6 +1504,96 @@ class PuzzleService:
         failed = await self.refresh_targets(hunt, [group])
         if refresh_headers:
             await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
+        if failed:
+            raise SheetRefreshError(failed_group_ids=failed)
+
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
+    async def place_answer(self, puzzle, group, answer_id: int, *, only: bool,
+                           guild=None) -> None:
+        """Place one answer on `group` (`only`: and take it off every other
+        group). A puzzle not yet feeding `group` gets the feeds tag, without
+        placing its other answers; no tag is ever removed. Refreshes `group` and
+        every group the answer left, then announces "placed" in the newly
+        placed meta's channel (`guild` is needed for that). LookupError for an
+        unknown answer id, before any write. Raises SheetRefreshError last."""
+        row = self._find_answer_row(puzzle, answer_id)
+        was_effective = effective_placements(row, self._eligible(puzzle))
+        left = [g for g in row.placements if g != group.id] if only else []
+        hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
+        failed = []
+        place(puzzle, row, group.id, only=only)
+        if puzzle.has_edge(group.id, "feeds"):
+            PuzzleJsonDb.commit(puzzle)
+            affected = [group]
+        else:
+            # Placed first so the tag's own commit and refresh carry it.
+            try:
+                await self.tag_with_edge(puzzle, group, "feeds", place_answers=False)
+            except SheetRefreshError as exc:
+                failed.extend(exc.failed_group_ids)
+            affected = []
+        affected += [TagGroupJsonDb.get_by_attr(id=g) for g in left]
+        failed.extend(await self.refresh_targets(hunt, affected))
+        if group.id not in was_effective and group.id in self._eligible(puzzle):
+            targets = [t for t in feeds_targets(puzzle) if t.id == group.target_puzzle_id]
+            await self._announce_to_fed(guild, puzzle, "placed", puzzle.solution or "",
+                                        puzzle.solution or "", answer=row.answer,
+                                        targets=targets)
+        if failed:
+            raise SheetRefreshError(failed_group_ids=failed)
+
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
+    async def unplace_answer(self, puzzle, group, answer_id: int) -> None:
+        """Take one answer off `group`; the tag stays. LookupError for an unknown
+        answer id, ValueError("not placed") if `group` is not one of its
+        effective placements, both before any write."""
+        row = self._find_answer_row(puzzle, answer_id)
+        if group.id not in effective_placements(row, self._eligible(puzzle)):
+            raise ValueError("not placed")
+        unplace(puzzle, row, group.id)
+        PuzzleJsonDb.commit(puzzle)
+        hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
+        failed = await self.refresh_targets(hunt, [group])
+        if failed:
+            raise SheetRefreshError(failed_group_ids=failed)
+
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
+    async def set_feeds_nothing(self, puzzle, answer_id: int | None, on: bool) -> None:
+        """"Feeds nothing" on (`on`) or off, for one answer or (`answer_id`
+        None) the whole puzzle. The puzzle form, on, drops every feeds tag and
+        sets the puzzle flag, so later answers arrive excluded too; the answer
+        form, on, takes that answer off every meta. Off clears the flag(s) and
+        places nothing. ValueError("target") on a metapuzzle and LookupError for
+        an unknown answer id, both before any write. Raises SheetRefreshError
+        last."""
+        if puzzle.is_target:
+            raise ValueError("target")
+        hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
+        failed = []
+        if answer_id is None:
+            untagged = False
+            if on:
+                fed = [TagGroupJsonDb.get_by_attr(id=g) for g in list(puzzle.tags)
+                       if puzzle.has_edge(g, "feeds")]
+                for g in fed:
+                    if g is None:
+                        continue
+                    try:
+                        await self.untag_from(puzzle, g, edge="feeds", refresh_headers=False)
+                    except SheetRefreshError as exc:
+                        failed.extend(exc.failed_group_ids)
+                    untagged = True
+            if set_puzzle_no_meta(puzzle, on):
+                PuzzleJsonDb.commit(puzzle)
+            if untagged:
+                await self.refresh_header_links(hunt, [puzzle])
+        else:
+            row = self._find_answer_row(puzzle, answer_id)
+            was_effective = effective_placements(row, self._eligible(puzzle)) if on else []
+            if set_answer_no_meta(puzzle, row, on):
+                PuzzleJsonDb.commit(puzzle)
+                failed.extend(await self.refresh_targets(
+                    hunt, [TagGroupJsonDb.get_by_attr(id=g) for g in was_effective]))
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
@@ -2234,14 +2381,18 @@ class PuzzleService:
                     stack.append(child)        # this feeder is a meta — descend into its feeders
         return puzzles
 
-    async def _announce_to_fed(self, guild, puzzle, kind, old, new, *, answer=None):
+    async def _announce_to_fed(self, guild, puzzle, kind, old, new, *, answer=None,
+                               targets=None):
         """Announce an answer change in the channel of every puzzle `puzzle` feeds
         (a mini's minimeta included; informs-only links stay quiet). Best-effort:
         the answer change is already committed, so a failure here is only logged.
         `answer` is the one answer added or taken back, passed on only when
-        known (a '/' can be part of an answer, so the strings can't say)."""
+        known (a '/' can be part of an answer, so the strings can't say).
+        `targets`, when given, replaces feeds_targets(puzzle): the metas a new
+        answer is placed on (empty: announce nowhere)."""
         try:
-            targets = feeds_targets(puzzle)
+            if targets is None:
+                targets = feeds_targets(puzzle)
             if targets:
                 extra = {"answer": answer} if answer is not None else {}
                 await self.notifier.feeder_answer_changed(guild, puzzle, targets, kind, old, new,
@@ -2459,14 +2610,16 @@ class PuzzleService:
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
         puzzle.status = "solved"
         added = record_solve(puzzle, solution, by=solved_by)
+        targets = self._placed_targets(puzzle, self._auto_place_new(puzzle))
         puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
         puzzle.solved_by = solved_by
         PuzzleJsonDb.commit(puzzle)
         if not was_solved:
-            await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution)
+            await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution,
+                                        targets=targets)
         elif puzzle.solution != old_solution:
             await self._announce_to_fed(guild, puzzle, "added", old_solution, puzzle.solution,
-                                        answer=added)
+                                        answer=added, targets=targets)
 
         failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
 
@@ -2996,12 +3149,18 @@ class PuzzleService:
         announces nothing without a transition. Leaving solved announces
         "removed_reopened" for a take-back, else "reopened", answers kept. Raises
         SheetRefreshError last, once every side effect has run. `answer` is the
-        answer added or taken back, for the announcement."""
+        answer added or taken back, for the announcement.
+
+        A new answer (id 0: not yet committed) is auto-placed before the first
+        commit, and solved/added/partial announce only to the metas it landed
+        on; the other kinds announce to every fed meta."""
+        new_targets = self._placed_targets(puzzle, self._auto_place_new(puzzle))
         if puzzle.solved and not was_solved:
             puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
             puzzle.solved_by = by
             PuzzleJsonDb.commit(puzzle)
-            await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution)
+            await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution,
+                                        targets=new_targets)
             # _enter_solved ends with its own commit (after the sheet move).
             failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
         elif was_solved and not puzzle.solved:
@@ -3038,8 +3197,9 @@ class PuzzleService:
                 return
             if kind in ("added", "changed", "removed"):
                 announce_kind = "partial" if kind == "added" and not puzzle.solved else kind
-                await self._announce_to_fed(guild, puzzle, announce_kind, old_solution,
-                                            puzzle.solution or "", answer=answer)
+                await self._announce_to_fed(
+                    guild, puzzle, announce_kind, old_solution, puzzle.solution or "",
+                    answer=answer, targets=new_targets if kind == "added" else None)
             tag_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
             failed_group_ids = await self.refresh_targets(hunt, tag_groups)
             failed_puzzle_ids = []

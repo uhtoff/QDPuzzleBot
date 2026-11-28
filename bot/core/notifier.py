@@ -63,8 +63,8 @@ class Notifier(abc.ABC):
         feeds). `kind` is one of "solved", "added" (another answer on a solved
         puzzle), "partial" (an answer on an unsolved one), "changed", "removed",
         "removed_reopened" (a take-back that reopened it), "reopened" (the count
-        rose above its answers), "unsolved" or "cleared" (an unsolved puzzle's
-        partial answers wiped); `old` and `new` are the full solution strings
+        rose above its answers), "unsolved", "cleared" (an unsolved puzzle's
+        partial answers wiped) or "placed" (one answer placed on this meta by hand); `old` and `new` are the full solution strings
         before and after. `answer` is the one answer added or taken back (for
         "added", "partial", "removed", "removed_reopened"): a '/' can be part of
         an answer, so it is never worked out by splitting the strings."""
@@ -345,6 +345,8 @@ def build_feeder_announcement(puzzle, kind, old, new, *, answer=None) -> str:
         return f"↩️ {who} unsolved (was `{old}`)" if old else f"↩️ {who} unsolved"
     if kind == "cleared":
         return f"↩️ {who} partial answers cleared (was `{old}`)"
+    if kind == "placed":
+        return f"📌 {who}'s answer `{answer}` now feeds this meta."
     raise ValueError(f"unknown announcement kind {kind!r}")
 
 
