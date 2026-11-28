@@ -10,11 +10,11 @@ from bot.core.puzzle_service import PuzzleService
 from tests.conftest import make_hunt
 
 
-def _http_error(status: int) -> HttpError:
+def _http_error(status: int, content: bytes = b"{}") -> HttpError:
     resp = MagicMock()
     resp.status = status
     resp.reason = "err"
-    return HttpError(resp, b"{}")
+    return HttpError(resp, content)
 
 
 def _make_bot(gsheet_cog=None, guilds=None):
@@ -33,6 +33,13 @@ def _make_member(user_id: int, *, role_ids=(), is_bot=False, guild=None):
     m.guild = guild
     return m
 
+
+class _AnyBot:
+    def __eq__(self, other):
+        return True
+
+
+_ANY_BOT = _AnyBot()
 
 # The real access re-check, kept before the autouse stub below replaces it.
 _REAL_USER_MAY_SHARE = drive_sharing._user_may_share
@@ -166,6 +173,27 @@ async def test_ensure_user_hunt_shared_replaces_stale_email():
     dsdb.upsert.assert_called_once_with(10, 111, "S10", "new@example.com", "PERM_NEW")
 
 
+@pytest.mark.parametrize("error, ttl", [
+    (_http_error(403, b'{"error": {"errors": [{"reason": "insufficientFilePermissions"}]}}'),
+     drive_sharing._PERMANENT_COOLDOWN_SECONDS),
+    (_http_error(403, b'{"error": {"errors": [{"reason": "sharingRateLimitExceeded"}]}}'),
+     drive_sharing._TRANSIENT_COOLDOWN_SECONDS),
+    (_http_error(403, b'{"error": {"errors": [{"reason": "userRateLimitExceeded"}]}}'),
+     drive_sharing._TRANSIENT_COOLDOWN_SECONDS),
+])
+async def test_a_403_rate_limit_backs_off_briefly_a_refusal_for_longer(error, ttl):
+    gsheet = MagicMock()
+    gsheet.share_user_writer = AsyncMock(side_effect=error)
+    hunt = make_hunt(id=10, google_sheet_id="S10", solved_sheet_id="")
+
+    with patch("bot.core.drive_sharing.DriveShareDb") as dsdb, \
+            patch("bot.core.drive_sharing._remember_failure") as remember:
+        dsdb.get.return_value = None
+        await drive_sharing.ensure_user_hunt_shared(_make_bot(gsheet), hunt, 111, email="a@example.com")
+
+    remember.assert_called_once_with("S10", 111, "a@example.com", ttl)
+
+
 async def test_ensure_user_hunt_shared_cools_down_after_http_error():
     gsheet = MagicMock()
     gsheet.share_user_writer = AsyncMock(side_effect=_http_error(400))
@@ -270,6 +298,7 @@ async def test_on_member_roles_changed_grants_and_revokes():
     guild.id = 777
     before = _make_member(42, role_ids=(20,), guild=guild)
     after = _make_member(42, role_ids=(10,), guild=guild)
+    guild.get_member.return_value = after  # the live member matches the event
     bot = _make_bot()
 
     h_added = make_hunt(id=1, role_id=10, google_sheet_id="S1", solved_sheet_id="")
@@ -286,6 +315,62 @@ async def test_on_member_roles_changed_grants_and_revokes():
 
     ensure_mock.assert_awaited_once_with(bot, h_added, 42, email="a@example.com")
     revoke_mock.assert_awaited_once_with(bot, 42, hunt_id=2)
+
+
+async def test_a_late_role_removal_does_not_revoke_once_the_role_is_back():
+    """Role-change events can be handled out of order; the removal's own
+    snapshot says the role is gone, the live member says it was given back."""
+    guild = MagicMock()
+    guild.id = 777
+    before = _make_member(42, role_ids=(20, 30), guild=guild)
+    after = _make_member(42, role_ids=(), guild=guild)
+    guild.get_member.return_value = _make_member(42, role_ids=(20,), guild=guild)
+    restored = make_hunt(id=2, role_id=20, google_sheet_id="S2", solved_sheet_id="")
+    still_gone = make_hunt(id=3, role_id=30, google_sheet_id="S3", solved_sheet_id="")
+
+    with patch("bot.core.drive_sharing.HuntJsonDb") as hdb, \
+            patch("bot.core.drive_sharing.revoke_user_active_shares", new=AsyncMock()) as revoke_mock:
+        hdb.get_active_for_guild.return_value = [restored, still_gone]
+        await drive_sharing.on_member_roles_changed(_make_bot(), before, after, set(), {20, 30})
+
+    revoke_mock.assert_awaited_once_with(_ANY_BOT, 42, hunt_id=3)
+
+
+async def test_a_role_removal_for_a_member_who_then_left_still_revokes():
+    guild = MagicMock()
+    guild.id = 777
+    guild.get_member.return_value = None
+    before = _make_member(42, role_ids=(20,), guild=guild)
+    after = _make_member(42, role_ids=(), guild=guild)
+    hunt = make_hunt(id=2, role_id=20, google_sheet_id="S2", solved_sheet_id="")
+
+    with patch("bot.core.drive_sharing.HuntJsonDb") as hdb, \
+            patch("bot.core.drive_sharing.revoke_user_active_shares", new=AsyncMock()) as revoke_mock:
+        hdb.get_active_for_guild.return_value = [hunt]
+        await drive_sharing.on_member_roles_changed(_make_bot(), before, after, set(), {20})
+
+    revoke_mock.assert_awaited_once_with(_ANY_BOT, 42, hunt_id=2)
+
+
+# --- Revoking everything on a file that outlived its hunt ----------------------
+
+async def test_revoke_file_shares_revokes_each_permission_once_and_drops_its_rows():
+    gsheet = MagicMock()
+    gsheet.unshare_permission = AsyncMock(side_effect=[None, _http_error(500)])
+    bot = _make_bot(gsheet)
+    rows = [
+        # Two Discord users on one Google account share one permission.
+        {"discord_user_id": 1, "drive_file_id": "F", "google_email": "a@example.com", "permission_id": "PA"},
+        {"discord_user_id": 2, "drive_file_id": "F", "google_email": "a@example.com", "permission_id": "PA"},
+        {"discord_user_id": 3, "drive_file_id": "F", "google_email": "b@example.com", "permission_id": "PB"},
+    ]
+    with patch("bot.core.drive_sharing.DriveShareDb") as dsdb:
+        dsdb.list_for_file.return_value = rows
+        left = await drive_sharing.revoke_file_shares(bot, "F")
+
+    assert [c.args for c in gsheet.unshare_permission.await_args_list] == [("F", "PA"), ("F", "PB")]
+    assert [c.args[:2] for c in dsdb.delete_for_user_file.call_args_list] == [(1, "F"), (2, "F")]
+    assert left == ["PB"]
 
 
 # --- PuzzleService hook sanity ----------------------------------------------
@@ -431,9 +516,10 @@ async def test_share_is_kept_when_access_still_holds():
 
 
 def _access_world(*, link_email="a@example.com", role_id=0, member_roles=(), in_guild=True,
-                  archived=False):
+                  archived=False, chunked=True):
     guild = MagicMock()
     guild.id = 555
+    guild.chunked = chunked
     member = _make_member(111, role_ids=member_roles, guild=guild)
     guild.get_member.side_effect = lambda uid: member if in_guild and uid == 111 else None
     bot = _make_bot(guilds=[guild])
@@ -447,6 +533,10 @@ def _access_world(*, link_email="a@example.com", role_id=0, member_roles=(), in_
     ({"role_id": 50, "member_roles": (50,)}, True),           # gated, holds the role
     ({"role_id": 50, "member_roles": (60,)}, False),          # gated, lacks the role
     ({"in_guild": False}, False),                             # left the guild
+    # Member list not loaded: a miss can't say they left (the dashboard, which
+    # fetches, already let them in), so the share isn't revoked on the spot.
+    ({"in_guild": False, "chunked": False}, True),
+    ({"in_guild": False, "chunked": False, "role_id": 50}, True),
     ({"link_email": None}, False),                            # unlinked
     ({"link_email": "other@example.com"}, False),             # re-linked elsewhere
     ({"archived": True}, False),                              # hunt archived

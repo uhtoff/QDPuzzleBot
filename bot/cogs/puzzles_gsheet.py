@@ -920,8 +920,9 @@ class GoogleSheets(commands.Cog):
         return new_file_id
 
 
-    async def delete_hunt_spreadsheet(self, file_id: str):
-        """Delete a whole Drive spreadsheet file by id. Tolerates already-gone files."""
+    async def delete_hunt_spreadsheet(self, file_id: str) -> bool:
+        """Delete a whole Drive spreadsheet file by id. Tolerates already-gone
+        files and never raises; False when the delete failed."""
         try:
             await execute_with_retry(
                 get_drive().files().delete(fileId=file_id),
@@ -929,6 +930,8 @@ class GoogleSheets(commands.Cog):
             )
         except Exception:
             logger.exception("delete_hunt_spreadsheet: could not delete file %s (may already be gone)", file_id)
+            return False
+        return True
 
     # --- Drive primitives for files-mode hunts (one spreadsheet per puzzle) ---
 

@@ -189,6 +189,13 @@ def clear_user_cooldowns(discord_user_id: int) -> None:
         del _failed_cooldowns[key]
 
 
+def _is_rate_limit(exc: HttpError) -> bool:
+    """Drive reports some rate limits as a 403 (rateLimitExceeded,
+    userRateLimitExceeded, sharingRateLimitExceeded), which is not a refusal."""
+    content = getattr(exc, "content", b"") or b""
+    return b"ateLimitExceeded" in content
+
+
 def _spawn(coro: Coroutine[Any, Any, Any], label: str) -> Optional[asyncio.Task[Any]]:
     """Run *coro* in the background with strong task retention and error logging."""
     try:
@@ -259,9 +266,14 @@ def _user_may_share(bot: Any, hunt_id: int, discord_user_id: int, email: str) ->
         return False
     snowflake = HuntJsonDb.guild_snowflake_for_hunt(hunt_id)
     guild = bot.get_guild(snowflake) if bot is not None and snowflake else None
-    member = guild.get_member(int(discord_user_id)) if guild is not None else None
-    if member is None:
+    if guild is None:
         return False
+    member = guild.get_member(int(discord_user_id))
+    if member is None:
+        # A miss only means "left" once the member list is loaded. Before
+        # that it says nothing, and whoever asked for the share (the
+        # dashboard, which fetches the member) already checked access.
+        return not guild.chunked
     role_id = int(getattr(hunt, "role_id", 0) or 0)
     return not role_id or role_id in {r.id for r in getattr(member, "roles", [])}
 
@@ -301,7 +313,8 @@ async def _ensure_file_shared(
                 perm_id = await gsheet_cog.share_user_writer(file_id, norm_email)
         except HttpError as exc:
             status = getattr(exc.resp, "status", None)
-            ttl = _PERMANENT_COOLDOWN_SECONDS if status in (400, 403, 404) else _TRANSIENT_COOLDOWN_SECONDS
+            permanent = status in (400, 403, 404) and not _is_rate_limit(exc)
+            ttl = _PERMANENT_COOLDOWN_SECONDS if permanent else _TRANSIENT_COOLDOWN_SECONDS
             _remember_failure(file_id, uid, norm_email, ttl)
             logger.warning(
                 "drive_sharing: failed to share %s with user %s (HTTP %s); cooling down %ss",
@@ -496,6 +509,38 @@ async def revoke_user_active_shares(
                 DriveShareDb.delete_for_user_file(uid, file_id, email=cur_email)
 
 
+async def revoke_file_shares(bot: Any, drive_file_id: str) -> list[str]:
+    """Revoke every permission recorded on *drive_file_id*, whoever holds it.
+    For a file that is outliving its hunt (its delete failed): the records go
+    with the hunt row, so this is the last chance to use them. Returns the
+    permission ids that could not be revoked."""
+    rows = DriveShareDb.list_for_file(drive_file_id) if drive_file_id else []
+    if not rows:
+        return []
+    gsheet_cog = bot.get_cog("GoogleSheets") if bot is not None else None
+    # One Google account linked by two Discord users is one permission.
+    outcome: dict[str, bool] = {}
+    for row in rows:
+        uid = int(row["discord_user_id"])
+        perm_id = str(row["permission_id"])
+        forget_user_share_checks(uid)
+        if perm_id not in outcome:
+            outcome[perm_id] = False
+            if gsheet_cog is not None:
+                try:
+                    async with _share_semaphore():
+                        await gsheet_cog.unshare_permission(drive_file_id, perm_id)
+                    outcome[perm_id] = True
+                except Exception:
+                    logger.warning(
+                        "drive_sharing: could not revoke permission %s on surviving file %s",
+                        perm_id, drive_file_id, exc_info=True,
+                    )
+        if outcome[perm_id]:
+            DriveShareDb.delete_for_user_file(uid, drive_file_id)
+    return [perm_id for perm_id, done in outcome.items() if not done]
+
+
 async def on_member_join(bot: Any, member: Any) -> None:
     """Share active open hunts (or any hunt whose role the arrival already holds)
     when a linked member joins a guild."""
@@ -546,9 +591,15 @@ async def on_member_roles_changed(
                 if role_id and role_id in added:
                     await ensure_user_hunt_shared(bot, hunt, after.id, email=email)
     if removed:
+        # The member as they are now, not as this event saw them: events can be
+        # handled out of order, and a role given straight back must not be
+        # revoked on the strength of the older event. Gone from the cache
+        # (they left) falls back to the event's own snapshot.
+        live = after.guild.get_member(after.id)
+        held_now = {r.id for r in live.roles} if live is not None else held
         for hunt in active_hunts:
             role_id = int(getattr(hunt, "role_id", 0) or 0)
-            if role_id and role_id in removed and role_id not in held:
+            if role_id and role_id in removed and role_id not in held_now:
                 await revoke_user_active_shares(bot, after.id, hunt_id=hunt.id)
 
 

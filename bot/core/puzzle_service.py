@@ -4620,6 +4620,7 @@ class PuzzleService:
             TagGroupJsonDb.delete(tag_group.id)
 
         # Delete spreadsheet files (whole Drive file, not just tabs)
+        survivors: list[str] = []
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             if hunt.sheet_mode == "files" and hunt.drive_folder_id:
@@ -4631,10 +4632,26 @@ class PuzzleService:
                 except Exception:
                     logger.exception("delete_hunt: could not delete folder %s",
                                      hunt.drive_folder_id)
+                    survivors.append(hunt.drive_folder_id)
             elif hunt.google_sheet_id:
-                await gsheet_cog.delete_hunt_spreadsheet(hunt.google_sheet_id)
+                if not await gsheet_cog.delete_hunt_spreadsheet(hunt.google_sheet_id):
+                    survivors.append(hunt.google_sheet_id)
             if hunt.sheet_mode != "files" and hunt.solved_sheet_id:
-                await gsheet_cog.delete_hunt_spreadsheet(hunt.solved_sheet_id)
+                if not await gsheet_cog.delete_hunt_spreadsheet(hunt.solved_sheet_id):
+                    survivors.append(hunt.solved_sheet_id)
+        # A file that outlives the hunt keeps its named Drive permissions, and
+        # their records cascade with the hunt row below: revoke them now.
+        for file_id in survivors:
+            try:
+                left = await drive_sharing.revoke_file_shares(self.bot, file_id)
+            except Exception:
+                logger.exception("delete_hunt: could not revoke shares on %s", file_id)
+            else:
+                if left:
+                    logger.error(
+                        "delete_hunt: %s survives with Drive permissions %s still on it; "
+                        "their records go with the hunt, remove them by hand",
+                        file_id, left)
 
         # Delete hunt channel + category (best-effort; failures logged, not raised)
         if guild is not None:
