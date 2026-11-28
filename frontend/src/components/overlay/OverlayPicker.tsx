@@ -1,15 +1,16 @@
-/** The overlay's first step when the puzzle has images: pick one as the
- *  background and tick any as layers. An image with mark-up offers
+/** The overlay's first step when the puzzle has images (its own, or on its
+ *  evidence): pick one as the background and tick any as layers. An image with mark-up offers
  *  "Include mark-up" (ticked by default), whichever role it gets. */
 import { Button, Card, Checkbox, Group, Image, Radio, ScrollArea, Stack, Text } from "@mantine/core";
 import { useCallback, useEffect, useState } from "react";
 import { useMarkup } from "../../api";
-import type { MediaMark, PuzzleImage } from "../../types";
+import type { PickerImage } from "../../lib/overlay/pickerImages";
+import type { MediaMark } from "../../types";
 
 export type OverlayStart = { id: string; label: string; url: string; marks?: MediaMark[] }[];
 
 type Props = {
-  images: PuzzleImage[];
+  images: PickerImage[];
   onStart: (chosen: OverlayStart) => void;
   onSkip: () => void;
 };
@@ -21,29 +22,29 @@ type MarkupInfo = { settled: boolean; marks: MediaMark[] };
 
 /** One picker card. Its own component so each image can call useMarkup. */
 function PickerCard({
-  image, label, isBackground, isLayer, include, onBackground, onLayer, onInclude, onMarkup,
+  image, isBackground, isLayer, include, onBackground, onLayer, onInclude, onMarkup,
 }: {
-  image: PuzzleImage;
-  label: string;
+  image: PickerImage;
   isBackground: boolean;
   isLayer: boolean;
   include: boolean;
   onBackground: () => void;
   onLayer: (on: boolean) => void;
   onInclude: (on: boolean) => void;
-  onMarkup: (id: number, info: MarkupInfo) => void;
+  onMarkup: (key: string, info: MarkupInfo) => void;
 }) {
-  const { data, isPending, isError } = useMarkup(image.media_id);
+  const label = image.label;
+  const { data, isPending, isError } = useMarkup(image.mediaId);
   const settled = !isPending;
   const marks = data ?? NO_MARKS;
   useEffect(() => {
-    onMarkup(image.id, { settled, marks });
-  }, [image.id, settled, marks, onMarkup]);
+    onMarkup(image.key, { settled, marks });
+  }, [image.key, settled, marks, onMarkup]);
 
   return (
     <Card withBorder padding="xs" w={200}>
       <Stack gap={6}>
-        <Image src={image.media_url} alt={label} h={140} fit="contain" radius="sm" />
+        <Image src={image.url} alt={label} h={140} fit="contain" radius="sm" />
         <Text size="sm" fw={500}>{label}</Text>
         <Radio label="Background" checked={isBackground} onChange={onBackground} />
         <Checkbox label="Layer" checked={isLayer} disabled={isBackground}
@@ -60,39 +61,38 @@ function PickerCard({
 }
 
 export function OverlayPicker({ images, onStart, onSkip }: Props) {
-  const [bgId, setBgId] = useState<number | null>(images[0]?.id ?? null);
-  const [layerIds, setLayerIds] = useState<Set<number>>(() => new Set());
+  const [bgId, setBgId] = useState<string | null>(images[0]?.key ?? null);
+  const [layerIds, setLayerIds] = useState<Set<string>>(() => new Set());
   /** Images whose "Include mark-up" was unticked; ticked is the default. */
-  const [excluded, setExcluded] = useState<Set<number>>(() => new Set());
-  const [markup, setMarkup] = useState<Map<number, MarkupInfo>>(() => new Map());
+  const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
+  const [markup, setMarkup] = useState<Map<string, MarkupInfo>>(() => new Map());
 
-  const onMarkup = useCallback((id: number, info: MarkupInfo) => {
+  const onMarkup = useCallback((id: string, info: MarkupInfo) => {
     setMarkup((m) => new Map(m).set(id, info));
   }, []);
 
-  const toggle = (set: Set<number>, id: number, on: boolean) => {
+  const toggle = (set: Set<string>, id: string, on: boolean) => {
     const next = new Set(set);
     if (on) next.add(id);
     else next.delete(id);
     return next;
   };
 
-  const labelOf = (i: number) => `Puzzle image ${i + 1}`;
   // Background first, then layers in strip order.
   const picked = [
-    ...images.filter((im) => im.id === bgId),
-    ...images.filter((im) => im.id !== bgId && layerIds.has(im.id)),
+    ...images.filter((im) => im.key === bgId),
+    ...images.filter((im) => im.key !== bgId && layerIds.has(im.key)),
   ];
-  const waiting = picked.some((im) => !markup.get(im.id)?.settled);
+  const waiting = picked.some((im) => !markup.get(im.key)?.settled);
 
   const start = () => {
     onStart(picked.map((im) => {
-      const marks = markup.get(im.id)?.marks ?? [];
+      const marks = markup.get(im.key)?.marks ?? [];
       return {
-        id: `puzzle-${im.id}`,
-        label: labelOf(images.indexOf(im)),
-        url: im.media_url,
-        ...(marks.length > 0 && !excluded.has(im.id) ? { marks } : {}),
+        id: im.key,
+        label: im.label,
+        url: im.url,
+        ...(marks.length > 0 && !excluded.has(im.key) ? { marks } : {}),
       };
     }));
   };
@@ -102,20 +102,19 @@ export function OverlayPicker({ images, onStart, onSkip }: Props) {
       <Text size="sm">Choose the background, and tick any images to lay over it.</Text>
       <ScrollArea style={{ flex: 1, minHeight: 0 }}>
         <Group gap="sm" align="flex-start">
-          {images.map((im, i) => (
+          {images.map((im) => (
             <PickerCard
-              key={im.id}
+              key={im.key}
               image={im}
-              label={labelOf(i)}
-              isBackground={im.id === bgId}
-              isLayer={im.id !== bgId && layerIds.has(im.id)}
-              include={!excluded.has(im.id)}
+              isBackground={im.key === bgId}
+              isLayer={im.key !== bgId && layerIds.has(im.key)}
+              include={!excluded.has(im.key)}
               onBackground={() => {
-                setBgId(im.id);
-                setLayerIds((s) => toggle(s, im.id, false));
+                setBgId(im.key);
+                setLayerIds((s) => toggle(s, im.key, false));
               }}
-              onLayer={(on) => setLayerIds((s) => toggle(s, im.id, on))}
-              onInclude={(on) => setExcluded((s) => toggle(s, im.id, !on))}
+              onLayer={(on) => setLayerIds((s) => toggle(s, im.key, on))}
+              onInclude={(on) => setExcluded((s) => toggle(s, im.key, !on))}
               onMarkup={onMarkup}
             />
           ))}

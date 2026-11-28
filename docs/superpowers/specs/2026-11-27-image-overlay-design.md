@@ -31,7 +31,8 @@ It is a single-person scratch pad, not a shared editor.
 ## Goals
 
 - Open from a puzzle; start with a background and any number of overlay layers.
-- Layers come from the puzzle's existing images, a file picker (several at once), drag and
+- Layers come from the puzzle's existing images (its own, and the images on its evidence —
+  the same two runs as its image strip; user, 2026-11-28), a file picker (several at once), drag and
   drop of files, or **Ctrl+V paste**. Paste is the primary path.
 - Per layer: move, uniform scale, independent width/height stretch, rotate, opacity, blend
   mode, crop, flip, reorder, hide, delete.

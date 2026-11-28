@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAttachPuzzleImage, useUploadMedia } from "../../api";
 import type { OverlayAction, OverlayState } from "../../lib/overlay/state";
 import { keyScope, type KeyTargetLike } from "../../lib/overlay/load";
-import type { PuzzleImage } from "../../types";
+import type { PickerImage } from "../../lib/overlay/pickerImages";
 import { imageFromClipboard, notifyError, notifySuccess } from "../../util";
 import { ConfirmModal } from "../ConfirmModal";
 import { OverlayEditor, type OverlayImages } from "./OverlayEditor";
@@ -23,7 +23,7 @@ type Props = {
   onClose: () => void;
   puzzleId: number;
   uid: string;
-  images: PuzzleImage[];
+  images: PickerImage[];
 };
 
 function OverlayToolbar({ state, dispatch, images, puzzleId, uid }: {
@@ -93,7 +93,7 @@ function OverlayToolbar({ state, dispatch, images, puzzleId, uid }: {
 function OverlaySession({ puzzleId, uid, images, onDirtyChange }: {
   puzzleId: number;
   uid: string;
-  images: PuzzleImage[];
+  images: PickerImage[];
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const [start, setStart] = useState<OverlayStart | null>(() => (images.length > 0 ? null : []));

@@ -43,6 +43,7 @@ import { ARCHIVED_NOTICE, resolveDeepLink, stripItems } from "../lib/stripItems"
 import { ConfirmModal } from "./ConfirmModal";
 import { MarkupModal } from "./MarkupModal";
 import { OverlayModal } from "./overlay/OverlayModal";
+import { pickerImages } from "../lib/overlay/pickerImages";
 
 interface Props {
   puzzleId: number;
@@ -227,6 +228,8 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
       stripItems(images, evidence, puzzleId).flatMap((i) => (i.kind === "evidence" ? [i.item] : [])),
     [images, evidence, puzzleId],
   );
+  // The overlay's picker offers the same images as the strip: own, then evidence.
+  const overlayImages = useMemo(() => pickerImages(images, evidenceItems), [images, evidenceItems]);
 
   /** What the open editor posts as, derived from which strip item owns the
    *  media — so a deep-linked open gets it too. */
@@ -396,7 +399,7 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
           onClose={() => setOverlayOpen(false)}
           puzzleId={puzzleId}
           uid={uid}
-          images={images}
+          images={overlayImages}
         />
       )}
 
