@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
+import contextvars
 import logging
 import time
 from typing import Any, Coroutine, Optional
@@ -134,7 +135,11 @@ def _spawn(coro: Coroutine[Any, Any, Any], label: str) -> Optional[asyncio.Task[
         coro.close()
         logger.debug("drive_sharing: no running event loop for %s; skipping", label)
         return None
-    task = loop.create_task(coro, name=f"drive-share:{label}")
+    # A fresh Context, not a copy of the caller's: a command's retry-notice
+    # channel and its one-shot notify flag live in contextvars, and a Drive
+    # retry in this background work must neither post "retrying your change"
+    # to that channel nor use up the command's own notice.
+    task = loop.create_task(coro, name=f"drive-share:{label}", context=contextvars.Context())
     _background_tasks.add(task)
 
     def _done(t: asyncio.Task[Any]) -> None:

@@ -355,3 +355,27 @@ async def test_email_switch_keeps_old_record_when_old_revoke_fails():
     gsheet.share_user_writer.assert_not_awaited()
     dsdb.upsert.assert_not_called()
     assert gsheet.unshare_permission.await_count == 1
+
+
+# --- Background tasks do not inherit the caller's context ----------------------
+
+async def test_spawned_task_does_not_see_callers_notify_channel():
+    from bot.cogs import puzzles_gsheet
+
+    seen = {}
+
+    async def probe():
+        seen["channel"] = puzzles_gsheet._current_notify_channel.get()
+        seen["flag"] = puzzles_gsheet._notified_flag.get()
+
+    channel_token = puzzles_gsheet._current_notify_channel.set(MagicMock(name="cmd-channel"))
+    flag_token = puzzles_gsheet._notified_flag.set([False])
+    try:
+        task = drive_sharing._spawn(probe(), "probe")
+        assert task is not None
+        await task
+    finally:
+        puzzles_gsheet._current_notify_channel.reset(channel_token)
+        puzzles_gsheet._notified_flag.reset(flag_token)
+
+    assert seen == {"channel": None, "flag": None}
