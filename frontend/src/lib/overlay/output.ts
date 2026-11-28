@@ -14,6 +14,8 @@ function overhang(b: Bounds, w: number, h: number): number {
 
 /** The largest export scale: a layer shrunk below 1/4 loses some detail. */
 export const EXPORT_SCALE_MAX = 4;
+/** Bisection steps for exportScale's rounding fix: (4 − 1) / 2^50 is far below a pixel. */
+const EXPORT_SCALE_BISECT_STEPS = 50;
 
 /**
  * Output px per background px for an export of `bounds`: enough that the
@@ -26,8 +28,20 @@ export function exportScale(scene: Scene, bounds: Bounds): number {
   let s = 1;
   for (const l of scene.layers) if (l.visible) s = Math.max(s, 1 / Math.min(l.sx, l.sy));
   s = Math.min(s, EXPORT_SCALE_MAX, MAX_SIDE / bounds.w, MAX_SIDE / bounds.h, Math.sqrt(MAX_AREA / (bounds.w * bounds.h)));
-  // Rounding up to whole pixels can tip an exact fit just over a limit.
-  while (s > 1 && fitCanvasLimits(Math.ceil(bounds.w * s), Math.ceil(bounds.h * s)).reduced) s *= 1 - 1e-9;
+  // Rounding the canvas up to whole pixels can tip that fit over a limit.
+  // The rounded size only grows with s, so bisect for the largest s that fits
+  // (s = 1 always does: exportCheck refuses before asking otherwise).
+  const fits = (k: number) => !fitCanvasLimits(Math.ceil(bounds.w * k), Math.ceil(bounds.h * k)).reduced;
+  if (s > 1 && !fits(s)) {
+    let lo = 1;
+    let hi = s;
+    for (let i = 0; i < EXPORT_SCALE_BISECT_STEPS; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits(mid)) lo = mid;
+      else hi = mid;
+    }
+    s = lo;
+  }
   return Math.max(1, s);
 }
 

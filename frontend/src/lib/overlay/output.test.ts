@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { copyPng, EXPORT_SCALE_MAX, exportCheck, exportScale } from "./output";
-import { exportBounds } from "./geometry";
+import { exportBounds, MAX_AREA, MAX_SIDE } from "./geometry";
 import type { Background, Layer, Scene } from "./types";
 
 function mk(p: Partial<Layer> = {}): Layer {
@@ -114,6 +114,24 @@ describe("exportScale", () => {
     // By area: 8000×8000 at 4× would be 1024 Mpx; 100 Mpx allows 1.25×.
     expect(exportScale(scene, { x: 0, y: 0, w: 8000, h: 8000 })).toBeCloseTo(1.25, 9);
     expect(exportScale(scene, { x: 0, y: 0, w: 16384, h: 100 })).toBe(1);
+  });
+
+  it("fits awkward bounds after rounding up, at the largest scale that does", () => {
+    const scene: Scene = { background: bg, layers: [mk({ sx: 0.25, sy: 0.25 })] };
+    const w = 5265;
+    const h = 13441;
+    const s = exportScale(scene, { x: 0, y: 0, w, h });
+    const closed = Math.min(4, MAX_SIDE / w, MAX_SIDE / h, Math.sqrt(MAX_AREA / (w * h)));
+    expect(Math.ceil(w * s) * Math.ceil(h * s)).toBeLessThanOrEqual(MAX_AREA);
+    expect(Math.ceil(w * s)).toBeLessThanOrEqual(MAX_SIDE);
+    expect(Math.ceil(h * s)).toBeLessThanOrEqual(MAX_SIDE);
+    // The largest such scale: a hair more no longer fits.
+    const t = s + 1e-9;
+    expect(Math.ceil(w * t) * Math.ceil(h * t)).toBeGreaterThan(MAX_AREA);
+    // Rounding both sides up costs ~(w + h)·s px of area, so the best fit sits
+    // ~1.3e-4 below the closed form here; 1e-6 is not reachable for this case.
+    expect(s).toBeLessThan(closed);
+    expect(closed - s).toBeLessThan(2e-4);
   });
 });
 

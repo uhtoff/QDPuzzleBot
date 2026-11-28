@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   controlKeyAction, cursorFor, keyScope, modifierAction, movedPastSlop, releaseClick, scaledCtx,
+  strayControlsFocus,
 } from "./load";
 
 describe("click chain", () => {
@@ -130,6 +131,38 @@ describe("keyScope", () => {
     const other = fake("SECTION", { role: "dialog" }, body);
     expect(keyScope(fake("BUTTON", {}, other), editor)).toBe("elsewhere");
     expect(keyScope(other, editor)).toBe("elsewhere");
+  });
+});
+
+describe("strayControlsFocus", () => {
+  const body = fake("BODY");
+  const dialog = fake("SECTION", { role: "dialog" }, body);
+  const editor = fake("DIV", {}, dialog);
+  const canvas = fake("DIV", { "data-overlay-canvas": "" }, editor);
+  const sidebar = fake("DIV", { "data-overlay-controls": "" }, editor);
+  const scroller = fake("DIV", {}, sidebar); // the sidebar's scrollable box
+
+  it("is true for a plain element of the controls (a scroll box a row click focused)", () => {
+    expect(keyScope(scroller, editor)).toBe("control"); // why the keys stopped working
+    expect(strayControlsFocus(scroller)).toBe(true);
+    expect(strayControlsFocus(sidebar)).toBe(true);
+  });
+  it("is false for a real control or text field, which keep their keys", () => {
+    expect(strayControlsFocus(fake("BUTTON", {}, scroller))).toBe(false);
+    expect(strayControlsFocus(fake("SPAN", {}, fake("BUTTON", {}, scroller)))).toBe(false);
+    expect(strayControlsFocus(fake("DIV", { role: "slider" }, scroller))).toBe(false);
+    expect(strayControlsFocus(fake("DIV", { role: "checkbox" }, scroller))).toBe(false);
+    expect(strayControlsFocus(fake("INPUT", {}, scroller))).toBe(false);
+    expect(strayControlsFocus(fake("TEXTAREA", {}, scroller))).toBe(false);
+    const ce = fake("DIV", {}, scroller);
+    ce.isContentEditable = true;
+    expect(strayControlsFocus(ce)).toBe(false);
+  });
+  it("is false outside the controls", () => {
+    expect(strayControlsFocus(canvas)).toBe(false);
+    expect(strayControlsFocus(dialog)).toBe(false);
+    expect(strayControlsFocus(body)).toBe(false);
+    expect(strayControlsFocus(null)).toBe(false);
   });
 });
 

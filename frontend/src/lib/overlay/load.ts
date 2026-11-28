@@ -72,11 +72,14 @@ export const CANVAS_ATTR = "data-overlay-canvas";
 /** Marks containers of the editor's own controls (sidebar, toolbar). */
 export const CONTROLS_ATTR = "data-overlay-controls";
 
-const CONTROL_SELECTOR = [
+/** Elements that take keys of their own. */
+const INTERACTIVE = [
   "button", "select", "a[href]",
   "[role=button]", "[role=slider]", "[role=checkbox]", "[role=radio]", "[role=switch]",
-  "[role=tab]", "[role=option]", "[role=menuitem]", `[${CONTROLS_ATTR}]`,
-].join(",");
+  "[role=tab]", "[role=option]", "[role=menuitem]",
+];
+const CONTROL_SELECTOR = [...INTERACTIVE, `[${CONTROLS_ATTR}]`].join(",");
+const INTERACTIVE_SELECTOR = INTERACTIVE.join(",");
 
 /** The parts of an Element that keyScope reads, so it can be tested without a DOM. */
 export type KeyTargetLike = {
@@ -107,6 +110,20 @@ export function keyScope(target: KeyTargetLike | null, editorRoot: unknown): Key
   if (tag === "input" || tag === "textarea" || target.isContentEditable) return "text";
   if (closest(CONTROL_SELECTOR)) return "control";
   return "page";
+}
+
+/**
+ * Whether focus sits on a plain element of the editor's controls — such as
+ * the sidebar's scroll box, which a click on a layer row (not itself a focus
+ * stop) leaves focused. keyScope counts that as "control", so the layer keys
+ * would stop working; the editor hands focus back to the canvas instead.
+ * False for a real control or text field, which keep their own keys.
+ */
+export function strayControlsFocus(active: KeyTargetLike | null): boolean {
+  if (!active?.closest || typeof active.tagName !== "string") return false;
+  const tag = active.tagName.toLowerCase();
+  if (tag === "input" || tag === "textarea" || active.isContentEditable) return false;
+  return active.closest(`[${CONTROLS_ATTR}]`) !== null && active.closest(INTERACTIVE_SELECTOR) === null;
 }
 
 /** The parts of a KeyboardEvent the shortcut rules read. */

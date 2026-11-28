@@ -18,7 +18,7 @@ import { dragLayer, fitView, handleAt, handlePoints, nudge } from "../../lib/ove
 import { pickLayer } from "../../lib/overlay/hitTest";
 import {
   CANVAS_ATTR, checkerPattern, controlKeyAction, CONTROLS_ATTR, cursorFor, fetchBlob, keyScope,
-  loadSource, modifierAction, movedPastSlop, releaseClick, scaledCtx, type KeyScope, type KeyTargetLike,
+  loadSource, modifierAction, movedPastSlop, releaseClick, scaledCtx, strayControlsFocus, type KeyScope, type KeyTargetLike,
   type LoadedSource,
 } from "../../lib/overlay/load";
 import {
@@ -111,6 +111,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   }, [state.dirty]);
 
   const fit = useCallback(() => {
+    lastClick.current = null; // the click chain is in screen px
     const bg = stateRef.current.scene.background;
     const { w, h } = sizeNow.current;
     if (bg && w > 0 && h > 0) setView(fitView(bg, w, h));
@@ -230,6 +231,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
 
   // ---- view: wheel zoom and scroll ----
   const zoom = useCallback((factor: number, ax: number, ay: number) => {
+    lastClick.current = null; // the click chain is in screen px
     setView((v) => zoomAt(v, factor, ax, ay));
   }, []);
   const wheelZoomRef = useWheelZoom(zoom);
@@ -240,6 +242,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     const onWheel = (e: WheelEvent) => {
       if (e.ctrlKey) return; // useWheelZoom's
       e.preventDefault();
+      lastClick.current = null; // the click chain is in screen px
       const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? containerEl.clientHeight : 1;
       // Some browsers already turn Shift+wheel into deltaX; take whichever is set.
       const dx = (e.shiftKey ? e.deltaY || e.deltaX : e.deltaX) * k;
@@ -626,7 +629,16 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
           )}
         </div>
       </Stack>
-      <div {...{ [CONTROLS_ATTR]: "" }} style={{ display: "contents" }}>
+      <div
+        {...{ [CONTROLS_ATTR]: "" }}
+        style={{ display: "contents" }}
+        // A click on a layer row leaves focus on the sidebar's scroll box,
+        // where the layer keys don't reach; give it back to the canvas. On
+        // release, so a dnd-kit row drag is over. Real controls keep focus.
+        onPointerUp={() => {
+          if (strayControlsFocus(document.activeElement)) containerRef.current?.focus({ preventScroll: true });
+        }}
+      >
         {renderSidebar(state, dispatch, images)}
       </div>
     </Group>
