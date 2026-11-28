@@ -216,6 +216,22 @@ async def test_unlink_google_requires_csrf_and_schedules_revocation(monkeypatch)
     sched_revoke.assert_called_once_with(bot, 888)
 
 
+async def test_unlink_with_no_link_still_schedules_revocation(monkeypatch):
+    """A second unlink retries the revoke: a share record that outlived a failed
+    Drive revoke is keyed by user, and the link row is already gone."""
+    app, bot = _make_app(monkeypatch, google_enabled=True)
+    client = app.test_client()
+    await _login_session(client, user_id=888, csrf="csrf-123")
+
+    with patch("bot.web.google_auth.data.unlink_user_google_link",
+               new=AsyncMock(return_value=None)), \
+            patch("bot.web.google_auth.drive_sharing.schedule_revoke_user_active_shares") as sched_revoke:
+        ok = await client.delete("/api/auth/google", headers={"X-CSRF-Token": "csrf-123"})
+
+    assert await ok.get_json() == {"ok": True, "unlinked": False}
+    sched_revoke.assert_called_once_with(bot, 888)
+
+
 async def test_lazy_first_load_share_in_hunt_detail_and_by_sheet(monkeypatch):
     app, bot = _make_app(monkeypatch, google_enabled=True)
     client = app.test_client()

@@ -182,6 +182,7 @@ async def unlink_google():
     prev = await data.unlink_user_google_link(user_id)
     drive_sharing.clear_user_cooldowns(user_id)
     drive_sharing.forget_user_share_checks(user_id)
-    if prev is not None:
-        drive_sharing.schedule_revoke_user_active_shares(bot_app().bot, user_id)
+    # Even with no link left: a share record that outlived a failed Drive revoke
+    # is keyed by user, and unlinking again is how that revoke gets retried.
+    drive_sharing.schedule_revoke_user_active_shares(bot_app().bot, user_id)
     return jsonify({"ok": True, "unlinked": prev is not None})
