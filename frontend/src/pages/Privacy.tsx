@@ -24,7 +24,7 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
       <Stack gap="md">
         <Title order={1}>Privacy policy</Title>
         <Text c="dimmed" size="sm">
-          Last updated: 25 November 2026
+          Last updated: 28 November 2026
         </Text>
 
         <Title order={3}>Who runs this</Title>
@@ -55,8 +55,10 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
           store Google access tokens. We store your verified Google account identifier and email
           alongside your Discord user id, and record which active hunt folders or spreadsheets
           have been shared with that email (including the Drive permission id) so we avoid
-          duplicate shares. Unlinking deletes your stored Google account link and best-effort
-          revokes your individual Drive permissions on active hunts.
+          duplicate shares. Sharing adds your Google email address to the sharing list of those
+          folders or spreadsheets, where other people who can open them may see it. Unlinking
+          deletes your stored Google account link and best-effort revokes your individual Drive
+          permissions on active hunts.
         </Text>
 
         <Title order={3}>Team Discord servers</Title>

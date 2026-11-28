@@ -71,3 +71,13 @@ Second pass: 1 fixed (startup reconcile, gated on the guild's member list being 
 Left open: 3 (4× export size; follows the spec), 6 (the lock window is the one `convert_lock_ids` already documents), 7 (a half-done promote needs a recovery design), 11's unclosed bitmaps (closing them on unmount is unsafe under React's development double-mount), 12 (privacy wording), and mark/unmark/mark repeating the congratulation.
 
 The two overlay component fixes and the Save guard are checked by type-check and reading only.
+
+## Remaining five (28 November 2026, after the first push to test)
+
+- **Original 4 (mini image links): fixed.** Each mini in the board payload carries its own image ids, and the image-only link check accepts them.
+- **Second pass 3 (4× export too large to save): fixed as a fallback.** Save tries the sharp export, and if the upload is refused retries once at 1× and says so. The retry is on any upload failure, since the dashboard does not know the server's size limit. Copy and Download are unchanged.
+- **Second pass 6 (type change without the new meta's lock): fixed.** After waiting, the route re-reads the group and, if it gained a meta or member, releases and takes the whole lock set again (three tries, then 409 `group_busy`).
+- **Second pass 7 (half-done promote makes a second meta): fixed.** A promote first looks for a member already carrying the group's `target` edge and finishes with it.
+- **Second pass 12 (privacy wording): fixed.** The policy now says a linked email is added to the sharing list of the hunt's folders or spreadsheets, where others who can open them may see it. Who Drive shows that list to was still not checked, so the wording is deliberately broad.
+
+Still open: overlay image bitmaps are never closed, and mark, unmark, mark repeats the congratulation.
