@@ -55,6 +55,12 @@ describe("parseInline", () => {
     ]);
   });
 
+  it("[text](<url>), Discord's no-preview form, is a link too", () => {
+    expect(parseInline("[Open in dashboard](<https://ex.com/h?p=1&i=2>)")).toEqual([
+      { kind: "link", href: "https://ex.com/h?p=1&i=2", children: [t("Open in dashboard")] },
+    ]);
+  });
+
   it("a link to anything but http(s) stays as typed", () => {
     expect(parseInline("[x](javascript:alert(1))")).toEqual([t("[x](javascript:alert(1))")]);
   });

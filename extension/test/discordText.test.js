@@ -112,3 +112,14 @@ describe("notificationText", () => {
     );
   });
 });
+
+describe("masked links with Discord's no-preview brackets", () => {
+  it("[text](<url>) shows the text and links the url", () => {
+    expect(tokenise("[Open in dashboard](<https://a.example/h?p=1&i=2>)")).toEqual([
+      { text: "Open in dashboard", href: "https://a.example/h?p=1&i=2" },
+    ]);
+  });
+  it("notifications show it as its text", () => {
+    expect(notificationText({ author_name: "B", content: "see [Open](<https://a.example>)" })).toBe("B: see Open");
+  });
+});

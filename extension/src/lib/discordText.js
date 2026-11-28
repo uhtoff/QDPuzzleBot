@@ -34,7 +34,7 @@ const URL_TAIL = /[.,:;!?'")\]]+$/;
 export function tokenise(text) {
   const s = String(text ?? "");
   const out = [];
-  const re = /`([^`\n]+)`|<(https?:\/\/[^\s<>]+)>|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<]+)|\*\*(.+?)\*\*|<(a?):(\w+):(\d+)>/gs;
+  const re = /`([^`\n]+)`|<(https?:\/\/[^\s<>]+)>|\[([^\]\n]+)\]\(<?(https?:\/\/[^\s)>]+)>?\)|(https?:\/\/[^\s<]+)|\*\*(.+?)\*\*|<(a?):(\w+):(\d+)>/gs;
   const plain = (t) => t && out.push({ text: replaceShortcodes(t) });
   const link = (shown, url) => {
     const href = safeLink(url);
@@ -88,7 +88,7 @@ export function notificationText(message, channelName) {
       .join(" ");
   }
   // Links as their text: <url> unwrapped, [text](url) as the text.
-  body = body.replace(/<(https?:\/\/[^\s<>]+)>/g, "$1").replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1");
+  body = body.replace(/<(https?:\/\/[^\s<>]+)>/g, "$1").replace(/\[([^\]\n]+)\]\(<?(https?:\/\/[^\s)>]+)>?\)/g, "$1");
   const text = `${message?.author_name ?? ""}: ${replaceShortcodes(stripMarkers(rewriteMentions(body, channelName)))}`;
   return text.length > 120 ? text.slice(0, 119) + "…" : text;
 }
