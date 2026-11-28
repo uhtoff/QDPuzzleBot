@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerProgress, canSubmitAnswer, cutShortPrompt, ordinal, wouldReopenOnRemove } from "./answers";
+import { SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, ordinal, wouldReopenOnRemove } from "./answers";
 
 const row = (n: number) => ({ id: n, answer: `A${n}`, position: n });
 const p = (answers: number, expected: number, confirmed: boolean) => ({
@@ -83,5 +83,15 @@ describe("cutShortPrompt", () => {
   it("mirrors the bot's !solve cut-short sentence", () => {
     expect(cutShortPrompt(2, 3)).toBe("This puzzle is expecting 3 answers and this would only be the 2nd.");
     expect(cutShortPrompt(1, 4)).toBe("This puzzle is expecting 4 answers and this would only be the 1st.");
+  });
+});
+
+describe("SOLVE_BUTTON_TOOLTIPS", () => {
+  it("pins the solve modal's button tooltips word for word", () => {
+    expect(SOLVE_BUTTON_TOOLTIPS).toEqual({
+      full: "Add this answer and mark the puzzle solved",
+      partial: "Add this answer — more to come (raises a guessed answer count by one if needed)",
+      add: "Add this answer — the puzzle solves once the expected count is reached",
+    });
   });
 });

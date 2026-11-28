@@ -52,3 +52,10 @@ export function ordinal(n: number): string {
 export function cutShortPrompt(have: number, expected: number): string {
   return `This puzzle is expecting ${expected} answers and this would only be the ${ordinal(have)}.`;
 }
+
+/** Tooltips on the solve modal's Solve / Partial / Add answer buttons. */
+export const SOLVE_BUTTON_TOOLTIPS = {
+  full: "Add this answer and mark the puzzle solved",
+  partial: "Add this answer — more to come (raises a guessed answer count by one if needed)",
+  add: "Add this answer — the puzzle solves once the expected count is reached",
+} as const;

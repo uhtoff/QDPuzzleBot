@@ -22,7 +22,7 @@ import { notifications } from "@mantine/notifications";
 import { IconChevronDown, IconChevronUp, IconPencil, IconX } from "@tabler/icons-react";
 import type { Puzzle } from "../types";
 import { ApiError, useEditAnswer, useRemoveAnswer, useSetExpectedAnswers, useSolvePuzzle, useUnsolvePuzzle, type SolveMode } from "../api";
-import { answerProgress, canSubmitAnswer, cutShortPrompt, wouldReopenOnRemove } from "../lib/answers";
+import { SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, wouldReopenOnRemove } from "../lib/answers";
 import { notifyError, showSheetWarning, priorityColor, statusColor, formatStatus, formatPriority } from "../util";
 
 // Stored (lowercase) values -- these go to the API verbatim. The Title Case a
@@ -190,10 +190,11 @@ export const TypeCell = memo(function TypeCell({
  * Modal to solve, unsolve, or amend a puzzle's answers.
  *
  * Shows each recorded answer as a chip (edit inline, or take it back), one
- * Answer box with **Solve** / **Partial** / **Add answer**, and an "Expected
- * answers" editor. Solving short of a declared count returns a 409; the modal
- * then offers the three-way choice (solve short / just add / cancel).
- * Solved puzzles keep **Mark unsolved**; **Mark complete** stays under Advanced.
+ * Answer box with **Solve** / **Partial** / **Add answer** (each with a
+ * tooltip). Solving short of a declared count returns a 409; the modal then
+ * offers the three-way choice (solve short / just add / cancel). Solved
+ * puzzles keep **Mark unsolved**. Under Advanced: the "Expected answers"
+ * editor (not for a mini) and, while unsolved, **Mark complete**.
  */
 export function SolveModal({
   puzzle,
@@ -524,57 +525,46 @@ export function SolveModal({
               </Button>
             </Stack>
           ) : (
+            // data-disabled, not disabled: a disabled button fires no mouse
+            // events, so its tooltip would never show (or never close).
+            // submit() refuses an empty answer itself.
             <Group gap="xs">
               {!isSolved && (
-                <Button color="green" onClick={() => submit("full")} loading={solve.isPending} disabled={!answerText.trim()}>
-                  Solve
-                </Button>
+                <Tooltip label={SOLVE_BUTTON_TOOLTIPS.full}>
+                  <Button
+                    color="green"
+                    onClick={() => submit("full")}
+                    loading={solve.isPending}
+                    data-disabled={!answerText.trim() || undefined}
+                  >
+                    Solve
+                  </Button>
+                </Tooltip>
               )}
               {!isSolved && (
-                <Button
-                  color="blue"
-                  variant="light"
-                  onClick={() => submit("partial")}
-                  loading={solve.isPending}
-                  disabled={!answerText.trim()}
-                >
-                  Partial
-                </Button>
+                <Tooltip label={SOLVE_BUTTON_TOOLTIPS.partial}>
+                  <Button
+                    color="blue"
+                    variant="light"
+                    onClick={() => submit("partial")}
+                    loading={solve.isPending}
+                    data-disabled={!answerText.trim() || undefined}
+                  >
+                    Partial
+                  </Button>
+                </Tooltip>
               )}
-              <Button
-                color="teal"
-                variant="light"
-                onClick={() => submit("add")}
-                loading={solve.isPending}
-                disabled={!answerText.trim()}
-              >
-                Add answer
-              </Button>
-            </Group>
-          )}
-
-          {!mini && (
-            <Group align="flex-end" gap="xs">
-              <NumberInput
-                label="Expected answers"
-                min={1}
-                max={50}
-                allowDecimal={false}
-                value={expectedDraft}
-                onChange={setExpectedDraft}
-                disabled={busy}
-                w={140}
-              />
-              <Switch
-                label="guess"
-                checked={guessDraft}
-                onChange={(e) => setGuessDraft(e.currentTarget.checked)}
-                disabled={busy}
-                mb={8}
-              />
-              <Button variant="light" onClick={saveExpected} loading={setExpected.isPending}>
-                Save
-              </Button>
+              <Tooltip label={SOLVE_BUTTON_TOOLTIPS.add}>
+                <Button
+                  color="teal"
+                  variant="light"
+                  onClick={() => submit("add")}
+                  loading={solve.isPending}
+                  data-disabled={!answerText.trim() || undefined}
+                >
+                  Add answer
+                </Button>
+              </Tooltip>
             </Group>
           )}
 
@@ -589,14 +579,40 @@ export function SolveModal({
             </>
           )}
 
-          {!isSolved && (
+          {(!mini || !isSolved) && (
             <>
               {advancedToggle}
               <Collapse in={advancedOpen}>
                 <Stack gap="sm" pb="sm">
-                  <Button color="green" variant="outline" onClick={markComplete} loading={solve.isPending}>
-                    Mark complete (no answer)
-                  </Button>
+                  {!mini && (
+                    <Group align="flex-end" gap="xs">
+                      <NumberInput
+                        label="Expected answers"
+                        min={1}
+                        max={50}
+                        allowDecimal={false}
+                        value={expectedDraft}
+                        onChange={setExpectedDraft}
+                        disabled={busy}
+                        w={140}
+                      />
+                      <Switch
+                        label="guess"
+                        checked={guessDraft}
+                        onChange={(e) => setGuessDraft(e.currentTarget.checked)}
+                        disabled={busy}
+                        mb={8}
+                      />
+                      <Button variant="light" onClick={saveExpected} loading={setExpected.isPending}>
+                        Save
+                      </Button>
+                    </Group>
+                  )}
+                  {!isSolved && (
+                    <Button color="green" variant="outline" onClick={markComplete} loading={solve.isPending}>
+                      Mark complete (no answer)
+                    </Button>
+                  )}
                 </Stack>
               </Collapse>
             </>

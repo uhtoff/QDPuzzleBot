@@ -186,14 +186,15 @@ wrong:
 from the puzzle's own channel.
 
 The solve window shows each recorded answer as a chip, one **Answer** box with **Solve**,
-**Partial** and **Add answer** buttons, and an **Expected answers** box with a **guess**
-toggle (not shown for a mini, which always has one answer).
+**Partial** and **Add answer** buttons (hover one to see what it does), and, under
+**Advanced**, an **Expected answers** box with a **guess** toggle (not shown for a mini,
+which always has one answer).
 
 | You want to… | On the dashboard (solve window) | In Discord |
 |---|---|---|
 | Record the answer | type it under **Answer**, then **Solve** | `!s ANSWER` (alias of `!solve`) |
 | Record one answer of several | type it under **Answer**, then **Partial** | `!partial ANSWER` |
-| Say how many answers there are | **Expected answers**, tick **guess** if unsure, **Save** | `!answers 3` (or `!answers 3?` for a guess) |
+| Say how many answers there are | **Advanced** → **Expected answers**, tick **guess** if unsure, **Save** | `!answers 3` (or `!answers 3?` for a guess) |
 | Add another valid answer | type it under **Answer**, then **Add answer** | `!add_answer ANSWER` |
 | Fix one recorded answer | the pencil on its chip | `!change_solution FIXED` on a puzzle with one answer; with several, `!remove_answer` the wrong one and `!add_answer` the right one |
 | Take back one answer | the ✕ on its chip (if that reopens a solved puzzle, confirm with **Take back and reopen**) | `!remove_answer ANSWER` or `!remove_answer 2` (asks the same) |
