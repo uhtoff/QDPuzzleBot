@@ -123,6 +123,15 @@ describe("keyScope", () => {
     ce.isContentEditable = true;
     expect(keyScope(ce, editor)).toBe("text");
   });
+  it("an input that isn't typed into is a control, not a text field", () => {
+    // Mantine's SegmentedControl (the blend mode) leaves focus on a radio input.
+    const input = (type: string) => Object.assign(fake("INPUT", {}, sidebar), { type });
+    expect(keyScope(input("radio"), editor)).toBe("control");
+    expect(keyScope(input("checkbox"), editor)).toBe("control");
+    expect(keyScope(input("range"), editor)).toBe("control");
+    expect(keyScope(input("text"), editor)).toBe("text");
+    expect(keyScope(input("number"), editor)).toBe("text");
+  });
   it("a plain element of the editor's dialog is 'page'", () => {
     expect(keyScope(plain, editor)).toBe("page");
     expect(keyScope(dialog, editor)).toBe("page");

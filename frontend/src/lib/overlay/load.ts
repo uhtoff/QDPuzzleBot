@@ -78,12 +78,16 @@ const INTERACTIVE = [
   "[role=button]", "[role=slider]", "[role=checkbox]", "[role=radio]", "[role=switch]",
   "[role=tab]", "[role=option]", "[role=menuitem]",
 ];
+/** Input types nobody types into: they are controls (a SegmentedControl's
+ *  options are real radio inputs), so they keep undo / redo / copy and Esc. */
+const UNTYPED_INPUTS = new Set(["radio", "checkbox", "range", "button", "submit", "reset", "color", "file"]);
 const CONTROL_SELECTOR = [...INTERACTIVE, `[${CONTROLS_ATTR}]`].join(",");
 const INTERACTIVE_SELECTOR = INTERACTIVE.join(",");
 
 /** The parts of an Element that keyScope reads, so it can be tested without a DOM. */
 export type KeyTargetLike = {
   tagName?: string;
+  type?: string;
   isContentEditable?: boolean;
   closest?: (selector: string) => { contains?: (other: unknown) => boolean } | null;
 };
@@ -107,6 +111,7 @@ export function keyScope(target: KeyTargetLike | null, editorRoot: unknown): Key
   if (closest(`[${CANVAS_ATTR}]`)) return "canvas";
   const dialog = closest("[role=dialog]");
   if (dialog && editorRoot && dialog.contains && !dialog.contains(editorRoot)) return "elsewhere";
+  if (tag === "input" && UNTYPED_INPUTS.has(target.type ?? "")) return "control";
   if (tag === "input" || tag === "textarea" || target.isContentEditable) return "text";
   if (closest(CONTROL_SELECTOR)) return "control";
   return "page";
