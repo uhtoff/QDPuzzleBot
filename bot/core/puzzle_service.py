@@ -20,9 +20,12 @@ import pytz
 from googleapiclient.errors import HttpError
 
 from bot.store import PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
-from bot.core.answers import record_add, record_change, record_partial, record_solve, record_unsolve
+from bot.core.answers import (
+    AnswerCountShort, record_add, record_change, record_edit, record_partial, record_remove,
+    record_set_expected, record_solve, record_unsolve, solve_shortfall,
+)
 from bot.core import category_layout, drive_sharing, hunt_archive, media_gc, mod_invite, voice
-from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, PARTIAL_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
+from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import TagGroupData
@@ -34,7 +37,8 @@ from bot.core.sheet_tables import (
 )
 from bot.utils import config, urls
 from bot.core.discord_channels import (
-    clean_channel_name, clean_category_name, free_suffixed_name, get_or_create_channel,
+    bottom_position, clean_channel_name, clean_category_name, free_suffixed_name,
+    get_or_create_channel,
     solve_divider_position, text_channel_named, MAX_CHANNELS_PER_GUILD, MAX_CATEGORIES,
     SOLVE_CATEGORY, SOLVE_DIVIDER,
 )
@@ -1770,44 +1774,26 @@ class PuzzleService:
                     stack.append(child)        # this feeder is a meta — descend into its feeders
         return puzzles
 
-    async def _announce_to_fed(self, guild, puzzle, kind, old, new):
+    async def _announce_to_fed(self, guild, puzzle, kind, old, new, *, answer=None):
         """Announce an answer change in the channel of every puzzle `puzzle` feeds
         (a mini's minimeta included; informs-only links stay quiet). Best-effort:
-        the answer change is already committed, so a failure here is only logged."""
+        the answer change is already committed, so a failure here is only logged.
+        `answer` is the one answer added or taken back, passed on only when
+        known (a '/' can be part of an answer, so the strings can't say)."""
         try:
             targets = feeds_targets(puzzle)
             if targets:
-                await self.notifier.feeder_answer_changed(guild, puzzle, targets, kind, old, new)
+                extra = {"answer": answer} if answer is not None else {}
+                await self.notifier.feeder_answer_changed(guild, puzzle, targets, kind, old, new,
+                                                          **extra)
         except Exception:
             logger.exception("Failed to announce %s answer change for puzzle %s", kind, puzzle.id)
 
-    @pushes_board()
-    async def solve(self, guild, hunt, puzzle, solution, *, solved_by=None):
-        """Mark a puzzle solved: set status/solution/solve_time, refresh metas,
-        stamp the round solve_time if this is the round's meta, archive the sheet,
-        and persist. RAISES on Sheets failure; edges decide tolerance and
-        presentation (channel reposition + embed live at the edges).
-
-        Returns True if the solve was applied, False if rejected (empty solution
-        with no existing solution — matches _solve_impl's guard). Raises
-        SheetRefreshError at the very end (after archive + commit) if one or more
-        meta sheets failed to refresh — the solve itself is fully applied; each
-        failed meta is badged for the dashboard."""
-        solution = solution.strip().upper()
-        if solution == "" and puzzle.solution in [None, ""]:
-            return False
-
-        was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        puzzle.status = "solved"
-        record_solve(puzzle, solution, by=solved_by)
-        puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
-        puzzle.solved_by = solved_by
-        PuzzleJsonDb.commit(puzzle)
-        if not was_solved:
-            await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution)
-        elif puzzle.solution != old_solution:
-            await self._announce_to_fed(guild, puzzle, "added", old_solution, puzzle.solution)
-
+    async def _enter_solved(self, guild, hunt, puzzle):
+        """Side effects of entering the solved state, after the status/solution are
+        committed and announced: archive a mini thread, refresh the metas, move the
+        sheet to the solved spreadsheet, commit. Returns (failed_group_ids,
+        failed_puzzle_ids) for the caller to raise as SheetRefreshError."""
         # M8: archive the mini-puzzle thread on solve.
         if puzzle.parent_puzzle_id is not None and guild is not None:
             thread = guild.get_channel_or_thread(puzzle.channel_id)
@@ -1886,24 +1872,14 @@ class PuzzleService:
                                      puzzle.parent_puzzle_id)
 
         await self._refresh_minis_header_links(hunt, puzzle)
+        return failed_group_ids, failed_puzzle_ids
 
-
-        if failed_group_ids or failed_puzzle_ids:
-            raise SheetRefreshError(failed_group_ids=failed_group_ids, failed_puzzle_ids=failed_puzzle_ids)
-        return True
-
-    @pushes_board()
-    async def unsolve(self, guild, hunt, puzzle):
-        """Clear a puzzle's solve state and restore its sheet.
-
-        For mini-puzzles (parent_puzzle_id set), also unarchives the thread.
+    async def _leave_solved(self, guild, hunt, puzzle, after_commit=None):
+        """Side effects of leaving the solved state: restore the sheet, commit,
+        refresh the metas, unarchive a mini thread, undo a round solve.
+        `after_commit` (awaitable callback) runs right after the restore commit,
+        where unsolve announces. Returns (failed_group_ids, failed_puzzle_ids).
         """
-        was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        puzzle.status = UNSOLVED_STATUS
-        record_unsolve(puzzle)
-        puzzle.solve_time = None
-        puzzle.solved_by = None
-
         failed_puzzle_ids = []
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None and self._files_hunt_kw(hunt):
@@ -1931,9 +1907,16 @@ class PuzzleService:
             # the solved end (not yet moved), so including it would anchor the zone
             # at the wrong position.
             existing = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.id != puzzle.id]
-            # Where the tab lands, not where it is: the live spreadsheet (None).
-            restore_idx = await gsheet_cog.compute_insert_index(puzzle.is_target, existing)
-            await gsheet_cog.restore_puzzle_from_solved_sheet(puzzle, restore_index=restore_idx)
+            try:
+                # Where the tab lands, not where it is: the live spreadsheet (None).
+                restore_idx = await gsheet_cog.compute_insert_index(puzzle.is_target, existing)
+                await gsheet_cog.restore_puzzle_from_solved_sheet(puzzle, restore_index=restore_idx)
+            except Exception:
+                # As the files branch: a failed restore (e.g. a Sheets quota
+                # 429) is badged, not fatal -- the DB state below is still
+                # committed, so the caller's "saved" message is true.
+                logger.exception("unsolve: sheet restore failed for puzzle %s", puzzle.id)
+                failed_puzzle_ids.append(puzzle.id)
 
         # Commit AFTER the sheet restore (mirrors solve()'s ordering): restore
         # mutates puzzle.on_solved_sheet/google_page_id and each additional sheet's
@@ -1941,8 +1924,8 @@ class PuzzleService:
         PuzzleJsonDb.commit(puzzle)
         for sheet in puzzle.additional_sheets:
             SheetsJsonDb.commit(sheet)
-        if was_solved:   # clearing a partial stays quiet, as partials do
-            await self._announce_to_fed(guild, puzzle, "unsolved", old_solution, "")
+        if after_commit is not None:
+            await after_commit()
 
         await self._refresh_minis_header_links(hunt, puzzle)
 
@@ -1988,6 +1971,70 @@ class PuzzleService:
                 round_.solve_time = None
                 round_.status = "active"
                 TagGroupJsonDb.commit(round_)
+        return failed_group_ids, failed_puzzle_ids
+
+    @pushes_board()
+    async def solve(self, guild, hunt, puzzle, solution, *, solved_by=None, allow_short: bool = False):
+        """Mark a puzzle solved: set status/solution/solve_time, refresh metas,
+        stamp the round solve_time if this is the round's meta, archive the sheet,
+        and persist. RAISES on Sheets failure; edges decide tolerance and
+        presentation (channel reposition + embed live at the edges).
+
+        Returns True if the solve was applied, False if rejected (empty solution
+        with no existing solution — matches _solve_impl's guard). Raises
+        SheetRefreshError at the very end (after archive + commit) if one or more
+        meta sheets failed to refresh — the solve itself is fully applied; each
+        failed meta is badged for the dashboard.
+
+        Raises AnswerCountShort before any write when the solve would leave
+        fewer answers than a declared count, unless allow_short (the caller
+        confirmed: the count then becomes the answers recorded)."""
+        solution = solution.strip().upper()
+        if solution == "" and puzzle.solution in [None, ""]:
+            return False
+        shortfall = solve_shortfall(puzzle, solution)
+        if shortfall is not None and not allow_short:
+            raise AnswerCountShort(*shortfall)
+
+        was_solved, old_solution = puzzle.solved, puzzle.solution or ""
+        puzzle.status = "solved"
+        added = record_solve(puzzle, solution, by=solved_by)
+        puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
+        puzzle.solved_by = solved_by
+        PuzzleJsonDb.commit(puzzle)
+        if not was_solved:
+            await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution)
+        elif puzzle.solution != old_solution:
+            await self._announce_to_fed(guild, puzzle, "added", old_solution, puzzle.solution,
+                                        answer=added)
+
+        failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
+
+
+        if failed_group_ids or failed_puzzle_ids:
+            raise SheetRefreshError(failed_group_ids=failed_group_ids, failed_puzzle_ids=failed_puzzle_ids)
+        return True
+
+    @pushes_board()
+    async def unsolve(self, guild, hunt, puzzle):
+        """Clear a puzzle's solve state and restore its sheet.
+
+        For mini-puzzles (parent_puzzle_id set), also unarchives the thread.
+        """
+        was_solved, old_solution = puzzle.solved, puzzle.solution or ""
+        puzzle.status = UNSOLVED_STATUS
+        record_unsolve(puzzle)
+        puzzle.solve_time = None
+        puzzle.solved_by = None
+
+        async def _announce():
+            # Every answer change is announced, partials too (user, 2026-11-26).
+            if was_solved:
+                await self._announce_to_fed(guild, puzzle, "unsolved", old_solution, "")
+            elif old_solution:
+                await self._announce_to_fed(guild, puzzle, "cleared", old_solution, "")
+
+        failed_group_ids, failed_puzzle_ids = await self._leave_solved(guild, hunt, puzzle, after_commit=_announce)
 
 
         # Last, so everything above still runs. The DB mutation is committed and
@@ -2473,76 +2520,152 @@ class PuzzleService:
             guild, hunt, HuntCategoryDb, channel, puzzle.solved
         )
 
-    @pushes_board()
-    async def add_partial(self, guild, hunt, puzzle, solution):
-        """Mark a puzzle as partially solved: set status, append solution,
-        commit and refresh metas. Does NOT set solve_time and does NOT push
-        to Google Sheets (matches _partial_impl).
-        """
-        solution = solution.strip().upper()
-        puzzle.status = PARTIAL_STATUS
-        record_partial(puzzle, solution)
-        PuzzleJsonDb.commit(puzzle)
+    async def _finish_answer_write(self, guild, hunt, puzzle, *, was_solved: bool,
+                                   old_solution: str, kind: str, by: str | None,
+                                   answer: str | None = None) -> None:
+        """The shared tail of every answer write, after its record_* call (which
+        set solved/status). Entering solved runs the full solve side effects,
+        leaving solved the full unsolve ones (answers kept); otherwise the metas
+        and the puzzle's own sheet are refreshed. `kind` ("added"/"changed"/
+        "removed") is the announcement for a text change without a transition,
+        solved or not (user, 2026-11-26; "added" reads "partial" on an unsolved
+        puzzle); only "added"/"changed" restamp solve_time on a solved one. "count"
+        announces nothing without a transition. Leaving solved announces
+        "removed_reopened" for a take-back, else "reopened", answers kept. Raises
+        SheetRefreshError last, once every side effect has run. `answer` is the
+        answer added or taken back, for the announcement."""
+        if puzzle.solved and not was_solved:
+            puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
+            puzzle.solved_by = by
+            PuzzleJsonDb.commit(puzzle)
+            await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution)
+            # _enter_solved ends with its own commit (after the sheet move).
+            failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
+        elif was_solved and not puzzle.solved:
+            puzzle.solve_time = None
+            puzzle.solved_by = None
 
-        tag_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
-        failed = await self.refresh_targets(hunt, tag_groups)
-        if failed:
-            raise SheetRefreshError(failed_group_ids=failed)
+            async def _announce():
+                reopen_kind = "removed_reopened" if kind == "removed" else "reopened"
+                await self._announce_to_fed(guild, puzzle, reopen_kind, old_solution,
+                                            puzzle.solution or "", answer=answer)
 
-    @pushes_board()
-    async def change_solution(self, guild, hunt, puzzle, solution):
-        """Replace the solution on an already-solved puzzle: set new solution,
-        stamp solve_time, commit, refresh metas and push to Google Sheets."""
-        solution = solution.strip().upper()
-        old_solution = puzzle.solution or ""
-        record_change(puzzle, solution)
-        puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
-        PuzzleJsonDb.commit(puzzle)
-        if puzzle.solution != old_solution:
-            await self._announce_to_fed(guild, puzzle, "changed", old_solution, puzzle.solution)
-
-        tag_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
-        failed_group_ids = await self.refresh_targets(hunt, tag_groups)
-        failed_puzzle_ids = []
-        gsheet_cog = self._gsheet_cog(hunt)
-        if gsheet_cog is not None:
-            # Failure isolation (same reasoning as solve()'s archive call): the
-            # solution change is already committed, so a Sheets failure here must
-            # not swallow any metas already collected in `failed_group_ids` above, nor
-            # skip the board push that tells the dashboard the mutation applied.
-            try:
-                await gsheet_cog.update_solution(puzzle)
-            except Exception:
-                logger.exception("change_solution: failed to update sheet for puzzle %s", puzzle.id)
-                failed_puzzle_ids.append(puzzle.id)
+            # No commit first: _leave_solved commits after the sheet restore,
+            # which rewrites the page ids.
+            failed_group_ids, failed_puzzle_ids = await self._leave_solved(
+                guild, hunt, puzzle, after_commit=_announce)
+            # The restore blanked the header; put the kept answers back (value
+            # only, so it stays un-green). With none left the restore's
+            # empty/"Unsolved" header is already right.
+            gsheet_cog = self._gsheet_cog(hunt)
+            if gsheet_cog is not None and puzzle.solution and puzzle.id not in failed_puzzle_ids:
+                try:
+                    await gsheet_cog.update_solution(puzzle)
+                except Exception:
+                    logger.exception("answer write: failed to rewrite answers for reopened puzzle %s",
+                                     puzzle.id)
+                    failed_puzzle_ids.append(puzzle.id)
+        else:
+            if puzzle.solved and kind in ("added", "changed"):
+                puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
+            PuzzleJsonDb.commit(puzzle)
+            if puzzle.solution == old_solution:
+                # Nothing a sheet shows changed (e.g. a count change on the
+                # same side of the line): spare the Sheets quota.
+                return
+            if kind in ("added", "changed", "removed"):
+                announce_kind = "partial" if kind == "added" and not puzzle.solved else kind
+                await self._announce_to_fed(guild, puzzle, announce_kind, old_solution,
+                                            puzzle.solution or "", answer=answer)
+            tag_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
+            failed_group_ids = await self.refresh_targets(hunt, tag_groups)
+            failed_puzzle_ids = []
+            gsheet_cog = self._gsheet_cog(hunt)
+            # Partials show in the header too (user, 2026-11-26). update_solution
+            # writes the value only, so an unsolved puzzle's cell stays un-green;
+            # in compact layout no answers reads "Unsolved".
+            if gsheet_cog is not None:
+                # Failure isolation (same reasoning as solve()'s archive call):
+                # the answer write is already committed, so a Sheets failure
+                # here must not swallow the metas already collected above, nor
+                # skip the board push that tells the dashboard it applied.
+                try:
+                    await gsheet_cog.update_solution(puzzle)
+                except Exception:
+                    logger.exception("answer write: failed to update sheet for puzzle %s", puzzle.id)
+                    failed_puzzle_ids.append(puzzle.id)
 
         if failed_group_ids or failed_puzzle_ids:
             raise SheetRefreshError(failed_group_ids=failed_group_ids, failed_puzzle_ids=failed_puzzle_ids)
 
     @pushes_board()
-    async def add_solution(self, guild, hunt, puzzle, solution):
-        """Append a solution to an already-solved puzzle: append with slash,
-        stamp solve_time, commit, refresh metas and push to Google Sheets."""
+    async def add_partial(self, guild, hunt, puzzle, solution, *, by=None):
+        """Record a partial answer. Stays unsolved unless it meets a declared
+        count, which solves the puzzle through the full solve tail."""
         solution = solution.strip().upper()
-        old_solution = puzzle.solution or ""
-        record_add(puzzle, solution)
-        puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
-        PuzzleJsonDb.commit(puzzle)
-        await self._announce_to_fed(guild, puzzle, "added", old_solution, puzzle.solution)
+        was_solved, old_solution = puzzle.solved, puzzle.solution or ""
+        added = record_partial(puzzle, solution, by=by)
+        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                        old_solution=old_solution, kind="added", by=by,
+                                        answer=added)
 
-        tag_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
-        failed_group_ids = await self.refresh_targets(hunt, tag_groups)
-        failed_puzzle_ids = []
-        gsheet_cog = self._gsheet_cog(hunt)
-        if gsheet_cog is not None:
-            try:
-                await gsheet_cog.update_solution(puzzle)
-            except Exception:
-                logger.exception("add_solution: failed to update sheet for puzzle %s", puzzle.id)
-                failed_puzzle_ids.append(puzzle.id)
+    @pushes_board()
+    async def change_solution(self, guild, hunt, puzzle, solution, *, by=None):
+        """Replace a one-answer puzzle's answer (one entry, one answer; a '/' is
+        part of it), keeping its id. ValueError before any write when the
+        puzzle has several answers. On a solved puzzle the count follows; on an
+        unsolved one the count is kept and the puzzle solves if it is met."""
+        solution = solution.strip().upper()
+        was_solved, old_solution = puzzle.solved, puzzle.solution or ""
+        record_change(puzzle, solution, by=by)
+        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                        old_solution=old_solution, kind="changed", by=by)
 
-        if failed_group_ids or failed_puzzle_ids:
-            raise SheetRefreshError(failed_group_ids=failed_group_ids, failed_puzzle_ids=failed_puzzle_ids)
+    @pushes_board()
+    async def add_solution(self, guild, hunt, puzzle, solution, *, by=None):
+        """Add an answer. On a solved puzzle the count grows with it; on an
+        unsolved one it solves the puzzle when the answers meet the count
+        (a fresh puzzle's count is 1)."""
+        solution = solution.strip().upper()
+        was_solved, old_solution = puzzle.solved, puzzle.solution or ""
+        added = record_add(puzzle, solution, by=by)
+        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                        old_solution=old_solution, kind="added", by=by,
+                                        answer=added)
+
+    @pushes_board()
+    async def set_expected_answers(self, guild, hunt, puzzle, count: int, *, confirmed: bool, by=None):
+        """Set the expected answer count. Meeting it solves the puzzle; raising
+        it above the answers on a solved puzzle reopens it, answers kept.
+        ValueError before any write for a mini puzzle, which has one answer
+        (`!solve_mini` cannot meet a larger count)."""
+        if puzzle.parent_puzzle_id is not None:
+            raise ValueError("Mini puzzles have one answer")
+        was_solved, old_solution = puzzle.solved, puzzle.solution or ""
+        record_set_expected(puzzle, count, confirmed=confirmed)
+        # "count": no text changed, so staying solved neither announces nor
+        # restamps solve_time.
+        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                        old_solution=old_solution, kind="count", by=by)
+
+    @pushes_board()
+    async def remove_answer(self, guild, hunt, puzzle, answer_id: int):
+        """Remove one answer by id; the count never changes, so a solved puzzle
+        drops below it and reopens. LookupError (unknown id) before any commit."""
+        was_solved, old_solution = puzzle.solved, puzzle.solution or ""
+        taken = record_remove(puzzle, answer_id)
+        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                        old_solution=old_solution, kind="removed", by=None,
+                                        answer=taken)
+
+    @pushes_board()
+    async def edit_answer(self, guild, hunt, puzzle, answer_id: int, text: str):
+        """Replace one answer's text by id. LookupError (unknown id) or
+        ValueError (empty text) before any commit. A '/' is part of the answer."""
+        was_solved, old_solution = puzzle.solved, puzzle.solution or ""
+        record_edit(puzzle, answer_id, text)
+        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                        old_solution=old_solution, kind="changed", by=None)
 
     @pushes_board()
     async def update_puzzle_field(self, hunt, puzzle, field, value):
@@ -3629,9 +3752,14 @@ class PuzzleService:
                     channel_name=clean_channel_name(name), channel_type="text",
                 )
             if SOLVE_CATEGORY is False:
+                # Below everything: a Group's just-made chat channel may not be
+                # in the category cache yet, so go one past its own position.
+                divider_position = (group_text_channel.position + 1
+                                    if group_text_channel is not None
+                                    else bottom_position(new_category))
                 await get_or_create_channel(
                     guild=guild, category=new_category, channel_name=SOLVE_DIVIDER,
-                    channel_type="text", position=500,
+                    channel_type="text", position=divider_position,
                 )
 
             # Store the cloned category so puzzles assigned to the group land under
@@ -4479,8 +4607,11 @@ class PuzzleService:
                 overwrites=overwrites,
             )
         else:
+            # One past "general", which was just created and so may not be in
+            # the brand-new category's cache yet (positions are guild-wide).
             await guild.create_text_channel(
-                SOLVE_DIVIDER, category=category, reason="bot-round", position=500
+                SOLVE_DIVIDER, category=category, reason="bot-round",
+                position=text_channel.position + 1,
             )
 
         gsheet_cog = self._gsheet_cog(None)

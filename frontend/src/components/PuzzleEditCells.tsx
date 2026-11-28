@@ -1,22 +1,28 @@
 import { memo, useState, useEffect } from "react";
 import {
+  ActionIcon,
   Badge,
   Button,
+  Code,
   Collapse,
   Divider,
   Group,
   LoadingOverlay,
   Menu,
   Modal,
+  NumberInput,
   Popover,
   Stack,
+  Switch,
   Text,
   TextInput,
+  Tooltip,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconChevronDown, IconChevronUp } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronUp, IconPencil, IconX } from "@tabler/icons-react";
 import type { Puzzle } from "../types";
-import { useSolvePuzzle, useUnsolvePuzzle, type SolveMode } from "../api";
+import { ApiError, useEditAnswer, useRemoveAnswer, useSetExpectedAnswers, useSolvePuzzle, useUnsolvePuzzle, type SolveMode } from "../api";
+import { SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, wouldReopenOnRemove } from "../lib/answers";
 import { notifyError, showSheetWarning, priorityColor, statusColor, formatStatus, formatPriority } from "../util";
 
 // Stored (lowercase) values -- these go to the API verbatim. The Title Case a
@@ -26,7 +32,10 @@ const UNSOLVED_STATUS_OPTIONS = ["unstarted", "in progress", "stuck", "needs ext
 const SOLVED_STATUS_OPTIONS = ["solved", "backsolved"];
 const PRIORITY_OPTIONS = ["low", "medium", "high", "very high"];
 
-export type SolveTarget = Pick<Puzzle, "id" | "name" | "solved" | "solution">;
+export type SolveTarget = Pick<
+  Puzzle,
+  "id" | "name" | "solved" | "solution" | "answers" | "expected_answers" | "expected_answers_confirmed"
+>;
 
 /**
  * Click a status badge to pick a new one. "Solved"/"Backsolved" are owned by
@@ -178,62 +187,83 @@ export const TypeCell = memo(function TypeCell({
 });
 
 /**
- * Modal to solve, unsolve, or amend a puzzle's solution.
+ * Modal to solve, unsolve, or amend a puzzle's answers.
  *
- * Unsolved puzzles: primary **Solve** (with an answer), plus **Mark complete
- * (no answer)** and **Mark partial** under Advanced.
- * Solved puzzles: primary **Mark unsolved**, plus **Change solution** and
- * **Add solution** under Advanced.
+ * Shows each recorded answer as a chip (edit inline, or take it back), one
+ * Answer box with **Solve** / **Partial** / **Add answer** (each with a
+ * tooltip). Solving short of a declared count returns a 409; the modal then
+ * offers the three-way choice (solve short / just add / cancel). Solved
+ * puzzles keep **Mark unsolved**. Under Advanced: the "Expected answers"
+ * editor (not for a mini) and, while unsolved, **Mark complete**.
  */
-export function SolveModal({ puzzle, uid, onClose }: { puzzle: SolveTarget | null; uid: string; onClose: () => void }) {
+export function SolveModal({
+  puzzle,
+  uid,
+  onClose,
+  mini = false,
+}: {
+  puzzle: SolveTarget | null;
+  uid: string;
+  onClose: () => void;
+  /** A mini puzzle has one answer: no Expected answers editor (the server refuses a count). */
+  mini?: boolean;
+}) {
   const solve = useSolvePuzzle(uid);
   const unsolve = useUnsolvePuzzle(uid);
-  const busy = solve.isPending || unsolve.isPending;  // block double-submit while a request is in flight
-  // One input per action button.
-  const [partialText, setPartialText] = useState("");
-  const [fullText, setFullText] = useState("");
-  const [changeText, setChangeText] = useState("");
-  const [addText, setAddText] = useState("");
+  const setExpected = useSetExpectedAnswers(uid);
+  const editAnswer = useEditAnswer(uid);
+  const removeAnswer = useRemoveAnswer(uid);
+  const busy =
+    solve.isPending || unsolve.isPending || setExpected.isPending || editAnswer.isPending || removeAnswer.isPending;
+  const [answerText, setAnswerText] = useState("");
+  // Chip being edited (answer id) and its draft text.
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editText, setEditText] = useState("");
+  // Expected-count editor drafts.
+  const [expectedDraft, setExpectedDraft] = useState<number | string>(1);
+  const [guessDraft, setGuessDraft] = useState(true);
+  // Set when the server refused a solve that would fall short of the count.
+  const [short, setShort] = useState<{ have: number; expected: number; mode: SolveMode; text: string } | null>(null);
+  // Set when taking back a chip would reopen the solved puzzle: confirm first.
+  const [reopen, setReopen] = useState<{ answerId: number; answer: string; have: number; expected: number } | null>(
+    null,
+  );
   // Secondary actions live behind an "Advanced" collapse (mirrors NewHuntModal).
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  function submit(mode: SolveMode) {
+  function send(mode: SolveMode, text: string, allowShort = false) {
     if (!puzzle || busy) return;
-    const value =
-      mode === "partial" ? partialText : mode === "full" ? fullText : mode === "change" ? changeText : addText;
-
-    // Guards mirror cog behaviour.
-    if (mode !== "partial" && !value.trim()) return; // optional for partial only
-    if ((mode === "full" || mode === "partial") && puzzle.solved) return; // already solved
-    if ((mode === "change" || mode === "add") && !puzzle.solved) return; // not yet solved
-
     solve.mutate(
-      { puzzleId: puzzle.id, solution: value.trim(), mode },
+      { puzzleId: puzzle.id, solution: text, mode, allowShort: allowShort || undefined },
       {
         onSuccess: (data) => {
-          const msg =
-            mode === "full"
-              ? `Marked \"${puzzle.name}\" solved`
-              : mode === "partial"
-                ? `Marked \"${puzzle.name}\" partially solved`
-                : mode === "change"
-                  ? `Changed solution for \"${puzzle.name}\"`
-                  : `Added solution to \"${puzzle.name}\"`;
-          notifications.show({ message: msg, color: mode === "partial" ? "blue" : "green" });
+          const msg = data.solved
+            ? `Marked \"${puzzle.name}\" solved`
+            : mode === "add"
+              ? `Added answer to \"${puzzle.name}\"`
+              : `Marked \"${puzzle.name}\" partially solved`;
+          notifications.show({ message: msg, color: data.solved ? "green" : "blue" });
           showSheetWarning(data);
-          setPartialText("");
-          setFullText("");
-          setChangeText("");
-          setAddText("");
+          setAnswerText("");
+          setShort(null);
           onClose();
         },
-        onError: notifyError,
+        onError: (e) => {
+          if (e instanceof ApiError && e.slug === "answers_short") {
+            setShort({ have: Number(e.detail.have), expected: Number(e.detail.expected), mode, text });
+            return;
+          }
+          notifyError(e);
+        },
       },
     );
   }
 
-  function handleKey(e: React.KeyboardEvent, mode: SolveMode) {
-    if (e.key === "Enter") submit(mode);
+  function submit(mode: SolveMode) {
+    if (!puzzle || busy) return;
+    const value = answerText.trim();
+    if (!canSubmitAnswer(mode, value, puzzle.solved)) return;
+    send(mode, value);
   }
 
   // Solve a puzzle that has no text answer (interactions, etc.): record a tick as
@@ -262,25 +292,85 @@ export function SolveModal({ puzzle, uid, onClose }: { puzzle: SolveTarget | nul
     onClose();
   }
 
-  // Every field below is a draft answer for ONE puzzle, and this modal is a
+  function saveExpected() {
+    if (!puzzle || busy) return;
+    const count = Number(expectedDraft);
+    if (!Number.isInteger(count) || count < 1 || count > 50) return;
+    setExpected.mutate(
+      { puzzleId: puzzle.id, count, guess: guessDraft },
+      {
+        onSuccess: () => notifications.show({ message: "Expected answers saved", color: "green" }),
+        onError: notifyError,
+      },
+    );
+  }
+
+  function saveEdit(answerId: number) {
+    if (!puzzle || busy) return;
+    const text = editText.trim();
+    if (!text) return;
+    editAnswer.mutate(
+      { puzzleId: puzzle.id, answerId, answer: text },
+      { onSuccess: () => setEditingId(null), onError: notifyError },
+    );
+  }
+
+  function removeChip(answerId: number, confirmReopen = false) {
+    if (!puzzle || busy) return;
+    const chip = puzzle.answers.find((a) => a.id === answerId);
+    if (!confirmReopen && chip && wouldReopenOnRemove(puzzle)) {
+      setReopen({
+        answerId,
+        answer: chip.answer,
+        have: puzzle.answers.length - 1,
+        expected: puzzle.expected_answers,
+      });
+      return;
+    }
+    removeAnswer.mutate(
+      { puzzleId: puzzle.id, answerId, confirmReopen: confirmReopen || undefined },
+      {
+        onSuccess: () => setReopen(null),
+        onError: (e) => {
+          // Stale state: the server says this take-back reopens after all.
+          if (e instanceof ApiError && e.slug === "would_reopen") {
+            setReopen({
+              answerId,
+              answer: String(e.detail.answer ?? chip?.answer ?? ""),
+              have: Number(e.detail.have),
+              expected: Number(e.detail.expected),
+            });
+            return;
+          }
+          setReopen(null);
+          notifyError(e);
+        },
+      },
+    );
+  }
+
+  // Every field below is a draft for ONE puzzle, and this modal is a
   // long-lived instance whose `puzzle` prop swaps underneath it — so all of
   // them have to be reset together when the puzzle changes, not just the one
-  // being prefilled. Clearing only `changeText` left an answer typed for
-  // puzzle A sitting in the Answer box when the modal reopened on puzzle B,
-  // where a single click on Solve submitted A's answer against B.
+  // being prefilled. Clearing only some left an answer typed for puzzle A
+  // sitting in the Answer box when the modal reopened on puzzle B, where a
+  // single click on Solve submitted A's answer against B.
   //
   // The reset also runs when `puzzle` goes null (the modal closing), which is
   // what makes an abandoned draft not survive to the next puzzle at all.
   useEffect(() => {
-    setFullText("");
-    setPartialText("");
-    setAddText("");
-    // Prefill only for the amend case; otherwise this box must be empty too.
-    setChangeText(puzzle?.solved && puzzle.solution ? puzzle.solution : "");
+    setAnswerText("");
+    setEditingId(null);
+    setEditText("");
+    setShort(null);
+    setReopen(null);
+    setExpectedDraft(Math.max(1, puzzle?.expected_answers ?? 1));
+    setGuessDraft(!(puzzle?.expected_answers_confirmed ?? false));
     setAdvancedOpen(false);
   }, [puzzle?.id]);
 
   const isSolved = puzzle?.solved ?? false;
+  const progress = puzzle ? answerProgress(puzzle) : null;
 
   const advancedToggle = (
     <>
@@ -306,99 +396,226 @@ export function SolveModal({ puzzle, uid, onClose }: { puzzle: SolveTarget | nul
       {puzzle && (
         <Stack pos="relative">
           <LoadingOverlay visible={busy} />
-          {isSolved && (
-            <Text size="sm" c="dimmed">
-              Current solution: {puzzle.solution}
+
+          <Stack gap={4}>
+            <Text size="sm" fw={600}>
+              {progress ? `Answers (${progress})` : "Answers"}
             </Text>
-          )}
+            {puzzle.answers.length === 0 ? (
+              <Text size="sm" c="dimmed">
+                None yet.
+              </Text>
+            ) : (
+              <Group gap="xs">
+                {puzzle.answers.map((a) =>
+                  editingId === a.id ? (
+                    <Group key={a.id} gap={4} wrap="nowrap">
+                      <TextInput
+                        size="xs"
+                        value={editText}
+                        onChange={(e) => setEditText(e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") saveEdit(a.id);
+                          if (e.key === "Escape") setEditingId(null);
+                        }}
+                        disabled={busy}
+                        autoFocus
+                      />
+                      <Button size="compact-xs" onClick={() => saveEdit(a.id)} disabled={!editText.trim()}>
+                        Save
+                      </Button>
+                      <Button size="compact-xs" variant="subtle" onClick={() => setEditingId(null)}>
+                        Cancel
+                      </Button>
+                    </Group>
+                  ) : (
+                    <Badge
+                      key={a.id}
+                      size="lg"
+                      variant="light"
+                      color="green"
+                      tt="none"
+                      rightSection={
+                        <Tooltip label={wouldReopenOnRemove(puzzle) ? "Take back this answer (reopens the puzzle)" : "Take back this answer"}>
+                          <ActionIcon
+                            size="xs"
+                            variant="transparent"
+                            color="red"
+                            aria-label="Take back this answer"
+                            onClick={() => removeChip(a.id)}
+                            disabled={busy}
+                          >
+                            <IconX size={12} />
+                          </ActionIcon>
+                        </Tooltip>
+                      }
+                      leftSection={
+                        <Tooltip label="Edit this answer">
+                          <ActionIcon
+                            size="xs"
+                            variant="transparent"
+                            aria-label="Edit this answer"
+                            onClick={() => {
+                              setEditingId(a.id);
+                              setEditText(a.answer);
+                            }}
+                            disabled={busy}
+                          >
+                            <IconPencil size={12} />
+                          </ActionIcon>
+                        </Tooltip>
+                      }
+                    >
+                      {a.answer}
+                    </Badge>
+                  ),
+                )}
+              </Group>
+            )}
+            {reopen && (
+              <Stack gap="xs">
+                <Text size="sm">
+                  Taking back <Code>{reopen.answer}</Code> leaves {reopen.have} of {reopen.expected} answers, so this
+                  puzzle reopens: its channel and sheet go back to unsolved.
+                </Text>
+                <Group gap="xs">
+                  <Button
+                    color="red"
+                    onClick={() => removeChip(reopen.answerId, true)}
+                    loading={removeAnswer.isPending}
+                  >
+                    Take back and reopen
+                  </Button>
+                  <Button variant="subtle" color="gray" onClick={() => setReopen(null)}>
+                    Cancel
+                  </Button>
+                </Group>
+              </Stack>
+            )}
+          </Stack>
 
-          {!isSolved ? (
-            /* --- unsolved: Answer/Solve primary, rest behind Advanced --- */
-            <Stack gap="sm">
-              <TextInput
-                label="Answer"
-                description="Posts the SOLVED message to the channel and archives the sheet."
-                value={fullText}
-                onChange={(e) => setFullText(e.currentTarget.value)}
-                onKeyDown={(e) => handleKey(e, "full")}
-                disabled={busy}
-              />
-              <Button color="green" onClick={() => submit("full")} loading={solve.isPending} disabled={!fullText.trim()}>
-                Solve
+          <TextInput
+            label="Answer"
+            description={
+              isSolved
+                ? "Adds another answer to this puzzle."
+                : "Solve posts the SOLVED message to the channel and archives the sheet."
+            }
+            value={answerText}
+            onChange={(e) => setAnswerText(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") submit(isSolved ? "add" : "full");
+            }}
+            disabled={busy || short !== null}
+          />
+
+          {short ? (
+            <Stack gap="xs">
+              <Text size="sm">
+                {cutShortPrompt(short.have, short.expected)}
+              </Text>
+              <Button color="green" onClick={() => send(short.mode, short.text, true)} loading={solve.isPending}>
+                Solve with {short.have} answers
               </Button>
-
-              {advancedToggle}
-              <Collapse in={advancedOpen}>
-                <Stack gap="sm" pb="sm">
-                  <Button color="green" variant="outline" onClick={markComplete} loading={solve.isPending}>
-                    Mark complete (no answer)
-                  </Button>
-
-                  <TextInput
-                    label="Partial solution (optional)"
-                    description="Records a partial answer without fully solving the puzzle."
-                    value={partialText}
-                    onChange={(e) => setPartialText(e.currentTarget.value)}
-                    onKeyDown={(e) => handleKey(e, "partial")}
-                    disabled={busy}
-                  />
-                  <Button color="blue" variant="light" onClick={() => submit("partial")} loading={solve.isPending}>
-                    Mark partial
-                  </Button>
-                </Stack>
-              </Collapse>
+              <Button variant="light" onClick={() => send("add", short.text)} loading={solve.isPending}>
+                Just add the answer
+              </Button>
+              <Button variant="subtle" color="gray" onClick={() => setShort(null)}>
+                Cancel
+              </Button>
             </Stack>
           ) : (
-            /* --- solved: Mark unsolved primary, change/add behind Advanced --- */
-            <Stack gap="sm">
+            // data-disabled, not disabled: a disabled button fires no mouse
+            // events, so its tooltip would never show (or never close).
+            // submit() refuses an empty answer itself.
+            <Group gap="xs">
+              {!isSolved && (
+                <Tooltip label={SOLVE_BUTTON_TOOLTIPS.full}>
+                  <Button
+                    color="green"
+                    onClick={() => submit("full")}
+                    loading={solve.isPending}
+                    data-disabled={!answerText.trim() || undefined}
+                  >
+                    Solve
+                  </Button>
+                </Tooltip>
+              )}
+              {!isSolved && (
+                <Tooltip label={SOLVE_BUTTON_TOOLTIPS.partial}>
+                  <Button
+                    color="blue"
+                    variant="light"
+                    onClick={() => submit("partial")}
+                    loading={solve.isPending}
+                    data-disabled={!answerText.trim() || undefined}
+                  >
+                    Partial
+                  </Button>
+                </Tooltip>
+              )}
+              <Tooltip label={SOLVE_BUTTON_TOOLTIPS.add}>
+                <Button
+                  color="teal"
+                  variant="light"
+                  onClick={() => submit("add")}
+                  loading={solve.isPending}
+                  data-disabled={!answerText.trim() || undefined}
+                >
+                  Add answer
+                </Button>
+              </Tooltip>
+            </Group>
+          )}
+
+          {isSolved && (
+            <>
               <Button color="red" onClick={unsolvePuzzle} loading={unsolve.isPending}>
                 Mark unsolved
               </Button>
               <Text size="sm" c="dimmed">
                 Clears the solution and moves the channel back to unsolved. You can re-solve it later.
               </Text>
+            </>
+          )}
 
+          {(!mini || !isSolved) && (
+            <>
               {advancedToggle}
               <Collapse in={advancedOpen}>
                 <Stack gap="sm" pb="sm">
-                  <TextInput
-                    label="Change solution"
-                    description="Replaces the current solution."
-                    value={changeText}
-                    onChange={(e) => setChangeText(e.currentTarget.value)}
-                    onKeyDown={(e) => handleKey(e, "change")}
-                    disabled={busy}
-                  />
-                  <Button
-                    color="orange"
-                    variant="light"
-                    onClick={() => submit("change")}
-                    loading={solve.isPending}
-                    disabled={!changeText.trim()}
-                  >
-                    Change solution
-                  </Button>
-
-                  <TextInput
-                    label="Add solution"
-                    description="Appends to the existing solution."
-                    value={addText}
-                    onChange={(e) => setAddText(e.currentTarget.value)}
-                    onKeyDown={(e) => handleKey(e, "add")}
-                    disabled={busy}
-                  />
-                  <Button
-                    color="teal"
-                    variant="light"
-                    onClick={() => submit("add")}
-                    loading={solve.isPending}
-                    disabled={!addText.trim()}
-                  >
-                    Add solution
-                  </Button>
+                  {!mini && (
+                    <Group align="flex-end" gap="xs">
+                      <NumberInput
+                        label="Expected answers"
+                        min={1}
+                        max={50}
+                        allowDecimal={false}
+                        value={expectedDraft}
+                        onChange={setExpectedDraft}
+                        disabled={busy}
+                        w={140}
+                      />
+                      <Switch
+                        label="guess"
+                        checked={guessDraft}
+                        onChange={(e) => setGuessDraft(e.currentTarget.checked)}
+                        disabled={busy}
+                        mb={8}
+                      />
+                      <Button variant="light" onClick={saveExpected} loading={setExpected.isPending}>
+                        Save
+                      </Button>
+                    </Group>
+                  )}
+                  {!isSolved && (
+                    <Button color="green" variant="outline" onClick={markComplete} loading={solve.isPending}>
+                      Mark complete (no answer)
+                    </Button>
+                  )}
                 </Stack>
               </Collapse>
-            </Stack>
+            </>
           )}
         </Stack>
       )}

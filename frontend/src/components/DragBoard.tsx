@@ -44,6 +44,7 @@ import {
   type RetagMode,
 } from "../api";
 import { formatStatus, fullDeletePuzzleCount, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
+import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
 import { groupTarget } from "../lib/groupTarget";
 import { AddToGroupPicker } from "./AddToGroupPicker";
@@ -338,11 +339,18 @@ const PuzzleCard = memo(function PuzzleCard({
           {puzzle.solution}
         </Text>
       ) : (
-        puzzle.status && (
-          <Badge size="xs" variant="light" color={statusColor(puzzle.status)} mt={4}>
-            {formatStatus(puzzle.status)}
-          </Badge>
-        )
+        <Group gap={4} mt={4}>
+          {puzzle.status && (
+            <Badge size="xs" variant="light" color={statusColor(puzzle.status)}>
+              {formatStatus(puzzle.status)}
+            </Badge>
+          )}
+          {answerProgress(puzzle) && (
+            <Badge size="xs" variant="outline" color="gray">
+              {answerProgress(puzzle)}
+            </Badge>
+          )}
+        </Group>
       )}
       {isPending && (
         <Group gap={4} mt={4}>

@@ -47,17 +47,20 @@ def _row(**kw):
 
 
 class _Dispatcher:
-    """Answers each of get_hunt_puzzles' five queries by matching its SQL."""
+    """Answers each of get_hunt_puzzles' six queries by matching its SQL."""
 
-    def __init__(self, main=(), sheets=(), minis=(), rollups=(), slots=()):
+    def __init__(self, main=(), sheets=(), minis=(), rollups=(), slots=(), answers=()):
         self.main, self.sheets, self.minis, self.rollups = main, sheets, minis, rollups
         self.slots = slots
+        self.answers = answers
         self.queries = []
 
     async def __call__(self, sql, params=()):
         self.queries.append(sql)
         if "FROM puzzle_activity_slots" in sql:
             return list(self.slots)
+        if "FROM puzzle_answers" in sql:
+            return list(self.answers)
         if "FROM additional_sheets" in sql:
             return list(self.sheets)
         if "FROM rollups" in sql:
@@ -192,8 +195,8 @@ async def test_the_queries_issued_carry_the_filters_the_payload_depends_on():
     assert "parent_puzzle_id IS NOT NULL" in joined
     # Puzzle-keyed rollups only: group badges come from get_rollups_by_tag_group.
     assert "target_puzzle_id IS NOT NULL" in joined
-    # Five: main, additional sheets, minis, rollups, activity slots.
-    assert len(fake.queries) == 5, fake.queries
+    # Six: main, additional sheets, minis, answers, rollups, activity slots.
+    assert len(fake.queries) == 6, fake.queries
 
 
 # --- server-built sheet URLs (files mode task 3) ----------------------------

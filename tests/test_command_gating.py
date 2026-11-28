@@ -165,7 +165,8 @@ EXPECTED = [
     # onto one of these, or off one of the tiers above, has to be written down.
     ("add_mini", "anyone"),
     ("add_sheet", "anyone"),           # Create area; only removal is gated
-    ("add_solution", "anyone"),
+    ("answers", "anyone"),
+    ("add_answer", "anyone"),          # was add_solution (now an alias)
     ("canvas", "anyone"),
     ("change_solution", "anyone"),
     ("clue", "anyone"),
@@ -190,6 +191,7 @@ EXPECTED = [
     ("partial", "anyone"),
     ("priority", "anyone"),
     ("puzzle", "anyone"),              # creating a puzzle is a solver action
+    ("remove_answer", "anyone"),
     ("remove_from", "anyone"),         # Tag area: tidying up without an organiser
     ("setup_server", "anyone"),        # Bang-only; hub-admin check is runtime
     ("solve", "anyone"),

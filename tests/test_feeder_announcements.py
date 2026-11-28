@@ -3,9 +3,11 @@ channel of every puzzle it FEEDS (a mini's minimeta included; informs-only links
 stay quiet -- feeds_targets already excludes them, see test_header_links).
 
 The service decides WHETHER and WHAT kind of change to announce (solved / added /
-changed / unsolved; partials never); DiscordNotifier decides how it reads and
+changed / partial / removed / reopened / unsolved / cleared: every answer change,
+solved or not); DiscordNotifier decides how it reads and
 where it lands.
 """
+import datetime
 from contextlib import contextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,6 +19,7 @@ from bot.core.notifier import (
     NullNotifier,
     build_feeder_announcement,
 )
+from bot.store.answer_data import AnswerData
 from tests.conftest import make_hunt, make_puzzle
 
 
@@ -71,7 +74,7 @@ async def test_solving_an_already_solved_puzzle_announces_an_added_answer():
     p = make_puzzle(id=1, tags=[1], solved=True, status="solved", solution="APPLE")
     with _db([META_A]):
         await svc.solve(None, make_hunt(), p, "pear")
-    announce.assert_awaited_once_with(None, p, [META_A], "added", "APPLE", "APPLE/PEAR")
+    announce.assert_awaited_once_with(None, p, [META_A], "added", "APPLE", "APPLE/PEAR", answer="PEAR")
 
 
 @pytest.mark.asyncio
@@ -86,12 +89,14 @@ async def test_a_puzzle_that_feeds_nothing_announces_nothing():
 async def test_add_solution_and_change_solution_announce():
     svc, announce = _service()
     p = make_puzzle(id=1, tags=[1], solved=True, status="solved", solution="APPLE")
+    # One entry, one answer: a change replaces a one-answer puzzle's answer,
+    # so it runs before the add (a change on two answers is refused).
     with _db([META_A]):
-        await svc.add_solution(None, make_hunt(), p, "pear")
         await svc.change_solution(None, make_hunt(), p, "plum")
+        await svc.add_solution(None, make_hunt(), p, "pear")
     assert [c.args[3:] for c in announce.await_args_list] == [
-        ("added", "APPLE", "APPLE/PEAR"),
-        ("changed", "APPLE/PEAR", "PLUM"),
+        ("changed", "APPLE", "PLUM"),
+        ("added", "PLUM", "PLUM/PEAR"),
     ]
 
 
@@ -104,13 +109,102 @@ async def test_unsolve_of_a_solved_puzzle_announces_the_retracted_answer():
     announce.assert_awaited_once_with(None, p, [META_A], "unsolved", "APPLE", "")
 
 
+def _answered(texts, *, solved, expected, confirmed=True):
+    p = make_puzzle(id=1, tags=[1], solved=solved, solution="/".join(texts) or None,
+                    status="solved" if solved else ("partially solved" if texts else ""))
+    p.answers = [AnswerData(id=i + 1, answer=t, position=i + 1) for i, t in enumerate(texts)]
+    p.expected_answers = expected
+    p.expected_answers_confirmed = confirmed
+    if solved:
+        p.solve_time = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+    return p
+
+
+# A meta may use only one of a feeder's answers, so every answer change is
+# announced, solved or not (user, 2026-11-26).
 @pytest.mark.asyncio
-async def test_partials_stay_quiet_both_ways():
+async def test_a_partial_answer_is_announced():
     svc, announce = _service()
     p = make_puzzle(id=1, tags=[1])
     with _db([META_A]):
         await svc.add_partial(None, make_hunt(), p, "app")
-        await svc.unsolve(None, make_hunt(), p)        # clears a partial, never solved
+    announce.assert_awaited_once_with(None, p, [META_A], "partial", "", "APP", answer="APP")
+
+
+@pytest.mark.asyncio
+async def test_a_second_partial_is_announced_with_the_full_list():
+    svc, announce = _service()
+    p = _answered(["APP"], solved=False, expected=3)
+    with _db([META_A]):
+        await svc.add_partial(None, make_hunt(), p, "le")
+    announce.assert_awaited_once_with(None, p, [META_A], "partial", "APP", "APP/LE", answer="LE")
+
+
+@pytest.mark.asyncio
+async def test_remove_on_an_unsolved_puzzle_announces_removed():
+    svc, announce = _service()
+    p = _answered(["A", "B"], solved=False, expected=3)
+    with _db([META_A]):
+        await svc.remove_answer(None, make_hunt(), p, 2)
+    announce.assert_awaited_once_with(None, p, [META_A], "removed", "A/B", "A", answer="B")
+
+
+@pytest.mark.asyncio
+async def test_remove_that_stays_solved_announces_removed_and_keeps_solve_time():
+    svc, announce = _service()
+    p = _answered(["A", "B", "C"], solved=True, expected=2)
+    stamp = p.solve_time
+    with _db([META_A]):
+        await svc.remove_answer(None, make_hunt(), p, 2)
+    announce.assert_awaited_once_with(None, p, [META_A], "removed", "A/B/C", "A/C", answer="B")
+    assert p.solved is True
+    assert p.solve_time == stamp
+
+
+@pytest.mark.asyncio
+async def test_remove_that_reopens_announces_removed_reopened_with_the_kept_answers():
+    svc, announce = _service()
+    p = _answered(["A", "B"], solved=True, expected=2)
+    with _db([META_A]):
+        await svc.remove_answer(None, make_hunt(), p, 2)
+    assert p.solved is False
+    announce.assert_awaited_once_with(None, p, [META_A], "removed_reopened", "A/B", "A", answer="B")
+
+
+@pytest.mark.asyncio
+async def test_raising_a_solved_count_announces_reopened_with_the_kept_answers():
+    svc, announce = _service()
+    p = _answered(["A", "B"], solved=True, expected=2)
+    with _db([META_A]):
+        await svc.set_expected_answers(None, make_hunt(), p, 3, confirmed=True)
+    assert p.solved is False
+    announce.assert_awaited_once_with(None, p, [META_A], "reopened", "A/B", "A/B")
+
+
+@pytest.mark.asyncio
+async def test_a_count_change_that_changes_no_answer_stays_quiet():
+    svc, announce = _service()
+    p = _answered(["A"], solved=False, expected=3)
+    with _db([META_A]):
+        await svc.set_expected_answers(None, make_hunt(), p, 4, confirmed=True)
+    announce.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unsolve_of_a_partial_announces_cleared():
+    svc, announce = _service()
+    p = _answered(["A", "B"], solved=False, expected=3)
+    with _db([META_A]):
+        await svc.unsolve(None, make_hunt(), p)
+    announce.assert_awaited_once_with(None, p, [META_A], "cleared", "A/B", "")
+
+
+@pytest.mark.asyncio
+async def test_unsolve_with_no_answers_stays_quiet():
+    svc, announce = _service()
+    p = make_puzzle(id=1, tags=[1])
+    with _db([META_A]):
+        await svc.unsolve(None, make_hunt(), p)
     announce.assert_not_awaited()
 
 
@@ -136,6 +230,41 @@ def test_announcement_wording_per_kind():
         "✏️ <#111> answer changed: `APPLE` → `PLUM`"
     assert build_feeder_announcement(p, "unsolved", "APPLE", "") == \
         "↩️ <#111> unsolved (was `APPLE`)"
+
+
+def test_announcement_wording_partial():
+    p = make_puzzle(id=1, name="Feeder", channel_id=111)
+    p.answers = [AnswerData(id=1, answer="APP", position=1), AnswerData(id=2, answer="LE", position=2)]
+    p.expected_answers, p.expected_answers_confirmed = 3, True
+    assert build_feeder_announcement(p, "partial", "APP", "APP/LE") == \
+        "🧩 <#111> is partially solved: `LE` (2 of 3)"
+    q = make_puzzle(id=2, name="Feeder", channel_id=111)     # no progress to show
+    assert build_feeder_announcement(q, "partial", "", "APP") == \
+        "🧩 <#111> is partially solved: `APP`"
+
+
+def test_announcement_wording_removed():
+    p = make_puzzle(id=1, name="Feeder", channel_id=111)
+    assert build_feeder_announcement(p, "removed", "A/B/C", "A/C") == \
+        "➖ <#111> answer taken back: `B` (now `A/C`)"
+    assert build_feeder_announcement(p, "removed", "A/B", "A") == \
+        "➖ <#111> answer taken back: `B` (now `A`)"
+    assert build_feeder_announcement(p, "removed", "A", "") == \
+        "➖ <#111> answer taken back: `A`"
+    assert build_feeder_announcement(p, "removed_reopened", "A/B", "A") == \
+        "➖ <#111> answer taken back: `B` (now `A`) — reopened"
+    assert build_feeder_announcement(p, "removed_reopened", "A", "") == \
+        "➖ <#111> answer taken back: `A` — reopened"
+
+
+def test_announcement_wording_reopened_and_cleared():
+    p = make_puzzle(id=1, name="Feeder", channel_id=111)
+    assert build_feeder_announcement(p, "reopened", "A/B", "A/B") == \
+        "↩️ <#111> reopened, more answers to come (has `A/B`)"
+    assert build_feeder_announcement(p, "reopened", "", "") == \
+        "↩️ <#111> reopened, more answers to come"
+    assert build_feeder_announcement(p, "cleared", "A/B", "") == \
+        "↩️ <#111> partial answers cleared (was `A/B`)"
 
 
 def test_announcement_names_a_puzzle_with_no_channel():
@@ -179,5 +308,67 @@ async def test_composite_fans_the_announcement_out():
     b.feeder_answer_changed = AsyncMock()
     p = make_puzzle(id=1)
     await CompositeNotifier([a, b]).feeder_answer_changed(None, p, [META_A], "solved", "", "X")
+    await CompositeNotifier([a, b]).feeder_answer_changed(None, p, [META_A], "added", "X", "X/Y",
+                                                          answer="Y")
     for s in (a, b):
-        s.feeder_answer_changed.assert_awaited_once_with(None, p, [META_A], "solved", "", "X")
+        assert [c for c in s.feeder_answer_changed.await_args_list] == [
+            ((None, p, [META_A], "solved", "", "X"), {"answer": None}),
+            ((None, p, [META_A], "added", "X", "X/Y"), {"answer": "Y"}),
+        ]
+
+
+# ------------------------------------------------------------------ one entry, one answer
+# A '/' can be part of an answer, so the announcement is told which answer was
+# added or taken back instead of working it out by splitting strings.
+
+@pytest.mark.asyncio
+async def test_adding_a_slash_answer_announces_it_whole():
+    svc, announce = _service()
+    p = _answered(["X"], solved=True, expected=1)
+    with _db([META_A]):
+        await svc.add_solution(None, make_hunt(), p, "ac/dc")
+    announce.assert_awaited_once_with(None, p, [META_A], "added", "X", "X / AC/DC", answer="AC/DC")
+
+
+@pytest.mark.asyncio
+async def test_a_slash_partial_is_announced_whole():
+    svc, announce = _service()
+    p = _answered(["X"], solved=False, expected=3)
+    with _db([META_A]):
+        await svc.add_partial(None, make_hunt(), p, "1/2")
+    announce.assert_awaited_once_with(None, p, [META_A], "partial", "X", "X / 1/2", answer="1/2")
+
+
+@pytest.mark.asyncio
+async def test_taking_back_a_slash_answer_announces_it_whole():
+    svc, announce = _service()
+    p = _answered(["AC", "AC/DC"], solved=False, expected=3)
+    with _db([META_A]):
+        await svc.remove_answer(None, make_hunt(), p, 2)
+    announce.assert_awaited_once_with(None, p, [META_A], "removed", "AC/AC/DC", "AC", answer="AC/DC")
+
+
+def test_announcement_wording_uses_the_answer_given():
+    p = make_puzzle(id=1, name="Feeder", channel_id=111)
+    assert build_feeder_announcement(p, "added", "X", "X/AC/DC", answer="AC/DC") == \
+        "➕ <#111> has another answer: `AC/DC` (now `X/AC/DC`)"
+    # String arithmetic would say `DC` here: the taken answer is the one given.
+    assert build_feeder_announcement(p, "removed", "AC/AC/DC", "AC", answer="AC/DC") == \
+        "➖ <#111> answer taken back: `AC/DC` (now `AC`)"
+    assert build_feeder_announcement(p, "removed_reopened", "AC/AC/DC", "AC", answer="AC/DC") == \
+        "➖ <#111> answer taken back: `AC/DC` (now `AC`) — reopened"
+    q = make_puzzle(id=2, name="Feeder", channel_id=111)
+    assert build_feeder_announcement(q, "partial", "N", "N/N/A", answer="N/A") == \
+        "🧩 <#111> is partially solved: `N/A`"
+
+
+@pytest.mark.asyncio
+async def test_discord_notifier_passes_the_answer_to_the_wording():
+    ch = MagicMock()
+    ch.send = AsyncMock()
+    guild = MagicMock()
+    guild.get_channel_or_thread.return_value = ch
+    p = make_puzzle(id=1, channel_id=111)
+    await DiscordNotifier(MagicMock()).feeder_answer_changed(
+        guild, p, [META_A], "removed", "AC/AC/DC", "AC", answer="AC/DC")
+    assert ch.send.await_args.args == ("➖ <#111> answer taken back: `AC/DC` (now `AC`)",)

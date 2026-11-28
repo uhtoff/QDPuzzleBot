@@ -74,3 +74,25 @@ async def test_update_puzzle_settings_refuses_is_target():
     pdb.commit.assert_not_called()
     assert puzzle.is_target is False
     assert "`!convert_to_meta`" in ctx.send.await_args.args[0]
+
+
+@pytest.mark.parametrize("key,pointer", [
+    ("solution", "`!solve` / `!partial` / `!add_answer` / `!unsolve`"),
+    ("solved", "`!solve` / `!partial` / `!add_answer` / `!unsolve`"),
+    ("expected_answers", "`!answers N`"),
+    ("expected_answers_confirmed", "`!answers N`"),
+])
+async def test_update_settings_refuses_answer_fields(key, pointer):
+    from bot.store import PuzzleData
+    cog = make_cog()
+    puzzle = PuzzleData(name="P", id=3)
+    cog.get_puzzle = lambda ctx: puzzle
+    cog.get_channel_type = lambda ctx: "Puzzle"
+    ctx = make_ctx()
+    ctx.send = AsyncMock()
+    ctx.invoked_with = "update_puzzle_settings"
+    with patch("bot.cogs.puzzles.PuzzleJsonDb") as pdb:
+        await Puzzles.update_settings.callback(cog, ctx, key, "1")
+    pdb.commit.assert_not_called()
+    assert ctx.send.await_args.args[0].startswith(f":x: `{key}` can't be set")
+    assert pointer in ctx.send.await_args.args[0]

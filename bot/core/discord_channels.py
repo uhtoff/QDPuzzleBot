@@ -103,6 +103,15 @@ def first_channel_position(category):
     return position
 
 
+def bottom_position(category) -> int:
+    """Return a position that sorts below every channel in *category*: one past
+    the highest cached position, 0 when it is empty. Discord positions are not
+    category-relative, so a fixed "large" number (the old 500) can land above
+    a channel whose own position is higher."""
+    positions = [channel.position for channel in category.channels]
+    return max(positions) + 1 if positions else 0
+
+
 async def get_or_create_channel(
     guild,
     category: "discord.CategoryChannel | None",

@@ -90,3 +90,31 @@ async def test_mini_puzzle_thread_resolves_via_get_channel_or_thread():
 
     thread.send.assert_awaited_once()
     cog.web_refresh_info.assert_awaited_once()
+
+
+async def test_add_on_open_puzzle_says_answer_added_with_progress():
+    """A dashboard "add" that leaves the puzzle open (cut-short "Just add the
+    answer", or below the count) must not claim an extra SOLUTION, nor point
+    at !unsolve for a puzzle that isn't solved."""
+    from bot.store.answer_data import AnswerData
+    from tests.conftest import make_puzzle
+
+    cog = _make_cog()
+    channel = MagicMock()
+    channel.send = AsyncMock()
+    guild = _guild_with_channel(channel)
+    puzzle = make_puzzle(id=1, channel_id=111, solved=False, solution="APPLE/KIWI",
+                         status="partially solved")
+    puzzle.answers = [AnswerData(id=1, answer="APPLE", position=1),
+                      AnswerData(id=2, answer="KIWI", position=2)]
+    puzzle.expected_answers = 3
+
+    with patch("bot.cogs.puzzles.GuildSettingsDb") as gs:
+        gs.get.return_value = MagicMock(discord_bot_emoji=":x:")
+        await cog.web_post_solution_update_embed(guild, MagicMock(), puzzle, "add")
+
+    embed = channel.send.call_args.kwargs["embed"]
+    assert embed.title == "ANSWER ADDED"
+    assert embed.description == ":x: Added `KIWI` — 2 of 3"
+    assert "!unsolve" not in embed.fields[0].value
+    cog.web_refresh_info.assert_awaited_once()

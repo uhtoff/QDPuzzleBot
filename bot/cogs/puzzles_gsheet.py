@@ -372,15 +372,18 @@ class GoogleSheets(commands.Cog):
             self.get_row(geom.title_a1),
             self.get_column(geom.title_a1) + offset, self.FORMULA_INPUT, page_id)
 
-    def _status_cell_request(self, page_id, offset, geom, answer: str | None) -> dict:
-        """Compact A2: "Unsolved" on grey, or the answer on green and bold. Always
-        a stringValue, so an answer that looks like a formula stays text."""
-        solved = answer is not None
+    def _status_cell_request(self, page_id, offset, geom, answer: str | None,
+                             *, solved: bool | None = None) -> dict:
+        """Compact A2: "Unsolved" on grey, or the answer on green and bold. A
+        partial answer (solved=False with an answer) shows on grey, not bold.
+        Always a stringValue, so an answer that looks like a formula stays text."""
+        if solved is None:
+            solved = answer is not None
         row = self.get_row(geom.status_a1)
         col = self.get_column(geom.status_a1) + offset
         return {"updateCells": {
             "rows": [{"values": [{
-                "userEnteredValue": {"stringValue": answer if solved else "Unsolved"},
+                "userEnteredValue": {"stringValue": answer or "Unsolved"},
                 "userEnteredFormat": {
                     "backgroundColor": self.SOLUTION_GREEN if solved else self.HEADER_GREY,
                     "textFormat": {"bold": solved}}}]}],
@@ -393,7 +396,8 @@ class GoogleSheets(commands.Cog):
     def _compact_header_requests(self, puzzle, page_id, offset, geom, *,
                                  header_links=None, title=None) -> list:
         """The compact header: title, status, (feeds,) then format and border."""
-        answer = puzzle.solution if puzzle.solved else None
+        # Partials show too (user, 2026-11-26), on grey until the puzzle solves.
+        answer = puzzle.solution or None
         # Band grey and border first: the grey repeatCell covers the whole band,
         # so the status cell (green when solved) must be written after it.
         reqs = self._tab_format_requests(page_id, label_col=offset, geom=geom)
@@ -402,7 +406,8 @@ class GoogleSheets(commands.Cog):
         if geom.feeds_a1:
             reqs.append(self.header_links_request(
                 page_id, offset, header_links or [], geom))
-        reqs.append(self._status_cell_request(page_id, offset, geom, answer))
+        reqs.append(self._status_cell_request(page_id, offset, geom, answer,
+                                              solved=bool(puzzle.solved)))
         return reqs
 
     def _solve_header_requests(self, puzzle, page_id, offset, geom, *, own_tab: bool) -> list:
@@ -806,9 +811,16 @@ class GoogleSheets(commands.Cog):
 
 
     async def update_solution(self, puzzle_data: PuzzleData):
+        """Write the answers into the header's solution cell, value only: the
+        cell keeps its formatting, so partial answers on an unsolved puzzle stay
+        un-green. Compact's cell is the status cell, so no answers reads
+        "Unsolved" there rather than blank."""
         offset = self._header_shift(puzzle_data, puzzle_data.google_page_id)
         geom = self._header_geometry(puzzle_data, puzzle_data.google_page_id)
-        requests = [self.update_cell(puzzle_data.solution, self.get_row(geom.status_a1),
+        text = puzzle_data.solution or ""
+        if geom.layout == HEADER_COMPACT and not text:
+            text = "Unsolved"
+        requests = [self.update_cell(text, self.get_row(geom.status_a1),
                                      self.get_column(geom.status_a1) + offset, self.STRING_INPUT, puzzle_data.google_page_id)
                     ]
         if geom.layout != HEADER_COMPACT:
@@ -823,7 +835,7 @@ class GoogleSheets(commands.Cog):
             if len(sheet.google_page_id) > 0:
                 extra_geom = self._header_geometry(puzzle_data, sheet.google_page_id)
                 by_sheet.setdefault(self.spreadsheet_of(sheet), []).append(
-                    self.update_cell(puzzle_data.solution, self.get_row(extra_geom.status_a1),
+                    self.update_cell(text, self.get_row(extra_geom.status_a1),
                                      self.get_column(extra_geom.status_a1), self.STRING_INPUT,
                                      sheet.google_page_id))
         for spreadsheet_id, reqs in by_sheet.items():

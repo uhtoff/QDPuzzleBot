@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { onAuthLost } from "./queryClient";
 import type { CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkKind, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
 import type { SiteInfo } from "./lib/siteInfo";
+import { cutShortPrompt } from "./lib/answers";
 
 function csrfToken(): string {
   return document.cookie.match(/(?:^|; )csrf_token=([^;]*)/)?.[1] ?? "";
@@ -76,7 +77,7 @@ async function apiUpload<T>(path: string, form: FormData): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string }, status: number): string {
+export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string; have?: number; expected?: number; answer?: string }, status: number): string {
   switch (d.error) {
     case "archived":
       return "This hunt is archived (read-only).";
@@ -181,6 +182,22 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Enter a team role name.";
     case "google_oauth_not_configured":
       return "Google account linking is not configured on this server.";
+    case "answers_short":
+      return d.have != null && d.expected != null
+        ? cutShortPrompt(d.have, d.expected)
+        : "Fewer answers than expected so far — add the rest, or solve anyway.";
+    case "bad_count":
+      return "The number of answers must be between 1 and 50.";
+    case "bad_answer":
+      return "Enter the answer text.";
+    case "answer_not_found":
+      return "That answer no longer exists — refresh and try again.";
+    case "change_needs_one":
+      return "This puzzle has several answers — edit or take back one of them instead.";
+    case "would_reopen":
+      return d.answer != null && d.have != null && d.expected != null
+        ? `Taking back \`${d.answer}\` leaves ${d.have} of ${d.expected} answers, so this puzzle reopens: its channel and sheet go back to unsolved.`
+        : "Taking back that answer reopens this puzzle — confirm to go ahead.";
     default:
       return d.error || `${status}`;
   }
@@ -506,11 +523,11 @@ export function useUpdatePuzzle(uid: string) {
 export function useSolvePuzzle(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ puzzleId, solution, mode }: { puzzleId: number; solution: string; mode?: SolveMode }) =>
-      apiSend<{ ok: boolean; solution: string; sheet_warning?: string }>(
+    mutationFn: ({ puzzleId, solution, mode, allowShort }: { puzzleId: number; solution: string; mode?: SolveMode; allowShort?: boolean }) =>
+      apiSend<{ ok: boolean; solution: string; solved: boolean; sheet_warning?: string }>(
         `/api/puzzles/${puzzleId}/solve`,
         "POST",
-        { solution, mode: mode ?? "full" }
+        { solution, mode: mode ?? "full", ...(allowShort ? { allow_short: true } : {}) }
       ),
     onMutate: async ({ puzzleId, solution, mode }) => {
       await qc.cancelQueries({ queryKey: ["hunt", uid] });
@@ -533,6 +550,39 @@ export function useSolvePuzzle(uid: string) {
     onError: (_e, _v, ctx) => {
       if (ctx?.previous) qc.setQueryData(["hunt", uid], ctx.previous);
     },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** Set the expected answer count; `guess` leaves it marked unconfirmed. */
+export function useSetExpectedAnswers(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ puzzleId, count, guess }: { puzzleId: number; count: number; guess: boolean }) =>
+      apiSend<{ ok: boolean }>(`/api/puzzles/${puzzleId}/answers/expected`, "POST", { count, guess }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+export function useEditAnswer(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ puzzleId, answerId, answer }: { puzzleId: number; answerId: number; answer: string }) =>
+      apiSend<{ ok: boolean; solved?: boolean }>(`/api/puzzles/${puzzleId}/answers/${answerId}`, "PATCH", { answer }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** Take back one answer. On a solved puzzle this reopens it. */
+export function useRemoveAnswer(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ puzzleId, answerId, confirmReopen }: { puzzleId: number; answerId: number; confirmReopen?: boolean }) =>
+      apiSend<{ ok: boolean; solved?: boolean }>(
+        `/api/puzzles/${puzzleId}/answers/${answerId}`,
+        "DELETE",
+        confirmReopen ? { confirm_reopen: true } : undefined,
+      ),
     onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }

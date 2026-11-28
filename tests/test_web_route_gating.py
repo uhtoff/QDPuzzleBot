@@ -99,6 +99,10 @@ UNGATED_BY_DECISION = [
     ("POST", "/puzzles/<int:puzzle_id>/solve"),
     ("POST", "/puzzles/<int:puzzle_id>/voice"),     # any hunt member, like !voice
     ("POST", "/puzzles/<int:puzzle_id>/unsolve"),
+    # Answer writes are solving: open to any hunt member like /solve and /unsolve.
+    ("POST", "/puzzles/<int:puzzle_id>/answers/expected"),
+    ("PATCH", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>"),
+    ("DELETE", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>"),
     # Team-server setup: gated by _team_setup_ctx (server owner OR Admin tier
     # there), a custom gate this census cannot resolve to a tier. A fresh clone's
     # owner holds no `mod` yet, so require_admin would lock them out. Pinned by

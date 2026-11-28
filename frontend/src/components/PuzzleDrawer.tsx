@@ -27,6 +27,7 @@ import {
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
+import { answerProgress } from "../lib/answers";
 import { extensionSupports, openPuzzle, workOn } from "../lib/extension";
 import type { HuntDetail, Puzzle } from "../types";
 import { notifications } from "@mantine/notifications";
@@ -348,6 +349,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
           {puzzle.solved && puzzle.solution ? (
             <Badge color="green" variant="light" size="lg">
               Solved: {puzzle.solution}
+              {answerProgress(puzzle) ? ` (${answerProgress(puzzle)})` : ""}
             </Badge>
           ) : (
             editable && (

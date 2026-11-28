@@ -659,3 +659,24 @@ async def test_create_hunt_files_mode_survives_a_failed_folder_share(caplog):
     assert _committed_hunt(hdb.commit).drive_folder_id == "FOLDER"
     gsheet.delete_file.assert_not_called()
     assert "FOLDER" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_create_hunt_divider_goes_below_general():
+    """Discord positions are not category-relative: "general" can land at 731,
+    so a hard-coded position=500 put the divider ABOVE it. The divider goes one
+    past general (just created, so possibly not in the category cache yet)."""
+    from bot.core.discord_channels import SOLVE_DIVIDER
+    svc, guild = _create_service(), _create_guild()
+    guild.create_category.return_value.channels = []
+    guild.create_text_channel.return_value.position = 731
+    guild.create_voice_channel = AsyncMock()
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
+         patch("bot.core.puzzle_service.SOLVE_CATEGORY", False):
+        hdb.check_duplicates.return_value = False
+        hdb.generate_uid.return_value = "abc123"
+        await svc.create_hunt(guild, name="H", url="https://h/", start_timestamp=0)
+    divider = [c for c in guild.create_text_channel.await_args_list
+               if c.args[0] == SOLVE_DIVIDER]
+    assert len(divider) == 1
+    assert divider[0].kwargs["position"] == 732

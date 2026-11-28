@@ -283,7 +283,9 @@ async def test_create_group_makes_its_chat_channel_and_a_solved_divider():
     new_cat.edit = AsyncMock()
     notifier = MagicMock()
     notifier.welcome = AsyncMock()
-    made = AsyncMock(return_value=(MagicMock(id=333), True))
+    # The chat channel's real position (731) is past the old hard-coded 500,
+    # and the brand-new channel is not in new_cat's cache yet (channels=[]).
+    made = AsyncMock(return_value=(MagicMock(id=333, position=731), True))
 
     with patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
@@ -299,7 +301,40 @@ async def test_create_group_makes_its_chat_channel_and_a_solved_divider():
     names = [c.kwargs["channel_name"] for c in made.await_args_list]
     assert names == ["new-group", SOLVE_DIVIDER]        # chat channel first, divider after
     divider = made.await_args_list[1].kwargs
-    assert (divider["category"], divider["position"]) == (new_cat, 500)
+    assert (divider["category"], divider["position"]) == (new_cat, 732)
+
+
+@pytest.mark.asyncio
+async def test_create_round_divider_goes_below_the_category_channels():
+    """A target round's divider goes at 1 + the max position in its category
+    (Discord positions are not category-relative, so 500 can land above)."""
+    from bot.core.discord_channels import SOLVE_DIVIDER
+    svc, gsheet = _service_with_sheets()
+    guild = MagicMock()
+    guild.channels = []
+    ref_cat = MagicMock(id=1, position=0)
+    guild.categories = [ref_cat]
+    new_cat = MagicMock(id=2, channels=[MagicMock(position=512), MagicMock(position=515)])
+    ref_cat.clone = AsyncMock(return_value=new_cat)
+    new_cat.edit = AsyncMock()
+    notifier = MagicMock()
+    notifier.welcome = AsyncMock()
+    meta_puzzle = make_puzzle(id=77, name="New Round", is_target=True, channel_id=222)
+    guild.get_channel = MagicMock(return_value=MagicMock(id=222))
+    made = AsyncMock(return_value=(MagicMock(id=333), True))
+
+    with patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.get_or_create_channel", made), \
+         patch.object(svc, "create_puzzle", AsyncMock(return_value=meta_puzzle)):
+        rdb.check_duplicates_in_hunt.return_value = False
+        pdb.check_duplicates_in_hunt.return_value = False
+        rdb.commit.side_effect = lambda r: setattr(r, "id", 5)
+        rdb.generate_uid.return_value = "META01"
+        await svc.create_tag_group(guild, _svc_hunt(), "New Round", notifier=notifier)
+
+    divider = made.await_args_list[0].kwargs
+    assert (divider["channel_name"], divider["position"]) == (SOLVE_DIVIDER, 516)
 
 
 @pytest.mark.asyncio

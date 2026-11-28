@@ -1,4 +1,4 @@
-"""!change_solution and !add_solution share one implementation (#80): both were
+"""!change_solution and !add_answer (was !add_solution) share one implementation (#80): both were
 independently-copied ~30-line tails that had already drifted (add_solution's
 embed was missing the Follow-up field the other three solve variants include).
 Also covers #79: the "PUZZLE SOLVED!" embed is now built by one shared
@@ -29,9 +29,12 @@ class TestChangeOrAddSolutionImpl:
         cog.service.change_solution = AsyncMock()
         ctx = make_ctx()
 
+        ctx.author.display_name = "Ann"
+
         await cog._change_or_add_solution_impl(ctx, "new answer", mode="change")
 
         cog.service.change_solution.assert_awaited_once()
+        assert cog.service.change_solution.await_args.kwargs["by"] == "Ann"
         embed = ctx.send.call_args.kwargs["embed"]
         assert embed.title == "PUZZLE SOLUTION UPDATED!"
         assert any(f.name == "Follow-up" for f in embed.fields)
@@ -55,6 +58,26 @@ class TestChangeOrAddSolutionImpl:
         cog.info.assert_awaited_once_with(ctx, update=True)
 
     @pytest.mark.asyncio
+    async def test_change_mode_on_several_answers_explains_and_writes_nothing(self):
+        """One entry, one answer: !change_solution replaces a one-answer
+        puzzle's answer; with several it says how to fix one instead."""
+        from bot.store.answer_data import AnswerData
+        puzzle = make_puzzle(id=1, solved=True, solution="A/B", status="solved")
+        puzzle.answers = [AnswerData(id=1, answer="A", position=1),
+                          AnswerData(id=2, answer="B", position=2)]
+        puzzle.expected_answers = 2
+        cog = _wire_for_embed(make_cog(puzzle=puzzle))
+        cog.service.change_solution = AsyncMock()
+        ctx = make_ctx()
+
+        await cog._change_or_add_solution_impl(ctx, "c", mode="change")
+
+        cog.service.change_solution.assert_not_awaited()
+        ctx.send.assert_awaited_once_with(
+            ":x: This puzzle has 2 answers — take one back with `!remove_answer` and add "
+            "the right one with `!add_answer`, or edit it on the dashboard.")
+
+    @pytest.mark.asyncio
     async def test_change_mode_falls_back_to_solve_impl_when_unsolved(self):
         puzzle = make_puzzle(id=1, solved=False)
         cog = _wire_for_embed(make_cog(puzzle=puzzle))
@@ -68,16 +91,66 @@ class TestChangeOrAddSolutionImpl:
         cog._partial_impl.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_add_mode_falls_back_to_partial_impl_when_unsolved(self):
+    async def test_change_mode_on_unsolved_one_answer_replaces_it(self):
+        """!change_solution only ever replaces: an unsolved puzzle with one
+        answer has it replaced through service.change_solution (count kept,
+        solved derived by the seam), never a solve that adds a second."""
+        from bot.store.answer_data import AnswerData
+        puzzle = make_puzzle(id=1, solved=False, solution="FIG")
+        puzzle.answers = [AnswerData(id=1, answer="FIG", position=1)]
+        puzzle.expected_answers = 2
+        cog = _wire_for_embed(make_cog(puzzle=puzzle))
+        cog._solve_impl = AsyncMock()
+        cog.service.change_solution = AsyncMock()
+        ctx = make_ctx()
+
+        await cog._change_or_add_solution_impl(ctx, "unique", mode="change")
+
+        cog._solve_impl.assert_not_awaited()
+        cog.service.change_solution.assert_awaited_once()
+        assert cog.service.change_solution.await_args.args[3] == "unique"   # the seam upper-cases
+
+    @pytest.mark.asyncio
+    async def test_change_mode_on_unsolved_several_answers_is_refused(self):
+        """The user's case: unsolved with partials AC/DC and FIG,
+        !change_solution UNIQUE added a third answer and solved. Now refused
+        with the several-answers message, nothing written."""
+        from bot.store.answer_data import AnswerData
+        puzzle = make_puzzle(id=1, solved=False, solution="AC/DC / FIG")
+        puzzle.answers = [AnswerData(id=1, answer="AC/DC", position=1),
+                          AnswerData(id=2, answer="FIG", position=2)]
+        puzzle.expected_answers = 3
+        cog = _wire_for_embed(make_cog(puzzle=puzzle))
+        cog._solve_impl = AsyncMock()
+        cog.service.change_solution = AsyncMock()
+        cog.service.solve = AsyncMock()
+        ctx = make_ctx()
+
+        await cog._change_or_add_solution_impl(ctx, "unique", mode="change")
+
+        cog._solve_impl.assert_not_awaited()
+        cog.service.solve.assert_not_awaited()
+        cog.service.change_solution.assert_not_awaited()
+        ctx.send.assert_awaited_once_with(
+            ":x: This puzzle has 2 answers — take one back with `!remove_answer` and add "
+            "the right one with `!add_answer`, or edit it on the dashboard.")
+
+    @pytest.mark.asyncio
+    async def test_add_mode_on_unsolved_adds_instead_of_falling_back(self):
+        """Stage 2 (Decision 4): !add_answer on an unsolved puzzle adds the
+        answer through service.add_solution, no longer routing to !partial."""
         puzzle = make_puzzle(id=1, solved=False)
         cog = _wire_for_embed(make_cog(puzzle=puzzle))
         cog._solve_impl = AsyncMock()
         cog._partial_impl = AsyncMock()
+        cog.service.add_solution = AsyncMock()
         ctx = make_ctx()
 
         await cog._change_or_add_solution_impl(ctx, "answer", mode="add")
 
-        cog._partial_impl.assert_awaited_once()
+        cog.service.add_solution.assert_awaited_once()
+        assert cog.service.add_solution.await_args.args[3] == "answer"
+        cog._partial_impl.assert_not_awaited()
         cog._solve_impl.assert_not_awaited()
 
 

@@ -40,7 +40,9 @@ from bot.core.sheet_location import (additional_sheet_location, hunt_sheet_locat
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
 from bot.web import team_access
 from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids,
-                            group_lock, hunt_create_lock, hunt_sheet_lock)
+                            group_lock, group_type_done, hunt_create_lock,
+                            hunt_sheet_lock, TYPE_CHANGE_LOCK_TRIES)
+from bot.core.answers import AnswerCountShort, answer_count, would_reopen_on_remove
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_tiling import run_bounded_image_work, schedule_tiling
@@ -529,8 +531,9 @@ async def remove_hunt_sheet(uid, sheet_id):
 async def solve_puzzle(puzzle_id):
     """Mark a puzzle solved / partially solved / change or add solution via the bot.
 
-    Body: {"solution": "...", "mode": "full"|"partial"|"change"|"add"}.
-    Default mode is "full".  mark-complete = frontend sends
+    Body: {"solution": "...", "mode": "full"|"partial"|"change"|"add",
+    "allow_short": bool}.  A full solve below a declared answer count is a 409
+    answers_short unless allow_short is set.  Default mode is "full".  mark-complete = frontend sends
     mode:"full", solution:"✅" (no new mode needed).
     """
     ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
@@ -552,31 +555,43 @@ async def solve_puzzle(puzzle_id):
             return jsonify({"error": "puzzle_not_found"}), 404
 
         # State invariants (mirrors !solve/!partial/!change_solution/!add_solution):
-        # full/partial refuse an already-solved puzzle; change/add on a puzzle
-        # that isn't solved yet fall back to the solve/partial path instead of
-        # stamping solve_time or a "Partially Solved" status without solving.
+        # full/partial refuse an already-solved puzzle (the seam would reopen it);
+        # change on an unsolved puzzle with no answers yet falls back to the
+        # solve path. add on an unsolved puzzle adds an answer (and solves at
+        # the count) -- no partial fallback.
         if mode in ("full", "partial") and puzzle.solved:
             return jsonify({"error": "already_solved"}), 400
-        if mode in ("change", "add") and not puzzle.solved:
-            mode = "full" if mode == "change" else "partial"
+        if mode == "change" and not puzzle.solved and answer_count(puzzle) == 0:
+            mode = "full"
+        # A change only ever replaces, and only a one-answer puzzle's answer
+        # (solved or not); with several, the dashboard edits one by id instead.
+        if mode == "change" and answer_count(puzzle) > 1:
+            return jsonify({"error": "change_needs_one"}), 400
 
         # Empty-solution guards (mirrors cog's guards per mode).
         if mode == "full" and not solution and not puzzle.solution:
             return jsonify({"error": "empty_solution"}), 400
-        if mode in ("change", "add") and not solution:
+        if mode in ("partial", "change", "add") and not solution:
             return jsonify({"error": "empty_solution"}), 400
 
         warning = None
+        was_solved = bool(puzzle.solved)
+        prev_solution = puzzle.solution or ""
+        by = _display_name(current_user() or {})
         try:
             if mode == "full":
-                await cog.service.solve(guild, hunt_obj, puzzle, solution,
-                                        solved_by=_display_name(current_user() or {}))
+                await cog.service.solve(guild, hunt_obj, puzzle, solution, solved_by=by,
+                                        allow_short=bool(body.get("allow_short")))
             elif mode == "partial":
-                await cog.service.add_partial(guild, hunt_obj, puzzle, solution)
+                await cog.service.add_partial(guild, hunt_obj, puzzle, solution, by=by)
             elif mode == "change":
-                await cog.service.change_solution(guild, hunt_obj, puzzle, solution)
+                await cog.service.change_solution(guild, hunt_obj, puzzle, solution, by=by)
             else:  # add
-                await cog.service.add_solution(guild, hunt_obj, puzzle, solution)
+                await cog.service.add_solution(guild, hunt_obj, puzzle, solution, by=by)
+        except AnswerCountShort as exc:
+            # Raised before any write, so there is nothing to present or audit.
+            return jsonify({"error": "answers_short", "have": exc.have,
+                            "expected": exc.expected}), 409
         except SheetRefreshError as exc:
             warning = str(exc)
         except HttpError:
@@ -585,14 +600,14 @@ async def solve_puzzle(puzzle_id):
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
 
-        # Post the mode-appropriate embed + refresh the pinned info (mirrors the
-        # bang equivalents); only full solves also refresh a parent minimeta pin,
-        # since only solve()/unsolve() touch minimeta rollup state.
-        if mode == "full":
-            await cog.web_post_solved_embed(guild, hunt_obj, puzzle)
+        # Present by where the write left the puzzle (solved / reopened / still
+        # open); a write that crossed the solved line in either direction also
+        # refreshes a parent minimeta pin, since that is when rollup state moves.
+        await cog.web_present_answer_write(
+            guild, hunt_obj, puzzle, was_solved=was_solved, mode=mode,
+            prev_solution=prev_solution)
+        if bool(puzzle.solved) != was_solved:
             await _refresh_parent_minimeta_pin(cog, guild, hunt_obj, puzzle)
-        else:
-            await cog.web_post_solution_update_embed(guild, hunt_obj, puzzle, mode)
 
         # Best-effort: keep the Unassigned Puzzles tab in sync.
         asyncio.create_task(cog.service.refresh_unassigned_safe(hunt_obj))
@@ -602,10 +617,137 @@ async def solve_puzzle(puzzle_id):
             hunt_uid=ctx["hunt"]["uid"],
             detail=puzzle.solution,
         )
-        resp = {"ok": True, "solution": puzzle.solution}
+        resp = {"ok": True, "solution": puzzle.solution, "solved": bool(puzzle.solved)}
         if warning:
             resp["sheet_warning"] = warning
         return jsonify(resp)
+
+
+async def _answer_write_route(puzzle_id, audit_name, mode, write, errors=(), precheck=None):
+    """Shared body of the per-answer routes: ctx, lock, the service call, then
+    present / refresh / audit exactly as solve_puzzle does. `write(cog, guild,
+    hunt_obj, puzzle)` performs the service call; `errors` maps exception types
+    it may raise to (slug, status) JSON errors, raised before any commit.
+    `precheck(puzzle)`, run inside the lock before the write, may return a
+    response to send instead, with nothing written."""
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    from bot.store import PuzzleJsonDb
+
+    async with puzzle_lock(puzzle_id):
+        puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+        if puzzle is None:
+            return jsonify({"error": "puzzle_not_found"}), 404
+        if precheck is not None:
+            early = precheck(puzzle)
+            if early is not None:
+                return early
+
+        was_solved = bool(puzzle.solved)
+        prev_solution = puzzle.solution or ""
+        warning = None
+        try:
+            await write(cog, guild, hunt_obj, puzzle)
+        except SheetRefreshError as exc:
+            warning = str(exc)
+        except HttpError:
+            logger.exception("web %s: sheet update failed for puzzle %s", audit_name, puzzle.id)
+            warning = "A sheet update failed; the change is saved. Use Rebuild to retry."
+        except (discord.RateLimited, discord.HTTPException) as exc:
+            return _discord_error_response(exc)
+        except tuple(t for t, _ in errors) as exc:
+            slug, status = next(v for t, v in errors if isinstance(exc, t))
+            return jsonify({"error": slug}), status
+
+        await cog.web_present_answer_write(
+            guild, hunt_obj, puzzle, was_solved=was_solved, mode=mode,
+            prev_solution=prev_solution)
+        if bool(puzzle.solved) != was_solved:
+            await _refresh_parent_minimeta_pin(cog, guild, hunt_obj, puzzle)
+        asyncio.create_task(cog.service.refresh_unassigned_safe(hunt_obj))
+        await _audit(audit_name, puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
+                     detail=puzzle.solution)
+        resp = {"ok": True, "solution": puzzle.solution, "solved": bool(puzzle.solved)}
+        if warning:
+            resp["sheet_warning"] = warning
+        return jsonify(resp)
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/answers/expected", methods=["POST"])
+@login_required
+async def set_expected_answers(puzzle_id):
+    """Set how many answers the puzzle expects (mirrors !answers N).
+
+    Body: {"count": 1..50, "guess": bool}.  guess=true records the count as a
+    guess ("?"); meeting a declared count solves, raising it reopens."""
+    body = await request.get_json(silent=True) or {}
+    count = body.get("count")
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 50:
+        return jsonify({"error": "bad_count"}), 400
+    confirmed = not bool(body.get("guess"))
+    by = _display_name(current_user() or {})
+
+    async def write(cog, guild, hunt_obj, puzzle):
+        await cog.service.set_expected_answers(
+            guild, hunt_obj, puzzle, count, confirmed=confirmed, by=by)
+
+    return await _answer_write_route(
+        puzzle_id, "answers_expected", "answers", write,
+        errors=((ValueError, ("bad_count", 400)),))
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/answers/<int:answer_id>", methods=["PATCH"])
+@login_required
+async def edit_puzzle_answer(puzzle_id, answer_id):
+    """Replace one answer's text by id. Body: {"answer": "..."}."""
+    body = await request.get_json(silent=True) or {}
+    text = body.get("answer")
+    text = text.strip() if isinstance(text, str) else ""
+    if not text:
+        return jsonify({"error": "bad_answer"}), 400
+
+    async def write(cog, guild, hunt_obj, puzzle):
+        await cog.service.edit_answer(guild, hunt_obj, puzzle, answer_id, text)
+
+    return await _answer_write_route(
+        puzzle_id, "answer_edit", "change", write,
+        errors=((LookupError, ("answer_not_found", 404)),
+                (ValueError, ("bad_answer", 400))))
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/answers/<int:answer_id>", methods=["DELETE"])
+@login_required
+async def remove_puzzle_answer(puzzle_id, answer_id):
+    """Remove one answer by id. The count never changes, so removing from a
+    solved puzzle reopens it (the response's "solved" says which).
+
+    A take-back that would reopen a solved puzzle needs `confirm_reopen` (JSON
+    body {"confirm_reopen": true} or ?confirm_reopen=1); without it the answer
+    is 409 {"error": "would_reopen", "answer", "have", "expected"} and nothing
+    is written. An unknown answer id skips the check and 404s as before."""
+    body = await request.get_json(silent=True)
+    confirmed = ((isinstance(body, dict) and body.get("confirm_reopen") is True)
+                 or request.args.get("confirm_reopen", "").lower() in ("1", "true"))
+
+    def precheck(puzzle):
+        if confirmed or not would_reopen_on_remove(puzzle):
+            return None
+        text = next((a.answer for a in (puzzle.answers or []) if a.id == answer_id), None)
+        if text is None:
+            return None
+        have = answer_count(puzzle) - 1
+        return jsonify({"error": "would_reopen", "answer": text,
+                        "have": have, "expected": puzzle.expected_answers}), 409
+
+    async def write(cog, guild, hunt_obj, puzzle):
+        await cog.service.remove_answer(guild, hunt_obj, puzzle, answer_id)
+
+    return await _answer_write_route(
+        puzzle_id, "answer_remove", "removed", write,
+        errors=((LookupError, ("answer_not_found", 404)),), precheck=precheck)
 
 
 # --- Link a puzzle (any member of the hunt's guild) ------------------------
@@ -1918,20 +2060,6 @@ async def rename_tag_group(tag_group_id):
     return jsonify({"ok": True})
 
 
-def _group_type_done(tag_group, new_type):
-    """True if *tag_group* is already *new_type* in full: the type matches AND
-    its meta link agrees (a Group has none, every other type has one). A
-    promote that committed the type but died before making the meta is not
-    done, so it can be finished by asking again."""
-    has_target = bool(tag_group.target_puzzle_id)
-    return tag_group.type == new_type and has_target == (new_type != "Group")
-
-
-# How many times a type change re-takes its locks when the group's members
-# changed while it waited, before giving up with 409.
-_TYPE_CHANGE_LOCK_TRIES = 3
-
-
 @actions_bp.route("/tag_groups/<int:tag_group_id>/change-type", methods=["POST"])
 @login_required
 async def change_group_type(tag_group_id):
@@ -1963,7 +2091,7 @@ async def change_group_type(tag_group_id):
         # puzzle-keyed convert routes and the delete/archive edges.
         # convert_tag_group_type -> convert_to_type -> bulk_re_edge mutates every
         # member and now takes no lock of its own, so this is the only acquisition.
-        for _attempt in range(_TYPE_CHANGE_LOCK_TRIES):
+        for _attempt in range(TYPE_CHANGE_LOCK_TRIES):
             held = convert_lock_ids(tag_group=tag_group)
             async with puzzles_lock(held), group_lock(tag_group_id):
                 # Re-read under the locks: a request that waited must act on what
@@ -1972,7 +2100,7 @@ async def change_group_type(tag_group_id):
                 tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
                 if tag_group is None:
                     return jsonify({"error": "round_not_found"}), 404
-                if _group_type_done(tag_group, new_type):
+                if group_type_done(tag_group, new_type):
                     return jsonify({"ok": True, "summary": f"no change (already {new_type})"})
                 # The group gained a meta or a member while this waited: those
                 # aren't held. Let go and take the whole set again (never a

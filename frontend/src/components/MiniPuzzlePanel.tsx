@@ -20,7 +20,7 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
   const createMini = useCreateMini(uid);
   const deleteMini = useDeleteMini(uid);
   const solvePuzzle = useSolvePuzzle(uid);
-  const [solveMini, setSolveMini] = useState<MiniPuzzle | null>(null);
+  const [solveMini, setSolveMini] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MiniPuzzle | null>(null);
 
   function setSolveInput(id: number, val: string) {
@@ -59,7 +59,7 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
                     size="sm"
                     variant="subtle"
                     color="red"
-                    onClick={() => setSolveMini(mini)}
+                    onClick={() => setSolveMini(mini.id)}
                   >
                     <IconX size={14} />
                   </ActionIcon>
@@ -146,7 +146,12 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
           </Button>
         </Group>
       </Stack>
-      <SolveModal puzzle={solveMini} uid={uid} onClose={() => setSolveMini(null)} />
+      <SolveModal
+        puzzle={minis.find((m) => m.id === solveMini) ?? null}
+        uid={uid}
+        onClose={() => setSolveMini(null)}
+        mini
+      />
       <ConfirmModal
         opened={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
