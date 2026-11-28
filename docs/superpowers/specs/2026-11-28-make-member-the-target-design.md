@@ -160,7 +160,7 @@ the refusal, as the convert paths already do.
 
 ## Edges (user-facing)
 
-- **Bang:** `!make_meta [capstone|runaround|meta] [group code]`, run in the chosen puzzle's
+- **Bang:** `!make_target [capstone|runaround|meta] [group code]`, run in the chosen puzzle's
   channel. The group is the puzzle's only host group; if it has several, the group code is
   required and the reply lists the choices. On a swap, a three-button prompt (in the style of
   `!solve`'s cut-short prompt): "Keep <old> as a feeder" / "Remove <old> from the round" /
