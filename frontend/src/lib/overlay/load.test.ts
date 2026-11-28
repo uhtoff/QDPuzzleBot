@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  controlKeyAction, cursorFor, keyScope, modifierAction, movedPastSlop, releaseClick, scaledCtx,
+  controlKeyAction, cursorFor, keyScope, modifierAction, movedPastSlop, releaseClick, releaseSource, scaledCtx,
   strayControlsFocus,
 } from "./load";
 
@@ -211,5 +211,18 @@ describe("shortcuts on a focused control", () => {
     expect(modifierAction(key("z", { metaKey: true }))).toBe("undo");
     expect(modifierAction(key("z"))).toBeNull();
     expect(modifierAction(key("Escape"))).toBeNull();
+  });
+});
+
+describe("releaseSource", () => {
+  it("closes a bitmap and empties a canvas, each its own way", () => {
+    let closed = 0;
+    const bitmap = { width: 800, height: 600, close: () => { closed++; } };
+    const canvas = { width: 800, height: 600 };
+    releaseSource(bitmap as unknown as CanvasImageSource);
+    releaseSource(canvas as unknown as CanvasImageSource);
+    expect(closed).toBe(1);
+    expect(bitmap.width).toBe(800); // a bitmap's size is read-only; close() frees it
+    expect([canvas.width, canvas.height]).toEqual([0, 0]);
   });
 });

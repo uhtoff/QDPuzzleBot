@@ -18,7 +18,8 @@ import { dragLayer, fitView, handleAt, handlePoints, nudge } from "../../lib/ove
 import { pickLayer } from "../../lib/overlay/hitTest";
 import {
   CANVAS_ATTR, checkerPattern, controlKeyAction, CONTROLS_ATTR, cursorFor, fetchBlob, keyScope,
-  loadSource, modifierAction, movedPastSlop, releaseClick, scaledCtx, strayControlsFocus, type KeyScope, type KeyTargetLike,
+  loadSource, modifierAction, movedPastSlop, releaseClick, releaseSource, scaledCtx, strayControlsFocus, type KeyScope,
+  type KeyTargetLike,
   type LoadedSource,
 } from "../../lib/overlay/load";
 import {
@@ -82,6 +83,17 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   viewRef.current = view;
   const imagesRef = useRef(images);
   imagesRef.current = images;
+  // The session's images are kept while it lasts (undo can bring a removed
+  // layer back) and freed when the editor goes away. An image that finishes
+  // loading after that is freed on arrival; see addLoaded.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      for (const source of imagesRef.current.values()) releaseSource(source);
+    };
+  }, []);
   const spaceRef = useRef(false);
   /** Codes of held keys whose repeats make one undo step (arrows, + − [ ]). */
   const heldKeys = useRef(new Set<string>());
@@ -134,6 +146,10 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
 
   /** Store a prepared source and add it to the scene (background if none yet). */
   const addLoaded = useCallback((id: string, label: string, src: LoadedSource) => {
+    if (!alive.current) {
+      releaseSource(src.source);
+      return;
+    }
     const becomesBackground = !hasBackground.current;
     hasBackground.current = true;
     setImages((m) => new Map(m).set(id, src.source));
@@ -175,7 +191,10 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       const results = await Promise.allSettled(
         initial.map(async (im) => loadSource(await fetchBlob(im.url), im.marks)),
       );
-      if (cancelled) return;
+      if (cancelled) {
+        for (const r of results) if (r.status === "fulfilled") releaseSource(r.value.source);
+        return;
+      }
       // Only the initial batch so far: nothing to discard, so the session
       // starts clean (an image pasted or dropped meanwhile keeps it dirty).
       const untouched = counters.current.added === 0;

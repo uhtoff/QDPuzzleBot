@@ -219,6 +219,18 @@ export async function loadSource(
   return { source: canvas, w: lim.w, h: lim.h, reduced: true };
 }
 
+/** Free a stored source's pixels now rather than at the next garbage
+ *  collection: a decoded background near the canvas limit is ~400 MB. A
+ *  bitmap is closed; a canvas (a reduced or flattened image) is emptied. */
+export function releaseSource(source: CanvasImageSource): void {
+  const s = source as { close?: () => void; width?: number; height?: number };
+  if (typeof s.close === "function") s.close();
+  else {
+    s.width = 0;
+    s.height = 0;
+  }
+}
+
 /** Two-tone checkerboard pattern for the underlay. */
 export function checkerPattern(ctx: CanvasRenderingContext2D): CanvasPattern | string {
   const { canvas, ctx: t } = makeCanvas(16, 16);
