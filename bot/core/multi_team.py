@@ -266,11 +266,18 @@ async def set_complete(bot, hunt, complete: bool) -> CompleteOutcome:
         return CompleteOutcome(
             False, f"**{team}** is already complete." if complete
             else f"**{team}** isn't marked complete.")
-    _, finishers = await ensure_channels(role.guild, link["multi_team_id"])
     if not complete:
+        await ensure_channels(role.guild, link["multi_team_id"])
         return CompleteOutcome(True, f":white_check_mark: **{team}** marked not complete.")
-    await finishers.send(f"🏁 **{team}** has finished!",
-                         allowed_mentions=discord.AllowedMentions.none())
+    try:
+        _, finishers = await ensure_channels(role.guild, link["multi_team_id"])
+        await finishers.send(f"🏁 **{team}** has finished!",
+                             allowed_mentions=discord.AllowedMentions.none())
+    except Exception:
+        # Take the finish back, so asking again is a fresh finish that gets
+        # announced, rather than "already complete" with nothing ever posted.
+        MultiTeamDb.set_completed(hunt.id, False)
+        raise
     # Not for an archived hunt: archive-to-hub marks complete after re-homing the
     # hunt, so its channel_id is then its archive channel on the hub.
     if not hunt.archived:
