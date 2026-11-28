@@ -246,7 +246,7 @@ export function drawChrome(
   ctx.restore();
 }
 
-/** Export canvas view: 1 output px = 1 background px, bounds origin at 0,0. */
-export function exportView(bounds: Bounds): ViewTransform {
-  return { scale: 1, offset: { x: -bounds.x, y: -bounds.y } };
+/** Export canvas view: `scale` output px per background px, bounds origin at 0,0. */
+export function exportView(bounds: Bounds, scale = 1): ViewTransform {
+  return { scale, offset: { x: -bounds.x * scale, y: -bounds.y * scale } };
 }

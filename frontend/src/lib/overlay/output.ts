@@ -1,15 +1,34 @@
 /** Export of the overlay scene: size check, PNG render, copy and download. */
 import { drawScene, exportView } from "./draw";
-import { exportBounds, layerBounds, MAX_AREA, MAX_SIDE } from "./geometry";
+import { exportBounds, fitCanvasLimits, layerBounds, MAX_AREA, MAX_SIDE } from "./geometry";
 import type { Bounds, Scene } from "./types";
 
 export type ExportCheck =
-  | { ok: true; bounds: Bounds }
+  | { ok: true; bounds: Bounds; scale: number }
   | { ok: false; message: string };
 
 /** How far a rect extends beyond the background rect (or the origin), any side. */
 function overhang(b: Bounds, w: number, h: number): number {
   return Math.max(-b.x, -b.y, b.x + b.w - w, b.y + b.h - h, 0);
+}
+
+/** The largest export scale: a layer shrunk below 1/4 loses some detail. */
+export const EXPORT_SCALE_MAX = 4;
+
+/**
+ * Output px per background px for an export of `bounds`: enough that the
+ * most-shrunk visible layer keeps one output px per source px (1 / its
+ * smaller scale), capped at EXPORT_SCALE_MAX, then reduced until the scaled
+ * bounds fit the canvas limits. Never below 1 (exportCheck refuses what does
+ * not fit even then).
+ */
+export function exportScale(scene: Scene, bounds: Bounds): number {
+  let s = 1;
+  for (const l of scene.layers) if (l.visible) s = Math.max(s, 1 / Math.min(l.sx, l.sy));
+  s = Math.min(s, EXPORT_SCALE_MAX, MAX_SIDE / bounds.w, MAX_SIDE / bounds.h, Math.sqrt(MAX_AREA / (bounds.w * bounds.h)));
+  // Rounding up to whole pixels can tip an exact fit just over a limit.
+  while (s > 1 && fitCanvasLimits(Math.ceil(bounds.w * s), Math.ceil(bounds.h * s)).reduced) s *= 1 - 1e-9;
+  return Math.max(1, s);
 }
 
 export function exportCheck(scene: Scene): ExportCheck {
@@ -22,7 +41,7 @@ export function exportCheck(scene: Scene): ExportCheck {
     bounds.h <= MAX_SIDE &&
     bounds.w * bounds.h <= MAX_AREA
   ) {
-    return { ok: true, bounds };
+    return { ok: true, bounds, scale: exportScale(scene, bounds) };
   }
   const bg = scene.background;
   const bgW = bg ? bg.w : 0;
@@ -40,19 +59,22 @@ export function exportCheck(scene: Scene): ExportCheck {
   };
 }
 
+/** Render `bounds` at `scale` output px per background px (see exportScale). */
 export function renderExport(
   scene: Scene,
   images: Map<string, CanvasImageSource>,
   bounds: Bounds,
+  scale: number,
 ): Promise<Blob> {
   const canvas = document.createElement("canvas");
-  canvas.width = bounds.w;
-  canvas.height = bounds.h;
+  canvas.width = Math.ceil(bounds.w * scale);
+  canvas.height = Math.ceil(bounds.h * scale);
   const ctx = canvas.getContext("2d");
   if (!ctx) return Promise.reject(new Error("No 2D canvas context"));
-  drawScene(ctx, scene, images, exportView(bounds), {
-    w: bounds.w,
-    h: bounds.h,
+  if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high";
+  drawScene(ctx, scene, images, exportView(bounds, scale), {
+    w: canvas.width,
+    h: canvas.height,
   });
   return new Promise((resolve, reject) =>
     canvas.toBlob(

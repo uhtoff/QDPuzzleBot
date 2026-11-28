@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { copyPng, exportCheck } from "./output";
+import { copyPng, EXPORT_SCALE_MAX, exportCheck, exportScale } from "./output";
 import { exportBounds } from "./geometry";
 import type { Background, Layer, Scene } from "./types";
 
@@ -38,7 +38,12 @@ const bg: Background = {
 describe("exportCheck", () => {
   it("is ok with exportBounds when within limits", () => {
     const scene: Scene = { background: bg, layers: [mk({ cx: 100, cy: 50 })] };
-    expect(exportCheck(scene)).toEqual({ ok: true, bounds: exportBounds(scene) });
+    expect(exportCheck(scene)).toEqual({ ok: true, bounds: exportBounds(scene), scale: 1 });
+  });
+
+  it("carries the export scale of the visible layers", () => {
+    const scene: Scene = { background: bg, layers: [mk({ cx: 100, cy: 50, sx: 0.5, sy: 0.5 })] };
+    expect(exportCheck(scene)).toEqual({ ok: true, bounds: exportBounds(scene), scale: 2 });
   });
 
   it("refuses an oversize export naming the furthest layers only", () => {
@@ -74,6 +79,41 @@ describe("exportCheck", () => {
       ok: false,
       message: "Nothing to save",
     });
+  });
+});
+
+describe("exportScale", () => {
+  const b = { x: 0, y: 0, w: 200, h: 100 };
+  const at = (...layers: Layer[]) => exportScale({ background: bg, layers }, b);
+
+  it("is 1 / the smallest scale of the most-shrunk layer", () => {
+    expect(at(mk({ sx: 0.25, sy: 0.25 }))).toBe(4);
+    expect(at(mk({ sx: 1, sy: 0.5 }), mk({ sx: 0.8, sy: 0.8 }))).toBe(2);
+  });
+
+  it("is capped at EXPORT_SCALE_MAX", () => {
+    expect(EXPORT_SCALE_MAX).toBe(4);
+    expect(at(mk({ sx: 0.5, sy: 0.2 }))).toBe(4); // 5, capped
+  });
+
+  it("is never below 1", () => {
+    expect(at(mk({ sx: 1, sy: 1 }), mk({ sx: 3, sy: 2 }))).toBe(1);
+    expect(at()).toBe(1);
+  });
+
+  it("ignores hidden layers", () => {
+    expect(at(mk({ sx: 1, sy: 1 }), mk({ sx: 0.25, sy: 0.25, visible: false }))).toBe(1);
+  });
+
+  it("is reduced until the scaled bounds fit the canvas limits, never below 1", () => {
+    const scene: Scene = { background: bg, layers: [mk({ sx: 0.25, sy: 0.25 })] };
+    const wide = { x: 0, y: 0, w: 10000, h: 100 };
+    const s = exportScale(scene, wide);
+    expect(s).toBeCloseTo(16384 / 10000, 9);
+    expect(Math.ceil(wide.w * s)).toBeLessThanOrEqual(16384);
+    // By area: 8000×8000 at 4× would be 1024 Mpx; 100 Mpx allows 1.25×.
+    expect(exportScale(scene, { x: 0, y: 0, w: 8000, h: 8000 })).toBeCloseTo(1.25, 9);
+    expect(exportScale(scene, { x: 0, y: 0, w: 16384, h: 100 })).toBe(1);
   });
 });
 

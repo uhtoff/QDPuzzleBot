@@ -278,6 +278,10 @@ describe("drawScene", () => {
     drawScene(e.ctx, scene, images, exportView(bounds), size);
     expect(strip(e.log)).toEqual(strip(s.log));
     expect(s.log.length).toBeGreaterThan(20);
+    // Scaled for sharpness: still the same calls.
+    const k = fakeCtx();
+    drawScene(k.ctx, scene, images, exportView(bounds, 2), size);
+    expect(strip(k.log)).toEqual(strip(s.log));
     // ...and the setTransform args do differ, so the strip is doing work.
     expect(e.log.filter((r) => r.op === "setTransform")[1].args).not.toEqual(
       s.log.filter((r) => r.op === "setTransform")[1].args,
@@ -291,6 +295,15 @@ describe("exportView", () => {
       scale: 1,
       offset: { x: 12, y: -7 },
     });
+  });
+
+  it("at scale k, maps the bounds origin to 0,0 and one bg px to k output px", () => {
+    const b = { x: -12, y: 7, w: 50, h: 50 };
+    const v = exportView(b, 2);
+    expect(v.scale).toBe(2);
+    const out = (p: { x: number; y: number }) => ({ x: p.x * v.scale + v.offset.x, y: p.y * v.scale + v.offset.y });
+    expect(out({ x: b.x, y: b.y })).toEqual({ x: 0, y: 0 });
+    expect(out({ x: b.x + 1, y: b.y + 3 })).toEqual({ x: 2, y: 6 });
   });
 });
 
