@@ -327,7 +327,7 @@ Behaviour (spec sections "Selecting and handles", "Keyboard", "View", "Paste han
 **Files:** Create `OverlayLayerList.tsx`, `OverlayLayerPanel.tsx` in `frontend/src/components/overlay/`.
 
 **Interfaces — Consumes:** `OverlayState`, `OverlayAction`, the images map.
-- List: top of list = top of stack; dnd-kit sortable (pattern as in `PuzzleImages.tsx`) dispatching `reorder`; eye toggles `toggleVisible`, Alt+click on an eye dispatches `solo` (tooltip "Alt+click: show only this"); click selects; background row last, marked, not draggable, with its own opacity + visibility.
+- List: top of list = top of stack; dnd-kit sortable (pattern as in `PuzzleImages.tsx`) dispatching `reorder`; eye toggles `toggleVisible`, Shift+click (Alt+click also works) on an eye dispatches `solo` (tooltip "Shift+click: show only this"); click selects; background row last, marked, not draggable, with its own opacity + visibility.
 - Panel (selected layer): opacity slider 0–100 with number; `SegmentedControl` for blend (labels from Global Constraints); `NumberInput`s for X, Y, width %, height %, rotation, with a lock (default on) tying width/height %; buttons Flip horizontal, Crop / Reset crop, Reset transform, Use as background, Copy size, Paste size (disabled when nothing copied), Delete. Numeric edits dispatch inside a gesture so each field change is one undo step.
 - Crop mode (`cropMode` true): editor draws the layer unrotated with the uncropped image dimmed and the crop rect bright, edge/corner drags adjust it; Enter or the button applies (`setCrop`), Esc cancels. Implement crop-mode pointer handling in `OverlayEditor.tsx` as part of this task.
 

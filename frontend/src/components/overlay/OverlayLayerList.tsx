@@ -1,5 +1,5 @@
 /** The overlay's layer list: top of the list = top of the stack, drag to
- *  reorder, eye to hide (Alt+click: solo), click to select. The background
+ *  reorder, eye to hide (Shift+click or Alt+click: solo), click to select. The background
  *  sits last, marked, not draggable, with its own visibility and opacity. */
 import { DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -55,7 +55,7 @@ function EyeButton({
   visible, onToggle, onSolo,
 }: { visible: boolean; onToggle: () => void; onSolo: () => void }) {
   return (
-    <Tooltip label="Alt+click: show only this" openDelay={500}>
+    <Tooltip label="Shift+click: show only this" openDelay={500}>
       <ActionIcon
         variant="subtle"
         color={visible ? "gray" : "red"}
@@ -64,7 +64,8 @@ function EyeButton({
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation();
-          if (e.altKey) onSolo();
+          // Shift, as Windows window tools can take Alt+click; Alt still works.
+          if (e.shiftKey || e.altKey) onSolo();
           else onToggle();
         }}
       >
