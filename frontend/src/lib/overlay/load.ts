@@ -1,38 +1,34 @@
-/** Loading images into the overlay editor: source preparation (mark-up
- *  flatten, canvas-limit reduction), alpha maps for click-through picking, and
- *  a context wrapper for drawing at devicePixelRatio. The pure parts at the
+/** Loading images into the overlay editor and wiring its input: source
+ *  preparation (mark-up flatten, canvas-limit reduction), a context wrapper
+ *  for drawing at devicePixelRatio, click and key rules. The pure parts at the
  *  top are unit-tested; the DOM parts at the bottom are not. */
 import type { MediaMark } from "../../types";
+import type { Point } from "../canvasMath";
 import { flattenMarkup } from "../markupSnapshot";
 import { fitCanvasLimits } from "./geometry";
 
-/** Longest side of an alpha map; picking needs only coarse resolution. */
-export const ALPHA_MAP_MAX = 1024;
+/** How far (screen px) a press may wander and still be a click. */
+export const CLICK_SLOP = 3;
 
-/** A downsampled alpha channel of a source image of size srcW × srcH. */
-export type AlphaMap = { w: number; h: number; srcW: number; srcH: number; data: Uint8Array };
-
-/** Map size for a source: longest side at most `max`, never enlarged, ≥ 1. */
-export function alphaMapSize(srcW: number, srcH: number, max = ALPHA_MAP_MAX): { w: number; h: number } {
-  const k = Math.min(1, max / Math.max(srcW, srcH));
-  return { w: Math.max(1, Math.round(srcW * k)), h: Math.max(1, Math.round(srcH * k)) };
+/** Whether the pointer at `p` has moved beyond CLICK_SLOP from where it went down. */
+export function movedPastSlop(down: Point, p: Point): boolean {
+  return Math.hypot(p.x - down.x, p.y - down.y) > CLICK_SLOP;
 }
 
-/** The alpha bytes of an RGBA buffer (as from getImageData). */
-export function alphaFromRgba(rgba: ArrayLike<number>, w: number, h: number): Uint8Array {
-  const out = new Uint8Array(w * h);
-  for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4 + 3];
-  return out;
-}
-
-/** Alpha (0–255) at unflipped source pixel (x, y), sampled proportionally.
- *  0 outside [0, srcW) × [0, srcH): pickLayer's containment is inclusive at
- *  the far edge, so x === srcW must not read a pixel. */
-export function sampleAlpha(map: AlphaMap, x: number, y: number): number {
-  if (!(x >= 0 && y >= 0 && x < map.srcW && y < map.srcH)) return 0;
-  const mx = Math.min(map.w - 1, Math.floor((x / map.srcW) * map.w));
-  const my = Math.min(map.h - 1, Math.floor((y / map.srcH) * map.h));
-  return map.data[my * map.w + mx];
+/**
+ * Classify a release. `moved`: the press went past CLICK_SLOP at some point
+ * (a drag), which breaks the click chain. Otherwise it is a click, and a
+ * "repeat" when the previous click ended within CLICK_SLOP of this one, with
+ * no drag between. `last` is the chain to pass to the next release.
+ */
+export function releaseClick(
+  last: Point | null,
+  up: Point,
+  moved: boolean,
+): { kind: "drag" | "click" | "repeat"; last: Point | null } {
+  if (moved) return { kind: "drag", last: null };
+  const repeat = last !== null && !movedPastSlop(last, up);
+  return { kind: repeat ? "repeat" : "click", last: up };
 }
 
 /**
@@ -199,15 +195,6 @@ export async function loadSource(
   ctx.drawImage(bitmap, 0, 0, lim.w, lim.h);
   bitmap.close();
   return { source: canvas, w: lim.w, h: lim.h, reduced: true };
-}
-
-/** Build the alpha map for a stored source of size srcW × srcH. */
-export function buildAlphaMap(source: CanvasImageSource, srcW: number, srcH: number): AlphaMap {
-  const { w, h } = alphaMapSize(srcW, srcH);
-  const { ctx } = makeCanvas(w, h);
-  ctx.drawImage(source, 0, 0, w, h);
-  const data = alphaFromRgba(ctx.getImageData(0, 0, w, h).data, w, h);
-  return { w, h, srcW, srcH, data };
 }
 
 /** Two-tone checkerboard pattern for the underlay. */

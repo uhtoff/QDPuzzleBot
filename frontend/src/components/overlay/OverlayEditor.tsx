@@ -17,9 +17,9 @@ import { drawChrome, drawScene, drawUnderlay } from "../../lib/overlay/draw";
 import { dragLayer, fitView, handleAt, handlePoints, nudge } from "../../lib/overlay/geometry";
 import { pickLayer } from "../../lib/overlay/hitTest";
 import {
-  buildAlphaMap, CANVAS_ATTR, checkerPattern, controlKeyAction, CONTROLS_ATTR, cursorFor, fetchBlob,
-  keyScope, loadSource, modifierAction, sampleAlpha, scaledCtx, type AlphaMap, type KeyScope,
-  type KeyTargetLike, type LoadedSource,
+  CANVAS_ATTR, checkerPattern, controlKeyAction, CONTROLS_ATTR, cursorFor, fetchBlob, keyScope,
+  loadSource, modifierAction, movedPastSlop, releaseClick, scaledCtx, type KeyScope, type KeyTargetLike,
+  type LoadedSource,
 } from "../../lib/overlay/load";
 import {
   applyCropActions, initialOverlayState, overlayReducer, type OverlayAction, type OverlayState,
@@ -41,9 +41,17 @@ type Props = {
   ) => ReactNode;
 };
 
+/** A press that may still turn out to be a click: where it went down (screen
+ *  px) and whether it has since moved past the click slop. */
+type Click = { down: Point; moved: boolean };
+
 type Drag =
   | { kind: "pan"; pointerId: number; from: Point; start: ViewTransform }
-  | { kind: "layer"; pointerId: number; id: string; handle: Handle; start: Layer; from: Point }
+  /** `click` is set for a body drag of the selected layer, which only starts
+   *  moving it once the press leaves the click slop. */
+  | { kind: "layer"; pointerId: number; id: string; handle: Handle; start: Layer; from: Point; click: Click | null }
+  /** A press off the selected layer: selects on release if it was a click. */
+  | { kind: "press"; pointerId: number; click: Click }
   /** `from` is in the layer's source px (crop-mode frame). */
   | { kind: "crop"; pointerId: number; layer: Layer; handle: CropHandle; start: Crop; from: Point };
 
@@ -87,8 +95,9 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   const chromeRef = useRef<HTMLCanvasElement>(null);
   const checker = useRef<CanvasPattern | string | null>(null);
 
-  const alphaMaps = useRef(new Map<string, AlphaMap>());
   const drag = useRef<Drag | null>(null);
+  /** Where the last click ended (screen px); null after a drag. */
+  const lastClick = useRef<Point | null>(null);
   const hasBackground = useRef(false);
   const bgCentre = useRef<Point>({ x: 0, y: 0 });
   const fittedFor = useRef<string | null>(null);
@@ -124,11 +133,6 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   const addLoaded = useCallback((id: string, label: string, src: LoadedSource) => {
     const becomesBackground = !hasBackground.current;
     hasBackground.current = true;
-    try {
-      alphaMaps.current.set(id, buildAlphaMap(src.source, src.w, src.h));
-    } catch {
-      // No alpha map (no canvas): the layer is then picked by its rectangle.
-    }
     setImages((m) => new Map(m).set(id, src.source));
     let at: Point;
     if (becomesBackground) {
@@ -246,11 +250,6 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   }, [containerEl]);
 
   // ---- pointer ----
-  const alphaAt = useCallback((id: string, x: number, y: number) => {
-    const m = alphaMaps.current.get(id);
-    return m ? sampleAlpha(m, x, y) : 255;
-  }, []);
-
   const localPoint = (e: React.PointerEvent): Point => {
     const r = containerRef.current?.getBoundingClientRect();
     return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
@@ -301,6 +300,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     const p = localPoint(e);
     if (e.button === 1 || (e.button === 0 && spaceRef.current)) {
       e.preventDefault();
+      lastClick.current = null;
       drag.current = { kind: "pan", pointerId: e.pointerId, from: p, start: viewRef.current };
       e.currentTarget.setPointerCapture?.(e.pointerId);
       setPanning(true);
@@ -310,6 +310,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     const s = stateRef.current;
     const v = viewRef.current;
     if (s.cropMode) {
+      lastClick.current = null;
       // Only the crop rect takes input; clicks elsewhere do nothing.
       const ct = cropTarget(s);
       const handle = ct ? cropHandleAt(ct.layer, ct.draft, v, p) : null;
@@ -321,20 +322,21 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       e.currentTarget.setPointerCapture?.(e.pointerId);
       return;
     }
+    // A handle of the selected layer wins; inside its box, a press drags it
+    // once it moves. Which layer a press selects is decided on release, and
+    // only for a click (see onPointerUp).
     const sel = s.scene.layers.find((l) => l.id === s.selectedId && l.visible);
-    let id: string | null = null;
-    let handle: Handle | null = sel ? handleAt(sel, v, p) : null;
+    const handle = sel ? handleAt(sel, v, p) : null;
+    const from = toBg(p, v);
     if (sel && handle) {
-      id = sel.id;
+      const click = handle === "body" ? { down: p, moved: false } : null;
+      if (!click) lastClick.current = null;
+      dispatch({ type: "beginGesture" });
+      drag.current = { kind: "layer", pointerId: e.pointerId, id: sel.id, handle, start: sel, from, click };
     } else {
-      id = pickLayer(s.scene.layers, toBg(p, v), alphaAt);
-      handle = id ? "body" : null;
+      if (s.selectedId && !pickLayer(s.scene.layers, from, {})) dispatch({ type: "select", id: null });
+      drag.current = { kind: "press", pointerId: e.pointerId, click: { down: p, moved: false } };
     }
-    if (id !== s.selectedId) dispatch({ type: "select", id });
-    const start = s.scene.layers.find((l) => l.id === id);
-    if (!start || !handle) return;
-    dispatch({ type: "beginGesture" });
-    drag.current = { kind: "layer", pointerId: e.pointerId, id: start.id, handle, start, from: toBg(p, v) };
     e.currentTarget.setPointerCapture?.(e.pointerId);
   };
 
@@ -343,6 +345,12 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     const p = localPoint(e);
     if (!d) return hoverCursor(p);
     if (d.pointerId !== e.pointerId) return;
+    const click = d.kind === "press" || d.kind === "layer" ? d.click : null;
+    if (click) {
+      if (!click.moved && movedPastSlop(click.down, p)) click.moved = true;
+      // A press off the selected layer never drags; a body drag waits for the slop.
+      if (d.kind === "press" || !click.moved) return;
+    }
     if (d.kind === "pan") {
       setView({
         scale: d.start.scale,
@@ -352,7 +360,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       const to = bgToCropSource(d.layer, toBg(p, viewRef.current));
       const crop = dragCrop(d.start, d.handle, d.from, to, d.layer.srcW, d.layer.srcH);
       dispatch({ type: "setCropDraft", crop });
-    } else {
+    } else if (d.kind === "layer") {
       const next = dragLayer(d.start, d.handle, d.from, toBg(p, viewRef.current), { shift: e.shiftKey });
       dispatch({ type: "updateLayer", id: d.id, patch: next });
     }
@@ -364,7 +372,22 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     if (d.kind === "layer") dispatch({ type: "endGesture" });
     drag.current = null;
     setPanning(false);
-    hoverCursor(localPoint(e));
+    const p = localPoint(e);
+    const click = d.kind === "press" || d.kind === "layer" ? d.click : null;
+    if (click) {
+      // A cancelled press counts as a drag: it breaks the chain and selects nothing.
+      const moved = e.type === "pointercancel" || click.moved || movedPastSlop(click.down, p);
+      const r = releaseClick(lastClick.current, p, moved);
+      lastClick.current = r.last;
+      if (r.kind !== "drag") {
+        // Click: the topmost box under the pointer; click again on the same
+        // spot: the next one down. Selection only — never an undo step.
+        const s = stateRef.current;
+        const id = pickLayer(s.scene.layers, toBg(p, viewRef.current), r.kind === "repeat" ? { after: s.selectedId } : {});
+        if (id !== s.selectedId) dispatch({ type: "select", id });
+      }
+    }
+    hoverCursor(p);
   };
 
   // ---- drop ----

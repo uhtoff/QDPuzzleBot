@@ -1,41 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
-  alphaFromRgba, alphaMapSize, controlKeyAction, cursorFor, keyScope, modifierAction, sampleAlpha, scaledCtx, type AlphaMap,
+  controlKeyAction, cursorFor, keyScope, modifierAction, movedPastSlop, releaseClick, scaledCtx,
 } from "./load";
 
-describe("alphaMapSize", () => {
-  it("caps the longest side and keeps the aspect", () => {
-    expect(alphaMapSize(4000, 2000)).toEqual({ w: 1024, h: 512 });
-    expect(alphaMapSize(1000, 3000)).toEqual({ w: 341, h: 1024 });
+describe("click chain", () => {
+  const at = (x: number, y: number) => ({ x, y });
+  it("movedPastSlop is true only beyond 3 screen px", () => {
+    expect(movedPastSlop(at(10, 10), at(13, 10))).toBe(false);
+    expect(movedPastSlop(at(10, 10), at(12, 12))).toBe(false); // 2.83
+    expect(movedPastSlop(at(10, 10), at(13, 11))).toBe(true); // 3.16
   });
-  it("never enlarges and never goes below 1", () => {
-    expect(alphaMapSize(300, 200)).toEqual({ w: 300, h: 200 });
-    expect(alphaMapSize(100000, 1)).toEqual({ w: 1024, h: 1 });
+  it("a click on the same spot (within 3 px) as the last click is a repeat", () => {
+    const first = releaseClick(null, at(50, 50), false);
+    expect(first).toEqual({ kind: "click", last: at(50, 50) });
+    const second = releaseClick(first.last, at(52, 51), false);
+    expect(second).toEqual({ kind: "repeat", last: at(52, 51) });
   });
-});
-
-describe("alphaFromRgba", () => {
-  it("takes every fourth byte in pixel order", () => {
-    const rgba = [1, 2, 3, 10, 4, 5, 6, 20, 7, 8, 9, 30];
-    expect(Array.from(alphaFromRgba(rgba, 3, 1))).toEqual([10, 20, 30]);
+  it("a click more than 3 px from the last click starts over", () => {
+    expect(releaseClick(at(50, 50), at(54, 50), false)).toEqual({ kind: "click", last: at(54, 50) });
   });
-});
-
-describe("sampleAlpha", () => {
-  // 2×2 map of a 200×100 source: quadrants 1 2 / 3 4.
-  const map: AlphaMap = { w: 2, h: 2, srcW: 200, srcH: 100, data: new Uint8Array([1, 2, 3, 4]) };
-  it("maps source px proportionally onto the map", () => {
-    expect(sampleAlpha(map, 0, 0)).toBe(1);
-    expect(sampleAlpha(map, 150, 10)).toBe(2);
-    expect(sampleAlpha(map, 10, 60)).toBe(3);
-    expect(sampleAlpha(map, 199.9, 99.9)).toBe(4);
-  });
-  it("is 0 outside [0, srcW) × [0, srcH), including the far edge", () => {
-    expect(sampleAlpha(map, 200, 50)).toBe(0);
-    expect(sampleAlpha(map, 50, 100)).toBe(0);
-    expect(sampleAlpha(map, -0.1, 50)).toBe(0);
-    expect(sampleAlpha(map, 50, -1)).toBe(0);
-    expect(sampleAlpha(map, NaN, 50)).toBe(0);
+  it("a drag is not a click and breaks the chain", () => {
+    const dragged = releaseClick(at(50, 50), at(50, 50), true);
+    expect(dragged).toEqual({ kind: "drag", last: null });
+    expect(releaseClick(dragged.last, at(50, 50), false).kind).toBe("click");
   });
 });
 
