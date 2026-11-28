@@ -3705,7 +3705,7 @@ async def update_mark(media_id, mark_id):
     try:
         mark = markup_service.update_mark(
             mark_id=mark_id, media_id=media_id,
-            style=body.get("style"), text=body.get("text"))
+            style=body.get("style"), text=body.get("text"), points=body.get("points"))
     except markup_service.MarkNotFound as exc:
         return jsonify({"error": str(exc)}), 404
     except MarkupRejected as exc:

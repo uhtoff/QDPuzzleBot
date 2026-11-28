@@ -7,9 +7,10 @@ with anything else.
 
 Lock-free by the bot/core convention: callers lock.
 """
+import json
 import logging
 
-from bot.core.markup_shape import parse_mark, parse_style
+from bot.core.markup_shape import TEXT, MarkupRejected, parse_mark, parse_style
 from bot.store import MediaMarkupJsonDb
 
 logger = logging.getLogger(__name__)
@@ -45,17 +46,27 @@ def _owned(mark_id: int, media_id: int):
     return existing
 
 
-def update_mark(mark_id: int, media_id: int, style, text=None):
-    """Restyle a mark, and retext it when `text` is given.
+def update_mark(mark_id: int, media_id: int, style=None, text=None, points=None):
+    """Restyle, retext and/or move a mark; for each, None means "unchanged".
 
-    Geometry is never updated: a redrawn stroke is a new mark. A None `text`
-    means "unchanged" rather than "empty" — reading it as empty would wipe a
-    text box every time someone changed its colour.
+    A None `text` must not read as empty: that would wipe a text box every time
+    someone changed its colour. New `points` (a move) are validated by the same
+    rules as a new mark of the mark's own kind, so a move can't leave the
+    margin or turn a one-point text mark into a stroke; a text mark keeps its
+    size and text.
     """
     existing = _owned(mark_id, media_id)
-    MediaMarkupJsonDb.update(
-        mark_id, style=parse_style(style),
-        text=existing.text if text is None else text.strip()[:500])
+    new_style = existing.style if style is None else parse_style(style)
+    new_text = existing.text if text is None else text.strip()[:500]
+    if existing.kind == TEXT and not new_text:
+        raise MarkupRejected("A text box needs some text.")
+    shape = None
+    if points is not None:
+        old = json.loads(existing.shape) if existing.shape else {}
+        _kind, shape, _text = parse_mark({
+            "kind": existing.kind, "points": points,
+            "size": old.get("size"), "text": new_text})
+    MediaMarkupJsonDb.update(mark_id, style=new_style, text=new_text, shape=shape)
     return MediaMarkupJsonDb.get_by_id(mark_id)
 
 

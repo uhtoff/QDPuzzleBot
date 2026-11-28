@@ -1863,13 +1863,18 @@ class MySQLMediaMarkupDb(_MySQLBaseDb):
             " ORDER BY created_at, id", (media_id,))
         return [MediaMarkupData.import_dict(r) for r in rows]
 
-    def update(self, mark_id: int, style: str, text) -> None:
-        """Only style and text are editable. Geometry is not: a redrawn stroke
-        is a new mark, and allowing a shape rewrite would mean re-validating a
-        kind the row already committed to."""
-        self._exec(
-            "UPDATE media_markup SET style = %s, text = %s WHERE id = %s",
-            (style, text, mark_id))
+    def update(self, mark_id: int, style: str, text, shape=None) -> None:
+        """Set a mark's style and text, and its geometry when `shape` is given
+        (a move). The kind never changes; markup.update_mark re-validates the
+        shape against it."""
+        if shape is None:
+            self._exec(
+                "UPDATE media_markup SET style = %s, text = %s WHERE id = %s",
+                (style, text, mark_id))
+        else:
+            self._exec(
+                "UPDATE media_markup SET style = %s, text = %s, shape = %s WHERE id = %s",
+                (style, text, shape, mark_id))
 
 
 class MySQLGuildSettingsDb():

@@ -85,3 +85,59 @@ def test_deleting_a_mark_from_another_image_is_refused(db):
     with pytest.raises(markup.MarkNotFound):
         markup.delete_mark(mark_id=9, media_id=7)
     db.delete.assert_not_called()
+
+
+# --- moving a mark, and editing its text ---
+
+def test_moving_a_mark_stores_its_new_points_and_keeps_its_style(db):
+    markup.update_mark(mark_id=9, media_id=7, points=[[0.2, 0.3], [0.4, 0.5]])
+    kwargs = db.update.call_args.kwargs
+    assert json.loads(kwargs["shape"])["points"] == [[0.2, 0.3], [0.4, 0.5]]
+    assert kwargs["style"] == db.get_by_id.return_value.style       # unchanged, not re-sent
+
+
+def test_moving_a_text_mark_keeps_its_size_and_text(db):
+    existing = _mark(kind="text")
+    existing.shape = json.dumps({"points": [[0.1, 0.1]], "size": 0.05})
+    existing.text = "ROT13"
+    db.get_by_id.return_value = existing
+    markup.update_mark(mark_id=9, media_id=7, points=[[0.6, 0.7]])
+    kwargs = db.update.call_args.kwargs
+    assert json.loads(kwargs["shape"]) == {"points": [[0.6, 0.7]], "size": 0.05}
+    assert kwargs["text"] == "ROT13"
+
+
+def test_a_move_off_the_margin_is_refused(db):
+    with pytest.raises(MarkupRejected):
+        markup.update_mark(mark_id=9, media_id=7, points=[[0.2, 0.3], [9, 9]])
+    db.update.assert_not_called()
+
+
+def test_a_move_cannot_change_a_marks_kind_of_shape(db):
+    """A pen mark keeps two-or-more points; a text mark exactly one."""
+    existing = _mark(kind="text")
+    existing.shape = json.dumps({"points": [[0.1, 0.1]], "size": 0.05})
+    existing.text = "x"
+    db.get_by_id.return_value = existing
+    with pytest.raises(MarkupRejected):
+        markup.update_mark(mark_id=9, media_id=7, points=[[0.1, 0.1], [0.2, 0.2]])
+
+
+def test_no_style_and_no_points_changes_only_the_text(db):
+    existing = _mark(kind="text")
+    existing.shape = json.dumps({"points": [[0.1, 0.1]], "size": 0.05})
+    existing.text = "old"
+    db.get_by_id.return_value = existing
+    markup.update_mark(mark_id=9, media_id=7, text=" new ")
+    kwargs = db.update.call_args.kwargs
+    assert (kwargs["text"], kwargs["style"], kwargs["shape"]) == ("new", existing.style, None)
+
+
+def test_a_text_mark_cannot_be_emptied(db):
+    existing = _mark(kind="text")
+    existing.shape = json.dumps({"points": [[0.1, 0.1]], "size": 0.05})
+    existing.text = "old"
+    db.get_by_id.return_value = existing
+    with pytest.raises(MarkupRejected):
+        markup.update_mark(mark_id=9, media_id=7, text="   ")
+    db.update.assert_not_called()

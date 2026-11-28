@@ -199,3 +199,13 @@ async def test_a_refused_update_is_not_audited(web):
         resp = await client.patch("/api/media/7/markup/9", json={"text": "x"})
     assert resp.status_code == 404
     audit.assert_not_awaited()
+
+
+async def test_moving_a_mark_passes_its_new_points_through(web):
+    app, service, *_rest, pub = web
+    resp = await app.test_client().patch("/api/media/7/markup/9",
+                                         json={"points": [[0.2, 0.3], [0.4, 0.5]]})
+    assert resp.status_code == 200
+    kw = service.update_mark.call_args.kwargs
+    assert (kw["points"], kw["style"], kw["text"]) == ([[0.2, 0.3], [0.4, 0.5]], None, None)
+    pub.assert_called_once()
