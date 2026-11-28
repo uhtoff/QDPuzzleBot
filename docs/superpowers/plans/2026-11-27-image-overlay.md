@@ -360,3 +360,56 @@ Behaviour (spec sections "Selecting and handles", "Keyboard", "View", "Paste han
 
 - Spec coverage: shared mark-up flatten (T0), flattened on load (T7); entry point, picker + "Include mark-up" (T9); background fixed + reduction (T1, T7); frame (T1 `fitView`, T4 underlay); grow-to-fit + limits (T1, T6); layers' properties and placement (T1, T5); handles + Shift snap (T2, T7); alpha click-through (T3, T7); keyboard + view (T7); side panel, copy/paste size, list, crop (T8); paste capture (T7, checked T9); output buttons, close confirm, archived hidden (T9); promote (T2, T8).
 - Left to the builder per spec: handle visuals, panel layout, alpha-map resolution, multi-select vs copy/paste size (copy/paste chosen here).
+
+
+---
+
+## Follow-up A — user testing, 2026-11-28
+
+Spec amended (sections "Selecting and handles", "Match size", "Output"). Three changes, one commit each.
+
+### Task A1: Paste size matches width, evenly
+
+**Files:** `frontend/src/lib/overlay/state.ts`, `state.test.ts`, and any caller reading `copiedSize`
+(`OverlayLayerPanel.tsx`).
+- `copiedSize` becomes `{ w: number }` — the copied layer's `crop.w * sx` in background px.
+- `pasteSize` on the selected layer: `k = copied.w / l.crop.w`; set `sx = sy = k` (floor 0.01 as dragLayer). One undo entry.
+- Tests: A src 100×100 at sx 0.5 (w 50); B src 400×300 at sx 1, sy 2 → paste → B sx = sy = 0.125 (width 50).
+  A cropped to w 60 at sx 2 → copied w 120. Paste with nothing copied / nothing selected → no-op.
+- **Commit** — `fix(overlay): paste size matches the copied width, scaled evenly`
+
+### Task A2: Click picks the box; click again to go deeper
+
+**Files:** `frontend/src/lib/overlay/hitTest.ts`, `hitTest.test.ts`, `OverlayEditor.tsx`, `load.ts` (+ test).
+- `pickLayer(layers, p, opts: { after?: string | null }): string | null` — visible layers whose
+  box contains `p` (via `bgToLayer`, inclusive), ordered top → bottom. No `after` (or `after`
+  not among them) → the first. With `after` among them → the one below it, wrapping to the
+  first. No alpha sampling: delete `ALPHA_HIT`, the `alphaAt` parameter, and the alpha-map
+  code in `load.ts`/`OverlayEditor.tsx` (`alphaMapSize`, `sampleAlpha`, `buildAlphaMap`,
+  `AlphaMap`, the `alphaMaps` ref) together with their tests — they have no other users.
+- Editor pointer flow: on pointerdown, a non-body handle of the selected layer still wins.
+  Otherwise remember the down point; if the press is inside the selected layer's box, start a
+  body drag of it as now. On pointerup with **no movement** (≤ 3 screen px from the down point):
+  if the previous click also ended without movement within 3 screen px of this one, select
+  `pickLayer(layers, p, { after: selectedId })` (deeper); otherwise select
+  `pickLayer(layers, p, {})` (topmost). A press that hits no box deselects (as now). A drag
+  resets the click chain. Selection changes by click do not touch undo history.
+- Tests (pure): two overlapping layers A (bottom) and B (top) covering p → B; `after: B` → A;
+  `after: A` → B (wraps); B hidden → A; p outside both → null; a rotated layer whose rect
+  contains p but whose axis-aligned bounds test would differ (pin the rotated containment).
+  Put the "is this a repeat click" decision in a pure helper in `load.ts` with tests
+  (same spot within 3 px and no drag → true; moved > 3 px → false; a drag between → false).
+- **Commit** — `fix(overlay): a click picks the layer's box; clicking again goes deeper`
+
+### Task A3: Export at the layers' sharpness
+
+**Files:** `frontend/src/lib/overlay/output.ts`, `output.test.ts`, `draw.ts` (`exportView`), `draw.test.ts`, `overlayExport.ts`.
+- `exportScale(scene, bounds): number` — `s = max(1, max over visible layers of 1/min(sx, sy))`, capped at `EXPORT_SCALE_MAX = 4`;
+  then while `fitCanvasLimits(ceil(bounds.w*s), ceil(bounds.h*s)).reduced` and `s > 1`, reduce `s`
+  to the largest value that fits (compute directly: `s = min(s, MAX_SIDE/bounds.w, MAX_SIDE/bounds.h, sqrt(MAX_AREA/(bounds.w*bounds.h)))`, floor at 1).
+- `exportCheck` returns `{ ok: true; bounds; scale }`; the refusal message still uses the scale-1 size and only fires when scale 1 does not fit.
+- `exportView(bounds, scale = 1)` → `{ scale, offset: { x: -bounds.x*scale, y: -bounds.y*scale } }`; `renderExport(scene, images, bounds, scale)` sizes the canvas `ceil(bounds.w*scale) × ceil(bounds.h*scale)`, sets `imageSmoothingQuality = "high"` where available, and calls the same `drawScene` (Review Focus #1 still holds: identical call sequences apart from setTransform).
+- Tests: a layer at sx 0.25 → scale 4; at sx 0.5, sy 0.2 → 4 (capped from 5); all layers sx ≥ 1 → 1; hidden layer ignored; bounds 10000 wide with a 0.25 layer → scale 1.6384 (16384/10000); exportView with scale 2 maps bg (bounds.x, bounds.y) → (0,0) and (bounds.x+1, …) → (2, …).
+- **Commit** — `feat(overlay): export at the layers' own sharpness, up to 4×`
+
+Verification for all three: full vitest + `npm run build`. Manual (user): the three checks re-run on the test site.

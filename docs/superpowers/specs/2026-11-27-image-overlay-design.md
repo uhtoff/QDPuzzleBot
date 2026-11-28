@@ -156,9 +156,13 @@ what keeps a sticker's centre crosshair on its town while you rotate or resize i
 
 ### Selecting and handles
 
-- Click selects the topmost visible layer whose **non-transparent** pixel is under the
-  pointer, so clicking through a sticker's transparent corner reaches the one below.
-  Clicking the background or empty space deselects. A layer can also be selected in the
+- Click selects the topmost visible layer whose **box** (rotated, cropped rectangle) is
+  under the pointer — transparent pixels count as part of the layer. **Clicking again on
+  the same spot** (no drag in between) selects the **next layer down** whose box is under
+  the pointer, wrapping back to the top, so buried layers stay reachable. Pressing on the
+  selected layer and dragging still moves it. Clicking the background or empty space
+  deselects. *(User, 2026-11-28 — supersedes alpha-aware click-through, which made
+  line-art stickers with transparent middles unclickable.)* A layer can also be selected in the
   layer list; Tab / Shift+Tab cycle selection.
 - The selected layer shows a box with:
   - **Corner handles** — uniform scale about the centre.
@@ -206,8 +210,11 @@ in, which is what precision needs.
 - Buttons: Flip horizontal, Crop, Reset transform, Use as background, **Match size to
   selected** (see below), Delete.
 
-**Match size**: with a layer selected, "Copy size" remembers its scaleX/scaleY; "Paste
-size" applies them to the selected layer. That is how all the map stickers get one scale.
+**Match size**: with a layer selected, "Copy size" remembers its **on-screen width** (its
+cropped width × scaleX, in background pixels); "Paste size" scales the selected layer
+**evenly** (scaleX = scaleY) so its cropped width matches — a circle stays a circle, and
+stickers cut from different-sized screenshots come out the same size. *(User, 2026-11-28 —
+supersedes copying scaleX/scaleY, which gave different sizes for different source sizes.)* That is how all the map stickers get one scale.
 (Builder may instead do multi-select with "apply to all selected"; the requirement is
 sizing many layers identically in a few clicks.)
 
@@ -243,7 +250,14 @@ If the grown bounds exceed the canvas limits above (16384 px a side or 100 Mpx),
 Save / Download refuse with a message naming the layer(s) furthest out, rather than
 shrinking the result.
 
-- **Copy** renders those bounds at background scale and writes a PNG to the clipboard
+- **Export scale** *(user, 2026-11-28)*: the result is rendered at scale
+  `s = max(1, max over visible layers of 1 / min(scaleX, scaleY))`, capped at **4**, then
+  reduced (never below 1) until `bounds × s` fits the canvas limits — so the most-shrunk
+  layer keeps its full detail and the background is upscaled to match. At `s = 1` this is
+  the old "one output pixel = one background pixel". The limit refusal above applies only
+  when even `s = 1` does not fit. The dashed outline still shows the bounds in background
+  pixels.
+- **Copy** renders those bounds at the export scale and writes a PNG to the clipboard
   (`navigator.clipboard.write` with a `ClipboardItem`). If the browser refuses, fall back
   to a download and say so.
 - **Save to puzzle** renders the same PNG, uploads it as `overlay.png` via
