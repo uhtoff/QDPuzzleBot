@@ -38,12 +38,18 @@ function OverlayToolbar({ state, dispatch, images, puzzleId, uid }: {
   const sceneNow = useRef(state.scene);
   sceneNow.current = state.scene;
 
+  // A ref, not the state: a second click during the PNG encode lands before
+  // any re-render, and would otherwise upload and attach a second copy.
+  const saveRunning = useRef(false);
+
   const save = async () => {
-    const scene = state.scene;
-    const blob = await exportOverlayPng(scene, images);
-    if (!blob) return;
+    if (saveRunning.current) return;
+    saveRunning.current = true;
     setSaving(true);
+    const scene = state.scene;
     try {
+      const blob = await exportOverlayPng(scene, images);
+      if (!blob) return;
       const media = await upload(new File([blob], OVERLAY_FILENAME, { type: "image/png" }));
       await attach(media.id);
       notifySuccess("Saved to puzzle images");
@@ -53,6 +59,7 @@ function OverlayToolbar({ state, dispatch, images, puzzleId, uid }: {
       const message = (err instanceof Error ? err.message : String(err)).replace(/\.$/, "");
       notifyError(`${message} — use Download instead.`);
     } finally {
+      saveRunning.current = false;
       setSaving(false);
     }
   };
