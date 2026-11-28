@@ -4356,8 +4356,11 @@ class PuzzleService:
                 try:
                     await gsheet_cog.delete_file(file_id)
                 except Exception:
+                    # Keep its share records: the file survives, and they are
+                    # what unlink / role removal revoke from.
                     logger.exception("set_sheet_mode: could not delete %s", file_id)
-                drive_sharing.forget_file(file_id)
+                else:
+                    drive_sharing.forget_file(file_id)
         drive_sharing.schedule_preshare_hunt(self.bot, hunt)
 
     @staticmethod
