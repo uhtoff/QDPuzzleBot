@@ -150,3 +150,10 @@ def test_moving_a_stamp_keeps_its_size_and_symbol(db):
     markup.update_mark(mark_id=9, media_id=7, points=[[0.6, 0.7]])
     assert json.loads(db.update.call_args.kwargs["shape"]) == {
         "points": [[0.6, 0.7]], "size": 0.05, "symbol": "star"}
+
+
+def test_retexting_with_something_that_is_not_a_string_is_rejected(db):
+    db.get_by_id.return_value = _mark(media_id=7)
+    with pytest.raises(markup.MarkupRejected):
+        markup.update_mark(mark_id=9, media_id=7, text=5)
+    db.update.assert_not_called()

@@ -57,6 +57,8 @@ def update_mark(mark_id: int, media_id: int, style=None, text=None, points=None)
     """
     existing = _owned(mark_id, media_id)
     new_style = existing.style if style is None else parse_style(style)
+    if text is not None and not isinstance(text, str):
+        raise MarkupRejected("Text must be a string.")
     new_text = existing.text if text is None else text.strip()[:500]
     if existing.kind == TEXT and not new_text:
         raise MarkupRejected("A text box needs some text.")

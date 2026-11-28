@@ -120,3 +120,9 @@ def test_every_stamp_symbol_is_accepted(symbol):
 def test_a_bad_stamp_is_rejected(payload):
     with pytest.raises(MarkupRejected):
         parse_mark(payload)
+
+
+@pytest.mark.parametrize("text", [5, ["a"], {"a": 1}, True])
+def test_text_that_is_not_a_string_is_rejected_not_a_crash(text):
+    with pytest.raises(MarkupRejected):
+        parse_mark({"kind": "text", "points": [[0.2, 0.3]], "text": text, "size": 0.05})
