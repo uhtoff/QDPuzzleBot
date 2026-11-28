@@ -34,7 +34,7 @@
 6. **Old Unassigned Feeders tab:** rows stay keyed per puzzle (stage 4 replaces the tab). Only its membership becomes answer-aware (Task 4). Completed puzzles leave it, as the spec says.
 7. **Announcements:** `solved`/`added`/`partial` go to the targets the *new* answer is effectively placed on (none if it landed unplaced). `changed`/`removed`/`reopened` keep today's puzzle-level `feeds_targets`. A manual placement announces `placed` to the newly placed meta only.
 8. **Dashboard chips:** shown only on cards with ≥2 answers. A one-answer card is unchanged, because dragging the card already moves its single answer. In the Unassigned column, a multi-answer card shows only its unassigned chips.
-9. `!feeds_nothing` (puzzle) on a target puzzle is refused. The answer form on a target is allowed (a meta's answer may feed nothing upward).
+9. `!feeds_nothing` and `!feeds_something`, both forms, are refused on a target puzzle (user, 2026-11-28): metapuzzles never appear in Unassigned, so the flag has no meaning there.
 
 ## Review Focus
 
@@ -139,7 +139,7 @@ JOIN tag_group g ON g.id = t.tag_group_id AND g.target_puzzle_id > 0;
   - `untag_from`: when the removed edges include `feeds`, `unplace_all(puzzle, group.id)` before its commit. `_drop_local_edge(..., "feeds")` does the same.
   - `@pushes_board(...) async def place_answer(self, puzzle, group, answer_id: int, *, only: bool) -> None`: if the puzzle has no feeds edge to group, call `tag_with_edge(puzzle, group, "feeds", place_answers=False)` first. Then `place`, commit, `refresh_targets(hunt, affected)` where affected = group plus every group the answer left (if `only`), then announce `placed` to group's target. Raises `LookupError` for an unknown answer id.
   - `@pushes_board(...) async def unplace_answer(self, puzzle, group, answer_id: int) -> None`: raises `ValueError("not placed")` if group isn't in its effective placements.
-  - `@pushes_board(...) async def set_feeds_nothing(self, puzzle, answer_id: int | None, on: bool) -> None`. `answer_id=None` is the puzzle form. Puzzle form, on: `ValueError("target")` for `is_target`; otherwise `untag_from(puzzle, g, edge="feeds", refresh_headers=False)` for each feeds group, then `set_puzzle_no_meta(True)`, commit, one `refresh_header_links`. Refresh every group whose placements changed.
+  - `@pushes_board(...) async def set_feeds_nothing(self, puzzle, answer_id: int | None, on: bool) -> None`. `answer_id=None` is the puzzle form. Either form, on or off: `ValueError("target")` for `is_target`, before anything is written. Puzzle form, on: `untag_from(puzzle, g, edge="feeds", refresh_headers=False)` for each feeds group, then `set_puzzle_no_meta(True)`, commit, one `refresh_header_links`. Refresh every group whose placements changed.
   - `_finish_answer_write`: first line, `new_rows = [a for a in puzzle.answers or [] if a.id == 0]`, then `auto_place` each, and mark dirty if anything changed (the record_* call already set dirty). Pass the placed rows' effective targets to the solved/added/partial announcements (Decision 7).
   - `_announce_to_fed(..., *, targets=None)`: when given, announce to those target puzzles instead of `feeds_targets(puzzle)`. A mini keeps its minimeta (unchanged path).
 - `bot/core/notifier.py` `build_feeder_announcement`: new kind `"placed"` → `f"📌 {who}'s answer `{answer}` now feeds this meta."`
@@ -199,7 +199,7 @@ JOIN tag_group g ON g.id = t.tag_group_id AND g.target_puzzle_id > 0;
   - `!feeds CODE GREY WHALE` → `place_answer(…, only=False)`; reply ``:white_check_mark: `GREY WHALE` now feeds {group}. Meta sheets are being updated.``
   - `!feeds_only CODE GREY WHALE` → `place_answer(…, only=True)`; no channel move; reply ``:white_check_mark: `GREY WHALE` now feeds only {group}. Meta sheets are being updated.``
   - `!remove_from CODE GREY WHALE` → `unplace_answer`; reply ``:white_check_mark: `GREY WHALE` no longer feeds {group}.`` On `ValueError`: ``:x: `GREY WHALE` isn't assigned to {group}.``
-  - `!feeds_nothing GREY WHALE` → ``:white_check_mark: `GREY WHALE` feeds nothing, so it's out of Unassigned Feeders.`` `!feeds_nothing` → `:white_check_mark: This puzzle feeds nothing, so it and its answers are out of Unassigned Feeders.` On a target → `:x: A metapuzzle can't be marked as feeding nothing.`
+  - `!feeds_nothing GREY WHALE` → ``:white_check_mark: `GREY WHALE` feeds nothing, so it's out of Unassigned Feeders.`` `!feeds_nothing` → `:white_check_mark: This puzzle feeds nothing, so it and its answers are out of Unassigned Feeders.` On a target (either form, and for `!feeds_something` too) → `:x: Metapuzzles never appear in Unassigned Feeders, so this doesn't apply to them.`
   - `!feeds_something GREY WHALE` → ``:white_check_mark: `GREY WHALE` is back in Unassigned Feeders.`` `!feeds_something` → `:white_check_mark: This puzzle is back in Unassigned Feeders.`
   - Any answer form on a puzzle with no answers → `:x: This puzzle has no answers yet.`
   - `test_feeds_answer_text_beats_position`: answers `["2", "KIWI"]`, `!feeds CODE 2` → `place_answer` gets the id of `"2"` (position 1), not KIWI.
@@ -230,7 +230,7 @@ JOIN tag_group g ON g.id = t.tag_group_id AND g.target_puzzle_id > 0;
 
 **Interfaces:**
 - `lib/placements.ts`: `answerState(a): "assigned" | "excluded" | "unassigned"` (mirrors `placements.py`; the payload is already effective), `chipsFor(p, inUnassignedColumn: boolean): PuzzleAnswer[]` (`[]` when `p.answers.length < 2`; in Unassigned only the unassigned ones).
-- `AnswerChip`: shows the answer text, with the placed group names underneath in small dimmed text. Click opens a Mantine `Menu`: **Move to…** (picker → mode `only`), **Also feeds…** (picker → `add`), **Remove from {name}** for each placement, then **Feeds nothing** or **Feeds something**. Draggable with dnd-kit id `answer:<puzzleId>:<answerId>`. The chip's own `listeners` must call `stopPropagation` on pointer-down so the card's drag doesn't also start.
+- `AnswerChip`: shows the answer text, with the placed group names underneath in small dimmed text. Click opens a Mantine `Menu`: **Move to…** (picker → mode `only`), **Also feeds…** (picker → `add`), **Remove from {name}** for each placement, then **Feeds nothing** or **Feeds something** (omitted on a metapuzzle's chips). Draggable with dnd-kit id `answer:<puzzleId>:<answerId>`. The chip's own `listeners` must call `stopPropagation` on pointer-down so the card's drag doesn't also start.
 - `DragBoard.onDragEnd`: an `answer:` id dropped on a group → `usePlaceAnswer` mode `only`; dropped on Unassigned → mode `clear`. Card ids keep today's behaviour. `pickerTarget` gains an optional `answerId`.
 - The card menu gains **Feeds nothing** / **Feeds something** (puzzle level, hidden on metas).
 
