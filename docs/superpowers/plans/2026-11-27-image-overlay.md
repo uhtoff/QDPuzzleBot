@@ -39,7 +39,11 @@ canvas 2D, vitest (node env — **no DOM in tests**; components are verified by
   via `useUploadMedia(uid)` then `useAttachPuzzleImage(puzzleId)`.
 - Overlay's paste listener runs in the capture phase and stops propagation so
   `PuzzleImages`' document paste handler does not also upload the layer.
-- Images with mark-up are flagged in the picker: "Has mark-up — not included".
+- Images with mark-up get an **"Include mark-up"** checkbox in the picker, **ticked by
+  default**. Ticked → the image is flattened with its mark-up (Task 0's `flattenMarkup`) at
+  full size, before it enters the editor; the snapshot grows to take in margin mark-up,
+  for the background too. Unticked → the clean image. Mark-up is never editable in the
+  overlay and the stored mark-up is never changed. (User, 2026-11-27 — supersedes "not included".)
 - Undo is session-only.
 
 ## Review Focus
@@ -113,6 +117,30 @@ Image pixel data is never in state: components keep `Map<string, CanvasImageSour
 by layer/background `id`.
 
 ---
+
+### Task 0: Share the mark-up flatten (refactor, own commit)
+
+**Files:** Modify `frontend/src/lib/markupSnapshot.ts`, `frontend/src/lib/markupSnapshot.test.ts`,
+`frontend/src/components/MarkupCanvas.tsx`.
+
+The bounds → size canvas → scale/translate → `drawMarkup` sequence currently lives inline in
+`MarkupCanvas.tsx`'s post handler (the block from `const opts = {` to `drawMarkup(ctx, img, m, w, h, opts);`).
+Move it, **unchanged in behaviour**, into `markupSnapshot.ts` so the overlay can reuse it.
+
+**Interfaces — Produces:**
+- `flattenMarkup(img: CanvasImageSource, marks: MediaMark[], imgW: number, imgH: number, opts: { fontFamily: string; scaleFor: (w: number, h: number) => number }): HTMLCanvasElement`
+  — `rightEdge: 1 + MARKUP_MARGIN` and `lineHeight: TEXT_LINE_HEIGHT` (both from `canvasMath.ts`) fixed inside;
+  measures with a throwaway canvas context, `b = snapshotBounds(...)`, `s = opts.scaleFor(b.w, b.h)`,
+  canvas `ceil(b.w*s)` × `ceil(b.h*s)`, `ctx.scale(s, s); ctx.translate(-b.x, -b.y); drawMarkup(ctx, img, marks, imgW, imgH, ...)`.
+  Throws `Error("Canvas isn't available in this browser.")` when `getContext` returns null (as now).
+- To keep it testable without a DOM, split it: `flattenInto(makeCanvas: (w: number, h: number) => { canvas: C; ctx: SnapshotCtx | null }, measureCtx, ...)`
+  is the pure core; `flattenMarkup` passes `document.createElement("canvas")`. Exact split is the implementer's call; the test seam must exist.
+- `MarkupCanvas.tsx` post handler calls `flattenMarkup(img, m, w, h, { fontFamily: <computed text-layer font as now>, scaleFor: snapshotScale })`. Its error messages and `encodeSnapshot` call stay as they are.
+
+- [ ] **Step 1: Failing tests** (recording fake ctx, as in `markupSnapshot.test.ts`): with a text mark in the right margin, the canvas is sized to the margin-grown bounds × the scale `scaleFor` returns, and the recorded calls start `scale(s,s)`, `translate(-b.x,-b.y)`, then `drawImage(img, 0, 0, w, h)`; with `scaleFor: snapshotScale` and a 8000×2000 image the canvas is 4096×1024; with `scaleFor: () => 1` it is 8000×2000.
+- [ ] **Steps 2–4:** run FAIL, implement, run PASS; full `npx vitest run` passes; `npm run build` passes.
+- [ ] **Step 5: Manual (user, later with Task 9's list):** Post to Discord with a margin note still posts the same picture.
+- [ ] **Step 6: Commit** — `refactor(markup): share the mark-up flatten so the overlay can reuse it`
 
 ### Task 1: Types and core geometry
 
@@ -275,12 +303,15 @@ visible; `solo` B again → A visible, B hidden, C visible, background visible; 
 
 **Interfaces — Consumes:** Tasks 1–6, `useWheelZoom` (`hooks/useZoomPan.ts`), `zoomAt` (`lib/canvasMath.ts`),
 `imageFromClipboard` / `isTextEntryTarget` (`util.ts`). **Produces:**
-`OverlayEditor({ initial, onDirtyChange, renderSidebar }: { initial: { id: string; label: string; url: string }[]; onDirtyChange: (dirty: boolean) => void; renderSidebar: (s: OverlayState, dispatch: React.Dispatch<OverlayAction>, images: Map<string, CanvasImageSource>) => React.ReactNode })`
+`OverlayEditor({ initial, onDirtyChange, renderSidebar }: { initial: { id: string; label: string; url: string; marks?: MediaMark[] }[]; onDirtyChange: (dirty: boolean) => void; renderSidebar: (s: OverlayState, dispatch: React.Dispatch<OverlayAction>, images: Map<string, CanvasImageSource>) => React.ReactNode })`
 — `initial[0]` (if any) is the background.
 
 Behaviour (spec sections "Selecting and handles", "Keyboard", "View", "Paste handling"):
 - Three absolutely stacked canvases at devicePixelRatio; redraw on state/view/size change via `requestAnimationFrame`.
-- Image loading: `createImageBitmap(blob)`; for URLs `fetch(url)` → blob (same-origin). A source exceeding `fitCanvasLimits` is drawn into an offscreen canvas at the reduced size and that is stored instead; for the background show Mantine notification "Background reduced to W×H for editing".
+- Image loading: `createImageBitmap(blob)`; for URLs `fetch(url)` → blob (same-origin). If the `initial` entry has
+  non-empty `marks`, flatten it first: `flattenMarkup(bitmap, marks, bitmap.width, bitmap.height, { fontFamily: getComputedStyle(document.body).fontFamily, scaleFor: (w, h) => fitCanvasLimits(w, h).w / w })`
+  and use the returned canvas as the source (its size is the margin-grown snapshot; that is the
+  layer's/background's `srcW`/`srcH`). If that scale is < 1 it counts as a reduction (same notice for the background). A source exceeding `fitCanvasLimits` is drawn into an offscreen canvas at the reduced size and that is stored instead; for the background show Mantine notification "Background reduced to W×H for editing".
 - Alpha sampler for `pickLayer`: per image, a cached alpha map at ≤1024 px longest side (offscreen canvas `getImageData` once), sampled proportionally.
 - Pointer: down → `handleAt` on selected layer first, else `pickLayer` → select + `beginGesture`; move → `dragLayer` from the gesture's start layer; up → `endGesture`. Space+drag or middle-drag pans. Cursor reflects the handle under the pointer.
 - Wheel: Ctrl → `useWheelZoom`/`zoomAt`; plain → pan vertical; Shift → horizontal. `F` / Fit button → `fitView`.
@@ -296,7 +327,7 @@ Behaviour (spec sections "Selecting and handles", "Keyboard", "View", "Paste han
 **Files:** Create `OverlayLayerList.tsx`, `OverlayLayerPanel.tsx` in `frontend/src/components/overlay/`.
 
 **Interfaces — Consumes:** `OverlayState`, `OverlayAction`, the images map.
-- List: top of list = top of stack; dnd-kit sortable (pattern as in `PuzzleImages.tsx`) dispatching `reorder`; eye toggles `toggleVisible`, Alt+click on an eye dispatches `solo` (tooltip "Alt+click: show only this"); click selects; background row last, marked, not draggable, with its own opacity + visibility.
+- List: top of list = top of stack; dnd-kit sortable (pattern as in `PuzzleImages.tsx`) dispatching `reorder`; eye toggles `toggleVisible`, Shift+click (Alt+click also works) on an eye dispatches `solo` (tooltip "Shift+click: show only this"); click selects; background row last, marked, not draggable, with its own opacity + visibility.
 - Panel (selected layer): opacity slider 0–100 with number; `SegmentedControl` for blend (labels from Global Constraints); `NumberInput`s for X, Y, width %, height %, rotation, with a lock (default on) tying width/height %; buttons Flip horizontal, Crop / Reset crop, Reset transform, Use as background, Copy size, Paste size (disabled when nothing copied), Delete. Numeric edits dispatch inside a gesture so each field change is one undo step.
 - Crop mode (`cropMode` true): editor draws the layer unrotated with the uncropped image dimmed and the crop rect bright, edge/corner drags adjust it; Enter or the button applies (`setCrop`), Esc cancels. Implement crop-mode pointer handling in `OverlayEditor.tsx` as part of this task.
 
@@ -311,7 +342,7 @@ Behaviour (spec sections "Selecting and handles", "Keyboard", "View", "Paste han
 **Produces:** `OverlayModal({ opened, onClose, puzzleId, uid, images }: { opened: boolean; onClose: () => void; puzzleId: number; uid: string; images: PuzzleImage[] })`.
 
 - `PuzzleImages`: an **Overlay** `ActionIcon` (64 px, beside add-image, `IconLayersSubtract`) shown only when `editable`.
-- Modal: full-screen, flex body as `MarkupModal.tsx`. If `images.length > 0`, open on `OverlayPicker`: thumbnails, radio for background, checkboxes for layers, "Has mark-up — not included" badge where `useMarkup(media_id).data?.length` > 0, buttons Start and Skip. Then `OverlayEditor` with the chosen images (URLs = `media_url`).
+- Modal: full-screen, flex body as `MarkupModal.tsx`. If `images.length > 0`, open on `OverlayPicker`: thumbnails, radio for background, checkboxes for layers, and where `useMarkup(media_id).data?.length` > 0 an **"Include mark-up"** checkbox, ticked by default (per image; applies whether it is picked as background or layer). Buttons Start and Skip. Then `OverlayEditor` with the chosen images (URLs = `media_url`; `marks` = that image's mark-up when "Include mark-up" is ticked, else omitted).
 - Toolbar: **Copy**, **Save to puzzle**, **Download**, Fit. Each runs `exportCheck` first and shows its message on failure. Copy → `copyPng`; on `"unsupported"` download instead and notify "Clipboard not available — downloaded instead". Save → upload `new File([blob], "overlay.png", {type:"image/png"})`, attach, notify "Saved to puzzle images", dispatch `markSaved`, stay open. Download → `overlay.png`.
 - Close with `dirty` → `ConfirmModal` "Discard this overlay?".
 
@@ -321,10 +352,64 @@ Behaviour (spec sections "Selecting and handles", "Keyboard", "View", "Paste han
   - Logo-style: paste a logo, paste a white-shape screenshot, crop it, Multiply, stretch with a side handle, rotate.
   - Park a layer off the edge: dashed outline grows; hide it: outline shrinks. Save → image appears in the strip, sized to the outline; open it in the mark-up editor.
   - **Paste a layer and confirm the puzzle's image strip did not gain it** (Review Focus #3).
+  - Mark-up: an image with arrows and a note in the margin — picked as a layer with "Include mark-up" ticked shows the arrows and note (note not cut off); unticked shows the clean image; picked as the background ticked, the frame and export include the margin note, transparent around the image. Its stored mark-up is unchanged afterwards. Post to Discord from the mark-up editor still posts the same picture (Task 0).
   - Copy → paste into Discord. Undo/redo through a drag and a numeric edit. Close with changes → confirm.
 - [ ] **Step 4: Commit** — `feat(overlay): overlay modal, picker and save to puzzle`
 
 ## Self-review notes
 
-- Spec coverage: entry point, picker + mark-up flag (T9); background fixed + reduction (T1, T7); frame (T1 `fitView`, T4 underlay); grow-to-fit + limits (T1, T6); layers' properties and placement (T1, T5); handles + Shift snap (T2, T7); alpha click-through (T3, T7); keyboard + view (T7); side panel, copy/paste size, list, crop (T8); paste capture (T7, checked T9); output buttons, close confirm, archived hidden (T9); promote (T2, T8).
+- Spec coverage: shared mark-up flatten (T0), flattened on load (T7); entry point, picker + "Include mark-up" (T9); background fixed + reduction (T1, T7); frame (T1 `fitView`, T4 underlay); grow-to-fit + limits (T1, T6); layers' properties and placement (T1, T5); handles + Shift snap (T2, T7); alpha click-through (T3, T7); keyboard + view (T7); side panel, copy/paste size, list, crop (T8); paste capture (T7, checked T9); output buttons, close confirm, archived hidden (T9); promote (T2, T8).
 - Left to the builder per spec: handle visuals, panel layout, alpha-map resolution, multi-select vs copy/paste size (copy/paste chosen here).
+
+
+---
+
+## Follow-up A — user testing, 2026-11-28
+
+Spec amended (sections "Selecting and handles", "Match size", "Output"). Three changes, one commit each.
+
+### Task A1: Paste size matches width, evenly
+
+**Files:** `frontend/src/lib/overlay/state.ts`, `state.test.ts`, and any caller reading `copiedSize`
+(`OverlayLayerPanel.tsx`).
+- `copiedSize` becomes `{ w: number }` — the copied layer's `crop.w * sx` in background px.
+- `pasteSize` on the selected layer: `k = copied.w / l.crop.w`; set `sx = sy = k` (floor 0.01 as dragLayer). One undo entry.
+- Tests: A src 100×100 at sx 0.5 (w 50); B src 400×300 at sx 1, sy 2 → paste → B sx = sy = 0.125 (width 50).
+  A cropped to w 60 at sx 2 → copied w 120. Paste with nothing copied / nothing selected → no-op.
+- **Commit** — `fix(overlay): paste size matches the copied width, scaled evenly`
+
+### Task A2: Click picks the box; click again to go deeper
+
+**Files:** `frontend/src/lib/overlay/hitTest.ts`, `hitTest.test.ts`, `OverlayEditor.tsx`, `load.ts` (+ test).
+- `pickLayer(layers, p, opts: { after?: string | null }): string | null` — visible layers whose
+  box contains `p` (via `bgToLayer`, inclusive), ordered top → bottom. No `after` (or `after`
+  not among them) → the first. With `after` among them → the one below it, wrapping to the
+  first. No alpha sampling: delete `ALPHA_HIT`, the `alphaAt` parameter, and the alpha-map
+  code in `load.ts`/`OverlayEditor.tsx` (`alphaMapSize`, `sampleAlpha`, `buildAlphaMap`,
+  `AlphaMap`, the `alphaMaps` ref) together with their tests — they have no other users.
+- Editor pointer flow: on pointerdown, a non-body handle of the selected layer still wins.
+  Otherwise remember the down point; if the press is inside the selected layer's box, start a
+  body drag of it as now. On pointerup with **no movement** (≤ 3 screen px from the down point):
+  if the previous click also ended without movement within 3 screen px of this one, select
+  `pickLayer(layers, p, { after: selectedId })` (deeper); otherwise select
+  `pickLayer(layers, p, {})` (topmost). A press that hits no box deselects (as now). A drag
+  resets the click chain. Selection changes by click do not touch undo history.
+- Tests (pure): two overlapping layers A (bottom) and B (top) covering p → B; `after: B` → A;
+  `after: A` → B (wraps); B hidden → A; p outside both → null; a rotated layer whose rect
+  contains p but whose axis-aligned bounds test would differ (pin the rotated containment).
+  Put the "is this a repeat click" decision in a pure helper in `load.ts` with tests
+  (same spot within 3 px and no drag → true; moved > 3 px → false; a drag between → false).
+- **Commit** — `fix(overlay): a click picks the layer's box; clicking again goes deeper`
+
+### Task A3: Export at the layers' sharpness
+
+**Files:** `frontend/src/lib/overlay/output.ts`, `output.test.ts`, `draw.ts` (`exportView`), `draw.test.ts`, `overlayExport.ts`.
+- `exportScale(scene, bounds): number` — `s = max(1, max over visible layers of 1/min(sx, sy))`, capped at `EXPORT_SCALE_MAX = 4`;
+  then while `fitCanvasLimits(ceil(bounds.w*s), ceil(bounds.h*s)).reduced` and `s > 1`, reduce `s`
+  to the largest value that fits (compute directly: `s = min(s, MAX_SIDE/bounds.w, MAX_SIDE/bounds.h, sqrt(MAX_AREA/(bounds.w*bounds.h)))`, floor at 1).
+- `exportCheck` returns `{ ok: true; bounds; scale }`; the refusal message still uses the scale-1 size and only fires when scale 1 does not fit.
+- `exportView(bounds, scale = 1)` → `{ scale, offset: { x: -bounds.x*scale, y: -bounds.y*scale } }`; `renderExport(scene, images, bounds, scale)` sizes the canvas `ceil(bounds.w*scale) × ceil(bounds.h*scale)`, sets `imageSmoothingQuality = "high"` where available, and calls the same `drawScene` (Review Focus #1 still holds: identical call sequences apart from setTransform).
+- Tests: a layer at sx 0.25 → scale 4; at sx 0.5, sy 0.2 → 4 (capped from 5); all layers sx ≥ 1 → 1; hidden layer ignored; bounds 10000 wide with a 0.25 layer → scale 1.6384 (16384/10000); exportView with scale 2 maps bg (bounds.x, bounds.y) → (0,0) and (bounds.x+1, …) → (2, …).
+- **Commit** — `feat(overlay): export at the layers' own sharpness, up to 4×`
+
+Verification for all three: full vitest + `npm run build`. Manual (user): the three checks re-run on the test site.

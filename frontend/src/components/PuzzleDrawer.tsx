@@ -75,6 +75,9 @@ function MetaRow({ label, children }: { label: string; children: React.ReactNode
 export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = null, onMediaOpened }: Props) {
   const uid = detail.hunt.uid;
   const editable = !detail.hunt.archived;
+  // A full-screen modal opened from the images strip: Esc there must not also
+  // close the drawer (Mantine's Esc listeners all sit on the window).
+  const [childModalOpen, setChildModalOpen] = useState(false);
   const [text, setText] = useState("");
   const [sheetName, setSheetName] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
@@ -184,6 +187,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
     <Drawer
       opened={puzzle !== null}
       onClose={onClose}
+      closeOnEscape={!childModalOpen}
       position="right"
       size="md"
       title={
@@ -362,7 +366,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
           {/* Keyed for the same reason: it holds the markup target and the
               remove-confirmation target, both of which are images belonging to
               whichever puzzle was open when they were picked. */}
-          <PuzzleImages key={puzzle.id} puzzleId={puzzle.id} puzzleName={puzzle.name} uid={uid} editable={editable} openMediaId={openMediaId} onOpened={onMediaOpened} />
+          <PuzzleImages key={puzzle.id} puzzleId={puzzle.id} puzzleName={puzzle.name} uid={uid} editable={editable} openMediaId={openMediaId} onOpened={onMediaOpened} onModalOpenChange={setChildModalOpen} />
 
           <Divider label="Sheets" labelPosition="left" />
           <Stack gap="xs">

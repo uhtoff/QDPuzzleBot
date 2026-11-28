@@ -19,7 +19,8 @@ It is a single-person scratch pad, not a shared editor.
    small transparent-PNG stickers, each with a ⊕ crosshair at its centre and a north marker
    at its top. Each sticker is scaled to the map, rotated, and its crosshair placed on a
    town. Afterwards the team drew arrows between them — **that is done in the existing
-   mark-up editor on the saved result, not in this tool** (user, 2026-11-27).
+   mark-up editor on the saved result, not in this tool** (user, 2026-11-27). Mark-up an
+   image already has is brought in as a flattened snapshot (see "Where it lives").
 2. **Missing-image shapes over logos (Puzzle Boat 10).** Each given image is a solid white
    shape (triangle, rectangle, ellipse, tilted square) carrying a number and a broken-image
    icon. The background is a logo the solver found online and pasted in. The shape has to
@@ -97,13 +98,21 @@ It is a single-person scratch pad, not a shared editor.
 - An **Overlay** button in the puzzle images strip, beside the add-image button, shown when
   `editable`. It opens a full-screen modal (`OverlayModal`, same shape as `MarkupModal`).
 - If the puzzle has images, the modal opens on a picker: choose one as background and tick
-  any as layers. An image that has mark-up (arrows, notes drawn in the mark-up editor) is
-  flagged in the picker: "Has mark-up — not included". Mark-up is stored separately from
-  the image file and is **not** brought into the overlay (user, 2026-11-27); the expected
-  order is overlay first, then mark-up on the saved result. The puzzle images payload has no
-  mark-up count today; fetching `useMarkup(mediaId)` per image in the picker is fine at
-  hunt scale (a handful of images). Adding a count to the payload instead is the
-  builder's call. "Skip" opens empty. In the empty state the canvas says
+  any as layers. **Mark-up comes along as a flattened snapshot** (user, 2026-11-27,
+  superseding the earlier "not included" ruling): an image that has mark-up (arrows, notes
+  drawn in the mark-up editor) shows an **"Include mark-up"** checkbox in the picker,
+  **ticked by default**. Ticked, the image enters the overlay already flattened with its
+  mark-up — the same drawing Post to Discord uses (`drawMarkup` in
+  `lib/markupSnapshot.ts`), but at full size, not capped at 4096 px. Unticked, the clean
+  image is used (e.g. for a Difference comparison the arrows would spoil). The mark-up is
+  baked into pixels: it is not editable in the overlay, and the stored mark-up is
+  untouched. The snapshot grows to take in mark-up drawn in the editor's margin, exactly
+  as the Discord snapshot does, **including for the background** — so a background with a
+  note in the margin is that bigger picture, transparent around the original image, and
+  "one output pixel = one background pixel" refers to the flattened picture. The puzzle
+  images payload has no mark-up count today; fetching `useMarkup(mediaId)` per image in
+  the picker is fine at hunt scale (a handful of images). Adding a count to the payload
+  instead is the builder's call. "Skip" opens empty. In the empty state the canvas says
   "Paste, drop or choose an image for the background".
 - **The first image added becomes the background**; every later one is a layer. Any layer
   can be promoted with "Use as background", which demotes the old background to a layer.
@@ -147,9 +156,13 @@ what keeps a sticker's centre crosshair on its town while you rotate or resize i
 
 ### Selecting and handles
 
-- Click selects the topmost visible layer whose **non-transparent** pixel is under the
-  pointer, so clicking through a sticker's transparent corner reaches the one below.
-  Clicking the background or empty space deselects. A layer can also be selected in the
+- Click selects the topmost visible layer whose **box** (rotated, cropped rectangle) is
+  under the pointer — transparent pixels count as part of the layer. **Clicking again on
+  the same spot** (no drag in between) selects the **next layer down** whose box is under
+  the pointer, wrapping back to the top, so buried layers stay reachable. Pressing on the
+  selected layer and dragging still moves it. Clicking the background or empty space
+  deselects. *(User, 2026-11-28 — supersedes alpha-aware click-through, which made
+  line-art stickers with transparent middles unclickable.)* A layer can also be selected in the
   layer list; Tab / Shift+Tab cycle selection.
 - The selected layer shows a box with:
   - **Corner handles** — uniform scale about the centre.
@@ -197,8 +210,11 @@ in, which is what precision needs.
 - Buttons: Flip horizontal, Crop, Reset transform, Use as background, **Match size to
   selected** (see below), Delete.
 
-**Match size**: with a layer selected, "Copy size" remembers its scaleX/scaleY; "Paste
-size" applies them to the selected layer. That is how all the map stickers get one scale.
+**Match size**: with a layer selected, "Copy size" remembers its **on-screen width** (its
+cropped width × scaleX, in background pixels); "Paste size" scales the selected layer
+**evenly** (scaleX = scaleY) so its cropped width matches — a circle stays a circle, and
+stickers cut from different-sized screenshots come out the same size. *(User, 2026-11-28 —
+supersedes copying scaleX/scaleY, which gave different sizes for different source sizes.)* That is how all the map stickers get one scale.
 (Builder may instead do multi-select with "apply to all selected"; the requirement is
 sizing many layers identically in a few clicks.)
 
@@ -208,10 +224,11 @@ Thumbnails, top of the list = top of the stack. Drag to reorder (dnd-kit is alre
 dependency), eye icon to hide, click to select. The background sits at the bottom, marked
 and not draggable.
 
-**Solo (user, 2026-11-27):** Alt+click an eye shows only that layer (or only the
-background) and hides everything else. Alt+clicking the same eye again restores exactly the
+**Solo (user, 2026-11-27):** Shift+click an eye (Alt+click also works) shows only that layer (or only the
+background) and hides everything else. Shift+clicking the same eye again restores exactly the
 visibility from before the solo. Any other show/hide while soloed simply keeps the current
-state and drops the remembered one. Expected to be used rarely; keep it small.
+state and drops the remembered one. Expected to be used rarely; keep it small. *(User,
+2026-11-28: Shift rather than Alt, because a Windows window tool grabs Alt+click.)*
 
 ### Crop
 
@@ -234,7 +251,14 @@ If the grown bounds exceed the canvas limits above (16384 px a side or 100 Mpx),
 Save / Download refuse with a message naming the layer(s) furthest out, rather than
 shrinking the result.
 
-- **Copy** renders those bounds at background scale and writes a PNG to the clipboard
+- **Export scale** *(user, 2026-11-28)*: the result is rendered at scale
+  `s = max(1, max over visible layers of 1 / min(scaleX, scaleY))`, capped at **4**, then
+  reduced (never below 1) until `bounds × s` fits the canvas limits — so the most-shrunk
+  layer keeps its full detail and the background is upscaled to match. At `s = 1` this is
+  the old "one output pixel = one background pixel". The limit refusal above applies only
+  when even `s = 1` does not fit. The dashed outline still shows the bounds in background
+  pixels.
+- **Copy** renders those bounds at the export scale and writes a PNG to the clipboard
   (`navigator.clipboard.write` with a `ClipboardItem`). If the browser refuses, fall back
   to a download and say so.
 - **Save to puzzle** renders the same PNG, uploads it as `overlay.png` via
@@ -284,8 +308,12 @@ change, specified in `2026-11-27-markup-margin-design.md`. Neither depends on th
   transform, `globalAlpha`, `globalCompositeOperation`, crop source rectangle) — tested
   against a recording fake context, since jsdom has no real canvas. Pixel-level blend
   results are left to the manual check below.
+- Mark-up snapshot: the shared flatten (used by both Post to Discord and the overlay) is
+  tested with a recording fake context — canvas sized to the margin-grown bounds at the
+  scale given, then the same `drawMarkup` calls; Post to Discord's 4096 px cap unchanged.
 - A manual check list for the user on their desktop: both driving examples end to end,
-  including Save → open in mark-up editor.
+  including Save → open in mark-up editor, and an image with mark-up (one note in the
+  margin) brought in both ticked and unticked, as background and as a layer.
 
 ## Left to the builder
 

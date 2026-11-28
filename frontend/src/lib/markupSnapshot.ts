@@ -3,7 +3,7 @@
  *  handed, so it is testable without a DOM (encodeSnapshot is the one
  *  exception and takes a real canvas). */
 import type { MediaMark } from "../types";
-import { TEXT_DEFAULT_SIZE } from "./canvasMath";
+import { MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT } from "./canvasMath";
 import { STAMP_GEOMETRY, isStampSymbol, resolvePaint } from "./stamps";
 
 export type SnapshotCtx = Pick<
@@ -228,6 +228,61 @@ export function drawMarkup(
     if (m.kind === "text") drawText(ctx, m, imgW, imgH, opts);
     else if (m.kind === "stamp") drawStamp(ctx, m, imgW, imgH);
   }
+}
+
+export type FlattenOpts = {
+  fontFamily: string;
+  /** Scale applied to the natural-size bounds (snapshotScale caps the longest side). */
+  scaleFor: (w: number, h: number) => number;
+};
+
+/** Pure core of flattenMarkup: canvas creation is injected so it runs without
+ *  a DOM. `measureCtx` measures text at natural size; `makeCanvas` returns a
+ *  canvas of the given size plus its 2D context (null if unavailable). */
+export function flattenInto<C>(
+  makeCanvas: (w: number, h: number) => { canvas: C; ctx: SnapshotCtx | null },
+  measureCtx: Pick<CanvasRenderingContext2D, "measureText" | "font"> | null,
+  img: CanvasImageSource,
+  marks: MediaMark[],
+  imgW: number,
+  imgH: number,
+  opts: FlattenOpts,
+): C {
+  const textOpts: TextOpts = {
+    rightEdge: 1 + MARKUP_MARGIN,
+    lineHeight: TEXT_LINE_HEIGHT,
+    fontFamily: opts.fontFamily,
+  };
+  if (!measureCtx) throw new Error("Canvas isn't available in this browser.");
+  const b = snapshotBounds(measureCtx, marks, imgW, imgH, textOpts);
+  const s = opts.scaleFor(b.w, b.h);
+  const { canvas, ctx } = makeCanvas(Math.ceil(b.w * s), Math.ceil(b.h * s));
+  if (!ctx) throw new Error("Canvas isn't available in this browser.");
+  ctx.scale(s, s);
+  ctx.translate(-b.x, -b.y);
+  drawMarkup(ctx, img, marks, imgW, imgH, textOpts);
+  return canvas;
+}
+
+/** Renders `img` and its marks (margin notes included) onto a fresh canvas,
+ *  at natural size times `opts.scaleFor`. Throws if canvas is unavailable. */
+export function flattenMarkup(
+  img: CanvasImageSource,
+  marks: MediaMark[],
+  imgW: number,
+  imgH: number,
+  opts: FlattenOpts,
+): HTMLCanvasElement {
+  return flattenInto(
+    (w, h) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      return { canvas, ctx: canvas.getContext("2d") };
+    },
+    document.createElement("canvas").getContext("2d"),
+    img, marks, imgW, imgH, opts,
+  );
 }
 
 function toBlob(canvas: HTMLCanvasElement, type: string, q?: number): Promise<Blob | null> {
