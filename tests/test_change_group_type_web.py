@@ -205,3 +205,57 @@ async def test_two_promotes_of_an_empty_group_make_one_meta():
         stop_patches(patches)
     assert (a.status_code, b.status_code) == (200, 200)
     assert calls == ["Metapuzzle"]
+
+
+@pytest.mark.asyncio
+async def test_a_type_change_that_waited_holds_the_meta_made_while_it_waited():
+    """An empty Group gets "Metapuzzle" and "Capstone" at once. The second
+    worked out its puzzle locks before the first made the meta (none), so
+    after waiting it must take the new meta's lock before converting: a solve
+    or retag of that meta is serialised on it. REAL locks here."""
+    import asyncio
+    from bot.core import locks
+
+    state = make_round(id=8, name="G"); state.type = "Group"
+    meta_locked = {}
+
+    def read(**_kw):
+        r = make_round(id=8, name="G", target_puzzle_id=state.target_puzzle_id)
+        r.type = state.type
+        return r
+
+    async def convert(_guild, _hunt, tg, new_type):
+        if tg.target_puzzle_id:
+            meta_locked[new_type] = locks._PUZZLE_LOCKS[tg.target_puzzle_id].locked()
+        await asyncio.sleep(0.05)
+        state.type, state.target_puzzle_id = new_type, 4321
+        return (tg, "done")
+
+    cog = MagicMock()
+    cog.service.convert_tag_group_type = convert
+    cog.service.refresh_unassigned_safe = AsyncMock()
+    app = make_web_app("actions", cog=cog)
+    rdb = MagicMock(); rdb.get_by_attr.side_effect = read
+    pdb = MagicMock(); pdb.get_all_from_tag_group.return_value = []
+    patches = [
+        patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+        patch("bot.web.actions._visible_hunt_for_tag_group",
+              AsyncMock(return_value=(make_hunt_ctx(), None))),
+        patch("bot.web.actions.require_organiser", AsyncMock(return_value=None)),
+        patch("bot.web.actions._audit", AsyncMock()),
+        patch("bot.store.TagGroupJsonDb", rdb),
+        patch("bot.store.HuntJsonDb", MagicMock()),
+        patch("bot.store.PuzzleJsonDb", pdb),
+    ]
+    start_patches(patches)
+    try:
+        client = app.test_client()
+        a, b = await asyncio.wait_for(asyncio.gather(
+            client.post("/api/tag_groups/8/change-type", json={"type": "Metapuzzle"}),
+            client.post("/api/tag_groups/8/change-type", json={"type": "Capstone"}),
+        ), timeout=5)
+    finally:
+        stop_patches(patches)
+    assert (a.status_code, b.status_code) == (200, 200)
+    assert meta_locked == {"Capstone": True}
+    assert not locks._PUZZLE_LOCKS[4321].locked()

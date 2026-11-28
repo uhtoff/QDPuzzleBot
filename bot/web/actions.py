@@ -1927,6 +1927,11 @@ def _group_type_done(tag_group, new_type):
     return tag_group.type == new_type and has_target == (new_type != "Group")
 
 
+# How many times a type change re-takes its locks when the group's members
+# changed while it waited, before giving up with 409.
+_TYPE_CHANGE_LOCK_TRIES = 3
+
+
 @actions_bp.route("/tag_groups/<int:tag_group_id>/change-type", methods=["POST"])
 @login_required
 async def change_group_type(tag_group_id):
@@ -1958,18 +1963,27 @@ async def change_group_type(tag_group_id):
         # puzzle-keyed convert routes and the delete/archive edges.
         # convert_tag_group_type -> convert_to_type -> bulk_re_edge mutates every
         # member and now takes no lock of its own, so this is the only acquisition.
-        async with puzzles_lock(convert_lock_ids(tag_group=tag_group)), \
-                group_lock(tag_group_id):
-            # Re-read under the locks: a request that waited must act on what
-            # the previous one left (a second click on "Metapuzzle" would
-            # otherwise promote again from its stale copy and make a 2nd meta).
-            tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
-            if tag_group is None:
-                return jsonify({"error": "round_not_found"}), 404
-            if _group_type_done(tag_group, new_type):
-                return jsonify({"ok": True, "summary": f"no change (already {new_type})"})
-            _group, summary = await cog.service.convert_tag_group_type(
-                guild, hunt_obj, tag_group, new_type)
+        for _attempt in range(_TYPE_CHANGE_LOCK_TRIES):
+            held = convert_lock_ids(tag_group=tag_group)
+            async with puzzles_lock(held), group_lock(tag_group_id):
+                # Re-read under the locks: a request that waited must act on what
+                # the previous one left (a second click on "Metapuzzle" would
+                # otherwise promote again from its stale copy and make a 2nd meta).
+                tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+                if tag_group is None:
+                    return jsonify({"error": "round_not_found"}), 404
+                if _group_type_done(tag_group, new_type):
+                    return jsonify({"ok": True, "summary": f"no change (already {new_type})"})
+                # The group gained a meta or a member while this waited: those
+                # aren't held. Let go and take the whole set again (never a
+                # second acquisition on top of this one, H5).
+                if not convert_lock_ids(tag_group=tag_group) <= held:
+                    continue
+                _group, summary = await cog.service.convert_tag_group_type(
+                    guild, hunt_obj, tag_group, new_type)
+            break
+        else:
+            return jsonify({"error": "group_busy"}), 409
     # SheetRefreshError subclasses RuntimeError, so it must be caught first —
     # otherwise a stale-sheet warning would be misreported as a 400 error.
     except SheetRefreshError as exc:
