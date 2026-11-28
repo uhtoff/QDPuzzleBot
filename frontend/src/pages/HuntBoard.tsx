@@ -433,7 +433,8 @@ export default function HuntBoard() {
             </Title>
             {data.hunt.archived && <Badge color="gray">Archived</Badge>}
             {completeLabel(data.hunt.multi_team) && (
-              <Badge color="green" variant="light">{completeLabel(data.hunt.multi_team)}</Badge>
+              // Not upper-cased like other badges: "1ST OF 5" reads oddly.
+              <Badge color="green" variant="light" tt="none">{completeLabel(data.hunt.multi_team)}</Badge>
             )}
             {data.hunt.voice_url && huntVoiceCount(data.hunt.uid, data.hunt.voice_count, voice) > 0 && (
               <Anchor href={data.hunt.voice_url} target="_blank" rel="noreferrer" aria-label="Join hunt voice">
