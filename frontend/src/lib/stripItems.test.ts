@@ -94,6 +94,11 @@ describe("imageOnlyLinkLive", () => {
     expect(imageOnlyLinkLive(202, evidence)).toBe(true);
   });
 
+  it("is live for an image a mini puzzle holds itself, with no evidence", () => {
+    expect(imageOnlyLinkLive(301, evidence, [300, 301])).toBe(true);
+    expect(imageOnlyLinkLive(302, evidence, [300, 301])).toBe(false);
+  });
+
   it("is dead once no evidence item carries it (the evidence was deleted)", () => {
     expect(imageOnlyLinkLive(999, evidence)).toBe(false);
     expect(imageOnlyLinkLive(201, evidence.slice(1))).toBe(false);

@@ -124,3 +124,22 @@ export function downloadPng(blob: Blob, filename: string): void {
   // is the way out when Copy and Save fail.
   setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
 }
+
+/**
+ * Upload the export at `scale`; if that is refused and it was sharper than
+ * 1×, try once more at 1×. A sharp export has up to 16× the pixels, so it
+ * can pass the upload size limit where the plain one fits. Resolves with the
+ * scale that went up; rejects with the last failure.
+ */
+export async function uploadSharpest<T>(
+  scale: number,
+  render: (scale: number) => Promise<Blob>,
+  upload: (png: Blob) => Promise<T>,
+): Promise<{ result: T; scale: number }> {
+  try {
+    return { result: await upload(await render(scale)), scale };
+  } catch (err) {
+    if (scale <= 1) throw err;
+    return { result: await upload(await render(1)), scale: 1 };
+  }
+}

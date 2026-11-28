@@ -390,7 +390,7 @@ async def _with_parent_and_hunt(match):
             return None
     hunt = await fetch_one(
         "SELECT id, uid, name, guild_id, role_id, roster_role_id, archived, "
-        "google_sheet_id, solved_sheet_id, sheet_mode FROM hunts WHERE id = %s",
+        "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id FROM hunts WHERE id = %s",
         (match["hunt_id"],),
     )
     if hunt is None:
@@ -520,7 +520,9 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
             })
 
     mini_rows = await fetch_all(
-        "SELECT id, name, solved, solution, channel_id, parent_puzzle_id "
+        "SELECT id, name, solved, solution, channel_id, parent_puzzle_id, "
+        "(SELECT GROUP_CONCAT(pi.media_id) FROM puzzle_images pi "
+        " WHERE pi.puzzle_id = puzzles.id) AS image_media_ids "
         "FROM puzzles WHERE hunt_id = %s AND parent_puzzle_id IS NOT NULL "
         "ORDER BY id ASC",
         (hunt_id,),
@@ -534,6 +536,9 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                 "solved": bool(m["solved"]),
                 "solution": m["solution"],
                 "channel_id": str(m["channel_id"]) if m["channel_id"] else None,
+                # A mini isn't on the board, so its own images reach it only
+                # here: the board checks an image-only link against them.
+                "image_media_ids": _id_list(m.get("image_media_ids")),
             })
 
     # Puzzle-keyed (minimeta) rollups — excluded from get_rollups_by_tag_group since
@@ -1033,3 +1038,72 @@ async def get_attachment_with_channel(attachment_id):
         "WHERE a.id = %s LIMIT 1",
         (attachment_id,),
     )
+
+
+# --- Google account links & Drive shares --------------------------------------
+
+def _id_list(concatenated) -> list[int]:
+    """A GROUP_CONCAT of ids ("71,72", bytes on some drivers, NULL) as ints."""
+    if isinstance(concatenated, (bytes, bytearray)):
+        concatenated = concatenated.decode()
+    return [int(part) for part in (concatenated or "").split(",") if part]
+
+
+async def get_user_google_link(discord_user_id: int):
+    """One user's linked Google account ({google_email, linked_at}), or None."""
+    row = await fetch_one(
+        "SELECT discord_user_id, google_sub, google_email, linked_at "
+        "FROM user_google_links WHERE discord_user_id = %s LIMIT 1",
+        (int(discord_user_id),),
+    )
+    if row is None:
+        return None
+    linked_at = row.get("linked_at")
+    return {
+        "discord_user_id": int(row["discord_user_id"]),
+        "google_sub": row["google_sub"],
+        "google_email": row["google_email"],
+        "linked_at": _iso(linked_at) if isinstance(linked_at, datetime.datetime) else linked_at,
+    }
+
+
+async def get_user_shared_files(discord_user_id: int, file_ids) -> dict[str, str]:
+    """{drive_file_id: google_email} for the subset of *file_ids* already
+    recorded in drive_user_shares for *discord_user_id*."""
+    ids = [str(f) for f in file_ids if f]
+    if not ids:
+        return {}
+    placeholders = ",".join(["%s"] * len(ids))
+    rows = await fetch_all(
+        "SELECT drive_file_id, google_email FROM drive_user_shares "
+        f"WHERE discord_user_id = %s AND drive_file_id IN ({placeholders})",
+        (int(discord_user_id), *ids),
+    )
+    return {str(r["drive_file_id"]): str(r["google_email"]) for r in rows}
+
+
+async def upsert_user_google_link(discord_user_id: int, google_sub: str, google_email: str) -> None:
+    """Link (or re-link) *discord_user_id* to a verified Google account. Same
+    statement as the bot store's GoogleLinkDb.upsert, on the web pool."""
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    await execute(
+        "INSERT INTO user_google_links "
+        "(discord_user_id, google_sub, google_email, linked_at) "
+        "VALUES (%s, %s, %s, %s) "
+        "ON DUPLICATE KEY UPDATE "
+        "google_sub = VALUES(google_sub), "
+        "google_email = VALUES(google_email), "
+        "linked_at = VALUES(linked_at)",
+        (int(discord_user_id), google_sub, google_email.strip().lower(), now),
+    )
+
+
+async def unlink_user_google_link(discord_user_id: int):
+    """Remove *discord_user_id*'s Google link; the previous link, or None."""
+    prev = await get_user_google_link(discord_user_id)
+    if prev is not None:
+        await execute(
+            "DELETE FROM user_google_links WHERE discord_user_id = %s",
+            (int(discord_user_id),),
+        )
+    return prev

@@ -21,7 +21,7 @@ from googleapiclient.errors import HttpError
 
 from bot.store import PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
 from bot.core.answers import record_add, record_change, record_partial, record_solve, record_unsolve
-from bot.core import category_layout, hunt_archive, media_gc, mod_invite, voice
+from bot.core import category_layout, drive_sharing, hunt_archive, media_gc, mod_invite, voice
 from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, PARTIAL_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
@@ -1655,10 +1655,17 @@ class PuzzleService:
                 if self.needs_rename(chat, want):
                     await self.safe_rename(chat, want)
 
-        puzzle = await self.create_puzzle(
-            guild, hunt, tag_group, tag_group.name, is_meta=True, notifier=self.notifier,
-            on_channel_clash="adopt",
-        )
+        # A promote that failed after making the meta but before recording it
+        # as the target left a member with a `target` edge: finish with that
+        # one, or asking again would make a second meta (and a second sheet).
+        puzzle: Any = next(
+            (p for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
+             if p.has_edge(tag_group.id, "target")), None)
+        if puzzle is None:
+            puzzle = await self.create_puzzle(
+                guild, hunt, tag_group, tag_group.name, is_meta=True, notifier=self.notifier,
+                on_channel_clash="adopt",
+            )
 
         adopted = False
         if chat is not None:
@@ -3276,6 +3283,7 @@ class PuzzleService:
             raise RuntimeError("gsheet_unavailable")
         hunt.solved_sheet_id = await gsheet_cog.create_solved_sheet(hunt.name)
         HuntJsonDb.commit(hunt)
+        drive_sharing.schedule_preshare_hunt(self.bot, hunt)
         return hunt.solved_sheet_id
 
     @pushes_board()
@@ -4258,6 +4266,9 @@ class PuzzleService:
             raise RuntimeError("role_not_applied")
         hunt.role_id = team_role.id
         HuntJsonDb.commit(hunt)
+        # Sync, not just pre-share: if the hunt was open, linked members without
+        # the team role were shared in and must lose that access now.
+        drive_sharing.schedule_sync_hunt_shares(self.bot, hunt, guild=guild)
 
         overwrites = self._gating_overwrites(guild, team_role)
         return await self._apply_gating_overwrites(guild, hunt, overwrites)
@@ -4354,7 +4365,12 @@ class PuzzleService:
                 try:
                     await gsheet_cog.delete_file(file_id)
                 except Exception:
+                    # Keep its share records: the file survives, and they are
+                    # what unlink / role removal revoke from.
                     logger.exception("set_sheet_mode: could not delete %s", file_id)
+                else:
+                    drive_sharing.forget_file(file_id)
+        drive_sharing.schedule_preshare_hunt(self.bot, hunt)
 
     @staticmethod
     async def _create_hunt_folder(gsheet_cog, name, parent_id):
@@ -4539,6 +4555,7 @@ class PuzzleService:
             await voice.ensure_hunt_voice(guild, new_hunt)
         except Exception:
             logger.exception("create_hunt: hunt voice channel failed for %s", name)
+        drive_sharing.schedule_preshare_hunt(self.bot, new_hunt, guild=guild)
         if self.notifier is not None:
             # Not @pushes_board: there is no pre-existing hunt to bind the
             # decorator's `hunt` parameter to (this call creates it) — push
@@ -4610,6 +4627,7 @@ class PuzzleService:
             TagGroupJsonDb.delete(tag_group.id)
 
         # Delete spreadsheet files (whole Drive file, not just tabs)
+        survivors: list[str] = []
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             if hunt.sheet_mode == "files" and hunt.drive_folder_id:
@@ -4621,10 +4639,26 @@ class PuzzleService:
                 except Exception:
                     logger.exception("delete_hunt: could not delete folder %s",
                                      hunt.drive_folder_id)
+                    survivors.append(hunt.drive_folder_id)
             elif hunt.google_sheet_id:
-                await gsheet_cog.delete_hunt_spreadsheet(hunt.google_sheet_id)
+                if not await gsheet_cog.delete_hunt_spreadsheet(hunt.google_sheet_id):
+                    survivors.append(hunt.google_sheet_id)
             if hunt.sheet_mode != "files" and hunt.solved_sheet_id:
-                await gsheet_cog.delete_hunt_spreadsheet(hunt.solved_sheet_id)
+                if not await gsheet_cog.delete_hunt_spreadsheet(hunt.solved_sheet_id):
+                    survivors.append(hunt.solved_sheet_id)
+        # A file that outlives the hunt keeps its named Drive permissions, and
+        # their records cascade with the hunt row below: revoke them now.
+        for file_id in survivors:
+            try:
+                left = await drive_sharing.revoke_file_shares(self.bot, file_id)
+            except Exception:
+                logger.exception("delete_hunt: could not revoke shares on %s", file_id)
+            else:
+                if left:
+                    logger.error(
+                        "delete_hunt: %s survives with Drive permissions %s still on it; "
+                        "their records go with the hunt, remove them by hand",
+                        file_id, left)
 
         # Delete hunt channel + category (best-effort; failures logged, not raised)
         if guild is not None:

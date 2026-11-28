@@ -287,3 +287,47 @@ async def test_delete_hunt_files_mode_drive_failure_does_not_block_teardown():
         rdb.get_all.return_value = []
         await svc.delete_hunt(guild, hunt)
     hdb.delete.assert_called_once_with(7)
+
+
+@pytest.mark.asyncio
+async def test_delete_hunt_revokes_shares_on_a_folder_it_could_not_delete():
+    """The share records cascade with the hunt row; a folder that survives
+    would keep its named permissions with nothing left to revoke them from."""
+    svc, guild, hunt = _delete_service(), _delete_guild(), _delete_hunt_obj()
+    hunt.sheet_mode = "files"
+    hunt.drive_folder_id = "FOLDER"
+    hunt.solved_sheet_id = ""
+    gsheet = MagicMock()
+    gsheet.delete_file = AsyncMock(side_effect=RuntimeError("drive down"))
+    order = MagicMock()
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
+         patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.puzzle_service.drive_sharing.revoke_file_shares",
+               new=AsyncMock(return_value=[])) as revoke, \
+         patch.object(svc, "_gsheet_cog", return_value=gsheet):
+        pdb.get_all_from_hunt.return_value = []
+        rdb.get_all.return_value = []
+        order.attach_mock(revoke, "revoke")
+        order.attach_mock(hdb.delete, "delete_row")
+        await svc.delete_hunt(guild, hunt)
+    assert [c[0] for c in order.mock_calls] == ["revoke", "delete_row"]
+    revoke.assert_awaited_once_with(svc.bot, "FOLDER")
+
+
+@pytest.mark.asyncio
+async def test_delete_hunt_tabs_mode_revokes_only_on_the_sheet_that_survived():
+    svc, guild, hunt = _delete_service(), _delete_guild(), _delete_hunt_obj()
+    gsheet = MagicMock()
+    # True = deleted, False = the delete failed.
+    gsheet.delete_hunt_spreadsheet = AsyncMock(side_effect=lambda fid: fid == "SHEET_ID")
+    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+         patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.puzzle_service.drive_sharing.revoke_file_shares",
+               new=AsyncMock(return_value=[])) as revoke, \
+         patch.object(svc, "_gsheet_cog", return_value=gsheet):
+        pdb.get_all_from_hunt.return_value = []
+        rdb.get_all.return_value = []
+        await svc.delete_hunt(guild, hunt)
+    revoke.assert_awaited_once_with(svc.bot, "ARCH_ID")

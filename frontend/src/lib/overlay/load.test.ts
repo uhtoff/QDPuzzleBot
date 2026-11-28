@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  controlKeyAction, cursorFor, keyScope, modifierAction, movedPastSlop, releaseClick, scaledCtx,
+  controlKeyAction, cursorFor, keyScope, modifierAction, movedPastSlop, releaseClick, releaseSource, scaledCtx,
   strayControlsFocus,
 } from "./load";
 
@@ -123,6 +123,15 @@ describe("keyScope", () => {
     ce.isContentEditable = true;
     expect(keyScope(ce, editor)).toBe("text");
   });
+  it("an input that isn't typed into is a control, not a text field", () => {
+    // Mantine's SegmentedControl (the blend mode) leaves focus on a radio input.
+    const input = (type: string) => Object.assign(fake("INPUT", {}, sidebar), { type });
+    expect(keyScope(input("radio"), editor)).toBe("control");
+    expect(keyScope(input("checkbox"), editor)).toBe("control");
+    expect(keyScope(input("range"), editor)).toBe("control");
+    expect(keyScope(input("text"), editor)).toBe("text");
+    expect(keyScope(input("number"), editor)).toBe("text");
+  });
   it("a plain element of the editor's dialog is 'page'", () => {
     expect(keyScope(plain, editor)).toBe("page");
     expect(keyScope(dialog, editor)).toBe("page");
@@ -202,5 +211,18 @@ describe("shortcuts on a focused control", () => {
     expect(modifierAction(key("z", { metaKey: true }))).toBe("undo");
     expect(modifierAction(key("z"))).toBeNull();
     expect(modifierAction(key("Escape"))).toBeNull();
+  });
+});
+
+describe("releaseSource", () => {
+  it("closes a bitmap and empties a canvas, each its own way", () => {
+    let closed = 0;
+    const bitmap = { width: 800, height: 600, close: () => { closed++; } };
+    const canvas = { width: 800, height: 600 };
+    releaseSource(bitmap as unknown as CanvasImageSource);
+    releaseSource(canvas as unknown as CanvasImageSource);
+    expect(closed).toBe(1);
+    expect(bitmap.width).toBe(800); // a bitmap's size is read-only; close() frees it
+    expect([canvas.width, canvas.height]).toEqual([0, 0]);
   });
 });

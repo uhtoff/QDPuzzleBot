@@ -92,7 +92,8 @@ def parse_mark(payload) -> tuple[str, str, str | None]:
     if kind == TEXT:
         points = _points(payload.get("points"), 1, 1)
         size = _number(payload.get("size"), "Text size", 0.001, 1.0)
-        text = (payload.get("text") or "").strip()[:MAX_TEXT]
+        raw = payload.get("text")
+        text = raw.strip()[:MAX_TEXT] if isinstance(raw, str) else ""
         if not text:
             raise MarkupRejected("A text box needs some text.")
         return kind, json.dumps({"points": points, "size": size}), text

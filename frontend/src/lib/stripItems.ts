@@ -24,10 +24,13 @@ export function stripItems(
 
 export const IMAGE_GONE_NOTICE = "That image is no longer on the dashboard";
 
-/** An image-only link (sourceless evidence, a mini's evidence) is still good
- *  while some evidence item in the hunt carries that image. */
-export function imageOnlyLinkLive(mediaId: number, evidence: EvidenceItem[]): boolean {
-  return evidence.some((e) => e.media_id === mediaId);
+/** An image-only link (sourceless evidence, a mini's evidence or own image)
+ *  is still good while some evidence item in the hunt carries that image, or
+ *  a mini puzzle holds it as one of its own (`miniImageIds`). */
+export function imageOnlyLinkLive(
+  mediaId: number, evidence: EvidenceItem[], miniImageIds: number[] = [],
+): boolean {
+  return evidence.some((e) => e.media_id === mediaId) || miniImageIds.includes(mediaId);
 }
 
 export const ARCHIVED_NOTICE = "This hunt is archived \u2014 the image can't be marked up";

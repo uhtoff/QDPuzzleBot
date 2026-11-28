@@ -113,3 +113,14 @@ async def test_the_cog_runs_the_check_once():
         await cog.on_ready()
         await cog.on_ready()
     run.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_the_cog_schedules_the_drive_share_reconcile_once():
+    bot = MagicMock()
+    cog = TeamServers(bot)
+    with patch("bot.cogs.team_servers.startup_check.run", new=AsyncMock()), \
+            patch("bot.cogs.team_servers.drive_sharing.schedule_reconcile_active_hunts") as reconcile:
+        await cog.on_ready()
+        await cog.on_ready()
+    reconcile.assert_called_once_with(bot)

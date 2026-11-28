@@ -55,12 +55,19 @@ export interface GuildSettingsResponse {
 
 export type GuildSettingsPatch = Partial<GuildSettingsValues>;
 
+export interface GoogleAccountLink {
+  email: string;
+  linked_at: string | null;
+}
+
 export interface User {
   id: number;
   username: string | null;
   global_name: string | null;
   avatar: string | null;
   avatar_url: string | null;
+  google_linking_enabled: boolean;
+  google_account: GoogleAccountLink | null;
 }
 
 export interface HuntSummary {
@@ -128,6 +135,8 @@ export interface MiniPuzzle {
   solved: boolean;
   solution: string | null;
   channel_id: string | null;
+  /** Media ids of the mini's own images (it has no board row to carry them). */
+  image_media_ids: number[];
 }
 
 export interface Puzzle {

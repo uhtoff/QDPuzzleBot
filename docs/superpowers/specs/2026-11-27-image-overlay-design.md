@@ -31,7 +31,8 @@ It is a single-person scratch pad, not a shared editor.
 ## Goals
 
 - Open from a puzzle; start with a background and any number of overlay layers.
-- Layers come from the puzzle's existing images, a file picker (several at once), drag and
+- Layers come from the puzzle's existing images (its own, and the images on its evidence —
+  the same two runs as its image strip; user, 2026-11-28), a file picker (several at once), drag and
   drop of files, or **Ctrl+V paste**. Paste is the primary path.
 - Per layer: move, uniform scale, independent width/height stretch, rotate, opacity, blend
   mode, crop, flip, reorder, hide, delete.
@@ -269,7 +270,9 @@ shrinking the result.
 - Hidden layers are left out of the export. The background's own opacity and visibility
   do apply (a hidden background exports as transparent).
 - Very large backgrounds: if the rendered PNG exceeds the upload cap, say so and offer
-  Download instead. No silent downscaling.
+  Download instead. No silent downscaling. *(2026-11-28: a save sharper than 1× whose
+  upload is refused is retried once at 1×, and the "Saved" notice says it was saved at
+  normal size. A 1× export that is refused still offers Download.)*
 
 ### Paste handling
 

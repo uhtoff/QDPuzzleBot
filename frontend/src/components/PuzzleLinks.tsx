@@ -16,7 +16,7 @@ export const PuzzleLinks = memo(function PuzzleLinks({ puzzle, onOpenChat }: Pro
   return (
     <Group gap={4} wrap="nowrap">
       {sheetUrl && (
-        <Indicator label={puzzle.sheets.length} size={16} disabled={puzzle.sheets.length === 0} color="green">
+        <Indicator label={puzzle.sheets.length} size={16} disabled={puzzle.sheets.length === 0} color="green" zIndex={1}>
           <ActionIcon
             component="a"
             href={sheetUrl}

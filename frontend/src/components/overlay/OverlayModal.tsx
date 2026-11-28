@@ -8,11 +8,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAttachPuzzleImage, useUploadMedia } from "../../api";
 import type { OverlayAction, OverlayState } from "../../lib/overlay/state";
 import { keyScope, type KeyTargetLike } from "../../lib/overlay/load";
-import type { PuzzleImage } from "../../types";
+import type { PickerImage } from "../../lib/overlay/pickerImages";
 import { imageFromClipboard, notifyError, notifySuccess } from "../../util";
 import { ConfirmModal } from "../ConfirmModal";
 import { OverlayEditor, type OverlayImages } from "./OverlayEditor";
-import { copyOverlay, downloadOverlay, exportOverlayPng, OVERLAY_FILENAME } from "./overlayExport";
+import { renderExport, uploadSharpest } from "../../lib/overlay/output";
+import { checkedBounds, copyOverlay, downloadOverlay, OVERLAY_FILENAME } from "./overlayExport";
 import { OverlayLayerList } from "./OverlayLayerList";
 import { OverlayLayerPanel } from "./OverlayLayerPanel";
 import { OverlayPicker, type OverlayStart } from "./OverlayPicker";
@@ -22,7 +23,7 @@ type Props = {
   onClose: () => void;
   puzzleId: number;
   uid: string;
-  images: PuzzleImage[];
+  images: PickerImage[];
 };
 
 function OverlayToolbar({ state, dispatch, images, puzzleId, uid }: {
@@ -38,21 +39,34 @@ function OverlayToolbar({ state, dispatch, images, puzzleId, uid }: {
   const sceneNow = useRef(state.scene);
   sceneNow.current = state.scene;
 
+  // A ref, not the state: a second click during the PNG encode lands before
+  // any re-render, and would otherwise upload and attach a second copy.
+  const saveRunning = useRef(false);
+
   const save = async () => {
-    const scene = state.scene;
-    const blob = await exportOverlayPng(scene, images);
-    if (!blob) return;
+    if (saveRunning.current) return;
+    saveRunning.current = true;
     setSaving(true);
+    const scene = state.scene;
     try {
-      const media = await upload(new File([blob], OVERLAY_FILENAME, { type: "image/png" }));
+      const out = checkedBounds(scene);
+      if (!out) return;
+      const { result: media, scale } = await uploadSharpest(
+        out.scale,
+        (k) => renderExport(scene, images, out.bounds, k),
+        (png) => upload(new File([png], OVERLAY_FILENAME, { type: "image/png" })),
+      );
       await attach(media.id);
-      notifySuccess("Saved to puzzle images");
+      notifySuccess(scale < out.scale
+        ? "Saved to puzzle images at normal size (the sharper copy was too large)"
+        : "Saved to puzzle images");
       // Edits made while the upload ran are still unsaved.
       if (sceneNow.current === scene) dispatch({ type: "markSaved" });
     } catch (err) {
       const message = (err instanceof Error ? err.message : String(err)).replace(/\.$/, "");
       notifyError(`${message} — use Download instead.`);
     } finally {
+      saveRunning.current = false;
       setSaving(false);
     }
   };
@@ -79,7 +93,7 @@ function OverlayToolbar({ state, dispatch, images, puzzleId, uid }: {
 function OverlaySession({ puzzleId, uid, images, onDirtyChange }: {
   puzzleId: number;
   uid: string;
-  images: PuzzleImage[];
+  images: PickerImage[];
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const [start, setStart] = useState<OverlayStart | null>(() => (images.length > 0 ? null : []));

@@ -282,3 +282,15 @@ async def test_tabs_to_files_shares_the_new_folder_view_only():
     hunt, cog = _hunt("tabs"), _cog()
     await _switch(hunt, "files", cog)
     cog.share_anyone_reader.assert_awaited_once_with("FOLDER")
+
+
+@pytest.mark.asyncio
+async def test_files_to_tabs_forgets_share_records_only_for_deleted_folders():
+    # SOLVEDF deletes; FOLDER's delete fails, so FOLDER survives in Drive and its
+    # Drive share records must stay to be revoked later.
+    hunt, cog = _hunt("files"), _cog()
+    cog.delete_file = AsyncMock(side_effect=[None, RuntimeError("drive")])
+    with patch("bot.core.puzzle_service.drive_sharing.forget_file") as forget, \
+         patch("bot.core.puzzle_service.drive_sharing.schedule_preshare_hunt"):
+        await _switch(hunt, "tabs", cog)
+    forget.assert_called_once_with("SOLVEDF")

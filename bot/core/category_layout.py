@@ -614,8 +614,8 @@ async def add_missing_divider(guild, category):
     """Give an unsplit group or hunt home category its solved divider if it has
     none (Groups were made without one before 2026-11-27). Created at the
     bottom; returns True once it is in the guild cache, so a re-sort can place
-    solved puzzles below it, else False (nothing needed, or it never arrived).
-    Takes layout_lock."""
+    solved puzzles below it, False when nothing was needed, and None when it
+    was created but never arrived in the cache. Takes layout_lock."""
     if any(ch.name == SOLVE_DIVIDER for ch in category.text_channels):
         return False
     if not _wants_divider(category):
@@ -630,7 +630,7 @@ async def add_missing_divider(guild, category):
             await asyncio.sleep(_DIVIDER_WAIT_DELAY)
     logger.warning("add_missing_divider: divider for category %s never reached the cache",
                    category.id)
-    return False
+    return None
 
 
 async def _maybe_unsplit(guild, owner_id, dao, _count):

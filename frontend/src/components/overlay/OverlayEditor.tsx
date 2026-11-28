@@ -18,7 +18,8 @@ import { dragLayer, fitView, handleAt, handlePoints, nudge } from "../../lib/ove
 import { pickLayer } from "../../lib/overlay/hitTest";
 import {
   CANVAS_ATTR, checkerPattern, controlKeyAction, CONTROLS_ATTR, cursorFor, fetchBlob, keyScope,
-  loadSource, modifierAction, movedPastSlop, releaseClick, scaledCtx, strayControlsFocus, type KeyScope, type KeyTargetLike,
+  loadSource, modifierAction, movedPastSlop, releaseClick, releaseSource, scaledCtx, strayControlsFocus, type KeyScope,
+  type KeyTargetLike,
   type LoadedSource,
 } from "../../lib/overlay/load";
 import {
@@ -82,6 +83,17 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   viewRef.current = view;
   const imagesRef = useRef(images);
   imagesRef.current = images;
+  // The session's images are kept while it lasts (undo can bring a removed
+  // layer back) and freed when the editor goes away. An image that finishes
+  // loading after that is freed on arrival; see addLoaded.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      for (const source of imagesRef.current.values()) releaseSource(source);
+    };
+  }, []);
   const spaceRef = useRef(false);
   /** Codes of held keys whose repeats make one undo step (arrows, + − [ ]). */
   const heldKeys = useRef(new Set<string>());
@@ -121,9 +133,10 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   const bg = state.scene.background;
   // hasBackground runs ahead of state within a batch of adds; it follows
   // state back when undo takes the background away, so the next image
-  // becomes the background (and its reduction notice is shown).
+  // becomes the background (and its reduction notice is shown), and forward
+  // again when redo brings it back, so the next image is a layer.
   useEffect(() => {
-    if (!bg) hasBackground.current = false;
+    hasBackground.current = bg != null;
   }, [bg]);
   useEffect(() => {
     if (!bg || width <= 0 || height <= 0 || fittedFor.current === bg.id) return;
@@ -133,6 +146,10 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
 
   /** Store a prepared source and add it to the scene (background if none yet). */
   const addLoaded = useCallback((id: string, label: string, src: LoadedSource) => {
+    if (!alive.current) {
+      releaseSource(src.source);
+      return;
+    }
     const becomesBackground = !hasBackground.current;
     hasBackground.current = true;
     setImages((m) => new Map(m).set(id, src.source));
@@ -174,7 +191,10 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       const results = await Promise.allSettled(
         initial.map(async (im) => loadSource(await fetchBlob(im.url), im.marks)),
       );
-      if (cancelled) return;
+      if (cancelled) {
+        for (const r of results) if (r.status === "fulfilled") releaseSource(r.value.source);
+        return;
+      }
       // Only the initial batch so far: nothing to discard, so the session
       // starts clean (an image pasted or dropped meanwhile keeps it dirty).
       const untouched = counters.current.added === 0;
@@ -443,7 +463,11 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       if (scope === "text" || scope === "elsewhere") return false;
       /** Undo / redo / copy; false (copy only) when page text is selected. */
       const runModifier = (action: "undo" | "redo" | "copy"): boolean => {
-        if (action !== "copy") dispatch({ type: action });
+        // Not mid-drag: travelling ends the drag's undo step, so every later
+        // pointer move would become a step of its own.
+        if (action !== "copy") {
+          if (!drag.current) dispatch({ type: action });
+        }
         else if (window.getSelection()?.toString()) return false;
         else void copyResult();
         return true;

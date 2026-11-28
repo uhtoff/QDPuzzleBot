@@ -270,3 +270,19 @@ async def test_archiving_marks_complete_without_congratulating(env):
     out = await multi_team.set_complete(env.bot, _hunt(channel_id=77, archived=True), True)
     assert out.changed is True
     channel.send.assert_not_awaited()
+
+
+async def test_a_complete_whose_hub_update_fails_can_be_retried_in_full(env):
+    """The finish is recorded before the hub channels are rebuilt. If that
+    rebuild fails, the record is taken back, so the retry is a fresh finish
+    (announced and congratulated), not "already complete"."""
+    _wire_send(env)
+    with patch("bot.core.multi_team.ensure_channels",
+               new=AsyncMock(side_effect=RuntimeError("hub down"))):
+        with pytest.raises(RuntimeError):
+            await multi_team.set_complete(env.bot, _hunt(), True)
+    assert env.db.set_calls == [(1, True), (1, False)]
+
+    out = await multi_team.set_complete(env.bot, _hunt(), True)
+    assert out.changed is True
+    env.hub.created[1][0].send.assert_awaited_once()
