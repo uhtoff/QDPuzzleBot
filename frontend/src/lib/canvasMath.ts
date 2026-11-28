@@ -5,6 +5,8 @@
  * keep every getBoundingClientRect/ref where it was.
  */
 
+import type { MediaMark } from "../types";
+
 /** Zoom limits. Below 0.02 a big sheet is a smudge; above 4 the tiles are
  *  being upscaled past their own resolution. */
 export const MIN_SCALE = 0.02;
@@ -129,4 +131,70 @@ export function normPoint(
     clamp((clientX - rect.left) / rect.width),
     clamp((clientY - rect.top) / rect.height),
   ];
+}
+
+/** Does `mark` lie under the circle at (cx, cy)? Everything in image pixels.
+ *
+ *  Shared by the eraser and the Move tool so "what is under the cursor" has one
+ *  answer. Text has no stored box — it is HTML, sized by its own glyphs. Its
+ *  anchor is the top-left, so the run is approximated as one line tall per line
+ *  and roughly half an em per character, and the circle is tested against that
+ *  rectangle. Erring generous is the right way round: a text mark you meant to
+ *  keep is one Undo away. */
+export function markHit(
+  mark: MediaMark,
+  imgW: number, imgH: number,
+  cx: number, cy: number, r: number,
+): boolean {
+  if (mark.kind === "stamp") {
+    // A stamp is a square glyph of side size*imgH centred on its point; its
+    // circumscribed disc is a fair grab area for every symbol.
+    const [[sx, sy]] = mark.shape.points;
+    return Math.hypot(cx - sx * imgW, cy - sy * imgH) <= (mark.shape.size ?? 0) * imgH / 2 + r;
+  }
+  if (mark.kind !== "text") return polylineHitsCircle(mark.shape.points, imgW, imgH, cx, cy, r);
+  const fs = (mark.shape.size ?? TEXT_DEFAULT_SIZE) * imgH;
+  const [[tx, ty]] = mark.shape.points;
+  const lines = (mark.text ?? "").split("\n");
+  const left = tx * imgW;
+  const top = ty * imgH;
+  const w = fs * 0.5 * Math.max(...lines.map((l) => l.length), 1);
+  const h = fs * TEXT_LINE_HEIGHT * lines.length;
+  const nx = Math.min(Math.max(cx, left), left + w);
+  const ny = Math.min(Math.max(cy, top), top + h);
+  return Math.hypot(cx - nx, cy - ny) <= r;
+}
+
+/** The topmost mark under the circle, or null. Marks paint in array order, so
+ *  the last hit is the one the user sees on top. */
+export function topMarkAt(
+  marks: MediaMark[],
+  imgW: number, imgH: number,
+  cx: number, cy: number, r: number,
+): MediaMark | null {
+  for (let i = marks.length - 1; i >= 0; i--) {
+    if (markHit(marks[i], imgW, imgH, cx, cy, r)) return marks[i];
+  }
+  return null;
+}
+
+/** Shrink a move delta so every translated point stays inside
+ *  [-margin, 1 + margin]. The DELTA is clamped, never the points one by one,
+ *  so a dragged shape slides to the edge intact instead of squashing against it. */
+export function clampMove(
+  points: [number, number][],
+  dx: number, dy: number,
+  margin: number,
+): [number, number] {
+  if (points.length === 0) return [dx, dy];
+  const lo = 0 - margin, hi = 1 + margin;
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  const clamp = (d: number, vals: number[]) =>
+    Math.min(hi - Math.max(...vals), Math.max(lo - Math.min(...vals), d));
+  return [clamp(dx, xs), clamp(dy, ys)];
+}
+
+export function translatePoints(points: [number, number][], dx: number, dy: number): [number, number][] {
+  return points.map(([x, y]) => [x + dx, y + dy]);
 }

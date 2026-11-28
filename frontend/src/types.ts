@@ -1,3 +1,4 @@
+import type { MultiTeamStatus } from "./lib/completeBadge";
 export interface Guild {
   id: number;
   guild_snowflake: string | null;
@@ -190,7 +191,7 @@ export interface HuntDetail {
     archived: boolean;
     is_gated: boolean;
     is_team_hunt: boolean;
-    multi_team: { name: string; completed: boolean; archived: boolean; team: string | null } | null;
+    multi_team: MultiTeamStatus | null;
     role_name: string | null;
     guild_snowflake: string | null;
     sheet_url: string | null;
@@ -307,7 +308,7 @@ export interface CanvasRegion {
   role: RegionRole | null;
 }
 
-export type MarkKind = "pen" | "line" | "text";
+export type MarkKind = "pen" | "line" | "text" | "stamp";
 
 export interface MarkStyle {
   colour: string;
@@ -328,7 +329,7 @@ export interface MediaMark {
   id: number;
   media_id: number;
   kind: MarkKind;
-  shape: { points: [number, number][]; size?: number };
+  shape: { points: [number, number][]; size?: number; symbol?: string };
   style: MarkStyle;
   text: string | null;
 }
@@ -339,6 +340,8 @@ export interface PuzzleImage {
   media_url: string;
   source_region_id: number | null;
   position: number;
+  /** The picture's caption (Discord markdown), or null. */
+  caption: string | null;
 }
 
 export interface HuntCanvas {

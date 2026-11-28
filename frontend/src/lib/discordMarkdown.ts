@@ -35,7 +35,7 @@ const URL_TAIL = /[.,:;!?'")\]]+$/;
 const RULES: Rule[] = [
   { re: /`([^`\n]+)`/g, build: (m) => ({ node: { kind: "code", text: m[1] } }) },
   {
-    re: /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    re: /\[([^\]\n]+)\]\(<?(https?:\/\/[^\s)>]+)>?\)/g,
     build: (m) => ({ node: { kind: "link", href: m[2], children: parseInline(m[1]) } }),
   },
   {

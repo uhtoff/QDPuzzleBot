@@ -4,11 +4,12 @@
  *  exception and takes a real canvas). */
 import type { MediaMark } from "../types";
 import { TEXT_DEFAULT_SIZE } from "./canvasMath";
+import { STAMP_GEOMETRY, isStampSymbol, resolvePaint } from "./stamps";
 
 export type SnapshotCtx = Pick<
   CanvasRenderingContext2D,
   | "drawImage" | "save" | "restore" | "scale" | "translate" | "rotate"
-  | "beginPath" | "moveTo" | "lineTo" | "closePath" | "stroke" | "fill" | "fillText"
+  | "beginPath" | "moveTo" | "lineTo" | "closePath" | "arc" | "rect" | "stroke" | "fill" | "fillText"
   | "measureText" | "fillStyle" | "strokeStyle" | "lineWidth" | "lineCap" | "lineJoin"
   | "globalAlpha" | "font" | "textBaseline" | "textAlign"
 >;
@@ -95,6 +96,10 @@ export function snapshotBounds(
       const { fs, lines } = layoutText(ctx, m, imgW, imgH, opts);
       const w = Math.max(...lines.map((l) => ctx.measureText(l).width), 0);
       grow(x * imgW, y * imgH, x * imgW + w, y * imgH + fs * opts.lineHeight * lines.length);
+    } else if (m.kind === "stamp") {
+      const [x, y] = m.shape.points[0];
+      const half = (m.shape.size ?? 0) * imgH / 2;
+      grow(x * imgW - half, y * imgH - half, x * imgW + half, y * imgH + half);
     } else {
       const pad = (m.style.arrow ? ARROW_REACH : 0.5) * m.style.width;
       for (const [x, y] of m.shape.points) {
@@ -162,7 +167,38 @@ function drawText(
   ctx.restore();
 }
 
-/** Draw `img` at (0,0,imgW,imgH), then all strokes, then all text. Strokes are
+/** A stamp: the shared 0..100 glyph, scaled to a square of side size*imgH
+ *  centred on its point. Drawn in pixel space, so it is not stretched on a
+ *  non-square image (the editor's HTML layer does the same). */
+function drawStamp(ctx: SnapshotCtx, m: MediaMark, imgW: number, imgH: number): void {
+  const symbol = m.shape.symbol;
+  if (!isStampSymbol(symbol) || m.shape.points.length < 1) return;
+  const [x, y] = m.shape.points[0];
+  const side = (m.shape.size ?? 0) * imgH;
+  if (side <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = m.style.opacity;
+  ctx.translate(x * imgW - side / 2, y * imgH - side / 2);
+  ctx.scale(side / 100, side / 100);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const p of STAMP_GEOMETRY[symbol]) {
+    ctx.beginPath();
+    if (p.t === "circle") { ctx.arc(p.cx, p.cy, p.r, 0, Math.PI * 2); }
+    else if (p.t === "rect") { ctx.rect(p.x, p.y, p.w, p.h); }
+    else {
+      p.points.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+      if (p.closed) ctx.closePath();
+    }
+    const fill = resolvePaint(p.fill, m.style.colour);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    const stroke = resolvePaint(p.stroke, m.style.colour);
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = p.width ?? 0; ctx.stroke(); }
+  }
+  ctx.restore();
+}
+
+/** Draw `img` at (0,0,imgW,imgH), then all strokes, then all text and stamps. Strokes are
  *  drawn in normalised space under scale(imgW, imgH), exactly as the editor's
  *  viewBox="0 0 1 1" preserveAspectRatio="none" SVG scales them, so stroke
  *  thickness is non-uniform on a non-square image. `rightEdge` is the right
@@ -185,9 +221,13 @@ export function drawMarkup(
   ctx.drawImage(img, 0, 0, imgW, imgH);
   ctx.save();
   ctx.scale(imgW, imgH);
-  for (const m of marks) if (m.kind !== "text") drawStroke(ctx, m);
+  for (const m of marks) if (m.kind !== "text" && m.kind !== "stamp") drawStroke(ctx, m);
   ctx.restore();
-  for (const m of marks) if (m.kind === "text") drawText(ctx, m, imgW, imgH, opts);
+  // Text and stamps share the editor's HTML layer, so they interleave in stored order.
+  for (const m of marks) {
+    if (m.kind === "text") drawText(ctx, m, imgW, imgH, opts);
+    else if (m.kind === "stamp") drawStamp(ctx, m, imgW, imgH);
+  }
 }
 
 function toBlob(canvas: HTMLCanvasElement, type: string, q?: number): Promise<Blob | null> {

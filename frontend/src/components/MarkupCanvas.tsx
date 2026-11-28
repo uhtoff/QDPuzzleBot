@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Box, Button, ColorSwatch, Group, Slider, Stack, Textarea, Tooltip } from "@mantine/core";
+import { ActionIcon, Box, Button, ColorSwatch, Group, Slider, Stack, Textarea, Tooltip } from "@mantine/core";
 import { useElementSize, useMergedRef } from "@mantine/hooks";
 import {
-  IconArrowUpRight, IconDeviceFloppy, IconEraser, IconHighlight, IconLine,
-  IconPencil, IconTextSize, IconArrowBackUp, IconBrandDiscord,
+  IconArrowsMove, IconArrowUpRight, IconDeviceFloppy, IconEraser, IconHighlight, IconLine,
+  IconPencil, IconStar, IconTextSize, IconArrowBackUp, IconBrandDiscord,
 } from "@tabler/icons-react";
 import type { MarkKind, MarkStyle, MediaMark, PostTarget } from "../types";
-import { useCreateMark, useDeleteMark, useMarkup, usePostImage } from "../api";
-import { MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT, normPoint, polylineHitsCircle } from "../lib/canvasMath";
+import { useCreateMark, useDeleteMark, useMarkup, useMediaInfo, usePostImage, useUpdateMark } from "../api";
+import {
+  MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT, clampMove, markHit, normPoint,
+  topMarkAt, translatePoints,
+} from "../lib/canvasMath";
+import { StampGlyph } from "./StampGlyph";
+import { STAMP_SYMBOLS, isStampSymbol, type StampSymbol } from "../lib/stamps";
 import { cycleIndex } from "../lib/cycleIndex";
 import { useWheelZoom } from "../hooks/useZoomPan";
 import { drawMarkup, encodeSnapshot, snapshotBounds, snapshotScale } from "../lib/markupSnapshot";
@@ -15,9 +20,10 @@ import { buildPostForm } from "../lib/postToDiscord";
 import { notifyError, notifySuccess } from "../util";
 import { PostToDiscordModal } from "./PostToDiscordModal";
 
-type Tool = "pen" | "line" | "arrow" | "highlighter" | "text" | "eraser" | null;
+type Tool = "pen" | "line" | "arrow" | "highlighter" | "text" | "eraser" | "move" | "stamp" | null;
 
 const COLOURS = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#212529"];
+const STAMP_COLOUR = "#212529";
 
 /** Drop points closer together than this. A drag emits hundreds of pointer
  *  events per second; without thinning, one stroke would store thousands of
@@ -32,6 +38,10 @@ const round4 = (n: number) => Math.round(n * 10000) / 10000;
  *  out of step with the control that feeds it. */
 const WIDTH_MIN = 0.001;
 const WIDTH_MAX = 0.01;
+
+/** How far (screen px) from a mark's ink a press still grabs it with the Move
+ *  tool. Divided by the zoom at use, because hit-tests run in image pixels. */
+const MOVE_GRAB_PX = 8;
 
 /** The slider drives stroke width AND text size, because it is the one "how
  *  big" control — but they are different quantities: 0.003 is a fine line,
@@ -65,6 +75,12 @@ function textSizeFor(width: number): number {
 /** True when the keystroke belongs to a text field rather than to the canvas —
  *  otherwise a digit typed into a text mark would swap tools mid-word, and Tab
  *  would recolour instead of indenting. */
+/** The text-mark editor's own inset (px): its border and padding are set to
+ *  these, and the box is offset by them, so typed text starts at the click. */
+const EDITOR_PAD_X = 4;
+const EDITOR_PAD_Y = 2;
+const EDITOR_BORDER = 1;
+
 function isTypingTarget(): boolean {
   const el = document.activeElement;
   return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
@@ -93,7 +109,19 @@ const TOOLS: { tool: Exclude<Tool, null>; label: string; icon: ReactNode }[] = [
   { tool: "highlighter", label: "Highlight", icon: <IconHighlight size={14} /> },
   { tool: "text", label: "Text", icon: <IconTextSize size={14} /> },
   { tool: "eraser", label: "Erase", icon: <IconEraser size={14} /> },
+  { tool: "move", label: "Move", icon: <IconArrowsMove size={14} /> },
+  // After Move so the existing digit shortcuts keep their meaning.
+  { tool: "stamp", label: "Stamp", icon: <IconStar size={14} /> },
 ];
+
+/** Accessible names for the stamp picker, keyed by symbol. */
+const STAMP_LABELS: Record<StampSymbol, string> = {
+  "circle-white": "White circle", "circle-black": "Black circle", square: "Shaded cell",
+  cross: "Cross", dot: "Dot", star: "Star", tick: "Tick",
+};
+
+/** A stamp is a touch larger than the text the same slider position gives. */
+const STAMP_SIZE_FACTOR = 1.25;
 
 type Props = {
   mediaId: number;
@@ -112,13 +140,22 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const marks = useMarkup(mediaId);
   const createMark = useCreateMark(mediaId);
   const deleteMark = useDeleteMark(mediaId);
+  const updateMark = useUpdateMark(mediaId);
   const postImage = usePostImage(mediaId);
+  const caption = useMediaInfo(mediaId).data?.caption ?? undefined;
   const [postOpen, setPostOpen] = useState(false);
   /** The HTML text layer, read at post time for its computed font-family. */
   const textLayerRef = useRef<HTMLDivElement>(null);
 
   const [tool, setTool] = useState<Tool>("pen");
+  const [stampSymbol, setStampSymbol] = useState<StampSymbol>("circle-white");
   const [colour, setColour] = useState(COLOURS[0]);
+  /** Pick a tool. Stamp switches to black: logic-puzzle symbols are black on
+   *  the page, so that is what you nearly always want (any colour still works). */
+  const chooseTool = useCallback((t: Tool) => {
+    setTool(t);
+    if (t === "stamp") setColour(STAMP_COLOUR);
+  }, []);
   const [width_, setWidth] = useState(0.003);
   const [stroke, setStroke] = useState<[number, number][]>([]);
   /** Where an in-progress text box sits. Two coordinate systems on purpose:
@@ -129,6 +166,17 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const [textAt, setTextAt] =
     useState<null | { x: number; y: number; px: number; py: number }>(null);
   const [draftText, setDraftText] = useState("");
+  /** The existing text mark the open editor is changing, if any. Null means the
+   *  editor is creating a new mark. */
+  const [editingId, setEditingId] = useState<number | null>(null);
+  /** A mark mid-drag: its id and the clamped offset it is previewed at. Held
+   *  until the PATCH settles so the mark does not flash back before the refetch. */
+  const [moving, setMoving] = useState<null | { id: number; dx: number; dy: number }>(null);
+  /** The live drag. A ref because pointer-up must read the latest offset, and
+   *  the start point never needs to trigger a render. */
+  const moveDrag = useRef<null | {
+    id: number; start: [number, number]; points: [number, number][]; dx: number; dy: number;
+  }>(null);
   /** Ids created in this session, newest last — undo pops from here. */
   const mine = useRef<number[]>([]);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -254,27 +302,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     const cy = at[1] * imgBox.h;
     for (const m of marks.data ?? []) {
       if (erased.current.has(m.id)) continue;
-      let hit: boolean;
-      if (m.kind === "text") {
-        // Text has no stored box — it is HTML, sized by its own glyphs. Its
-        // anchor is the top-left, so approximate the run as one line tall and
-        // roughly half an em per character, then test the circle against that
-        // rectangle. Erring generous is the right way round: a text mark you
-        // meant to keep is one Undo away.
-        const fs = (m.shape.size ?? TEXT_DEFAULT_SIZE) * imgBox.h;
-        const [[tx, ty]] = m.shape.points;
-        const lines = (m.text ?? "").split("\n");
-        const left = tx * imgBox.w;
-        const top = ty * imgBox.h;
-        const w = fs * 0.5 * Math.max(...lines.map((l) => l.length), 1);
-        const h = fs * TEXT_LINE_HEIGHT * lines.length;
-        const nx = Math.min(Math.max(cx, left), left + w);
-        const ny = Math.min(Math.max(cy, top), top + h);
-        hit = Math.hypot(cx - nx, cy - ny) <= r;
-      } else {
-        hit = polylineHitsCircle(m.shape.points, imgBox.w, imgBox.h, cx, cy, r);
-      }
-      if (!hit) continue;
+      if (!markHit(m, imgBox.w, imgBox.h, cx, cy, r)) continue;
       erased.current.add(m.id);
       // Erasing one of my own marks must also drop it from the undo stack.
       // Without this, Ctrl+Z later pops an id the server has already deleted:
@@ -309,6 +337,28 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       eraseAt(e);
       return;
     }
+    if (tool === "move") {
+      // Empty space does nothing: Move never creates a mark.
+      const m = topMarkAt(marks.data ?? [], imgBox.w, imgBox.h,
+        at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom);
+      if (!m) return;
+      moveDrag.current = { id: m.id, start: at, points: m.shape.points, dx: 0, dy: 0 };
+      setMoving({ id: m.id, dx: 0, dy: 0 });
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      return;
+    }
+    if (tool === "stamp") {
+      // Same focus reasoning as the text tool below.
+      e.preventDefault();
+      createMark.mutateAsync({
+        mark: {
+          kind: "stamp", points: [[round4(at[0]), round4(at[1])]],
+          size: round4(textSizeFor(width_) * STAMP_SIZE_FACTOR), symbol: stampSymbol,
+        },
+        style: styleFor(tool, colour, width_),
+      }).then((mark) => { mine.current.push(mark.id); }, (err) => notifyError(err));
+      return;
+    }
     if (tool === "text") {
       // preventDefault is load-bearing, not tidiness. Without it the browser's
       // own mousedown default moves focus to the element under the cursor
@@ -333,6 +383,14 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       const frame = frameRef.current?.getBoundingClientRect();
       setEraserAt({ px: e.clientX - (frame?.left ?? 0), py: e.clientY - (frame?.top ?? 0) });
       if (erasing.current) { eraseAt(e); return; }
+    }
+    if (moveDrag.current) {
+      const at = toNorm(e);
+      if (!at) return;
+      const d = moveDrag.current;
+      [d.dx, d.dy] = clampMove(d.points, at[0] - d.start[0], at[1] - d.start[1], MARKUP_MARGIN);
+      setMoving({ id: d.id, dx: d.dx, dy: d.dy });
+      return;
     }
     if (panning.current) {
       const p = panning.current;
@@ -360,6 +418,20 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const onPointerUp = () => {
     erasing.current = false;
     if (panning.current) { panning.current = null; return; }
+    if (moveDrag.current) {
+      const d = moveDrag.current;
+      moveDrag.current = null;
+      if (d.dx === 0 && d.dy === 0) { setMoving(null); return; }
+      const points = translatePoints(d.points, d.dx, d.dy)
+        .map(([x, y]) => [round4(x), round4(y)] as [number, number]);
+      // Cleared on settle, not on release: the mutation resolves after the
+      // refetch, so the mark stays where it was dropped rather than snapping back.
+      updateMark.mutate({ markId: d.id, points }, {
+        onError: (err) => notifyError(err),
+        onSettled: () => setMoving(null),
+      });
+      return;
+    }
     if (!drawing.current) return;
     drawing.current = false;
     const points = stroke;
@@ -373,6 +445,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const onPointerCancel = () => {
     panning.current = null;
     erasing.current = false;
+    if (moveDrag.current) { moveDrag.current = null; setMoving(null); }
     if (drawing.current) {
       drawing.current = false;
       setStroke([]);
@@ -382,9 +455,24 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const commitText = async () => {
     const body = draftText.trim();
     const at = textAt;
+    const editing = editingId;
     setTextAt(null);
     setDraftText("");
-    if (!body || !at) return;
+    setEditingId(null);
+    if (!at) return;
+    if (editing != null) {
+      const existing = (marks.data ?? []).find((m) => m.id === editing);
+      if (!body) {
+        // Clearing the text is how you delete a text mark from its editor; the
+        // server refuses an empty text, so it goes through the delete path.
+        mine.current = mine.current.filter((id) => id !== editing);
+        deleteMark.mutate(editing, { onError: (err) => notifyError(err) });
+      } else if (body !== (existing?.text ?? "").trim()) {
+        updateMark.mutate({ markId: editing, text: body }, { onError: (err) => notifyError(err) });
+      }
+      return;
+    }
+    if (!body) return;
     try {
       const mark = await createMark.mutateAsync({
         mark: {
@@ -401,6 +489,35 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
 
   /** Font size as a fraction of the image's height, from the size slider. */
   const textSize = textSizeFor(width_);
+
+  const editingMark = editingId == null ? undefined : (marks.data ?? []).find((m) => m.id === editingId);
+
+  /** A mark's points, shifted by the drag preview if it is the one being moved. */
+  const pointsOf = (m: MediaMark): [number, number][] =>
+    moving && moving.id === m.id ? translatePoints(m.shape.points, moving.dx, moving.dy) : m.shape.points;
+
+  /** Double-clicking a text mark (Move tool) opens its editor where a new one
+   *  would open for a click on the mark's anchor, so the text does not jump. */
+  const onDoubleClick = (e: React.MouseEvent) => {
+    if (tool !== "move" || editorRef.current?.contains(e.target as Node)) return;
+    const img = imgRef.current?.getBoundingClientRect();
+    const frame = frameRef.current?.getBoundingClientRect();
+    if (!img || !frame || !imgBox.w || !imgBox.h) return;
+    const at = normPoint(e.clientX, e.clientY, img, MARKUP_MARGIN);
+    if (!at) return;
+    const texts = (marks.data ?? []).filter((m) => m.kind === "text");
+    const m = topMarkAt(texts, imgBox.w, imgBox.h, at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom);
+    if (!m) return;
+    e.preventDefault();
+    const [[x, y]] = m.shape.points;
+    setEditingId(m.id);
+    setDraftText(m.text ?? "");
+    setTextAt({
+      x, y,
+      px: img.left + x * img.width - frame.left,
+      py: img.top + y * img.height - frame.top,
+    });
+  };
 
   /** Opens the post dialog. Any half-typed text mark is committed first, so it
    *  is in the query data (the mutation awaits the refetch) before rendering. */
@@ -449,7 +566,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     if (last != null) deleteMark.mutate(last, { onError: (e) => notifyError(e) });
   }, [deleteMark]);
 
-  // Keyboard: 1-6 pick a tool (in toolbar order), Ctrl/⌘+Z undoes the last mark
+  // Keyboard: 1-8 pick a tool (in toolbar order), Ctrl/⌘+Z undoes the last mark
   // made in this session. Both are ignored while something is being typed into
   // — otherwise a "1" in a text mark would swap the tool mid-word, and undo has
   // to stay the browser's own text undo inside the editor.
@@ -460,7 +577,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       if (Number.isInteger(digit) && digit >= 1 && digit <= TOOLS.length
           && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        setTool(TOOLS[digit - 1].tool);
+        chooseTool(TOOLS[digit - 1].tool);
         return;
       }
       if (e.key !== "z" && e.key !== "Z") return;
@@ -512,9 +629,22 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
           <Tooltip key={t.tool} label={`${t.label} (${i + 1})`}>
             <Button size="xs" variant={tool === t.tool ? "filled" : "light"}
                     leftSection={t.icon}
-                    onClick={() => setTool(t.tool)}>{t.label}</Button>
+                    onClick={() => chooseTool(t.tool)}>{t.label}</Button>
           </Tooltip>
         ))}
+        {tool === "stamp" && (
+          <Group gap={2}>
+            {STAMP_SYMBOLS.map((s) => (
+              <Tooltip key={s} label={STAMP_LABELS[s]}>
+                <ActionIcon size="md" aria-label={STAMP_LABELS[s]} aria-pressed={s === stampSymbol}
+                            variant={s === stampSymbol ? "filled" : "default"}
+                            onClick={() => setStampSymbol(s)}>
+                  <StampGlyph symbol={s} colour={colour} size={16} />
+                </ActionIcon>
+              </Tooltip>
+            ))}
+          </Group>
+        )}
         <Tooltip label="Undo (Ctrl/⌘+Z)">
           <Button size="xs" variant="default" leftSection={<IconArrowBackUp size={14} />}
                   onClick={undo}>Undo</Button>
@@ -586,12 +716,14 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                  // The eraser draws its own circular cursor below, so the
                  // system cursor gets out of the way.
                  cursor: tool === null || ctrlHeld
-                   ? "grab" : tool === "eraser" ? "none" : "crosshair" }}
+                   ? "grab" : tool === "eraser" ? "none"
+                   : tool === "move" ? (moving ? "grabbing" : "grab") : "crosshair" }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
         onPointerLeave={() => setEraserAt(null)}
+        onDoubleClick={onDoubleClick}
       >
        <div style={{ display: "inline-block", lineHeight: 0,
                      padding: `${imgH * MARKUP_MARGIN}px ${imgW * MARKUP_MARGIN}px`,
@@ -626,8 +758,8 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
               </marker>
             ))}
           </defs>
-          {(marks.data ?? []).filter((m) => m.kind !== "text").map((m) => (
-            <MarkShape key={m.id} mark={m} />
+          {(marks.data ?? []).filter((m) => m.kind === "pen" || m.kind === "line").map((m) => (
+            <MarkShape key={m.id} mark={m} points={pointsOf(m)} />
           ))}
           {stroke.length > 1 && (
             <polyline points={stroke.map(([x, y]) => `${x},${y}`).join(" ")}
@@ -654,8 +786,28 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                       left: `${-MARKUP_MARGIN * 100}%`, right: `${-MARKUP_MARGIN * 100}%`,
                       top: `${-MARKUP_MARGIN * 100}%`, bottom: `${-MARKUP_MARGIN * 100}%`,
                       lineHeight: TEXT_LINE_HEIGHT }}>
-          {(marks.data ?? []).filter((m) => m.kind === "text").map((m) => {
-            const [[x, y]] = m.shape.points;
+          {/* Text and stamps share this layer and are drawn in the order they
+              were made (as the snapshot draws them), so a number typed after a
+              circle sits on top of it. Stamps anchor on their CENTRE, text on
+              its top-left. */}
+          {(marks.data ?? []).filter((m) =>
+            (m.kind === "text" && m.id !== editingId)
+            || (m.kind === "stamp" && isStampSymbol(m.shape.symbol))).map((m) => {
+            const [[x, y]] = pointsOf(m);
+            if (m.kind === "stamp") {
+              return (
+                <div key={m.id}
+                     style={{
+                       position: "absolute",
+                       left: `${((x + MARKUP_MARGIN) / marginScale) * 100}%`,
+                       top: `${((y + MARKUP_MARGIN) / marginScale) * 100}%`,
+                       transform: "translate(-50%, -50%)", pointerEvents: "none",
+                     }}>
+                  <StampGlyph symbol={m.shape.symbol as StampSymbol} colour={m.style.colour}
+                              opacity={m.style.opacity} size={(m.shape.size ?? 0) * imgBox.h} />
+                </div>
+              );
+            }
             return (
               <div
                 key={m.id}
@@ -699,24 +851,36 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
         )}
 
         {textAt && (
+          // The saved mark's top-left is the click point, so the box is pulled up
+          // and left by its own border + padding: the first letter typed sits
+          // exactly where the mark will be drawn, instead of jumping on save.
           <Box ref={editorRef}
-               style={{ position: "absolute", left: textAt.px, top: textAt.py,
+               style={{ position: "absolute",
+                        left: textAt.px - EDITOR_PAD_X - EDITOR_BORDER,
+                        top: textAt.py - EDITOR_PAD_Y - EDITOR_BORDER,
                         width: 220, zIndex: 5 }}>
             {/* The editor previews the size the mark will actually be: the
                 image's rendered height times the chosen fraction, times the
                 zoom (the editor sits outside the transformed div, so it does
                 not inherit the scale). Floored at 11px so a small setting on a
                 zoomed-out image is still typeable. */}
+            {/* data-mantine-stop-propagation: Escape cancels the text mark, not the
+                whole mark-up view (whose Escape listener runs first, in capture). */}
             <Textarea autoFocus autosize minRows={1} maxRows={4} value={draftText}
+                      data-mantine-stop-propagation="true"
                       styles={{ input: {
-                        fontSize: Math.max(11, textSize * (imgBox.h || 0) * zoom),
-                        lineHeight: 1.2,
+                        fontSize: Math.max(11, (editingMark?.shape.size ?? textSize) * (imgBox.h || 0) * zoom),
+                        color: editingMark?.style.colour,
+                        lineHeight: TEXT_LINE_HEIGHT,
+                        padding: `${EDITOR_PAD_Y}px ${EDITOR_PAD_X}px`,
+                        borderWidth: EDITOR_BORDER,
+                        minHeight: 0,
                       } }}
                       onChange={(e) => setDraftText(e.currentTarget.value)}
                       onKeyDown={(e) => {
                         // Matches EvidencePanel's multi-line notes: Enter breaks
                         // the line, mod+Enter commits, Escape cancels.
-                        if (e.key === "Escape") { setTextAt(null); setDraftText(""); }
+                        if (e.key === "Escape") { setTextAt(null); setDraftText(""); setEditingId(null); }
                         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void commitText();
                       }}
                       onBlur={() => void commitText()}
@@ -731,24 +895,25 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
           destination={postDestination ?? "the channel"}
           onClose={() => setPostOpen(false)}
           onPost={post}
+          initialContent={caption}
         />
       )}
     </Stack>
   );
 }
 
-function MarkShape({ mark }: { mark: MediaMark }) {
+function MarkShape({ mark, points }: { mark: MediaMark; points: [number, number][] }) {
   const { colour, width, opacity, arrow } = mark.style;
   // Erasing is hit-tested geometrically by the frame (polylineHitsCircle), not
   // by the browser against the painted stroke: the eraser is an area, and a
   // hairline pen was almost impossible to click on.
   const hit = { pointerEvents: "none" as const };
-  // Text marks never reach here — they render in the HTML layer, because this
+  // Text and stamp marks never reach here — they render in the HTML layer, because this
   // SVG's preserveAspectRatio="none" would stretch glyphs by the image's
-  // aspect ratio. The caller filters them out.
+  // aspect ratio. The caller passes only pen and line marks.
   return (
     <polyline
-      points={mark.shape.points.map(([x, y]) => `${x},${y}`).join(" ")}
+      points={points.map(([x, y]) => `${x},${y}`).join(" ")}
       fill="none" stroke={colour} strokeOpacity={opacity} strokeWidth={width}
       strokeLinecap="round" strokeLinejoin="round"
       markerEnd={arrow ? `url(#arrow-${colour.slice(1)})` : undefined}

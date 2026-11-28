@@ -1540,6 +1540,30 @@ class MySQLMediaDb(_MySQLBaseDb):
             (tile_status, tile_levels, media_id),
         )
 
+    def update_caption(self, media_id: int, caption) -> None:
+        """Set (or, with None, clear) one picture's caption."""
+        self._exec("UPDATE media SET caption = %s WHERE id = %s", (caption, media_id))
+
+    def captions(self, media_ids) -> dict:
+        """{media id: caption} for the given ids that have one."""
+        ids = sorted({int(i) for i in media_ids})
+        if not ids:
+            return {}
+        rows = self._fetch_all(
+            f"SELECT id, caption FROM media WHERE id IN ({','.join(['%s'] * len(ids))}) "
+            "AND caption IS NOT NULL AND caption <> ''", tuple(ids))
+        return {r["id"]: r["caption"] for r in rows}
+
+    def puzzle_ids_using(self, media_id: int) -> list:
+        """Every puzzle that shows this picture: as one of its own images, or as
+        image evidence logged from it. Their pinned info lists it."""
+        rows = self._fetch_all(
+            "SELECT puzzle_id AS pid FROM puzzle_images WHERE media_id = %s "
+            "UNION SELECT source_puzzle_id AS pid FROM evidence_items "
+            "WHERE media_id = %s AND source_puzzle_id IS NOT NULL",
+            (media_id, media_id))
+        return sorted(r["pid"] for r in rows)
+
     def get_by_id(self, media_id: int):
         """Return one MediaData by id, or None if missing."""
         row = self._fetch_one("SELECT * FROM media WHERE id = %s", (media_id,))
@@ -1839,13 +1863,18 @@ class MySQLMediaMarkupDb(_MySQLBaseDb):
             " ORDER BY created_at, id", (media_id,))
         return [MediaMarkupData.import_dict(r) for r in rows]
 
-    def update(self, mark_id: int, style: str, text) -> None:
-        """Only style and text are editable. Geometry is not: a redrawn stroke
-        is a new mark, and allowing a shape rewrite would mean re-validating a
-        kind the row already committed to."""
-        self._exec(
-            "UPDATE media_markup SET style = %s, text = %s WHERE id = %s",
-            (style, text, mark_id))
+    def update(self, mark_id: int, style: str, text, shape=None) -> None:
+        """Set a mark's style and text, and its geometry when `shape` is given
+        (a move). The kind never changes; markup.update_mark re-validates the
+        shape against it."""
+        if shape is None:
+            self._exec(
+                "UPDATE media_markup SET style = %s, text = %s WHERE id = %s",
+                (style, text, mark_id))
+        else:
+            self._exec(
+                "UPDATE media_markup SET style = %s, text = %s, shape = %s WHERE id = %s",
+                (style, text, shape, mark_id))
 
 
 class MySQLGuildSettingsDb():

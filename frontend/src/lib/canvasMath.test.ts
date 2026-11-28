@@ -3,7 +3,8 @@
 // silently wrong -- an anchor that drifts a pixel per zoom step, a tile seam
 // that only opens at fractional scales -- and none of it needs a DOM to check.
 import { describe, expect, it } from "vitest";
-import { MARKUP_MARGIN, clampScale, normPoint, polylineHitsCircle, tileRect, zoomAt } from "./canvasMath";
+import { MARKUP_MARGIN, clampMove, clampScale, markHit, normPoint, polylineHitsCircle, tileRect, topMarkAt, translatePoints, zoomAt } from "./canvasMath";
+import type { MediaMark } from "../types";
 
 describe("zoomAt", () => {
   it("keeps the point under the anchor fixed on screen", () => {
@@ -99,5 +100,68 @@ describe("polylineHitsCircle", () => {
     expect(polylineHitsCircle([[0.5, 0.5]], W, H, 200, 50, 3)).toBe(true);
     expect(polylineHitsCircle([[0.5, 0.5]], W, H, 240, 50, 3)).toBe(false);
     expect(polylineHitsCircle([], W, H, 200, 50, 100)).toBe(false);
+  });
+});
+
+const mk = (id: number, kind: MediaMark["kind"], points: [number, number][], extra: Partial<MediaMark> = {}) =>
+  ({ id, kind, shape: { points }, style: { colour: "#000", width: 0.003, opacity: 1 }, ...extra }) as unknown as MediaMark;
+
+describe("markHit / topMarkAt", () => {
+  // 1000x500 image: the stroke runs along y = 250 from x = 100 to 900.
+  const stroke = mk(1, "pen", [[0.1, 0.5], [0.9, 0.5]]);
+  it("hits a stroke within the radius and misses beyond it", () => {
+    expect(markHit(stroke, 1000, 500, 500, 255, 8)).toBe(true);
+    expect(markHit(stroke, 1000, 500, 500, 300, 8)).toBe(false);
+  });
+  it("tests a text mark against its approximate rectangle", () => {
+    // size 0.1 of 500 = 50px font; "abcd" = 4 * 25 = 100px wide, 60px tall, at (100,100).
+    const t = mk(2, "text", [[0.1, 0.2]], { text: "abcd", shape: { points: [[0.1, 0.2]], size: 0.1 } } as Partial<MediaMark>);
+    expect(markHit(t, 1000, 500, 150, 130, 1)).toBe(true);
+    expect(markHit(t, 1000, 500, 300, 130, 1)).toBe(false);
+    expect(markHit(t, 1000, 500, 150, 300, 1)).toBe(false);
+  });
+  it("hits a stamp within its half-size plus the radius, from its centre", () => {
+    // 1000x500 image, size 0.2 = 100px side: centre (500,250), reach 50 + r.
+    const s = mk(3, "stamp", [[0.5, 0.5]], { shape: { points: [[0.5, 0.5]], size: 0.2, symbol: "dot" } } as Partial<MediaMark>);
+    expect(markHit(s, 1000, 500, 540, 250, 8)).toBe(true);
+    expect(markHit(s, 1000, 500, 500, 250, 1)).toBe(true);
+    expect(markHit(s, 1000, 500, 600, 250, 8)).toBe(false);
+  });
+  it("returns the LAST (topmost) of overlapping marks", () => {
+    const a = mk(1, "pen", [[0.1, 0.5], [0.9, 0.5]]);
+    const b = mk(2, "line", [[0.1, 0.5], [0.9, 0.5]]);
+    expect(topMarkAt([a, b], 1000, 500, 500, 250, 8)?.id).toBe(2);
+    expect(topMarkAt([b, a], 1000, 500, 500, 250, 8)?.id).toBe(1);
+  });
+  it("returns null on a miss", () => {
+    expect(topMarkAt([stroke], 1000, 500, 500, 50, 8)).toBeNull();
+    expect(topMarkAt([], 1000, 500, 500, 50, 8)).toBeNull();
+  });
+});
+
+describe("clampMove / translatePoints", () => {
+  const pts: [number, number][] = [[0.2, 0.3], [0.6, 0.5], [0.4, 0.9]];
+  it("leaves a delta that fits untouched", () => {
+    expect(clampMove(pts, 0.1, -0.1, 0.25)).toEqual([0.1, -0.1]);
+  });
+  it("clamps on each edge using the extreme point, so the shape keeps its form", () => {
+    const [dxR] = clampMove(pts, 5, 0, 0.25);   // max x 0.6 -> 1.25
+    expect(dxR).toBeCloseTo(0.65);
+    const [dxL] = clampMove(pts, -5, 0, 0.25);  // min x 0.2 -> -0.25
+    expect(dxL).toBeCloseTo(-0.45);
+    const [, dyB] = clampMove(pts, 0, 5, 0.25); // max y 0.9 -> 1.25
+    expect(dyB).toBeCloseTo(0.35);
+    const [, dyT] = clampMove(pts, 0, -5, 0.25); // min y 0.3 -> -0.25
+    expect(dyT).toBeCloseTo(-0.55);
+    const [dx, dy] = clampMove(pts, 5, 5, 0.25);
+    const moved = translatePoints(pts, dx, dy);
+    // Pairwise offsets unchanged: nothing deformed.
+    expect(moved[1][0] - moved[0][0]).toBeCloseTo(0.4);
+    expect(moved[2][1] - moved[0][1]).toBeCloseTo(0.6);
+    expect(Math.max(...moved.map((p) => p[0]))).toBeCloseTo(1.25);
+    expect(Math.max(...moved.map((p) => p[1]))).toBeCloseTo(1.25);
+  });
+  it("translatePoints returns shifted copies", () => {
+    expect(translatePoints([[0.1, 0.2]], 0.1, 0.3)).toEqual([[0.2, 0.5]]);
   });
 });

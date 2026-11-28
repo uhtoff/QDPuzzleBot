@@ -154,6 +154,11 @@ async def hunt_detail(uid):
     # the hunt name); None if the bot can no longer see that role.
     roster = (role_panel.find_roster_role(bot_app().bot, hunt["roster_role_id"])
               if mt is not None and hunt.get("roster_role_id") else None)
+    # Where this team finished (None until it has) of how many: the board's
+    # "Complete · 3rd of 5" badge. Names stay in the team's congrats message.
+    from bot.core.multi_team import finish_place
+    place, team_count = (finish_place(MultiTeamDb.members(mt["multi_team_id"]), hunt["id"])
+                         if mt is not None else (None, 0))
     return jsonify({
         "hunt": {
             "uid": hunt["uid"],
@@ -166,7 +171,8 @@ async def hunt_detail(uid):
             # Set when the hunt is one team of a multi-team hunt on a hub.
             "multi_team": ({"name": mt["name"], "completed": mt["completed_time"] is not None,
                             "archived": mt["archived_time"] is not None,
-                            "team": roster.name if roster is not None else None}
+                            "team": roster.name if roster is not None else None,
+                            "place": place, "team_count": team_count}
                            if mt is not None else None),
             "role_name": gating_role_name,
             "guild_snowflake": str(guild_snowflake) if guild_snowflake else None,
@@ -210,7 +216,23 @@ async def puzzle_by_sheet():
     if not spreadsheet:
         return not_found
     gid = request.args.get("gid", type=int)  # non-integer -> None (absent)
-    found = await data.find_puzzle_by_sheet(spreadsheet, gid)
+    return await _puzzle_chat_reply(user, await data.find_puzzle_by_sheet(spreadsheet, gid))
+
+
+@api_bp.route("/puzzles/<int:puzzle_id>/chat")
+@login_required
+async def puzzle_chat(puzzle_id):
+    """The puzzle open in a dashboard drawer, in the by-sheet lookup's shape, so
+    the chat extension's panel can follow the drawer (the board's ?puzzle=)."""
+    user = current_user()
+    assert user is not None
+    return await _puzzle_chat_reply(user, await data.find_puzzle_by_id(puzzle_id))
+
+
+async def _puzzle_chat_reply(user, found):
+    """The extension's puzzle-chat reply for a lookup result, or the 404 shared
+    by unknown and hidden puzzles (don't reveal which)."""
+    not_found = (jsonify({"error": "not_found_or_forbidden"}), 404)
     if found is None:
         return not_found
     puzzle, hunt = found["puzzle"], found["hunt"]
@@ -613,6 +635,17 @@ async def _visible_media(media_id, media=None):
         assert isinstance(guild_or_status, int)  # the (None, status) branch
         return None, (jsonify({"error": "not_found_or_forbidden"}), guild_or_status)
     return media, None
+
+
+@api_bp.route("/media/<int:media_id>/info")
+@login_required
+async def media_info(media_id):
+    """A picture's details for the mark-up view: its caption (None if none)."""
+    media, err = await _visible_media(media_id)
+    if err:
+        return err
+    assert media is not None
+    return jsonify({"id": media.id, "caption": media.caption or None})
 
 
 @api_bp.route("/media/<int:media_id>")
