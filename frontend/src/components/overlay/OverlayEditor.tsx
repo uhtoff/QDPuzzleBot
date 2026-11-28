@@ -47,10 +47,11 @@ type Click = { down: Point; moved: boolean };
 
 type Drag =
   | { kind: "pan"; pointerId: number; from: Point; start: ViewTransform }
-  /** `click` is set for a body drag of the selected layer, which only starts
-   *  moving it once the press leaves the click slop. */
+  /** `click` is set for a body drag, which only starts (selecting `id` and
+   *  moving it) once the press leaves the click slop; a release before that
+   *  is a click. */
   | { kind: "layer"; pointerId: number; id: string; handle: Handle; start: Layer; from: Point; click: Click | null }
-  /** A press off the selected layer: selects on release if it was a click. */
+  /** A press on no box: a click there deselects; a drag does nothing. */
   | { kind: "press"; pointerId: number; click: Click }
   /** `from` is in the layer's source px (crop-mode frame). */
   | { kind: "crop"; pointerId: number; layer: Layer; handle: CropHandle; start: Crop; from: Point };
@@ -322,20 +323,28 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       e.currentTarget.setPointerCapture?.(e.pointerId);
       return;
     }
-    // A handle of the selected layer wins; inside its box, a press drags it
-    // once it moves. Which layer a press selects is decided on release, and
-    // only for a click (see onPointerUp).
+    // A handle of the selected layer wins. Otherwise the press may become a
+    // body drag of the selected layer (inside its box) or else of the topmost
+    // box under it, once it moves past the slop (see onPointerMove); a click
+    // selects on release instead (see onPointerUp).
     const sel = s.scene.layers.find((l) => l.id === s.selectedId && l.visible);
     const handle = sel ? handleAt(sel, v, p) : null;
     const from = toBg(p, v);
-    if (sel && handle) {
-      const click = handle === "body" ? { down: p, moved: false } : null;
-      if (!click) lastClick.current = null;
+    if (sel && handle && handle !== "body") {
+      lastClick.current = null;
       dispatch({ type: "beginGesture" });
-      drag.current = { kind: "layer", pointerId: e.pointerId, id: sel.id, handle, start: sel, from, click };
+      drag.current = { kind: "layer", pointerId: e.pointerId, id: sel.id, handle, start: sel, from, click: null };
     } else {
-      if (s.selectedId && !pickLayer(s.scene.layers, from, {})) dispatch({ type: "select", id: null });
-      drag.current = { kind: "press", pointerId: e.pointerId, click: { down: p, moved: false } };
+      const pickedId = sel && handle === "body" ? sel.id : pickLayer(s.scene.layers, from, {});
+      const candidate = s.scene.layers.find((l) => l.id === pickedId);
+      const click = { down: p, moved: false };
+      if (candidate) {
+        dispatch({ type: "beginGesture" });
+        drag.current = { kind: "layer", pointerId: e.pointerId, id: candidate.id, handle: "body", start: candidate, from, click };
+      } else {
+        if (s.selectedId) dispatch({ type: "select", id: null });
+        drag.current = { kind: "press", pointerId: e.pointerId, click };
+      }
     }
     e.currentTarget.setPointerCapture?.(e.pointerId);
   };
@@ -347,8 +356,12 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     if (d.pointerId !== e.pointerId) return;
     const click = d.kind === "press" || d.kind === "layer" ? d.click : null;
     if (click) {
-      if (!click.moved && movedPastSlop(click.down, p)) click.moved = true;
-      // A press off the selected layer never drags; a body drag waits for the slop.
+      if (!click.moved && movedPastSlop(click.down, p)) {
+        click.moved = true;
+        // The drag starts: its layer becomes the selection (not an undo step).
+        if (d.kind === "layer" && d.id !== stateRef.current.selectedId) dispatch({ type: "select", id: d.id });
+      }
+      // A press on no box never drags; a body drag waits for the slop.
       if (d.kind === "press" || !click.moved) return;
     }
     if (d.kind === "pan") {
