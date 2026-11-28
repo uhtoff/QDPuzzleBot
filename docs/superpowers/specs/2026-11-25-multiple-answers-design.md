@@ -176,19 +176,36 @@ Commands (user decisions, 2026-11-25):
 
 - **Auto-placement:** when an answer is added and the puzzle has exactly one `feeds` target,
   the answer is placed there. Otherwise (zero or several targets) it is unplaced.
-- **Tagging an already-solved puzzle** to a meta (`!feeds`, dashboard drag) places its answers
-  if that leaves it with exactly one feeds target and its answers are unplaced; otherwise answers
-  stay as they are and must be placed individually. *Builder's call on exact edge cases; the rule
-  of thumb is "never silently move an answer that a person placed".*
+- **Tagging an already-solved puzzle** to a meta (bare `!feeds`, dashboard card drag) places
+  **all** its answers there (user decision, 2026-11-28 — supersedes the earlier "only if that
+  leaves exactly one target" rule). New answers arriving later still follow auto-placement.
 - **Placements and tags:** placing an answer on a target the puzzle isn't tagged to also adds a
   `feeds` tag (*my call*), so every existing tag-driven reader — board columns, contribution-table
   members, the runaround subtree walk — still finds the puzzle, and later answers then see several
   targets and land unplaced (right for situation 4). Unplacing an answer never removes a tag.
 - **Removing a puzzle's feeds tag** removes its answers' placements on that target.
-- Manual placement: `!place ANSWER META` / `!unplace ANSWER META` from the puzzle's channel (answer
-  matched by text, or by position number when ambiguous), and on the dashboard (below).
-- **No meta:** `!nometa ANSWER` / dashboard tick. Excludes the answer from the unassigned count
-  and feeder lists; does not delete it.
+- **Commands (user decisions, 2026-11-28): extend the existing tag commands with an optional
+  answer; no new placement verbs.** Code first, then the rest of the line is the answer, matched
+  as `!remove_answer` matches (text first, then position; ambiguous text asks for the position).
+  Run in the puzzle's channel.
+  - `!feeds CODE` — unchanged, and **all the puzzle's answers** are placed on CODE (in addition
+    to wherever they already are). `!feeds CODE ANSWER` — place that one answer on CODE (adds
+    the tag if missing).
+  - `!feeds_only CODE` — unchanged (moves the channel), and all answers end up on CODE only.
+    `!feeds_only CODE ANSWER` — that answer is on CODE only (its other placements removed; no
+    channel move, no tags removed).
+  - `!remove_from CODE` — unchanged (drops the tag), and every answer's placement on CODE goes.
+    `!remove_from CODE ANSWER` — take that answer off CODE; the tag stays.
+  - Bare forms are explicit choices, so they override earlier per-answer placements (this
+    replaces "never silently move an answer a person placed" for the bare commands).
+  - Dragging a whole card on the dashboard = the bare form; dashboard parity for every answer form.
+- **Feeds nothing** (supersedes `!nometa`): `!feeds_nothing ANSWER` — this answer feeds no meta:
+  its placements are removed and it is excluded from the unassigned count and feeder lists (not
+  deleted). `!feeds_nothing` — the whole puzzle: a puzzle-level flag, so answers that arrive
+  later are excluded too, and the puzzle's feeds tags are dropped. An unsolved puzzle with the
+  flag leaves Unassigned. Reversed by placing the answer (any `!feeds` form) or by
+  `!feeds_something [ANSWER]`, which puts it back into Unassigned. Not allowed on a metapuzzle.
+  Dashboard parity for all of it.
 - **Expected feeders:** `!feeders N` / `N?` in a meta's channel, and editable on the dashboard.
 
 ### Unassigned / assigned
@@ -292,8 +309,8 @@ Commands (user decisions, 2026-11-25):
 1. Tables + migration + answer seam in `PuzzleService` (all answer writes go through it; it keeps
    `puzzles.solution` in sync). No behaviour change visible.
 2. Expected answer count, derived solved / k-of-n, command and dashboard changes for answers.
-3. Per-answer placement: auto-placement, `!place`/`!unplace`/`!nometa`, per-answer meta-table
-   rows, dashboard answer chips.
+3. Per-answer placement: auto-placement, answer forms of `!feeds`/`!feeds_only`/`!remove_from`,
+   `!feeds_nothing`/`!feeds_something`, per-answer meta-table rows, dashboard answer chips.
 4. Meta Matching tab, `expected_feeders`, dashboard counts and Meta Matching view.
 5. *(Later phase)* pencilled placements, round grid for situation 2.
 
