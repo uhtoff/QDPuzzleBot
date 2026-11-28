@@ -184,7 +184,28 @@ async def _unshare_if_unneeded(
     return True
 
 
+def _user_may_share(bot: Any, hunt_id: int, discord_user_id: int, email: str) -> bool:
+    """Whether *discord_user_id* should hold a share on active *hunt_id* for
+    *email* right now, read fresh rather than from the caller's snapshot: still
+    linked with that email, the hunt not archived, still a member of the hunt's
+    guild, and holding its team role if it is gated."""
+    link = GoogleLinkDb.get(discord_user_id)
+    if link is None or str(link["google_email"]) != email:
+        return False
+    hunt = HuntJsonDb.get_by_attr(id=hunt_id)
+    if hunt is None or getattr(hunt, "archived", False):
+        return False
+    snowflake = HuntJsonDb.guild_snowflake_for_hunt(hunt_id)
+    guild = bot.get_guild(snowflake) if bot is not None and snowflake else None
+    member = guild.get_member(int(discord_user_id)) if guild is not None else None
+    if member is None:
+        return False
+    role_id = int(getattr(hunt, "role_id", 0) or 0)
+    return not role_id or role_id in {r.id for r in getattr(member, "roles", [])}
+
+
 async def _ensure_file_shared(
+    bot: Any,
     gsheet_cog: Any,
     hunt_id: int,
     discord_user_id: int,
@@ -233,6 +254,17 @@ async def _ensure_file_shared(
             )
             return
         DriveShareDb.upsert(hunt_id, uid, file_id, norm_email, perm_id)
+        # Re-check after recording, still under the lock. An unlink, role
+        # removal or departure that ran while the share was in flight found no
+        # row to revoke; this catches it. (One that runs after the upsert sees
+        # the row and waits on this lock instead.)
+        if not _user_may_share(bot, hunt_id, uid, norm_email):
+            logger.info(
+                "drive_sharing: user %s lost access to hunt %s mid-share; revoking %s",
+                uid, hunt_id, file_id,
+            )
+            if await _unshare_if_unneeded(gsheet_cog, file_id, norm_email, perm_id, uid):
+                DriveShareDb.delete_for_user_file(uid, file_id, email=norm_email)
 
 
 async def ensure_user_hunt_shared(
@@ -259,7 +291,7 @@ async def ensure_user_hunt_shared(
     if not hunt_id:
         return
     for file_id in targets:
-        await _ensure_file_shared(gsheet_cog, hunt_id, discord_user_id, file_id, email)
+        await _ensure_file_shared(bot, gsheet_cog, hunt_id, discord_user_id, file_id, email)
 
 
 async def preshare_hunt(bot: Any, hunt: Any, *, guild: Any = None) -> None:

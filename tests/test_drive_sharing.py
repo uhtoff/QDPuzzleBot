@@ -34,6 +34,19 @@ def _make_member(user_id: int, *, role_ids=(), is_bot=False, guild=None):
     return m
 
 
+# The real access re-check, kept before the autouse stub below replaces it.
+_REAL_USER_MAY_SHARE = drive_sharing._user_may_share
+
+
+@pytest.fixture(autouse=True)
+def _access_still_holds():
+    """Sharing tests build bots without guilds; the post-share access re-check
+    would revoke every share they make. Stub it to "still allowed"; tests of
+    the re-check patch it again or call _REAL_USER_MAY_SHARE."""
+    with patch("bot.core.drive_sharing._user_may_share", return_value=True):
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _reset_cooldowns():
     drive_sharing._failed_cooldowns.clear()
@@ -379,3 +392,70 @@ async def test_spawned_task_does_not_see_callers_notify_channel():
         puzzles_gsheet._notified_flag.reset(flag_token)
 
     assert seen == {"channel": None, "flag": None}
+
+
+# --- Access re-check after a share is recorded ---------------------------------
+
+async def test_share_is_revoked_when_access_was_lost_mid_share():
+    gsheet = MagicMock()
+    gsheet.share_user_writer = AsyncMock(return_value="PERM1")
+    gsheet.unshare_permission = AsyncMock()
+    bot = _make_bot(gsheet)
+    hunt = make_hunt(id=10, google_sheet_id="S10", solved_sheet_id="")
+
+    with patch("bot.core.drive_sharing.DriveShareDb") as dsdb, \
+            patch("bot.core.drive_sharing._user_may_share", return_value=False) as may:
+        dsdb.get.return_value = None
+        dsdb.has_other_user_share.return_value = False
+        await drive_sharing.ensure_user_hunt_shared(bot, hunt, 111, email="a@example.com")
+
+    may.assert_called_once_with(bot, 10, 111, "a@example.com")
+    dsdb.upsert.assert_called_once_with(10, 111, "S10", "a@example.com", "PERM1")
+    gsheet.unshare_permission.assert_awaited_once_with("S10", "PERM1")
+    dsdb.delete_for_user_file.assert_called_once_with(111, "S10", email="a@example.com")
+
+
+async def test_share_is_kept_when_access_still_holds():
+    gsheet = MagicMock()
+    gsheet.share_user_writer = AsyncMock(return_value="PERM1")
+    gsheet.unshare_permission = AsyncMock()
+    bot = _make_bot(gsheet)
+    hunt = make_hunt(id=10, google_sheet_id="S10", solved_sheet_id="")
+
+    with patch("bot.core.drive_sharing.DriveShareDb") as dsdb:
+        dsdb.get.return_value = None
+        await drive_sharing.ensure_user_hunt_shared(bot, hunt, 111, email="a@example.com")
+
+    gsheet.unshare_permission.assert_not_awaited()
+    dsdb.delete_for_user_file.assert_not_called()
+
+
+def _access_world(*, link_email="a@example.com", role_id=0, member_roles=(), in_guild=True,
+                  archived=False):
+    guild = MagicMock()
+    guild.id = 555
+    member = _make_member(111, role_ids=member_roles, guild=guild)
+    guild.get_member.side_effect = lambda uid: member if in_guild and uid == 111 else None
+    bot = _make_bot(guilds=[guild])
+    hunt = make_hunt(id=10, role_id=role_id, archived=archived)
+    link = {"discord_user_id": 111, "google_email": link_email} if link_email else None
+    return bot, hunt, link
+
+
+@pytest.mark.parametrize("world, expected", [
+    ({}, True),                                               # open hunt, member, linked
+    ({"role_id": 50, "member_roles": (50,)}, True),           # gated, holds the role
+    ({"role_id": 50, "member_roles": (60,)}, False),          # gated, lacks the role
+    ({"in_guild": False}, False),                             # left the guild
+    ({"link_email": None}, False),                            # unlinked
+    ({"link_email": "other@example.com"}, False),             # re-linked elsewhere
+    ({"archived": True}, False),                              # hunt archived
+])
+def test_user_may_share_reads_current_link_membership_and_role(world, expected):
+    bot, hunt, link = _access_world(**world)
+    with patch("bot.core.drive_sharing.GoogleLinkDb") as gldb, \
+            patch("bot.core.drive_sharing.HuntJsonDb") as hdb:
+        gldb.get.return_value = link
+        hdb.get_by_attr.return_value = hunt
+        hdb.guild_snowflake_for_hunt.return_value = 555
+        assert _REAL_USER_MAY_SHARE(bot, 10, 111, "a@example.com") is expected
