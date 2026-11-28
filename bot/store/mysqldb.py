@@ -2148,6 +2148,18 @@ class MySQLDriveShareDb(_MySQLBaseDb):
             r["discord_user_id"] = int(r["discord_user_id"])
         return rows
 
+    def list_for_hunt(self, hunt_id: int) -> list[dict[str, Any]]:
+        """Every share row recorded on *hunt_id*, oldest first."""
+        rows = self._fetch_all(
+            "SELECT id, hunt_id, discord_user_id, drive_file_id, google_email, "
+            "permission_id, shared_at FROM drive_user_shares "
+            "WHERE hunt_id = %s ORDER BY id ASC",
+            (int(hunt_id),),
+        )
+        for r in rows:
+            r["discord_user_id"] = int(r["discord_user_id"])
+        return rows
+
     def has_other_user_share(
         self,
         drive_file_id: str,

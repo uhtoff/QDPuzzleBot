@@ -4259,7 +4259,9 @@ class PuzzleService:
             raise RuntimeError("role_not_applied")
         hunt.role_id = team_role.id
         HuntJsonDb.commit(hunt)
-        drive_sharing.schedule_preshare_hunt(self.bot, hunt, guild=guild)
+        # Sync, not just pre-share: if the hunt was open, linked members without
+        # the team role were shared in and must lose that access now.
+        drive_sharing.schedule_sync_hunt_shares(self.bot, hunt, guild=guild)
 
         overwrites = self._gating_overwrites(guild, team_role)
         return await self._apply_gating_overwrites(guild, hunt, overwrites)

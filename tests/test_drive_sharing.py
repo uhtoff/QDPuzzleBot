@@ -459,3 +459,47 @@ def test_user_may_share_reads_current_link_membership_and_role(world, expected):
         hdb.get_by_attr.return_value = hunt
         hdb.guild_snowflake_for_hunt.return_value = 555
         assert _REAL_USER_MAY_SHARE(bot, 10, 111, "a@example.com") is expected
+
+
+# --- Gating an open hunt revokes from users without the role -------------------
+
+async def test_sync_hunt_shares_revokes_only_users_who_lost_access_then_preshares():
+    bot = _make_bot(MagicMock())
+    hunt = make_hunt(id=7, role_id=50, google_sheet_id="S7", solved_sheet_id="")
+    rows = [
+        {"hunt_id": 7, "discord_user_id": 1, "drive_file_id": "S7",
+         "google_email": "keeps@example.com", "permission_id": "P1"},
+        {"hunt_id": 7, "discord_user_id": 2, "drive_file_id": "S7",
+         "google_email": "loses@example.com", "permission_id": "P2"},
+    ]
+    allowed = {(1, "keeps@example.com"): True, (2, "loses@example.com"): False}
+
+    with patch("bot.core.drive_sharing.DriveShareDb") as dsdb, \
+            patch("bot.core.drive_sharing._user_may_share",
+                  side_effect=lambda _b, _h, uid, em: allowed[(uid, em)]), \
+            patch("bot.core.drive_sharing.revoke_user_active_shares", new=AsyncMock()) as revoke, \
+            patch("bot.core.drive_sharing.preshare_hunt", new=AsyncMock()) as preshare:
+        dsdb.list_for_hunt.return_value = rows
+        await drive_sharing.sync_hunt_shares(bot, hunt, guild="G")
+
+    revoke.assert_awaited_once_with(bot, 2, hunt_id=7, email="loses@example.com")
+    preshare.assert_awaited_once_with(bot, hunt, guild="G")
+
+
+async def test_set_hunt_role_schedules_a_full_sync_not_just_a_preshare():
+    service = PuzzleService(_make_bot())
+    hunt = make_hunt(id=5, role_id=0)
+    guild = MagicMock()
+    team_role = MagicMock()
+    team_role.id = 50
+
+    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+            patch.object(service, "_resolve_gating_role", new=AsyncMock(return_value=team_role)), \
+            patch.object(service, "_gating_overwrites", return_value={}), \
+            patch.object(service, "_apply_gating_overwrites", new=AsyncMock(return_value=None)), \
+            patch("bot.core.puzzle_service.drive_sharing.schedule_sync_hunt_shares") as sync, \
+            patch("bot.core.puzzle_service.drive_sharing.schedule_preshare_hunt") as preshare:
+        await service.set_hunt_role(guild, hunt, role_name="Team", requester=MagicMock())
+
+    sync.assert_called_once_with(service.bot, hunt, guild=guild)
+    preshare.assert_not_called()

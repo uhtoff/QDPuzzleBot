@@ -94,3 +94,26 @@ def test_drive_shares_active_filter_shared_email_and_cascade():
         assert DriveShareDb.get(USER_A, "FOLD_ACTIVE") is None
     finally:
         _cleanup(guild)
+
+
+def test_drive_shares_list_for_hunt_is_scoped_to_the_hunt():
+    guild = _setup_guild()
+    try:
+        hunt_1 = _exec(
+            "INSERT INTO hunts (name, guild_id, archived, google_sheet_id) VALUES (%s, %s, 0, %s)",
+            ("Hunt One", guild, "SHEET_1"),
+        )
+        hunt_2 = _exec(
+            "INSERT INTO hunts (name, guild_id, archived, google_sheet_id) VALUES (%s, %s, 0, %s)",
+            ("Hunt Two", guild, "SHEET_2"),
+        )
+        DriveShareDb.upsert(hunt_1, USER_B, "FOLD_1", "b@gmail.com", "PERM_B")
+        DriveShareDb.upsert(hunt_2, USER_A, "FOLD_2", "a@gmail.com", "PERM_X")
+        DriveShareDb.upsert(hunt_1, USER_A, "FOLD_1", "a@gmail.com", "PERM_A")
+
+        rows = DriveShareDb.list_for_hunt(hunt_1)
+        assert [(r["discord_user_id"], r["permission_id"]) for r in rows] == [
+            (USER_B, "PERM_B"), (USER_A, "PERM_A"),
+        ]
+    finally:
+        _cleanup(guild)

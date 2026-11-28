@@ -337,6 +337,22 @@ async def preshare_hunt(bot: Any, hunt: Any, *, guild: Any = None) -> None:
     )
 
 
+async def sync_hunt_shares(bot: Any, hunt: Any, *, guild: Any = None) -> None:
+    """Bring *hunt*'s Drive shares in line with who may see it now: revoke from
+    every recorded user who no longer may (e.g. lacks the team role just set on
+    a hunt that was open), then pre-share with everyone who may."""
+    hunt_id = int(_hunt_field(hunt, "id", 0) or 0)
+    if hunt_id and bot is not None:
+        checked: dict[tuple[int, str], bool] = {}
+        for row in DriveShareDb.list_for_hunt(hunt_id):
+            key = (int(row["discord_user_id"]), str(row["google_email"]))
+            if key not in checked:
+                checked[key] = _user_may_share(bot, hunt_id, key[0], key[1])
+                if not checked[key]:
+                    await revoke_user_active_shares(bot, key[0], hunt_id=hunt_id, email=key[1])
+    await preshare_hunt(bot, hunt, guild=guild)
+
+
 async def preshare_user_active_hunts(bot: Any, discord_user_id: int) -> None:
     """Share every currently active hunt visible to *discord_user_id* (called
     after linking or switching their Google account)."""
@@ -462,6 +478,14 @@ def schedule_preshare_hunt(bot: Any, hunt: Any, *, guild: Any = None) -> Optiona
     return _spawn(
         preshare_hunt(bot, hunt, guild=guild),
         f"preshare-hunt-{hunt_id}",
+    )
+
+
+def schedule_sync_hunt_shares(bot: Any, hunt: Any, *, guild: Any = None) -> Optional[asyncio.Task[Any]]:
+    hunt_id = _hunt_field(hunt, "id", "?")
+    return _spawn(
+        sync_hunt_shares(bot, hunt, guild=guild),
+        f"sync-hunt-{hunt_id}",
     )
 
 
