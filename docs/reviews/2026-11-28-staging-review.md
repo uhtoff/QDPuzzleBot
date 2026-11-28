@@ -80,4 +80,4 @@ The two overlay component fixes and the Save guard are checked by type-check and
 - **Second pass 7 (half-done promote makes a second meta): fixed.** A promote first looks for a member already carrying the group's `target` edge and finishes with it.
 - **Second pass 12 (privacy wording): fixed.** The policy now says a linked email is added to the sharing list of the hunt's folders or spreadsheets, where others who can open them may see it. Who Drive shows that list to was still not checked, so the wording is deliberately broad.
 
-Still open: overlay image bitmaps are never closed, and mark, unmark, mark repeats the congratulation.
+The last two: the overlay now frees its session's images when the editor closes, and an image that finishes loading after that is freed on arrival (`fe8f6ff`). Mark, unmark, mark repeating the congratulation is left as it is by decision (28 November 2026): posting once per team would leave a team that was marked by mistake with no congratulation when it really finishes.
