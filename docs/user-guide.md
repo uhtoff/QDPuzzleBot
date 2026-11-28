@@ -530,6 +530,48 @@ a clue, and never turns into one. Marks belong to the image you drew them on, so
 clue's picture does not appear on the puzzle's picture, even when the two came from the
 same sheet.
 
+### Overlaying images
+
+The **Overlay** button in a puzzle's image strip (beside the add-image button) lays
+pictures over one another: stickers onto a map, a grid onto its solution, two versions of
+a picture to spot the difference. It is a mouse-and-keyboard tool for a desktop browser.
+
+If the puzzle already has pictures, it opens on a chooser showing the puzzle's own images
+and then the images on its evidence. Pick one as the **background** and tick any others as
+**layers**; a picture with mark-up offers **Include mark-up** (ticked by default), which
+brings it in with its mark-up drawn on. **Skip** starts empty. Either way you can add more
+at any time: **paste** (Ctrl/⌘+V), drop files onto the window, or use **Add images**. The
+first picture in is the background; every later one is a layer.
+
+The background stays put. Each layer can be moved, resized, stretched, rotated, faded and
+cropped:
+
+- **Click** a layer to select it; click the same spot again to reach the layer underneath.
+  **Tab** steps through the layers.
+- **Drag** inside the box to move it. **Corner** handles resize it evenly, **side** handles
+  stretch one way only, and the handle above the box **rotates** it (hold **Shift** for 15°
+  steps).
+- The panel on the right sets **opacity** and the **blend**: **Normal**, **Multiply**
+  (white disappears, dark lines stay — for line art on a white page), **Screen** (black
+  disappears) and **Difference** (where two pictures match, it goes black). It also has
+  exact X, Y, width, height and rotation, **Flip**, **Crop**, **Reset**, **Use as
+  background**, and **Copy size** / **Paste size** to make several layers the same width.
+- The **layer list** shows the stack, top first: drag to reorder, click the eye to hide a
+  layer, **Shift+click** an eye to see that layer alone (and again to bring the rest back).
+
+Keys, when you are not typing in a field: **arrows** nudge (with **Shift**, further),
+**+ / −** resize, **[ / ]** rotate, **0–9** set opacity (1 = 10% … 9 = 90%, 0 = 100%),
+**H** hides or shows, **Delete** removes the layer, **F** fits the view, **Ctrl/⌘+Z**
+undoes and **Ctrl/⌘+Shift+Z** redoes. **Ctrl+scroll** zooms and **Space+drag** pans.
+**Escape** leaves crop mode, then deselects.
+
+When it looks right, **Copy** puts the result on the clipboard, **Save to puzzle** adds it
+to the puzzle's images, and **Download** saves a file. The result grows to take in layers
+that hang over the background's edge, hidden layers are left out, and small layers are
+kept sharp. If the sharp version is too large to save, it is saved at normal size and the
+notice says so. The arrangement itself is not kept: closing the tool asks first if you
+have unsaved changes.
+
 ### Canvas
 
 Some hunts hand you one enormous image — an extravaganza sheet with forty puzzles printed
