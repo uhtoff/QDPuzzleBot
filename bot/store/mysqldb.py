@@ -1079,6 +1079,18 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                 no_meta=bool(row['no_meta']), created_by=row['created_by'],
                 created_at=created_at,
             ))
+        by_answer = {a.id: a for p in puzzles for a in p.answers}
+        if not by_answer:
+            return
+        for row in self._fetch_all(
+            "SELECT ap.answer_id, ap.tag_group_id FROM answer_placements ap"
+            " JOIN puzzle_answers a ON a.id = ap.answer_id"
+            f" WHERE a.puzzle_id IN ({self._placeholders(len(by_id))})",
+            tuple(by_id),
+        ):
+            by_answer[row['answer_id']].placements.append(row['tag_group_id'])
+        for ans in by_answer.values():
+            ans.placements.sort()
 
     def tag_puzzle_with_edge(self, puzzle_id, tag_group_id, edge_type):
         """Add one membership edge (idempotent). With migration 020's
@@ -1231,6 +1243,27 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                          ans.created_by, created),
                     )
                     ans.id = cursor.lastrowid
+            # Placements: after the loop so every ans.id > 0. Deleted answers lose
+            # theirs by FK cascade.
+            ids = [a.id for a in puzzle.answers]
+            if ids:
+                cursor.execute(
+                    "SELECT answer_id, tag_group_id FROM answer_placements"
+                    f" WHERE answer_id IN ({self._placeholders(len(ids))})",
+                    tuple(ids),
+                )
+                current = {(r['answer_id'], r['tag_group_id']) for r in cursor.fetchall()}
+                wanted = {(a.id, g) for a in puzzle.answers for g in a.placements}
+                for aid, gid in current - wanted:
+                    cursor.execute(
+                        "DELETE FROM answer_placements WHERE answer_id = %s AND tag_group_id = %s",
+                        (aid, gid),
+                    )
+                for aid, gid in sorted(wanted - current):
+                    cursor.execute(
+                        "INSERT INTO answer_placements (answer_id, tag_group_id) VALUES (%s, %s)",
+                        (aid, gid),
+                    )
             puzzle.answers_dirty = False
         cursor.close()
 

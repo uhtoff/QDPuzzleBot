@@ -1,6 +1,6 @@
 import datetime
-from dataclasses import dataclass
-from typing import Optional
+from dataclasses import dataclass, field
+from typing import List, Optional
 
 
 @dataclass
@@ -13,3 +13,6 @@ class AnswerData:
     no_meta: bool = False
     created_by: Optional[str] = None
     created_at: Optional[datetime.datetime] = None
+    # tag_group ids this answer is placed on (answer_placements, migration 070),
+    # sorted on hydrate. Persisted only by a commit with answers_dirty = True.
+    placements: List[int] = field(default_factory=list)
