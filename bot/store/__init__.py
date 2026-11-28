@@ -1,4 +1,5 @@
 import os
+import threading
 from typing import Any, Optional, Protocol, Sequence, cast
 
 import mysql.connector
@@ -60,7 +61,24 @@ class MySQLReconnector:
         #
         # It also stops every ancillary script and test that merely imports the
         # package from requiring a live database.
-        self._conn: Optional[MySQLConnectionAbstract] = None
+        #
+        # One connection PER THREAD (2026-11-28). A mysql.connector connection is
+        # not safe to use from two threads at once, and this object is used from
+        # the event loop AND from asyncio.to_thread workers (e.g. the voice
+        # sweep). On test a worker query and the startup Drive-share reconcile
+        # collided on one shared connection: "2013 Lost connection during query",
+        # then the loop thread wedged inside ping() and the bot stopped. Each
+        # thread now lazily opens and keeps its own; to_thread's pool reuses its
+        # threads, so the count stays bounded by the pool size.
+        self._local = threading.local()
+
+    @property
+    def _conn(self) -> Optional[MySQLConnectionAbstract]:
+        return getattr(self._local, "conn", None)
+
+    @_conn.setter
+    def _conn(self, value: Optional[MySQLConnectionAbstract]) -> None:
+        self._local.conn = value
 
     def _connect(self) -> MySQLConnectionAbstract:
         self._conn = cast(MySQLConnectionAbstract, mysql.connector.connect(**self._cfg))
