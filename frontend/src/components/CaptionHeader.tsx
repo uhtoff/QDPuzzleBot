@@ -38,13 +38,13 @@ export function CaptionHeader({ mediaId, editable = true }: { mediaId: number; e
           value={draft}
           placeholder="Caption (markdown), then Ctrl/⌘+Enter"
           aria-label="Caption"
+          // The modal closes on Escape from a capture-phase window listener, which
+          // runs before this textarea's handler; this attribute is Mantine's own way
+          // of keeping that Escape here (it cancels the edit, not the view).
+          data-mantine-stop-propagation="true"
           onChange={(e) => setDraft(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              // Cancel the edit, not the whole mark-up view.
-              e.stopPropagation();
-              setDraft(null);
-            }
+            if (e.key === "Escape") setDraft(null);
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save();
           }}
         />

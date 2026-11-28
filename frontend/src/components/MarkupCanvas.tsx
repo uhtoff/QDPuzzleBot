@@ -708,7 +708,10 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                 zoom (the editor sits outside the transformed div, so it does
                 not inherit the scale). Floored at 11px so a small setting on a
                 zoomed-out image is still typeable. */}
+            {/* data-mantine-stop-propagation: Escape cancels the text mark, not the
+                whole mark-up view (whose Escape listener runs first, in capture). */}
             <Textarea autoFocus autosize minRows={1} maxRows={4} value={draftText}
+                      data-mantine-stop-propagation="true"
                       styles={{ input: {
                         fontSize: Math.max(11, textSize * (imgBox.h || 0) * zoom),
                         lineHeight: 1.2,
