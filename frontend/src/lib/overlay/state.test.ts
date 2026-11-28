@@ -91,12 +91,53 @@ describe("dirty", () => {
 });
 
 describe("copy/paste size", () => {
-  it("copies A's scale onto B", () => {
-    let s = run(initialOverlayState, add("bg", 900, 600), add("A"), add("B"));
-    s = run(s, { type: "updateLayer", id: "A", patch: { sx: 2, sy: 3 } }, { type: "select", id: "A" }, { type: "copySize" });
+  it("copies A's on-screen width onto B, scaling B evenly", () => {
+    let s = run(initialOverlayState, add("bg", 900, 600), add("A", 100, 100), add("B", 400, 300));
+    s = run(
+      s,
+      { type: "updateLayer", id: "A", patch: { sx: 0.5, sy: 0.5 } },
+      { type: "updateLayer", id: "B", patch: { sx: 1, sy: 2 } },
+      { type: "select", id: "A" },
+      { type: "copySize" },
+    );
+    expect(s.copiedSize).toEqual({ w: 50 });
+    const before = s.past.length;
     s = run(s, { type: "select", id: "B" }, { type: "pasteSize" });
     const B = s.scene.layers.find((l) => l.id === "B")!;
-    expect([B.sx, B.sy]).toEqual([2, 3]);
+    expect([B.sx, B.sy]).toEqual([0.125, 0.125]);
+    expect(B.crop.w * B.sx).toBe(50);
+    expect(s.past.length).toBe(before + 1);
+  });
+
+  it("copies the cropped width times scaleX", () => {
+    let s = run(initialOverlayState, add("bg", 900, 600), add("A", 100, 100));
+    s = run(
+      s,
+      { type: "setCrop", id: "A", crop: { x: 10, y: 0, w: 60, h: 100 } },
+      { type: "updateLayer", id: "A", patch: { sx: 2, sy: 3 } },
+      { type: "copySize" },
+    );
+    expect(s.copiedSize).toEqual({ w: 120 });
+  });
+
+  it("pasting never goes below the minimum scale", () => {
+    let s = run(initialOverlayState, add("bg", 900, 600), add("A", 100, 100), add("B", 100000, 100));
+    s = run(
+      s,
+      { type: "updateLayer", id: "A", patch: { sx: 0.1, sy: 0.1 } },
+      { type: "select", id: "A" }, { type: "copySize" },
+      { type: "select", id: "B" }, { type: "pasteSize" },
+    );
+    const B = s.scene.layers.find((l) => l.id === "B")!;
+    expect([B.sx, B.sy]).toEqual([0.01, 0.01]);
+  });
+
+  it("paste with nothing copied, or nothing selected, is a no-op", () => {
+    let s = run(initialOverlayState, add("bg", 900, 600), add("A", 100, 100));
+    expect(overlayReducer(s, { type: "pasteSize" })).toBe(s);
+    s = run(s, { type: "copySize" }, { type: "select", id: null });
+    expect(s.copiedSize).not.toBeNull();
+    expect(overlayReducer(s, { type: "pasteSize" })).toBe(s);
   });
 });
 

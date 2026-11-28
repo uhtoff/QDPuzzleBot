@@ -1,4 +1,4 @@
-import { initialPlacement, promoteToBackground, setCrop } from "./geometry";
+import { initialPlacement, MIN_SCALE, promoteToBackground, setCrop } from "./geometry";
 import type { Background, Crop, Layer, Point, Scene } from "./types";
 
 export type OverlayState = {
@@ -10,7 +10,8 @@ export type OverlayState = {
   past: Scene[];
   future: Scene[];
   gestureStart: Scene | null;
-  copiedSize: { sx: number; sy: number } | null;
+  /** The copied layer's on-screen width: cropped width × scaleX, background px. */
+  copiedSize: { w: number } | null;
   dirty: boolean;
   solo: { id: string; before: Record<string, boolean> } | null; // visibility before the solo, by id
 };
@@ -203,12 +204,16 @@ function reduce(s: OverlayState, a: OverlayAction): OverlayState {
       return s.cropMode ? { ...s, cropDraft: { ...a.crop } } : s;
     case "copySize": {
       const l = s.scene.layers.find((x) => x.id === s.selectedId);
-      return l ? { ...s, copiedSize: { sx: l.sx, sy: l.sy } } : s;
+      return l ? { ...s, copiedSize: { w: l.crop.w * l.sx } } : s;
     }
     case "pasteSize": {
       if (!s.copiedSize || !s.selectedId) return s;
-      const { sx, sy } = s.copiedSize;
-      return commit(s, mapLayer(s.scene, s.selectedId, (l) => ({ ...l, sx, sy })));
+      const { w } = s.copiedSize;
+      // Evenly, so the cropped width matches: a circle stays a circle.
+      return commit(s, mapLayer(s.scene, s.selectedId, (l) => {
+        const k = Math.max(MIN_SCALE, w / l.crop.w);
+        return { ...l, sx: k, sy: k };
+      }));
     }
     case "undo":
       return travel(s, "past");
