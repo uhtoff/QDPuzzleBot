@@ -121,9 +121,10 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   const bg = state.scene.background;
   // hasBackground runs ahead of state within a batch of adds; it follows
   // state back when undo takes the background away, so the next image
-  // becomes the background (and its reduction notice is shown).
+  // becomes the background (and its reduction notice is shown), and forward
+  // again when redo brings it back, so the next image is a layer.
   useEffect(() => {
-    if (!bg) hasBackground.current = false;
+    hasBackground.current = bg != null;
   }, [bg]);
   useEffect(() => {
     if (!bg || width <= 0 || height <= 0 || fittedFor.current === bg.id) return;
@@ -443,7 +444,11 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       if (scope === "text" || scope === "elsewhere") return false;
       /** Undo / redo / copy; false (copy only) when page text is selected. */
       const runModifier = (action: "undo" | "redo" | "copy"): boolean => {
-        if (action !== "copy") dispatch({ type: action });
+        // Not mid-drag: travelling ends the drag's undo step, so every later
+        // pointer move would become a step of its own.
+        if (action !== "copy") {
+          if (!drag.current) dispatch({ type: action });
+        }
         else if (window.getSelection()?.toString()) return false;
         else void copyResult();
         return true;
