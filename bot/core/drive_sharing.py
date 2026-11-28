@@ -453,6 +453,27 @@ def schedule_revoke_user_active_shares(
     )
 
 
+def schedule_member_join(bot: Any, member: Any) -> Optional[asyncio.Task[Any]]:
+    return _spawn(on_member_join(bot, member), f"member-join-{getattr(member, 'id', '?')}")
+
+
+def schedule_member_remove(bot: Any, member: Any) -> Optional[asyncio.Task[Any]]:
+    return _spawn(on_member_remove(bot, member), f"member-remove-{getattr(member, 'id', '?')}")
+
+
+def schedule_member_roles_changed(
+    bot: Any,
+    before: Any,
+    after: Any,
+    added: set[int],
+    removed: set[int],
+) -> Optional[asyncio.Task[Any]]:
+    return _spawn(
+        on_member_roles_changed(bot, before, after, set(added), set(removed)),
+        f"member-roles-{getattr(after, 'id', '?')}",
+    )
+
+
 def forget_file(drive_file_id: str) -> None:
     """Best-effort cleanup of ledger rows for a deleted Drive file/folder."""
     if not drive_file_id:

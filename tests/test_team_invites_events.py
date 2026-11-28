@@ -257,3 +257,22 @@ async def test_a_role_update_error_never_escapes():
     with patch("bot.cogs.team_servers.team_invites.on_hub_roles_added",
                new=AsyncMock(side_effect=RuntimeError("boom"))):
         await TeamServers(MagicMock()).on_member_update(before, after)
+
+
+async def test_a_stuck_drive_revoke_does_not_hold_up_the_team_server_kick():
+    import asyncio
+
+    stuck = asyncio.Event()   # never set: Drive "retrying" forever
+
+    async def drive_revoke(*_args):
+        await stuck.wait()
+
+    before, after = MagicMock(), MagicMock()
+    before.roles, after.roles = [_role(1, "a"), _role(2, "b")], [_role(1, "a")]
+    with patch("bot.cogs.team_servers.access_log.on_roles_changed", new=AsyncMock()), \
+         patch("bot.core.drive_sharing.on_member_roles_changed", new=drive_revoke), \
+         patch("bot.cogs.team_servers.team_invites.on_hub_roles_removed", new=AsyncMock()) as kick:
+        await asyncio.wait_for(TeamServers(MagicMock()).on_member_update(before, after), timeout=1)
+    kick.assert_awaited_once()
+    for task in [t for t in asyncio.all_tasks() if t.get_name().startswith("drive-share:")]:
+        task.cancel()

@@ -36,10 +36,9 @@ class TeamServers(commands.Cog):
             await access_log.on_arrived(self.bot, member)
         except Exception:
             logger.exception("access-log arrival failed for member %s", getattr(member, "id", "?"))
-        try:
-            await drive_sharing.on_member_join(self.bot, member)
-        except Exception:
-            logger.exception("drive-sharing arrival failed for member %s", getattr(member, "id", "?"))
+        # Scheduled, not awaited: Drive calls retry with backoff and must not
+        # hold up this listener.
+        drive_sharing.schedule_member_join(self.bot, member)
 
     @commands.Cog.listener()
     async def on_member_remove(self, member):
@@ -47,10 +46,7 @@ class TeamServers(commands.Cog):
             await access_log.on_departed(self.bot, member)
         except Exception:
             logger.exception("access-log departure failed for member %s", getattr(member, "id", "?"))
-        try:
-            await drive_sharing.on_member_remove(self.bot, member)
-        except Exception:
-            logger.exception("drive-sharing departure failed for member %s", getattr(member, "id", "?"))
+        drive_sharing.schedule_member_remove(self.bot, member)
 
     @commands.Cog.listener()
     async def on_member_update(self, before, after):
@@ -61,10 +57,9 @@ class TeamServers(commands.Cog):
                 await access_log.on_roles_changed(self.bot, before, after)
             except Exception:
                 logger.exception("access-log role change failed for member %s", getattr(after, "id", "?"))
-            try:
-                await drive_sharing.on_member_roles_changed(self.bot, before, after, added, removed)
-            except Exception:
-                logger.exception("drive-sharing role change failed for member %s", getattr(after, "id", "?"))
+            # Scheduled, not awaited: a slow Drive revoke must not delay the
+            # team-server kick / invite below.
+            drive_sharing.schedule_member_roles_changed(self.bot, before, after, added, removed)
         if added:
             try:
                 await team_invites.on_hub_roles_added(self.bot, after, added)
