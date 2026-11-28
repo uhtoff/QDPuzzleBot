@@ -291,3 +291,67 @@ async def test_create_hunt_solved_sheet_schedules_preshare():
     assert sid == "SOLVED_NEW"
     hdb.commit.assert_called_once_with(hunt)
     sched.assert_called_once_with(bot, hunt)
+
+
+# --- Revoke order: Drive first, ledger second ---------------------------------
+
+async def test_revoke_keeps_record_when_drive_revoke_fails():
+    gsheet = MagicMock()
+    gsheet.unshare_permission = AsyncMock(side_effect=[_http_error(500), None])
+    bot = _make_bot(gsheet)
+    rows = [
+        {"hunt_id": 1, "discord_user_id": 100, "drive_file_id": "F1",
+         "google_email": "a@example.com", "permission_id": "PERM1"},
+        {"hunt_id": 1, "discord_user_id": 100, "drive_file_id": "F2",
+         "google_email": "a@example.com", "permission_id": "PERM2"},
+    ]
+
+    with patch("bot.core.drive_sharing.DriveShareDb") as dsdb:
+        dsdb.list_active_for_user.return_value = rows
+        dsdb.get.side_effect = rows
+        dsdb.has_other_user_share.return_value = False
+
+        await drive_sharing.revoke_user_active_shares(bot, 100)
+
+    # F1's revoke failed, so its row (the only record of PERM1) survives;
+    # F2's succeeded, so only F2's row goes.
+    dsdb.delete_for_user_file.assert_called_once_with(100, "F2", email="a@example.com")
+
+
+async def test_revoke_keeps_record_without_sheets_cog():
+    bot = _make_bot(None)
+    row = {"hunt_id": 1, "discord_user_id": 100, "drive_file_id": "F1",
+           "google_email": "a@example.com", "permission_id": "PERM1"}
+
+    with patch("bot.core.drive_sharing.DriveShareDb") as dsdb:
+        dsdb.list_active_for_user.return_value = [row]
+        dsdb.get.return_value = row
+        dsdb.has_other_user_share.return_value = False
+
+        await drive_sharing.revoke_user_active_shares(bot, 100)
+
+    dsdb.delete_for_user_file.assert_not_called()
+
+
+async def test_email_switch_keeps_old_record_when_old_revoke_fails():
+    gsheet = MagicMock()
+    gsheet.share_user_writer = AsyncMock(return_value="PERM_NEW")
+    gsheet.unshare_permission = AsyncMock(side_effect=_http_error(500))
+    bot = _make_bot(gsheet)
+    hunt = make_hunt(id=10, google_sheet_id="S10", solved_sheet_id="")
+
+    with patch("bot.core.drive_sharing.DriveShareDb") as dsdb:
+        dsdb.get.return_value = {
+            "hunt_id": 10, "discord_user_id": 111, "drive_file_id": "S10",
+            "google_email": "old@example.com", "permission_id": "PERM_OLD",
+        }
+        dsdb.has_other_user_share.return_value = False
+
+        await drive_sharing.ensure_user_hunt_shared(bot, hunt, 111, email="new@example.com")
+        # Inside the backoff window a second attempt does not touch Drive again.
+        await drive_sharing.ensure_user_hunt_shared(bot, hunt, 111, email="new@example.com")
+
+    dsdb.delete_for_user_file.assert_not_called()
+    gsheet.share_user_writer.assert_not_awaited()
+    dsdb.upsert.assert_not_called()
+    assert gsheet.unshare_permission.await_count == 1

@@ -155,19 +155,28 @@ async def _unshare_if_unneeded(
     email: str,
     permission_id: str,
     exclude_user_id: int,
-) -> None:
-    if gsheet_cog is None or not permission_id:
-        return
+) -> bool:
+    """Revoke *permission_id* on *file_id* unless another Discord user still
+    holds a recorded share for the same email. True when the caller may drop
+    its ledger row: the permission is gone (or already was), or another user's
+    row still needs it. False when the revoke failed, so the row -- the only
+    record of the permission id -- must be kept for a later retry."""
+    if not permission_id:
+        return True
     if DriveShareDb.has_other_user_share(file_id, email, exclude_user_id=exclude_user_id):
-        return
+        return True
+    if gsheet_cog is None:
+        return False
     try:
         async with _share_semaphore():
             await gsheet_cog.unshare_permission(file_id, permission_id)
     except Exception:
         logger.warning(
-            "drive_sharing: could not revoke permission %s on %s for user %s",
+            "drive_sharing: could not revoke permission %s on %s for user %s; keeping its record",
             permission_id, file_id, exclude_user_id, exc_info=True,
         )
+        return False
+    return True
 
 
 async def _ensure_file_shared(
@@ -192,8 +201,13 @@ async def _ensure_file_shared(
         if existing is not None and existing["google_email"] != norm_email:
             old_email = existing["google_email"]
             old_perm = existing["permission_id"]
+            if not await _unshare_if_unneeded(gsheet_cog, file_id, old_email, old_perm, uid):
+                # The old permission is still in Drive and its row is the only
+                # record of it; sharing the new email would overwrite that row.
+                # Back off and retry the whole switch later.
+                _remember_failure(file_id, uid, norm_email, _TRANSIENT_COOLDOWN_SECONDS)
+                return
             DriveShareDb.delete_for_user_file(uid, file_id, email=old_email)
-            await _unshare_if_unneeded(gsheet_cog, file_id, old_email, old_perm, uid)
         try:
             async with _share_semaphore():
                 perm_id = await gsheet_cog.share_user_writer(file_id, norm_email)
@@ -334,8 +348,10 @@ async def revoke_user_active_shares(
                 continue
             cur_email = str(cur["google_email"])
             perm_id = str(cur["permission_id"])
-            DriveShareDb.delete_for_user_file(uid, file_id, email=cur_email)
-            await _unshare_if_unneeded(gsheet_cog, file_id, cur_email, perm_id, uid)
+            # Drive first, ledger second: a failed revoke keeps the row so a
+            # later unlink / role removal / departure can retry it.
+            if await _unshare_if_unneeded(gsheet_cog, file_id, cur_email, perm_id, uid):
+                DriveShareDb.delete_for_user_file(uid, file_id, email=cur_email)
 
 
 async def on_member_join(bot: Any, member: Any) -> None:
