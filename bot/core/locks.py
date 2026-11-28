@@ -131,6 +131,22 @@ def convert_lock_ids(*, puzzle_id=None, tag_group=None):
     return ids
 
 
+def group_type_done(tag_group, new_type):
+    """True if *tag_group* is already *new_type* in full: the type matches AND
+    its meta link agrees (a Group has none, every other type has one). A
+    promote that committed the type but died before making the meta is not
+    done, so it can be finished by asking again. Checked under the
+    convert locks by both group-keyed type-change edges (web change-type
+    and the bang promote of a plain Group)."""
+    has_target = bool(tag_group.target_puzzle_id)
+    return tag_group.type == new_type and has_target == (new_type != "Group")
+
+
+# How many times a group-keyed type change re-takes its locks when the group's
+# members changed while it waited, before giving up.
+TYPE_CHANGE_LOCK_TRIES = 3
+
+
 @asynccontextmanager
 async def hunt_create_lock(hunt_id):
     """Serialize puzzle/group creation within a hunt so the duplicate-name check

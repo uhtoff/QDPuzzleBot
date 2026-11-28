@@ -122,6 +122,11 @@ through the same service.)
 | `!convert_to_metapuzzle` | | Convert a capstone/runaround/group back into a plain metapuzzle (feeders revert to the `feeds` edge). |
 | `!convert_to_puzzle` | `!convert_to_feeder` | Convert a meta back into an ordinary feeder. |
 
+Run in a plain group's chat channel (a group with no meta puzzle), `!convert_to_meta`,
+`!convert_to_metapuzzle`, `!convert_to_capstone` and `!convert_to_runaround` promote the
+group itself: its chat channel becomes the new meta's channel, as the dashboard's group
+type change does.
+
 ## Puzzles
 
 | Command | Aliases | Arguments | Where | Who | Does |

@@ -46,7 +46,8 @@ logger = logging.getLogger(__name__)
 # Per-puzzle async mutex — shared with the web edge via bot/core/locks so a
 # dashboard write serializes against the matching bang-command (see M4).
 from bot.core.locks import (_PUZZLE_LOCKS, puzzles_lock, convert_lock_ids,
-                            hunt_create_lock, hunt_sheet_lock)
+                            group_lock, group_type_done, hunt_create_lock,
+                            hunt_sheet_lock, TYPE_CHANGE_LOCK_TRIES)
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES
 from bot.cogs.ui import ChoiceView, ConfirmView
@@ -2690,6 +2691,13 @@ class Puzzles(commands.Cog):
         wrong-state/success message text. Mirrors the web equivalent,
         _convert_to_type_handler (bot/web/actions.py)."""
         if (puzzle := self.get_puzzle(ctx)) is None:
+            # A plain Group's chat channel has no puzzle: the promote commands
+            # promote the group itself, as the dashboard's change-type does.
+            tag_group = self.get_tag_group(ctx)
+            if (tag_group is not None and not tag_group.target_puzzle_id
+                    and new_type != "Group"):
+                await self._promote_plain_group(ctx, tag_group, new_type)
+                return
             await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
             return
         if error_if_not_meta is None:
@@ -2718,6 +2726,63 @@ class Puzzles(commands.Cog):
         self.set_channel_type(ctx, channel_type)
         await self.info(ctx, update=True)
         await ctx.send(success_msg(tag_group, summary))
+
+    async def _promote_plain_group(self, ctx, tag_group, new_type):
+        """Bang twin of the web change_group_type route for a plain Group:
+        the same locks (members via convert_lock_ids + group_lock, one sorted
+        acquisition, re-taken if the members changed while waiting), the same
+        re-read and already-done check under them, then
+        service.convert_tag_group_type."""
+        hunt = self.get_hunt(ctx)
+        group_id = tag_group.id
+        kind = new_type.lower()
+        sheet_warning = None
+        summary = None
+        try:
+            for _attempt in range(TYPE_CHANGE_LOCK_TRIES):
+                held = convert_lock_ids(tag_group=tag_group)
+                async with puzzles_lock(held), group_lock(group_id):
+                    tag_group = TagGroupJsonDb.get_by_attr(id=group_id)
+                    if tag_group is None:
+                        await ctx.send(":x: This group no longer exists.")
+                        return
+                    if group_type_done(tag_group, new_type):
+                        await ctx.send(f":x: This group is already a {kind}.")
+                        return
+                    if not convert_lock_ids(tag_group=tag_group) <= held:
+                        continue
+                    tag_group, summary = await self.service.convert_tag_group_type(
+                        ctx.guild, hunt, tag_group, new_type)
+                break
+            else:
+                await ctx.send(":x: The group kept changing while I waited — try again.")
+                return
+        # SheetRefreshError subclasses RuntimeError: the promote is committed,
+        # only a sheet is stale, so report success and warn.
+        except SheetRefreshError as exc:
+            sheet_warning = exc
+            tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
+        except RuntimeError as e:
+            await ctx.send(f":x: {e}")
+            return
+        # Only reached after the under-lock re-read found the group.
+        assert tag_group is not None
+        self.set_tag_group(ctx, tag_group)
+        self.set_channel_type(ctx, new_type)
+        meta = (PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+                if tag_group.target_puzzle_id else None)
+        self.set_puzzle(ctx, meta)
+        # The promote adopts this group's chat channel as the meta's channel;
+        # refresh its pinned info as a meta channel.
+        if meta is not None and meta.channel_id == ctx.channel.id:
+            await self.info(ctx, update=True)
+        text = (f":white_check_mark: I've converted this group into a {kind}. Other puzzles "
+                f"can now be tagged to it using its code {tag_group.group_code}.")
+        if summary:
+            text += f" {summary}"
+        await ctx.send(text)
+        if sheet_warning is not None:
+            await self._warn_stale_sheets(ctx, sheet_warning)
 
     @commands.hybrid_command(description="Convert puzzle to metapuzzle", )
     @is_organiser()
