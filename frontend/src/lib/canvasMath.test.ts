@@ -120,6 +120,13 @@ describe("markHit / topMarkAt", () => {
     expect(markHit(t, 1000, 500, 300, 130, 1)).toBe(false);
     expect(markHit(t, 1000, 500, 150, 300, 1)).toBe(false);
   });
+  it("hits a stamp within its half-size plus the radius, from its centre", () => {
+    // 1000x500 image, size 0.2 = 100px side: centre (500,250), reach 50 + r.
+    const s = mk(3, "stamp", [[0.5, 0.5]], { shape: { points: [[0.5, 0.5]], size: 0.2, symbol: "dot" } } as Partial<MediaMark>);
+    expect(markHit(s, 1000, 500, 540, 250, 8)).toBe(true);
+    expect(markHit(s, 1000, 500, 500, 250, 1)).toBe(true);
+    expect(markHit(s, 1000, 500, 600, 250, 8)).toBe(false);
+  });
   it("returns the LAST (topmost) of overlapping marks", () => {
     const a = mk(1, "pen", [[0.1, 0.5], [0.9, 0.5]]);
     const b = mk(2, "line", [[0.1, 0.5], [0.9, 0.5]]);

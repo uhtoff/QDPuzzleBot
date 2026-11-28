@@ -30,6 +30,7 @@ function fakeCtx() {
     lineTo: rec("lineTo"), closePath: rec("closePath"), stroke: rec("stroke"),
     fill: rec("fill"), fillText: rec("fillText"), scale: rec("scale"),
     translate: rec("translate"), rotate: rec("rotate"),
+    arc: rec("arc"), rect: rec("rect"),
     measureText: (t: string) => ({ width: t.length * 10 }) as TextMetrics,
   };
   return { ctx: ctx as unknown as SnapshotCtx, calls };
@@ -45,6 +46,25 @@ describe("snapshotScale", () => {
   it("caps the longest side at 4096", () => {
     expect(snapshotScale(8192, 100)).toBe(0.5);
     expect(snapshotScale(1000, 2000)).toBe(1);
+  });
+});
+
+describe("drawMarkup stamps", () => {
+  it("draws a stamp's glyph at its centre, sized from the image height", () => {
+    const { ctx, calls } = fakeCtx();
+    const s = mark({ kind: "stamp", shape: { points: [[0.5, 0.5]], size: 0.2, symbol: "circle-black" } } as Partial<MediaMark>);
+    drawMarkup(ctx, {} as CanvasImageSource, [s], 1000, 500, opts);
+    // side = 0.2 * 500 = 100px, centred on (500,250) -> origin (450,200), scale 1.
+    expect(calls.find((c) => c.op === "translate")?.args).toEqual([450, 200]);
+    expect(calls.find((c) => c.op === "scale" && c.args[0] === 1)).toBeTruthy();
+    expect(calls.find((c) => c.op === "arc")?.args.slice(0, 3)).toEqual([50, 50, 42]);
+    expect(calls.filter((c) => c.op === "fill" || c.op === "stroke")).toHaveLength(2);
+  });
+  it("extends the snapshot bounds to a stamp in the margin", () => {
+    const { ctx } = fakeCtx();
+    const s = mark({ kind: "stamp", shape: { points: [[1.2, 0.5]], size: 0.2, symbol: "dot" } } as Partial<MediaMark>);
+    const b = snapshotBounds(ctx, [s], 1000, 500, opts);
+    expect(b.x + b.w).toBe(1250);
   });
 });
 

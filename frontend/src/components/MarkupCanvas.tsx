@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Box, Button, ColorSwatch, Group, Slider, Stack, Textarea, Tooltip } from "@mantine/core";
+import { ActionIcon, Box, Button, ColorSwatch, Group, Slider, Stack, Textarea, Tooltip } from "@mantine/core";
 import { useElementSize, useMergedRef } from "@mantine/hooks";
 import {
   IconArrowsMove, IconArrowUpRight, IconDeviceFloppy, IconEraser, IconHighlight, IconLine,
-  IconPencil, IconTextSize, IconArrowBackUp, IconBrandDiscord,
+  IconPencil, IconStar, IconTextSize, IconArrowBackUp, IconBrandDiscord,
 } from "@tabler/icons-react";
 import type { MarkKind, MarkStyle, MediaMark, PostTarget } from "../types";
 import { useCreateMark, useDeleteMark, useMarkup, useMediaInfo, usePostImage, useUpdateMark } from "../api";
@@ -11,6 +11,8 @@ import {
   MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT, clampMove, markHit, normPoint,
   topMarkAt, translatePoints,
 } from "../lib/canvasMath";
+import { StampGlyph } from "./StampGlyph";
+import { STAMP_SYMBOLS, isStampSymbol, type StampSymbol } from "../lib/stamps";
 import { cycleIndex } from "../lib/cycleIndex";
 import { useWheelZoom } from "../hooks/useZoomPan";
 import { drawMarkup, encodeSnapshot, snapshotBounds, snapshotScale } from "../lib/markupSnapshot";
@@ -18,7 +20,7 @@ import { buildPostForm } from "../lib/postToDiscord";
 import { notifyError, notifySuccess } from "../util";
 import { PostToDiscordModal } from "./PostToDiscordModal";
 
-type Tool = "pen" | "line" | "arrow" | "highlighter" | "text" | "eraser" | "move" | null;
+type Tool = "pen" | "line" | "arrow" | "highlighter" | "text" | "eraser" | "move" | "stamp" | null;
 
 const COLOURS = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#212529"];
 
@@ -107,7 +109,18 @@ const TOOLS: { tool: Exclude<Tool, null>; label: string; icon: ReactNode }[] = [
   { tool: "text", label: "Text", icon: <IconTextSize size={14} /> },
   { tool: "eraser", label: "Erase", icon: <IconEraser size={14} /> },
   { tool: "move", label: "Move", icon: <IconArrowsMove size={14} /> },
+  // After Move so the existing digit shortcuts keep their meaning.
+  { tool: "stamp", label: "Stamp", icon: <IconStar size={14} /> },
 ];
+
+/** Accessible names for the stamp picker, keyed by symbol. */
+const STAMP_LABELS: Record<StampSymbol, string> = {
+  "circle-white": "White circle", "circle-black": "Black circle", square: "Shaded cell",
+  cross: "Cross", dot: "Dot", star: "Star", tick: "Tick",
+};
+
+/** A stamp is a touch larger than the text the same slider position gives. */
+const STAMP_SIZE_FACTOR = 1.25;
 
 type Props = {
   mediaId: number;
@@ -134,6 +147,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const textLayerRef = useRef<HTMLDivElement>(null);
 
   const [tool, setTool] = useState<Tool>("pen");
+  const [stampSymbol, setStampSymbol] = useState<StampSymbol>("circle-white");
   const [colour, setColour] = useState(COLOURS[0]);
   const [width_, setWidth] = useState(0.003);
   const [stroke, setStroke] = useState<[number, number][]>([]);
@@ -324,6 +338,18 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       moveDrag.current = { id: m.id, start: at, points: m.shape.points, dx: 0, dy: 0 };
       setMoving({ id: m.id, dx: 0, dy: 0 });
       (e.target as Element).setPointerCapture?.(e.pointerId);
+      return;
+    }
+    if (tool === "stamp") {
+      // Same focus reasoning as the text tool below.
+      e.preventDefault();
+      createMark.mutateAsync({
+        mark: {
+          kind: "stamp", points: [[round4(at[0]), round4(at[1])]],
+          size: round4(textSizeFor(width_) * STAMP_SIZE_FACTOR), symbol: stampSymbol,
+        },
+        style: styleFor(tool, colour, width_),
+      }).then((mark) => { mine.current.push(mark.id); }, (err) => notifyError(err));
       return;
     }
     if (tool === "text") {
@@ -533,7 +559,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     if (last != null) deleteMark.mutate(last, { onError: (e) => notifyError(e) });
   }, [deleteMark]);
 
-  // Keyboard: 1-7 pick a tool (in toolbar order), Ctrl/⌘+Z undoes the last mark
+  // Keyboard: 1-8 pick a tool (in toolbar order), Ctrl/⌘+Z undoes the last mark
   // made in this session. Both are ignored while something is being typed into
   // — otherwise a "1" in a text mark would swap the tool mid-word, and undo has
   // to stay the browser's own text undo inside the editor.
@@ -599,6 +625,19 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                     onClick={() => setTool(t.tool)}>{t.label}</Button>
           </Tooltip>
         ))}
+        {tool === "stamp" && (
+          <Group gap={2}>
+            {STAMP_SYMBOLS.map((s) => (
+              <Tooltip key={s} label={STAMP_LABELS[s]}>
+                <ActionIcon size="md" aria-label={STAMP_LABELS[s]} aria-pressed={s === stampSymbol}
+                            variant={s === stampSymbol ? "filled" : "default"}
+                            onClick={() => setStampSymbol(s)}>
+                  <StampGlyph symbol={s} colour={colour} size={16} />
+                </ActionIcon>
+              </Tooltip>
+            ))}
+          </Group>
+        )}
         <Tooltip label="Undo (Ctrl/⌘+Z)">
           <Button size="xs" variant="default" leftSection={<IconArrowBackUp size={14} />}
                   onClick={undo}>Undo</Button>
@@ -712,7 +751,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
               </marker>
             ))}
           </defs>
-          {(marks.data ?? []).filter((m) => m.kind !== "text").map((m) => (
+          {(marks.data ?? []).filter((m) => m.kind === "pen" || m.kind === "line").map((m) => (
             <MarkShape key={m.id} mark={m} points={pointsOf(m)} />
           ))}
           {stroke.length > 1 && (
@@ -760,6 +799,23 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                 }}
               >
                 {m.text}
+              </div>
+            );
+          })}
+          {/* Stamps: HTML too, so the symbol is a true square on any image. The
+              anchor is the CENTRE (text's is the top-left). */}
+          {(marks.data ?? []).filter((m) => m.kind === "stamp" && isStampSymbol(m.shape.symbol)).map((m) => {
+            const [[x, y]] = pointsOf(m);
+            return (
+              <div key={m.id}
+                   style={{
+                     position: "absolute",
+                     left: `${((x + MARKUP_MARGIN) / marginScale) * 100}%`,
+                     top: `${((y + MARKUP_MARGIN) / marginScale) * 100}%`,
+                     transform: "translate(-50%, -50%)", pointerEvents: "none",
+                   }}>
+                <StampGlyph symbol={m.shape.symbol as StampSymbol} colour={m.style.colour}
+                            opacity={m.style.opacity} size={(m.shape.size ?? 0) * imgBox.h} />
               </div>
             );
           })}
@@ -842,9 +898,9 @@ function MarkShape({ mark, points }: { mark: MediaMark; points: [number, number]
   // by the browser against the painted stroke: the eraser is an area, and a
   // hairline pen was almost impossible to click on.
   const hit = { pointerEvents: "none" as const };
-  // Text marks never reach here — they render in the HTML layer, because this
+  // Text and stamp marks never reach here — they render in the HTML layer, because this
   // SVG's preserveAspectRatio="none" would stretch glyphs by the image's
-  // aspect ratio. The caller filters them out.
+  // aspect ratio. The caller passes only pen and line marks.
   return (
     <polyline
       points={points.map(([x, y]) => `${x},${y}`).join(" ")}

@@ -146,6 +146,12 @@ export function markHit(
   imgW: number, imgH: number,
   cx: number, cy: number, r: number,
 ): boolean {
+  if (mark.kind === "stamp") {
+    // A stamp is a square glyph of side size*imgH centred on its point; its
+    // circumscribed disc is a fair grab area for every symbol.
+    const [[sx, sy]] = mark.shape.points;
+    return Math.hypot(cx - sx * imgW, cy - sy * imgH) <= (mark.shape.size ?? 0) * imgH / 2 + r;
+  }
   if (mark.kind !== "text") return polylineHitsCircle(mark.shape.points, imgW, imgH, cx, cy, r);
   const fs = (mark.shape.size ?? TEXT_DEFAULT_SIZE) * imgH;
   const [[tx, ty]] = mark.shape.points;

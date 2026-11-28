@@ -1248,6 +1248,7 @@ type MarkPayload = {
   points: [number, number][];
   text?: string;
   size?: number;
+  symbol?: string;
 };
 
 export function useCreateMark(mediaId: number) {

@@ -488,8 +488,15 @@ The tools are what you would expect: **pen**, **line**, **arrow**, **highlighter
 - **Save** closes the image. Marks are saved as you draw them, so nothing is lost if you
   close it another way.
 
+**Move** (key **7**) drags any mark to a new place; with Move selected, **double-click** a
+text mark to change its wording (clear it to delete it). **Stamp** (key **8**) places
+logic-puzzle symbols centred where you click: white and black circles (Masyu, Hashi), a
+shaded cell, a cross for ruling a cell out, a dot, a star (Star Battle) and a tick. Pick
+the symbol from the row that appears beside the toolbar; the size slider sets its size
+and the colour applies (the circles keep their white or black fill).
+
 Keyboard shortcuts pick a tool by its position in the toolbar: **1** pen, **2** line,
-**3** arrow, **4** highlight, **5** text, **6** erase. **Tab** steps through the colours
+**3** arrow, **4** highlight, **5** text, **6** erase, **7** move, **8** stamp. **Tab** steps through the colours
 (**Shift+Tab** goes back), and the one you are drawing in is ringed in the toolbar — so
 you can change colour without letting go of the mouse. All of these are ignored while you
 are typing a text mark, so a "1" mid-word will not swap the tool under you, and Tab

@@ -308,7 +308,7 @@ export interface CanvasRegion {
   role: RegionRole | null;
 }
 
-export type MarkKind = "pen" | "line" | "text";
+export type MarkKind = "pen" | "line" | "text" | "stamp";
 
 export interface MarkStyle {
   colour: string;
@@ -329,7 +329,7 @@ export interface MediaMark {
   id: number;
   media_id: number;
   kind: MarkKind;
-  shape: { points: [number, number][]; size?: number };
+  shape: { points: [number, number][]; size?: number; symbol?: string };
   style: MarkStyle;
   text: string | null;
 }
