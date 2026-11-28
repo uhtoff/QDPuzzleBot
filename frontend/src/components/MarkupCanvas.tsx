@@ -65,6 +65,12 @@ function textSizeFor(width: number): number {
 /** True when the keystroke belongs to a text field rather than to the canvas —
  *  otherwise a digit typed into a text mark would swap tools mid-word, and Tab
  *  would recolour instead of indenting. */
+/** The text-mark editor's own inset (px): its border and padding are set to
+ *  these, and the box is offset by them, so typed text starts at the click. */
+const EDITOR_PAD_X = 4;
+const EDITOR_PAD_Y = 2;
+const EDITOR_BORDER = 1;
+
 function isTypingTarget(): boolean {
   const el = document.activeElement;
   return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
@@ -700,8 +706,13 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
         )}
 
         {textAt && (
+          // The saved mark's top-left is the click point, so the box is pulled up
+          // and left by its own border + padding: the first letter typed sits
+          // exactly where the mark will be drawn, instead of jumping on save.
           <Box ref={editorRef}
-               style={{ position: "absolute", left: textAt.px, top: textAt.py,
+               style={{ position: "absolute",
+                        left: textAt.px - EDITOR_PAD_X - EDITOR_BORDER,
+                        top: textAt.py - EDITOR_PAD_Y - EDITOR_BORDER,
                         width: 220, zIndex: 5 }}>
             {/* The editor previews the size the mark will actually be: the
                 image's rendered height times the chosen fraction, times the
@@ -714,7 +725,10 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                       data-mantine-stop-propagation="true"
                       styles={{ input: {
                         fontSize: Math.max(11, textSize * (imgBox.h || 0) * zoom),
-                        lineHeight: 1.2,
+                        lineHeight: TEXT_LINE_HEIGHT,
+                        padding: `${EDITOR_PAD_Y}px ${EDITOR_PAD_X}px`,
+                        borderWidth: EDITOR_BORDER,
+                        minHeight: 0,
                       } }}
                       onChange={(e) => setDraftText(e.currentTarget.value)}
                       onKeyDown={(e) => {
