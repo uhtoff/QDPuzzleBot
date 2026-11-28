@@ -123,3 +123,40 @@ async def test_change_on_several_answers_is_refused(web):
     assert (await resp.get_json())["error"] == "change_needs_one"
     web.cog.service.change_solution.assert_not_awaited()
     web.cog.web_present_answer_write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_change_on_unsolved_one_answer_replaces_it(web):
+    """A change only ever replaces: an unsolved puzzle with one answer goes to
+    change_solution (count kept), not the solve path that would add another."""
+    from bot.store.answer_data import AnswerData
+    puzzle = make_puzzle(id=9, solved=False, solution="FIG")
+    puzzle.answers = [AnswerData(id=1, answer="FIG", position=1)]
+    puzzle.expected_answers = 2
+    web.pdb.get_by_attr.return_value = puzzle
+
+    resp = await web.client.post("/api/puzzles/9/solve", json={"solution": "UNIQUE", "mode": "change"})
+
+    assert resp.status_code == 200
+    web.cog.service.change_solution.assert_awaited_once()
+    web.cog.service.solve.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_change_on_unsolved_several_answers_is_refused(web):
+    """The user's case: unsolved with AC/DC and FIG, a change added a third
+    answer and solved. Now 400 change_needs_one, nothing written."""
+    from bot.store.answer_data import AnswerData
+    puzzle = make_puzzle(id=9, solved=False, solution="AC/DC / FIG")
+    puzzle.answers = [AnswerData(id=1, answer="AC/DC", position=1),
+                      AnswerData(id=2, answer="FIG", position=2)]
+    puzzle.expected_answers = 3
+    web.pdb.get_by_attr.return_value = puzzle
+
+    resp = await web.client.post("/api/puzzles/9/solve", json={"solution": "UNIQUE", "mode": "change"})
+
+    assert resp.status_code == 400
+    assert (await resp.get_json())["error"] == "change_needs_one"
+    web.cog.service.change_solution.assert_not_awaited()
+    web.cog.service.solve.assert_not_awaited()
+    web.cog.web_present_answer_write.assert_not_awaited()

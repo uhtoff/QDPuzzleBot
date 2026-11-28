@@ -556,15 +556,15 @@ async def solve_puzzle(puzzle_id):
 
         # State invariants (mirrors !solve/!partial/!change_solution/!add_solution):
         # full/partial refuse an already-solved puzzle (the seam would reopen it);
-        # change on a puzzle that isn't solved yet falls back to the solve path
-        # instead of stamping solve_time without solving. add on an unsolved
-        # puzzle adds an answer (and solves at the count) -- no partial fallback.
+        # change on an unsolved puzzle with no answers yet falls back to the
+        # solve path. add on an unsolved puzzle adds an answer (and solves at
+        # the count) -- no partial fallback.
         if mode in ("full", "partial") and puzzle.solved:
             return jsonify({"error": "already_solved"}), 400
-        if mode == "change" and not puzzle.solved:
+        if mode == "change" and not puzzle.solved and answer_count(puzzle) == 0:
             mode = "full"
-        # One entry, one answer: a change replaces a one-answer puzzle's
-        # answer; with several, the dashboard edits one by id instead.
+        # A change only ever replaces, and only a one-answer puzzle's answer
+        # (solved or not); with several, the dashboard edits one by id instead.
         if mode == "change" and answer_count(puzzle) > 1:
             return jsonify({"error": "change_needs_one"}), 400
 

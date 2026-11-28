@@ -4428,7 +4428,8 @@ class Puzzles(commands.Cog):
 
     async def _change_or_add_solution_impl(self, ctx, answer, *, mode):
         """Shared tail for !change_solution and !add_answer: not-a-puzzle guard,
-        the change-on-unsolved fallback to _solve_impl, normalize, empty-solution
+        the change rule (no answers and unsolved: _solve_impl; one answer:
+        replace it; several: refuse), normalize, empty-solution
         guard, service call, SheetRefreshError capture, then presentation by
         where the write left the puzzle (_present_answer_write). `mode` is
         "change" or "add" (#80: these had drifted into two ~30-line
@@ -4438,11 +4439,13 @@ class Puzzles(commands.Cog):
         if not puzzle:
             await self.send_not_puzzle_channel(ctx)
             return
-        elif not puzzle.solved and mode == "change":
+        elif mode == "change" and answer_count(puzzle) == 0 and not puzzle.solved:
+            # Nothing to replace yet: a change on a fresh puzzle is a solve.
             await self._solve_impl(ctx, *answer.split())
             return
         elif mode == "change" and answer_count(puzzle) > 1:
-            # One entry, one answer: a change replaces a one-answer puzzle's answer.
+            # A change only ever replaces, and only a one-answer puzzle's answer
+            # (solved or not); with several it would add one instead.
             await ctx.send(f":x: This puzzle has {answer_count(puzzle)} answers — take one back "
                            "with `!remove_answer` and add the right one with `!add_answer`, "
                            "or edit it on the dashboard.")
@@ -4478,10 +4481,11 @@ class Puzzles(commands.Cog):
 
         Usage: `!change_solution answer`
         Example: `!change_solution BLUE WHALE`
-        For a puzzle with one answer; a `/` is part of the answer. With several
-        answers, take one back with `!remove_answer` and add the right one with
-        `!add_answer`. If the puzzle wasn't solved yet it solves it. Run in the
-        puzzle's channel. Aliases: `!update_solution`, `!update_answer`."""
+        Only ever replaces: for a puzzle with one answer, solved or not (a `/`
+        is part of the answer). With several answers, take one back with
+        `!remove_answer` and add the right one with `!add_answer`. On a puzzle
+        with no answers yet it solves it. Run in the puzzle's channel.
+        Aliases: `!update_solution`, `!update_answer`."""
         await self._change_or_add_solution_impl(ctx, answer, mode="change")
 
     @commands.hybrid_command(aliases=["add_solution", "add_to_solution"], description="Add another answer to this puzzle")
