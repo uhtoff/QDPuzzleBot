@@ -901,7 +901,7 @@ async def test_unsplit_merges_solved_back_under_divider(monkeypatch):
 
     goc.assert_awaited_once_with(
         guild=guild, category=u0, channel_name=SOLVE_DIVIDER,
-        channel_type="text", position=500)
+        channel_type="text", position=3)    # 1 + max position (2) in u0
     guild._state.http.bulk_channel_update.assert_awaited_once()
     args, kwargs = guild._state.http.bulk_channel_update.await_args
     assert args[0] == 42
@@ -1509,7 +1509,29 @@ async def test_add_missing_divider_adds_one_to_a_home_category(monkeypatch, owne
 
     assert await layout.add_missing_divider(MagicMock(), cat) is True
     kw = made.await_args.kwargs
-    assert (kw["category"], kw["channel_name"], kw["position"]) == (cat, SOLVE_DIVIDER, 500)
+    assert (kw["category"], kw["channel_name"], kw["position"]) == (cat, SOLVE_DIVIDER, 2)
+
+
+@pytest.mark.asyncio
+async def test_add_missing_divider_goes_below_channels_positioned_past_500(monkeypatch):
+    """Discord positions are not category-relative: with channels at 512/515 a
+    hard-coded position=500 put the divider ABOVE them. It must get 516."""
+    cat = _tidy_cat([("my-group", 3), ("p", 21)])
+    cat.channels[0].position, cat.channels[1].position = 512, 515
+    _owner_lookups(monkeypatch, group_home=True)
+    made = _creates_divider(monkeypatch, cat)
+
+    assert await layout.add_missing_divider(MagicMock(), cat) is True
+    assert made.await_args.kwargs["position"] == 516
+
+
+@pytest.mark.asyncio
+async def test_unsplit_divider_goes_below_channels_positioned_past_500(monkeypatch):
+    guild, u0, s0, dao, store, divider, goc = _unsplit_fixture(monkeypatch)
+    for ch, pos in zip(u0.channels, (512, 515, 513)):
+        ch.position = pos
+    await layout.consolidate(guild, 5, dao)
+    assert goc.await_args_list[0].kwargs["position"] == 516
 
 
 @pytest.mark.asyncio

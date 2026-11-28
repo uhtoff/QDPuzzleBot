@@ -37,7 +37,8 @@ from bot.core.sheet_tables import (
 )
 from bot.utils import config, urls
 from bot.core.discord_channels import (
-    clean_channel_name, clean_category_name, free_suffixed_name, get_or_create_channel,
+    bottom_position, clean_channel_name, clean_category_name, free_suffixed_name,
+    get_or_create_channel,
     solve_divider_position, text_channel_named, MAX_CHANNELS_PER_GUILD, MAX_CATEGORIES,
     SOLVE_CATEGORY, SOLVE_DIVIDER,
 )
@@ -3751,9 +3752,14 @@ class PuzzleService:
                     channel_name=clean_channel_name(name), channel_type="text",
                 )
             if SOLVE_CATEGORY is False:
+                # Below everything: a Group's just-made chat channel may not be
+                # in the category cache yet, so go one past its own position.
+                divider_position = (group_text_channel.position + 1
+                                    if group_text_channel is not None
+                                    else bottom_position(new_category))
                 await get_or_create_channel(
                     guild=guild, category=new_category, channel_name=SOLVE_DIVIDER,
-                    channel_type="text", position=500,
+                    channel_type="text", position=divider_position,
                 )
 
             # Store the cloned category so puzzles assigned to the group land under
@@ -4601,8 +4607,11 @@ class PuzzleService:
                 overwrites=overwrites,
             )
         else:
+            # One past "general", which was just created and so may not be in
+            # the brand-new category's cache yet (positions are guild-wide).
             await guild.create_text_channel(
-                SOLVE_DIVIDER, category=category, reason="bot-round", position=500
+                SOLVE_DIVIDER, category=category, reason="bot-round",
+                position=text_channel.position + 1,
             )
 
         gsheet_cog = self._gsheet_cog(None)

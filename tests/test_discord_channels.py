@@ -89,3 +89,19 @@ def test_first_channel_position_returns_false_when_empty():
     cat = MagicMock()
     cat.channels = []
     assert discord_channels.first_channel_position(cat) is False
+
+
+def test_bottom_position_is_one_past_the_lowest_channel():
+    """Discord positions are not category-relative: a channel can sit at 512,
+    so a hard-coded 500 lands ABOVE it. The bottom is 1 + the max position."""
+    cat = MagicMock()
+    a = MagicMock(); a.position = 515
+    b = MagicMock(); b.position = 512
+    cat.channels = [a, b]
+    assert discord_channels.bottom_position(cat) == 516
+
+
+def test_bottom_position_is_zero_for_an_empty_category():
+    cat = MagicMock()
+    cat.channels = []
+    assert discord_channels.bottom_position(cat) == 0

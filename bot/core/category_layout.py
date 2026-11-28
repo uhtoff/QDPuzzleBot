@@ -20,7 +20,7 @@ import logging
 
 import discord
 
-from bot.core.discord_channels import DELETE_REASON, MAX_CATEGORIES, MAX_CHANNELS_PER_CATEGORY, SOLVE_DIVIDER, clean_channel_name, clean_category_name, get_or_create_channel, solve_divider_position
+from bot.core.discord_channels import DELETE_REASON, MAX_CATEGORIES, MAX_CHANNELS_PER_CATEGORY, SOLVE_DIVIDER, clean_channel_name, bottom_position, clean_category_name, get_or_create_channel, solve_divider_position
 from bot.store.tag_group_category_data import ROLE_SOLVED, ROLE_UNSOLVED
 
 logger = logging.getLogger(__name__)
@@ -623,7 +623,7 @@ async def add_missing_divider(guild, category):
     async with layout_lock:
         await get_or_create_channel(
             guild=guild, category=category, channel_name=SOLVE_DIVIDER,
-            channel_type="text", position=500)
+            channel_type="text", position=bottom_position(category))
         for _ in range(_DIVIDER_WAIT_TRIES):
             if any(ch.name == SOLVE_DIVIDER for ch in category.text_channels):
                 return True
@@ -664,7 +664,7 @@ async def _maybe_unsplit(guild, owner_id, dao, _count):
     try:
         await get_or_create_channel(
             guild=guild, category=u_cat, channel_name=SOLVE_DIVIDER,
-            channel_type="text", position=500)
+            channel_type="text", position=bottom_position(u_cat))
         for _ in range(_DIVIDER_WAIT_TRIES):
             if any(ch.name == SOLVE_DIVIDER for ch in u_cat.channels):
                 break
