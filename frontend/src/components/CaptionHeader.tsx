@@ -61,7 +61,9 @@ export function CaptionHeader({ mediaId, editable = true }: { mediaId: number; e
   }
 
   return (
-    <Group gap="sm" wrap="nowrap" align="flex-start" style={{ minWidth: 0 }}>
+    // Centred, not top-aligned: "Mark up" is a larger size than the caption's
+    // text, so their tops line up but their lines don't.
+    <Group gap="sm" wrap="nowrap" align="center" style={{ minWidth: 0 }}>
       <Text fw={600}>Mark up</Text>
       {caption ? (
         <Box style={{ minWidth: 0, maxHeight: "4.5em", overflowY: "auto" }}>
