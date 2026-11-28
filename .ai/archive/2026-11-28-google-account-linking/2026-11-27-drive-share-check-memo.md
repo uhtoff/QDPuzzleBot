@@ -1,9 +1,6 @@
 # Plan: in-process memo for the dashboard Drive-share check
 
-Status: pencilled in, 2026-11-27. **Blocked on PR #4** (Lexi, `feat/google-account-linking`,
-head 999be59 at time of writing) landing on `staging`. Re-read `bot/core/drive_sharing.py`
-and `bot/web/api.py` from the merged version before starting — names below are from PR #4
-and may move in review.
+Status: DONE 2026-11-28 (0dc979e), landed with PR #4 (Lexi, head 999be59) on `staging`.
 
 ## Problem
 
