@@ -120,12 +120,11 @@ is authoritative).
   commit.
 - [ ] **Step 5:** Commit: `refactor(convert): _attach_target re-edges before the render`.
 
-### Task 3: Extract the group lock loop — PENDING USER APPROVAL
+### Task 3: Extract the group lock loop (approved by the user 2026-11-28)
 
 The same loop appears in `change_group_type` (`bot/web/actions.py:2087–2109`) and
 `Puzzles._promote_plain_group` (`bot/cogs/puzzles.py`, b711275). Tasks 7–8 would add two more
-copies. **If the user declines, skip this task:** Tasks 7–8 then copy the loop from
-`_promote_plain_group`, adding `extra_ids` to `held`.
+copies. Tasks 7–8 use it.
 
 **Files:**
 - Modify: `bot/core/locks.py`, `bot/web/actions.py`, `bot/cogs/puzzles.py`
