@@ -88,7 +88,9 @@ export const PuzzleRowActions = memo(function PuzzleRowActions({
             <IconBrowserPlus size={16} />
           </ActionIcon>
         )}
-        <Indicator label={p.notes.length} size={16} disabled={p.notes.length === 0} color="blue">
+        {/* zIndex: Mantine's default (200) is above the fixed page header (100),
+            so a row scrolled under the header showed its count over it. */}
+        <Indicator label={p.notes.length} size={16} disabled={p.notes.length === 0} color="blue" zIndex={1}>
           <ActionIcon
             variant="subtle"
             color="gray"
