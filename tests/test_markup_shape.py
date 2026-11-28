@@ -93,3 +93,30 @@ def test_a_text_mark_may_sit_in_the_margin():
     _, shape, _ = parse_mark(
         {"kind": "text", "points": [[-0.2, 1.1]], "text": "x", "size": 0.05})
     assert json.loads(shape)["points"] == [[-0.2, 1.1]]
+
+
+# --- stamps: logic-puzzle symbols ---
+
+def test_a_stamp_stores_one_point_its_size_and_symbol():
+    kind, shape, text = parse_mark(
+        {"kind": "stamp", "points": [[0.4, 0.5]], "size": 0.05, "symbol": "circle-white"})
+    assert kind == "stamp" and text is None
+    assert json.loads(shape) == {"points": [[0.4, 0.5]], "size": 0.05, "symbol": "circle-white"}
+
+
+@pytest.mark.parametrize("symbol", ["circle-white", "circle-black", "square", "cross",
+                                    "dot", "star", "tick"])
+def test_every_stamp_symbol_is_accepted(symbol):
+    parse_mark({"kind": "stamp", "points": [[0.4, 0.5]], "size": 0.05, "symbol": symbol})
+
+
+@pytest.mark.parametrize("payload", [
+    {"kind": "stamp", "points": [[0.4, 0.5]], "size": 0.05, "symbol": "skull"},
+    {"kind": "stamp", "points": [[0.4, 0.5]], "size": 0.05},
+    {"kind": "stamp", "points": [[0.4, 0.5], [0.5, 0.5]], "size": 0.05, "symbol": "dot"},
+    {"kind": "stamp", "points": [[0.4, 0.5]], "size": 0, "symbol": "dot"},
+    {"kind": "stamp", "points": [[9, 0.5]], "size": 0.05, "symbol": "dot"},
+])
+def test_a_bad_stamp_is_rejected(payload):
+    with pytest.raises(MarkupRejected):
+        parse_mark(payload)

@@ -18,7 +18,13 @@ import re
 PEN = "pen"
 LINE = "line"
 TEXT = "text"
-KINDS = (PEN, LINE, TEXT)
+#: A logic-puzzle symbol centred on one point (Masyu circles, a shaded cell, an
+#: X to rule a cell out, a Star Battle star...). Drawn by the dashboard from its
+#: symbol name, sized like text: a fraction of the image's height.
+STAMP = "stamp"
+KINDS = (PEN, LINE, TEXT, STAMP)
+#: MUST match STAMP_SYMBOLS in frontend/src/lib/stamps.ts.
+STAMP_SYMBOLS = ("circle-white", "circle-black", "square", "cross", "dot", "star", "tick")
 
 #: A stroke longer than this is refused outright rather than truncated: a
 #: silently shortened stroke is a wrong stroke, and the frontend already thins
@@ -90,6 +96,13 @@ def parse_mark(payload) -> tuple[str, str, str | None]:
         if not text:
             raise MarkupRejected("A text box needs some text.")
         return kind, json.dumps({"points": points, "size": size}), text
+    if kind == STAMP:
+        points = _points(payload.get("points"), 1, 1)
+        size = _number(payload.get("size"), "Stamp size", 0.001, 1.0)
+        symbol = payload.get("symbol")
+        if symbol not in STAMP_SYMBOLS:
+            raise MarkupRejected(f"Symbol must be one of: {', '.join(STAMP_SYMBOLS)}.")
+        return kind, json.dumps({"points": points, "size": size, "symbol": symbol}), None
     least, most = (2, 2) if kind == LINE else (2, MAX_POINTS)
     points = _points(payload.get("points"), least, most)
     # A stray click produces a run of identical points; it would store as an

@@ -141,3 +141,12 @@ def test_a_text_mark_cannot_be_emptied(db):
     with pytest.raises(MarkupRejected):
         markup.update_mark(mark_id=9, media_id=7, text="   ")
     db.update.assert_not_called()
+
+
+def test_moving_a_stamp_keeps_its_size_and_symbol(db):
+    existing = _mark(kind="stamp")
+    existing.shape = json.dumps({"points": [[0.1, 0.1]], "size": 0.05, "symbol": "star"})
+    db.get_by_id.return_value = existing
+    markup.update_mark(mark_id=9, media_id=7, points=[[0.6, 0.7]])
+    assert json.loads(db.update.call_args.kwargs["shape"]) == {
+        "points": [[0.6, 0.7]], "size": 0.05, "symbol": "star"}

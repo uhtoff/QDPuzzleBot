@@ -53,7 +53,7 @@ def update_mark(mark_id: int, media_id: int, style=None, text=None, points=None)
     someone changed its colour. New `points` (a move) are validated by the same
     rules as a new mark of the mark's own kind, so a move can't leave the
     margin or turn a one-point text mark into a stroke; a text mark keeps its
-    size and text.
+    size and text, a stamp its size and symbol.
     """
     existing = _owned(mark_id, media_id)
     new_style = existing.style if style is None else parse_style(style)
@@ -63,9 +63,10 @@ def update_mark(mark_id: int, media_id: int, style=None, text=None, points=None)
     shape = None
     if points is not None:
         old = json.loads(existing.shape) if existing.shape else {}
+        # Everything but the points carries over (a text mark's or stamp's size,
+        # a stamp's symbol), so the move re-validates exactly the stored mark.
         _kind, shape, _text = parse_mark({
-            "kind": existing.kind, "points": points,
-            "size": old.get("size"), "text": new_text})
+            **old, "kind": existing.kind, "points": points, "text": new_text})
     MediaMarkupJsonDb.update(mark_id, style=new_style, text=new_text, shape=shape)
     return MediaMarkupJsonDb.get_by_id(mark_id)
 
