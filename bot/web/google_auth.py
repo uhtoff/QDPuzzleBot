@@ -128,7 +128,10 @@ async def callback_google():
         or not isinstance(verifier, str)
         or not secrets.compare_digest(state, expected_state)
     ):
-        return jsonify({"error": "invalid_oauth_state"}), 400
+        # A browser lands here (stale tab, rotated session, back-and-resubmit),
+        # so send it back to the dashboard with the error toast, not bare JSON.
+        logger.warning("Google OAuth callback with missing or mismatched state for user %s", user["id"])
+        return redirect(_redirect_target(nxt, "error"))
 
     try:
         token = await _exchange_code(code, verifier)

@@ -108,12 +108,21 @@ async def test_google_callback_rejects_bad_state_and_handles_cancel(monkeypatch)
     client = app.test_client()
     await _login_session(client)
 
-    # Bad state -> 400
+    # Bad state -> back to the dashboard with google_link=error; no code exchange.
     async with client.session_transaction() as sess:
         sess["google_oauth_state"] = "expected"
         sess["google_oauth_verifier"] = "ver"
-    bad = await client.get("/api/auth/google/callback?code=c1&state=wrong")
-    assert bad.status_code == 400
+        sess["google_link_next"] = "/hunts/ABC"
+    with patch("bot.web.google_auth._exchange_code", new=AsyncMock()) as exchange:
+        bad = await client.get("/api/auth/google/callback?code=c1&state=wrong")
+        assert bad.status_code == 302
+        assert bad.headers["Location"] == "https://dash.test/hunts/ABC?google_link=error"
+
+        # No state in the session at all (second tab already used it) -> same.
+        no_state = await client.get("/api/auth/google/callback?code=c1&state=expected")
+        assert no_state.status_code == 302
+        assert no_state.headers["Location"] == "https://dash.test/?google_link=error"
+    exchange.assert_not_awaited()
 
     # User clicked Cancel -> redirects back with google_link=cancelled
     async with client.session_transaction() as sess:
