@@ -72,6 +72,63 @@ _COOLDOWN_MAX_ENTRIES = 10_000
 _failed_cooldowns: dict[tuple[str, int, str], float] = {}
 
 
+# Dashboard share-check memo: (discord_user_id, hunt_id) -> (email, targets,
+# monotonic expiry). Lets the board's 30-second polling skip the two-query
+# link/ledger check once it has found nothing to do: email None means "not
+# linked", otherwise every target in the frozenset was recorded as shared with
+# that email. Cleared for a user on link / unlink / any revocation, and for a
+# file when it is forgotten; a changed target set never matches. The TTL bounds
+# anything else (e.g. a share removed by hand in Drive). Per process.
+_SHARE_CHECK_TTL_SECONDS = 600
+_SHARE_CHECK_MAX_ENTRIES = 10_000
+_share_check_memo: dict[tuple[int, int], tuple[Optional[str], frozenset[str], float]] = {}
+
+
+def share_check_settled(discord_user_id: int, hunt_id: int, targets: list[str]) -> bool:
+    """True when a recent dashboard check of this user and hunt found nothing
+    to do: the user is not linked, or the same targets were all shared."""
+    key = (int(discord_user_id), int(hunt_id))
+    entry = _share_check_memo.get(key)
+    if entry is None:
+        return False
+    email, files, expiry = entry
+    if time.monotonic() >= expiry:
+        _share_check_memo.pop(key, None)
+        return False
+    return email is None or files == frozenset(targets)
+
+
+def remember_share_check(
+    discord_user_id: int,
+    hunt_id: int,
+    email: Optional[str],
+    targets: list[str],
+) -> None:
+    """Record that this user and hunt need nothing (see share_check_settled)."""
+    now = time.monotonic()
+    key = (int(discord_user_id), int(hunt_id))
+    _share_check_memo.pop(key, None)
+    _share_check_memo[key] = (email, frozenset(targets), now + _SHARE_CHECK_TTL_SECONDS)
+    if len(_share_check_memo) <= _SHARE_CHECK_MAX_ENTRIES:
+        return
+    for stale in [k for k, v in _share_check_memo.items() if now >= v[2]]:
+        del _share_check_memo[stale]
+    while len(_share_check_memo) > _SHARE_CHECK_MAX_ENTRIES:
+        del _share_check_memo[next(iter(_share_check_memo))]
+
+
+def forget_user_share_checks(discord_user_id: int) -> None:
+    """Drop memoised share checks for *discord_user_id* (link, unlink, revoke)."""
+    uid = int(discord_user_id)
+    for key in [k for k in _share_check_memo if k[0] == uid]:
+        del _share_check_memo[key]
+
+
+def _forget_file_share_checks(drive_file_id: str) -> None:
+    for key in [k for k, v in _share_check_memo.items() if drive_file_id in v[1]]:
+        del _share_check_memo[key]
+
+
 def _hunt_field(hunt: Any, name: str, default: Any = None) -> Any:
     if isinstance(hunt, dict):
         return hunt.get(name, default)
@@ -108,6 +165,11 @@ def _remember_failure(file_id: str, discord_user_id: int, email: str, ttl: float
         del _failed_cooldowns[stale]
     while len(_failed_cooldowns) > _COOLDOWN_MAX_ENTRIES:
         del _failed_cooldowns[next(iter(_failed_cooldowns))]
+
+
+def is_share_cooled_down(file_id: str, discord_user_id: int, email: str) -> bool:
+    """True while a recent failed share of *file_id* with *email* is backing off."""
+    return _is_cooled_down(file_id, discord_user_id, email)
 
 
 def _is_cooled_down(file_id: str, discord_user_id: int, email: str) -> bool:
@@ -263,6 +325,7 @@ async def _ensure_file_shared(
                 "drive_sharing: user %s lost access to hunt %s mid-share; revoking %s",
                 uid, hunt_id, file_id,
             )
+            forget_user_share_checks(uid)
             if await _unshare_if_unneeded(gsheet_cog, file_id, norm_email, perm_id, uid):
                 DriveShareDb.delete_for_user_file(uid, file_id, email=norm_email)
 
@@ -386,6 +449,7 @@ async def revoke_user_active_shares(
     """Best-effort revoke Drive permissions recorded for *discord_user_id* on
     active hunts (archived hunts are never revoked)."""
     uid = int(discord_user_id)
+    forget_user_share_checks(uid)
     rows = DriveShareDb.list_active_for_user(uid, hunt_id=hunt_id, email=email)
     if not rows:
         return
@@ -534,6 +598,7 @@ def forget_file(drive_file_id: str) -> None:
     """Best-effort cleanup of ledger rows for a deleted Drive file/folder."""
     if not drive_file_id:
         return
+    _forget_file_share_checks(drive_file_id)
     try:
         DriveShareDb.delete_for_file(drive_file_id)
     except Exception:

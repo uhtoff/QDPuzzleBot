@@ -161,6 +161,7 @@ async def callback_google():
     prev = await data.get_user_google_link(user_id)
     await data.upsert_user_google_link(user_id, sub.strip(), norm_email)
     drive_sharing.clear_user_cooldowns(user_id)
+    drive_sharing.forget_user_share_checks(user_id)
 
     bot = bot_app().bot
     if prev is not None and str(prev["google_email"]) != norm_email:
@@ -180,6 +181,7 @@ async def unlink_google():
     user_id = int(user["id"])
     prev = await data.unlink_user_google_link(user_id)
     drive_sharing.clear_user_cooldowns(user_id)
+    drive_sharing.forget_user_share_checks(user_id)
     if prev is not None:
         drive_sharing.schedule_revoke_user_active_shares(bot_app().bot, user_id)
     return jsonify({"ok": True, "unlinked": prev is not None})

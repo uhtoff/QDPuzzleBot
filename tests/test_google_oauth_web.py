@@ -2,8 +2,19 @@
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
+from bot.core import drive_sharing
 from bot.utils import config
 from bot.web import create_app
+
+
+@pytest.fixture(autouse=True)
+def _clear_share_check_memo():
+    # The lazy-share check memoises per process; no test may see another's.
+    drive_sharing._share_check_memo.clear()
+    yield
+    drive_sharing._share_check_memo.clear()
 
 
 def _make_app(monkeypatch, *, google_enabled: bool = True):
