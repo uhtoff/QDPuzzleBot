@@ -133,7 +133,7 @@ account from the dashboard profile menu. When linked, Puzzbot silently grants th
 
 To enable it on an instance:
 
-1. Apply migration `066_google_account_links.sql` (`python migrate.py migrate`).
+1. Apply migration `069_google_account_links.sql` (`python migrate.py migrate`).
 2. In the Google Cloud Console (can be the same project as `google_secrets.json`), create
    an **OAuth 2.0 Client ID** (type: Web application) with the authorized redirect URI:
    `https://<site-hostname>/api/auth/google/callback`

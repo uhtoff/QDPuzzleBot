@@ -1,4 +1,4 @@
-"""Live-DB tests for user_google_links and drive_user_shares (migration 066)."""
+"""Live-DB tests for user_google_links and drive_user_shares (migration 069)."""
 from bot.store import DriveShareDb, GoogleLinkDb, HuntJsonDb, mydb
 
 GUILD_SNOW = 990000000000000083

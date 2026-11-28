@@ -1996,7 +1996,7 @@ class MySQLGuildSettingsDb():
 
 
 class MySQLGoogleLinkDb(_MySQLBaseDb):
-    """Per-user optional Google account link (user_google_links, migration 066).
+    """Per-user optional Google account link (user_google_links, migration 069).
 
     Maps a Discord user id to their verified Google OIDC subject and normalized
     email address. Deliberately stores no OAuth tokens.
@@ -2053,7 +2053,7 @@ class MySQLGoogleLinkDb(_MySQLBaseDb):
 
 class MySQLDriveShareDb(_MySQLBaseDb):
     """Ledger of Drive user permissions granted by Puzzbot (drive_user_shares,
-    migration 066). Tracks permission_id so repeat loads are zero-API-call cache
+    migration 069). Tracks permission_id so repeat loads are zero-API-call cache
     hits and unlink/role-removal can best-effort revoke active-hunt permissions.
     """
     TABLE_NAME = 'drive_user_shares'

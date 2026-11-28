@@ -1,4 +1,4 @@
--- 066_google_account_links.sql
+-- 069_google_account_links.sql
 -- Optional Google account linking for named Google Sheets cursors.
 --
 -- user_google_links -- maps a Discord user id to their verified Google account
