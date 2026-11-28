@@ -180,6 +180,47 @@ async def group_lock(tag_group_id):
         yield
 
 
+GROUP_MISSING = object()  # run_group_locked: the group no longer exists
+GROUP_BUSY = object()  # run_group_locked: membership kept growing while waiting
+GROUP_DONE = object()  # run_group_locked: done(fresh) was true, nothing was run
+
+
+async def run_group_locked(tag_group_id, body, *, extra_ids=frozenset(), initial=None,
+                           done=None):
+    """Take puzzles_lock(convert_lock_ids(tag_group=...) | extra_ids) + group_lock
+    ONCE, re-read the group under them, re-take (up to TYPE_CHANGE_LOCK_TRIES) when
+    the membership grew while waiting, then `return await body(fresh_group)`.
+
+    The set is one sorted acquisition and never a second on top of it (H5): when
+    the group gained a member or meta that isn't held, everything is released and
+    the whole set is taken again. `body` always sees the group as the previous
+    holder left it, so a done-check belongs inside it.
+
+    `initial` is the group the caller has already read (it saves one read); when
+    omitted the group is read here. `done(fresh)`, when given, is checked on the
+    re-read group BEFORE the membership check (a finished group must not force a
+    retake) and yields GROUP_DONE. Returns GROUP_MISSING if the group is gone,
+    GROUP_BUSY when the tries run out. Imports the DAO locally, like convert_lock_ids."""
+    from bot.store import TagGroupJsonDb
+
+    extra = set(extra_ids)
+    tag_group = initial or TagGroupJsonDb.get_by_attr(id=tag_group_id)
+    if tag_group is None:
+        return GROUP_MISSING
+    for _attempt in range(TYPE_CHANGE_LOCK_TRIES):
+        held = convert_lock_ids(tag_group=tag_group) | extra
+        async with puzzles_lock(held), group_lock(tag_group_id):
+            fresh = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+            if fresh is None:
+                return GROUP_MISSING
+            if done is not None and done(fresh):
+                return GROUP_DONE
+            if (convert_lock_ids(tag_group=fresh) | extra) <= held:
+                return await body(fresh)
+            tag_group = fresh
+    return GROUP_BUSY
+
+
 @asynccontextmanager
 async def hunt_sheet_lock(hunt_id):
     """Serialize writes to a hunt's own working sheets (add/remove), so two

@@ -46,8 +46,9 @@ logger = logging.getLogger(__name__)
 # Per-puzzle async mutex — shared with the web edge via bot/core/locks so a
 # dashboard write serializes against the matching bang-command (see M4).
 from bot.core.locks import (_PUZZLE_LOCKS, puzzles_lock, convert_lock_ids,
-                            group_lock, group_type_done, hunt_create_lock,
-                            hunt_sheet_lock, TYPE_CHANGE_LOCK_TRIES)
+                            group_type_done, hunt_create_lock,
+                            hunt_sheet_lock, run_group_locked,
+                            GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES
 from bot.cogs.ui import ChoiceView, ConfirmView
@@ -2738,25 +2739,28 @@ class Puzzles(commands.Cog):
         kind = new_type.lower()
         sheet_warning = None
         summary = None
+
+        async def _promote(fresh):
+            nonlocal summary
+            fresh, summary = await self.service.convert_tag_group_type(
+                ctx.guild, hunt, fresh, new_type)
+            tag_group_out[0] = fresh
+
+        tag_group_out = [tag_group]
         try:
-            for _attempt in range(TYPE_CHANGE_LOCK_TRIES):
-                held = convert_lock_ids(tag_group=tag_group)
-                async with puzzles_lock(held), group_lock(group_id):
-                    tag_group = TagGroupJsonDb.get_by_attr(id=group_id)
-                    if tag_group is None:
-                        await ctx.send(":x: This group no longer exists.")
-                        return
-                    if group_type_done(tag_group, new_type):
-                        await ctx.send(f":x: This group is already a {kind}.")
-                        return
-                    if not convert_lock_ids(tag_group=tag_group) <= held:
-                        continue
-                    tag_group, summary = await self.service.convert_tag_group_type(
-                        ctx.guild, hunt, tag_group, new_type)
-                break
-            else:
+            outcome = await run_group_locked(
+                group_id, _promote, initial=tag_group,
+                done=lambda g: group_type_done(g, new_type))
+            if outcome is GROUP_MISSING:
+                await ctx.send(":x: This group no longer exists.")
+                return
+            if outcome is GROUP_BUSY:
                 await ctx.send(":x: The group kept changing while I waited — try again.")
                 return
+            if outcome is GROUP_DONE:
+                await ctx.send(f":x: This group is already a {kind}.")
+                return
+            tag_group = tag_group_out[0]
         # SheetRefreshError subclasses RuntimeError: the promote is committed,
         # only a sheet is stale, so report success and warn.
         except SheetRefreshError as exc:
