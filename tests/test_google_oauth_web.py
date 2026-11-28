@@ -146,12 +146,12 @@ async def test_google_callback_rejects_unverified_email(monkeypatch):
             patch("bot.web.google_auth._fetch_userinfo", new=AsyncMock(return_value={
                 "sub": "s1", "email": "u@example.com", "email_verified": False,
             })), \
-            patch("bot.web.google_auth.GoogleLinkDb") as gldb:
+            patch("bot.web.google_auth.data.upsert_user_google_link", new=AsyncMock()) as upsert:
         resp = await client.get("/api/auth/google/callback?code=c1&state=st1")
 
     assert resp.status_code == 302
     assert resp.headers["Location"] == "https://dash.test/?google_link=error"
-    gldb.upsert.assert_not_called()
+    upsert.assert_not_awaited()
 
 
 async def test_google_callback_links_replaces_old_and_schedules_preshare(monkeypatch):
@@ -167,15 +167,16 @@ async def test_google_callback_links_replaces_old_and_schedules_preshare(monkeyp
             patch("bot.web.google_auth._fetch_userinfo", new=AsyncMock(return_value={
                 "sub": "google-sub-9", "email": "Alice@Gmail.com", "email_verified": True,
             })), \
-            patch("bot.web.google_auth.GoogleLinkDb") as gldb, \
+            patch("bot.web.google_auth.data.get_user_google_link", new=AsyncMock(
+                return_value={"discord_user_id": 777, "google_email": "old@gmail.com"})), \
+            patch("bot.web.google_auth.data.upsert_user_google_link", new=AsyncMock()) as upsert, \
             patch("bot.web.google_auth.drive_sharing.schedule_revoke_user_active_shares") as sched_revoke, \
             patch("bot.web.google_auth.drive_sharing.schedule_preshare_user_active_hunts") as sched_preshare:
-        gldb.get.return_value = {"discord_user_id": 777, "google_email": "old@gmail.com"}
         resp = await client.get("/api/auth/google/callback?code=c-ok&state=st-ok")
 
     assert resp.status_code == 302
     assert resp.headers["Location"] == "https://dash.test/hunts/H1?view=all&google_link=linked"
-    gldb.upsert.assert_called_once_with(777, "google-sub-9", "alice@gmail.com")
+    upsert.assert_awaited_once_with(777, "google-sub-9", "alice@gmail.com")
     sched_revoke.assert_called_once_with(bot, 777, email="old@gmail.com")
     sched_preshare.assert_called_once_with(bot, 777)
 
@@ -193,14 +194,14 @@ async def test_unlink_google_requires_csrf_and_schedules_revocation(monkeypatch)
     no_csrf = await client.delete("/api/auth/google")
     assert no_csrf.status_code == 403
 
-    with patch("bot.web.google_auth.GoogleLinkDb") as gldb, \
+    with patch("bot.web.google_auth.data.unlink_user_google_link", new=AsyncMock(
+                return_value={"discord_user_id": 888, "google_email": "bob@gmail.com"})) as unlink, \
             patch("bot.web.google_auth.drive_sharing.schedule_revoke_user_active_shares") as sched_revoke:
-        gldb.unlink.return_value = {"discord_user_id": 888, "google_email": "bob@gmail.com"}
         ok = await client.delete("/api/auth/google", headers={"X-CSRF-Token": "csrf-123"})
 
     assert ok.status_code == 200
     assert await ok.get_json() == {"ok": True, "unlinked": True}
-    gldb.unlink.assert_called_once_with(888)
+    unlink.assert_awaited_once_with(888)
     sched_revoke.assert_called_once_with(bot, 888)
 
 

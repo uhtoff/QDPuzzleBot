@@ -15,9 +15,9 @@ import aiohttp
 from quart import Blueprint, jsonify, redirect, request, session
 
 from bot.core import drive_sharing
-from bot.store import GoogleLinkDb
 from bot.utils import config
 
+from . import data
 from .auth import current_user, login_required, safe_next_path
 from .typed_app import bot_app
 
@@ -158,8 +158,8 @@ async def callback_google():
 
     norm_email = email.strip().lower()
     user_id = int(user["id"])
-    prev = GoogleLinkDb.get(user_id)
-    GoogleLinkDb.upsert(user_id, sub.strip(), norm_email)
+    prev = await data.get_user_google_link(user_id)
+    await data.upsert_user_google_link(user_id, sub.strip(), norm_email)
     drive_sharing.clear_user_cooldowns(user_id)
 
     bot = bot_app().bot
@@ -178,7 +178,7 @@ async def unlink_google():
     user = current_user()
     assert user is not None  # @login_required
     user_id = int(user["id"])
-    prev = GoogleLinkDb.unlink(user_id)
+    prev = await data.unlink_user_google_link(user_id)
     drive_sharing.clear_user_cooldowns(user_id)
     if prev is not None:
         drive_sharing.schedule_revoke_user_active_shares(bot_app().bot, user_id)

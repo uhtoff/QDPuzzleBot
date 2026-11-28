@@ -117,3 +117,23 @@ def test_drive_shares_list_for_hunt_is_scoped_to_the_hunt():
         ]
     finally:
         _cleanup(guild)
+
+
+async def test_web_pool_link_writes_match_the_bot_store():
+    from bot.web import data
+
+    try:
+        await data.upsert_user_google_link(USER_B, "sub-b1", "Bob@Gmail.com")
+        row = GoogleLinkDb.get(USER_B)
+        assert row is not None and (row["google_sub"], row["google_email"]) == ("sub-b1", "bob@gmail.com")
+
+        await data.upsert_user_google_link(USER_B, "sub-b2", "bob2@gmail.com")
+        web_row = await data.get_user_google_link(USER_B)
+        assert web_row is not None and web_row["google_email"] == "bob2@gmail.com"
+
+        prev = await data.unlink_user_google_link(USER_B)
+        assert prev is not None and prev["google_email"] == "bob2@gmail.com"
+        assert GoogleLinkDb.get(USER_B) is None
+        assert await data.unlink_user_google_link(USER_B) is None
+    finally:
+        _exec("DELETE FROM user_google_links WHERE discord_user_id = %s", (USER_B,))

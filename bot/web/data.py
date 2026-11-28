@@ -1069,3 +1069,29 @@ async def get_user_shared_files(discord_user_id: int, file_ids) -> dict[str, str
     )
     return {str(r["drive_file_id"]): str(r["google_email"]) for r in rows}
 
+
+async def upsert_user_google_link(discord_user_id: int, google_sub: str, google_email: str) -> None:
+    """Link (or re-link) *discord_user_id* to a verified Google account. Same
+    statement as the bot store's GoogleLinkDb.upsert, on the web pool."""
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    await execute(
+        "INSERT INTO user_google_links "
+        "(discord_user_id, google_sub, google_email, linked_at) "
+        "VALUES (%s, %s, %s, %s) "
+        "ON DUPLICATE KEY UPDATE "
+        "google_sub = VALUES(google_sub), "
+        "google_email = VALUES(google_email), "
+        "linked_at = VALUES(linked_at)",
+        (int(discord_user_id), google_sub, google_email.strip().lower(), now),
+    )
+
+
+async def unlink_user_google_link(discord_user_id: int):
+    """Remove *discord_user_id*'s Google link; the previous link, or None."""
+    prev = await get_user_google_link(discord_user_id)
+    if prev is not None:
+        await execute(
+            "DELETE FROM user_google_links WHERE discord_user_id = %s",
+            (int(discord_user_id),),
+        )
+    return prev
