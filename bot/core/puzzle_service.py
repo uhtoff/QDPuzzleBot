@@ -1655,10 +1655,17 @@ class PuzzleService:
                 if self.needs_rename(chat, want):
                     await self.safe_rename(chat, want)
 
-        puzzle = await self.create_puzzle(
-            guild, hunt, tag_group, tag_group.name, is_meta=True, notifier=self.notifier,
-            on_channel_clash="adopt",
-        )
+        # A promote that failed after making the meta but before recording it
+        # as the target left a member with a `target` edge: finish with that
+        # one, or asking again would make a second meta (and a second sheet).
+        puzzle: Any = next(
+            (p for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
+             if p.has_edge(tag_group.id, "target")), None)
+        if puzzle is None:
+            puzzle = await self.create_puzzle(
+                guild, hunt, tag_group, tag_group.name, is_meta=True, notifier=self.notifier,
+                on_channel_clash="adopt",
+            )
 
         adopted = False
         if chat is not None:

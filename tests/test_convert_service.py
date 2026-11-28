@@ -920,3 +920,44 @@ class TestConvertToPuzzleDemoteGuard:
         await self._run(svc, meta)
         gsheet.demote_tab_to_puzzle.assert_not_awaited()
         assert not meta.is_target
+
+
+class TestPromoteRecoversAHalfDonePromote:
+    """Group -> Metapuzzle makes the meta, then records it as the group's
+    target. A failure between the two leaves a meta the group doesn't point
+    at; asking again must finish with THAT meta, not make a second."""
+
+    def _run(self, members):
+        from bot.core.puzzle_service import PuzzleService
+        from tests.conftest import make_puzzle, make_round
+        service = PuzzleService(MagicMock())
+        service.create_puzzle = AsyncMock(return_value=make_puzzle(id=500, name="G"))
+        service.set_source_mode = AsyncMock()
+        service.bulk_re_edge = AsyncMock(return_value="ok")
+        group = make_round(id=5, name="G")
+        puzzles = []
+        for pid, edge in members:
+            p = make_puzzle(id=pid, name=f"P{pid}")
+            p.tag_edges = {5: {edge}}
+            puzzles.append(p)
+        return service, group, puzzles
+
+    @pytest.mark.asyncio
+    async def test_the_meta_left_by_a_failed_promote_is_reused(self):
+        service, group, puzzles = self._run([(41, "none"), (42, "target"), (43, "none")])
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+                patch("bot.core.puzzle_service.TagGroupJsonDb"):
+            pdb.get_all_from_tag_group.return_value = puzzles
+            await service._promote_group_to_target(None, MagicMock(), group, "Metapuzzle")
+        service.create_puzzle.assert_not_awaited()
+        assert group.target_puzzle_id == 42
+
+    @pytest.mark.asyncio
+    async def test_a_group_with_no_leftover_meta_gets_a_new_one(self):
+        service, group, puzzles = self._run([(41, "none"), (43, "feeds")])
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+                patch("bot.core.puzzle_service.TagGroupJsonDb"):
+            pdb.get_all_from_tag_group.return_value = puzzles
+            await service._promote_group_to_target(None, MagicMock(), group, "Metapuzzle")
+        service.create_puzzle.assert_awaited_once()
+        assert group.target_puzzle_id == 500
