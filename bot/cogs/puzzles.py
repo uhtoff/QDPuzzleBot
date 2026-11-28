@@ -1597,6 +1597,10 @@ class Puzzles(commands.Cog):
         # A group or hunt home category without a divider (Groups were made
         # without one before 2026-11-27) gets one first; split categories don't.
         added = await category_layout.add_missing_divider(guild, category)
+        if added is None:
+            await ctx.send(":hourglass: I added the solved divider, but Discord hasn't "
+                           "shown it to me yet. Run `!tidy_category` again in a moment.")
+            return
         moved = await category_layout.tidy_category(
             guild, category, puzzle_ids, solved_ids, pinned)
         lead = "Added the solved divider. " if added else ""

@@ -143,3 +143,31 @@ async def test_tidy_category_without_a_divider_it_may_not_add_still_says_so():
         await Puzzles.tidy_category.callback(cog, ctx)
 
     assert "no solved divider" in ctx.send.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_tidy_category_says_to_run_again_when_the_new_divider_has_not_arrived():
+    """The divider was made but Discord hasn't shown it yet: saying "no solved
+    divider ... nothing to tidy" would be wrong, and a re-sort has nothing to
+    sort around."""
+    from bot.cogs.puzzles import Puzzles
+    bot = MagicMock(); bot.get_cog.return_value = None
+    cog = Puzzles(bot)
+    chans = [_channel("u", 21, 0)]
+    category = MagicMock(id=600); category.text_channels = chans; category.channels = chans
+    ctx = MagicMock(); ctx.guild = MagicMock(id=777); ctx.send = AsyncMock()
+    ctx.channel = chans[0]; ctx.channel.category = category
+    cog._tag_group_for_channel = MagicMock(return_value=None)
+
+    with patch("bot.cogs.puzzles.PuzzleJsonDb") as db, \
+            patch("bot.cogs.puzzles.HuntJsonDb") as hunts, \
+            patch("bot.cogs.puzzles.category_layout.add_missing_divider",
+                  AsyncMock(return_value=None)), \
+            patch("bot.cogs.puzzles.category_layout.tidy_category", AsyncMock()) as tidy:
+        db.get_solved_by_channel_ids.return_value = {21: False}
+        hunts.get_by_attr.return_value = None
+        await Puzzles.tidy_category.callback(cog, ctx)
+
+    text = ctx.send.await_args.args[0]
+    assert "no solved divider" not in text and "again" in text
+    tidy.assert_not_awaited()

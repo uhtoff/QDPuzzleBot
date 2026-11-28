@@ -1542,9 +1542,9 @@ async def test_add_missing_divider_never_adds_to_a_hand_made_category(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_add_missing_divider_reports_false_if_it_never_reaches_the_cache(monkeypatch):
+async def test_add_missing_divider_reports_none_if_it_never_reaches_the_cache(monkeypatch):
     cat = _tidy_cat([("p", 21)])
     _owner_lookups(monkeypatch, group_home=True)
     _creates_divider(monkeypatch, cat, reaches_cache=False)
     monkeypatch.setattr(layout, "_DIVIDER_WAIT_DELAY", 0)
-    assert await layout.add_missing_divider(MagicMock(), cat) is False
+    assert await layout.add_missing_divider(MagicMock(), cat) is None
