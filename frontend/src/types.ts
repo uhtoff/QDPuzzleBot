@@ -135,6 +135,8 @@ export interface MiniPuzzle {
   solved: boolean;
   solution: string | null;
   channel_id: string | null;
+  /** Media ids of the mini's own images (it has no board row to carry them). */
+  image_media_ids: number[];
 }
 
 export interface Puzzle {

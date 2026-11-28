@@ -110,6 +110,23 @@ async def test_minis_attach_to_their_parent_and_are_not_top_level():
 
 
 @pytest.mark.asyncio
+async def test_a_mini_carries_the_ids_of_its_own_images():
+    """The board checks an image-only link (the form a mini's links take)
+    against these; without them a mini's own image reads as deleted."""
+    out, _ = await _run(
+        main=[_row(id=1, name="Minimeta")],
+        minis=[{"id": 2, "name": "Mini one", "solved": 0, "solution": None,
+                "channel_id": 901, "parent_puzzle_id": 1, "image_media_ids": "71,72"},
+               {"id": 3, "name": "Mini two", "solved": 0, "solution": None,
+                "channel_id": 902, "parent_puzzle_id": 1, "image_media_ids": None},
+               {"id": 4, "name": "Mini three", "solved": 0, "solution": None,
+                "channel_id": 903, "parent_puzzle_id": 1, "image_media_ids": b"73"}],
+    )
+
+    assert [m["image_media_ids"] for m in out[0]["mini_puzzles"]] == [[71, 72], [], [73]]
+
+
+@pytest.mark.asyncio
 async def test_additional_sheets_attach_to_their_own_puzzle():
     """Two puzzles, one sheet each: a fold that attaches to the wrong puzzle,
     or to all of them, disagrees."""

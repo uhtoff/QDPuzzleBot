@@ -520,7 +520,9 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
             })
 
     mini_rows = await fetch_all(
-        "SELECT id, name, solved, solution, channel_id, parent_puzzle_id "
+        "SELECT id, name, solved, solution, channel_id, parent_puzzle_id, "
+        "(SELECT GROUP_CONCAT(pi.media_id) FROM puzzle_images pi "
+        " WHERE pi.puzzle_id = puzzles.id) AS image_media_ids "
         "FROM puzzles WHERE hunt_id = %s AND parent_puzzle_id IS NOT NULL "
         "ORDER BY id ASC",
         (hunt_id,),
@@ -534,6 +536,9 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                 "solved": bool(m["solved"]),
                 "solution": m["solution"],
                 "channel_id": str(m["channel_id"]) if m["channel_id"] else None,
+                # A mini isn't on the board, so its own images reach it only
+                # here: the board checks an image-only link against them.
+                "image_media_ids": _id_list(m.get("image_media_ids")),
             })
 
     # Puzzle-keyed (minimeta) rollups — excluded from get_rollups_by_tag_group since
@@ -1036,6 +1041,13 @@ async def get_attachment_with_channel(attachment_id):
 
 
 # --- Google account links & Drive shares --------------------------------------
+
+def _id_list(concatenated) -> list[int]:
+    """A GROUP_CONCAT of ids ("71,72", bytes on some drivers, NULL) as ints."""
+    if isinstance(concatenated, (bytes, bytearray)):
+        concatenated = concatenated.decode()
+    return [int(part) for part in (concatenated or "").split(",") if part]
+
 
 async def get_user_google_link(discord_user_id: int):
     """One user's linked Google account ({google_email, linked_at}), or None."""

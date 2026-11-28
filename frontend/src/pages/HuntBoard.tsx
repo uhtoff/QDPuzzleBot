@@ -297,6 +297,11 @@ export default function HuntBoard() {
     rawData.board.forEach((g) => g.puzzles.forEach((p) => seen.set(p.id, p)));
     return Array.from(seen.values());
   }, [rawData]);
+  // Minis have no board row; their own images are checked for image-only links.
+  const miniImageIds = useMemo(
+    () => allPuzzles.flatMap((p) => p.mini_puzzles.flatMap((m) => m.image_media_ids ?? [])),
+    [allPuzzles],
+  );
 
   // Apply the Admin "view as" ceiling: overriding can_manage/can_administer here
   // cascades to every gated child, since they all read detail.hunt.{can_manage,can_administer}.
@@ -340,14 +345,14 @@ export default function HuntBoard() {
     }
     if (imageOnly != null) {
       if (archived) notifications.show({ message: ARCHIVED_NOTICE, color: "yellow" });
-      else if (evidence && !imageOnlyLinkLive(imageOnly, evidence)) {
+      else if (evidence && !imageOnlyLinkLive(imageOnly, evidence, miniImageIds)) {
         // "That puzzle no longer exists" already covers its image.
         if (r == null) notifications.show({ message: IMAGE_GONE_NOTICE, color: "yellow" });
       } else setBoardMediaId(imageOnly);
     }
     boardAddress.current = r?.puzzleId != null ? `puzzle=${r.puzzleId}` : "";
     setSearchParams(new URLSearchParams(boardAddress.current), { replace: true });
-  }, [rawData, allPuzzles, searchParams, setSearchParams, evidence, evidencePending]);
+  }, [rawData, allPuzzles, miniImageIds, searchParams, setSearchParams, evidence, evidencePending]);
 
   // The address follows the drawer: ?puzzle=<id> while one is open, bare when
   // none is, so the chat extension can show that puzzle's chat. Replaced, not
