@@ -289,6 +289,44 @@ async def test_place_answer_unknown_id_raises_before_writing(patched):
 
 
 @pytest.mark.asyncio
+async def test_place_answer_targetless_group_refused(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A")
+    p = _feeding(answers=[a1], solved=True)
+    with pytest.raises(ValueError, match="no target"):
+        await svc.place_answer(p, GROUPS[BARE], 1, only=False)
+    patched["PuzzleJsonDb"].commit.assert_not_called()
+    patched["PuzzleJsonDb"].tag_puzzle_with_edge.assert_not_called()
+    assert a1.placements == [] and not p.has_edge(BARE, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_place_answer_on_mini_refused(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A")
+    p = _feeding(answers=[a1], solved=True)
+    p.parent_puzzle_id = T3.id
+    with pytest.raises(ValueError, match="mini"):
+        await svc.place_answer(p, GROUPS[G1], 1, only=False)
+    patched["PuzzleJsonDb"].commit.assert_not_called()
+    patched["PuzzleJsonDb"].tag_puzzle_with_edge.assert_not_called()
+    assert a1.placements == [] and not p.has_edge(G1, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_tag_with_edge_feeds_on_mini_places_nothing(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A", no_meta=True)
+    p = _feeding(answers=[a1], solved=True)
+    p.parent_puzzle_id = T3.id
+    p.no_meta = True
+    await svc.tag_with_edge(p, GROUPS[G1], "feeds")
+    assert p.has_edge(G1, "feeds")
+    assert a1.placements == []
+    assert (a1.no_meta, p.no_meta) == (True, True)
+
+
+@pytest.mark.asyncio
 async def test_unplace_answer_not_placed_raises(patched):
     svc, _ = _service()
     # A stale placement (no feeds edge to G2 any more) is not an effective one.

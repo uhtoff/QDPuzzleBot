@@ -1340,8 +1340,9 @@ class PuzzleService:
 
         A bare ``feeds`` tag to a group with a target places every answer there
         (in addition to wherever it already is) and clears "feeds nothing" on
-        the puzzle and its answers. ``place_answers=False`` (place_answer adding
-        the tag for one answer) places nothing.
+        the puzzle and its answers (never on a mini: minis get no placements).
+        ``place_answers=False`` (place_answer adding the tag for one answer)
+        places nothing.
         """
         fed_before = self._feeds_target_ids(puzzle)
         PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, group.id, edge)
@@ -1363,7 +1364,8 @@ class PuzzleService:
                 for e in ("feeds", "informs"):
                     self._drop_local_edge(puzzle, group, e)
         puzzle.add_edge(group.id, edge)
-        if edge == "feeds" and place_answers and (group.target_puzzle_id or 0) > 0:
+        if (edge == "feeds" and place_answers and (group.target_puzzle_id or 0) > 0
+                and not puzzle.parent_puzzle_id):
             place_all(puzzle, group.id, only=False)
             set_puzzle_no_meta(puzzle, False)
         PuzzleJsonDb.commit(puzzle)
@@ -1514,8 +1516,14 @@ class PuzzleService:
         group). A puzzle not yet feeding `group` gets the feeds tag, without
         placing its other answers; no tag is ever removed. Refreshes `group` and
         every group the answer left, then announces "placed" in the newly
-        placed meta's channel (`guild` is needed for that). LookupError for an
-        unknown answer id, before any write. Raises SheetRefreshError last."""
+        placed meta's channel (`guild` is needed for that). Before any write:
+        ValueError("mini") for a mini (minis get no placements),
+        ValueError("no target") for a group with no target, LookupError for an
+        unknown answer id. Raises SheetRefreshError last."""
+        if puzzle.parent_puzzle_id:
+            raise ValueError("mini")
+        if (group.target_puzzle_id or 0) <= 0:
+            raise ValueError("no target")
         row = self._find_answer_row(puzzle, answer_id)
         was_effective = effective_placements(row, self._eligible(puzzle))
         left = [g for g in row.placements if g != group.id] if only else []

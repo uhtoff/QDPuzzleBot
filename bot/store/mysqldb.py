@@ -1259,7 +1259,19 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                         "DELETE FROM answer_placements WHERE answer_id = %s AND tag_group_id = %s",
                         (aid, gid),
                     )
-                for aid, gid in sorted(wanted - current):
+                to_insert = wanted - current
+                # A placement on a group deleted since this object was loaded
+                # (its rows already cascaded away) is dropped, not an FK error.
+                gids = sorted({g for _, g in to_insert})
+                if gids:
+                    cursor.execute(
+                        "SELECT id FROM tag_group"
+                        f" WHERE id IN ({self._placeholders(len(gids))})",
+                        tuple(gids),
+                    )
+                    live = {r['id'] for r in cursor.fetchall()}
+                    to_insert = {(aid, g) for aid, g in to_insert if g in live}
+                for aid, gid in sorted(to_insert):
                     cursor.execute(
                         "INSERT INTO answer_placements (answer_id, tag_group_id) VALUES (%s, %s)",
                         (aid, gid),

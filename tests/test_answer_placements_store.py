@@ -128,6 +128,19 @@ def test_commit_diffs_placements(cleanup):
     assert _ap_rows(pid) == [(a1, g2)]
 
 
+def test_commit_skips_placement_on_deleted_group(cleanup):
+    pids, gids = cleanup
+    pid = _ap_puzzle(); pids.append(pid)
+    gone, live = _ap_group(), _ap_group(); gids.extend([gone, live])
+    _ap_answer(pid, "A", 1)
+    p = PuzzleJsonDb.get_by_attr(id=pid)
+    _exec("DELETE FROM tag_group WHERE id = %s", (gone,))
+    p.answers[0].placements = [gone, live]
+    p.answers_dirty = True
+    PuzzleJsonDb.commit(p)
+    assert PuzzleJsonDb.get_by_attr(id=pid).answers[0].placements == [live]
+
+
 def test_clean_commit_leaves_placements(cleanup):
     pids, gids = cleanup
     pid = _ap_puzzle(); pids.append(pid)
