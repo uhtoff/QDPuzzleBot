@@ -23,6 +23,7 @@ import { PostToDiscordModal } from "./PostToDiscordModal";
 type Tool = "pen" | "line" | "arrow" | "highlighter" | "text" | "eraser" | "move" | "stamp" | null;
 
 const COLOURS = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#212529"];
+const STAMP_COLOUR = "#212529";
 
 /** Drop points closer together than this. A drag emits hundreds of pointer
  *  events per second; without thinning, one stroke would store thousands of
@@ -149,6 +150,12 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const [tool, setTool] = useState<Tool>("pen");
   const [stampSymbol, setStampSymbol] = useState<StampSymbol>("circle-white");
   const [colour, setColour] = useState(COLOURS[0]);
+  /** Pick a tool. Stamp switches to black: logic-puzzle symbols are black on
+   *  the page, so that is what you nearly always want (any colour still works). */
+  const chooseTool = useCallback((t: Tool) => {
+    setTool(t);
+    if (t === "stamp") setColour(STAMP_COLOUR);
+  }, []);
   const [width_, setWidth] = useState(0.003);
   const [stroke, setStroke] = useState<[number, number][]>([]);
   /** Where an in-progress text box sits. Two coordinate systems on purpose:
@@ -570,7 +577,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       if (Number.isInteger(digit) && digit >= 1 && digit <= TOOLS.length
           && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        setTool(TOOLS[digit - 1].tool);
+        chooseTool(TOOLS[digit - 1].tool);
         return;
       }
       if (e.key !== "z" && e.key !== "Z") return;
@@ -622,7 +629,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
           <Tooltip key={t.tool} label={`${t.label} (${i + 1})`}>
             <Button size="xs" variant={tool === t.tool ? "filled" : "light"}
                     leftSection={t.icon}
-                    onClick={() => setTool(t.tool)}>{t.label}</Button>
+                    onClick={() => chooseTool(t.tool)}>{t.label}</Button>
           </Tooltip>
         ))}
         {tool === "stamp" && (
@@ -779,8 +786,28 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                       left: `${-MARKUP_MARGIN * 100}%`, right: `${-MARKUP_MARGIN * 100}%`,
                       top: `${-MARKUP_MARGIN * 100}%`, bottom: `${-MARKUP_MARGIN * 100}%`,
                       lineHeight: TEXT_LINE_HEIGHT }}>
-          {(marks.data ?? []).filter((m) => m.kind === "text" && m.id !== editingId).map((m) => {
+          {/* Text and stamps share this layer and are drawn in the order they
+              were made (as the snapshot draws them), so a number typed after a
+              circle sits on top of it. Stamps anchor on their CENTRE, text on
+              its top-left. */}
+          {(marks.data ?? []).filter((m) =>
+            (m.kind === "text" && m.id !== editingId)
+            || (m.kind === "stamp" && isStampSymbol(m.shape.symbol))).map((m) => {
             const [[x, y]] = pointsOf(m);
+            if (m.kind === "stamp") {
+              return (
+                <div key={m.id}
+                     style={{
+                       position: "absolute",
+                       left: `${((x + MARKUP_MARGIN) / marginScale) * 100}%`,
+                       top: `${((y + MARKUP_MARGIN) / marginScale) * 100}%`,
+                       transform: "translate(-50%, -50%)", pointerEvents: "none",
+                     }}>
+                  <StampGlyph symbol={m.shape.symbol as StampSymbol} colour={m.style.colour}
+                              opacity={m.style.opacity} size={(m.shape.size ?? 0) * imgBox.h} />
+                </div>
+              );
+            }
             return (
               <div
                 key={m.id}
@@ -799,23 +826,6 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                 }}
               >
                 {m.text}
-              </div>
-            );
-          })}
-          {/* Stamps: HTML too, so the symbol is a true square on any image. The
-              anchor is the CENTRE (text's is the top-left). */}
-          {(marks.data ?? []).filter((m) => m.kind === "stamp" && isStampSymbol(m.shape.symbol)).map((m) => {
-            const [[x, y]] = pointsOf(m);
-            return (
-              <div key={m.id}
-                   style={{
-                     position: "absolute",
-                     left: `${((x + MARKUP_MARGIN) / marginScale) * 100}%`,
-                     top: `${((y + MARKUP_MARGIN) / marginScale) * 100}%`,
-                     transform: "translate(-50%, -50%)", pointerEvents: "none",
-                   }}>
-                <StampGlyph symbol={m.shape.symbol as StampSymbol} colour={m.style.colour}
-                            opacity={m.style.opacity} size={(m.shape.size ?? 0) * imgBox.h} />
               </div>
             );
           })}

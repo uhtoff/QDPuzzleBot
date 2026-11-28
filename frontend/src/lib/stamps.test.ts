@@ -41,3 +41,12 @@ describe("stamp symbols", () => {
     expect(p.points[0][1]).toBeCloseTo(4);
   });
 });
+
+
+describe("circle-white", () => {
+  it("is a ring with no fill, so a number underneath shows through", () => {
+    const [w] = STAMP_GEOMETRY["circle-white"];
+    expect(w.t === "circle" && w.fill).toBeFalsy();
+    expect(w.t === "circle" && w.stroke).toBe("colour");
+  });
+});

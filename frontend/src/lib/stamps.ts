@@ -31,7 +31,9 @@ function starPoints(outer: number, inner: number): [number, number][] {
 // White and black circles share radius and ring width on purpose: swapping one
 // for the other must not change the size on the board.
 export const STAMP_GEOMETRY: Record<StampSymbol, Primitive[]> = {
-  "circle-white": [{ t: "circle", cx: 50, cy: 50, r: 42, fill: "#ffffff", stroke: "colour", width: 8 }],
+  // Unfilled, so a number written on the image (or typed after it) shows
+  // through: the ring is what marks a Masyu white circle.
+  "circle-white": [{ t: "circle", cx: 50, cy: 50, r: 42, stroke: "colour", width: 8 }],
   "circle-black": [{ t: "circle", cx: 50, cy: 50, r: 42, fill: "#000000", stroke: "colour", width: 8 }],
   square: [{ t: "rect", x: 6, y: 6, w: 88, h: 88, fill: "colour" }],
   cross: [
