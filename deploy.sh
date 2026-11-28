@@ -52,6 +52,14 @@ fi
 
 cd "$(dirname "$(readlink -f "$0")")"
 
+# Leave our own record of every run (2026-11-28): Plesk keeps no log of its
+# deployment actions, and twice a pull landed without the bot restarting with
+# nothing to show whether this script ran. Appends to deploy.log (gitignored by
+# *.log) and still prints everything for whoever runs it.
+exec > >(tee -a deploy.log) 2>&1
+echo "[deploy] $(date -Is) start (user=$(id -un) pwd=$PWD)"
+trap 'rc=$?; echo "[deploy] $(date -Is) exit $rc"' EXIT
+
 # pipenv often lives on a pyenv shim or ~/.local/bin (pip --user) that a login
 # shell adds but this hook doesn't — prepend them on top of the repaired PATH.
 # (Same bootstrap as start.sh.) HOME is correct now, so these resolve right.
