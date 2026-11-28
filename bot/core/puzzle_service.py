@@ -1485,6 +1485,45 @@ class PuzzleService:
             await self.refresh_target(hunt, tag_group)
         return summary
 
+    async def _demote_tab_if_promoted(self, hunt, puzzle):
+        """Demote *puzzle*'s sheet tab back to a plain puzzle tab, but only when
+        the bot's own contribution Table is on it (see _has_contribution_table).
+        Raises whatever demote_tab_to_puzzle raises."""
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is not None and puzzle.google_page_id:
+            if await self._has_contribution_table(gsheet_cog, puzzle):
+                await gsheet_cog.demote_tab_to_puzzle(
+                    puzzle, **self._header_links_kw(self._header_links(hunt, puzzle)))
+
+    async def _clear_target_status(self, guild, hunt, puzzle, host_group_ids):
+        """Clear *puzzle*'s is_target flag, commit, then refresh its glyph, its
+        pinned welcome and the hosts' target glyphs. The caller filters
+        *host_group_ids*."""
+        puzzle.is_target = False
+        PuzzleJsonDb.commit(puzzle)
+        await self._refresh_channel_glyph(guild, hunt, puzzle)
+        await self.notifier.refresh_info(guild, hunt, puzzle)
+        await self._refresh_host_target_glyphs(guild, hunt, host_group_ids)
+
+    async def _make_target_in_place(self, hunt, puzzle, tag_group):
+        """Mark *puzzle* the target of *tag_group* in place: is_target + commit,
+        the 'target' self-edge, then restructure its sheet tab. Does not touch
+        tag_group.target_puzzle_id, the glyph or the pin."""
+        puzzle.is_target = True
+        PuzzleJsonDb.commit(puzzle)
+        # The target's self-edge is 'target' — it is the thing fed, not a feeder.
+        PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, tag_group.id, "target")
+        puzzle.add_edge(tag_group.id, "target")
+
+        # Restructure the sheet tab in place (header -> B1, contribution Table
+        # -> A4) BEFORE source_mode/edges render into it. Without this the tab
+        # keeps its offset-0 header and the lazily-created Table hides column A
+        # (and the header's first column with it).
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is not None:
+            await gsheet_cog.promote_tab_to_group(
+                puzzle, **self._header_links_kw(self._header_links(hunt, puzzle)))
+
     @pushes_board()
     async def convert_to_type(self, guild, hunt, puzzle, new_type):
         """Convert *puzzle* into a group of *new_type*.
@@ -1520,20 +1559,7 @@ class PuzzleService:
             tag_group.target_puzzle_id = puzzle.id
             TagGroupJsonDb.commit(tag_group)
             puzzle.add_tag(tag_group.id)
-            puzzle.is_target = True
-            PuzzleJsonDb.commit(puzzle)
-            # The target's self-edge is 'target' — it is the thing fed, not a feeder.
-            PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, tag_group.id, "target")
-            puzzle.add_edge(tag_group.id, "target")
-
-            # Restructure the sheet tab in place (header -> B1, contribution Table
-            # -> A4) BEFORE source_mode/edges render into it. Without this the tab
-            # keeps its offset-0 header and the lazily-created Table hides column A
-            # (and the header's first column with it).
-            gsheet_cog = self._gsheet_cog(hunt)
-            if gsheet_cog is not None:
-                await gsheet_cog.promote_tab_to_group(
-                    puzzle, **self._header_links_kw(self._header_links(hunt, puzzle)))
+            await self._make_target_in_place(hunt, puzzle, tag_group)
         else:
             # Already grouped — just update type (the tab is already structured).
             tag_group.type = new_type
@@ -2085,28 +2111,20 @@ class PuzzleService:
             puzzle.tag_edges.pop(target_group.id, None)
             if target_group.id in puzzle.tags:
                 puzzle.tags.remove(target_group.id)
-        puzzle.is_target = False
-        PuzzleJsonDb.commit(puzzle)
-        await self._refresh_channel_glyph(guild, hunt, puzzle)
         # Back to a plain puzzle: re-render the pinned welcome for the new kind,
         # and re-glyph the hosts that just stopped having a sub-target.
-        await self.notifier.refresh_info(guild, hunt, puzzle)
-        await self._refresh_host_target_glyphs(
-            guild, hunt,
+        await self._clear_target_status(
+            guild, hunt, puzzle,
             [gid for gid in host_group_ids
              if target_group is None or gid != target_group.id])
 
         await self.refresh_header_links(hunt, feeders, reload=True)
 
-        gsheet_cog = self._gsheet_cog(hunt)
         # Same guard as remove_minimeta: demote only a tab the bot actually
         # promoted. convert_to_type commits is_target BEFORE promote_tab_to_group,
         # so a Sheets failure there leaves a targeted puzzle on an untouched tab —
         # demoting that deletes columns A-D of an ordinary solver grid.
-        if gsheet_cog is not None and puzzle.google_page_id:
-            if await self._has_contribution_table(gsheet_cog, puzzle):
-                await gsheet_cog.demote_tab_to_puzzle(
-                    puzzle, **self._header_links_kw(self._header_links(hunt, puzzle)))
+        await self._demote_tab_if_promoted(hunt, puzzle)
         return orphaned
 
     async def absorb_category(self, guild, hunt, category):
@@ -2793,11 +2811,7 @@ class PuzzleService:
         # none, and demoting it would delete the solver grid (see
         # _has_contribution_table; "any Table" used to be enough, and a solver's own
         # table on the tab was enough to trigger the delete).
-        gsheet_cog = self._gsheet_cog(hunt)
-        if gsheet_cog is not None and puzzle.google_page_id:
-            if await self._has_contribution_table(gsheet_cog, puzzle):
-                await gsheet_cog.demote_tab_to_puzzle(
-                    puzzle, **self._header_links_kw(self._header_links(hunt, puzzle)))
+        await self._demote_tab_if_promoted(hunt, puzzle)
 
         rollup = RollupsJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
         if rollup is not None:
