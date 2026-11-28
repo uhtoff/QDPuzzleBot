@@ -58,8 +58,17 @@ def _guild_with(channels=(), categories=()):
     return g
 
 
+class _FakeCategory(SimpleNamespace):
+    """A category stub whose text_channels follow channels, as discord.py's do
+    (reconcile reads every group's chat via category_layout.group_chat_channel)."""
+    @property
+    def text_channels(self):
+        return [c for c in self.channels
+                if getattr(c, "type", None) == discord.ChannelType.text]
+
+
 def _category(cid=500):
-    return SimpleNamespace(id=cid, channels=[])
+    return _FakeCategory(id=cid, channels=[])
 
 
 def _service_with_gsheet(gcog):
@@ -471,7 +480,7 @@ def test_reconcile_collects_orphan_channel():
     p = _puzzle(channel_id=111, channel_name="tide", google_page_id="1", tags=[10])
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
          patch.object(ps.TagGroupJsonDb, "get_all",
-                      return_value=[SimpleNamespace(id=10, category_id=500, target_puzzle_id=None)]), \
+                      return_value=[SimpleNamespace(id=10, name="Round", category_id=500, target_puzzle_id=None)]), \
          patch.object(ps.TagGroupJsonDb, "get_by_attr",
                       return_value=SimpleNamespace(id=10, category_id=500)):
         report = asyncio.run(svc.reconcile(guild, _hunt(), apply=False))
@@ -639,7 +648,7 @@ def test_apply_twice_is_convergent_for_healthy_hunt():
     p = _puzzle(channel_id=111, channel_name="tide", google_page_id="42", tags=[10])
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
          patch.object(ps.TagGroupJsonDb, "get_all",
-                      return_value=[SimpleNamespace(id=10, category_id=500, target_puzzle_id=None)]), \
+                      return_value=[SimpleNamespace(id=10, name="Round", category_id=500, target_puzzle_id=None)]), \
          patch.object(ps.TagGroupJsonDb, "get_by_attr",
                       return_value=SimpleNamespace(id=10, category_id=500)):
         report = asyncio.run(svc.reconcile(guild, _hunt(), apply=True))
@@ -688,7 +697,7 @@ def test_relink_finds_channel_in_a_round_overflow_category():
     guild = _guild_with(channels=[existing], categories=[primary, overflow])
     svc = _service()
     p = _puzzle(name="Tide", channel_id=None, channel_name=None, tags=[10])
-    grp = SimpleNamespace(id=10, category_id=500, target_puzzle_id=None)
+    grp = SimpleNamespace(id=10, name="Round", category_id=500, target_puzzle_id=None)
     g_patch, h_patch = _patch_category_daos(group_rows=_cat_rows((10, 500), (10, 501)))
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
          patch.object(ps.PuzzleJsonDb, "commit"), \
@@ -737,7 +746,7 @@ def test_orphan_scan_covers_overflow_categories():
     guild = _guild_with(channels=[valid, orphan], categories=[primary, overflow])
     svc = _service()
     p = _puzzle(channel_id=111, channel_name="tide", tags=[10])
-    grp = SimpleNamespace(id=10, category_id=500, target_puzzle_id=None)
+    grp = SimpleNamespace(id=10, name="Round", category_id=500, target_puzzle_id=None)
     g_patch, h_patch = _patch_category_daos(group_rows=_cat_rows((10, 500), (10, 501)))
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
          patch.object(ps.TagGroupJsonDb, "get_all", return_value=[grp]), \
@@ -1375,7 +1384,7 @@ def test_orphan_scan_spares_a_metaless_groups_chat_channel():
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[]), \
          patch.object(ps.TagGroupJsonDb, "get_all", return_value=[group]), \
          patch.object(ps.category_layout, "group_chat_channel",
-                      side_effect=lambda g, grp: chat if grp is group else None):
+                      side_effect=lambda g, grp, **kw: chat if grp is group else None):
         report = asyncio.run(svc.reconcile(guild, _hunt(), apply=False))
     assert (222, "stray") in report.orphan_channels
     assert 333 not in [cid for cid, _ in report.orphan_channels]

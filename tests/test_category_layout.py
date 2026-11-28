@@ -1076,12 +1076,6 @@ def test_primary_category_none_for_unset_home():
 
 # ----------------------------------------------------------------- group_chat_channel
 
-def test_group_chat_channel_none_when_has_target():
-    tag_group = MagicMock(category_id=100)
-    tag_group.has_target = True
-    assert layout.group_chat_channel(MagicMock(), tag_group) is None
-
-
 def test_group_chat_channel_none_when_no_primary_category():
     tag_group = MagicMock(category_id=0)
     tag_group.has_target = False

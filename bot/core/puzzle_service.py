@@ -959,17 +959,23 @@ class PuzzleService:
     @staticmethod
     def _reserved_channel_ids(guild, hunt, puzzles, rounds):
         """Channels reconcile must never hand to a puzzle: every puzzle's own
-        channel, the hunt's general channel, and each group's chat channel (a
-        metaless group's channel in its category, or a channel-home group's
+        channel, the hunt's general channel, and each group's chat channel (the
+        chat in its category, metaless or targeted, or a channel-home group's
         channel)."""
         ids = {p.channel_id for p in puzzles if p.channel_id}
         if getattr(hunt, "channel_id", None):
             ids.add(hunt.channel_id)
+        target_channel_ids = {p.id: p.channel_id for p in puzzles}
         for group in rounds:
-            # Only a metaless group has a chat channel (group_chat_channel
-            # returns None for a targeted one anyway).
-            if guild is not None and getattr(group, "has_target", True) is False:
-                chat = category_layout.group_chat_channel(guild, group)
+            # A metaless group's chat, or the chat a targeted group kept (never
+            # the target's own channel, which is reserved above as a puzzle's).
+            if guild is not None:
+                # 0, not None, when the target isn't in hand: every hunt puzzle
+                # is in `puzzles`, so there is nothing left to look up.
+                target_channel_id = target_channel_ids.get(
+                    getattr(group, "target_puzzle_id", 0)) or 0
+                chat = category_layout.group_chat_channel(
+                    guild, group, target_channel_id=target_channel_id)
                 if chat is not None:
                     ids.add(chat.id)
             if getattr(group, "category_id", None):
@@ -2443,7 +2449,14 @@ class PuzzleService:
                     relocation_failed_channel_ids.add(puzzle.channel_id)
 
         if narrow and guild is not None:
-            group_chat_ch = category_layout.group_chat_channel(guild, tag_group)
+            # The target's row is already deleted, so hand its channel id over
+            # rather than let group_chat_channel look it up (and miss it).
+            target_channel_id = next(
+                (p.channel_id for p in all_puzzles
+                 if tag_group.target_puzzle_id and p.id == tag_group.target_puzzle_id),
+                None) or 0
+            group_chat_ch = category_layout.group_chat_channel(
+                guild, tag_group, target_channel_id=target_channel_id)
             if group_chat_ch is not None:
                 if not await self._safe_delete_channel(guild, group_chat_ch.id):
                     failed_channels.append(tag_group.name)
@@ -4739,6 +4752,7 @@ class PuzzleService:
         # file when on_solved_sheet — and on_solved_sheet is only ever set when the
         # hunt has a solved sheet, which is deleted here too (review M20).
         puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
+        channel_by_puzzle = {p.id: p.channel_id for p in puzzles}
         for puzzle in puzzles:
             PuzzleJsonDb.delete(puzzle.id)
             if guild is not None and puzzle.channel_id:
@@ -4757,7 +4771,10 @@ class PuzzleService:
             # rows FK-cascade off the tag_group row, so deleting it first would wipe the
             # rows delete_group_categories below needs to read.
             if guild is not None and tag_group.category_id:
-                group_chat_ch = category_layout.group_chat_channel(guild, tag_group)
+                # Puzzle rows are already deleted: pass the target's channel id.
+                group_chat_ch = category_layout.group_chat_channel(
+                    guild, tag_group,
+                    target_channel_id=channel_by_puzzle.get(tag_group.target_puzzle_id) or 0)
                 if group_chat_ch is not None:
                     await self._safe_delete_channel(guild, group_chat_ch.id)
                 # Split rounds own several categories (unsolved/solved/overflow);

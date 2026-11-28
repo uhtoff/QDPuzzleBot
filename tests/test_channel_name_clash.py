@@ -145,7 +145,7 @@ def test_reserved_channel_ids_covers_puzzles_hunt_general_and_group_chat():
               SimpleNamespace(id=6, category_id=0, has_target=True)]
     puzzles = [_puzzle(channel_id=222), _puzzle(channel_id=None)]
     with patch.object(ps.category_layout, "group_chat_channel",
-                      side_effect=lambda g, grp: chat if grp.id == 5 else None):
+                      side_effect=lambda g, grp, **kw: chat if grp.id == 5 else None):
         ids = PuzzleService._reserved_channel_ids(
             MagicMock(), make_hunt(id=1, channel_id=111), puzzles, groups)
     assert {111, 222, 333}.issubset(ids)

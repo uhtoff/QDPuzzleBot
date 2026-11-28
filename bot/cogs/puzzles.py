@@ -43,6 +43,9 @@ from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_
 
 logger = logging.getLogger(__name__)
 
+# How a group's welcome names its target, by the group's type.
+_GROUP_TARGET_KIND = {"Metapuzzle": "meta", "Capstone": "capstone", "Runaround": "runaround"}
+
 # Per-puzzle async mutex — shared with the web edge via bot/core/locks so a
 # dashboard write serializes against the matching bang-command (see M4).
 from bot.core.locks import (_PUZZLE_LOCKS, puzzles_lock, convert_lock_ids,
@@ -3836,9 +3839,16 @@ class Puzzles(commands.Cog):
         embed = discord.Embed(
             description=f"""Welcome to the round channel for {tag_group.name}!"""
         )
+        overview = "This channel is for general discussion of the round."
+        if tag_group.target_puzzle_id:
+            # A targeted group that kept its chat: point at the target.
+            target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+            kind = _GROUP_TARGET_KIND.get(tag_group.type)
+            if target is not None and kind is not None:
+                overview += f" Its {kind} is {target.channel_mention}."
         embed.add_field(
             name="Overview",
-            value="This channel is for general discussion of the round.",
+            value=overview,
             inline=False,
         )
         embed.add_field(

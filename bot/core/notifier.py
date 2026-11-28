@@ -49,7 +49,8 @@ class Notifier(abc.ABC):
 
     @abc.abstractmethod
     async def refresh_group_info(self, guild, hunt, tag_group) -> None:
-        """Refresh a bare-Group channel's pinned welcome after a type change."""
+        """Refresh a group chat's pinned welcome (a bare Group's, or the chat a
+        targeted group kept) after a type change."""
 
     @abc.abstractmethod
     async def board_changed(self, hunt) -> None:
@@ -233,7 +234,8 @@ class DiscordNotifier(Notifier):
             logger.exception("refresh_info: failed for puzzle %s", puzzle.id)
 
     async def refresh_group_info(self, guild, hunt, tag_group) -> None:
-        """Refresh a bare-Group channel's pinned welcome after a type change."""
+        """Refresh a group chat's pinned welcome (a bare Group's, or the chat a
+        targeted group kept) after a type change."""
         if guild is None or tag_group is None:
             return
         cog = self._cog()
@@ -242,7 +244,9 @@ class DiscordNotifier(Notifier):
 
         from bot.core import category_layout
         channel = category_layout.group_chat_channel(guild, tag_group)
-        if channel is None:
+        if channel is None and not tag_group.has_target:
+            # A channel-home Group: category_id IS its channel. Never for a
+            # targeted group, whose channel home is the target's own channel.
             channel = guild.get_channel_or_thread(getattr(tag_group, "category_id", 0))
         if channel is None:
             return
