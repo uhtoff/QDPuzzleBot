@@ -227,3 +227,21 @@ branches.
 - Helper names and signatures.
 - Test layout: follow `tests/` patterns for `convert_to_type` / `_promote_group_to_target`.
 - Exact UI copy, within the labels above.
+
+## Amendment (user, 2026-11-29): swaps keep tags; the old target can be deleted
+
+**Why (user's words, paraphrased):** the usual case is a round made with `!r`, where the
+latest puzzle to appear turns out, after work has started on it, to be the round's real
+meta. The organiser wants the round's tags to target it instead of the now-defunct
+placeholder meta. "This puzzle we thought was a meta isn't" is the rarer case.
+
+1. **A swap no longer re-tags the other members.** Their tags already point at the group;
+   only the target moves. Members are re-tagged to the type default ONLY when the group's
+   type changes in the same action, and on a bare-Group promote (unchanged). A swap with no
+   retype also leaves `source_mode` alone; the roll-up is re-rendered for the new target.
+   The docs and prompts that warned about the reset are corrected.
+2. **Third outcome for the old target: delete it**, offered ALWAYS (not only for a
+   placeholder named like the round). It deletes the old target's channel, sheet tab/file
+   and DB row through the existing `delete_puzzle` seam, after the old target is no longer
+   the target. Behind a clear confirmation in both Discord and the dashboard, naming what is
+   deleted. `old_target` becomes `"keep" | "remove" | "delete"`.
