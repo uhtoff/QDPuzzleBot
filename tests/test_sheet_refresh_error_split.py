@@ -66,3 +66,16 @@ def test_it_still_subclasses_runtimeerror():
     That is not hypothetical: it happened once during this split.
     """
     assert issubclass(SheetRefreshError, RuntimeError)
+
+
+def test_a_stale_former_target_tab_does_not_advise_rebuild():
+    """make_group_target's swap demotes the old target's tab; when that fails
+    !rebuild cannot help (it renders only current targets)."""
+    exc = SheetRefreshError(stale_target_tab_ids=[7])
+    message = str(exc)
+
+    assert "former meta tab could not be turned back" in message
+    assert "puzzle ids: [7]" in message
+    assert "rebuild does not remove" in message
+    assert "rebuild to retry" not in message
+    assert exc.failed_group_ids == [] and exc.failed_puzzle_ids == []

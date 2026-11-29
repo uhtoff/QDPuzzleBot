@@ -324,7 +324,12 @@ class TestSwap:
         old, new = _old_target(), _new_member("feeds")
         r = await _run(svc, group, new, old, raises=SheetRefreshError)
         assert r["result"].value.__cause__ is http_error
-        assert GROUP_ID in r["result"].value.failed_group_ids
+        # The OLD target's tab is the stale one, and !rebuild (which renders
+        # only current targets) cannot fix it: it is named apart, and the
+        # group, whose own sheet rendered, is not offered a rebuild.
+        assert r["result"].value.stale_target_tab_ids == [OLD_ID]
+        assert r["result"].value.failed_group_ids == []
+        assert "rebuild to retry" not in str(r["result"].value)
         svc.notifier.board_changed.assert_awaited_once()
         assert group.target_puzzle_id == NEW_ID
         assert new.is_target is True
@@ -332,6 +337,27 @@ class TestSwap:
         svc.set_source_mode.assert_awaited_once()
         svc.notifier.refresh_group_info.assert_awaited()
         r["mcl"].tidy_category.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_make_target_tab_promote_http_error_names_the_group_for_rebuild(self):
+        # The NEW target's tab promote failed: !rebuild's render re-promotes a
+        # tableless target tab (_ensure_contribution_table), so the group is
+        # named and "rebuild to retry" is the right advice.
+        svc = _service()
+        resp = MagicMock(); resp.status = 500
+        http_error = HttpError(resp, b"down")
+        gsheet = MagicMock()
+        gsheet.promote_tab_to_group = AsyncMock(side_effect=http_error)
+        svc.bot.get_cog.return_value = gsheet
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        r = await _run(svc, group, new, old, raises=SheetRefreshError)
+        err = r["result"].value
+        assert err.__cause__ is http_error
+        assert err.failed_group_ids == [GROUP_ID]
+        assert err.stale_target_tab_ids == []
+        assert "rebuild to retry" in str(err)
+        assert group.target_puzzle_id == NEW_ID and new.is_target is True
 
     @pytest.mark.asyncio
     async def test_make_target_keeps_other_group_edges_and_reglyphs_hosts(self):

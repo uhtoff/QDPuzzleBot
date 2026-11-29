@@ -716,6 +716,18 @@ def test_ensure_contribution_table_promotes_a_tableless_compact_tab_without_prob
     cog._tab_layout.assert_not_awaited()
 
 
+def test_ensure_contribution_table_promotes_a_tableless_plain_tab():
+    """The rebuild repair for a failed make-target promote: a target tab with
+    no bot Table, still in plain layout, is promoted by the render's own
+    _ensure_contribution_table (the compact twin is the test above)."""
+    cog = _promo_cog()
+    cog.promote_tab_to_target = AsyncMock()
+    full = _paged(make_puzzle())
+    assert asyncio.run(cog._ensure_contribution_table(full, "SS")) is None
+    cog._tab_layout.assert_awaited_once()
+    cog.promote_tab_to_target.assert_awaited_once_with(full)
+
+
 def test_compact_demote_moves_b_back_before_deleting_columns():
     cog = _promo_cog(tables=_OWN_TABLE)
     asyncio.run(cog.demote_tab_to_puzzle(_paged(_compact())))

@@ -1799,8 +1799,12 @@ class PuzzleService:
         # Sheets failures are deferred until every DB step has run.
         sheet_error = None
         http_error = None
+        # The old target's tab, when its demote failed: !rebuild renders only
+        # current targets, so the warning must not promise that it fixes this.
+        stale_tab_ids = []
 
-        # 3. Swap: demote the old target (clears target_puzzle_id first).
+        # 3. Swap: demote the old target (clears target_puzzle_id first). Its
+        # only Sheets step that raises HttpError is the tab demote.
         if old is not None:
             edge = TYPE_DEFAULTS[final_type]["default_edge"] if old_target == "keep" else None
             try:
@@ -1809,6 +1813,7 @@ class PuzzleService:
                 sheet_error = exc
             except HttpError as exc:
                 http_error = exc
+                stale_tab_ids.append(old.id)
 
         # 4. The type.
         if tag_group.type != final_type:
@@ -1824,10 +1829,14 @@ class PuzzleService:
         for member_edge in list(puzzle.edges_for(tag_group.id) - {"target"}):
             PuzzleJsonDb.delete_tag_edge(puzzle.id, tag_group.id, member_edge)
             puzzle.remove_edge(tag_group.id, member_edge)
+        # Whether a Sheets step of THIS group's (new target's) tab failed, as
+        # opposed to only the old target's demote.
+        group_sheet_failed = False
         try:
             await self._make_target_in_place(hunt, puzzle, tag_group)
         except HttpError as exc:
             http_error = http_error or exc
+            group_sheet_failed = True
 
         # 6. Record the target, re-edge the members, render once.
         summary = ""
@@ -1837,6 +1846,7 @@ class PuzzleService:
             sheet_error = sheet_error or exc
         except HttpError as exc:
             http_error = http_error or exc
+            group_sheet_failed = True
 
         # 7. Glyphs and pins: the new target's own, its and the old target's
         # hosts (the old one's own were refreshed by its demote), and the
@@ -1866,16 +1876,20 @@ class PuzzleService:
         # 9. Everything durable is saved; now surface the Sheets failure. A raw
         # Sheets error becomes a SheetRefreshError ("saved, stale sheet"), so
         # @pushes_board still pushes the committed change and the edges need
-        # only the one handler.
+        # only the one handler. A failed promote of the new target's tab is
+        # retried by !rebuild (its render re-promotes a tableless target tab,
+        # compact or plain: _ensure_contribution_table), so the group is named
+        # for rebuild; a failed demote of the old one is not, and is named apart.
         if http_error is not None:
             logger.warning("make_group_target: a sheet step failed for group %s",
                            tag_group.id, exc_info=http_error)
             group_ids = list(sheet_error.failed_group_ids) if sheet_error else []
-            if tag_group.id not in group_ids:
+            if group_sheet_failed and tag_group.id not in group_ids:
                 group_ids.append(tag_group.id)
             raise SheetRefreshError(
                 failed_group_ids=group_ids,
                 failed_puzzle_ids=sheet_error.failed_puzzle_ids if sheet_error else (),
+                stale_target_tab_ids=stale_tab_ids,
             ) from http_error
         if sheet_error is not None:
             raise sheet_error

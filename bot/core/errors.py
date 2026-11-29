@@ -14,14 +14,21 @@ class SheetRefreshError(RuntimeError):
                            cannot retry this one; the tab is simply still on
                            the main spreadsheet.
 
+      stale_target_tab_ids -- puzzle ids that stopped being a group's target
+                           but whose tab could not be turned back into a plain
+                           puzzle tab (it keeps the meta's contribution
+                           table). !rebuild only renders CURRENT targets, so it
+                           cannot retry this one either.
+
     This replaces one combined list whose message told every caller to rebuild
     -- advice that was wrong for the puzzle case and named the wrong id space
     for it too.
     """
 
-    def __init__(self, failed_group_ids=(), failed_puzzle_ids=()):
+    def __init__(self, failed_group_ids=(), failed_puzzle_ids=(), stale_target_tab_ids=()):
         self.failed_group_ids = list(failed_group_ids)
         self.failed_puzzle_ids = list(failed_puzzle_ids)
+        self.stale_target_tab_ids = list(stale_target_tab_ids)
         super().__init__(self._describe())
 
     def _describe(self):
@@ -38,6 +45,14 @@ class SheetRefreshError(RuntimeError):
                 f"{n} puzzle sheet{'s' if n != 1 else ''} failed to move to the solved "
                 f"spreadsheet (puzzle ids: {self.failed_puzzle_ids}); the change is saved "
                 f"and the tab is still on the main spreadsheet."
+            )
+        if self.stale_target_tab_ids:
+            n = len(self.stale_target_tab_ids)
+            parts.append(
+                f"{n} former meta tab{'s' if n != 1 else ''} could not be turned back into a "
+                f"plain puzzle tab (puzzle ids: {self.stale_target_tab_ids}); the change is "
+                f"saved and the puzzle works as normal, but its tab still shows the meta's "
+                f"contribution table, which rebuild does not remove."
             )
         if not parts:
             return "A sheet update failed; the change is saved."
