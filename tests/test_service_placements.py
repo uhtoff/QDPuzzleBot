@@ -253,9 +253,11 @@ async def test_place_answer_adds_tag_without_placing_others(patched):
 
 @pytest.mark.asyncio
 async def test_place_answer_only_removes_other_placements_keeps_tags(patched):
+    # Unfinished puzzle: an emptied group keeps its tag (its next answer may go
+    # there). A complete puzzle loses it -- see the *_complete_* tests below.
     svc, _ = _service()
     a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
-    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=True)
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=False)
     refreshed = []
 
     async def _refresh(hunt, groups):
@@ -498,3 +500,122 @@ async def test_feeds_nothing_other_forms_do_not_move_channel(patched, answer_id,
                new=AsyncMock(return_value=True)) as mv:
         await svc.set_feeds_nothing(p, answer_id, on, guild=guild)
     mv.assert_not_awaited()
+
+
+# ------------------------------------------- complete puzzle: unused feeds tags go (2026-11-29)
+# User decision: a COMPLETE puzzle (solved) whose answers are all resolved
+# (placed or feeds-nothing) keeps no feeds tag to a meta holding none of its
+# answers. Checked after placing an answer, after feeds-nothing on an answer,
+# and when the puzzle becomes complete. An unfinished puzzle, or one with an
+# unplaced answer, keeps every tag (its answer may still go there).
+
+def _spy_refresh(svc):
+    refreshed = []
+
+    async def _refresh(hunt, groups):
+        refreshed.extend(g.id for g in groups if g is not None)
+        return []
+
+    svc.refresh_targets = _refresh
+    return refreshed
+
+
+@pytest.mark.asyncio
+async def test_place_answer_only_on_a_complete_puzzle_untags_the_emptied_group(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=True)
+    refreshed = _spy_refresh(svc)
+    await svc.place_answer(p, GROUPS[G2], 1, only=True)
+    assert a1.placements == [G2] and a2.placements == [G1]
+    assert not p.has_edge(G3, "feeds")                  # emptied: untagged
+    assert p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
+    assert G3 in refreshed and G1 in refreshed and G2 in refreshed
+
+
+@pytest.mark.asyncio
+async def test_place_answer_add_keeps_groups_still_holding_an_answer(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
+    p = _feeding(G1, G2, answers=[a1, a2], solved=True)
+    _spy_refresh(svc)
+    await svc.place_answer(p, GROUPS[G2], 1, only=False)
+    assert p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_unplace_keeps_the_tag_until_the_answer_lands_elsewhere(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
+    p = _feeding(G1, G2, answers=[a1, a2], solved=True)
+    _spy_refresh(svc)
+    await svc.unplace_answer(p, GROUPS[G1], 1)
+    assert p.has_edge(G1, "feeds")                      # a1 is unplaced: wait
+    await svc.place_answer(p, GROUPS[G2], 1, only=True)
+    assert not p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_an_unfinished_puzzle_keeps_its_emptied_tags(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=False)
+    _spy_refresh(svc)
+    await svc.place_answer(p, GROUPS[G2], 1, only=True)
+    assert all(p.has_edge(g, "feeds") for g in (G1, G2, G3))
+
+
+@pytest.mark.asyncio
+async def test_answer_feeds_nothing_on_a_complete_puzzle_untags_emptied_groups(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
+    p = _feeding(G1, G2, answers=[a1, a2], solved=True)
+    _spy_refresh(svc)
+    await svc.set_feeds_nothing(p, 1, True)
+    assert a1.no_meta and a1.placements == []
+    assert not p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_untag_unused_feeds_ignores_informs_and_targetless_groups(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A", [G1])
+    p = _feeding(G1, answers=[a1], solved=True)
+    p.add_edge(G2, "informs")
+    p.add_edge(BARE, "feeds")
+    _spy_refresh(svc)
+    await svc._untag_unused_feeds(p)
+    assert p.has_edge(G1, "feeds") and p.has_edge(G2, "informs") and p.has_edge(BARE, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_becoming_complete_with_all_answers_placed_untags_the_unused_meta(patched):
+    """The user's example: Last One For Now has four answers placed on two metas
+    and also feeds a third; lowering its expected count to 4 completes it, so
+    the third meta's tag goes."""
+    svc, _ = _service()
+    answers = [_ans(1, "ONE", [G1]), _ans(2, "TWO", [G2]),
+               _ans(3, "THREE", [G2]), _ans(4, "FOUR", [G2])]
+    p = _feeding(G1, G2, G3, answers=answers, solved=False)
+    p.expected_answers = 5
+    _spy_refresh(svc)
+    svc._enter_solved = AsyncMock(return_value=([], []))
+    svc._announce_to_fed = AsyncMock()
+    await svc.set_expected_answers(None, make_hunt(), p, 4, confirmed=True)
+    assert p.solved
+    assert not p.has_edge(G3, "feeds")
+    assert p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_becoming_complete_with_an_unplaced_answer_keeps_every_tag(patched):
+    svc, _ = _service()
+    answers = [_ans(1, "ONE", [G1]), _ans(2, "TWO")]       # TWO not placed yet
+    p = _feeding(G1, G2, G3, answers=answers, solved=False)
+    p.expected_answers = 3
+    _spy_refresh(svc)
+    svc._enter_solved = AsyncMock(return_value=([], []))
+    svc._announce_to_fed = AsyncMock()
+    await svc.set_expected_answers(None, make_hunt(), p, 2, confirmed=True)
+    assert p.solved
+    assert all(p.has_edge(g, "feeds") for g in (G1, G2, G3))

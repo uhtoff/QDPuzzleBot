@@ -219,6 +219,11 @@ celebrates in channel, and moves the channel to the solved section (and, if the 
 spreadsheet, moves the tab there). Solved feeder answers appear automatically on their
 meta's roll-up.
 
+Once a puzzle is complete (all its expected answers in) and every answer is placed on a
+meta or marked as feeding nothing, the bot drops its tag to any meta that holds none of
+its answers, so the puzzle stops showing under that meta. While a puzzle is unfinished,
+or one of its answers isn't placed yet, its tags stay, since an answer may still go there.
+
 The bot also posts one line in the channel of every meta the puzzle **feeds** (a mini's
 minimeta included), e.g. `✅ #feeder solved: APPLE`, so meta solvers see answers arrive
 without watching the sheet. A meta may use only one of a puzzle's answers, so every answer
