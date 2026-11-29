@@ -52,7 +52,7 @@ import { canMakeTarget, makeTargetLabel, makeTargetToast, targetKind } from "../
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
 import { ConfirmModal } from "./ConfirmModal";
-import { getKind, kindColorVar } from "./MetaBadge";
+import { getKind, kindAccentVar } from "./MetaBadge";
 import { TypedConfirmModal } from "./TypedConfirmModal";
 import { DeleteRoundModal } from "./DeleteRoundModal";
 import { ExtractCategoryModal, FoldCategoryModal } from "./CategoryModals";
@@ -181,7 +181,7 @@ const PuzzleCard = memo(function PuzzleCard({
         opacity: isDragging ? 0.4 : isPending ? 0.5 : 1,
         cursor: "grab",
         backgroundColor: puzzle.solved ? "var(--mantine-color-green-light)" : undefined,
-        borderLeft: kind ? `4px solid ${kindColorVar(kind.color)}` : undefined,
+        borderLeft: kind ? `4px solid ${kindAccentVar(kind)}` : undefined,
       }}
       {...listeners}
       {...attributes}
@@ -479,7 +479,7 @@ const Column = memo(function Column({
         flex: "0 0 auto",
         outline: isOver ? "2px solid var(--mantine-color-blue-5)" : undefined,
         opacity: convertingTo !== undefined ? 0.6 : isUnassigned && !isOver ? 0.85 : 1,
-        borderLeft: kind ? `4px solid ${kindColorVar(kind.color)}` : undefined,
+        borderLeft: kind ? `4px solid ${kindAccentVar(kind)}` : undefined,
         backgroundColor: group.target_solved ? "var(--mantine-color-green-light)" : undefined,
       }}
     >
