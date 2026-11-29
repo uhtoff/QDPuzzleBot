@@ -4051,11 +4051,20 @@ class Puzzles(commands.Cog):
     # (everyday first, tagging next, organiser-only last). Lines are built
     # flat - no indented literals - so nothing needs flush_left.
 
+    # Accent colour per channel kind, so a pin is recognisable at a glance.
+    # Metas use the dashboard's meta accent (Mantine grape.6, MetaBadge.tsx KINDS.meta);
+    # the others are Mantine blue.6 / teal.6 and a neutral slate.
+    WELCOME_COLOUR_HUNT = discord.Colour(0x5C6B7A)    # slate
+    WELCOME_COLOUR_GROUP = discord.Colour(0x12B886)   # teal.6
+    WELCOME_COLOUR_META = discord.Colour(0xBE4BDB)    # grape.6 (meta/capstone/runaround)
+    WELCOME_COLOUR_PUZZLE = discord.Colour(0x228BE6)  # blue.6
+
     @staticmethod
-    def _welcome_embed(title, url, description) -> discord.Embed:
+    def _welcome_embed(title, url, description, colour) -> discord.Embed:
         """Embed whose title is ``title`` linked to ``url``. Discord rejects a
         relative embed url (website_url unset), so only an absolute one is set."""
-        embed = discord.Embed(title=(title or "")[:EMBED_TITLE_LIMIT], description=description)
+        embed = discord.Embed(title=(title or "")[:EMBED_TITLE_LIMIT], description=description,
+                              colour=colour)
         if url and str(url).startswith(("http://", "https://")):
             embed.url = url
         return embed
@@ -4078,7 +4087,8 @@ class Puzzles(commands.Cog):
         dashboard = self._overview_url(ctx, hunt, kwargs.get('guild_data'))
         embed = self._welcome_embed(
             hunt.name, dashboard,
-            "The hunt's general channel. New rounds and groups are created here.")
+            "The hunt's general channel. New rounds and groups are created here.",
+            self.WELCOME_COLOUR_HUNT)
 
         lines = []
         times = []
@@ -4156,7 +4166,7 @@ class Puzzles(commands.Cog):
     # Solve/answer lines shared verbatim by the meta and puzzle pins (the meta
     # pin adds !feeders). Single source so the two pins can't drift.
     _SOLVE_COMMAND_LINES = (
-        "`!s ANSWER` solve it and archive this channel · `!mark_as_complete` solved, no answer",
+        "`!s ANSWER` solve it (moves this channel to Solved) · `!mark_as_complete` solved, no answer",
         "`!ps ANSWER` add one of several answers · `!answers N` how many (`N?` a guess; "
         "solves once all are in) · `!remove_answer ANSWER` take one back · `!unsolve` reopen",
     )
@@ -4176,6 +4186,10 @@ class Puzzles(commands.Cog):
     @classmethod
     def _puzzle_commands_field_value(cls):
         return "\n".join(cls._PUZZLE_COMMAND_LINES)
+
+    @staticmethod
+    def _code_footer(code) -> str:
+        return f"Code {code} — use it with !feeds / !informs in other puzzles' channels"
 
     @staticmethod
     def _tagging_field_value(code, noun, *, capstone=False):
@@ -4289,16 +4303,18 @@ class Puzzles(commands.Cog):
     @staticmethod
     def _add_puzzle_status_fields(embed, puzzle):
         """Add Status/Solution/Answers/Type/Priority fields for a puzzle to an
-        embed, inline so they share a row."""
+        embed, inline so they share a row. A field with nothing set is left out."""
         try:
-            embed.add_field(name="Status", value=format_status(puzzle.status) or "?", inline=True,)
-            if puzzle.solution:
-                embed.add_field(name="Solution", value=puzzle.solution, inline=True,)
             progress = answer_progress(puzzle)
-            if progress is not None:
-                embed.add_field(name="Answers", value=progress, inline=True,)
-            embed.add_field(name="Type", value=puzzle.puzzle_type or "?", inline=True,)
-            embed.add_field(name="Priority", value=format_priority(puzzle.priority) or "?", inline=True,)
+            for name, value in (
+                ("Status", format_status(puzzle.status)),
+                ("Solution", puzzle.solution),
+                ("Answers", progress),
+                ("Type", puzzle.puzzle_type),
+                ("Priority", format_priority(puzzle.priority)),
+            ):
+                if value:
+                    embed.add_field(name=name, value=value, inline=True)
         except Exception:
             logger.exception("Failed to add puzzle status fields to embed")
 
@@ -4324,18 +4340,22 @@ class Puzzles(commands.Cog):
             puzzle.name, self._board_puzzle_url(ctx, hunt, puzzle, guild_data),
             f"The {kind} channel for {tag_group.name}: discuss the round and solve the "
             f"{kind} here. The first columns of its sheet are the bot's (puzzle titles "
-            "and answers) and get overwritten.")
+            "and answers) and get overwritten.",
+            self.WELCOME_COLOUR_META)
+        embed.set_footer(text=self._code_footer(code))
+        # Section order matches the puzzle pin: Links, status, Solving, Commands,
+        # Tagging, Puzzle details, Organisers.
         self._add_puzzle_links_field(ctx, embed, puzzle, hunt, guild_data)
         self._add_puzzle_status_fields(embed, puzzle)
+        # !feeders counts a meta's feeding answers; it refuses on other kinds.
+        feeders = ("`!feeders N` how many answers feed this meta",) if kind == "meta" else ()
+        embed.add_field(name="Solving", value=self._solve_commands_field_value(extra=feeders),
+                        inline=False)
         embed.add_field(
             name="Commands",
             value=f"`!p name` add a puzzle to this {kind} · `!list` its puzzles · `!info` re-post this",
             inline=False,
         )
-        # !feeders counts a meta's feeding answers; it refuses on other kinds.
-        feeders = ("`!feeders N` how many answers feed this meta",) if kind == "meta" else ()
-        embed.add_field(name="Solving", value=self._solve_commands_field_value(extra=feeders),
-                        inline=False)
         embed.add_field(
             name="Tagging (run in the other puzzle's channel)",
             value=self._tagging_field_value(code, kind, capstone=tag_group.type == "Capstone"),
@@ -4369,9 +4389,11 @@ class Puzzles(commands.Cog):
             kind = _GROUP_TARGET_KIND.get(tag_group.type)
             if target is not None and kind is not None and target.channel_mention:
                 description += f" Its {kind} is {target.channel_mention}."
-        embed = self._welcome_embed(tag_group.name, dashboard, description)
-        embed.add_field(name="Links", value=f"[Dashboard]({dashboard})", inline=False)
+        # The title already links the dashboard, the group's only link: no Links field.
+        embed = self._welcome_embed(tag_group.name, dashboard, description,
+                                    self.WELCOME_COLOUR_GROUP)
         code = tag_group.group_code
+        embed.set_footer(text=self._code_footer(code))
         embed.add_field(
             name="Commands",
             value="`!p name` add a puzzle to this group · `!list` its puzzles · `!info` re-post this",
@@ -4401,23 +4423,26 @@ class Puzzles(commands.Cog):
         guild_data = kwargs.get('guild_data')
         embed = self._welcome_embed(
             puzzle.name, self._board_puzzle_url(ctx, hunt, puzzle, guild_data),
-            f"A puzzle in {hunt.name}: talk it through here and do the work in its sheet.")
+            f"A puzzle in {hunt.name}: talk it through here and do the work in its sheet.",
+            self.WELCOME_COLOUR_PUZZLE)
         self._add_puzzle_links_field(ctx, embed, puzzle, hunt, guild_data)
         self._add_puzzle_status_fields(embed, puzzle)
         embed.add_field(name="Solving", value=self._solve_commands_field_value(), inline=False)
+        # !p here creates the new puzzle in the group whose category this channel
+        # sits in (cog_before_invoke's tag_group), i.e. alongside this one.
         embed.add_field(
             name="Commands",
-            value="`!info` re-post this · `!p name` add a puzzle to this round",
+            value="`!info` re-post this · `!p name` add another puzzle alongside this one",
             inline=False,
         )
-        embed.add_field(name="Puzzle details", value=self._puzzle_commands_field_value(),
-                        inline=False)
         embed.add_field(
             name="Tagging (CODE is in the group's pinned message)",
             value=("`!feeds CODE` feed a meta · `!informs CODE` inform a meta or capstone · "
                    "`!remove_from CODE` leave it"),
             inline=False,
         )
+        embed.add_field(name="Puzzle details", value=self._puzzle_commands_field_value(),
+                        inline=False)
         embed.add_field(
             name="Organisers",
             value=("`!rename_puzzle name` rename this puzzle · "

@@ -109,7 +109,8 @@ async def test_every_welcome_fits_discords_embed_limits():
         for f in embed.fields:
             assert f.value and len(f.value) <= 1024, (embed.title, f.name, len(f.value or ""))
             assert len(f.name) <= 256
-        assert len(embed) <= 6000
+        assert len(embed.footer.text or "") <= 2048
+        assert len(embed) <= 6000   # discord.py's len() counts title, description, fields, footer
 
 
 async def test_a_title_longer_than_discord_allows_is_cut_to_256():
@@ -162,7 +163,7 @@ async def test_a_relative_dashboard_url_is_not_set_as_the_title_link():
 async def test_dashboard_is_the_first_link_on_every_welcome():
     hunt = await hunt_embed()
     assert _field(hunt, "Hunt").splitlines()[1].startswith(f"[Dashboard]({BOARD}) · ")
-    for embed in [await group_embed(), await meta_embed(), await puzzle_embed()]:
+    for embed in [await meta_embed(), await puzzle_embed()]:
         assert _field(embed, "Links").startswith(f"[Dashboard]({BOARD})"), embed.title
     for embed in await render_all():
         texts = [embed.description or ""] + [f.name + (f.value or "") for f in embed.fields]
@@ -241,3 +242,90 @@ async def test_feeders_is_offered_on_a_meta_only():
 
 async def test_meta_keeps_the_sheet_columns_warning():
     assert "first columns of its sheet are the bot's" in (await meta_embed()).description
+
+
+# ------------------------------------------------------------ style follow-up
+
+async def test_each_kind_has_its_own_colour():
+    colours = {
+        "hunt": (await hunt_embed()).colour,
+        "group": (await group_embed()).colour,
+        "meta": (await meta_embed()).colour,
+        "puzzle": (await puzzle_embed()).colour,
+    }
+    assert colours == {
+        "hunt": Puzzles.WELCOME_COLOUR_HUNT,
+        "group": Puzzles.WELCOME_COLOUR_GROUP,
+        "meta": Puzzles.WELCOME_COLOUR_META,
+        "puzzle": Puzzles.WELCOME_COLOUR_PUZZLE,
+    }
+    assert len({c.value for c in colours.values()}) == 4
+    # The meta pin matches the dashboard's meta accent (Mantine grape.6).
+    assert Puzzles.WELCOME_COLOUR_META.value == 0xBE4BDB
+    for gtype in ("Capstone", "Runaround"):
+        assert (await meta_embed(gtype)).colour == Puzzles.WELCOME_COLOUR_META
+
+
+async def test_group_chat_has_no_links_field_repeating_the_title():
+    for embed in [await group_embed(), await group_embed("Metapuzzle", 70)]:
+        assert "Links" not in [f.name for f in embed.fields]
+        assert "Dashboard" not in "".join(f.value or "" for f in embed.fields)
+        assert embed.url == BOARD
+
+
+async def test_unset_status_fields_are_omitted_and_set_ones_kept():
+    p = _puzzle()
+    p.status, p.puzzle_type, p.priority = "", "", ""
+    names = [f.name for f in (await puzzle_embed(p)).fields]
+    assert not {"Status", "Type", "Priority"} & set(names)
+    p.puzzle_type = "Word"
+    fields = {f.name: f for f in (await puzzle_embed(p)).fields}
+    assert fields["Type"].value == "Word" and fields["Type"].inline
+    assert "Status" not in fields and "Priority" not in fields
+    assert not any(f.value == "?" for f in (await puzzle_embed()).fields)
+
+
+SECTION_ORDER = ["Links", "Solving", "Commands", "Tagging", "Puzzle details", "Organisers"]
+
+
+def _sections(embed):
+    """Non-status field names, with the Tagging heading's suffix dropped."""
+    status = {"Status", "Solution", "Answers", "Type", "Priority"}
+    return [f.name.split(" (")[0] for f in embed.fields if f.name not in status]
+
+
+@pytest.mark.parametrize("which", ["meta", "capstone", "puzzle"])
+async def test_meta_and_puzzle_share_one_section_order(which):
+    embed = await (puzzle_embed() if which == "puzzle"
+                   else meta_embed("Capstone" if which == "capstone" else "Metapuzzle"))
+    assert _sections(embed) == SECTION_ORDER
+    names = [f.name for f in embed.fields]
+    # The status row sits between Links and Solving.
+    assert names.index("Links") < names.index("Status") < names.index("Solving")
+
+
+async def test_solve_line_says_the_channel_moves_to_solved():
+    for embed in [await meta_embed(), await puzzle_embed()]:
+        value = _field(embed, "Solving")
+        assert value.startswith("`!s ANSWER` solve it (moves this channel to Solved)")
+        assert "archive" not in value
+
+
+async def test_puzzle_p_line_says_it_adds_alongside_this_puzzle():
+    value = _field(await puzzle_embed(), "Commands")
+    assert "`!p name` add another puzzle alongside this one" in value
+    assert "this round" not in value
+
+
+@pytest.mark.parametrize("make", ["meta", "capstone", "group", "targeted-group"])
+async def test_meta_and_group_footers_carry_the_group_code(make):
+    embed = await {"meta": lambda: meta_embed(), "capstone": lambda: meta_embed("Capstone"),
+                   "group": lambda: group_embed(),
+                   "targeted-group": lambda: group_embed("Metapuzzle", 70)}[make]()
+    assert embed.footer.text == (
+        "Code LH42XY — use it with !feeds / !informs in other puzzles' channels")
+
+
+async def test_hunt_and_puzzle_embeds_have_no_code_footer():
+    for embed in [await hunt_embed(), await puzzle_embed()]:
+        assert embed.footer.text is None
