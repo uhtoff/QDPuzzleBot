@@ -24,14 +24,14 @@ def _last(ctx):
     return str(ctx.send.call_args_list[-1].args[0])
 
 
-def _mc(assigned=3, pending=1, expected=5, confirmed=True, need=1):
+def _mc(assigned=3, pending=2, expected=5, confirmed=True, need=1):
     return MetaCount(1, assigned, pending, expected, confirmed, need)
 
 
 async def test_report_confirmed():
     cog, p, g, ctx = _setup(_mc())
     await cog.feeders.callback(cog, ctx)
-    assert _last(ctx) == ("Fire: 3 answers placed, 1 unsolved puzzles matched, "
+    assert _last(ctx) == ("Fire: 3 answers placed, 2 unsolved puzzles matched, "
                           "expecting 5 — 1 still needed.")
     cog.service.set_expected_feeding_answers.assert_not_awaited()
 
@@ -39,7 +39,7 @@ async def test_report_confirmed():
 async def test_report_guess():
     cog, p, g, ctx = _setup(_mc(expected=6, confirmed=False, need=2))
     await cog.feeders.callback(cog, ctx)
-    assert _last(ctx) == ("Fire: 3 answers placed, 1 unsolved puzzles matched, "
+    assert _last(ctx) == ("Fire: 3 answers placed, 2 unsolved puzzles matched, "
                           "expecting 6? — 2 still needed.")
 
 
@@ -52,7 +52,7 @@ async def test_report_over():
 async def test_report_unknown():
     cog, p, g, ctx = _setup(_mc(expected=None, confirmed=False, need=None))
     await cog.feeders.callback(cog, ctx)
-    assert _last(ctx) == ("Fire: 3 answers placed, 1 unsolved puzzles matched, "
+    assert _last(ctx) == ("Fire: 3 answers placed, 2 unsolved puzzles matched, "
                           "expecting an unknown number — set a count with !feeders N.")
 
 
@@ -77,7 +77,7 @@ async def test_clear(word):
     cog, p, g, ctx = _setup()
     await cog.feeders.callback(cog, ctx, count=word)
     args = cog.service.set_expected_feeding_answers.await_args
-    assert args.args[1:] == (g, None) and args.kwargs == {"confirmed": False, "by": "Russ"}
+    assert args.args[1:] == (g, None) and args.kwargs == {"confirmed": True, "by": "Russ"}
     assert _last(ctx) == ":white_check_mark: Fire's expected count is cleared."
 
 
@@ -97,3 +97,18 @@ async def test_not_a_listed_meta_refused(count):
     cog.service.set_expected_feeding_answers.assert_not_awaited()
     cog.service.feeding_counts.assert_not_called()
     assert _last(ctx).startswith(":x: ") and "metapuzzle's own channel" in _last(ctx)
+
+
+async def test_report_singular():
+    cog, p, g, ctx = _setup(_mc(assigned=1, pending=1, expected=3, need=1))
+    await cog.feeders.callback(cog, ctx)
+    assert _last(ctx) == ("Fire: 1 answer placed, 1 unsolved puzzle matched, "
+                          "expecting 3 — 1 still needed.")
+
+
+@pytest.mark.parametrize("count", ["6", "clear"])
+async def test_service_valueerror_gets_refusal_line(count):
+    cog, p, g, ctx = _setup()
+    cog.service.set_expected_feeding_answers.side_effect = ValueError("metameta")
+    await cog.feeders.callback(cog, ctx, count=count)
+    assert _last(ctx) == ":x: `!feeders` runs in a metapuzzle's own channel."

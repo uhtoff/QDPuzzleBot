@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from quart import jsonify
 
 from tests.conftest import make_web_app, start_patches, stop_patches
 
@@ -54,6 +55,7 @@ async def test_sets_confirmed_count(web):
     status, body = await _post(web, {"count": 6})
     assert (status, body) == (200, {"ok": True})
     assert _call(web) == (web.group, 6, True)
+    assert web.cog.service.set_expected_feeding_answers.await_args.kwargs["by"] == "t"
     assert web.audit.await_args.args[0] == "expected_feeding_answers"
     assert "count=6" in web.audit.await_args.kwargs["detail"]
     assert "?" not in web.audit.await_args.kwargs["detail"]
@@ -95,3 +97,22 @@ async def test_non_metapuzzle_is_400(web):
     web.cog.service.set_expected_feeding_answers.side_effect = ValueError("nope")
     status, body = await _post(web, {"count": 3})
     assert (status, body) == (400, {"error": "not_a_metapuzzle"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [{}, {"guess": True}, {"expected": 6}, [], "x"])
+async def test_missing_count_key_rejected(web, body):
+    status, resp = await _post(web, body)
+    assert (status, resp) == (400, {"error": "bad_count"})
+    web.cog.service.set_expected_feeding_answers.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_invisible_group_404_without_service_call(web):
+    async def refuse(_tag_group_id):  # jsonify needs the request's app context
+        return None, (jsonify({"error": "round_not_found"}), 404)
+
+    with patch("bot.web.actions._visible_hunt_for_tag_group", refuse):
+        status, body = await _post(web, {"count": 3})
+    assert (status, body) == (404, {"error": "round_not_found"})
+    web.cog.service.set_expected_feeding_answers.assert_not_awaited()

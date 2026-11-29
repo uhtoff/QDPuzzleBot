@@ -13,7 +13,7 @@ from functools import wraps
 from bot.utils import urls
 from bot.utils import config
 from bot.store import PuzzleData, PuzzleJsonDb, GuildSettings, GuildSettingsDb, \
-    TagGroupJsonDb, HuntData, HuntJsonDb, TagGroupCategoryDb, HuntCategoryDb, \
+    TagGroupJsonDb, TagGroupData, HuntData, HuntJsonDb, TagGroupCategoryDb, HuntCategoryDb, \
     resolve_group, MediaJsonDb, CanvasJsonDb, MultiTeamDb
 from bot.store.puzzle_data import AdditionalSheetData
 from bot.utils.chunking import (
@@ -143,6 +143,10 @@ _UNSTORED_SETTING_KEYS = {
         "voice_channel_id": "The bot manages voice channels: use `!voice` (`!vc`) and "
                             "`!voice_cleanup`.",
         "canvas_enabled": "Use `!canvas on` / `!canvas off` (organisers).",
+    },
+    TagGroupData: {
+        "expected_feeding_answers": "Use `!feeders N` (or `N?`, or `clear`).",
+        "expected_feeding_answers_confirmed": "Use `!feeders N` (or `N?`, or `clear`).",
     },
 }
 
@@ -5096,6 +5100,7 @@ class Puzzles(commands.Cog):
             await ctx.send(":x: `!feeders` runs in a metapuzzle's own channel.")
             return
         text = count.strip()
+        refusal = ":x: `!feeders` runs in a metapuzzle's own channel."
         if not text:
             c = self.service.feeding_counts(hunt, group)
             expected = matching.format_expected(c.expected, c.confirmed) or "an unknown number"
@@ -5105,12 +5110,18 @@ class Puzzles(commands.Cog):
                 need = f"{-c.need} over"
             else:
                 need = f"{c.need} still needed"
-            await ctx.send(f"{group.name}: {c.assigned} answers placed, {c.pending} unsolved "
-                           f"puzzles matched, expecting {expected} \u2014 {need}.")
+            answers = "answer" if c.assigned == 1 else "answers"
+            puzzles = "puzzle" if c.pending == 1 else "puzzles"
+            await ctx.send(f"{group.name}: {c.assigned} {answers} placed, {c.pending} unsolved "
+                           f"{puzzles} matched, expecting {expected} \u2014 {need}.")
             return
         if text.lower() == "clear":
-            await self.service.set_expected_feeding_answers(
-                hunt, group, None, confirmed=False, by=ctx.author.display_name)
+            try:
+                await self.service.set_expected_feeding_answers(
+                    hunt, group, None, confirmed=True, by=ctx.author.display_name)
+            except ValueError:
+                await ctx.send(refusal)
+                return
             await ctx.send(f":white_check_mark: {group.name}'s expected count is cleared.")
             return
         try:
@@ -5119,8 +5130,12 @@ class Puzzles(commands.Cog):
             await ctx.send(":x: Usage: `!feeders N` (or `N?` for a guess, or `clear`), "
                            "N from 1 to 50.")
             return
-        await self.service.set_expected_feeding_answers(
-            hunt, group, n, confirmed=confirmed, by=ctx.author.display_name)
+        try:
+            await self.service.set_expected_feeding_answers(
+                hunt, group, n, confirmed=confirmed, by=ctx.author.display_name)
+        except ValueError:
+            await ctx.send(refusal)
+            return
         await ctx.send(f":white_check_mark: {group.name} now expects "
                        f"{matching.format_expected(n, confirmed)} feeding answers.")
 

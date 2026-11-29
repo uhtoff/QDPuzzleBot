@@ -2216,8 +2216,11 @@ async def set_expected_feeding_answers(tag_group_id):
         return err
     assert ctx is not None and hunt_obj is not None and cog is not None
 
-    body = await request.get_json(silent=True) or {}
-    count = body.get("count")
+    body = await request.get_json(silent=True)
+    if not isinstance(body, dict) or "count" not in body:
+        # null is meaningful here (clear), so an absent key must not mean it.
+        return jsonify({"error": "bad_count"}), 400
+    count = body["count"]
     if count is not None and (
             isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 50):
         return jsonify({"error": "bad_count"}), 400

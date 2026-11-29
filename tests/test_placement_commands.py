@@ -265,3 +265,22 @@ async def test_non_metapuzzle_group_skips_counts():
     await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
     cog.service.feeding_counts.assert_not_called()
     assert "⚠" not in _last(ctx)
+
+
+@pytest.mark.asyncio
+async def test_overfill_before_is_taken_before_the_mutation():
+    """The 'before' count must be read ahead of the write, or nothing would ever warn."""
+    cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
+    _meta(cog, g, [_mc(0), _mc(-1, assigned=4)])
+
+    async def mutate(*args, **kwargs):
+        assert cog.service.feeding_counts.call_count == 1
+
+    cog.service.place_answer.side_effect = mutate
+    cog.service.tag_with_edge.side_effect = mutate
+    await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
+    cog.service.place_answer.assert_awaited_once()
+    cog.service.feeding_counts.reset_mock()
+    cog.service.feeding_counts.side_effect = [_mc(0), _mc(-1, assigned=3, pending=1)]
+    await _run(cog.feeds.callback(cog, ctx, "CODE"))
+    cog.service.tag_with_edge.assert_awaited_once()
