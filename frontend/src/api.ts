@@ -138,6 +138,24 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Couldn't find the hunt's own Discord category to copy — check it still exists.";
     case "no_target_puzzle":
       return "Couldn't find this meta's target puzzle — refresh and try again.";
+    case "not_member":
+      return "That puzzle isn't in this group any more — refresh and try again.";
+    case "already_target":
+      return "That puzzle is already this group's target.";
+    case "target_elsewhere":
+      return "That puzzle is already another group's target, and a puzzle can only be the target of one group.";
+    case "is_mini":
+      return "That puzzle is part of a minimeta, so it can't be a group's target.";
+    case "is_minimeta":
+      return "That puzzle is a minimeta, so it can't be a group's target.";
+    case "type_needed":
+      return "This group has no target yet — choose a type.";
+    case "target_missing":
+      return "This group's current target can't be found — refresh and try again.";
+    case "group_busy":
+      return "The group kept changing while I waited — try again.";
+    case "puzzle_not_found":
+      return "That puzzle no longer exists — refresh and try again.";
     case "not_a_meta":
       return "Only a meta, capstone or runaround can have its own category.";
     case "bad_destination":
@@ -447,6 +465,20 @@ export function useChangeGroupType(uid: string) {
     mutationFn: ({ tagGroupId, type }: { tagGroupId: number; type: string }) =>
       apiSend<{ ok: boolean; summary?: string; sheet_warning?: string }>(
         `/api/tag_groups/${tagGroupId}/change-type`, "POST", { type },
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+export function useMakeGroupTarget(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ tagGroupId, puzzleId, type, oldTarget }: {
+      tagGroupId: number; puzzleId: number; type: string | null; oldTarget: "keep" | "remove";
+    }) =>
+      apiSend<{ ok: boolean; summary?: string; sheet_warning?: string }>(
+        `/api/tag_groups/${tagGroupId}/make-target`, "POST",
+        { puzzle_id: puzzleId, old_target: oldTarget, ...(type ? { type } : {}) },
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
