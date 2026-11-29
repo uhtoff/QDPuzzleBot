@@ -206,7 +206,7 @@ Commands (user decisions, 2026-11-25):
   flag leaves Unassigned. Reversed by placing the answer (any `!feeds` form) or by
   `!feeds_something [ANSWER]`, which puts it back into Unassigned. Not allowed on a metapuzzle.
   Dashboard parity for all of it.
-- **Expected feeders:** `!feeders N` / `N?` in a meta's channel, and editable on the dashboard.
+- **Expected feeders:** `!feeders N` / `N?` in a meta's channel, and editable on the dashboard. *(Detail superseded by the stage 4 document: the count is of feeding answers and is stored on the group.)*
 
 ### Unassigned / assigned
 
@@ -230,6 +230,8 @@ Commands (user decisions, 2026-11-25):
   today they were one row.
 
 ### The Meta Matching tab (replaces "Unassigned Feeders")
+
+> **Superseded 2026-11-29** by `2026-11-29-multiple-answers-stage-4-design.md`. Kept for the record; where the two disagree, the stage 4 document wins.
 
 ```
    A                               B     C                            D
@@ -314,6 +316,8 @@ Commands (user decisions, 2026-11-25):
 5. *(Later phase)* pencilled placements, round grid for situation 2.
 
 ### Stage 4 direction (user decisions, 2026-11-29 — design session in progress)
+
+> **Superseded 2026-11-29** by `2026-11-29-multiple-answers-stage-4-design.md`. Kept for the record; where the two disagree, the stage 4 document wins.
 
 Stage 3 is on staging/test (not main). **Stages 3 and 4 ship to main together.** The old
 Unassigned Feeders tab stays puzzle-level until stage 4 replaces it.

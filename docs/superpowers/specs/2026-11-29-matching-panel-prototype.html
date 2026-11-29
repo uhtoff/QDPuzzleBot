@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matching panel — prototype</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.35 system-ui, sans-serif; color: #1f2430; background: #eef0f4; }
+  .top { padding: 10px 16px; background: #fff; border-bottom: 1px solid #d8dce5; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .top h1 { font-size: 16px; margin: 0; }
+  .top .q { color: #5b6475; }
+  .seg button { border: 1px solid #b9c0cf; background: #fff; padding: 6px 12px; cursor: pointer; font: inherit; }
+  .seg button + button { border-left: 0; }
+  .seg button:first-child { border-radius: 6px 0 0 6px; } .seg button:last-child { border-radius: 0 6px 6px 0; }
+  .seg button.on { background: #2f5fd0; color: #fff; border-color: #2f5fd0; }
+  .note { padding: 6px 16px; color: #5b6475; font-size: 13px; }
+
+  .stage { padding: 0 16px 16px; }
+  .app { background: #fff; border: 1px solid #cfd5e1; border-radius: 8px; overflow: hidden; height: 640px; display: flex; flex-direction: column; }
+  .tabs { display: flex; gap: 16px; padding: 8px 14px; border-bottom: 1px solid #e3e6ee; color: #6a7386; font-size: 13px; }
+  .tabs b { color: #1f2430; border-bottom: 2px solid #2f5fd0; padding-bottom: 6px; margin-bottom: -9px; }
+  .work { flex: 1; display: flex; min-height: 0; }
+  .bar { padding: 6px 10px; border-bottom: 1px solid #e3e6ee; }
+  .bar .plain { padding: 5px 12px; font-weight: 600; }
+  .panel { transition: width .22s ease, opacity .22s ease; overflow: hidden; }
+  .app.closed .panel { width: 0 !important; opacity: 0; border-right: 0; flex: none; }
+  .app.phone.closed .board { display: flex; }
+  .app.phone:not(.closed) .panel { flex: 1; }
+  .col.old { background: #e3e8f5; }
+  .over { color: #b3541e; font-weight: 600; font-size: 12px; }
+  .app.band .work { flex-direction: column; }
+
+  /* panel */
+  .panel { display: flex; flex-direction: column; border-right: 1px solid #d8dce5; background: #fbfcfe; min-height: 0; }
+  .app.dock .panel { width: 640px; flex: none; }
+  .app.band .panel { height: 300px; flex: none; border-right: 0; border-bottom: 1px solid #d8dce5; }
+  .app.full .panel { flex: 1; border-right: 0; }
+  .app.full .board, .app.phone .board { display: none; }
+  .phead { display: flex; align-items: center; gap: 14px; padding: 8px 12px; border-bottom: 1px solid #e3e6ee; }
+  .phead strong { font-size: 14px; }
+  .tot { background: #eef2fb; border-radius: 12px; padding: 2px 10px; font-size: 13px; }
+  .tot b { font-size: 14px; }
+  .hint { margin-left: auto; color: #6a7386; font-size: 12px; }
+  .banner { background: #fff4d6; border-bottom: 1px solid #ecd58a; padding: 6px 12px; font-size: 13px; display: flex; gap: 10px; align-items: center; }
+  .banner button { margin-left: auto; }
+  .panes { flex: 1; display: flex; min-height: 0; }
+  .pane { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .pane + .pane { border-left: 1px solid #e3e6ee; }
+  .pane.metas { flex: 0.9; }
+  .ptools { padding: 6px 10px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid #eef0f4; }
+  .ptools input { flex: 1 1 100%; min-width: 90px; padding: 5px 8px; border: 1px solid #c5cbd8; border-radius: 6px; font: inherit; }
+  .chip { border: 1px solid #c5cbd8; background: #fff; border-radius: 12px; padding: 2px 9px; font-size: 12px; cursor: pointer; }
+  .chip.on { background: #1f2430; color: #fff; border-color: #1f2430; }
+  .rows { flex: 1; overflow-y: auto; }
+  .hrow, .row { display: grid; align-items: center; padding: 0 10px; }
+  .answers .hrow, .answers .row { grid-template-columns: 1.3fr 1fr 34px; gap: 8px; }
+  .metas .hrow, .metas .row { grid-template-columns: 1fr 58px 44px 50px; gap: 6px; }
+  .hrow { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #7a8395; height: 24px; border-bottom: 1px solid #eef0f4; position: sticky; top: 0; background: #fbfcfe; }
+  .hrow span { cursor: pointer; } .hrow .num, .row .num { text-align: right; }
+  .row { min-height: 34px; border-bottom: 1px solid #f0f2f6; cursor: pointer; }
+  .row:hover { background: #f1f5ff; }
+  .row.sel { background: #dbe6ff; box-shadow: inset 3px 0 0 #2f5fd0; }
+  .row.target { background: #f3fbf1; } .row.target:hover { background: #d9f2d3; }
+  .row .ans { font-family: ui-monospace, monospace; font-weight: 600; letter-spacing: .02em; }
+  .row .where { font-size: 11px; color: #6a7386; display: block; }
+  .row.unsolved .ans { color: #a3aaba; font-weight: 400; }
+  .row.solvedmeta { color: #8a92a3; }
+  .sect { padding: 6px 10px; font-size: 12px; color: #5b6475; background: #f3f5f9; border-bottom: 1px solid #e3e6ee; cursor: pointer; position: sticky; top: 24px; }
+  .need0 { color: #2c8a3e; } .needn { color: #b3541e; font-weight: 600; }
+  .exp { border-bottom: 1px dashed #9aa3b5; cursor: text; }
+  .plus { color: #7a8395; font-size: 12px; }
+  .lnk { text-decoration: underline dotted; cursor: pointer; padding: 4px 2px; }
+  .row > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .special { font-style: italic; color: #5b6475; }
+  .empty { padding: 18px 12px; color: #7a8395; }
+
+  /* board */
+  .board { flex: 1; display: flex; gap: 10px; padding: 10px; overflow-x: auto; background: #f4f5f8; min-width: 0; min-height: 0; }
+  .col { width: 190px; flex: none; background: #e9ecf2; border-radius: 6px; padding: 8px; overflow-y: auto; }
+  .col h4 { margin: 0 0 6px; font-size: 13px; }
+  .card { background: #fff; border: 1px solid #d5dae5; border-radius: 5px; padding: 5px 7px; margin-bottom: 5px; font-size: 12px; }
+  .card i { color: #2f5fd0; font-style: normal; font-family: ui-monospace, monospace; }
+
+  /* phone */
+  .app.phone { width: 390px; margin: 0 auto; height: 700px; position: relative; }
+  .app.phone .hint { display: none; }
+  .app.phone .panes { display: block; position: relative; }
+  .app.phone .pane { height: 100%; }
+  .app.phone .pane.hide { display: none; }
+  .ptabs { display: none; }
+  .app.phone .ptabs { display: flex; border-bottom: 1px solid #e3e6ee; }
+  .ptabs button { flex: 1; border: 0; background: none; padding: 9px; font: inherit; cursor: pointer; border-bottom: 2px solid transparent; }
+  .ptabs button.on { border-bottom-color: #2f5fd0; font-weight: 600; }
+  .app.phone .row { min-height: 44px; }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; height: 68%; background: #fff; border-top: 1px solid #b9c0cf; border-radius: 14px 14px 0 0; box-shadow: 0 -8px 24px rgba(20,30,60,.18); display: flex; flex-direction: column; }
+  .sheet h5 { margin: 0; padding: 12px 14px 8px; font-size: 14px; display: flex; }
+  .sheet h5 button { margin-left: auto; }
+  .scrim { position: absolute; inset: 0; background: rgba(20,30,60,.25); }
+  .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: #1f2430; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; }
+  .toast u { cursor: pointer; margin-left: 10px; }
+  button.plain { border: 1px solid #b9c0cf; background: #fff; border-radius: 6px; padding: 3px 9px; font: inherit; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Matching panel on Arrange</h1>
+  <div class="seg" id="seg">
+    <button data-l="dock" class="on">Desktop</button><button data-l="phone">Phone</button>
+  </div>
+  <span class="q">v2 · the panel slides out from the left; hide it and the old columns come back. Try over-filling Earth meta (6 of a definite 6).</span>
+</div>
+<div class="note" id="note"></div>
+<div class="stage">
+  <div class="app dock" id="app">
+    <div class="tabs"><span>Board</span><span>All puzzles</span><span>Evidence</span><b>Arrange</b><span>Manage</span></div>
+    <div class="bar"><button class="plain" id="tog" onclick="open_=!open_;sel=null;render()"></button></div>
+    <div class="work">
+      <div class="panel" id="panel"></div>
+      <div class="board" id="board"></div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const NOTES = {
+  dock: "Use the Matching button to slide the panel in and out. While it is open it stands in for the Unassigned Feeders and Feeds Nothing columns; hide it and they return.",
+  band: "B · The panel runs across the top with the board underneath. Lists are wider, but each shows fewer rows and the board loses height.",
+  full: "C · The panel fills Arrange and the board is one click away. The most room for a big matching hunt, but structure and matching are no longer on screen together.",
+  phone: "Phone · One list at a time. Tap an answer and the metas slide up; tap a meta and it is placed. The Metas tab lets you pick a meta first and then tap several answers."
+};
+let metas = [
+  {id:1,name:"Fire meta",exp:5,q:false}, {id:2,name:"Water meta",exp:6,q:true}, {id:3,name:"Earth meta",exp:6,q:false,solved:"GRANITE"},
+  {id:4,name:"Sky meta",exp:null,q:false}, {id:5,name:"Ice meta",exp:4,q:true}, {id:6,name:"Shadow meta",exp:7,q:false}
+];
+let items = [
+  ["Orchard Raid","KIWI"],["Seven Seas","FIG"],["Seven Seas","LEMON"],["Tall Order","PEAR"],["Night Market","PLUM"],
+  ["Glass Garden","QUINCE"],["Broken Compass","APRICOT"],["Hot Streak","LIME"],["Paper Trail","DATE"],
+  ["Cold Open",null],["Smoke Signals",null],["Tidal Chart",null],["Featherweight",null],["Low Ember",null],["Glacier Mint",null]
+].map((x,i)=>({id:i+1,puzzle:x[0],answer:x[1],at:null}));
+[["Kindling","MANGO",1],["Flashpoint","CHERRY",1],["Tinderbox","GUAVA",1],["Undertow","PEACH",2],["Riptide","MELON",2],["Driftwood","OLIVE",2],["Saltmarsh","GRAPE",2],
+ ["Bedrock","A",3],["Faultline","B",3],["Loam","C",3],["Quarry","D",3],["Strata","E",3],["Scree","F",3],["Nimbus","PAPAYA",4],["Frostbite",null,5]]
+ .forEach((x,i)=>items.push({id:100+i,puzzle:x[0],answer:x[1],at:x[2]}));
+
+let open_=true, layout="dock", sel=null, filter="unassigned", q="", sort="puzzle", openUnsolved=true, ptab="answers", last=null;
+const $=id=>document.getElementById(id);
+const assigned=m=>({ans:items.filter(i=>i.at===m.id&&i.answer).length, uns:items.filter(i=>i.at===m.id&&!i.answer).length});
+const need=m=>m.exp==null?null:m.exp-assigned(m).ans-assigned(m).uns;
+const metaName=id=>id==="nothing"?"Feeds nothing":(metas.find(m=>m.id===id)||{}).name;
+
+function place(item,target){
+  const m=metas.find(x=>x.id===target);
+  if(m&&m.exp!=null&&!m.q&&item.at!==target&&need(m)<=0&&!confirm(`${m.name} expects ${m.exp} answers and already has ${m.exp-need(m)}.\n\nPlace ${item.answer||item.puzzle} there anyway?`)) return;
+  last={id:item.id,was:item.at}; item.at=target;
+  toast(`${item.answer||item.puzzle} → ${target==null?"Unassigned":metaName(target)}`); }
+function toast(t){ const el=$("toast"); el.innerHTML=t+" <u onclick='undo()'>Undo</u>"; el.style.display="block"; clearTimeout(toast.t); toast.t=setTimeout(()=>el.style.display="none",3500); }
+function undo(){ if(!last) return; items.find(i=>i.id===last.id).at=last.was; last=null; $("toast").style.display="none"; render(); }
+function tapAnswer(id){ const it=items.find(i=>i.id===id);
+  if(sel&&sel.t==="meta"){ place(it,sel.id); render(); return; }
+  sel=(sel&&sel.t==="answer"&&sel.id===id)?null:{t:"answer",id}; render(); }
+function tapMeta(id){
+  if(sel&&sel.t==="answer"){ place(items.find(i=>i.id===sel.id),id); sel=null; render(); return; }
+  if(id===null) return;
+  sel=(sel&&sel.t==="meta"&&sel.id===id)?null:{t:"meta",id}; if(layout==="phone"&&sel) ptab="answers"; render(); }
+function editExp(id,ev){ ev.stopPropagation(); const m=metas.find(x=>x.id===id);
+  const v=prompt(`Answers feeding ${m.name}? Add ? for a guess, leave empty for unknown.`, m.exp==null?"":m.exp+(m.q?"?":""));
+  if(v===null) return; const t=v.trim(); if(!t){m.exp=null;m.q=false;} else if(/^\d+\??$/.test(t)){m.exp=parseInt(t);m.q=t.endsWith("?");} render(); }
+function showMeta(id,ev){ if(sel&&sel.t==="answer") return; ev.stopPropagation(); filter=(filter===id?"unassigned":id); if(layout==="phone") ptab="answers"; render(); }
+
+function answerRows(){
+  let list=items.filter(i=> filter==="all" ? true : filter==="unassigned" ? i.at==null : i.at===filter);
+  if(q) list=list.filter(i=>(i.puzzle+" "+(i.answer||"")).toLowerCase().includes(q.toLowerCase()));
+  const key=i=> sort==="len" ? String((i.answer||"").length).padStart(3,"0") : sort==="answer" ? (i.answer||"~") : i.puzzle;
+  list.sort((a,b)=>key(a).localeCompare(key(b)));
+  const row=i=>`<div class="row ${i.answer?"":"unsolved"} ${sel&&sel.t==="answer"&&sel.id===i.id?"sel":""} ${sel&&sel.t==="meta"?"target":""}" onclick="tapAnswer(${i.id})">
+    <span>${i.puzzle}${i.at!=null&&filter==="all"?`<span class="where">→ ${metaName(i.at)}</span>`:""}</span>
+    <span class="ans">${i.answer||"unsolved"}</span><span class="num">${i.answer?i.answer.length:""}</span></div>`;
+  const solved=list.filter(i=>i.answer), uns=list.filter(i=>!i.answer);
+  let h=solved.map(row).join("");
+  if(uns.length) h+=`<div class="sect" onclick="openUnsolved=!openUnsolved;render()">${openUnsolved?"▾":"▸"} Unsolved puzzles (${uns.length})</div>`+(openUnsolved?uns.map(row).join(""):"");
+  return h||`<div class="empty">Nothing here.</div>`;
+}
+function metaRows(){
+  const picking=sel&&sel.t==="answer", cur=picking?items.find(i=>i.id===sel.id):null;
+  let h=metas.map(m=>{ const a=assigned(m), n=need(m);
+    return `<div class="row ${m.solved?"solvedmeta":""} ${picking?"target":""} ${sel&&sel.t==="meta"&&sel.id===m.id?"sel":""}" onclick="tapMeta(${m.id})">
+      <span>${m.name}${m.solved?` ✓ <span class="ans">${m.solved}</span>`:""}</span>
+      <span class="num"><a class="lnk" title="Show these" onclick="showMeta(${m.id},event)">${a.ans}${a.uns?` <span class="plus">+${a.uns}</span>`:""}</a></span>
+      <span class="num"><span class="exp" title="Edit" onclick="editExp(${m.id},event)">${m.exp==null?"–":m.exp+(m.q?"?":"")}</span></span>
+      <span class="num ${n===null?"":n<=0?"need0":"needn"}">${n===null?"":n<0?`<span class="over">${-n} over</span>`:n+(m.q?"?":"")}</span></div>`; }).join("");
+  h+=`<div class="row special ${picking?"target":""}" onclick="tapMeta('nothing')"><span>Feeds nothing</span><span class="num"><a class="lnk" onclick="showMeta('nothing',event)">${items.filter(i=>i.at==="nothing").length}</a></span><span></span><span></span></div>`;
+  if(picking&&cur.at!=null) h+=`<div class="row special target" onclick="tapMeta(null)"><span>Back to unassigned</span><span></span><span></span><span></span></div>`;
+  return h;
+}
+function render(){
+  const totNeed=metas.reduce((s,m)=>s+Math.max(0,need(m)||0),0), totUn=items.filter(i=>i.at==null).length;
+  const cur=sel&&sel.t==="answer"?items.find(i=>i.id===sel.id):null, fill=sel&&sel.t==="meta"?metaName(sel.id):null;
+  const fchips=[["unassigned","Unassigned"],["all","All"],["nothing","Feeds nothing"]].map(f=>`<span class="chip ${filter===f[0]?"on":""}" onclick="filter='${f[0]}';render()">${f[1]}</span>`).join("")
+    +(typeof filter==="number"?`<span class="chip on" onclick="filter='unassigned';render()">${metaName(filter)} ✕</span>`:"");
+  const answersPane=`<div class="pane answers ${layout==="phone"&&ptab!=="answers"?"hide":""}">
+      <div class="ptools"><input id="q" placeholder="Find a puzzle or answer" value="${q}" oninput="q=this.value;renderRows()">${fchips}</div>
+      <div class="rows"><div class="hrow"><span onclick="sort='puzzle';render()">Puzzle</span><span onclick="sort='answer';render()">Answer</span><span class="num" onclick="sort='len';render()">Len</span></div><div id="arows">${answerRows()}</div></div></div>`;
+  const metaInner=`<div class="rows"><div class="hrow"><span>Meta</span><span class="num">Assigned</span><span class="num">Expect</span><span class="num">Need</span></div>${metaRows()}</div>`;
+  let metasPane=`<div class="pane metas ${layout==="phone"&&ptab!=="metas"?"hide":""}">${metaInner}</div>`;
+  let sheet="";
+  if(layout==="phone"&&cur) sheet=`<div class="scrim" onclick="sel=null;render()"></div><div class="sheet metas"><h5>Place ${cur.answer||cur.puzzle} <span style="font-weight:400;color:#6a7386">&nbsp;${cur.answer?"· "+cur.puzzle:"(unsolved)"}</span><button class="plain" onclick="sel=null;render()">Cancel</button></h5>${metaInner}</div>`;
+  $("panel").innerHTML=`<div class="phead"><strong>Matching</strong><span class="tot">Still needed <b>${totNeed}</b></span><span class="tot">Unassigned <b>${totUn}</b></span>
+      <span class="hint">${cur?`Now tap a meta for ${cur.answer||cur.puzzle}`:"Tap an answer, then a meta"}</span></div>
+    ${fill?`<div class="banner">Filling <b>${fill}</b> — tap each answer that belongs to it <button class="plain" onclick="sel=null;render()">Done</button></div>`:""}
+    <div class="ptabs"><button class="${ptab==="answers"?"on":""}" onclick="ptab='answers';render()">Answers · ${totUn}</button><button class="${ptab==="metas"?"on":""}" onclick="ptab='metas';render()">Metas · need ${totNeed}</button></div>
+    <div class="panes">${answersPane}${metasPane}${sheet}</div>`;
+  const card=i=>`<div class="card">${i.puzzle} ${i.answer?`<i>${i.answer}</i>`:""}</div>`;
+  const oldCols=open_?"":`<div class="col old"><h4>Unassigned Feeders</h4>${items.filter(i=>i.at==null).map(card).join("")}</div>`+(items.some(i=>i.at==="nothing")?`<div class="col old"><h4>Feeds Nothing</h4>${items.filter(i=>i.at==="nothing").map(card).join("")}</div>`:"");
+  $("tog").textContent=open_?"◂ Hide matching":`Matching ▸   ${totUn} unassigned · ${totNeed} needed`;
+  $("board").innerHTML=oldCols+metas.map(m=>`<div class="col"><h4>${m.name}</h4>${items.filter(i=>i.at===m.id).map(i=>`<div class="card">${i.puzzle} ${i.answer?`<i>${i.answer}</i>`:""}</div>`).join("")}</div>`).join("")
+    +`<div class="col"><h4>Round 2 (group)</h4><div class="card">Structure columns stay as today</div></div>`;
+  $("app").className="app "+layout+(open_?"":" closed"); $("note").textContent=NOTES[layout];
+  document.querySelectorAll("#seg button").forEach(b=>b.classList.toggle("on",b.dataset.l===layout));
+}
+function renderRows(){ $("arows").innerHTML=answerRows(); }
+document.querySelectorAll("#seg button").forEach(b=>b.onclick=()=>{layout=b.dataset.l; sel=null; render();});
+document.addEventListener("keydown",e=>{ if(e.key==="Escape"){sel=null;render();} });
+render();
+</script>
+</body>
+</html>
