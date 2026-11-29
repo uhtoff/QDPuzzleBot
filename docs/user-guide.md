@@ -277,7 +277,7 @@ pick its **Type** (a round, metapuzzle, capstone, runaround or plain group).
 | `!mp Meta Name` | A **metapuzzle** |
 | `!cs Name` | A **capstone** (fed by *information* rather than answers) |
 | `!ra Name` | A **runaround** (an end-of-hunt group) |
-| `!group Name` | A plain **group** — a category with no meta puzzle |
+| `!group Name` (or `!g Name`) | A plain **group** — a category with no meta puzzle |
 
 Every group gets a **6-character group code** (shown on the board and on its pinned info,
 e.g. `SULXHX`). Commands that point at a group take this code — or just the group's name
@@ -333,15 +333,40 @@ Plain feeders have none. New and converted targets get their glyph automatically
 hunt created before this feature, an organiser can run `!backfill_glyphs` once to add them.
 
 **On the dashboard** (organisers), in the **Arrange** view: a puzzle card's `⋮` menu has
-**Convert to meta**, **Convert to capstone**, **Convert to runaround** and **Make
-minimeta**; a group's `⋮` menu has **Change type**, **Convert to feeder (keep puzzle)…**,
+**Convert to meta**, **Convert to capstone**, **Convert to runaround**, **Make
+minimeta** and, in a group's column, **Make this the meta** (see below); a group's `⋮` menu has **Change type**, **Convert to feeder (keep puzzle)…**,
 **Extract to own category…** or **Fold into another category…** (see below) and
 **Delete group…**.
 
 **In Discord,** from the puzzle's channel (organisers/mods): `!convert_to_meta`, `!convert_to_capstone`,
 `!convert_to_runaround`, `!convert_to_group`, `!convert_to_metapuzzle`,
 `!convert_to_puzzle` — promote a feeder to a meta, turn a meta back into a plain
-puzzle, and so on. Feeders and their tags survive the conversion.
+puzzle, and so on. Feeders and their tags survive the conversion. `!convert_to_group` deletes
+the meta only when it is the one the bot made with the round (named like the round, with no
+separate chat channel); any other meta stays in the group as an ordinary puzzle, with its
+channel and sheet.
+
+**Making a different puzzle the meta.** If the wrong puzzle became a group's meta, or a plain
+group's real meta turns up as one of its puzzles, run `!make_target` in that puzzle's channel
+(organisers). A plain group becomes a meta round with that puzzle as its meta; add `capstone` or
+`runaround` for those types instead (`!make_target capstone`). If the group already has a meta,
+the bot asks what happens to the old one: keep it in the group as an ordinary puzzle, remove it
+from the group, or delete it. Delete suits the placeholder meta a `!r` round made before its real
+meta turned up: it deletes the old meta's channel (with its chat history), its sheet and its
+record, asks you to confirm first, and can't be undone. The other
+puzzles keep their tags: only the meta moves. Tags are reset to the type's default (feeds for a
+meta or a runaround, informs for a capstone) only if you also change the type, for example
+`!make_target capstone` on a meta round. Unless you choose delete, nothing is deleted or
+renamed: both channels and sheets stay, and the group's chat keeps its history either way. The
+new meta's channel moves into the group's category if it was elsewhere; an old meta you remove
+moves out, to another group it's tagged to or the hunt's general category. If the
+puzzle is tagged to several groups, add the group's code: `!make_target BOG001`.
+`!make_target` is also the one command for "this is the group's meta": in a plain group's chat
+channel it turns the group into a meta round (like `!convert_to_metapuzzle` there; add a type for
+a capstone or runaround), and in the meta's own channel or the group's chat a different type
+word retypes the group (`!make_target capstone`). On the dashboard,
+the same is **Make this the meta** (or capstone/runaround) in a puzzle card's `⋮` menu in
+**Arrange**.
 
 **Moving metas between Discord categories.** Giving a meta its own category: on the dashboard,
 **Extract to own category…** in the meta's `⋮` menu in **Arrange** (the dialog lists exactly
@@ -369,6 +394,14 @@ name in **Arrange**, then Enter or **✓** to save (Escape or **✕** cancels). 
 group from its `⋮` menu in **Arrange**, and a hunt from **Manage** → **Danger zone**. In
 Discord, `!delete_puzzle`, `!delete_round` and `!delete_hunt`. Either way it asks for
 confirmation — and really does delete channels and sheets.
+
+Deleting a round or group offers two choices (`!delete_round keep` / `!delete_round all`, or
+with neither it asks with buttons; on the dashboard, a choice in the dialog). **Keep the
+puzzles** still deletes the round's own meta (its channel, chat history and sheet) and its
+general chat channel; every other puzzle is kept and moves to another round it's in, or else
+the hunt's general category. **Delete everything** deletes its puzzles too, except puzzles shared
+with another round and other rounds' metas, which are kept and moved the same way. The prompt
+names the meta and counts what is deleted and kept.
 
 ---
 

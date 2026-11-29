@@ -48,3 +48,10 @@ describe("friendlyError answers slugs", () => {
     }
   });
 });
+
+describe("friendlyError make-target slugs", () => {
+  it("explains a target that changed while the user was choosing", () => {
+    expect(friendlyError({ error: "target_changed" }, 409)).toBe(
+      "This group's target changed while you were choosing — nothing was changed. Refresh and try again.");
+  });
+});

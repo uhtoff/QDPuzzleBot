@@ -351,7 +351,9 @@ async def test_bang_delete_round_confirms_before_locking():
          patch("bot.cogs.puzzles.puzzles_lock") as lock_mock:
         PuzzleDb.get_all_from_tag_group.return_value = [make_puzzle(id=1), make_puzzle(id=2)]
         lock_mock.side_effect = lambda ids: order.append("lock") or _null_cm()
-        await Puzzles.delete_round.callback(cog, ctx)
+        # "all": with no mode the command now asks keep-or-all first (2026-11-29);
+        # these tests are about the full delete's confirm, guard and locks.
+        await Puzzles.delete_round.callback(cog, ctx, "all")
 
     assert order == ["confirm", "lock"]
 

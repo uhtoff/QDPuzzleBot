@@ -31,6 +31,7 @@ import {
   useConvertToFeeder,
   useConvertToFeederPreview,
   useConvertToMeta,
+  useMakeGroupTarget,
   useConvertToCapstone,
   useConvertToRunaround,
   useChangeGroupType,
@@ -42,14 +43,17 @@ import {
   useRetagPuzzle,
   type EdgeType,
   type RetagMode,
+  ApiError,
 } from "../api";
 import { formatStatus, fullDeletePuzzleCount, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
 import { groupTarget } from "../lib/groupTarget";
+import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
+import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
 import { ConfirmModal } from "./ConfirmModal";
-import { getKind, kindColorVar } from "./MetaBadge";
+import { getKind, kindAccentVar } from "./MetaBadge";
 import { TypedConfirmModal } from "./TypedConfirmModal";
 import { DeleteRoundModal } from "./DeleteRoundModal";
 import { ExtractCategoryModal, FoldCategoryModal } from "./CategoryModals";
@@ -96,6 +100,8 @@ interface CardProps {
   dragId: string;
   columnGroupCode: string | null;
   columnName: string;
+  columnGroup: BoardGroup;
+  onMakeTarget: (group: BoardGroup, puzzle: Puzzle) => void;
   metas: MetaOption[];
   onRetag: (puzzleId: number, groupCode: string, mode: RetagMode, edge?: EdgeType) => void;
   onOpenPicker: (puzzleId: number, mode: "add" | "move") => void;
@@ -115,6 +121,8 @@ const PuzzleCard = memo(function PuzzleCard({
   dragId,
   columnGroupCode,
   columnName,
+  columnGroup,
+  onMakeTarget,
   metas,
   onRetag,
   onOpenPicker,
@@ -174,7 +182,7 @@ const PuzzleCard = memo(function PuzzleCard({
         opacity: isDragging ? 0.4 : isPending ? 0.5 : 1,
         cursor: "grab",
         backgroundColor: puzzle.solved ? "var(--mantine-color-green-light)" : undefined,
-        borderLeft: kind ? `4px solid ${kindColorVar(kind.color)}` : undefined,
+        borderLeft: kind ? `4px solid ${kindAccentVar(kind)}` : undefined,
       }}
       {...listeners}
       {...attributes}
@@ -234,6 +242,20 @@ const PuzzleCard = memo(function PuzzleCard({
                     }}
                   >
                     Remove from {columnName}
+                  </Menu.Item>
+                </>
+              )}
+              {menuOpen && canMakeTarget(puzzle, columnGroup, isOrganiser) && (
+                <>
+                  <Menu.Divider />
+                  <Menu.Item
+                    color="grape"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onMakeTarget(columnGroup, puzzle);
+                    }}
+                  >
+                    {makeTargetLabel(columnGroup)}
                   </Menu.Item>
                 </>
               )}
@@ -377,6 +399,7 @@ const Column = memo(function Column({
   onConvertToMeta,
   onConvertToCapstone,
   onConvertToRunaround,
+  onMakeTarget,
   onRenameGroup,
   onChangeType,
   onConvertGroupToFeeder,
@@ -399,6 +422,7 @@ const Column = memo(function Column({
   onConvertToMeta: (puzzleId: number) => void;
   onConvertToCapstone: (puzzleId: number) => void;
   onConvertToRunaround: (puzzleId: number) => void;
+  onMakeTarget: (group: BoardGroup, puzzle: Puzzle) => void;
   onRenameGroup: (tagGroupId: number, name: string) => void;
   onChangeType: (group: BoardGroup, type: string) => void;
   onConvertGroupToFeeder: (group: BoardGroup) => void;
@@ -456,7 +480,7 @@ const Column = memo(function Column({
         flex: "0 0 auto",
         outline: isOver ? "2px solid var(--mantine-color-blue-5)" : undefined,
         opacity: convertingTo !== undefined ? 0.6 : isUnassigned && !isOver ? 0.85 : 1,
-        borderLeft: kind ? `4px solid ${kindColorVar(kind.color)}` : undefined,
+        borderLeft: kind ? `4px solid ${kindAccentVar(kind)}` : undefined,
         backgroundColor: group.target_solved ? "var(--mantine-color-green-light)" : undefined,
       }}
     >
@@ -593,6 +617,8 @@ const Column = memo(function Column({
             dragId={`${group.tag_group_id}:${p.id}`}
             columnGroupCode={group.group_code}
             columnName={group.name}
+            columnGroup={group}
+            onMakeTarget={onMakeTarget}
             metas={metas}
             onRetag={onRetag}
             onOpenPicker={onOpenPicker}
@@ -696,6 +722,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   const convertToCapstone = useConvertToCapstone(uid);
   const convertToRunaround = useConvertToRunaround(uid);
   const changeType = useChangeGroupType(uid);
+  const makeGroupTarget = useMakeGroupTarget(uid);
   const deleteRoundMut = useDeleteRound(uid);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const [active, setActive] = useState<Puzzle | null>(null);
@@ -729,6 +756,8 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   );
   // Group type change awaiting a confirm (null = modal closed).
   const [changeTypeConfirm, setChangeTypeConfirm] = useState<{ group: BoardGroup; type: string; message: string } | null>(null);
+  // Card awaiting a make-target choice (null = modal closed).
+  const [makeTarget, setMakeTarget] = useState<{ group: BoardGroup; puzzle: Puzzle } | null>(null);
   const isOrganiser = detail.hunt.can_manage;
   // Track every in-flight retag ourselves: React Query's single mutation only
   // exposes the latest call's variables, so concurrent retags would otherwise
@@ -965,6 +994,44 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
     [runChangeType],
   );
 
+  const onMakeTarget = useCallback(
+    (group: BoardGroup, puzzle: Puzzle) => setMakeTarget({ group, puzzle }),
+    [],
+  );
+  const { mutate: makeTargetMutate } = makeGroupTarget;
+  const runMakeTarget = useCallback(
+    (group: BoardGroup, puzzle: Puzzle, choice: { type: string | null; oldTarget: OldTarget }) => {
+      makeTargetMutate(
+        {
+          tagGroupId: group.tag_group_id, puzzleId: puzzle.id, type: choice.type,
+          oldTarget: choice.oldTarget,
+          // The target the modal showed, for the server's stale-choice check.
+          expectedTargetId: (group.target_puzzle_id ?? 0) > 0 ? group.target_puzzle_id : null,
+        },
+        {
+          onSuccess: (data) => {
+            setMakeTarget(null);
+            showSheetWarning(data);
+            const kind = targetKind(choice.type ?? group.group_type) ?? "target";
+            const { message, deleteWarning } = makeTargetToast(puzzle.name, group.name, kind, data);
+            notifications.show({ message, color: "green" });
+            if (deleteWarning) notifications.show({ message: deleteWarning, color: "yellow" });
+          },
+          onError: (err) => {
+            const outcome = makeTargetErrorOutcome(
+              err instanceof ApiError ? err.slug : undefined,
+              err instanceof Error ? err.message : String(err),
+              group.name,
+            );
+            if (outcome.close) setMakeTarget(null);
+            notifications.show({ message: outcome.message, color: "red" });
+          },
+        },
+      );
+    },
+    [makeTargetMutate],
+  );
+
   const onConvertGroupToFeeder = useCallback((group: BoardGroup) => {
     // The group's OWN target — never the first `is_meta` member: is_meta means
     // "target of ANY group", so in a metameta that picks a foreign group's
@@ -1093,6 +1160,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
                 onConvertToMeta={onConvertToMeta}
                 onConvertToCapstone={onConvertToCapstone}
                 onConvertToRunaround={onConvertToRunaround}
+                onMakeTarget={onMakeTarget}
                 onRenameGroup={onRenameGroup}
                 onChangeType={onChangeType}
                 convertingTo={typeChanges[group.tag_group_id]}
@@ -1262,12 +1330,25 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
         )}
       </Lingering>
 
+      <Lingering value={makeTarget}>
+        {(mt, opened) => (
+          <MakeTargetModal
+            group={mt.group}
+            puzzle={mt.puzzle}
+            opened={opened}
+            loading={makeGroupTarget.isPending}
+            onClose={() => setMakeTarget(null)}
+            onConfirm={(choice) => runMakeTarget(mt.group, mt.puzzle, choice)}
+          />
+        )}
+      </Lingering>
+
       {deleteGroupShown.value && (
         <DeleteRoundModal
           opened={deleteGroupShown.opened}
           onClose={() => setDeleteGroupTarget(null)}
           onConfirm={runDeleteRound}
-          name={deleteGroupShown.value.name}
+          group={deleteGroupShown.value}
           noun="group"
           puzzleCount={deleteGroupCount}
           loading={deleteRoundMut.isPending}

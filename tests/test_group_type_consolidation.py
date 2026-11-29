@@ -50,7 +50,9 @@ async def test_delete_round_allows_capstone_channel():
     ctx = make_ctx()
     with patch("bot.cogs.puzzles.PuzzleJsonDb") as PuzzleDb:
         PuzzleDb.get_all_from_tag_group.return_value = []
-        await Puzzles.delete_round.callback(cog, ctx)
+        # "all": with no mode the command now asks keep-or-all first (2026-11-29);
+        # these tests are about the full delete's confirm, guard and locks.
+        await Puzzles.delete_round.callback(cog, ctx, "all")
     cog._confirm_destructive.assert_awaited_once()             # guard passed (not rejected)
     assert all("main group channel" not in str(c) for c in ctx.send.call_args_list)
 
@@ -69,7 +71,9 @@ async def test_delete_round_bang_passes_keep_puzzles_false():
     cog.environment = {ctx.message.id: {"puzzle": None, "tag_group": tag_group}}
     with patch("bot.cogs.puzzles.PuzzleJsonDb") as PuzzleDb:
         PuzzleDb.get_all_from_tag_group.return_value = []
-        await Puzzles.delete_round.callback(cog, ctx)
+        # "all": with no mode the command now asks keep-or-all first (2026-11-29);
+        # these tests are about the full delete's confirm, guard and locks.
+        await Puzzles.delete_round.callback(cog, ctx, "all")
     cog.service.delete_round.assert_awaited_once()
     assert cog.service.delete_round.await_args.kwargs["keep_puzzles"] is False
 
@@ -87,7 +91,10 @@ def test_get_settings_routes_capstone_to_tag_group():
 
 async def test_info_capstone_calls_metapuzzle_handler():
     from bot.cogs.puzzles import Puzzles
-    cog = make_cog()
+    # The capstone's own channel: its target is the puzzle in context (a
+    # capstone-typed channel WITHOUT one is the group's kept general chat,
+    # which gets the group welcome; tests/test_kept_chat_context.py).
+    cog = make_cog(puzzle=make_puzzle(id=9, is_target=True))
     cog.get_channel_type = lambda ctx: "Capstone"
     cog.send_initial_metapuzzle_channel_messages = AsyncMock()
     await Puzzles.info.callback(cog, make_ctx())
@@ -120,7 +127,9 @@ async def test_delete_round_bang_locks_member_puzzles():
         PuzzleDb.get_all_from_tag_group.return_value = members
         lock_mock.return_value.__aenter__ = AsyncMock(return_value=None)
         lock_mock.return_value.__aexit__ = AsyncMock(return_value=None)
-        await Puzzles.delete_round.callback(cog, ctx)
+        # "all": with no mode the command now asks keep-or-all first (2026-11-29);
+        # these tests are about the full delete's confirm, guard and locks.
+        await Puzzles.delete_round.callback(cog, ctx, "all")
 
     lock_mock.assert_called_once_with([1, 2])
 

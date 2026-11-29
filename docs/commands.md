@@ -40,9 +40,9 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | | Annotate | `!note` · `!erase_note` · `!clue` · `!clues` · `!link` · `!status` · `!priority` · `!type` |
 | | Voice | `!voice` (`!vc`) |
 | | Read | `!info` · `!list_puzzles` (`!list`) · `!list_minis` · `!list_additional_sheets` · `!canvas` · `!info_bot` · `!invite` · `!starttime` · `!uptime` |
-| **Organisers/admins** | Create groups | `!round` (`!r`, `!mp`, `!metapuzzle`, `!capstone`, `!cs`, `!runaround`, `!ra`, `!group`) |
+| **Organisers/admins** | Create groups | `!round` (`!r`, `!mp`, `!metapuzzle`, `!capstone`, `!cs`, `!runaround`, `!ra`, `!group`, `!g`) |
 | | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_round` · `!delete_mini` · `!remove_minimeta` · `!remove_sheet` |
-| | Restructure | `!convert_to_meta` · `!convert_to_capstone` · `!convert_to_runaround` · `!convert_to_metapuzzle` · `!convert_to_group` · `!convert_to_puzzle` · `!sync` |
+| | Restructure | `!convert_to_meta` · `!convert_to_capstone` · `!convert_to_runaround` · `!convert_to_metapuzzle` · `!convert_to_group` · `!convert_to_puzzle` · `!make_target` · `!sync` |
 | | Category layout | `!extract_target_to_category` · `!consolidate_to` · `!backfill_glyphs` · `!absorb_category` · `!move_to_top` · `!move_to_bottom` · `!move_to_solved` · `!tidy_category` |
 | | Maintenance | `!reconcile` · `!rebuild` · `!rebuild_unassigned` · `!list_tags` · `!media_stats` · `!media_sweep` · `!start_reminders` · `!stop_reminders` |
 | **Admins/mods** | Hunt lifecycle | `!hunt` (`!h`) · `!delete_hunt` · `!use_solved_sheet` · `!sheet_mode` · `!set_hunt_role` · `!hunt_complete` · `!hunt_not_complete` · `!setup_server` · `!post_role_panel` · `!send_invites` · `!invite_player` · `!mod_invite` |
@@ -91,9 +91,9 @@ Two things the table can't show:
 | `!metapuzzle` | `!mp` | `name` | Hunt channel | organisers/admins | Create a metapuzzle. |
 | `!capstone` | `!cs` | `name` | Hunt channel | organisers/admins | Create a capstone. |
 | `!runaround` | `!ra` | `name` | Hunt channel | organisers/admins | Create a runaround. |
-| `!group` | | `name` | Hunt channel | organisers/admins | Create a group (no meta puzzle). |
+| `!group` | `!g` | `name` | Hunt channel | organisers/admins | Create a group (no meta puzzle). |
 | `!rename_group` *(slash)* | `!rename_round`, `!rename_metapuzzle` | `new name` | group's target-puzzle or regular group channel | organisers/admins | Rename the group and its Discord category/channel. Does not rename the target puzzle. |
-| `!delete_round` | `!delete_metapuzzle`, `!delete_group` | — | group's main channel | organisers/admins | Delete a round/group, its puzzles, channels and sheets (confirms). |
+| `!delete_round` | `!delete_metapuzzle`, `!delete_group` | `[keep\|all]` | group's main channel | organisers/admins | Delete a round/group. `keep`: deletes only its own meta (channel, chat history, sheet) and general chat; its other puzzles are kept and moved to another round they're in, else the hunt's general category. `all`: deletes its puzzles, channels and sheets too (shared feeders and other rounds' metas are kept and moved). With neither, asks with buttons (Keep the puzzles / Delete everything / Cancel). `all` confirms again; typed `keep` confirms once. |
 | `!extract_target_to_category` | | — | meta's target-puzzle channel | organisers/admins | Give this meta its own Discord category, moving its target puzzle and the puzzles that feed **only** it into a fresh category. Shared feeders and nested metas stay put. Useful when a meta promoted in place has outgrown the category it was sharing. Dashboard: **Extract to own category…** in the meta's `⋮` menu in Arrange. |
 | `!consolidate_to` | | `destination-code` | meta's target-puzzle channel | organisers/admins | Fold this meta back into `<destination>`'s category and delete this meta's own category (frees a category slot). Confirms first if the destination would overflow. Inverse of `!extract_target_to_category`. Dashboard: **Fold into another category…** in the meta's `⋮` menu in Arrange. |
 
@@ -103,7 +103,7 @@ Two things the table can't show:
 > most one meta per puzzle, and only when doing so frees more than one channel. Toggle/tune
 > via `AUTO_EXTRACT_ON_OVERFLOW` and `EXTRACT_MIN_VALUE` in `bot/core/category_layout.py`.
 
-> `!round`/`!r`, `!mp`, `!cs`, `!ra`, `!group` are all aliases of one command;
+> `!round`/`!r`, `!mp`, `!cs`, `!ra`, `!group`/`!g` are all aliases of one command;
 > the alias you type selects the type created.
 
 ## Converting a puzzle's role
@@ -121,6 +121,7 @@ through the same service.)
 | `!convert_to_group` | | Convert a meta into a group (category without a meta puzzle). |
 | `!convert_to_metapuzzle` | | Convert a capstone/runaround/group back into a plain metapuzzle (feeders revert to the `feeds` edge). |
 | `!convert_to_puzzle` | `!convert_to_feeder` | Convert a meta back into an ordinary feeder. |
+| `!make_target [meta\|capstone\|runaround] [group_code]` | | Make this puzzle the target of a group it's tagged to: a plain group becomes a meta (or the type given); a group with a target swaps it out, asking what happens to the old target: **keep** it in the group as an ordinary puzzle, **remove** it from the group, or **delete** it (its channel and chat history, its sheet and its record; asks you to confirm, and can't be undone). The other puzzles keep their tags on a swap; they are reset to the type's default (feeds for a meta or runaround, informs for a capstone) only when you also change the type, or when a plain group gets its first target. Give the group's code if the puzzle is in several. The new target's channel moves into the group's category if it was elsewhere; a removed old target's channel moves out (to another group it's tagged to, else the hunt's general category). Also runs in a group's chat channel: a plain group becomes a meta (or the type given), as `!convert_to_metapuzzle` does there. In the target's own channel or the group's general channel, a different type word retypes the group (`!make_target capstone`). Dashboard: **Make this the meta** in a card's `⋮` menu. |
 
 Run in a plain group's chat channel (a group with no meta puzzle), `!convert_to_meta`,
 `!convert_to_metapuzzle`, `!convert_to_capstone` and `!convert_to_runaround` promote the

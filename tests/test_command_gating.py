@@ -143,6 +143,7 @@ EXPECTED = [
     ("delete_round", "organiser"),
     ("extract_target_to_category", "organiser"),
     ("list_tags", "organiser"),
+    ("make_target", "organiser"),
     ("media_stats", "organiser"),
     ("media_sweep", "organiser"),
     ("move_to_bottom", "organiser"),

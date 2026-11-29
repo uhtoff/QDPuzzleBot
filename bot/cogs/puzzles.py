@@ -43,11 +43,15 @@ from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_
 
 logger = logging.getLogger(__name__)
 
+# How a group's welcome names its target, by the group's type.
+_GROUP_TARGET_KIND = {"Metapuzzle": "meta", "Capstone": "capstone", "Runaround": "runaround"}
+
 # Per-puzzle async mutex — shared with the web edge via bot/core/locks so a
 # dashboard write serializes against the matching bang-command (see M4).
 from bot.core.locks import (_PUZZLE_LOCKS, puzzles_lock, convert_lock_ids,
-                            group_lock, group_type_done, hunt_create_lock,
-                            hunt_sheet_lock, TYPE_CHANGE_LOCK_TRIES)
+                            group_type_done, hunt_create_lock,
+                            hunt_sheet_lock, run_group_locked,
+                            GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES
 from bot.cogs.ui import ChoiceView, ConfirmView
@@ -421,11 +425,16 @@ class Puzzles(commands.Cog):
                     tag_group = TagGroupJsonDb.get_by_attr(category_id=channel_category.id,)
                 if tag_group:
                     channel_type = tag_group.type
-                if tag_group:
-                    channel_type = tag_group.type
                     hunt = HuntJsonDb.get_by_attr(id=tag_group.hunt_id)
+                    # Only the target's OWN channel resolves as the target. A
+                    # targeted group may keep its general chat (make_group_target),
+                    # and that chat is the group's channel: resolving it as the
+                    # target made !solve or !convert_to_metapuzzle typed there act
+                    # on the meta. The chat gets puzzle None + the group's type.
                     if tag_group.target_puzzle_id:
-                        puzzle = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+                        target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+                        if target is not None and target.channel_id == ctx.channel.id:
+                            puzzle = target
             if channel_type == 'Puzzle':
                 puzzle = PuzzleJsonDb.get_by_attr(channel_id=ctx.channel.id,)
                 # Check if we've actually got the metapuzzle for a group and set the right channel type if so
@@ -616,9 +625,12 @@ class Puzzles(commands.Cog):
         tag_group = self.get_tag_group(ctx)
         if tag_group is None:
             return None
-        if self.get_channel_type(ctx) == "Group":
-            return tag_group
         puzzle = self.get_puzzle(ctx)
+        channel_type = self.get_channel_type(ctx)
+        # A plain Group's chat, or a targeted group's kept general chat (no
+        # puzzle in context, the channel typed as the group's type).
+        if channel_type == "Group" or (puzzle is None and channel_type in GROUP_TYPES):
+            return tag_group
         if puzzle is not None and tag_group.target_puzzle_id == puzzle.id:
             return tag_group
         return None
@@ -2586,6 +2598,7 @@ class Puzzles(commands.Cog):
             "runaround": "Runaround",
             "ra": "Runaround",
             "group": "Group",
+            "g": "Group",
         }
 
         input_label = command_map[command_key]
@@ -2638,7 +2651,7 @@ class Puzzles(commands.Cog):
             return None, None  # error already sent, stop further processing
 
     @commands.command(aliases=["r","mp","metapuzzle",
-                               "capstone", "cs", "runaround", "ra", "group"])
+                               "capstone", "cs", "runaround", "ra", "group", "g"])
     @is_organiser()
     async def round(self, ctx, *, arg):
         """*Create a new round/group category; the alias you use picks the type.*
@@ -2650,7 +2663,7 @@ class Puzzles(commands.Cog):
         • `!mp` / `!metapuzzle name` — a metapuzzle
         • `!cs` / `!capstone name` — a capstone
         • `!ra` / `!runaround name` — a runaround
-        • `!group name` — a group (no meta puzzle)
+        • `!g` / `!group name` — a group (no meta puzzle)
         Organisers/admins only — creating a group is gated like renaming, deleting
         and converting one. Adding a puzzle (`!p`) stays open to everyone."""
 
@@ -2714,18 +2727,100 @@ class Puzzles(commands.Cog):
         # not just the puzzle in context), so this is their only acquisition; the
         # puzzle is re-read under it rather than trusting the pre-lock snapshot.
         try:
-            async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
-                puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id) or puzzle
-                tag_group, summary = await self.service.convert_to_type(
-                    ctx.guild, self.get_hunt(ctx), puzzle, new_type
-                )
+            tag_group, summary = await self._convert_to_type_locked(ctx, puzzle, new_type)
         except RuntimeError as e:
             await ctx.send(f":x: {e}")
+            return
+        if (new_type == "Group" and tag_group.target_puzzle_id != puzzle.id
+                and PuzzleJsonDb.get_by_attr(id=puzzle.id) is not None):
+            # The teardown DEMOTED the target rather than deleting it (it may be
+            # a real puzzle): this channel is still that puzzle's, and the
+            # service already re-rendered its pin as a plain puzzle. Re-typing
+            # it as the group's channel would post a round welcome here.
+            await ctx.send(f":white_check_mark: {tag_group.name} is now a plain group; "
+                           f"{puzzle.name} stays in it as an ordinary puzzle.")
             return
         self.set_tag_group(ctx, tag_group)
         self.set_channel_type(ctx, channel_type)
         await self.info(ctx, update=True)
         await ctx.send(success_msg(tag_group, summary))
+
+    async def _convert_to_type_locked(self, ctx, puzzle, new_type, *, require_target=None):
+        """The locked core of the puzzle-keyed converts: the target + every
+        member in ONE sorted acquisition (H5), the puzzle re-read under it, then
+        service.convert_to_type. Returns ``(tag_group, summary)``.
+
+        ``require_target=<tag_group id>`` (!make_target's retype) refuses with
+        RuntimeError("target_changed") when, under the locks, the puzzle is no
+        longer THAT group's target: convert_to_type would otherwise promote it
+        into a NEW group of its own, or retype a different group."""
+        async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
+            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id) or puzzle
+            if require_target is not None:
+                owner = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+                if owner is None or owner.id != require_target:
+                    raise RuntimeError("target_changed")
+            return await self.service.convert_to_type(
+                ctx.guild, self.get_hunt(ctx), puzzle, new_type)
+
+    async def _retype_group_target(self, ctx, tag_group, target, new_type):
+        """!make_target with a different type word, for a group that already has
+        *target*: retype the group the way !convert_to_<type> retypes a target
+        (members re-tagged to the new type's default). Run in the target's own
+        channel or the group's kept general chat; either way this channel's pin
+        is refreshed (the target welcome there, the group welcome here)."""
+        group_id = tag_group.id
+        sheet_warning = None
+        summary = ""
+        try:
+            tag_group, summary = await self._convert_to_type_locked(
+                ctx, target, new_type, require_target=tag_group.id)
+        except SheetRefreshError as exc:
+            # Committed; only a sheet render is stale.
+            sheet_warning = exc
+            tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
+        except RuntimeError as e:
+            if str(e) == "target_changed":
+                await ctx.send(f":x: {tag_group.name}'s target changed — run `!make_target` "
+                               "again.")
+            else:
+                await ctx.send(f":x: {self._make_target_refusal(str(e), tag_group) or e}")
+            return
+        self.set_tag_group(ctx, tag_group)
+        self.set_channel_type(ctx, tag_group.type)
+        await self.info(ctx, update=True)
+        kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+        text = f":white_check_mark: {target.name} is now the {kind} of {tag_group.name}."
+        if summary:
+            text += f" {summary}"
+        await ctx.send(text)
+        if sheet_warning is not None:
+            await self._warn_stale_sheets(ctx, sheet_warning)
+
+    async def _make_target_in_group_chat(self, ctx, tag_group, word_type, code):
+        """!make_target in a group's chat channel (no puzzle in context). A plain
+        Group becomes a *word_type* (default Metapuzzle) exactly as
+        !convert_to_metapuzzle does there; a targeted group's kept chat retypes
+        the group on a different type word, else explains where to run it."""
+        if code is not None and code.lower() != (tag_group.group_code or "").lower():
+            await ctx.send(f":x: This is {tag_group.name}'s channel. Run `!make_target` in a "
+                           "puzzle's channel to make that puzzle another group's target.")
+            return
+        if not tag_group.target_puzzle_id:
+            await self._promote_plain_group(ctx, tag_group, word_type or "Metapuzzle")
+            return
+        target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+        if target is None:
+            await ctx.send(f":x: {self._make_target_refusal('target_missing', tag_group)}")
+            return
+        if word_type and word_type != tag_group.type:
+            await self._retype_group_target(ctx, tag_group, target, word_type)
+            return
+        kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+        await ctx.send(
+            f":information_source: This is {tag_group.name}'s general channel; its {kind} is "
+            f"{target.channel_mention or target.name}. Run `!make_target` in a puzzle's "
+            f"channel to make that puzzle the {kind} instead.")
 
     async def _promote_plain_group(self, ctx, tag_group, new_type):
         """Bang twin of the web change_group_type route for a plain Group:
@@ -2738,25 +2833,28 @@ class Puzzles(commands.Cog):
         kind = new_type.lower()
         sheet_warning = None
         summary = None
+
+        async def _promote(fresh):
+            nonlocal summary
+            fresh, summary = await self.service.convert_tag_group_type(
+                ctx.guild, hunt, fresh, new_type)
+            tag_group_out[0] = fresh
+
+        tag_group_out = [tag_group]
         try:
-            for _attempt in range(TYPE_CHANGE_LOCK_TRIES):
-                held = convert_lock_ids(tag_group=tag_group)
-                async with puzzles_lock(held), group_lock(group_id):
-                    tag_group = TagGroupJsonDb.get_by_attr(id=group_id)
-                    if tag_group is None:
-                        await ctx.send(":x: This group no longer exists.")
-                        return
-                    if group_type_done(tag_group, new_type):
-                        await ctx.send(f":x: This group is already a {kind}.")
-                        return
-                    if not convert_lock_ids(tag_group=tag_group) <= held:
-                        continue
-                    tag_group, summary = await self.service.convert_tag_group_type(
-                        ctx.guild, hunt, tag_group, new_type)
-                break
-            else:
+            outcome = await run_group_locked(
+                group_id, _promote, initial=tag_group,
+                done=lambda g: group_type_done(g, new_type))
+            if outcome is GROUP_MISSING:
+                await ctx.send(":x: This group no longer exists.")
+                return
+            if outcome is GROUP_BUSY:
                 await ctx.send(":x: The group kept changing while I waited — try again.")
                 return
+            if outcome is GROUP_DONE:
+                await ctx.send(f":x: This group is already a {kind}.")
+                return
+            tag_group = tag_group_out[0]
         # SheetRefreshError subclasses RuntimeError: the promote is committed,
         # only a sheet is stale, so report success and warn.
         except SheetRefreshError as exc:
@@ -2781,6 +2879,259 @@ class Puzzles(commands.Cog):
         if summary:
             text += f" {summary}"
         await ctx.send(text)
+        if sheet_warning is not None:
+            await self._warn_stale_sheets(ctx, sheet_warning)
+
+    # !make_target's type words (each stored type reads as _GROUP_TARGET_KIND).
+    _MAKE_TARGET_TYPE_WORDS = {"meta": "Metapuzzle", "metapuzzle": "Metapuzzle",
+                               "capstone": "Capstone", "runaround": "Runaround"}
+
+    # Discord rejects a button label longer than this.
+    _BUTTON_LABEL_MAX = 80
+
+    # Names inside a button label are cut to these lengths (the prompt text
+    # above the buttons keeps the full names).
+    _LABEL_PUZZLE_NAME_MAX = 25
+    _LABEL_GROUP_NAME_MAX = 20
+
+    @staticmethod
+    def _short_name(name, limit):
+        """*name* cut to *limit* characters, ending in an ellipsis when cut."""
+        if len(name) <= limit:
+            return name
+        return name[:limit - 1].rstrip() + "…"
+
+    @classmethod
+    def _button_label(cls, text):
+        """*text* cut to Discord's button-label limit, ending in an ellipsis."""
+        if len(text) <= cls._BUTTON_LABEL_MAX:
+            return text
+        return text[:cls._BUTTON_LABEL_MAX - 1].rstrip() + "…"
+
+    def _make_target_refusal(self, code, tag_group, word_type=None):
+        """One plain-English sentence for each make_group_target refusal code.
+        (*word_type* is unused since !make_target retypes the group itself.)"""
+        group = tag_group.name
+        kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+        return {
+            "already_target": f"This puzzle is already the {kind} of {group}.",
+            "not_member": f"This puzzle isn't tagged to {group}.",
+            "target_elsewhere": ("This puzzle is already another group's target, and a puzzle "
+                                 "can only be the target of one group."),
+            "is_mini": "This puzzle is part of a minimeta, so it can't be a group's target.",
+            "is_minimeta": "This puzzle is a minimeta, so it can't be a group's target.",
+            "type_needed": (f"{group} has no target yet, so say which type: `meta`, "
+                            "`capstone` or `runaround`."),
+            "bad_type": "That isn't a target type — use `meta`, `capstone` or `runaround`.",
+            "target_missing": f"{group}'s current target can't be found.",
+        }.get(code)
+
+    @commands.hybrid_command(description="Make this puzzle its group's meta, capstone or runaround")
+    @is_organiser()
+    async def make_target(self, ctx, first: str = "", second: str = ""):
+        """*Make this puzzle the target (meta/capstone/runaround) of a group it's tagged to.*
+
+        Usage: `!make_target [meta|capstone|runaround] [group_code]`
+        Example: `!make_target capstone FINALE`
+        Run in the puzzle's channel. The group is the puzzle's only group; with
+        several, give its code. A plain group becomes a meta unless a type is
+        given; a group that already has a target swaps it out (you choose
+        whether the old one stays in the group, leaves it, or is deleted, which
+        asks again), keeping the type unless one is given. The type word and
+        code can come in either order.
+        In a plain group's chat channel it makes the group a meta (or the type
+        given), like `!convert_to_metapuzzle` there. In the target's own channel,
+        or a group's general channel, a different type word retypes the group
+        (e.g. `!make_target capstone`). Organisers/admins only."""
+        usage = "Usage: `!make_target [meta|capstone|runaround] [group_code]`"
+        word_type = None
+        code = None
+        for token in (t.strip() for t in (first, second) if t and t.strip()):
+            mapped = self._MAKE_TARGET_TYPE_WORDS.get(token.lower())
+            if mapped is not None and word_type is None:
+                word_type = mapped
+            elif mapped is None and code is None:
+                code = token
+            else:
+                await ctx.send(f":x: Give at most one type and one group code. {usage}")
+                return
+        if (puzzle := self.get_puzzle(ctx)) is None:
+            # A group's chat channel: promote a plain Group, or (a targeted
+            # group's kept chat) retype it or say where to run this.
+            if (tag_group := self.get_tag_group(ctx)) is not None:
+                await self._make_target_in_group_chat(ctx, tag_group, word_type, code)
+                return
+            await ctx.send(":x: This doesn't appear to be a puzzle.")
+            return
+
+        # The puzzle's host groups; a group it already targets is not a candidate.
+        hosts = [g for gid in (puzzle.tags or [])
+                 if (g := TagGroupJsonDb.get_by_attr(id=gid)) is not None]
+        owned = [g for g in hosts if g.target_puzzle_id == puzzle.id]
+        candidates = [g for g in hosts if g.target_puzzle_id != puzzle.id]
+        # The target's own channel: the group it targets, unless a code names
+        # another (that is then refused as target_elsewhere). A different type
+        # word retypes the group; otherwise it already is the target.
+        mine = [g for g in owned
+                if code is None or (g.group_code or "").lower() == code.lower()]
+        if mine:
+            own = mine[0]
+            if word_type and word_type != own.type:
+                await self._retype_group_target(ctx, own, puzzle, word_type)
+                return
+            await ctx.send(f":x: {self._make_target_refusal('already_target', own)}")
+            return
+        if code is not None:
+            want = code.lower()
+            matched = [g for g in candidates if (g.group_code or "").lower() == want]
+            if not matched:
+                await ctx.send(f":x: This puzzle isn't tagged to a group with the code {code}.")
+                return
+            tag_group = matched[0]
+        elif len(candidates) == 1:
+            tag_group = candidates[0]
+        elif not candidates:
+            await ctx.send(":x: This puzzle isn't tagged to any group it could be the target of.")
+            return
+        else:
+            listing = ", ".join(f"{g.name} ({g.group_code})" for g in candidates)
+            await ctx.send(f":x: This puzzle is in several groups — give the code of one: "
+                           f"{listing}. {usage}")
+            return
+
+        # Refuse BEFORE any prompt: a minimeta, a mini or another group's target
+        # must not be offered the keep/remove/delete choice first. Reads only;
+        # the service re-runs the same check under the locks.
+        try:
+            self.service.check_group_target(
+                tag_group, puzzle, old_target="keep",
+                new_type=word_type or (None if tag_group.target_puzzle_id else "Metapuzzle"))
+        except RuntimeError as e:
+            message = self._make_target_refusal(str(e), tag_group, word_type) or str(e)
+            await ctx.send(f":x: {message}")
+            return
+
+        # Swap: ask about the old target BEFORE taking any lock.
+        chosen_old_id = tag_group.target_puzzle_id or 0
+        old_target = "keep"
+        if chosen_old_id:
+            old = PuzzleJsonDb.get_by_attr(id=chosen_old_id)
+            if old is not None:
+                final_type = word_type or tag_group.type
+                old_short = self._short_name(old.name, self._LABEL_PUZZLE_NAME_MAX)
+                group_short = self._short_name(tag_group.name, self._LABEL_GROUP_NAME_MAX)
+                view = ChoiceView(ctx.author.id, [
+                    ("keep", self._button_label(f"Keep {old_short} in {group_short}"),
+                     discord.ButtonStyle.primary),
+                    ("remove", self._button_label(f"Remove {old_short} from {group_short}"),
+                     discord.ButtonStyle.danger),
+                    ("delete", self._button_label(f"Delete {old_short}"),
+                     discord.ButtonStyle.danger),
+                    ("cancel", "Cancel", discord.ButtonStyle.secondary),
+                ])
+                # A swap keeps the other puzzles' tags; only a type change in
+                # the same action resets them to the new type's default.
+                if final_type != tag_group.type:
+                    tag_note = (f"Changing it to a {_GROUP_TARGET_KIND.get(final_type, 'target')} "
+                                f"also resets every puzzle in {tag_group.name} to the "
+                                f"{TYPE_DEFAULTS[final_type]['default_edge']} tag (the default "
+                                f"for a {_GROUP_TARGET_KIND.get(final_type, 'target')}).")
+                else:
+                    tag_note = f"The other puzzles in {tag_group.name} keep their tags."
+                view.message = await ctx.send(
+                    f"{old.name} is currently the {_GROUP_TARGET_KIND.get(tag_group.type, 'target')} "
+                    f"of {tag_group.name}. Make {puzzle.name} the target instead — and what "
+                    f"happens to {old.name}? {tag_note}",
+                    view=view,
+                )
+                await view.wait()
+                if view.value not in ("keep", "remove", "delete"):
+                    await ctx.send(":x: Cancelled — nothing changed.")
+                    return
+                if view.value == "delete":
+                    # The one irreversible choice: a second, explicit gate,
+                    # still before any lock is taken.
+                    confirm = ConfirmView(ctx.author.id, confirm_label=self._button_label(
+                        f"Delete {old_short}"))
+                    confirm.message = await ctx.send(
+                        f"This deletes {old.name}: its channel (and chat history), its sheet, "
+                        "and its record. This can't be undone.", view=confirm)
+                    await confirm.wait()
+                    if not confirm.value:
+                        await ctx.send(":x: Cancelled — nothing changed.")
+                        return
+                old_target = view.value
+
+        hunt = self.get_hunt(ctx)
+        group_id = tag_group.id
+        puzzle_id = puzzle.id
+
+        async def _make(fresh):
+            current = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+            if current is None:
+                return "puzzle_missing"
+            # The target moved on while the user was choosing: a stale choice
+            # must not swap out a puzzle they were never asked about. (A target
+            # that went away just makes this a promote, which needs no choice;
+            # one that became this puzzle reaches the service's already_target.)
+            if fresh.target_puzzle_id and fresh.target_puzzle_id not in (chosen_old_id,
+                                                                         puzzle_id):
+                return "target_changed"
+            new_type = word_type or (None if fresh.target_puzzle_id else "Metapuzzle")
+            out, text, deletion = await self.service.make_group_target(
+                ctx.guild, hunt, fresh, current, new_type=new_type, old_target=old_target)
+            return out, current, text, deletion
+
+        sheet_warning = None
+        summary = ""
+        deletion = None   # the old target's delete outcome ("delete" only)
+        try:
+            outcome = await run_group_locked(group_id, _make, extra_ids=frozenset({puzzle_id}),
+                                             initial=tag_group)
+        # SheetRefreshError subclasses RuntimeError: the change is committed,
+        # only a sheet is stale, so report success and warn.
+        except SheetRefreshError as exc:
+            sheet_warning = exc
+            deletion = exc.old_target_deletion
+            tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
+            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id) or puzzle
+        except RuntimeError as e:
+            message = self._make_target_refusal(str(e), tag_group, word_type) or str(e)
+            await ctx.send(f":x: {message}")
+            return
+        else:
+            if outcome is GROUP_MISSING:
+                await ctx.send(":x: This group no longer exists.")
+                return
+            if outcome is GROUP_BUSY:
+                await ctx.send(":x: The group kept changing while I waited — try again.")
+                return
+            if outcome == "puzzle_missing":
+                await ctx.send(":x: This puzzle no longer exists.")
+                return
+            if outcome == "target_changed":
+                await ctx.send(f":x: {tag_group.name}'s target changed while you were "
+                               "choosing — run `!make_target` again.")
+                return
+            assert isinstance(outcome, tuple)
+            tag_group, puzzle, summary, deletion = outcome
+
+        self.set_tag_group(ctx, tag_group)
+        self.set_puzzle(ctx, puzzle)
+        self.set_channel_type(ctx, tag_group.type)
+        # This channel is now the target's: its pin becomes the target welcome.
+        await self.info(ctx, update=True)
+        kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+        text = f":white_check_mark: {puzzle.name} is now the {kind} of {tag_group.name}."
+        # The service reports the delete only when it ran (a target that went
+        # away while the user was choosing makes this a promote).
+        if deletion is not None and deletion.deleted:
+            text += f" {deletion.note}"
+        if summary:
+            text += f" {summary}"
+        await ctx.send(text)
+        if deletion is not None and not deletion.deleted:
+            await ctx.send(f":warning: {deletion.note}")
         if sheet_warning is not None:
             await self._warn_stale_sheets(ctx, sheet_warning)
 
@@ -3832,9 +4183,16 @@ class Puzzles(commands.Cog):
         embed = discord.Embed(
             description=f"""Welcome to the round channel for {tag_group.name}!"""
         )
+        overview = "This channel is for general discussion of the round."
+        if tag_group.target_puzzle_id:
+            # A targeted group that kept its chat: point at the target.
+            target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+            kind = _GROUP_TARGET_KIND.get(tag_group.type)
+            if target is not None and kind is not None and target.channel_mention:
+                overview += f" Its {kind} is {target.channel_mention}."
         embed.add_field(
             name="Overview",
-            value="This channel is for general discussion of the round.",
+            value=overview,
             inline=False,
         )
         embed.add_field(
@@ -3922,9 +4280,10 @@ class Puzzles(commands.Cog):
         ch_type = self.get_channel_type(ctx)
         if ch_type == "Hunt":
             await self.send_initial_hunt_channel_messages(ctx, ctx.channel, update=update)
-        elif ch_type in ("Metapuzzle", "Capstone", "Runaround"):
+        elif ch_type in ("Metapuzzle", "Capstone", "Runaround") and self.get_puzzle(ctx) is not None:
             await self.send_initial_metapuzzle_channel_messages(ctx, ctx.channel, update=update)
-        elif ch_type == "Group":
+        elif ch_type in GROUP_TYPES:
+            # A plain Group's chat, or a targeted group's kept general chat.
             await self.send_initial_group_channel_messages(ctx, ctx.channel, update=update)
         elif ch_type == "Puzzle":
             await self.send_initial_puzzle_channel_messages(ctx, ctx.channel, update=update)
@@ -5168,14 +5527,57 @@ class Puzzles(commands.Cog):
                 + ". They may already be gone or were rate-limited — re-run to finish."
             )
 
+    @staticmethod
+    def _delete_round_text(tag_group, members, *, keep):
+        """Exactly what deleting *tag_group* does, with names and counts
+        (user, 2026-11-29: "keep the puzzles" read as keeping every puzzle).
+        Mirrors service.delete_round: keeping the puzzles still deletes the
+        group's own target and its general chat; a full delete keeps shared
+        feeders and other groups' targets. Kept channels move to another group
+        they are in, else the hunt's general category."""
+        def count(n):
+            return f"{n} puzzle{'' if n == 1 else 's'}"
+
+        target = next((p for p in members
+                       if tag_group.target_puzzle_id and p.id == tag_group.target_puzzle_id), None)
+        noun = "round" if target is not None else "group"
+        moved = (f"moved to another {noun} they're in, or else the hunt's general category")
+        if keep:
+            if target is not None:
+                kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+                others = len(members) - 1
+                return (f"Delete {noun} **{tag_group.name}**? Its {kind} **{target.name}** "
+                        f"(channel, chat history and sheet) and its general chat channel, if it "
+                        f"has one, are deleted; the other {count(others)} "
+                        f"{'is' if others == 1 else 'are'} kept and {moved}.")
+            return (f"Delete {noun} **{tag_group.name}**? Its general chat channel is deleted; "
+                    f"its {count(len(members))} {'is' if len(members) == 1 else 'are'} kept "
+                    f"and {moved}.")
+        deleted = [p for p in members
+                   if p.id == tag_group.target_puzzle_id
+                   or (not p.is_target and set(p.tags) <= {tag_group.id})]
+        kept = len(members) - len(deleted)
+        text = (f"Delete {noun} **{tag_group.name}** and {count(len(deleted))}: their channels "
+                f"(with chat history) and sheets, and the {noun}'s general chat channel if it "
+                f"has one?")
+        if kept:
+            text += (f" {count(kept)} shared with another {noun}, or another {noun}'s target, "
+                     f"{'is' if kept == 1 else 'are'} kept and {moved}.")
+        return text
+
     @commands.command(aliases=['delete_metapuzzle','delete_group'])
     @is_organiser()
-    async def delete_round(self, ctx):
-        """*Permanently delete this round/group: all its puzzles, channels and sheets (asks to confirm).*
+    async def delete_round(self, ctx, mode: str = ""):
+        """*Delete this round/group, keeping its puzzles or deleting them too (asks first).*
 
-        Usage: `!delete_round`
-        Example: `!delete_round`
-        Run in the round/group's main channel. Organisers/admins only. Not recoverable.
+        Usage: `!delete_round [keep|all]`
+        Example: `!delete_round keep`
+        Run in the round/group's main channel. `keep` deletes only the round's
+        own meta (channel, chat history and sheet) and its general chat, and
+        moves its other puzzles to another round they're in or the hunt's
+        general category. `all` deletes its puzzles too (shared feeders and
+        other rounds' targets are kept). With neither, it asks which.
+        Organisers/admins only. Not recoverable.
         Aliases: `!delete_metapuzzle`, `!delete_group`."""
         if self.get_channel_type(ctx) not in GROUP_TYPES:
             await ctx.send(":x: This command must be done from the main group channel")
@@ -5183,13 +5585,50 @@ class Puzzles(commands.Cog):
 
         tag_group = self.get_tag_group(ctx)
         assert tag_group is not None  # group channel checked above
-        n = len(PuzzleJsonDb.get_all_from_tag_group(tag_group.id))
-        # Confirm BEFORE locking: holding every member's lock across the human
-        # click blocks all solves/retags in the round for the confirm window. The
-        # id set is re-read after confirming so it reflects the state we lock.
-        if not await self._confirm_destructive(ctx, f"Delete round **{tag_group.name}** and its {n} puzzle(s), channels and sheets? "
-                f"Feeders shared with another round, and any puzzle that is another round's "
-                f"target, are kept and moved to the hunt's general category."):
+        mode = (mode or "").strip().lower()
+        if mode not in ("", "keep", "all"):
+            await ctx.send(":x: Usage: `!delete_round [keep|all]` — `keep` keeps the puzzles, "
+                           "`all` deletes them too.")
+            return
+        members = PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
+        keep_text = self._delete_round_text(tag_group, members, keep=True)
+        all_text = self._delete_round_text(tag_group, members, keep=False)
+        # Ask and confirm BEFORE locking: holding every member's lock across the
+        # human click blocks all solves/retags in the round for the confirm
+        # window. The id set is re-read after confirming so it reflects the
+        # state we lock.
+        chosen = False
+        # Nothing but (at most) the group's own target: keeping and deleting the
+        # puzzles do the same thing, so skip the choice and just confirm.
+        if not mode and not any(p.id != tag_group.target_puzzle_id for p in members):
+            mode = "all"
+        if not mode:
+            view = ChoiceView(ctx.author.id, [
+                ("keep", "Keep the puzzles", discord.ButtonStyle.primary),
+                ("all", "Delete everything", discord.ButtonStyle.danger),
+                ("cancel", "Cancel", discord.ButtonStyle.secondary),
+            ])
+            view.message = await ctx.send(
+                f"How should I delete **{tag_group.name}**?\n"
+                f"• **Keep the puzzles:** {keep_text}\n"
+                f"• **Delete everything:** {all_text}",
+                view=view)
+            await view.wait()
+            if view.value not in ("keep", "all"):
+                await ctx.send(":x: Cancelled — nothing was deleted.")
+                return
+            mode = view.value
+            chosen = True
+        keep_puzzles = mode == "keep"
+        if keep_puzzles:
+            # Choosing "Keep the puzzles" on the prompt above (which named what
+            # goes) is the confirmation; typed `keep` still asks once.
+            if not chosen and not await self._confirm_destructive(
+                    ctx, keep_text, sheets_deleted=bool(tag_group.target_puzzle_id),
+                    title="⚠️ Confirm deletion",
+                    timeout_msg=":hourglass: Confirmation timed out — nothing was deleted."):
+                return
+        elif not await self._confirm_destructive(ctx, all_text):
             return
         member_puzzle_ids = [p.id for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)]
         async with puzzles_lock(member_puzzle_ids):
@@ -5197,16 +5636,17 @@ class Puzzles(commands.Cog):
             assert hunt is not None  # group channels always resolve their hunt
             hunt_general_channel = self.bot.get_channel(hunt.channel_id)
 
-            # keep_puzzles=False pinned explicitly: the service default flipped to True
-            # (keep member puzzles) for the web dashboard's scoped-delete option, but the
-            # bang command's confirm text above still promises "and its {n} puzzle(s)".
             failed = await self.service.delete_round(
-                ctx.guild, hunt, tag_group, keep_puzzles=False)
+                ctx.guild, hunt, tag_group, keep_puzzles=keep_puzzles)
 
-            await hunt_general_channel.send(
-                f":white_check_mark: Round {tag_group.name} successfully deleted, with its "
-                f"puzzles' channels and sheets. Any shared feeders were kept in the general "
-                f"category.")
+            if keep_puzzles:
+                await hunt_general_channel.send(
+                    f":white_check_mark: {tag_group.name} deleted. Its puzzles were kept and "
+                    f"moved to another round they're in, or this hunt's general category.")
+            else:
+                await hunt_general_channel.send(
+                    f":white_check_mark: Round {tag_group.name} successfully deleted, with its "
+                    f"puzzles' channels and sheets. Any shared feeders were kept.")
             await self._warn_failed_channels(hunt_general_channel, failed)
         self.set_puzzle(ctx, None)
         self.set_tag_group(ctx, None)

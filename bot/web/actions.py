@@ -40,8 +40,9 @@ from bot.core.sheet_location import (additional_sheet_location, hunt_sheet_locat
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
 from bot.web import team_access
 from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids,
-                            group_lock, group_type_done, hunt_create_lock,
-                            hunt_sheet_lock, TYPE_CHANGE_LOCK_TRIES)
+                            group_type_done, hunt_create_lock,
+                            hunt_sheet_lock, run_group_locked,
+                            GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.answers import AnswerCountShort, answer_count, would_reopen_on_remove
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.media_ingest import ingest_image_bytes
@@ -2086,32 +2087,28 @@ async def change_group_type(tag_group_id):
 
     warning = None
     summary = None  # stays None if convert_tag_group_type raises SheetRefreshError
+
+    async def _convert(fresh):
+        # Runs under the group's locks on the re-read group: a second click on
+        # "Metapuzzle" must see what the first left, not promote from a stale copy.
+        nonlocal summary
+        _group, summary = await cog.service.convert_tag_group_type(
+            guild, hunt_obj, fresh, new_type)
+
     try:
         # Target + every member, in ONE sorted acquisition (H5), matching the
         # puzzle-keyed convert routes and the delete/archive edges.
         # convert_tag_group_type -> convert_to_type -> bulk_re_edge mutates every
-        # member and now takes no lock of its own, so this is the only acquisition.
-        for _attempt in range(TYPE_CHANGE_LOCK_TRIES):
-            held = convert_lock_ids(tag_group=tag_group)
-            async with puzzles_lock(held), group_lock(tag_group_id):
-                # Re-read under the locks: a request that waited must act on what
-                # the previous one left (a second click on "Metapuzzle" would
-                # otherwise promote again from its stale copy and make a 2nd meta).
-                tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
-                if tag_group is None:
-                    return jsonify({"error": "round_not_found"}), 404
-                if group_type_done(tag_group, new_type):
-                    return jsonify({"ok": True, "summary": f"no change (already {new_type})"})
-                # The group gained a meta or a member while this waited: those
-                # aren't held. Let go and take the whole set again (never a
-                # second acquisition on top of this one, H5).
-                if not convert_lock_ids(tag_group=tag_group) <= held:
-                    continue
-                _group, summary = await cog.service.convert_tag_group_type(
-                    guild, hunt_obj, tag_group, new_type)
-            break
-        else:
+        # member and takes no lock of its own, so this is the only acquisition.
+        outcome = await run_group_locked(
+            tag_group_id, _convert, initial=tag_group,
+            done=lambda g: group_type_done(g, new_type))
+        if outcome is GROUP_MISSING:
+            return jsonify({"error": "round_not_found"}), 404
+        if outcome is GROUP_BUSY:
             return jsonify({"error": "group_busy"}), 409
+        if outcome is GROUP_DONE:
+            return jsonify({"ok": True, "summary": f"no change (already {new_type})"})
     # SheetRefreshError subclasses RuntimeError, so it must be caught first —
     # otherwise a stale-sheet warning would be misreported as a 400 error.
     except SheetRefreshError as exc:
@@ -2135,6 +2132,107 @@ async def change_group_type(tag_group_id):
     resp: dict[str, Any] = {"ok": True, "summary": summary}
     if warning:
         resp["sheet_warning"] = warning
+    return jsonify(resp)
+
+
+@actions_bp.route("/tag_groups/<int:tag_group_id>/make-target", methods=["POST"])
+@login_required
+async def make_group_target(tag_group_id):
+    """Make a member puzzle its group's target (dashboard twin of !make_target).
+    Organiser-gated. Body {"puzzle_id": int, "type"?: label, "old_target"?:
+    "keep"|"remove"|"delete", "expected_target_id"?: int|null}: a bare Group
+    needs "type"; a group that already has a target swaps it out, and
+    "old_target" says whether the old target stays a member, leaves the group,
+    or is deleted (channel, sheet and record; the modal confirms it).
+    "expected_target_id" is the target the modal showed (null: none); when sent
+    and the group's target has since changed, the choice is stale and nothing is
+    done (409 target_changed). When the delete ran, the reply carries "deleted"
+    (bool) and "delete_note" (the sentence to show; a failure says how to
+    retry)."""
+    from bot.core.puzzle_service import GROUP_TYPE_INPUT_ALIASES
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(
+        _visible_hunt_for_tag_group(tag_group_id), tier="organiser")
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    body = await request.get_json(silent=True) or {}
+    puzzle_id = body.get("puzzle_id")
+    if not isinstance(puzzle_id, int) or isinstance(puzzle_id, bool):
+        return jsonify({"error": "invalid_puzzle_id"}), 400
+    old_target = body.get("old_target", "keep")
+    if old_target not in ("keep", "remove", "delete"):
+        return jsonify({"error": "invalid_old_target"}), 400
+    raw_type = body.get("type")
+    new_type = GROUP_TYPE_INPUT_ALIASES.get(raw_type, raw_type) if raw_type else None
+    check_target = "expected_target_id" in body
+    expected_target_id = body.get("expected_target_id")
+    if expected_target_id is not None and (
+            not isinstance(expected_target_id, int) or isinstance(expected_target_id, bool)):
+        return jsonify({"error": "invalid_expected_target_id"}), 400
+
+    from bot.store import PuzzleJsonDb, TagGroupJsonDb
+    tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+    if tag_group is None:
+        return jsonify({"error": "round_not_found"}), 404
+
+    warning = None
+    summary = None  # stays None if make_group_target raises SheetRefreshError
+    deletion = None  # the old target's delete outcome ("delete" only)
+
+    async def _make(fresh):
+        # Under the group's locks, on the re-read group AND a re-read puzzle: a
+        # second click must see what the first left (-> already_target), not
+        # promote from a stale copy.
+        nonlocal summary, deletion
+        # The target moved on while the user was choosing (the bang twin's
+        # guard): a stale choice must not swap out a puzzle they never saw.
+        if check_target and (fresh.target_puzzle_id or 0) != (expected_target_id or 0):
+            return "target_changed"
+        current = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+        if current is None:
+            return "puzzle_missing"
+        _group, summary, deletion = await cog.service.make_group_target(
+            guild, hunt_obj, fresh, current, new_type=new_type, old_target=old_target)
+        return "ok"
+
+    try:
+        outcome = await run_group_locked(
+            tag_group_id, _make, extra_ids=frozenset({puzzle_id}), initial=tag_group)
+        if outcome is GROUP_MISSING:
+            return jsonify({"error": "round_not_found"}), 404
+        if outcome is GROUP_BUSY:
+            return jsonify({"error": "group_busy"}), 409
+        if outcome == "puzzle_missing":
+            return jsonify({"error": "puzzle_not_found"}), 404
+        if outcome == "target_changed":
+            return jsonify({"error": "target_changed"}), 409
+    # SheetRefreshError subclasses RuntimeError, so it must be caught first: the
+    # change is committed, only a sheet is stale.
+    except SheetRefreshError as exc:
+        warning = str(exc)
+        deletion = exc.old_target_deletion
+    except RuntimeError as exc:
+        return jsonify({"error": _error_slug(exc)}), 400
+    except (discord.RateLimited, discord.HTTPException) as exc:
+        return _discord_error_response(exc)
+    except HttpError:
+        logger.exception("make_group_target: sheet update failed for group %s",
+                         tag_group_id)
+        warning = "A sheet update failed; the change is saved. Use Rebuild to retry."
+
+    asyncio.create_task(cog.service.refresh_unassigned_safe(hunt_obj))
+    await _audit("make_group_target", hunt_uid=ctx["hunt"]["uid"],
+                 detail=f"tag_group_id={tag_group_id} puzzle_id={puzzle_id} "
+                        f"old_target={old_target}")
+    resp: dict[str, Any] = {"ok": True, "summary": summary}
+    if warning:
+        resp["sheet_warning"] = warning
+    # Only when the delete ran: whether the old target really went, and the
+    # sentence to show (a failure says how to retry).
+    if deletion is not None:
+        resp["deleted"] = deletion.deleted
+        resp["delete_note"] = deletion.note
     return jsonify(resp)
 
 

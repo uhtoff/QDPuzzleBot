@@ -62,6 +62,16 @@ def _new_edge_passed(mock):
     return call.args[1]
 
 
+def _bot_made_names(mpdb, *puzzles):
+    """Fake check_duplicates_in_hunt over *puzzles*, case-insensitively like
+    the puzzles.name collation, so _target_is_bot_made sees whether the target
+    is the only puzzle named like its group."""
+    def dupes(name, hunt_id, exclude_puzzle_id=None):
+        return any((p.name or "").casefold() == (name or "").casefold()
+                   and p.id != exclude_puzzle_id for p in puzzles)
+    mpdb.check_duplicates_in_hunt.side_effect = dupes
+
+
 async def _run_convert(cog, puzzle, new_type, existing_group=None, summary="flipped 0 → x"):
     """Drive convert_to_type with the DBs patched and the edge/source-mode
     side-effects stubbed. ``existing_group=None`` exercises the promote-in-place
@@ -228,7 +238,8 @@ class TestConvertToGroupTeardown:
         return _make_cog_convert()
 
     async def _run(self, cog, gsheet=None):
-        puz = make_puzzle(id=7, is_target=True, channel_id=555)
+        # The bot-made meta of `!r Alpha`: named like its round, no kept chat.
+        puz = make_puzzle(id=7, name="Alpha", is_target=True, channel_id=555)
         group = make_round(id=42, name="Alpha", target_puzzle_id=7, category_id=999)
         group.type = "Metapuzzle"
         cog.service.set_source_mode = AsyncMock()
@@ -242,6 +253,10 @@ class TestConvertToGroupTeardown:
             cog.bot.get_cog.return_value = gsheet
         hunt = make_hunt()
         guild = MagicMock()
+        # No Discord category for the group, so no kept chat: the delete-and-
+        # repurpose teardown branch. (A bare MagicMock's categories is async-
+        # iterable, so the real lookup would return a coroutine.)
+        guild.categories = []
         channel = MagicMock(); channel.id = 555
         guild.get_channel.return_value = channel
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
@@ -251,6 +266,7 @@ class TestConvertToGroupTeardown:
             mrdb.commit.side_effect = lambda r: None
             mrdb.get_by_attr.return_value = group
             mhdb.get_by_attr.return_value = hunt
+            _bot_made_names(mpdb, puz)
             await cog.service.convert_to_type(guild, hunt, puz, "Group")
         return puz, group, mpdb, guild
 
@@ -292,6 +308,111 @@ class TestConvertToGroupTeardown:
             await cog.service.convert_to_type(None, make_hunt(), puz, "Capstone")
         mpdb.delete.assert_not_called()
         assert group.target_puzzle_id == 7
+
+
+class TestTeardownWithKeptChat:
+    """A Group convert on a group whose target is NOT its chat (the target was
+    adopted from a member and the group kept its general chat): the old target
+    is a real puzzle with solver history, so it is demoted to a plain 'none'
+    member, never deleted, and its channel is never renamed."""
+
+    @pytest.fixture
+    def cog(self):
+        return _make_cog_convert()
+
+    async def _run(self, cog, gsheet=None, real_tab_demote=False, raises=None):
+        puz = make_puzzle(id=7, is_target=True, channel_id=555, tags=[42, 8])
+        puz.google_page_id = 1234
+        puz.add_edge(42, "target")
+        puz.add_edge(8, "feeds")
+        group = make_round(id=42, name="Alpha", target_puzzle_id=7, category_id=999)
+        group.type = "Metapuzzle"
+        cog.service.set_source_mode = AsyncMock()
+        cog.service.bulk_re_edge = AsyncMock(return_value="flipped 2 feeds → none")
+        cog.service.notifier = MagicMock()
+        cog.service.notifier.board_changed = AsyncMock()
+        cog.service.notifier.refresh_info = AsyncMock()
+        cog.service.notifier.refresh_group_info = AsyncMock()
+        cog.service.safe_rename = AsyncMock(return_value=True)
+        cog.service._refresh_host_target_glyphs = AsyncMock()
+        cog.service._refresh_channel_glyph = AsyncMock()
+        seen = {}
+        committed_targets = []  # group.target_puzzle_id at each group commit
+        seen["committed_targets"] = committed_targets
+
+        async def _demote(hunt, p):
+            # DB-first: the group's target is cleared and committed before any
+            # Sheets step runs.
+            seen["committed_targets_at_demote"] = list(committed_targets)
+        if not real_tab_demote:
+            cog.service._demote_tab_if_promoted = AsyncMock(side_effect=_demote)
+        if gsheet is not None:
+            cog.bot.get_cog.return_value = gsheet
+        hunt = make_hunt()
+        guild = MagicMock()
+        chat = MagicMock(); chat.id = 321
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
+             patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
+             patch("bot.core.puzzle_service.HuntJsonDb") as mhdb, \
+             patch("bot.core.puzzle_service.category_layout") as mcl:
+            mpdb.commit.side_effect = lambda p: None
+            mrdb.commit.side_effect = lambda r: committed_targets.append(r.target_puzzle_id)
+            mrdb.get_by_attr.return_value = group
+            mhdb.get_by_attr.return_value = hunt
+            mcl.group_chat_channel.return_value = chat
+            if raises is None:
+                await cog.service.convert_to_type(guild, hunt, puz, "Group")
+            else:
+                with pytest.raises(raises):
+                    await cog.service.convert_to_type(guild, hunt, puz, "Group")
+        return puz, group, mpdb, mcl, guild, seen
+
+    @pytest.mark.asyncio
+    async def test_tab_demote_failure_still_refreshes_group_pin_and_saves(self, cog):
+        """The tab demote is the only Sheets step. If it raises, the kept chat's
+        group welcome has already been refreshed and the DB state is saved."""
+        gsheet = MagicMock()
+        gsheet.delete_puzzle_spreadsheet = AsyncMock()
+        gsheet.demote_tab_to_puzzle = AsyncMock(side_effect=RuntimeError("sheets down"))
+        cog.service._has_contribution_table = AsyncMock(return_value=True)
+        puz, group, mpdb, _mcl, _guild, seen = await self._run(
+            cog, gsheet=gsheet, real_tab_demote=True, raises=RuntimeError)
+        gsheet.demote_tab_to_puzzle.assert_awaited_once()
+        cog.service.notifier.refresh_group_info.assert_awaited_once()
+        assert seen["committed_targets"][-1] == 0  # the cleared target was saved
+        assert puz.is_target is False
+        mpdb.commit.assert_any_call(puz)
+        gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
+        mpdb.delete.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_teardown_with_kept_chat_demotes_not_deletes(self, cog):
+        gsheet = MagicMock(); gsheet.delete_puzzle_spreadsheet = AsyncMock()
+        puz, group, mpdb, mcl, guild, _seen = await self._run(cog, gsheet=gsheet)
+        gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
+        mpdb.delete.assert_not_called()
+        cog.service.safe_rename.assert_not_awaited()
+        assert puz.is_target is False
+        mpdb.tag_puzzle_with_edge.assert_any_call(7, 42, "none")
+        mpdb.delete_tag_edge.assert_called_once_with(7, 42, "target")
+        assert puz.edges_for(42) == {"none"}
+        assert group.target_puzzle_id == 0
+        # The lookup excluded the target's own channel.
+        mcl.group_chat_channel.assert_called_once_with(guild, group, 555)
+
+    @pytest.mark.asyncio
+    async def test_kept_chat_demote_is_db_first_and_refreshes_welcomes(self, cog):
+        puz, group, _mpdb, _mcl, guild, seen = await self._run(cog)
+        # The cleared target (0) was committed before the Sheets demote ran.
+        assert seen["committed_targets_at_demote"][-1] == 0
+        cog.service._demote_tab_if_promoted.assert_awaited_once()
+        cog.service.notifier.refresh_group_info.assert_awaited_once()
+        # The old target still exists, so its own pin is re-rendered.
+        assert any(c.args[2] is puz for c in cog.service.notifier.refresh_info.await_args_list)
+        # Its other host (group 8) lost a sub-target: re-glyphed, this group not.
+        host_ids = [gid for c in cog.service._refresh_host_target_glyphs.await_args_list
+                    for gid in c.args[2]]
+        assert 8 in host_ids and 42 not in host_ids
 
 
 class TestConvertTagGroupType:
@@ -561,7 +682,7 @@ class TestTeardownGroupTargetRefreshesOtherGroups:
         hunt = make_hunt()
         group = make_round(id=10, name="Inner")
         group.target_puzzle_id = 1
-        target = make_puzzle(id=1, name="Inner Meta")
+        target = make_puzzle(id=1, name="Inner")   # bot-made: named like its round
         # The target feeds its own group (10) AND an outer metameta (20).
         target.tags = [10, 20]
 
@@ -576,7 +697,12 @@ class TestTeardownGroupTargetRefreshesOtherGroups:
              patch.object(svc, "_gsheet_cog", return_value=None):
             rdb.get_by_attr.side_effect = lambda **kw: (
                 outer if kw.get("id") == 20 else group if kw.get("id") == 10 else None)
-            await svc._teardown_group_target(None, hunt, group, target)
+            _bot_made_names(pdb, target)
+            # A guild with no category for the group: no kept chat. (With no
+            # guild at all the teardown cannot tell, so it demotes.)
+            guild = MagicMock()
+            guild.categories = []
+            await svc._teardown_group_target(guild, hunt, group, target)
             pdb.delete.assert_called_once_with(1)
 
         svc.refresh_targets.assert_awaited_once()
@@ -604,7 +730,7 @@ class TestConvertSurvivesEdgeFlipSheetFailure:
     async def _run_group_teardown(self, cog):
         from googleapiclient.errors import HttpError
 
-        puz = make_puzzle(id=7, is_target=True, channel_id=555)
+        puz = make_puzzle(id=7, name="Alpha", is_target=True, channel_id=555)
         group = make_round(id=42, name="Alpha", target_puzzle_id=7, category_id=999)
         group.type = "Metapuzzle"
         # The real bulk_re_edge runs; only the sheet render fails.
@@ -618,6 +744,10 @@ class TestConvertSurvivesEdgeFlipSheetFailure:
         cog.service.safe_rename = AsyncMock(return_value=True)
         hunt = make_hunt()
         guild = MagicMock()
+        # No Discord category for the group, so no kept chat: the delete-and-
+        # repurpose teardown branch. (A bare MagicMock's categories is async-
+        # iterable, so the real lookup would return a coroutine.)
+        guild.categories = []
         channel = MagicMock(); channel.id = 555
         guild.get_channel.return_value = channel
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
@@ -632,6 +762,7 @@ class TestConvertSurvivesEdgeFlipSheetFailure:
             mrdb.commit.side_effect = lambda r: None
             mrdb.get_by_attr.return_value = group
             mhdb.get_by_attr.return_value = hunt
+            _bot_made_names(mpdb, puz, member)
             await cog.service.convert_to_type(guild, hunt, puz, "Group")
         return puz, group, mpdb
 
@@ -760,7 +891,7 @@ class TestConvertRefreshesPinAndHostGlyphs:
         """Converting a meta to a bare Group deletes its target puzzle: the host
         stops being a metameta (re-glyph it), but there is no puzzle left to
         re-render a pinned welcome for."""
-        puz = make_puzzle(id=7, is_target=True, channel_id=555, tags=[10, 42])
+        puz = make_puzzle(id=7, name="Alpha", is_target=True, channel_id=555, tags=[10, 42])
         own = make_round(id=42, name="Alpha", target_puzzle_id=7, category_id=999)
         own.type = "Metapuzzle"
         host = make_round(id=10, name="Round One", target_puzzle_id=99, category_id=888)
@@ -770,6 +901,10 @@ class TestConvertRefreshesPinAndHostGlyphs:
         cog.service.safe_rename = AsyncMock(return_value=True)
         hunt = make_hunt()
         guild = MagicMock()
+        # No Discord category for the group, so no kept chat: the delete-and-
+        # repurpose teardown branch. (A bare MagicMock's categories is async-
+        # iterable, so the real lookup would return a coroutine.)
+        guild.categories = []
         channel = MagicMock(); channel.id = 555
         guild.get_channel.return_value = channel
         tg_by_attr, pz_by_attr = self._dbs(host, host_target, own_group=own)
@@ -781,6 +916,7 @@ class TestConvertRefreshesPinAndHostGlyphs:
             mrdb.commit.side_effect = lambda r: None
             mrdb.get_by_attr.side_effect = tg_by_attr
             mhdb.get_by_attr.return_value = hunt
+            _bot_made_names(mpdb, puz, host_target)
             await cog.service.convert_to_type(guild, hunt, puz, "Group")
         cog.service.notifier.refresh_info.assert_not_awaited()
         reglyphed = [c.args[2] for c in cog.service._refresh_channel_glyph.await_args_list]
@@ -819,7 +955,7 @@ class TestConvertRefreshesPinAndHostGlyphs:
         """An already-grouped retype: the puzzle is a member of its OWN group as
         well as its host, so the host sweep must skip its own group — otherwise the
         converted puzzle is renamed twice, burning the strict rename bucket."""
-        puz = make_puzzle(id=7, is_target=True, channel_id=555, tags=[10, 42])
+        puz = make_puzzle(id=7, name="Alpha", is_target=True, channel_id=555, tags=[10, 42])
         own = make_round(id=42, name="Alpha", target_puzzle_id=7, category_id=999)
         own.type = "Metapuzzle"
         host = make_round(id=10, name="Round One", target_puzzle_id=99, category_id=888)

@@ -107,21 +107,38 @@ def primary_category(guild, tag_group):
     return _category_by_id(guild, tag_group.category_id)
 
 
-def group_chat_channel(guild, tag_group):
-    """The dedicated text channel for a target-less (Group-type) round's
-    primary category, or None if the group has a target, its primary category
-    can't be resolved (a channel home, or missing), or no channel matches. Same
-    lookup group_rename_plan uses for its own rename step: the channel was
-    created from clean_channel_name(tag_group.name) and every rename keeps
-    that invariant, so matching by name (not by category name, which can gain
-    a create-time collision suffix the channel never receives) is required.
+def group_chat_channel(guild, tag_group, target_channel_id=None):
+    """The group's dedicated general-chat text channel in its primary category,
+    or None if the primary category can't be resolved (a channel home, or
+    missing) or no channel matches. A targeted group may keep a live chat (its
+    target made from an existing member), so having a target no longer means
+    "no chat".
+
+    The chat is the channel named clean_channel_name(tag_group.name): it was
+    created from that and every rename keeps the invariant, so matching by name
+    (not by category name, which can gain a create-time collision suffix the
+    channel never receives) is required. A channel that belongs to ANY puzzle
+    row is NEVER returned, even when it carries the chat's name: the target's
+    own (a stale, unglyphed meta channel of a round named like its meta), or a
+    demoted ex-target's (a round's default meta is named like the round, and
+    after a swap its glyph-refreshed channel IS the bare chat name). Only
+    name-matched candidates are checked, in one read.
+
+    ``target_channel_id``: the target's channel when the caller holds it, so
+    that one is excluded without a read; None or 0 means "not given" (every
+    candidate is checked against the puzzles table).
     """
-    if tag_group.has_target:
-        return None
     primary = primary_category(guild, tag_group)
     if primary is None:
         return None
-    return discord.utils.get(primary.text_channels, name=clean_channel_name(tag_group.name))
+    name = clean_channel_name(tag_group.name)
+    candidates = [ch for ch in primary.text_channels
+                  if ch.name == name and not (target_channel_id and ch.id == target_channel_id)]
+    if not candidates:
+        return None
+    from bot.store import PuzzleJsonDb
+    puzzle_channels = PuzzleJsonDb.get_solved_by_channel_ids(ch.id for ch in candidates)
+    return next((ch for ch in candidates if ch.id not in puzzle_channels), None)
 
 
 def base_name(guild, tag_group):
@@ -806,9 +823,10 @@ def group_rename_plan(guild, tag_group, new_name, dao):
     group rename — GROUP ONLY.
 
     Renames every category the group owns (the single primary category, or every
-    split unsolved/solved/overflow category) and, for a metaless Group, its
-    dedicated text channel. NEVER includes the target puzzle's channel. Objects
-    Discord can no longer resolve are skipped.
+    split unsolved/solved/overflow category) and the group's dedicated text
+    channel (a metaless Group's, or the kept chat of a targeted group). NEVER
+    includes the target puzzle's channel. Objects Discord can no longer resolve
+    are skipped.
     """
     new_cat_base = clean_category_name(new_name)
     new_chan_name = clean_channel_name(new_name)
@@ -825,24 +843,21 @@ def group_rename_plan(guild, tag_group, new_name, dao):
         if primary is not None:
             plan.append((primary, new_cat_base))
 
-    if not tag_group.has_target:
-        primary = primary_category(guild, tag_group)
-        if primary is not None:
-            # Channel-mode Group: the dedicated text channel lives inside the
-            # category. Match by the group's stored name — the channel was
-            # created from clean_channel_name(tag_group.name), and every rename
-            # keeps that invariant. Matching off the category name instead breaks
-            # on the create-time collision path, where the category gets a
-            # " — <hunt>" suffix the channel never received.
-            ch = discord.utils.get(
-                primary.text_channels, name=clean_channel_name(tag_group.name))
-            if ch is not None:
-                plan.append((ch, new_chan_name))
-        else:
-            # Group whose home is its own text channel (converted in place,
-            # then its target torn down): category_id IS that channel.
-            ch = guild.get_channel(tag_group.category_id)
-            if ch is not None:
-                plan.append((ch, new_chan_name))
+    primary = primary_category(guild, tag_group)
+    if primary is not None:
+        # The group's dedicated text channel lives inside the category — for a
+        # metaless Group, or a targeted group that kept its chat. Found by the
+        # group's stored name (see group_chat_channel), never the target's
+        # channel.
+        ch = group_chat_channel(guild, tag_group)
+        if ch is not None:
+            plan.append((ch, new_chan_name))
+    elif not tag_group.has_target:
+        # Group whose home is its own text channel (converted in place,
+        # then its target torn down): category_id IS that channel. For a
+        # targeted channel-home group that channel is the target's: skip it.
+        ch = guild.get_channel(tag_group.category_id)
+        if ch is not None:
+            plan.append((ch, new_chan_name))
 
     return plan

@@ -34,7 +34,7 @@ import { DeleteRoundModal } from "./DeleteRoundModal";
 import { PuzzleLinks } from "./PuzzleLinks";
 import { VoiceBadge } from "./VoiceBadge";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
-import { MetaBadge, getKind, kindColorVar } from "./MetaBadge";
+import { MetaBadge, getKind, kindAccentVar } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { StatusCell } from "./PuzzleEditCells";
@@ -113,7 +113,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
         className={striped ? "puzzle-row-striped" : undefined}
       >
         {/* Kind strip — both layouts */}
-        <Table.Td w={4} p={0} style={{ backgroundColor: rowKind ? kindColorVar(rowKind.color) : undefined }} />
+        <Table.Td w={4} p={0} style={{ backgroundColor: rowKind ? kindAccentVar(rowKind) : undefined }} />
         {isNarrow ? (
           <>
             {/* Compact layout: links | title+solution | actions */}
@@ -325,7 +325,7 @@ export const BoardGroup = memo(function BoardGroup({
         // Same full-height kind line as an Arrange group Paper: on the whole
         // accordion item, so it runs down the expanded puzzle list too — not
         // just a header-row stub.
-        borderLeft: groupKind ? `4px solid ${kindColorVar(groupKind.color)}` : undefined,
+        borderLeft: groupKind ? `4px solid ${kindAccentVar(groupKind)}` : undefined,
       }}
     >
       <Box style={{ display: "flex", alignItems: "center" }}>
@@ -498,7 +498,7 @@ export const BoardGroup = memo(function BoardGroup({
           opened={deleteModal.opened}
           onClose={() => setDeleteRoundOpen(false)}
           onConfirm={runDeleteRound}
-          name={group.name}
+          group={group}
           noun="round"
           puzzleCount={deleteCount}
           loading={deleteRoundMut.isPending}
