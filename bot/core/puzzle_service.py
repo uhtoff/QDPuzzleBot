@@ -5110,11 +5110,16 @@ class PuzzleService:
 
             ss = gsheet_cog.get_spreadsheet_id()
             old_page_id = getattr(hunt, "unassigned_sheet_page_id", None)
+            snapshot = (await gsheet_cog.sheet_list(ss))["sheets"]
+            # A tab deleted by hand (e.g. to rebuild a broken one) is made again.
+            if hunt.matching_sheet_page_id is not None and not any(
+                    sh.get("properties", {}).get("sheetId") == hunt.matching_sheet_page_id
+                    for sh in snapshot):
+                hunt.matching_sheet_page_id = None
+                hunt.matching_metas_table_id = None
+                hunt.matching_feeders_table_id = None
             needs_create = (hunt.matching_metas_table_id is None
                             or hunt.matching_feeders_table_id is None)
-            snapshot: list = []
-            if old_page_id or needs_create:
-                snapshot = (await gsheet_cog.sheet_list(ss))["sheets"]
 
             cutover = False
             notes: dict[int, str] = {}
@@ -5154,7 +5159,8 @@ class PuzzleService:
 
             # One snapshot, taken after the tab exists: changing the lower
             # table never moves the upper one, so it stays valid for both.
-            snapshot = (await gsheet_cog.sheet_list(ss))["sheets"]
+            if needs_create:
+                snapshot = (await gsheet_cog.sheet_list(ss))["sheets"]
 
             await gsheet_cog.reconcile_table(
                 page_id=hunt.matching_sheet_page_id,

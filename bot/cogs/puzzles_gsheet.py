@@ -1623,15 +1623,15 @@ class GoogleSheets(commands.Cog):
                 "start": {"sheetId": page_id, "rowIndex": row, "columnIndex": start_col},
             }}
 
-        def table(name, header, row, number_cols):
+        def table(name, header, row):
+            # Range only: the header names come from the cells written just
+            # before. Passing columnProperties makes Sheets pad the Table with
+            # phantom columns and shift the names right (seen live twice — see
+            # _add_contribution_table), which also broke the row-1 formulas.
             return {"addTable": {"table": {
                 "name": name,
                 "range": {"sheetId": page_id, "startRowIndex": row, "endRowIndex": row + 1,
                           "startColumnIndex": 0, "endColumnIndex": len(header)},
-                "columnProperties": [
-                    {"columnIndex": i, "columnName": h,
-                     "columnType": "DOUBLE" if i in number_cols else "TEXT"}
-                    for i, h in enumerate(header)],
             }}}
 
         requests = [
@@ -1640,9 +1640,9 @@ class GoogleSheets(commands.Cog):
             cells(self.MATCHING_METAS_ROW, 0, [text(h) for h in self.MATCHING_METAS_HEADER]),
             cells(self.MATCHING_FEEDERS_ROW, 0, [text(h) for h in self.MATCHING_FEEDERS_HEADER]),
             table(MATCHING_METAS_TABLE_NAME, self.MATCHING_METAS_HEADER,
-                  self.MATCHING_METAS_ROW, (3, 4, 6)),
+                  self.MATCHING_METAS_ROW),
             table(MATCHING_FEEDERS_TABLE_NAME, self.MATCHING_FEEDERS_HEADER,
-                  self.MATCHING_FEEDERS_ROW, (3,)),
+                  self.MATCHING_FEEDERS_ROW),
             # Formulas reference the Tables by name, so they go AFTER both addTable
             # requests (the batch applies in order).
             cells(0, 1, [text("Answers still needed:"), formula(self.MATCHING_NEEDED_FORMULA),

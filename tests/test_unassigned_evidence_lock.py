@@ -80,7 +80,7 @@ def _tracking_gsheet(order, holds):
 
     gsheet.reconcile_table = AsyncMock(side_effect=reconcile)
     gsheet.get_spreadsheet_id = MagicMock(return_value="SHEET_ID")
-    gsheet.sheet_list = AsyncMock(return_value={"sheets": []})
+    gsheet.sheet_list = AsyncMock(return_value={"sheets": [{"properties": {"sheetId": _UNASSIGNED_PAGE}}]})
     return gsheet
 
 

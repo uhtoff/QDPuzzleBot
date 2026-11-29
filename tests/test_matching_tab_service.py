@@ -17,7 +17,8 @@ def _gsheet(snapshot=None):
     g.ensure_matching_tab = AsyncMock(return_value=(7, 8))
     g.reconcile_table = AsyncMock()
     g.get_spreadsheet_id = MagicMock(return_value="SS")
-    g.sheet_list = AsyncMock(return_value={"sheets": snapshot if snapshot is not None else [{"x": 1}]})
+    g.sheet_list = AsyncMock(return_value={"sheets": snapshot if snapshot is not None
+                                            else [{"properties": {"sheetId": 42}}]})
     return g
 
 
@@ -212,3 +213,36 @@ async def test_tab_with_only_one_table_still_goes_through_ensure(PuzzleDb, Group
     g = _gsheet([_tab_with_tables(42, with_feeders=False)])
     await _svc(g).refresh_matching_tab(hunt)
     g.ensure_matching_tab.assert_awaited_once_with(42)
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_tab_deleted_by_hand_is_made_again(PuzzleDb, GroupDb, HuntDb):
+    # Stored ids point at a tab that is no longer in the spreadsheet (an organiser
+    # deleted a broken one): the refresh forgets them and builds a new tab.
+    hunt = _hunt(matching_sheet_page_id=99, matching_metas_table_id=1,
+                 matching_feeders_table_id=2)
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    HuntDb.get_by_attr.return_value = None
+    g = _gsheet([{"properties": {"sheetId": 5, "title": "Other"}}])
+    await _svc(g).refresh_matching_tab(hunt)
+    g.ensure_matching_tab.assert_awaited_once_with(42)
+    assert (hunt.matching_sheet_page_id, hunt.matching_metas_table_id,
+            hunt.matching_feeders_table_id) == (42, 7, 8)
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_existing_tab_is_not_rebuilt_and_one_snapshot_is_read(PuzzleDb, GroupDb, HuntDb):
+    hunt = _hunt(matching_sheet_page_id=42, matching_metas_table_id=7,
+                 matching_feeders_table_id=8)
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    HuntDb.get_by_attr.return_value = None
+    g = _gsheet([{"properties": {"sheetId": 42, "title": "Meta Matching"}}])
+    await _svc(g).refresh_matching_tab(hunt)
+    g.ensure_matching_tab.assert_not_awaited()
+    assert g.sheet_list.await_count == 1

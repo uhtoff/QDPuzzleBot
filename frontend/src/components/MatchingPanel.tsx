@@ -453,7 +453,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
                       </UnstyledButton>
                     )}
                   </Table.Td>
-                  <Table.Td ta="right">
+                  <Table.Td ta="right" style={{ whiteSpace: "nowrap" }}>
                     <Text size="sm" span c={c.need != null && c.need < 0 ? "orange.8" : c.need === 0 ? "green.8" : undefined} fw={c.need != null && c.need < 0 ? 600 : undefined}>
                       {formatNeed(c)}
                     </Text>

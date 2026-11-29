@@ -39,6 +39,7 @@ export function AnswerChip({
   const placed = answer.placements
     .map((id) => ({ id, group: ops.groupsById.get(id) }))
     .filter((x): x is { id: number; group: ChipGroup } => x.group != null);
+  const others = placed.filter((x) => x.id !== columnId);
 
   return (
     <Menu opened={menuOpen} onChange={setMenuOpen} position="bottom-start" withinPortal shadow="md" width={220}>
@@ -66,9 +67,11 @@ export function AnswerChip({
           <Text size="xs" ff="monospace" c="green" lineClamp={1}>
             {answer.answer}
           </Text>
-          {(placed.length > 0 || answer.no_meta) && (
+          {/* The column already says where the chip is; name only the OTHER
+              metas an answer also feeds (user, 2026-11-29). */}
+          {others.length > 0 && (
             <Text size="10px" c="dimmed" lineClamp={1}>
-              {placed.length > 0 ? placed.map((x) => x.group.name).join(", ") : "feeds nothing"}
+              also {others.map((x) => x.group.name).join(", ")}
             </Text>
           )}
         </Box>

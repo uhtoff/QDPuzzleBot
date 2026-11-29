@@ -31,7 +31,7 @@ def test_returns_table_ids_in_request_order_metas_first():
     assert (metas, feeders) == ("TM", "TF")
 
 
-def test_two_tables_with_names_headers_ranges_and_types():
+def test_two_tables_with_names_and_ranges_only():
     _, reqs = _run()
     metas, feeders = [t["table"] for t in _of(reqs, "addTable")]
     assert metas["name"] == "MatchingMetas" and feeders["name"] == "MatchingFeeders"
@@ -39,12 +39,9 @@ def test_two_tables_with_names_headers_ranges_and_types():
                               "startColumnIndex": 0, "endColumnIndex": 8}
     assert feeders["range"] == {"sheetId": 900, "startRowIndex": 6, "endRowIndex": 7,
                                 "startColumnIndex": 0, "endColumnIndex": 6}
-    assert [(c["columnName"], c["columnType"]) for c in metas["columnProperties"]] == [
-        ("key", "TEXT"), ("Meta", "TEXT"), ("Answer", "TEXT"), ("Assigned", "DOUBLE"),
-        ("Unsolved", "DOUBLE"), ("Expected", "TEXT"), ("Need", "DOUBLE"), ("Notes", "TEXT")]
-    assert [(c["columnName"], c["columnType"]) for c in feeders["columnProperties"]] == [
-        ("key", "TEXT"), ("Puzzle", "TEXT"), ("Answer", "TEXT"), ("Length", "DOUBLE"),
-        ("Assigned to", "TEXT"), ("Notes", "TEXT")]
+    # No columnProperties: they make Sheets pad the Table and shift the header
+    # names right (live, 2026-11-29). Names come from the header cells.
+    assert "columnProperties" not in metas and "columnProperties" not in feeders
 
 
 def test_header_rows_written_before_tables():
