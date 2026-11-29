@@ -301,3 +301,50 @@ async def test_delete_hunt_deletes_kept_chat_not_stale_target_twice():
     deleted = [c.args[1] for c in safe_delete.await_args_list]
     assert deleted.count(300) == 1
     assert deleted.count(400) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target_puzzle_id", [0, 7], ids=["bare-group", "targeted-group"])
+async def test_full_delete_round_deletes_the_group_chat(target_puzzle_id):
+    """keep_puzzles=False on a single-category round used to delete only the
+    divider + category; Discord does not cascade, so the group's chat channel
+    was left orphaned at guild root."""
+    from bot.core.puzzle_service import PuzzleService
+    from tests.conftest import make_puzzle
+    svc = PuzzleService(MagicMock(**{"get_cog.return_value": None}))
+    group = _targeted_group(category_id=100, target_puzzle_id=target_puzzle_id)
+    if not target_puzzle_id:
+        group.type = "Group"
+    chat = _chan(300, clean_channel_name(group.name))
+    feeder_ch = _chan(800, "feeder")
+    cat = MagicMock(id=100)
+    cat.text_channels = [chat, feeder_ch]
+    cat.channels = [chat, feeder_ch]
+    cat.delete = AsyncMock()
+    guild = MagicMock()
+    guild.categories = [cat]
+    by_id = {300: chat, 800: feeder_ch}
+    guild.get_channel = MagicMock(side_effect=by_id.get)
+    guild.get_channel_or_thread = guild.get_channel
+    members = [make_puzzle(id=8, channel_id=800, tags=[5])]
+    if target_puzzle_id:
+        members.append(make_puzzle(id=7, is_target=True, channel_id=0, tags=[5]))
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.store.PuzzleJsonDb") as store_pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.puzzle_service.TagGroupCategoryDb") as tgcdb, \
+         patch("bot.core.puzzle_service.category_layout.delete_group_categories",
+               AsyncMock(return_value=False)), \
+         patch.object(svc, "_gsheet_cog", return_value=None), \
+         patch.object(svc, "_safe_delete_channel", AsyncMock(return_value=True)) as safe_delete:
+        pdb.get_all_from_tag_group.return_value = members
+        pdb.get_by_attr.return_value = None
+        pdb.get_children.return_value = []
+        store_pdb.get_by_attr.return_value = None
+        store_pdb.get_solved_by_channel_ids.return_value = {}   # rows already deleted
+        rdb.get_all.return_value = [group]
+        tgcdb.get_for_group.return_value = []
+        await svc.delete_round(guild, make_hunt(category_id=500), group, keep_puzzles=False)
+    deleted = [c.args[1] for c in safe_delete.await_args_list]
+    assert 300 in deleted
+    cat.delete.assert_awaited_once()

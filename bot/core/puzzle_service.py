@@ -2685,7 +2685,11 @@ class PuzzleService:
                     failed_channels.append(puzzle.name)
                     relocation_failed_channel_ids.add(puzzle.channel_id)
 
-        if narrow and guild is not None:
+        # Both modes: the group's chat is part of its own footprint. A full
+        # delete used to skip it, and the legacy single-category teardown below
+        # only deletes the divider and the category (Discord does not cascade),
+        # so the chat was orphaned at guild root.
+        if guild is not None:
             # The target's row is already deleted, so hand its channel id over
             # rather than let group_chat_channel look it up (and miss it).
             target_channel_id = next(
