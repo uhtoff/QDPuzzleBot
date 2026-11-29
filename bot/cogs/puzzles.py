@@ -2745,19 +2745,21 @@ class Puzzles(commands.Cog):
         await self.info(ctx, update=True)
         await ctx.send(success_msg(tag_group, summary))
 
-    async def _convert_to_type_locked(self, ctx, puzzle, new_type, *, require_target=False):
+    async def _convert_to_type_locked(self, ctx, puzzle, new_type, *, require_target=None):
         """The locked core of the puzzle-keyed converts: the target + every
         member in ONE sorted acquisition (H5), the puzzle re-read under it, then
         service.convert_to_type. Returns ``(tag_group, summary)``.
 
-        ``require_target=True`` (!make_target's retype) refuses with
+        ``require_target=<tag_group id>`` (!make_target's retype) refuses with
         RuntimeError("target_changed") when, under the locks, the puzzle is no
-        longer a group's target: convert_to_type would otherwise promote it
-        into a NEW group of its own."""
+        longer THAT group's target: convert_to_type would otherwise promote it
+        into a NEW group of its own, or retype a different group."""
         async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
             puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id) or puzzle
-            if require_target and TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id) is None:
-                raise RuntimeError("target_changed")
+            if require_target is not None:
+                owner = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+                if owner is None or owner.id != require_target:
+                    raise RuntimeError("target_changed")
             return await self.service.convert_to_type(
                 ctx.guild, self.get_hunt(ctx), puzzle, new_type)
 
@@ -2772,7 +2774,7 @@ class Puzzles(commands.Cog):
         summary = ""
         try:
             tag_group, summary = await self._convert_to_type_locked(
-                ctx, target, new_type, require_target=True)
+                ctx, target, new_type, require_target=tag_group.id)
         except SheetRefreshError as exc:
             # Committed; only a sheet render is stale.
             sheet_warning = exc
@@ -5618,7 +5620,8 @@ class Puzzles(commands.Cog):
             # Choosing "Keep the puzzles" on the prompt above (which named what
             # goes) is the confirmation; typed `keep` still asks once.
             if not chosen and not await self._confirm_destructive(
-                    ctx, keep_text, sheets_deleted=False, title="⚠️ Confirm deletion",
+                    ctx, keep_text, sheets_deleted=bool(tag_group.target_puzzle_id),
+                    title="⚠️ Confirm deletion",
                     timeout_msg=":hourglass: Confirmation timed out — nothing was deleted."):
                 return
         elif not await self._confirm_destructive(ctx, all_text):

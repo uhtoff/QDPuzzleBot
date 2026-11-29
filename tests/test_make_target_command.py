@@ -806,3 +806,26 @@ async def test_make_target_cmd_retype_sheet_warning_still_succeeds():
     await _run(cog, ctx, rdb, pdb, "capstone")
     assert ":white_check_mark: Real Meta is now the meta of Beta." in _sent(ctx)
     cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
+
+
+@pytest.mark.asyncio
+async def test_retype_refuses_when_the_puzzle_now_targets_a_different_group():
+    """The retype re-check is keyed on THE group: if, while waiting for the
+    locks, the puzzle stopped being this group's target and became another
+    group's, the retype must not go ahead on the other group."""
+    target = make_puzzle(id=71, is_target=True, tags=[7003])
+    cog, _hunt, _env = _cog(puzzle=target)
+    cog.service.convert_to_type = AsyncMock()
+    other = _round(id=9999, name="Elsewhere", type="Metapuzzle", target_puzzle_id=71)
+
+    with patch("bot.cogs.puzzles.PuzzleJsonDb") as pdb, \
+         patch("bot.cogs.puzzles.TagGroupJsonDb") as rdb, \
+         patch("bot.cogs.puzzles.convert_lock_ids", return_value={71}), \
+         patch("bot.cogs.puzzles.puzzles_lock") as plock:
+        plock.return_value.__aenter__ = AsyncMock(return_value=None)
+        plock.return_value.__aexit__ = AsyncMock(return_value=False)
+        pdb.get_by_attr.return_value = target
+        rdb.get_by_attr.return_value = other
+        with pytest.raises(RuntimeError, match="target_changed"):
+            await cog._convert_to_type_locked(_ctx(), target, "Capstone", require_target=7003)
+    cog.service.convert_to_type.assert_not_awaited()
