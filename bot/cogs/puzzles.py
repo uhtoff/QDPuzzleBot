@@ -2590,6 +2590,7 @@ class Puzzles(commands.Cog):
             "runaround": "Runaround",
             "ra": "Runaround",
             "group": "Group",
+            "g": "Group",
         }
 
         input_label = command_map[command_key]
@@ -2642,7 +2643,7 @@ class Puzzles(commands.Cog):
             return None, None  # error already sent, stop further processing
 
     @commands.command(aliases=["r","mp","metapuzzle",
-                               "capstone", "cs", "runaround", "ra", "group"])
+                               "capstone", "cs", "runaround", "ra", "group", "g"])
     @is_organiser()
     async def round(self, ctx, *, arg):
         """*Create a new round/group category; the alias you use picks the type.*
@@ -2654,7 +2655,7 @@ class Puzzles(commands.Cog):
         • `!mp` / `!metapuzzle name` — a metapuzzle
         • `!cs` / `!capstone name` — a capstone
         • `!ra` / `!runaround name` — a runaround
-        • `!group name` — a group (no meta puzzle)
+        • `!g` / `!group name` — a group (no meta puzzle)
         Organisers/admins only — creating a group is gated like renaming, deleting
         and converting one. Adding a puzzle (`!p`) stays open to everyone."""
 

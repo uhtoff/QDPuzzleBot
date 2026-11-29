@@ -76,7 +76,13 @@ _ALIAS_TO_INPUT_LABEL = {
     "runaround": "Runaround",
     "ra": "Runaround",
     "group": "Group",
+    "g": "Group",
 }
+
+
+def test_g_is_an_alias_of_the_round_command():
+    from bot.cogs.puzzles import Puzzles
+    assert "g" in Puzzles.round.aliases
 
 
 async def test_every_bang_alias_agrees_with_its_web_label():

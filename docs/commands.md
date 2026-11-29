@@ -40,7 +40,7 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | | Annotate | `!note` · `!erase_note` · `!clue` · `!clues` · `!link` · `!status` · `!priority` · `!type` |
 | | Voice | `!voice` (`!vc`) |
 | | Read | `!info` · `!list_puzzles` (`!list`) · `!list_minis` · `!list_additional_sheets` · `!canvas` · `!info_bot` · `!invite` · `!starttime` · `!uptime` |
-| **Organisers/admins** | Create groups | `!round` (`!r`, `!mp`, `!metapuzzle`, `!capstone`, `!cs`, `!runaround`, `!ra`, `!group`) |
+| **Organisers/admins** | Create groups | `!round` (`!r`, `!mp`, `!metapuzzle`, `!capstone`, `!cs`, `!runaround`, `!ra`, `!group`, `!g`) |
 | | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_round` · `!delete_mini` · `!remove_minimeta` · `!remove_sheet` |
 | | Restructure | `!convert_to_meta` · `!convert_to_capstone` · `!convert_to_runaround` · `!convert_to_metapuzzle` · `!convert_to_group` · `!convert_to_puzzle` · `!make_target` · `!sync` |
 | | Category layout | `!extract_target_to_category` · `!consolidate_to` · `!backfill_glyphs` · `!absorb_category` · `!move_to_top` · `!move_to_bottom` · `!move_to_solved` · `!tidy_category` |
@@ -91,7 +91,7 @@ Two things the table can't show:
 | `!metapuzzle` | `!mp` | `name` | Hunt channel | organisers/admins | Create a metapuzzle. |
 | `!capstone` | `!cs` | `name` | Hunt channel | organisers/admins | Create a capstone. |
 | `!runaround` | `!ra` | `name` | Hunt channel | organisers/admins | Create a runaround. |
-| `!group` | | `name` | Hunt channel | organisers/admins | Create a group (no meta puzzle). |
+| `!group` | `!g` | `name` | Hunt channel | organisers/admins | Create a group (no meta puzzle). |
 | `!rename_group` *(slash)* | `!rename_round`, `!rename_metapuzzle` | `new name` | group's target-puzzle or regular group channel | organisers/admins | Rename the group and its Discord category/channel. Does not rename the target puzzle. |
 | `!delete_round` | `!delete_metapuzzle`, `!delete_group` | — | group's main channel | organisers/admins | Delete a round/group, its puzzles, channels and sheets (confirms). |
 | `!extract_target_to_category` | | — | meta's target-puzzle channel | organisers/admins | Give this meta its own Discord category, moving its target puzzle and the puzzles that feed **only** it into a fresh category. Shared feeders and nested metas stay put. Useful when a meta promoted in place has outgrown the category it was sharing. Dashboard: **Extract to own category…** in the meta's `⋮` menu in Arrange. |
@@ -103,7 +103,7 @@ Two things the table can't show:
 > most one meta per puzzle, and only when doing so frees more than one channel. Toggle/tune
 > via `AUTO_EXTRACT_ON_OVERFLOW` and `EXTRACT_MIN_VALUE` in `bot/core/category_layout.py`.
 
-> `!round`/`!r`, `!mp`, `!cs`, `!ra`, `!group` are all aliases of one command;
+> `!round`/`!r`, `!mp`, `!cs`, `!ra`, `!group`/`!g` are all aliases of one command;
 > the alias you type selects the type created.
 
 ## Converting a puzzle's role

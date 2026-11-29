@@ -277,7 +277,7 @@ pick its **Type** (a round, metapuzzle, capstone, runaround or plain group).
 | `!mp Meta Name` | A **metapuzzle** |
 | `!cs Name` | A **capstone** (fed by *information* rather than answers) |
 | `!ra Name` | A **runaround** (an end-of-hunt group) |
-| `!group Name` | A plain **group** — a category with no meta puzzle |
+| `!group Name` (or `!g Name`) | A plain **group** — a category with no meta puzzle |
 
 Every group gets a **6-character group code** (shown on the board and on its pinned info,
 e.g. `SULXHX`). Commands that point at a group take this code — or just the group's name
