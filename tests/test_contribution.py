@@ -1,12 +1,10 @@
 """Pure tests for the contribution table row model (Milestone D).
 
 Tasks 3 + 4 of docs/superpowers/plans/2026-06-25-milestone-d-sheet-generation.md.
-No Google, no DB — contribution_rows is a pure function and diff_rows is reused
-generically. Authored test-first (Opus); implementation lands separately.
+No Google, no DB — contribution_rows is a pure function. Authored test-first (Opus); implementation lands separately.
 """
 from bot.core.contribution import contribution_rows
 from bot.core.sheet_location import Link
-from bot.core.unassigned import diff_rows
 from bot.store.answer_data import AnswerData
 from bot.store.puzzle_data import PuzzleData
 from bot.core.table_reconcile import plan_rows
@@ -87,18 +85,6 @@ def test_bare_informs_with_no_evidence_still_renders():
     p = _p(9, "Nine", tag_edges={5: {"informs"}})
     rows = contribution_rows(tag_group_id=5, members=[p], evidence=[])
     assert rows == [["informs:9", "Nine", "Information", ""]]
-
-
-# --- Task 4: diff_rows is key-generic (string contribution keys) -----------
-
-def test_diff_rows_handles_string_contribution_keys():
-    current = ["feeds:2", "informs:4"]                      # already on the sheet
-    desired = [["feeds:2", "Alpha", "Feeder", "WORD"],      # update (key present)
-               ["none:3", "Beta", "Group", ""]]             # append (key new)
-    appends, updates, prunes = diff_rows(current, desired)
-    assert appends == [["none:3", "Beta", "Group", ""]]
-    assert updates == [["feeds:2", "Alpha", "Feeder", "WORD"]]
-    assert prunes == ["informs:4"]                          # gone from desired
 
 
 # --- Sourceless evidence (Plan A) -----------------------------------------

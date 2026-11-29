@@ -1170,24 +1170,23 @@ class Puzzles(commands.Cog):
                     + ", ".join(str(f) for f in failed))
         await ctx.send(msg)
 
-    @commands.hybrid_command(name="rebuild_matching", aliases=["rebuild_unassigned"], description="Rebuild the Unassigned Feeders tab (organiser only)")
+    @commands.hybrid_command(name="rebuild_matching", aliases=["rebuild_unassigned"], description="Rebuild the Meta Matching tab (organiser only)")
     @is_organiser()
-    async def rebuild_matching(self, ctx, *, show_round: bool = False):
-        """*Reconcile the hunt's "Unassigned Feeders" sheet tab with current data.*
+    async def rebuild_matching(self, ctx):
+        """*Reconcile the hunt's "Meta Matching" sheet tab with current data.*
 
-        Usage: `!rebuild_matching [show_round]`
-        Example: `!rebuild_matching true`
-        Pass a truthy value (e.g. `true`) to include the round column. Organisers/admins only."""
+        Usage: `!rebuild_matching`
+        Organisers/admins only."""
         hunt = self.get_hunt(ctx)
         if hunt is None:
             await ctx.send(":x: I can't tell which hunt this is — run this in a hunt channel.")
             return
         try:
-            await self.service.refresh_matching_tab(hunt, show_round=show_round)
-            await ctx.send(":white_check_mark: Unassigned Feeders tab reconciled.")
+            await self.service.refresh_matching_tab(hunt)
+            await ctx.send(":white_check_mark: Meta Matching tab reconciled.")
         except Exception as exc:
             logger.exception("rebuild_matching failed for hunt %s", hunt.id if hunt else "?")
-            await ctx.send(f":warning: Failed to reconcile unassigned tab: `{type(exc).__name__}: {exc}`")
+            await ctx.send(f":warning: Failed to reconcile the Meta Matching tab: `{type(exc).__name__}: {exc}`")
 
     @staticmethod
     def _orphan_name_lines(report, *, limit=20):

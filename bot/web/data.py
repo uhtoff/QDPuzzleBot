@@ -417,7 +417,7 @@ def _is_unassigned_payload(puz, group_info):
     """Payload-level mirror of `bot.core.placements.is_unassigned_puzzle`.
 
     It works on the dashboard's puzzle dicts, not PuzzleData, so it cannot call
-    placements.py; keep the two (and the SQL in get_unassigned) in step.
+    placements.py; keep the two in step.
     A group's target comes from the round entry, else `group_info`.
     """
     if puz["is_meta"] or puz.get("parent_puzzle_id"):

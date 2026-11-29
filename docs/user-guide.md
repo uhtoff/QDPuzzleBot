@@ -321,9 +321,7 @@ gathers whatever feeds it: answers from `feeds` tags, facts from `informs` tags.
 right of **Content** (right-click the Content column → *Insert 1 column right*), rather
 than typing in loose cells beside it. A column inside the table belongs to its row, so
 your note stays with that puzzle as the bot updates the table. When a puzzle leaves the
-table, its row (your columns included) is removed and the rows below move up. The same
-goes for the **Unassigned Feeders** tab: once a puzzle is assigned, its row and its Notes
-are removed. Don't put columns between Source, Type and Content: the bot rewrites those
+table, its row (your columns included) is removed and the rows below move up. Don't put columns between Source, Type and Content: the bot rewrites those
 columns, and anything inserted among them will be overwritten.
 
 **Don't rename a roll-up table.** Google Sheets shows a small toolbar at a table's top-left
@@ -331,6 +329,26 @@ corner, with a menu that can rename the table. The bot finds its table by that n
 (`Contributions …` on a meta), so a renamed table stops updating — and the next refresh
 can add a second table and push the sheet's columns across. Sorting, filtering and
 resizing columns from that menu are fine; it's only the name that must stay.
+
+### The Meta Matching tab
+
+Each hunt has a **Meta Matching** tab, pinned far left, for deciding which feeder goes to
+which meta. It holds two tables: **Metas** on top (one row per meta, with how many answers
+it has, needs and is still missing) and **Feeders** below it (one row per answer, or one row
+for a puzzle with no answer yet). A feeder's **Assigned to** cell names the meta or metas
+it feeds; rows that are already assigned are greyed rather than removed.
+
+Row 1 shows the counts, and a warning if a filter is hiding rows (so you know the counts
+are not the whole picture). To see only the feeders still to place, filter the Feeders
+table's **Assigned to** column by condition **Is empty**.
+
+Add your own notes in the **Notes** column of the Feeders table. A note stays with its row
+for the life of the row; assigning the feeder never removes it. Don't put columns between
+the bot's columns, and don't rename the tables.
+
+On a hunt that already had the old **Unassigned Feeders** tab, the first refresh renames it
+**Unassigned Feeders (old)** (nothing writes to it any more) and copies each of its Notes
+across once, to that puzzle's first row on the new tab.
 
 ### Changing your mind about what a puzzle is
 
@@ -854,7 +872,7 @@ The full [command reference](commands.md) lists every command; highlights:
 - **Links between sheets:** in each puzzle's sheet header a **Feeds:** line links to the
   metas it feeds: under **Solution** on the full header, in cell A3 (B3 on a meta) on the
   compact header. Puzzle names in meta and minimeta tables and
-  on Unassigned Feeders link to each puzzle's own sheet. On a hunt started before this
+  on the Meta Matching tab link to each puzzle's own sheet. On a hunt started before this
   update, run `!reconcile apply` once to add them.
 - **Sheet header style:** the compact header is three cells: A1 the puzzle's linked title,
   A2 its status or answer, A3 the **Feeds:** line. A compact meta tab has its header in

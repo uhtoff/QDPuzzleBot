@@ -1087,40 +1087,6 @@ def test_generate_puzzle_tab_passes_index_to_create_blank_tab():
     assert seen["index"] == cog.INITIAL_OFFSET
 
 
-# --- Unassigned tab far-left position (live-test fix #5) ---------------------
-
-def test_ensure_unassigned_table_pins_tab_to_far_left():
-    """The Unassigned Feeders tab is created with create_blank_tab (no index), so
-    Sheets appends it last. ensure_unassigned_table must move it to index 0."""
-    cog = _cog()
-    cog.get_spreadsheet_id = lambda: "LIVE"
-
-    async def _fake_get_page_name_by_id(page_id, spreadsheet_id=None):
-        return "Unassigned Feeders"
-    cog.get_page_name_by_id = _fake_get_page_name_by_id
-
-    async def fake_values_update(spreadsheet_id, a1, values):
-        pass
-
-    cog._values_update = fake_values_update
-
-    sheet = MagicMock()
-
-    async def fake_execute(request, on_retry=None):
-        return {"replies": [{"addTable": {"table": {"tableId": "UT"}}}]}
-
-    with patch.object(gsheet_mod, "get_sheet", return_value=sheet), \
-         patch.object(gsheet_mod, "execute_with_retry", side_effect=fake_execute):
-        asyncio.run(cog.ensure_unassigned_table(page_id=700))
-
-    bodies = [kw["body"] for _a, kw in sheet.batchUpdate.call_args_list if "body" in kw]
-    moves = [r["updateSheetProperties"] for b in bodies for r in b["requests"]
-             if "updateSheetProperties" in r]
-    assert moves, "expected an updateSheetProperties to move the tab"
-    assert moves[0]["properties"]["sheetId"] == 700
-    assert moves[0]["properties"]["index"] == 0
-
-
 # --- Evidence tab: native Table + position after Unassigned Feeders ----------
 
 def _run_ensure_evidence(page_id=800):

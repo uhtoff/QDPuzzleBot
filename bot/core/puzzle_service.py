@@ -5012,13 +5012,70 @@ class PuzzleService:
         except Exception:
             logger.exception("refresh_target_for_puzzle: failed for puzzle %s", target_puzzle_id)
 
-    async def refresh_matching_tab(self, hunt, show_round=False):
+    OLD_UNASSIGNED_TITLE = "Unassigned Feeders (old)"
+
+    async def _cutover_read_old_notes(self, gsheet_cog, old_page_id):
+        """Step 1: {puzzle_id: note} from the old tab's A:E. Best effort."""
+        try:
+            from bot.core import matching
+            ss = gsheet_cog.get_spreadsheet_id()
+            title = await gsheet_cog.get_page_name_by_id(old_page_id, ss)
+            if title is None:
+                return {}
+            safe = title.replace("'", "''")
+            resp = await gsheet_cog._values_get(ss, f"'{safe}'!A:E")
+            return matching.old_tab_notes(resp.get("values"))
+        except Exception:
+            logger.exception("matching cut-over: could not read the old tab's notes")
+            return {}
+
+    async def _cutover_rename_old_tab(self, gsheet_cog, old_page_id):
+        """Step 2: retitle the old tab so nobody mistakes it for the live one."""
+        try:
+            await gsheet_cog.batch_update({"requests": [
+                gsheet_cog._sheet_props_request(old_page_id, "title", self.OLD_UNASSIGNED_TITLE)]})
+        except Exception:
+            logger.exception("matching cut-over: could not rename the old tab")
+
+    async def _cutover_write_notes(self, gsheet_cog, hunt, notes):
+        """Step 3: copy each note to column F of its puzzle's first Feeders row."""
+        if not notes:
+            return
+        try:
+            from bot.core import matching
+            ss = gsheet_cog.get_spreadsheet_id()
+            sheets = (await gsheet_cog.sheet_list(ss))["sheets"]
+            sheet = next(sh for sh in sheets
+                         if sh["properties"]["sheetId"] == hunt.matching_sheet_page_id)
+            table = select_table(sheet.get("tables"), MATCHING_FEEDERS_TABLE_NAME)
+            if table is None:
+                return
+            rng = table["range"]
+            start, end = rng.get("startRowIndex", 0), rng["endRowIndex"]
+            safe = sheet["properties"]["title"].replace("'", "''")
+            resp = await gsheet_cog._values_get(ss, f"'{safe}'!A{start + 1}:A{end}")
+            keys = [row[0] if row else "" for row in resp.get("values", [])]
+            first = matching.first_row_by_puzzle(keys)
+            requests = [{"updateCells": {
+                "range": {"sheetId": hunt.matching_sheet_page_id,
+                          "startRowIndex": start + first[pid], "endRowIndex": start + first[pid] + 1,
+                          "startColumnIndex": 5, "endColumnIndex": 6},
+                "rows": [{"values": [{"userEnteredValue": {"stringValue": note}}]}],
+                "fields": "userEnteredValue",
+            }} for pid, note in sorted(notes.items()) if pid in first]
+            if requests:
+                await gsheet_cog.batch_update({"requests": requests})
+        except Exception:
+            logger.exception("matching cut-over: could not copy the old notes")
+
+    async def refresh_matching_tab(self, hunt):
         """Reconcile the Meta Matching tab: Feeders table, then Metas table.
 
-        `show_round` is accepted and ignored (the old tab's option; callers still
-        pass it). Creates the tab and both Tables lazily; the page id is stored
+        Creates the tab and both Tables lazily; the page id is stored
         only together with the table ids, so a half-made tab is retried cleanly
-        (_ensure_bot_tab adopts the unclaimed leftover by name).
+        (_ensure_bot_tab adopts the unclaimed leftover by name). On the refresh
+        that creates the tab for a hunt that still has the old Unassigned Feeders
+        tab, that tab is retitled "(old)" and its Notes are copied across once.
         """
         from bot.core import matching
 
@@ -5031,6 +5088,13 @@ class PuzzleService:
         # Deadlock-safe: every caller is lock-free and nothing inside takes
         # another lock.
         async with rollup_lock(("matching", hunt.id)):
+            old_page_id = getattr(hunt, "unassigned_sheet_page_id", None)
+            cutover = hunt.matching_sheet_page_id is None and bool(old_page_id)
+            notes: dict[int, str] = {}
+            if cutover:
+                notes = await self._cutover_read_old_notes(gsheet_cog, old_page_id)
+                await self._cutover_rename_old_tab(gsheet_cog, old_page_id)
+
             if hunt.matching_metas_table_id is None or hunt.matching_feeders_table_id is None:
                 page_id = hunt.matching_sheet_page_id
                 if page_id is None:
@@ -5056,6 +5120,8 @@ class PuzzleService:
                 table_name=MATCHING_FEEDERS_TABLE_NAME,
                 whole_rows=True, sheet_snapshot=snapshot,
             )
+            if cutover:
+                await self._cutover_write_notes(gsheet_cog, hunt, notes)
             await gsheet_cog.reconcile_table(
                 page_id=hunt.matching_sheet_page_id,
                 desired_rows=matching.metas_rows(groups, puzzles, link_for),
@@ -5064,13 +5130,13 @@ class PuzzleService:
                 whole_rows=True, sheet_snapshot=snapshot,
             )
 
-    async def refresh_matching_tab_safe(self, hunt, show_round=False):
+    async def refresh_matching_tab_safe(self, hunt):
         """Fire-and-forget, coalesced wrapper for the background reconcile.
 
         Never raises; failures are logged (with hunt id) to discord.log. While a
         refresh runs for a hunt, further requests only set a "queued" flag, so a
         burst collapses into at most one trailing re-run (which reloads the hunt,
-        as the caller's object may be stale). `show_round` is accepted and ignored.
+        as the caller's object may be stale).
         Use this for every asyncio.create_task(...) trigger; the awaited !rebuild
         path calls refresh_matching_tab directly so it can report to the channel.
         """

@@ -25,7 +25,7 @@ async def test_ten_calls_during_a_running_refresh_coalesce_to_two():
     started = asyncio.Event()
     calls = []
 
-    async def refresh(h, show_round=False):
+    async def refresh(h):
         calls.append(h)
         started.set()
         if len(calls) == 1:
@@ -51,7 +51,7 @@ async def test_failed_first_refresh_still_runs_the_queued_one_and_state_resets()
     started = asyncio.Event()
     n = 0
 
-    async def refresh(h, show_round=False):
+    async def refresh(h):
         nonlocal n
         n += 1
         if n == 1:
@@ -73,13 +73,13 @@ async def test_failed_first_refresh_still_runs_the_queued_one_and_state_resets()
     assert svc.refresh_matching_tab.await_count == 3
 
 
-async def test_refresh_reloads_the_hunt_and_accepts_show_round():
+async def test_refresh_reloads_the_hunt():
     svc = _svc()
     stale, fresh = make_hunt(), make_hunt()
     svc.refresh_matching_tab = AsyncMock()
     with patch("bot.core.puzzle_service.HuntJsonDb") as hdb:
         hdb.get_by_attr.return_value = fresh
-        await svc.refresh_matching_tab_safe(stale, show_round=True)
+        await svc.refresh_matching_tab_safe(stale)
     svc.refresh_matching_tab.assert_awaited_once_with(fresh)
 
 

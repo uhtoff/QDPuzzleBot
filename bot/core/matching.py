@@ -169,3 +169,33 @@ def feeders_rows(groups, puzzles, link_for) -> list[list]:
                 assigned_to_text(p, None, name_of, target_of),
             ])
     return rows
+
+
+def old_tab_notes(values) -> dict[int, str]:
+    """{puzzle_id: note} from the old Unassigned Feeders tab's A:E values.
+
+    Column A is the puzzle id, E the solvers' Notes. The header row (first row),
+    non-numeric ids and blank notes are skipped.
+    """
+    notes: dict[int, str] = {}
+    for row in list(values or [])[1:]:
+        if len(row) < 5 or not str(row[4]).strip():
+            continue
+        pid = str(row[0]).strip()
+        if pid.isdigit():
+            notes[int(pid)] = str(row[4])
+    return notes
+
+
+def first_row_by_puzzle(keys) -> dict[int, int]:
+    """{puzzle_id: index of its first row} from a Feeders key column.
+
+    Keys are `a:<pid>:<answer id>` or `p:<pid>`; anything else (the header,
+    blanks) is ignored.
+    """
+    first: dict[int, int] = {}
+    for i, key in enumerate(keys):
+        parts = str(key).split(":")
+        if parts[0] in ("a", "p") and len(parts) > 1 and parts[1].isdigit():
+            first.setdefault(int(parts[1]), i)
+    return first
