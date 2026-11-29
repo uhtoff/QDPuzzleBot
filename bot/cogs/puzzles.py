@@ -2254,7 +2254,7 @@ class Puzzles(commands.Cog):
             spreadsheet_url = urls.spreadsheet_url(
                 self.get_additional_sheet_spreadsheet(ctx, sheet, hunt),
                 sheet.google_page_id)
-            sheet_links += f"{count}: [{sheet.puzzle_name}]({spreadsheet_url})\n"
+            sheet_links += f"{count}. [{sheet.puzzle_name}]({spreadsheet_url})\n"
             count+=1
         return sheet_links
 
@@ -4052,12 +4052,15 @@ class Puzzles(commands.Cog):
     # flat - no indented literals - so nothing needs flush_left.
 
     # Accent colour per channel kind, so a pin is recognisable at a glance.
-    # Metas use the dashboard's meta accent (Mantine grape.6, MetaBadge.tsx KINDS.meta);
-    # the others are Mantine blue.6 / teal.6 and a neutral slate.
-    WELCOME_COLOUR_HUNT = discord.Colour(0x5C6B7A)    # slate
-    WELCOME_COLOUR_GROUP = discord.Colour(0x12B886)   # teal.6
-    WELCOME_COLOUR_META = discord.Colour(0xBE4BDB)    # grape.6 (meta/capstone/runaround)
-    WELCOME_COLOUR_PUZZLE = discord.Colour(0x228BE6)  # blue.6
+    # Target kinds match the dashboard's badges (frontend MetaBadge.tsx KINDS, Mantine
+    # shade 6): meta grape, capstone orange, runaround red. The others are Mantine
+    # blue.6 / teal.6 and a neutral slate. Add-on embeds take their main embed's colour.
+    WELCOME_COLOUR_HUNT = discord.Colour(0x5C6B7A)       # slate
+    WELCOME_COLOUR_GROUP = discord.Colour(0x12B886)      # teal.6
+    WELCOME_COLOUR_META = discord.Colour(0xBE4BDB)       # grape.6
+    WELCOME_COLOUR_CAPSTONE = discord.Colour(0xFD7E14)   # orange.6
+    WELCOME_COLOUR_RUNAROUND = discord.Colour(0xFA5252)  # red.6
+    WELCOME_COLOUR_PUZZLE = discord.Colour(0x228BE6)     # blue.6
 
     @staticmethod
     def _welcome_embed(title, url, description, colour) -> discord.Embed:
@@ -4204,13 +4207,16 @@ class Puzzles(commands.Cog):
                 f"`!informs {code}` inform it · `!remove_from {code}` leave it")
 
     def _build_embed_list(self, ctx=None, embed: Optional[discord.Embed] = None, puzzle: Optional[PuzzleData] = None, hunt: Optional[HuntData] = None, guild_data: Optional[GuildSettings] = None):
-        """Wrap the main embed plus optional sheets, images and minis embeds in a list."""
+        """Wrap the main embed plus optional sheets, images and minis embeds in a list.
+
+        Each add-on takes the main embed's colour so Discord shows the pin as one
+        stack (colour costs nothing in the 6000-char budget)."""
         assert embed is not None and puzzle is not None  # callers always pass both; defaults are keyword-style only
         embed_list = [embed]
         if len(puzzle.additional_sheets) > 0:
             sheets_embed = discord.Embed()
             sheets_embed.add_field(
-                name="Additional Sheet Links",
+                name="Extra sheets",
                 value=self.create_additional_sheet_list(ctx, puzzle, hunt),
                 inline=False,
             )
@@ -4222,6 +4228,8 @@ class Puzzles(commands.Cog):
         images_embed = self._build_images_embed(ctx, embed_list, puzzle, hunt, guild_data)
         if images_embed is not None:
             embed_list.insert(sheets_count, images_embed)
+        for extra in embed_list[1:]:
+            extra.colour = embed.colour
         return embed_list
 
     def _build_images_embed(self, ctx, embed_list, puzzle: PuzzleData, hunt: Optional[HuntData],
@@ -4341,7 +4349,8 @@ class Puzzles(commands.Cog):
             f"The {kind} channel for {tag_group.name}: discuss the round and solve the "
             f"{kind} here. The first columns of its sheet are the bot's (puzzle titles "
             "and answers) and get overwritten.",
-            self.WELCOME_COLOUR_META)
+            {"capstone": self.WELCOME_COLOUR_CAPSTONE,
+             "runaround": self.WELCOME_COLOUR_RUNAROUND}.get(kind, self.WELCOME_COLOUR_META))
         embed.set_footer(text=self._code_footer(code))
         # Section order matches the puzzle pin: Links, status, Solving, Commands,
         # Tagging, Puzzle details, Organisers.

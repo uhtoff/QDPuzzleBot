@@ -253,17 +253,21 @@ async def test_each_kind_has_its_own_colour():
         "meta": (await meta_embed()).colour,
         "puzzle": (await puzzle_embed()).colour,
     }
+    colours["capstone"] = (await meta_embed("Capstone")).colour
+    colours["runaround"] = (await meta_embed("Runaround")).colour
     assert colours == {
         "hunt": Puzzles.WELCOME_COLOUR_HUNT,
         "group": Puzzles.WELCOME_COLOUR_GROUP,
         "meta": Puzzles.WELCOME_COLOUR_META,
+        "capstone": Puzzles.WELCOME_COLOUR_CAPSTONE,
+        "runaround": Puzzles.WELCOME_COLOUR_RUNAROUND,
         "puzzle": Puzzles.WELCOME_COLOUR_PUZZLE,
     }
-    assert len({c.value for c in colours.values()}) == 4
-    # The meta pin matches the dashboard's meta accent (Mantine grape.6).
-    assert Puzzles.WELCOME_COLOUR_META.value == 0xBE4BDB
-    for gtype in ("Capstone", "Runaround"):
-        assert (await meta_embed(gtype)).colour == Puzzles.WELCOME_COLOUR_META
+    assert len({c.value for c in colours.values()}) == 6
+    # Target kinds match the dashboard badges (MetaBadge.tsx KINDS, Mantine shade 6).
+    assert Puzzles.WELCOME_COLOUR_META.value == 0xBE4BDB      # grape.6
+    assert Puzzles.WELCOME_COLOUR_CAPSTONE.value == 0xFD7E14  # orange.6
+    assert Puzzles.WELCOME_COLOUR_RUNAROUND.value == 0xFA5252  # red.6
 
 
 async def test_group_chat_has_no_links_field_repeating_the_title():
@@ -329,3 +333,61 @@ async def test_meta_and_group_footers_carry_the_group_code(make):
 async def test_hunt_and_puzzle_embeds_have_no_code_footer():
     for embed in [await hunt_embed(), await puzzle_embed()]:
         assert embed.footer.text is None
+
+
+# ------------------------------------------------------------ add-on embeds
+
+def _with_addons(puzzle):
+    """Give ``puzzle`` two extra sheets; the cog returned serves two minis and
+    two pinned images, so the pin carries all three add-on embeds."""
+    from bot.core.pin_images import PinImage
+    from bot.store.puzzle_data import AdditionalSheetData
+    puzzle.additional_sheets = [
+        AdditionalSheetData(google_page_id="11", puzzle_name="Grid scratch"),
+        AdditionalSheetData(google_page_id="12", puzzle_name="Cat census"),
+    ]
+    minis = []
+    for i, solved in ((1, True), (2, False)):
+        m = make_puzzle(id=200 + i, name=f"Keeper {i}", parent_puzzle_id=puzzle.id, solved=solved,
+                        solution="LAMP" if solved else None)
+        m.channel_id = 300 + i
+        m.google_page_id = str(400 + i)
+        minis.append(m)
+    images = [PinImage(31, "the cat map", True), PinImage(32, None, False)]
+    return minis, images
+
+
+async def addon_embeds(which):
+    gtype = {"meta": "Metapuzzle", "capstone": "Capstone"}.get(which)
+    puzzle = _puzzle(id=71 if gtype else 88, is_target=bool(gtype))
+    minis, images = _with_addons(puzzle)
+    cog = _cog()
+    cog.service.get_minis.return_value = minis
+    channel = MagicMock(); channel.send = AsyncMock()
+    with patch("bot.cogs.puzzles.pin_images_for", return_value=images):
+        if gtype:
+            await cog.send_initial_metapuzzle_channel_messages(
+                None, channel, tag_group=_group(gtype, 71), hunt=_hunt(), puzzle=puzzle,
+                guild_data=_guild_data())
+        else:
+            await cog.send_initial_puzzle_channel_messages(
+                None, channel, puzzle=puzzle, hunt=_hunt(), guild_data=_guild_data())
+    return channel.send.await_args.kwargs["embeds"]
+
+
+@pytest.mark.parametrize("which, colour", [
+    ("meta", Puzzles.WELCOME_COLOUR_META), ("capstone", Puzzles.WELCOME_COLOUR_CAPSTONE),
+    ("puzzle", Puzzles.WELCOME_COLOUR_PUZZLE)])
+async def test_add_on_embeds_take_the_main_embeds_colour(which, colour):
+    embeds = await addon_embeds(which)
+    assert len(embeds) == 4   # main, extra sheets, images, minis
+    assert [e.colour for e in embeds] == [colour] * 4
+
+
+async def test_add_on_headings_match_the_main_embeds_style():
+    main, sheets, images, minis = await addon_embeds("meta")
+    assert [f.name for f in sheets.fields] == ["Extra sheets"]
+    assert [f.name for f in images.fields] == ["Images"]
+    assert minis.title == "Mini-puzzles"
+    assert (sheets.fields[0].value or "").splitlines()[0].startswith("1. [Grid scratch](")
+    assert sum(len(e) for e in [main, sheets, images, minis]) <= 6000
