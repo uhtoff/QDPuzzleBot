@@ -68,7 +68,7 @@ export function groupCount(g: BoardGroup, puzzles: Puzzle[]): MetaCount {
     assigned,
     pending,
     expected,
-    confirmed: g.expected_feeding_answers_confirmed ?? false,
+    confirmed: g.expected_feeding_answers_confirmed ?? true,
     need: expected == null ? null : expected - assigned - pending,
   };
 }
