@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
-import { Button, Group, LoadingOverlay, Modal, Select, Stack, TextInput } from "@mantine/core";
+import { Button, Group, Modal, Select, Stack, TextInput } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { useDisclosure } from "@mantine/hooks";
 import { IconPlus } from "@tabler/icons-react";
 import type { HuntDetail } from "../types";
 import { useCreateMeta, useCreatePuzzle, type MetaType } from "../api";
-import { notifyError, notifySuccess } from "../util";
+import { notifyError } from "../util";
 import { useChannelClashPrompt } from "./ChannelClashPrompt";
 
 // Sentinel dropdown value for "no meta" — sent to the API as an empty group_code.
@@ -44,40 +45,55 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
   const createMeta = useCreateMeta(uid);
   const channelClash = useChannelClashPrompt();
 
-  function submitPuzzle(acceptChannelSuffix = false) {
-    if (createPuzzle.isPending) return;   // block double-submit (e.g. a second Enter)
+  // Creating takes a few seconds (Discord channel, sheet tab). Nothing needs to
+  // wait for it (user, 2026-11-29): close the dialog at once and track each
+  // create in its own toast, so several can be started back to back.
+  // mutateAsync, not mutate: mutate's per-call callbacks only fire for the
+  // latest call when several overlap.
+  async function makePuzzle(name: string, code: string, acceptChannelSuffix = false) {
+    const id = `create-puzzle-${Date.now()}-${Math.random()}`;
+    notifications.show({ id, loading: true, message: `Making puzzle "${name}"…`,
+                         autoClose: false, withCloseButton: false });
+    try {
+      await createPuzzle.mutateAsync({ name, metaCode: code, acceptChannelSuffix });
+      notifications.update({ id, loading: false, color: "green", message: `Created puzzle "${name}"`,
+                             autoClose: 4000, withCloseButton: true });
+    } catch (err) {
+      notifications.hide(id);
+      if (!channelClash.handle(err, () => void makePuzzle(name, code, true))) {
+        notifyError(new Error(`Couldn't make puzzle "${name}": ${err instanceof Error ? err.message : String(err)}`));
+      }
+    }
+  }
+
+  function submitPuzzle() {
     const name = puzzleName.trim();
     if (!name || metaCode == null) return;
-    createPuzzle.mutate(
-      { name, metaCode: metaCode === UNASSIGNED ? "" : metaCode, acceptChannelSuffix },
-      {
-        onSuccess: () => {
-          notifySuccess(`Created puzzle "${name}"`);
-          setPuzzleName("");
-          puzzle.close();
-        },
-        onError: (err) => {
-          if (!channelClash.handle(err, () => submitPuzzle(true))) notifyError(err);
-        },
-      }
-    );
+    setPuzzleName("");
+    puzzle.close();
+    void makePuzzle(name, metaCode === UNASSIGNED ? "" : metaCode);
+  }
+
+  async function makeGroup(name: string, type: MetaType) {
+    const id = `create-group-${Date.now()}-${Math.random()}`;
+    notifications.show({ id, loading: true, message: `Making group "${name}"…`,
+                         autoClose: false, withCloseButton: false });
+    try {
+      await createMeta.mutateAsync({ name, type });
+      notifications.update({ id, loading: false, color: "green", message: `Created group "${name}"`,
+                             autoClose: 4000, withCloseButton: true });
+    } catch (err) {
+      notifications.hide(id);
+      notifyError(new Error(`Couldn't make group "${name}": ${err instanceof Error ? err.message : String(err)}`));
+    }
   }
 
   function submitMeta() {
-    if (createMeta.isPending) return;   // block double-submit (e.g. a second Enter)
     const name = metaName.trim();
     if (!name) return;
-    createMeta.mutate(
-      { name, type: metaType },
-      {
-        onSuccess: () => {
-          notifySuccess(`Created group "${name}"`);
-          setMetaName("");
-          meta.close();
-        },
-        onError: notifyError,
-      }
-    );
+    setMetaName("");
+    meta.close();
+    void makeGroup(name, metaType);
   }
 
   return (
@@ -95,15 +111,13 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
       </Group>
 
       <Modal opened={puzzleOpen} onClose={puzzle.close} title="New puzzle" centered
-             closeOnClickOutside={!createPuzzle.isPending} closeOnEscape={!createPuzzle.isPending}>
+>
         <Stack pos="relative">
-          <LoadingOverlay visible={createPuzzle.isPending} />
           <TextInput
             label="Puzzle name"
             value={puzzleName}
             onChange={(e) => setPuzzleName(e.currentTarget.value)}
             data-autofocus
-            disabled={createPuzzle.isPending}
             onKeyDown={(e) => e.key === "Enter" && submitPuzzle()}
           />
           <Select
@@ -113,12 +127,10 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
             value={metaCode}
             onChange={setMetaCode}
             allowDeselect={false}
-            disabled={createPuzzle.isPending}
           />
           <Button
             onClick={() => submitPuzzle()}
-            loading={createPuzzle.isPending}
-            disabled={createPuzzle.isPending || !puzzleName.trim() || metaCode == null}
+            disabled={!puzzleName.trim() || metaCode == null}
           >
             Create
           </Button>
@@ -126,16 +138,14 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
       </Modal>
 
       <Modal opened={metaOpen} onClose={meta.close} title="New group" centered
-             closeOnClickOutside={!createMeta.isPending} closeOnEscape={!createMeta.isPending}>
+>
         <Stack pos="relative">
-          <LoadingOverlay visible={createMeta.isPending} />
           <TextInput
             label="Group name"
             description="Creates a new category with a channel and Google sheet."
             value={metaName}
             onChange={(e) => setMetaName(e.currentTarget.value)}
             data-autofocus
-            disabled={createMeta.isPending}
             onKeyDown={(e) => e.key === "Enter" && submitMeta()}
           />
           <Select
@@ -144,10 +154,8 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
             value={metaType}
             onChange={(v) => setMetaType((v as MetaType) ?? "Metapuzzle")}
             allowDeselect={false}
-            disabled={createMeta.isPending}
           />
-          <Button color="grape" onClick={submitMeta} loading={createMeta.isPending}
-                  disabled={createMeta.isPending || !metaName.trim()}>
+          <Button color="grape" onClick={submitMeta} disabled={!metaName.trim()}>
             Create
           </Button>
         </Stack>
