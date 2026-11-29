@@ -132,7 +132,15 @@ Terms, for a tag group **G** that has a target puzzle:
 
 Hunt-level:
 
-- **Listed metas** = groups with `type == "Metapuzzle"` and a target, in board order.
+- **Listed metas** = groups with `type == "Metapuzzle"` and a target that are **not metametas**,
+  in board order. A metameta is a group with at least one `feeds` member where every `feeds`
+  member is itself a target puzzle — the test the board already uses (`_meta_sub_rank` in
+  `bot/web/data.py`). Its feeders are targets, which are never feeders, so it would sit at
+  "0 of N" for ever and inflate the totals. This keeps the parent design's non-goal.
+- **A meta's name is its group's name** everywhere — panel rows, "→ Fire", the sheet's Meta and
+  "Assigned to" columns, `!feeders` and the over-fill line — because that is the name the board
+  column and today's Discord replies already use. (A Round-made group is "Fire" while its target
+  puzzle is "Fire - meta".) Where the name is a link, it goes to the target puzzle's sheet.
 - **Still needed** = the sum over listed metas of `max(0, need)` (unknown counts as 0).
 - **Unassigned** = the number of *unassigned units*: every answer on a feeder puzzle whose state
   is `unassigned` (`placements.answer_state`), plus every feeder puzzle with **no answers** for
@@ -166,7 +174,10 @@ SKY expected unknown; EARTH expected 2 confirmed.
 | P13 | solved | MELON | EARTH | MELON→EARTH | |
 | P14 | solved | PEACH | none | stored PEACH→FIRE | edge gone, so not effective |
 | P15 | unsolved, has `parent_puzzle_id` | — | FIRE | | minimeta child |
-| M1 | solved, **target of FIRE** | EMBER | none | | a target is never a feeder |
+| M1 | solved, **target of FIRE** | EMBER | SUN | EMBER→SUN | a target is never a feeder |
+
+SUN is a fifth `Metapuzzle` group with a target, expected 3 confirmed, whose only `feeds` member
+is M1 — a metameta.
 
 Expected results:
 
@@ -179,6 +190,7 @@ Expected results:
 
 - Still needed = 1 + 5 + 0 + 0 = **6**. Unassigned = **4** (LIME, P6, PLUM, PEACH).
 - Not unassigned: DATE (feeds nothing), P9 (feeds nothing), P10 (complete), P15, M1.
+- SUN is **not listed** and adds nothing to Still needed; `!feeders` in its channel is refused.
 
 Over-fill checks against that fixture:
 
@@ -241,13 +253,26 @@ solve says nothing.
 **Web:**
 
 - A route to set the expected count for a group (`count: int | null`, `confirmed: bool`),
-  following the shape, auth and audit of the existing group action routes in
-  `bot/web/actions.py`.
+  following the shape and audit of the existing group action routes in `bot/web/actions.py`
+  (but not their organiser gate — see "Permission tier" below).
 - Board payload (`bot/web/data.py`, the `ensure` group dict): every real group gains
   `expected_feeding_answers` (int | null) and `expected_feeding_answers_confirmed` (bool). **No
   server-computed counts in the payload** — the browser computes them from the puzzles it already
   has, so that instant updates and server data cannot disagree about a number.
 - `frontend/src/types.ts` `BoardGroup` gains the two fields.
+- **Feeds Nothing bucket fix.** Today `build_board` puts a puzzle in the Feeds Nothing bucket
+  only for the puzzle-level flag, and `_is_unassigned_payload` is false once every answer is
+  excluded — so an untagged puzzle whose answers are all marked "feeds nothing" one by one (the
+  fixture's P8) is in **no** group and never reaches the browser. The panel's own "answer →
+  Feeds nothing" tap produces exactly that state for any single-answer untagged puzzle. Change:
+  a feeder puzzle with **any** answer-level excluded answer is also listed in the Feeds Nothing
+  bucket (the board then shows that chip there, which is what stage 3 intended: "Feeds Nothing
+  shows excluded ones"). With this, every puzzle the panel needs is in the payload: the panel's
+  puzzle set is the union of all board groups' puzzles, de-duplicated by id.
+- **Permission tier.** The expected-count route is in the same open tier as the per-puzzle
+  `/answers/expected` route and the placement routes (so it matches `!feeders`, which mirrors
+  `!answers`: anyone on the hunt). Both exhaustive gating maps
+  (`tests/test_command_gating.py`, `tests/test_web_route_gating.py`) gain the new entries.
 
 ## Stage 4b — the Matching panel (frontend)
 
@@ -262,7 +287,8 @@ picker and confirm modal.
   the panel slides in from the left (about 640px), and the board's two synthetic columns
   (`bucket: "unassigned"` and `"feeds_nothing"`) are hidden because the panel shows the same
   things.
-- Narrow screens (the existing `isNarrow`, ≤768px): a two-way **Matching | Board** switch;
+- Narrow screens (the existing `isNarrow`, ≤768px, in `HuntBoard.tsx` — it has to be passed
+  down, `DragBoard` does not receive it today): a two-way **Matching | Board** switch;
   Matching is shown first. Inside Matching, two tabs "Answers · N" and "Metas · need N".
 
 **Header.** "Still needed N" and "Unassigned N" (the hunt totals from the rule).
@@ -373,7 +399,7 @@ may depend on fixed row numbers — tables are found by name.
 
 | Column | Content | Type |
 |---|---|---|
-| Meta | target puzzle name, linked to its sheet | text/link |
+| Meta | the group's name, linked to the target puzzle's sheet | text/link |
 | Answer | the meta's own answer; blank until solved | text |
 | Assigned | assigned(G) | number |
 | Unsolved | pending(G); blank when 0 | number |
@@ -398,8 +424,8 @@ Solved metas stay listed. New metas append at the foot.
 "Assigned to" is the single column everything keys on (grey rule, counts, warning, the solver's
 own filter):
 
-- an answer: the names of the metas it is effectively placed on, comma-separated, plain text;
-- a placeholder: the names of the targets the puzzle has a `feeds` edge to;
+- an answer: the group names it is effectively placed on, comma-separated, plain text;
+- a placeholder: the group names of the puzzle's eligible `feeds` targets, same format;
 - `Feeds nothing` for an excluded answer, or a placeholder whose puzzle is flagged;
 - `No answer` for a completed puzzle;
 - **blank = unassigned.** A row is blank here exactly when it is an unassigned unit under the
@@ -482,9 +508,11 @@ organiser rebuild command rebuilds this tab.
 - **once, at creation only**, each non-empty Notes cell on the old tab is copied to the Notes
   cell of that puzzle's first row in the new Feeders table (old rows are keyed by puzzle id).
 
-After cut-over nothing writes the old tab, and `hunts.unassigned_sheet_page_id` /
-`unassigned_table_id` are no longer read or written (left in place; dropping them is a later
-tidy-up). The reserved hunt-tab names and the "is this page a hunt-level tab" checks in
+After cut-over nothing writes the old tab or those two hunt columns.
+`hunts.unassigned_sheet_page_id` keeps **one** reader: the hunt-level-tab check that keeps the
+tab off the orphan-tab list (`puzzle_service.py`, near the reserved tab titles), so an
+organiser's clean-up never offers the old tab and its notes for deletion. Dropping the columns
+is a later tidy-up. The reserved hunt-tab names and the "is this page a hunt-level tab" checks in
 `puzzle_service.py` gain the new tab. Code left with no callers (`refresh_unassigned`,
 `ensure_unassigned_table`, `unassigned_row`, …) is removed in this stage.
 
@@ -524,14 +552,23 @@ Feeders"; update them for the new tab and the panel.
 - Table names `MatchingMetas` / `MatchingFeeders`; tab name "Meta Matching".
 - `!feeders clear` to return to unknown.
 - The `show_round` option of the old rebuild command is not carried over.
+- Metametas are not listed and take no expected count.
+- A meta is named by its group name everywhere.
+- The Feeds Nothing bucket fix in 4a (a small change to today's board column).
+- The expected-count route is open to anyone on the hunt, like `!feeders`.
 
 ## Needs the user's decision before 4c
 
 **A rename.** `refresh_unassigned` / `refresh_unassigned_safe` will refresh the Meta Matching
 tab, so the names become false. Proposed: `refresh_matching_tab` / `refresh_matching_tab_safe`,
-and `!rebuild_unassigned` → `!rebuild_matching` with the old name kept as an alias. Blast radius
-is listed in the hand-over note for this document. Per house rules this is its own commit and
-needs approval; if declined, the old names stay and the debt is recorded in the code.
+and `!rebuild_unassigned` → `!rebuild_matching` with the old name kept as an alias. Per house
+rules this is its own commit and needs approval; if declined, the old names stay, 4c keeps them
+wherever this document says `refresh_matching_tab*`, and the debt is recorded in the code.
+
+Counted on staging `b89981ac`: `refresh_unassigned_safe` — 34 references in `bot/` outside tests,
+59 in tests (30 files); bare `refresh_unassigned` — 7 and 16 (7 files); `rebuild_unassigned` — 7,
+1, and 3 in docs. Production files: `bot/web/actions.py`, `bot/cogs/puzzles.py`,
+`bot/core/puzzle_service.py`. No schema, route path or stored data carries these names.
 
 ## Left to the builder
 
