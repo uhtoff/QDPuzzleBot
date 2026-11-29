@@ -144,8 +144,10 @@ way first, then the Discord command. Section 1 tours the dashboard in detail.
   in [files mode](#files-mode-one-spreadsheet-per-puzzle) its own spreadsheet.
 - **Discord:** each hunt is a set of categories, one per round (or "group"), plus a
   `solved` area. Every puzzle gets **its own text channel**, whose pinned info message
-  links to the puzzle page and its sheet and shows its status (`!info` refreshes a stale
-  pin).
+  links to the puzzle page and its sheet, shows its status and lists the commands you are
+  most likely to need there. The pin's title opens the puzzle on the dashboard (`!info`
+  refreshes a stale pin). The hunt channel, each group's chat and each meta have a pin of
+  the same shape, coloured by kind as on the dashboard.
 
 ### Creating a puzzle
 
@@ -1024,6 +1026,10 @@ The full [command reference](commands.md) lists every command; highlights:
 - **Keeping things tidy mid-hunt:** `!sync` (in a group's channel) tags every channel in
   the category into the group; `!rebuild` regenerates meta roll-up sheets;
   `!reconcile apply` heals any drift between Discord, Sheets and the database.
+  `!refresh_pins` (in the hunt's main channel) re-posts every pinned info message in the
+  hunt with the current layout: run it once on a hunt started before the pins were
+  redesigned. It works through the channels in the background, then posts a summary naming
+  any it couldn't refresh; mini-puzzle threads are skipped.
   If a category's channels end up out of order (solved puzzles above the `———solved———`
   divider, say), run `!tidy_category` in any of its channels: general (or the meta, while
   unsolved) goes back on top, then unsolved puzzles, the divider, and solved puzzles below it.
