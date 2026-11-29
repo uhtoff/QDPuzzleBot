@@ -14,3 +14,11 @@ export function parseSheetUrl(url) {
   const gid = gidStr !== null && /^\d+$/.test(gidStr) ? Number(gidStr) : null;
   return { spreadsheetId: m[1], gid };
 }
+
+// The URL to send an existing tab of the same spreadsheet to so it shows `newUrl`'s sheet
+// tab, or null when nothing changes (`newUrl` names no gid, or the tab is already on it).
+export function gidSwitchUrl(newUrl, currentGid) {
+  const parsed = parseSheetUrl(newUrl ?? "");
+  if (!parsed || parsed.gid === null) return null;
+  return parsed.gid === (currentGid ?? null) ? null : newUrl;
+}

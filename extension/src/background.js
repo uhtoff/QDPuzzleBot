@@ -1,4 +1,4 @@
-import { parseSheetUrl } from "./lib/sheetUrl.js";
+import { gidSwitchUrl, parseSheetUrl } from "./lib/sheetUrl.js";
 import { createRegistry } from "./lib/registry.js";
 import { cacheValid, drawerCacheValid, huntCacheValid, stateFor, shouldDeliver } from "./lib/panelState.js";
 import { bySheetPath, huntChatPath, huntUnreadPath, parseBoardPuzzleId, parseHuntBoardUrl, puzzleChatPath, wsUrl, WS_TICKET_PATH, removesOrigin, SHEETS_ORIGINS } from "./lib/origin.js";
@@ -581,6 +581,8 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 // Returns false when a newer lookup for the same tab (or the tab closing) made this one stale.
 // `parsed` is the sheet to look up: the tab's own, or (`page`) the remembered sheet of a
 // hunt page the extension opened, registered with `page: true` so it is never taken for the sheet.
+// The hunt's own spreadsheet on a tab that is no puzzle's answers with its general chat
+// (`hunt_sheet: true`, no id or sheet_mode), kept with the parsed spreadsheet and gid.
 async function lookup(tabId, parsed, windowId, page = false) {
   const token = lookupGen.begin(tabId);
   if (!parsed) {
@@ -740,11 +742,13 @@ function broadcast(msg) {
   for (const p of ports.keys()) safePost(p, msg);
 }
 
-// A files-mode puzzle's sheet already open in another tab: switch there and
-// drop the duplicate, unless the duplicate is its window's only tab.
+// A files-mode puzzle's sheet, or the hunt's own spreadsheet (Reference, Meta Matching),
+// already open in another tab: switch there and drop the duplicate, unless the duplicate
+// is its window's only tab. A hunt-sheet link for another of its sheet tabs takes the kept
+// tab there.
 async function maybeReuse(tabId) {
   const entry = registry.get(tabId);
-  if (!entry || entry.sheet_mode !== "files") return;
+  if (!entry || (entry.sheet_mode !== "files" && entry.hunt_sheet !== true)) return;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) return;
   const inWindow = await chrome.tabs.query({ windowId: tab.windowId }).catch(() => []);
@@ -757,6 +761,8 @@ async function maybeReuse(tabId) {
     return;
   }
   const current = (await moveIntoGroup(tabId, target)) ?? existing;
+  const switchTo = entry.hunt_sheet === true ? gidSwitchUrl(tab.url, parseSheetUrl(current.url ?? "")?.gid) : null;
+  if (switchTo) await chrome.tabs.update(current.id, { url: switchTo }).catch(() => {});
   await focusTab(current);
   // Re-check after the awaits: the target may have been closed meanwhile.
   if (!registry.get(target) || !(await chrome.tabs.get(target).catch(() => null))) return;

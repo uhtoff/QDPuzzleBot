@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseSheetUrl } from "../src/lib/sheetUrl.js";
+import { gidSwitchUrl, parseSheetUrl } from "../src/lib/sheetUrl.js";
 
 describe("parseSheetUrl", () => {
   it("parses a files-mode URL without gid", () => {
@@ -29,5 +29,19 @@ describe("parseSheetUrl", () => {
     expect(parseSheetUrl("not a url")).toBeNull();
     expect(parseSheetUrl("")).toBeNull();
     expect(parseSheetUrl(undefined)).toBeNull();
+  });
+});
+
+describe("gidSwitchUrl", () => {
+  const base = "https://docs.google.com/spreadsheets/d/S/edit";
+  it("returns the new URL when it names another sheet tab", () => {
+    expect(gidSwitchUrl(base + "#gid=22", 11)).toBe(base + "#gid=22");
+    expect(gidSwitchUrl(base + "?gid=22#gid=22", null)).toBe(base + "?gid=22#gid=22");
+  });
+  it("is null for the same tab, no gid, or not a sheet", () => {
+    expect(gidSwitchUrl(base + "#gid=22", 22)).toBeNull();
+    expect(gidSwitchUrl(base, 11)).toBeNull();
+    expect(gidSwitchUrl("https://example.com/#gid=3", 1)).toBeNull();
+    expect(gidSwitchUrl(undefined, 1)).toBeNull();
   });
 });

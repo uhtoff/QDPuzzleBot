@@ -1,5 +1,6 @@
 // tab -> puzzle memory. Stored puzzles carry `spreadsheetId` (the id the tab's
-// URL was parsed from) alongside the server's by-sheet fields.
+// URL was parsed from) alongside the server's by-sheet fields. A `hunt_sheet` entry is
+// the hunt's own spreadsheet (its general chat: no id, no sheet_mode).
 export function createRegistry(initial = []) {
   const tabs = new Map(initial);
   const where = (pred) => [...tabs].filter(([, p]) => pred(p)).map(([t]) => t);
@@ -27,11 +28,22 @@ export function createRegistry(initial = []) {
       const hit = where((p) => p.spreadsheetId === id && p.sheet_mode === "files" && !p.page);
       return hit.find((t) => t !== excludeTabId) ?? null;
     },
-    // The existing tab to switch to instead of `newTabId`, or null to leave it.
+    // A tab holding the hunt's own spreadsheet on a tab that is no puzzle's (Reference,
+    // Meta Matching: a `hunt_sheet` entry). In tabs mode that spreadsheet is also every
+    // puzzle's, so a puzzle entry on it is never matched; nor is a puzzle-page tab.
+    findHuntSheetTab(id, excludeTabId) {
+      const hit = where((p) => p.spreadsheetId === id && p.hunt_sheet === true && !p.page);
+      return hit.find((t) => t !== excludeTabId) ?? null;
+    },
+    // The existing tab to switch to instead of `newTabId`, or null to leave it. A files-mode
+    // puzzle folds into its sheet's tab, a hunt-sheet entry into a hunt-sheet tab of the
+    // same spreadsheet; never one kind into the other.
     reuseTarget(newTabId, spreadsheetId, windowTabCount) {
       if (windowTabCount <= 1) return null;
       const entry = tabs.get(newTabId);
-      if (entry?.sheet_mode !== "files" || entry.page) return null;
+      if (!entry || entry.page) return null;
+      if (entry.hunt_sheet === true) return this.findHuntSheetTab(spreadsheetId, newTabId);
+      if (entry.sheet_mode !== "files") return null;
       return this.findFilesTab(spreadsheetId, newTabId);
     },
     tabsForChannel: (channelId) => where((p) => p.channel_id === channelId),
