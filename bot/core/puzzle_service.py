@@ -1653,6 +1653,22 @@ class PuzzleService:
             PuzzleJsonDb.tag_puzzle_with_edge(
                 tag_group.target_puzzle_id, tag_group.id, "target")
 
+        # Bare-tag semantics (stage 3): a member newly feeding a meta places ALL its
+        # answers there, as tag_with_edge does. Members already feeding keep their
+        # placements (a type change must not re-place a hand-moved answer).
+        if new_edge == "feeds" and (tag_group.target_puzzle_id or 0) > 0:
+            newly_feeding = {m.id for m in members if not m.has_edge(tag_group.id, "feeds")}
+            # Reload: the pre-flip objects hold stale tag_edges, and committing them
+            # would revert the flip through commit's bidirectional tag sync (#27).
+            for m in PuzzleJsonDb.get_all_from_tag_group(tag_group.id):
+                if (m.id not in newly_feeding or m.id == tag_group.target_puzzle_id
+                        or m.parent_puzzle_id):
+                    continue
+                changed = place_all(m, tag_group.id, only=False)
+                changed = set_puzzle_no_meta(m, False) or changed
+                if changed:
+                    PuzzleJsonDb.commit(m)
+
         # Build summary string listing only non-zero edge types
         parts = [f"{v} {k}" for k, v in counter.items() if v]
         summary = "flipped " + " + ".join(parts) + f" → {new_edge}"
@@ -2337,6 +2353,11 @@ class PuzzleService:
             # row is never absent in between.
             PuzzleJsonDb.tag_puzzle_with_edge(target.id, tag_group.id, edge)
             target.add_edge(tag_group.id, edge)
+            if edge == "feeds" and not target.parent_puzzle_id:
+                # Now a feeder: bare-tag semantics place its answers here. Persisted
+                # by the commit in _clear_target_status below.
+                place_all(target, tag_group.id, only=False)
+                set_puzzle_no_meta(target, False)
             PuzzleJsonDb.delete_tag_edge(target.id, tag_group.id, "target")
             target.remove_edge(tag_group.id, "target")
         await self._clear_target_status(guild, hunt, target, host_group_ids,
