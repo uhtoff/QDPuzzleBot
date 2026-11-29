@@ -594,6 +594,23 @@ Counted on staging `b89981ac`: `refresh_unassigned_safe` — 34 references in `b
 `bot/core/puzzle_service.py`. No schema, route path or stored data carries these names.
 Re-count before starting; if 4a or 4b added references, they are renamed in the same commit.
 
+## Reconciled with staging fa89d16e (2026-11-29, after approval)
+
+Three staging commits landed after this design was approved. Effect on it:
+
+- `4925d0fa` (Feeds Nothing column is answer-level) **is** the 4a "Feeds Nothing bucket fix".
+  4a does not redo it; 4a only adds a test that the fixture's P8 (untagged, its one answer
+  excluded) reaches the payload in the Feeds Nothing bucket.
+- `e2d31cc7` (a complete puzzle whose answers are all resolved drops `feeds` tags to metas
+  holding none of its answers): the counting rule and every fixture value are unchanged — only
+  complete puzzles lose tags, and a tag with no placement on a solved puzzle counts nothing. The
+  panel's `applyPending` does **not** model the drop; the refetch brings it.
+- `fa89d16e` (that drop moves the channel out of the meta's category): a panel **move** of an
+  answer on a complete puzzle can move its Discord channel. Undo puts the answer (and tag) back
+  but **not** the channel (the user, 2026-11-29: it is a target for a future reconcile). When
+  the moved answer's puzzle is complete (solved, all expected answers in), the Undo toast adds
+  "(the channel stays where it is)" — computed in the browser, no route change.
+
 ## Left to the builder
 
 Exact SQL types; route path and audit name for the expected-count route; reply wording; panel
