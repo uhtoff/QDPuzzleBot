@@ -12,12 +12,14 @@ export function answerState(a: Pick<PuzzleAnswer, "placements" | "no_meta">): An
 /** The answers to render as chips on a card in column `g`: none for a
  *  one-answer puzzle; otherwise only those that belong in that column — placed
  *  on its group, unassigned (Unassigned column), or excluded (Feeds Nothing).
- *  May be empty for a multi-answer puzzle whose answers sit in other columns. */
+ *  A multi-answer puzzle is one with two or more answers in OR expected (a
+ *  partial "1 of 2" shows its one answer). May be empty when its answers sit in
+ *  other columns. */
 export function chipsFor(
-  p: { answers: PuzzleAnswer[] },
+  p: { answers: PuzzleAnswer[]; expected_answers?: number },
   g: { tag_group_id: number; bucket?: BoardBucket },
 ): PuzzleAnswer[] {
-  if (p.answers.length < 2) return [];
+  if (p.answers.length < 2 && (p.expected_answers ?? 1) < 2) return [];
   if (g.bucket === "feeds_nothing" || g.tag_group_id === -1) return p.answers.filter((a) => answerState(a) === "excluded");
   return p.answers.filter((a) => answerIsHome(a, g));
 }

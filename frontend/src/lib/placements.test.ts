@@ -30,6 +30,14 @@ describe("chipsFor", () => {
   it("is empty for fewer than two answers", () => {
     expect(chipsFor({ answers: [] }, grp(5))).toEqual([]);
     expect(chipsFor({ answers: [ans(1)] }, grp(0, "unassigned"))).toEqual([]);
+    expect(chipsFor({ answers: [ans(1)], expected_answers: 1 }, grp(0, "unassigned"))).toEqual([]);
+  });
+  it("shows a partial's answers: one answer in of two expected", () => {
+    const partial = { answers: [ans(1, [5])], expected_answers: 2 };
+    expect(chipsFor(partial, grp(5)).map((a) => a.id)).toEqual([1]);
+    expect(chipsFor(partial, grp(6))).toEqual([]);
+    const unplaced = { answers: [ans(1)], expected_answers: 2 };
+    expect(chipsFor(unplaced, grp(0, "unassigned")).map((a) => a.id)).toEqual([1]);
   });
   it("real group column: only answers placed on that group", () => {
     const p = { answers: [ans(1, [5]), ans(2, [6]), ans(3, [5, 6]), ans(4)] };
