@@ -32,7 +32,7 @@ async def _noop_lock(_id):
 def _web(remove_side_effect=None, archived=False, organiser=True):
     cog = MagicMock()
     cog.service.remove_minimeta = AsyncMock(side_effect=remove_side_effect)
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     cog.web_refresh_info = AsyncMock()
     app = make_web_app("actions", cog=cog)
 

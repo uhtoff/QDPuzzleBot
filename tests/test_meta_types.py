@@ -10,7 +10,7 @@ from bot.core.puzzle_service import (
 
 
 def test_create_meta_types_ordered_input_labels():
-    assert CREATE_META_TYPES == ("Round", "Metapuzzle", "Capstone", "Runaround", "Group")
+    assert CREATE_META_TYPES == ("Metapuzzle", "Group", "Capstone", "Runaround", "Round")
 
 
 def test_every_offered_type_is_accepted_by_create_meta():

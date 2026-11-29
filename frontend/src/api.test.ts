@@ -36,6 +36,14 @@ describe("friendlyError voice slugs", () => {
   });
 });
 
+describe("friendlyError placement slugs", () => {
+  it("has copy for the placement slugs", () => {
+    for (const slug of ["no_target", "not_placed", "mini", "cannot_on_meta"]) {
+      expect(friendlyError({ error: slug }, 400)).not.toBe(slug);
+    }
+  });
+});
+
 describe("friendlyError answers slugs", () => {
   it("names the shortfall for answers_short", () => {
     expect(friendlyError({ error: "answers_short", have: 2, expected: 3 }, 409)).toBe(

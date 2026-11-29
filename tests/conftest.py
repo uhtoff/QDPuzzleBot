@@ -8,6 +8,35 @@ from bot.store.hunt_data import HuntData
 from bot.store.puzzle_data import PuzzleData
 from bot.store.tag_group_data import TagGroupData
 
+
+@pytest.fixture(autouse=True)
+def _fresh_lock_registries(monkeypatch):
+    """Empty the module-level asyncio lock registries, and replace the two
+    single module-level locks, before every test.
+
+    They live for the whole process, but every async test runs in a new event
+    loop, and an asyncio.Lock binds to the loop in which it first has a waiter.
+    A test that contended a key (a hunt, puzzle or group id) left that lock bound
+    to its own, finished loop, so a later test contending the same key failed
+    with "is bound to a different event loop" -- seen in CI on
+    test_hunt_create_lock.py, where an earlier test in a fresh MySQL database
+    happened to use hunt 5. In the bot there is one loop, so this is test-only.
+
+    `category_layout.layout_lock` and `multi_team._LOCK` are single locks with
+    the same weakness. Every use reads the module's own global at call time (no
+    module imports either by name), so a fresh Lock per test reaches them all.
+    """
+    import asyncio
+
+    from bot.core import category_layout, locks, multi_team, team_invites
+
+    for registry in (locks._PUZZLE_LOCKS, locks._ROLLUP_LOCKS, locks._HUNT_CREATE_LOCKS,
+                     locks._GROUP_LOCKS, locks._HUNT_SHEET_LOCKS,
+                     team_invites._delivery_locks):
+        registry.clear()
+    monkeypatch.setattr(category_layout, "layout_lock", asyncio.Lock())
+    monkeypatch.setattr(multi_team, "_LOCK", asyncio.Lock())
+
 _LIVE_HUNT_ID = None
 
 # --- test-database guard ---------------------------------------------------
@@ -178,13 +207,15 @@ def make_puzzle_row(
     }
 
 
-def make_round_ref(id, name, group_code="RC", is_target_of=False, edges=("feeds",)):
+def make_round_ref(id, name, group_code="RC", is_target_of=False, edges=("feeds",),
+                   target_puzzle_id=1):
     """Build a round reference dict as embedded in a puzzle row."""
     return {
         "id": id,
         "name": name,
         "group_code": group_code,
         "is_target_of": is_target_of,
+        "target_puzzle_id": target_puzzle_id,
         "edges": list(edges),
     }
 

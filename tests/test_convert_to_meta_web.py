@@ -21,7 +21,7 @@ def web():
     guild = MagicMock()
     cog = MagicMock()
     cog.service.convert_to_type = AsyncMock(return_value=(make_round(id=5), "promoted"))
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     app = make_web_app("actions", cog=cog, get_guild=guild)
 
     ctx = make_hunt_ctx()

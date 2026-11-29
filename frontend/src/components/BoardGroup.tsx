@@ -42,6 +42,7 @@ import { PuzzleRowActions } from "./PuzzleRowActions";
 import { formatStatus, fullDeletePuzzleCount, notifyError, relativeTime, sortPuzzles, statusColor } from "../util";
 import { extensionSupports, openRound } from "../lib/extension";
 import { groupTarget } from "../lib/groupTarget";
+import { greyedAnswerIds, isRealGroup } from "../lib/placements";
 import { latestActivity } from "../lib/sparkline";
 import { ActivitySparkline } from "./ActivitySparkline";
 
@@ -62,6 +63,9 @@ interface Props {
 
 interface RowProps {
   puzzle: Puzzle;
+  /** The group this row is listed under, for greying answers placed elsewhere. */
+  groupId: number;
+  bucket: BoardGroupType["bucket"];
   /** Alternates per puzzle (see PuzzleTable.css). */
   striped: boolean;
   isNarrow: boolean;
@@ -78,8 +82,31 @@ interface RowProps {
   onOpenChat: (puzzle: Puzzle) => void;
 }
 
+/** A puzzle's answer text. A multi-answer puzzle shows its answers slash-joined,
+ *  each one not placed on this group greyed; anything else is the plain solution. */
+function AnswerText({
+  puzzle, groupId, bucket, fallback,
+}: { puzzle: Puzzle; groupId: number; bucket: RowProps["bucket"]; fallback: string }) {
+  if (puzzle.answers.length < 2) return <>{puzzle.solution || fallback}</>;
+  const greyed = greyedAnswerIds(puzzle.answers, { tag_group_id: groupId, bucket });
+  return (
+    <>
+      {[...puzzle.answers]
+        .sort((a, b) => a.position - b.position)
+        .map((a, i) => (
+          <Fragment key={a.id}>
+            {i > 0 && " / "}
+            <span style={greyed.has(a.id) ? { opacity: 0.45 } : undefined}>{a.answer}</span>
+          </Fragment>
+        ))}
+    </>
+  );
+}
+
 const BoardPuzzleRow = memo(function BoardPuzzleRow({
   puzzle: p,
+  groupId,
+  bucket,
   striped,
   isNarrow,
   editable,
@@ -127,7 +154,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
                 <VoiceBadge count={voiceCount} />
               </Group>
               <Text ff="monospace" size="xs" c={p.solved ? "green" : "dimmed"} mt={2}>
-                {p.solution || "—"}
+                <AnswerText puzzle={p} groupId={groupId} bucket={bucket} fallback="—" />
               </Text>
             </Table.Td>
             <PuzzleRowActions
@@ -156,7 +183,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
             </Table.Td>
             <Table.Td {...bandProps}>
               <Text ff="monospace" size="sm">
-                {p.solution || ""}
+                <AnswerText puzzle={p} groupId={groupId} bucket={bucket} fallback="" />
               </Text>
             </Table.Td>
             <Table.Td w={130}>
@@ -409,7 +436,7 @@ export const BoardGroup = memo(function BoardGroup({
           </ActionIcon>
         )}
         {/* Delete round button — organiser only, non-archived, real rounds only */}
-        {group.tag_group_id !== 0 && isOrganiser && editable && (
+        {isRealGroup(group) && isOrganiser && editable && (
           <ActionIcon
             variant="subtle"
             color="red"
@@ -435,6 +462,8 @@ export const BoardGroup = memo(function BoardGroup({
                     striped={i % 2 === 0}
                     key={`${group.tag_group_id}-${p.id}`}
                     puzzle={p}
+                    groupId={group.tag_group_id}
+                    bucket={group.bucket}
                     isNarrow={isNarrow}
                     editable={editable}
                     huntUid={detail.hunt.uid}

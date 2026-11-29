@@ -2,7 +2,7 @@
 
 The board drops the puzzle at once (delete_puzzle pushes it, and the board reads
 the DB), but the sheet tab is a native Table reconciled only when something
-calls refresh_unassigned. Neither delete entry point did, so a deleted
+calls refresh_matching_tab. Neither delete entry point did, so a deleted
 unassigned feeder's row lingered until an unrelated mutation fired a refresh.
 
 The refresh lives in the shared seam (PuzzleService.delete_puzzle) so both the
@@ -29,7 +29,7 @@ async def _delete(svc, hunt, puzzle, children=None):
          patch.object(svc, "_gsheet_cog", return_value=None), \
          patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
          patch.object(svc, "_safe_delete_channel", new=AsyncMock(return_value=True)), \
-         patch.object(svc, "refresh_unassigned_safe", new=AsyncMock()) as refresh:
+         patch.object(svc, "refresh_matching_tab_safe", new=AsyncMock()) as refresh:
         pdb.get_children.side_effect = lambda pid: children.get(pid, [])
         await svc.delete_puzzle(None, hunt, puzzle)
         # Let the fire-and-forget task run while the mock is still installed.
@@ -108,7 +108,7 @@ async def test_deleting_a_round_refreshes_the_unassigned_tab_after_the_group_goe
          patch.object(svc, "refresh_header_links", new=AsyncMock(return_value=[])), \
          patch("bot.core.puzzle_service.category_layout.delete_group_categories",
                AsyncMock(return_value=False)), \
-         patch.object(svc, "refresh_unassigned_safe",
+         patch.object(svc, "refresh_matching_tab_safe",
                       new=AsyncMock(side_effect=refresh)) as refresh_m:
         pdb.get_all_from_tag_group.return_value = [target, member]
         pdb.get_by_attr.return_value = None

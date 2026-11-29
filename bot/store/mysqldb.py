@@ -639,6 +639,17 @@ class MySQLMultiTeamDb(_MySQLBaseDb):
 class MySQLTagGroupJsonDb(_MySQLBaseDb):
     TABLE_NAME = 'tag_group'
     GENERATED_UNIQUE_FIELDS = ('group_code',)
+    # Written only by set_expected_feeding_answers, so a stale TagGroupData saved
+    # whole can't revert them.
+    SPECIAL_ATTR = ['expected_feeding_answers', 'expected_feeding_answers_confirmed']
+
+    def set_expected_feeding_answers(self, tag_group_id, count, confirmed):
+        """Set a meta's expected feeding-answer count (None = unknown) and whether
+        it is confirmed. Its own UPDATE (see SPECIAL_ATTR)."""
+        self._exec("UPDATE `tag_group` SET `expected_feeding_answers` = %s, "
+                   "`expected_feeding_answers_confirmed` = %s WHERE `id` = %s",
+                   (count, 1 if confirmed else 0, tag_group_id))
+
     def get_by_attr(self,**kwargs):
         """Retrieve TagGroup by attribute.  Only last sent attribute processed"""
         keyword, value = kwargs.popitem()
@@ -969,28 +980,6 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         row = self._fetch_one(query, tuple(params))
         return row is not None
 
-    def get_unassigned(self, hunt_id) -> List[PuzzleData]:
-        """Return feeder puzzles with no `feeds` edge to any meta (Unassigned Feeders tab).
-
-        A puzzle whose answer feeds nothing is an unassigned feeder regardless of any
-        informs / none membership. Excludes target puzzles (B2 derivation) and mini-meta feeders.
-        """
-        rows = self._fetch_all(
-            "SELECT p.* FROM puzzles p"
-            " WHERE p.hunt_id = %s"
-            "   AND NOT EXISTS (SELECT 1 FROM tag_group mt WHERE mt.target_puzzle_id = p.id)"
-            "   AND p.parent_puzzle_id IS NULL"   # mini-meta feeders are assigned
-            "   AND NOT EXISTS ("
-            "       SELECT 1 FROM tags t"
-            "       JOIN tag_group r ON t.tag_group_id = r.id"
-            "       WHERE t.puzzle_id = p.id"
-            "         AND r.target_puzzle_id > 0"
-            "         AND t.edge_type = 'feeds'"
-            "   )",
-            (hunt_id,),
-        )
-        return self.construct_puzzles(rows)
-
     @staticmethod
     def _placeholders(count: int) -> str:
         return ", ".join(["%s"] * count)
@@ -1079,6 +1068,21 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                 no_meta=bool(row['no_meta']), created_by=row['created_by'],
                 created_at=created_at,
             ))
+        by_answer = {a.id: a for p in puzzles for a in p.answers}
+        if not by_answer:
+            return
+        for row in self._fetch_all(
+            "SELECT ap.answer_id, ap.tag_group_id FROM answer_placements ap"
+            " JOIN puzzle_answers a ON a.id = ap.answer_id"
+            f" WHERE a.puzzle_id IN ({self._placeholders(len(by_id))})",
+            tuple(by_id),
+        ):
+            # An answer inserted between the two SELECTs isn't in by_answer: skip it.
+            answer = by_answer.get(row['answer_id'])
+            if answer is not None:
+                answer.placements.append(row['tag_group_id'])
+        for ans in by_answer.values():
+            ans.placements.sort()
 
     def tag_puzzle_with_edge(self, puzzle_id, tag_group_id, edge_type):
         """Add one membership edge (idempotent). With migration 020's
@@ -1231,6 +1235,39 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                          ans.created_by, created),
                     )
                     ans.id = cursor.lastrowid
+            # Placements: after the loop so every ans.id > 0. Deleted answers lose
+            # theirs by FK cascade.
+            ids = [a.id for a in puzzle.answers]
+            if ids:
+                cursor.execute(
+                    "SELECT answer_id, tag_group_id FROM answer_placements"
+                    f" WHERE answer_id IN ({self._placeholders(len(ids))})",
+                    tuple(ids),
+                )
+                current = {(r['answer_id'], r['tag_group_id']) for r in cursor.fetchall()}
+                wanted = {(a.id, g) for a in puzzle.answers for g in a.placements}
+                for aid, gid in current - wanted:
+                    cursor.execute(
+                        "DELETE FROM answer_placements WHERE answer_id = %s AND tag_group_id = %s",
+                        (aid, gid),
+                    )
+                to_insert = wanted - current
+                # A placement on a group deleted since this object was loaded
+                # (its rows already cascaded away) is dropped, not an FK error.
+                gids = sorted({g for _, g in to_insert})
+                if gids:
+                    cursor.execute(
+                        "SELECT id FROM tag_group"
+                        f" WHERE id IN ({self._placeholders(len(gids))})",
+                        tuple(gids),
+                    )
+                    live = {r['id'] for r in cursor.fetchall()}
+                    to_insert = {(aid, g) for aid, g in to_insert if g in live}
+                for aid, gid in sorted(to_insert):
+                    cursor.execute(
+                        "INSERT INTO answer_placements (answer_id, tag_group_id) VALUES (%s, %s)",
+                        (aid, gid),
+                    )
             puzzle.answers_dirty = False
         cursor.close()
 

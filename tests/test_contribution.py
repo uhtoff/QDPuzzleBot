@@ -1,13 +1,13 @@
 """Pure tests for the contribution table row model (Milestone D).
 
 Tasks 3 + 4 of docs/superpowers/plans/2026-06-25-milestone-d-sheet-generation.md.
-No Google, no DB — contribution_rows is a pure function and diff_rows is reused
-generically. Authored test-first (Opus); implementation lands separately.
+No Google, no DB — contribution_rows is a pure function. Authored test-first (Opus); implementation lands separately.
 """
 from bot.core.contribution import contribution_rows
 from bot.core.sheet_location import Link
-from bot.core.unassigned import diff_rows
+from bot.store.answer_data import AnswerData
 from bot.store.puzzle_data import PuzzleData
+from bot.core.table_reconcile import plan_rows
 
 
 def _p(id, name, solution=None, tag_edges=None):
@@ -85,18 +85,6 @@ def test_bare_informs_with_no_evidence_still_renders():
     p = _p(9, "Nine", tag_edges={5: {"informs"}})
     rows = contribution_rows(tag_group_id=5, members=[p], evidence=[])
     assert rows == [["informs:9", "Nine", "Information", ""]]
-
-
-# --- Task 4: diff_rows is key-generic (string contribution keys) -----------
-
-def test_diff_rows_handles_string_contribution_keys():
-    current = ["feeds:2", "informs:4"]                      # already on the sheet
-    desired = [["feeds:2", "Alpha", "Feeder", "WORD"],      # update (key present)
-               ["none:3", "Beta", "Group", ""]]             # append (key new)
-    appends, updates, prunes = diff_rows(current, desired)
-    assert appends == [["none:3", "Beta", "Group", ""]]
-    assert updates == [["feeds:2", "Alpha", "Feeder", "WORD"]]
-    assert prunes == ["informs:4"]                          # gone from desired
 
 
 # --- Sourceless evidence (Plan A) -----------------------------------------
@@ -197,3 +185,86 @@ def test_link_for_wraps_each_informs_evidence_row_name():
           {"id": 2, "source_puzzle_id": 4, "content": "b"}]
     rows = contribution_rows(5, [inf], ev, link_for=lambda p: None)
     assert [r[1] for r in rows] == [Link("Inf", None), Link("Inf", None)]
+
+
+# --- Stage 3 Task 5: one row per placed answer ------------------------------
+
+def _a(id, text, position, placements):
+    return AnswerData(id=id, answer=text, position=position, placements=list(placements))
+
+
+def _pa(id, answers, solution=None, edges=None):
+    p = _p(id, "Alpha", solution=solution, tag_edges=edges if edges is not None else {5: {"feeds"}})
+    p.answers = answers
+    return p
+
+
+def test_feeds_row_per_placed_answer():
+    # position order deliberately differs from id order
+    p = _pa(2, [_a(11, "SECOND", 1, [5]), _a(10, "FIRST", 0, [5])])
+    rows = contribution_rows(5, [p], [])
+    assert rows == [["feeds:2:a10", "Alpha (1 of 2)", "Feeder", "FIRST"],
+                    ["feeds:2:a11", "Alpha (2 of 2)", "Feeder", "SECOND"]]
+
+
+def test_feeds_only_answers_placed_here_get_rows():
+    p = _pa(2, [_a(10, "HERE", 0, [5]), _a(11, "ELSEWHERE", 1, [9])])
+    assert contribution_rows(5, [p], []) == [["feeds:2:a10", "Alpha (1 of 2)", "Feeder", "HERE"]]
+
+
+def test_feeds_no_row_when_answers_elsewhere():
+    # Changed from "blank placeholder": the user reversed plan Decision 5
+    # (2026-11-29) - a puzzle whose answers all sit elsewhere must not linger here.
+    p = _pa(2, [_a(10, "X", 0, [9]), _a(11, "Y", 1, [])], solution="X/Y")
+    assert contribution_rows(5, [p], []) == []
+
+
+def test_k_of_n_only_second_placed_here():
+    p = _pa(2, [_a(10, "ONE", 0, [9]), _a(11, "TWO", 1, [5])])
+    assert contribution_rows(5, [p], []) == [["feeds:2:a11", "Alpha (2 of 2)", "Feeder", "TWO"]]
+
+
+def test_k_of_n_unconfirmed_expected_shows_question_mark():
+    p = _pa(2, [_a(10, "ONE", 0, [5]), _a(11, "TWO", 1, [5])])
+    p.expected_answers = 3
+    p.expected_answers_confirmed = False
+    names = [r[1] for r in contribution_rows(5, [p], [])]
+    assert names == ["Alpha (1 of 3?)", "Alpha (2 of 3?)"]
+
+
+def test_k_of_n_confirmed_expected_no_question_mark():
+    p = _pa(2, [_a(10, "ONE", 0, [5])])
+    p.expected_answers = 3
+    names = [r[1] for r in contribution_rows(5, [p], [])]
+    assert names == ["Alpha (1 of 3)"]
+
+
+def test_k_of_n_link_text_carries_suffix():
+    p = _pa(2, [_a(10, "ONE", 0, [5]), _a(11, "TWO", 1, [5])])
+    rows = contribution_rows(5, [p], [], link_for=lambda q: "u")
+    assert rows[0][1] == Link("Alpha (1 of 2)", "u")
+
+
+def test_single_answer_plain_name():
+    p = _pa(2, [_a(10, "ONE", 0, [5])])
+    assert contribution_rows(5, [p], []) == [["feeds:2:a10", "Alpha", "Feeder", "ONE"]]
+
+
+def test_feeds_placeholder_unsolved_and_completed():
+    unsolved = _pa(2, [])
+    done = _pa(3, [], solution="\u2705")
+    assert contribution_rows(5, [unsolved], []) == [["feeds:2", "Alpha", "Feeder", ""]]
+    assert contribution_rows(5, [done], []) == [["feeds:3", "Alpha", "Feeder", "\u2705"]]
+
+
+def test_subtree_member_rows_per_answer():
+    p = _pa(2, [_a(10, "ONE", 0, []), _a(11, "TWO", 1, [9])], edges={})
+    assert contribution_rows(5, [p], []) == [["feeds:2:a10", "Alpha (1 of 2)", "Feeder", "ONE"],
+                                             ["feeds:2:a11", "Alpha (2 of 2)", "Feeder", "TWO"]]
+
+
+def test_single_answer_row_rekeys_in_place():
+    plan = plan_rows([(5, ["feeds:2", "Alpha", "Feeder", ""])],
+                     [["feeds:2:a10", "Alpha", "Feeder", "ONE"]], header_row=4)
+    assert plan.updates == [(5, ["feeds:2:a10", "Alpha", "Feeder", "ONE"])]
+    assert plan.deletes == [] and plan.appends == []

@@ -14,15 +14,18 @@ import {
   ActionIcon,
   Badge,
   Box,
+  Button,
   Card,
   Group,
   Loader,
   Menu,
   Paper,
   ScrollArea,
+  SegmentedControl,
   Stack,
   Text,
   TextInput,
+  Transition,
 } from "@mantine/core";
 import { IconCheck, IconDotsVertical, IconX } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
@@ -40,6 +43,8 @@ import {
   useMakeMinimeta,
   useRemoveMinimeta,
   useRenameGroup,
+  useFeedsNothing,
+  usePlaceAnswer,
   useRetagPuzzle,
   type EdgeType,
   type RetagMode,
@@ -48,10 +53,15 @@ import {
 import { formatStatus, fullDeletePuzzleCount, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
+import { answerTargetCodes, chipDropAction, chipsFor, isRealGroup, type BoardBucket } from "../lib/placements";
 import { groupTarget } from "../lib/groupTarget";
 import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
+import { MatchingPanel } from "./MatchingPanel";
+import { huntTotals, overfillFor, overfillPrompt, panelPuzzles, type PendingOp } from "../lib/matching";
+import { loadMatchingOpen, saveMatchingOpen } from "../lib/matchingOpen";
+import { AnswerChip, type AnswerOps } from "./AnswerChip";
 import { ConfirmModal } from "./ConfirmModal";
 import { getKind, kindAccentVar } from "./MetaBadge";
 import { TypedConfirmModal } from "./TypedConfirmModal";
@@ -59,6 +69,25 @@ import { DeleteRoundModal } from "./DeleteRoundModal";
 import { ExtractCategoryModal, FoldCategoryModal } from "./CategoryModals";
 import { Lingering } from "./Lingering";
 import { useLingering } from "../hooks/useLingering";
+
+/** Stand-in for the Feeds Nothing bucket when the payload has none: an empty
+ *  drop column shown only while a card is being dragged. */
+const FEEDS_NOTHING_EMPTY: BoardGroup = {
+  tag_group_id: -1,
+  name: "Feeds Nothing",
+  group_code: null,
+  bucket: "feeds_nothing",
+  puzzles: [],
+  target_solution: null,
+  target_solved: false,
+  num_feeders: 0,
+  num_solved_feeders: 0,
+  rollup_stale: false,
+  rollup_error: null,
+  source_mode: "round",
+  group_type: null,
+  target_puzzle_id: null,
+};
 
 interface MetaOption {
   code: string;
@@ -112,6 +141,8 @@ interface CardProps {
   onConvertToMeta: (puzzleId: number) => void;
   onConvertToCapstone: (puzzleId: number) => void;
   onConvertToRunaround: (puzzleId: number) => void;
+  answerOps: AnswerOps;
+  columnId: number;
   isOrganiser: boolean;
   isPending: boolean;
 }
@@ -133,13 +164,15 @@ const PuzzleCard = memo(function PuzzleCard({
   onConvertToMeta,
   onConvertToCapstone,
   onConvertToRunaround,
+  answerOps,
+  columnId,
   isOrganiser,
   isPending,
 }: CardProps) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: dragId,
     disabled: isPending,
-    data: { puzzleId: puzzle.id, sourceGroupCode: columnGroupCode },
+    data: { puzzleId: puzzle.id, sourceGroupCode: columnGroupCode, sourceBucket: columnGroup.bucket ?? null },
   });
   // Mount the Floating-UI Menu only when the user actually clicks the kebab button.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -151,6 +184,7 @@ const PuzzleCard = memo(function PuzzleCard({
   // Arrange is space-constrained (narrow columns), so the puzzle's kind shows
   // as a coloured left-edge line instead of the MetaBadge used elsewhere.
   const kind = getKind(puzzle);
+  const chips = chipsFor(puzzle, columnGroup);
 
   // Only compute candidate lists and remove eligibility while the menu is open.
   const menuData = menuOpen ? pickerCandidates(puzzle, metas) : null;
@@ -229,6 +263,16 @@ const PuzzleCard = memo(function PuzzleCard({
                   }}
                 >
                   Move to group…
+                </Menu.Item>
+              )}
+              {!puzzle.is_meta && (
+                <Menu.Item
+                  onClick={() => {
+                    setMenuOpen(false);
+                    answerOps.onFeedsNothing(puzzle.id, !puzzle.no_meta, null);
+                  }}
+                >
+                  {puzzle.no_meta ? "Feeds something" : "Feeds nothing"}
                 </Menu.Item>
               )}
               {canRemove && (
@@ -356,7 +400,7 @@ const PuzzleCard = memo(function PuzzleCard({
           </Menu>
         )}
       </Group>
-      {puzzle.solved && puzzle.solution ? (
+      {puzzle.solved && puzzle.solution && puzzle.answers.length < 2 ? (
         <Text size="xs" ff="monospace" c="green" mt={2}>
           {puzzle.solution}
         </Text>
@@ -372,6 +416,13 @@ const PuzzleCard = memo(function PuzzleCard({
               {answerProgress(puzzle)}
             </Badge>
           )}
+        </Group>
+      )}
+      {chips.length > 0 && (
+        <Group gap={4} mt={4}>
+          {chips.map((a) => (
+            <AnswerChip key={a.id} puzzle={puzzle} answer={a} columnId={columnId} ops={answerOps} />
+          ))}
         </Group>
       )}
       {isPending && (
@@ -400,6 +451,7 @@ const Column = memo(function Column({
   onConvertToCapstone,
   onConvertToRunaround,
   onMakeTarget,
+  answerOps,
   onRenameGroup,
   onChangeType,
   onConvertGroupToFeeder,
@@ -423,6 +475,7 @@ const Column = memo(function Column({
   onConvertToCapstone: (puzzleId: number) => void;
   onConvertToRunaround: (puzzleId: number) => void;
   onMakeTarget: (group: BoardGroup, puzzle: Puzzle) => void;
+  answerOps: AnswerOps;
   onRenameGroup: (tagGroupId: number, name: string) => void;
   onChangeType: (group: BoardGroup, type: string) => void;
   onConvertGroupToFeeder: (group: BoardGroup) => void;
@@ -430,9 +483,10 @@ const Column = memo(function Column({
   onFoldCategory: (group: BoardGroup) => void;
   onDeleteGroup: (group: BoardGroup) => void;
 }) {
-  // The Unassigned column (group_code === null) is a drop target too: dropping a
-  // puzzle there clears it from all metas. Its groupCode in the drop data is null.
-  const isUnassigned = group.group_code == null;
+  // The Unassigned and Feeds Nothing buckets are drop targets too (not real
+  // groups: no rename, no menu). Dropping on Unassigned clears a puzzle from all
+  // metas; the drop data carries groupCode null plus the bucket name.
+  const isUnassigned = !isRealGroup(group);
   const [editing, setEditing] = useState(false);
   const [temp, setTemp] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -442,8 +496,8 @@ const Column = memo(function Column({
     setEditing(false);
   };
   const { setNodeRef, isOver } = useDroppable({
-    id: `meta:${group.group_code}`,
-    data: { groupCode: group.group_code },
+    id: group.bucket ? `bucket:${group.bucket}` : `meta:${group.group_code}`,
+    data: { groupCode: group.group_code, bucket: group.bucket ?? null, tagGroupId: group.tag_group_id },
   });
   // A plain group / Unassigned Feeders has no target, so no kind line — only a
   // group with a target (meta/capstone/metameta/runaround) carries one, in the
@@ -539,7 +593,7 @@ const Column = memo(function Column({
                 <Menu.Target>{groupMenuButton}</Menu.Target>
                 <Menu.Dropdown>
                   <Menu.Label>Change type</Menu.Label>
-                  {["Metapuzzle", "Capstone", "Runaround", "Group"]
+                  {["Metapuzzle", "Group", "Capstone", "Runaround"]
                     .filter((t) => t !== group.group_type)
                     .map((t) => (
                       <Menu.Item
@@ -629,6 +683,8 @@ const Column = memo(function Column({
             onConvertToMeta={onConvertToMeta}
             onConvertToCapstone={onConvertToCapstone}
             onConvertToRunaround={onConvertToRunaround}
+            answerOps={answerOps}
+            columnId={group.tag_group_id}
             isOrganiser={isOrganiser}
             isPending={pendingIds.has(p.id)}
           />
@@ -711,9 +767,11 @@ function BoardHorizontalScrollbar({
   );
 }
 
-export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: HuntDetail; uid: string }) {
+export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false }: { detail: HuntDetail; uid: string; isNarrow?: boolean }) {
   const renameGroup = useRenameGroup(uid);
   const retag = useRetagPuzzle(uid);
+  const placeAnswer = usePlaceAnswer(uid);
+  const feedsNothing = useFeedsNothing(uid);
   const convert = useConvertToFeeder(uid);
   const deletePuzzleMut = useDeletePuzzle(uid);
   const makeMinimeta = useMakeMinimeta(uid);
@@ -726,8 +784,22 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   const deleteRoundMut = useDeleteRound(uid);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const [active, setActive] = useState<Puzzle | null>(null);
+  // Matching panel: a remembered slide-out on desktop; on a phone a Matching | Board switch.
+  const [matchingOpen, setMatchingOpen] = useState(loadMatchingOpen);
+  const [narrowTab, setNarrowTab] = useState<"matching" | "board">("matching");
+  const toggleMatching = () => {
+    const next = !matchingOpen;
+    setMatchingOpen(next);
+    saveMatchingOpen(next);
+  };
+  const totals = useMemo(() => huntTotals(detail.board, panelPuzzles(detail.board)), [detail.board]);
+  const slideOutOpen = !isNarrow && matchingOpen;
+  const narrowMatching = isNarrow && narrowTab === "matching";
   // Single lifted Add/Move picker shared across all cards on the board.
-  const [pickerTarget, setPickerTarget] = useState<{ puzzleId: number; mode: "add" | "move" } | null>(null);
+  // answerId set = the picker acts on one answer's placement, not the puzzle's tags.
+  const [pickerTarget, setPickerTarget] = useState<{ puzzleId: number; mode: "add" | "move"; answerId?: number } | null>(null);
+  // An answer chip being dragged (for the overlay).
+  const [activeAnswer, setActiveAnswer] = useState<{ puzzle: Puzzle; answerId: number } | null>(null);
   // Single lifted ConfirmModal for card menu actions (minimeta / convert-to-*).
   const [cardConfirm, setCardConfirm] = useState<PendingCardAction | null>(null);
   // The metapuzzle awaiting a convert-to-feeder confirm (null = modal closed).
@@ -764,6 +836,8 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   // grey out just one card.
   const [pendingIds, setPendingIds] = useState<Set<number>>(() => new Set());
   // Deferred drag action awaiting confirmation via ConfirmModal.
+  // Over-fill question for a drop on a listed meta; `run` is the deferred drop.
+  const [overfillConfirm, setOverfillConfirm] = useState<{ title: string; message: string; confirmLabel: string; run: () => void } | null>(null);
   const [dragConfirm, setDragConfirm] = useState<{ title: string; message: string; puzzleId: number; groupCode: string; mode: RetagMode } | null>(null);
 
   const boardViewportRef = useRef<HTMLDivElement | null>(null);
@@ -773,6 +847,18 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   }, [deleteGroupShown.value]);
 
   const byId = useMemo(() => puzzlesById(detail.board), [detail.board]);
+
+  // Columns left to right: Unassigned, Feeds Nothing, then the real groups.
+  // Feeds Nothing only exists in the payload while some puzzle feeds nothing;
+  // while a card is being dragged an empty one is shown as a drop target.
+  const columns = useMemo(() => {
+    const unassigned = detail.board.filter((g) => g.bucket === "unassigned");
+    let nothing = detail.board.filter((g) => g.bucket === "feeds_nothing");
+    const real = detail.board.filter((g) => g.bucket == null);
+    if (nothing.length === 0 && active != null) nothing = [FEEDS_NOTHING_EMPTY];
+    // With the Matching panel open beside the board, those two buckets live in the panel.
+    return slideOutOpen ? real : [...unassigned, ...nothing, ...real];
+  }, [detail.board, active, slideOutOpen]);
 
   const metas: MetaOption[] = useMemo(
     () =>
@@ -785,13 +871,32 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   // Derive the open picker's candidate list from the live puzzle object; if a
   // refresh empties the list while the picker is open, close it so a later
   // refresh that restores candidates doesn't spuriously re-open it.
+  const groupsById = useMemo(
+    () => new Map(detail.board.map((g) => [g.tag_group_id, { name: g.name, code: g.group_code }])),
+    [detail.board],
+  );
   const pickerPuzzle = pickerTarget ? byId.get(pickerTarget.puzzleId) ?? null : null;
   const pickerState = useMemo(() => {
     if (!pickerTarget || !pickerPuzzle) return null;
+    if (pickerTarget.answerId != null) {
+      // Per-answer: offer every group this answer is not already placed in.
+      const ans = pickerPuzzle.answers.find((a) => a.id === pickerTarget.answerId);
+      if (!ans) return null;
+      const placedCodes = new Set(
+        ans.placements.map((id) => groupsById.get(id)?.code).filter((c): c is string => c != null),
+      );
+      const targeted = answerTargetCodes(detail.board);
+      const items = metas.filter((m) => targeted.has(m.code) && !placedCodes.has(m.code));
+      return {
+        ownTargetCode: null, selfFeeds: false, selfInforms: false,
+        addable: items, moveable: items, items, mode: pickerTarget.mode, puzzleId: pickerPuzzle.id,
+        answerId: pickerTarget.answerId,
+      };
+    }
     const c = pickerCandidates(pickerPuzzle, metas);
     const items = pickerTarget.mode === "move" ? c.moveable : c.addable;
-    return { ...c, items, mode: pickerTarget.mode, puzzleId: pickerPuzzle.id };
-  }, [pickerTarget, pickerPuzzle, metas]);
+    return { ...c, items, mode: pickerTarget.mode, puzzleId: pickerPuzzle.id, answerId: undefined as number | undefined };
+  }, [pickerTarget, pickerPuzzle, metas, groupsById, detail.board]);
 
   useEffect(() => {
     if (pickerTarget && (!pickerState || pickerState.items.length === 0)) {
@@ -834,6 +939,34 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   const onOpenPicker = useCallback((puzzleId: number, mode: "add" | "move") => {
     setPickerTarget({ puzzleId, mode });
   }, []);
+
+  const { mutateAsync: placeAsync } = placeAnswer;
+  const runPlace = useCallback(
+    (puzzleId: number, answerId: number, mode: "add" | "only" | "remove" | "clear", groupCode?: string) => {
+      placeAsync({ puzzleId, answerId, groupCode, mode })
+        .then((data) => showSheetWarning(data))
+        .catch(notifyError);
+    },
+    [placeAsync],
+  );
+  const { mutateAsync: feedsNothingAsync } = feedsNothing;
+  const runFeedsNothing = useCallback(
+    (puzzleId: number, on: boolean, answerId: number | null) => {
+      feedsNothingAsync({ puzzleId, on, answerId })
+        .then((data) => showSheetWarning(data))
+        .catch(notifyError);
+    },
+    [feedsNothingAsync],
+  );
+  const answerOps: AnswerOps = useMemo(
+    () => ({
+      groupsById,
+      onOpenPicker: (puzzleId, answerId, mode) => setPickerTarget({ puzzleId, mode, answerId }),
+      onRemoveFrom: (puzzleId, answerId, groupCode) => runPlace(puzzleId, answerId, "remove", groupCode),
+      onFeedsNothing: runFeedsNothing,
+    }),
+    [groupsById, runPlace, runFeedsNothing],
+  );
 
   function runConvertToFeeder() {
     if (!convertTarget) return;
@@ -1064,17 +1197,64 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   }
 
   function onDragStart(e: DragStartEvent) {
+    if (e.active.data.current?.kind === "answer") {
+      const pz = byId.get(e.active.data.current.puzzleId as number);
+      setActive(null);
+      setActiveAnswer(pz ? { puzzle: pz, answerId: e.active.data.current.answerId as number } : null);
+      return;
+    }
     const puzzleId = e.active.data.current?.puzzleId as number | undefined;
     setActive(puzzleId ? byId.get(puzzleId) ?? null : null);
   }
 
   function onDragEnd(e: DragEndEvent) {
     setActive(null);
+    setActiveAnswer(null);
+    // A chip drag moves one answer; the card's own handling below is untouched.
+    if (e.active.data.current?.kind === "answer") {
+      if (e.over == null) return;
+      const pid = e.active.data.current.puzzleId as number;
+      const aid = e.active.data.current.answerId as number;
+      const ans = byId.get(pid)?.answers.find((a) => a.id === aid);
+      if (!ans) return;
+      const code = e.over.data.current?.groupCode as string | null | undefined;
+      const action = chipDropAction(ans, e.active.data.current.columnId as number, {
+        tagGroupId: e.over.data.current?.tagGroupId as number,
+        groupCode: code ?? null,
+        hasTarget: code != null && answerTargetCodes(detail.board).has(code),
+        bucket: e.over.data.current?.bucket as BoardBucket | undefined,
+      });
+      if (action.kind === "clear") runPlace(pid, aid, "clear");
+      else if (action.kind === "place") {
+        const groupId = e.over.data.current?.tagGroupId as number;
+        const op: PendingOp = { kind: "place", puzzleId: pid, answerId: aid, groupId, groupCode: action.groupCode, mode: "only" };
+        askOverfill(groupId, op, ans.answer, () => runPlace(pid, aid, "only", action.groupCode));
+      }
+      return;
+    }
     const puzzleId = e.active.data.current?.puzzleId as number | undefined;
     const sourceGroupCode = e.active.data.current?.sourceGroupCode as string | null | undefined;
     if (!puzzleId || e.over == null) return;
     const groupCode = e.over.data.current?.groupCode as string | null | undefined;
+    const overBucket = e.over.data.current?.bucket as string | null | undefined;
+    const sourceBucket = e.active.data.current?.sourceBucket as string | null | undefined;
     const p = byId.get(puzzleId);
+
+    // Feeds Nothing column: flag the whole puzzle (a meta can't be flagged).
+    if (overBucket === "feeds_nothing") {
+      if (!p || sourceBucket === "feeds_nothing") return;
+      if (p.is_meta) {
+        notifications.show({ message: "A meta can't be marked as feeding nothing.", color: "yellow" });
+        return;
+      }
+      if (!p.no_meta) runFeedsNothing(puzzleId, true, null);
+      return;
+    }
+    // Out of Feeds Nothing onto Unassigned: just clear the flag.
+    if (overBucket === "unassigned" && sourceBucket === "feeds_nothing") {
+      runFeedsNothing(puzzleId, false, null);
+      return;
+    }
 
     // Dropped on the Unassigned column (groupCode === null): clear all metas.
     if (groupCode == null) {
@@ -1106,10 +1286,23 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   // group…" picker: the server clears all of this puzzle's meta tags and
   // re-adds only the target, silently detaching it from any other metas — warn
   // first when that would actually lose memberships.
-  const requestMove = useCallback(
-    (puzzleId: number, groupCode: string) => {
-      const p = byId.get(puzzleId);
-      if (!p) return;
+  const askOverfill = useCallback(
+    (groupId: number, op: PendingOp, label: string, proceed: () => void) => {
+      const puzzles = panelPuzzles(detail.board);
+      const hit = overfillFor(detail.board, puzzles, groupId, op);
+      if (!hit) {
+        proceed();
+        return;
+      }
+      setOverfillConfirm({ ...overfillPrompt(hit.meta, hit.before, label), run: proceed });
+    },
+    [detail.board],
+  );
+
+  // The existing "also in other groups" check, then the move itself.
+  const confirmMove = useCallback(
+    (p: Puzzle, groupCode: string) => {
+      const puzzleId = p.id;
       if (!p.is_meta && p.rounds.filter((r) => r.group_code).length > 1) {
         const lost = p.rounds.filter((r) => r.group_code && r.group_code !== groupCode);
         const names = lost.map((r) => r.name).join(", ");
@@ -1128,23 +1321,63 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
       }
       runRetag(puzzleId, groupCode, "move");
     },
-    [byId, runRetag],
+    [runRetag],
+  );
+
+  const requestMove = useCallback(
+    (puzzleId: number, groupCode: string) => {
+      const p = byId.get(puzzleId);
+      if (!p) return;
+      const target = detail.board.find((g) => g.group_code === groupCode && g.bucket == null);
+      if (target) {
+        const op: PendingOp = { kind: "retag", puzzleId, groupId: target.tag_group_id, groupCode, mode: "move" };
+        askOverfill(target.tag_group_id, op, p.name, () => confirmMove(p, groupCode));
+        return;
+      }
+      confirmMove(p, groupCode);
+    },
+    [byId, detail.board, askOverfill, confirmMove],
   );
 
   return (
     <Box>
+      {isNarrow ? (
+        <SegmentedControl
+          mb="xs"
+          value={narrowTab}
+          onChange={(v) => setNarrowTab(v as "matching" | "board")}
+          data={[{ value: "matching", label: "Matching" }, { value: "board", label: "Board" }]}
+        />
+      ) : (
+        <Button variant="default" size="xs" mb="xs" onClick={toggleMatching} aria-expanded={matchingOpen}>
+          {`Matching ${matchingOpen ? "◂" : "▸"} ${totals.unassigned} unassigned · ${totals.stillNeeded} needed`}
+        </Button>
+      )}
+      {narrowMatching && <MatchingPanel detail={detail} uid={uid} layout="phone" />}
+      <Box style={{ display: narrowMatching ? "none" : "flex", alignItems: "flex-start", gap: 12 }}>
+        <Transition mounted={slideOutOpen} transition="slide-right" duration={150}>
+          {(styles) => (
+            <Box style={{ ...styles, width: 760, flexShrink: 0, border: "1px solid var(--mantine-color-gray-3)", borderRadius: 4 }}>
+              <MatchingPanel detail={detail} uid={uid} layout="desktop" />
+            </Box>
+          )}
+        </Transition>
+        <Box style={{ flex: 1, minWidth: 0 }}>
       <Text size="sm" c="dimmed" mb="xs">
-        Drag a puzzle onto a group to reassign it (moves its Discord channel too if it is a meta), or onto Unassigned Feeders to
-        remove it from all groups. Use the ⋮ menu on a card to add it to an additional group, move it without dragging, or remove it from just one.
+        Drag a puzzle onto a group to reassign it (moves its Discord channel too if it is a meta){slideOutOpen
+          ? ". "
+          : ", or onto Unassigned Feeders to remove it from all groups. "}Use the ⋮ menu on a card to add it to an additional group, move it without dragging, or remove it from just one.
       </Text>
       <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+        {/* Its own scrollbar hidden: BoardHorizontalScrollbar below is the one
+            sideways bar (sticky to the window bottom); showing both stacked two
+            bars at the foot of the board. Wheel / trackpad scrolling still works. */}
         <ScrollArea
-          type="auto"
-          offsetScrollbars
+          type="never"
           viewportRef={boardViewportRef}
         >
           <Group align="flex-start" wrap="nowrap" gap="sm" pb="sm">
-            {detail.board.map((group) => (
+            {columns.map((group) => (
               <Column
                 key={group.tag_group_id}
                 group={group}
@@ -1161,6 +1394,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
                 onConvertToCapstone={onConvertToCapstone}
                 onConvertToRunaround={onConvertToRunaround}
                 onMakeTarget={onMakeTarget}
+                answerOps={answerOps}
                 onRenameGroup={onRenameGroup}
                 onChangeType={onChangeType}
                 convertingTo={typeChanges[group.tag_group_id]}
@@ -1174,7 +1408,13 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
         </ScrollArea>
         <BoardHorizontalScrollbar viewportRef={boardViewportRef} board={detail.board} />
         <DragOverlay>
-          {active ? (
+          {activeAnswer ? (
+            <Card withBorder padding="xs" radius="sm" style={{ cursor: "grabbing" }}>
+              <Text size="xs" ff="monospace" fw={600}>
+                {activeAnswer.puzzle.answers.find((a) => a.id === activeAnswer.answerId)?.answer}
+              </Text>
+            </Card>
+          ) : active ? (
             <Card withBorder padding="xs" radius="sm" style={{ cursor: "grabbing" }}>
               <Text size="sm" fw={active.is_meta ? 600 : 400}>
                 {active.name}
@@ -1183,6 +1423,8 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
           ) : null}
         </DragOverlay>
       </DndContext>
+        </Box>
+      </Box>
 
       <Lingering value={pickerState && pickerState.items.length > 0 ? pickerState : null}>
         {(picker, opened) => (
@@ -1196,9 +1438,12 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
             selfFeeds={picker.mode === "add" ? picker.selfFeeds : false}
             selfInforms={picker.mode === "add" ? picker.selfInforms : false}
             onRetag={
-              picker.mode === "move"
-                ? (id, groupCode) => requestMove(id, groupCode)
-                : runRetag
+              picker.answerId != null
+                ? (id, groupCode) =>
+                    runPlace(id, picker.answerId!, picker.mode === "move" ? "only" : "add", groupCode)
+                : picker.mode === "move"
+                  ? (id, groupCode) => requestMove(id, groupCode)
+                  : runRetag
             }
           />
         )}
@@ -1293,6 +1538,23 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
               ordinary puzzle. This cannot be undone.
             </Text>
           </TypedConfirmModal>
+        )}
+      </Lingering>
+
+      <Lingering value={overfillConfirm}>
+        {(ask, opened) => (
+          <ConfirmModal
+            opened={opened}
+            onClose={() => setOverfillConfirm(null)}
+            onConfirm={() => {
+              ask.run();
+              setOverfillConfirm(null);
+            }}
+            title={ask.title}
+            message={ask.message}
+            confirmLabel={ask.confirmLabel}
+            confirmColor="blue"
+          />
         )}
       </Lingering>
 

@@ -1,7 +1,13 @@
 """Pure helpers for the unified contribution table (Milestone D).
 
 One table per target group. Each row is [key, source_name, type, content]:
-  feeds:<pid>            member name   Feeder       solved answer (blank if unsolved)
+  feeds:<pid>            member name   Feeder       placeholder: blank if unsolved, the
+                                                    completion mark for a complete no-answer
+                                                    puzzle; no row when its answers
+                                                    all sit on other tables
+  feeds:<pid>:a<aid>     member name   Feeder       that answer's text ("name (k of n)"; one row per answer
+                                                    placed on this table; subtree members
+                                                    get one per answer, placement-agnostic)
   none:<pid>             member name   Group        ""
   informs:<pid>          member name   Information  ""   (bare edge, nothing logged)
   informs:<pid>:<eid>    member name   Information  datum content (one per evidence row)
@@ -14,6 +20,36 @@ from bot.core.sheet_location import Link
 
 def _feeder_answer(puzzle):
     return puzzle.solution.upper() if (puzzle.solution) else ""
+
+
+def _answers_in_order(puzzle):
+    return sorted(puzzle.answers or [], key=lambda a: (a.position, a.id))
+
+
+def _feeder_rows(puzzle, name, tag_group_id, subtree):
+    """Feeder rows for one member: one per answer placed on this table (every answer
+    for a subtree member, which has no edge to this group), else one placeholder."""
+    answers = _answers_in_order(puzzle)
+    if not answers:
+        # No answers at all: the legacy placeholder (solution text or completion mark).
+        return [[f"feeds:{puzzle.id}", name, "Feeder", _feeder_answer(puzzle)]]
+    if subtree:
+        shown = answers
+    else:
+        # A puzzle with answers but none placed here gets no row on this table.
+        shown = [a for a in answers if tag_group_id in a.placements]
+    total = max(len(answers), puzzle.expected_answers)
+    unsure = (not puzzle.expected_answers_confirmed
+              and puzzle.expected_answers > len(answers))
+    rows = []
+    for a in shown:
+        row_name = name
+        if total >= 2:
+            suffix = f" ({answers.index(a) + 1} of {total}{'?' if unsure else ''})"
+            row_name = (Link(name.text + suffix, name.uri) if isinstance(name, Link)
+                        else name + suffix)
+        rows.append([f"feeds:{puzzle.id}:a{a.id}", row_name, "Feeder", a.answer])
+    return rows
 
 
 def contribution_rows(tag_group_id, members, evidence, link_for=None):
@@ -53,10 +89,10 @@ def contribution_rows(tag_group_id, members, evidence, link_for=None):
             # 'feeds' chain through sub-metas, so it carries no edge to THIS group.
             # The walk only follows 'feeds', so every such member is a feeder answer
             # — render it as one (blank until it solves).
-            rows.append([f"feeds:{p.id}", name, "Feeder", _feeder_answer(p)])
+            rows.extend(_feeder_rows(p, name, tag_group_id, subtree=True))
             continue
         if "feeds" in edges:
-            rows.append([f"feeds:{p.id}", name, "Feeder", _feeder_answer(p)])
+            rows.extend(_feeder_rows(p, name, tag_group_id, subtree=False))
         if "none" in edges:
             rows.append([f"none:{p.id}", name, "Group", ""])
         if "informs" in edges:

@@ -17,7 +17,7 @@ def _wire(cog):
     cog.move_to_solved = AsyncMock()
     cog.move_to_bottom = AsyncMock()
     cog._warn_stale_sheets = AsyncMock()
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     return cog
 
 
@@ -552,6 +552,44 @@ class TestPartial:
 
         assert cog.service.add_partial.await_args.kwargs["by"] == "Ann"
         cog.move_to_solved.assert_awaited_once()
+
+
+class TestUnassignedRefreshOnDiscordWrites:
+    """Answer writes change Unassigned Feeders membership, so every Discord
+    write schedules exactly one refresh, solving or not."""
+
+    @pytest.mark.asyncio
+    async def test_partial_that_stays_open_schedules_refresh_once(self):
+        puzzle = make_puzzle(id=1, solved=False, solution="APPLE")
+        puzzle.answers = _rows("APPLE")
+        puzzle.expected_answers = 3
+        cog = _wire(make_cog(puzzle=puzzle))
+        cog.service.add_partial = AsyncMock()
+        await cog.partial.callback(cog, make_ctx(), answer="kiwi")
+        assert cog.service.refresh_matching_tab_safe.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_partial_that_solves_still_schedules_exactly_once(self):
+        puzzle = make_puzzle(id=1, solved=False, solution="APPLE")
+        puzzle.answers = _rows("APPLE")
+        puzzle.expected_answers = 2
+        cog = _wire(make_cog(puzzle=puzzle))
+
+        async def _partial(guild, hunt, p, solution, *, by=None):
+            p.solved = True
+            p.answers = _rows("APPLE", "KIWI")
+
+        cog.service.add_partial = AsyncMock(side_effect=_partial)
+        await cog.partial.callback(cog, make_ctx(), answer="kiwi")
+        assert cog.service.refresh_matching_tab_safe.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_unsolve_schedules_refresh(self):
+        puzzle = make_puzzle(id=1, solved=True, solution="APPLE")
+        cog = _wire(make_cog(puzzle=puzzle))
+        cog.service.unsolve = AsyncMock()
+        await cog.unsolve.callback(cog, make_ctx())
+        assert cog.service.refresh_matching_tab_safe.call_count == 1
 
 
 class TestInfoAnswersField:

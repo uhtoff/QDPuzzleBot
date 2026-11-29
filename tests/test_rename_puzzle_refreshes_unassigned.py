@@ -1,7 +1,7 @@
 """Renaming a puzzle must refresh the Unassigned Feeders sheet tab.
 
 The tab is a native Table reconciled only when something calls
-refresh_unassigned, and rename_puzzle refreshed the metas the puzzle feeds but
+refresh_matching_tab, and rename_puzzle refreshed the metas the puzzle feeds but
 not this tab -- so a renamed unassigned feeder kept its old name there until an
 unrelated mutation fired a refresh.
 
@@ -27,7 +27,7 @@ async def _rename(svc, hunt, puzzle, name):
     with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
          patch("bot.core.puzzle_service.TagGroupJsonDb"), \
          patch.object(svc, "_gsheet_cog", return_value=None), \
-         patch.object(svc, "refresh_unassigned_safe", new=AsyncMock()) as refresh:
+         patch.object(svc, "refresh_matching_tab_safe", new=AsyncMock()) as refresh:
         await svc.rename_puzzle(None, hunt, puzzle, name)
         # Let the fire-and-forget task run while the mock is still installed.
         await asyncio.sleep(0)

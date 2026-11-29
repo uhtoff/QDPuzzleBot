@@ -1,0 +1,143 @@
+from bot.core import placements as pl
+from bot.store.answer_data import AnswerData
+from tests.conftest import make_puzzle
+
+
+def ans(placements=(), no_meta=False, id=0):
+    return AnswerData(id=id, answer="X", placements=list(placements), no_meta=no_meta)
+
+
+def pz(answers=None, edges=None, **kw):
+    p = make_puzzle(**kw)
+    edges = edges or {}
+    p.tag_edges = {g: set(e) for g, e in edges.items()}
+    p.tags = list(edges)
+    p.answers = answers
+    return p
+
+
+def test_eligible_targets_order_and_filter():
+    p = pz(edges={3: {"feeds"}, 1: {"informs"}, 2: {"feeds"}, 4: {"feeds"}})
+    assert pl.eligible_targets(p, lambda g: {3: 30, 2: 20, 1: 10}.get(g, 0)) == [3, 2]
+
+
+def test_auto_place_single_target():
+    a1, a2 = ans(), ans()
+    p = pz([a1, a2])
+    assert pl.auto_place(p, a1, [7]) is True
+    assert a1.placements == [7] and a2.placements == []
+    assert p.answers_dirty
+
+
+def test_auto_place_two_targets_unplaced():
+    a = ans()
+    assert pl.auto_place(pz([a]), a, [7, 8]) is False
+    assert a.placements == []
+
+
+def test_auto_place_zero_targets_unplaced():
+    a = ans()
+    assert pl.auto_place(pz([a]), a, []) is False
+    assert a.placements == []
+
+
+def test_auto_place_puzzle_no_meta_excludes():
+    a1, a2 = ans(), ans()
+    p = pz([a1, a2])
+    p.no_meta = True
+    assert pl.auto_place(p, a1, [7]) is True
+    assert a1.no_meta and a1.placements == []
+    assert not a2.no_meta
+
+
+def test_effective_placements_ignore_lost_feeds_edge():
+    a = ans([1, 2])
+    p = pz([a], edges={1: {"feeds"}, 2: {"informs"}})
+    elig = pl.eligible_targets(p, lambda g: 100)
+    assert elig == [1]
+    assert pl.effective_placements(a, elig) == [1]
+    assert pl.answer_state(a, elig) == "assigned"
+    assert pl.answer_state(a, []) == "unassigned"
+
+
+def test_answer_state_assigned_beats_excluded():
+    assert pl.answer_state(ans([1], no_meta=True), [1]) == "assigned"
+    assert pl.answer_state(ans([], no_meta=True), [1]) == "excluded"
+
+
+def test_place_only_replaces_and_clears_no_meta():
+    a1, a2 = ans([1]), ans([5])
+    p = pz([a1, a2])
+    p.no_meta = True
+    assert pl.place(p, a1, 2, only=True) is True
+    assert a1.placements == [2]
+    assert p.no_meta is False
+    assert a2.placements == [5]
+    assert p.answers_dirty
+
+
+def test_place_additive_no_duplicates():
+    a = ans([1])
+    p = pz([a])
+    assert pl.place(p, a, 1, only=False) is False
+    assert pl.place(p, a, 2, only=False) is True
+    assert a.placements == [1, 2]
+
+
+def test_place_all_adds_to_existing():
+    a1, a2 = ans([1]), ans()
+    p = pz([a1, a2])
+    assert pl.place_all(p, 2, only=False) is True
+    assert a1.placements == [1, 2] and a2.placements == [2]
+
+
+def test_unplace_all_only_that_group():
+    a1, a2 = ans([1, 2]), ans([2, 3])
+    p = pz([a1, a2])
+    assert pl.unplace_all(p, 2) is True
+    assert a1.placements == [1] and a2.placements == [3]
+    assert pl.unplace_all(p, 2) is False
+    assert pl.unplace(p, a1, 9) is False
+
+
+def test_set_answer_no_meta_clears_placements():
+    a1, a2 = ans([1]), ans([1])
+    p = pz([a1, a2])
+    assert pl.set_answer_no_meta(p, a1, True) is True
+    assert a1.no_meta and a1.placements == []
+    assert a2.placements == [1] and not a2.no_meta
+    assert pl.set_answer_no_meta(p, a1, True) is False
+
+
+def test_set_puzzle_no_meta_on_then_off():
+    a1, a2 = ans([1]), ans([2])
+    p = pz([a1, a2])
+    assert pl.set_puzzle_no_meta(p, True) is True
+    assert p.no_meta and a1.no_meta and a2.no_meta
+    assert a1.placements == [] and a2.placements == []
+    assert pl.set_puzzle_no_meta(p, False) is True
+    assert not p.no_meta and not a1.no_meta and not a2.no_meta
+
+
+def test_none_answers_do_not_crash():
+    p = pz(None)
+    assert pl.place_all(p, 1, only=False) is False
+    assert pl.unplace_all(p, 1) is False
+    assert pl.set_puzzle_no_meta(p, True) is True
+
+
+def test_is_unassigned_puzzle():
+    assert pl.is_unassigned_puzzle(pz([ans()]), []) is True
+    assert pl.is_unassigned_puzzle(pz([]), []) is True  # unsolved untagged, no answers yet
+    assert pl.is_unassigned_puzzle(pz([ans()], edges={1: {"feeds"}}), [1]) is True  # answer unplaced
+    assert pl.is_unassigned_puzzle(pz([]), [1]) is False  # tagged
+    flagged = pz([])
+    flagged.no_meta = True
+    assert pl.is_unassigned_puzzle(flagged, []) is False
+    assert pl.is_unassigned_puzzle(pz([ans([1]), ans()]), [1]) is True
+    assert pl.is_unassigned_puzzle(pz([ans(no_meta=True), ans(no_meta=True)]), []) is False
+    done = pz([])
+    done.expected_answers = 0
+    assert pl.is_unassigned_puzzle(done, []) is False
+    assert pl.is_unassigned_puzzle(pz([ans()], is_target=True), []) is False
+    assert pl.is_unassigned_puzzle(pz([ans()], parent_puzzle_id=5), []) is False

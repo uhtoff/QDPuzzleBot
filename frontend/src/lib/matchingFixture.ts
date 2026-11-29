@@ -1,0 +1,67 @@
+import type { BoardGroup, Puzzle, PuzzleAnswer, PuzzleTagGroup } from "../types";
+
+// ---- the spec's shared fixture (stage 4 design, "Worked examples") ----
+export const FIRE = 1, WATER = 2, SKY = 3, EARTH = 4, SUN = 5;
+export const NAMES: Record<number, string> = { 1: "Fire", 2: "Water", 3: "Sky", 4: "Earth", 5: "Sun" };
+
+export const ans = (id: number, answer: string, placements: number[] = [], no_meta = false): PuzzleAnswer => ({
+  id, answer, position: id, no_meta, placements,
+});
+export const rd = (id: number, edges: string[], is_target_of = false): PuzzleTagGroup => ({
+  id, name: NAMES[id], group_code: NAMES[id].toLowerCase(), is_target_of, edges, group_type: "Metapuzzle",
+});
+export const mk = (id: number, name: string, o: Partial<Puzzle> = {}): Puzzle => ({
+  id, name, url: null, channel_id: null, discord_url: null, discord_deep_url: null, sheet_url: null,
+  is_meta: false, meta_kind: null, is_minimeta: false, no_meta: false, status: null, solved: false,
+  on_solved_sheet: false, solution: null, answers: [], expected_answers: 1, expected_answers_confirmed: true,
+  priority: null, puzzle_type: null, notes: [], start_time: null, solve_time: null, last_activity: null,
+  activity: null, rounds: [], sheets: [], mini_puzzles: [], voice_channel_id: null, voice_url: null,
+  voice_count: 0, ...o,
+});
+
+export function fixturePuzzles(): Puzzle[] {
+  return [
+    mk(1, "P1", { solved: true, answers: [ans(1, "KIWI", [FIRE])], rounds: [rd(FIRE, ["feeds"])] }),
+    mk(2, "P2", { rounds: [rd(FIRE, ["feeds"])] }),
+    mk(3, "P3", { expected_answers: 2, answers: [ans(2, "FIG", [FIRE])], rounds: [rd(FIRE, ["feeds"])] }),
+    mk(4, "P4", {
+      solved: true, expected_answers: 2, answers: [ans(3, "LEMON", [FIRE]), ans(4, "LIME")],
+      rounds: [rd(FIRE, ["feeds"]), rd(WATER, ["feeds"])],
+    }),
+    mk(5, "P5", {
+      expected_answers: 2, answers: [ans(5, "PEAR", [WATER])], rounds: [rd(WATER, ["feeds"]), rd(SKY, ["feeds"])],
+    }),
+    mk(6, "P6"),
+    mk(7, "P7", { solved: true, answers: [ans(6, "PLUM")] }),
+    mk(8, "P8", { solved: true, answers: [ans(7, "DATE", [], true)] }),
+    mk(9, "P9", { no_meta: true }),
+    mk(10, "P10", { solved: true, expected_answers: 0, rounds: [rd(EARTH, ["feeds"])] }),
+    mk(11, "P11", { solved: true, answers: [ans(8, "GRAPE", [EARTH])], rounds: [rd(EARTH, ["feeds"])] }),
+    mk(12, "P12", { solved: true, answers: [ans(9, "OLIVE", [EARTH])], rounds: [rd(EARTH, ["feeds"])] }),
+    mk(13, "P13", { solved: true, answers: [ans(10, "MELON", [EARTH])], rounds: [rd(EARTH, ["feeds"])] }),
+    mk(14, "P14", { solved: true, answers: [ans(11, "PEACH", [])] }), // stored FIRE placement not effective
+    mk(100, "M1", {
+      is_meta: true, solved: true, answers: [ans(12, "EMBER", [SUN])],
+      rounds: [rd(FIRE, ["target"], true), rd(SUN, ["feeds"])],
+    }),
+  ];
+}
+
+export function fixtureBoard(puzzles: Puzzle[] = fixturePuzzles()): BoardGroup[] {
+  const grp = (id: number, expected: number | null, confirmed: boolean, target: number): BoardGroup => ({
+    tag_group_id: id, name: NAMES[id] ?? "", group_code: (NAMES[id] ?? "").toLowerCase(), bucket: null,
+    puzzles: puzzles.filter((p) => p.rounds.some((r) => r.id === id)),
+    target_solution: null, target_solved: false, num_feeders: 0, num_solved_feeders: 0,
+    rollup_stale: false, rollup_error: null, source_mode: "round", group_type: "Metapuzzle",
+    target_puzzle_id: target, expected_feeding_answers: expected, expected_feeding_answers_confirmed: confirmed,
+  });
+  const bucket = (id: number, b: "unassigned" | "feeds_nothing", ids: number[]): BoardGroup => ({
+    ...grp(id, null, true, 0), name: b, group_code: null, bucket: b, group_type: null, target_puzzle_id: null,
+    puzzles: puzzles.filter((p) => ids.includes(p.id)),
+  });
+  return [
+    grp(FIRE, 5, true, 100), grp(WATER, 6, false, 102), grp(SKY, null, false, 103),
+    grp(EARTH, 2, true, 104), grp(SUN, 3, true, 105),
+    bucket(0, "unassigned", [6, 7, 14]), bucket(-1, "feeds_nothing", [8, 9]),
+  ];
+}

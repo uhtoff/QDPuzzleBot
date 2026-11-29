@@ -25,10 +25,12 @@ export function wsUrl(origin, ticket) {
 
 export const WS_TICKET_PATH = "/api/extension/ws-ticket";
 
+// `hunt_sheets=1`: a tab of the hunt's own spreadsheet that is no puzzle's (Reference,
+// Meta Matching) answers with the hunt's general chat (`hunt_sheet: true`), not a 404.
 export function bySheetPath({ spreadsheetId, gid }) {
   let q = "spreadsheet=" + encodeURIComponent(spreadsheetId);
   if (gid !== null && gid !== undefined) q += "&gid=" + gid;
-  return "/api/puzzles/by-sheet?" + q;
+  return "/api/puzzles/by-sheet?" + q + "&hunt_sheets=1";
 }
 
 // The hunt uid when `url` is a hunt board on the dashboard (`<origin>/hunts/<uid>`,

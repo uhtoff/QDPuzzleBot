@@ -53,6 +53,45 @@ describe("registry persistence", () => {
     expect(createRegistry().entries()).toEqual([]);
   });
 
+  describe("reuseTarget for the hunt's own spreadsheet", () => {
+    const hs = (ss, gid) => ({ id: null, name: "Hunt (general)", hunt_chat: true, hunt_sheet: true, sheet_mode: null, channel_id: "g", spreadsheetId: ss, gid });
+    const tp = (id, ss, gid) => p(id, ss, "c" + id, { sheet_mode: "tabs", gid });
+    it("finds another hunt-sheet tab of the same spreadsheet", () => {
+      const r = createRegistry();
+      r.set(1, hs("H", 100));
+      r.set(2, hs("H", 200));
+      expect(r.reuseTarget(2, "H", 3)).toBe(1);
+      expect(r.findHuntSheetTab("H", 1)).toBe(2);
+    });
+    it("never folds a hunt-sheet link into a puzzle tab on the same spreadsheet", () => {
+      const r = createRegistry();
+      r.set(1, tp(10, "H", 5));
+      r.set(2, hs("H", 100));
+      expect(r.reuseTarget(2, "H", 3)).toBeNull();
+      expect(r.findHuntSheetTab("H")).toBe(2);
+    });
+    it("never folds a puzzle tab into a hunt-sheet tab of the same spreadsheet", () => {
+      const r = createRegistry();
+      r.set(1, hs("H", 100));
+      r.set(2, tp(10, "H", 5));
+      expect(r.reuseTarget(2, "H", 3)).toBeNull();
+    });
+    it("ignores other spreadsheets, hunt pages, and files-mode lookups", () => {
+      const r = createRegistry();
+      r.set(1, hs("OTHER", 100));
+      r.set(2, { ...hs("H", 100), page: true });
+      r.set(3, hs("H", 200));
+      expect(r.reuseTarget(3, "H", 3)).toBeNull();
+      expect(r.findFilesTab("H")).toBeNull();
+    });
+    it("is null for the only tab in its window", () => {
+      const r = createRegistry();
+      r.set(1, hs("H", 100));
+      r.set(2, hs("H", 200));
+      expect(r.reuseTarget(2, "H", 1)).toBeNull();
+    });
+  });
+
   describe("reuseTarget", () => {
     const f = (id, ss) => p(id, ss, null, { sheet_mode: "files" });
     it("returns the other tab holding the same files-mode spreadsheet", () => {

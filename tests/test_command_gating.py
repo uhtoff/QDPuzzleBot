@@ -151,7 +151,7 @@ EXPECTED = [
     ("move_to_top", "organiser"),
     ("tidy_category", "organiser"),
     ("rebuild", "organiser"),
-    ("rebuild_unassigned", "organiser"),
+    ("rebuild_matching", "organiser"),
     ("reconcile", "organiser"),
     ("remove_minimeta", "organiser"),
     ("remove_sheet", "organiser"),     # D6: was anyone; it deletes the Google tab
@@ -167,6 +167,7 @@ EXPECTED = [
     ("add_mini", "anyone"),
     ("add_sheet", "anyone"),           # Create area; only removal is gated
     ("answers", "anyone"),
+    ("feeders", "anyone"),
     ("add_answer", "anyone"),          # was add_solution (now an alias)
     ("canvas", "anyone"),
     ("change_solution", "anyone"),
@@ -175,6 +176,8 @@ EXPECTED = [
     ("erase_note", "anyone"),          # Annotate area
     ("feeds", "anyone"),
     ("feeds_only", "anyone"),
+    ("feeds_nothing", "anyone"),
+    ("feeds_something", "anyone"),
     ("groups_only_with", "anyone"),
     ("groups_with", "anyone"),
     ("info", "anyone"),

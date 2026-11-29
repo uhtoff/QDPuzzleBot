@@ -13,9 +13,13 @@ export function cacheValid(entry, parsed, page = false) {
   );
 }
 
-// Is the cached registry entry still the answer for the hunt board of `uid`?
+// Is the cached registry entry still the answer for the hunt board of `uid`? Not a
+// hunt-sheet entry (the hunt's spreadsheet, same chat): kept, the board tab would pass for
+// that spreadsheet and be reused for (navigated to) a Reference link.
 export function huntCacheValid(entry, uid) {
-  return !!entry && entry.hunt_chat === true && !!uid && entry.hunt_uid === uid;
+  return (
+    !!entry && entry.hunt_chat === true && entry.hunt_sheet !== true && !entry.spreadsheetId && !!uid && entry.hunt_uid === uid
+  );
 }
 
 // Is `entry` the lookup for drawer puzzle `id` on hunt `uid`'s board? Keyed on the id

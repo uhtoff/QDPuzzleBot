@@ -35,8 +35,8 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | Tier | Area | Commands |
 |---|---|---|
 | **Anyone** | Create | `!puzzle` (`!p`) · `!make_minimeta` · `!add_mini` · `!add_sheet` |
-| | Solve | `!solve` (`!s`) · `!unsolve` (`!u`) · `!mark_as_complete` · `!add_answer` · `!change_solution` · `!partial` (`!ps`) · `!answers` · `!remove_answer` · `!solve_mini` · `!unsolve_mini` |
-| | Tag | `!feeds` · `!feeds_only` · `!informs` · `!informs_only` · `!groups_with` · `!groups_only_with` · `!remove_from` |
+| | Solve | `!solve` (`!s`) · `!unsolve` (`!u`) · `!mark_as_complete` · `!add_answer` · `!change_solution` · `!partial` (`!ps`) · `!answers` · `!feeders` · `!remove_answer` · `!solve_mini` · `!unsolve_mini` |
+| | Tag | `!feeds` · `!feeds_only` · `!informs` · `!informs_only` · `!groups_with` · `!groups_only_with` · `!remove_from` · `!feeds_nothing` · `!feeds_something` |
 | | Annotate | `!note` · `!erase_note` · `!clue` · `!clues` · `!link` · `!status` · `!priority` · `!type` |
 | | Voice | `!voice` (`!vc`) |
 | | Read | `!info` · `!list_puzzles` (`!list`) · `!list_minis` · `!list_additional_sheets` · `!canvas` · `!info_bot` · `!invite` · `!starttime` · `!uptime` |
@@ -44,7 +44,7 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_round` · `!delete_mini` · `!remove_minimeta` · `!remove_sheet` |
 | | Restructure | `!convert_to_meta` · `!convert_to_capstone` · `!convert_to_runaround` · `!convert_to_metapuzzle` · `!convert_to_group` · `!convert_to_puzzle` · `!make_target` · `!sync` |
 | | Category layout | `!extract_target_to_category` · `!consolidate_to` · `!backfill_glyphs` · `!absorb_category` · `!move_to_top` · `!move_to_bottom` · `!move_to_solved` · `!tidy_category` |
-| | Maintenance | `!reconcile` · `!rebuild` · `!rebuild_unassigned` · `!list_tags` · `!media_stats` · `!media_sweep` · `!start_reminders` · `!stop_reminders` |
+| | Maintenance | `!reconcile` · `!rebuild` · `!rebuild_matching` · `!list_tags` · `!media_stats` · `!media_sweep` · `!start_reminders` · `!stop_reminders` |
 | **Admins/mods** | Hunt lifecycle | `!hunt` (`!h`) · `!delete_hunt` · `!use_solved_sheet` · `!sheet_mode` · `!set_hunt_role` · `!hunt_complete` · `!hunt_not_complete` · `!setup_server` · `!post_role_panel` · `!send_invites` · `!invite_player` · `!mod_invite` |
 | | Settings | `!set_login` · `!set_start` · `!set_end` · `!update_settings` · `!show_settings` · `!show_puzzle_settings` |
 | | Voice | `!voice_cleanup` · `!voice_per_puzzle` |
@@ -181,6 +181,7 @@ answer `AC/DC`). For several answers enter each separately, e.g. `!partial AC` t
 | `!change_solution` *(slash)* | `!update_solution`, `!update_answer` | `answer` | puzzle channel | anyone | Only ever replaces, never adds: replaces the answer of a puzzle that has exactly one, solved or not (an unsolved puzzle keeps its answer count and solves only if that count is met). With several answers, solved or not, it refuses and writes nothing. On an unsolved puzzle with no answers yet it solves with the answer, as `!solve` does. To fix one of several, take the wrong one back with `!remove_answer` and add the right one with `!add_answer`, or edit it on the dashboard. |
 | `!add_answer` *(slash)* | `!add_solution`, `!add_to_solution` | `answer` | puzzle channel | anyone | Add another answer. On a solved puzzle the count grows with it; on an unsolved one it adds the answer and solves when the expected count is reached (a fresh puzzle expects one). |
 | `!answers` *(slash)* | `!expected_answers` | `N` or `N?` | puzzle channel | anyone | Say how many answers the puzzle has (1–50; `N?` records a guess). Meeting the count solves it; raising it above the answers on a solved puzzle reopens it, answers kept. Refused for a mini. |
+| `!feeders` *(slash)* | | `N`, `N?` or `clear` | metapuzzle's channel | anyone | Say how many answers feed this metapuzzle (1–50; `N?` records a guess; `clear` forgets it). With no argument, reports the answers placed, the unsolved puzzles matched and how many are still needed. `!feeds` / `!feeds_only` warn when a confirmed count is overfilled. Refused outside a metapuzzle's own channel. |
 | `!remove_answer` *(slash)* | | `answer` or `position` | puzzle channel | anyone | The partial unsolve: take back one answer. The count stays, so a solved puzzle reopens (sheet restored, channel moved back); when it would, you're asked to confirm first (**Take back and reopen** / Cancel). Removing the last answer is allowed; `!unsolve` clears them all and resets the count. Every metapuzzle the puzzle feeds is told, solved or not. |
 | `!mark_as_complete` *(slash)* | `!mark_as_solved`, `!complete` | — | unsolved puzzle | anyone | Solve with a ✅ when there's no text answer. |
 | `!unsolve` *(slash)* | `!u` | — | solved puzzle | anyone | Undo a solve; clear solution and partials, move back to unsolved. |
@@ -193,13 +194,15 @@ Run in the member puzzle's channel; `meta_code` is the **target** group's code. 
 
 | Command | Aliases | Arguments | Edge | Does |
 |---|---|---|---|---|
-| `!feeds` *(slash)* | `!add_to_meta`, `!add_to_round` | `meta_code` | feeds | Tag as a feeder (don't move). |
-| `!feeds_only` *(slash)* | `!move_to_meta`, `!move_to_round` | `meta_code` | feeds | Assign as feeder, clear other feeders, move channel. |
+| `!feeds` *(slash)* | `!add_to_meta`, `!add_to_round` | `meta_code [answer]` | feeds | Tag as a feeder (don't move); all the puzzle's answers are placed on the group. With an answer (its text or number), place only that answer there, adding the tag if missing. |
+| `!feeds_only` *(slash)* | `!move_to_meta`, `!move_to_round` | `meta_code [answer]` | feeds | Assign as feeder, clear other feeders, move channel; all answers end up on this group only. With an answer, only that answer moves to the group: the channel stays and no tags are removed. |
 | `!informs` *(slash)* | | `meta_code` | informs | Tag as informing the group (capstone). |
 | `!informs_only` *(slash)* | | `meta_code` | informs | Assign as informer, clear other informer tags. |
 | `!groups_with` *(slash)* | | `meta_code` | none | Add to a group without contributing to its meta. |
 | `!groups_only_with` *(slash)* | | `meta_code` | none | Assign with a `none` edge, clear other `none` tags. |
-| `!remove_from` *(slash)* | `!remove_from_meta`, `!remove_from_round` | `meta_code` | — | Remove the puzzle from a group. |
+| `!remove_from` *(slash)* | `!remove_from_meta`, `!remove_from_round` | `meta_code [answer]` | — | Remove the puzzle from a group (its answers' placements there go too). With an answer, only that answer leaves the group; the tag stays. |
+| `!feeds_nothing` *(slash)* | `!no_meta` | `[answer]` | — | Mark the puzzle, or one answer, as feeding no meta: it stops counting as unassigned and is not deleted. The whole-puzzle form drops its feeds tags, moves the channel to the hunt's general area and covers later answers. Refused on a target puzzle. |
+| `!feeds_something` *(slash)* | | `[answer]` | — | Undo `!feeds_nothing`: unassigned again, placing nothing (assign with `!feeds`). |
 | `!sync` | `!sync_meta`, `!sync_feeders`, `!sync_round` | — | — | Tag every puzzle in this category to the group (organisers/admins; run in the group's main channel). Bang-only, by design. |
 
 ## Minimetas
@@ -292,10 +295,10 @@ until it finishes.
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
 | `!rebuild` *(slash)* | | — | round/meta or hunt | organisers/admins | Rebuild meta roll-up sheets (targeted in a round, else hunt-wide); puzzle names in the tables link to each puzzle's sheet. |
-| `!rebuild_unassigned` *(slash)* | | `[show_round]` | hunt channel | organisers/admins | Reconcile the "Unassigned Feeders" sheet tab. |
+| `!rebuild_matching` *(slash)* | `!rebuild_unassigned` | — | hunt channel | organisers/admins | Reconcile the Meta Matching sheet tab. |
 | `!backfill_glyphs` | | — | any hunt channel | organisers/admins | Prefix every target channel with its emoji glyph (🧩 meta, 🧩🧩 metameta, 👑 capstone, 🏃 runaround). Idempotent one-off; newly created or converted targets get their glyph automatically. |
 | `!absorb_category` | | — | a puzzle channel of the category to absorb | organisers/admins | Move every puzzle channel in this hand-made category into the hunt's general layout (auto-overflow), then delete the emptied category. Cleanup for categories split by hand before the overflow engine existed. |
-| `!reconcile` *(slash)* | | `[apply [orphans]]` | hunt channel | organisers/admins | Heal Discord + Sheets to match the DB; `apply` fixes, `apply orphans` deletes orphans (confirms). `apply` also refreshes meta and minimeta roll-ups, the "Unassigned Feeders" tab (as `!rebuild_unassigned` with no option) and the "Feeds:" links in puzzle sheet headers — run it once on a hunt started before those links existed. In a files hunt it lists the hunt's Drive folder and Solved subfolder once each and reports `file_create` (a puzzle with no file — `apply` makes one, in Solved if the puzzle is solved, and recreates its minis' tabs in it), `file_move` (file in the wrong folder for its solved state) and `file_rename` (file name ≠ puzzle name), plus missing mini tabs; files in those folders that match no puzzle are listed as **stray files** and never deleted, not even by `apply orphans`. Loose hunt sheets (`!add_sheet` outside a puzzle) are never orphan tabs. |
+| `!reconcile` *(slash)* | | `[apply [orphans]]` | hunt channel | organisers/admins | Heal Discord + Sheets to match the DB; `apply` fixes, `apply orphans` deletes orphans (confirms). `apply` also refreshes meta and minimeta roll-ups, the Meta Matching tab (as `!rebuild_matching`) and the "Feeds:" links in puzzle sheet headers — run it once on a hunt started before those links existed. In a files hunt it lists the hunt's Drive folder and Solved subfolder once each and reports `file_create` (a puzzle with no file — `apply` makes one, in Solved if the puzzle is solved, and recreates its minis' tabs in it), `file_move` (file in the wrong folder for its solved state) and `file_rename` (file name ≠ puzzle name), plus missing mini tabs; files in those folders that match no puzzle are listed as **stray files** and never deleted, not even by `apply orphans`. Loose hunt sheets (`!add_sheet` outside a puzzle) are never orphan tabs. |
 | `!media_stats` *(slash)* | | — | hunt channel | organisers/admins | Report images nothing references any more (detached, replaced, or left by a deleted canvas) and the disk they hold. Nothing is deleted. |
 | `!media_sweep` *(slash)* | | — | hunt channel | organisers/admins | Delete those orphaned images and their files (confirms first). Only images older than 24 hours and referenced by nothing are touched. |
 | `!start_reminders` *(slash)* | | — | hunt channel | organisers/admins | Start the periodic reminder/tips loop. |

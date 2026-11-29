@@ -110,7 +110,7 @@ def _real_service():
     bot = MagicMock()
     bot.get_cog.return_value = None
     service = PuzzleService(bot)
-    service.refresh_unassigned_safe = AsyncMock()
+    service.refresh_matching_tab_safe = AsyncMock()
     return service
 
 
@@ -269,7 +269,7 @@ async def test_demote_route_holds_target_and_members():
 
     cog = MagicMock()
     cog.service.convert_to_puzzle = fake_demote
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     app = make_web_app("actions", cog=cog)
 
     pdb = MagicMock()

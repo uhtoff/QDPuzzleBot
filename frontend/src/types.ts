@@ -133,6 +133,10 @@ export interface PuzzleAnswer {
   id: number;
   answer: string;
   position: number;
+  /** Deliberately feeds nothing (effective, server-computed). */
+  no_meta: boolean;
+  /** tag_group ids this answer is placed in (effective). */
+  placements: number[];
 }
 
 export interface MiniPuzzle {
@@ -160,6 +164,7 @@ export interface Puzzle {
   is_meta: boolean;
   meta_kind: "runaround" | "metameta" | "meta" | "capstone" | null;
   is_minimeta: boolean;
+  no_meta: boolean;
   status: string | null;
   solved: boolean;
   on_solved_sheet: boolean;
@@ -189,6 +194,8 @@ export interface BoardGroup {
   tag_group_id: number;
   name: string;
   group_code: string | null;
+  /** The synthetic buckets: Unassigned Feeders (id 0) and Feeds Nothing (id -1). Null for a real group. */
+  bucket?: "unassigned" | "feeds_nothing" | null;
   puzzles: Puzzle[];
   target_solution: string | null;
   target_solved: boolean;
@@ -202,6 +209,10 @@ export interface BoardGroup {
   /** A target group with a Discord category of its own (false for a meta made
    *  in place, and for target-less groups). Drives Extract vs Fold in Arrange. */
   own_category?: boolean;
+  /** How many answers this metapuzzle expects to be fed; null = unknown. */
+  expected_feeding_answers?: number | null;
+  /** False when the expected feeding count is only a guess ("?"). */
+  expected_feeding_answers_confirmed?: boolean;
 }
 
 export interface HuntDetail {

@@ -13,7 +13,7 @@ from functools import wraps
 from bot.utils import urls
 from bot.utils import config
 from bot.store import PuzzleData, PuzzleJsonDb, GuildSettings, GuildSettingsDb, \
-    TagGroupJsonDb, HuntData, HuntJsonDb, TagGroupCategoryDb, HuntCategoryDb, \
+    TagGroupJsonDb, TagGroupData, HuntData, HuntJsonDb, TagGroupCategoryDb, HuntCategoryDb, \
     resolve_group, MediaJsonDb, CanvasJsonDb, MultiTeamDb
 from bot.store.puzzle_data import AdditionalSheetData
 from bot.utils.chunking import (
@@ -39,6 +39,7 @@ from bot.core.sheet_location import (additional_sheet_location, drive_folder_lin
 # Alias for the ctx-free channel adapter (M3.5).
 import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
+from bot.core import matching
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,7 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzles_lock, convert_lock_ids,
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES
 from bot.cogs.ui import ChoiceView, ConfirmView
+from bot.core.placements import effective_placements
 from bot.core.answers import (
     AnswerCountShort, answer_count, answer_progress, find_answer, is_declared, ordinal,
     parse_expected,
@@ -141,6 +143,10 @@ _UNSTORED_SETTING_KEYS = {
         "voice_channel_id": "The bot manages voice channels: use `!voice` (`!vc`) and "
                             "`!voice_cleanup`.",
         "canvas_enabled": "Use `!canvas on` / `!canvas off` (organisers).",
+    },
+    TagGroupData: {
+        "expected_feeding_answers": "Use `!feeders N` (or `N?`, or `clear`).",
+        "expected_feeding_answers_confirmed": "Use `!feeders N` (or `N?`, or `clear`).",
     },
 }
 
@@ -1118,7 +1124,7 @@ class Puzzles(commands.Cog):
             if not await self._confirm_channel_suffix(ctx, clash, "created"):
                 return
             mode = "suffix"
-        asyncio.create_task(self.service.refresh_unassigned_safe(hunt))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(hunt))
 
     # --- legacy create twins removed (Phase 5 strangle) ---
 
@@ -1164,24 +1170,23 @@ class Puzzles(commands.Cog):
                     + ", ".join(str(f) for f in failed))
         await ctx.send(msg)
 
-    @commands.hybrid_command(name="rebuild_unassigned", description="Rebuild the Unassigned Feeders tab (organiser only)")
+    @commands.hybrid_command(name="rebuild_matching", aliases=["rebuild_unassigned"], description="Rebuild the Meta Matching tab (organiser only)")
     @is_organiser()
-    async def rebuild_unassigned(self, ctx, *, show_round: bool = False):
-        """*Reconcile the hunt's "Unassigned Feeders" sheet tab with current data.*
+    async def rebuild_matching(self, ctx):
+        """*Reconcile the hunt's "Meta Matching" sheet tab with current data.*
 
-        Usage: `!rebuild_unassigned [show_round]`
-        Example: `!rebuild_unassigned true`
-        Pass a truthy value (e.g. `true`) to include the round column. Organisers/admins only."""
+        Usage: `!rebuild_matching`
+        Organisers/admins only."""
         hunt = self.get_hunt(ctx)
         if hunt is None:
             await ctx.send(":x: I can't tell which hunt this is — run this in a hunt channel.")
             return
         try:
-            await self.service.refresh_unassigned(hunt, show_round=show_round)
-            await ctx.send(":white_check_mark: Unassigned Feeders tab reconciled.")
+            await self.service.refresh_matching_tab(hunt, rewrite_header_rows=True)
+            await ctx.send(":white_check_mark: Meta Matching tab reconciled.")
         except Exception as exc:
-            logger.exception("rebuild_unassigned failed for hunt %s", hunt.id if hunt else "?")
-            await ctx.send(f":warning: Failed to reconcile unassigned tab: `{type(exc).__name__}: {exc}`")
+            logger.exception("rebuild_matching failed for hunt %s", hunt.id if hunt else "?")
+            await ctx.send(f":warning: Failed to reconcile the Meta Matching tab: `{type(exc).__name__}: {exc}`")
 
     @staticmethod
     def _orphan_name_lines(report, *, limit=20):
@@ -2364,7 +2369,7 @@ class Puzzles(commands.Cog):
             # One write per spreadsheet; never raises.
             await self.service.refresh_header_links(hunt, touched, reload=True)
         if hunt is not None:
-            asyncio.create_task(self.service.refresh_unassigned_safe(hunt))
+            asyncio.create_task(self.service.refresh_matching_tab_safe(hunt))
 
         msg = f":white_check_mark: Synced {updated} puzzle(s) to {target_group.name}"
         if errors:
@@ -2377,13 +2382,15 @@ class Puzzles(commands.Cog):
         aliases=["add_to_meta", "add_to_round"],
     )
     @app_commands.autocomplete(meta_code=group_code_autocomplete)
+    @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
     @with_puzzle_mutex(wait=True)
-    async def feeds(self, ctx, meta_code):
+    async def feeds(self, ctx, meta_code, *, answer: str = ""):
         """*Tag this puzzle as a feeder of a group (adds a "feeds" edge), without moving it.*
 
-        Usage: `!feeds meta_code`
-        Example: `!feeds AB12CD`
+        Usage: `!feeds meta_code [answer]`
+        Example: `!feeds AB12CD` or `!feeds AB12CD GREY WHALE`
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
+        With an answer (its text or number), only that answer is placed on the group.
         Use `!feeds_only` to also move the channel. Aliases: `!add_to_meta`, `!add_to_round`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
@@ -2394,10 +2401,14 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
+        if answer.strip():
+            return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=False)
+        before = self._feeding_counts_for(ctx, target_group)
         await self.service.tag_with_edge(puzzle, target_group, "feeds")
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
-            f":white_check_mark: This puzzle now feeds {target_group.name}. Meta sheets are being updated.")
+            f":white_check_mark: This puzzle now feeds {target_group.name}. Meta sheets are being updated."
+            + self._overfill_line(ctx, target_group, before))
 
     @commands.hybrid_command(
         name="feeds_only",
@@ -2405,13 +2416,15 @@ class Puzzles(commands.Cog):
         aliases=["move_to_meta", "move_to_round"],
     )
     @app_commands.autocomplete(meta_code=group_code_autocomplete)
+    @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
     @with_puzzle_mutex(wait=True)
-    async def feeds_only(self, ctx, meta_code):
+    async def feeds_only(self, ctx, meta_code, *, answer: str = ""):
         """*Assign this puzzle as a feeder of a group, removing other feeder tags and moving its channel.*
 
-        Usage: `!feeds_only meta_code`
-        Example: `!feeds_only AB12CD`
+        Usage: `!feeds_only meta_code [answer]`
+        Example: `!feeds_only AB12CD` or `!feeds_only AB12CD GREY WHALE`
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
+        With an answer (its text or number), only that answer moves to the group; the channel stays.
         Use `!feeds` to add without moving. Aliases: `!move_to_meta`, `!move_to_round`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
@@ -2422,10 +2435,14 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
+        if answer.strip():
+            return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=True)
+        before = self._feeding_counts_for(ctx, target_group)
         await self.service.tag_edge_only(puzzle, target_group, "feeds", self.get_guild(ctx))
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
-            f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated.")
+            f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated."
+            + self._overfill_line(ctx, target_group, before))
 
     @commands.hybrid_command(
         name="remove_from",
@@ -2433,13 +2450,15 @@ class Puzzles(commands.Cog):
         aliases=["remove_from_meta", "remove_from_round"],
     )
     @app_commands.autocomplete(meta_code=group_code_autocomplete)
+    @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
     @with_puzzle_mutex(wait=True)
-    async def remove_from(self, ctx, meta_code):
+    async def remove_from(self, ctx, meta_code, *, answer: str = ""):
         """*Remove this puzzle from a group, deleting whatever edge tied it there.*
 
-        Usage: `!remove_from meta_code`
-        Example: `!remove_from AB12CD`
+        Usage: `!remove_from meta_code [answer]`
+        Example: `!remove_from AB12CD` or `!remove_from AB12CD GREY WHALE`
         Run in the puzzle's channel; `meta_code` is the group's 6-char code.
+        With an answer (its text or number), only that answer leaves the group; the tag stays.
         Aliases: `!remove_from_meta`, `!remove_from_round`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
@@ -2453,10 +2472,155 @@ class Puzzles(commands.Cog):
         if puzzle.id == target_group.target_puzzle_id:
             await ctx.send(":x: You can't remove the target puzzle from its own group!")
             return
+        if answer.strip():
+            return await self._unplace_answer_cmd(ctx, puzzle, target_group, answer)
         await self.service.untag_from(puzzle, target_group)
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle has been removed from {target_group.name}.")
+
+    async def _resolve_answer(self, ctx, puzzle, ref):
+        """The answer row `ref` names, or None after replying why not."""
+        if not (puzzle.answers or []):
+            await ctx.send(":x: This puzzle has no answers yet.")
+            return None
+        try:
+            return find_answer(puzzle, ref)
+        except ValueError:
+            await ctx.send(f":x: `{ref.strip().upper()}` matches more than one answer — "
+                           f"give its position instead.\n{self._list_answers(puzzle)}")
+        except LookupError:
+            await ctx.send(f":x: No answer matches `{ref.strip().upper()}`.\n"
+                           f"{self._list_answers(puzzle)}")
+        return None
+
+    def _feeding_counts_for(self, ctx, group):
+        """Feeding counts for a metapuzzle's group, else None (nothing to warn about)."""
+        if group.type != "Metapuzzle":
+            return None
+        return self.service.feeding_counts(self.get_hunt(ctx), group)
+
+    def _overfill_line(self, ctx, group, before):
+        """A new-line warning when this change pushed a confirmed meta over its count."""
+        if before is None:
+            return ""
+        after = self.service.feeding_counts(self.get_hunt(ctx), group)
+        if not matching.is_overfill(before, after):
+            return ""
+        return (f"\n⚠ {group.name} now has {after.assigned + after.pending} "
+                f"of an expected {after.expected}.")
+
+    async def _place_answer_cmd(self, ctx, puzzle, group, ref, *, only):
+        row = await self._resolve_answer(ctx, puzzle, ref)
+        if row is None:
+            return
+        warning = None
+        before = self._feeding_counts_for(ctx, group)
+        try:
+            await self.service.place_answer(puzzle, group, row.id, only=only,
+                                            guild=self.get_guild(ctx))
+        except SheetRefreshError as exc:
+            warning = exc
+        except ValueError as exc:
+            if str(exc) == "mini":
+                await ctx.send(":x: A mini-puzzle's answers feed its minimeta, "
+                               "so they can't be assigned to a meta.")
+            else:
+                await ctx.send(f":x: {group.name} has no metapuzzle, "
+                               "so an answer can't feed it.")
+            return
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
+        if warning is not None:
+            await self._warn_stale_sheets(ctx, warning)
+        word = "only " if only else ""
+        await ctx.send(f":white_check_mark: `{row.answer}` now feeds {word}{group.name}. "
+                       "Meta sheets are being updated."
+                       + self._overfill_line(ctx, group, before))
+
+    async def _unplace_answer_cmd(self, ctx, puzzle, group, ref):
+        row = await self._resolve_answer(ctx, puzzle, ref)
+        if row is None:
+            return
+        warning = None
+        try:
+            await self.service.unplace_answer(puzzle, group, row.id)
+        except SheetRefreshError as exc:
+            warning = exc
+        except ValueError:
+            await ctx.send(f":x: `{row.answer}` isn't assigned to {group.name}.")
+            return
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
+        if warning is not None:
+            await self._warn_stale_sheets(ctx, warning)
+        await ctx.send(f":white_check_mark: `{row.answer}` no longer feeds {group.name}.")
+
+    async def _feeds_nothing_cmd(self, ctx, answer, on):
+        if self.get_channel_type(ctx) == "Hunt":
+            await self.send_not_puzzle_channel(ctx)
+            return
+        puzzle = self.get_puzzle(ctx)
+        if puzzle is None:
+            return await self.send_not_puzzle_channel(ctx)
+        if puzzle.is_target:
+            await ctx.send(":x: Metapuzzles never appear in the Meta Matching tab's unassigned list, "
+                           "so this doesn't apply to them.")
+            return
+        row = None
+        if answer.strip():
+            row = await self._resolve_answer(ctx, puzzle, answer)
+            if row is None:
+                return
+        warning = None
+        try:
+            await self.service.set_feeds_nothing(puzzle, row.id if row else None, on,
+                                                 guild=self.get_guild(ctx))
+        except SheetRefreshError as exc:
+            warning = exc
+        except ValueError:
+            await ctx.send(":x: Metapuzzles never appear in the Meta Matching tab's unassigned list, "
+                           "so this doesn't apply to them.")
+            return
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
+        if warning is not None:
+            await self._warn_stale_sheets(ctx, warning)
+        if on:
+            msg = (f"`{row.answer}` feeds nothing, so it's out of the Meta Matching tab's unassigned list."
+                   if row else "This puzzle feeds nothing, so it and its answers are out "
+                               "of the Meta Matching tab's unassigned list.")
+        else:
+            msg = (f"`{row.answer}` is back in the Meta Matching tab's unassigned list."
+                   if row else "This puzzle is back in the Meta Matching tab's unassigned list.")
+        await ctx.send(f":white_check_mark: {msg}")
+
+    @commands.hybrid_command(
+        name="feeds_nothing",
+        description="Mark this puzzle (or one answer) as feeding no meta",
+        aliases=["no_meta"],
+    )
+    @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
+    @with_puzzle_mutex(wait=True)
+    async def feeds_nothing(self, ctx, *, answer: str = ""):
+        """*Mark this puzzle, or one answer, as feeding nothing: out of the Meta Matching unassigned list.*
+
+        Usage: `!feeds_nothing [answer]`
+        Example: `!feeds_nothing` or `!feeds_nothing GREY WHALE`
+        The whole-puzzle form drops its feeds tags. Undo with `!feeds_something`.
+        Alias: `!no_meta`."""
+        await self._feeds_nothing_cmd(ctx, answer, True)
+
+    @commands.hybrid_command(
+        name="feeds_something",
+        description="Put this puzzle (or one answer) back in the Meta Matching unassigned list",
+    )
+    @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
+    @with_puzzle_mutex(wait=True)
+    async def feeds_something(self, ctx, *, answer: str = ""):
+        """*Undo "feeds nothing": put this puzzle, or one answer, back in the Meta Matching unassigned list.*
+
+        Usage: `!feeds_something [answer]`
+        Example: `!feeds_something` or `!feeds_something GREY WHALE`
+        It places nothing; assign with `!feeds`."""
+        await self._feeds_nothing_cmd(ctx, answer, False)
 
     @commands.hybrid_command(
         name="informs",
@@ -2482,7 +2646,7 @@ class Puzzles(commands.Cog):
         if not target_group:
             return
         await self.service.tag_with_edge(puzzle, target_group, "informs")
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle now informs {target_group.name}. Meta sheets are being updated.")
 
@@ -2509,7 +2673,7 @@ class Puzzles(commands.Cog):
         if not target_group:
             return
         await self.service.tag_edge_only(puzzle, target_group, "informs", guild=None)
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated.")
 
@@ -2536,7 +2700,7 @@ class Puzzles(commands.Cog):
         if not target_group:
             return
         await self.service.tag_with_edge(puzzle, target_group, "none")
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle is now in {target_group.name}.")
 
@@ -2563,7 +2727,7 @@ class Puzzles(commands.Cog):
         if not target_group:
             return
         await self.service.tag_edge_only(puzzle, target_group, "none", guild=None)
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}.")
 
@@ -2729,8 +2893,12 @@ class Puzzles(commands.Cog):
         try:
             tag_group, summary = await self._convert_to_type_locked(ctx, puzzle, new_type)
         except RuntimeError as e:
+            if isinstance(e, SheetRefreshError):
+                # The flip committed (answers may have been placed); only a sheet is stale.
+                self._schedule_unassigned_refresh(ctx)
             await ctx.send(f":x: {e}")
             return
+        self._schedule_unassigned_refresh(ctx)
         if (new_type == "Group" and tag_group.target_puzzle_id != puzzle.id
                 and PuzzleJsonDb.get_by_attr(id=puzzle.id) is not None):
             # The teardown DEMOTED the target rather than deleting it (it may be
@@ -2786,6 +2954,8 @@ class Puzzles(commands.Cog):
             else:
                 await ctx.send(f":x: {self._make_target_refusal(str(e), tag_group) or e}")
             return
+        # Committed (a sheet warning included): the re-edge may have placed answers.
+        self._schedule_unassigned_refresh(ctx)
         self.set_tag_group(ctx, tag_group)
         self.set_channel_type(ctx, tag_group.type)
         await self.info(ctx, update=True)
@@ -2822,6 +2992,11 @@ class Puzzles(commands.Cog):
             f"{target.channel_mention or target.name}. Run `!make_target` in a puzzle's "
             f"channel to make that puzzle the {kind} instead.")
 
+    def _schedule_unassigned_refresh(self, ctx):
+        """Fire-and-forget refresh of the Unassigned view after a convert /
+        make-target write changed answer placements (web routes do the same)."""
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
+
     async def _promote_plain_group(self, ctx, tag_group, new_type):
         """Bang twin of the web change_group_type route for a plain Group:
         the same locks (members via convert_lock_ids + group_lock, one sorted
@@ -2855,11 +3030,13 @@ class Puzzles(commands.Cog):
                 await ctx.send(f":x: This group is already a {kind}.")
                 return
             tag_group = tag_group_out[0]
+            self._schedule_unassigned_refresh(ctx)
         # SheetRefreshError subclasses RuntimeError: the promote is committed,
         # only a sheet is stale, so report success and warn.
         except SheetRefreshError as exc:
             sheet_warning = exc
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
+            self._schedule_unassigned_refresh(ctx)
         except RuntimeError as e:
             await ctx.send(f":x: {e}")
             return
@@ -3095,6 +3272,7 @@ class Puzzles(commands.Cog):
             deletion = exc.old_target_deletion
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
             puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id) or puzzle
+            self._schedule_unassigned_refresh(ctx)
         except RuntimeError as e:
             message = self._make_target_refusal(str(e), tag_group, word_type) or str(e)
             await ctx.send(f":x: {message}")
@@ -3115,6 +3293,7 @@ class Puzzles(commands.Cog):
                 return
             assert isinstance(outcome, tuple)
             tag_group, puzzle, summary, deletion = outcome
+            self._schedule_unassigned_refresh(ctx)
 
         self.set_tag_group(ctx, tag_group)
         self.set_puzzle(ctx, puzzle)
@@ -4576,8 +4755,11 @@ class Puzzles(commands.Cog):
 
         `text` overrides the update embed's text (the !partial embed names the
         answer just added rather than the whole list)."""
+        # Any answer write can change Meta Matching membership; schedule
+        # exactly one refresh per write (the solved branch skips its own).
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if puzzle.solved and not was_solved:
-            await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning)
+            await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning, refresh=False)
             return
 
         guild_data = self.get_guild_data(ctx)
@@ -4629,7 +4811,7 @@ class Puzzles(commands.Cog):
         if sheet_warning:
             await self._warn_stale_sheets(ctx, sheet_warning)
 
-    async def _present_solved(self, ctx, puzzle, *, sheet_warning=None, note=None):
+    async def _present_solved(self, ctx, puzzle, *, sheet_warning=None, note=None, refresh=True):
         """The !solve presentation: solved embed, move to solved, pin refresh,
         sheets note, and the unassigned-feeders refresh."""
         from bot.core.notifier import build_solved_embed
@@ -4649,7 +4831,8 @@ class Puzzles(commands.Cog):
             await self._warn_stale_sheets(ctx, sheet_warning)
         else:
             await ctx.send(":white_check_mark: Sheets all tidied away.")
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        if refresh:
+            asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
 
     async def _partial_impl(self, ctx, *args):
         solution = self._normalize_solution(args)
@@ -4897,12 +5080,85 @@ class Puzzles(commands.Cog):
         await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="answers",
                                          sheet_warning=sheet_warning)
 
+    @commands.hybrid_command(description="Say how many answers feed this metapuzzle (N, N? for a guess, or clear)")
+    @with_puzzle_mutex(wait=False)
+    async def feeders(self, ctx, *, count: str = ""):
+        """*Report, set or clear how many answers feed this metapuzzle.*
+
+        Usage: `!feeders` to report, `!feeders N` (or `N?` for a guess), `!feeders clear`; N from 1 to 50
+        Example: `!feeders 6`
+        Shows the answers placed, the unsolved puzzles matched and how many are still needed.
+        Run in a metapuzzle's own channel."""
+        puzzle = self.get_puzzle(ctx)
+        if not puzzle:
+            await self.send_not_puzzle_channel(ctx)
+            return
+        hunt = self.get_hunt(ctx)
+        group, kind = self.service.target_group_kind(hunt, puzzle)
+        if group is None or kind != "meta":
+            await ctx.send(self._feeders_refusal(kind))
+            return
+        text = count.strip()
+        if not text:
+            c = self.service.feeding_counts(hunt, group)
+            expected = matching.format_expected(c.expected, c.confirmed) or "an unknown number"
+            if c.need is None:
+                need = "set a count with !feeders N"
+            elif c.need < 0:
+                need = f"{-c.need} over"
+            else:
+                need = f"{c.need} still needed"
+            answers = "answer" if c.assigned == 1 else "answers"
+            puzzles = "puzzle" if c.pending == 1 else "puzzles"
+            await ctx.send(f"{group.name}: {c.assigned} {answers} placed, {c.pending} unsolved "
+                           f"{puzzles} matched, expecting {expected} \u2014 {need}.")
+            return
+        if text.lower() == "clear":
+            try:
+                await self.service.set_expected_feeding_answers(
+                    hunt, group, None, confirmed=True, by=ctx.author.display_name)
+            except ValueError as exc:
+                await ctx.send(self._feeders_refusal(str(exc)))
+                return
+            await ctx.send(f":white_check_mark: {group.name}'s expected count is cleared.")
+            return
+        try:
+            n, confirmed = parse_expected(text)
+        except ValueError:
+            await ctx.send(":x: Usage: `!feeders N` (or `N?` for a guess, or `clear`), "
+                           "N from 1 to 50.")
+            return
+        try:
+            await self.service.set_expected_feeding_answers(
+                hunt, group, n, confirmed=confirmed, by=ctx.author.display_name)
+        except ValueError as exc:
+            await ctx.send(self._feeders_refusal(str(exc)))
+            return
+        await ctx.send(f":white_check_mark: {group.name} now expects "
+                       f"{matching.format_expected(n, confirmed)} feeding answers.")
+
     @staticmethod
-    def _list_answers(puzzle):
+    def _feeders_refusal(kind):
+        """The one-line refusal for `!feeders` on a target that takes no count."""
+        return {
+            "capstone": ":x: Capstones don't accept feeder counts.",
+            "runaround": ":x: Runarounds don't accept feeder counts.",
+            "metameta": ":x: Metametas don't accept feeder counts \u2014 their feeders are other metas.",
+        }.get(kind or "", ":x: `!feeders` runs in a metapuzzle's own channel.")
+
+    def _list_answers(self, puzzle):
         rows = sorted(puzzle.answers or [], key=lambda r: r.position)
         if not rows:
             return "This puzzle has no answers recorded."
-        listed = "\n".join(f"{i}. `{r.answer}`" for i, r in enumerate(rows, start=1))
+        def line(i, r):
+            groups = []
+            for gid in effective_placements(r, self.service._eligible(puzzle)):
+                g = TagGroupJsonDb.get_by_attr(id=gid)
+                if g is not None:
+                    groups.append(g.name)
+            return f"{i}. `{r.answer}`" + (f" → {', '.join(groups)}" if groups else "")
+
+        listed = "\n".join(line(i, r) for i, r in enumerate(rows, start=1))
         return f"The answers are:\n{listed}"
 
     @commands.hybrid_command(description="Take back one answer (a partial unsolve); the count stays")
@@ -5006,6 +5262,7 @@ class Puzzles(commands.Cog):
         except SheetRefreshError as exc:
             sheet_warning = exc
 
+        asyncio.create_task(self.service.refresh_matching_tab_safe(hunt))
         await self.move_to_bottom(ctx)
         await self.info(ctx, update=True)
         if sheet_warning:

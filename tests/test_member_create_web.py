@@ -19,7 +19,7 @@ from tests.conftest import (make_hunt_ctx, make_puzzle, make_round, make_web_app
                             start_patches, stop_patches)
 
 _ASYNC_SERVICE_METHODS = [
-    "create_puzzle", "create_tag_group", "refresh_unassigned_safe", "set_source_mode",
+    "create_puzzle", "create_tag_group", "refresh_matching_tab_safe", "set_source_mode",
 ]
 
 

@@ -53,6 +53,9 @@ class HuntData:
     evidence_table_id: Optional[int] = None
     unassigned_sheet_page_id: Optional[int] = None
     unassigned_table_id: Optional[int] = None
+    matching_sheet_page_id: Optional[int] = None
+    matching_metas_table_id: Optional[int] = None
+    matching_feeders_table_id: Optional[int] = None
 
     def __hash__(self):
         return self.id

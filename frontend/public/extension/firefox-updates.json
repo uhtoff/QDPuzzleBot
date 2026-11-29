@@ -21,6 +21,11 @@
           "version": "1.2.2",
           "update_link": "https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.2.2.xpi",
           "update_hash": "sha256:6aba6434873cecd5a05df76824f7a947f01dbad27378b808e6b09fb14d2f57de"
+        },
+        {
+          "version": "1.3.0",
+          "update_link": "https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.3.0.xpi",
+          "update_hash": "sha256:a2981111507a5b251368fd54f05388c726b568ef2e64971f45d10dcf9cb5ce1a"
         }
       ]
     }

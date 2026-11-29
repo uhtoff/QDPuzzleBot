@@ -1,0 +1,159 @@
+"""Bulk feeds edges place answers (bare-tag semantics): bulk_re_edge to 'feeds'
+and _demote_group_target keeping the old target as a feeder."""
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from bot.core.notifier import NullNotifier
+from bot.store.answer_data import AnswerData
+from bot.store.tag_group_data import TagGroupData
+from tests.conftest import make_hunt, make_puzzle
+
+GID, OTHER = 50, 51
+TARGET_ID = 900
+
+
+def _service():
+    from bot.core.puzzle_service import PuzzleService
+
+    bot = MagicMock()
+    bot.get_cog.return_value = None
+    svc = PuzzleService(bot, notifier=NullNotifier())
+    svc.refresh_header_links = AsyncMock()
+    svc.refresh_target = AsyncMock()
+    svc._refresh_channel_glyph = AsyncMock()
+    svc._refresh_host_target_glyphs = AsyncMock()
+    svc._demote_tab_if_promoted = AsyncMock()
+    svc.notifier = MagicMock()
+    svc.notifier.refresh_info = AsyncMock()
+    svc.notifier.refresh_group_info = AsyncMock()
+    svc.notifier.board_changed = AsyncMock()
+    return svc
+
+
+@pytest.fixture
+def db():
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as p, \
+            patch("bot.core.puzzle_service.TagGroupJsonDb") as t:
+        yield p, t
+
+
+def _ans(aid, text, placements=(), no_meta=False):
+    return AnswerData(id=aid, answer=text, position=aid, placements=list(placements),
+                      no_meta=no_meta)
+
+
+def _member(pid, edge, answers, no_meta=False, parent=None):
+    p = make_puzzle(id=pid, name=f"m{pid}", parent_puzzle_id=parent)
+    p.add_edge(GID, edge)
+    p.answers = answers
+    p.no_meta = no_meta
+    return p
+
+
+def _reloaded(member, edge="feeds"):
+    """What the DB reload hands back after the flip: same data, flipped edge."""
+    p = make_puzzle(id=member.id, name=member.name, parent_puzzle_id=member.parent_puzzle_id)
+    p.add_edge(GID, edge)
+    p.answers = member.answers
+    p.no_meta = member.no_meta
+    return p
+
+
+def _group(target=TARGET_ID):
+    return TagGroupData(id=GID, name="g", target_puzzle_id=target)
+
+
+def _wire(puzzle_db, members, *, new_edge="feeds"):
+    puzzle_db.get_all_from_tag_group.side_effect = [
+        list(members), [_reloaded(m, new_edge) for m in members]]
+
+
+@pytest.mark.asyncio
+async def test_bulk_re_edge_to_feeds_places_members_answers(db):
+    pdb, _ = db
+    a1, a2 = _ans(1, "ONE"), _ans(2, "TWO")
+    a3 = _ans(3, "THREE", no_meta=True)
+    m1 = _member(1, "informs", [a1, a2])
+    m2 = _member(2, "none", [a3], no_meta=True)
+    _wire(pdb, [m1, m2])
+    await _service().bulk_re_edge(_group(), "feeds", make_hunt())
+    assert a1.placements == [GID] and a2.placements == [GID] and a3.placements == [GID]
+    assert pdb.get_all_from_tag_group.call_count == 2
+    committed = [c.args[0] for c in pdb.commit.call_args_list]
+    assert len(committed) == 2
+    assert all(c.answers_dirty and c.has_edge(GID, "feeds") for c in committed)
+    assert not a3.no_meta and not any(c.no_meta for c in committed)
+
+
+@pytest.mark.asyncio
+async def test_bulk_re_edge_leaves_existing_feeds_members_alone(db):
+    pdb, _ = db
+    a1 = _ans(1, "ONE", placements=[GID])
+    a2 = _ans(2, "TWO", placements=[OTHER])
+    m = _member(1, "feeds", [a1, a2])
+    _wire(pdb, [m])
+    await _service().bulk_re_edge(_group(), "feeds", make_hunt())
+    assert a1.placements == [GID] and a2.placements == [OTHER]
+    pdb.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_bulk_re_edge_to_informs_places_nothing(db):
+    pdb, _ = db
+    a = _ans(1, "ONE")
+    _wire(pdb, [_member(1, "feeds", [a])], new_edge="informs")
+    await _service().bulk_re_edge(_group(), "informs", make_hunt())
+    assert a.placements == []
+    pdb.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_bulk_re_edge_targetless_group_places_nothing(db):
+    pdb, _ = db
+    a = _ans(1, "ONE")
+    _wire(pdb, [_member(1, "informs", [a])])
+    await _service().bulk_re_edge(_group(target=0), "feeds", make_hunt())
+    assert a.placements == []
+    pdb.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_bulk_re_edge_skips_mini_members(db):
+    pdb, _ = db
+    a = _ans(1, "ONE")
+    _wire(pdb, [_member(1, "informs", [a], parent=77)])
+    await _service().bulk_re_edge(_group(), "feeds", make_hunt())
+    assert a.placements == []
+    pdb.commit.assert_not_called()
+
+
+def _old_target(answers):
+    p = make_puzzle(id=TARGET_ID, name="Old", is_target=True, tags=[GID])
+    p.add_edge(GID, "target")
+    p.answers = answers
+    return p
+
+
+@pytest.mark.asyncio
+async def test_demote_group_target_keep_feeds_places_old_targets_answers(db):
+    pdb, _ = db
+    a1, a2 = _ans(1, "ONE"), _ans(2, "TWO")
+    old = _old_target([a1, a2])
+    seen = []
+    pdb.commit.side_effect = lambda p: seen.append(
+        (p is old, [list(a.placements) for a in old.answers], old.answers_dirty))
+    await _service()._demote_group_target(None, make_hunt(), _group(), old, "feeds")
+    assert a1.placements == [GID] and a2.placements == [GID]
+    # The commit that persists the old target must already carry the placements.
+    assert (True, [[GID], [GID]], True) in seen
+
+
+@pytest.mark.asyncio
+async def test_demote_group_target_keep_none_places_nothing(db):
+    pdb, _ = db
+    a = _ans(1, "ONE")
+    old = _old_target([a])
+    await _service()._demote_group_target(None, make_hunt(), _group(), old, "none")
+    assert a.placements == []
+    assert not old.answers_dirty

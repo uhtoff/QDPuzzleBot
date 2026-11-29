@@ -27,7 +27,7 @@ is reachable only by that link, not by searching the Store.
 ## Firefox
 
 Team install link (signed by Mozilla, self-updating):
-<https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.2.2.xpi>
+<https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.3.0.xpi>
 
 The same source runs in desktop Firefox 140 or later (not Firefox for Android, which has no
 sidebar). `manifest.json` is the Chrome manifest; the Firefox one is generated from it by
@@ -111,6 +111,11 @@ origin, so it must be listed explicitly in the `web` block of `config.json`:
   a plain click on the dashboard's "Puzzle page" link (`openPage`) goes through the
   extension; ctrl/cmd/shift/middle clicks stay ordinary links.
 - Tabs-mode hunts: only the chat panel applies (it follows the `#gid` of the sheet tab).
+- The hunt's own spreadsheet on a tab that is no puzzle's (Reference, Meta Matching) shows
+  the hunt's general chat, as the dashboard's hunt board does. The lookup asks for this with
+  `hunt_sheets=1` on `/api/puzzles/by-sheet`; the server then answers with the hunt
+  (`hunt_sheet: true`) instead of a 404. In tabs mode a puzzle's tab of that spreadsheet still
+  shows the puzzle.
 - Replies go through the bot, which posts via a "Puzzbot relay" webhook under your server
   name and avatar (Discord shows an APP tag). The bot needs **Manage Webhooks** in the puzzle
   channels.
@@ -124,7 +129,11 @@ origin, so it must be listed explicitly in the `web` block of `config.json`:
   opened from the dashboard — "Open puzzle as a tab group" or the "Puzzle page" link —
   wherever they have moved, but not pages opened from Discord, the sheet, or with a modified
   click). Opening an already-open puzzle sheet switches to that tab and closes the duplicate
-  unless it is the only tab in its window. "Open puzzle as a tab group" reuses a group only
+  unless it is the only tab in its window. The same goes for a new tab of the hunt's own
+  spreadsheet (a Reference or Meta Matching link) when another tab already shows it on a
+  non-puzzle tab: that tab is switched to the link's sheet tab (if it names one) and focused.
+  A tab showing a tabs-mode puzzle is never reused for such a link, nor such a link folded
+  into it. "Open puzzle as a tab group" reuses a group only
   if it holds that puzzle's remembered hunt page, not merely one with the same name (a
   round's group, often named like its meta, holds the meta's sheet); the sheet moves into
   the new puzzle group.

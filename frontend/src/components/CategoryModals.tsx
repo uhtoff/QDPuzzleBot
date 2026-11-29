@@ -9,6 +9,7 @@ import {
 } from "../api";
 import type { BoardGroup } from "../types";
 import { notifyError } from "../util";
+import { isRealGroup } from "../lib/placements";
 
 /**
  * Arrange-view dialogs that give a meta its own Discord category, or fold it
@@ -139,7 +140,7 @@ export function FoldCategoryModal({
   useEffect(() => setOverflowWarned(false), [destination]);
 
   const options = groups
-    .filter((g) => g.tag_group_id !== group.tag_group_id && g.tag_group_id !== 0 && g.group_code)
+    .filter((g) => g.tag_group_id !== group.tag_group_id && isRealGroup(g) && g.group_code)
     .map((g) => ({ value: String(g.tag_group_id), label: g.name }));
   const destName = options.find((o) => o.value === destination)?.label;
 

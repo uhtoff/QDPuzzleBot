@@ -21,7 +21,7 @@ def web():
     cog = MagicMock()
     for name in ("solve", "add_partial", "change_solution", "add_solution",
                  "set_expected_answers", "edit_answer", "remove_answer",
-                 "refresh_unassigned_safe"):
+                 "refresh_matching_tab_safe"):
         setattr(cog.service, name, AsyncMock())
     cog.web_present_answer_write = AsyncMock()
     cog.web_post_solved_embed = AsyncMock()
@@ -230,8 +230,8 @@ async def test_hunt_puzzles_payload_carries_answers():
     )
     by_id = {p["id"]: p for p in out}
     assert by_id[1]["answers"] == [
-        {"id": 12, "answer": "FIRST", "position": 1},
-        {"id": 11, "answer": "SECOND", "position": 2},
+        {"id": 12, "answer": "FIRST", "position": 1, "no_meta": False, "placements": []},
+        {"id": 11, "answer": "SECOND", "position": 2, "no_meta": False, "placements": []},
     ]
     assert by_id[1]["expected_answers"] == 2
     assert by_id[1]["expected_answers_confirmed"] is True

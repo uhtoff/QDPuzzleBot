@@ -159,6 +159,21 @@ async def get_hunt_by_uid(uid):
     )
 
 
+async def find_hunts_by_sheet(spreadsheet_id):
+    """The hunts whose own spreadsheet (``google_sheet_id``: its Reference tab,
+    Meta Matching, tabs-mode puzzle tabs) is *spreadsheet_id*, newest first;
+    [] if none. Not the solved spreadsheet. Visibility is the caller's job (all
+    rows, so a hidden newer hunt cannot mask a visible older one)."""
+    if not spreadsheet_id:
+        return []
+    return await fetch_all(
+        "SELECT id, uid, name, url, guild_id, role_id, roster_role_id, archived, "
+        "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, channel_id "
+        "FROM hunts WHERE google_sheet_id = %s ORDER BY id DESC",
+        (spreadsheet_id,),
+    )
+
+
 async def get_hunt_for_puzzle(puzzle_id):
     """The hunt row a puzzle belongs to, for write-action access checks."""
     return await fetch_one(
@@ -407,6 +422,39 @@ async def find_puzzle_by_id(puzzle_id):
     return await _with_parent_and_hunt(match)
 
 
+def _eligible_group_ids(puz):
+    """Group ids the puzzle dict feeds whose group has a target puzzle."""
+    return {r["id"] for r in puz["rounds"]
+            if "feeds" in r["edges"] and (r.get("target_puzzle_id") or 0) > 0}
+
+
+def _is_unassigned_payload(puz, group_info):
+    """Payload-level mirror of `bot.core.placements.is_unassigned_puzzle`.
+
+    It works on the dashboard's puzzle dicts, not PuzzleData, so it cannot call
+    placements.py; keep the two in step.
+    A group's target comes from the round entry, else `group_info`.
+    """
+    if puz["is_meta"] or puz.get("parent_puzzle_id"):
+        return False
+    eligible = {
+        r["id"] for r in puz["rounds"]
+        if "feeds" in r["edges"]
+        and (r.get("target_puzzle_id")
+             or group_info.get(r["id"], {}).get("target_puzzle_id") or 0) > 0
+    }
+    answers = puz.get("answers") or []
+    if not answers:
+        if puz.get("expected_answers", 1) == 0:
+            return False
+        return not eligible and not puz.get("no_meta", False)
+    return any(
+        not a.get("no_meta", False)
+        and not any(g in eligible for g in a.get("placements", []))
+        for a in answers
+    )
+
+
 async def get_hunt_puzzles(hunt, guild_snowflake):
     """Flat list of every puzzle in the hunt, each with its rounds and last activity.
 
@@ -421,7 +469,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "EXISTS(SELECT 1 FROM tag_group mt WHERE mt.target_puzzle_id = puzzles.id) AS is_target, "
         "puzzles.status, puzzles.solved, puzzles.on_solved_sheet, puzzles.solution, "
         "puzzles.priority, puzzles.puzzle_type, puzzles.notes, "
-        "puzzles.expected_answers, puzzles.expected_answers_confirmed, "
+        "puzzles.expected_answers, puzzles.expected_answers_confirmed, puzzles.no_meta, "
         "puzzles.start_time, puzzles.solve_time, puzzles.solved_by, puzzles.voice_channel_id, "
         "tag_group.id AS tag_group_id, tag_group.name AS tag_group_name, "
         "tag_group.target_puzzle_id AS tag_group_target_puzzle_id, tag_group.group_code AS tag_group_group_code, "
@@ -461,6 +509,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                     on_solved_sheet=bool(row["on_solved_sheet"]),
                     google_page_id=row["google_page_id"])).url,
                 "is_meta": bool(row["is_target"]),
+                "no_meta": bool(row.get("no_meta", 0)),
                 "status": row["status"],
                 "solved": bool(row["solved"]),
                 "on_solved_sheet": bool(row["on_solved_sheet"]),
@@ -498,6 +547,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                     "name": row["tag_group_name"],
                     "group_code": row["tag_group_group_code"],
                     "is_target_of": row["tag_group_target_puzzle_id"] == pid,
+                    "target_puzzle_id": row["tag_group_target_puzzle_id"] or 0,
                     "edges": [],
                     "group_type": row["tag_group_type"],
                 }
@@ -542,6 +592,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                 "solved": bool(m["solved"]),
                 "solution": m["solution"],
                 "answers": [],
+                "no_meta": False,
                 "expected_answers": m.get("expected_answers", 1),
                 "expected_answers_confirmed": bool(m.get("expected_answers_confirmed", 1)),
                 "channel_id": str(m["channel_id"]) if m["channel_id"] else None,
@@ -554,16 +605,33 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
 
     # Every answer of the hunt, in position order, for top-level puzzles and minis.
     answer_rows = await fetch_all(
-        "SELECT a.id, a.puzzle_id, a.answer, a.position "
+        "SELECT a.id, a.puzzle_id, a.answer, a.position, a.no_meta "
         "FROM puzzle_answers a JOIN puzzles p ON p.id = a.puzzle_id "
         "WHERE p.hunt_id = %s ORDER BY a.puzzle_id, a.position, a.id",
         (hunt_id,),
     )
+    stored_placements: dict[int, list[int]] = {}
+    for r in await fetch_all(
+        "SELECT ap.answer_id, ap.tag_group_id "
+        "FROM answer_placements ap JOIN puzzle_answers a ON a.id = ap.answer_id "
+        "JOIN puzzles p ON p.id = a.puzzle_id WHERE p.hunt_id = %s "
+        "ORDER BY ap.answer_id, ap.tag_group_id",
+        (hunt_id,),
+    ):
+        stored_placements.setdefault(r["answer_id"], []).append(r["tag_group_id"])
     for a in answer_rows:
-        owner = puzzles.get(a["puzzle_id"]) or minis_by_id.get(a["puzzle_id"])
+        top = puzzles.get(a["puzzle_id"])
+        owner = top or minis_by_id.get(a["puzzle_id"])
         if owner is not None:
-            owner["answers"].append(
-                {"id": a["id"], "answer": a["answer"], "position": a["position"]})
+            # Effective placements: only groups the puzzle feeds that still have a
+            # target. Minis are never placed.
+            eligible = _eligible_group_ids(top) if top is not None else set()
+            owner["answers"].append({
+                "id": a["id"], "answer": a["answer"], "position": a["position"],
+                "no_meta": bool(a.get("no_meta")) if top is not None else False,
+                "placements": [g for g in stored_placements.get(a["id"], [])
+                               if g in eligible],
+            })
 
     # Puzzle-keyed (minimeta) rollups — excluded from get_rollups_by_tag_group since
     # they are not group badges. Attach stale/error directly to each minimeta puzzle.
@@ -715,7 +783,8 @@ async def get_all_tag_groups(hunt_id):
     can surface bare groups — ones with no tagged puzzles yet — as drop targets."""
     rows = await fetch_all(
         "SELECT tg.id, tg.name, tg.group_code, tg.type, tg.target_puzzle_id, "
-        "tg.category_id, tp.channel_id AS target_channel_id "
+        "tg.category_id, tg.expected_feeding_answers, "
+        "tg.expected_feeding_answers_confirmed, tp.channel_id AS target_channel_id "
         "FROM tag_group tg LEFT JOIN puzzles tp ON tp.id = tg.target_puzzle_id "
         "WHERE tg.hunt_id = %s ORDER BY tg.id ASC",
         (hunt_id,),
@@ -726,6 +795,9 @@ async def get_all_tag_groups(hunt_id):
             "type": r["type"], "target_puzzle_id": r["target_puzzle_id"],
             "own_category": has_own_category(
                 r["target_puzzle_id"], r.get("category_id"), r.get("target_channel_id")),
+            "expected_feeding_answers": r.get("expected_feeding_answers"),
+            "expected_feeding_answers_confirmed": bool(
+                r.get("expected_feeding_answers_confirmed", True)),
         }
         for r in rows
     ]
@@ -783,13 +855,14 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
     groups = {}
     order = []
 
-    def ensure(tag_group_id, name, group_code):
+    def ensure(tag_group_id, name, group_code, bucket=None):
         if tag_group_id not in groups:
             ru = rollups_by_tag_group.get(tag_group_id, {})
             groups[tag_group_id] = {
                 "tag_group_id": tag_group_id,
                 "name": name,
                 "group_code": group_code,
+                "bucket": bucket,
                 "puzzles": [],
                 "target_solution": None,
                 "target_solved": False,
@@ -801,6 +874,10 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
                 "group_type": group_info.get(tag_group_id, {}).get("type"),
                 "target_puzzle_id": group_info.get(tag_group_id, {}).get("target_puzzle_id") or 0,
                 "own_category": bool(group_info.get(tag_group_id, {}).get("own_category")),
+                "expected_feeding_answers": group_info.get(
+                    tag_group_id, {}).get("expected_feeding_answers"),
+                "expected_feeding_answers_confirmed": bool(group_info.get(
+                    tag_group_id, {}).get("expected_feeding_answers_confirmed", True)),
             }
             order.append(tag_group_id)
         return groups[tag_group_id]
@@ -816,15 +893,27 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
                 grp["num_feeders"] += 1
                 if puz["solved"]:
                     grp["num_solved_feeders"] += 1
-        # Unassigned Feeders bucket: a non-meta puzzle whose answer feeds nothing
-        # (no 'feeds' edge to any meta). It still appears under any group it
-        # informs or is a grab-bag ('none') member of, but also surfaces here as
-        # needing a feed target.
+        # Unassigned Feeders bucket: a non-meta puzzle with an answer that is
+        # neither placed on a feeds-target meta nor marked no-meta (see
+        # _is_unassigned_payload). It still appears under any group it informs or
+        # is a grab-bag ('none') member of, but also surfaces here.
         # Target puzzles are excluded; mini-meta feeders are already absent
         # (get_hunt_puzzles drops puzzles with a parent_puzzle_id).
-        feeds_something = any("feeds" in rnd["edges"] for rnd in puz["rounds"])
-        if not puz["is_meta"] and not feeds_something:
-            grp = ensure(0, "Unassigned Feeders", None)
+        # Feeds Nothing bucket: a non-meta puzzle with an excluded answer, or one
+        # flagged feeds-nothing as a whole. Answer-level, like Unassigned: placing
+        # one answer clears the puzzle flag, but its other excluded answers still
+        # belong here. A puzzle with both an excluded and an unassigned answer
+        # appears in both buckets.
+        if not puz["is_meta"] and not puz.get("parent_puzzle_id") and (
+                puz.get("no_meta")
+                or any(a.get("no_meta") for a in puz.get("answers") or [])):
+            grp = ensure(-1, "Feeds Nothing", None, bucket="feeds_nothing")
+            grp["puzzles"].append(puz)
+            grp["num_feeders"] += 1
+            if puz["solved"]:
+                grp["num_solved_feeders"] += 1
+        if _is_unassigned_payload(puz, group_info):
+            grp = ensure(0, "Unassigned Feeders", None, bucket="unassigned")
             grp["puzzles"].append(puz)
             grp["num_feeders"] += 1
             if puz["solved"]:
@@ -877,7 +966,7 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
 
     def _rank(gid):
         # Group order:
-        #   0  Unassigned Feeders
+        #   0  Unassigned Feeders, then Feeds Nothing (id -1)
         #   1  unsolved runaround
         #   2  unsolved metameta
         #   3  unsolved meta
@@ -887,7 +976,7 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         #   7  solved metameta
         #   8  solved meta
         #   9  solved capstone
-        if gid == 0:
+        if gid <= 0:
             return 0
         has_target = bool(group_info.get(gid, {}).get("target_puzzle_id")) or gid in target_solved
         if not has_target:
@@ -898,7 +987,7 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         return (6 + sub) if target_solved.get(gid) else (1 + sub)
 
     # Within a rank, oldest first — group id is auto-increment (creation order).
-    return [groups[rid] for rid in sorted(order, key=lambda gid: (_rank(gid), gid))]
+    return [groups[rid] for rid in sorted(order, key=lambda gid: (_rank(gid), -gid if gid <= 0 else gid))]
 
 
 # --- Activity ---------------------------------------------------------------

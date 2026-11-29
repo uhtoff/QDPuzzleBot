@@ -542,7 +542,7 @@ class TestCreatePuzzleFromRegion:
     def create(self, web):
         puzzle = SimpleNamespace(id=42, name="Hex maze")
         web.cog.service.create_puzzle = AsyncMock(return_value=puzzle)
-        web.cog.service.refresh_unassigned_safe = AsyncMock()
+        web.cog.service.refresh_matching_tab_safe = AsyncMock()
         group = SimpleNamespace(id=2, hunt_id=10)
         pdb, gdb = MagicMock(), MagicMock()
         pdb.check_duplicates_in_hunt.return_value = False

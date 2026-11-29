@@ -120,7 +120,7 @@ def _make_cog():
     cog = Puzzles(MagicMock())
     cog.service.refresh_targets = AsyncMock(return_value=[])
     cog.service.refresh_target = AsyncMock()
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     return cog
 
 

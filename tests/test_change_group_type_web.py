@@ -17,7 +17,7 @@ async def _noop_lock(_ids):
 def web():
     cog = MagicMock()
     cog.service.convert_tag_group_type = AsyncMock(return_value=(make_round(id=5), "flipped 2 → none"))
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     app = make_web_app("actions", cog=cog)
 
     ctx = make_hunt_ctx()
@@ -86,7 +86,7 @@ async def test_change_type_locks_target_and_members_in_one_acquisition():
 
     cog = MagicMock()
     cog.service.convert_tag_group_type = fake_convert
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     app = make_web_app("actions", cog=cog)
 
     ctx = make_hunt_ctx()
@@ -180,7 +180,7 @@ async def test_two_promotes_of_an_empty_group_make_one_meta():
 
     cog = MagicMock()
     cog.service.convert_tag_group_type = slow_promote
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     app = make_web_app("actions", cog=cog)
     rdb = MagicMock(); rdb.get_by_attr.side_effect = read
     pdb = MagicMock(); pdb.get_all_from_tag_group.return_value = []
@@ -233,7 +233,7 @@ async def test_a_type_change_that_waited_holds_the_meta_made_while_it_waited():
 
     cog = MagicMock()
     cog.service.convert_tag_group_type = convert
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     app = make_web_app("actions", cog=cog)
     rdb = MagicMock(); rdb.get_by_attr.side_effect = read
     pdb = MagicMock(); pdb.get_all_from_tag_group.return_value = []

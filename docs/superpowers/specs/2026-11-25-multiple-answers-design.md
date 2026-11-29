@@ -176,20 +176,37 @@ Commands (user decisions, 2026-11-25):
 
 - **Auto-placement:** when an answer is added and the puzzle has exactly one `feeds` target,
   the answer is placed there. Otherwise (zero or several targets) it is unplaced.
-- **Tagging an already-solved puzzle** to a meta (`!feeds`, dashboard drag) places its answers
-  if that leaves it with exactly one feeds target and its answers are unplaced; otherwise answers
-  stay as they are and must be placed individually. *Builder's call on exact edge cases; the rule
-  of thumb is "never silently move an answer that a person placed".*
+- **Tagging an already-solved puzzle** to a meta (bare `!feeds`, dashboard card drag) places
+  **all** its answers there (user decision, 2026-11-28 — supersedes the earlier "only if that
+  leaves exactly one target" rule). New answers arriving later still follow auto-placement.
 - **Placements and tags:** placing an answer on a target the puzzle isn't tagged to also adds a
   `feeds` tag (*my call*), so every existing tag-driven reader — board columns, contribution-table
   members, the runaround subtree walk — still finds the puzzle, and later answers then see several
   targets and land unplaced (right for situation 4). Unplacing an answer never removes a tag.
 - **Removing a puzzle's feeds tag** removes its answers' placements on that target.
-- Manual placement: `!place ANSWER META` / `!unplace ANSWER META` from the puzzle's channel (answer
-  matched by text, or by position number when ambiguous), and on the dashboard (below).
-- **No meta:** `!nometa ANSWER` / dashboard tick. Excludes the answer from the unassigned count
-  and feeder lists; does not delete it.
-- **Expected feeders:** `!feeders N` / `N?` in a meta's channel, and editable on the dashboard.
+- **Commands (user decisions, 2026-11-28): extend the existing tag commands with an optional
+  answer; no new placement verbs.** Code first, then the rest of the line is the answer, matched
+  as `!remove_answer` matches (text first, then position; ambiguous text asks for the position).
+  Run in the puzzle's channel.
+  - `!feeds CODE` — unchanged, and **all the puzzle's answers** are placed on CODE (in addition
+    to wherever they already are). `!feeds CODE ANSWER` — place that one answer on CODE (adds
+    the tag if missing).
+  - `!feeds_only CODE` — unchanged (moves the channel), and all answers end up on CODE only.
+    `!feeds_only CODE ANSWER` — that answer is on CODE only (its other placements removed; no
+    channel move, no tags removed).
+  - `!remove_from CODE` — unchanged (drops the tag), and every answer's placement on CODE goes.
+    `!remove_from CODE ANSWER` — take that answer off CODE; the tag stays.
+  - Bare forms are explicit choices, so they override earlier per-answer placements (this
+    replaces "never silently move an answer a person placed" for the bare commands).
+  - Dragging a whole card on the dashboard = the bare form; dashboard parity for every answer form.
+- **Feeds nothing** (supersedes `!nometa`): `!feeds_nothing ANSWER` — this answer feeds no meta:
+  its placements are removed and it is excluded from the unassigned count and feeder lists (not
+  deleted). `!feeds_nothing` — the whole puzzle: a puzzle-level flag, so answers that arrive
+  later are excluded too, and the puzzle's feeds tags are dropped. An unsolved puzzle with the
+  flag leaves Unassigned. Reversed by placing the answer (any `!feeds` form) or by
+  `!feeds_something [ANSWER]`, which puts it back into Unassigned. Not allowed on a metapuzzle.
+  Dashboard parity for all of it.
+- **Expected feeders:** `!feeders N` / `N?` in a meta's channel, and editable on the dashboard. *(Detail superseded by the stage 4 document: the count is of feeding answers and is stored on the group.)*
 
 ### Unassigned / assigned
 
@@ -213,6 +230,8 @@ Commands (user decisions, 2026-11-25):
   today they were one row.
 
 ### The Meta Matching tab (replaces "Unassigned Feeders")
+
+> **Superseded 2026-11-29** by `2026-11-29-multiple-answers-stage-4-design.md`. Kept for the record; where the two disagree, the stage 4 document wins.
 
 ```
    A                               B     C                            D
@@ -282,9 +301,8 @@ Commands (user decisions, 2026-11-25):
 - **Meta header:** "Assigned 3 / Expected 5" with inline edit of expected (and guess toggle).
 - **Unassigned column:** answer-level, so a puzzle with one placed and one unplaced answer appears
   there with only the unplaced chip.
-- A dashboard **Meta Matching view** mirroring the tab (metas with counts; feeder answers with a
-  "show assigned" toggle and target filter) — parity with the sheet. *Builder may land this after
-  the sheet tab.*
+- ~~A dashboard **Meta Matching view** mirroring the tab~~ — **superseded 2026-11-29 (user), see
+  "Stage 4 direction" below**: no separate view; a Matching panel on Arrange instead.
 - **Discord:** puzzle info/solve messages say "1 of 3"; feeder announcements per placement.
 
 ### Build order (each a reviewable stage)
@@ -292,10 +310,42 @@ Commands (user decisions, 2026-11-25):
 1. Tables + migration + answer seam in `PuzzleService` (all answer writes go through it; it keeps
    `puzzles.solution` in sync). No behaviour change visible.
 2. Expected answer count, derived solved / k-of-n, command and dashboard changes for answers.
-3. Per-answer placement: auto-placement, `!place`/`!unplace`/`!nometa`, per-answer meta-table
-   rows, dashboard answer chips.
-4. Meta Matching tab, `expected_feeders`, dashboard counts and Meta Matching view.
+3. Per-answer placement: auto-placement, answer forms of `!feeds`/`!feeds_only`/`!remove_from`,
+   `!feeds_nothing`/`!feeds_something`, per-answer meta-table rows, dashboard answer chips.
+4. Meta Matching tab, `expected_feeders`, dashboard counts and the Arrange **Matching panel** (see "Stage 4 direction").
 5. *(Later phase)* pencilled placements, round grid for situation 2.
+
+### Stage 4 direction (user decisions, 2026-11-29 — design session in progress)
+
+> **Superseded 2026-11-29** by `2026-11-29-multiple-answers-stage-4-design.md`. Kept for the record; where the two disagree, the stage 4 document wins.
+
+Stage 3 is on staging/test (not main). **Stages 3 and 4 ship to main together.** The old
+Unassigned Feeders tab stays puzzle-level until stage 4 replaces it.
+
+- **No separate dashboard Meta Matching view** — it overlapped Arrange too much. Instead a
+  **Matching panel** on Arrange: answers list on the left (puzzle, answer, length; unassigned by
+  default, filterable: all / one meta / feeds nothing), metas list on the right (assigned /
+  expected / still needed, expected editable inline; "Feeds nothing" as its last row), plus the
+  two headline totals. Place an answer by **tap answer → tap meta** (works on touch) or a
+  **short drag** across; long-press → the existing menu. Why: meta matching is where the bulk of
+  the time goes in PB-style hunts, and dragging across a board of more than ~3 meta columns is
+  clumsy and nearly impossible on touch. A radial target menu was considered earlier and rejected
+  (doesn't scale past ~6–8 metas, tiny labels, hard on touch) — a list scales and carries counts.
+- **Board columns stay for structure** (groups, capstones/informs, channel moves); occasional
+  moves use the existing Move to… / Add to… pickers. No further chip-drag work on the board.
+- **Arrange chips (shipped in stage 3 follow-ups):** a multi-answer card shows only the chips
+  placed on that column's meta; Unassigned shows unassigned answers, Feeds Nothing excluded ones;
+  a chip dropped on its own column does nothing. The group view keeps slash-joined answers with
+  non-placed ones greyed.
+- **Proposed, not yet confirmed:** the panel replaces the board's Unassigned Feeders and Feeds
+  Nothing columns (they would duplicate its answers list); the panel is collapsible / quiet on
+  hunts with nothing to match.
+- **Open question (asked, unanswered):** do unsolved puzzles appear in the panel's answers list?
+  Proposed: yes, greyed as "Puzzle 4 (unsolved)", and placing one tags the puzzle (`feeds`) so
+  its answer auto-places when solved — mirrors the sheet's Feeders-table placeholders.
+  Alternative: answers only.
+- Still to design: the sheet tab (Metas above Feeders needs the reconciler to insert rows),
+  `!feeders N` / `N?`, payload for expected feeders, panel layout on narrow screens.
 
 ## Constraints
 

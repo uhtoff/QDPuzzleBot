@@ -118,7 +118,9 @@ show, but the **Open in Discord** button always works.
 
 **New puzzle** and **New Group** buttons live top-right of every hunt board. Pick the
 meta it belongs to (or *Unassigned*) and the bot creates the Discord channel and sheet
-exactly as `!p` would.
+exactly as `!p` would. The dialog closes at once, so you can carry on (or start another)
+while a notice in the corner follows each one: "Making puzzle…", then "Created puzzle…" or
+the reason it failed.
 
 ![New puzzle modal](img/userguide/09-new-puzzle-modal.png)
 
@@ -219,9 +221,18 @@ celebrates in channel, and moves the channel to the solved section (and, if the 
 spreadsheet, moves the tab there). Solved feeder answers appear automatically on their
 meta's roll-up.
 
-The bot also posts one line in the channel of every meta the puzzle **feeds** (a mini's
-minimeta included), e.g. `✅ #feeder solved: APPLE`, so meta solvers see answers arrive
-without watching the sheet. A meta may use only one of a puzzle's answers, so every answer
+Once a puzzle is complete (all its expected answers in) and every answer is placed on a
+meta or marked as feeding nothing, the bot drops its tag to any meta that holds none of
+its answers, so the puzzle stops showing under that meta. If its channel was in that
+meta's category, it moves to the first meta it still feeds (or the hunt's general area),
+unless another meta it feeds shares that category. While a puzzle is unfinished, or one
+of its answers isn't placed yet, its tags stay, since an answer may still go there.
+
+The bot also posts one line in the channel of every meta the answer is **placed on** (a
+mini's minimeta included), e.g. `✅ #feeder solved: APPLE`, so meta solvers see answers arrive
+without watching the sheet. A puzzle that feeds one meta has its answers placed there
+automatically; for a puzzle that feeds several, see
+[Which answer feeds which meta](#which-answer-feeds-which-meta). A meta may use only one of a puzzle's answers, so every answer
 change is posted the same way, solved or not: partial answers, added and corrected answers,
 answers taken back, reopenings and unsolves, from Discord or the dashboard alike.
 Informs-only tags stay quiet, and nobody is pinged.
@@ -267,17 +278,17 @@ puzzles, with their status and answers.
 ### Creating them
 
 **On the dashboard:** click **New Group** at the top right of the hunt board, name it and
-pick its **Type** (a round, metapuzzle, capstone, runaround or plain group).
+pick its **Type**: metapuzzle (the default), plain group, capstone, runaround or round.
 
 **In Discord,** in the hunt's main channel:
 
 | Command | Creates |
 |---|---|
-| `!r Round Name` | A **round** — new category plus a `Round Name - meta` puzzle |
 | `!mp Meta Name` | A **metapuzzle** |
+| `!group Name` (or `!g Name`) | A plain **group** — a category with no meta puzzle |
 | `!cs Name` | A **capstone** (fed by *information* rather than answers) |
 | `!ra Name` | A **runaround** (an end-of-hunt group) |
-| `!group Name` (or `!g Name`) | A plain **group** — a category with no meta puzzle |
+| `!r Round Name` | A **round** — new category plus a `Round Name - meta` puzzle |
 
 Every group gets a **6-character group code** (shown on the board and on its pinned info,
 e.g. `SULXHX`). Commands that point at a group take this code — or just the group's name
@@ -287,8 +298,9 @@ autocomplete the codes for you.
 ### Tagging puzzles into groups
 
 **On the dashboard** (organisers), in the **Arrange** view: drag a puzzle's card onto a
-group to make it feed that group's meta (its Discord channel moves too), or onto
-**Unassigned Feeders** to untag it. A card's `⋮` menu has **Add to group…** (feed an
+group to make it feed that group's meta (its Discord channel moves too), onto
+**Unassigned Feeders** to untag it, or onto **Feeds Nothing** to say it feeds no meta at
+all. A card's `⋮` menu has **Add to group…** (feed an
 *additional* meta), **Move to group…** and **Remove from** its current group.
 
 ![Arrange](img/userguide/07-arrange.png)
@@ -310,13 +322,17 @@ capstone turns its feeders' tags into *informs* for you.
 A puzzle can feed more than one meta — tag it once per meta. The meta's roll-up sheet
 gathers whatever feeds it: answers from `feeds` tags, facts from `informs` tags.
 
+> **Tagged to several metas before it was solved?** Its answer then waits as unassigned
+> when it comes in, and reaches no roll-up until you say where it goes. This is deliberate:
+> the bot can't know which meta an answer is for. Place it in the
+> [Matching panel](#the-matching-panel) (tap the answer, then the meta), or run
+> `!feeds CODE` in the puzzle's channel once for each meta that uses it.
+
 **Working notes on a roll-up:** add your own columns *inside* the roll-up table, to the
 right of **Content** (right-click the Content column → *Insert 1 column right*), rather
 than typing in loose cells beside it. A column inside the table belongs to its row, so
 your note stays with that puzzle as the bot updates the table. When a puzzle leaves the
-table, its row (your columns included) is removed and the rows below move up. The same
-goes for the **Unassigned Feeders** tab: once a puzzle is assigned, its row and its Notes
-are removed. Don't put columns between Source, Type and Content: the bot rewrites those
+table, its row (your columns included) is removed and the rows below move up. Don't put columns between Source, Type and Content: the bot rewrites those
 columns, and anything inserted among them will be overwritten.
 
 **Don't rename a roll-up table.** Google Sheets shows a small toolbar at a table's top-left
@@ -324,6 +340,113 @@ corner, with a menu that can rename the table. The bot finds its table by that n
 (`Contributions …` on a meta), so a renamed table stops updating — and the next refresh
 can add a second table and push the sheet's columns across. Sorting, filtering and
 resizing columns from that menu are fine; it's only the name that must stay.
+
+### Which answer feeds which meta
+
+Each of a puzzle's answers is **placed** on the metas it feeds, so a puzzle with two answers
+can send one to each of two metas. A meta's roll-up has one row for each answer placed on it.
+Most of the time you never think about it:
+
+- A puzzle that feeds **one** meta: every answer is placed there as it comes in.
+- Tagging a puzzle that already has answers (`!feeds CODE`, or dragging its card in
+  **Arrange**) places **all** its answers on that meta.
+- A puzzle that feeds **several** metas (or none): a new answer is left unassigned until
+  someone places it. This goes for a puzzle with a single answer too.
+
+The [Matching panel](#the-matching-panel) is the quickest way to place answers. The
+**Arrange** board and Discord do the same job.
+
+**On the Arrange board** (organisers): a card with two or more answers (or expecting two or
+more) shows a green chip for each answer that belongs in that column, so a puzzle feeding
+two metas shows each answer under its own meta. A chip that also feeds another meta says
+*also* and its name. Answers not yet placed are under **Unassigned Feeders**, and answers
+marked as feeding nothing are under **Feeds Nothing**.
+
+- Click a chip for **Move to…**, **Also feeds…**, **Remove from** each meta it is on, and
+  **Feeds nothing** / **Feeds something**.
+- Drag a chip onto a group to make that answer feed only that group's meta, or onto
+  **Unassigned Feeders** to unplace it.
+- Dragging the card still moves the whole puzzle, and a card with one answer has no chips for
+  that reason. Drag a card onto **Feeds Nothing** (or use **Feeds nothing** in its `⋮` menu)
+  to mark the whole puzzle; drag it back to **Unassigned Feeders** to undo that.
+
+On the **By group** board, a puzzle listed under a meta shows the answers placed elsewhere
+greyed out.
+
+**In Discord,** add the answer after the group's code, in the puzzle's channel. Give the
+answer's text, or its number as `!remove_answer` takes it:
+
+| You want to… | In Discord |
+|---|---|
+| Place one answer on a meta, as well as wherever it already is | `!feeds CODE ANSWER` (tags the puzzle to the meta if it wasn't) |
+| Make one answer feed this meta only | `!feeds_only CODE ANSWER` (the channel doesn't move and no tags are removed) |
+| Take one answer off a meta | `!remove_from CODE ANSWER` (the puzzle stays tagged) |
+| Say an answer feeds no meta at all | `!feeds_nothing ANSWER` |
+| Say the whole puzzle feeds no meta | `!feeds_nothing` (alias `!no_meta`) |
+| Undo either of those | `!feeds_something ANSWER` or `!feeds_something` |
+
+Without an answer, `!feeds`, `!feeds_only` and `!remove_from` act on the whole puzzle as
+before, and on all of its answers, overriding any one-by-one placements on that meta.
+
+**Feeds nothing** is for answers that no meta uses. The answer (or the puzzle) stops
+counting as unassigned but is not deleted. On a whole puzzle it also drops the puzzle's
+feeds tags, moves its channel to the hunt's general area, and covers answers that arrive
+later. `!feeds_something` makes it unassigned again without placing it anywhere; placing it
+on a meta undoes it too. A meta can't be marked this way.
+
+When an answer is placed on a meta by hand, the meta's channel gets a line saying so
+(`📌 #feeder's answer APPLE now feeds this meta.`).
+
+### The Meta Matching tab
+
+Each hunt has a **Meta Matching** tab, pinned far left, for deciding which feeder goes to
+which meta. It holds two tables: **Metas** on top (one row per meta, with how many answers
+it has, needs and is still missing) and **Feeders** below it (one row per answer, or one row
+for a puzzle with no answer yet). A feeder's **Assigned to** cell names the meta or metas
+it feeds; rows that are already assigned are greyed rather than removed.
+
+Row 1 shows the counts, and a warning if a filter is hiding rows (so you know the counts
+are not the whole picture). To see only the feeders still to place, filter the Feeders
+table's **Assigned to** column by condition **Is empty**.
+
+Add your own notes in the **Notes** column of either table. A note stays with its row for
+the life of the row; assigning the feeder never removes it. You can add more columns of your
+own **after Notes** (they stay part of the table, and a row's cells go with it if the row is
+removed). Don't insert a column between the bot's columns: the bot (and the row 1 counts)
+use its columns by position, so it would write into yours. If row 1 ever shows an error,
+`!rebuild_matching` rewrites it.
+
+On a hunt that already had the old **Unassigned Feeders** tab, the first refresh renames it
+**Unassigned Feeders (old)** (nothing writes to it any more) and copies each of its Notes
+across once, to that puzzle's first row on the new tab.
+
+### The Matching panel
+
+The **Matching panel** is the dashboard's way of deciding which answer feeds which meta
+without typing commands. Organisers open it from the **Matching** button above the **Arrange**
+board; it slides out beside the board and remembers whether you left it open. Everyone else
+sees it as the hunt's **Matching** view. On a phone it is a **Matching | Board** switch
+at the top instead of a side panel.
+
+The panel lists one row per answer (and one for each unsolved puzzle with no answer yet), and
+one tile per meta with its **Expected**, **assigned** and **needed** counts.
+
+- **Two taps.** Tap a row, then tap the meta it belongs to. The tag is applied at once, and a
+  small **Undo** appears for a few seconds.
+- **Fill mode.** Tap a meta first, then tap rows one after another to put each of them there.
+  Press Escape to leave fill mode.
+- **Expected counts.** Each meta has an expected number of feeding answers. Type it in the meta's
+  **Expect** cell (a trailing `?` marks it as a guess), or use `!feeders N`,
+  `!feeders N?` for a guess, or `!feeders clear` to forget it.
+- **The over-fill question.** If a meta's count is definite and a placement would take it over,
+  you are asked "Place anyway?" first. Guesses and unknown counts never ask, and "Place anyway"
+  leaves the expected count alone. Dropping a card or an answer chip on a meta's column on the
+  **Arrange** board asks the same question.
+- **Moving a solved puzzle.** Moving an answer of a finished puzzle to another meta can move the
+  puzzle's Discord channel too. Undo puts the answer back but leaves the channel where it now is.
+
+The same numbers appear on the hunt's [Meta Matching tab](#the-meta-matching-tab) in the
+spreadsheet, which is the place to leave your own notes.
 
 ### Changing your mind about what a puzzle is
 
@@ -679,7 +802,7 @@ side panel, and in **Firefox** 140 or later on the desktop, as a sidebar.
   have listed the Chrome extension on the server (`web.extension_origins`), or the live chat
   connection is refused.
 - **Firefox:** open
-  [puzzle-chat-firefox-1.2.0.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.2.0.xpi)
+  [puzzle-chat-firefox-1.3.0.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.3.0.xpi)
   in Firefox and click **Add**. It updates itself after that, and nothing needs adding on the
   server. Firefox for Android isn't supported (it has no sidebar).
 
@@ -701,7 +824,9 @@ Options and click **Allow access to Google Sheets**.
 
 - **Open the panel:** click the extension's toolbar button. Once open (and pinned, in
   Chrome) it follows your active tab: a puzzle sheet shows its chat, a hunt board on the
-  dashboard shows that hunt's general channel, and any other tab shows "not a puzzle". The
+  dashboard shows that hunt's general channel (or, while a puzzle's drawer is open there, that
+  puzzle's chat), and any other tab shows "not a puzzle". The hunt's own spreadsheet on a
+  tab that is no puzzle's (Reference, Meta Matching) shows the general channel too. The
   general channel's history in the panel starts from when this feature went live. A puzzle's hunt page also shows its chat if you opened it from
   the dashboard (the **Puzzle page** link, or **Open puzzle as a tab group**); pages opened
   from Discord or the sheet, or with ctrl/cmd/middle-click, show "not a puzzle".
@@ -759,7 +884,10 @@ Options and click **Allow access to Google Sheets**.
   out of the group or to another window. Puzzle pages you opened from Discord or the sheet
   stay open.
 - **Duplicate sheets:** in files mode, opening a puzzle sheet that is already open switches to
-  the existing tab and closes the duplicate (unless it is the only tab in its window).
+  the existing tab and closes the duplicate (unless it is the only tab in its window). A link
+  to the hunt's own spreadsheet (Reference, Meta Matching) does the same: the tab already
+  showing that spreadsheet switches to the linked sheet tab and is focused. A tab showing a
+  tabs-mode puzzle is never taken over this way.
 - **Tabs-mode hunts:** only the chat panel applies; it follows the sheet tab you are on.
 
 ---
@@ -792,6 +920,62 @@ Organisers who aren't admins see only the Canvas switch and Maintenance.
 
 ![Manage](img/userguide/08-manage.png)
 
+### Setting up a team server, step by step
+
+Some hunts are played on a server of their own: one fresh Discord server per team, per hunt,
+tied to your main server (the **hub**), where the team's role decides who is on the team. This
+is how several teams field the same hunt without seeing each other's work. A hub admin does
+the steps below once for each team. They assume the hub is already prepared (a stored
+template link, pinned admin roles, a bot command channel hidden from `@everyone`); the
+[new server playbook](new-server-playbook.md#team-servers-one-per-team-per-hunt) covers that
+one-off preparation.
+
+1. **Register the team** (or teams) on the hunt's website.
+2. **Make a role for the team on the hub**, one per team. You don't need to hand it out or
+   decide who is on which team yet. Don't name it after a permission tier (`admin`, `mod`,
+   `Moderator`, `Organiser`): setup refuses those.
+3. **Create the server from the template.** `!show_template_link` on the hub posts the link
+   in the hub's bot command channel (pin it there so it is easy to find next time). Open the
+   link while signed in to the generic team account, so the new server isn't owned by one
+   person's own account. If the Discord app ignores the link, use the browser link posted
+   beside it.
+4. **Name the server `Hunt - Team`** (for example `Big Hunt - Team Rocket`) and give it an
+   icon. The dashboard lists hunts by server, so a clear name helps there too.
+5. **Invite the bot.** `!invite` on the hub posts the bot's invite link: follow it, choose
+   the new server and leave Administrator ticked. The bot greets you in the new server's
+   `#bot-commands` with the remaining steps and a link to the setup page.
+6. **Move the bot's role above `mod`** (the new server's Server Settings → Roles).
+7. **Follow the greeting's link to the dashboard setup page**, as the server's owner or as a
+   hub admin, and fill it in:
+   - **Hub** and **Hub role**: your main server, and the team's role from step 2.
+   - **Are we fielding more than one team?** Answer **Yes** for a multi-team hunt and use the
+     same hunt name on every team's server. The first team starts the multi-team hunt; for
+     the rest, click its button under **Running on this hub** to join it. See *Multi-team
+     hunts* below for what that adds on the hub.
+   - **Hunt name** and **Hunt website**.
+   - Under **Advanced**: the start time, the hunt site's shared username and password, and
+     whether each puzzle gets its own spreadsheet (the default) or a tab in one spreadsheet.
+   - **Send invites when setup finishes**: leave it off if you want to look the server over
+     first.
+
+   Press **Set up**. The page lists each step as it happens; if it stops, fix what it names
+   and press **Set up** again. Other hunt settings (sheet header style, voice channels, the
+   canvas view) are on the hunt board's **Manage** tab afterwards.
+8. **Click Join in `#lobby`.** That gives your account the team role and, because you are a
+   hub admin, `mod`, which you need to run commands on the team server.
+9. **Give the team's hub role to everyone on the team.**
+10. **Invite the team:** `!send_invites <hunt name>` in the team server's `#bot-commands`
+    (skip this if you switched on **Send invites** in step 7). Everyone holding the hub role
+    gets a private, single-use invite by DM and the team role when they arrive. The reply
+    names anyone whose DMs are closed: run `!invite_player <user>` for each.
+
+From then on the hub role is the membership list. Give it to someone and they are DM'd an
+invite; take it away and the bot removes them from the team server. Someone already on the
+server who gets the role later clicks **Join** in `#lobby`. You can optionally hand server
+ownership to a member of the team once it is running. When the hunt is over, `!archive_hunt`
+in any hunt channel (or **Archive hunt** on the dashboard) moves the history to the hub and
+removes the bot from the team server.
+
 ### Setting up and running hunts
 
 The full [command reference](commands.md) lists every command; highlights:
@@ -801,13 +985,13 @@ The full [command reference](commands.md) lists every command; highlights:
   channel and Google Drive folders, and holds the team-server template link. If a tier
   still says *matched by name*, anyone who can create a role can grant themselves that
   tier — pin it.
-- **Team servers (one per team per hunt):** clone the hub's template, invite the bot, drag
-  its role above `mod`, then follow the link in the bot's greeting to the dashboard's setup
-  page (or run `!setup_server`). The setup page can send the players' invites too. On the
+- **Team servers (one per team per hunt):** follow
+  [Setting up a team server, step by step](#setting-up-a-team-server-step-by-step) above
+  (`!setup_server` is the command alternative to the setup page). On the
   hub, Server settings → **Team servers** shows each team hunt's members, outstanding
   invites and access history (admins only). The
   [new server playbook](new-server-playbook.md#team-servers-one-per-team-per-hunt) has
-  the full steps.
+  the one-off hub preparation and the template's exact contents.
 - **Multi-team hunts:** when several teams field the same hunt, answer **Yes** to "Are we
   fielding more than one team?" on the setup page (or end the `!setup_server` hunt name with
   `, multi-team`). Teams that use the same hunt name join one multi-team hunt, and the hub
@@ -847,7 +1031,7 @@ The full [command reference](commands.md) lists every command; highlights:
 - **Links between sheets:** in each puzzle's sheet header a **Feeds:** line links to the
   metas it feeds: under **Solution** on the full header, in cell A3 (B3 on a meta) on the
   compact header. Puzzle names in meta and minimeta tables and
-  on Unassigned Feeders link to each puzzle's own sheet. On a hunt started before this
+  on the Meta Matching tab link to each puzzle's own sheet. On a hunt started before this
   update, run `!reconcile apply` once to add them.
 - **Sheet header style:** the compact header is three cells: A1 the puzzle's linked title,
   A2 its status or answer, A3 the **Feeds:** line. A compact meta tab has its header in

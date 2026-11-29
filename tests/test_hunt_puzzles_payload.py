@@ -49,16 +49,19 @@ def _row(**kw):
 class _Dispatcher:
     """Answers each of get_hunt_puzzles' six queries by matching its SQL."""
 
-    def __init__(self, main=(), sheets=(), minis=(), rollups=(), slots=(), answers=()):
+    def __init__(self, main=(), sheets=(), minis=(), rollups=(), slots=(), answers=(), placements=()):
         self.main, self.sheets, self.minis, self.rollups = main, sheets, minis, rollups
         self.slots = slots
         self.answers = answers
+        self.placements = placements
         self.queries = []
 
     async def __call__(self, sql, params=()):
         self.queries.append(sql)
         if "FROM puzzle_activity_slots" in sql:
             return list(self.slots)
+        if "FROM answer_placements" in sql:
+            return list(self.placements)
         if "FROM puzzle_answers" in sql:
             return list(self.answers)
         if "FROM additional_sheets" in sql:
@@ -195,8 +198,8 @@ async def test_the_queries_issued_carry_the_filters_the_payload_depends_on():
     assert "parent_puzzle_id IS NOT NULL" in joined
     # Puzzle-keyed rollups only: group badges come from get_rollups_by_tag_group.
     assert "target_puzzle_id IS NOT NULL" in joined
-    # Six: main, additional sheets, minis, answers, rollups, activity slots.
-    assert len(fake.queries) == 6, fake.queries
+    # Seven: main, additional sheets, minis, answers, placements, rollups, activity slots.
+    assert len(fake.queries) == 7, fake.queries
 
 
 # --- server-built sheet URLs (files mode task 3) ----------------------------
@@ -305,3 +308,42 @@ async def test_a_failing_slots_query_costs_only_the_sparklines():
         out = await data.get_hunt_puzzles(HUNT, "123")
     assert [p["id"] for p in out] == [1]
     assert out[0]["activity"] is None
+
+
+@pytest.mark.asyncio
+async def test_payload_answers_carry_effective_placements():
+    """Placements reach the payload only through a feeds edge to a group that has
+    a target. Answer 11 is placed on three groups: 5 (feeds, targeted -> kept),
+    6 (informs only -> dropped), 7 (feeds but targetless -> dropped). Answer 12
+    shows no_meta passes through and a minis answer never carries placements."""
+    out, _ = await _run(
+        main=[
+            _row(id=1, tag_group_id=5, tag_group_name="A", tag_edge_type="feeds",
+                 tag_group_target_puzzle_id=90, no_meta=1),
+            _row(id=1, tag_group_id=6, tag_group_name="B", tag_edge_type="informs",
+                 tag_group_target_puzzle_id=91),
+            _row(id=1, tag_group_id=7, tag_group_name="C", tag_edge_type="feeds",
+                 tag_group_target_puzzle_id=None),
+        ],
+        minis=[{"id": 2, "name": "Mini", "solved": 0, "solution": None,
+                "channel_id": 901, "parent_puzzle_id": 1}],
+        answers=[
+            {"id": 11, "puzzle_id": 1, "answer": "AAA", "position": 0, "no_meta": 0},
+            {"id": 12, "puzzle_id": 1, "answer": "BBB", "position": 1, "no_meta": 1},
+            {"id": 13, "puzzle_id": 2, "answer": "CCC", "position": 0, "no_meta": 0},
+        ],
+        placements=[{"answer_id": 11, "tag_group_id": 5},
+                    {"answer_id": 11, "tag_group_id": 6},
+                    {"answer_id": 11, "tag_group_id": 7},
+                    {"answer_id": 13, "tag_group_id": 5}],
+    )
+
+    puz = out[0]
+    assert puz["no_meta"] is True
+    by_id = {a["id"]: a for a in puz["answers"]}
+    assert by_id[11]["placements"] == [5]
+    assert by_id[11]["no_meta"] is False
+    assert by_id[12]["no_meta"] is True and by_id[12]["placements"] == []
+    mini_ans = puz["mini_puzzles"][0]["answers"][0]
+    assert mini_ans["placements"] == [] and mini_ans["no_meta"] is False
+    assert puz["mini_puzzles"][0]["no_meta"] is False

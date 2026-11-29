@@ -1,0 +1,118 @@
+from bot.core import matching as m
+from bot.core.sheet_location import Link
+from bot.core.table_reconcile import plan_rows
+from tests.test_matching import EARTH, FIRE, M1_ID, SKY, WATER, _fixture, _pid
+
+
+def _fx():
+    groups, puzzles = _fixture()
+    for p in puzzles:  # the fixture's answers carry no ids; give each a stable one
+        for i, a in enumerate(p.answers or [], start=1):
+            a.id = p.id * 10 + i
+            a.position = i
+    return groups, puzzles
+
+
+def _key(puzzles, name, text):
+    p = _pid(puzzles, name)
+    a = next(a for a in p.answers if a.answer == text)
+    return f"a:{p.id}:{a.id}"
+
+
+def _link(p):
+    return f"http://x/{p.id}"
+
+
+def test_feeders_rows_assigned_to():
+    groups, puzzles = _fx()
+    rows = m.feeders_rows(groups, puzzles, _link)
+    got = {r[0]: r[4] for r in rows}
+    assert got == {
+        _key(puzzles, "P1", "KIWI"): "Fire",
+        "p:2": "Fire",
+        _key(puzzles, "P3", "FIG"): "Fire",
+        _key(puzzles, "P4", "LEMON"): "Fire",
+        _key(puzzles, "P4", "LIME"): "",
+        _key(puzzles, "P5", "PEAR"): "Water",
+        "p:6": "",
+        _key(puzzles, "P7", "PLUM"): "",
+        _key(puzzles, "P8", "DATE"): "Feeds nothing",
+        "p:9": "Feeds nothing",
+        "p:10": "No answer",
+        _key(puzzles, "P11", "GRAPE"): "Earth",
+        _key(puzzles, "P12", "OLIVE"): "Earth",
+        _key(puzzles, "P13", "MELON"): "Earth",
+        _key(puzzles, "P14", "PEACH"): "",
+    }
+    by_key = {r[0]: r for r in rows}
+    assert by_key["p:10"][2] == "✅"
+    assert by_key["p:2"][2] == ""
+    assert by_key["p:2"][3] == ""
+    assert by_key[_key(puzzles, "P4", "LEMON")][2:4] == ["LEMON", 5]
+    assert by_key[_key(puzzles, "P4", "LEMON")][1] == Link("P4", "http://x/4")
+    # sorted by puzzle id
+    pids = [int(r[0].split(":")[1]) for r in rows]
+    assert pids == sorted(pids)
+
+
+def test_feeders_rows_answers_in_position_order_and_length():
+    groups, puzzles = _fx()
+    p = _pid(puzzles, "P4")
+    p.answers[0].position, p.answers[1].position = 2, 1
+    p.answers[0].answer = "TWO WORDS"
+    rows = [r for r in m.feeders_rows(groups, puzzles, None) if r[0].startswith("a:4:")]
+    assert [r[2] for r in rows] == ["LIME", "TWO WORDS"]
+    assert rows[1][3] == 8
+    assert rows[0][1] == Link("P4", None)
+
+
+def test_blank_assigned_to_count_equals_unassigned():
+    groups, puzzles = _fx()
+    rows = m.feeders_rows(groups, puzzles, _link)
+    assert sum(1 for r in rows if r[4] == "") == m.hunt_totals(groups, puzzles)[1] == 4
+
+
+def test_metas_rows():
+    groups, puzzles = _fx()
+    _pid(puzzles, "M1").solved = True
+    _pid(puzzles, "M1").solution = "ember"
+    rows = m.metas_rows(groups, puzzles, _link)
+    assert [r[0] for r in rows] == [f"m:{g}" for g in (FIRE, WATER, SKY, EARTH)]
+    assert [r[3:] for r in rows] == [
+        [3, 1, "5", 1], [1, "", "6?", 5], [0, 1, "", ""], [3, "", "2", -1]]
+    assert rows[0][1] == Link("Fire", f"http://x/{M1_ID}")
+    assert rows[0][2] == "EMBER"
+    assert rows[1][1] == Link("Water", None)  # target not among puzzles
+    assert rows[1][2] == ""
+
+
+def test_assigned_to_text_excluded_vs_plain_unassigned():
+    groups, puzzles = _fx()
+    target_of = {g.id: g.target_puzzle_id for g in groups}
+    name_of = {g.id: g.name for g in groups}
+    p = _pid(puzzles, "P8")
+    assert m.assigned_to_text(p, p.answers[0], name_of, target_of) == "Feeds nothing"
+    p.answers[0].no_meta = False
+    assert m.assigned_to_text(p, p.answers[0], name_of, target_of) == ""
+
+
+def _row(n, key):
+    return (n, [key, "x", "note"])
+
+
+def test_rekey_via_plan_rows():
+    # (a) placeholder gains answers
+    plan = plan_rows([_row(5, "p:7")], [["a:7:31"], ["a:7:32"]], 4)
+    assert plan.updates == [(5, ["a:7:31"])]
+    assert plan.appends == [["a:7:32"]]
+    assert plan.deletes == []
+    # (b) answers collapse to a placeholder
+    plan = plan_rows([_row(5, "a:7:31"), _row(6, "a:7:32")], [["p:7"]], 4)
+    assert plan.updates == [(5, ["p:7"])]
+    assert plan.deletes == [6]
+    assert plan.appends == []
+    # (c) one of two answers removed
+    plan = plan_rows([_row(5, "a:7:31"), _row(6, "a:7:32")], [["a:7:31"]], 4)
+    assert plan.updates == [(5, ["a:7:31"])]
+    assert plan.deletes == [6]
+    assert plan.appends == []

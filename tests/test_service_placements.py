@@ -1,0 +1,729 @@
+"""PuzzleService placement seams (multiple answers, stage 3): every answer write
+and every feeds-tag change keeps answer placements right."""
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from bot.core.notifier import NullNotifier, build_feeder_announcement
+from bot.core.placements import is_unassigned_puzzle
+from bot.store.answer_data import AnswerData
+from bot.store.tag_group_data import TagGroupData
+from tests.conftest import make_hunt, make_puzzle
+
+G1, G2, G3, BARE = 101, 102, 103, 104
+T1 = make_puzzle(id=201, name="Meta One", channel_id=901, is_target=True)
+T2 = make_puzzle(id=202, name="Meta Two", channel_id=902, is_target=True)
+T3 = make_puzzle(id=203, name="Meta Three", channel_id=903, is_target=True)
+GROUPS = {
+    G1: TagGroupData(id=G1, name="g1", target_puzzle_id=T1.id),
+    G2: TagGroupData(id=G2, name="g2", target_puzzle_id=T2.id),
+    G3: TagGroupData(id=G3, name="g3", target_puzzle_id=T3.id),
+    BARE: TagGroupData(id=BARE, name="bare", target_puzzle_id=0),
+}
+TARGETS = {t.id: t for t in (T1, T2, T3)}
+
+
+def _service():
+    from bot.core.puzzle_service import PuzzleService
+
+    bot = MagicMock()
+    bot.get_cog.return_value = None          # no GoogleSheets cog
+    notifier = NullNotifier()
+    notifier.feeder_answer_changed = AsyncMock()
+    return PuzzleService(bot, notifier=notifier), notifier.feeder_answer_changed
+
+
+@pytest.fixture
+def patched():
+    stack = []
+    mocks = {}
+    for name in ("PuzzleJsonDb", "TagGroupJsonDb", "HuntJsonDb", "GuildSettingsDb"):
+        p = patch(f"bot.core.puzzle_service.{name}")
+        mocks[name] = p.start()
+        stack.append(p)
+    mocks["TagGroupJsonDb"].get_by_attr.side_effect = lambda id=None, **_: GROUPS.get(id)
+    mocks["PuzzleJsonDb"].get_by_attr.side_effect = lambda id=None, **_: TARGETS.get(id)
+    mocks["PuzzleJsonDb"].get_all_from_hunt.return_value = []
+    mocks["PuzzleJsonDb"].get_children.return_value = []
+    mocks["HuntJsonDb"].get_by_attr.return_value = make_hunt()
+    mocks["GuildSettingsDb"].get.return_value = None
+    yield mocks
+    for p in stack:
+        p.stop()
+
+
+def _feeding(*gids, answers=None, solved=False):
+    p = make_puzzle(id=1, solved=solved, status="solved" if solved else "")
+    for gid in gids:
+        p.add_edge(gid, "feeds")
+    if answers is not None:
+        p.answers = answers
+        p.solution = "/".join(a.answer for a in answers)
+        p.expected_answers = len(answers) if solved else len(answers) + 1
+        p.expected_answers_confirmed = solved
+    return p
+
+
+def _ans(aid, text, placements=(), no_meta=False):
+    return AnswerData(id=aid, answer=text, position=aid, placements=list(placements),
+                      no_meta=no_meta)
+
+
+# ------------------------------------------------------------------ auto-placement
+
+@pytest.mark.asyncio
+async def test_solve_one_target_auto_places(patched):
+    svc, announce = _service()
+    p = _feeding(G1)
+    await svc.solve(None, make_hunt(), p, "x")
+    assert p.answers is not None and p.answers[0].placements == [G1]
+    announce.assert_awaited_once()
+    assert announce.await_args.args[2] == [T1]
+    assert announce.await_args.args[3] == "solved"
+
+
+@pytest.mark.asyncio
+async def test_solve_auto_places_before_the_first_commit(patched):
+    seen = []
+    patched["PuzzleJsonDb"].commit.side_effect = lambda pz: seen.append(
+        ([list(a.placements) for a in pz.answers or []], pz.answers_dirty))
+    svc, _ = _service()
+    await svc.solve(None, make_hunt(), _feeding(G1), "x")
+    assert seen[0] == ([[G1]], True)
+
+
+@pytest.mark.asyncio
+async def test_solve_two_targets_lands_unplaced_and_announces_nowhere(patched):
+    svc, announce = _service()
+    p = _feeding(G1, G2)
+    await svc.solve(None, make_hunt(), p, "x")
+    assert p.answers is not None and p.answers[0].placements == []
+    announce.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_partial_announces_only_to_the_new_answers_target(patched):
+    # a1 sits on G2 by hand; the new answer auto-places nowhere (two targets) ...
+    svc, announce = _service()
+    p = _feeding(G1, G2, answers=[_ans(1, "A", [G2])])
+    await svc.add_partial(None, make_hunt(), p, "b")
+    assert [a.placements for a in p.answers or []] == [[G2], []]
+    announce.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_partial_with_one_target_announces_there(patched):
+    svc, announce = _service()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1])])
+    await svc.add_partial(None, make_hunt(), p, "b")
+    assert [a.placements for a in p.answers or []] == [[G1], [G1]]
+    announce.assert_awaited_once()
+    assert announce.await_args.args[2:4] == ([T1], "partial")
+
+
+@pytest.mark.asyncio
+async def test_add_solution_on_a_solved_puzzle_auto_places(patched):
+    svc, announce = _service()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1])], solved=True)
+    await svc.add_solution(None, make_hunt(), p, "b")
+    assert [a.placements for a in p.answers or []] == [[G1], [G1]]
+    assert announce.await_args.args[2:4] == ([T1], "added")
+
+
+@pytest.mark.asyncio
+async def test_a_mini_gets_no_placements_and_keeps_its_minimeta(patched):
+    svc, announce = _service()
+    p = _feeding(G1)
+    p.parent_puzzle_id = T3.id
+    await svc.solve(None, make_hunt(), p, "x")
+    assert p.answers is not None and p.answers[0].placements == []
+    # Unchanged path: feeds_targets (fed group's meta + the minimeta).
+    assert announce.await_args.args[2] == [T1, T3]
+
+
+# ------------------------------------------------------------------ bare tag forms
+
+@pytest.mark.asyncio
+async def test_bare_feeds_places_all_answers_and_clears_flags(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A"), _ans(2, "B", no_meta=True)
+    p = _feeding(answers=[a1, a2], solved=True)
+    p.no_meta = True
+    seen = []
+    patched["PuzzleJsonDb"].commit.side_effect = lambda pz: seen.append(pz.answers_dirty)
+    await svc.tag_with_edge(p, GROUPS[G2], "feeds")
+    assert a1.placements == [G2] and a2.placements == [G2]
+    assert (a1.no_meta, a2.no_meta, p.no_meta) == (False, False, False)
+    assert seen == [True]
+
+
+@pytest.mark.asyncio
+async def test_bare_feeds_with_no_answers_clears_the_puzzle_flag(patched):
+    svc, _ = _service()
+    p = _feeding()
+    p.answers = []
+    p.no_meta = True
+    await svc.tag_with_edge(p, GROUPS[G2], "feeds")
+    assert p.no_meta is False
+
+
+@pytest.mark.asyncio
+async def test_bare_feeds_to_a_targetless_group_places_nothing(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A")
+    p = _feeding(answers=[a1], solved=True)
+    p.no_meta = True
+    await svc.tag_with_edge(p, GROUPS[BARE], "feeds")
+    assert a1.placements == []
+    assert p.no_meta is True
+
+
+@pytest.mark.asyncio
+async def test_informs_tag_places_nothing(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A")
+    p = _feeding(answers=[a1], solved=True)
+    await svc.tag_with_edge(p, GROUPS[G2], "informs")
+    assert a1.placements == []
+
+
+@pytest.mark.asyncio
+async def test_feeds_only_bare_moves_all_answers(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G1, G3])
+    p = _feeding(G1, G3, answers=[a1, a2], solved=True)
+    await svc.tag_edge_only(p, GROUPS[G2], "feeds")
+    assert a1.placements == [G2] and a2.placements == [G2]
+    assert [g for g in p.tags if p.has_edge(g, "feeds")] == [G2]
+
+
+@pytest.mark.asyncio
+async def test_untag_from_drops_placements_on_that_group_only(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1, G2]), _ans(2, "B", [G2])
+    p = _feeding(G1, G2, answers=[a1, a2], solved=True)
+    seen = []
+    patched["PuzzleJsonDb"].commit.side_effect = lambda pz: seen.append(pz.answers_dirty)
+    await svc.untag_from(p, GROUPS[G1], edge="feeds")
+    assert a1.placements == [G2] and a2.placements == [G2]
+    assert seen == [True]
+
+
+@pytest.mark.asyncio
+async def test_untag_from_whole_membership_drops_placements(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A", [G1, G2])
+    p = _feeding(G1, G2, answers=[a1], solved=True)
+    await svc.untag_from(p, GROUPS[G1])
+    assert a1.placements == [G2]
+
+
+@pytest.mark.asyncio
+async def test_untag_informs_keeps_placements(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A", [G1])
+    p = _feeding(G1, answers=[a1], solved=True)
+    p.add_edge(G1, "informs")
+    await svc.untag_from(p, GROUPS[G1], edge="informs")
+    assert a1.placements == [G1]
+
+
+@pytest.mark.asyncio
+async def test_retag_to_none_drops_the_groups_placements(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A", [G1, G2])
+    p = _feeding(G1, G2, answers=[a1], solved=True)
+    await svc.tag_with_edge(p, GROUPS[G1], "none")
+    assert a1.placements == [G2]
+
+
+# ------------------------------------------------------------------ place / unplace one answer
+
+@pytest.mark.asyncio
+async def test_place_answer_adds_tag_without_placing_others(patched):
+    svc, announce = _service()
+    a1, a2 = _ans(1, "A"), _ans(2, "B")
+    p = _feeding(answers=[a1, a2], solved=True)
+    await svc.place_answer(p, GROUPS[G1], 1, only=False, guild="guild")
+    assert p.has_edge(G1, "feeds")
+    assert a1.placements == [G1] and a2.placements == []
+    announce.assert_awaited_once_with("guild", p, [T1], "placed", p.solution, p.solution,
+                                      answer="A")
+
+
+@pytest.mark.asyncio
+async def test_place_answer_only_removes_other_placements_keeps_tags(patched):
+    # Unfinished puzzle: an emptied group keeps its tag (its next answer may go
+    # there). A complete puzzle loses it -- see the *_complete_* tests below.
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=False)
+    refreshed = []
+
+    async def _refresh(hunt, groups):
+        refreshed.extend(g.id for g in groups if g is not None)
+        return []
+
+    svc.refresh_targets = _refresh
+    await svc.place_answer(p, GROUPS[G2], 1, only=True)
+    assert a1.placements == [G2] and a2.placements == [G1]
+    assert all(p.has_edge(g, "feeds") for g in (G1, G2, G3))
+    assert sorted(refreshed) == [G1, G2, G3]
+
+
+@pytest.mark.asyncio
+async def test_place_answer_already_placed_announces_nothing(patched):
+    svc, announce = _service()
+    a1 = _ans(1, "A", [G1])
+    p = _feeding(G1, answers=[a1], solved=True)
+    await svc.place_answer(p, GROUPS[G1], 1, only=False)
+    announce.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_place_answer_unknown_id_raises_before_writing(patched):
+    svc, _ = _service()
+    p = _feeding(answers=[_ans(1, "A")], solved=True)
+    with pytest.raises(LookupError):
+        await svc.place_answer(p, GROUPS[G1], 99, only=False)
+    patched["PuzzleJsonDb"].commit.assert_not_called()
+    assert not p.has_edge(G1, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_place_answer_targetless_group_refused(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A")
+    p = _feeding(answers=[a1], solved=True)
+    with pytest.raises(ValueError, match="no target"):
+        await svc.place_answer(p, GROUPS[BARE], 1, only=False)
+    patched["PuzzleJsonDb"].commit.assert_not_called()
+    patched["PuzzleJsonDb"].tag_puzzle_with_edge.assert_not_called()
+    assert a1.placements == [] and not p.has_edge(BARE, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_place_answer_on_mini_refused(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A")
+    p = _feeding(answers=[a1], solved=True)
+    p.parent_puzzle_id = T3.id
+    with pytest.raises(ValueError, match="mini"):
+        await svc.place_answer(p, GROUPS[G1], 1, only=False)
+    patched["PuzzleJsonDb"].commit.assert_not_called()
+    patched["PuzzleJsonDb"].tag_puzzle_with_edge.assert_not_called()
+    assert a1.placements == [] and not p.has_edge(G1, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_tag_with_edge_feeds_on_mini_places_nothing(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A", no_meta=True)
+    p = _feeding(answers=[a1], solved=True)
+    p.parent_puzzle_id = T3.id
+    p.no_meta = True
+    await svc.tag_with_edge(p, GROUPS[G1], "feeds")
+    assert p.has_edge(G1, "feeds")
+    assert a1.placements == []
+    assert (a1.no_meta, p.no_meta) == (True, True)
+
+
+@pytest.mark.asyncio
+async def test_unplace_answer_not_placed_raises(patched):
+    svc, _ = _service()
+    # A stale placement (no feeds edge to G2 any more) is not an effective one.
+    p = _feeding(G1, answers=[_ans(1, "A", [G2])], solved=True)
+    with pytest.raises(ValueError, match="not placed"):
+        await svc.unplace_answer(p, GROUPS[G1], 1)
+    with pytest.raises(ValueError, match="not placed"):
+        await svc.unplace_answer(p, GROUPS[G2], 1)
+    patched["PuzzleJsonDb"].commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unplace_answer_keeps_the_tag(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A", [G1, G2])
+    p = _feeding(G1, G2, answers=[a1], solved=True)
+    await svc.unplace_answer(p, GROUPS[G1], 1)
+    assert a1.placements == [G2]
+    assert p.has_edge(G1, "feeds")
+    assert p.answers_dirty is True
+
+
+@pytest.mark.asyncio
+async def test_unplace_answer_unknown_id_raises(patched):
+    svc, _ = _service()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1])], solved=True)
+    with pytest.raises(LookupError):
+        await svc.unplace_answer(p, GROUPS[G1], 99)
+
+
+# ------------------------------------------------------------------ feeds nothing
+
+@pytest.mark.asyncio
+async def test_puzzle_no_meta_applies_to_later_answers(patched):
+    svc, _ = _service()
+    p = _feeding(G1)
+    p.answers = []
+    await svc.set_feeds_nothing(p, None, True)
+    assert not p.has_edge(G1, "feeds")
+    assert p.no_meta is True
+
+    await svc.add_partial(None, make_hunt(), p, "x")
+    x = (p.answers or [])[0]
+    assert x.no_meta is True and x.placements == []
+    assert is_unassigned_puzzle(p, svc._eligible(p)) is False
+
+    await svc.tag_with_edge(p, GROUPS[G1], "feeds")
+    assert p.no_meta is False
+    assert x.no_meta is False and x.placements == [G1]
+
+
+@pytest.mark.asyncio
+async def test_feeds_nothing_puzzle_on_drops_every_feeds_tag_and_placement(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
+    p = _feeding(G1, G2, answers=[a1, a2], solved=True)
+    svc.refresh_header_links = AsyncMock()
+    await svc.set_feeds_nothing(p, None, True)
+    assert [g for g in p.tags if p.has_edge(g, "feeds")] == []
+    assert (a1.placements, a2.placements) == ([], [])
+    assert (a1.no_meta, a2.no_meta, p.no_meta) == (True, True, True)
+    svc.refresh_header_links.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_feeds_nothing_puzzle_off_clears_flags_places_nothing(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A", no_meta=True)
+    p = _feeding(G1, answers=[a1], solved=True)
+    p.no_meta = True
+    await svc.set_feeds_nothing(p, None, False)
+    assert (a1.no_meta, p.no_meta) == (False, False)
+    assert a1.placements == []
+
+
+@pytest.mark.asyncio
+async def test_feeds_nothing_answer_on_and_off(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G1])
+    p = _feeding(G1, answers=[a1, a2], solved=True)
+    await svc.set_feeds_nothing(p, 1, True)
+    assert (a1.no_meta, a1.placements) == (True, [])
+    assert (a2.no_meta, a2.placements) == (False, [G1])
+    assert p.has_edge(G1, "feeds") and p.no_meta is False
+    await svc.set_feeds_nothing(p, 1, False)
+    assert (a1.no_meta, a1.placements) == (False, [])
+
+
+@pytest.mark.asyncio
+async def test_feeds_nothing_unknown_answer_raises(patched):
+    svc, _ = _service()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1])], solved=True)
+    with pytest.raises(LookupError):
+        await svc.set_feeds_nothing(p, 99, True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer_id", [None, 1])
+@pytest.mark.parametrize("on", [True, False])
+async def test_feeds_nothing_puzzle_on_target_refused(patched, answer_id, on):
+    svc, _ = _service()
+    a1 = _ans(1, "A", [G1])
+    p = _feeding(G1, answers=[a1], solved=True)
+    p.is_target = True
+    with pytest.raises(ValueError, match="target"):
+        await svc.set_feeds_nothing(p, answer_id, on)
+    patched["PuzzleJsonDb"].commit.assert_not_called()
+    patched["PuzzleJsonDb"].delete_tag_edge.assert_not_called()
+    assert a1.placements == [G1] and p.has_edge(G1, "feeds")
+    assert (a1.no_meta, p.no_meta) == (False, False)
+
+
+# ------------------------------------------------------------------ wording
+
+def test_build_feeder_announcement_placed():
+    p = make_puzzle(channel_id=111)
+    assert build_feeder_announcement(p, "placed", "A/B", "A/B", answer="B") == (
+        "📌 <#111>'s answer `B` now feeds this meta.")
+
+
+# ------------------------------------------------- feeds nothing: channel to general
+
+def _guild_with_channel(p):
+    guild, channel = MagicMock(), MagicMock()
+    guild.get_channel.side_effect = lambda cid: channel if cid == p.channel_id else None
+    return guild, channel
+
+
+@pytest.mark.asyncio
+async def test_feeds_nothing_puzzle_on_moves_channel_to_hunt_general(patched):
+    svc, _ = _service()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1])], solved=True)
+    p.channel_id = 555
+    svc.refresh_header_links = AsyncMock()
+    guild, channel = _guild_with_channel(p)
+    hunt = make_hunt()
+    patched["HuntJsonDb"].get_by_attr.return_value = hunt
+    with patch("bot.core.puzzle_service.category_layout.move_channel_to_owner",
+               new=AsyncMock(return_value=True)) as mv:
+        await svc.set_feeds_nothing(p, None, True, guild=guild)
+    mv.assert_awaited_once()
+    args = mv.await_args.args
+    assert args[0] is guild and args[1] is hunt and args[3] is channel and args[4] is True
+    from bot.core.puzzle_service import HuntCategoryDb
+    assert args[2] is HuntCategoryDb
+
+
+@pytest.mark.asyncio
+async def test_feeds_nothing_move_failure_does_not_fail_the_write(patched):
+    svc, _ = _service()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1])], solved=True)
+    p.channel_id = 555
+    svc.refresh_header_links = AsyncMock()
+    guild, _ch = _guild_with_channel(p)
+    with patch("bot.core.puzzle_service.category_layout.move_channel_to_owner",
+               new=AsyncMock(side_effect=RuntimeError("boom"))):
+        await svc.set_feeds_nothing(p, None, True, guild=guild)
+    assert p.no_meta is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer_id,on", [(1, True), (1, False), (None, False)])
+async def test_feeds_nothing_other_forms_do_not_move_channel(patched, answer_id, on):
+    svc, _ = _service()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1])], solved=True)
+    p.channel_id = 555
+    guild, _ch = _guild_with_channel(p)
+    with patch("bot.core.puzzle_service.category_layout.move_channel_to_owner",
+               new=AsyncMock(return_value=True)) as mv:
+        await svc.set_feeds_nothing(p, answer_id, on, guild=guild)
+    mv.assert_not_awaited()
+
+
+# ------------------------------------------- complete puzzle: unused feeds tags go (2026-11-29)
+# User decision: a COMPLETE puzzle (solved) whose answers are all resolved
+# (placed or feeds-nothing) keeps no feeds tag to a meta holding none of its
+# answers. Checked after placing an answer, after feeds-nothing on an answer,
+# and when the puzzle becomes complete. An unfinished puzzle, or one with an
+# unplaced answer, keeps every tag (its answer may still go there).
+
+def _spy_refresh(svc):
+    refreshed = []
+
+    async def _refresh(hunt, groups):
+        refreshed.extend(g.id for g in groups if g is not None)
+        return []
+
+    svc.refresh_targets = _refresh
+    return refreshed
+
+
+@pytest.mark.asyncio
+async def test_place_answer_only_on_a_complete_puzzle_untags_the_emptied_group(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=True)
+    refreshed = _spy_refresh(svc)
+    await svc.place_answer(p, GROUPS[G2], 1, only=True)
+    assert a1.placements == [G2] and a2.placements == [G1]
+    assert not p.has_edge(G3, "feeds")                  # emptied: untagged
+    assert p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
+    assert G3 in refreshed and G1 in refreshed and G2 in refreshed
+
+
+@pytest.mark.asyncio
+async def test_place_answer_add_keeps_groups_still_holding_an_answer(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
+    p = _feeding(G1, G2, answers=[a1, a2], solved=True)
+    _spy_refresh(svc)
+    await svc.place_answer(p, GROUPS[G2], 1, only=False)
+    assert p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_unplace_keeps_the_tag_until_the_answer_lands_elsewhere(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
+    p = _feeding(G1, G2, answers=[a1, a2], solved=True)
+    _spy_refresh(svc)
+    await svc.unplace_answer(p, GROUPS[G1], 1)
+    assert p.has_edge(G1, "feeds")                      # a1 is unplaced: wait
+    await svc.place_answer(p, GROUPS[G2], 1, only=True)
+    assert not p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_an_unfinished_puzzle_keeps_its_emptied_tags(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=False)
+    _spy_refresh(svc)
+    await svc.place_answer(p, GROUPS[G2], 1, only=True)
+    assert all(p.has_edge(g, "feeds") for g in (G1, G2, G3))
+
+
+@pytest.mark.asyncio
+async def test_answer_feeds_nothing_on_a_complete_puzzle_untags_emptied_groups(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
+    p = _feeding(G1, G2, answers=[a1, a2], solved=True)
+    _spy_refresh(svc)
+    await svc.set_feeds_nothing(p, 1, True)
+    assert a1.no_meta and a1.placements == []
+    assert not p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_untag_unused_feeds_ignores_informs_and_targetless_groups(patched):
+    svc, _ = _service()
+    a1 = _ans(1, "A", [G1])
+    p = _feeding(G1, answers=[a1], solved=True)
+    p.add_edge(G2, "informs")
+    p.add_edge(BARE, "feeds")
+    _spy_refresh(svc)
+    await svc._untag_unused_feeds(p)
+    assert p.has_edge(G1, "feeds") and p.has_edge(G2, "informs") and p.has_edge(BARE, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_becoming_complete_with_all_answers_placed_untags_the_unused_meta(patched):
+    """The user's example: Last One For Now has four answers placed on two metas
+    and also feeds a third; lowering its expected count to 4 completes it, so
+    the third meta's tag goes."""
+    svc, _ = _service()
+    answers = [_ans(1, "ONE", [G1]), _ans(2, "TWO", [G2]),
+               _ans(3, "THREE", [G2]), _ans(4, "FOUR", [G2])]
+    p = _feeding(G1, G2, G3, answers=answers, solved=False)
+    p.expected_answers = 5
+    _spy_refresh(svc)
+    svc._enter_solved = AsyncMock(return_value=([], []))
+    svc._announce_to_fed = AsyncMock()
+    await svc.set_expected_answers(None, make_hunt(), p, 4, confirmed=True)
+    assert p.solved
+    assert not p.has_edge(G3, "feeds")
+    assert p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_becoming_complete_with_an_unplaced_answer_keeps_every_tag(patched):
+    svc, _ = _service()
+    answers = [_ans(1, "ONE", [G1]), _ans(2, "TWO")]       # TWO not placed yet
+    p = _feeding(G1, G2, G3, answers=answers, solved=False)
+    p.expected_answers = 3
+    _spy_refresh(svc)
+    svc._enter_solved = AsyncMock(return_value=([], []))
+    svc._announce_to_fed = AsyncMock()
+    await svc.set_expected_answers(None, make_hunt(), p, 2, confirmed=True)
+    assert p.solved
+    assert all(p.has_edge(g, "feeds") for g in (G1, G2, G3))
+
+
+# --------------------------- dropped tag moves the channel out (2026-11-29)
+# User: when a dropped tag leaves the puzzle's channel in that group's category,
+# move it to the first group it is still tagged to (else the hunt's general
+# area) -- unless a group it is still in is homed in that same category.
+
+CAT = {G1: 9001, G2: 9002, G3: 9003}
+
+
+def _guild_with_channel(category_id):
+    channel = MagicMock()
+    channel.id = 555
+    channel.category_id = category_id
+    guild = MagicMock()
+    guild.get_channel.side_effect = lambda cid: channel if cid == 555 else None
+    return guild, channel
+
+
+def _patch_homes(svc, homes):
+    """homes: group id -> home category id."""
+    svc._owned_category_ids = lambda group: {CAT[group.id]}
+
+    def _home(guild, group):
+        cid = homes.get(group.id)
+        if cid is None:
+            return None
+        cat = MagicMock()
+        cat.id = cid
+        return cat
+
+    return patch("bot.core.puzzle_service.category_layout._home_category", side_effect=_home)
+
+
+@pytest.mark.asyncio
+async def test_dropped_tag_moves_the_channel_to_a_group_it_is_still_in(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=True)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    guild, channel = _guild_with_channel(CAT[G3])
+    svc._relocate_kept_puzzle = AsyncMock(return_value=True)
+    with _patch_homes(svc, {G1: CAT[G1], G2: CAT[G2], G3: CAT[G3]}):
+        await svc.place_answer(p, GROUPS[G2], 1, only=True, guild=guild)
+    assert not p.has_edge(G3, "feeds")
+    svc._relocate_kept_puzzle.assert_awaited_once()
+    args = svc._relocate_kept_puzzle.await_args.args
+    assert args[2] is GROUPS[G3] and args[3] is p and args[4] is channel
+
+
+@pytest.mark.asyncio
+async def test_dropped_tag_leaves_a_channel_outside_that_groups_category(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=True)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    guild, _channel = _guild_with_channel(CAT[G1])          # lives with G1
+    svc._relocate_kept_puzzle = AsyncMock(return_value=True)
+    with _patch_homes(svc, {G1: CAT[G1], G2: CAT[G2], G3: CAT[G3]}):
+        await svc.place_answer(p, GROUPS[G2], 1, only=True, guild=guild)
+    assert not p.has_edge(G3, "feeds")
+    svc._relocate_kept_puzzle.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_dropped_tag_keeps_the_channel_when_another_meta_shares_the_category(patched):
+    """Two metas in one category: the puzzle still feeds G1, whose home is the
+    same category as the dropped G3, so the channel stays put."""
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=True)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    guild, _channel = _guild_with_channel(CAT[G3])
+    svc._relocate_kept_puzzle = AsyncMock(return_value=True)
+    with _patch_homes(svc, {G1: CAT[G3], G2: CAT[G2], G3: CAT[G3]}):
+        await svc.place_answer(p, GROUPS[G2], 1, only=True, guild=guild)
+    assert not p.has_edge(G3, "feeds")
+    svc._relocate_kept_puzzle.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_dropped_tag_without_a_guild_moves_nothing(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=True)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    svc._relocate_kept_puzzle = AsyncMock(return_value=True)
+    await svc.place_answer(p, GROUPS[G2], 1, only=True)
+    svc._relocate_kept_puzzle.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_answer_feeds_nothing_dropping_a_tag_moves_the_channel_too(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
+    p = _feeding(G1, G2, answers=[a1, a2], solved=True)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    guild, channel = _guild_with_channel(CAT[G1])
+    svc._relocate_kept_puzzle = AsyncMock(return_value=True)
+    with _patch_homes(svc, {G1: CAT[G1], G2: CAT[G2]}):
+        await svc.set_feeds_nothing(p, 1, True, guild=guild)
+    assert not p.has_edge(G1, "feeds")
+    assert svc._relocate_kept_puzzle.await_args.args[2] is GROUPS[G1]

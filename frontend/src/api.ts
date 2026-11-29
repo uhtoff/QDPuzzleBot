@@ -214,6 +214,14 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Enter the answer text.";
     case "answer_not_found":
       return "That answer no longer exists — refresh and try again.";
+    case "no_target":
+      return "That group has no metapuzzle, so an answer can't feed it.";
+    case "not_placed":
+      return "That answer isn't assigned there.";
+    case "mini":
+      return "A mini-puzzle's answers feed its minimeta.";
+    case "cannot_on_meta":
+      return "Metapuzzles never appear in Unassigned Feeders.";
     case "change_needs_one":
       return "This puzzle has several answers — edit or take back one of them instead.";
     case "would_reopen":
@@ -696,7 +704,7 @@ export function useCreatePuzzle(uid: string) {
  * from the hunt-detail API (CREATE_META_TYPES in puzzle_service.py); this union
  * is a compile-time guard on the create-meta payload. Keep them in sync.
  */
-export type MetaType = "Round" | "Metapuzzle" | "Capstone" | "Runaround" | "Group";
+export type MetaType = "Metapuzzle" | "Group" | "Capstone" | "Runaround" | "Round";
 
 export function useCreateMeta(uid: string) {
   const qc = useQueryClient();
@@ -715,25 +723,86 @@ export type RetagMode = "move" | "add" | "remove" | "clear";
 // target's deliberate self-feed; the backend guards it to the group's own target.
 export type EdgeType = "feeds" | "informs" | "none" | "target";
 
+export function retagRequest({ puzzleId, metaCode, mode, edge }: {
+  puzzleId: number;
+  metaCode: string;
+  mode: RetagMode;
+  edge?: EdgeType;
+}) {
+  return apiSend<{ ok: boolean; sheet_warning?: string }>(`/api/puzzles/${puzzleId}/meta`, "POST", {
+    group_code: metaCode,
+    mode,
+    ...(edge ? { edge } : {}),
+  });
+}
+
 export function useRetagPuzzle(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      puzzleId,
-      metaCode,
-      mode,
-      edge,
-    }: {
-      puzzleId: number;
-      metaCode: string;
-      mode: RetagMode;
-      edge?: EdgeType;
-    }) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(`/api/puzzles/${puzzleId}/meta`, "POST", {
-        group_code: metaCode,
-        mode,
-        ...(edge ? { edge } : {}),
-      }),
+    mutationFn: retagRequest,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+export type PlaceMode = "add" | "only" | "remove";
+
+export function placeAnswerRequest({ puzzleId, answerId, groupCode, mode }: {
+  puzzleId: number;
+  answerId: number;
+  groupCode?: string;
+  mode: PlaceMode | "clear";
+}) {
+  return apiSend<{ ok: boolean; sheet_warning?: string }>(
+    `/api/puzzles/${puzzleId}/answers/${answerId}/placement`,
+    "POST",
+    mode === "clear" ? { mode } : { group_code: groupCode, mode },
+  );
+}
+
+/** Place / move / unplace one answer of a multi-answer puzzle. */
+export function usePlaceAnswer(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: placeAnswerRequest,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+export function feedsNothingRequest({ puzzleId, on, answerId }: {
+  puzzleId: number;
+  on: boolean;
+  answerId: number | null;
+}) {
+  return apiSend<{ ok: boolean; sheet_warning?: string }>(`/api/puzzles/${puzzleId}/feeds_nothing`, "POST", {
+    on,
+    answer_id: answerId,
+  });
+}
+
+/** Mark a puzzle (answerId null) or one answer as feeding nothing, or undo it. */
+export function useFeedsNothing(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: feedsNothingRequest,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+export function setExpectedFeedingAnswersRequest({ tagGroupId, count, guess }: {
+  tagGroupId: number;
+  count: number | null;
+  guess: boolean;
+}) {
+  return apiSend<{ ok: boolean }>(`/api/tag_groups/${tagGroupId}/expected_feeding_answers`, "POST", {
+    count,
+    guess,
+  });
+}
+
+export function useSetExpectedFeedingAnswers(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: setExpectedFeedingAnswersRequest,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }

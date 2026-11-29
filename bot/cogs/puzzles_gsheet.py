@@ -18,7 +18,8 @@ from bot.cogs.sheet_layout import COMPACT_EXTRA_GEOMETRY, COMPACT_GEOMETRY, Head
 from bot.core.constants import HEADER_COMPACT, HEADER_FULL
 from bot.core.sheet_location import Link, spreadsheet_for
 from bot.core.sheet_tables import (
-    EVIDENCE_TABLE_NAME, UNASSIGNED_TABLE_NAME, contribution_table_name, select_table,
+    EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
+    contribution_table_name, select_table,
 )
 from bot.utils.gsheets import get_sheet, get_drive, execute_with_retry, _is_retryable
 
@@ -1480,6 +1481,17 @@ class GoogleSheets(commands.Cog):
         )
         return await execute_with_retry(req, on_retry=self._notify_retry)
 
+    async def _values_update_user_entered(self, spreadsheet_id, a1_range, values):
+        """Like _values_update but parsed as if typed (formulas, Table references).
+        Only for bot-authored constants -- never for solver- or puzzle-supplied text."""
+        req = get_sheet().values().update(
+            spreadsheetId=spreadsheet_id,
+            range=a1_range,
+            valueInputOption="USER_ENTERED",
+            body={"values": values},
+        )
+        return await execute_with_retry(req, on_retry=self._notify_retry)
+
     async def _values_clear(self, spreadsheet_id, a1_range):
         req = get_sheet().values().clear(
             spreadsheetId=spreadsheet_id,
@@ -1496,90 +1508,15 @@ class GoogleSheets(commands.Cog):
         return await execute_with_retry(req, on_retry=self._notify_retry)
 
 
-    # Column layout for the Unassigned Puzzles tab. Bot owns A-D; column E
-    # (Notes) belongs to solvers and is NEVER written by the reconcile.
-    UNASSIGNED_HEADER = ["id", "Puzzle", "Answer", "Length", "Notes"]
     CONTRIBUTION_HEADER = ["key", "Source", "Type", "Content"]
     # Evidence tab columns — all bot-owned. Column A (id) is the hidden key the
     # reconcile diffs on (the evidence item id; Source Puzzle names are not unique).
     EVIDENCE_HEADER = ["id", "Source Puzzle", "Note", "Target Puzzle", "Logged At"]
 
-    async def ensure_unassigned_table(self, page_id, show_round=False,
-                                      spreadsheet_id: str | None = None):
-        """Prepare the Unassigned Puzzles tab: write the header row and, best
-        effort, wrap it in a native Table (hidden id column) for nicer styling.
-
-        A hunt-level tab: `spreadsheet_id` None -> the hunt's live spreadsheet
-        (the context-var id set by _gsheet_cog). Returns a table id to persist on the hunt (the native Table's id when one is created,
-        otherwise the page id as a harmless sentinel). The service guards this
-        behind a null table id, so it runs once per hunt; the data writes do not
-        depend on the native Table succeeding.
-        """
-        spreadsheet_id = spreadsheet_id or self.get_spreadsheet_id()
-        tab_name = await self.get_page_name_by_id(page_id, spreadsheet_id)
-        if tab_name is None:
-            raise RuntimeError(f"ensure_unassigned_table: no tab with page id {page_id}")
-        safe_name = tab_name.replace("'", "''")
-
-        # Pin the Unassigned Feeders tab to the far-left (first) position. It is
-        # created with create_blank_tab, which sets no index, so Sheets appends it at
-        # the END — move it to index 0. Best effort: tab order is cosmetic.
-        try:
-            await execute_with_retry(
-                get_sheet().batchUpdate(spreadsheetId=spreadsheet_id, body={
-                    "requests": [self._sheet_props_request(page_id, "index", 0)]}),
-                on_retry=self._notify_retry,
-            )
-        except Exception:
-            logger.exception("ensure_unassigned_table: could not move tab to far left")
-
-        # Header row, written plainly so data is visible even without the Table.
-        await self._values_update(spreadsheet_id, f"'{safe_name}'!A1", [self.UNASSIGNED_HEADER])
-
-        table_id = page_id
-        try:
-            body = {"requests": [{"addTable": {"table": {
-                "name": UNASSIGNED_TABLE_NAME,
-                "range": {
-                    "sheetId": page_id,
-                    "startRowIndex": 0,
-                    "endRowIndex": 1,
-                    "startColumnIndex": 0,
-                    "endColumnIndex": len(self.UNASSIGNED_HEADER),
-                },
-                "columnProperties": [
-                    {"columnIndex": 0, "columnName": "id"},
-                    {"columnIndex": 1, "columnName": "Puzzle"},
-                    {"columnIndex": 2, "columnName": "Answer"},
-                    {"columnIndex": 3, "columnName": "Length"},
-                    {"columnIndex": 4, "columnName": "Notes"},
-                ],
-            }}}]}
-            result = await execute_with_retry(
-                get_sheet().batchUpdate(spreadsheetId=spreadsheet_id, body=body),
-                on_retry=self._notify_retry,
-            )
-            table_id = result["replies"][0]["addTable"]["table"]["tableId"]
-            # Hide the bookkeeping id column.
-            await execute_with_retry(
-                get_sheet().batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": [{
-                    "updateDimensionProperties": {
-                        "range": {"sheetId": page_id, "dimension": "COLUMNS",
-                                  "startIndex": 0, "endIndex": 1},
-                        "properties": {"hiddenByUser": True},
-                        "fields": "hiddenByUser",
-                    }
-                }]}),
-                on_retry=self._notify_retry,
-            )
-        except Exception:
-            logger.exception("ensure_unassigned_table: native Table styling skipped")
-        return table_id
-
     async def ensure_evidence_table(self, page_id, spreadsheet_id: str | None = None):
-        """Prepare the Evidence tab: pin it just after Unassigned Feeders, clear any
+        """Prepare the Evidence tab: pin it just after Meta Matching, clear any
         old flat aggregate_to_tab render, write the header, and wrap it in a native
-        Table (hidden id key column). Mirrors ensure_unassigned_table.
+        Table (hidden id key column).
 
         A hunt-level tab: `spreadsheet_id` None -> the hunt's live spreadsheet
         (the context-var id set by _gsheet_cog). Returns the native Table's id (or the page id as a harmless sentinel if the Table API is
@@ -1592,7 +1529,7 @@ class GoogleSheets(commands.Cog):
             raise RuntimeError(f"ensure_evidence_table: no tab with page id {page_id}")
         safe_name = tab_name.replace("'", "''")
 
-        # Pin the Evidence tab to index 1 — immediately after Unassigned Feeders (0).
+        # Pin the Evidence tab to index 1 — immediately after Meta Matching (0).
         # It is created with create_blank_tab, which sets no index, so Sheets appends
         # it at the END — move it. Best effort: tab order is cosmetic.
         try:
@@ -1602,7 +1539,7 @@ class GoogleSheets(commands.Cog):
                 on_retry=self._notify_retry,
             )
         except Exception:
-            logger.exception("ensure_evidence_table: could not move tab after Unassigned Feeders")
+            logger.exception("ensure_evidence_table: could not move tab after Meta Matching")
 
         # One-time migration: wipe the old flat aggregate_to_tab render (header at A5
         # + rows) so the native Table anchored at A1 starts clean and no stale rows
@@ -1657,6 +1594,110 @@ class GoogleSheets(commands.Cog):
             logger.exception("ensure_evidence_table: native Table styling skipped")
         return table_id
 
+    # Meta Matching tab layout (0-based rows, column A = hidden key). Metas above Feeders.
+    MATCHING_METAS_HEADER = ["key", "Meta", "Answer", "Assigned", "Unsolved", "Expected",
+                             "Need", "Notes"]
+    MATCHING_FEEDERS_HEADER = ["key", "Puzzle", "Answer", "Length", "Assigned to", "Notes"]
+    MATCHING_METAS_ROW = 3
+    MATCHING_FEEDERS_ROW = 6
+    MATCHING_FILTER_TIP = ('To hide assigned rows: filter "Assigned to" by condition '
+                           '\u2192 Is empty (not by ticking Blanks). Add your own columns '
+                           'after Notes, never between the bot\'s columns.')
+    # Row 1 counts the rows by their hidden key (column A: "m:" Metas, "a:"/"p:"
+    # Feeders), over open-ended ranges from row 3 -- NOT by Table reference.
+    # Typed Table references are frozen to the Table's data range at entry, and
+    # a Table with no data rows yet gives #REF! (live, 2026-11-29). Keys find
+    # each table's rows wherever the tables have moved. Columns are positional
+    # (Metas G = Need, Feeders B = Puzzle, E = Assigned to), like the bot's
+    # writes. Ranges start at row 3 so no formula reads its own row.
+    MATCHING_NEEDED_FORMULA = '=SUMIFS(G3:G,A3:A,"m:*",G3:G,">0")'
+    MATCHING_UNASSIGNED_FORMULA = '=COUNTIFS(A3:A,"a:*",E3:E,"")+COUNTIFS(A3:A,"p:*",E3:E,"")'
+    MATCHING_WARNING_FORMULA = (
+        '=IFERROR(LET(h,E1-SUM(MAP(A3:A,B3:B,E3:E,LAMBDA(k,p,a,'
+        'IF(REGEXMATCH(k&"","^[ap]:"),SUBTOTAL(103,p)*(a=""),0)))),'
+        'IF(h>0,"\u26a0 "&h&" unassigned hidden by a filter - reapply it","")),"")')
+
+    async def ensure_matching_tab(self, page_id, spreadsheet_id: str | None = None):
+        """Prepare the Meta Matching tab in one batch: pin it far left, write rows 1-2
+        and both header rows, create the two native Tables (Metas above Feeders), hide
+        the key column, and add the grey rule for assigned feeder rows.
+
+        Returns (metas_table_id, feeders_table_id). Unlike the old tab, failure
+        propagates: the tab cannot work without its Tables, and the caller stores
+        nothing so the next refresh retries.
+        """
+        spreadsheet_id = spreadsheet_id or self.get_spreadsheet_id()
+
+        def text(v):
+            return {"userEnteredValue": {"stringValue": v}}
+
+        def cells(row, start_col, values):
+            return {"updateCells": {
+                "rows": [{"values": values}],
+                "fields": "userEnteredValue",
+                "start": {"sheetId": page_id, "rowIndex": row, "columnIndex": start_col},
+            }}
+
+        def table(name, header, row):
+            # Range only: the header names come from the cells written just
+            # before. Passing columnProperties makes Sheets pad the Table with
+            # phantom columns and shift the names right (seen live twice — see
+            # _add_contribution_table), which also broke the row-1 formulas.
+            return {"addTable": {"table": {
+                "name": name,
+                "range": {"sheetId": page_id, "startRowIndex": row, "endRowIndex": row + 1,
+                          "startColumnIndex": 0, "endColumnIndex": len(header)},
+            }}}
+
+        requests = [
+            self._sheet_props_request(page_id, "index", 0),
+            cells(self.MATCHING_METAS_ROW, 0, [text(h) for h in self.MATCHING_METAS_HEADER]),
+            cells(self.MATCHING_FEEDERS_ROW, 0, [text(h) for h in self.MATCHING_FEEDERS_HEADER]),
+            table(MATCHING_METAS_TABLE_NAME, self.MATCHING_METAS_HEADER,
+                  self.MATCHING_METAS_ROW),
+            table(MATCHING_FEEDERS_TABLE_NAME, self.MATCHING_FEEDERS_HEADER,
+                  self.MATCHING_FEEDERS_ROW),
+            {"updateDimensionProperties": {
+                "range": {"sheetId": page_id, "dimension": "COLUMNS",
+                          "startIndex": 0, "endIndex": 1},
+                "properties": {"hiddenByUser": True},
+                "fields": "hiddenByUser",
+            }},
+            {"addConditionalFormatRule": {"index": 0, "rule": {
+                "ranges": [{"sheetId": page_id,
+                            "startRowIndex": self.MATCHING_FEEDERS_ROW + 1,
+                            "startColumnIndex": 0,
+                            "endColumnIndex": len(self.MATCHING_FEEDERS_HEADER)}],
+                "booleanRule": {
+                    "condition": {"type": "CUSTOM_FORMULA",
+                                  "values": [{"userEnteredValue": "=$E8<>\"\""}]},
+                    "format": {"textFormat": {"italic": True, "foregroundColorStyle": {
+                        "rgbColor": {"red": 0.6, "green": 0.6, "blue": 0.6}}}},
+                },
+            }}},
+        ]
+        result = await self.batch_update({"requests": requests}, spreadsheet_id)
+        table_ids = [r["addTable"]["table"]["tableId"]
+                     for r in result["replies"] if "addTable" in r]
+        await self.write_matching_header_rows(page_id, spreadsheet_id)
+        return table_ids[0], table_ids[1]
+
+    async def write_matching_header_rows(self, page_id, spreadsheet_id: str | None = None):
+        """(Re)write the Meta Matching tab's rows 1-2: the counts, the hidden-row
+        warning and the tip. Typed (USER_ENTERED) so the formulas are parsed as
+        formulas; a batchUpdate formulaValue showed #ERROR! live. Run at creation
+        and by !rebuild_matching, which repairs a row 1 that was broken or edited."""
+        spreadsheet_id = spreadsheet_id or self.get_spreadsheet_id()
+        tab_name = await self.get_page_name_by_id(page_id, spreadsheet_id)
+        if tab_name is None:
+            return
+        await self._values_update_user_entered(
+            spreadsheet_id, f"'{tab_name.replace(chr(39), chr(39) * 2)}'!B1:G2",
+            [["Answers still needed:", self.MATCHING_NEEDED_FORMULA,
+              "Unassigned:", self.MATCHING_UNASSIGNED_FORMULA,
+              "", self.MATCHING_WARNING_FORMULA],
+             [self.MATCHING_FILTER_TIP, "", "", "", "", ""]])
+
     # --- Task 6: contribution Table create --------------------------------
 
     async def _add_contribution_table(self, page_id, header_row=0,
@@ -1666,7 +1707,7 @@ class GoogleSheets(commands.Cog):
         Columns: A key (hidden), B Source, C Type, D Content. The table range
         starts at header_row and initially spans the header only; appendCells
         grows it over the body. Returns the native tableId (or page_id sentinel
-        if the Table API is unavailable, matching ensure_unassigned_table).
+        if the Table API is unavailable, matching ensure_matching_tab).
 
         The header NAMES are written into the header-row cells (A-D) in the SAME
         batch, BEFORE the addTable, so the Table anchors to exactly these four
@@ -1735,7 +1776,8 @@ class GoogleSheets(commands.Cog):
 
     async def reconcile_table(self, page_id, desired_rows, data_col_count, numeric_cols=(),
                               grey_below=False, table_name=None, sheet_snapshot=None,
-                              spreadsheet_id: str | None = None):
+                              spreadsheet_id: str | None = None,
+                              whole_rows: bool = False):
         """Incrementally reconcile the native Table on `page_id` against the FULL
         `desired_rows` (the single source of truth — callers pass the whole desired
         set, not a pre-diff).
@@ -1769,7 +1811,15 @@ class GoogleSheets(commands.Cog):
         (capstone -> meta turns `informs:12` into `feeds:12`) is re-keyed in its
         existing row, keeping its solver columns. Keyless rows are deleted when
         every in-Table cell is empty (blanks left by the old blank-in-place rule)
-        and kept when a solver note survives in one."""
+        and kept when a solver note survives in one.
+
+        `whole_rows=True` is an opt-in mode for a Table STACKED with others on one
+        tab (Meta Matching), where cells below a deleteRange would shift into the
+        wrong Table's columns. It reads only rows 1..table_end (never adopting
+        keyed rows below the Table), deletes with `deleteDimension` (whole sheet
+        rows, bottom-up) and appends via one `insertDimension` before writing the
+        new rows. `grey_below` is ignored. No Table found -> logs and writes
+        nothing. Default (False) behaviour is unchanged."""
         from bot.core.table_reconcile import plan_rows
         # The spreadsheet holding `page_id`: None -> live (the hunt-level
         # Unassigned/Evidence tabs); a puzzle's render passes spreadsheet_of.
@@ -1817,18 +1867,28 @@ class GoogleSheets(commands.Cog):
         else:
             header_row, key_col, end_col, table_id = 0, 0, data_col_count, None
             table_end = None
+        if whole_rows and table is None:
+            logger.error("reconcile_table: whole_rows needs a Table on page %s "
+                         "(none found) — nothing written", page_id)
+            return
 
         # Read the Table's full width (its solver-added columns included): a keyless
         # row is only deletable when every in-Table cell is empty.
         key_letter = self._col_letter(key_col)
         end_letter = self._col_letter(end_col - 1)
-        resp = await self._values_get(spreadsheet_id, f"'{safe_name}'!{key_letter}:{end_letter}")
+        if whole_rows:
+            # Bounded to the Table (A1 rows 1..table_end) so list index == grid row.
+            read_range = f"'{safe_name}'!{key_letter}1:{end_letter}{table_end}"
+        else:
+            read_range = f"'{safe_name}'!{key_letter}:{end_letter}"
+        resp = await self._values_get(spreadsheet_id, read_range)
         vals = resp.get("values", []) or []
         # The rows the plan may touch: the Table's own extent, stretched over any
         # keyed row below it (never into unkeyed cells under the Table).
         keyed = [i for i in range(header_row + 1, len(vals)) if vals[i] and str(vals[i][0])]
         extent_end = table_end if table_end is not None else len(vals)
-        extent_end = max(extent_end, (max(keyed) + 1) if keyed else header_row + 1)
+        if not whole_rows:
+            extent_end = max(extent_end, (max(keyed) + 1) if keyed else header_row + 1)
         rows = [(i, [str(c) for c in (vals[i] if i < len(vals) else [])])
                 for i in range(header_row + 1, extent_end)]
 
@@ -1871,7 +1931,21 @@ class GoogleSheets(commands.Cog):
                 "fields": "userEnteredValue,textFormatRuns",
                 "rows": [{"values": _row_cells(row)}],
             }})
-        if table_id is not None:
+        if whole_rows:
+            # Whole sheet rows, bottom-up (stacked Tables: see the docstring).
+            for grid_row in plan.deletes:
+                requests.append({"deleteDimension": {
+                    "range": {"sheetId": page_id, "dimension": "ROWS",
+                              "startIndex": grid_row, "endIndex": grid_row + 1}}})
+            next_row = plan.append_start
+            if plan.appends:
+                requests.append({"insertDimension": {
+                    "range": {"sheetId": page_id, "dimension": "ROWS",
+                              "startIndex": next_row,
+                              "endIndex": next_row + len(plan.appends)},
+                    # Never inherit from the header row (an empty Table).
+                    "inheritFromBefore": next_row > header_row + 1}})
+        elif table_id is not None:
             # Deletes, bottom-up so each index is still valid when it runs: remove
             # the row across the Table's FULL width (solver columns go with it) and
             # shift the cells below up. Never deleteDimension — that is the whole
@@ -1942,7 +2016,7 @@ class GoogleSheets(commands.Cog):
             # grey left over from a previous, shorter render doesn't show under
             # newly-added entries. (Clearing = naming backgroundColor in the field
             # mask but leaving it unset in the cell, which resets it to no fill.)
-            if grey_below:
+            if grey_below and not whole_rows:
                 row_count = sheet["properties"].get(
                     "gridProperties", {}).get("rowCount", end_row)
                 if end_row > header_row + 1:
@@ -1961,7 +2035,8 @@ class GoogleSheets(commands.Cog):
                         "fields": "userEnteredFormat.backgroundColor"}})
 
         if requests:
-            deletes = any("deleteRange" in r for r in requests)
+            deletes = any("deleteRange" in r or "deleteDimension" in r
+                          or "insertDimension" in r for r in requests)
             if deletes:
                 # Deleting by row index is not safe to replay on an ambiguous
                 # failure: the rows would have shifted under the indices.
