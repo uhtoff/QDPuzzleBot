@@ -639,6 +639,17 @@ class MySQLMultiTeamDb(_MySQLBaseDb):
 class MySQLTagGroupJsonDb(_MySQLBaseDb):
     TABLE_NAME = 'tag_group'
     GENERATED_UNIQUE_FIELDS = ('group_code',)
+    # Written only by set_expected_feeding_answers, so a stale TagGroupData saved
+    # whole can't revert them.
+    SPECIAL_ATTR = ['expected_feeding_answers', 'expected_feeding_answers_confirmed']
+
+    def set_expected_feeding_answers(self, tag_group_id, count, confirmed):
+        """Set a meta's expected feeding-answer count (None = unknown) and whether
+        it is confirmed. Its own UPDATE (see SPECIAL_ATTR)."""
+        self._exec("UPDATE `tag_group` SET `expected_feeding_answers` = %s, "
+                   "`expected_feeding_answers_confirmed` = %s WHERE `id` = %s",
+                   (count, 1 if confirmed else 0, tag_group_id))
+
     def get_by_attr(self,**kwargs):
         """Retrieve TagGroup by attribute.  Only last sent attribute processed"""
         keyword, value = kwargs.popitem()

@@ -142,6 +142,7 @@ test_get_unassigned.py         test_hunt_category_cascade.py   test_is_target_de
 test_media_gc.py               test_message_delete_cascade.py  test_missing_row_update_logs.py
 test_puzzle_image_positions.py test_tag_edges.py               test_header_style_store.py
 test_canvas_toggle_store.py
+test_expected_feeding_answers_store.py
 ```
 
 The convention: `from bot.store import mydb` for a cursor, and `live_hunt_id()` from

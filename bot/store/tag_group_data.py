@@ -43,6 +43,11 @@ class TagGroupData:
     status: str = "active"       # active / solved / archived (a tag_group is solved when its target is)
     start_time: Optional[datetime.datetime] = None
     solve_time: Optional[datetime.datetime] = None
+    # How many feeding answers this meta expects (migration 071); None = unknown.
+    # Written only by TagGroupJsonDb.set_expected_feeding_answers, never by the
+    # generic commit (like hunts' canvas_enabled), so a stale group can't revert it.
+    expected_feeding_answers: Optional[int] = None
+    expected_feeding_answers_confirmed: bool = True
 
     @property
     def has_target(self) -> bool:
@@ -62,6 +67,8 @@ class TagGroupData:
                     values[attr] = db_date.replace(tzinfo=datetime.timezone.utc)
                 else:
                     values[attr] = None
+            elif attr == "expected_feeding_answers_confirmed":
+                values[attr] = bool(tag_group_data.get(attr, True))
             else:
                 values[attr] = tag_group_data.get(attr, None)
         # The double asterisk passes the dict as a series of keyword arguments
