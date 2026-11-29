@@ -1735,7 +1735,8 @@ class GoogleSheets(commands.Cog):
 
     async def reconcile_table(self, page_id, desired_rows, data_col_count, numeric_cols=(),
                               grey_below=False, table_name=None, sheet_snapshot=None,
-                              spreadsheet_id: str | None = None):
+                              spreadsheet_id: str | None = None,
+                              whole_rows: bool = False):
         """Incrementally reconcile the native Table on `page_id` against the FULL
         `desired_rows` (the single source of truth — callers pass the whole desired
         set, not a pre-diff).
@@ -1769,7 +1770,15 @@ class GoogleSheets(commands.Cog):
         (capstone -> meta turns `informs:12` into `feeds:12`) is re-keyed in its
         existing row, keeping its solver columns. Keyless rows are deleted when
         every in-Table cell is empty (blanks left by the old blank-in-place rule)
-        and kept when a solver note survives in one."""
+        and kept when a solver note survives in one.
+
+        `whole_rows=True` is an opt-in mode for a Table STACKED with others on one
+        tab (Meta Matching), where cells below a deleteRange would shift into the
+        wrong Table's columns. It reads only rows 1..table_end (never adopting
+        keyed rows below the Table), deletes with `deleteDimension` (whole sheet
+        rows, bottom-up) and appends via one `insertDimension` before writing the
+        new rows. `grey_below` is ignored. No Table found -> logs and writes
+        nothing. Default (False) behaviour is unchanged."""
         from bot.core.table_reconcile import plan_rows
         # The spreadsheet holding `page_id`: None -> live (the hunt-level
         # Unassigned/Evidence tabs); a puzzle's render passes spreadsheet_of.
@@ -1817,18 +1826,28 @@ class GoogleSheets(commands.Cog):
         else:
             header_row, key_col, end_col, table_id = 0, 0, data_col_count, None
             table_end = None
+        if whole_rows and table is None:
+            logger.error("reconcile_table: whole_rows needs a Table on page %s "
+                         "(none found) — nothing written", page_id)
+            return
 
         # Read the Table's full width (its solver-added columns included): a keyless
         # row is only deletable when every in-Table cell is empty.
         key_letter = self._col_letter(key_col)
         end_letter = self._col_letter(end_col - 1)
-        resp = await self._values_get(spreadsheet_id, f"'{safe_name}'!{key_letter}:{end_letter}")
+        if whole_rows:
+            # Bounded to the Table (A1 rows 1..table_end) so list index == grid row.
+            read_range = f"'{safe_name}'!{key_letter}1:{end_letter}{table_end}"
+        else:
+            read_range = f"'{safe_name}'!{key_letter}:{end_letter}"
+        resp = await self._values_get(spreadsheet_id, read_range)
         vals = resp.get("values", []) or []
         # The rows the plan may touch: the Table's own extent, stretched over any
         # keyed row below it (never into unkeyed cells under the Table).
         keyed = [i for i in range(header_row + 1, len(vals)) if vals[i] and str(vals[i][0])]
         extent_end = table_end if table_end is not None else len(vals)
-        extent_end = max(extent_end, (max(keyed) + 1) if keyed else header_row + 1)
+        if not whole_rows:
+            extent_end = max(extent_end, (max(keyed) + 1) if keyed else header_row + 1)
         rows = [(i, [str(c) for c in (vals[i] if i < len(vals) else [])])
                 for i in range(header_row + 1, extent_end)]
 
@@ -1871,7 +1890,20 @@ class GoogleSheets(commands.Cog):
                 "fields": "userEnteredValue,textFormatRuns",
                 "rows": [{"values": _row_cells(row)}],
             }})
-        if table_id is not None:
+        if whole_rows:
+            # Whole sheet rows, bottom-up (stacked Tables: see the docstring).
+            for grid_row in plan.deletes:
+                requests.append({"deleteDimension": {
+                    "range": {"sheetId": page_id, "dimension": "ROWS",
+                              "startIndex": grid_row, "endIndex": grid_row + 1}}})
+            next_row = plan.append_start
+            if plan.appends:
+                requests.append({"insertDimension": {
+                    "range": {"sheetId": page_id, "dimension": "ROWS",
+                              "startIndex": next_row,
+                              "endIndex": next_row + len(plan.appends)},
+                    "inheritFromBefore": True}})
+        elif table_id is not None:
             # Deletes, bottom-up so each index is still valid when it runs: remove
             # the row across the Table's FULL width (solver columns go with it) and
             # shift the cells below up. Never deleteDimension — that is the whole
@@ -1942,7 +1974,7 @@ class GoogleSheets(commands.Cog):
             # grey left over from a previous, shorter render doesn't show under
             # newly-added entries. (Clearing = naming backgroundColor in the field
             # mask but leaving it unset in the cell, which resets it to no fill.)
-            if grey_below:
+            if grey_below and not whole_rows:
                 row_count = sheet["properties"].get(
                     "gridProperties", {}).get("rowCount", end_row)
                 if end_row > header_row + 1:
@@ -1961,7 +1993,8 @@ class GoogleSheets(commands.Cog):
                         "fields": "userEnteredFormat.backgroundColor"}})
 
         if requests:
-            deletes = any("deleteRange" in r for r in requests)
+            deletes = any("deleteRange" in r or "deleteDimension" in r
+                          or "insertDimension" in r for r in requests)
             if deletes:
                 # Deleting by row index is not safe to replay on an ambiguous
                 # failure: the rows would have shifted under the indices.
