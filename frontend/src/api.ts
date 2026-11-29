@@ -142,6 +142,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "That puzzle isn't in this group any more — refresh and try again.";
     case "already_target":
       return "That puzzle is already this group's target.";
+    case "target_changed":
+      return "This group's target changed while you were choosing — nothing was changed. Refresh and try again.";
     case "target_elsewhere":
       return "That puzzle is already another group's target, and a puzzle can only be the target of one group.";
     case "is_mini":
@@ -475,12 +477,16 @@ export function useChangeGroupType(uid: string) {
 export function useMakeGroupTarget(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ tagGroupId, puzzleId, type, oldTarget }: {
+    // expectedTargetId: the group's target as the modal showed it (null: none),
+    // so the server refuses a choice made against a target that has since changed.
+    mutationFn: ({ tagGroupId, puzzleId, type, oldTarget, expectedTargetId }: {
       tagGroupId: number; puzzleId: number; type: string | null; oldTarget: "keep" | "remove";
+      expectedTargetId: number | null;
     }) =>
       apiSend<{ ok: boolean; summary?: string; sheet_warning?: string }>(
         `/api/tag_groups/${tagGroupId}/make-target`, "POST",
-        { puzzle_id: puzzleId, old_target: oldTarget, ...(type ? { type } : {}) },
+        { puzzle_id: puzzleId, old_target: oldTarget, expected_target_id: expectedTargetId,
+          ...(type ? { type } : {}) },
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });

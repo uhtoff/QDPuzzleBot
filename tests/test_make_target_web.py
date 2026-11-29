@@ -156,3 +156,45 @@ async def test_make_target_requires_organiser(web):
         resp = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle"})
     assert resp.status_code == 403
     web.cog.service.make_group_target.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_make_target_stale_choice_is_409_without_calling_service(web):
+    """The modal showed target 7; under the lock the group's target is 8:
+    don't act on a choice about a puzzle the user never saw."""
+    web.rdb.get_by_attr.return_value = make_round(id=5, name="G", target_puzzle_id=8)
+    resp = await web.client.post(
+        URL, json={"puzzle_id": 9, "old_target": "remove", "expected_target_id": 7})
+    assert resp.status_code == 409
+    assert (await resp.get_json())["error"] == "target_changed"
+    web.cog.service.make_group_target.assert_not_awaited()
+    web.audit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_make_target_target_gained_since_a_promote_modal_is_409(web):
+    # The modal showed no target (null); the group has gained one since.
+    web.rdb.get_by_attr.return_value = make_round(id=5, name="G", target_puzzle_id=8)
+    resp = await web.client.post(
+        URL, json={"puzzle_id": 9, "type": "Metapuzzle", "expected_target_id": None})
+    assert resp.status_code == 409
+    web.cog.service.make_group_target.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target, expected", [(7, 7), (0, None)])
+async def test_make_target_unchanged_target_proceeds(web, target, expected):
+    group = make_round(id=5, name="G", target_puzzle_id=target)
+    web.rdb.get_by_attr.return_value = group
+    resp = await web.client.post(
+        URL, json={"puzzle_id": 9, "type": "Metapuzzle", "expected_target_id": expected})
+    assert resp.status_code == 200
+    assert web.cog.service.make_group_target.await_args.args[2] is group
+
+
+@pytest.mark.asyncio
+async def test_make_target_rejects_a_non_int_expected_target(web):
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "expected_target_id": "7"})
+    assert resp.status_code == 400
+    assert (await resp.get_json())["error"] == "invalid_expected_target_id"
+    web.cog.service.make_group_target.assert_not_awaited()

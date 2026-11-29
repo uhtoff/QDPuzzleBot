@@ -1001,7 +1001,12 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   const runMakeTarget = useCallback(
     (group: BoardGroup, puzzle: Puzzle, choice: { type: string | null; oldTarget: OldTarget }) => {
       makeTargetMutate(
-        { tagGroupId: group.tag_group_id, puzzleId: puzzle.id, type: choice.type, oldTarget: choice.oldTarget },
+        {
+          tagGroupId: group.tag_group_id, puzzleId: puzzle.id, type: choice.type,
+          oldTarget: choice.oldTarget,
+          // The target the modal showed, for the server's stale-choice check.
+          expectedTargetId: (group.target_puzzle_id ?? 0) > 0 ? group.target_puzzle_id : null,
+        },
         {
           onSuccess: (data) => {
             setMakeTarget(null);

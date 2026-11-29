@@ -2140,8 +2140,11 @@ async def change_group_type(tag_group_id):
 async def make_group_target(tag_group_id):
     """Make a member puzzle its group's target (dashboard twin of !make_target).
     Organiser-gated. Body {"puzzle_id": int, "type"?: label, "old_target"?:
-    "keep"|"remove"}: a bare Group needs "type"; a group that already has a target
-    swaps it out, and "old_target" says whether the old target stays a member."""
+    "keep"|"remove", "expected_target_id"?: int|null}: a bare Group needs "type";
+    a group that already has a target swaps it out, and "old_target" says whether
+    the old target stays a member. "expected_target_id" is the target the modal
+    showed (null: none); when sent and the group's target has since changed, the
+    choice is stale and nothing is done (409 target_changed)."""
     from bot.core.puzzle_service import GROUP_TYPE_INPUT_ALIASES
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_for_tag_group(tag_group_id), tier="organiser")
@@ -2158,6 +2161,11 @@ async def make_group_target(tag_group_id):
         return jsonify({"error": "invalid_old_target"}), 400
     raw_type = body.get("type")
     new_type = GROUP_TYPE_INPUT_ALIASES.get(raw_type, raw_type) if raw_type else None
+    check_target = "expected_target_id" in body
+    expected_target_id = body.get("expected_target_id")
+    if expected_target_id is not None and (
+            not isinstance(expected_target_id, int) or isinstance(expected_target_id, bool)):
+        return jsonify({"error": "invalid_expected_target_id"}), 400
 
     from bot.store import PuzzleJsonDb, TagGroupJsonDb
     tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
@@ -2172,6 +2180,10 @@ async def make_group_target(tag_group_id):
         # second click must see what the first left (-> already_target), not
         # promote from a stale copy.
         nonlocal summary
+        # The target moved on while the user was choosing (the bang twin's
+        # guard): a stale choice must not swap out a puzzle they never saw.
+        if check_target and (fresh.target_puzzle_id or 0) != (expected_target_id or 0):
+            return "target_changed"
         current = PuzzleJsonDb.get_by_attr(id=puzzle_id)
         if current is None:
             return "puzzle_missing"
@@ -2188,6 +2200,8 @@ async def make_group_target(tag_group_id):
             return jsonify({"error": "group_busy"}), 409
         if outcome == "puzzle_missing":
             return jsonify({"error": "puzzle_not_found"}), 404
+        if outcome == "target_changed":
+            return jsonify({"error": "target_changed"}), 409
     # SheetRefreshError subclasses RuntimeError, so it must be caught first: the
     # change is committed, only a sheet is stale.
     except SheetRefreshError as exc:
