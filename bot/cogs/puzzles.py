@@ -2908,6 +2908,18 @@ class Puzzles(commands.Cog):
                            f"{listing}. {usage}")
             return
 
+        # Refuse BEFORE any prompt: a minimeta, a mini or another group's target
+        # must not be offered the keep/remove/delete choice first. Reads only;
+        # the service re-runs the same check under the locks.
+        try:
+            self.service.check_group_target(
+                tag_group, puzzle, old_target="keep",
+                new_type=word_type or (None if tag_group.target_puzzle_id else "Metapuzzle"))
+        except RuntimeError as e:
+            message = self._make_target_refusal(str(e), tag_group, word_type) or str(e)
+            await ctx.send(f":x: {message}")
+            return
+
         # Swap: ask about the old target BEFORE taking any lock.
         chosen_old_id = tag_group.target_puzzle_id or 0
         old_target = "keep"

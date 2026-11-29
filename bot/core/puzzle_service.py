@@ -1760,6 +1760,46 @@ class PuzzleService:
         summary = await self._attach_target(hunt, tag_group, puzzle, new_type)
         return tag_group, summary
 
+    def check_group_target(self, tag_group, puzzle, *, new_type=None, old_target="keep"):
+        """make_group_target's validation, side-effect free (reads only, no
+        writes): the edges call it BEFORE prompting, so a refused puzzle never
+        shows the keep/remove/delete choice, and make_group_target re-runs it
+        under the locks. Returns ``(final_type, old_target_puzzle_or_None)``.
+        Raises ValueError for an unknown *old_target*, else RuntimeError("<code>"):
+        not_member, already_target, target_elsewhere, is_mini, is_minimeta,
+        type_needed, bad_type, target_missing."""
+        if old_target not in ("keep", "remove", "delete"):
+            raise ValueError(
+                f"old_target must be 'keep', 'remove' or 'delete', not {old_target!r}")
+        if tag_group.target_puzzle_id and tag_group.target_puzzle_id == puzzle.id:
+            raise RuntimeError("already_target")
+        if tag_group.id not in (getattr(puzzle, "tags", None) or []):
+            raise RuntimeError("not_member")
+        # By the owning group, not puzzle.is_target: a failed promote can leave
+        # a stale is_target with no owner, and the retry must be allowed.
+        owner = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+        if owner is not None and owner.id != tag_group.id:
+            raise RuntimeError("target_elsewhere")
+        if getattr(puzzle, "parent_puzzle_id", None):
+            raise RuntimeError("is_mini")
+        if getattr(puzzle, "puzzle_type", "") == "Minimeta" or self.get_minis(puzzle.id):
+            raise RuntimeError("is_minimeta")
+        # A bare Group needs a target type; "Group" on a targeted group is
+        # !convert_to_group's job, so it is a bad type here.
+        if not tag_group.target_puzzle_id and new_type in (None, "Group"):
+            raise RuntimeError("type_needed")
+        if new_type is not None and new_type not in TARGET_GROUP_TYPES:
+            raise RuntimeError("bad_type")
+        final_type = new_type or tag_group.type
+        if final_type not in TARGET_GROUP_TYPES:
+            raise RuntimeError("type_needed")
+        old = None
+        if tag_group.target_puzzle_id:
+            old = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+            if old is None:
+                raise RuntimeError("target_missing")
+        return final_type, old
+
     @pushes_board()
     async def make_group_target(self, guild, hunt, tag_group, puzzle, *, new_type=None,
                                 old_target="keep",
@@ -1793,37 +1833,9 @@ class PuzzleService:
         target_missing. After a committed change, raises SheetRefreshError (a
         re-render failed, or a raw HttpError from a Sheets step, chained as its
         __cause__), but only once every DB step has run."""
-        if old_target not in ("keep", "remove", "delete"):
-            raise ValueError(
-                f"old_target must be 'keep', 'remove' or 'delete', not {old_target!r}")
-        # 1. Validate.
-        if tag_group.target_puzzle_id and tag_group.target_puzzle_id == puzzle.id:
-            raise RuntimeError("already_target")
-        if tag_group.id not in (getattr(puzzle, "tags", None) or []):
-            raise RuntimeError("not_member")
-        # By the owning group, not puzzle.is_target: a failed promote can leave
-        # a stale is_target with no owner, and the retry must be allowed.
-        owner = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
-        if owner is not None and owner.id != tag_group.id:
-            raise RuntimeError("target_elsewhere")
-        if getattr(puzzle, "parent_puzzle_id", None):
-            raise RuntimeError("is_mini")
-        if getattr(puzzle, "puzzle_type", "") == "Minimeta" or self.get_minis(puzzle.id):
-            raise RuntimeError("is_minimeta")
-        # A bare Group needs a target type; "Group" on a targeted group is
-        # !convert_to_group's job, so it is a bad type here.
-        if not tag_group.target_puzzle_id and new_type in (None, "Group"):
-            raise RuntimeError("type_needed")
-        if new_type is not None and new_type not in TARGET_GROUP_TYPES:
-            raise RuntimeError("bad_type")
-        final_type = new_type or tag_group.type
-        if final_type not in TARGET_GROUP_TYPES:
-            raise RuntimeError("type_needed")
-        old = None
-        if tag_group.target_puzzle_id:
-            old = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
-            if old is None:
-                raise RuntimeError("target_missing")
+        # 1. Validate (no writes; the edges ran the same check before prompting).
+        final_type, old = self.check_group_target(tag_group, puzzle, new_type=new_type,
+                                                  old_target=old_target)
 
         # 2. The groups hosting each puzzle besides this one: their target
         # glyphs (meta vs metameta) may change.

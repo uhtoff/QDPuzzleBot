@@ -610,3 +610,48 @@ async def test_make_target_cmd_delete_outcome_rides_on_sheet_refresh_error():
     await _run(cog, ctx, rdb, pdb, view_cls=view_cls, confirm_cls=confirm_cls)
     assert ":white_check_mark: New is now the meta of Bog. Old was deleted." in _sent(ctx)
     cog._warn_stale_sheets.assert_awaited_once()
+
+
+# --- Refuse before prompting (2026-11-29 feedback) -----------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code, expected", [
+    ("is_minimeta", ":x: This puzzle is a minimeta, so it can't be a group's target."),
+    ("is_mini", ":x: This puzzle is part of a minimeta"),
+    ("target_elsewhere", ":x: This puzzle is already another group's target"),
+])
+async def test_make_target_cmd_refuses_before_any_prompt(code, expected):
+    """Seen live: the Keep/Remove/Delete buttons appeared, then the minimeta
+    refusal. The side-effect-free check runs first, so no ChoiceView is shown."""
+    puzzle = make_puzzle(id=80, name="New", tags=[7001])
+    old = make_puzzle(id=60, name="Old", tags=[7001], is_target=True)
+    group = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=60)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.check_group_target = MagicMock(side_effect=RuntimeError(code))
+    view_cls, made = _fake_choice_view("keep")
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {80: puzzle, 60: old})
+    with patch("bot.cogs.puzzles.run_group_locked", AsyncMock()) as locked:
+        await _run(cog, ctx, rdb, pdb, view_cls=view_cls)
+    assert made == []
+    locked.assert_not_awaited()
+    cog.service.make_group_target.assert_not_awaited()
+    [text] = _sent(ctx)
+    assert text.startswith(expected)
+    cog.service.check_group_target.assert_called_once_with(
+        group, puzzle, new_type=None, old_target="keep")
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_promote_check_gets_the_default_type():
+    puzzle = make_puzzle(id=81, name="Lily", tags=[7001])
+    group = _round(id=7001, name="Bog", type="Group", target_puzzle_id=0)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.check_group_target = MagicMock(side_effect=RuntimeError("is_mini"))
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {81: puzzle})
+    await _run(cog, ctx, rdb, pdb)
+    cog.service.check_group_target.assert_called_once_with(
+        group, puzzle, new_type="Metapuzzle", old_target="keep")
+    cog.service.make_group_target.assert_not_awaited()

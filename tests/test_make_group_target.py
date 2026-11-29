@@ -679,3 +679,47 @@ class TestRecoverability:
         add_at = calls.index(("tag_puzzle_with_edge", (NEW_ID, GROUP_ID, "target")))
         del_at = calls.index(("delete_tag_edge", (NEW_ID, GROUP_ID, "none")))
         assert add_at < del_at
+
+
+class TestCheckGroupTarget:
+    """The side-effect-free validation the edges run before prompting."""
+
+    def _check(self, svc, group, puzzle, *, owners=None, **kw):
+        owners = dict(owners or {})
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
+             patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb:
+            old = _old_target()
+            mpdb.get_by_attr.side_effect = lambda **k: old if k.get("id") == OLD_ID else None
+            mpdb.get_children.return_value = []
+            mrdb.get_by_attr.side_effect = lambda **k: owners.get(k.get("target_puzzle_id"))
+            try:
+                return svc.check_group_target(group, puzzle, **kw), mpdb, mrdb
+            finally:
+                mpdb.commit.assert_not_called()
+                mpdb.tag_puzzle_with_edge.assert_not_called()
+                mpdb.delete_tag_edge.assert_not_called()
+                mrdb.commit.assert_not_called()
+
+    def test_minimeta_refused_without_writes(self):
+        svc = _service()
+        with pytest.raises(RuntimeError, match="is_minimeta"):
+            self._check(svc, _group(), _new_member(puzzle_type="Minimeta"))
+
+    def test_other_groups_target_refused(self):
+        svc = _service()
+        other = make_round(id=8, target_puzzle_id=NEW_ID)
+        with pytest.raises(RuntimeError, match="target_elsewhere"):
+            self._check(svc, _group(), _new_member(), owners={NEW_ID: other})
+
+    def test_valid_swap_returns_final_type_and_old_target(self):
+        svc = _service()
+        (final_type, old), _, _ = self._check(svc, _group("Capstone"), _new_member())
+        assert final_type == "Capstone" and old.id == OLD_ID
+
+    @pytest.mark.asyncio
+    async def test_make_group_target_runs_the_check(self):
+        svc = _service()
+        svc.check_group_target = MagicMock(side_effect=RuntimeError("is_mini"))
+        r = await _run(svc, _group(), _new_member(), _old_target(), raises=RuntimeError)
+        assert str(r["result"].value) == "is_mini"
+        _assert_nothing_changed(svc, r)
