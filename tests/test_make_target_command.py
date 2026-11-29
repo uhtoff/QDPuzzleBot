@@ -387,3 +387,47 @@ async def test_make_target_cmd_outside_a_puzzle_channel():
     await _run(cog, ctx, rdb, pdb)
     assert _sent(ctx) == [":x: This doesn't appear to be a puzzle."]
     cog.service.make_group_target.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_swap_labels_fit_discord_limit():
+    """Discord rejects a button label over 80 chars: long names are cut with an
+    ellipsis, while the prompt text still names both puzzles in full."""
+    long_old = "O" * 95
+    long_group = "G" * 95
+    puzzle = make_puzzle(id=70, name="New", tags=[7001])
+    old = make_puzzle(id=60, name=long_old, tags=[7001], is_target=True)
+    group = _round(id=7001, name=long_group, type="Capstone", target_puzzle_id=60)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    view_cls, made = _fake_choice_view("cancel")
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {70: puzzle, 60: old})
+    await _run(cog, ctx, rdb, pdb, view_cls=view_cls)
+
+    labels = [label for _, label, _ in made[0].choices]
+    assert all(len(label) <= 80 for label in labels)
+    assert labels[0].startswith("Keep OOO") and labels[0].endswith("…")
+    assert labels[1].startswith("Remove OOO") and labels[1].endswith("…")
+    assert labels[2] == "Cancel"
+    assert long_old in _sent(ctx)[0] and long_group in _sent(ctx)[0]
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_already_target_hints_retype():
+    """Naming a type the group doesn't have, for the group it already targets,
+    points at the command that retypes it; the same type gets no hint."""
+    puzzle = make_puzzle(id=71, name="Moss", tags=[7003], is_target=True)
+    own = _round(id=7003, name="Mossy", type="Metapuzzle", target_puzzle_id=71,
+                 group_code="MOS003")
+    rdb, pdb = _dbs({7003: own}, {71: puzzle})
+
+    cog, hunt, env = _cog(puzzle=puzzle)
+    ctx = _ctx()
+    await _run(cog, ctx, rdb, pdb, "capstone")
+    assert _sent(ctx) == [":x: This puzzle is already the meta of Mossy. To make it a "
+                          "capstone instead, run `!convert_to_capstone` here."]
+
+    cog, hunt, env = _cog(puzzle=puzzle)
+    ctx = _ctx()
+    await _run(cog, ctx, rdb, pdb, "meta", "MOS003")
+    assert _sent(ctx) == [":x: This puzzle is already the meta of Mossy."]

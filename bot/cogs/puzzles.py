@@ -2796,12 +2796,32 @@ class Puzzles(commands.Cog):
                                "capstone": "Capstone", "runaround": "Runaround"}
     _TARGET_KIND = {"Metapuzzle": "meta", "Capstone": "capstone", "Runaround": "runaround"}
 
-    def _make_target_refusal(self, code, tag_group):
-        """One plain-English sentence for each make_group_target refusal code."""
+    # Discord rejects a button label longer than this.
+    _BUTTON_LABEL_MAX = 80
+
+    @classmethod
+    def _button_label(cls, text):
+        """*text* cut to Discord's button-label limit, ending in an ellipsis."""
+        if len(text) <= cls._BUTTON_LABEL_MAX:
+            return text
+        return text[:cls._BUTTON_LABEL_MAX - 1].rstrip() + "…"
+
+    # The command that retypes a target to each stored type.
+    _RETYPE_COMMAND = {"Metapuzzle": "!convert_to_metapuzzle", "Capstone": "!convert_to_capstone",
+                       "Runaround": "!convert_to_runaround"}
+
+    def _make_target_refusal(self, code, tag_group, word_type=None):
+        """One plain-English sentence for each make_group_target refusal code.
+        *word_type* is the type the user asked for, if any: on already_target
+        with a different type, point at the command that retypes."""
         group = tag_group.name
         kind = self._TARGET_KIND.get(tag_group.type, "target")
+        already = f"This puzzle is already the {kind} of {group}."
+        if word_type and word_type != tag_group.type and word_type in self._RETYPE_COMMAND:
+            already += (f" To make it a {self._TARGET_KIND[word_type]} instead, run "
+                        f"`{self._RETYPE_COMMAND[word_type]}` here.")
         return {
-            "already_target": f"This puzzle is already the {kind} of {group}.",
+            "already_target": already,
             "not_member": f"This puzzle isn't tagged to {group}.",
             "target_elsewhere": ("This puzzle is already another group's target, and a puzzle "
                                  "can only be the target of one group."),
@@ -2850,7 +2870,7 @@ class Puzzles(commands.Cog):
             want = code.lower()
             mine = [g for g in owned if (g.group_code or "").lower() == want]
             if mine:
-                await ctx.send(f":x: {self._make_target_refusal('already_target', mine[0])}")
+                await ctx.send(f":x: {self._make_target_refusal('already_target', mine[0], word_type)}")
                 return
             matched = [g for g in candidates if (g.group_code or "").lower() == want]
             if not matched:
@@ -2861,7 +2881,7 @@ class Puzzles(commands.Cog):
             tag_group = candidates[0]
         elif not candidates:
             if owned:
-                await ctx.send(f":x: {self._make_target_refusal('already_target', owned[0])}")
+                await ctx.send(f":x: {self._make_target_refusal('already_target', owned[0], word_type)}")
             else:
                 await ctx.send(":x: This puzzle isn't tagged to any group it could be the target of.")
             return
@@ -2880,8 +2900,9 @@ class Puzzles(commands.Cog):
                 final_type = word_type or tag_group.type
                 as_what = "as informing" if final_type == "Capstone" else "as a feeder"
                 view = ChoiceView(ctx.author.id, [
-                    ("keep", f"Keep {old.name} {as_what}", discord.ButtonStyle.primary),
-                    ("remove", f"Remove {old.name} from {tag_group.name}",
+                    ("keep", self._button_label(f"Keep {old.name} {as_what}"),
+                     discord.ButtonStyle.primary),
+                    ("remove", self._button_label(f"Remove {old.name} from {tag_group.name}"),
                      discord.ButtonStyle.danger),
                     ("cancel", "Cancel", discord.ButtonStyle.secondary),
                 ])
@@ -2929,7 +2950,7 @@ class Puzzles(commands.Cog):
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
             puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id) or puzzle
         except RuntimeError as e:
-            message = self._make_target_refusal(str(e), tag_group) or str(e)
+            message = self._make_target_refusal(str(e), tag_group, word_type) or str(e)
             await ctx.send(f":x: {message}")
             return
         else:
