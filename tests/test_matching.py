@@ -1,0 +1,166 @@
+import pytest
+
+from bot.core import matching as m
+from bot.core import placements as pl
+from bot.store.answer_data import AnswerData
+from bot.store.tag_group_data import TagGroupData
+from tests.conftest import make_puzzle
+
+FIRE, WATER, SKY, EARTH, SUN = 1, 2, 3, 4, 5
+M1_ID = 101
+
+
+def _group(gid, name, target, expected, confirmed=True):
+    g = TagGroupData()
+    g.id = gid
+    g.name = name
+    g.type = "Metapuzzle"
+    g.target_puzzle_id = target
+    g.expected_feeding_answers = expected
+    g.expected_feeding_answers_confirmed = confirmed
+    return g
+
+
+def _pz(pid, name, *, solved=False, answers=None, feeds=(), expected=1,
+        no_meta=False, parent=None, is_target=False):
+    p = make_puzzle(id=pid, name=name, solved=solved, is_target=is_target,
+                    parent_puzzle_id=parent)
+    p.expected_answers = expected
+    p.no_meta = no_meta
+    p.answers = answers if answers is not None else []
+    for g in feeds:
+        p.add_edge(g, "feeds")
+    return p
+
+
+def _a(text, placements=(), no_meta=False):
+    return AnswerData(answer=text, placements=list(placements), no_meta=no_meta)
+
+
+def _fixture():
+    groups = [
+        _group(FIRE, "Fire", M1_ID, 5),
+        _group(WATER, "Water", 102, 6, confirmed=False),
+        _group(SKY, "Sky", 103, None),
+        _group(EARTH, "Earth", 104, 2),
+        _group(SUN, "Sun", 105, 3),
+    ]
+    puzzles = [
+        _pz(1, "P1", solved=True, answers=[_a("KIWI", [FIRE])], feeds=[FIRE]),
+        _pz(2, "P2", feeds=[FIRE]),
+        _pz(3, "P3", expected=2, answers=[_a("FIG", [FIRE])], feeds=[FIRE]),
+        _pz(4, "P4", solved=True,
+            answers=[_a("LEMON", [FIRE]), _a("LIME")], feeds=[FIRE, WATER]),
+        _pz(5, "P5", expected=2, answers=[_a("PEAR", [WATER])], feeds=[WATER, SKY]),
+        _pz(6, "P6"),
+        _pz(7, "P7", solved=True, answers=[_a("PLUM")]),
+        _pz(8, "P8", solved=True, answers=[_a("DATE", no_meta=True)]),
+        _pz(9, "P9", no_meta=True),
+        _pz(10, "P10", solved=True, expected=0, answers=[], feeds=[EARTH]),
+        _pz(11, "P11", solved=True, answers=[_a("GRAPE", [EARTH])], feeds=[EARTH]),
+        _pz(12, "P12", solved=True, answers=[_a("OLIVE", [EARTH])], feeds=[EARTH]),
+        _pz(13, "P13", solved=True, answers=[_a("MELON", [EARTH])], feeds=[EARTH]),
+        _pz(14, "P14", solved=True, answers=[_a("PEACH", [FIRE])]),
+        _pz(15, "P15", parent=3, feeds=[FIRE]),
+        _pz(M1_ID, "M1", solved=True, is_target=True,
+            answers=[_a("EMBER", [SUN])], feeds=[SUN]),
+    ]
+    return groups, puzzles
+
+
+def _by_id(groups, gid):
+    return next(g for g in groups if g.id == gid)
+
+
+def _pid(puzzles, name):
+    return next(p for p in puzzles if p.name == name)
+
+
+def _count(groups, puzzles, gid):
+    target_of = {g.id: g.target_puzzle_id for g in groups}
+    return m.group_count(_by_id(groups, gid), puzzles, target_of)
+
+
+@pytest.mark.parametrize("gid,assigned,pending,expected,confirmed,need", [
+    (FIRE, 3, 1, 5, True, 1),
+    (WATER, 1, 0, 6, False, 5),
+    (SKY, 0, 1, None, True, None),
+    (EARTH, 3, 0, 2, True, -1),
+])
+def test_group_counts_match_worked_examples(gid, assigned, pending, expected, confirmed, need):
+    groups, puzzles = _fixture()
+    c = _count(groups, puzzles, gid)
+    assert c == m.MetaCount(gid, assigned, pending, expected, confirmed, need)
+
+
+def test_hunt_totals():
+    groups, puzzles = _fixture()
+    assert m.hunt_totals(groups, puzzles) == (6, 4)
+
+
+def test_listed_metas_excludes_metameta():
+    groups, puzzles = _fixture()
+    assert [g.name for g in m.listed_metas(groups, puzzles)] == ["Fire", "Water", "Sky", "Earth"]
+    assert m.is_metameta(_by_id(groups, SUN), puzzles) is True
+    assert m.is_metameta(_by_id(groups, FIRE), puzzles) is False
+
+
+def test_is_feeder():
+    groups, puzzles = _fixture()
+    assert m.is_feeder(_pid(puzzles, "P1")) is True
+    assert m.is_feeder(_pid(puzzles, "M1")) is False
+    assert m.is_feeder(_pid(puzzles, "P15")) is False
+
+
+def _place(puzzles, pname, text, gid):
+    p = _pid(puzzles, pname)
+    a = next(a for a in p.answers if a.answer == text)
+    pl.place(p, a, gid, only=False)
+    if not p.has_edge(gid, "feeds"):
+        p.add_edge(gid, "feeds")
+
+
+def _first_answer_p2(groups, puzzles):
+    p = _pid(puzzles, "P2")
+    p.answers = [_a("NEW", [FIRE])]
+    p.solved = True
+
+
+def _p6_to_earth(groups, puzzles):
+    _pid(puzzles, "P6").add_edge(EARTH, "feeds")
+
+
+@pytest.mark.parametrize("steps,gid,ask", [
+    ([("P7", "PLUM", EARTH)], EARTH, True),
+    ([("P7", "PLUM", FIRE)], FIRE, False),
+    ([("P7", "PLUM", FIRE), ("P4", "LIME", FIRE)], FIRE, True),
+    ([("P4", "LIME", WATER)], WATER, False),
+    ([("P7", "PLUM", SKY)], SKY, False),
+    ([("P11", "GRAPE", EARTH)], EARTH, False),
+    (_first_answer_p2, FIRE, False),
+    (_p6_to_earth, EARTH, True),
+])
+def test_overfill_checks(steps, gid, ask):
+    if callable(steps):
+        before_g, before_p = _fixture()
+        before = _count(before_g, before_p, gid)
+        groups, puzzles = _fixture()
+        steps(groups, puzzles)
+    else:
+        groups, puzzles = _fixture()
+        for pname, text, g in steps[:-1]:
+            _place(puzzles, pname, text, g)
+        before = _count(groups, puzzles, gid)
+        _place(puzzles, *steps[-1][:2], steps[-1][2])
+    after = _count(groups, puzzles, gid)
+    assert m.is_overfill(before, after) is ask
+
+
+def test_format_helpers():
+    assert m.format_expected(5, True) == "5"
+    assert m.format_expected(6, False) == "6?"
+    assert m.format_expected(None, True) == ""
+    assert m.format_need(1, True) == "1"
+    assert m.format_need(2, False) == "2?"
+    assert m.format_need(-1, True) == "1 over"
+    assert m.format_need(None, True) == ""
