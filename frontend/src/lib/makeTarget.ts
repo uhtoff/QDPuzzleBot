@@ -22,6 +22,18 @@ export function swapTagNote(groupName: string, groupType: string | null): string
   return `The other puzzles in ${groupName} keep their tags; only the ${kind} moves.`;
 }
 
+/**
+ * The swap's confirm button: deleting the old target says so, naming it,
+ * because it is the one choice that cannot be undone.
+ */
+export function makeTargetConfirmLabel(
+  oldTarget: "keep" | "remove" | "delete",
+  oldName: string,
+  kind: string,
+): string {
+  return oldTarget === "delete" ? `Delete ${oldName} and make this the ${kind}` : "Confirm";
+}
+
 /** The type a promote defaults to (a bare Group has none of its own). */
 export const DEFAULT_PROMOTE_TYPE = "Metapuzzle";
 

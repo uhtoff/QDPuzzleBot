@@ -1012,7 +1012,12 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
             setMakeTarget(null);
             showSheetWarning(data);
             const kind = targetKind(choice.type ?? group.group_type) ?? "target";
-            notifications.show({ message: `"${puzzle.name}" is now the ${kind} of "${group.name}".`, color: "green" });
+            const deleted = choice.oldTarget === "delete" ? groupTarget(group)?.name : undefined;
+            notifications.show({
+              message: `"${puzzle.name}" is now the ${kind} of "${group.name}".`
+                + (deleted ? ` "${deleted}" was deleted.` : ""),
+              color: "green",
+            });
           },
           onError: notifyError,
         },

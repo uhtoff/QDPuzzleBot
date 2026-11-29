@@ -2851,8 +2851,8 @@ class Puzzles(commands.Cog):
         Run in the puzzle's channel. The group is the puzzle's only group; with
         several, give its code. A plain group becomes a meta unless a type is
         given; a group that already has a target swaps it out (you choose
-        whether the old one stays in the group), keeping the type unless one is
-        given. The type word and code can come in either order. Organisers/admins only."""
+        whether the old one stays in the group, leaves it, or is deleted, which
+        asks again), keeping the type unless one is given. The type word and code can come in either order. Organisers/admins only."""
         if (puzzle := self.get_puzzle(ctx)) is None:
             await ctx.send(":x: This doesn't appear to be a puzzle.")
             return
@@ -2902,6 +2902,7 @@ class Puzzles(commands.Cog):
         # Swap: ask about the old target BEFORE taking any lock.
         chosen_old_id = tag_group.target_puzzle_id or 0
         old_target = "keep"
+        deleted_name = None
         if chosen_old_id:
             old = PuzzleJsonDb.get_by_attr(id=chosen_old_id)
             if old is not None:
@@ -2910,6 +2911,8 @@ class Puzzles(commands.Cog):
                     ("keep", self._button_label(f"Keep {old.name} in {tag_group.name}"),
                      discord.ButtonStyle.primary),
                     ("remove", self._button_label(f"Remove {old.name} from {tag_group.name}"),
+                     discord.ButtonStyle.danger),
+                    ("delete", self._button_label(f"Delete {old.name}"),
                      discord.ButtonStyle.danger),
                     ("cancel", "Cancel", discord.ButtonStyle.secondary),
                 ])
@@ -2929,10 +2932,23 @@ class Puzzles(commands.Cog):
                     view=view,
                 )
                 await view.wait()
-                if view.value not in ("keep", "remove"):
+                if view.value not in ("keep", "remove", "delete"):
                     await ctx.send(":x: Cancelled — nothing changed.")
                     return
+                if view.value == "delete":
+                    # The one irreversible choice: a second, explicit gate,
+                    # still before any lock is taken.
+                    confirm = ConfirmView(ctx.author.id, confirm_label=self._button_label(
+                        f"Delete {old.name}"))
+                    confirm.message = await ctx.send(
+                        f"This deletes {old.name}: its channel (and chat history), its sheet, "
+                        "and its record. This can't be undone.", view=confirm)
+                    await confirm.wait()
+                    if not confirm.value:
+                        await ctx.send(":x: Cancelled — nothing changed.")
+                        return
                 old_target = view.value
+                deleted_name = old.name if old_target == "delete" else None
 
         hunt = self.get_hunt(ctx)
         group_id = tag_group.id
@@ -2993,6 +3009,10 @@ class Puzzles(commands.Cog):
         await self.info(ctx, update=True)
         kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
         text = f":white_check_mark: {puzzle.name} is now the {kind} of {tag_group.name}."
+        # Only when the delete really ran: a target that went away while the
+        # user was choosing makes this a promote, which deletes nothing.
+        if deleted_name and PuzzleJsonDb.get_by_attr(id=chosen_old_id) is None:
+            text += f" {deleted_name} was deleted."
         if summary:
             text += f" {summary}"
         await ctx.send(text)

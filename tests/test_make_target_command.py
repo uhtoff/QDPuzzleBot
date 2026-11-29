@@ -66,7 +66,7 @@ def _dbs(groups, puzzles):
     return rdb, pdb
 
 
-async def _run(cog, ctx, rdb, pdb, *args, view_cls=None):
+async def _run(cog, ctx, rdb, pdb, *args, view_cls=None, confirm_cls=None):
     from bot.cogs.puzzles import Puzzles
 
     patches = [patch("bot.store.TagGroupJsonDb", rdb), patch("bot.store.PuzzleJsonDb", pdb),
@@ -74,6 +74,8 @@ async def _run(cog, ctx, rdb, pdb, *args, view_cls=None):
                patch("bot.cogs.puzzles.PuzzleJsonDb", pdb)]
     if view_cls is not None:
         patches.append(patch("bot.cogs.puzzles.ChoiceView", view_cls))
+    if confirm_cls is not None:
+        patches.append(patch("bot.cogs.puzzles.ConfirmView", confirm_cls))
     for p in patches:
         p.start()
     try:
@@ -107,6 +109,25 @@ def _fake_choice_view(value):
         def __init__(self, author_id, choices, *, timeout=30.0):
             self.author_id = author_id
             self.choices = choices
+            self.value = None
+            self.message = None
+            made.append(self)
+
+        async def wait(self):
+            self.value = value
+
+    return _View, made
+
+
+def _fake_confirm_view(value):
+    """A ConfirmView stand-in whose wait() resolves to `value` (True confirm,
+    False cancel, None timeout)."""
+    made = []
+
+    class _View:
+        def __init__(self, author_id, *, timeout=30.0, confirm_label="Confirm delete"):
+            self.author_id = author_id
+            self.confirm_label = confirm_label
             self.value = None
             self.message = None
             made.append(self)
@@ -240,7 +261,8 @@ async def test_make_target_cmd_swap_prompts_and_passes_choice(group_type, choice
 
     [view] = made
     assert [(k, label) for k, label, _ in view.choices] == [
-        ("keep", "Keep Old in Bog"), ("remove", "Remove Old from Bog"), ("cancel", "Cancel")]
+        ("keep", "Keep Old in Bog"), ("remove", "Remove Old from Bog"),
+        ("delete", "Delete Old"), ("cancel", "Cancel")]
     assert view.author_id == ctx.author.id
     # A swap with no type change keeps the other puzzles' tags, and says so.
     assert _sent(ctx)[0].endswith("The other puzzles in Bog keep their tags.")
@@ -414,7 +436,8 @@ async def test_make_target_cmd_swap_labels_fit_discord_limit():
     assert all(len(label) <= 80 for label in labels)
     assert labels[0].startswith("Keep OOO") and labels[0].endswith("…")
     assert labels[1].startswith("Remove OOO") and labels[1].endswith("…")
-    assert labels[2] == "Cancel"
+    assert labels[2].startswith("Delete OOO") and labels[2].endswith("…")
+    assert labels[3] == "Cancel"
     assert long_old in _sent(ctx)[0] and long_group in _sent(ctx)[0]
 
 
@@ -437,3 +460,98 @@ async def test_make_target_cmd_already_target_hints_retype():
     ctx = _ctx()
     await _run(cog, ctx, rdb, pdb, "meta", "MOS003")
     assert _sent(ctx) == [":x: This puzzle is already the meta of Mossy."]
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_delete_confirms_then_passes_delete():
+    puzzle = make_puzzle(id=57, name="New", tags=[7001])
+    old = make_puzzle(id=60, name="Old", tags=[7001], is_target=True)
+    group = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=60)
+    done = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=57)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    puzzles = {57: puzzle, 60: old}
+
+    async def fake_make(guild, h, tg, p, *, new_type=None, old_target="keep"):
+        puzzles.pop(60)          # the service deleted the old target
+        return done, ""
+
+    cog.service.make_group_target = AsyncMock(side_effect=fake_make)
+    view_cls, made = _fake_choice_view("delete")
+    confirm_cls, confirms = _fake_confirm_view(True)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, puzzles)
+    await _run(cog, ctx, rdb, pdb, view_cls=view_cls, confirm_cls=confirm_cls)
+
+    # Two prompts: the choice, then a confirmation naming what is deleted.
+    assert len(made) == 1 and len(confirms) == 1
+    assert confirms[0].author_id == ctx.author.id
+    assert confirms[0].confirm_label == "Delete Old"
+    sent = _sent(ctx)
+    assert ("This deletes Old: its channel (and chat history), its sheet, and its record. "
+            "This can't be undone.") in sent
+    cog.service.make_group_target.assert_awaited_once_with(
+        ctx.guild, hunt, group, puzzle, new_type=None, old_target="delete")
+    assert ":white_check_mark: New is now the meta of Bog. Old was deleted." in sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [False, None])   # None = the confirmation timed out
+async def test_make_target_cmd_delete_cancelled_at_confirm_does_nothing(answer):
+    puzzle = make_puzzle(id=58, name="New", tags=[7001])
+    old = make_puzzle(id=60, name="Old", tags=[7001], is_target=True)
+    group = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=60)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    view_cls, made = _fake_choice_view("delete")
+    confirm_cls, confirms = _fake_confirm_view(answer)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {58: puzzle, 60: old})
+    with patch("bot.cogs.puzzles.run_group_locked", AsyncMock()) as locked:
+        await _run(cog, ctx, rdb, pdb, view_cls=view_cls, confirm_cls=confirm_cls)
+    assert len(confirms) == 1
+    locked.assert_not_awaited()                      # no locks taken at all
+    cog.service.make_group_target.assert_not_awaited()
+    cog.info.assert_not_awaited()
+    assert ":x: Cancelled — nothing changed." in _sent(ctx)
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_keep_and_remove_skip_the_confirmation():
+    puzzle = make_puzzle(id=59, name="New", tags=[7001])
+    old = make_puzzle(id=60, name="Old", tags=[7001], is_target=True)
+    group = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=60)
+    done = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=59)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.make_group_target = AsyncMock(return_value=(done, ""))
+    view_cls, _made = _fake_choice_view("remove")
+    confirm_cls, confirms = _fake_confirm_view(True)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {59: puzzle, 60: old})
+    await _run(cog, ctx, rdb, pdb, view_cls=view_cls, confirm_cls=confirm_cls)
+    assert confirms == []
+    assert not any("was deleted" in t for t in _sent(ctx))
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_delete_stale_choice_is_refused():
+    """The user confirmed deleting Old; under the locks the target is someone
+    else: nothing is deleted."""
+    puzzle = make_puzzle(id=61, name="New", tags=[7001])
+    old = make_puzzle(id=60, name="Old", tags=[7001], is_target=True)
+    stale = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=60)
+    fresh = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=62)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    view_cls, _made = _fake_choice_view("delete")
+    confirm_cls, _confirms = _fake_confirm_view(True)
+    ctx = _ctx()
+    reads = {"n": 0}
+    rdb, pdb = _dbs({7001: stale}, {61: puzzle, 60: old})
+
+    def group_by(**kw):
+        reads["n"] += 1
+        return stale if reads["n"] == 1 else fresh
+
+    rdb.get_by_attr.side_effect = group_by
+    await _run(cog, ctx, rdb, pdb, view_cls=view_cls, confirm_cls=confirm_cls)
+    cog.service.make_group_target.assert_not_awaited()
+    assert (":x: Bog's target changed while you were choosing — run `!make_target` again."
+            in _sent(ctx))

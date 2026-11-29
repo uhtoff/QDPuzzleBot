@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoardGroup, Puzzle } from "../types";
-import { canMakeTarget, makeTargetLabel, swapTagNote } from "./makeTarget";
+import { canMakeTarget, makeTargetConfirmLabel, makeTargetLabel, swapTagNote } from "./makeTarget";
 
 function group(over: Partial<BoardGroup> = {}): BoardGroup {
   return { tag_group_id: 1, name: "G", group_code: "g", puzzles: [], group_type: "Group",
@@ -56,5 +56,16 @@ describe("swapTagNote", () => {
   it("has nothing to say for a bare Group", () => {
     expect(swapTagNote("Bog", "Group")).toBeNull();
     expect(swapTagNote("Bog", null)).toBeNull();
+  });
+});
+
+describe("makeTargetConfirmLabel", () => {
+  it("names the old target when it is to be deleted", () => {
+    expect(makeTargetConfirmLabel("delete", "Old Meta", "capstone")).toBe(
+      "Delete Old Meta and make this the capstone");
+  });
+  it("is a plain Confirm for keep and remove", () => {
+    expect(makeTargetConfirmLabel("keep", "Old Meta", "meta")).toBe("Confirm");
+    expect(makeTargetConfirmLabel("remove", "Old Meta", "meta")).toBe("Confirm");
   });
 });

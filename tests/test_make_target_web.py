@@ -75,8 +75,19 @@ async def test_make_target_defaults_to_keep_and_no_type(web):
 
 
 @pytest.mark.asyncio
-async def test_make_target_rejects_bad_old_target_without_calling_service(web):
-    resp = await web.client.post(URL, json={"puzzle_id": 9, "old_target": "delete"})
+async def test_make_target_accepts_delete_old_target(web):
+    resp = await web.client.post(
+        URL, json={"puzzle_id": 9, "old_target": "delete"})
+    assert resp.status_code == 200
+    assert web.cog.service.make_group_target.await_args.kwargs == {
+        "new_type": None, "old_target": "delete"}
+    assert "old_target=delete" in web.audit.await_args.kwargs["detail"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", ["destroy", "DELETE", 1, None])
+async def test_make_target_rejects_bad_old_target_without_calling_service(web, bad):
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "old_target": bad})
     assert resp.status_code == 400
     assert (await resp.get_json())["error"] == "invalid_old_target"
     web.cog.service.make_group_target.assert_not_awaited()

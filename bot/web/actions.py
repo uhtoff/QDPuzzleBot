@@ -2140,9 +2140,10 @@ async def change_group_type(tag_group_id):
 async def make_group_target(tag_group_id):
     """Make a member puzzle its group's target (dashboard twin of !make_target).
     Organiser-gated. Body {"puzzle_id": int, "type"?: label, "old_target"?:
-    "keep"|"remove", "expected_target_id"?: int|null}: a bare Group needs "type";
-    a group that already has a target swaps it out, and "old_target" says whether
-    the old target stays a member. "expected_target_id" is the target the modal
+    "keep"|"remove"|"delete", "expected_target_id"?: int|null}: a bare Group
+    needs "type"; a group that already has a target swaps it out, and
+    "old_target" says whether the old target stays a member, leaves the group,
+    or is deleted (channel, sheet and record; the modal confirms it). "expected_target_id" is the target the modal
     showed (null: none); when sent and the group's target has since changed, the
     choice is stale and nothing is done (409 target_changed)."""
     from bot.core.puzzle_service import GROUP_TYPE_INPUT_ALIASES
@@ -2157,7 +2158,7 @@ async def make_group_target(tag_group_id):
     if not isinstance(puzzle_id, int) or isinstance(puzzle_id, bool):
         return jsonify({"error": "invalid_puzzle_id"}), 400
     old_target = body.get("old_target", "keep")
-    if old_target not in ("keep", "remove"):
+    if old_target not in ("keep", "remove", "delete"):
         return jsonify({"error": "invalid_old_target"}), 400
     raw_type = body.get("type")
     new_type = GROUP_TYPE_INPUT_ALIASES.get(raw_type, raw_type) if raw_type else None

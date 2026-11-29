@@ -480,7 +480,7 @@ export function useMakeGroupTarget(uid: string) {
     // expectedTargetId: the group's target as the modal showed it (null: none),
     // so the server refuses a choice made against a target that has since changed.
     mutationFn: ({ tagGroupId, puzzleId, type, oldTarget, expectedTargetId }: {
-      tagGroupId: number; puzzleId: number; type: string | null; oldTarget: "keep" | "remove";
+      tagGroupId: number; puzzleId: number; type: string | null; oldTarget: "keep" | "remove" | "delete";
       expectedTargetId: number | null;
     }) =>
       apiSend<{ ok: boolean; summary?: string; sheet_warning?: string }>(

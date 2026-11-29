@@ -1,9 +1,10 @@
 """PuzzleService.make_group_target: make an existing member a group's target.
 
 Promote (a bare Group gains a target) and swap (the target moves to another
-member; the old target is fully demoted, kept as a member or removed). The
-feature rescues game state, so nothing is ever deleted: no puzzle row, no sheet,
-no channel, and the group's general chat stays where it is.
+member; the old target is fully demoted, kept as a member, removed, or, only
+when the organiser explicitly chooses "delete", deleted through delete_puzzle).
+Otherwise the feature rescues game state, so nothing is deleted: no puzzle row,
+no sheet, no channel, and the group's general chat stays where it is.
 
 Pattern follows tests/test_convert_service.py: a real Puzzles cog's service with
 the DB modules and category_layout patched, and the Sheets/Discord edges stubbed.
@@ -462,6 +463,113 @@ class TestSwap:
                 g, _summary = await svc.make_group_target(guild, hunt, group, new)
         assert g is group and group.target_puzzle_id == NEW_ID
         mlog.warning.assert_called()
+
+
+class TestSwapDelete:
+    """old_target="delete" (amendment 2026-11-29): the old target is demoted
+    out of the group, then deleted through delete_puzzle, only after the new
+    target is saved."""
+
+    @pytest.mark.asyncio
+    async def test_delete_calls_delete_puzzle_after_target_cleared(self):
+        svc = _service()
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        seen = {}
+
+        async def fake_delete(guild, hunt, puzzle):
+            seen.update(puzzle=puzzle, is_target=puzzle.is_target,
+                        group_target=group.target_puzzle_id, tags=list(puzzle.tags),
+                        new_is_target=new.is_target)
+
+        svc.delete_puzzle = AsyncMock(side_effect=fake_delete)
+        r = await _run(svc, group, new, old, old_target="delete")
+        svc.delete_puzzle.assert_awaited_once()
+        assert svc.delete_puzzle.await_args.args[0] is r["guild"]
+        assert svc.delete_puzzle.await_args.args[1] is r["hunt"]
+        assert seen["puzzle"] is old
+        # Not a target any more (delete_puzzle refuses one), out of this group,
+        # and the new target already recorded and committed.
+        assert seen["is_target"] is False
+        assert seen["group_target"] == NEW_ID and seen["new_is_target"] is True
+        assert (NEW_ID, "Metapuzzle") in r["group_commits"]
+        assert GROUP_ID not in seen["tags"]
+        # Its other groups are left for delete_puzzle (the seam) to refresh.
+        assert 9 in seen["tags"]
+        r["mpdb"].delete_tag.assert_any_call(OLD_ID, GROUP_ID)
+        # No tab demote: the tab goes with the puzzle.
+        svc._demote_tab_if_promoted.assert_not_awaited()
+        # A plain swap still keeps the members' tags.
+        svc.bulk_re_edge.assert_not_awaited()
+        r["mcl"].tidy_category.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_new_target_saved_even_if_delete_fails(self):
+        svc = _service()
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        svc.delete_puzzle = AsyncMock(side_effect=RuntimeError("discord down"))
+        r = await _run(svc, group, new, old, old_target="delete", raises=RuntimeError)
+        assert str(r["result"].value) == "discord down"
+        assert group.target_puzzle_id == NEW_ID
+        assert r["group_commits"][-1] == (NEW_ID, "Metapuzzle")
+        assert new.is_target is True and new.edges_for(GROUP_ID) == {"target"}
+        svc.refresh_target.assert_awaited_once_with(r["hunt"], group)
+        # The later steps still ran before the error was raised.
+        pinned = [c.args[2] for c in svc.notifier.refresh_info.await_args_list]
+        assert any(p is new for p in pinned)
+        r["mcl"].tidy_category.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_delete_sheet_refresh_error_is_folded_in(self):
+        # delete_puzzle's parent-meta refresh failed: the deletion is committed,
+        # so it is reported with the other deferred Sheets failures.
+        svc = _service()
+        svc.refresh_targets = AsyncMock(return_value=[GROUP_ID])  # the untag's render too
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        svc.delete_puzzle = AsyncMock(side_effect=SheetRefreshError(failed_group_ids=[9]))
+        r = await _run(svc, group, new, old, old_target="delete", raises=SheetRefreshError)
+        assert set(r["result"].value.failed_group_ids) == {GROUP_ID, 9}
+        assert group.target_puzzle_id == NEW_ID
+        svc.notifier.board_changed.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_delete_http_error_names_the_surviving_tab(self):
+        # The old target's sheet delete failed before its record went: it
+        # survives with an undemoted target tab, named apart from rebuild.
+        svc = _service()
+        resp = MagicMock(); resp.status = 500
+        http_error = HttpError(resp, b"down")
+        svc.delete_puzzle = AsyncMock(side_effect=http_error)
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        r = await _run(svc, group, new, old, old_target="delete", raises=SheetRefreshError)
+        assert r["result"].value.__cause__ is http_error
+        assert r["result"].value.stale_target_tab_ids == [OLD_ID]
+        assert r["result"].value.failed_group_ids == []
+        assert group.target_puzzle_id == NEW_ID
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("old_target", ["keep", "remove"])
+    async def test_keep_and_remove_never_delete(self, old_target):
+        svc = _service()
+        svc.delete_puzzle = AsyncMock()
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        await _run(svc, group, new, old, old_target=old_target)
+        svc.delete_puzzle.assert_not_awaited()
+        svc._demote_tab_if_promoted.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_unknown_old_target_is_value_error(self):
+        svc = _service()
+        svc.delete_puzzle = AsyncMock()
+        group = _group("Metapuzzle")
+        r = await _run(svc, group, _new_member("feeds"), _old_target(),
+                       old_target="destroy", raises=ValueError)
+        _assert_nothing_changed(svc, r)
+        svc.delete_puzzle.assert_not_awaited()
 
 
 class TestRecoverability:

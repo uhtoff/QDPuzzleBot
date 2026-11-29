@@ -1746,14 +1746,16 @@ class PuzzleService:
 
         Promote (a bare Group: *new_type* required) or swap (the group already
         has a target, which is fully demoted to an ordinary puzzle and, per
-        *old_target*, kept as a member with the type's default edge ("keep") or
-        dropped from the group ("remove")). The group's type is kept on a swap
+        *old_target*, kept as a member with the type's default edge ("keep"),
+        dropped from the group ("remove"), or dropped and then DELETED through
+        delete_puzzle: its channel, sheet and record ("delete"; the one
+        destructive choice, which the edges confirm first). The group's type is kept on a swap
         unless *new_type* is given. A swap keeps the other members' tags and the
         group's source_mode (only the target moves, and the roll-up is
         re-rendered for it); they are reset to the type's defaults only when the
-        type changes in the same action, and on a bare-Group promote. Nothing is
-        deleted or renamed: no puzzle, no sheet, no channel; the general chat
-        stays with its history.
+        type changes in the same action, and on a bare-Group promote. Unless
+        *old_target* is "delete", nothing is deleted or renamed: no puzzle, no
+        sheet, no channel; the general chat stays with its history either way.
 
         Takes no locks: the caller holds run_group_locked (as for
         convert_tag_group_type). Returns ``(tag_group, summary)``. Raises
@@ -1761,9 +1763,12 @@ class PuzzleService:
         target_elsewhere, is_mini, is_minimeta, type_needed, bad_type,
         target_missing. After a committed change, raises SheetRefreshError (a
         re-render failed, or a raw HttpError from a Sheets step, chained as its
-        __cause__), but only once every DB step has run."""
-        if old_target not in ("keep", "remove"):
-            raise ValueError(f"old_target must be 'keep' or 'remove', not {old_target!r}")
+        __cause__), but only once every DB step has run. With "delete", a
+        failure of delete_puzzle other than a Sheets one is re-raised as is,
+        after the new target is saved and every later step has run."""
+        if old_target not in ("keep", "remove", "delete"):
+            raise ValueError(
+                f"old_target must be 'keep', 'remove' or 'delete', not {old_target!r}")
         # 1. Validate.
         if tag_group.target_puzzle_id and tag_group.target_puzzle_id == puzzle.id:
             raise RuntimeError("already_target")
@@ -1808,11 +1813,13 @@ class PuzzleService:
         stale_tab_ids = []
 
         # 3. Swap: demote the old target (clears target_puzzle_id first). Its
-        # only Sheets step that raises HttpError is the tab demote.
+        # only Sheets step that raises HttpError is the tab demote, skipped for
+        # "delete" (the tab is about to go with the puzzle, step 8).
         if old is not None:
             edge = TYPE_DEFAULTS[final_type]["default_edge"] if old_target == "keep" else None
             try:
-                await self._demote_group_target(guild, hunt, tag_group, old, edge)
+                await self._demote_group_target(guild, hunt, tag_group, old, edge,
+                                                demote_tab=old_target != "delete")
             except SheetRefreshError as exc:
                 sheet_error = exc
             except HttpError as exc:
@@ -1864,7 +1871,32 @@ class PuzzleService:
         await self._refresh_host_target_glyphs(guild, hunt, host_group_ids)
         await self.notifier.refresh_group_info(guild, hunt, tag_group)
 
-        # 8. Tidy the primary category so the new target is pinned on top and
+        # 8. "delete": delete the old target, now an ordinary puzzle outside the
+        # group (delete_puzzle refuses a target; step 3 cleared is_target and
+        # committed). It runs only here, AFTER the new target is made and
+        # attached (steps 5-6, committed), because it is the one irreversible
+        # step: done first, a failure later would leave the group targetless
+        # with its old target already gone, while done last, a failed delete
+        # leaves the new target saved and the old one merely surviving as a
+        # loose puzzle. delete_puzzle re-renders the groups the old target still
+        # fed (its SheetRefreshError is folded in with the other deferred Sheets
+        # failures); any other failure is raised once every later step has run.
+        delete_error = None
+        if old is not None and old_target == "delete":
+            try:
+                await self.delete_puzzle(guild, hunt, old)
+            except SheetRefreshError as exc:
+                sheet_error = self._merge_sheet_errors(sheet_error, exc)
+            except HttpError as exc:
+                # Its sheet delete failed before the record went: the puzzle
+                # survives, with the target tab step 3 left undemoted.
+                http_error = http_error or exc
+                stale_tab_ids.append(old.id)
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("make_group_target: could not delete old target %s", old.id)
+                delete_error = exc
+
+        # 9. Tidy the primary category so the new target is pinned on top and
         # the old one drops among the puzzles. Best-effort; a split round's
         # categories have no divider and are left alone by tidy_category.
         if guild is not None:
@@ -1881,7 +1913,10 @@ class PuzzleService:
                 logger.warning("make_group_target: could not tidy group %s's category",
                                tag_group.id, exc_info=True)
 
-        # 9. Everything durable is saved; now surface the Sheets failure. A raw
+        if delete_error is not None:
+            raise delete_error
+
+        # 10. Everything durable is saved; now surface the Sheets failure. A raw
         # Sheets error becomes a SheetRefreshError ("saved, stale sheet"), so
         # @pushes_board still pushes the committed change and the edges need
         # only the one handler. A failed promote of the new target's tab is
@@ -1994,8 +2029,23 @@ class PuzzleService:
             and not PuzzleJsonDb.check_duplicates_in_hunt(
                 name, hunt.id, exclude_puzzle_id=target.id))
 
+    @staticmethod
+    def _merge_sheet_errors(first, second):
+        """One SheetRefreshError carrying both errors' failed ids (either may
+        be None)."""
+        if first is None or second is None:
+            return first or second
+        return SheetRefreshError(
+            failed_group_ids=list(dict.fromkeys(
+                [*first.failed_group_ids, *second.failed_group_ids])),
+            failed_puzzle_ids=list(dict.fromkeys(
+                [*first.failed_puzzle_ids, *second.failed_puzzle_ids])),
+            stale_target_tab_ids=list(dict.fromkeys(
+                [*first.stale_target_tab_ids, *second.stale_target_tab_ids])),
+        )
+
     async def _demote_group_target(self, guild, hunt, tag_group, target,
-                                   edge: "str | None" = "none"):
+                                   edge: "str | None" = "none", *, demote_tab: bool = True):
         """Demote *target* from *tag_group*'s target to an ordinary puzzle: it
         becomes a member with *edge* (default 'none', a Group's default edge, for
         the kept-chat branch of _teardown_group_target), or, with ``edge=None``,
@@ -2004,7 +2054,9 @@ class PuzzleService:
         puzzle must survive it. DB first, then Sheets/Discord.
 
         Raises SheetRefreshError (from the untag's host re-render) only after
-        every step has run; the tab demote raises whatever it raises."""
+        every step has run; the tab demote raises whatever it raises.
+        ``demote_tab=False`` skips the tab demote, for a caller about to delete
+        *target* (make_group_target's "delete")."""
         host_group_ids = [gid for gid in getattr(target, "tags", []) if gid != tag_group.id]
         tag_group.target_puzzle_id = 0
         TagGroupJsonDb.commit(tag_group)
@@ -2027,7 +2079,8 @@ class PuzzleService:
         # The group pin before the tab demote, the only Sheets step: a Sheets
         # failure there must not leave the kept chat's welcome stale.
         await self.notifier.refresh_group_info(guild, hunt, tag_group)
-        await self._demote_tab_if_promoted(hunt, target)
+        if demote_tab:
+            await self._demote_tab_if_promoted(hunt, target)
         if sheet_error is not None:
             raise sheet_error
 
