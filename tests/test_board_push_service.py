@@ -24,7 +24,7 @@ EXPECTED_PUSH_METHODS = {
     "convert_to_puzzle", "convert_to_type",
     "create_mini", "create_puzzle", "create_tag_group", "delete_hunt",
     "delete_puzzle", "delete_round", "edit_answer", "erase_note", "extract_target_to_category",
-    "log_clues", "make_minimeta",
+    "log_clues", "make_group_target", "make_minimeta",
     "remove_hunt_sheet",
     "remove_answer", "remove_minimeta", "remove_sheet", "rename_group", "rename_puzzle",
     "set_expected_answers", "set_hunt_role", "set_puzzle_url", "solve", "tag_with_edge", "unsolve",

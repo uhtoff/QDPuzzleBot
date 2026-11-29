@@ -1,0 +1,371 @@
+"""PuzzleService.make_group_target: make an existing member a group's target.
+
+Promote (a bare Group gains a target) and swap (the target moves to another
+member; the old target is fully demoted, kept as a member or removed). The
+feature rescues game state, so nothing is ever deleted: no puzzle row, no sheet,
+no channel, and the group's general chat stays where it is.
+
+Pattern follows tests/test_convert_service.py: a real Puzzles cog's service with
+the DB modules and category_layout patched, and the Sheets/Discord edges stubbed.
+"""
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from googleapiclient.errors import HttpError
+
+from bot.core.errors import SheetRefreshError
+from tests.conftest import make_hunt, make_puzzle, make_round
+from tests.test_convert_service import _make_cog_convert
+
+GROUP_ID = 42
+OLD_ID = 7
+NEW_ID = 5
+
+
+def _service():
+    svc = _make_cog_convert().service
+    svc.set_source_mode = AsyncMock()
+    svc.bulk_re_edge = AsyncMock(return_value="flipped 2 feeds → informs")
+    svc.notifier = MagicMock()
+    svc.notifier.board_changed = AsyncMock()
+    svc.notifier.refresh_info = AsyncMock()
+    svc.notifier.refresh_group_info = AsyncMock()
+    svc._refresh_channel_glyph = AsyncMock()
+    svc._refresh_host_target_glyphs = AsyncMock()
+    svc._demote_tab_if_promoted = AsyncMock()
+    svc.create_puzzle = AsyncMock()
+    svc.safe_rename = AsyncMock(return_value=True)
+    svc._safe_delete_channel = AsyncMock(return_value=True)
+    svc.refresh_targets = AsyncMock(return_value=[])
+    return svc
+
+
+def _new_member(edge="informs", **kw):
+    """The chosen puzzle: a member of the group (edge *edge*) that also feeds
+    group 8."""
+    p = make_puzzle(id=NEW_ID, name="Late Meta", channel_id=444, tags=[GROUP_ID, 8], **kw)
+    p.add_edge(GROUP_ID, edge)
+    p.add_edge(8, "feeds")
+    return p
+
+
+def _old_target():
+    """The group's current target, which also feeds group 9."""
+    p = make_puzzle(id=OLD_ID, name="Old Meta", is_target=True, channel_id=555,
+                    tags=[GROUP_ID, 9])
+    p.add_edge(GROUP_ID, "target")
+    p.add_edge(9, "feeds")
+    return p
+
+
+def _group(type_="Capstone", target_puzzle_id=OLD_ID):
+    g = make_round(id=GROUP_ID, name="Alpha", target_puzzle_id=target_puzzle_id)
+    g.type = type_
+    return g
+
+
+async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
+               solved_by_channel=None, **kwargs):
+    """Drive make_group_target with the DBs patched. *other_targets* maps a
+    puzzle id to the group it is the target of (for target_elsewhere). Returns
+    a dict of the patched mocks plus recorded commits."""
+    hunt = make_hunt()
+    guild = MagicMock()
+    category = MagicMock()
+    category.text_channels = [MagicMock(id=444), MagicMock(id=555), MagicMock(id=321)]
+    chat = MagicMock(); chat.id = 321
+    group_commits = []  # (target_puzzle_id, type) at each group commit
+    puzzles = {p.id: p for p in (puzzle, old) if p is not None}
+    targets = {GROUP_ID: group}
+    owners = dict(other_targets or {})
+    if group.target_puzzle_id:
+        owners[group.target_puzzle_id] = group
+
+    def tag_group_by_attr(**kw):
+        if "target_puzzle_id" in kw:
+            return owners.get(kw["target_puzzle_id"])
+        return targets.get(kw.get("id"))
+
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
+         patch("bot.core.puzzle_service.HuntJsonDb") as mhdb, \
+         patch("bot.core.puzzle_service.category_layout") as mcl:
+        mpdb.commit.side_effect = lambda p: None
+        mpdb.get_by_attr.side_effect = lambda **kw: puzzles.get(kw.get("id"))
+        mpdb.get_children.return_value = []
+        mpdb.get_all_from_tag_group.return_value = list(puzzles.values())
+        mpdb.get_solved_by_channel_ids.side_effect = lambda ids: (
+            solved_by_channel if solved_by_channel is not None
+            else {cid: False for cid in ids if cid in (444, 555)})
+        mrdb.commit.side_effect = lambda r: group_commits.append((r.target_puzzle_id, r.type))
+        mrdb.get_by_attr.side_effect = tag_group_by_attr
+        mhdb.get_by_attr.return_value = hunt
+        mcl.primary_category.return_value = category
+        mcl.group_chat_channel.return_value = chat
+        mcl.tidy_category = AsyncMock(return_value=1)
+        result = None
+        if raises is None:
+            result = await svc.make_group_target(guild, hunt, group, puzzle, **kwargs)
+        else:
+            with pytest.raises(raises) as excinfo:
+                await svc.make_group_target(guild, hunt, group, puzzle, **kwargs)
+            result = excinfo
+    return {"result": result, "mpdb": mpdb, "mrdb": mrdb, "mcl": mcl, "guild": guild,
+            "category": category, "chat": chat, "group_commits": group_commits}
+
+
+def _assert_nothing_changed(svc, r):
+    r["mpdb"].commit.assert_not_called()
+    r["mpdb"].tag_puzzle_with_edge.assert_not_called()
+    r["mpdb"].delete_tag_edge.assert_not_called()
+    r["mrdb"].commit.assert_not_called()
+    svc.notifier.board_changed.assert_not_awaited()
+
+
+class TestRefusals:
+    @pytest.mark.asyncio
+    async def test_not_member(self):
+        svc = _service()
+        stranger = make_puzzle(id=NEW_ID, tags=[8])
+        stranger.add_edge(8, "feeds")
+        r = await _run(svc, _group(), stranger, _old_target(), raises=RuntimeError)
+        assert str(r["result"].value) == "not_member"
+        _assert_nothing_changed(svc, r)
+
+    @pytest.mark.asyncio
+    async def test_already_target(self):
+        svc = _service()
+        old = _old_target()
+        r = await _run(svc, _group(), old, old, raises=RuntimeError)
+        assert str(r["result"].value) == "already_target"
+
+    @pytest.mark.asyncio
+    async def test_target_elsewhere(self):
+        svc = _service()
+        new = _new_member()
+        other = make_round(id=8, target_puzzle_id=NEW_ID)
+        r = await _run(svc, _group(), new, _old_target(), other_targets={NEW_ID: other},
+                       raises=RuntimeError)
+        assert str(r["result"].value) == "target_elsewhere"
+        _assert_nothing_changed(svc, r)
+
+    @pytest.mark.asyncio
+    async def test_is_mini(self):
+        svc = _service()
+        r = await _run(svc, _group(), _new_member(parent_puzzle_id=3), _old_target(),
+                       raises=RuntimeError)
+        assert str(r["result"].value) == "is_mini"
+        _assert_nothing_changed(svc, r)
+
+    @pytest.mark.asyncio
+    async def test_is_minimeta(self):
+        svc = _service()
+        r = await _run(svc, _group(), _new_member(puzzle_type="Minimeta"), _old_target(),
+                       raises=RuntimeError)
+        assert str(r["result"].value) == "is_minimeta"
+        _assert_nothing_changed(svc, r)
+
+    @pytest.mark.asyncio
+    async def test_is_minimeta_by_children(self):
+        # No Minimeta type marker, but it owns minis: still a minimeta.
+        svc = _service()
+        svc.get_minis = MagicMock(return_value=[make_puzzle(id=99)])
+        r = await _run(svc, _group(), _new_member(), _old_target(), raises=RuntimeError)
+        assert str(r["result"].value) == "is_minimeta"
+        _assert_nothing_changed(svc, r)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("new_type", [None, "Group"])
+    async def test_type_needed_on_bare_group(self, new_type):
+        svc = _service()
+        r = await _run(svc, _group("Group", 0), _new_member("none"), None,
+                       raises=RuntimeError, new_type=new_type)
+        # "Group" is not a target type at all (controller ruling: bad_type).
+        assert str(r["result"].value) == ("type_needed" if new_type is None else "bad_type")
+        _assert_nothing_changed(svc, r)
+
+    @pytest.mark.asyncio
+    async def test_bad_type(self):
+        svc = _service()
+        r = await _run(svc, _group(), _new_member(), _old_target(), raises=RuntimeError,
+                       new_type="Round")
+        assert str(r["result"].value) == "bad_type"
+        _assert_nothing_changed(svc, r)
+
+
+class TestPromote:
+    @pytest.mark.asyncio
+    async def test_promote_bare_group_sets_target_and_type(self):
+        svc = _service()
+        group = _group("Group", 0)
+        new = _new_member("none")
+        r = await _run(svc, group, new, None, new_type="Capstone")
+        # Never creates a puzzle, never deletes or renames the chat.
+        svc.create_puzzle.assert_not_awaited()
+        svc._safe_delete_channel.assert_not_awaited()
+        svc.safe_rename.assert_not_awaited()
+        r["mpdb"].delete.assert_not_called()
+        assert group.target_puzzle_id == NEW_ID
+        assert group.type == "Capstone"
+        assert r["group_commits"][-1] == (NEW_ID, "Capstone")
+        assert new.is_target is True
+        assert new.edges_for(GROUP_ID) == {"target"}
+        r["mpdb"].delete_tag_edge.assert_any_call(NEW_ID, GROUP_ID, "none")
+        r["mpdb"].tag_puzzle_with_edge.assert_any_call(NEW_ID, GROUP_ID, "target")
+        # Members re-edged to the Capstone default; source mode set last.
+        assert svc.bulk_re_edge.await_args.args[1] == "informs"
+        svc.set_source_mode.assert_awaited_once()
+        assert r["result"] == (group, "flipped 2 feeds → informs")
+        # The chat's welcome now names the target; the new target's own pin too.
+        svc.notifier.refresh_group_info.assert_awaited()
+        assert any(c.args[2] is new for c in svc.notifier.refresh_info.await_args_list)
+        svc.notifier.board_changed.assert_awaited_once()
+
+
+class TestSwap:
+    @pytest.mark.asyncio
+    async def test_swap_keep_demotes_old_and_gives_default_edge(self):
+        svc = _service()
+        group = _group("Capstone")
+        old, new = _old_target(), _new_member()
+        r = await _run(svc, group, new, old, old_target="keep")
+        assert old.is_target is False
+        assert old.edges_for(GROUP_ID) == {"informs"}
+        r["mpdb"].tag_puzzle_with_edge.assert_any_call(OLD_ID, GROUP_ID, "informs")
+        r["mpdb"].delete_tag_edge.assert_any_call(OLD_ID, GROUP_ID, "target")
+        svc._demote_tab_if_promoted.assert_awaited_once()
+        assert svc._demote_tab_if_promoted.await_args.args[1] is old
+        # The group's target was cleared and committed before the new one.
+        assert (0, "Capstone") in r["group_commits"]
+        assert r["group_commits"].index((0, "Capstone")) < r["group_commits"].index(
+            (NEW_ID, "Capstone"))
+        assert group.target_puzzle_id == NEW_ID
+        assert new.is_target is True and new.edges_for(GROUP_ID) == {"target"}
+        # Nothing deleted, no channel renamed by the service itself.
+        r["mpdb"].delete.assert_not_called()
+        svc._safe_delete_channel.assert_not_awaited()
+        svc.safe_rename.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_swap_keep_with_retype_uses_final_type_edge(self):
+        svc = _service()
+        group = _group("Capstone")
+        old, new = _old_target(), _new_member()
+        r = await _run(svc, group, new, old, new_type="Metapuzzle")
+        assert old.edges_for(GROUP_ID) == {"feeds"}
+        assert group.type == "Metapuzzle"
+        assert r["group_commits"][-1] == (NEW_ID, "Metapuzzle")
+        assert svc.bulk_re_edge.await_args.args[1] == "feeds"
+
+    @pytest.mark.asyncio
+    async def test_swap_remove_untags_old(self):
+        svc = _service()
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        r = await _run(svc, group, new, old, old_target="remove")
+        r["mpdb"].delete_tag.assert_called_once_with(OLD_ID, GROUP_ID)
+        assert GROUP_ID not in old.tags
+        assert old.edges_for(GROUP_ID) == set()
+        assert old.is_target is False
+        # Its other membership is untouched.
+        assert old.edges_for(9) == {"feeds"}
+        r["mpdb"].delete.assert_not_called()
+        assert group.target_puzzle_id == NEW_ID
+
+    @pytest.mark.asyncio
+    async def test_make_target_already_target_is_noop(self):
+        svc = _service()
+        group = _group("Metapuzzle")
+        old = _old_target()
+        r = await _run(svc, group, old, old, raises=RuntimeError)
+        assert str(r["result"].value) == "already_target"
+        _assert_nothing_changed(svc, r)
+        assert old.is_target is True and old.edges_for(GROUP_ID) == {"target"}
+        assert group.target_puzzle_id == OLD_ID
+        svc._demote_tab_if_promoted.assert_not_awaited()
+        r["mcl"].tidy_category.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_make_target_sheet_failure_leaves_swap_saved(self):
+        # The old target's untag re-renders a host sheet and that fails: every
+        # DB step after it still runs, then SheetRefreshError is raised.
+        svc = _service()
+        svc.refresh_targets = AsyncMock(return_value=[GROUP_ID])
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        r = await _run(svc, group, new, old, old_target="remove", raises=SheetRefreshError)
+        assert group.target_puzzle_id == NEW_ID
+        assert r["group_commits"][-1] == (NEW_ID, "Metapuzzle")
+        assert new.is_target is True and new.edges_for(GROUP_ID) == {"target"}
+        assert old.is_target is False and GROUP_ID not in old.tags
+        svc.set_source_mode.assert_awaited_once()
+        r["mcl"].tidy_category.assert_awaited_once()
+        # SheetRefreshError still pushes the board (the change is saved).
+        svc.notifier.board_changed.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_make_target_tab_demote_http_error_raised_after_db(self):
+        svc = _service()
+        resp = MagicMock(); resp.status = 500
+        svc._demote_tab_if_promoted = AsyncMock(side_effect=HttpError(resp, b"down"))
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        r = await _run(svc, group, new, old, raises=HttpError)
+        assert group.target_puzzle_id == NEW_ID
+        assert new.is_target is True
+        assert old.edges_for(GROUP_ID) == {"feeds"}
+        svc.set_source_mode.assert_awaited_once()
+        svc.notifier.refresh_group_info.assert_awaited()
+        r["mcl"].tidy_category.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_make_target_keeps_other_group_edges_and_reglyphs_hosts(self):
+        svc = _service()
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        await _run(svc, group, new, old)
+        # Each puzzle's membership of its other host survives.
+        assert new.edges_for(8) == {"feeds"}
+        assert old.edges_for(9) == {"feeds"}
+        host_ids = {gid for c in svc._refresh_host_target_glyphs.await_args_list
+                    for gid in c.args[2]}
+        assert {8, 9} <= host_ids
+        assert GROUP_ID not in host_ids
+        glyphed = [c.args[2] for c in svc._refresh_channel_glyph.await_args_list]
+        assert any(p is new for p in glyphed) and any(p is old for p in glyphed)
+        pinned = [c.args[2] for c in svc.notifier.refresh_info.await_args_list]
+        assert any(p is new for p in pinned) and any(p is old for p in pinned)
+
+    @pytest.mark.asyncio
+    async def test_swap_tidies_with_new_target_pinned(self):
+        svc = _service()
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        solved = {444: False, 555: True}
+        r = await _run(svc, group, new, old, solved_by_channel=solved)
+        r["mcl"].primary_category.assert_called_with(r["guild"], group)
+        r["mcl"].tidy_category.assert_awaited_once_with(
+            r["guild"], r["category"], {444, 555}, {555}, 444)
+
+    @pytest.mark.asyncio
+    async def test_tidy_failure_is_best_effort(self):
+        svc = _service()
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        with patch("bot.core.puzzle_service.logger") as mlog:
+            hunt = make_hunt()
+            guild = MagicMock()
+            with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
+                 patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
+                 patch("bot.core.puzzle_service.HuntJsonDb") as mhdb, \
+                 patch("bot.core.puzzle_service.category_layout") as mcl:
+                mpdb.get_by_attr.side_effect = lambda **kw: {5: new, 7: old}.get(kw.get("id"))
+                mpdb.get_children.return_value = []
+                mrdb.get_by_attr.side_effect = lambda **kw: (
+                    group if kw.get("target_puzzle_id") == OLD_ID or kw.get("id") == GROUP_ID
+                    else None)
+                mhdb.get_by_attr.return_value = hunt
+                mcl.primary_category.side_effect = RuntimeError("discord down")
+                g, _summary = await svc.make_group_target(guild, hunt, group, new)
+        assert g is group and group.target_puzzle_id == NEW_ID
+        mlog.warning.assert_called()

@@ -206,6 +206,9 @@ TYPE_DEFAULTS = {
 # Stored tag_group.type values.
 GROUP_TYPES = tuple(TYPE_DEFAULTS)
 
+# The stored types whose group has a target puzzle (everything but "Group").
+TARGET_GROUP_TYPES = tuple(t for t in GROUP_TYPES if t != "Group")
+
 # Create-time input labels mapped to stored types.
 GROUP_TYPE_INPUT_ALIASES = {"Round": "Metapuzzle"}
 
@@ -1736,6 +1739,128 @@ class PuzzleService:
         summary = await self._attach_target(hunt, tag_group, puzzle, new_type)
         return tag_group, summary
 
+    @pushes_board()
+    async def make_group_target(self, guild, hunt, tag_group, puzzle, *, new_type=None,
+                                old_target="keep") -> tuple[TagGroupData, str]:
+        """Make *puzzle*, already a member of *tag_group*, the group's target.
+
+        Promote (a bare Group: *new_type* required) or swap (the group already
+        has a target, which is fully demoted to an ordinary puzzle and, per
+        *old_target*, kept as a member with the type's default edge ("keep") or
+        dropped from the group ("remove")). The group's type is kept on a swap
+        unless *new_type* is given. Nothing is deleted or renamed: no puzzle, no
+        sheet, no channel; the general chat stays with its history.
+
+        Takes no locks: the caller holds run_group_locked (as for
+        convert_tag_group_type). Returns ``(tag_group, summary)``. Raises
+        RuntimeError("<code>") before any change: not_member, already_target,
+        target_elsewhere, is_mini, is_minimeta, type_needed, bad_type,
+        target_missing. After a committed change, raises SheetRefreshError (a
+        host re-render failed) or the raw HttpError of a Sheets step, but only
+        once every DB step has run."""
+        if old_target not in ("keep", "remove"):
+            raise ValueError(f"old_target must be 'keep' or 'remove', not {old_target!r}")
+        # 1. Validate.
+        if tag_group.target_puzzle_id and tag_group.target_puzzle_id == puzzle.id:
+            raise RuntimeError("already_target")
+        if tag_group.id not in (getattr(puzzle, "tags", None) or []):
+            raise RuntimeError("not_member")
+        if puzzle.is_target or TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id) is not None:
+            raise RuntimeError("target_elsewhere")
+        if getattr(puzzle, "parent_puzzle_id", None):
+            raise RuntimeError("is_mini")
+        if getattr(puzzle, "puzzle_type", "") == "Minimeta" or self.get_minis(puzzle.id):
+            raise RuntimeError("is_minimeta")
+        if new_type is not None and new_type not in TARGET_GROUP_TYPES:
+            raise RuntimeError("bad_type")
+        final_type = new_type or tag_group.type
+        if final_type not in TARGET_GROUP_TYPES:
+            raise RuntimeError("type_needed")
+        old = None
+        if tag_group.target_puzzle_id:
+            old = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+            if old is None:
+                raise RuntimeError("target_missing")
+
+        # 2. The groups hosting each puzzle besides this one: their target
+        # glyphs (meta vs metameta) may change.
+        host_group_ids = [gid for gid in puzzle.tags if gid != tag_group.id]
+        if old is not None:
+            host_group_ids += [gid for gid in old.tags
+                               if gid != tag_group.id and gid not in host_group_ids]
+
+        # Sheets failures are deferred until every DB step has run.
+        sheet_error = None
+        http_error = None
+
+        # 3. Swap: demote the old target (clears target_puzzle_id first).
+        if old is not None:
+            edge = TYPE_DEFAULTS[final_type]["default_edge"] if old_target == "keep" else None
+            try:
+                await self._demote_group_target(guild, hunt, tag_group, old, edge)
+            except SheetRefreshError as exc:
+                sheet_error = exc
+            except HttpError as exc:
+                http_error = exc
+
+        # 4. The type.
+        if tag_group.type != final_type:
+            tag_group.type = final_type
+            TagGroupJsonDb.commit(tag_group)
+
+        # 5. The chosen puzzle's member edges give way to the 'target' self-edge.
+        for member_edge in list(puzzle.edges_for(tag_group.id)):
+            PuzzleJsonDb.delete_tag_edge(puzzle.id, tag_group.id, member_edge)
+            puzzle.remove_edge(tag_group.id, member_edge)
+        try:
+            await self._make_target_in_place(hunt, puzzle, tag_group)
+        except HttpError as exc:
+            http_error = http_error or exc
+
+        # 6. Record the target, re-edge the members, render once.
+        summary = ""
+        try:
+            summary = await self._attach_target(hunt, tag_group, puzzle, final_type)
+        except SheetRefreshError as exc:
+            sheet_error = sheet_error or exc
+        except HttpError as exc:
+            http_error = http_error or exc
+
+        # 7. Glyphs and pins: the new target's own, its and the old target's
+        # hosts (the old one's own were refreshed by its demote), and the
+        # group chat's welcome, which now names the target.
+        await self._refresh_channel_glyph(guild, hunt, puzzle)
+        await self.notifier.refresh_info(guild, hunt, puzzle)
+        await self._refresh_host_target_glyphs(guild, hunt, host_group_ids)
+        await self.notifier.refresh_group_info(guild, hunt, tag_group)
+
+        # 8. Tidy the primary category so the new target is pinned on top and
+        # the old one drops among the puzzles. Best-effort; a split round's
+        # categories have no divider and are left alone by tidy_category.
+        if guild is not None:
+            try:
+                category = category_layout.primary_category(guild, tag_group)
+                if category is not None:
+                    solved_by_channel = PuzzleJsonDb.get_solved_by_channel_ids(
+                        ch.id for ch in category.text_channels)
+                    await category_layout.tidy_category(
+                        guild, category, set(solved_by_channel),
+                        {cid for cid, solved in solved_by_channel.items() if solved},
+                        puzzle.channel_id)
+            except Exception:  # noqa: BLE001
+                logger.warning("make_group_target: could not tidy group %s's category",
+                               tag_group.id, exc_info=True)
+
+        # 9. Everything durable is saved; now surface the Sheets failure.
+        if http_error is not None:
+            if sheet_error is not None:
+                logger.warning("make_group_target: also a sheet refresh failure: %s",
+                               sheet_error)
+            raise http_error
+        if sheet_error is not None:
+            raise sheet_error
+        return tag_group, summary
+
     async def _attach_target(self, hunt, tag_group, puzzle, new_type) -> str:
         """Record *puzzle* as the group's target, re-edge the members to the type's
         default edge, then set the default source_mode LAST (its render is the only
@@ -1795,26 +1920,42 @@ class PuzzleService:
                 await self.notifier.refresh_group_info(guild, hunt, tag_group)
         return True
 
-    async def _demote_group_target(self, guild, hunt, tag_group, target):
-        """The kept-chat branch of _teardown_group_target: *target* becomes a
-        plain 'none' member of *tag_group* (a Group's default edge). Never
+    async def _demote_group_target(self, guild, hunt, tag_group, target,
+                                   edge: "str | None" = "none"):
+        """Demote *target* from *tag_group*'s target to an ordinary puzzle: it
+        becomes a member with *edge* (default 'none', a Group's default edge, for
+        the kept-chat branch of _teardown_group_target), or, with ``edge=None``,
+        leaves the group altogether (make_group_target's 'remove'). Never
         deletes or renames anything — this path rescues game state, so a real
-        puzzle must survive it. DB first, then Sheets/Discord."""
+        puzzle must survive it. DB first, then Sheets/Discord.
+
+        Raises SheetRefreshError (from the untag's host re-render) only after
+        every step has run; the tab demote raises whatever it raises."""
+        host_group_ids = [gid for gid in getattr(target, "tags", []) if gid != tag_group.id]
         tag_group.target_puzzle_id = 0
         TagGroupJsonDb.commit(tag_group)
-        # Add the member edge before dropping the self-edge, so the membership
-        # row is never absent in between.
-        PuzzleJsonDb.tag_puzzle_with_edge(target.id, tag_group.id, "none")
-        target.add_edge(tag_group.id, "none")
-        PuzzleJsonDb.delete_tag_edge(target.id, tag_group.id, "target")
-        target.remove_edge(tag_group.id, "target")
-        await self._clear_target_status(
-            guild, hunt, target,
-            [gid for gid in getattr(target, "tags", []) if gid != tag_group.id])
+        sheet_error = None
+        if edge is None:
+            # untag_from refuses to drop a target's last tag; it is no longer one.
+            target.is_target = False
+            try:
+                await self.untag_from(target, tag_group)
+            except SheetRefreshError as exc:
+                sheet_error = exc
+        else:
+            # Add the member edge before dropping the self-edge, so the membership
+            # row is never absent in between.
+            PuzzleJsonDb.tag_puzzle_with_edge(target.id, tag_group.id, edge)
+            target.add_edge(tag_group.id, edge)
+            PuzzleJsonDb.delete_tag_edge(target.id, tag_group.id, "target")
+            target.remove_edge(tag_group.id, "target")
+        await self._clear_target_status(guild, hunt, target, host_group_ids)
         # The group pin before the tab demote, the only Sheets step: a Sheets
         # failure there must not leave the kept chat's welcome stale.
         await self.notifier.refresh_group_info(guild, hunt, tag_group)
         await self._demote_tab_if_promoted(hunt, target)
+        if sheet_error is not None:
+            raise sheet_error
 
     async def collect_subtree_puzzles(self, root_group):
         """The puzzles a runaround (source_mode='subtree') rolls up: every puzzle
