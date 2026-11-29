@@ -599,3 +599,52 @@ def test_a_solved_targets_own_table_renders_in_its_own_file(
     cog.reconcile_table.assert_awaited_once()
     kw = cog.reconcile_table.await_args.kwargs
     assert (kw["spreadsheet_id"], kw["page_id"]) == ("FILE2", 21)
+
+
+# ------------------------------------------- make-target tab promote / demote
+#
+# make_group_target / !convert_to_group restructure a puzzle's OWN tab: in a
+# files hunt that tab is in the puzzle's own file, never the hunt's reference
+# spreadsheet (LIVE here). Real cog, Recorder-patched Sheets calls.
+
+def _compact_file_puzzle():
+    from bot.core.constants import HEADER_COMPACT
+    p = _own(id=5, name="Late Meta", page=51, tags=[42])
+    p.header_layout = HEADER_COMPACT
+    return p
+
+
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+def test_make_target_in_place_promotes_the_tab_in_the_puzzles_own_file(PuzzleDb):
+    cog = _cog()
+    rec = Recorder(sheets_by_id={"FILE5": [_sheet(51, "Late Meta", 0)]})
+    svc = _svc_with(cog)
+    svc._header_links = MagicMock(return_value=[])
+    puzzle = _compact_file_puzzle()
+    group = make_round(id=42, name="Alpha")
+    rec.run(svc._make_target_in_place(_files_hunt(), puzzle, group))
+    assert rec.batches, "the promote never wrote the tab"
+    assert {c[1] for c in rec.calls} == {"FILE5"}       # never LIVE / REF
+    assert puzzle.is_target is True
+
+
+def test_demote_tab_if_promoted_reads_and_demotes_in_the_puzzles_own_file():
+    from bot.core.sheet_tables import contribution_table_name
+    cog = _cog()
+    own_table = dict(_sheet(51, "Late Meta", 0),
+                     tables=[{"tableId": "T", "name": contribution_table_name(51)}])
+    rec = Recorder(sheets_by_id={"FILE5": [own_table]})
+    svc = _svc_with(cog)
+    svc._header_links = MagicMock(return_value=[])
+    rec.run(svc._demote_tab_if_promoted(_files_hunt(), _compact_file_puzzle()))
+    assert rec.gets and rec.batches, "the demote never read or wrote the tab"
+    assert {c[1] for c in rec.calls} == {"FILE5"}       # never LIVE / REF
+
+
+def test_demote_tab_if_promoted_leaves_a_tab_without_the_bots_table_alone():
+    cog = _cog()
+    rec = Recorder(sheets_by_id={"FILE5": [_sheet(51, "Late Meta", 0)]})
+    svc = _svc_with(cog)
+    rec.run(svc._demote_tab_if_promoted(_files_hunt(), _compact_file_puzzle()))
+    assert [c[1] for c in rec.gets] == ["FILE5"]          # looked in its own file
+    assert rec.batches == []
