@@ -254,7 +254,23 @@ async def puzzle_by_sheet():
     if not spreadsheet:
         return not_found
     gid = request.args.get("gid", type=int)  # non-integer -> None (absent)
-    return await _puzzle_chat_reply(user, await data.find_puzzle_by_sheet(spreadsheet, gid))
+    found = await data.find_puzzle_by_sheet(spreadsheet, gid)
+    if found is None and request.args.get("hunt_sheets") == "1":
+        # Opt-in (extension 1.3+): the hunt's own spreadsheet on a tab that is no
+        # puzzle's (Reference, Meta Matching) answers with the hunt's general
+        # chat, so the extension can reuse that tab. Older copies omit the flag
+        # and keep getting the 404.
+        hunt = await data.find_hunt_by_sheet(spreadsheet)
+        if hunt is None:
+            return not_found
+        membership, roles_by_guild = await resolve_membership(user["id"])
+        guilds_map = await data.get_guilds_map()
+        if not hunt_visible(hunt, membership, roles_by_guild, guilds_map):
+            return not_found
+        await _maybe_schedule_hunt_share(int(user["id"]), hunt)
+        return _hunt_chat_reply(hunt, guilds_map.get(hunt["guild_id"], {}).get("guild_snowflake"),
+                                hunt_sheet=True)
+    return await _puzzle_chat_reply(user, found)
 
 
 @api_bp.route("/puzzles/<int:puzzle_id>/chat")
@@ -312,7 +328,12 @@ async def hunt_chat(uid):
         # 404 for hidden as well as missing: don't reveal which.
         return jsonify({"error": "not_found_or_forbidden"}), 404
     assert isinstance(guild_or_status, dict)  # the (hunt, guild_info) branch
-    guild_snowflake = guild_or_status.get("guild_snowflake")
+    return _hunt_chat_reply(hunt, guild_or_status.get("guild_snowflake"))
+
+
+def _hunt_chat_reply(hunt, guild_snowflake, **extra):
+    """The hunt's general channel in the extension's puzzle-chat shape (no id,
+    never solved, no sheet), plus any *extra* keys (``hunt_sheet``)."""
     channel_id = hunt.get("channel_id")
     return jsonify({
         "puzzle": {
@@ -327,6 +348,7 @@ async def hunt_chat(uid):
             "hunt_archived": bool(hunt["archived"]),
             "sheet_mode": None,
             "hunt_chat": True,
+            **extra,
         },
         "bridge_enabled": bool(config.web_bridge_enabled),
     })

@@ -131,3 +131,97 @@ async def test_puzzle_chat_by_id_hidden_or_unknown_is_404(kw):
         resp = await c.get("/api/puzzles/9/chat")
         assert resp.status_code == 404
         assert await resp.get_json() == {"error": "not_found_or_forbidden"}
+
+
+# --- ?hunt_sheets=1: the hunt's own spreadsheet answers with its general chat ---
+
+HUNT_ROW = {**HUNT, "name": "Big Hunt", "role_id": 0, "channel_id": 321}
+
+
+@asynccontextmanager
+async def _hunt_sheet_client(*, puzzle_found=None, hunt=HUNT_ROW, visible=True):
+    app = make_web_app("api")
+    lookup = AsyncMock(return_value=None if puzzle_found is None
+                       else {"puzzle": puzzle_found[0], "hunt": puzzle_found[1]})
+    hunt_lookup = AsyncMock(
+        side_effect=lambda sid: hunt if hunt is not None and sid == hunt["google_sheet_id"] else None)
+    patches = [
+        patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+        patch("bot.web.api.data.find_puzzle_by_sheet", lookup),
+        patch("bot.web.api.data.find_hunt_by_sheet", hunt_lookup),
+        patch("bot.web.api.data.get_guilds_map",
+              AsyncMock(return_value={7: {"guild_snowflake": 777}})),
+        patch("bot.web.api.resolve_membership", AsyncMock(return_value=({777}, {}))),
+        patch("bot.web.api.hunt_visible", lambda *a: visible),
+        patch("bot.web.api.config.web_bridge_enabled", True),
+    ]
+    start_patches(patches)
+    try:
+        client = app.test_client()
+        client.hunt_lookup = hunt_lookup
+        yield client
+    finally:
+        stop_patches(patches)
+
+
+@pytest.mark.asyncio
+async def test_hunt_sheet_without_flag_is_404_as_before():
+    async with _hunt_sheet_client() as c:
+        resp = await c.get("/api/puzzles/by-sheet?spreadsheet=LIVE&gid=77")
+        assert resp.status_code == 404
+        c.hunt_lookup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_hunt_sheet_flag_non_puzzle_gid_answers_with_hunt_chat():
+    async with _hunt_sheet_client() as c:
+        resp = await c.get("/api/puzzles/by-sheet?spreadsheet=LIVE&gid=77&hunt_sheets=1")
+        assert resp.status_code == 200
+        body = await resp.get_json()
+        c.hunt_lookup.assert_awaited_once_with("LIVE")
+    assert body == {"bridge_enabled": True, "puzzle": {
+        "id": None, "name": "Big Hunt (general)", "solved": False, "channel_id": "321",
+        "discord_url": "https://discord.com/channels/777/321", "sheet_url": None,
+        "hunt_uid": "huntuid1", "hunt_archived": False, "sheet_mode": None,
+        "hunt_chat": True, "hunt_sheet": True}}
+
+
+@pytest.mark.asyncio
+async def test_hunt_sheet_flag_puzzle_gid_still_resolves_to_the_puzzle():
+    async with _hunt_sheet_client(puzzle_found=(PUZZLE, HUNT)) as c:
+        resp = await c.get("/api/puzzles/by-sheet?spreadsheet=LIVE&gid=123&hunt_sheets=1")
+        body = await resp.get_json()
+        assert resp.status_code == 200
+        assert body["puzzle"]["id"] == 9 and "hunt_sheet" not in body["puzzle"]
+        c.hunt_lookup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_hunt_sheet_flag_hidden_hunt_is_404():
+    async with _hunt_sheet_client(visible=False) as c:
+        resp = await c.get("/api/puzzles/by-sheet?spreadsheet=LIVE&gid=77&hunt_sheets=1")
+        assert resp.status_code == 404
+        assert await resp.get_json() == {"error": "not_found_or_forbidden"}
+
+
+@pytest.mark.asyncio
+async def test_hunt_sheet_flag_solved_spreadsheet_is_404():
+    async with _hunt_sheet_client() as c:
+        resp = await c.get("/api/puzzles/by-sheet?spreadsheet=SOLVED&gid=77&hunt_sheets=1")
+        assert resp.status_code == 404
+        c.hunt_lookup.assert_awaited_once_with("SOLVED")
+
+
+@pytest.mark.asyncio
+async def test_find_hunt_by_sheet_matches_the_hunt_spreadsheet_only():
+    """The SQL keys on google_sheet_id, never solved_sheet_id; empty id: no query."""
+    from bot.web import data
+    fetch = AsyncMock(return_value=HUNT_ROW)
+    with patch("bot.web.data.fetch_one", fetch):
+        assert await data.find_hunt_by_sheet("") is None
+        fetch.assert_not_awaited()
+        assert await data.find_hunt_by_sheet("LIVE") == HUNT_ROW
+    sql, params = fetch.await_args.args
+    where = sql.split("WHERE", 1)[1]
+    assert "google_sheet_id = %s" in where and "solved_sheet_id" not in where
+    assert "channel_id" in sql and params == ("LIVE",)
