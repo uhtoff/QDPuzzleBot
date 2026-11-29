@@ -41,6 +41,13 @@ describe("huntCacheValid", () => {
     expect(huntCacheValid(undefined, "abc")).toBe(false);
   });
 
+  it("never takes the hunt's spreadsheet entry (same chat) for the board", () => {
+    const sheetEntry = { ...entry, hunt_sheet: true, spreadsheetId: "H", gid: 100 };
+    expect(huntCacheValid(sheetEntry, "abc")).toBe(false);
+    expect(huntCacheValid({ ...entry, spreadsheetId: "H" }, "abc")).toBe(false);
+    expect(huntCacheValid({ ...entry, hunt_sheet: true }, "abc")).toBe(false);
+  });
+
   it("a hunt-chat entry is a normal chat state", () => {
     expect(stateFor(entry)).toBe("chat");
   });

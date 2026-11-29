@@ -1,5 +1,6 @@
 import { gidSwitchUrl, parseSheetUrl } from "./lib/sheetUrl.js";
 import { createRegistry } from "./lib/registry.js";
+import { foldDuplicate } from "./lib/foldTab.js";
 import { cacheValid, drawerCacheValid, huntCacheValid, stateFor, shouldDeliver } from "./lib/panelState.js";
 import { bySheetPath, huntChatPath, huntUnreadPath, parseBoardPuzzleId, parseHuntBoardUrl, puzzleChatPath, wsUrl, WS_TICKET_PATH, removesOrigin, SHEETS_ORIGINS } from "./lib/origin.js";
 import { backoffDelay, reconnectVia, resolveAttempt } from "./lib/backoff.js";
@@ -762,11 +763,18 @@ async function maybeReuse(tabId) {
   }
   const current = (await moveIntoGroup(tabId, target)) ?? existing;
   const switchTo = entry.hunt_sheet === true ? gidSwitchUrl(tab.url, parseSheetUrl(current.url ?? "")?.gid) : null;
-  if (switchTo) await chrome.tabs.update(current.id, { url: switchTo }).catch(() => {});
-  await focusTab(current);
-  // Re-check after the awaits: the target may have been closed meanwhile.
-  if (!registry.get(target) || !(await chrome.tabs.get(target).catch(() => null))) return;
-  chrome.tabs.remove(tabId).catch(() => {});
+  await foldDuplicate({
+    newTabId: tabId,
+    targetId: target,
+    switchTo,
+    api: {
+      focus: () => focusTab(current),
+      // Re-check after the awaits: the target may have been closed meanwhile.
+      stillTarget: async (id) => !!registry.get(id) && !!(await chrome.tabs.get(id).catch(() => null)),
+      remove: (id) => chrome.tabs.remove(id),
+      update: (id, props) => chrome.tabs.update(id, props),
+    },
+  });
 }
 
 // The duplicate may sit in a tab group (e.g. a restored saved group): the

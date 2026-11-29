@@ -139,20 +139,23 @@ HUNT_ROW = {**HUNT, "name": "Big Hunt", "role_id": 0, "channel_id": 321}
 
 
 @asynccontextmanager
-async def _hunt_sheet_client(*, puzzle_found=None, hunt=HUNT_ROW, visible=True):
+async def _hunt_sheet_client(*, puzzle_found=None, hunts=(HUNT_ROW,), visible=True):
+    """`hunts`: the rows with that google_sheet_id, newest first. `visible`: a bool, or
+    a predicate on the hunt row."""
     app = make_web_app("api")
     lookup = AsyncMock(return_value=None if puzzle_found is None
                        else {"puzzle": puzzle_found[0], "hunt": puzzle_found[1]})
     hunt_lookup = AsyncMock(
-        side_effect=lambda sid: hunt if hunt is not None and sid == hunt["google_sheet_id"] else None)
+        side_effect=lambda sid: [h for h in hunts if h["google_sheet_id"] == sid])
+    seen = visible if callable(visible) else (lambda h: visible)
     patches = [
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
         patch("bot.web.api.data.find_puzzle_by_sheet", lookup),
-        patch("bot.web.api.data.find_hunt_by_sheet", hunt_lookup),
+        patch("bot.web.api.data.find_hunts_by_sheet", hunt_lookup),
         patch("bot.web.api.data.get_guilds_map",
               AsyncMock(return_value={7: {"guild_snowflake": 777}})),
         patch("bot.web.api.resolve_membership", AsyncMock(return_value=({777}, {}))),
-        patch("bot.web.api.hunt_visible", lambda *a: visible),
+        patch("bot.web.api.hunt_visible", lambda h, *a: seen(h)),
         patch("bot.web.api.config.web_bridge_enabled", True),
     ]
     start_patches(patches)
@@ -213,15 +216,27 @@ async def test_hunt_sheet_flag_solved_spreadsheet_is_404():
 
 
 @pytest.mark.asyncio
-async def test_find_hunt_by_sheet_matches_the_hunt_spreadsheet_only():
-    """The SQL keys on google_sheet_id, never solved_sheet_id; empty id: no query."""
+async def test_hunt_sheet_flag_hidden_newer_hunt_does_not_mask_visible_older():
+    newer = {**HUNT_ROW, "id": 8, "uid": "newer", "name": "Hidden"}
+    async with _hunt_sheet_client(hunts=(newer, HUNT_ROW),
+                                  visible=lambda h: h["uid"] != "newer") as c:
+        resp = await c.get("/api/puzzles/by-sheet?spreadsheet=LIVE&gid=77&hunt_sheets=1")
+        assert resp.status_code == 200
+        assert (await resp.get_json())["puzzle"]["hunt_uid"] == "huntuid1"
+
+
+@pytest.mark.asyncio
+async def test_find_hunts_by_sheet_matches_the_hunt_spreadsheet_only():
+    """The SQL keys on google_sheet_id, never solved_sheet_id, newest first, every
+    row (no LIMIT); empty id: no query."""
     from bot.web import data
-    fetch = AsyncMock(return_value=HUNT_ROW)
-    with patch("bot.web.data.fetch_one", fetch):
-        assert await data.find_hunt_by_sheet("") is None
+    fetch = AsyncMock(return_value=[HUNT_ROW])
+    with patch("bot.web.data.fetch_all", fetch):
+        assert await data.find_hunts_by_sheet("") == []
         fetch.assert_not_awaited()
-        assert await data.find_hunt_by_sheet("LIVE") == HUNT_ROW
+        assert await data.find_hunts_by_sheet("LIVE") == [HUNT_ROW]
     sql, params = fetch.await_args.args
     where = sql.split("WHERE", 1)[1]
     assert "google_sheet_id = %s" in where and "solved_sheet_id" not in where
+    assert "ORDER BY id DESC" in where and "LIMIT" not in where
     assert "channel_id" in sql and params == ("LIVE",)

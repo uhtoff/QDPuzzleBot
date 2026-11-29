@@ -159,17 +159,17 @@ async def get_hunt_by_uid(uid):
     )
 
 
-async def find_hunt_by_sheet(spreadsheet_id):
-    """The hunt whose own spreadsheet (``google_sheet_id``: its Reference tab,
-    Meta Matching, tabs-mode puzzle tabs) is *spreadsheet_id*, in
-    ``get_hunt_by_uid``'s columns; None if none. Not the solved spreadsheet.
-    Visibility is the caller's job."""
+async def find_hunts_by_sheet(spreadsheet_id):
+    """The hunts whose own spreadsheet (``google_sheet_id``: its Reference tab,
+    Meta Matching, tabs-mode puzzle tabs) is *spreadsheet_id*, newest first;
+    [] if none. Not the solved spreadsheet. Visibility is the caller's job (all
+    rows, so a hidden newer hunt cannot mask a visible older one)."""
     if not spreadsheet_id:
-        return None
-    return await fetch_one(
+        return []
+    return await fetch_all(
         "SELECT id, uid, name, url, guild_id, role_id, roster_role_id, archived, "
         "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, channel_id "
-        "FROM hunts WHERE google_sheet_id = %s ORDER BY id DESC LIMIT 1",
+        "FROM hunts WHERE google_sheet_id = %s ORDER BY id DESC",
         (spreadsheet_id,),
     )
 

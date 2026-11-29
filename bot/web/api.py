@@ -260,12 +260,14 @@ async def puzzle_by_sheet():
         # puzzle's (Reference, Meta Matching) answers with the hunt's general
         # chat, so the extension can reuse that tab. Older copies omit the flag
         # and keep getting the 404.
-        hunt = await data.find_hunt_by_sheet(spreadsheet)
-        if hunt is None:
+        hunts = await data.find_hunts_by_sheet(spreadsheet)
+        if not hunts:
             return not_found
         membership, roles_by_guild = await resolve_membership(user["id"])
         guilds_map = await data.get_guilds_map()
-        if not hunt_visible(hunt, membership, roles_by_guild, guilds_map):
+        hunt = next((h for h in hunts if hunt_visible(h, membership, roles_by_guild, guilds_map)),
+                    None)
+        if hunt is None:
             return not_found
         await _maybe_schedule_hunt_share(int(user["id"]), hunt)
         return _hunt_chat_reply(hunt, guilds_map.get(hunt["guild_id"], {}).get("guild_snowflake"),
