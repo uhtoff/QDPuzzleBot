@@ -37,7 +37,8 @@ from bot.store.hunt_data import HuntData
 from bot.core.locks import rollup_lock, puzzle_lock
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.sheet_tables import (
-    EVIDENCE_TABLE_NAME, UNASSIGNED_TABLE_NAME, contribution_table_name, select_table,
+    EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
+    contribution_table_name, select_table,
 )
 from bot.utils import config, urls
 from bot.core.discord_channels import (
@@ -1054,6 +1055,7 @@ class PuzzleService:
     RESERVED_TAB_TITLES = frozenset({
         "REFERENCE", "Unassigned Feeders", "Unassigned Puzzles", "Evidence",
         "Tab template", "Meta Tab template", "Overview",
+        "Meta Matching", "Unassigned Feeders (old)",
     })
 
     async def _collect_orphan_tabs(self, hunt, puzzles, report):
@@ -1084,6 +1086,7 @@ class PuzzleService:
                 valid.add(str(sheet.google_page_id))
         # Bot-managed structural tabs tracked on the hunt are never orphans.
         for page_id in (getattr(hunt, "unassigned_sheet_page_id", None),
+                        getattr(hunt, "matching_sheet_page_id", None),
                         getattr(hunt, "evidence_sheet_page_id", None)):
             if page_id is not None:
                 valid.add(str(page_id))
@@ -4998,64 +5001,55 @@ class PuzzleService:
             logger.exception("refresh_target_for_puzzle: failed for puzzle %s", target_puzzle_id)
 
     async def refresh_matching_tab(self, hunt, show_round=False):
-        """Incremental reconcile of the Unassigned Puzzles tab.
+        """Reconcile the Meta Matching tab: Feeders table, then Metas table.
 
-        Creates the tab and table lazily on first call. Appends new puzzles,
-        updates answer/length for existing ids (e.g. solved), prunes classified ones.
+        `show_round` is accepted and ignored (the old tab's option; callers still
+        pass it). Creates the tab and both Tables lazily; the page id is stored
+        only together with the table ids, so a half-made tab is retried cleanly
+        (_ensure_bot_tab adopts the unclaimed leftover by name).
         """
-        from bot.core.unassigned import unassigned_row
+        from bot.core import matching
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
             return
 
-        tab_name = "Unassigned Feeders"
-
-        # Serialize per hunt PER TAB (M22). reconcile_table is read-then-write
-        # across three awaits (read the key column, next_row = max(existing)+1,
-        # then batch_update), so two of the ~21 fire-and-forget refreshes
-        # interleaving compute the same next_row and the second append overwrites
-        # the first. Keyed ("unassigned", hunt.id) rather than hunt.id alone: the
-        # Evidence tab is a different tab that cannot race this one, so a shared
-        # per-hunt key would serialize the two for nothing.
-        #
-        # Deadlock-safe on the same grounds as refresh_meta: every caller is
-        # lock-free (fire-and-forget create_task sites, plus the awaited
-        # !rebuild_matching, which holds no rollup lock), and nothing inside
-        # takes another lock.
-        async with rollup_lock(("unassigned", hunt.id)):
-            # Lazy-create tab + table
-            dirty = False
-            if hunt.unassigned_sheet_page_id is None:
-                hunt.unassigned_sheet_page_id = await self._ensure_bot_tab(
-                    hunt, gsheet_cog, tab_name)
-                dirty = True
-
-            if hunt.unassigned_table_id is None:
-                table_id = await gsheet_cog.ensure_unassigned_table(
-                    hunt.unassigned_sheet_page_id,
-                    show_round,
-                )
-                hunt.unassigned_table_id = table_id
-                dirty = True
-
-            if dirty:
+        # Serialize per hunt for this tab (reconcile_table is read-then-write).
+        # Keyed ("matching", hunt.id), distinct from the evidence tab's lock.
+        # Deadlock-safe: every caller is lock-free and nothing inside takes
+        # another lock.
+        async with rollup_lock(("matching", hunt.id)):
+            if hunt.matching_metas_table_id is None or hunt.matching_feeders_table_id is None:
+                page_id = hunt.matching_sheet_page_id
+                if page_id is None:
+                    page_id = await self._ensure_bot_tab(hunt, gsheet_cog, "Meta Matching")
+                metas_id, feeders_id = await gsheet_cog.ensure_matching_tab(page_id)
+                hunt.matching_sheet_page_id = page_id
+                hunt.matching_metas_table_id = metas_id
+                hunt.matching_feeders_table_id = feeders_id
                 HuntJsonDb.commit(hunt)
 
-            # Fetch current unassigned puzzles from DB and reconcile the native Table
-            # against the full desired set — reconcile_table does the single diff
-            # (read sheet keys, append/update/prune) and grows the Table. Column 3
-            # (Length) is number-typed, so it must be written numeric.
-            pool = PuzzleJsonDb.get_unassigned(hunt.id)
+            groups = TagGroupJsonDb.get_all(hunt_id=hunt.id)
+            puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
             link_for = self._sheet_link_for(hunt)
-            desired = [unassigned_row(p, link_for) for p in pool]
+
+            # One snapshot, taken after the tab exists: changing the lower
+            # table never moves the upper one, so it stays valid for both.
+            snapshot = (await gsheet_cog.sheet_list(gsheet_cog.get_spreadsheet_id()))["sheets"]
 
             await gsheet_cog.reconcile_table(
-                page_id=hunt.unassigned_sheet_page_id,
-                desired_rows=desired,
-                data_col_count=4,   # id, name, answer, length (Notes col E is solver-owned)
-                numeric_cols=(3,),
-                table_name=UNASSIGNED_TABLE_NAME,
+                page_id=hunt.matching_sheet_page_id,
+                desired_rows=matching.feeders_rows(groups, puzzles, link_for),
+                data_col_count=5, numeric_cols=(3,),
+                table_name=MATCHING_FEEDERS_TABLE_NAME,
+                whole_rows=True, sheet_snapshot=snapshot,
+            )
+            await gsheet_cog.reconcile_table(
+                page_id=hunt.matching_sheet_page_id,
+                desired_rows=matching.metas_rows(groups, puzzles, link_for),
+                data_col_count=7, numeric_cols=(3, 4, 6),
+                table_name=MATCHING_METAS_TABLE_NAME,
+                whole_rows=True, sheet_snapshot=snapshot,
             )
 
     async def refresh_matching_tab_safe(self, hunt, show_round=False):

@@ -1,0 +1,150 @@
+"""PuzzleService.refresh_matching_tab: lazy tab creation, reconcile order, orphan scan."""
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from tests.conftest import make_hunt, make_puzzle
+
+
+def _svc(gsheet):
+    from bot.core.puzzle_service import PuzzleService
+    bot = MagicMock()
+    bot.get_cog.return_value = gsheet
+    return PuzzleService(bot)
+
+
+def _gsheet(snapshot=None):
+    g = MagicMock()
+    g.create_blank_tab = AsyncMock(return_value=42)
+    g.ensure_matching_tab = AsyncMock(return_value=(7, 8))
+    g.reconcile_table = AsyncMock()
+    g.get_spreadsheet_id = MagicMock(return_value="SS")
+    g.sheet_list = AsyncMock(return_value={"sheets": snapshot if snapshot is not None else [{"x": 1}]})
+    return g
+
+
+def _hunt(**kw):
+    kw.setdefault("matching_sheet_page_id", None)
+    kw.setdefault("matching_metas_table_id", None)
+    kw.setdefault("matching_feeders_table_id", None)
+    return make_hunt(**kw)
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_first_refresh_creates_and_stores_three_ids(PuzzleDb, GroupDb, HuntDb):
+    hunt = _hunt()
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    g = _gsheet()
+    await _svc(g).refresh_matching_tab(hunt)
+    assert (hunt.matching_sheet_page_id, hunt.matching_metas_table_id,
+            hunt.matching_feeders_table_id) == (42, 7, 8)
+    g.ensure_matching_tab.assert_awaited_once_with(42)
+    HuntDb.commit.assert_called_once_with(hunt)
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_feeders_reconciled_before_metas_with_whole_rows_and_one_snapshot(
+        PuzzleDb, GroupDb, HuntDb):
+    hunt = _hunt()
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    snap = [{"properties": {"sheetId": 42}}]
+    g = _gsheet(snap)
+    await _svc(g).refresh_matching_tab(hunt)
+    calls = g.reconcile_table.await_args_list
+    assert [c.kwargs["table_name"] for c in calls] == ["MatchingFeeders", "MatchingMetas"]
+    assert all(c.kwargs["whole_rows"] is True for c in calls)
+    assert calls[0].kwargs["sheet_snapshot"] is calls[1].kwargs["sheet_snapshot"] is snap
+    assert (calls[0].kwargs["data_col_count"], calls[0].kwargs["numeric_cols"]) == (5, (3,))
+    assert (calls[1].kwargs["data_col_count"], calls[1].kwargs["numeric_cols"]) == (7, (3, 4, 6))
+    assert all(c.kwargs["page_id"] == 42 for c in calls)
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_refresh_on_empty_hunt_creates_tab_and_writes_no_rows(PuzzleDb, GroupDb, HuntDb):
+    hunt = _hunt()
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    g = _gsheet()
+    await _svc(g).refresh_matching_tab(hunt)
+    g.ensure_matching_tab.assert_awaited_once()
+    assert [c.kwargs["desired_rows"] for c in g.reconcile_table.await_args_list] == [[], []]
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_feeder_row_is_built_from_puzzles(PuzzleDb, GroupDb, HuntDb):
+    hunt = _hunt()
+    p = make_puzzle(id=5, name="Open Five", solved=False, solution=None)
+    p.google_page_id = 55
+    PuzzleDb.get_all_from_hunt.return_value = [p]
+    GroupDb.get_all.return_value = []
+    g = _gsheet()
+    await _svc(g).refresh_matching_tab(hunt)
+    feeders = g.reconcile_table.await_args_list[0].kwargs["desired_rows"]
+    assert [r[0] for r in feeders] == ["p:5"]
+    GroupDb.get_all.assert_called_with(hunt_id=hunt.id)
+    PuzzleDb.get_all_from_hunt.assert_called_with(hunt.id)
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_second_refresh_does_not_recreate_the_tab(PuzzleDb, GroupDb, HuntDb):
+    hunt = _hunt()
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    g = _gsheet()
+    svc = _svc(g)
+    await svc.refresh_matching_tab(hunt)
+    await svc.refresh_matching_tab(hunt)
+    g.ensure_matching_tab.assert_awaited_once()
+    g.create_blank_tab.assert_awaited_once()
+    assert g.reconcile_table.await_count == 4
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_ensure_failure_stores_nothing_and_next_refresh_retries(PuzzleDb, GroupDb, HuntDb):
+    hunt = _hunt()
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    g = _gsheet()
+    g.ensure_matching_tab = AsyncMock(side_effect=[RuntimeError("boom"), (7, 8)])
+    svc = _svc(g)
+    try:
+        await svc.refresh_matching_tab(hunt)
+        raise AssertionError("should have raised")
+    except RuntimeError:
+        pass
+    assert hunt.matching_sheet_page_id is None and hunt.matching_metas_table_id is None
+    HuntDb.commit.assert_not_called()
+    g.reconcile_table.assert_not_awaited()
+    await svc.refresh_matching_tab(hunt)
+    assert (hunt.matching_sheet_page_id, hunt.matching_metas_table_id) == (42, 7)
+
+
+async def test_orphan_scan_skips_the_matching_tab_and_reserved_titles():
+    from bot.core.puzzle_service import PuzzleService
+    assert {"Meta Matching", "Unassigned Feeders (old)"} <= PuzzleService.RESERVED_TAB_TITLES
+    hunt = _hunt(matching_sheet_page_id=77, unassigned_sheet_page_id=None,
+                 evidence_sheet_page_id=None)
+    g = MagicMock()
+    g.get_spreadsheet_id = MagicMock(return_value="SS")
+    g.sheet_list = AsyncMock(return_value={"sheets": [
+        {"properties": {"sheetId": 77, "title": "Renamed by a solver"}},
+        {"properties": {"sheetId": 78, "title": "Stray"}},
+    ]})
+    report = MagicMock()
+    svc = _svc(g)
+    with patch("bot.core.puzzle_service.SheetsJsonDb") as S:
+        S.get_by_hunt.return_value = []
+        await svc._collect_orphan_tabs(hunt, [], report)
+    report.add_orphan_tab.assert_called_once_with(78, "Stray")

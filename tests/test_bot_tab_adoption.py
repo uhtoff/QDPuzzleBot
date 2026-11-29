@@ -43,8 +43,9 @@ def _hunt(hunt_id):
     h.name = "H"
     h.google_sheet_id = "SHEET_ID"
     # All None so both refreshes take their lazy tab-creation path.
-    h.unassigned_sheet_page_id = None
-    h.unassigned_table_id = None
+    h.matching_sheet_page_id = None
+    h.matching_metas_table_id = None
+    h.matching_feeders_table_id = None
     h.evidence_sheet_page_id = None
     h.evidence_table_id = None
     return h
@@ -63,7 +64,9 @@ def _gsheet(reserved_name, existing_page=_EXISTING_PAGE):
     gsheet.get_page_id_by_name = AsyncMock(return_value=existing_page)
     gsheet.get_unique_tab_name = AsyncMock(return_value=f"{reserved_name} (2)")
     gsheet.ensure_evidence_table = AsyncMock(return_value=77)
-    gsheet.ensure_unassigned_table = AsyncMock(return_value=78)
+    gsheet.ensure_matching_tab = AsyncMock(return_value=(78, 79))
+    gsheet.get_spreadsheet_id = MagicMock(return_value="SHEET_ID")
+    gsheet.sheet_list = AsyncMock(return_value={"sheets": []})
     gsheet.reconcile_table = AsyncMock()
     return gsheet
 
@@ -149,48 +152,53 @@ async def test_evidence_never_adopts_an_additional_sheets_tab():
 
 
 # --------------------------------------------------------------------------
-# Unassigned Feeders — the pre-existing blind adopt D5 calls out
+# Meta Matching — the pre-existing blind adopt D5 calls out
 # --------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_unassigned_adopts_a_tab_no_puzzle_claims():
+async def test_matching_adopts_a_tab_no_puzzle_claims():
     svc, hunt = _service(), _hunt(713)
-    gsheet = _gsheet("Unassigned Feeders")
+    gsheet = _gsheet("Meta Matching")
 
     with patch("bot.core.puzzle_service.HuntJsonDb"), \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.SheetsJsonDb") as sdb, \
          patch.object(svc, "_gsheet_cog", return_value=gsheet):
+        gdb.get_all.return_value = []
         pdb.get_by_attr.return_value = None
-        pdb.get_unassigned.return_value = []
+        pdb.get_all_from_hunt.return_value = []
         sdb.get_by_page_id.return_value = None
         await svc.refresh_matching_tab(hunt)
 
-    assert hunt.unassigned_sheet_page_id == _EXISTING_PAGE
+    assert hunt.matching_sheet_page_id == _EXISTING_PAGE
     gsheet.get_unique_tab_name.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_unassigned_never_writes_into_a_puzzles_tab():
+async def test_matching_never_writes_into_a_puzzles_tab():
     """The regression D5 names: the old fallback adopted by name alone, so the
     bot header and rollup rows landed in a live solving grid."""
     svc, hunt = _service(), _hunt(714)
-    gsheet = _gsheet("Unassigned Feeders")
+    gsheet = _gsheet("Meta Matching")
 
     with patch("bot.core.puzzle_service.HuntJsonDb"), \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.SheetsJsonDb") as sdb, \
          patch.object(svc, "_gsheet_cog", return_value=gsheet):
+        gdb.get_all.return_value = []
         pdb.get_by_attr.return_value = _owner(_EXISTING_PAGE)
-        pdb.get_unassigned.return_value = []
+        pdb.get_all_from_hunt.return_value = []
         sdb.get_by_page_id.return_value = None
         await svc.refresh_matching_tab(hunt)
 
-    assert hunt.unassigned_sheet_page_id == _FRESH_PAGE
-    gsheet.create_blank_tab.assert_awaited_with("SHEET_ID", "Unassigned Feeders (2)")
-    gsheet.ensure_unassigned_table.assert_awaited_once_with(_FRESH_PAGE, False)
+    assert hunt.matching_sheet_page_id == _FRESH_PAGE
+    gsheet.create_blank_tab.assert_awaited_with("SHEET_ID", "Meta Matching (2)")
+    gsheet.ensure_matching_tab.assert_awaited_once_with(_FRESH_PAGE)
     # Nothing was reconciled into the puzzle's tab.
-    assert gsheet.reconcile_table.await_args.kwargs["page_id"] == _FRESH_PAGE
+    assert [c.kwargs["page_id"] for c in gsheet.reconcile_table.await_args_list] == [
+        _FRESH_PAGE, _FRESH_PAGE]
 
 
 # --------------------------------------------------------------------------

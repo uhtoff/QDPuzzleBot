@@ -31,6 +31,8 @@ of those legacy names here — not a return of the positional fallback.
 
 UNASSIGNED_TABLE_NAME = "Unassigned Feeders"
 EVIDENCE_TABLE_NAME = "Evidence"
+MATCHING_METAS_TABLE_NAME = "MatchingMetas"
+MATCHING_FEEDERS_TABLE_NAME = "MatchingFeeders"
 
 
 def contribution_table_name(page_id):

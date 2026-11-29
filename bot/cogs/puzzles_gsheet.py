@@ -18,7 +18,8 @@ from bot.cogs.sheet_layout import COMPACT_EXTRA_GEOMETRY, COMPACT_GEOMETRY, Head
 from bot.core.constants import HEADER_COMPACT, HEADER_FULL
 from bot.core.sheet_location import Link, spreadsheet_for
 from bot.core.sheet_tables import (
-    EVIDENCE_TABLE_NAME, UNASSIGNED_TABLE_NAME, contribution_table_name, select_table,
+    EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
+    UNASSIGNED_TABLE_NAME, contribution_table_name, select_table,
 )
 from bot.utils.gsheets import get_sheet, get_drive, execute_with_retry, _is_retryable
 
@@ -1656,6 +1657,93 @@ class GoogleSheets(commands.Cog):
         except Exception:
             logger.exception("ensure_evidence_table: native Table styling skipped")
         return table_id
+
+    # Meta Matching tab layout (0-based rows, column A = hidden key). Metas above Feeders.
+    MATCHING_METAS_HEADER = ["key", "Meta", "Answer", "Assigned", "Unsolved", "Expected",
+                             "Need", "Notes"]
+    MATCHING_FEEDERS_HEADER = ["key", "Puzzle", "Answer", "Length", "Assigned to", "Notes"]
+    MATCHING_METAS_ROW = 3
+    MATCHING_FEEDERS_ROW = 6
+    MATCHING_FILTER_TIP = ('To hide assigned rows: filter "Assigned to" by condition '
+                           '\u2192 Is empty (not by ticking Blanks).')
+    MATCHING_NEEDED_FORMULA = '=IFERROR(SUMIF(MatchingMetas[Need],">0"),0)'
+    MATCHING_UNASSIGNED_FORMULA = (
+        '=IFERROR(COUNTIFS(MatchingFeeders[Puzzle],"<>",MatchingFeeders[Assigned to],""),0)')
+    MATCHING_WARNING_FORMULA = (
+        '=IFERROR(LET(h, E1 - SUM(MAP(MatchingFeeders[Puzzle], MatchingFeeders[Assigned to], '
+        'LAMBDA(p,a, SUBTOTAL(103,p)*(a="")))), '
+        'IF(h>0, "\u26a0 "&h&" unassigned hidden by a filter - reapply it", "")),"")')
+
+    async def ensure_matching_tab(self, page_id, spreadsheet_id: str | None = None):
+        """Prepare the Meta Matching tab in one batch: pin it far left, write rows 1-2
+        and both header rows, create the two native Tables (Metas above Feeders), hide
+        the key column, and add the grey rule for assigned feeder rows.
+
+        Returns (metas_table_id, feeders_table_id). Unlike the old tab, failure
+        propagates: the tab cannot work without its Tables, and the caller stores
+        nothing so the next refresh retries.
+        """
+        spreadsheet_id = spreadsheet_id or self.get_spreadsheet_id()
+
+        def text(v):
+            return {"userEnteredValue": {"stringValue": v}}
+
+        def formula(v):
+            return {"userEnteredValue": {"formulaValue": v}}
+
+        def cells(row, start_col, values):
+            return {"updateCells": {
+                "rows": [{"values": values}],
+                "fields": "userEnteredValue",
+                "start": {"sheetId": page_id, "rowIndex": row, "columnIndex": start_col},
+            }}
+
+        def table(name, header, row, number_cols):
+            return {"addTable": {"table": {
+                "name": name,
+                "range": {"sheetId": page_id, "startRowIndex": row, "endRowIndex": row + 1,
+                          "startColumnIndex": 0, "endColumnIndex": len(header)},
+                "columnProperties": [
+                    {"columnIndex": i, "columnName": h,
+                     "columnType": "DOUBLE" if i in number_cols else "TEXT"}
+                    for i, h in enumerate(header)],
+            }}}
+
+        requests = [
+            self._sheet_props_request(page_id, "index", 0),
+            cells(0, 1, [text("Answers still needed:"), formula(self.MATCHING_NEEDED_FORMULA),
+                         text("Unassigned:"), formula(self.MATCHING_UNASSIGNED_FORMULA),
+                         {}, formula(self.MATCHING_WARNING_FORMULA)]),
+            cells(1, 1, [text(self.MATCHING_FILTER_TIP)]),
+            cells(self.MATCHING_METAS_ROW, 0, [text(h) for h in self.MATCHING_METAS_HEADER]),
+            cells(self.MATCHING_FEEDERS_ROW, 0, [text(h) for h in self.MATCHING_FEEDERS_HEADER]),
+            table(MATCHING_METAS_TABLE_NAME, self.MATCHING_METAS_HEADER,
+                  self.MATCHING_METAS_ROW, (3, 4, 6)),
+            table(MATCHING_FEEDERS_TABLE_NAME, self.MATCHING_FEEDERS_HEADER,
+                  self.MATCHING_FEEDERS_ROW, (3,)),
+            {"updateDimensionProperties": {
+                "range": {"sheetId": page_id, "dimension": "COLUMNS",
+                          "startIndex": 0, "endIndex": 1},
+                "properties": {"hiddenByUser": True},
+                "fields": "hiddenByUser",
+            }},
+            {"addConditionalFormatRule": {"index": 0, "rule": {
+                "ranges": [{"sheetId": page_id,
+                            "startRowIndex": self.MATCHING_FEEDERS_ROW + 1,
+                            "startColumnIndex": 0,
+                            "endColumnIndex": len(self.MATCHING_FEEDERS_HEADER)}],
+                "booleanRule": {
+                    "condition": {"type": "CUSTOM_FORMULA",
+                                  "values": [{"userEnteredValue": "=$E8<>\"\""}]},
+                    "format": {"textFormat": {"italic": True, "foregroundColorStyle": {
+                        "rgbColor": {"red": 0.6, "green": 0.6, "blue": 0.6}}}},
+                },
+            }}},
+        ]
+        result = await self.batch_update({"requests": requests}, spreadsheet_id)
+        table_ids = [r["addTable"]["table"]["tableId"]
+                     for r in result["replies"] if "addTable" in r]
+        return table_ids[0], table_ids[1]
 
     # --- Task 6: contribution Table create --------------------------------
 
