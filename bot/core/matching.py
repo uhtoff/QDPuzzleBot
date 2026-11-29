@@ -39,7 +39,7 @@ def listed_metas(
 ) -> list[TagGroupData]:
     return [
         g for g in groups
-        if g.type == "Metapuzzle" and g.target_puzzle_id > 0 and not is_metameta(g, puzzles)
+        if g.type == "Metapuzzle" and (g.target_puzzle_id or 0) > 0 and not is_metameta(g, puzzles)
     ]
 
 
@@ -75,7 +75,7 @@ def hunt_totals(
     groups: Sequence[TagGroupData], puzzles: Sequence[PuzzleData]
 ) -> tuple[int, int]:
     """(still_needed, unassigned)."""
-    target_of = {g.id: g.target_puzzle_id for g in groups}
+    target_of = {g.id: g.target_puzzle_id or 0 for g in groups}
     still_needed = 0
     for g in listed_metas(groups, puzzles):
         need = group_count(g, puzzles, target_of).need
