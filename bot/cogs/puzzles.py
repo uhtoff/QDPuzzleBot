@@ -54,7 +54,7 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzles_lock, convert_lock_ids,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.errors import ChannelNameClash, SheetRefreshError
-from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES
+from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES
 from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.placements import effective_placements
 from bot.core.answers import (
@@ -3208,6 +3208,16 @@ class Puzzles(commands.Cog):
             return text
         return text[:cls._BUTTON_LABEL_MAX - 1].rstrip() + "…"
 
+    @staticmethod
+    def _make_target_default_type(tag_group):
+        """!make_target's type when no word gives one: None (keep the stored
+        type) for a targeted group, or a typed one left targetless by a failed
+        swap; "Metapuzzle" only for a bare Group. Defaulting a targetless
+        Capstone to Metapuzzle would retype it and re-tag every member."""
+        if tag_group.target_puzzle_id or tag_group.type in TARGET_GROUP_TYPES:
+            return None
+        return "Metapuzzle"
+
     def _make_target_refusal(self, code, tag_group, word_type=None):
         """One plain-English sentence for each make_group_target refusal code.
         (*word_type* is unused since !make_target retypes the group itself.)"""
@@ -3305,7 +3315,7 @@ class Puzzles(commands.Cog):
         try:
             self.service.check_group_target(
                 tag_group, puzzle, old_target="keep",
-                new_type=word_type or (None if tag_group.target_puzzle_id else "Metapuzzle"))
+                new_type=word_type or self._make_target_default_type(tag_group))
         except RuntimeError as e:
             message = self._make_target_refusal(str(e), tag_group, word_type) or str(e)
             await ctx.send(f":x: {message}")
@@ -3377,7 +3387,7 @@ class Puzzles(commands.Cog):
             if fresh.target_puzzle_id and fresh.target_puzzle_id not in (chosen_old_id,
                                                                          puzzle_id):
                 return "target_changed"
-            new_type = word_type or (None if fresh.target_puzzle_id else "Metapuzzle")
+            new_type = word_type or self._make_target_default_type(fresh)
             out, text, deletion = await self.service.make_group_target(
                 ctx.guild, hunt, fresh, current, new_type=new_type, old_target=old_target)
             return out, current, text, deletion

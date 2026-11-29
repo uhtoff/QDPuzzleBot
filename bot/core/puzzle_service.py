@@ -2075,9 +2075,11 @@ class PuzzleService:
             raise RuntimeError("is_mini")
         if getattr(puzzle, "puzzle_type", "") == "Minimeta" or self.get_minis(puzzle.id):
             raise RuntimeError("is_minimeta")
-        # A bare Group needs a target type; "Group" on a targeted group is
+        # A bare Group needs a target type ("Group" itself is not one); a
+        # typed group with no target (a swap that failed half-way) keeps its
+        # stored type when none is given. "Group" on a targeted group is
         # !convert_to_group's job, so it is a bad type here.
-        if not tag_group.target_puzzle_id and new_type in (None, "Group"):
+        if not tag_group.target_puzzle_id and new_type == "Group":
             raise RuntimeError("type_needed")
         if new_type is not None and new_type not in TARGET_GROUP_TYPES:
             raise RuntimeError("bad_type")
@@ -2126,8 +2128,11 @@ class PuzzleService:
         RuntimeError("<code>") before any change: not_member, already_target,
         target_elsewhere, is_mini, is_minimeta, type_needed, bad_type,
         target_missing. After a committed change, raises SheetRefreshError (a
-        re-render failed, or a raw HttpError from a Sheets step, chained as its
-        __cause__), but only once every DB step has run."""
+        re-render failed, or any other error from a Sheets or Discord step of
+        the demote/promote/attach, e.g. an HttpError or a transport error after
+        the retries, chained as its __cause__), but only once every DB step has
+        run. The glyph and pin refreshes, the channel moves and the tidy are
+        best-effort: logged, never raised."""
         # 1. Validate (no writes; the edges ran the same check before prompting).
         final_type, old = self.check_group_target(tag_group, puzzle, new_type=new_type,
                                                   old_target=old_target)
@@ -2139,16 +2144,19 @@ class PuzzleService:
             host_group_ids += [gid for gid in old.tags
                                if gid != tag_group.id and gid not in host_group_ids]
 
-        # Sheets failures are deferred until every DB step has run.
+        # Sheets (and Discord) failures are deferred until every DB step has
+        # run: anything raised past a committed write would otherwise leave the
+        # group targetless, and a retry would see a bare-looking group.
         sheet_error = None
-        http_error = None
+        step_error = None
         # The old target's tab, when its demote failed: !rebuild renders only
         # current targets, so the warning must not promise that it fixes this.
         stale_tab_ids = []
 
         # 3. Swap: demote the old target (clears target_puzzle_id first). Its
-        # only Sheets step that raises HttpError is the tab demote, skipped for
-        # "delete" (the tab is about to go with the puzzle, step 8).
+        # DB steps come first; after them its glyph/pin refreshes (Discord) and
+        # the tab demote (Sheets, last; skipped for "delete", the tab is about
+        # to go with the puzzle, step 8) can raise.
         if old is not None:
             edge = TYPE_DEFAULTS[final_type]["default_edge"] if old_target == "keep" else None
             try:
@@ -2156,14 +2164,18 @@ class PuzzleService:
                                                 deleting=old_target == "delete")
             except SheetRefreshError as exc:
                 sheet_error = exc
-            except HttpError as exc:
-                http_error = exc
-                stale_tab_ids.append(old.id)
+            except Exception as exc:  # noqa: BLE001 — deferred to step 11
+                # The tab demote is the demote's last step, so it did not run.
+                step_error = exc
+                if old_target != "delete":
+                    stale_tab_ids.append(old.id)
 
         # 4. The type. Members are re-tagged to the type default (and the
-        # source_mode reset) only when the type changes here, or on a bare-Group
-        # promote; a plain swap keeps every member's tags as they are.
-        re_edge = old is None or tag_group.type != final_type
+        # source_mode reset) only when the type changes here, which includes
+        # every bare-Group promote ("Group" is never a final type); a plain
+        # swap, or a retry on a typed group left targetless, keeps every
+        # member's tags as they are.
+        re_edge = tag_group.type != final_type
         if tag_group.type != final_type:
             tag_group.type = final_type
             TagGroupJsonDb.commit(tag_group)
@@ -2182,8 +2194,8 @@ class PuzzleService:
         group_sheet_failed = False
         try:
             await self._make_target_in_place(hunt, puzzle, tag_group)
-        except HttpError as exc:
-            http_error = http_error or exc
+        except Exception as exc:  # noqa: BLE001 — deferred to step 11
+            step_error = step_error or exc
             group_sheet_failed = True
 
         # 6. A group whose home is its target's own channel (made by
@@ -2202,17 +2214,24 @@ class PuzzleService:
                                                 re_edge=re_edge)
         except SheetRefreshError as exc:
             sheet_error = sheet_error or exc
-        except HttpError as exc:
-            http_error = http_error or exc
+        except Exception as exc:  # noqa: BLE001 — deferred to step 11
+            step_error = step_error or exc
             group_sheet_failed = True
 
         # 7. Glyphs and pins: the new target's own, its and the old target's
         # hosts (the old one's own were refreshed by its demote), and the
-        # group chat's welcome, which now names the target.
-        await self._refresh_channel_glyph(guild, hunt, puzzle)
-        await self.notifier.refresh_info(guild, hunt, puzzle)
-        await self._refresh_host_target_glyphs(guild, hunt, host_group_ids)
-        await self.notifier.refresh_group_info(guild, hunt, tag_group)
+        # group chat's welcome, which now names the target. Best-effort, each
+        # on its own: a failed rename must not skip the delete (step 8).
+        for refresh in (
+                lambda: self._refresh_channel_glyph(guild, hunt, puzzle),
+                lambda: self.notifier.refresh_info(guild, hunt, puzzle),
+                lambda: self._refresh_host_target_glyphs(guild, hunt, host_group_ids),
+                lambda: self.notifier.refresh_group_info(guild, hunt, tag_group)):
+            try:
+                await refresh()
+            except Exception:  # noqa: BLE001
+                logger.warning("make_group_target: a glyph/pin refresh failed for group %s",
+                               tag_group.id, exc_info=True)
 
         # 8. "delete": delete the old target, now an ordinary puzzle outside the
         # group (delete_puzzle refuses a target; step 3 cleared is_target and
@@ -2280,9 +2299,9 @@ class PuzzleService:
         # retried by !rebuild (its render re-promotes a tableless target tab,
         # compact or plain: _ensure_contribution_table), so the group is named
         # for rebuild; a failed demote of the old one is not, and is named apart.
-        if http_error is not None:
+        if step_error is not None:
             logger.warning("make_group_target: a sheet step failed for group %s",
-                           tag_group.id, exc_info=http_error)
+                           tag_group.id, exc_info=step_error)
             group_ids = list(sheet_error.failed_group_ids) if sheet_error else []
             if group_sheet_failed and tag_group.id not in group_ids:
                 group_ids.append(tag_group.id)
@@ -2292,7 +2311,7 @@ class PuzzleService:
                 stale_target_tab_ids=stale_tab_ids,
             )
             error.old_target_deletion = deletion
-            raise error from http_error
+            raise error from step_error
         if sheet_error is not None:
             sheet_error.old_target_deletion = deletion
             raise sheet_error

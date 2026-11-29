@@ -837,3 +837,22 @@ async def test_retype_refuses_when_the_puzzle_now_targets_a_different_group():
         with pytest.raises(RuntimeError, match="target_changed"):
             await cog._convert_to_type_locked(_ctx(), target, "Capstone", require_target=7003)
     cog.service.convert_to_type.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_typed_targetless_group_keeps_its_type():
+    # Review 2026-11-29 G2: a Capstone left targetless by an aborted swap
+    # must not be retyped to Metapuzzle by a bare !make_target.
+    puzzle = make_puzzle(id=82, name="Lily", tags=[7001])
+    group = _round(id=7001, name="Bog", type="Capstone", target_puzzle_id=0)
+    done = _round(id=7001, name="Bog", type="Capstone", target_puzzle_id=82)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.check_group_target = MagicMock(return_value=("Capstone", None))
+    cog.service.make_group_target = AsyncMock(return_value=(done, "", None))
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {82: puzzle})
+    await _run(cog, ctx, rdb, pdb)
+    cog.service.check_group_target.assert_called_once_with(
+        group, puzzle, new_type=None, old_target="keep")
+    cog.service.make_group_target.assert_awaited_once_with(
+        ctx.guild, hunt, group, puzzle, new_type=None, old_target="keep")

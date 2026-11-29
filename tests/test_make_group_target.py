@@ -845,3 +845,100 @@ class TestChannelPlacement:
                        primary=False,
                        channels={555: _channel(555, HOME), 444: _channel(444, ELSEWHERE)})
         r["mcl"].move_channel_to_owner.assert_not_awaited()
+
+
+def _discord_error():
+    import discord
+    return discord.HTTPException(MagicMock(status=500, reason="x"), "boom")
+
+
+class TestNonSheetsFailuresAreDeferred:
+    """Review 2026-11-29 G2: any failure in a Sheets or Discord step (a
+    transport error after gsheets' retries, a discord.HTTPException from a
+    rename) must not abort the swap half-way: every DB step still runs, and
+    the failure surfaces at the end as a SheetRefreshError ("saved, stale")."""
+
+    @pytest.mark.asyncio
+    async def test_timeout_from_make_target_in_place_still_records_the_target(self):
+        svc = _service()
+        svc._make_target_in_place = AsyncMock(side_effect=TimeoutError())
+        group = _group("Capstone")
+        r = await _run(svc, group, _new_member(), _old_target(), old_target="keep",
+                       raises=SheetRefreshError)
+        assert group.target_puzzle_id == NEW_ID
+        assert r["group_commits"][-1] == (NEW_ID, "Capstone")
+        svc.refresh_target.assert_awaited()          # _attach_target ran (plain swap)
+        assert GROUP_ID in r["result"].value.failed_group_ids
+        assert isinstance(r["result"].value.__cause__, TimeoutError)
+        svc.notifier.board_changed.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_connection_error_from_attach_render_still_runs_the_delete(self):
+        svc = _service()
+        svc.refresh_target = AsyncMock(side_effect=ConnectionError())
+        svc.delete_puzzle = AsyncMock()
+        group = _group("Capstone")
+        old = _old_target()
+        r = await _run(svc, group, _new_member(), old, old_target="delete",
+                       raises=SheetRefreshError)
+        assert group.target_puzzle_id == NEW_ID
+        svc.delete_puzzle.assert_awaited_once()
+        assert r["result"].value.old_target_deletion is not None
+
+    @pytest.mark.asyncio
+    async def test_discord_error_from_the_glyph_rename_still_runs_the_delete(self):
+        svc = _service()
+        svc._refresh_channel_glyph = AsyncMock(side_effect=_discord_error())
+        svc.delete_puzzle = AsyncMock()
+        group = _group("Capstone")
+        r = await _run(svc, group, _new_member(), _old_target(), old_target="delete")
+        assert group.target_puzzle_id == NEW_ID
+        svc.delete_puzzle.assert_awaited_once()
+        # The other pins are still refreshed after the failed rename.
+        svc.notifier.refresh_group_info.assert_awaited()
+        _tg, _summary, deletion = r["result"]
+        assert deletion is not None
+        r["mcl"].tidy_category.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_discord_error_in_the_old_targets_demote_still_records_the_new(self):
+        # A keep swap: the old target's glyph rename (inside its demote) fails
+        # before its tab is demoted. The new target is still made and
+        # recorded, and the old tab is reported stale.
+        svc = _service()
+        svc._refresh_channel_glyph = AsyncMock(side_effect=_discord_error())
+        group = _group("Capstone")
+        old = _old_target()
+        r = await _run(svc, group, _new_member(), old, old_target="keep",
+                       raises=SheetRefreshError)
+        assert old.is_target is False
+        assert group.target_puzzle_id == NEW_ID
+        assert r["result"].value.stale_target_tab_ids == [OLD_ID]
+        r["mcl"].tidy_category.assert_awaited_once()
+
+
+class TestTypedTargetlessRetry:
+    """Review 2026-11-29 G2: after a swap aborted mid-way, the group is typed
+    (say Capstone) but has no target. Retrying must keep the stored type and
+    the members' tags, not re-tag everyone to a Metapuzzle's feeds."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("new_type", [None, "Capstone"])
+    async def test_retry_keeps_type_and_tags(self, new_type):
+        svc = _service()
+        group = _group("Capstone", 0)
+        r = await _run(svc, group, _new_member("informs"), None, new_type=new_type)
+        assert group.type == "Capstone"
+        assert group.target_puzzle_id == NEW_ID
+        svc.bulk_re_edge.assert_not_awaited()
+        svc.set_source_mode.assert_not_awaited()
+        svc.refresh_target.assert_awaited()
+        assert r["group_commits"][-1] == (NEW_ID, "Capstone")
+
+    @pytest.mark.asyncio
+    async def test_a_real_type_change_still_re_edges(self):
+        svc = _service()
+        group = _group("Capstone", 0)
+        await _run(svc, group, _new_member("informs"), None, new_type="Metapuzzle")
+        assert group.type == "Metapuzzle"
+        assert svc.bulk_re_edge.await_args.args[1] == "feeds"
