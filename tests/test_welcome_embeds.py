@@ -455,3 +455,12 @@ async def test_a_mini_threads_solve_line_says_it_archives_the_thread():
     mini = await puzzle_embed(_puzzle(id=90, parent_puzzle_id=88))
     assert _field(mini, "Solving").startswith("`!s ANSWER` solve it (archives this thread)")
     assert "(moves this channel to Solved)" in _field(await puzzle_embed(), "Solving")
+
+
+@pytest.mark.asyncio
+async def test_hunt_and_puzzle_pins_have_no_description_line():
+    """User, 2026-11-29: the one-line preamble under the title goes on the hunt
+    and puzzle pins (metas keep theirs: it warns the sheet's first columns are
+    the bot's; group chats keep theirs: it names the target)."""
+    assert not (await hunt_embed()).description
+    assert not (await puzzle_embed()).description

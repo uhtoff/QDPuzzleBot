@@ -4216,9 +4216,7 @@ class Puzzles(commands.Cog):
         assert hunt is not None  # hunt channel welcomes always have their hunt row
         dashboard = self._overview_url(ctx, hunt, kwargs.get('guild_data'))
         embed = self._welcome_embed(
-            hunt.name, dashboard,
-            "The hunt's general channel. New rounds and groups are created here.",
-            self.WELCOME_COLOUR_HUNT)
+            hunt.name, dashboard, None, self.WELCOME_COLOUR_HUNT)
 
         lines = []
         times = []
@@ -4580,8 +4578,7 @@ class Puzzles(commands.Cog):
         guild_data = kwargs.get('guild_data')
         embed = self._welcome_embed(
             puzzle.name, self._board_puzzle_url(ctx, hunt, puzzle, guild_data),
-            f"A puzzle in {hunt.name}: talk it through here and do the work in its sheet.",
-            self.WELCOME_COLOUR_PUZZLE)
+            None, self.WELCOME_COLOUR_PUZZLE)
         self._add_puzzle_links_field(ctx, embed, puzzle, hunt, guild_data)
         self._add_puzzle_status_fields(embed, puzzle)
         embed.add_field(name="Solving", inline=False, value=self._solve_commands_field_value(
