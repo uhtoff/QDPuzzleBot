@@ -993,6 +993,10 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
     [runChangeType],
   );
 
+  const onMakeTarget = useCallback(
+    (group: BoardGroup, puzzle: Puzzle) => setMakeTarget({ group, puzzle }),
+    [],
+  );
   const { mutate: makeTargetMutate } = makeGroupTarget;
   const runMakeTarget = useCallback(
     (group: BoardGroup, puzzle: Puzzle, choice: { type: string | null; oldTarget: OldTarget }) => {
@@ -1140,7 +1144,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
                 onConvertToMeta={onConvertToMeta}
                 onConvertToCapstone={onConvertToCapstone}
                 onConvertToRunaround={onConvertToRunaround}
-                onMakeTarget={(g, p) => setMakeTarget({ group: g, puzzle: p })}
+                onMakeTarget={onMakeTarget}
                 onRenameGroup={onRenameGroup}
                 onChangeType={onChangeType}
                 convertingTo={typeChanges[group.tag_group_id]}

@@ -40,7 +40,7 @@ export function MakeTargetModal({
   const [oldTarget, setOldTarget] = useState<OldTarget>("keep");
 
   return (
-    <Modal opened={opened} onClose={onClose} title={`Make this the ${kind}`} centered>
+    <Modal opened={opened} onClose={onClose} title={swap ? `Make this the ${kind}` : `Make this the ${targetKind(type) ?? "target"}`} centered>
       <Stack>
         <Text size="sm">
           {swap

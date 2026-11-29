@@ -148,6 +148,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "That puzzle is part of a minimeta, so it can't be a group's target.";
     case "is_minimeta":
       return "That puzzle is a minimeta, so it can't be a group's target.";
+    case "bad_type":
+      return "That isn't a type a group's target can be.";
     case "type_needed":
       return "This group has no target yet — choose a type.";
     case "target_missing":
