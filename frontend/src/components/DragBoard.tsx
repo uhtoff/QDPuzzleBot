@@ -50,7 +50,7 @@ import {
 import { formatStatus, fullDeletePuzzleCount, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
-import { answerIsHome, answerTargetCodes, chipsFor, isRealGroup } from "../lib/placements";
+import { answerTargetCodes, chipDropAction, chipsFor, isRealGroup, type BoardBucket } from "../lib/placements";
 import { groupTarget } from "../lib/groupTarget";
 import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
@@ -178,7 +178,7 @@ const PuzzleCard = memo(function PuzzleCard({
   // Arrange is space-constrained (narrow columns), so the puzzle's kind shows
   // as a coloured left-edge line instead of the MetaBadge used elsewhere.
   const kind = getKind(puzzle);
-  const chips = chipsFor(puzzle, columnGroup.bucket === "unassigned");
+  const chips = chipsFor(puzzle, columnGroup);
 
   // Only compute candidate lists and remove eligibility while the menu is open.
   const menuData = menuOpen ? pickerCandidates(puzzle, metas) : null;
@@ -415,7 +415,7 @@ const PuzzleCard = memo(function PuzzleCard({
       {chips.length > 0 && (
         <Group gap={4} mt={4}>
           {chips.map((a) => (
-            <AnswerChip key={a.id} puzzle={puzzle} answer={a} columnId={columnId} home={answerIsHome(a, columnGroup)} ops={answerOps} />
+            <AnswerChip key={a.id} puzzle={puzzle} answer={a} columnId={columnId} ops={answerOps} />
           ))}
         </Group>
       )}
@@ -491,7 +491,7 @@ const Column = memo(function Column({
   };
   const { setNodeRef, isOver } = useDroppable({
     id: group.bucket ? `bucket:${group.bucket}` : `meta:${group.group_code}`,
-    data: { groupCode: group.group_code, bucket: group.bucket ?? null },
+    data: { groupCode: group.group_code, bucket: group.bucket ?? null, tagGroupId: group.tag_group_id },
   });
   // A plain group / Unassigned Feeders has no target, so no kind line — only a
   // group with a target (meta/capstone/metameta/runaround) carries one, in the
@@ -1195,19 +1195,17 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
       if (e.over == null) return;
       const pid = e.active.data.current.puzzleId as number;
       const aid = e.active.data.current.answerId as number;
-      // Chips cannot be dropped on Feeds Nothing.
-      if (e.over.data.current?.bucket === "feeds_nothing") return;
-      const code = e.over.data.current?.groupCode as string | null | undefined;
       const ans = byId.get(pid)?.answers.find((a) => a.id === aid);
       if (!ans) return;
-      if (code == null) {
-        if (ans.placements.length > 0) runPlace(pid, aid, "clear");
-        return;
-      }
-      // A targetless column has nothing to feed: ignore the drop.
-      if (!answerTargetCodes(detail.board).has(code)) return;
-      const already = ans.placements.length === 1 && groupsById.get(ans.placements[0])?.code === code;
-      if (!already) runPlace(pid, aid, "only", code);
+      const code = e.over.data.current?.groupCode as string | null | undefined;
+      const action = chipDropAction(ans, e.active.data.current.columnId as number, {
+        tagGroupId: e.over.data.current?.tagGroupId as number,
+        groupCode: code ?? null,
+        hasTarget: code != null && answerTargetCodes(detail.board).has(code),
+        bucket: e.over.data.current?.bucket as BoardBucket | undefined,
+      });
+      if (action.kind === "clear") runPlace(pid, aid, "clear");
+      else if (action.kind === "place") runPlace(pid, aid, "only", action.groupCode);
       return;
     }
     const puzzleId = e.active.data.current?.puzzleId as number | undefined;

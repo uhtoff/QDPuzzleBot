@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerState, chipsFor, answerTargetCodes, answerIsHome, greyedAnswerIds, isRealGroup } from "./placements";
+import { answerState, chipsFor, chipDropAction, answerTargetCodes, answerIsHome, greyedAnswerIds, isRealGroup } from "./placements";
 
 const ans = (id: number, placements: number[] = [], no_meta = false) => ({
   id,
@@ -25,20 +25,60 @@ describe("answerState", () => {
 });
 
 describe("chipsFor", () => {
+  const grp = (id: number, bucket: "unassigned" | "feeds_nothing" | null = null) => ({ tag_group_id: id, bucket });
   const two = { answers: [ans(1, [5]), ans(2)] };
   it("is empty for fewer than two answers", () => {
-    expect(chipsFor({ answers: [] }, false)).toEqual([]);
-    expect(chipsFor({ answers: [ans(1)] }, true)).toEqual([]);
+    expect(chipsFor({ answers: [] }, grp(5))).toEqual([]);
+    expect(chipsFor({ answers: [ans(1)] }, grp(0, "unassigned"))).toEqual([]);
   });
-  it("returns every answer in a meta column", () => {
-    expect(chipsFor(two, false).map((a) => a.id)).toEqual([1, 2]);
+  it("real group column: only answers placed on that group", () => {
+    const p = { answers: [ans(1, [5]), ans(2, [6]), ans(3, [5, 6]), ans(4)] };
+    expect(chipsFor(p, grp(5)).map((a) => a.id)).toEqual([1, 3]);
+    expect(chipsFor(p, grp(6)).map((a) => a.id)).toEqual([2, 3]);
   });
-  it("returns only unassigned answers in the Unassigned column", () => {
-    expect(chipsFor(two, true).map((a) => a.id)).toEqual([2]);
+  it("real group column: zero chips when the answers are placed elsewhere", () => {
+    expect(chipsFor({ answers: [ans(1, [6]), ans(2)] }, grp(5))).toEqual([]);
   });
-  it("never shows an excluded answer in Unassigned", () => {
+  it("Unassigned column: only unassigned answers, never excluded or placed", () => {
     const p = { answers: [ans(1, [], true), ans(2), ans(3, [5])] };
-    expect(chipsFor(p, true).map((a) => a.id)).toEqual([2]);
+    expect(chipsFor(p, grp(0, "unassigned")).map((a) => a.id)).toEqual([2]);
+    expect(chipsFor(two, grp(0, "unassigned")).map((a) => a.id)).toEqual([2]);
+  });
+  it("Feeds Nothing column: only excluded answers", () => {
+    const p = { answers: [ans(1, [], true), ans(2), ans(3, [5]), ans(4, [], true)] };
+    expect(chipsFor(p, grp(-1, "feeds_nothing")).map((a) => a.id)).toEqual([1, 4]);
+  });
+});
+
+describe("chipDropAction", () => {
+  const target = (tagGroupId: number, groupCode: string | null, hasTarget = true, bucket: "unassigned" | "feeds_nothing" | null = null) => ({
+    tagGroupId,
+    groupCode,
+    hasTarget,
+    bucket,
+  });
+  it("same column is a no-op, whatever the placements", () => {
+    expect(chipDropAction({ placements: [] }, 5, target(5, "M"))).toEqual({ kind: "none" });
+    expect(chipDropAction({ placements: [6] }, 5, target(5, "M"))).toEqual({ kind: "none" });
+    expect(chipDropAction({ placements: [5, 6] }, 5, target(5, "M"))).toEqual({ kind: "none" });
+    expect(chipDropAction({ placements: [5] }, 0, target(0, null, false, "unassigned"))).toEqual({ kind: "none" });
+  });
+  it("places only on another group with a target", () => {
+    expect(chipDropAction({ placements: [6] }, 6, target(5, "M"))).toEqual({ kind: "place", groupCode: "M" });
+    expect(chipDropAction({ placements: [] }, 0, target(5, "M"))).toEqual({ kind: "place", groupCode: "M" });
+  });
+  it("drop on Unassigned clears only if it has placements", () => {
+    const u = target(0, null, false, "unassigned");
+    expect(chipDropAction({ placements: [5] }, 5, u)).toEqual({ kind: "clear" });
+    expect(chipDropAction({ placements: [] }, 5, u)).toEqual({ kind: "none" });
+  });
+  it("targetless group and Feeds Nothing are no-ops", () => {
+    expect(chipDropAction({ placements: [] }, 6, target(5, "G", false))).toEqual({ kind: "none" });
+    expect(chipDropAction({ placements: [] }, 6, target(-1, null, false, "feeds_nothing"))).toEqual({ kind: "none" });
+  });
+  it("already solely placed on the target is a no-op, but multi-placed is not", () => {
+    expect(chipDropAction({ placements: [5] }, 6, target(5, "M"))).toEqual({ kind: "none" });
+    expect(chipDropAction({ placements: [5, 7] }, 6, target(5, "M"))).toEqual({ kind: "place", groupCode: "M" });
   });
 });
 

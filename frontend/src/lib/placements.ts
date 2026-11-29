@@ -9,11 +9,35 @@ export function answerState(a: Pick<PuzzleAnswer, "placements" | "no_meta">): An
   return a.no_meta ? "excluded" : "unassigned";
 }
 
-/** The answers to render as chips on a card: none for a one-answer puzzle;
- *  in the Unassigned column only the ones that are actually unassigned. */
-export function chipsFor(p: { answers: PuzzleAnswer[] }, inUnassignedColumn: boolean): PuzzleAnswer[] {
+/** The answers to render as chips on a card in column `g`: none for a
+ *  one-answer puzzle; otherwise only those that belong in that column — placed
+ *  on its group, unassigned (Unassigned column), or excluded (Feeds Nothing).
+ *  May be empty for a multi-answer puzzle whose answers sit in other columns. */
+export function chipsFor(
+  p: { answers: PuzzleAnswer[] },
+  g: { tag_group_id: number; bucket?: BoardBucket },
+): PuzzleAnswer[] {
   if (p.answers.length < 2) return [];
-  return inUnassignedColumn ? p.answers.filter((a) => answerState(a) === "unassigned") : p.answers;
+  if (g.bucket === "feeds_nothing" || g.tag_group_id === -1) return p.answers.filter((a) => answerState(a) === "excluded");
+  return p.answers.filter((a) => answerIsHome(a, g));
+}
+
+export type ChipDropAction = { kind: "none" } | { kind: "place"; groupCode: string } | { kind: "clear" };
+
+/** What dropping an answer chip on a column should do. A drop on the column the
+ *  chip was picked up from is always a no-op (an accidental nudge must not
+ *  re-place it). */
+export function chipDropAction(
+  chip: { placements: number[] },
+  sourceColumnId: number,
+  target: { tagGroupId: number; groupCode: string | null; hasTarget: boolean; bucket?: BoardBucket },
+): ChipDropAction {
+  if (target.tagGroupId === sourceColumnId) return { kind: "none" };
+  if (target.bucket === "feeds_nothing") return { kind: "none" };
+  if (target.groupCode == null) return chip.placements.length > 0 ? { kind: "clear" } : { kind: "none" };
+  if (!target.hasTarget) return { kind: "none" };
+  if (chip.placements.length === 1 && chip.placements[0] === target.tagGroupId) return { kind: "none" };
+  return { kind: "place", groupCode: target.groupCode };
 }
 
 /** Codes of the groups an answer can be placed on: those with a metapuzzle
