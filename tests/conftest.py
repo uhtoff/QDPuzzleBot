@@ -8,6 +8,26 @@ from bot.store.hunt_data import HuntData
 from bot.store.puzzle_data import PuzzleData
 from bot.store.tag_group_data import TagGroupData
 
+
+@pytest.fixture(autouse=True)
+def _fresh_lock_registries():
+    """Empty the module-level asyncio lock registries before every test.
+
+    They live for the whole process, but every async test runs in a new event
+    loop, and an asyncio.Lock binds to the loop in which it first has a waiter.
+    A test that contended a key (a hunt, puzzle or group id) left that lock bound
+    to its own, finished loop, so a later test contending the same key failed
+    with "is bound to a different event loop" -- seen in CI on
+    test_hunt_create_lock.py, where an earlier test in a fresh MySQL database
+    happened to use hunt 5. In the bot there is one loop, so this is test-only.
+    """
+    from bot.core import locks, team_invites
+
+    for registry in (locks._PUZZLE_LOCKS, locks._ROLLUP_LOCKS, locks._HUNT_CREATE_LOCKS,
+                     locks._GROUP_LOCKS, locks._HUNT_SHEET_LOCKS,
+                     team_invites._delivery_locks):
+        registry.clear()
+
 _LIVE_HUNT_ID = None
 
 # --- test-database guard ---------------------------------------------------
