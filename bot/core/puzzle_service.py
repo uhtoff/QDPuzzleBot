@@ -1818,6 +1818,10 @@ class PuzzleService:
         type changes in the same action, and on a bare-Group promote. Unless
         *old_target* is "delete", nothing is deleted or renamed: no puzzle, no
         sheet, no channel; the general chat stays with its history either way.
+        Channels may MOVE (best-effort, after the DB steps): the new target's
+        into the group's categories when it sits outside them, and on "remove"
+        the old target's out of them (to another group of its, else the hunt's
+        general category).
 
         Takes no locks: the caller holds run_group_locked (as for
         convert_tag_group_type). "delete" runs delete_puzzle, which, like the
@@ -1949,7 +1953,19 @@ class PuzzleService:
                 outcome = "failed"
             deletion = _old_target_deletion(old.name, outcome)
 
-        # 9. Tidy the primary category so the new target is pinned on top and
+        # 9. Channel placement, best-effort (every DB step has run). "remove":
+        # the old target left the group, so its channel leaves the group's
+        # categories the way delete_round relocates a kept puzzle (to another
+        # group it is tagged to, else the hunt's general category). The new
+        # target's channel moves INTO the group if it sits outside it, through
+        # the same move_channel_to_owner seam !feeds_only uses (split- and
+        # solved-aware). A channel-home group has no category of its own (step 6
+        # already re-homed it), so nothing moves in.
+        if guild is not None:
+            await self._place_make_target_channels(
+                guild, hunt, tag_group, puzzle, old if old_target == "remove" else None)
+
+        # 10. Tidy the primary category so the new target is pinned on top and
         # the old one drops among the puzzles. Best-effort; a split round's
         # categories have no divider and are left alone by tidy_category.
         if guild is not None:
@@ -1966,7 +1982,7 @@ class PuzzleService:
                 logger.warning("make_group_target: could not tidy group %s's category",
                                tag_group.id, exc_info=True)
 
-        # 10. Everything durable is saved; now surface the Sheets failure. A raw
+        # 11. Everything durable is saved; now surface the Sheets failure. A raw
         # Sheets error becomes a SheetRefreshError ("saved, stale sheet"), so
         # @pushes_board still pushes the committed change and the edges need
         # only the one handler. A failed promote of the new target's tab is
@@ -1990,6 +2006,44 @@ class PuzzleService:
             sheet_error.old_target_deletion = deletion
             raise sheet_error
         return tag_group, summary, deletion
+
+    async def _place_make_target_channels(self, guild, hunt, tag_group, puzzle, removed):
+        """make_group_target's channel moves (step 9): *removed* (the old
+        target dropped from the group, or None) out of the group's categories,
+        then *puzzle* (the new target) into the group's. Best-effort: a failure
+        is logged and never fails the committed change."""
+        try:
+            owned = {tag_group.category_id} if tag_group.category_id else set()
+            owned |= {row.category_id for row in TagGroupCategoryDb.get_for_group(tag_group.id)}
+        except Exception:  # noqa: BLE001
+            logger.warning("make_group_target: could not read group %s's categories",
+                           tag_group.id, exc_info=True)
+            return
+        if removed is not None and removed.channel_id:
+            try:
+                channel = guild.get_channel(removed.channel_id)
+                if channel is not None and channel.category_id in owned:
+                    if not await self._relocate_kept_puzzle(
+                            guild, hunt, tag_group, removed, channel, owned):
+                        logger.warning("make_group_target: could not move removed old "
+                                       "target %s out of group %s", removed.id, tag_group.id)
+            except Exception:  # noqa: BLE001
+                logger.warning("make_group_target: could not move removed old target %s",
+                               removed.id, exc_info=True)
+        if not puzzle.channel_id:
+            return
+        try:
+            if category_layout.primary_category(guild, tag_group) is None:
+                return   # a channel-home group: no category of its own
+            channel = guild.get_channel(puzzle.channel_id)
+            if channel is not None and channel.category_id not in owned:
+                if not await category_layout.move_channel_to_owner(
+                        guild, tag_group, TagGroupCategoryDb, channel, puzzle.solved):
+                    logger.warning("make_group_target: could not move new target %s into "
+                                   "group %s", puzzle.id, tag_group.id)
+        except Exception:  # noqa: BLE001
+            logger.warning("make_group_target: could not move new target %s", puzzle.id,
+                           exc_info=True)
 
     async def _attach_target(self, hunt, tag_group, puzzle, new_type, *,
                              re_edge: bool = True) -> str:

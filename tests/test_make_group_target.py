@@ -67,7 +67,8 @@ def _group(type_="Capstone", target_puzzle_id=OLD_ID):
 
 
 async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
-               solved_by_channel=None, commit_log=None, **kwargs):
+               solved_by_channel=None, commit_log=None, channels=None, extra_groups=None,
+               owned_rows=(), primary=True, **kwargs):
     """Drive make_group_target with the DBs patched. *other_targets* maps a
     puzzle id to the group it is the target of (for target_elsewhere). Returns
     a dict of the patched mocks plus recorded commits."""
@@ -78,7 +79,10 @@ async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
     chat = MagicMock(); chat.id = 321
     group_commits = []  # (target_puzzle_id, type) at each group commit
     puzzles = {p.id: p for p in (puzzle, old) if p is not None}
-    targets = {GROUP_ID: group}
+    targets = {GROUP_ID: group, **(extra_groups or {})}
+    if channels is not None:
+        # {channel_id: channel}: what guild.get_channel finds.
+        guild.get_channel.side_effect = lambda cid: channels.get(cid)
     owners = dict(other_targets or {})
     if group.target_puzzle_id:
         owners[group.target_puzzle_id] = group
@@ -91,7 +95,11 @@ async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
          patch("bot.core.puzzle_service.HuntJsonDb") as mhdb, \
-         patch("bot.core.puzzle_service.category_layout") as mcl:
+         patch("bot.core.puzzle_service.category_layout") as mcl, \
+         patch("bot.core.puzzle_service.TagGroupCategoryDb") as mtgc, \
+         patch("bot.core.puzzle_service.HuntCategoryDb") as mhc:
+        mtgc.get_for_group.return_value = [MagicMock(category_id=cid) for cid in owned_rows]
+        mcl.move_channel_to_owner = AsyncMock(return_value=True)
         mpdb.commit.side_effect = lambda p: None
         mpdb.get_by_attr.side_effect = lambda **kw: puzzles.get(kw.get("id"))
         mpdb.get_children.return_value = []
@@ -107,7 +115,7 @@ async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
         mrdb.commit.side_effect = _group_commit
         mrdb.get_by_attr.side_effect = tag_group_by_attr
         mhdb.get_by_attr.return_value = hunt
-        mcl.primary_category.return_value = category
+        mcl.primary_category.return_value = category if primary else None
         mcl.group_chat_channel.return_value = chat
         mcl.tidy_category = AsyncMock(return_value=1)
         result = None
@@ -118,6 +126,7 @@ async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
                 await svc.make_group_target(guild, hunt, group, puzzle, **kwargs)
             result = excinfo
     return {"result": result, "hunt": hunt, "mpdb": mpdb, "mrdb": mrdb, "mcl": mcl, "guild": guild,
+            "mtgc": mtgc, "mhc": mhc,
             "category": category, "chat": chat, "group_commits": group_commits}
 
 
@@ -723,3 +732,116 @@ class TestCheckGroupTarget:
         r = await _run(svc, _group(), _new_member(), _old_target(), raises=RuntimeError)
         assert str(r["result"].value) == "is_mini"
         _assert_nothing_changed(svc, r)
+
+
+def _channel(cid, category_id):
+    ch = MagicMock()
+    ch.id = cid
+    ch.category_id = category_id
+    return ch
+
+
+HOME = 900      # the group's primary category (make_round's category_id is set below)
+SOLVED = 901    # one of its join-table categories
+ELSEWHERE = 950
+
+
+class TestChannelPlacement:
+    """2026-11-29 feedback: "remove" moves the old target's channel out of the
+    group's categories (as delete_round relocates kept puzzles), and the new
+    target's channel moves INTO the group (as !feeds_only moves a feeder)."""
+
+    def _group(self, type_="Metapuzzle"):
+        g = _group(type_)
+        g.category_id = HOME
+        return g
+
+    @pytest.mark.asyncio
+    async def test_remove_rehomes_old_targets_channel_to_its_other_group(self):
+        svc = _service()
+        group = self._group()
+        other = make_round(id=9, name="Beta", target_puzzle_id=0)
+        other.category_id = 960
+        old, new = _old_target(), _new_member("feeds")
+        old_ch, new_ch = _channel(555, SOLVED), _channel(444, HOME)
+        r = await _run(svc, group, new, old, old_target="remove", owned_rows=(SOLVED,),
+                       channels={555: old_ch, 444: new_ch}, extra_groups={9: other})
+        calls = r["mcl"].move_channel_to_owner.await_args_list
+        assert [c.args for c in calls] == [(r["guild"], other, r["mtgc"], old_ch, False)]
+
+    @pytest.mark.asyncio
+    async def test_remove_falls_back_to_the_hunt_general_category(self):
+        svc = _service()
+        group = self._group()
+        old, new = _old_target(), _new_member("feeds")
+        old.solved = True
+        old_ch, new_ch = _channel(555, HOME), _channel(444, HOME)
+        r = await _run(svc, group, new, old, old_target="remove",
+                       channels={555: old_ch, 444: new_ch})
+        calls = r["mcl"].move_channel_to_owner.await_args_list
+        assert [c.args for c in calls] == [(r["guild"], r["hunt"], r["mhc"], old_ch, True)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("old_target", ["keep", "remove"])
+    async def test_old_channel_outside_the_group_or_kept_is_not_moved(self, old_target):
+        svc = _service()
+        group = self._group()
+        old, new = _old_target(), _new_member("feeds")
+        old_cat = ELSEWHERE if old_target == "remove" else HOME
+        r = await _run(svc, group, new, old, old_target=old_target,
+                       channels={555: _channel(555, old_cat), 444: _channel(444, HOME)})
+        r["mcl"].move_channel_to_owner.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_relocation_failure_is_best_effort(self):
+        svc = _service()
+        group = self._group()
+        old, new = _old_target(), _new_member("feeds")
+        svc._relocate_kept_puzzle = AsyncMock(side_effect=RuntimeError("discord down"))
+        r = await _run(svc, group, new, old, old_target="remove",
+                       channels={555: _channel(555, HOME), 444: _channel(444, HOME)})
+        assert r["result"][0] is group and group.target_puzzle_id == NEW_ID
+        r["mcl"].tidy_category.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("solved", [False, True])
+    async def test_new_target_outside_the_group_moves_in(self, solved):
+        svc = _service()
+        group = self._group()
+        old, new = _old_target(), _new_member("feeds")
+        new.solved = solved
+        new_ch = _channel(444, ELSEWHERE)
+        r = await _run(svc, group, new, old, old_target="keep",
+                       channels={555: _channel(555, HOME), 444: new_ch})
+        calls = r["mcl"].move_channel_to_owner.await_args_list
+        assert [c.args for c in calls] == [(r["guild"], group, r["mtgc"], new_ch, solved)]
+
+    @pytest.mark.asyncio
+    async def test_promote_moves_the_new_target_in_too(self):
+        svc = _service()
+        group = _group("Group", 0)
+        group.category_id = HOME
+        new = _new_member("none")
+        new_ch = _channel(444, ELSEWHERE)
+        r = await _run(svc, group, new, None, new_type="Metapuzzle", channels={444: new_ch})
+        calls = r["mcl"].move_channel_to_owner.await_args_list
+        assert [c.args for c in calls] == [(r["guild"], group, r["mtgc"], new_ch, False)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("cat", [HOME, SOLVED])
+    async def test_new_target_already_inside_is_not_moved(self, cat):
+        svc = _service()
+        group = self._group()
+        r = await _run(svc, group, _new_member("feeds"), _old_target(), old_target="keep",
+                       owned_rows=(SOLVED,),
+                       channels={555: _channel(555, HOME), 444: _channel(444, cat)})
+        r["mcl"].move_channel_to_owner.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_channel_home_group_does_not_move_the_new_target(self):
+        svc = _service()
+        group = self._group()
+        r = await _run(svc, group, _new_member("feeds"), _old_target(), old_target="keep",
+                       primary=False,
+                       channels={555: _channel(555, HOME), 444: _channel(444, ELSEWHERE)})
+        r["mcl"].move_channel_to_owner.assert_not_awaited()
