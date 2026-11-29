@@ -768,7 +768,8 @@ async def get_all_tag_groups(hunt_id):
     can surface bare groups — ones with no tagged puzzles yet — as drop targets."""
     rows = await fetch_all(
         "SELECT tg.id, tg.name, tg.group_code, tg.type, tg.target_puzzle_id, "
-        "tg.category_id, tp.channel_id AS target_channel_id "
+        "tg.category_id, tg.expected_feeding_answers, "
+        "tg.expected_feeding_answers_confirmed, tp.channel_id AS target_channel_id "
         "FROM tag_group tg LEFT JOIN puzzles tp ON tp.id = tg.target_puzzle_id "
         "WHERE tg.hunt_id = %s ORDER BY tg.id ASC",
         (hunt_id,),
@@ -779,6 +780,9 @@ async def get_all_tag_groups(hunt_id):
             "type": r["type"], "target_puzzle_id": r["target_puzzle_id"],
             "own_category": has_own_category(
                 r["target_puzzle_id"], r.get("category_id"), r.get("target_channel_id")),
+            "expected_feeding_answers": r.get("expected_feeding_answers"),
+            "expected_feeding_answers_confirmed": bool(
+                r.get("expected_feeding_answers_confirmed", True)),
         }
         for r in rows
     ]
@@ -855,6 +859,10 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
                 "group_type": group_info.get(tag_group_id, {}).get("type"),
                 "target_puzzle_id": group_info.get(tag_group_id, {}).get("target_puzzle_id") or 0,
                 "own_category": bool(group_info.get(tag_group_id, {}).get("own_category")),
+                "expected_feeding_answers": group_info.get(
+                    tag_group_id, {}).get("expected_feeding_answers"),
+                "expected_feeding_answers_confirmed": bool(group_info.get(
+                    tag_group_id, {}).get("expected_feeding_answers_confirmed", True)),
             }
             order.append(tag_group_id)
         return groups[tag_group_id]

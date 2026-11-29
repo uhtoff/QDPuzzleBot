@@ -2202,6 +2202,47 @@ async def rename_tag_group(tag_group_id):
     return jsonify({"ok": True})
 
 
+@actions_bp.route("/tag_groups/<int:tag_group_id>/expected_feeding_answers", methods=["POST"])
+@login_required
+async def set_expected_feeding_answers(tag_group_id):
+    """Set how many answers a metapuzzle expects to be fed (mirrors !feeders N).
+
+    Body: {"count": 1..50 | null, "guess": bool}. count=null clears it
+    (unknown); guess=true records a non-null count as a guess ("?"). Open to
+    any hunt member — matching is a whole-team job."""
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(
+        _visible_hunt_for_tag_group(tag_group_id))
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    body = await request.get_json(silent=True) or {}
+    count = body.get("count")
+    if count is not None and (
+            isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 50):
+        return jsonify({"error": "bad_count"}), 400
+    guess = bool(body.get("guess")) and count is not None
+
+    from bot.store import TagGroupJsonDb
+
+    tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+    if tag_group is None:
+        return jsonify({"error": "round_not_found"}), 404
+
+    try:
+        await cog.service.set_expected_feeding_answers(
+            hunt_obj, tag_group, count, confirmed=not guess,
+            by=_display_name(current_user() or {}))
+    except ValueError:
+        return jsonify({"error": "not_a_metapuzzle"}), 400
+    except (discord.RateLimited, discord.HTTPException) as exc:
+        return _discord_error_response(exc)
+
+    await _audit("expected_feeding_answers", hunt_uid=ctx["hunt"]["uid"],
+                 detail=f"tag_group_id={tag_group_id} count={count}{'?' if guess else ''}")
+    return jsonify({"ok": True})
+
+
 @actions_bp.route("/tag_groups/<int:tag_group_id>/change-type", methods=["POST"])
 @login_required
 async def change_group_type(tag_group_id):

@@ -561,3 +561,30 @@ class TestBuildBoardFeedsNothingIsAnswerLevel:
         p["answers"] = [_bb_ans(1), _bb_ans(2)]
         p["no_meta"] = False
         assert self._fn_ids(build_board([p])) == []
+
+
+def test_group_carries_expected_feeding_answers():
+    all_groups = [{"id": 5, "name": "Alpha", "group_code": "AL", "type": "Metapuzzle",
+                   "target_puzzle_id": 50, "own_category": True,
+                   "expected_feeding_answers": 6,
+                   "expected_feeding_answers_confirmed": False}]
+    r = make_round_ref(id=5, name="Alpha", group_code="AL")
+    p = make_puzzle_row(id=1, name="P", rounds=[r])
+    plain = make_puzzle_row(id=2, name="Q")
+    board = build_board([p, plain], all_groups=all_groups)
+    alpha = next(g for g in board if g["tag_group_id"] == 5)
+    assert alpha["expected_feeding_answers"] == 6
+    assert alpha["expected_feeding_answers_confirmed"] is False
+    bucket = next(g for g in board if g["tag_group_id"] == 0)
+    assert bucket["expected_feeding_answers"] is None
+    assert bucket["expected_feeding_answers_confirmed"] is True
+
+
+def test_untagged_puzzle_with_its_only_answer_excluded_is_in_feeds_nothing():
+    p = make_puzzle_row(id=8, name="P8")
+    p["answers"] = [_bb_ans(1, no_meta=True)]
+    p["no_meta"] = False
+    board = build_board([p])
+    fn = next((g for g in board if g["tag_group_id"] == -1), None)
+    assert fn is not None and [x["id"] for x in fn["puzzles"]] == [8]
+    assert 8 not in _bb_unassigned_ids([p])

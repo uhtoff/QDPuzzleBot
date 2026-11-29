@@ -1,0 +1,97 @@
+"""Web API for expected feeding answers on a metapuzzle (mirrors !feeders N)."""
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from tests.conftest import make_web_app, start_patches, stop_patches
+
+URL = "/api/tag_groups/7/expected_feeding_answers"
+
+
+def _ctx():
+    return {"hunt": {"id": 10, "uid": "U1", "archived": False}, "guild_snowflake": "123"}
+
+
+@pytest.fixture
+def web():
+    cog = MagicMock()
+    cog.service.set_expected_feeding_answers = AsyncMock()
+    app = make_web_app("actions", cog=cog)
+    hdb = MagicMock()
+    hdb.get_by_attr.return_value = SimpleNamespace(id=10, uid="U1")
+    group = SimpleNamespace(id=7, hunt_id=10)
+    gdb = MagicMock()
+    gdb.get_by_attr.side_effect = lambda **kw: group if kw.get("id") == 7 else None
+    audit = AsyncMock()
+    patches = [
+        patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+        patch("bot.web.actions._visible_hunt_for_tag_group",
+              AsyncMock(return_value=(_ctx(), None))),
+        patch("bot.web.actions._audit", audit),
+        patch("bot.store.HuntJsonDb", hdb),
+        patch("bot.store.TagGroupJsonDb", gdb),
+    ]
+    start_patches(patches)
+    try:
+        yield SimpleNamespace(client=app.test_client(), cog=cog, audit=audit, group=group)
+    finally:
+        stop_patches(patches)
+
+
+async def _post(web, body, url=URL):
+    resp = await web.client.post(url, json=body)
+    return resp.status_code, await resp.get_json()
+
+
+def _call(web):
+    c = web.cog.service.set_expected_feeding_answers.await_args
+    return c.args[1], c.args[2], c.kwargs["confirmed"]
+
+
+@pytest.mark.asyncio
+async def test_sets_confirmed_count(web):
+    status, body = await _post(web, {"count": 6})
+    assert (status, body) == (200, {"ok": True})
+    assert _call(web) == (web.group, 6, True)
+    assert web.audit.await_args.args[0] == "expected_feeding_answers"
+    assert "count=6" in web.audit.await_args.kwargs["detail"]
+    assert "?" not in web.audit.await_args.kwargs["detail"]
+
+
+@pytest.mark.asyncio
+async def test_guess_is_unconfirmed(web):
+    status, _ = await _post(web, {"count": 4, "guess": True})
+    assert status == 200
+    assert _call(web) == (web.group, 4, False)
+    assert web.audit.await_args.kwargs["detail"].endswith("count=4?")
+
+
+@pytest.mark.asyncio
+async def test_null_count_clears_even_with_guess(web):
+    for body in ({"count": None}, {"count": None, "guess": True}):
+        web.cog.service.set_expected_feeding_answers.reset_mock()
+        status, _ = await _post(web, body)
+        assert status == 200
+        assert _call(web) == (web.group, None, True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [True, 0, 51, "6", 2.5])
+async def test_bad_count_rejected(web, count):
+    status, body = await _post(web, {"count": count})
+    assert (status, body) == (400, {"error": "bad_count"})
+    web.cog.service.set_expected_feeding_answers.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unknown_group_404(web):
+    status, body = await _post(web, {"count": 3}, url="/api/tag_groups/99/expected_feeding_answers")
+    assert (status, body) == (404, {"error": "round_not_found"})
+
+
+@pytest.mark.asyncio
+async def test_non_metapuzzle_is_400(web):
+    web.cog.service.set_expected_feeding_answers.side_effect = ValueError("nope")
+    status, body = await _post(web, {"count": 3})
+    assert (status, body) == (400, {"error": "not_a_metapuzzle"})

@@ -102,6 +102,8 @@ UNGATED_BY_DECISION = [
     ("POST", "/puzzles/<int:puzzle_id>/unsolve"),
     # Answer writes are solving: open to any hunt member like /solve and /unsolve.
     ("POST", "/puzzles/<int:puzzle_id>/answers/expected"),
+    # Matching is a whole-team job, like !feeders (anyone).
+    ("POST", "/tag_groups/<int:tag_group_id>/expected_feeding_answers"),
     ("PATCH", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>"),
     ("DELETE", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>"),
     # Placement is Tag-area, open like retag (/puzzles/<id>/meta).
