@@ -352,6 +352,8 @@ class PuzzleService:
         # Deferred rename state (moved from Puzzles cog; see Phase 6).
         self._pending_renames: dict[int, str] = {}
         self._rename_tasks: set = set()
+        # Per-hunt coalescing state for refresh_matching_tab_safe.
+        self._matching_refresh: dict = {}
 
     async def safe_rename(self, channel, name, ctx=None):
         """Rename a Discord channel without waiting out its rename limit.
@@ -1922,6 +1924,7 @@ class PuzzleService:
         await self._refresh_host_target_glyphs(
             guild, hunt, [gid for gid in host_group_ids if gid != tag_group.id])
 
+        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return tag_group, summary
 
     async def _refresh_host_target_glyphs(self, guild, hunt, group_ids):
@@ -2037,6 +2040,7 @@ class PuzzleService:
             await self.notifier.refresh_info(guild, hunt, puzzle)
 
         summary = await self._attach_target(hunt, tag_group, puzzle, new_type)
+        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return tag_group, summary
 
     def check_group_target(self, tag_group, puzzle, *, new_type=None, old_target="keep"):
@@ -2620,6 +2624,9 @@ class PuzzleService:
                                      puzzle.parent_puzzle_id)
 
         await self._refresh_minis_header_links(hunt, puzzle)
+        # A solved/unsolved target changes its Meta Matching row.
+        if puzzle.is_target:
+            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return failed_group_ids, failed_puzzle_ids
 
     async def _leave_solved(self, guild, hunt, puzzle, after_commit=None):
@@ -2719,6 +2726,8 @@ class PuzzleService:
                 round_.solve_time = None
                 round_.status = "active"
                 TagGroupJsonDb.commit(round_)
+        if puzzle.is_target:
+            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return failed_group_ids, failed_puzzle_ids
 
     @pushes_board()
@@ -2759,7 +2768,6 @@ class PuzzleService:
                                         answer=added, targets=targets)
 
         failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
-
 
         if failed_group_ids or failed_puzzle_ids:
             raise SheetRefreshError(failed_group_ids=failed_group_ids, failed_puzzle_ids=failed_puzzle_ids)
@@ -3444,6 +3452,7 @@ class PuzzleService:
         group.expected_feeding_answers_confirmed = confirmed
         logger.info("expected feeding answers for group %s set to %s (confirmed=%s) by %s",
                     group.id, count, confirmed, by)
+        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
 
     @pushes_board()
     async def remove_answer(self, guild, hunt, puzzle, answer_id: int):
@@ -4001,6 +4010,7 @@ class PuzzleService:
 
         tag_group.name = name
         TagGroupJsonDb.commit(tag_group)
+        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
 
     def get_minis(self, minimeta_id):
         """Return ordered list of mini-puzzle PuzzleData for a minimeta."""
@@ -4580,6 +4590,7 @@ class PuzzleService:
                         guild, hunt, tag_group=new_round,
                         puzzle=None, channel=group_text_channel,
                     )
+                asyncio.create_task(self.refresh_matching_tab_safe(hunt))
                 return new_round, None
 
             # Create the meta puzzle for this round (skip for Metaless variants).
@@ -4593,6 +4604,7 @@ class PuzzleService:
 
             TagGroupJsonDb.commit(new_round)
 
+            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
             return new_round, puzzle
         except Exception:
             # Roll back so partial create leaves neither a meta-less round row
@@ -5053,21 +5065,31 @@ class PuzzleService:
             )
 
     async def refresh_matching_tab_safe(self, hunt, show_round=False):
-        """Fire-and-forget wrapper for the background reconcile.
+        """Fire-and-forget, coalesced wrapper for the background reconcile.
 
-        Never raises and logs any failure (with hunt id) to discord.log, so a
-        broken background sync is visible there instead of surfacing only as a
-        stray asyncio "Task exception was never retrieved" trace. Use this for
-        every asyncio.create_task(...) trigger; the awaited !rebuild path calls
-        refresh_matching_tab directly so it can report to the channel.
+        Never raises; failures are logged (with hunt id) to discord.log. While a
+        refresh runs for a hunt, further requests only set a "queued" flag, so a
+        burst collapses into at most one trailing re-run (which reloads the hunt,
+        as the caller's object may be stale). `show_round` is accepted and ignored.
+        Use this for every asyncio.create_task(...) trigger; the awaited !rebuild
+        path calls refresh_matching_tab directly so it can report to the channel.
         """
+        st = self._matching_refresh.setdefault(hunt.id, {"running": False, "queued": False})
+        if st["running"]:
+            st["queued"] = True
+            return
+        st["running"] = True
         try:
-            await self.refresh_matching_tab(hunt, show_round=show_round)
-        except Exception:
-            logger.exception(
-                "background refresh_matching_tab failed for hunt %s",
-                getattr(hunt, "id", "?"),
-            )
+            while True:
+                st["queued"] = False
+                try:
+                    await self.refresh_matching_tab(HuntJsonDb.get_by_attr(id=hunt.id) or hunt)
+                except Exception:
+                    logger.exception("background refresh_matching_tab failed for hunt %s", hunt.id)
+                if not st["queued"]:
+                    break
+        finally:
+            st["running"] = False
 
     # -- Hunt create / delete ------------------------------------------
 
