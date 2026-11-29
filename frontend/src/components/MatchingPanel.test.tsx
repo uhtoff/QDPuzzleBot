@@ -41,4 +41,18 @@ describe("MatchingPanel (static markup on the spec fixture)", () => {
     expect(text).toContain("Unsolved puzzles (1)");
     expect(text).not.toContain("KIWI");
   });
+
+  it("phone layout shows the two tabs", () => {
+    const t = textOf(
+      renderToStaticMarkup(
+        <QueryClientProvider client={new QueryClient()}>
+          <MantineProvider>
+            <MatchingPanel detail={detail} uid="h1" layout="phone" />
+          </MantineProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    expect(t).toMatch(/Answers · \d+/);
+    expect(t).toContain("Metas · need 6");
+  });
 });

@@ -14,15 +14,18 @@ import {
   ActionIcon,
   Badge,
   Box,
+  Button,
   Card,
   Group,
   Loader,
   Menu,
   Paper,
   ScrollArea,
+  SegmentedControl,
   Stack,
   Text,
   TextInput,
+  Transition,
 } from "@mantine/core";
 import { IconCheck, IconDotsVertical, IconX } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
@@ -55,6 +58,9 @@ import { groupTarget } from "../lib/groupTarget";
 import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
+import { MatchingPanel } from "./MatchingPanel";
+import { huntTotals, panelPuzzles } from "../lib/matching";
+import { loadMatchingOpen, saveMatchingOpen } from "../lib/matchingOpen";
 import { AnswerChip, type AnswerOps } from "./AnswerChip";
 import { ConfirmModal } from "./ConfirmModal";
 import { getKind, kindAccentVar } from "./MetaBadge";
@@ -761,7 +767,7 @@ function BoardHorizontalScrollbar({
   );
 }
 
-export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: HuntDetail; uid: string }) {
+export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false }: { detail: HuntDetail; uid: string; isNarrow?: boolean }) {
   const renameGroup = useRenameGroup(uid);
   const retag = useRetagPuzzle(uid);
   const placeAnswer = usePlaceAnswer(uid);
@@ -778,6 +784,17 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   const deleteRoundMut = useDeleteRound(uid);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const [active, setActive] = useState<Puzzle | null>(null);
+  // Matching panel: a remembered slide-out on desktop; on a phone a Matching | Board switch.
+  const [matchingOpen, setMatchingOpen] = useState(loadMatchingOpen);
+  const [narrowTab, setNarrowTab] = useState<"matching" | "board">("matching");
+  const toggleMatching = () => {
+    const next = !matchingOpen;
+    setMatchingOpen(next);
+    saveMatchingOpen(next);
+  };
+  const totals = useMemo(() => huntTotals(detail.board, panelPuzzles(detail.board)), [detail.board]);
+  const slideOutOpen = !isNarrow && matchingOpen;
+  const narrowMatching = isNarrow && narrowTab === "matching";
   // Single lifted Add/Move picker shared across all cards on the board.
   // answerId set = the picker acts on one answer's placement, not the puzzle's tags.
   const [pickerTarget, setPickerTarget] = useState<{ puzzleId: number; mode: "add" | "move"; answerId?: number } | null>(null);
@@ -837,8 +854,9 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
     let nothing = detail.board.filter((g) => g.bucket === "feeds_nothing");
     const real = detail.board.filter((g) => g.bucket == null);
     if (nothing.length === 0 && active != null) nothing = [FEEDS_NOTHING_EMPTY];
-    return [...unassigned, ...nothing, ...real];
-  }, [detail.board, active]);
+    // With the Matching panel open beside the board, those two buckets live in the panel.
+    return slideOutOpen ? real : [...unassigned, ...nothing, ...real];
+  }, [detail.board, active, slideOutOpen]);
 
   const metas: MetaOption[] = useMemo(
     () =>
@@ -1289,6 +1307,28 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
 
   return (
     <Box>
+      {isNarrow ? (
+        <SegmentedControl
+          mb="xs"
+          value={narrowTab}
+          onChange={(v) => setNarrowTab(v as "matching" | "board")}
+          data={[{ value: "matching", label: "Matching" }, { value: "board", label: "Board" }]}
+        />
+      ) : (
+        <Button variant="default" size="xs" mb="xs" onClick={toggleMatching} aria-expanded={matchingOpen}>
+          {`Matching ${matchingOpen ? "◂" : "▸"} ${totals.unassigned} unassigned · ${totals.stillNeeded} needed`}
+        </Button>
+      )}
+      {narrowMatching && <MatchingPanel detail={detail} uid={uid} layout="phone" />}
+      <Box style={{ display: narrowMatching ? "none" : "flex", alignItems: "flex-start", gap: 12 }}>
+        <Transition mounted={slideOutOpen} transition="slide-right" duration={150}>
+          {(styles) => (
+            <Box style={{ ...styles, width: 640, flexShrink: 0, border: "1px solid var(--mantine-color-gray-3)", borderRadius: 4 }}>
+              <MatchingPanel detail={detail} uid={uid} layout="desktop" />
+            </Box>
+          )}
+        </Transition>
+        <Box style={{ flex: 1, minWidth: 0 }}>
       <Text size="sm" c="dimmed" mb="xs">
         Drag a puzzle onto a group to reassign it (moves its Discord channel too if it is a meta), or onto Unassigned Feeders to
         remove it from all groups. Use the ⋮ menu on a card to add it to an additional group, move it without dragging, or remove it from just one.
@@ -1346,6 +1386,8 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
           ) : null}
         </DragOverlay>
       </DndContext>
+        </Box>
+      </Box>
 
       <Lingering value={pickerState && pickerState.items.length > 0 ? pickerState : null}>
         {(picker, opened) => (

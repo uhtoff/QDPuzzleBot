@@ -1,4 +1,4 @@
-import { ActionIcon, Badge, Button, Chip, Group, Loader, Menu, ScrollArea, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Badge, Button, Chip, Drawer, Group, Loader, Menu, ScrollArea, SegmentedControl, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -58,15 +58,19 @@ function parseExpected(text: string): { count: number | null; guess: boolean } |
   return { count: parseInt(t, 10), guess: t.endsWith("?") };
 }
 
+/** Pane height: the viewport less the page chrome above the panel, never under 360px. */
+const PANE_H = "max(360px, calc(100vh - 300px))";
+const LONG_PRESS_MS = 500;
+
 const rowBg = (kind: "sel" | "target" | null) =>
   kind === "sel" ? "var(--mantine-color-blue-1)" : kind === "target" ? "var(--mantine-color-green-0)" : undefined;
 
-export function MatchingPanel({ detail, uid }: {
+export function MatchingPanel({ detail, uid, layout }: {
   detail: HuntDetail;
   uid: string;
   layout: "desktop" | "phone";
-  onPick?: (puzzleId: number) => void;
 }) {
+  const phone = layout === "phone";
   const board = detail.board;
   const qc = useQueryClient();
   const setExpected = useSetExpectedFeedingAnswers(uid);
@@ -93,6 +97,11 @@ export function MatchingPanel({ detail, uid }: {
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
   const [pick, setPick] = useState<MatchRow | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
+  const [tab, setTab] = useState<"answers" | "metas">("answers");
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressed = useRef(false);
 
   const serverPuzzles = useMemo(() => panelPuzzles(board), [board]);
   const display = useMemo(() => applyPending(serverPuzzles, board, ops), [serverPuzzles, board, ops]);
@@ -112,7 +121,7 @@ export function MatchingPanel({ detail, uid }: {
     setSel((prev) => reconcileSelection(prev, keys, ids));
   }, [allRows, metas]);
 
-  const apply = (tap: Tap): { ops: PendingOp[] } => {
+  const apply = (tap: Tap): { sel: Selection; ops: PendingOp[] } => {
     const result = tapResult(sel, tap, display);
     setSel(result.sel);
     return result;
@@ -184,21 +193,42 @@ export function MatchingPanel({ detail, uid }: {
   const metaById = (id: number) => metas.find((g) => g.tag_group_id === id) ?? null;
 
   function tapRow(row: MatchRow) {
-    const { ops: newOps } = apply({ kind: "row", row });
+    if (longPressed.current) {
+      longPressed.current = false;
+      return;
+    }
+    const { ops: newOps, sel: next } = apply({ kind: "row", row });
     if (sel.kind === "fill") commit(row, newOps, fillMeta, fillMeta?.name ?? "");
+    else if (phone && next.kind === "row") setSheetOpen(true);
   }
 
   function tapMeta(g: BoardGroup) {
     const row = selectedRow;
-    const { ops: newOps } = apply({ kind: "meta", groupId: g.tag_group_id, groupCode: g.group_code ?? "" });
+    const { ops: newOps, sel: next } = apply({ kind: "meta", groupId: g.tag_group_id, groupCode: g.group_code ?? "" });
     if (row) commit(row, newOps, g, g.name);
+    setSheetOpen(false);
+    if (phone && !row && next.kind === "fill") setTab("answers");
   }
 
   function tapSpecial(target: Extract<OpTarget, { kind: "feedsNothing" | "unassign" }>) {
     const row = selectedRow;
     const { ops: newOps } = apply({ kind: "target", target });
     if (row) commit(row, newOps, null, target.kind === "feedsNothing" ? "Feeds nothing" : "Unassigned");
+    setSheetOpen(false);
   }
+
+  const cancelPress = () => {
+    if (pressTimer.current) clearTimeout(pressTimer.current);
+    pressTimer.current = null;
+  };
+  const startPress = (key: string) => {
+    cancelPress();
+    pressTimer.current = setTimeout(() => {
+      longPressed.current = true;
+      setMenuFor(key);
+    }, LONG_PRESS_MS);
+  };
+  useEffect(() => cancelPress, []);
 
   function alsoFeeds(row: MatchRow, g: BoardGroup) {
     const target: OpTarget = { kind: "meta", groupId: g.tag_group_id, groupCode: g.group_code ?? "" };
@@ -239,7 +269,11 @@ export function MatchingPanel({ detail, uid }: {
         data-testid={`row-${r.key}`}
         style={{ cursor: "pointer", background: rowBg(isSel ? "sel" : sel.kind === "fill" ? "target" : null) }}
         onClick={() => tapRow(r)}
-        onContextMenu={(e) => { e.preventDefault(); setPick(r); }}
+        onContextMenu={(e) => { e.preventDefault(); setMenuFor(r.key); }}
+        onTouchStart={() => startPress(r.key)}
+        onTouchMove={cancelPress}
+        onTouchEnd={cancelPress}
+        onTouchCancel={cancelPress}
       >
         <Table.Td>
           <Group gap={6} wrap="nowrap">
@@ -257,12 +291,12 @@ export function MatchingPanel({ detail, uid }: {
         </Table.Td>
         <Table.Td ta="right">{r.length ?? ""}</Table.Td>
         <Table.Td w={32} onClick={(e) => e.stopPropagation()}>
-          <Menu position="bottom-end" withinPortal>
+          <Menu position="bottom-end" withinPortal opened={menuFor === r.key} onChange={(o) => setMenuFor(o ? r.key : null)}>
             <Menu.Target>
               <ActionIcon variant="subtle" color="gray" size="sm" aria-label={`Actions for ${labelOf(r)}`}>⋯</ActionIcon>
             </Menu.Target>
             <Menu.Dropdown>
-              <Menu.Item onClick={() => setPick(r)}>Also feeds…</Menu.Item>
+              <Menu.Item onClick={() => { setMenuFor(null); setPick(r); }}>Also feeds…</Menu.Item>
             </Menu.Dropdown>
           </Menu>
         </Table.Td>
@@ -294,7 +328,7 @@ export function MatchingPanel({ detail, uid }: {
         <TextInput size="xs" placeholder="Find a puzzle or answer" value={find} onChange={(e) => setFind(e.currentTarget.value)} />
         {filterChips}
       </Stack>
-      <ScrollArea h={520}>
+      <ScrollArea h={PANE_H}>
         <Table highlightOnHover stickyHeader verticalSpacing={4}>
           <Table.Thead>
             <Table.Tr>
@@ -328,7 +362,7 @@ export function MatchingPanel({ detail, uid }: {
 
   const metasPane = (
     <Stack gap="xs" style={{ flex: 0.9, minWidth: 0 }}>
-      <ScrollArea h={560}>
+      <ScrollArea h={PANE_H}>
         <Table highlightOnHover stickyHeader verticalSpacing={6}>
           <Table.Thead>
             <Table.Tr>
@@ -431,11 +465,57 @@ export function MatchingPanel({ detail, uid }: {
           <Button size="compact-xs" variant="default" onClick={() => setSel(NONE)}>Done</Button>
         </Group>
       )}
-      <Group align="flex-start" gap={0} wrap="nowrap">
-        {answersPane}
-        <div style={{ borderLeft: "1px solid var(--mantine-color-gray-3)", alignSelf: "stretch" }} />
-        {metasPane}
-      </Group>
+      {phone ? (
+        <>
+          <SegmentedControl
+            fullWidth
+            size="xs"
+            m="xs"
+            value={tab}
+            onChange={(v) => setTab(v as "answers" | "metas")}
+            data={[
+              { value: "answers", label: `Answers · ${answers.length + unsolved.length}` },
+              { value: "metas", label: `Metas · need ${totals.stillNeeded}` },
+            ]}
+          />
+          {tab === "answers" ? answersPane : metasPane}
+          <Drawer
+            opened={sheetOpen && selectedRow !== null}
+            onClose={() => { setSheetOpen(false); setSel(NONE); }}
+            position="bottom"
+            size="auto"
+            title={selectedRow ? `Place ${labelOf(selectedRow)} · ${selectedRow.puzzleName}` : ""}
+          >
+            <Stack gap={4}>
+              {metas.map((g) => {
+                const c = groupCount(g, display);
+                return (
+                  <UnstyledButton key={g.tag_group_id} onClick={() => tapMeta(g)} py={8} px="xs" style={{ borderBottom: "1px solid var(--mantine-color-gray-2)" }}>
+                    <Group justify="space-between" wrap="nowrap">
+                      <Text size="sm">{g.name}</Text>
+                      <Text size="xs" c="dimmed">{formatNeed(c)}</Text>
+                    </Group>
+                  </UnstyledButton>
+                );
+              })}
+              <UnstyledButton onClick={() => tapSpecial({ kind: "feedsNothing" })} py={8} px="xs">
+                <Text size="sm" fs="italic">Feeds nothing</Text>
+              </UnstyledButton>
+              {selectedRow && selectedRow.state !== "unassigned" && (
+                <UnstyledButton onClick={() => tapSpecial({ kind: "unassign" })} py={8} px="xs">
+                  <Text size="sm" fs="italic">Back to unassigned</Text>
+                </UnstyledButton>
+              )}
+            </Stack>
+          </Drawer>
+        </>
+      ) : (
+        <Group align="flex-start" gap={0} wrap="nowrap">
+          {answersPane}
+          <div style={{ borderLeft: "1px solid var(--mantine-color-gray-3)", alignSelf: "stretch" }} />
+          {metasPane}
+        </Group>
+      )}
 
       <ConfirmModal
         opened={confirm !== null}

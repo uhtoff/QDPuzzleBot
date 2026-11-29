@@ -29,6 +29,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { BoardGroup } from "../components/BoardGroup";
 import { PuzzleTable } from "../components/PuzzleTable";
 import { DragBoard } from "../components/DragBoard";
+import { MatchingPanel } from "../components/MatchingPanel";
 import { CreateControls } from "../components/CreateControls";
 import { PuzzleDrawer } from "../components/PuzzleDrawer";
 import { MarkupModal } from "../components/MarkupModal";
@@ -416,6 +417,7 @@ export default function HuntBoard() {
     canManage: data.hunt.can_manage,
     canAdminister: data.hunt.can_administer,
     canvas: data.hunt.canvas_enabled,
+    archived: data.hunt.archived,
   });
   // A view that is no longer offered (Canvas just switched off, say) falls back to By group.
   const activeControlView: BoardView = views.some((v) => v.value === selectedView) ? selectedView : "board";
@@ -545,8 +547,11 @@ export default function HuntBoard() {
         )}
         {data.hunt.can_manage && (visitedViews.has("arrange") || shown === "arrange") && (
           <Box style={{ display: shown === "arrange" ? undefined : "none" }}>
-            <DragBoard detail={data} uid={uid!} />
+            <DragBoard detail={data} uid={uid!} isNarrow={isNarrow} />
           </Box>
+        )}
+        {shown === "matching" && (
+          <MatchingPanel detail={data} uid={uid!} layout={isNarrow ? "phone" : "desktop"} />
         )}
         {shown === "evidence" && <EvidencePanel uid={uid!} detail={data} />}
         {shown === "canvas" && <CanvasPanel uid={uid!} detail={data} />}
