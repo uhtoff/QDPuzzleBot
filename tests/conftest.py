@@ -10,8 +10,9 @@ from bot.store.tag_group_data import TagGroupData
 
 
 @pytest.fixture(autouse=True)
-def _fresh_lock_registries():
-    """Empty the module-level asyncio lock registries before every test.
+def _fresh_lock_registries(monkeypatch):
+    """Empty the module-level asyncio lock registries, and replace the two
+    single module-level locks, before every test.
 
     They live for the whole process, but every async test runs in a new event
     loop, and an asyncio.Lock binds to the loop in which it first has a waiter.
@@ -20,13 +21,21 @@ def _fresh_lock_registries():
     with "is bound to a different event loop" -- seen in CI on
     test_hunt_create_lock.py, where an earlier test in a fresh MySQL database
     happened to use hunt 5. In the bot there is one loop, so this is test-only.
+
+    `category_layout.layout_lock` and `multi_team._LOCK` are single locks with
+    the same weakness. Every use reads the module's own global at call time (no
+    module imports either by name), so a fresh Lock per test reaches them all.
     """
-    from bot.core import locks, team_invites
+    import asyncio
+
+    from bot.core import category_layout, locks, multi_team, team_invites
 
     for registry in (locks._PUZZLE_LOCKS, locks._ROLLUP_LOCKS, locks._HUNT_CREATE_LOCKS,
                      locks._GROUP_LOCKS, locks._HUNT_SHEET_LOCKS,
                      team_invites._delivery_locks):
         registry.clear()
+    monkeypatch.setattr(category_layout, "layout_lock", asyncio.Lock())
+    monkeypatch.setattr(multi_team, "_LOCK", asyncio.Lock())
 
 _LIVE_HUNT_ID = None
 
