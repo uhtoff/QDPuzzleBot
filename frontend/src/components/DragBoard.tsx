@@ -1357,7 +1357,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
       <Box style={{ display: narrowMatching ? "none" : "flex", alignItems: "flex-start", gap: 12 }}>
         <Transition mounted={slideOutOpen} transition="slide-right" duration={150}>
           {(styles) => (
-            <Box style={{ ...styles, width: 640, flexShrink: 0, border: "1px solid var(--mantine-color-gray-3)", borderRadius: 4 }}>
+            <Box style={{ ...styles, width: 760, flexShrink: 0, border: "1px solid var(--mantine-color-gray-3)", borderRadius: 4 }}>
               <MatchingPanel detail={detail} uid={uid} layout="desktop" />
             </Box>
           )}

@@ -361,7 +361,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
   );
 
   const answersPane = (
-    <Stack gap="xs" style={{ flex: 1.1, minWidth: 0 }}>
+    <Stack gap="xs" style={{ flex: 1, minWidth: 0 }}>
       <Stack gap={6} px="xs" pt="xs">
         <TextInput size="xs" placeholder="Find a puzzle or answer" value={find} onChange={(e) => setFind(e.currentTarget.value)} />
         {filterChips}
@@ -399,9 +399,12 @@ function MatchingPanelInner({ detail, uid, layout }: {
     sel.kind === "fill" && sel.groupId === g.tag_group_id ? "sel" : targeting ? "target" : null;
 
   const metasPane = (
-    <Stack gap="xs" style={{ flex: 0.9, minWidth: 0 }}>
+    <Stack gap="xs" style={{ flex: 1, minWidth: 0 }}>
       <ScrollArea h={PANE_H}>
-        <Table highlightOnHover stickyHeader verticalSpacing={6}>
+        {/* Compact: the four columns must fit half the panel (a clipped Need
+            column was the first thing seen on test). */}
+        <Table highlightOnHover stickyHeader verticalSpacing={6} horizontalSpacing={6}
+               style={{ whiteSpace: "nowrap" }}>
           <Table.Thead>
             <Table.Tr>
               <Table.Th>Meta</Table.Th>
@@ -420,7 +423,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
                   style={{ cursor: "pointer", background: rowBg(metaTone(g)) }}
                   onClick={() => tapMeta(g)}
                 >
-                  <Table.Td>
+                  <Table.Td style={{ whiteSpace: "normal" }}>
                     <Text size="sm" c={solved ? "dimmed" : undefined}>
                       {g.name}
                       {solved && <> ✓ <Text span ff="monospace">{g.target_solution}</Text></>}
@@ -462,7 +465,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
               );
             })}
             <Table.Tr style={{ cursor: "pointer", background: targeting ? rowBg("target") : undefined }} onClick={() => tapSpecial({ kind: "feedsNothing" })}>
-              <Table.Td><Text size="sm" fs="italic">Feeds nothing</Text></Table.Td>
+              <Table.Td style={{ whiteSpace: "normal" }}><Text size="sm" fs="italic">Feeds nothing</Text></Table.Td>
               <Table.Td ta="right">
                 <UnstyledButton
                   title="Show these"
