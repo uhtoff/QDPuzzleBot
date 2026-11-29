@@ -751,6 +751,139 @@ async def remove_puzzle_answer(puzzle_id, answer_id):
         errors=((LookupError, ("answer_not_found", 404)),), precheck=precheck)
 
 
+class _PlacementError(Exception):
+    """A service ValueError mapped to the 400 error slug it should surface as."""
+
+    def __init__(self, slug):
+        super().__init__(slug)
+        self.slug = slug
+
+
+async def _placement_write_route(puzzle_id, audit_name, detail, write, errors):
+    """Shared body of the placement / feeds-nothing routes. `write(cog, guild,
+    hunt_obj, puzzle)` does the service call(s); `errors` maps exception types
+    it may raise before any commit to (slug, status). A sheet refresh failure
+    after the commit becomes a non-fatal `sheet_warning`."""
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    from bot.store import PuzzleJsonDb
+
+    async with puzzle_lock(puzzle_id):
+        puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+        if puzzle is None:
+            return jsonify({"error": "puzzle_not_found"}), 404
+        warning = None
+        try:
+            await write(cog, guild, hunt_obj, puzzle)
+        except SheetRefreshError as exc:
+            warning = str(exc)
+        except HttpError:
+            logger.exception("web %s: sheet refresh failed for puzzle %s",
+                             audit_name, puzzle.id)
+            warning = "A sheet refresh failed; the change is saved. Use Rebuild to retry."
+        except (discord.RateLimited, discord.HTTPException) as exc:
+            return _discord_error_response(exc)
+        except _PlacementError as exc:
+            return jsonify({"error": exc.slug}), 400
+        except tuple(t for t, _ in errors) as exc:
+            slug, status = next(v for t, v in errors if isinstance(exc, t))
+            return jsonify({"error": slug}), status
+
+        asyncio.create_task(cog.service.refresh_unassigned_safe(hunt_obj))
+        await _audit(audit_name, puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
+                     detail=detail)
+        resp: dict[str, Any] = {"ok": True}
+        if warning:
+            resp["sheet_warning"] = warning
+        return jsonify(resp)
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/answers/<int:answer_id>/placement",
+                  methods=["POST"])
+@login_required
+async def place_puzzle_answer(puzzle_id, answer_id):
+    """Place / unplace one answer on a meta. Ungated, like retag.
+
+    Body: {"group_code": str, "mode": "add"|"only"|"remove"|"clear"}. "clear"
+    (no group_code) takes the answer off every effective placement."""
+    body = await request.get_json(silent=True) or {}
+    mode = body.get("mode")
+    if mode not in ("add", "only", "remove", "clear"):
+        return jsonify({"error": "bad_mode"}), 400
+    group_code = body.get("group_code")
+    group_code = group_code.strip() if isinstance(group_code, str) else ""
+
+    from bot.store import TagGroupJsonDb
+    from bot.core.placements import effective_placements
+
+    group = None
+    if mode != "clear":
+        group = TagGroupJsonDb.get_by_attr(group_code=group_code) if group_code else None
+        ctx, _h, _c, _g, err = await _route_ctx(
+            _visible_hunt_for_puzzle(puzzle_id), need_cog=False)
+        if err:
+            return err
+        assert ctx is not None
+        if group is None or group.hunt_id != ctx["hunt"]["id"]:
+            return jsonify({"error": "bad_group_code"}), 400
+
+    async def write(cog, guild, hunt_obj, puzzle):
+        if mode == "add":
+            await cog.service.place_answer(puzzle, group, answer_id, only=False, guild=guild)
+        elif mode == "only":
+            await cog.service.place_answer(puzzle, group, answer_id, only=True, guild=guild)
+        elif mode == "remove":
+            await cog.service.unplace_answer(puzzle, group, answer_id)
+        else:
+            row = next((a for a in puzzle.answers or [] if a.id == answer_id), None)
+            if row is None:
+                raise LookupError(f"no answer with id {answer_id}")
+            for gid in effective_placements(row, cog.service._eligible(puzzle)):
+                g = TagGroupJsonDb.get_by_attr(id=gid)
+                if g is not None:
+                    await cog.service.unplace_answer(puzzle, g, answer_id)
+
+    async def guarded(cog, guild, hunt_obj, puzzle):
+        try:
+            await write(cog, guild, hunt_obj, puzzle)
+        except ValueError as exc:
+            slug = {"no target": "no_target", "mini": "mini",
+                    "not placed": "not_placed"}.get(str(exc), "bad_request")
+            raise _PlacementError(slug) from exc
+
+    return await _placement_write_route(
+        puzzle_id, "answer_placement", f"{mode}:{group_code}:{answer_id}", guarded,
+        errors=((LookupError, ("answer_not_found", 404)),))
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/feeds_nothing", methods=["POST"])
+@login_required
+async def set_puzzle_feeds_nothing(puzzle_id):
+    """Feeds nothing on/off for one answer or the whole puzzle. Ungated.
+
+    Body: {"on": bool, "answer_id": int | null}."""
+    body = await request.get_json(silent=True) or {}
+    on = body.get("on")
+    answer_id = body.get("answer_id")
+    if not isinstance(on, bool) or (
+            answer_id is not None
+            and (isinstance(answer_id, bool) or not isinstance(answer_id, int))):
+        return jsonify({"error": "bad_request"}), 400
+
+    async def write(cog, guild, hunt_obj, puzzle):
+        try:
+            await cog.service.set_feeds_nothing(puzzle, answer_id, on)
+        except ValueError as exc:
+            raise _PlacementError("cannot_on_meta") from exc
+
+    return await _placement_write_route(
+        puzzle_id, "feeds_nothing", f"{'on' if on else 'off'}:{answer_id}", write,
+        errors=((LookupError, ("answer_not_found", 404)),))
+
+
 # --- Link a puzzle (any member of the hunt's guild) ------------------------
 
 @actions_bp.route("/puzzles/<int:puzzle_id>/link", methods=["POST"])
