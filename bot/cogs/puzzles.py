@@ -3844,7 +3844,7 @@ class Puzzles(commands.Cog):
             # A targeted group that kept its chat: point at the target.
             target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
             kind = _GROUP_TARGET_KIND.get(tag_group.type)
-            if target is not None and kind is not None:
+            if target is not None and kind is not None and target.channel_mention:
                 overview += f" Its {kind} is {target.channel_mention}."
         embed.add_field(
             name="Overview",

@@ -161,3 +161,96 @@ async def test_group_welcome_targetless_unchanged():
     embed = channel.send.await_args.kwargs["embed"]
     overview = next(f for f in embed.fields if f.name == "Overview")
     assert overview.value == "This channel is for general discussion of the round."
+
+
+# ------------------------------------------------------------ welcome: empty mention
+
+@pytest.mark.asyncio
+async def test_group_welcome_empty_target_mention_keeps_plain_text():
+    from bot.cogs.puzzles import Puzzles
+    cog = make_cog()
+    group = _targeted_group()
+    channel = MagicMock()
+    channel.send = AsyncMock()
+    with patch("bot.cogs.puzzles.PuzzleJsonDb") as pdb:
+        pdb.get_by_attr.return_value = SimpleNamespace(id=7, channel_mention="")
+        await Puzzles.send_initial_group_channel_messages(
+            cog, None, channel, tag_group=group, hunt=make_hunt(),
+            guild_data=MagicMock(website_url="https://x"))
+    embed = channel.send.await_args.kwargs["embed"]
+    overview = next(f for f in embed.fields if f.name == "Overview")
+    assert overview.value == "This channel is for general discussion of the round."
+
+
+# ------------------------------------------------------------ deletes: stale target channel
+
+def _stale_target_guild(group):
+    """A primary category holding a stale, unglyphed target channel (400) ahead of
+    the kept chat (300), both named like the group. 400 stays in the guild cache
+    after its delete, as discord.py's does until the gateway event."""
+    name = clean_channel_name(group.name)
+    target_ch = _chan(400, name)
+    chat = _chan(300, name)
+    cat = MagicMock(id=group.category_id)
+    cat.text_channels = [target_ch, chat]
+    cat.channels = [target_ch, chat]
+    cat.delete = AsyncMock()
+    guild = MagicMock()
+    guild.categories = [cat]
+    by_id = {400: target_ch, 300: chat}
+    guild.get_channel = MagicMock(side_effect=by_id.get)
+    guild.get_channel_or_thread = guild.get_channel
+    return guild
+
+
+@pytest.mark.asyncio
+async def test_narrow_delete_round_deletes_kept_chat_not_stale_target_twice():
+    from bot.core.puzzle_service import PuzzleService
+    from tests.conftest import make_puzzle
+    svc = PuzzleService(MagicMock(**{"get_cog.return_value": None}))
+    group = _targeted_group(category_id=100, target_puzzle_id=7)
+    guild = _stale_target_guild(group)
+    target = make_puzzle(id=7, is_target=True, channel_id=400, tags=[5])
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.store.PuzzleJsonDb") as store_pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb"), \
+         patch("bot.core.puzzle_service.TagGroupCategoryDb") as tgcdb, \
+         patch("bot.core.puzzle_service.category_layout.delete_group_categories",
+               AsyncMock(return_value=False)), \
+         patch.object(svc, "_safe_delete_channel", AsyncMock(return_value=True)) as safe_delete:
+        pdb.get_all_from_tag_group.return_value = [target]
+        pdb.get_by_attr.return_value = None
+        pdb.get_children.return_value = []
+        store_pdb.get_by_attr.return_value = None   # the target row is already deleted
+        tgcdb.get_for_group.return_value = []
+        await svc.delete_round(guild, make_hunt(category_id=500), group, keep_puzzles=True)
+    deleted = [c.args[1] for c in safe_delete.await_args_list]
+    assert deleted.count(300) == 1    # the kept chat
+    assert deleted.count(400) == 1    # the target, once, never again as "the chat"
+
+
+@pytest.mark.asyncio
+async def test_delete_hunt_deletes_kept_chat_not_stale_target_twice():
+    from bot.core.puzzle_service import PuzzleService
+    from tests.conftest import make_puzzle
+    svc = PuzzleService(MagicMock(**{"get_cog.return_value": None}))
+    group = _targeted_group(category_id=100, target_puzzle_id=7)
+    guild = _stale_target_guild(group)
+    target = make_puzzle(id=7, is_target=True, channel_id=400, tags=[5])
+    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+         patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.store.PuzzleJsonDb") as store_pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.puzzle_service.TagGroupCategoryDb") as tgcdb, \
+         patch("bot.core.puzzle_service.category_layout.delete_group_categories",
+               AsyncMock(return_value=False)), \
+         patch.object(svc, "_gsheet_cog", return_value=None), \
+         patch.object(svc, "_safe_delete_channel", AsyncMock(return_value=True)) as safe_delete:
+        pdb.get_all_from_hunt.return_value = [target]
+        store_pdb.get_by_attr.return_value = None   # puzzle rows are already deleted
+        rdb.get_all.return_value = [group]
+        tgcdb.get_for_group.return_value = []
+        await svc.delete_hunt(guild, make_hunt(id=10))
+    deleted = [c.args[1] for c in safe_delete.await_args_list]
+    assert deleted.count(300) == 1
+    assert deleted.count(400) == 1

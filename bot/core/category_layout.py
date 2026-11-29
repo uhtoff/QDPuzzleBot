@@ -122,6 +122,10 @@ def group_chat_channel(guild, tag_group, target_channel_id=None):
     channel of a round named like its meta): pass the target's
     ``target_channel_id`` when the caller holds it; otherwise a targeted group's
     target is looked up and its channel excluded.
+
+    ``target_channel_id``: None means "look the target up" (a DB read, only for
+    a targeted group); 0 means "known: there is no target channel to exclude"
+    (no lookup); any other id is the target's channel, excluded.
     """
     primary = primary_category(guild, tag_group)
     if primary is None:
