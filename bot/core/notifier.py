@@ -70,6 +70,18 @@ class Notifier(abc.ABC):
         an answer, so it is never worked out by splitting the strings."""
 
 
+def group_info_channel(guild, tag_group):
+    """The channel holding a group chat's pinned welcome (a bare Group's, or the
+    chat a targeted group kept), or None if it has none."""
+    from bot.core import category_layout
+    channel = category_layout.group_chat_channel(guild, tag_group)
+    if channel is None and not tag_group.has_target:
+        # A channel-home Group: category_id IS its channel. Never for a
+        # targeted group, whose channel home is the target's own channel.
+        channel = guild.get_channel_or_thread(getattr(tag_group, "category_id", 0))
+    return channel
+
+
 # ------------------------------------------------------------------ null
 class NullNotifier(Notifier):
     """No-op notifier — every method awaits cleanly and returns None."""
@@ -242,12 +254,7 @@ class DiscordNotifier(Notifier):
         if cog is None:
             return
 
-        from bot.core import category_layout
-        channel = category_layout.group_chat_channel(guild, tag_group)
-        if channel is None and not tag_group.has_target:
-            # A channel-home Group: category_id IS its channel. Never for a
-            # targeted group, whose channel home is the target's own channel.
-            channel = guild.get_channel_or_thread(getattr(tag_group, "category_id", 0))
+        channel = group_info_channel(guild, tag_group)
         if channel is None:
             return
 

@@ -153,6 +153,7 @@ EXPECTED = [
     ("rebuild", "organiser"),
     ("rebuild_matching", "organiser"),
     ("reconcile", "organiser"),
+    ("refresh_pins", "organiser"),
     ("remove_minimeta", "organiser"),
     ("remove_sheet", "organiser"),     # D6: was anyone; it deletes the Google tab
     ("rename_group", "organiser"),

@@ -151,6 +151,12 @@ _UNSTORED_SETTING_KEYS = {
 }
 
 
+# Hunts with a !refresh_pins run in progress, and the running tasks (held so
+# they aren't garbage-collected mid-run).
+_PIN_REFRESH_RUNNING: set[int] = set()
+_PIN_REFRESH_TASKS: set = set()
+
+
 def _voice_id(row) -> int:
     """The row's stored voice channel id, or 0 (NULL, unset, or a non-int)."""
     vid = getattr(row, "voice_channel_id", None)
@@ -1301,6 +1307,91 @@ class Puzzles(commands.Cog):
         renamed = await self.service.backfill_glyphs(ctx.guild, hunt)
         await ctx.send(
             f":white_check_mark: Glyph backfill complete — {renamed} channel(s) renamed.")
+
+    @commands.command()
+    @is_organiser()
+    async def refresh_pins(self, ctx):
+        """*Re-post every pinned info message in this hunt with the current layout.*
+
+        Usage: `!refresh_pins`
+        Example: `!refresh_pins`
+        Refreshes the hunt channel's pin, every group chat, every meta/capstone/
+        runaround and every puzzle (solved ones too; not mini-puzzle threads),
+        one channel at a time in the background, then posts a summary here.
+        Run in the main Hunt channel. Organisers/admins only."""
+        if self.get_channel_type(ctx) != "Hunt":
+            await ctx.channel.send(":x: This command must be done from the main Hunt channel")
+            return None
+        hunt = self.get_hunt(ctx)
+        assert hunt is not None  # a Hunt channel always resolves its hunt
+        if hunt.archived:
+            await ctx.send(f":x: **{hunt.name}** is archived.")
+            return None
+        if hunt.id in _PIN_REFRESH_RUNNING:
+            await ctx.send(f":x: Pins are already being refreshed in **{hunt.name}**.")
+            return None
+        jobs = self._pin_refresh_jobs(ctx.guild, hunt)
+        _PIN_REFRESH_RUNNING.add(hunt.id)
+        await ctx.send(f":arrows_counterclockwise: Refreshing {len(jobs)} pinned messages "
+                       f"in {hunt.name}…")
+        task = asyncio.create_task(self._run_pin_refresh(ctx.channel, hunt, jobs))
+        _PIN_REFRESH_TASKS.add(task)  # keep a reference until it finishes
+        task.add_done_callback(_PIN_REFRESH_TASKS.discard)
+        return task
+
+    def _pin_refresh_jobs(self, guild, hunt):
+        """(label, handler, channel, kwargs) for every pinned info message in the
+        hunt whose channel still exists, through the same per-channel render
+        paths as the notifier's refreshes. Mini-puzzle threads are left out."""
+        from bot.core.notifier import group_info_channel
+        guild_data = GuildSettingsDb.get(guild.id)
+        common = {"hunt": hunt, "guild_data": guild_data, "update": True}
+        jobs = []
+        hunt_channel = guild.get_channel_or_thread(hunt.channel_id) if hunt.channel_id else None
+        if hunt_channel is not None:
+            jobs.append((hunt.name, self.send_initial_hunt_channel_messages, hunt_channel, common))
+        for group in TagGroupJsonDb.get_all(hunt.id):
+            channel = group_info_channel(guild, group)
+            if channel is not None:
+                jobs.append((f"{group.name} chat", self.send_initial_group_channel_messages,
+                             channel, {**common, "tag_group": group}))
+        puzzles = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.parent_puzzle_id is None]
+        # Targets first, then the other puzzles (solved included).
+        for puzzle in sorted(puzzles, key=lambda p: not p.is_target):
+            channel = guild.get_channel_or_thread(puzzle.channel_id) if puzzle.channel_id else None
+            if channel is None:
+                continue
+            if puzzle.is_target:
+                jobs.append((puzzle.name, self.send_initial_metapuzzle_channel_messages, channel,
+                             {**common, "puzzle": puzzle,
+                              "tag_group": TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)}))
+            else:
+                jobs.append((puzzle.name, self.send_initial_puzzle_channel_messages, channel,
+                             {**common, "puzzle": puzzle}))
+        return jobs
+
+    async def _run_pin_refresh(self, reply_channel, hunt, jobs):
+        """Run the jobs one at a time (discord.py's limiter handles 429s); one
+        failure is logged and named in the summary, and the rest carry on."""
+        failed = []
+        try:
+            for label, handler, channel, kwargs in jobs:
+                try:
+                    # _refresh_pinned_info returns None when it couldn't edit or re-pin.
+                    if await handler(None, channel, **kwargs) is None:
+                        failed.append(label)
+                except Exception:
+                    logger.exception("refresh_pins: failed for %s in hunt %s", label, hunt.id)
+                    failed.append(label)
+            summary = f"✅ Refreshed {len(jobs) - len(failed)} pinned messages"
+            if failed:
+                names = ", ".join(failed)
+                if len(names) > 1500:
+                    names = names[:1500].rsplit(", ", 1)[0] + ", …"
+                summary += f" · {len(failed)} couldn't be refreshed: {names}"
+            await reply_channel.send(summary)
+        finally:
+            _PIN_REFRESH_RUNNING.discard(hunt.id)
 
     @staticmethod
     def _format_media_report(count, total_bytes):
