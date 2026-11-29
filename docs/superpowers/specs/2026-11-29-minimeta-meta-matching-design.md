@@ -88,10 +88,14 @@ them onto the minis.
   never be placed there. Tested.
 - Only a minimeta may hold given rows. `!remove_minimeta` deletes them (and so their
   placements). Converting a minimeta back is otherwise unchanged.
-- Dedupe on add: a pasted item equal (case/accent-insensitive, as the puzzle-name rule) to an
-  existing given feeder of the same minimeta is skipped and reported — *my call*, since a
-  repeated paste is the likely cause. Genuine repeats can still be added one at a time with an
-  explicit command — *builder's call* whether that's needed now.
+- **Duplicates ask, never block (user decision, 2026-11-29).** If any pasted item equals
+  (case/accent-insensitive, as the puzzle-name rule) an existing given feeder of the same
+  minimeta, or another item in the same paste, nothing is written yet: the bot names the
+  duplicates and asks "Are you sure?" with the existing `ConfirmView` buttons
+  (`bot/cogs/ui.py`) — **[Add all]** **[Add without duplicates]** **[Cancel]**; timeout =
+  cancel. The dashboard shows the same choices before submitting. A paste with no duplicates
+  adds straight away. Same prompt on `!edit_given` when the new text duplicates another
+  feeder.
 
 ### Minis as placement targets
 
