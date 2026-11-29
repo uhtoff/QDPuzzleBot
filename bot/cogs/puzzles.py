@@ -2913,12 +2913,19 @@ class Puzzles(commands.Cog):
                      discord.ButtonStyle.danger),
                     ("cancel", "Cancel", discord.ButtonStyle.secondary),
                 ])
+                # A swap keeps the other puzzles' tags; only a type change in
+                # the same action resets them to the new type's default.
+                if final_type != tag_group.type:
+                    tag_note = (f"Changing it to a {_GROUP_TARGET_KIND.get(final_type, 'target')} "
+                                f"also resets every puzzle in {tag_group.name} to the "
+                                f"{TYPE_DEFAULTS[final_type]['default_edge']} tag (the default "
+                                f"for a {_GROUP_TARGET_KIND.get(final_type, 'target')}).")
+                else:
+                    tag_note = f"The other puzzles in {tag_group.name} keep their tags."
                 view.message = await ctx.send(
                     f"{old.name} is currently the {_GROUP_TARGET_KIND.get(tag_group.type, 'target')} "
                     f"of {tag_group.name}. Make {puzzle.name} the target instead — and what "
-                    f"happens to {old.name}? Every puzzle in {tag_group.name} will have its "
-                    f"tag reset to {TYPE_DEFAULTS[final_type]['default_edge']} (the default "
-                    f"for a {_GROUP_TARGET_KIND.get(final_type, 'target')}).",
+                    f"happens to {old.name}? {tag_note}",
                     view=view,
                 )
                 await view.wait()

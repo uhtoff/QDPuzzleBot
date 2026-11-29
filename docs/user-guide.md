@@ -350,10 +350,11 @@ channel and sheet.
 group's real meta turns up as one of its puzzles, run `!make_target` in that puzzle's channel
 (organisers). A plain group becomes a meta round with that puzzle as its meta; add `capstone` or
 `runaround` for those types instead (`!make_target capstone`). If the group already has a meta,
-the bot asks whether to keep the old one in the group or remove it from the group. Either way,
-every puzzle in the group has its tag reset to the type's default — feeds for a meta or a
-runaround, informs for a capstone — so re-tag any puzzle you had set differently. Nothing is
-deleted or renamed: both channels and sheets stay, and the group's chat keeps its history. If the
+the bot asks whether to keep the old one in the group or remove it from the group. The other
+puzzles keep their tags: only the meta moves. Tags are reset to the type's default (feeds for a
+meta or a runaround, informs for a capstone) only if you also change the type, for example
+`!make_target capstone` on a meta round. Nothing is deleted or renamed: both channels and sheets
+stay, and the group's chat keeps its history. If the
 puzzle is tagged to several groups, add the group's code: `!make_target BOG001`. On the dashboard,
 the same is **Make this the meta** (or capstone/runaround) in a puzzle card's `⋮` menu in
 **Arrange**.

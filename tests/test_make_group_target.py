@@ -25,6 +25,7 @@ NEW_ID = 5
 def _service():
     svc = _make_cog_convert().service
     svc.set_source_mode = AsyncMock()
+    svc.refresh_target = AsyncMock()
     svc.bulk_re_edge = AsyncMock(return_value="flipped 2 feeds → informs")
     svc.notifier = MagicMock()
     svc.notifier.board_changed = AsyncMock()
@@ -110,7 +111,7 @@ async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
             with pytest.raises(raises) as excinfo:
                 await svc.make_group_target(guild, hunt, group, puzzle, **kwargs)
             result = excinfo
-    return {"result": result, "mpdb": mpdb, "mrdb": mrdb, "mcl": mcl, "guild": guild,
+    return {"result": result, "hunt": hunt, "mpdb": mpdb, "mrdb": mrdb, "mcl": mcl, "guild": guild,
             "category": category, "chat": chat, "group_commits": group_commits}
 
 
@@ -263,7 +264,54 @@ class TestSwap:
         assert old.edges_for(GROUP_ID) == {"feeds"}
         assert group.type == "Metapuzzle"
         assert r["group_commits"][-1] == (NEW_ID, "Metapuzzle")
+        # A type change in the same action does re-tag the members and reset
+        # the source_mode to the new type's defaults.
+        svc.bulk_re_edge.assert_awaited_once()
         assert svc.bulk_re_edge.await_args.args[1] == "feeds"
+        svc.set_source_mode.assert_awaited_once_with(r["hunt"], group, "round")
+        svc.refresh_target.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_swap_without_retype_keeps_members_tags(self):
+        # Amendment 2026-11-29: a swap moves only the target. A member the
+        # organiser hand-tagged 'informs' in a Metapuzzle group keeps that tag;
+        # no bulk re-tag, no source_mode reset, but the roll-up is re-rendered
+        # for the new target.
+        svc = _service()
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        other = make_puzzle(id=11, name="Hand Tagged", tags=[GROUP_ID])
+        other.add_edge(GROUP_ID, "informs")
+        r = await _run(svc, group, new, old, old_target="keep")
+        assert group.target_puzzle_id == NEW_ID and group.type == "Metapuzzle"
+        assert other.edges_for(GROUP_ID) == {"informs"}
+        for c in (r["mpdb"].tag_puzzle_with_edge.call_args_list
+                  + r["mpdb"].delete_tag_edge.call_args_list):
+            assert c.args[0] != 11, c
+        svc.bulk_re_edge.assert_not_awaited()
+        svc.set_source_mode.assert_not_awaited()
+        svc.refresh_target.assert_awaited_once_with(r["hunt"], group)
+        # The old target is newly a member: it still gets the default edge.
+        assert old.edges_for(GROUP_ID) == {"feeds"}
+        assert r["result"][1] == ""
+
+    @pytest.mark.asyncio
+    async def test_swap_render_http_error_surfaces_after_db(self):
+        # The plain swap's one render fails with a raw Sheets error: every DB
+        # step has run, then it surfaces as SheetRefreshError naming the group.
+        svc = _service()
+        resp = MagicMock(); resp.status = 500
+        http_error = HttpError(resp, b"down")
+        svc.refresh_target = AsyncMock(side_effect=http_error)
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        r = await _run(svc, group, new, old, raises=SheetRefreshError)
+        assert r["result"].value.__cause__ is http_error
+        assert r["result"].value.failed_group_ids == [GROUP_ID]
+        assert group.target_puzzle_id == NEW_ID
+        assert r["group_commits"][-1] == (NEW_ID, "Metapuzzle")
+        r["mcl"].tidy_category.assert_awaited_once()
+        svc.notifier.board_changed.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_swap_remove_untags_old(self):
@@ -306,7 +354,9 @@ class TestSwap:
         assert r["group_commits"][-1] == (NEW_ID, "Metapuzzle")
         assert new.is_target is True and new.edges_for(GROUP_ID) == {"target"}
         assert old.is_target is False and GROUP_ID not in old.tags
-        svc.set_source_mode.assert_awaited_once()
+        # A plain swap (no retype) renders the roll-up without a source_mode reset.
+        svc.refresh_target.assert_awaited_once_with(r["hunt"], group)
+        svc.set_source_mode.assert_not_awaited()
         r["mcl"].tidy_category.assert_awaited_once()
         # SheetRefreshError still pushes the board (the change is saved).
         svc.notifier.board_changed.assert_awaited_once()
@@ -334,7 +384,7 @@ class TestSwap:
         assert group.target_puzzle_id == NEW_ID
         assert new.is_target is True
         assert old.edges_for(GROUP_ID) == {"feeds"}
-        svc.set_source_mode.assert_awaited_once()
+        svc.refresh_target.assert_awaited_once()
         svc.notifier.refresh_group_info.assert_awaited()
         r["mcl"].tidy_category.assert_awaited_once()
 

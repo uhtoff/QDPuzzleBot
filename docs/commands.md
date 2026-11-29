@@ -121,7 +121,7 @@ through the same service.)
 | `!convert_to_group` | | Convert a meta into a group (category without a meta puzzle). |
 | `!convert_to_metapuzzle` | | Convert a capstone/runaround/group back into a plain metapuzzle (feeders revert to the `feeds` edge). |
 | `!convert_to_puzzle` | `!convert_to_feeder` | Convert a meta back into an ordinary feeder. |
-| `!make_target [meta\|capstone\|runaround] [group_code]` | | Make this puzzle the target of a group it's tagged to: a plain group becomes a meta (or the type given); a group with a target swaps it out, asking whether the old target stays in the group or is removed. Every puzzle in the group has its tag reset to the type's default (feeds for a meta or runaround, informs for a capstone). Give the group's code if the puzzle is in several. Dashboard: **Make this the meta** in a card's `⋮` menu. |
+| `!make_target [meta\|capstone\|runaround] [group_code]` | | Make this puzzle the target of a group it's tagged to: a plain group becomes a meta (or the type given); a group with a target swaps it out, asking whether the old target stays in the group or is removed. The other puzzles keep their tags on a swap; they are reset to the type's default (feeds for a meta or runaround, informs for a capstone) only when you also change the type, or when a plain group gets its first target. Give the group's code if the puzzle is in several. Dashboard: **Make this the meta** in a card's `⋮` menu. |
 
 Run in a plain group's chat channel (a group with no meta puzzle), `!convert_to_meta`,
 `!convert_to_metapuzzle`, `!convert_to_capstone` and `!convert_to_runaround` promote the

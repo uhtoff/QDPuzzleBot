@@ -1748,8 +1748,12 @@ class PuzzleService:
         has a target, which is fully demoted to an ordinary puzzle and, per
         *old_target*, kept as a member with the type's default edge ("keep") or
         dropped from the group ("remove")). The group's type is kept on a swap
-        unless *new_type* is given. Nothing is deleted or renamed: no puzzle, no
-        sheet, no channel; the general chat stays with its history.
+        unless *new_type* is given. A swap keeps the other members' tags and the
+        group's source_mode (only the target moves, and the roll-up is
+        re-rendered for it); they are reset to the type's defaults only when the
+        type changes in the same action, and on a bare-Group promote. Nothing is
+        deleted or renamed: no puzzle, no sheet, no channel; the general chat
+        stays with its history.
 
         Takes no locks: the caller holds run_group_locked (as for
         convert_tag_group_type). Returns ``(tag_group, summary)``. Raises
@@ -1815,7 +1819,10 @@ class PuzzleService:
                 http_error = exc
                 stale_tab_ids.append(old.id)
 
-        # 4. The type.
+        # 4. The type. Members are re-tagged to the type default (and the
+        # source_mode reset) only when the type changes here, or on a bare-Group
+        # promote; a plain swap keeps every member's tags as they are.
+        re_edge = old is None or tag_group.type != final_type
         if tag_group.type != final_type:
             tag_group.type = final_type
             TagGroupJsonDb.commit(tag_group)
@@ -1838,10 +1845,11 @@ class PuzzleService:
             http_error = http_error or exc
             group_sheet_failed = True
 
-        # 6. Record the target, re-edge the members, render once.
+        # 6. Record the target, re-edge the members (unless a plain swap), render once.
         summary = ""
         try:
-            summary = await self._attach_target(hunt, tag_group, puzzle, final_type)
+            summary = await self._attach_target(hunt, tag_group, puzzle, final_type,
+                                                re_edge=re_edge)
         except SheetRefreshError as exc:
             sheet_error = sheet_error or exc
         except HttpError as exc:
@@ -1895,15 +1903,23 @@ class PuzzleService:
             raise sheet_error
         return tag_group, summary
 
-    async def _attach_target(self, hunt, tag_group, puzzle, new_type) -> str:
+    async def _attach_target(self, hunt, tag_group, puzzle, new_type, *,
+                             re_edge: bool = True) -> str:
         """Record *puzzle* as the group's target, re-edge the members to the type's
         default edge, then set the default source_mode LAST (its render is the only
         one, so the sheet reflects the final membership). Returns the re-edge summary.
 
         Ordering: the durable re-edge runs before the render that can raise a
-        Sheets error; the old promote path rendered (set_source_mode) first."""
+        Sheets error; the old promote path rendered (set_source_mode) first.
+
+        ``re_edge=False`` (a target swap with no type change) records the target
+        and only re-renders the roll-up for it: the members' tags and the
+        group's source_mode are kept as they are. Returns "" then."""
         tag_group.target_puzzle_id = puzzle.id
         TagGroupJsonDb.commit(tag_group)
+        if not re_edge:
+            await self.refresh_target(hunt, tag_group)
+            return ""
         defaults = TYPE_DEFAULTS[new_type]
         summary = await self.bulk_re_edge(
             tag_group, defaults["default_edge"], hunt, refresh=False)

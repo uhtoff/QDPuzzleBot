@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoardGroup, Puzzle } from "../types";
-import { canMakeTarget, makeTargetLabel, tagResetNote } from "./makeTarget";
+import { canMakeTarget, makeTargetLabel, swapTagNote } from "./makeTarget";
 
 function group(over: Partial<BoardGroup> = {}): BoardGroup {
   return { tag_group_id: 1, name: "G", group_code: "g", puzzles: [], group_type: "Group",
@@ -44,17 +44,17 @@ describe("makeTargetLabel", () => {
   });
 });
 
-describe("tagResetNote", () => {
-  it("names each target type's default tag", () => {
-    expect(tagResetNote("Bog", "Metapuzzle")).toBe(
-      "Every puzzle in Bog will have its tag reset to feeds (the default for a meta).");
-    expect(tagResetNote("Bog", "Capstone")).toBe(
-      "Every puzzle in Bog will have its tag reset to informs (the default for a capstone).");
-    expect(tagResetNote("Bog", "Runaround")).toBe(
-      "Every puzzle in Bog will have its tag reset to feeds (the default for a runaround).");
+describe("swapTagNote", () => {
+  it("says the other puzzles keep their tags, naming the kind that moves", () => {
+    expect(swapTagNote("Bog", "Metapuzzle")).toBe(
+      "The other puzzles in Bog keep their tags; only the meta moves.");
+    expect(swapTagNote("Bog", "Capstone")).toBe(
+      "The other puzzles in Bog keep their tags; only the capstone moves.");
+    expect(swapTagNote("Bog", "Runaround")).toBe(
+      "The other puzzles in Bog keep their tags; only the runaround moves.");
   });
   it("has nothing to say for a bare Group", () => {
-    expect(tagResetNote("Bog", "Group")).toBeNull();
-    expect(tagResetNote("Bog", null)).toBeNull();
+    expect(swapTagNote("Bog", "Group")).toBeNull();
+    expect(swapTagNote("Bog", null)).toBeNull();
   });
 });

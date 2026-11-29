@@ -11,23 +11,15 @@ export function targetKind(groupType: string | null): string | null {
   return (groupType && KIND[groupType]) || null;
 }
 
-/** Each target type's default tag: what every member's tag is reset to when
- * the group gets a target (mirrors TYPE_DEFAULTS in puzzle_service.py). */
-const DEFAULT_TAG: Record<string, string> = {
-  Metapuzzle: "feeds",
-  Capstone: "informs",
-  Runaround: "feeds",
-};
-
 /**
- * The swap warning: making a different puzzle the target resets every
- * member's tag to the type's default. Null for a bare Group (no target type).
+ * The swap note: making a different puzzle the target moves only the target;
+ * every other puzzle keeps its tag (the dashboard swap never changes the
+ * type, which is the only thing that resets them). Null for a bare Group.
  */
-export function tagResetNote(groupName: string, groupType: string | null): string | null {
+export function swapTagNote(groupName: string, groupType: string | null): string | null {
   const kind = targetKind(groupType);
-  const tag = groupType ? DEFAULT_TAG[groupType] : undefined;
-  if (!kind || !tag) return null;
-  return `Every puzzle in ${groupName} will have its tag reset to ${tag} (the default for a ${kind}).`;
+  if (!kind) return null;
+  return `The other puzzles in ${groupName} keep their tags; only the ${kind} moves.`;
 }
 
 /** The type a promote defaults to (a bare Group has none of its own). */
