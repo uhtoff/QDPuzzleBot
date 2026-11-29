@@ -118,7 +118,9 @@ show, but the **Open in Discord** button always works.
 
 **New puzzle** and **New Group** buttons live top-right of every hunt board. Pick the
 meta it belongs to (or *Unassigned*) and the bot creates the Discord channel and sheet
-exactly as `!p` would.
+exactly as `!p` would. The dialog closes at once, so you can carry on (or start another)
+while a notice in the corner follows each one: "Making puzzle…", then "Created puzzle…" or
+the reason it failed.
 
 ![New puzzle modal](img/userguide/09-new-puzzle-modal.png)
 
@@ -226,9 +228,11 @@ meta's category, it moves to the first meta it still feeds (or the hunt's genera
 unless another meta it feeds shares that category. While a puzzle is unfinished, or one
 of its answers isn't placed yet, its tags stay, since an answer may still go there.
 
-The bot also posts one line in the channel of every meta the puzzle **feeds** (a mini's
-minimeta included), e.g. `✅ #feeder solved: APPLE`, so meta solvers see answers arrive
-without watching the sheet. A meta may use only one of a puzzle's answers, so every answer
+The bot also posts one line in the channel of every meta the answer is **placed on** (a
+mini's minimeta included), e.g. `✅ #feeder solved: APPLE`, so meta solvers see answers arrive
+without watching the sheet. A puzzle that feeds one meta has its answers placed there
+automatically; for a puzzle that feeds several, see
+[Which answer feeds which meta](#which-answer-feeds-which-meta). A meta may use only one of a puzzle's answers, so every answer
 change is posted the same way, solved or not: partial answers, added and corrected answers,
 answers taken back, reopenings and unsolves, from Discord or the dashboard alike.
 Informs-only tags stay quiet, and nobody is pinged.
@@ -274,17 +278,17 @@ puzzles, with their status and answers.
 ### Creating them
 
 **On the dashboard:** click **New Group** at the top right of the hunt board, name it and
-pick its **Type** (a round, metapuzzle, capstone, runaround or plain group).
+pick its **Type**: metapuzzle (the default), plain group, capstone, runaround or round.
 
 **In Discord,** in the hunt's main channel:
 
 | Command | Creates |
 |---|---|
-| `!r Round Name` | A **round** — new category plus a `Round Name - meta` puzzle |
 | `!mp Meta Name` | A **metapuzzle** |
+| `!group Name` (or `!g Name`) | A plain **group** — a category with no meta puzzle |
 | `!cs Name` | A **capstone** (fed by *information* rather than answers) |
 | `!ra Name` | A **runaround** (an end-of-hunt group) |
-| `!group Name` (or `!g Name`) | A plain **group** — a category with no meta puzzle |
+| `!r Round Name` | A **round** — new category plus a `Round Name - meta` puzzle |
 
 Every group gets a **6-character group code** (shown on the board and on its pinned info,
 e.g. `SULXHX`). Commands that point at a group take this code — or just the group's name
@@ -294,8 +298,9 @@ autocomplete the codes for you.
 ### Tagging puzzles into groups
 
 **On the dashboard** (organisers), in the **Arrange** view: drag a puzzle's card onto a
-group to make it feed that group's meta (its Discord channel moves too), or onto
-**Unassigned Feeders** to untag it. A card's `⋮` menu has **Add to group…** (feed an
+group to make it feed that group's meta (its Discord channel moves too), onto
+**Unassigned Feeders** to untag it, or onto **Feeds Nothing** to say it feeds no meta at
+all. A card's `⋮` menu has **Add to group…** (feed an
 *additional* meta), **Move to group…** and **Remove from** its current group.
 
 ![Arrange](img/userguide/07-arrange.png)
@@ -317,6 +322,12 @@ capstone turns its feeders' tags into *informs* for you.
 A puzzle can feed more than one meta — tag it once per meta. The meta's roll-up sheet
 gathers whatever feeds it: answers from `feeds` tags, facts from `informs` tags.
 
+> **Tagged to several metas before it was solved?** Its answer then waits as unassigned
+> when it comes in, and reaches no roll-up until you say where it goes. This is deliberate:
+> the bot can't know which meta an answer is for. Place it in the
+> [Matching panel](#the-matching-panel) (tap the answer, then the meta), or run
+> `!feeds CODE` in the puzzle's channel once for each meta that uses it.
+
 **Working notes on a roll-up:** add your own columns *inside* the roll-up table, to the
 right of **Content** (right-click the Content column → *Insert 1 column right*), rather
 than typing in loose cells beside it. A column inside the table belongs to its row, so
@@ -329,6 +340,62 @@ corner, with a menu that can rename the table. The bot finds its table by that n
 (`Contributions …` on a meta), so a renamed table stops updating — and the next refresh
 can add a second table and push the sheet's columns across. Sorting, filtering and
 resizing columns from that menu are fine; it's only the name that must stay.
+
+### Which answer feeds which meta
+
+Each of a puzzle's answers is **placed** on the metas it feeds, so a puzzle with two answers
+can send one to each of two metas. A meta's roll-up has one row for each answer placed on it.
+Most of the time you never think about it:
+
+- A puzzle that feeds **one** meta: every answer is placed there as it comes in.
+- Tagging a puzzle that already has answers (`!feeds CODE`, or dragging its card in
+  **Arrange**) places **all** its answers on that meta.
+- A puzzle that feeds **several** metas (or none): a new answer is left unassigned until
+  someone places it. This goes for a puzzle with a single answer too.
+
+The [Matching panel](#the-matching-panel) is the quickest way to place answers. The
+**Arrange** board and Discord do the same job.
+
+**On the Arrange board** (organisers): a card with two or more answers (or expecting two or
+more) shows a green chip for each answer that belongs in that column, so a puzzle feeding
+two metas shows each answer under its own meta. A chip that also feeds another meta says
+*also* and its name. Answers not yet placed are under **Unassigned Feeders**, and answers
+marked as feeding nothing are under **Feeds Nothing**.
+
+- Click a chip for **Move to…**, **Also feeds…**, **Remove from** each meta it is on, and
+  **Feeds nothing** / **Feeds something**.
+- Drag a chip onto a group to make that answer feed only that group's meta, or onto
+  **Unassigned Feeders** to unplace it.
+- Dragging the card still moves the whole puzzle, and a card with one answer has no chips for
+  that reason. Drag a card onto **Feeds Nothing** (or use **Feeds nothing** in its `⋮` menu)
+  to mark the whole puzzle; drag it back to **Unassigned Feeders** to undo that.
+
+On the **By group** board, a puzzle listed under a meta shows the answers placed elsewhere
+greyed out.
+
+**In Discord,** add the answer after the group's code, in the puzzle's channel. Give the
+answer's text, or its number as `!remove_answer` takes it:
+
+| You want to… | In Discord |
+|---|---|
+| Place one answer on a meta, as well as wherever it already is | `!feeds CODE ANSWER` (tags the puzzle to the meta if it wasn't) |
+| Make one answer feed this meta only | `!feeds_only CODE ANSWER` (the channel doesn't move and no tags are removed) |
+| Take one answer off a meta | `!remove_from CODE ANSWER` (the puzzle stays tagged) |
+| Say an answer feeds no meta at all | `!feeds_nothing ANSWER` |
+| Say the whole puzzle feeds no meta | `!feeds_nothing` (alias `!no_meta`) |
+| Undo either of those | `!feeds_something ANSWER` or `!feeds_something` |
+
+Without an answer, `!feeds`, `!feeds_only` and `!remove_from` act on the whole puzzle as
+before, and on all of its answers, overriding any one-by-one placements on that meta.
+
+**Feeds nothing** is for answers that no meta uses. The answer (or the puzzle) stops
+counting as unassigned but is not deleted. On a whole puzzle it also drops the puzzle's
+feeds tags, moves its channel to the hunt's general area, and covers answers that arrive
+later. `!feeds_something` makes it unassigned again without placing it anywhere; placing it
+on a meta undoes it too. A meta can't be marked this way.
+
+When an answer is placed on a meta by hand, the meta's channel gets a line saying so
+(`📌 #feeder's answer APPLE now feeds this meta.`).
 
 ### The Meta Matching tab
 

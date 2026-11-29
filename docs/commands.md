@@ -36,7 +36,7 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 |---|---|---|
 | **Anyone** | Create | `!puzzle` (`!p`) · `!make_minimeta` · `!add_mini` · `!add_sheet` |
 | | Solve | `!solve` (`!s`) · `!unsolve` (`!u`) · `!mark_as_complete` · `!add_answer` · `!change_solution` · `!partial` (`!ps`) · `!answers` · `!feeders` · `!remove_answer` · `!solve_mini` · `!unsolve_mini` |
-| | Tag | `!feeds` · `!feeds_only` · `!informs` · `!informs_only` · `!groups_with` · `!groups_only_with` · `!remove_from` |
+| | Tag | `!feeds` · `!feeds_only` · `!informs` · `!informs_only` · `!groups_with` · `!groups_only_with` · `!remove_from` · `!feeds_nothing` · `!feeds_something` |
 | | Annotate | `!note` · `!erase_note` · `!clue` · `!clues` · `!link` · `!status` · `!priority` · `!type` |
 | | Voice | `!voice` (`!vc`) |
 | | Read | `!info` · `!list_puzzles` (`!list`) · `!list_minis` · `!list_additional_sheets` · `!canvas` · `!info_bot` · `!invite` · `!starttime` · `!uptime` |
@@ -194,13 +194,15 @@ Run in the member puzzle's channel; `meta_code` is the **target** group's code. 
 
 | Command | Aliases | Arguments | Edge | Does |
 |---|---|---|---|---|
-| `!feeds` *(slash)* | `!add_to_meta`, `!add_to_round` | `meta_code` | feeds | Tag as a feeder (don't move). |
-| `!feeds_only` *(slash)* | `!move_to_meta`, `!move_to_round` | `meta_code` | feeds | Assign as feeder, clear other feeders, move channel. |
+| `!feeds` *(slash)* | `!add_to_meta`, `!add_to_round` | `meta_code [answer]` | feeds | Tag as a feeder (don't move); all the puzzle's answers are placed on the group. With an answer (its text or number), place only that answer there, adding the tag if missing. |
+| `!feeds_only` *(slash)* | `!move_to_meta`, `!move_to_round` | `meta_code [answer]` | feeds | Assign as feeder, clear other feeders, move channel; all answers end up on this group only. With an answer, only that answer moves to the group: the channel stays and no tags are removed. |
 | `!informs` *(slash)* | | `meta_code` | informs | Tag as informing the group (capstone). |
 | `!informs_only` *(slash)* | | `meta_code` | informs | Assign as informer, clear other informer tags. |
 | `!groups_with` *(slash)* | | `meta_code` | none | Add to a group without contributing to its meta. |
 | `!groups_only_with` *(slash)* | | `meta_code` | none | Assign with a `none` edge, clear other `none` tags. |
-| `!remove_from` *(slash)* | `!remove_from_meta`, `!remove_from_round` | `meta_code` | — | Remove the puzzle from a group. |
+| `!remove_from` *(slash)* | `!remove_from_meta`, `!remove_from_round` | `meta_code [answer]` | — | Remove the puzzle from a group (its answers' placements there go too). With an answer, only that answer leaves the group; the tag stays. |
+| `!feeds_nothing` *(slash)* | `!no_meta` | `[answer]` | — | Mark the puzzle, or one answer, as feeding no meta: it stops counting as unassigned and is not deleted. The whole-puzzle form drops its feeds tags, moves the channel to the hunt's general area and covers later answers. Refused on a target puzzle. |
+| `!feeds_something` *(slash)* | | `[answer]` | — | Undo `!feeds_nothing`: unassigned again, placing nothing (assign with `!feeds`). |
 | `!sync` | `!sync_meta`, `!sync_feeders`, `!sync_round` | — | — | Tag every puzzle in this category to the group (organisers/admins; run in the group's main channel). Bang-only, by design. |
 
 ## Minimetas
