@@ -175,6 +175,8 @@ EXPECTED = [
     ("erase_note", "anyone"),          # Annotate area
     ("feeds", "anyone"),
     ("feeds_only", "anyone"),
+    ("feeds_nothing", "anyone"),
+    ("feeds_something", "anyone"),
     ("groups_only_with", "anyone"),
     ("groups_with", "anyone"),
     ("info", "anyone"),

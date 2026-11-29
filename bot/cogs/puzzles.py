@@ -55,6 +55,7 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzles_lock, convert_lock_ids,
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES
 from bot.cogs.ui import ChoiceView, ConfirmView
+from bot.core.placements import effective_placements
 from bot.core.answers import (
     AnswerCountShort, answer_count, answer_progress, find_answer, is_declared, ordinal,
     parse_expected,
@@ -2377,13 +2378,15 @@ class Puzzles(commands.Cog):
         aliases=["add_to_meta", "add_to_round"],
     )
     @app_commands.autocomplete(meta_code=group_code_autocomplete)
+    @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
     @with_puzzle_mutex(wait=True)
-    async def feeds(self, ctx, meta_code):
+    async def feeds(self, ctx, meta_code, *, answer: str = ""):
         """*Tag this puzzle as a feeder of a group (adds a "feeds" edge), without moving it.*
 
-        Usage: `!feeds meta_code`
-        Example: `!feeds AB12CD`
+        Usage: `!feeds meta_code [answer]`
+        Example: `!feeds AB12CD` or `!feeds AB12CD GREY WHALE`
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
+        With an answer (its text or number), only that answer is placed on the group.
         Use `!feeds_only` to also move the channel. Aliases: `!add_to_meta`, `!add_to_round`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
@@ -2394,6 +2397,8 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
+        if answer.strip():
+            return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=False)
         await self.service.tag_with_edge(puzzle, target_group, "feeds")
         asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
         await ctx.send(
@@ -2405,13 +2410,15 @@ class Puzzles(commands.Cog):
         aliases=["move_to_meta", "move_to_round"],
     )
     @app_commands.autocomplete(meta_code=group_code_autocomplete)
+    @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
     @with_puzzle_mutex(wait=True)
-    async def feeds_only(self, ctx, meta_code):
+    async def feeds_only(self, ctx, meta_code, *, answer: str = ""):
         """*Assign this puzzle as a feeder of a group, removing other feeder tags and moving its channel.*
 
-        Usage: `!feeds_only meta_code`
-        Example: `!feeds_only AB12CD`
+        Usage: `!feeds_only meta_code [answer]`
+        Example: `!feeds_only AB12CD` or `!feeds_only AB12CD GREY WHALE`
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
+        With an answer (its text or number), only that answer moves to the group; the channel stays.
         Use `!feeds` to add without moving. Aliases: `!move_to_meta`, `!move_to_round`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
@@ -2422,6 +2429,8 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
+        if answer.strip():
+            return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=True)
         await self.service.tag_edge_only(puzzle, target_group, "feeds", self.get_guild(ctx))
         asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
         await ctx.send(
@@ -2433,13 +2442,15 @@ class Puzzles(commands.Cog):
         aliases=["remove_from_meta", "remove_from_round"],
     )
     @app_commands.autocomplete(meta_code=group_code_autocomplete)
+    @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
     @with_puzzle_mutex(wait=True)
-    async def remove_from(self, ctx, meta_code):
+    async def remove_from(self, ctx, meta_code, *, answer: str = ""):
         """*Remove this puzzle from a group, deleting whatever edge tied it there.*
 
-        Usage: `!remove_from meta_code`
-        Example: `!remove_from AB12CD`
+        Usage: `!remove_from meta_code [answer]`
+        Example: `!remove_from AB12CD` or `!remove_from AB12CD GREY WHALE`
         Run in the puzzle's channel; `meta_code` is the group's 6-char code.
+        With an answer (its text or number), only that answer leaves the group; the tag stays.
         Aliases: `!remove_from_meta`, `!remove_from_round`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
@@ -2453,10 +2464,136 @@ class Puzzles(commands.Cog):
         if puzzle.id == target_group.target_puzzle_id:
             await ctx.send(":x: You can't remove the target puzzle from its own group!")
             return
+        if answer.strip():
+            return await self._unplace_answer_cmd(ctx, puzzle, target_group, answer)
         await self.service.untag_from(puzzle, target_group)
         asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle has been removed from {target_group.name}.")
+
+    async def _resolve_answer(self, ctx, puzzle, ref):
+        """The answer row `ref` names, or None after replying why not."""
+        if not (puzzle.answers or []):
+            await ctx.send(":x: This puzzle has no answers yet.")
+            return None
+        try:
+            return find_answer(puzzle, ref)
+        except ValueError:
+            await ctx.send(f":x: `{ref.strip().upper()}` matches more than one answer — "
+                           f"give its position instead.\n{self._list_answers(puzzle)}")
+        except LookupError:
+            await ctx.send(f":x: No answer matches `{ref.strip().upper()}`.\n"
+                           f"{self._list_answers(puzzle)}")
+        return None
+
+    async def _place_answer_cmd(self, ctx, puzzle, group, ref, *, only):
+        row = await self._resolve_answer(ctx, puzzle, ref)
+        if row is None:
+            return
+        warning = None
+        try:
+            await self.service.place_answer(puzzle, group, row.id, only=only,
+                                            guild=self.get_guild(ctx))
+        except SheetRefreshError as exc:
+            warning = exc
+        except ValueError as exc:
+            if str(exc) == "mini":
+                await ctx.send(":x: A mini-puzzle's answers feed its minimeta, "
+                               "so they can't be assigned to a meta.")
+            else:
+                await ctx.send(f":x: {group.name} has no metapuzzle, "
+                               "so an answer can't feed it.")
+            return
+        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        if warning is not None:
+            await self._warn_stale_sheets(ctx, warning)
+        word = "only " if only else ""
+        await ctx.send(f":white_check_mark: `{row.answer}` now feeds {word}{group.name}. "
+                       "Meta sheets are being updated.")
+
+    async def _unplace_answer_cmd(self, ctx, puzzle, group, ref):
+        row = await self._resolve_answer(ctx, puzzle, ref)
+        if row is None:
+            return
+        warning = None
+        try:
+            await self.service.unplace_answer(puzzle, group, row.id)
+        except SheetRefreshError as exc:
+            warning = exc
+        except ValueError:
+            await ctx.send(f":x: `{row.answer}` isn't assigned to {group.name}.")
+            return
+        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        if warning is not None:
+            await self._warn_stale_sheets(ctx, warning)
+        await ctx.send(f":white_check_mark: `{row.answer}` no longer feeds {group.name}.")
+
+    async def _feeds_nothing_cmd(self, ctx, answer, on):
+        if self.get_channel_type(ctx) == "Hunt":
+            await self.send_not_puzzle_channel(ctx)
+            return
+        puzzle = self.get_puzzle(ctx)
+        if puzzle is None:
+            return await self.send_not_puzzle_channel(ctx)
+        if puzzle.is_target:
+            await ctx.send(":x: Metapuzzles never appear in Unassigned Feeders, "
+                           "so this doesn't apply to them.")
+            return
+        row = None
+        if answer.strip():
+            row = await self._resolve_answer(ctx, puzzle, answer)
+            if row is None:
+                return
+        warning = None
+        try:
+            await self.service.set_feeds_nothing(puzzle, row.id if row else None, on)
+        except SheetRefreshError as exc:
+            warning = exc
+        except ValueError:
+            await ctx.send(":x: Metapuzzles never appear in Unassigned Feeders, "
+                           "so this doesn't apply to them.")
+            return
+        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        if warning is not None:
+            await self._warn_stale_sheets(ctx, warning)
+        if on:
+            msg = (f"`{row.answer}` feeds nothing, so it's out of Unassigned Feeders."
+                   if row else "This puzzle feeds nothing, so it and its answers are out "
+                               "of Unassigned Feeders.")
+        else:
+            msg = (f"`{row.answer}` is back in Unassigned Feeders."
+                   if row else "This puzzle is back in Unassigned Feeders.")
+        await ctx.send(f":white_check_mark: {msg}")
+
+    @commands.hybrid_command(
+        name="feeds_nothing",
+        description="Mark this puzzle (or one answer) as feeding no meta",
+        aliases=["no_meta"],
+    )
+    @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
+    @with_puzzle_mutex(wait=True)
+    async def feeds_nothing(self, ctx, *, answer: str = ""):
+        """*Mark this puzzle, or one answer, as feeding nothing: out of Unassigned Feeders.*
+
+        Usage: `!feeds_nothing [answer]`
+        Example: `!feeds_nothing` or `!feeds_nothing GREY WHALE`
+        The whole-puzzle form drops its feeds tags. Undo with `!feeds_something`.
+        Alias: `!no_meta`."""
+        await self._feeds_nothing_cmd(ctx, answer, True)
+
+    @commands.hybrid_command(
+        name="feeds_something",
+        description="Put this puzzle (or one answer) back in Unassigned Feeders",
+    )
+    @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
+    @with_puzzle_mutex(wait=True)
+    async def feeds_something(self, ctx, *, answer: str = ""):
+        """*Undo "feeds nothing": put this puzzle, or one answer, back in Unassigned Feeders.*
+
+        Usage: `!feeds_something [answer]`
+        Example: `!feeds_something` or `!feeds_something GREY WHALE`
+        It places nothing; assign with `!feeds`."""
+        await self._feeds_nothing_cmd(ctx, answer, False)
 
     @commands.hybrid_command(
         name="informs",
@@ -4897,12 +5034,19 @@ class Puzzles(commands.Cog):
         await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="answers",
                                          sheet_warning=sheet_warning)
 
-    @staticmethod
-    def _list_answers(puzzle):
+    def _list_answers(self, puzzle):
         rows = sorted(puzzle.answers or [], key=lambda r: r.position)
         if not rows:
             return "This puzzle has no answers recorded."
-        listed = "\n".join(f"{i}. `{r.answer}`" for i, r in enumerate(rows, start=1))
+        def line(i, r):
+            groups = []
+            for gid in effective_placements(r, self.service._eligible(puzzle)):
+                g = TagGroupJsonDb.get_by_attr(id=gid)
+                if g is not None:
+                    groups.append(g.name)
+            return f"{i}. `{r.answer}`" + (f" → {', '.join(groups)}" if groups else "")
+
+        listed = "\n".join(line(i, r) for i, r in enumerate(rows, start=1))
         return f"The answers are:\n{listed}"
 
     @commands.hybrid_command(description="Take back one answer (a partial unsolve); the count stays")
