@@ -1,0 +1,389 @@
+"""!make_target [meta|capstone|runaround] [group_code]: make the puzzle in this
+channel its group's target (promote a bare Group, or swap out the current
+target). The edge picks the host group, asks keep/remove on a swap BEFORE any
+lock is taken, then calls service.make_group_target under run_group_locked
+(the group's members + group_lock + this puzzle, one acquisition) with the
+puzzle re-read under the locks.
+
+Helpers are local to this file (the parallel runner shards by file).
+"""
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from bot.core.errors import SheetRefreshError
+from tests.conftest import make_ctx, make_hunt, make_puzzle, make_round
+
+
+def _round(*, type, **kw):
+    r = make_round(**kw)
+    r.type = type
+    return r
+
+
+def _ctx():
+    ctx = make_ctx()
+    ctx.channel.send = AsyncMock()
+    return ctx
+
+
+def _cog(*, puzzle):
+    from bot.cogs.puzzles import Puzzles
+
+    bot = MagicMock()
+    bot.get_cog.return_value = None
+    cog = Puzzles(bot)
+    hunt = make_hunt()
+    env = {"puzzle": puzzle, "tag_group": None, "channel_type": None}
+    cog.get_puzzle = lambda ctx: env["puzzle"]
+    cog.get_tag_group = lambda ctx: env["tag_group"]
+    cog.get_hunt = lambda ctx: hunt
+    cog.get_guild = lambda ctx: ctx.guild
+    cog.set_tag_group = lambda ctx, tg: env.__setitem__("tag_group", tg)
+    cog.set_puzzle = lambda ctx, p: env.__setitem__("puzzle", p)
+    cog.set_channel_type = lambda ctx, t: env.__setitem__("channel_type", t)
+    cog.info = AsyncMock()
+    cog._warn_stale_sheets = AsyncMock()
+    cog.service = MagicMock()
+    cog.service.make_group_target = AsyncMock()
+    return cog, hunt, env
+
+
+def _dbs(groups, puzzles):
+    """Fake TagGroupJsonDb / PuzzleJsonDb over {id: row} dicts."""
+    def group_by(**kw):
+        if "id" in kw:
+            return groups.get(kw["id"])
+        if "target_puzzle_id" in kw:
+            return next((g for g in groups.values()
+                         if g.target_puzzle_id == kw["target_puzzle_id"]), None)
+        return None
+
+    rdb = MagicMock(); rdb.get_by_attr.side_effect = group_by
+    pdb = MagicMock(); pdb.get_by_attr.side_effect = lambda **kw: puzzles.get(kw.get("id"))
+    pdb.get_all_from_tag_group.return_value = []
+    return rdb, pdb
+
+
+async def _run(cog, ctx, rdb, pdb, *args, view_cls=None):
+    from bot.cogs.puzzles import Puzzles
+
+    patches = [patch("bot.store.TagGroupJsonDb", rdb), patch("bot.store.PuzzleJsonDb", pdb),
+               patch("bot.cogs.puzzles.TagGroupJsonDb", rdb),
+               patch("bot.cogs.puzzles.PuzzleJsonDb", pdb)]
+    if view_cls is not None:
+        patches.append(patch("bot.cogs.puzzles.ChoiceView", view_cls))
+    for p in patches:
+        p.start()
+    try:
+        await asyncio.wait_for(Puzzles.make_target.callback(cog, ctx, *args), timeout=5)
+    finally:
+        for p in patches:
+            p.stop()
+
+
+def _sent(ctx):
+    texts = [c.args[0] for c in ctx.send.await_args_list if c.args]
+    texts += [c.args[0] for c in ctx.channel.send.await_args_list if c.args]
+    return texts
+
+
+def _held_puzzles(*ids):
+    from bot.core.locks import _PUZZLE_LOCKS
+    return {pid for pid in ids if _PUZZLE_LOCKS[pid].locked()}
+
+
+def _group_held(gid):
+    from bot.core.locks import _GROUP_LOCKS
+    return _GROUP_LOCKS[gid].locked()
+
+
+def _fake_choice_view(value):
+    """A ChoiceView stand-in whose wait() resolves to `value` (None = timeout)."""
+    made = []
+
+    class _View:
+        def __init__(self, author_id, choices, *, timeout=30.0):
+            self.author_id = author_id
+            self.choices = choices
+            self.value = None
+            self.message = None
+            made.append(self)
+
+        async def wait(self):
+            self.value = value
+
+    return _View, made
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("args, new_type", [
+    ((), "Metapuzzle"),
+    (("META",), "Metapuzzle"),
+    (("capstone",), "Capstone"),
+    (("BOG001", "Runaround"), "Runaround"),     # code first, type second
+    (("runaround", "bog001"), "Runaround"),     # type first, code any case
+])
+async def test_make_target_cmd_promotes_bare_group(args, new_type):
+    stale_puzzle = make_puzzle(id=50, name="Lily", tags=[7001])
+    fresh_puzzle = make_puzzle(id=50, name="Lily", tags=[7001])
+    group = _round(id=7001, name="Bog", type="Group", target_puzzle_id=0, group_code="BOG001")
+    done = _round(id=7001, name="Bog", type=new_type, target_puzzle_id=50, group_code="BOG001")
+    cog, hunt, env = _cog(puzzle=stale_puzzle)
+    seen = {}
+
+    async def fake_make(guild, h, tg, p, *, new_type=None, old_target="keep"):
+        seen["held"] = _held_puzzles(50)
+        seen["group_held"] = _group_held(7001)
+        return done, "2 puzzles now feed it."
+
+    cog.service.make_group_target = AsyncMock(side_effect=fake_make)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {50: fresh_puzzle})
+    await _run(cog, ctx, rdb, pdb, *args)
+
+    cog.service.make_group_target.assert_awaited_once_with(
+        ctx.guild, hunt, group, fresh_puzzle, new_type=new_type, old_target="keep")
+    # The puzzle passed is the one re-read under the locks, not the stale copy.
+    assert cog.service.make_group_target.await_args.args[3] is fresh_puzzle
+    assert seen == {"held": {50}, "group_held": True}
+    kind = {"Metapuzzle": "meta", "Capstone": "capstone", "Runaround": "runaround"}[new_type]
+    assert (f":white_check_mark: Lily is now the {kind} of Bog. 2 puzzles now feed it."
+            in _sent(ctx))
+    assert env["tag_group"] is done and env["channel_type"] == new_type
+    assert env["puzzle"] is fresh_puzzle
+    cog.info.assert_awaited_once_with(ctx, update=True)
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_needs_code_with_two_groups():
+    puzzle = make_puzzle(id=51, name="Reed", tags=[7001, 7002])
+    bog = _round(id=7001, name="Bog", type="Group", target_puzzle_id=0, group_code="BOG001")
+    fen = _round(id=7002, name="Fen", type="Group", target_puzzle_id=0, group_code="FEN002")
+    groups = {7001: bog, 7002: fen}
+
+    # No code: list the choices and stop.
+    cog, hunt, env = _cog(puzzle=puzzle)
+    ctx = _ctx()
+    rdb, pdb = _dbs(groups, {51: puzzle})
+    await _run(cog, ctx, rdb, pdb)
+    cog.service.make_group_target.assert_not_awaited()
+    [text] = _sent(ctx)
+    assert text.startswith(":x:") and "Bog (BOG001)" in text and "Fen (FEN002)" in text
+
+    # A code that isn't one of its groups: say so.
+    cog, hunt, env = _cog(puzzle=puzzle)
+    ctx = _ctx()
+    await _run(cog, ctx, rdb, pdb, "NOPE99")
+    cog.service.make_group_target.assert_not_awaited()
+    [text] = _sent(ctx)
+    assert text.startswith(":x:") and "NOPE99" in text
+
+    # The right code picks that group (the second, so "first group" can't pass).
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.make_group_target = AsyncMock(return_value=(fen, ""))
+    ctx = _ctx()
+    await _run(cog, ctx, rdb, pdb, "fen002")
+    cog.service.make_group_target.assert_awaited_once()
+    assert cog.service.make_group_target.await_args.args[2] is fen
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_excludes_a_group_it_already_targets():
+    """A meta that also feeds one other group: the group it targets is not a
+    candidate, so the other is picked without a code."""
+    puzzle = make_puzzle(id=52, name="Moss", tags=[7001, 7003], is_target=True)
+    own = _round(id=7003, name="Mossy", type="Metapuzzle", target_puzzle_id=52,
+                 group_code="MOS003")
+    bog = _round(id=7001, name="Bog", type="Group", target_puzzle_id=0, group_code="BOG001")
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.make_group_target = AsyncMock(return_value=(bog, ""))
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: bog, 7003: own}, {52: puzzle})
+    await _run(cog, ctx, rdb, pdb)
+    assert cog.service.make_group_target.await_args.args[2] is bog
+
+    # Naming its own group says it already is the target.
+    cog, hunt, env = _cog(puzzle=puzzle)
+    ctx = _ctx()
+    await _run(cog, ctx, rdb, pdb, "MOS003")
+    cog.service.make_group_target.assert_not_awaited()
+    assert ":x: This puzzle is already the meta of Mossy." in _sent(ctx)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group_type, choice, keep_label", [
+    ("Metapuzzle", "keep", "Keep Old as a feeder"),
+    ("Metapuzzle", "remove", "Keep Old as a feeder"),
+    ("Capstone", "keep", "Keep Old as informing"),
+])
+async def test_make_target_cmd_swap_prompts_and_passes_choice(group_type, choice, keep_label):
+    puzzle = make_puzzle(id=53, name="New", tags=[7001])
+    old = make_puzzle(id=60, name="Old", tags=[7001], is_target=True)
+    group = _round(id=7001, name="Bog", type=group_type, target_puzzle_id=60,
+                   group_code="BOG001")
+    done = _round(id=7001, name="Bog", type=group_type, target_puzzle_id=53,
+                  group_code="BOG001")
+    cog, hunt, env = _cog(puzzle=puzzle)
+    seen = {}
+
+    async def fake_make(guild, h, tg, p, *, new_type=None, old_target="keep"):
+        seen["held"] = _held_puzzles(53)
+        return done, ""
+
+    cog.service.make_group_target = AsyncMock(side_effect=fake_make)
+    view_cls, made = _fake_choice_view(choice)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {53: puzzle, 60: old})
+    await _run(cog, ctx, rdb, pdb, view_cls=view_cls)
+
+    [view] = made
+    assert [(k, label) for k, label, _ in view.choices] == [
+        ("keep", keep_label), ("remove", "Remove Old from Bog"), ("cancel", "Cancel")]
+    assert view.author_id == ctx.author.id
+    # Swap keeps the type: no new_type unless a word was given.
+    cog.service.make_group_target.assert_awaited_once_with(
+        ctx.guild, hunt, group, puzzle, new_type=None, old_target=choice)
+    assert seen == {"held": {53}}
+    kind = {"Metapuzzle": "meta", "Capstone": "capstone"}[group_type]
+    assert f":white_check_mark: New is now the {kind} of Bog." in _sent(ctx)
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_swap_with_type_word_retypes():
+    puzzle = make_puzzle(id=54, name="New", tags=[7001])
+    old = make_puzzle(id=60, name="Old", tags=[7001], is_target=True)
+    group = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=60)
+    done = _round(id=7001, name="Bog", type="Capstone", target_puzzle_id=54)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.make_group_target = AsyncMock(return_value=(done, ""))
+    view_cls, made = _fake_choice_view("keep")
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {54: puzzle, 60: old})
+    await _run(cog, ctx, rdb, pdb, "capstone", view_cls=view_cls)
+    # The prompt is labelled for the type the group will have.
+    assert made[0].choices[0][1] == "Keep Old as informing"
+    cog.service.make_group_target.assert_awaited_once_with(
+        ctx.guild, hunt, group, puzzle, new_type="Capstone", old_target="keep")
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_target_changed_while_choosing():
+    """The user chose about Old; under the locks the group's target is now
+    someone else: don't act on the stale choice."""
+    puzzle = make_puzzle(id=55, name="New", tags=[7001])
+    old = make_puzzle(id=60, name="Old", tags=[7001], is_target=True)
+    stale = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=60)
+    fresh = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=61)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    view_cls, made = _fake_choice_view("remove")
+    ctx = _ctx()
+    reads = {"n": 0}
+    rdb, pdb = _dbs({7001: stale}, {55: puzzle, 60: old})
+
+    def group_by(**kw):   # pre-lock read sees Old, every later read sees 61
+        reads["n"] += 1
+        return stale if reads["n"] == 1 else fresh
+
+    rdb.get_by_attr.side_effect = group_by
+    await _run(cog, ctx, rdb, pdb, view_cls=view_cls)
+    cog.service.make_group_target.assert_not_awaited()
+    assert (":x: Bog's target changed while you were choosing — run `!make_target` again."
+            in _sent(ctx))
+    cog.info.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice", ["cancel", None])   # None = the prompt timed out
+async def test_make_target_cmd_cancel_does_nothing(choice):
+    puzzle = make_puzzle(id=56, name="New", tags=[7001])
+    old = make_puzzle(id=60, name="Old", tags=[7001], is_target=True)
+    group = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=60)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    view_cls, made = _fake_choice_view(choice)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {56: puzzle, 60: old})
+    with patch("bot.cogs.puzzles.run_group_locked", AsyncMock()) as locked:
+        await _run(cog, ctx, rdb, pdb, view_cls=view_cls)
+    assert len(made) == 1
+    locked.assert_not_awaited()                      # no locks taken at all
+    cog.service.make_group_target.assert_not_awaited()
+    cog.info.assert_not_awaited()
+    assert ":x: Cancelled — nothing changed." in _sent(ctx)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code, expected", [
+    ("already_target", ":x: This puzzle is already the meta of Bog."),
+    ("not_member", ":x: This puzzle isn't tagged to Bog."),
+    ("target_elsewhere", ":x: This puzzle is already another group's target"),
+    ("is_mini", ":x: This puzzle is part of a minimeta"),
+    ("is_minimeta", ":x: This puzzle is a minimeta"),
+    ("type_needed", ":x: Bog has no target yet"),
+    ("bad_type", ":x: That isn't a target type"),
+    ("target_missing", ":x: Bog's current target can't be found"),
+])
+async def test_make_target_cmd_maps_refusal_codes(code, expected):
+    puzzle = make_puzzle(id=57, name="New", tags=[7001])
+    old = make_puzzle(id=60, name="Old", tags=[7001], is_target=True)
+    group = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=60)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.make_group_target = AsyncMock(side_effect=RuntimeError(code))
+    view_cls, _ = _fake_choice_view("keep")
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {57: puzzle, 60: old})
+    await _run(cog, ctx, rdb, pdb, view_cls=view_cls)
+
+    prompt, text = _sent(ctx)                        # the swap prompt, then the reply
+    assert prompt.startswith("Old is currently the meta of Bog.")
+    assert text.startswith(expected)
+    assert code not in text                          # never the raw code
+    cog.info.assert_not_awaited()
+    assert env["tag_group"] is None
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_unknown_error_is_shown_as_is():
+    puzzle = make_puzzle(id=58, name="New", tags=[7001])
+    group = _round(id=7001, name="Bog", type="Group", target_puzzle_id=0)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.make_group_target = AsyncMock(side_effect=RuntimeError("something odd"))
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {58: puzzle})
+    await _run(cog, ctx, rdb, pdb)
+    assert _sent(ctx) == [":x: something odd"]
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_sheet_warning_still_succeeds():
+    puzzle = make_puzzle(id=59, name="Lily", tags=[7001])
+    group = _round(id=7001, name="Bog", type="Group", target_puzzle_id=0)
+    done = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=59)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    exc = SheetRefreshError([7001])
+    groups = {7001: group}
+
+    async def fake_make(*a, **kw):
+        groups[7001] = done           # committed before the sheet step failed
+        raise exc
+
+    cog.service.make_group_target = AsyncMock(side_effect=fake_make)
+    ctx = _ctx()
+    rdb, pdb = _dbs(groups, {59: puzzle})
+    await _run(cog, ctx, rdb, pdb)
+
+    assert ":white_check_mark: Lily is now the meta of Bog." in _sent(ctx)
+    assert env["tag_group"] is done
+    cog.info.assert_awaited_once_with(ctx, update=True)
+    cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_outside_a_puzzle_channel():
+    cog, hunt, env = _cog(puzzle=None)
+    ctx = _ctx()
+    rdb, pdb = _dbs({}, {})
+    await _run(cog, ctx, rdb, pdb)
+    assert _sent(ctx) == [":x: This doesn't appear to be a puzzle."]
+    cog.service.make_group_target.assert_not_awaited()

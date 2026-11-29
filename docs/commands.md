@@ -42,7 +42,7 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | | Read | `!info` · `!list_puzzles` (`!list`) · `!list_minis` · `!list_additional_sheets` · `!canvas` · `!info_bot` · `!invite` · `!starttime` · `!uptime` |
 | **Organisers/admins** | Create groups | `!round` (`!r`, `!mp`, `!metapuzzle`, `!capstone`, `!cs`, `!runaround`, `!ra`, `!group`) |
 | | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_round` · `!delete_mini` · `!remove_minimeta` · `!remove_sheet` |
-| | Restructure | `!convert_to_meta` · `!convert_to_capstone` · `!convert_to_runaround` · `!convert_to_metapuzzle` · `!convert_to_group` · `!convert_to_puzzle` · `!sync` |
+| | Restructure | `!convert_to_meta` · `!convert_to_capstone` · `!convert_to_runaround` · `!convert_to_metapuzzle` · `!convert_to_group` · `!convert_to_puzzle` · `!make_target` · `!sync` |
 | | Category layout | `!extract_target_to_category` · `!consolidate_to` · `!backfill_glyphs` · `!absorb_category` · `!move_to_top` · `!move_to_bottom` · `!move_to_solved` · `!tidy_category` |
 | | Maintenance | `!reconcile` · `!rebuild` · `!rebuild_unassigned` · `!list_tags` · `!media_stats` · `!media_sweep` · `!start_reminders` · `!stop_reminders` |
 | **Admins/mods** | Hunt lifecycle | `!hunt` (`!h`) · `!delete_hunt` · `!use_solved_sheet` · `!sheet_mode` · `!set_hunt_role` · `!hunt_complete` · `!hunt_not_complete` · `!setup_server` · `!post_role_panel` · `!send_invites` · `!invite_player` · `!mod_invite` |
@@ -121,6 +121,7 @@ through the same service.)
 | `!convert_to_group` | | Convert a meta into a group (category without a meta puzzle). |
 | `!convert_to_metapuzzle` | | Convert a capstone/runaround/group back into a plain metapuzzle (feeders revert to the `feeds` edge). |
 | `!convert_to_puzzle` | `!convert_to_feeder` | Convert a meta back into an ordinary feeder. |
+| `!make_target [meta\|capstone\|runaround] [group_code]` | | Make this puzzle the target of a group it's tagged to: a plain group becomes a meta (or the type given); a group with a target swaps it out, asking whether the old target stays tagged as a feeder (informing, for a capstone) or is removed. Give the group's code if the puzzle is in several. |
 
 Run in a plain group's chat channel (a group with no meta puzzle), `!convert_to_meta`,
 `!convert_to_metapuzzle`, `!convert_to_capstone` and `!convert_to_runaround` promote the

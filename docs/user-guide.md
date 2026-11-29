@@ -343,6 +343,15 @@ minimeta**; a group's `⋮` menu has **Change type**, **Convert to feeder (keep 
 `!convert_to_puzzle` — promote a feeder to a meta, turn a meta back into a plain
 puzzle, and so on. Feeders and their tags survive the conversion.
 
+**Making a different puzzle the meta.** If the wrong puzzle became a group's meta, or a plain
+group's real meta turns up as one of its puzzles, run `!make_target` in that puzzle's channel
+(organisers). A plain group becomes a meta round with that puzzle as its meta; add `capstone` or
+`runaround` for those types instead (`!make_target capstone`). If the group already has a meta,
+the bot asks whether to keep the old one tagged to the group as a feeder (as informing, for a
+capstone) or remove it from the group. Nothing is deleted or renamed: both channels and sheets
+stay, and the group's chat keeps its history. If the puzzle is tagged to several groups, add the
+group's code: `!make_target BOG001`.
+
 **Moving metas between Discord categories.** Giving a meta its own category: on the dashboard,
 **Extract to own category…** in the meta's `⋮` menu in **Arrange** (the dialog lists exactly
 which channels move and how many category slots are free), or `!extract_target_to_category`

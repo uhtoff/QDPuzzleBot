@@ -138,6 +138,7 @@ EXPECTED = [
     ("convert_to_metapuzzle", "organiser"),
     ("convert_to_puzzle", "organiser"),
     ("convert_to_runaround", "organiser"),
+    ("make_target", "organiser"),
     ("delete_mini", "organiser"),
     ("delete_puzzle", "organiser"),
     ("delete_round", "organiser"),

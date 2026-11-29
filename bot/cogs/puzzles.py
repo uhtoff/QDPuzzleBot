@@ -2791,6 +2791,177 @@ class Puzzles(commands.Cog):
         if sheet_warning is not None:
             await self._warn_stale_sheets(ctx, sheet_warning)
 
+    # !make_target's type words, and the kind each stored type reads as.
+    _MAKE_TARGET_TYPE_WORDS = {"meta": "Metapuzzle", "metapuzzle": "Metapuzzle",
+                               "capstone": "Capstone", "runaround": "Runaround"}
+    _TARGET_KIND = {"Metapuzzle": "meta", "Capstone": "capstone", "Runaround": "runaround"}
+
+    def _make_target_refusal(self, code, tag_group):
+        """One plain-English sentence for each make_group_target refusal code."""
+        group = tag_group.name
+        kind = self._TARGET_KIND.get(tag_group.type, "target")
+        return {
+            "already_target": f"This puzzle is already the {kind} of {group}.",
+            "not_member": f"This puzzle isn't tagged to {group}.",
+            "target_elsewhere": ("This puzzle is already another group's target, and a puzzle "
+                                 "can only be the target of one group."),
+            "is_mini": "This puzzle is part of a minimeta, so it can't be a group's target.",
+            "is_minimeta": "This puzzle is a minimeta, so it can't be a group's target.",
+            "type_needed": (f"{group} has no target yet, so say which type: `meta`, "
+                            "`capstone` or `runaround`."),
+            "bad_type": "That isn't a target type — use `meta`, `capstone` or `runaround`.",
+            "target_missing": f"{group}'s current target can't be found.",
+        }.get(code)
+
+    @commands.hybrid_command(description="Make this puzzle its group's meta, capstone or runaround")
+    @is_organiser()
+    async def make_target(self, ctx, first: str = "", second: str = ""):
+        """*Make this puzzle the target (meta/capstone/runaround) of a group it's tagged to.*
+
+        Usage: `!make_target [meta|capstone|runaround] [group_code]`
+        Example: `!make_target capstone FINALE`
+        Run in the puzzle's channel. The group is the puzzle's only group; with
+        several, give its code. A plain group becomes a meta unless a type is
+        given; a group that already has a target swaps it out (you choose
+        whether the old one stays in the group), keeping the type unless one is
+        given. The type word and code can come in either order. Organisers/admins only."""
+        if (puzzle := self.get_puzzle(ctx)) is None:
+            await ctx.send(":x: This doesn't appear to be a puzzle.")
+            return
+        usage = "Usage: `!make_target [meta|capstone|runaround] [group_code]`"
+        word_type = None
+        code = None
+        for token in (t.strip() for t in (first, second) if t and t.strip()):
+            mapped = self._MAKE_TARGET_TYPE_WORDS.get(token.lower())
+            if mapped is not None and word_type is None:
+                word_type = mapped
+            elif mapped is None and code is None:
+                code = token
+            else:
+                await ctx.send(f":x: Give at most one type and one group code. {usage}")
+                return
+
+        # The puzzle's host groups; a group it already targets is not a candidate.
+        hosts = [g for gid in (puzzle.tags or [])
+                 if (g := TagGroupJsonDb.get_by_attr(id=gid)) is not None]
+        owned = [g for g in hosts if g.target_puzzle_id == puzzle.id]
+        candidates = [g for g in hosts if g.target_puzzle_id != puzzle.id]
+        if code is not None:
+            want = code.lower()
+            mine = [g for g in owned if (g.group_code or "").lower() == want]
+            if mine:
+                await ctx.send(f":x: {self._make_target_refusal('already_target', mine[0])}")
+                return
+            matched = [g for g in candidates if (g.group_code or "").lower() == want]
+            if not matched:
+                await ctx.send(f":x: This puzzle isn't tagged to a group with the code {code}.")
+                return
+            tag_group = matched[0]
+        elif len(candidates) == 1:
+            tag_group = candidates[0]
+        elif not candidates:
+            if owned:
+                await ctx.send(f":x: {self._make_target_refusal('already_target', owned[0])}")
+            else:
+                await ctx.send(":x: This puzzle isn't tagged to any group it could be the target of.")
+            return
+        else:
+            listing = ", ".join(f"{g.name} ({g.group_code})" for g in candidates)
+            await ctx.send(f":x: This puzzle is in several groups — give the code of one: "
+                           f"{listing}. {usage}")
+            return
+
+        # Swap: ask about the old target BEFORE taking any lock.
+        chosen_old_id = tag_group.target_puzzle_id or 0
+        old_target = "keep"
+        if chosen_old_id:
+            old = PuzzleJsonDb.get_by_attr(id=chosen_old_id)
+            if old is not None:
+                final_type = word_type or tag_group.type
+                as_what = "as informing" if final_type == "Capstone" else "as a feeder"
+                view = ChoiceView(ctx.author.id, [
+                    ("keep", f"Keep {old.name} {as_what}", discord.ButtonStyle.primary),
+                    ("remove", f"Remove {old.name} from {tag_group.name}",
+                     discord.ButtonStyle.danger),
+                    ("cancel", "Cancel", discord.ButtonStyle.secondary),
+                ])
+                view.message = await ctx.send(
+                    f"{old.name} is currently the {self._TARGET_KIND.get(tag_group.type, 'target')} "
+                    f"of {tag_group.name}. Make {puzzle.name} the target instead — and what "
+                    f"happens to {old.name}?",
+                    view=view,
+                )
+                await view.wait()
+                if view.value not in ("keep", "remove"):
+                    await ctx.send(":x: Cancelled — nothing changed.")
+                    return
+                old_target = view.value
+
+        hunt = self.get_hunt(ctx)
+        group_id = tag_group.id
+        puzzle_id = puzzle.id
+
+        async def _make(fresh):
+            current = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+            if current is None:
+                return "puzzle_missing"
+            # The target moved on while the user was choosing: a stale choice
+            # must not swap out a puzzle they were never asked about. (A target
+            # that went away just makes this a promote, which needs no choice;
+            # one that became this puzzle reaches the service's already_target.)
+            if fresh.target_puzzle_id and fresh.target_puzzle_id not in (chosen_old_id,
+                                                                         puzzle_id):
+                return "target_changed"
+            new_type = word_type or (None if fresh.target_puzzle_id else "Metapuzzle")
+            out, text = await self.service.make_group_target(
+                ctx.guild, hunt, fresh, current, new_type=new_type, old_target=old_target)
+            return out, current, text
+
+        sheet_warning = None
+        summary = ""
+        try:
+            outcome = await run_group_locked(group_id, _make, extra_ids=frozenset({puzzle_id}),
+                                             initial=tag_group)
+        # SheetRefreshError subclasses RuntimeError: the change is committed,
+        # only a sheet is stale, so report success and warn.
+        except SheetRefreshError as exc:
+            sheet_warning = exc
+            tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
+            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id) or puzzle
+        except RuntimeError as e:
+            message = self._make_target_refusal(str(e), tag_group) or str(e)
+            await ctx.send(f":x: {message}")
+            return
+        else:
+            if outcome is GROUP_MISSING:
+                await ctx.send(":x: This group no longer exists.")
+                return
+            if outcome is GROUP_BUSY:
+                await ctx.send(":x: The group kept changing while I waited — try again.")
+                return
+            if outcome == "puzzle_missing":
+                await ctx.send(":x: This puzzle no longer exists.")
+                return
+            if outcome == "target_changed":
+                await ctx.send(f":x: {tag_group.name}'s target changed while you were "
+                               "choosing — run `!make_target` again.")
+                return
+            assert isinstance(outcome, tuple)
+            tag_group, puzzle, summary = outcome
+
+        self.set_tag_group(ctx, tag_group)
+        self.set_puzzle(ctx, puzzle)
+        self.set_channel_type(ctx, tag_group.type)
+        # This channel is now the target's: its pin becomes the target welcome.
+        await self.info(ctx, update=True)
+        kind = self._TARGET_KIND.get(tag_group.type, "target")
+        text = f":white_check_mark: {puzzle.name} is now the {kind} of {tag_group.name}."
+        if summary:
+            text += f" {summary}"
+        await ctx.send(text)
+        if sheet_warning is not None:
+            await self._warn_stale_sheets(ctx, sheet_warning)
+
     @commands.hybrid_command(description="Convert puzzle to metapuzzle", )
     @is_organiser()
     async def convert_to_meta(self, ctx):
