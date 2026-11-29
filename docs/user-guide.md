@@ -357,8 +357,14 @@ record, asks you to confirm first, and can't be undone. The other
 puzzles keep their tags: only the meta moves. Tags are reset to the type's default (feeds for a
 meta or a runaround, informs for a capstone) only if you also change the type, for example
 `!make_target capstone` on a meta round. Unless you choose delete, nothing is deleted or
-renamed: both channels and sheets stay, and the group's chat keeps its history either way. If the
-puzzle is tagged to several groups, add the group's code: `!make_target BOG001`. On the dashboard,
+renamed: both channels and sheets stay, and the group's chat keeps its history either way. The
+new meta's channel moves into the group's category if it was elsewhere; an old meta you remove
+moves out, to another group it's tagged to or the hunt's general category. If the
+puzzle is tagged to several groups, add the group's code: `!make_target BOG001`.
+`!make_target` is also the one command for "this is the group's meta": in a plain group's chat
+channel it turns the group into a meta round (like `!convert_to_metapuzzle` there; add a type for
+a capstone or runaround), and in the meta's own channel or the group's chat a different type
+word retypes the group (`!make_target capstone`). On the dashboard,
 the same is **Make this the meta** (or capstone/runaround) in a puzzle card's `⋮` menu in
 **Arrange**.
 

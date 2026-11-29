@@ -2727,11 +2727,7 @@ class Puzzles(commands.Cog):
         # not just the puzzle in context), so this is their only acquisition; the
         # puzzle is re-read under it rather than trusting the pre-lock snapshot.
         try:
-            async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
-                puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id) or puzzle
-                tag_group, summary = await self.service.convert_to_type(
-                    ctx.guild, self.get_hunt(ctx), puzzle, new_type
-                )
+            tag_group, summary = await self._convert_to_type_locked(ctx, puzzle, new_type)
         except RuntimeError as e:
             await ctx.send(f":x: {e}")
             return
@@ -2748,6 +2744,81 @@ class Puzzles(commands.Cog):
         self.set_channel_type(ctx, channel_type)
         await self.info(ctx, update=True)
         await ctx.send(success_msg(tag_group, summary))
+
+    async def _convert_to_type_locked(self, ctx, puzzle, new_type, *, require_target=False):
+        """The locked core of the puzzle-keyed converts: the target + every
+        member in ONE sorted acquisition (H5), the puzzle re-read under it, then
+        service.convert_to_type. Returns ``(tag_group, summary)``.
+
+        ``require_target=True`` (!make_target's retype) refuses with
+        RuntimeError("target_changed") when, under the locks, the puzzle is no
+        longer a group's target: convert_to_type would otherwise promote it
+        into a NEW group of its own."""
+        async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
+            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id) or puzzle
+            if require_target and TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id) is None:
+                raise RuntimeError("target_changed")
+            return await self.service.convert_to_type(
+                ctx.guild, self.get_hunt(ctx), puzzle, new_type)
+
+    async def _retype_group_target(self, ctx, tag_group, target, new_type):
+        """!make_target with a different type word, for a group that already has
+        *target*: retype the group the way !convert_to_<type> retypes a target
+        (members re-tagged to the new type's default). Run in the target's own
+        channel or the group's kept general chat; either way this channel's pin
+        is refreshed (the target welcome there, the group welcome here)."""
+        group_id = tag_group.id
+        sheet_warning = None
+        summary = ""
+        try:
+            tag_group, summary = await self._convert_to_type_locked(
+                ctx, target, new_type, require_target=True)
+        except SheetRefreshError as exc:
+            # Committed; only a sheet render is stale.
+            sheet_warning = exc
+            tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
+        except RuntimeError as e:
+            if str(e) == "target_changed":
+                await ctx.send(f":x: {tag_group.name}'s target changed — run `!make_target` "
+                               "again.")
+            else:
+                await ctx.send(f":x: {self._make_target_refusal(str(e), tag_group) or e}")
+            return
+        self.set_tag_group(ctx, tag_group)
+        self.set_channel_type(ctx, tag_group.type)
+        await self.info(ctx, update=True)
+        kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+        text = f":white_check_mark: {target.name} is now the {kind} of {tag_group.name}."
+        if summary:
+            text += f" {summary}"
+        await ctx.send(text)
+        if sheet_warning is not None:
+            await self._warn_stale_sheets(ctx, sheet_warning)
+
+    async def _make_target_in_group_chat(self, ctx, tag_group, word_type, code):
+        """!make_target in a group's chat channel (no puzzle in context). A plain
+        Group becomes a *word_type* (default Metapuzzle) exactly as
+        !convert_to_metapuzzle does there; a targeted group's kept chat retypes
+        the group on a different type word, else explains where to run it."""
+        if code is not None and code.lower() != (tag_group.group_code or "").lower():
+            await ctx.send(f":x: This is {tag_group.name}'s channel. Run `!make_target` in a "
+                           "puzzle's channel to make that puzzle another group's target.")
+            return
+        if not tag_group.target_puzzle_id:
+            await self._promote_plain_group(ctx, tag_group, word_type or "Metapuzzle")
+            return
+        target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+        if target is None:
+            await ctx.send(f":x: {self._make_target_refusal('target_missing', tag_group)}")
+            return
+        if word_type and word_type != tag_group.type:
+            await self._retype_group_target(ctx, tag_group, target, word_type)
+            return
+        kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+        await ctx.send(
+            f":information_source: This is {tag_group.name}'s general channel; its {kind} is "
+            f"{target.channel_mention or target.name}. Run `!make_target` in a puzzle's "
+            f"channel to make that puzzle the {kind} instead.")
 
     async def _promote_plain_group(self, ctx, tag_group, new_type):
         """Bang twin of the web change_group_type route for a plain Group:
@@ -2823,22 +2894,13 @@ class Puzzles(commands.Cog):
             return text
         return text[:cls._BUTTON_LABEL_MAX - 1].rstrip() + "…"
 
-    # The command that retypes a target to each stored type.
-    _RETYPE_COMMAND = {"Metapuzzle": "!convert_to_metapuzzle", "Capstone": "!convert_to_capstone",
-                       "Runaround": "!convert_to_runaround"}
-
     def _make_target_refusal(self, code, tag_group, word_type=None):
         """One plain-English sentence for each make_group_target refusal code.
-        *word_type* is the type the user asked for, if any: on already_target
-        with a different type, point at the command that retypes."""
+        (*word_type* is unused since !make_target retypes the group itself.)"""
         group = tag_group.name
         kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
-        already = f"This puzzle is already the {kind} of {group}."
-        if word_type and word_type != tag_group.type and word_type in self._RETYPE_COMMAND:
-            already += (f" To make it a {_GROUP_TARGET_KIND[word_type]} instead, run "
-                        f"`{self._RETYPE_COMMAND[word_type]}` here.")
         return {
-            "already_target": already,
+            "already_target": f"This puzzle is already the {kind} of {group}.",
             "not_member": f"This puzzle isn't tagged to {group}.",
             "target_elsewhere": ("This puzzle is already another group's target, and a puzzle "
                                  "can only be the target of one group."),
@@ -2861,10 +2923,12 @@ class Puzzles(commands.Cog):
         several, give its code. A plain group becomes a meta unless a type is
         given; a group that already has a target swaps it out (you choose
         whether the old one stays in the group, leaves it, or is deleted, which
-        asks again), keeping the type unless one is given. The type word and code can come in either order. Organisers/admins only."""
-        if (puzzle := self.get_puzzle(ctx)) is None:
-            await ctx.send(":x: This doesn't appear to be a puzzle.")
-            return
+        asks again), keeping the type unless one is given. The type word and
+        code can come in either order.
+        In a plain group's chat channel it makes the group a meta (or the type
+        given), like `!convert_to_metapuzzle` there. In the target's own channel,
+        or a group's general channel, a different type word retypes the group
+        (e.g. `!make_target capstone`). Organisers/admins only."""
         usage = "Usage: `!make_target [meta|capstone|runaround] [group_code]`"
         word_type = None
         code = None
@@ -2877,18 +2941,34 @@ class Puzzles(commands.Cog):
             else:
                 await ctx.send(f":x: Give at most one type and one group code. {usage}")
                 return
+        if (puzzle := self.get_puzzle(ctx)) is None:
+            # A group's chat channel: promote a plain Group, or (a targeted
+            # group's kept chat) retype it or say where to run this.
+            if (tag_group := self.get_tag_group(ctx)) is not None:
+                await self._make_target_in_group_chat(ctx, tag_group, word_type, code)
+                return
+            await ctx.send(":x: This doesn't appear to be a puzzle.")
+            return
 
         # The puzzle's host groups; a group it already targets is not a candidate.
         hosts = [g for gid in (puzzle.tags or [])
                  if (g := TagGroupJsonDb.get_by_attr(id=gid)) is not None]
         owned = [g for g in hosts if g.target_puzzle_id == puzzle.id]
         candidates = [g for g in hosts if g.target_puzzle_id != puzzle.id]
+        # The target's own channel: the group it targets, unless a code names
+        # another (that is then refused as target_elsewhere). A different type
+        # word retypes the group; otherwise it already is the target.
+        mine = [g for g in owned
+                if code is None or (g.group_code or "").lower() == code.lower()]
+        if mine:
+            own = mine[0]
+            if word_type and word_type != own.type:
+                await self._retype_group_target(ctx, own, puzzle, word_type)
+                return
+            await ctx.send(f":x: {self._make_target_refusal('already_target', own)}")
+            return
         if code is not None:
             want = code.lower()
-            mine = [g for g in owned if (g.group_code or "").lower() == want]
-            if mine:
-                await ctx.send(f":x: {self._make_target_refusal('already_target', mine[0], word_type)}")
-                return
             matched = [g for g in candidates if (g.group_code or "").lower() == want]
             if not matched:
                 await ctx.send(f":x: This puzzle isn't tagged to a group with the code {code}.")
@@ -2897,10 +2977,7 @@ class Puzzles(commands.Cog):
         elif len(candidates) == 1:
             tag_group = candidates[0]
         elif not candidates:
-            if owned:
-                await ctx.send(f":x: {self._make_target_refusal('already_target', owned[0], word_type)}")
-            else:
-                await ctx.send(":x: This puzzle isn't tagged to any group it could be the target of.")
+            await ctx.send(":x: This puzzle isn't tagged to any group it could be the target of.")
             return
         else:
             listing = ", ".join(f"{g.name} ({g.group_code})" for g in candidates)

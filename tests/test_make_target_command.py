@@ -212,17 +212,27 @@ async def test_make_target_cmd_needs_code_with_two_groups():
 
 @pytest.mark.asyncio
 async def test_make_target_cmd_excludes_a_group_it_already_targets():
-    """A meta that also feeds one other group: the group it targets is not a
-    candidate, so the other is picked without a code."""
+    """A meta that also feeds one other group. Changed 2026-11-29 (item 4b): in
+    its own channel with NO code, the group it targets is the one meant (the
+    other group was always refused, target_elsewhere: a puzzle targets one
+    group), so it says it already is the target. A code for the other group
+    still picks that group, which the service then judges."""
     puzzle = make_puzzle(id=52, name="Moss", tags=[7001, 7003], is_target=True)
     own = _round(id=7003, name="Mossy", type="Metapuzzle", target_puzzle_id=52,
                  group_code="MOS003")
     bog = _round(id=7001, name="Bog", type="Group", target_puzzle_id=0, group_code="BOG001")
+    rdb, pdb = _dbs({7001: bog, 7003: own}, {52: puzzle})
+
+    cog, hunt, env = _cog(puzzle=puzzle)
+    ctx = _ctx()
+    await _run(cog, ctx, rdb, pdb)
+    cog.service.make_group_target.assert_not_awaited()
+    assert _sent(ctx) == [":x: This puzzle is already the meta of Mossy."]
+
     cog, hunt, env = _cog(puzzle=puzzle)
     cog.service.make_group_target = AsyncMock(return_value=(bog, "", None))
     ctx = _ctx()
-    rdb, pdb = _dbs({7001: bog, 7003: own}, {52: puzzle})
-    await _run(cog, ctx, rdb, pdb)
+    await _run(cog, ctx, rdb, pdb, "BOG001")
     assert cog.service.make_group_target.await_args.args[2] is bog
 
     # Naming its own group says it already is the target.
@@ -442,24 +452,43 @@ async def test_make_target_cmd_swap_labels_fit_discord_limit():
 
 
 @pytest.mark.asyncio
-async def test_make_target_cmd_already_target_hints_retype():
-    """Naming a type the group doesn't have, for the group it already targets,
-    points at the command that retypes it; the same type gets no hint."""
+async def test_make_target_cmd_retypes_the_group_it_targets():
+    """Changed 2026-11-29 (item 4b): naming a different type for the group it
+    already targets retypes the group (the !convert_to_<type> path: the
+    puzzle-keyed convert under the convert locks), instead of pointing at
+    that command. The same type, or no word, still says it already is."""
     puzzle = make_puzzle(id=71, name="Moss", tags=[7003], is_target=True)
     own = _round(id=7003, name="Mossy", type="Metapuzzle", target_puzzle_id=71,
                  group_code="MOS003")
+    retyped = _round(id=7003, name="Mossy", type="Capstone", target_puzzle_id=71,
+                     group_code="MOS003")
     rdb, pdb = _dbs({7003: own}, {71: puzzle})
 
     cog, hunt, env = _cog(puzzle=puzzle)
+    seen = {}
+
+    async def fake_convert(guild, h, p, new_type):
+        seen["held"] = _held_puzzles(71)
+        return retyped, "flipped 2 feeds → informs"
+
+    cog.service.convert_to_type = AsyncMock(side_effect=fake_convert)
     ctx = _ctx()
     await _run(cog, ctx, rdb, pdb, "capstone")
-    assert _sent(ctx) == [":x: This puzzle is already the meta of Mossy. To make it a "
-                          "capstone instead, run `!convert_to_capstone` here."]
+    cog.service.convert_to_type.assert_awaited_once_with(ctx.guild, hunt, puzzle, "Capstone")
+    assert seen == {"held": {71}}
+    cog.service.make_group_target.assert_not_awaited()
+    assert _sent(ctx) == [":white_check_mark: Moss is now the capstone of Mossy. "
+                          "flipped 2 feeds → informs"]
+    assert env["tag_group"] is retyped and env["channel_type"] == "Capstone"
+    cog.info.assert_awaited_once_with(ctx, update=True)
 
-    cog, hunt, env = _cog(puzzle=puzzle)
-    ctx = _ctx()
-    await _run(cog, ctx, rdb, pdb, "meta", "MOS003")
-    assert _sent(ctx) == [":x: This puzzle is already the meta of Mossy."]
+    for args in (("meta", "MOS003"), ()):
+        cog, hunt, env = _cog(puzzle=puzzle)
+        cog.service.convert_to_type = AsyncMock()
+        ctx = _ctx()
+        await _run(cog, ctx, rdb, pdb, *args)
+        cog.service.convert_to_type.assert_not_awaited()
+        assert _sent(ctx) == [":x: This puzzle is already the meta of Mossy."]
 
 
 @pytest.mark.asyncio
@@ -655,3 +684,109 @@ async def test_make_target_cmd_promote_check_gets_the_default_type():
     cog.service.check_group_target.assert_called_once_with(
         group, puzzle, new_type="Metapuzzle", old_target="keep")
     cog.service.make_group_target.assert_not_awaited()
+
+
+# --- !make_target in a group's chat channel (2026-11-29, item 4a/4c) ---------
+
+
+def _chat_cog(group):
+    cog, hunt, env = _cog(puzzle=None)
+    env["tag_group"] = group
+    cog._promote_plain_group = AsyncMock()
+    return cog, hunt, env
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("args, new_type", [
+    ((), "Metapuzzle"), (("capstone",), "Capstone"), (("runaround", "BOG001"), "Runaround")])
+async def test_make_target_cmd_in_plain_group_chat_promotes_the_group(args, new_type):
+    group = _round(id=7001, name="Bog", type="Group", target_puzzle_id=0, group_code="BOG001")
+    cog, hunt, env = _chat_cog(group)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {})
+    await _run(cog, ctx, rdb, pdb, *args)
+    # The same path !convert_to_metapuzzle takes in a plain Group's chat.
+    cog._promote_plain_group.assert_awaited_once_with(ctx, group, new_type)
+    cog.service.make_group_target.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_in_group_chat_with_another_groups_code_refuses():
+    group = _round(id=7001, name="Bog", type="Group", target_puzzle_id=0, group_code="BOG001")
+    cog, hunt, env = _chat_cog(group)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {})
+    await _run(cog, ctx, rdb, pdb, "FEN002")
+    cog._promote_plain_group.assert_not_awaited()
+    [text] = _sent(ctx)
+    assert text.startswith(":x: This is Bog's channel.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("args", [(), ("meta",)])
+async def test_make_target_cmd_in_kept_chat_explains(args):
+    target = make_puzzle(id=90, name="Real Meta", tags=[7001], is_target=True)
+    target.channel_mention = "<#90>"
+    group = _round(id=7001, name="Beta", type="Metapuzzle", target_puzzle_id=90)
+    cog, hunt, env = _chat_cog(group)
+    cog.service.convert_to_type = AsyncMock()
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {90: target})
+    await _run(cog, ctx, rdb, pdb, *args)
+    assert _sent(ctx) == [
+        ":information_source: This is Beta's general channel; its meta is <#90>. Run "
+        "`!make_target` in a puzzle's channel to make that puzzle the meta instead."]
+    cog.service.convert_to_type.assert_not_awaited()
+    cog._promote_plain_group.assert_not_awaited()
+    cog.service.make_group_target.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_in_kept_chat_with_new_type_retypes():
+    target = make_puzzle(id=91, name="Real Meta", tags=[7001], is_target=True)
+    group = _round(id=7001, name="Beta", type="Metapuzzle", target_puzzle_id=91)
+    retyped = _round(id=7001, name="Beta", type="Runaround", target_puzzle_id=91)
+    cog, hunt, env = _chat_cog(group)
+    seen = {}
+
+    async def fake_convert(guild, h, p, new_type):
+        seen["held"] = _held_puzzles(91)
+        return retyped, ""
+
+    cog.service.convert_to_type = AsyncMock(side_effect=fake_convert)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {91: target})
+    await _run(cog, ctx, rdb, pdb, "runaround")
+    cog.service.convert_to_type.assert_awaited_once_with(ctx.guild, hunt, target, "Runaround")
+    assert seen == {"held": {91}}
+    assert _sent(ctx) == [":white_check_mark: Real Meta is now the runaround of Beta."]
+    # This chat's pin (the group welcome) is refreshed for the new kind.
+    cog.info.assert_awaited_once_with(ctx, update=True)
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_retype_refuses_when_target_moved_under_the_lock():
+    target = make_puzzle(id=92, name="Real Meta", tags=[7001], is_target=True)
+    group = _round(id=7001, name="Beta", type="Metapuzzle", target_puzzle_id=92)
+    cog, hunt, env = _chat_cog(group)
+    cog.service.convert_to_type = AsyncMock()
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {92: target})
+    rdb.get_by_attr.side_effect = lambda **kw: None if "target_puzzle_id" in kw else group
+    await _run(cog, ctx, rdb, pdb, "capstone")
+    cog.service.convert_to_type.assert_not_awaited()
+    assert _sent(ctx) == [":x: Beta's target changed — run `!make_target` again."]
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_retype_sheet_warning_still_succeeds():
+    target = make_puzzle(id=93, name="Real Meta", tags=[7001], is_target=True)
+    group = _round(id=7001, name="Beta", type="Metapuzzle", target_puzzle_id=93)
+    cog, hunt, env = _chat_cog(group)
+    exc = SheetRefreshError([7001])
+    cog.service.convert_to_type = AsyncMock(side_effect=exc)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {93: target})
+    await _run(cog, ctx, rdb, pdb, "capstone")
+    assert ":white_check_mark: Real Meta is now the meta of Beta." in _sent(ctx)
+    cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
