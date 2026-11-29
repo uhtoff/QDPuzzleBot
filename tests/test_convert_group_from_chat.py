@@ -221,3 +221,52 @@ async def test_puzzle_channel_keeps_the_puzzle_path():
 
     cog.service.convert_to_type.assert_awaited_once_with(ctx.guild, hunt, puzzle, "Metapuzzle")
     cog.service.convert_tag_group_type.assert_not_awaited()
+
+
+def _convert_to_group_in_target_channel(puzzle_survives):
+    """!convert_to_group in a meta's channel: the service tore the target
+    down; *puzzle_survives* says whether it demoted (row kept) or deleted."""
+    from bot.cogs.puzzles import Puzzles
+
+    meta = make_puzzle(id=7650, name="Late Meta", is_target=True)
+    group = _round(id=7601, name="Alpha", type="Metapuzzle", target_puzzle_id=7650)
+    torn_down = _round(id=7601, name="Alpha", type="Group", target_puzzle_id=0)
+    cog, hunt, env = _cog(puzzle=meta, tag_group=group)
+    cog.service.convert_to_type = AsyncMock(return_value=(torn_down, "flipped 2"))
+    ctx = _ctx()
+    pdb = MagicMock()
+    pdb.get_by_attr.side_effect = lambda **kw: meta if puzzle_survives else None
+    pdb.get_all_from_tag_group.return_value = []
+    rdb = MagicMock(); rdb.get_by_attr.return_value = None
+
+    async def run():
+        with patch("bot.store.PuzzleJsonDb", pdb), patch("bot.store.TagGroupJsonDb", rdb), \
+             patch("bot.cogs.puzzles.PuzzleJsonDb", pdb):
+            await asyncio.wait_for(Puzzles.convert_to_group.callback(cog, ctx), timeout=5)
+    return cog, ctx, env, run
+
+
+@pytest.mark.asyncio
+async def test_convert_to_group_that_demoted_the_target_keeps_its_puzzle_channel():
+    """A demoted target is still a puzzle: its channel keeps its puzzle type
+    and pin (no round welcome posted over it), and the reply says so."""
+    cog, ctx, env, run = _convert_to_group_in_target_channel(puzzle_survives=True)
+    meta = env["puzzle"]
+    await run()
+    assert env["channel_type"] is None          # not re-typed as "Group"
+    assert env["tag_group"].type == "Metapuzzle"  # ctx left on the puzzle
+    cog.info.assert_not_awaited()
+    assert _sent(ctx) == [":white_check_mark: Alpha is now a plain group; "
+                          "Late Meta stays in it as an ordinary puzzle."]
+    assert meta.name == "Late Meta"
+
+
+@pytest.mark.asyncio
+async def test_convert_to_group_that_deleted_the_target_repurposes_the_channel():
+    """The bot-made meta was deleted and its channel became the chat: the old
+    re-type + welcome path is unchanged."""
+    cog, ctx, env, run = _convert_to_group_in_target_channel(puzzle_survives=False)
+    await run()
+    assert env["channel_type"] == "Group"
+    cog.info.assert_awaited_once()
+    assert _sent(ctx) == [":white_check_mark: I've converted this puzzle into a group. flipped 2"]

@@ -2726,6 +2726,15 @@ class Puzzles(commands.Cog):
         except RuntimeError as e:
             await ctx.send(f":x: {e}")
             return
+        if (new_type == "Group" and tag_group.target_puzzle_id != puzzle.id
+                and PuzzleJsonDb.get_by_attr(id=puzzle.id) is not None):
+            # The teardown DEMOTED the target rather than deleting it (it may be
+            # a real puzzle): this channel is still that puzzle's, and the
+            # service already re-rendered its pin as a plain puzzle. Re-typing
+            # it as the group's channel would post a round welcome here.
+            await ctx.send(f":white_check_mark: {tag_group.name} is now a plain group; "
+                           f"{puzzle.name} stays in it as an ordinary puzzle.")
+            return
         self.set_tag_group(ctx, tag_group)
         self.set_channel_type(ctx, channel_type)
         await self.info(ctx, update=True)
