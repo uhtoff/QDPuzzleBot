@@ -177,8 +177,10 @@ def format_need(need: int | None, confirmed: bool) -> str       # "1", "2?", "1 
   - `PuzzleService.feeding_counts(hunt, group) -> MetaCount` — loads
     `PuzzleJsonDb.get_all_from_hunt(hunt.id)` and `TagGroupJsonDb.get_all(hunt.id)`, returns
     `matching.group_count`.
-  - `PuzzleService.meta_group_for_target(puzzle) -> TagGroupData | None` — the group whose
-    `target_puzzle_id == puzzle.id`.
+  - `PuzzleService.meta_group_for_target(hunt, puzzle) -> TagGroupData | None` — the group whose
+    `target_puzzle_id == puzzle.id`, but only when it is a listed meta
+    (`matching.listed_metas`: Metapuzzle, has a target, not a metameta); otherwise None. This is
+    the one check `!feeders` uses for every form, report included.
   - `@pushes_board() async def set_expected_feeding_answers(self, hunt, group, count: int | None,
     *, confirmed: bool, by=None) -> None` — raises `ValueError("not a metapuzzle")` when
     `group.type != "Metapuzzle"` or it has no target, `ValueError("metameta")` when
@@ -191,6 +193,8 @@ def format_need(need: int | None, confirmed: bool) -> str       # "1", "2?", "1 
   carries `_pushes_board` (`getattr(PuzzleService.set_expected_feeding_answers,
   "_pushes_board", False)`). `feeding_counts` returns the FIRE `MetaCount` for a small two-puzzle
   setup (one placed answer, one unsolved tagged puzzle → assigned 1, pending 1).
+  `meta_group_for_target`: returns the Metapuzzle group for its target; None for a Capstone
+  target, a metameta's target, and a puzzle that is no group's target.
 - [ ] **Step 2: Run → FAIL. Step 3: Implement. Step 4: Run → PASS** (plus any board-push census
   test that lists decorated mutators — `grep -rln _pushes_board tests/` and run those).
 - [ ] **Step 5: Commit** `feat(answers): service seam for expected feeding answers`
@@ -208,8 +212,8 @@ def format_need(need: int | None, confirmed: bool) -> str       # "1", "2?", "1 
 
 `!feeders` — `@commands.hybrid_command(description=...)`, `@with_puzzle_mutex(wait=False)`,
 `async def feeders(self, ctx, *, count: str = "")`, gating "anyone" (add
-`("feeders", "anyone")` to `tests/test_command_gating.py`). Run in a puzzle channel whose puzzle
-`meta_group_for_target` resolves to a group passing the service's checks:
+`("feeders", "anyone")` to `tests/test_command_gating.py`). Run in a puzzle channel; `group = self.service.meta_group_for_target(hunt, puzzle)`; None →
+the refusal below:
 - `""` → report. Numbers are the rule's; wording (pin it in the test):
   `"{name}: {assigned} answers placed, {pending} unsolved puzzles matched, expecting
   {format_expected or 'an unknown number'} — {need text}."` where need text is
