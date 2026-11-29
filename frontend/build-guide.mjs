@@ -274,7 +274,9 @@ const RENAMED_IDS = {
   "6-the-web-dashboard": "1-the-web-dashboard",
   "1-the-basics--a-puzzles-life": "2-the-basics--a-puzzles-life",
   "2-keeping-the-team-informed": "3-keeping-the-team-informed",
-  "3-rounds-metas-and-groups": "4-rounds-metas-and-groups",
+  "3-rounds-metas-and-groups": "4-groups-metas-capstones-and-runarounds",
+  // Section 4 was retitled "Groups, Metas, Capstones and Runarounds".
+  "4-rounds-metas-and-groups": "4-groups-metas-capstones-and-runarounds",
   "4-minimetas": "5-minimetas",
   "5-extra-sheets": "6-extra-sheets",
 };

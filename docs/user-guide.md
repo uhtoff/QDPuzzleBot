@@ -273,7 +273,7 @@ puzzles, with their status and answers.
 
 ---
 
-## 4. Rounds, metas and groups
+## 4. Groups, Metas, Capstones and Runarounds
 
 ### Creating them
 
@@ -899,7 +899,7 @@ Options and click **Allow access to Google Sheets**.
 The **Arrange** view is the organisers' drag board for re-organising a hunt. What you can
 do in it (tagging puzzles into groups, converting them, renaming and deleting groups) is
 covered with the matching Discord commands in
-[4. Rounds, metas and groups](#4-rounds-metas-and-groups).
+[4. Groups, Metas, Capstones and Runarounds](#4-groups-metas-capstones-and-runarounds).
 
 ### Manage (organisers/admins)
 
