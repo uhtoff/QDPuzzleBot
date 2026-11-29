@@ -180,8 +180,16 @@ class TestRefusals:
         svc = _service()
         r = await _run(svc, _group("Group", 0), _new_member("none"), None,
                        raises=RuntimeError, new_type=new_type)
-        # "Group" is not a target type at all (controller ruling: bad_type).
-        assert str(r["result"].value) == ("type_needed" if new_type is None else "bad_type")
+        assert str(r["result"].value) == "type_needed"
+        _assert_nothing_changed(svc, r)
+
+    @pytest.mark.asyncio
+    async def test_group_type_on_targeted_group_is_bad_type(self):
+        # Dropping the target is !convert_to_group's job, not this action's.
+        svc = _service()
+        r = await _run(svc, _group(), _new_member(), _old_target(), raises=RuntimeError,
+                       new_type="Group")
+        assert str(r["result"].value) == "bad_type"
         _assert_nothing_changed(svc, r)
 
     @pytest.mark.asyncio
@@ -305,12 +313,19 @@ class TestSwap:
 
     @pytest.mark.asyncio
     async def test_make_target_tab_demote_http_error_raised_after_db(self):
+        # A raw Sheets error is deferred past every DB step, then surfaced as a
+        # SheetRefreshError ("saved, stale sheet") chaining it, so the
+        # committed change is still pushed to the board.
         svc = _service()
         resp = MagicMock(); resp.status = 500
-        svc._demote_tab_if_promoted = AsyncMock(side_effect=HttpError(resp, b"down"))
+        http_error = HttpError(resp, b"down")
+        svc._demote_tab_if_promoted = AsyncMock(side_effect=http_error)
         group = _group("Metapuzzle")
         old, new = _old_target(), _new_member("feeds")
-        r = await _run(svc, group, new, old, raises=HttpError)
+        r = await _run(svc, group, new, old, raises=SheetRefreshError)
+        assert r["result"].value.__cause__ is http_error
+        assert GROUP_ID in r["result"].value.failed_group_ids
+        svc.notifier.board_changed.assert_awaited_once()
         assert group.target_puzzle_id == NEW_ID
         assert new.is_target is True
         assert old.edges_for(GROUP_ID) == {"feeds"}
@@ -323,10 +338,12 @@ class TestSwap:
         svc = _service()
         group = _group("Metapuzzle")
         old, new = _old_target(), _new_member("feeds")
-        await _run(svc, group, new, old)
-        # Each puzzle's membership of its other host survives.
+        r = await _run(svc, group, new, old)
+        # Each puzzle's membership of its other host survives, in the DB too.
         assert new.edges_for(8) == {"feeds"}
         assert old.edges_for(9) == {"feeds"}
+        for c in r["mpdb"].delete_tag_edge.call_args_list + r["mpdb"].delete_tag.call_args_list:
+            assert c.args[1] not in (8, 9), c
         host_ids = {gid for c in svc._refresh_host_target_glyphs.await_args_list
                     for gid in c.args[2]}
         assert {8, 9} <= host_ids
@@ -369,3 +386,34 @@ class TestSwap:
                 g, _summary = await svc.make_group_target(guild, hunt, group, new)
         assert g is group and group.target_puzzle_id == NEW_ID
         mlog.warning.assert_called()
+
+
+class TestRecoverability:
+    @pytest.mark.asyncio
+    async def test_retry_after_failed_promote_with_stale_is_target(self):
+        # A promote that died after _make_target_in_place left the puzzle with
+        # is_target set, its 'target' self-edge and its member edge, but the
+        # group never recorded it. No group owns it, so the retry goes through.
+        svc = _service()
+        group = _group("Group", 0)
+        new = _new_member("none", is_target=True)
+        new.add_edge(GROUP_ID, "target")
+        r = await _run(svc, group, new, None, new_type="Metapuzzle")
+        assert group.target_puzzle_id == NEW_ID
+        assert new.edges_for(GROUP_ID) == {"target"}
+        r["mpdb"].delete_tag_edge.assert_any_call(NEW_ID, GROUP_ID, "none")
+        # The self-edge is never deleted.
+        assert (NEW_ID, GROUP_ID, "target") not in [
+            c.args for c in r["mpdb"].delete_tag_edge.call_args_list]
+
+    @pytest.mark.asyncio
+    async def test_target_self_edge_added_before_member_edges_removed(self):
+        svc = _service()
+        group = _group("Group", 0)
+        new = _new_member("none")
+        r = await _run(svc, group, new, None, new_type="Metapuzzle")
+        calls = [(name, args) for name, args, _kw in r["mpdb"].mock_calls
+                 if name in ("tag_puzzle_with_edge", "delete_tag_edge")]
+        add_at = calls.index(("tag_puzzle_with_edge", (NEW_ID, GROUP_ID, "target")))
+        del_at = calls.index(("delete_tag_edge", (NEW_ID, GROUP_ID, "none")))
+        assert add_at < del_at

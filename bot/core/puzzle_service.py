@@ -1756,8 +1756,8 @@ class PuzzleService:
         RuntimeError("<code>") before any change: not_member, already_target,
         target_elsewhere, is_mini, is_minimeta, type_needed, bad_type,
         target_missing. After a committed change, raises SheetRefreshError (a
-        host re-render failed) or the raw HttpError of a Sheets step, but only
-        once every DB step has run."""
+        re-render failed, or a raw HttpError from a Sheets step, chained as its
+        __cause__), but only once every DB step has run."""
         if old_target not in ("keep", "remove"):
             raise ValueError(f"old_target must be 'keep' or 'remove', not {old_target!r}")
         # 1. Validate.
@@ -1765,12 +1765,19 @@ class PuzzleService:
             raise RuntimeError("already_target")
         if tag_group.id not in (getattr(puzzle, "tags", None) or []):
             raise RuntimeError("not_member")
-        if puzzle.is_target or TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id) is not None:
+        # By the owning group, not puzzle.is_target: a failed promote can leave
+        # a stale is_target with no owner, and the retry must be allowed.
+        owner = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+        if owner is not None and owner.id != tag_group.id:
             raise RuntimeError("target_elsewhere")
         if getattr(puzzle, "parent_puzzle_id", None):
             raise RuntimeError("is_mini")
         if getattr(puzzle, "puzzle_type", "") == "Minimeta" or self.get_minis(puzzle.id):
             raise RuntimeError("is_minimeta")
+        # A bare Group needs a target type; "Group" on a targeted group is
+        # !convert_to_group's job, so it is a bad type here.
+        if not tag_group.target_puzzle_id and new_type in (None, "Group"):
+            raise RuntimeError("type_needed")
         if new_type is not None and new_type not in TARGET_GROUP_TYPES:
             raise RuntimeError("bad_type")
         final_type = new_type or tag_group.type
@@ -1809,7 +1816,12 @@ class PuzzleService:
             TagGroupJsonDb.commit(tag_group)
 
         # 5. The chosen puzzle's member edges give way to the 'target' self-edge.
-        for member_edge in list(puzzle.edges_for(tag_group.id)):
+        # The self-edge goes in BEFORE the member edges come out, so the puzzle
+        # is never a non-member in between (_make_target_in_place's own insert
+        # of it is then an idempotent repeat).
+        PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, tag_group.id, "target")
+        puzzle.add_edge(tag_group.id, "target")
+        for member_edge in list(puzzle.edges_for(tag_group.id) - {"target"}):
             PuzzleJsonDb.delete_tag_edge(puzzle.id, tag_group.id, member_edge)
             puzzle.remove_edge(tag_group.id, member_edge)
         try:
@@ -1851,12 +1863,20 @@ class PuzzleService:
                 logger.warning("make_group_target: could not tidy group %s's category",
                                tag_group.id, exc_info=True)
 
-        # 9. Everything durable is saved; now surface the Sheets failure.
+        # 9. Everything durable is saved; now surface the Sheets failure. A raw
+        # Sheets error becomes a SheetRefreshError ("saved, stale sheet"), so
+        # @pushes_board still pushes the committed change and the edges need
+        # only the one handler.
         if http_error is not None:
-            if sheet_error is not None:
-                logger.warning("make_group_target: also a sheet refresh failure: %s",
-                               sheet_error)
-            raise http_error
+            logger.warning("make_group_target: a sheet step failed for group %s",
+                           tag_group.id, exc_info=http_error)
+            group_ids = list(sheet_error.failed_group_ids) if sheet_error else []
+            if tag_group.id not in group_ids:
+                group_ids.append(tag_group.id)
+            raise SheetRefreshError(
+                failed_group_ids=group_ids,
+                failed_puzzle_ids=sheet_error.failed_puzzle_ids if sheet_error else (),
+            ) from http_error
         if sheet_error is not None:
             raise sheet_error
         return tag_group, summary
