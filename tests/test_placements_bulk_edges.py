@@ -140,10 +140,13 @@ async def test_demote_group_target_keep_feeds_places_old_targets_answers(db):
     pdb, _ = db
     a1, a2 = _ans(1, "ONE"), _ans(2, "TWO")
     old = _old_target([a1, a2])
+    seen = []
+    pdb.commit.side_effect = lambda p: seen.append(
+        (p is old, [list(a.placements) for a in old.answers], old.answers_dirty))
     await _service()._demote_group_target(None, make_hunt(), _group(), old, "feeds")
     assert a1.placements == [GID] and a2.placements == [GID]
-    assert old.answers_dirty
-    assert any(c.args[0] is old for c in pdb.commit.call_args_list)
+    # The commit that persists the old target must already carry the placements.
+    assert (True, [[GID], [GID]], True) in seen
 
 
 @pytest.mark.asyncio
@@ -153,3 +156,4 @@ async def test_demote_group_target_keep_none_places_nothing(db):
     old = _old_target([a])
     await _service()._demote_group_target(None, make_hunt(), _group(), old, "none")
     assert a.placements == []
+    assert not old.answers_dirty

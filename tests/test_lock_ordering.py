@@ -304,6 +304,7 @@ async def test_bang_convert_holds_target_and_members():
     cog.info = AsyncMock()
     cog.service = MagicMock()
     cog.service.convert_to_type = fake_convert
+    cog.service.refresh_unassigned_safe = AsyncMock()
 
     pdb = MagicMock()
     pdb.get_by_attr.return_value = puzzle

@@ -51,6 +51,7 @@ def _cog(*, puzzle=None, tag_group=None):
     cog.service = MagicMock()
     cog.service.convert_to_type = AsyncMock()
     cog.service.convert_tag_group_type = AsyncMock()
+    cog.service.refresh_unassigned_safe = AsyncMock()
     return cog, hunt, env
 
 
@@ -112,6 +113,7 @@ async def test_plain_group_chat_channel_promotes_the_group(command, new_type):
     assert env["puzzle"] is meta
     cog.info.assert_awaited_once_with(ctx, update=True)
     assert any(t.startswith(":white_check_mark:") and "summary text" in t for t in _sent(ctx))
+    cog.service.refresh_unassigned_safe.assert_called_once_with(hunt)
 
 
 @pytest.mark.asyncio
@@ -150,6 +152,7 @@ async def test_group_promote_runtime_error_is_reported():
 
     assert ":x: no_template_category" in _sent(ctx)
     cog.info.assert_not_awaited()
+    cog.service.refresh_unassigned_safe.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -175,6 +178,7 @@ async def test_group_promote_sheet_refresh_error_is_saved_and_warned():
     assert env["tag_group"] is promoted
     assert any(t.startswith(":white_check_mark:") for t in _sent(ctx))
     cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
+    cog.service.refresh_unassigned_safe.assert_called_once_with(hunt)
 
 
 @pytest.mark.asyncio
@@ -221,6 +225,24 @@ async def test_puzzle_channel_keeps_the_puzzle_path():
 
     cog.service.convert_to_type.assert_awaited_once_with(ctx.guild, hunt, puzzle, "Metapuzzle")
     cog.service.convert_tag_group_type.assert_not_awaited()
+    cog.service.refresh_unassigned_safe.assert_called_once_with(hunt)
+
+
+@pytest.mark.asyncio
+async def test_puzzle_path_refusal_does_not_refresh_unassigned():
+    from bot.cogs.puzzles import Puzzles
+
+    puzzle = make_puzzle(id=7560, is_target=False)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.convert_to_type = AsyncMock(side_effect=RuntimeError("nope"))
+    ctx = _ctx()
+    pdb = MagicMock(); pdb.get_by_attr.return_value = puzzle
+    pdb.get_all_from_tag_group.return_value = []
+    with patch("bot.store.PuzzleJsonDb", pdb), patch("bot.cogs.puzzles.PuzzleJsonDb", pdb):
+        await asyncio.wait_for(Puzzles.convert_to_meta.callback(cog, ctx), timeout=5)
+
+    assert ":x: nope" in _sent(ctx)
+    cog.service.refresh_unassigned_safe.assert_not_called()
 
 
 def _convert_to_group_in_target_channel(puzzle_survives):

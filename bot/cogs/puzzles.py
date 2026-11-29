@@ -2866,8 +2866,12 @@ class Puzzles(commands.Cog):
         try:
             tag_group, summary = await self._convert_to_type_locked(ctx, puzzle, new_type)
         except RuntimeError as e:
+            if isinstance(e, SheetRefreshError):
+                # The flip committed (answers may have been placed); only a sheet is stale.
+                self._schedule_unassigned_refresh(ctx)
             await ctx.send(f":x: {e}")
             return
+        self._schedule_unassigned_refresh(ctx)
         if (new_type == "Group" and tag_group.target_puzzle_id != puzzle.id
                 and PuzzleJsonDb.get_by_attr(id=puzzle.id) is not None):
             # The teardown DEMOTED the target rather than deleting it (it may be
@@ -2923,6 +2927,8 @@ class Puzzles(commands.Cog):
             else:
                 await ctx.send(f":x: {self._make_target_refusal(str(e), tag_group) or e}")
             return
+        # Committed (a sheet warning included): the re-edge may have placed answers.
+        self._schedule_unassigned_refresh(ctx)
         self.set_tag_group(ctx, tag_group)
         self.set_channel_type(ctx, tag_group.type)
         await self.info(ctx, update=True)
@@ -2959,6 +2965,11 @@ class Puzzles(commands.Cog):
             f"{target.channel_mention or target.name}. Run `!make_target` in a puzzle's "
             f"channel to make that puzzle the {kind} instead.")
 
+    def _schedule_unassigned_refresh(self, ctx):
+        """Fire-and-forget refresh of the Unassigned view after a convert /
+        make-target write changed answer placements (web routes do the same)."""
+        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+
     async def _promote_plain_group(self, ctx, tag_group, new_type):
         """Bang twin of the web change_group_type route for a plain Group:
         the same locks (members via convert_lock_ids + group_lock, one sorted
@@ -2992,11 +3003,13 @@ class Puzzles(commands.Cog):
                 await ctx.send(f":x: This group is already a {kind}.")
                 return
             tag_group = tag_group_out[0]
+            self._schedule_unassigned_refresh(ctx)
         # SheetRefreshError subclasses RuntimeError: the promote is committed,
         # only a sheet is stale, so report success and warn.
         except SheetRefreshError as exc:
             sheet_warning = exc
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
+            self._schedule_unassigned_refresh(ctx)
         except RuntimeError as e:
             await ctx.send(f":x: {e}")
             return
@@ -3232,6 +3245,7 @@ class Puzzles(commands.Cog):
             deletion = exc.old_target_deletion
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
             puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id) or puzzle
+            self._schedule_unassigned_refresh(ctx)
         except RuntimeError as e:
             message = self._make_target_refusal(str(e), tag_group, word_type) or str(e)
             await ctx.send(f":x: {message}")
@@ -3252,6 +3266,7 @@ class Puzzles(commands.Cog):
                 return
             assert isinstance(outcome, tuple)
             tag_group, puzzle, summary, deletion = outcome
+            self._schedule_unassigned_refresh(ctx)
 
         self.set_tag_group(ctx, tag_group)
         self.set_puzzle(ctx, puzzle)

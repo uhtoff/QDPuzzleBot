@@ -631,6 +631,7 @@ class TestConvertBangGuards:
         cog.service = MagicMock()
         cog.service.convert_to_type = AsyncMock(
             return_value=(make_round(id=42, group_code="CAP123"), "ok"))
+        cog.service.refresh_unassigned_safe = AsyncMock()
         ctx = MagicMock()
         ctx.send = AsyncMock()
         ctx.channel.send = AsyncMock()

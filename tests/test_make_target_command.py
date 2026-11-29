@@ -47,6 +47,7 @@ def _cog(*, puzzle):
     cog._warn_stale_sheets = AsyncMock()
     cog.service = MagicMock()
     cog.service.make_group_target = AsyncMock()
+    cog.service.refresh_unassigned_safe = AsyncMock()
     return cog, hunt, env
 
 
@@ -175,6 +176,7 @@ async def test_make_target_cmd_promotes_bare_group(args, new_type):
     assert env["tag_group"] is done and env["channel_type"] == new_type
     assert env["puzzle"] is fresh_puzzle
     cog.info.assert_awaited_once_with(ctx, update=True)
+    cog.service.refresh_unassigned_safe.assert_called_once_with(hunt)
 
 
 @pytest.mark.asyncio
@@ -378,6 +380,7 @@ async def test_make_target_cmd_maps_refusal_codes(code, expected):
     assert text.startswith(expected)
     assert code not in text                          # never the raw code
     cog.info.assert_not_awaited()
+    cog.service.refresh_unassigned_safe.assert_not_called()
     assert env["tag_group"] is None
 
 
@@ -415,6 +418,7 @@ async def test_make_target_cmd_sheet_warning_still_succeeds():
     assert env["tag_group"] is done
     cog.info.assert_awaited_once_with(ctx, update=True)
     cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
+    cog.service.refresh_unassigned_safe.assert_called_once_with(hunt)
 
 
 @pytest.mark.asyncio
@@ -778,6 +782,8 @@ async def test_make_target_cmd_in_kept_chat_with_new_type_retypes():
     assert _sent(ctx) == [":white_check_mark: Real Meta is now the runaround of Beta."]
     # This chat's pin (the group welcome) is refreshed for the new kind.
     cog.info.assert_awaited_once_with(ctx, update=True)
+    # The re-edge may have placed answers: Unassigned is refreshed once.
+    cog.service.refresh_unassigned_safe.assert_called_once_with(hunt)
 
 
 @pytest.mark.asyncio
@@ -792,6 +798,7 @@ async def test_make_target_cmd_retype_refuses_when_target_moved_under_the_lock()
     await _run(cog, ctx, rdb, pdb, "capstone")
     cog.service.convert_to_type.assert_not_awaited()
     assert _sent(ctx) == [":x: Beta's target changed — run `!make_target` again."]
+    cog.service.refresh_unassigned_safe.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -806,6 +813,7 @@ async def test_make_target_cmd_retype_sheet_warning_still_succeeds():
     await _run(cog, ctx, rdb, pdb, "capstone")
     assert ":white_check_mark: Real Meta is now the meta of Beta." in _sent(ctx)
     cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
+    cog.service.refresh_unassigned_safe.assert_called_once_with(hunt)
 
 
 @pytest.mark.asyncio
