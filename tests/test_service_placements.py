@@ -619,3 +619,111 @@ async def test_becoming_complete_with_an_unplaced_answer_keeps_every_tag(patched
     await svc.set_expected_answers(None, make_hunt(), p, 2, confirmed=True)
     assert p.solved
     assert all(p.has_edge(g, "feeds") for g in (G1, G2, G3))
+
+
+# --------------------------- dropped tag moves the channel out (2026-11-29)
+# User: when a dropped tag leaves the puzzle's channel in that group's category,
+# move it to the first group it is still tagged to (else the hunt's general
+# area) -- unless a group it is still in is homed in that same category.
+
+CAT = {G1: 9001, G2: 9002, G3: 9003}
+
+
+def _guild_with_channel(category_id):
+    channel = MagicMock()
+    channel.id = 555
+    channel.category_id = category_id
+    guild = MagicMock()
+    guild.get_channel.side_effect = lambda cid: channel if cid == 555 else None
+    return guild, channel
+
+
+def _patch_homes(svc, homes):
+    """homes: group id -> home category id."""
+    svc._owned_category_ids = lambda group: {CAT[group.id]}
+
+    def _home(guild, group):
+        cid = homes.get(group.id)
+        if cid is None:
+            return None
+        cat = MagicMock()
+        cat.id = cid
+        return cat
+
+    return patch("bot.core.puzzle_service.category_layout._home_category", side_effect=_home)
+
+
+@pytest.mark.asyncio
+async def test_dropped_tag_moves_the_channel_to_a_group_it_is_still_in(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=True)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    guild, channel = _guild_with_channel(CAT[G3])
+    svc._relocate_kept_puzzle = AsyncMock(return_value=True)
+    with _patch_homes(svc, {G1: CAT[G1], G2: CAT[G2], G3: CAT[G3]}):
+        await svc.place_answer(p, GROUPS[G2], 1, only=True, guild=guild)
+    assert not p.has_edge(G3, "feeds")
+    svc._relocate_kept_puzzle.assert_awaited_once()
+    args = svc._relocate_kept_puzzle.await_args.args
+    assert args[2] is GROUPS[G3] and args[3] is p and args[4] is channel
+
+
+@pytest.mark.asyncio
+async def test_dropped_tag_leaves_a_channel_outside_that_groups_category(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=True)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    guild, _channel = _guild_with_channel(CAT[G1])          # lives with G1
+    svc._relocate_kept_puzzle = AsyncMock(return_value=True)
+    with _patch_homes(svc, {G1: CAT[G1], G2: CAT[G2], G3: CAT[G3]}):
+        await svc.place_answer(p, GROUPS[G2], 1, only=True, guild=guild)
+    assert not p.has_edge(G3, "feeds")
+    svc._relocate_kept_puzzle.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_dropped_tag_keeps_the_channel_when_another_meta_shares_the_category(patched):
+    """Two metas in one category: the puzzle still feeds G1, whose home is the
+    same category as the dropped G3, so the channel stays put."""
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=True)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    guild, _channel = _guild_with_channel(CAT[G3])
+    svc._relocate_kept_puzzle = AsyncMock(return_value=True)
+    with _patch_homes(svc, {G1: CAT[G3], G2: CAT[G2], G3: CAT[G3]}):
+        await svc.place_answer(p, GROUPS[G2], 1, only=True, guild=guild)
+    assert not p.has_edge(G3, "feeds")
+    svc._relocate_kept_puzzle.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_dropped_tag_without_a_guild_moves_nothing(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
+    p = _feeding(G1, G2, G3, answers=[a1, a2], solved=True)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    svc._relocate_kept_puzzle = AsyncMock(return_value=True)
+    await svc.place_answer(p, GROUPS[G2], 1, only=True)
+    svc._relocate_kept_puzzle.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_answer_feeds_nothing_dropping_a_tag_moves_the_channel_too(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
+    p = _feeding(G1, G2, answers=[a1, a2], solved=True)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    guild, channel = _guild_with_channel(CAT[G1])
+    svc._relocate_kept_puzzle = AsyncMock(return_value=True)
+    with _patch_homes(svc, {G1: CAT[G1], G2: CAT[G2]}):
+        await svc.set_feeds_nothing(p, 1, True, guild=guild)
+    assert not p.has_edge(G1, "feeds")
+    assert svc._relocate_kept_puzzle.await_args.args[2] is GROUPS[G1]

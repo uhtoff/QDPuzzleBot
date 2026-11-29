@@ -221,8 +221,10 @@ meta's roll-up.
 
 Once a puzzle is complete (all its expected answers in) and every answer is placed on a
 meta or marked as feeding nothing, the bot drops its tag to any meta that holds none of
-its answers, so the puzzle stops showing under that meta. While a puzzle is unfinished,
-or one of its answers isn't placed yet, its tags stay, since an answer may still go there.
+its answers, so the puzzle stops showing under that meta. If its channel was in that
+meta's category, it moves to the first meta it still feeds (or the hunt's general area),
+unless another meta it feeds shares that category. While a puzzle is unfinished, or one
+of its answers isn't placed yet, its tags stay, since an answer may still go there.
 
 The bot also posts one line in the channel of every meta the puzzle **feeds** (a mini's
 minimeta included), e.g. `✅ #feeder solved: APPLE`, so meta solvers see answers arrive
