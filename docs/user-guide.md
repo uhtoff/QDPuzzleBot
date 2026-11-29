@@ -395,6 +395,14 @@ group from its `⋮` menu in **Arrange**, and a hunt from **Manage** → **Dange
 Discord, `!delete_puzzle`, `!delete_round` and `!delete_hunt`. Either way it asks for
 confirmation — and really does delete channels and sheets.
 
+Deleting a round or group offers two choices (`!delete_round keep` / `!delete_round all`, or
+with neither it asks with buttons; on the dashboard, a choice in the dialog). **Keep the
+puzzles** still deletes the round's own meta (its channel, chat history and sheet) and its
+general chat channel; every other puzzle is kept and moves to another round it's in, or else
+the hunt's general category. **Delete everything** deletes its puzzles too, except puzzles shared
+with another round and other rounds' metas, which are kept and moved the same way. The prompt
+names the meta and counts what is deleted and kept.
+
 ---
 
 ## 5. Minimetas

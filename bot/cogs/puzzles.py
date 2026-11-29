@@ -5525,14 +5525,57 @@ class Puzzles(commands.Cog):
                 + ". They may already be gone or were rate-limited — re-run to finish."
             )
 
+    @staticmethod
+    def _delete_round_text(tag_group, members, *, keep):
+        """Exactly what deleting *tag_group* does, with names and counts
+        (user, 2026-11-29: "keep the puzzles" read as keeping every puzzle).
+        Mirrors service.delete_round: keeping the puzzles still deletes the
+        group's own target and its general chat; a full delete keeps shared
+        feeders and other groups' targets. Kept channels move to another group
+        they are in, else the hunt's general category."""
+        def count(n):
+            return f"{n} puzzle{'' if n == 1 else 's'}"
+
+        target = next((p for p in members
+                       if tag_group.target_puzzle_id and p.id == tag_group.target_puzzle_id), None)
+        noun = "round" if target is not None else "group"
+        moved = (f"moved to another {noun} they're in, or else the hunt's general category")
+        if keep:
+            if target is not None:
+                kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+                others = len(members) - 1
+                return (f"Delete {noun} **{tag_group.name}**? Its {kind} **{target.name}** "
+                        f"(channel, chat history and sheet) and its general chat channel, if it "
+                        f"has one, are deleted; the other {count(others)} "
+                        f"{'is' if others == 1 else 'are'} kept and {moved}.")
+            return (f"Delete {noun} **{tag_group.name}**? Its general chat channel is deleted; "
+                    f"its {count(len(members))} {'is' if len(members) == 1 else 'are'} kept "
+                    f"and {moved}.")
+        deleted = [p for p in members
+                   if p.id == tag_group.target_puzzle_id
+                   or (not p.is_target and set(p.tags) <= {tag_group.id})]
+        kept = len(members) - len(deleted)
+        text = (f"Delete {noun} **{tag_group.name}** and {count(len(deleted))}: their channels "
+                f"(with chat history) and sheets, and the {noun}'s general chat channel if it "
+                f"has one?")
+        if kept:
+            text += (f" {count(kept)} shared with another {noun}, or another {noun}'s target, "
+                     f"{'is' if kept == 1 else 'are'} kept and {moved}.")
+        return text
+
     @commands.command(aliases=['delete_metapuzzle','delete_group'])
     @is_organiser()
-    async def delete_round(self, ctx):
-        """*Permanently delete this round/group: all its puzzles, channels and sheets (asks to confirm).*
+    async def delete_round(self, ctx, mode: str = ""):
+        """*Delete this round/group, keeping its puzzles or deleting them too (asks first).*
 
-        Usage: `!delete_round`
-        Example: `!delete_round`
-        Run in the round/group's main channel. Organisers/admins only. Not recoverable.
+        Usage: `!delete_round [keep|all]`
+        Example: `!delete_round keep`
+        Run in the round/group's main channel. `keep` deletes only the round's
+        own meta (channel, chat history and sheet) and its general chat, and
+        moves its other puzzles to another round they're in or the hunt's
+        general category. `all` deletes its puzzles too (shared feeders and
+        other rounds' targets are kept). With neither, it asks which.
+        Organisers/admins only. Not recoverable.
         Aliases: `!delete_metapuzzle`, `!delete_group`."""
         if self.get_channel_type(ctx) not in GROUP_TYPES:
             await ctx.send(":x: This command must be done from the main group channel")
@@ -5540,13 +5583,45 @@ class Puzzles(commands.Cog):
 
         tag_group = self.get_tag_group(ctx)
         assert tag_group is not None  # group channel checked above
-        n = len(PuzzleJsonDb.get_all_from_tag_group(tag_group.id))
-        # Confirm BEFORE locking: holding every member's lock across the human
-        # click blocks all solves/retags in the round for the confirm window. The
-        # id set is re-read after confirming so it reflects the state we lock.
-        if not await self._confirm_destructive(ctx, f"Delete round **{tag_group.name}** and its {n} puzzle(s), channels and sheets? "
-                f"Feeders shared with another round, and any puzzle that is another round's "
-                f"target, are kept and moved to the hunt's general category."):
+        mode = (mode or "").strip().lower()
+        if mode not in ("", "keep", "all"):
+            await ctx.send(":x: Usage: `!delete_round [keep|all]` — `keep` keeps the puzzles, "
+                           "`all` deletes them too.")
+            return
+        members = PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
+        keep_text = self._delete_round_text(tag_group, members, keep=True)
+        all_text = self._delete_round_text(tag_group, members, keep=False)
+        # Ask and confirm BEFORE locking: holding every member's lock across the
+        # human click blocks all solves/retags in the round for the confirm
+        # window. The id set is re-read after confirming so it reflects the
+        # state we lock.
+        chosen = False
+        if not mode:
+            view = ChoiceView(ctx.author.id, [
+                ("keep", "Keep the puzzles", discord.ButtonStyle.primary),
+                ("all", "Delete everything", discord.ButtonStyle.danger),
+                ("cancel", "Cancel", discord.ButtonStyle.secondary),
+            ])
+            view.message = await ctx.send(
+                f"How should I delete **{tag_group.name}**?\n"
+                f"• **Keep the puzzles:** {keep_text}\n"
+                f"• **Delete everything:** {all_text}",
+                view=view)
+            await view.wait()
+            if view.value not in ("keep", "all"):
+                await ctx.send(":x: Cancelled — nothing was deleted.")
+                return
+            mode = view.value
+            chosen = True
+        keep_puzzles = mode == "keep"
+        if keep_puzzles:
+            # Choosing "Keep the puzzles" on the prompt above (which named what
+            # goes) is the confirmation; typed `keep` still asks once.
+            if not chosen and not await self._confirm_destructive(
+                    ctx, keep_text, sheets_deleted=False, title="⚠️ Confirm deletion",
+                    timeout_msg=":hourglass: Confirmation timed out — nothing was deleted."):
+                return
+        elif not await self._confirm_destructive(ctx, all_text):
             return
         member_puzzle_ids = [p.id for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)]
         async with puzzles_lock(member_puzzle_ids):
@@ -5554,16 +5629,17 @@ class Puzzles(commands.Cog):
             assert hunt is not None  # group channels always resolve their hunt
             hunt_general_channel = self.bot.get_channel(hunt.channel_id)
 
-            # keep_puzzles=False pinned explicitly: the service default flipped to True
-            # (keep member puzzles) for the web dashboard's scoped-delete option, but the
-            # bang command's confirm text above still promises "and its {n} puzzle(s)".
             failed = await self.service.delete_round(
-                ctx.guild, hunt, tag_group, keep_puzzles=False)
+                ctx.guild, hunt, tag_group, keep_puzzles=keep_puzzles)
 
-            await hunt_general_channel.send(
-                f":white_check_mark: Round {tag_group.name} successfully deleted, with its "
-                f"puzzles' channels and sheets. Any shared feeders were kept in the general "
-                f"category.")
+            if keep_puzzles:
+                await hunt_general_channel.send(
+                    f":white_check_mark: {tag_group.name} deleted. Its puzzles were kept and "
+                    f"moved to another round they're in, or this hunt's general category.")
+            else:
+                await hunt_general_channel.send(
+                    f":white_check_mark: Round {tag_group.name} successfully deleted, with its "
+                    f"puzzles' channels and sheets. Any shared feeders were kept.")
             await self._warn_failed_channels(hunt_general_channel, failed)
         self.set_puzzle(ctx, None)
         self.set_tag_group(ctx, None)
