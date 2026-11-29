@@ -157,7 +157,7 @@ async def test_make_target_cmd_promotes_bare_group(args, new_type):
     async def fake_make(guild, h, tg, p, *, new_type=None, old_target="keep"):
         seen["held"] = _held_puzzles(50)
         seen["group_held"] = _group_held(7001)
-        return done, "2 puzzles now feed it."
+        return done, "2 puzzles now feed it.", None
 
     cog.service.make_group_target = AsyncMock(side_effect=fake_make)
     ctx = _ctx()
@@ -203,7 +203,7 @@ async def test_make_target_cmd_needs_code_with_two_groups():
 
     # The right code picks that group (the second, so "first group" can't pass).
     cog, hunt, env = _cog(puzzle=puzzle)
-    cog.service.make_group_target = AsyncMock(return_value=(fen, ""))
+    cog.service.make_group_target = AsyncMock(return_value=(fen, "", None))
     ctx = _ctx()
     await _run(cog, ctx, rdb, pdb, "fen002")
     cog.service.make_group_target.assert_awaited_once()
@@ -219,7 +219,7 @@ async def test_make_target_cmd_excludes_a_group_it_already_targets():
                  group_code="MOS003")
     bog = _round(id=7001, name="Bog", type="Group", target_puzzle_id=0, group_code="BOG001")
     cog, hunt, env = _cog(puzzle=puzzle)
-    cog.service.make_group_target = AsyncMock(return_value=(bog, ""))
+    cog.service.make_group_target = AsyncMock(return_value=(bog, "", None))
     ctx = _ctx()
     rdb, pdb = _dbs({7001: bog, 7003: own}, {52: puzzle})
     await _run(cog, ctx, rdb, pdb)
@@ -251,7 +251,7 @@ async def test_make_target_cmd_swap_prompts_and_passes_choice(group_type, choice
 
     async def fake_make(guild, h, tg, p, *, new_type=None, old_target="keep"):
         seen["held"] = _held_puzzles(53)
-        return done, ""
+        return done, "", None
 
     cog.service.make_group_target = AsyncMock(side_effect=fake_make)
     view_cls, made = _fake_choice_view(choice)
@@ -282,7 +282,7 @@ async def test_make_target_cmd_swap_with_type_word_retypes():
     group = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=60)
     done = _round(id=7001, name="Bog", type="Capstone", target_puzzle_id=54)
     cog, hunt, env = _cog(puzzle=puzzle)
-    cog.service.make_group_target = AsyncMock(return_value=(done, ""))
+    cog.service.make_group_target = AsyncMock(return_value=(done, "", None))
     view_cls, made = _fake_choice_view("keep")
     ctx = _ctx()
     rdb, pdb = _dbs({7001: group}, {54: puzzle, 60: old})
@@ -472,8 +472,8 @@ async def test_make_target_cmd_delete_confirms_then_passes_delete():
     puzzles = {57: puzzle, 60: old}
 
     async def fake_make(guild, h, tg, p, *, new_type=None, old_target="keep"):
-        puzzles.pop(60)          # the service deleted the old target
-        return done, ""
+        from bot.core.puzzle_service import OldTargetDeletion
+        return done, "", OldTargetDeletion(True, "Old was deleted.")
 
     cog.service.make_group_target = AsyncMock(side_effect=fake_make)
     view_cls, made = _fake_choice_view("delete")
@@ -521,7 +521,7 @@ async def test_make_target_cmd_keep_and_remove_skip_the_confirmation():
     group = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=60)
     done = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=59)
     cog, hunt, env = _cog(puzzle=puzzle)
-    cog.service.make_group_target = AsyncMock(return_value=(done, ""))
+    cog.service.make_group_target = AsyncMock(return_value=(done, "", None))
     view_cls, _made = _fake_choice_view("remove")
     confirm_cls, confirms = _fake_confirm_view(True)
     ctx = _ctx()
@@ -555,3 +555,58 @@ async def test_make_target_cmd_delete_stale_choice_is_refused():
     cog.service.make_group_target.assert_not_awaited()
     assert (":x: Bog's target changed while you were choosing — run `!make_target` again."
             in _sent(ctx))
+
+
+def _delete_setup(pid):
+    puzzle = make_puzzle(id=pid, name="New", tags=[7001])
+    old = make_puzzle(id=60, name="Old", tags=[7001], is_target=True)
+    group = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=60)
+    done = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=pid)
+    return puzzle, old, group, done
+
+
+NOT_DELETED = ("Old could not be deleted (its sheet delete failed); it is now a loose "
+               "puzzle — run `!delete_puzzle` in its channel to retry.")
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_failed_delete_reports_success_and_how_to_retry():
+    """The swap committed but the old target survived: report the swap, never
+    claim the deletion, and say how to retry."""
+    from bot.core.puzzle_service import OldTargetDeletion
+    puzzle, old, group, done = _delete_setup(63)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.make_group_target = AsyncMock(
+        return_value=(done, "", OldTargetDeletion(False, NOT_DELETED)))
+    view_cls, _made = _fake_choice_view("delete")
+    confirm_cls, _confirms = _fake_confirm_view(True)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {63: puzzle, 60: old})
+    await _run(cog, ctx, rdb, pdb, view_cls=view_cls, confirm_cls=confirm_cls)
+    sent = _sent(ctx)
+    assert ":white_check_mark: New is now the meta of Bog." in sent
+    assert f":warning: {NOT_DELETED}" in sent
+    assert not any("was deleted" in t for t in sent)
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_delete_outcome_rides_on_sheet_refresh_error():
+    from bot.core.puzzle_service import OldTargetDeletion
+    puzzle, old, group, done = _delete_setup(64)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    groups = {7001: group}
+    exc = SheetRefreshError([9])
+    exc.old_target_deletion = OldTargetDeletion(True, "Old was deleted.")
+
+    async def fake_make(*a, **kw):
+        groups[7001] = done
+        raise exc
+
+    cog.service.make_group_target = AsyncMock(side_effect=fake_make)
+    view_cls, _made = _fake_choice_view("delete")
+    confirm_cls, _confirms = _fake_confirm_view(True)
+    ctx = _ctx()
+    rdb, pdb = _dbs(groups, {64: puzzle, 60: old})
+    await _run(cog, ctx, rdb, pdb, view_cls=view_cls, confirm_cls=confirm_cls)
+    assert ":white_check_mark: New is now the meta of Bog. Old was deleted." in _sent(ctx)
+    cog._warn_stale_sheets.assert_awaited_once()

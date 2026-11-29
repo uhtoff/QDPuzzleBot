@@ -2902,7 +2902,6 @@ class Puzzles(commands.Cog):
         # Swap: ask about the old target BEFORE taking any lock.
         chosen_old_id = tag_group.target_puzzle_id or 0
         old_target = "keep"
-        deleted_name = None
         if chosen_old_id:
             old = PuzzleJsonDb.get_by_attr(id=chosen_old_id)
             if old is not None:
@@ -2948,7 +2947,6 @@ class Puzzles(commands.Cog):
                         await ctx.send(":x: Cancelled — nothing changed.")
                         return
                 old_target = view.value
-                deleted_name = old.name if old_target == "delete" else None
 
         hunt = self.get_hunt(ctx)
         group_id = tag_group.id
@@ -2966,12 +2964,13 @@ class Puzzles(commands.Cog):
                                                                          puzzle_id):
                 return "target_changed"
             new_type = word_type or (None if fresh.target_puzzle_id else "Metapuzzle")
-            out, text = await self.service.make_group_target(
+            out, text, deletion = await self.service.make_group_target(
                 ctx.guild, hunt, fresh, current, new_type=new_type, old_target=old_target)
-            return out, current, text
+            return out, current, text, deletion
 
         sheet_warning = None
         summary = ""
+        deletion = None   # the old target's delete outcome ("delete" only)
         try:
             outcome = await run_group_locked(group_id, _make, extra_ids=frozenset({puzzle_id}),
                                              initial=tag_group)
@@ -2979,6 +2978,7 @@ class Puzzles(commands.Cog):
         # only a sheet is stale, so report success and warn.
         except SheetRefreshError as exc:
             sheet_warning = exc
+            deletion = exc.old_target_deletion
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
             puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id) or puzzle
         except RuntimeError as e:
@@ -3000,7 +3000,7 @@ class Puzzles(commands.Cog):
                                "choosing — run `!make_target` again.")
                 return
             assert isinstance(outcome, tuple)
-            tag_group, puzzle, summary = outcome
+            tag_group, puzzle, summary, deletion = outcome
 
         self.set_tag_group(ctx, tag_group)
         self.set_puzzle(ctx, puzzle)
@@ -3009,13 +3009,15 @@ class Puzzles(commands.Cog):
         await self.info(ctx, update=True)
         kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
         text = f":white_check_mark: {puzzle.name} is now the {kind} of {tag_group.name}."
-        # Only when the delete really ran: a target that went away while the
-        # user was choosing makes this a promote, which deletes nothing.
-        if deleted_name and PuzzleJsonDb.get_by_attr(id=chosen_old_id) is None:
-            text += f" {deleted_name} was deleted."
+        # The service reports the delete only when it ran (a target that went
+        # away while the user was choosing makes this a promote).
+        if deletion is not None and deletion.deleted:
+            text += f" {deletion.note}"
         if summary:
             text += f" {summary}"
         await ctx.send(text)
+        if deletion is not None and not deletion.deleted:
+            await ctx.send(f":warning: {deletion.note}")
         if sheet_warning is not None:
             await self._warn_stale_sheets(ctx, sheet_warning)
 

@@ -48,7 +48,7 @@ import { formatStatus, fullDeletePuzzleCount, notifyError, showSheetWarning, sor
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
 import { groupTarget } from "../lib/groupTarget";
-import { canMakeTarget, makeTargetLabel, targetKind } from "../lib/makeTarget";
+import { canMakeTarget, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
 import { ConfirmModal } from "./ConfirmModal";
@@ -1012,12 +1012,9 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
             setMakeTarget(null);
             showSheetWarning(data);
             const kind = targetKind(choice.type ?? group.group_type) ?? "target";
-            const deleted = choice.oldTarget === "delete" ? groupTarget(group)?.name : undefined;
-            notifications.show({
-              message: `"${puzzle.name}" is now the ${kind} of "${group.name}".`
-                + (deleted ? ` "${deleted}" was deleted.` : ""),
-              color: "green",
-            });
+            const { message, deleteWarning } = makeTargetToast(puzzle.name, group.name, kind, data);
+            notifications.show({ message, color: "green" });
+            if (deleteWarning) notifications.show({ message: deleteWarning, color: "yellow" });
           },
           onError: notifyError,
         },

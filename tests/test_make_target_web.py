@@ -17,7 +17,7 @@ async def _noop_lock(_ids):
 @pytest.fixture
 def web():
     cog = MagicMock()
-    cog.service.make_group_target = AsyncMock(return_value=(make_round(id=5), "kept 2 as feeds"))
+    cog.service.make_group_target = AsyncMock(return_value=(make_round(id=5), "kept 2 as feeds", None))
     cog.service.refresh_unassigned_safe = AsyncMock()
     app = make_web_app("actions", cog=cog)
 
@@ -132,7 +132,7 @@ async def test_make_target_route_rereads_under_lock(web):
     fresh = make_round(id=5, name="G", target_puzzle_id=9)
     web.rdb.get_by_attr.side_effect = [stale, fresh, stale, fresh]
     web.cog.service.make_group_target = AsyncMock(
-        side_effect=[(fresh, "done"), RuntimeError("already_target")])
+        side_effect=[(fresh, "done", None), RuntimeError("already_target")])
     first = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle"})
     second = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle"})
     assert first.status_code == 200
@@ -209,3 +209,38 @@ async def test_make_target_rejects_a_non_int_expected_target(web):
     assert resp.status_code == 400
     assert (await resp.get_json())["error"] == "invalid_expected_target_id"
     web.cog.service.make_group_target.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deleted", [True, False])
+async def test_make_target_reports_the_delete_outcome(web, deleted):
+    from bot.core.puzzle_service import OldTargetDeletion
+    note = "Old was deleted." if deleted else "Old could not be deleted; retry."
+    web.cog.service.make_group_target = AsyncMock(
+        return_value=(web.group, "", OldTargetDeletion(deleted, note)))
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "old_target": "delete"})
+    assert resp.status_code == 200
+    body = await resp.get_json()
+    assert body["ok"] is True
+    assert body["deleted"] is deleted and body["delete_note"] == note
+    web.audit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_make_target_delete_outcome_on_sheet_warning(web):
+    from bot.core.errors import SheetRefreshError
+    from bot.core.puzzle_service import OldTargetDeletion
+    exc = SheetRefreshError(failed_group_ids=[5])
+    exc.old_target_deletion = OldTargetDeletion(False, "Old could not be deleted; retry.")
+    web.cog.service.make_group_target = AsyncMock(side_effect=exc)
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "old_target": "delete"})
+    body = await resp.get_json()
+    assert resp.status_code == 200 and body["sheet_warning"]
+    assert body["deleted"] is False
+
+
+@pytest.mark.asyncio
+async def test_make_target_no_delete_outcome_without_a_delete(web):
+    resp = await web.client.post(URL, json={"puzzle_id": 9})
+    body = await resp.get_json()
+    assert "deleted" not in body and "delete_note" not in body

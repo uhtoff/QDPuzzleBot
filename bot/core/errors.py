@@ -1,4 +1,8 @@
 """Shared service-layer exceptions (M5)."""
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from bot.core.puzzle_service import OldTargetDeletion
 
 
 class SheetRefreshError(RuntimeError):
@@ -29,6 +33,9 @@ class SheetRefreshError(RuntimeError):
         self.failed_group_ids = list(failed_group_ids)
         self.failed_puzzle_ids = list(failed_puzzle_ids)
         self.stale_target_tab_ids = list(stale_target_tab_ids)
+        # make_group_target's old_target="delete" outcome (an OldTargetDeletion),
+        # carried on the raised error so the edges can report it; None otherwise.
+        self.old_target_deletion: "OldTargetDeletion | None" = None
         super().__init__(self._describe())
 
     def _describe(self):

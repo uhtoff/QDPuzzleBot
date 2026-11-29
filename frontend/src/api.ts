@@ -483,7 +483,9 @@ export function useMakeGroupTarget(uid: string) {
       tagGroupId: number; puzzleId: number; type: string | null; oldTarget: "keep" | "remove" | "delete";
       expectedTargetId: number | null;
     }) =>
-      apiSend<{ ok: boolean; summary?: string; sheet_warning?: string }>(
+      // deleted/delete_note: present only when old_target "delete" ran.
+      apiSend<{ ok: boolean; summary?: string; sheet_warning?: string; deleted?: boolean;
+                delete_note?: string }>(
         `/api/tag_groups/${tagGroupId}/make-target`, "POST",
         { puzzle_id: puzzleId, old_target: oldTarget, expected_target_id: expectedTargetId,
           ...(type ? { type } : {}) },

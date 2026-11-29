@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { BoardGroup, Puzzle } from "../types";
-import { canMakeTarget, makeTargetConfirmLabel, makeTargetLabel, swapTagNote } from "./makeTarget";
+import {
+  canMakeTarget, makeTargetConfirmLabel, makeTargetLabel, makeTargetToast, swapTagNote,
+} from "./makeTarget";
 
 function group(over: Partial<BoardGroup> = {}): BoardGroup {
   return { tag_group_id: 1, name: "G", group_code: "g", puzzles: [], group_type: "Group",
@@ -67,5 +69,21 @@ describe("makeTargetConfirmLabel", () => {
   it("is a plain Confirm for keep and remove", () => {
     expect(makeTargetConfirmLabel("keep", "Old Meta", "meta")).toBe("Confirm");
     expect(makeTargetConfirmLabel("remove", "Old Meta", "meta")).toBe("Confirm");
+  });
+});
+
+describe("makeTargetToast", () => {
+  it("claims a deletion only when the server says it happened", () => {
+    expect(makeTargetToast("New", "Bog", "meta", { deleted: true, delete_note: "Old was deleted." }))
+      .toEqual({ message: '"New" is now the meta of "Bog". Old was deleted.', deleteWarning: null });
+  });
+  it("turns a failed delete into a separate warning", () => {
+    const note = "Old could not be deleted (its sheet delete failed); it is now a loose puzzle — run `!delete_puzzle` in its channel to retry.";
+    expect(makeTargetToast("New", "Bog", "meta", { deleted: false, delete_note: note }))
+      .toEqual({ message: '"New" is now the meta of "Bog".', deleteWarning: note });
+  });
+  it("says nothing about deletion when none ran", () => {
+    expect(makeTargetToast("New", "Bog", "capstone", {}))
+      .toEqual({ message: '"New" is now the capstone of "Bog".', deleteWarning: null });
   });
 });

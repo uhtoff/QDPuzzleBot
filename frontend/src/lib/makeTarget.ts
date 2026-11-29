@@ -34,6 +34,23 @@ export function makeTargetConfirmLabel(
   return oldTarget === "delete" ? `Delete ${oldName} and make this the ${kind}` : "Confirm";
 }
 
+/**
+ * The success toast after make-target. The server's delete outcome drives the
+ * deletion wording: "deleted" is only claimed when the server says so; a failed
+ * delete is returned as a separate warning (its note says how to retry).
+ */
+export function makeTargetToast(
+  puzzleName: string,
+  groupName: string,
+  kind: string,
+  data: { deleted?: boolean; delete_note?: string },
+): { message: string; deleteWarning: string | null } {
+  let message = `"${puzzleName}" is now the ${kind} of "${groupName}".`;
+  if (data.deleted === true && data.delete_note) message += ` ${data.delete_note}`;
+  const deleteWarning = data.deleted === false ? (data.delete_note ?? null) : null;
+  return { message, deleteWarning };
+}
+
 /** The type a promote defaults to (a bare Group has none of its own). */
 export const DEFAULT_PROMOTE_TYPE = "Metapuzzle";
 
