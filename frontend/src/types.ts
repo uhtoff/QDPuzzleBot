@@ -194,6 +194,8 @@ export interface BoardGroup {
   tag_group_id: number;
   name: string;
   group_code: string | null;
+  /** The synthetic buckets: Unassigned Feeders (id 0) and Feeds Nothing (id -1). Null for a real group. */
+  bucket?: "unassigned" | "feeds_nothing" | null;
   puzzles: Puzzle[];
   target_solution: string | null;
   target_solved: boolean;

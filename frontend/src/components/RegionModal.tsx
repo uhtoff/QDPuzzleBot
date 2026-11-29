@@ -23,6 +23,7 @@ import { useOcrReplaceConfirm } from "../hooks/useOcrReplaceConfirm";
 import { notifyError } from "../util";
 import { useChannelClashPrompt } from "./ChannelClashPrompt";
 import { puzzleOptions } from "../lib/boardPuzzles";
+import { isRealGroup } from "../lib/placements";
 import { existingRegion, type SavedShape } from "../lib/regionTarget";
 import { hasFormatting } from "../lib/discordMarkdown";
 import { DiscordMarkdown } from "./DiscordMarkdown";
@@ -107,7 +108,7 @@ export function RegionModal({ uid, canvasId, detail, region, pendingShape, onClo
   const roundOptions = [
     { value: UNASSIGNED, label: "Unassigned (hunt-level puzzle)" },
     ...detail.board
-      .filter((g) => g.tag_group_id !== 0)
+      .filter((g) => isRealGroup(g))
       .map((g) => ({ value: String(g.tag_group_id), label: g.name })),
   ];
 

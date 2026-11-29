@@ -23,12 +23,16 @@ export function AnswerChip({
   puzzle,
   answer,
   columnId,
+  home,
   ops,
 }: {
   puzzle: Puzzle;
   answer: PuzzleAnswer;
   /** Disambiguates the dnd id when the puzzle sits in several columns. */
   columnId: number;
+  /** Placed on this column's group (or unassigned, in the Unassigned column):
+   *  shown in the answer-line style; every other chip is greyed. */
+  home: boolean;
   ops: AnswerOps;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -58,12 +62,12 @@ export function AnswerChip({
             transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
             opacity: isDragging ? 0.4 : 1,
             cursor: "grab",
-            border: "1px solid var(--mantine-color-default-border)",
+            border: `1px solid ${home ? "var(--mantine-color-green-light-color)" : "var(--mantine-color-default-border)"}`,
             borderRadius: "var(--mantine-radius-sm)",
             minWidth: 0,
           }}
         >
-          <Text size="xs" ff="monospace" fw={600} lineClamp={1}>
+          <Text size="xs" ff="monospace" c={home ? "green" : "dimmed"} lineClamp={1}>
             {answer.answer}
           </Text>
           {(placed.length > 0 || answer.no_meta) && (

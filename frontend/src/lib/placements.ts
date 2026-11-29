@@ -28,3 +28,31 @@ export function answerTargetCodes(
       .map((g) => g.group_code as string),
   );
 }
+
+export type BoardBucket = "unassigned" | "feeds_nothing" | null;
+
+/** A real group: not one of the Unassigned / Feeds Nothing buckets (ids 0 and -1). */
+export function isRealGroup(g: { tag_group_id: number; bucket?: BoardBucket }): boolean {
+  if (g.bucket != null) return false;
+  return g.tag_group_id > 0;
+}
+
+/** Whether an answer "belongs" in this board group: placed on it, or (in the
+ *  Unassigned bucket) unassigned. Nothing is home in Feeds Nothing. */
+export function answerIsHome(
+  a: Pick<PuzzleAnswer, "placements" | "no_meta">,
+  g: { tag_group_id: number; bucket?: BoardBucket },
+): boolean {
+  if (g.bucket === "feeds_nothing" || g.tag_group_id === -1) return false;
+  if (g.bucket === "unassigned" || g.tag_group_id === 0) return answerState(a) === "unassigned";
+  return a.placements.includes(g.tag_group_id);
+}
+
+/** Ids of the answers to grey out when a multi-answer puzzle is listed in `g`. */
+export function greyedAnswerIds(
+  answers: Pick<PuzzleAnswer, "id" | "placements" | "no_meta">[],
+  g: { tag_group_id: number; bucket?: BoardBucket },
+): Set<number> {
+  if (answers.length < 2) return new Set();
+  return new Set(answers.filter((a) => !answerIsHome(a, g)).map((a) => a.id));
+}

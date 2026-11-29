@@ -200,11 +200,13 @@ def is_metameta(tag_group, all_tag_groups: list, puzzles_in_group: list) -> bool
     )
 
 
+# Dict order is the order types are offered as options (Metapuzzle, Group,
+# Capstone, Runaround; the "Round" alias comes last -- see CREATE_META_TYPES).
 TYPE_DEFAULTS = {
     "Metapuzzle": {"default_edge": "feeds",   "default_source_mode": "round"},
+    "Group":      {"default_edge": "none",    "default_source_mode": "round"},
     "Capstone":   {"default_edge": "informs", "default_source_mode": "round"},
     "Runaround":  {"default_edge": "feeds",   "default_source_mode": "subtree"},
-    "Group":      {"default_edge": "none",    "default_source_mode": "round"},
 }
 
 # Stored tag_group.type values.
@@ -236,9 +238,9 @@ GROUP_TYPE_INPUT_ALIASES = {"Round": "Metapuzzle"}
 
 # Ordered create-time type labels offered by the create-meta UI — the single
 # source of truth for the dashboard dropdown (exposed via the hunt-detail API).
-# Derived, not hand-listed: input aliases first (e.g. "Round"), then the stored
-# GROUP_TYPES, so a new type or alias surfaces in the dropdown automatically.
-CREATE_META_TYPES = tuple(GROUP_TYPE_INPUT_ALIASES) + GROUP_TYPES
+# Derived, not hand-listed: the stored GROUP_TYPES, then input aliases (e.g.
+# "Round") last, so a new type or alias surfaces in the dropdown automatically.
+CREATE_META_TYPES = GROUP_TYPES + tuple(GROUP_TYPE_INPUT_ALIASES)
 
 # The source_mode a freshly created group has before anything overrides it --
 # the column default. Only a type whose TYPE_DEFAULTS entry differs from this

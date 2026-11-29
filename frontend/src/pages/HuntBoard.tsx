@@ -63,6 +63,7 @@ import type { HuntDetail, Puzzle } from "../types";
 import { ChannelNamesContext } from "../components/DiscordMarkdown";
 import { ExtensionUpdateNotice } from "../components/ExtensionUpdateNotice";
 import { channelNamesFromBoard } from "../lib/discordLinks";
+import { isRealGroup } from "../lib/placements";
 import "./HuntBoard.css";
 
 interface BoardByGroupViewProps {
@@ -116,8 +117,12 @@ const BoardByGroupView = memo(function BoardByGroupView({
     const count = new Set(
       withPuzzles.flatMap((g) => (rowsMap.get(g.tag_group_id) ?? []).map((p) => p.id)),
     ).size;
-    const unassigned = withPuzzles.filter((g) => g.tag_group_id === 0);
-    const rest = withPuzzles.filter((g) => g.tag_group_id !== 0);
+    // Unassigned Feeders, then Feeds Nothing, sit together in the one slot.
+    const unassigned = [
+      ...withPuzzles.filter((g) => g.bucket === "unassigned"),
+      ...withPuzzles.filter((g) => g.bucket === "feeds_nothing"),
+    ];
+    const rest = withPuzzles.filter((g) => isRealGroup(g));
     const firstSolved = rest.findIndex((g) => g.target_solved);
     const at = firstSolved === -1 ? rest.length : firstSolved;
     const ordered = [...rest.slice(0, at), ...unassigned, ...rest.slice(at)];

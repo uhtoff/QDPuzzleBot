@@ -704,7 +704,7 @@ export function useCreatePuzzle(uid: string) {
  * from the hunt-detail API (CREATE_META_TYPES in puzzle_service.py); this union
  * is a compile-time guard on the create-meta payload. Keep them in sync.
  */
-export type MetaType = "Round" | "Metapuzzle" | "Capstone" | "Runaround" | "Group";
+export type MetaType = "Metapuzzle" | "Group" | "Capstone" | "Runaround" | "Round";
 
 export function useCreateMeta(uid: string) {
   const qc = useQueryClient();

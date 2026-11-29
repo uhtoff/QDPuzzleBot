@@ -50,7 +50,7 @@ import {
 import { formatStatus, fullDeletePuzzleCount, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
-import { answerTargetCodes, chipsFor } from "../lib/placements";
+import { answerIsHome, answerTargetCodes, chipsFor, isRealGroup } from "../lib/placements";
 import { groupTarget } from "../lib/groupTarget";
 import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
@@ -63,6 +63,25 @@ import { DeleteRoundModal } from "./DeleteRoundModal";
 import { ExtractCategoryModal, FoldCategoryModal } from "./CategoryModals";
 import { Lingering } from "./Lingering";
 import { useLingering } from "../hooks/useLingering";
+
+/** Stand-in for the Feeds Nothing bucket when the payload has none: an empty
+ *  drop column shown only while a card is being dragged. */
+const FEEDS_NOTHING_EMPTY: BoardGroup = {
+  tag_group_id: -1,
+  name: "Feeds Nothing",
+  group_code: null,
+  bucket: "feeds_nothing",
+  puzzles: [],
+  target_solution: null,
+  target_solved: false,
+  num_feeders: 0,
+  num_solved_feeders: 0,
+  rollup_stale: false,
+  rollup_error: null,
+  source_mode: "round",
+  group_type: null,
+  target_puzzle_id: null,
+};
 
 interface MetaOption {
   code: string;
@@ -147,7 +166,7 @@ const PuzzleCard = memo(function PuzzleCard({
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: dragId,
     disabled: isPending,
-    data: { puzzleId: puzzle.id, sourceGroupCode: columnGroupCode },
+    data: { puzzleId: puzzle.id, sourceGroupCode: columnGroupCode, sourceBucket: columnGroup.bucket ?? null },
   });
   // Mount the Floating-UI Menu only when the user actually clicks the kebab button.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -159,7 +178,7 @@ const PuzzleCard = memo(function PuzzleCard({
   // Arrange is space-constrained (narrow columns), so the puzzle's kind shows
   // as a coloured left-edge line instead of the MetaBadge used elsewhere.
   const kind = getKind(puzzle);
-  const chips = chipsFor(puzzle, columnGroupCode == null);
+  const chips = chipsFor(puzzle, columnGroup.bucket === "unassigned");
 
   // Only compute candidate lists and remove eligibility while the menu is open.
   const menuData = menuOpen ? pickerCandidates(puzzle, metas) : null;
@@ -375,7 +394,7 @@ const PuzzleCard = memo(function PuzzleCard({
           </Menu>
         )}
       </Group>
-      {puzzle.solved && puzzle.solution ? (
+      {puzzle.solved && puzzle.solution && puzzle.answers.length < 2 ? (
         <Text size="xs" ff="monospace" c="green" mt={2}>
           {puzzle.solution}
         </Text>
@@ -396,7 +415,7 @@ const PuzzleCard = memo(function PuzzleCard({
       {chips.length > 0 && (
         <Group gap={4} mt={4}>
           {chips.map((a) => (
-            <AnswerChip key={a.id} puzzle={puzzle} answer={a} columnId={columnId} ops={answerOps} />
+            <AnswerChip key={a.id} puzzle={puzzle} answer={a} columnId={columnId} home={answerIsHome(a, columnGroup)} ops={answerOps} />
           ))}
         </Group>
       )}
@@ -458,9 +477,10 @@ const Column = memo(function Column({
   onFoldCategory: (group: BoardGroup) => void;
   onDeleteGroup: (group: BoardGroup) => void;
 }) {
-  // The Unassigned column (group_code === null) is a drop target too: dropping a
-  // puzzle there clears it from all metas. Its groupCode in the drop data is null.
-  const isUnassigned = group.group_code == null;
+  // The Unassigned and Feeds Nothing buckets are drop targets too (not real
+  // groups: no rename, no menu). Dropping on Unassigned clears a puzzle from all
+  // metas; the drop data carries groupCode null plus the bucket name.
+  const isUnassigned = !isRealGroup(group);
   const [editing, setEditing] = useState(false);
   const [temp, setTemp] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -470,8 +490,8 @@ const Column = memo(function Column({
     setEditing(false);
   };
   const { setNodeRef, isOver } = useDroppable({
-    id: `meta:${group.group_code}`,
-    data: { groupCode: group.group_code },
+    id: group.bucket ? `bucket:${group.bucket}` : `meta:${group.group_code}`,
+    data: { groupCode: group.group_code, bucket: group.bucket ?? null },
   });
   // A plain group / Unassigned Feeders has no target, so no kind line — only a
   // group with a target (meta/capstone/metameta/runaround) carries one, in the
@@ -567,7 +587,7 @@ const Column = memo(function Column({
                 <Menu.Target>{groupMenuButton}</Menu.Target>
                 <Menu.Dropdown>
                   <Menu.Label>Change type</Menu.Label>
-                  {["Metapuzzle", "Capstone", "Runaround", "Group"]
+                  {["Metapuzzle", "Group", "Capstone", "Runaround"]
                     .filter((t) => t !== group.group_type)
                     .map((t) => (
                       <Menu.Item
@@ -808,6 +828,17 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   }, [deleteGroupShown.value]);
 
   const byId = useMemo(() => puzzlesById(detail.board), [detail.board]);
+
+  // Columns left to right: Unassigned, Feeds Nothing, then the real groups.
+  // Feeds Nothing only exists in the payload while some puzzle feeds nothing;
+  // while a card is being dragged an empty one is shown as a drop target.
+  const columns = useMemo(() => {
+    const unassigned = detail.board.filter((g) => g.bucket === "unassigned");
+    let nothing = detail.board.filter((g) => g.bucket === "feeds_nothing");
+    const real = detail.board.filter((g) => g.bucket == null);
+    if (nothing.length === 0 && active != null) nothing = [FEEDS_NOTHING_EMPTY];
+    return [...unassigned, ...nothing, ...real];
+  }, [detail.board, active]);
 
   const metas: MetaOption[] = useMemo(
     () =>
@@ -1164,6 +1195,8 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
       if (e.over == null) return;
       const pid = e.active.data.current.puzzleId as number;
       const aid = e.active.data.current.answerId as number;
+      // Chips cannot be dropped on Feeds Nothing.
+      if (e.over.data.current?.bucket === "feeds_nothing") return;
       const code = e.over.data.current?.groupCode as string | null | undefined;
       const ans = byId.get(pid)?.answers.find((a) => a.id === aid);
       if (!ans) return;
@@ -1181,7 +1214,25 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
     const sourceGroupCode = e.active.data.current?.sourceGroupCode as string | null | undefined;
     if (!puzzleId || e.over == null) return;
     const groupCode = e.over.data.current?.groupCode as string | null | undefined;
+    const overBucket = e.over.data.current?.bucket as string | null | undefined;
+    const sourceBucket = e.active.data.current?.sourceBucket as string | null | undefined;
     const p = byId.get(puzzleId);
+
+    // Feeds Nothing column: flag the whole puzzle (a meta can't be flagged).
+    if (overBucket === "feeds_nothing") {
+      if (!p || sourceBucket === "feeds_nothing") return;
+      if (p.is_meta) {
+        notifications.show({ message: "A meta can't be marked as feeding nothing.", color: "yellow" });
+        return;
+      }
+      if (!p.no_meta) runFeedsNothing(puzzleId, true, null);
+      return;
+    }
+    // Out of Feeds Nothing onto Unassigned: just clear the flag.
+    if (overBucket === "unassigned" && sourceBucket === "feeds_nothing") {
+      runFeedsNothing(puzzleId, false, null);
+      return;
+    }
 
     // Dropped on the Unassigned column (groupCode === null): clear all metas.
     if (groupCode == null) {
@@ -1251,7 +1302,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
           viewportRef={boardViewportRef}
         >
           <Group align="flex-start" wrap="nowrap" gap="sm" pb="sm">
-            {detail.board.map((group) => (
+            {columns.map((group) => (
               <Column
                 key={group.tag_group_id}
                 group={group}

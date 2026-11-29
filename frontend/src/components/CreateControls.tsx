@@ -38,7 +38,7 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
   const [puzzleName, setPuzzleName] = useState("");
   const [metaCode, setMetaCode] = useState<string | null>(metaOptions[0]?.value ?? UNASSIGNED);
   const [metaName, setMetaName] = useState("");
-  const [metaType, setMetaType] = useState<MetaType>("Round");
+  const [metaType, setMetaType] = useState<MetaType>("Metapuzzle");
 
   const createPuzzle = useCreatePuzzle(uid);
   const createMeta = useCreateMeta(uid);
@@ -142,7 +142,7 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
             label="Type"
             data={metaTypeOptions}
             value={metaType}
-            onChange={(v) => setMetaType((v as MetaType) ?? "Round")}
+            onChange={(v) => setMetaType((v as MetaType) ?? "Metapuzzle")}
             allowDeselect={false}
             disabled={createMeta.isPending}
           />
