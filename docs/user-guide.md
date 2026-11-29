@@ -372,8 +372,8 @@ one tile per meta with its **Expected**, **assigned** and **needed** counts.
   you are asked "Place anyway?" first. Guesses and unknown counts never ask, and "Place anyway"
   leaves the expected count alone. Dropping a card or an answer chip on a meta's column on the
   **Arrange** board asks the same question.
-- **Moving a solved puzzle.** Moving a solved puzzle's tag to another meta from here changes the
-  tag only; the Discord channel stays where it is.
+- **Moving a solved puzzle.** Moving an answer of a finished puzzle to another meta can move the
+  puzzle's Discord channel too. Undo puts the answer back but leaves the channel where it now is.
 
 The same numbers appear on the hunt's [Meta Matching tab](#the-meta-matching-tab) in the
 spreadsheet, which is the place to leave your own notes.

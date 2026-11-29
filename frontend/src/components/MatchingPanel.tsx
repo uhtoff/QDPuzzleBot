@@ -1,6 +1,6 @@
 import { ActionIcon, Badge, Button, Chip, Drawer, Group, Loader, Menu, ScrollArea, SegmentedControl, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   feedsNothingRequest, placeAnswerRequest, retagRequest, useSetExpectedFeedingAnswers,
@@ -65,7 +65,35 @@ const LONG_PRESS_MS = 500;
 const rowBg = (kind: "sel" | "target" | null) =>
   kind === "sel" ? "var(--mantine-color-blue-1)" : kind === "target" ? "var(--mantine-color-green-0)" : undefined;
 
-export function MatchingPanel({ detail, uid, layout }: {
+/** One queue per hunt, outliving the panel: closing the slide-out or switching views mid-burst
+ *  must not orphan a queue that is still sending (a second one would break "the server never
+ *  sees two at once") or lose the optimistic overlay. The panel subscribes while mounted. */
+const queues = new Map<string, { queue: PendingQueue; listeners: Set<(ops: PendingOp[]) => void> }>();
+
+function queueFor(uid: string, qc: QueryClient) {
+  let entry = queues.get(uid);
+  if (!entry) {
+    const listeners = new Set<(ops: PendingOp[]) => void>();
+    const queue = new PendingQueue({
+      send,
+      refetch: () => qc.refetchQueries({ queryKey: ["hunt", uid] }).then(() => undefined),
+      onChange: (ops) => listeners.forEach((l) => l(ops)),
+      onError: (op, message) =>
+        notifications.show({ color: "red", message: `Couldn't ${describeOp(op)}: ${message}` }),
+      onWarning: (message) => notifications.show({ color: "yellow", message, autoClose: 8000 }),
+    });
+    entry = { queue, listeners };
+    queues.set(uid, entry);
+  }
+  return entry;
+}
+
+/** Keyed on the hunt, so selection, filter and queue never carry across hunts. */
+export function MatchingPanel(props: { detail: HuntDetail; uid: string; layout: "desktop" | "phone" }) {
+  return <MatchingPanelInner key={props.uid} {...props} />;
+}
+
+function MatchingPanelInner({ detail, uid, layout }: {
   detail: HuntDetail;
   uid: string;
   layout: "desktop" | "phone";
@@ -75,19 +103,13 @@ export function MatchingPanel({ detail, uid, layout }: {
   const qc = useQueryClient();
   const setExpected = useSetExpectedFeedingAnswers(uid);
 
-  const [ops, setOps] = useState<PendingOp[]>([]);
-  const queueRef = useRef<PendingQueue | null>(null);
-  if (queueRef.current === null) {
-    queueRef.current = new PendingQueue({
-      send,
-      refetch: () => qc.refetchQueries({ queryKey: ["hunt", uid] }).then(() => undefined),
-      onChange: setOps,
-      onError: (op, message) =>
-        notifications.show({ color: "red", message: `Couldn't ${describeOp(op)}: ${message}` }),
-      onWarning: (message) => notifications.show({ color: "yellow", message, autoClose: 8000 }),
-    });
-  }
-  const queue = queueRef.current;
+  const { queue, listeners } = queueFor(uid, qc);
+  const [ops, setOps] = useState<PendingOp[]>(() => queue.ops);
+  useEffect(() => {
+    listeners.add(setOps);
+    setOps(queue.ops);
+    return () => { listeners.delete(setOps); };
+  }, [queue, listeners]);
 
   const [sel, setSel] = useState<Selection>(NONE);
   const [filter, setFilter] = useState<RowFilter>({ kind: "unassigned" });
@@ -107,10 +129,10 @@ export function MatchingPanel({ detail, uid, layout }: {
   const display = useMemo(() => applyPending(serverPuzzles, board, ops), [serverPuzzles, board, ops]);
   const metas = useMemo(() => listedMetas(board, display), [board, display]);
   const totals = useMemo(() => huntTotals(board, display), [board, display]);
-  const allRows = useMemo(() => allMatchRows(display), [display]);
+  const allRows = useMemo(() => allMatchRows(display, board), [display, board]);
   const { answers, unsolved } = useMemo(
-    () => buildRows(display, { filter, find, sort }),
-    [display, filter, find, sort],
+    () => buildRows(display, { filter, find, sort, board }),
+    [display, filter, find, sort, board],
   );
   const feedsNothingCount = allRows.filter((r) => r.state === "excluded").length;
 
@@ -122,7 +144,7 @@ export function MatchingPanel({ detail, uid, layout }: {
   }, [allRows, metas]);
 
   const apply = (tap: Tap): { sel: Selection; ops: PendingOp[] } => {
-    const result = tapResult(sel, tap, display);
+    const result = tapResult(sel, tap, display, board);
     setSel(result.sel);
     return result;
   };
@@ -143,12 +165,13 @@ export function MatchingPanel({ detail, uid, layout }: {
 
   function showUndo(row: MatchRow, newOps: PendingOp[], targetName: string, movedOnMeta: boolean) {
     const after = applyPending(display, board, newOps);
-    const inverse = inverseOps(row, after, board);
+    const inverse = inverseOps(row, display, after, board);
     const puzzle = display.find((p) => p.id === row.puzzleId);
     const channelStays =
       movedOnMeta && row.answerId !== null && row.state === "assigned" && !!puzzle &&
       puzzle.solved && puzzle.answers.length >= puzzle.expected_answers;
     const id = `matching-undo-${Date.now()}-${Math.random()}`;
+    let undone = false;
     const text = `${labelOf(row)} → ${targetName}${channelStays ? " (the channel stays where it is)" : ""}`;
     const message: ReactNode = inverse ? (
       <Group gap="xs" wrap="nowrap">
@@ -157,6 +180,8 @@ export function MatchingPanel({ detail, uid, layout }: {
           size="compact-xs"
           variant="light"
           onClick={() => {
+            if (undone) return;
+            undone = true;
             inverse.forEach((o) => queue.enqueue(o));
             notifications.hide(id);
           }}
@@ -220,6 +245,7 @@ export function MatchingPanel({ detail, uid, layout }: {
   };
   const startPress = (key: string) => {
     cancelPress();
+    longPressed.current = false; // a stale flag from a press that fired no click must not eat this tap
     pressTimer.current = setTimeout(() => {
       longPressed.current = true;
       setMenuFor(key);
@@ -387,9 +413,12 @@ export function MatchingPanel({ detail, uid, layout }: {
                   </Table.Td>
                   <Table.Td ta="right">
                     <UnstyledButton
-                      disabled={sel.kind !== "none"}
                       title="Show these"
-                      onClick={(e) => { e.stopPropagation(); setFilter({ kind: "meta", groupId: g.tag_group_id }); }}
+                      onClick={(e) => {
+                        if (sel.kind !== "none") return; // mid-selection the number is just part of the meta row
+                        e.stopPropagation();
+                        setFilter({ kind: "meta", groupId: g.tag_group_id });
+                      }}
                       style={{ textDecoration: "underline dotted" }}
                     >
                       {c.assigned}
@@ -421,9 +450,12 @@ export function MatchingPanel({ detail, uid, layout }: {
               <Table.Td><Text size="sm" fs="italic">Feeds nothing</Text></Table.Td>
               <Table.Td ta="right">
                 <UnstyledButton
-                  disabled={sel.kind !== "none"}
                   title="Show these"
-                  onClick={(e) => { e.stopPropagation(); setFilter({ kind: "feedsNothing" }); }}
+                  onClick={(e) => {
+                    if (sel.kind !== "none") return;
+                    e.stopPropagation();
+                    setFilter({ kind: "feedsNothing" });
+                  }}
                   style={{ textDecoration: "underline dotted" }}
                 >
                   {feedsNothingCount}

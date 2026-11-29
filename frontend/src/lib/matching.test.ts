@@ -56,13 +56,12 @@ describe("groupCount", () => {
 });
 
 describe("isOverfill (spec table)", () => {
-  const check = (gid: number, ops: PendingOp[], mutate?: (p: Puzzle[]) => void) => {
+  const check = (gid: number, ops: PendingOp[]) => {
     const board = fixtureBoard();
     const puzzles = panelPuzzles(board);
     const g = board.find((x) => x.tag_group_id === gid)!;
     const before = groupCount(g, puzzles);
     const after = groupCount(g, applyPending(puzzles, board, ops));
-    void mutate;
     return isOverfill(before, after);
   };
   it("PLUM -> EARTH asks (-1 -> -2)", () => expect(check(EARTH, [placeAdd(7, 6, EARTH)])).toBe(true));
@@ -166,6 +165,15 @@ describe("buildRows", () => {
     expect(keys(fire.answers).sort()).toEqual(["a:1:1", "a:3:2", "a:4:3"]);
     expect(keys(fire.unsolved)).toEqual(["p:2"]);
   });
+  it("a feeds tag to a group whose target was removed does not count as a meta (eligible_targets)", () => {
+    const board = fixtureBoard();
+    board.find((g) => g.tag_group_id === FIRE)!.target_puzzle_id = 0;
+    const p = panelPuzzles(board);
+    const o = { filter: { kind: "all" } as const, find: "", sort: { col: "puzzle" as const, dir: "asc" as const } };
+    const row = (b?: typeof board) => [...buildRows(p, { ...o, board: b }).unsolved].find((r) => r.key === "p:2")!;
+    expect(row().state).toBe("assigned");
+    expect(row(board).state).toBe("unassigned");
+  });
 });
 
 describe("opFor (what a tap does)", () => {
@@ -218,39 +226,73 @@ describe("opFor (what a tap does)", () => {
     expect(opFor(rowOf(puzzles, "p:9"), { kind: "unassign" }, puzzles))
       .toEqual([{ kind: "feedsNothing", puzzleId: 9, answerId: null, on: false }]);
   });
+  it("re-tapping the meta an answer is already on is a no-op (does not strip its other placements)", () => {
+    const { puzzles } = setup();
+    const p = structuredClone(puzzles);
+    p.find((x) => x.id === 1)!.answers[0].placements = [FIRE, WATER];
+    expect(opFor(rowOf(p, "a:1:1"), FIRE_T, p)).toEqual([]);
+    expect(opFor(rowOf(p, "a:1:1"), WATER_T, p)).toEqual([]);
+    expect(tapResult({ kind: "fill", groupId: FIRE }, { kind: "row", row: rowOf(p, "a:1:1") }, p).ops).toEqual([]);
+  });
+  it("re-tapping the meta an unsolved puzzle already feeds is a no-op", () => {
+    const { puzzles } = setup();
+    expect(opFor(rowOf(puzzles, "p:2"), FIRE_T, puzzles)).toEqual([]);
+  });
 });
 
 describe("inverseOps", () => {
   it("previously unassigned answer: clearAnswer", () => {
     const { board, puzzles } = setup();
-    expect(inverseOps(rowOf(puzzles, "a:4:4"), puzzles, board)).toEqual([{ kind: "clearAnswer", puzzleId: 4, answerId: 4 }]);
+    expect(inverseOps(rowOf(puzzles, "a:4:4"), puzzles, puzzles, board)).toEqual([{ kind: "clearAnswer", puzzleId: 4, answerId: 4 }]);
   });
   it("answer moved off FIRE: place only FIRE", () => {
     const { board, puzzles } = setup();
-    expect(inverseOps(rowOf(puzzles, "a:1:1"), puzzles, board))
+    expect(inverseOps(rowOf(puzzles, "a:1:1"), puzzles, puzzles, board))
       .toEqual([{ ...placeAdd(1, 1, FIRE), mode: "only" }]);
   });
   it("answer on two metas: no undo", () => {
     const { board, puzzles } = setup();
     const p = structuredClone(puzzles);
     p.find((x) => x.id === 1)!.answers[0].placements = [FIRE, WATER];
-    expect(inverseOps(rowOf(p, "a:1:1"), p, board)).toBeNull();
+    expect(inverseOps(rowOf(p, "a:1:1"), p, p, board)).toBeNull();
   });
   it("excluded answer: no undo", () => {
     const { board, puzzles } = setup();
-    expect(inverseOps(rowOf(puzzles, "a:8:7"), puzzles, board)).toBeNull();
+    expect(inverseOps(rowOf(puzzles, "a:8:7"), puzzles, puzzles, board)).toBeNull();
   });
   it("puzzle row matched to one meta: retag move back", () => {
     const { board, puzzles } = setup();
-    expect(inverseOps(rowOf(puzzles, "p:2"), puzzles, board))
+    expect(inverseOps(rowOf(puzzles, "p:2"), puzzles, puzzles, board))
       .toEqual([{ kind: "retag", puzzleId: 2, groupId: FIRE, groupCode: "fire", mode: "move" }]);
   });
   it("puzzle row previously unassigned: retag remove of what it is on now", () => {
     const { board, puzzles } = setup();
     const row = rowOf(puzzles, "p:6");
     const after = applyPending(puzzles, board, opFor(row, { kind: "meta", groupId: EARTH, groupCode: "earth" }, puzzles));
-    expect(inverseOps(row, after, board))
+    expect(inverseOps(row, puzzles, after, board))
       .toEqual([{ kind: "retag", puzzleId: 6, groupId: EARTH, groupCode: "earth", mode: "remove" }]);
+  });
+  it("placing an unassigned answer of an untagged puzzle: Undo also removes the feeds tag it added", () => {
+    const { board, puzzles } = setup();
+    const row = rowOf(puzzles, "a:7:6"); // PLUM, P7 has no tags
+    const ops = opFor(row, { kind: "meta", groupId: EARTH, groupCode: "earth" }, puzzles);
+    const after = applyPending(puzzles, board, ops);
+    const inv = inverseOps(row, puzzles, after, board)!;
+    expect(inv).toEqual([
+      { kind: "clearAnswer", puzzleId: 7, answerId: 6 },
+      { kind: "retag", puzzleId: 7, groupId: EARTH, groupCode: "earth", mode: "remove" },
+    ]);
+    // Applying tap then Undo restores the counts.
+    const back = applyPending(after, board, inv);
+    const g = board.find((x) => x.tag_group_id === EARTH)!;
+    expect(groupCount(g, back)).toEqual(groupCount(g, puzzles));
+    expect(back.find((p) => p.id === 7)!.rounds).toEqual([]);
+  });
+  it("placing an unassigned answer of a puzzle already tagged to that meta: Undo only clears", () => {
+    const { board, puzzles } = setup();
+    const row = rowOf(puzzles, "a:4:4"); // LIME, P4 already feeds FIRE (placement not effective)
+    const after = applyPending(puzzles, board, opFor(row, { kind: "meta", groupId: FIRE, groupCode: "fire" }, puzzles));
+    expect(inverseOps(row, puzzles, after, board)).toEqual([{ kind: "clearAnswer", puzzleId: 4, answerId: 4 }]);
   });
 });
 
@@ -300,6 +342,48 @@ describe("applyPending", () => {
     expect(ids([retag("remove", WATER)])).toEqual([SKY]);
     const moved = applyPending(puzzles, board, [retag("move", FIRE)]).find((p) => p.id === 5)!.rounds[0];
     expect(moved).toEqual({ id: FIRE, name: "Fire", group_code: "fire", is_target_of: false, edges: ["feeds"], group_type: "Metapuzzle" });
+  });
+  it("retag add/move of a solved puzzle places all its answers there and clears no_meta (tag_with_edge feeds)", () => {
+    const { board, puzzles } = setup();
+    const retag = (mode: "add" | "move", puzzleId: number): PendingOp =>
+      ({ kind: "retag", puzzleId, groupId: EARTH, groupCode: "earth", mode });
+    const plum = applyPending(puzzles, board, [retag("move", 7)]).find((p) => p.id === 7)!;
+    expect(plum.answers[0].placements).toEqual([EARTH]);
+    // an excluded puzzle (and its answers) is un-excluded
+    const nine = applyPending(puzzles, board, [retag("add", 9)]).find((p) => p.id === 9)!;
+    expect(nine.no_meta).toBe(false);
+    const date = applyPending(puzzles, board, [retag("add", 8)]).find((p) => p.id === 8)!;
+    expect(date.answers[0]).toMatchObject({ no_meta: false, placements: [EARTH] });
+  });
+  it("retag move unplaces answers from the swept feeds groups; add keeps them", () => {
+    const { board, puzzles } = setup();
+    const mv = applyPending(puzzles, board, [{ kind: "retag", puzzleId: 4, groupId: EARTH, groupCode: "earth", mode: "move" }])
+      .find((p) => p.id === 4)!;
+    expect(mv.rounds.map((r) => r.id)).toEqual([EARTH]);
+    expect(mv.answers.map((a) => a.placements)).toEqual([[EARTH], [EARTH]]);
+    const add = applyPending(puzzles, board, [{ kind: "retag", puzzleId: 4, groupId: EARTH, groupCode: "earth", mode: "add" }])
+      .find((p) => p.id === 4)!;
+    expect(add.answers.map((a) => a.placements)).toEqual([[FIRE, EARTH], [EARTH]]);
+  });
+  it("retag remove unplaces the answers from that group", () => {
+    const { board, puzzles } = setup();
+    const out = applyPending(puzzles, board, [{ kind: "retag", puzzleId: 1, groupId: FIRE, groupCode: "fire", mode: "remove" }])
+      .find((p) => p.id === 1)!;
+    expect(out.rounds).toEqual([]);
+    expect(out.answers[0].placements).toEqual([]);
+  });
+  it("puzzle feedsNothing on drops its feeds tags (and placements); off leaves rounds alone", () => {
+    const { board, puzzles } = setup();
+    const on = applyPending(puzzles, board, [{ kind: "feedsNothing", puzzleId: 2, answerId: null, on: true }])
+      .find((p) => p.id === 2)!;
+    expect(on.rounds).toEqual([]);
+    expect(on.no_meta).toBe(true);
+    // pending(FIRE) no longer counts P2: 4 assigned... P2 gone, need rises to 2
+    const fire = board.find((g) => g.tag_group_id === FIRE)!;
+    expect(groupCount(fire, applyPending(puzzles, board, [{ kind: "feedsNothing", puzzleId: 2, answerId: null, on: true }])).pending).toBe(0);
+    const p4 = applyPending(puzzles, board, [{ kind: "feedsNothing", puzzleId: 4, answerId: null, on: true }]).find((p) => p.id === 4)!;
+    expect(p4.rounds).toEqual([]);
+    expect(p4.answers.every((a) => a.placements.length === 0 && a.no_meta)).toBe(true);
   });
 });
 
@@ -391,6 +475,18 @@ describe("overfillFor / overfillPrompt", () => {
   it("asks for a card move of unsolved P6 onto EARTH", () => {
     const op: PendingOp = { kind: "retag", puzzleId: 6, groupId: EARTH, groupCode: "earth", mode: "move" };
     expect(overfillFor(board, puzzles, EARTH, op)).not.toBeNull();
+  });
+  it("asks for a card move/add of SOLVED PLUM (P7) onto EARTH, and for an excluded solved card", () => {
+    for (const mode of ["move", "add"] as const) {
+      const op: PendingOp = { kind: "retag", puzzleId: 7, groupId: EARTH, groupCode: "earth", mode };
+      expect(overfillFor(board, puzzles, EARTH, op)?.before.need).toBe(-1);
+    }
+    expect(overfillFor(board, puzzles, FIRE, { kind: "retag", puzzleId: 7, groupId: FIRE, groupCode: "fire", mode: "move" })).toBeNull();
+  });
+  it("a second tap after marking an unsolved puzzle feeds-nothing sees the freed need (no false prompt)", () => {
+    const g = board.find((x) => x.tag_group_id === FIRE)!;
+    const nothing = applyPending(puzzles, board, [{ kind: "feedsNothing", puzzleId: 2, answerId: null, on: true }]);
+    expect(groupCount(g, nothing).need).toBe(2);
   });
   it("formats the shared prompt", () => {
     const r = overfillFor(board, puzzles, EARTH, placeOnly(EARTH))!;

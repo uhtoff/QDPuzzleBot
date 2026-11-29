@@ -57,8 +57,9 @@ export class PendingQueue {
         }
         if (result?.sheet_warning) this.deps.onWarning(result.sheet_warning);
         this.finished.push(current);
-        // refetchQueries cancels an in-flight fetch yet still resolves it, so
-        // only the most recently started refetch proves fresh data has landed.
+        // A refetch that is cancelled by a newer fetch resolves with that newer fetch's
+        // result (query-core 5.101), so it already waits for fresh data. The generation
+        // guard is extra safety: only the most recently started refetch retires ops.
         const gen = ++this.refetchGen;
         const covered = [...this.finished];
         let refetched: Promise<void>;

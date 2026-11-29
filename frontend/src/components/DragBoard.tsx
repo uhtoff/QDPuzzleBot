@@ -1364,8 +1364,9 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
         </Transition>
         <Box style={{ flex: 1, minWidth: 0 }}>
       <Text size="sm" c="dimmed" mb="xs">
-        Drag a puzzle onto a group to reassign it (moves its Discord channel too if it is a meta), or onto Unassigned Feeders to
-        remove it from all groups. Use the ⋮ menu on a card to add it to an additional group, move it without dragging, or remove it from just one.
+        Drag a puzzle onto a group to reassign it (moves its Discord channel too if it is a meta){slideOutOpen
+          ? ". "
+          : ", or onto Unassigned Feeders to remove it from all groups. "}Use the ⋮ menu on a card to add it to an additional group, move it without dragging, or remove it from just one.
       </Text>
       <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd}>
         <ScrollArea
