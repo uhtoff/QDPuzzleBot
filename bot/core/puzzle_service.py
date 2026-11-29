@@ -1900,16 +1900,17 @@ class PuzzleService:
         """Convert a targeted group into a bare Group. Returns True when it
         DELETED *target*, False when it demoted it.
 
-        If the group kept its own general chat (the target was adopted from a
-        member, so its channel is not the chat), the target is a real puzzle:
-        demote it to a plain 'none' member and keep its channel, sheet and
-        history (see _demote_group_target). Otherwise delete the target meta's
-        sheet + DB record, clear the group's target, and repurpose the meta's
-        channel into the group's general chat channel (rename + group welcome pin).
-        The DB mutation is the durable part; Discord/Sheets steps are best-effort.
+        Deletes ONLY on positive evidence that the target is the bot-made meta
+        of a `!r`-style round (see _target_is_bot_made): its sheet + DB record
+        go, the group's target is cleared, and its channel is repurposed into
+        the group's general chat (rename + group welcome pin). In every other
+        case the target may be a real puzzle with solver history (adopted from
+        a member by make_group_target, or a hand-named meta), so it is demoted
+        to a plain 'none' member and keeps its channel, sheet and history (see
+        _demote_group_target). The DB mutation is the durable part;
+        Discord/Sheets steps are best-effort.
         """
-        if guild is not None and category_layout.group_chat_channel(
-                guild, tag_group, getattr(target, "channel_id", 0) or 0) is not None:
+        if not self._target_is_bot_made(guild, hunt, tag_group, target):
             await self._demote_group_target(guild, hunt, tag_group, target)
             return False
 
@@ -1939,6 +1940,29 @@ class PuzzleService:
                 await self.safe_rename(channel, clean_channel_name(tag_group.name))
                 await self.notifier.refresh_group_info(guild, hunt, tag_group)
         return True
+
+    @staticmethod
+    def _target_is_bot_made(guild, hunt, tag_group, target):
+        """True only on positive evidence that *target* is the meta the bot made
+        with its round, so a Group convert may delete it: the guild is in hand,
+        the group has NO kept general chat (the meta's channel is the round's
+        only chat), and the target is named like the group under the same
+        case/accent-insensitive comparison as the duplicate-name check (the
+        `puzzles.name` collation, via check_duplicates_in_hunt: a puzzle named
+        like the group exists, and no puzzle but the target is). Anything less
+        (no guild; a kept chat; a member adopted by make_group_target, or a
+        renamed meta, named unlike the group) answers False, and the caller
+        demotes instead."""
+        if guild is None:
+            return False
+        if category_layout.group_chat_channel(
+                guild, tag_group, getattr(target, "channel_id", 0) or 0) is not None:
+            return False
+        name = tag_group.name or ""
+        return bool(
+            PuzzleJsonDb.check_duplicates_in_hunt(name, hunt.id)
+            and not PuzzleJsonDb.check_duplicates_in_hunt(
+                name, hunt.id, exclude_puzzle_id=target.id))
 
     async def _demote_group_target(self, guild, hunt, tag_group, target,
                                    edge: "str | None" = "none"):

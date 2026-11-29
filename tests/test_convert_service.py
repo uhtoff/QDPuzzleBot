@@ -62,6 +62,16 @@ def _new_edge_passed(mock):
     return call.args[1]
 
 
+def _bot_made_names(mpdb, *puzzles):
+    """Fake check_duplicates_in_hunt over *puzzles*, case-insensitively like
+    the puzzles.name collation, so _target_is_bot_made sees whether the target
+    is the only puzzle named like its group."""
+    def dupes(name, hunt_id, exclude_puzzle_id=None):
+        return any((p.name or "").casefold() == (name or "").casefold()
+                   and p.id != exclude_puzzle_id for p in puzzles)
+    mpdb.check_duplicates_in_hunt.side_effect = dupes
+
+
 async def _run_convert(cog, puzzle, new_type, existing_group=None, summary="flipped 0 → x"):
     """Drive convert_to_type with the DBs patched and the edge/source-mode
     side-effects stubbed. ``existing_group=None`` exercises the promote-in-place
@@ -228,7 +238,8 @@ class TestConvertToGroupTeardown:
         return _make_cog_convert()
 
     async def _run(self, cog, gsheet=None):
-        puz = make_puzzle(id=7, is_target=True, channel_id=555)
+        # The bot-made meta of `!r Alpha`: named like its round, no kept chat.
+        puz = make_puzzle(id=7, name="Alpha", is_target=True, channel_id=555)
         group = make_round(id=42, name="Alpha", target_puzzle_id=7, category_id=999)
         group.type = "Metapuzzle"
         cog.service.set_source_mode = AsyncMock()
@@ -255,6 +266,7 @@ class TestConvertToGroupTeardown:
             mrdb.commit.side_effect = lambda r: None
             mrdb.get_by_attr.return_value = group
             mhdb.get_by_attr.return_value = hunt
+            _bot_made_names(mpdb, puz)
             await cog.service.convert_to_type(guild, hunt, puz, "Group")
         return puz, group, mpdb, guild
 
@@ -670,7 +682,7 @@ class TestTeardownGroupTargetRefreshesOtherGroups:
         hunt = make_hunt()
         group = make_round(id=10, name="Inner")
         group.target_puzzle_id = 1
-        target = make_puzzle(id=1, name="Inner Meta")
+        target = make_puzzle(id=1, name="Inner")   # bot-made: named like its round
         # The target feeds its own group (10) AND an outer metameta (20).
         target.tags = [10, 20]
 
@@ -685,7 +697,12 @@ class TestTeardownGroupTargetRefreshesOtherGroups:
              patch.object(svc, "_gsheet_cog", return_value=None):
             rdb.get_by_attr.side_effect = lambda **kw: (
                 outer if kw.get("id") == 20 else group if kw.get("id") == 10 else None)
-            await svc._teardown_group_target(None, hunt, group, target)
+            _bot_made_names(pdb, target)
+            # A guild with no category for the group: no kept chat. (With no
+            # guild at all the teardown cannot tell, so it demotes.)
+            guild = MagicMock()
+            guild.categories = []
+            await svc._teardown_group_target(guild, hunt, group, target)
             pdb.delete.assert_called_once_with(1)
 
         svc.refresh_targets.assert_awaited_once()
@@ -713,7 +730,7 @@ class TestConvertSurvivesEdgeFlipSheetFailure:
     async def _run_group_teardown(self, cog):
         from googleapiclient.errors import HttpError
 
-        puz = make_puzzle(id=7, is_target=True, channel_id=555)
+        puz = make_puzzle(id=7, name="Alpha", is_target=True, channel_id=555)
         group = make_round(id=42, name="Alpha", target_puzzle_id=7, category_id=999)
         group.type = "Metapuzzle"
         # The real bulk_re_edge runs; only the sheet render fails.
@@ -745,6 +762,7 @@ class TestConvertSurvivesEdgeFlipSheetFailure:
             mrdb.commit.side_effect = lambda r: None
             mrdb.get_by_attr.return_value = group
             mhdb.get_by_attr.return_value = hunt
+            _bot_made_names(mpdb, puz, member)
             await cog.service.convert_to_type(guild, hunt, puz, "Group")
         return puz, group, mpdb
 
@@ -873,7 +891,7 @@ class TestConvertRefreshesPinAndHostGlyphs:
         """Converting a meta to a bare Group deletes its target puzzle: the host
         stops being a metameta (re-glyph it), but there is no puzzle left to
         re-render a pinned welcome for."""
-        puz = make_puzzle(id=7, is_target=True, channel_id=555, tags=[10, 42])
+        puz = make_puzzle(id=7, name="Alpha", is_target=True, channel_id=555, tags=[10, 42])
         own = make_round(id=42, name="Alpha", target_puzzle_id=7, category_id=999)
         own.type = "Metapuzzle"
         host = make_round(id=10, name="Round One", target_puzzle_id=99, category_id=888)
@@ -898,6 +916,7 @@ class TestConvertRefreshesPinAndHostGlyphs:
             mrdb.commit.side_effect = lambda r: None
             mrdb.get_by_attr.side_effect = tg_by_attr
             mhdb.get_by_attr.return_value = hunt
+            _bot_made_names(mpdb, puz, host_target)
             await cog.service.convert_to_type(guild, hunt, puz, "Group")
         cog.service.notifier.refresh_info.assert_not_awaited()
         reglyphed = [c.args[2] for c in cog.service._refresh_channel_glyph.await_args_list]
@@ -936,7 +955,7 @@ class TestConvertRefreshesPinAndHostGlyphs:
         """An already-grouped retype: the puzzle is a member of its OWN group as
         well as its host, so the host sweep must skip its own group — otherwise the
         converted puzzle is renamed twice, burning the strict rename bucket."""
-        puz = make_puzzle(id=7, is_target=True, channel_id=555, tags=[10, 42])
+        puz = make_puzzle(id=7, name="Alpha", is_target=True, channel_id=555, tags=[10, 42])
         own = make_round(id=42, name="Alpha", target_puzzle_id=7, category_id=999)
         own.type = "Metapuzzle"
         host = make_round(id=10, name="Round One", target_puzzle_id=99, category_id=888)

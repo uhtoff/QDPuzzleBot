@@ -1,0 +1,198 @@
+"""make_group_target then !convert_to_group, end to end through the REAL
+category_layout (group_chat_channel / primary_category are not mocked).
+
+The feature rescues game state, so the Group teardown may delete the target
+ONLY on positive evidence that it is the bot-made meta of a `!r` round: a
+guild in hand, no kept general chat, and the target named like the group. A
+`!r` round has no separate chat (its meta's channel is the round's chat), so
+the old "a channel named like the group exists" test could not tell a member
+adopted by make_group_target from the bot-made meta, and deleted the former.
+"""
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from bot.core.discord_channels import clean_channel_name
+from tests.conftest import make_hunt, make_puzzle, make_round
+from tests.test_make_group_target import _service
+
+GROUP_ID = 42
+CATEGORY_ID = 900
+
+
+def _chan(id, name):
+    ch = MagicMock()
+    ch.id = id
+    ch.name = name
+    return ch
+
+
+def _r_round(meta_name):
+    """A `!r Alpha` round: category 900, its meta (id 7, channel 555) and one
+    member (id 5, channel 444). No general chat channel: a `!r` round has
+    none."""
+    group = make_round(id=GROUP_ID, name="Alpha", target_puzzle_id=7,
+                       category_id=CATEGORY_ID)
+    group.type = "Metapuzzle"
+    meta = make_puzzle(id=7, name=meta_name, is_target=True, channel_id=555,
+                       tags=[GROUP_ID])
+    meta.add_edge(GROUP_ID, "target")
+    member = make_puzzle(id=5, name="Late Meta", channel_id=444, tags=[GROUP_ID])
+    member.add_edge(GROUP_ID, "feeds")
+    return group, meta, member
+
+
+def _guild(*channels):
+    category = MagicMock(id=CATEGORY_ID)
+    category.text_channels = list(channels)
+    guild = MagicMock()
+    guild.categories = [category]
+    guild.get_channel.side_effect = lambda cid: next(
+        (c for c in channels if c.id == cid), None)
+    return guild
+
+
+def _fake_puzzle_db(mpdb, puzzles):
+    """The puzzles table over *puzzles*: by id, by channel, and the
+    duplicate-name check (case-insensitive, like the puzzles.name collation)."""
+    mpdb.commit.side_effect = lambda p: None
+    mpdb.get_by_attr.side_effect = lambda **kw: puzzles.get(kw.get("id"))
+    mpdb.get_children.return_value = []
+    mpdb.get_all_from_tag_group.return_value = list(puzzles.values())
+    mpdb.get_solved_by_channel_ids.side_effect = lambda ids: {
+        cid: False for cid in ids if any(p.channel_id == cid for p in puzzles.values())}
+
+    def dupes(name, hunt_id, exclude_puzzle_id=None):
+        return any(p.name.casefold() == name.casefold() and p.id != exclude_puzzle_id
+                   for p in puzzles.values())
+    mpdb.check_duplicates_in_hunt.side_effect = dupes
+    deleted = []
+
+    def delete(pid):
+        deleted.append(pid)
+        puzzles.pop(pid, None)
+    mpdb.delete.side_effect = delete
+    return deleted
+
+
+async def _drive(group, puzzles, guild, steps):
+    svc = _service()
+    gsheet = MagicMock()
+    gsheet.delete_puzzle_spreadsheet = AsyncMock()
+    gsheet.promote_tab_to_group = AsyncMock()
+    svc.bot.get_cog.return_value = gsheet
+
+    def tag_group_by_attr(**kw):
+        if "target_puzzle_id" in kw:
+            return group if group.target_puzzle_id == kw["target_puzzle_id"] else None
+        return group if kw.get("id") == GROUP_ID else None
+    hunt = make_hunt()
+    mpdb = MagicMock()
+    deleted = _fake_puzzle_db(mpdb, puzzles)
+    with patch("bot.core.puzzle_service.PuzzleJsonDb", mpdb), \
+         patch("bot.store.PuzzleJsonDb", mpdb), \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
+         patch("bot.core.puzzle_service.HuntJsonDb") as mhdb, \
+         patch("bot.core.category_layout.tidy_category", AsyncMock(return_value=0)):
+        mrdb.commit.side_effect = lambda r: None
+        mrdb.get_by_attr.side_effect = tag_group_by_attr
+        mhdb.get_by_attr.return_value = hunt
+        for step in steps:
+            await step(svc, guild, hunt)
+    return svc, gsheet, deleted
+
+
+@pytest.mark.asyncio
+async def test_swap_then_convert_to_group_demotes_the_adopted_target():
+    """`!r Alpha` with its meta renamed "Final Answer": swap the target to a
+    member, then convert to a plain Group. The adopted member is a real puzzle
+    and must be demoted, never deleted (sheet and row kept)."""
+    group, meta, member = _r_round("Final Answer")
+    puzzles = {7: meta, 5: member}
+    guild = _guild(_chan(555, "final-answer"), _chan(444, "late-meta"))
+
+    async def swap(svc, guild, hunt):
+        await svc.make_group_target(guild, hunt, group, member, old_target="keep")
+
+    async def to_group(svc, guild, hunt):
+        assert group.target_puzzle_id == 5
+        await svc.convert_to_type(guild, hunt, member, "Group")
+
+    svc, gsheet, deleted = await _drive(group, puzzles, guild, [swap, to_group])
+    assert deleted == []
+    gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
+    assert group.target_puzzle_id == 0
+    assert member.is_target is False
+    assert member.edges_for(GROUP_ID) == {"none"}
+    svc.safe_rename.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_swap_on_a_round_named_like_its_meta_then_convert_demotes():
+    """The default `!r Alpha` meta is named "Alpha"; after the swap its
+    channel is the bare chat name, but it is a puzzle's channel, not a chat.
+    The adopted target ("Late Meta") is still demoted on a Group convert."""
+    group, meta, member = _r_round("Alpha")
+    puzzles = {7: meta, 5: member}
+    guild = _guild(_chan(555, clean_channel_name("Alpha")), _chan(444, "late-meta"))
+
+    async def swap(svc, guild, hunt):
+        await svc.make_group_target(guild, hunt, group, member, old_target="keep")
+
+    async def to_group(svc, guild, hunt):
+        await svc.convert_to_type(guild, hunt, member, "Group")
+
+    svc, gsheet, deleted = await _drive(group, puzzles, guild, [swap, to_group])
+    assert deleted == []
+    gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
+    assert member.edges_for(GROUP_ID) == {"none"}
+    assert meta.edges_for(GROUP_ID) == {"feeds"}   # kept, re-edged by the swap
+
+
+@pytest.mark.asyncio
+async def test_no_guild_demotes():
+    """Without a guild the teardown cannot see whether a chat exists, so it
+    has no positive evidence and demotes — even the bot-made meta."""
+    group, meta, member = _r_round("Alpha")
+    puzzles = {7: meta, 5: member}
+
+    async def to_group(svc, guild, hunt):
+        await svc.convert_to_type(None, hunt, meta, "Group")
+
+    _svc, gsheet, deleted = await _drive(group, puzzles, None, [to_group])
+    assert deleted == []
+    gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
+    assert meta.edges_for(GROUP_ID) == {"none"}
+
+
+@pytest.mark.asyncio
+async def test_bot_made_meta_with_no_chat_is_deleted_and_its_channel_repurposed():
+    """Today's behaviour kept: the bot-made `!r Alpha` meta, named like the
+    round, with no kept chat, is deleted and its channel becomes the chat."""
+    group, meta, member = _r_round("Alpha")
+    puzzles = {7: meta, 5: member}
+    meta_ch = _chan(555, "⭐🧩-alpha")
+    guild = _guild(meta_ch, _chan(444, "late-meta"))
+
+    async def to_group(svc, guild, hunt):
+        await svc.convert_to_type(guild, hunt, meta, "Group")
+
+    svc, gsheet, deleted = await _drive(group, puzzles, guild, [to_group])
+    assert deleted == [7]
+    gsheet.delete_puzzle_spreadsheet.assert_awaited_once_with(meta)
+    assert group.target_puzzle_id == 0
+    svc.safe_rename.assert_awaited_once_with(meta_ch, clean_channel_name("Alpha"))
+
+
+@pytest.mark.asyncio
+async def test_bot_made_name_match_is_case_insensitive():
+    """The name test is the duplicate-name check's (case-insensitive)."""
+    group, meta, member = _r_round("ALPHA")
+    puzzles = {7: meta, 5: member}
+    guild = _guild(_chan(555, "⭐🧩-alpha"), _chan(444, "late-meta"))
+
+    async def to_group(svc, guild, hunt):
+        await svc.convert_to_type(guild, hunt, meta, "Group")
+
+    _svc, _gsheet, deleted = await _drive(group, puzzles, guild, [to_group])
+    assert deleted == [7]
