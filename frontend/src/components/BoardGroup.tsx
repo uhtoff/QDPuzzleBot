@@ -498,7 +498,7 @@ export const BoardGroup = memo(function BoardGroup({
           opened={deleteModal.opened}
           onClose={() => setDeleteRoundOpen(false)}
           onConfirm={runDeleteRound}
-          name={group.name}
+          group={group}
           noun="round"
           puzzleCount={deleteCount}
           loading={deleteRoundMut.isPending}

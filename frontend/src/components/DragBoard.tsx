@@ -1348,7 +1348,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
           opened={deleteGroupShown.opened}
           onClose={() => setDeleteGroupTarget(null)}
           onConfirm={runDeleteRound}
-          name={deleteGroupShown.value.name}
+          group={deleteGroupShown.value}
           noun="group"
           puzzleCount={deleteGroupCount}
           loading={deleteRoundMut.isPending}

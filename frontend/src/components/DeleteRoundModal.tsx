@@ -1,5 +1,7 @@
 import { Group, Radio, Text } from "@mantine/core";
 import { TypedConfirmModal } from "./TypedConfirmModal";
+import type { BoardGroup } from "../types";
+import { deleteGroupConsequence, deleteGroupKeepLabel } from "../lib/deleteRound";
 
 /**
  * The type-to-confirm modal for deleting a TagGroup, with the keep-or-delete
@@ -19,7 +21,7 @@ export function DeleteRoundModal({
   opened,
   onClose,
   onConfirm,
-  name,
+  group,
   noun,
   puzzleCount,
   loading = false,
@@ -29,7 +31,8 @@ export function DeleteRoundModal({
   opened: boolean;
   onClose: () => void;
   onConfirm: () => void;
-  name: string;
+  /** The group being deleted: the consequence text names its target and counts. */
+  group: BoardGroup;
   noun: "round" | "group";
   puzzleCount: number;
   loading?: boolean;
@@ -38,6 +41,7 @@ export function DeleteRoundModal({
 }) {
   const Noun = noun[0].toUpperCase() + noun.slice(1);
   const plural = puzzleCount === 1 ? "" : "s";
+  const name = group.name;
 
   return (
     <TypedConfirmModal
@@ -55,25 +59,13 @@ export function DeleteRoundModal({
         label={`What should happen to this ${noun}'s puzzles?`}
       >
         <Group mt="xs">
-          <Radio value="keep" label={`${Noun} only — keep its puzzles`} />
+          <Radio value="keep" label={deleteGroupKeepLabel(group, noun)} />
           <Radio value="all" label={`${Noun} + all ${puzzleCount} puzzle${plural}`} />
         </Group>
       </Radio.Group>
-      {deleteAllPuzzles ? (
-        <Text size="sm" c="red" mt="xs">
-          ⚠️ This permanently deletes <b>{puzzleCount} puzzle{plural}</b>, their Discord
-          channels and Google sheet tabs, and the {noun}&rsquo;s Discord category. Feeders
-          shared with another {noun}, and any puzzle that is another {noun}&rsquo;s target,
-          are kept and moved to the hunt&rsquo;s general category. This cannot be undone.
-        </Text>
-      ) : (
-        <Text size="sm" c="red" mt="xs">
-          ⚠️ This permanently deletes the {noun}&rsquo;s target puzzle (or dedicated chat
-          channel, if it has no target) and its Discord category. Every other puzzle in this
-          {" "}{noun} keeps its sheet and Discord channel — those channels move into the
-          hunt&rsquo;s general category. This cannot be undone.
-        </Text>
-      )}
+      <Text size="sm" c="red" mt="xs">
+        ⚠️ {deleteGroupConsequence(group, noun, deleteAllPuzzles)}
+      </Text>
     </TypedConfirmModal>
   );
 }
