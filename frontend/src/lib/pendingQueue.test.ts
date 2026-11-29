@@ -118,4 +118,21 @@ describe("PendingQueue", () => {
     await flush();
     expect(sent).toHaveLength(2);
   });
+
+  it("an older refetch resolving (cancelled by a newer one) clears nothing", async () => {
+    const { q, sends, refetches } = setup();
+    q.enqueue(op(1)); q.enqueue(op(2));
+    await flush();
+    sends[0].resolve({});
+    await flush();
+    sends[1].resolve({});
+    await flush();
+    expect(refetches).toHaveLength(2);
+    refetches[0].resolve();
+    await flush();
+    expect(q.ops).toEqual([op(1), op(2)]);
+    refetches[1].resolve();
+    await flush();
+    expect(q.ops).toEqual([]);
+  });
 });

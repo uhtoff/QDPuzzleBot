@@ -16,6 +16,9 @@ export class PendingQueue {
   private queue: PendingOp[] = [];
   private unsent: PendingOp[] = [];
   private running = false;
+  /** Ops whose request finished and that await a refetch to retire them. */
+  private finished: PendingOp[] = [];
+  private refetchGen = 0;
 
   constructor(private readonly deps: QueueDeps) {}
 
@@ -53,13 +56,26 @@ export class PendingQueue {
           continue;
         }
         if (result?.sheet_warning) this.deps.onWarning(result.sheet_warning);
+        this.finished.push(current);
+        // refetchQueries cancels an in-flight fetch yet still resolves it, so
+        // only the most recently started refetch proves fresh data has landed.
+        const gen = ++this.refetchGen;
+        const covered = [...this.finished];
         let refetched: Promise<void>;
         try {
           refetched = Promise.resolve(this.deps.refetch());
         } catch {
           refetched = Promise.resolve();
         }
-        void refetched.catch(() => undefined).then(() => this.remove(current));
+        void refetched.catch(() => undefined).then(() => {
+          if (gen !== this.refetchGen) return;
+          this.finished = this.finished.filter((o) => !covered.includes(o));
+          for (const o of covered) {
+            const i = this.queue.indexOf(o);
+            if (i >= 0) this.queue.splice(i, 1);
+          }
+          this.deps.onChange(this.ops);
+        });
       }
     } finally {
       this.running = false;
