@@ -199,3 +199,69 @@ async def test_metapuzzle_service_valueerror_mapped():
     cog.service.set_feeds_nothing.side_effect = ValueError("target")
     await _run(cog.feeds_nothing.callback(cog, ctx))
     assert "Metapuzzles never appear" in _last(ctx)
+
+
+# --- over-fill warning line (stage 4a) -------------------------------------
+
+from bot.core.matching import MetaCount  # noqa: E402
+
+
+def _mc(need, confirmed=True, assigned=3, pending=0, expected=3):
+    return MetaCount(1, assigned, pending, expected, confirmed, need)
+
+
+def _meta(cog, group, counts):
+    group.type = "Metapuzzle"
+    cog.service.feeding_counts = MagicMock(side_effect=counts)
+
+
+@pytest.mark.asyncio
+async def test_feeds_answer_overfill_line():
+    cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
+    _meta(cog, g, [_mc(0), _mc(-1, assigned=4)])
+    await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
+    lines = _last(ctx).split("\n")
+    assert len(lines) == 2 and lines[0].startswith(":white_check_mark:")
+    assert lines[-1] == "⚠ Animals now has 4 of an expected 3."
+
+
+@pytest.mark.asyncio
+async def test_feeds_only_answer_overfill_line():
+    cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
+    _meta(cog, g, [_mc(0), _mc(-1, assigned=4)])
+    await _run(cog.feeds_only.callback(cog, ctx, "CODE", answer="grey whale"))
+    assert _last(ctx).split("\n")[-1] == "⚠ Animals now has 4 of an expected 3."
+
+
+@pytest.mark.asyncio
+async def test_bare_feeds_overfill_line():
+    cog, p, g, ctx = _setup("KIWI")
+    _meta(cog, g, [_mc(0), _mc(-1, assigned=3, pending=1)])
+    await _run(cog.feeds.callback(cog, ctx, "CODE"))
+    assert _last(ctx).split("\n")[-1] == "⚠ Animals now has 4 of an expected 3."
+
+
+@pytest.mark.asyncio
+async def test_bare_feeds_only_overfill_line():
+    cog, p, g, ctx = _setup("KIWI")
+    _meta(cog, g, [_mc(0), _mc(-1, assigned=3, pending=1)])
+    await _run(cog.feeds_only.callback(cog, ctx, "CODE"))
+    assert _last(ctx).split("\n")[-1] == "⚠ Animals now has 4 of an expected 3."
+
+
+@pytest.mark.asyncio
+async def test_guess_has_no_overfill_line():
+    cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
+    _meta(cog, g, [_mc(0, confirmed=False), _mc(-1, confirmed=False, assigned=4)])
+    await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
+    assert "⚠" not in _last(ctx)
+
+
+@pytest.mark.asyncio
+async def test_non_metapuzzle_group_skips_counts():
+    cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
+    g.type = "Round"
+    cog.service.feeding_counts = MagicMock()
+    await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
+    cog.service.feeding_counts.assert_not_called()
+    assert "⚠" not in _last(ctx)

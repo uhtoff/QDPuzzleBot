@@ -167,6 +167,7 @@ EXPECTED = [
     ("add_mini", "anyone"),
     ("add_sheet", "anyone"),           # Create area; only removal is gated
     ("answers", "anyone"),
+    ("feeders", "anyone"),
     ("add_answer", "anyone"),          # was add_solution (now an alias)
     ("canvas", "anyone"),
     ("change_solution", "anyone"),

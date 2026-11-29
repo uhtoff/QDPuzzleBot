@@ -39,6 +39,7 @@ from bot.core.sheet_location import (additional_sheet_location, drive_folder_lin
 # Alias for the ctx-free channel adapter (M3.5).
 import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
+from bot.core import matching
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
 
 logger = logging.getLogger(__name__)
@@ -2399,10 +2400,12 @@ class Puzzles(commands.Cog):
             return
         if answer.strip():
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=False)
+        before = self._feeding_counts_for(ctx, target_group)
         await self.service.tag_with_edge(puzzle, target_group, "feeds")
         asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
         await ctx.send(
-            f":white_check_mark: This puzzle now feeds {target_group.name}. Meta sheets are being updated.")
+            f":white_check_mark: This puzzle now feeds {target_group.name}. Meta sheets are being updated."
+            + self._overfill_line(ctx, target_group, before))
 
     @commands.hybrid_command(
         name="feeds_only",
@@ -2431,10 +2434,12 @@ class Puzzles(commands.Cog):
             return
         if answer.strip():
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=True)
+        before = self._feeding_counts_for(ctx, target_group)
         await self.service.tag_edge_only(puzzle, target_group, "feeds", self.get_guild(ctx))
         asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
         await ctx.send(
-            f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated.")
+            f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated."
+            + self._overfill_line(ctx, target_group, before))
 
     @commands.hybrid_command(
         name="remove_from",
@@ -2486,11 +2491,28 @@ class Puzzles(commands.Cog):
                            f"{self._list_answers(puzzle)}")
         return None
 
+    def _feeding_counts_for(self, ctx, group):
+        """Feeding counts for a metapuzzle's group, else None (nothing to warn about)."""
+        if group.type != "Metapuzzle":
+            return None
+        return self.service.feeding_counts(self.get_hunt(ctx), group)
+
+    def _overfill_line(self, ctx, group, before):
+        """A new-line warning when this change pushed a confirmed meta over its count."""
+        if before is None:
+            return ""
+        after = self.service.feeding_counts(self.get_hunt(ctx), group)
+        if not matching.is_overfill(before, after):
+            return ""
+        return (f"\n⚠ {group.name} now has {after.assigned + after.pending} "
+                f"of an expected {after.expected}.")
+
     async def _place_answer_cmd(self, ctx, puzzle, group, ref, *, only):
         row = await self._resolve_answer(ctx, puzzle, ref)
         if row is None:
             return
         warning = None
+        before = self._feeding_counts_for(ctx, group)
         try:
             await self.service.place_answer(puzzle, group, row.id, only=only,
                                             guild=self.get_guild(ctx))
@@ -2509,7 +2531,8 @@ class Puzzles(commands.Cog):
             await self._warn_stale_sheets(ctx, warning)
         word = "only " if only else ""
         await ctx.send(f":white_check_mark: `{row.answer}` now feeds {word}{group.name}. "
-                       "Meta sheets are being updated.")
+                       "Meta sheets are being updated."
+                       + self._overfill_line(ctx, group, before))
 
     async def _unplace_answer_cmd(self, ctx, puzzle, group, ref):
         row = await self._resolve_answer(ctx, puzzle, ref)
@@ -5053,6 +5076,53 @@ class Puzzles(commands.Cog):
             return
         await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="answers",
                                          sheet_warning=sheet_warning)
+
+    @commands.hybrid_command(description="Say how many answers feed this metapuzzle (N, N? for a guess, or clear)")
+    @with_puzzle_mutex(wait=False)
+    async def feeders(self, ctx, *, count: str = ""):
+        """*Report, set or clear how many answers feed this metapuzzle.*
+
+        Usage: `!feeders` to report, `!feeders N` (or `N?` for a guess), `!feeders clear`; N from 1 to 50
+        Example: `!feeders 6`
+        Shows the answers placed, the unsolved puzzles matched and how many are still needed.
+        Run in a metapuzzle's own channel."""
+        puzzle = self.get_puzzle(ctx)
+        if not puzzle:
+            await self.send_not_puzzle_channel(ctx)
+            return
+        hunt = self.get_hunt(ctx)
+        group = self.service.meta_group_for_target(hunt, puzzle)
+        if group is None:
+            await ctx.send(":x: `!feeders` runs in a metapuzzle's own channel.")
+            return
+        text = count.strip()
+        if not text:
+            c = self.service.feeding_counts(hunt, group)
+            expected = matching.format_expected(c.expected, c.confirmed) or "an unknown number"
+            if c.need is None:
+                need = "set a count with !feeders N"
+            elif c.need < 0:
+                need = f"{-c.need} over"
+            else:
+                need = f"{c.need} still needed"
+            await ctx.send(f"{group.name}: {c.assigned} answers placed, {c.pending} unsolved "
+                           f"puzzles matched, expecting {expected} \u2014 {need}.")
+            return
+        if text.lower() == "clear":
+            await self.service.set_expected_feeding_answers(
+                hunt, group, None, confirmed=False, by=ctx.author.display_name)
+            await ctx.send(f":white_check_mark: {group.name}'s expected count is cleared.")
+            return
+        try:
+            n, confirmed = parse_expected(text)
+        except ValueError:
+            await ctx.send(":x: Usage: `!feeders N` (or `N?` for a guess, or `clear`), "
+                           "N from 1 to 50.")
+            return
+        await self.service.set_expected_feeding_answers(
+            hunt, group, n, confirmed=confirmed, by=ctx.author.display_name)
+        await ctx.send(f":white_check_mark: {group.name} now expects "
+                       f"{matching.format_expected(n, confirmed)} feeding answers.")
 
     def _list_answers(self, puzzle):
         rows = sorted(puzzle.answers or [], key=lambda r: r.position)

@@ -35,7 +35,7 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | Tier | Area | Commands |
 |---|---|---|
 | **Anyone** | Create | `!puzzle` (`!p`) · `!make_minimeta` · `!add_mini` · `!add_sheet` |
-| | Solve | `!solve` (`!s`) · `!unsolve` (`!u`) · `!mark_as_complete` · `!add_answer` · `!change_solution` · `!partial` (`!ps`) · `!answers` · `!remove_answer` · `!solve_mini` · `!unsolve_mini` |
+| | Solve | `!solve` (`!s`) · `!unsolve` (`!u`) · `!mark_as_complete` · `!add_answer` · `!change_solution` · `!partial` (`!ps`) · `!answers` · `!feeders` · `!remove_answer` · `!solve_mini` · `!unsolve_mini` |
 | | Tag | `!feeds` · `!feeds_only` · `!informs` · `!informs_only` · `!groups_with` · `!groups_only_with` · `!remove_from` |
 | | Annotate | `!note` · `!erase_note` · `!clue` · `!clues` · `!link` · `!status` · `!priority` · `!type` |
 | | Voice | `!voice` (`!vc`) |
@@ -181,6 +181,7 @@ answer `AC/DC`). For several answers enter each separately, e.g. `!partial AC` t
 | `!change_solution` *(slash)* | `!update_solution`, `!update_answer` | `answer` | puzzle channel | anyone | Only ever replaces, never adds: replaces the answer of a puzzle that has exactly one, solved or not (an unsolved puzzle keeps its answer count and solves only if that count is met). With several answers, solved or not, it refuses and writes nothing. On an unsolved puzzle with no answers yet it solves with the answer, as `!solve` does. To fix one of several, take the wrong one back with `!remove_answer` and add the right one with `!add_answer`, or edit it on the dashboard. |
 | `!add_answer` *(slash)* | `!add_solution`, `!add_to_solution` | `answer` | puzzle channel | anyone | Add another answer. On a solved puzzle the count grows with it; on an unsolved one it adds the answer and solves when the expected count is reached (a fresh puzzle expects one). |
 | `!answers` *(slash)* | `!expected_answers` | `N` or `N?` | puzzle channel | anyone | Say how many answers the puzzle has (1–50; `N?` records a guess). Meeting the count solves it; raising it above the answers on a solved puzzle reopens it, answers kept. Refused for a mini. |
+| `!feeders` *(slash)* | | `N`, `N?` or `clear` | metapuzzle's channel | anyone | Say how many answers feed this metapuzzle (1–50; `N?` records a guess; `clear` forgets it). With no argument, reports the answers placed, the unsolved puzzles matched and how many are still needed. `!feeds` / `!feeds_only` warn when a confirmed count is overfilled. Refused outside a metapuzzle's own channel. |
 | `!remove_answer` *(slash)* | | `answer` or `position` | puzzle channel | anyone | The partial unsolve: take back one answer. The count stays, so a solved puzzle reopens (sheet restored, channel moved back); when it would, you're asked to confirm first (**Take back and reopen** / Cancel). Removing the last answer is allowed; `!unsolve` clears them all and resets the count. Every metapuzzle the puzzle feeds is told, solved or not. |
 | `!mark_as_complete` *(slash)* | `!mark_as_solved`, `!complete` | — | unsolved puzzle | anyone | Solve with a ✅ when there's no text answer. |
 | `!unsolve` *(slash)* | `!u` | — | solved puzzle | anyone | Undo a solve; clear solution and partials, move back to unsolved. |
