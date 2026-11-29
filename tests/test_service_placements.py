@@ -445,3 +445,56 @@ def test_build_feeder_announcement_placed():
     p = make_puzzle(channel_id=111)
     assert build_feeder_announcement(p, "placed", "A/B", "A/B", answer="B") == (
         "📌 <#111>'s answer `B` now feeds this meta.")
+
+
+# ------------------------------------------------- feeds nothing: channel to general
+
+def _guild_with_channel(p):
+    guild, channel = MagicMock(), MagicMock()
+    guild.get_channel.side_effect = lambda cid: channel if cid == p.channel_id else None
+    return guild, channel
+
+
+@pytest.mark.asyncio
+async def test_feeds_nothing_puzzle_on_moves_channel_to_hunt_general(patched):
+    svc, _ = _service()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1])], solved=True)
+    p.channel_id = 555
+    svc.refresh_header_links = AsyncMock()
+    guild, channel = _guild_with_channel(p)
+    hunt = make_hunt()
+    patched["HuntJsonDb"].get_by_attr.return_value = hunt
+    with patch("bot.core.puzzle_service.category_layout.move_channel_to_owner",
+               new=AsyncMock(return_value=True)) as mv:
+        await svc.set_feeds_nothing(p, None, True, guild=guild)
+    mv.assert_awaited_once()
+    args = mv.await_args.args
+    assert args[0] is guild and args[1] is hunt and args[3] is channel and args[4] is True
+    from bot.core.puzzle_service import HuntCategoryDb
+    assert args[2] is HuntCategoryDb
+
+
+@pytest.mark.asyncio
+async def test_feeds_nothing_move_failure_does_not_fail_the_write(patched):
+    svc, _ = _service()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1])], solved=True)
+    p.channel_id = 555
+    svc.refresh_header_links = AsyncMock()
+    guild, _ch = _guild_with_channel(p)
+    with patch("bot.core.puzzle_service.category_layout.move_channel_to_owner",
+               new=AsyncMock(side_effect=RuntimeError("boom"))):
+        await svc.set_feeds_nothing(p, None, True, guild=guild)
+    assert p.no_meta is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer_id,on", [(1, True), (1, False), (None, False)])
+async def test_feeds_nothing_other_forms_do_not_move_channel(patched, answer_id, on):
+    svc, _ = _service()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1])], solved=True)
+    p.channel_id = 555
+    guild, _ch = _guild_with_channel(p)
+    with patch("bot.core.puzzle_service.category_layout.move_channel_to_owner",
+               new=AsyncMock(return_value=True)) as mv:
+        await svc.set_feeds_nothing(p, answer_id, on, guild=guild)
+    mv.assert_not_awaited()

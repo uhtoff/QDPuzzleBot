@@ -3,9 +3,9 @@
 One table per target group. Each row is [key, source_name, type, content]:
   feeds:<pid>            member name   Feeder       placeholder: blank if unsolved, the
                                                     completion mark for a complete no-answer
-                                                    puzzle, blank when its answers sit on
-                                                    other tables
-  feeds:<pid>:a<aid>     member name   Feeder       that answer's text (one row per answer
+                                                    puzzle; no row when its answers
+                                                    all sit on other tables
+  feeds:<pid>:a<aid>     member name   Feeder       that answer's text ("name (k of n)"; one row per answer
                                                     placed on this table; subtree members
                                                     get one per answer, placement-agnostic)
   none:<pid>             member name   Group        ""
@@ -30,16 +30,26 @@ def _feeder_rows(puzzle, name, tag_group_id, subtree):
     """Feeder rows for one member: one per answer placed on this table (every answer
     for a subtree member, which has no edge to this group), else one placeholder."""
     answers = _answers_in_order(puzzle)
+    if not answers:
+        # No answers at all: the legacy placeholder (solution text or completion mark).
+        return [[f"feeds:{puzzle.id}", name, "Feeder", _feeder_answer(puzzle)]]
     if subtree:
         shown = answers
     else:
+        # A puzzle with answers but none placed here gets no row on this table.
         shown = [a for a in answers if tag_group_id in a.placements]
-    if shown:
-        return [[f"feeds:{puzzle.id}:a{a.id}", name, "Feeder", a.answer] for a in shown]
-    # Placeholder. With answer rows that sit elsewhere it stays blank; without any,
-    # the solution text (or the completion mark) is the legacy content.
-    content = "" if answers else _feeder_answer(puzzle)
-    return [[f"feeds:{puzzle.id}", name, "Feeder", content]]
+    total = max(len(answers), puzzle.expected_answers)
+    unsure = (not puzzle.expected_answers_confirmed
+              and puzzle.expected_answers > len(answers))
+    rows = []
+    for a in shown:
+        row_name = name
+        if total >= 2:
+            suffix = f" ({answers.index(a) + 1} of {total}{'?' if unsure else ''})"
+            row_name = (Link(name.text + suffix, name.uri) if isinstance(name, Link)
+                        else name + suffix)
+        rows.append([f"feeds:{puzzle.id}:a{a.id}", row_name, "Feeder", a.answer])
+    return rows
 
 
 def contribution_rows(tag_group_id, members, evidence, link_for=None):

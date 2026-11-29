@@ -217,18 +217,51 @@ def test_feeds_row_per_placed_answer():
     # position order deliberately differs from id order
     p = _pa(2, [_a(11, "SECOND", 1, [5]), _a(10, "FIRST", 0, [5])])
     rows = contribution_rows(5, [p], [])
-    assert rows == [["feeds:2:a10", "Alpha", "Feeder", "FIRST"],
-                    ["feeds:2:a11", "Alpha", "Feeder", "SECOND"]]
+    assert rows == [["feeds:2:a10", "Alpha (1 of 2)", "Feeder", "FIRST"],
+                    ["feeds:2:a11", "Alpha (2 of 2)", "Feeder", "SECOND"]]
 
 
 def test_feeds_only_answers_placed_here_get_rows():
     p = _pa(2, [_a(10, "HERE", 0, [5]), _a(11, "ELSEWHERE", 1, [9])])
-    assert contribution_rows(5, [p], []) == [["feeds:2:a10", "Alpha", "Feeder", "HERE"]]
+    assert contribution_rows(5, [p], []) == [["feeds:2:a10", "Alpha (1 of 2)", "Feeder", "HERE"]]
 
 
-def test_feeds_placeholder_when_answers_elsewhere():
+def test_feeds_no_row_when_answers_elsewhere():
+    # Changed from "blank placeholder": the user reversed plan Decision 5
+    # (2026-11-29) - a puzzle whose answers all sit elsewhere must not linger here.
     p = _pa(2, [_a(10, "X", 0, [9]), _a(11, "Y", 1, [])], solution="X/Y")
-    assert contribution_rows(5, [p], []) == [["feeds:2", "Alpha", "Feeder", ""]]
+    assert contribution_rows(5, [p], []) == []
+
+
+def test_k_of_n_only_second_placed_here():
+    p = _pa(2, [_a(10, "ONE", 0, [9]), _a(11, "TWO", 1, [5])])
+    assert contribution_rows(5, [p], []) == [["feeds:2:a11", "Alpha (2 of 2)", "Feeder", "TWO"]]
+
+
+def test_k_of_n_unconfirmed_expected_shows_question_mark():
+    p = _pa(2, [_a(10, "ONE", 0, [5]), _a(11, "TWO", 1, [5])])
+    p.expected_answers = 3
+    p.expected_answers_confirmed = False
+    names = [r[1] for r in contribution_rows(5, [p], [])]
+    assert names == ["Alpha (1 of 3?)", "Alpha (2 of 3?)"]
+
+
+def test_k_of_n_confirmed_expected_no_question_mark():
+    p = _pa(2, [_a(10, "ONE", 0, [5])])
+    p.expected_answers = 3
+    names = [r[1] for r in contribution_rows(5, [p], [])]
+    assert names == ["Alpha (1 of 3)"]
+
+
+def test_k_of_n_link_text_carries_suffix():
+    p = _pa(2, [_a(10, "ONE", 0, [5]), _a(11, "TWO", 1, [5])])
+    rows = contribution_rows(5, [p], [], link_for=lambda q: "u")
+    assert rows[0][1] == Link("Alpha (1 of 2)", "u")
+
+
+def test_single_answer_plain_name():
+    p = _pa(2, [_a(10, "ONE", 0, [5])])
+    assert contribution_rows(5, [p], []) == [["feeds:2:a10", "Alpha", "Feeder", "ONE"]]
 
 
 def test_feeds_placeholder_unsolved_and_completed():
@@ -240,8 +273,8 @@ def test_feeds_placeholder_unsolved_and_completed():
 
 def test_subtree_member_rows_per_answer():
     p = _pa(2, [_a(10, "ONE", 0, []), _a(11, "TWO", 1, [9])], edges={})
-    assert contribution_rows(5, [p], []) == [["feeds:2:a10", "Alpha", "Feeder", "ONE"],
-                                             ["feeds:2:a11", "Alpha", "Feeder", "TWO"]]
+    assert contribution_rows(5, [p], []) == [["feeds:2:a10", "Alpha (1 of 2)", "Feeder", "ONE"],
+                                             ["feeds:2:a11", "Alpha (2 of 2)", "Feeder", "TWO"]]
 
 
 def test_single_answer_row_rekeys_in_place():

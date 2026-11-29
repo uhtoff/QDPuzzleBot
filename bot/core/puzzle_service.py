@@ -1566,10 +1566,12 @@ class PuzzleService:
             raise SheetRefreshError(failed_group_ids=failed)
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
-    async def set_feeds_nothing(self, puzzle, answer_id: int | None, on: bool) -> None:
+    async def set_feeds_nothing(self, puzzle, answer_id: int | None, on: bool,
+                                guild=None) -> None:
         """"Feeds nothing" on (`on`) or off, for one answer or (`answer_id`
         None) the whole puzzle. The puzzle form, on, drops every feeds tag and
-        sets the puzzle flag, so later answers arrive excluded too; the answer
+        sets the puzzle flag, so later answers arrive excluded too, and (given a
+        `guild`, best-effort) moves its channel to the hunt's general area; the answer
         form, on, takes that answer off every meta. Off clears the flag(s) and
         places nothing. ValueError("target") on a metapuzzle and LookupError for
         an unknown answer id, both before any write. Raises SheetRefreshError
@@ -1593,6 +1595,9 @@ class PuzzleService:
                     untagged = True
             if set_puzzle_no_meta(puzzle, on):
                 PuzzleJsonDb.commit(puzzle)
+            if (on and guild is not None and puzzle.channel_id
+                    and puzzle.parent_puzzle_id is None):
+                await self._move_to_hunt_general(guild, hunt, puzzle)
             if untagged:
                 await self.refresh_header_links(hunt, [puzzle])
         else:
@@ -1604,6 +1609,18 @@ class PuzzleService:
                     hunt, [TagGroupJsonDb.get_by_attr(id=g) for g in was_effective]))
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
+
+    async def _move_to_hunt_general(self, guild, hunt, puzzle) -> None:
+        """Best-effort: put the puzzle's channel in the hunt's general area (where a
+        puzzle created with no meta lives), keeping its solved/unsolved section."""
+        try:
+            channel = guild.get_channel(puzzle.channel_id)
+            if channel is not None:
+                await category_layout.move_channel_to_owner(
+                    guild, hunt, HuntCategoryDb, channel, puzzle.solved)
+        except Exception:
+            logger.exception("set_feeds_nothing: could not move channel of puzzle %s "
+                             "to the hunt general area", puzzle.id)
 
     @pushes_board()
     async def bulk_re_edge(self, tag_group, new_edge, hunt, *, refresh=True):

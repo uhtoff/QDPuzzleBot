@@ -836,13 +836,14 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
     groups = {}
     order = []
 
-    def ensure(tag_group_id, name, group_code):
+    def ensure(tag_group_id, name, group_code, bucket=None):
         if tag_group_id not in groups:
             ru = rollups_by_tag_group.get(tag_group_id, {})
             groups[tag_group_id] = {
                 "tag_group_id": tag_group_id,
                 "name": name,
                 "group_code": group_code,
+                "bucket": bucket,
                 "puzzles": [],
                 "target_solution": None,
                 "target_solved": False,
@@ -875,8 +876,16 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         # is a grab-bag ('none') member of, but also surfaces here.
         # Target puzzles are excluded; mini-meta feeders are already absent
         # (get_hunt_puzzles drops puzzles with a parent_puzzle_id).
-        if _is_unassigned_payload(puz, group_info):
-            grp = ensure(0, "Unassigned Feeders", None)
+        if not puz["is_meta"] and not puz.get("parent_puzzle_id") and puz.get("no_meta"):
+            # A whole puzzle that feeds nothing (puzzle-level flag): its own bucket,
+            # not Unassigned (its answers are excluded from every meta).
+            grp = ensure(-1, "Feeds Nothing", None, bucket="feeds_nothing")
+            grp["puzzles"].append(puz)
+            grp["num_feeders"] += 1
+            if puz["solved"]:
+                grp["num_solved_feeders"] += 1
+        elif _is_unassigned_payload(puz, group_info):
+            grp = ensure(0, "Unassigned Feeders", None, bucket="unassigned")
             grp["puzzles"].append(puz)
             grp["num_feeders"] += 1
             if puz["solved"]:
@@ -929,7 +938,7 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
 
     def _rank(gid):
         # Group order:
-        #   0  Unassigned Feeders
+        #   0  Unassigned Feeders, then Feeds Nothing (id -1)
         #   1  unsolved runaround
         #   2  unsolved metameta
         #   3  unsolved meta
@@ -939,7 +948,7 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         #   7  solved metameta
         #   8  solved meta
         #   9  solved capstone
-        if gid == 0:
+        if gid <= 0:
             return 0
         has_target = bool(group_info.get(gid, {}).get("target_puzzle_id")) or gid in target_solved
         if not has_target:
@@ -950,7 +959,7 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         return (6 + sub) if target_solved.get(gid) else (1 + sub)
 
     # Within a rank, oldest first — group id is auto-increment (creation order).
-    return [groups[rid] for rid in sorted(order, key=lambda gid: (_rank(gid), gid))]
+    return [groups[rid] for rid in sorted(order, key=lambda gid: (_rank(gid), -gid if gid <= 0 else gid))]
 
 
 # --- Activity ---------------------------------------------------------------

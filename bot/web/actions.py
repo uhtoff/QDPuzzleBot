@@ -883,7 +883,7 @@ async def set_puzzle_feeds_nothing(puzzle_id):
 
     async def write(cog, guild, hunt_obj, puzzle):
         try:
-            await cog.service.set_feeds_nothing(puzzle, answer_id, on)
+            await cog.service.set_feeds_nothing(puzzle, answer_id, on, guild=guild)
         except ValueError as exc:
             raise _PlacementError("cannot_on_meta") from exc
 

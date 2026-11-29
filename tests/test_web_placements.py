@@ -165,6 +165,7 @@ async def test_feeds_nothing_puzzle_and_answer_forms(web):
     status, body = await _post(web, {"on": True, "answer_id": None}, url)
     assert (status, body) == (200, {"ok": True})
     assert web.cog.service.set_feeds_nothing.await_args.args[1:] == (None, True)
+    assert "guild" in web.cog.service.set_feeds_nothing.await_args.kwargs
     status, _ = await _post(web, {"on": False, "answer_id": 5}, url)
     assert status == 200
     assert web.cog.service.set_feeds_nothing.await_args.args[1:] == (5, False)

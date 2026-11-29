@@ -2546,7 +2546,8 @@ class Puzzles(commands.Cog):
                 return
         warning = None
         try:
-            await self.service.set_feeds_nothing(puzzle, row.id if row else None, on)
+            await self.service.set_feeds_nothing(puzzle, row.id if row else None, on,
+                                                 guild=self.get_guild(ctx))
         except SheetRefreshError as exc:
             warning = exc
         except ValueError:

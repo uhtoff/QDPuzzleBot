@@ -487,3 +487,41 @@ def test_build_board_unassigned_answer_level():
     got = _bb_unassigned_ids([partly, all_placed, all_excluded, no_meta_puz,
                               completed, untagged, only_informs, meta])
     assert got == {1, 6, 7}
+
+
+class TestBuildBoardFeedsNothingBucket:
+    def test_flagged_puzzle_lands_in_feeds_nothing_bucket_not_unassigned(self):
+        flagged = make_puzzle_row(id=1, name="Flagged")
+        flagged["no_meta"] = True
+        orphan = make_puzzle_row(id=2, name="Orphan")
+        board = build_board([flagged, orphan])
+        fn = next(g for g in board if g["tag_group_id"] == -1)
+        assert fn["name"] == "Feeds Nothing" and fn["group_code"] is None
+        assert fn["bucket"] == "feeds_nothing"
+        assert [p["id"] for p in fn["puzzles"]] == [1]
+        assert (fn["num_feeders"], fn["num_solved_feeders"]) == (1, 0)
+        un = _unassigned(board)
+        assert un["bucket"] == "unassigned"
+        assert [p["id"] for p in un["puzzles"]] == [2]
+
+    def test_flagged_solved_puzzle_counts_as_solved_feeder(self):
+        flagged = make_puzzle_row(id=1, name="F", solved=True)
+        flagged["no_meta"] = True
+        board = build_board([flagged])
+        assert [g["tag_group_id"] for g in board] == [-1]
+        assert (board[0]["num_feeders"], board[0]["num_solved_feeders"]) == (1, 1)
+
+    def test_flagged_metapuzzle_does_not_land_there(self):
+        meta = make_puzzle_row(id=1, name="Meta", is_meta=True)
+        meta["no_meta"] = True
+        assert all(g["tag_group_id"] != -1 for g in build_board([meta]))
+
+    def test_bucket_absent_when_empty_and_every_group_has_bucket_key(self):
+        r = make_round_ref(id=5, name="R", group_code="GR")
+        feeder = make_puzzle_row(id=1, name="F", rounds=[r])
+        board = build_board([feeder, make_puzzle_row(id=2, name="Orphan")],
+                            all_groups=[{"id": 9, "name": "Bare", "group_code": "GB"}])
+        assert all(g["tag_group_id"] != -1 for g in board)
+        assert all("bucket" in g for g in board)
+        by_id = {g["tag_group_id"]: g["bucket"] for g in board}
+        assert by_id[0] == "unassigned" and by_id[5] is None and by_id[9] is None

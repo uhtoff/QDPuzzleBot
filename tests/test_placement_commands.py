@@ -160,11 +160,11 @@ async def test_unknown_answer_lists_answers_with_placements():
 async def test_feeds_nothing_forms():
     cog, p, g, ctx = _setup("GREY WHALE")
     await _run(cog.feeds_nothing.callback(cog, ctx, answer="GREY WHALE"))
-    cog.service.set_feeds_nothing.assert_awaited_with(p, 10, True)
+    cog.service.set_feeds_nothing.assert_awaited_with(p, 10, True, guild="GUILD")
     assert _last(ctx) == (":white_check_mark: `GREY WHALE` feeds nothing, "
                           "so it's out of Unassigned Feeders.")
     await _run(cog.feeds_nothing.callback(cog, ctx))
-    cog.service.set_feeds_nothing.assert_awaited_with(p, None, True)
+    cog.service.set_feeds_nothing.assert_awaited_with(p, None, True, guild="GUILD")
     assert _last(ctx) == (":white_check_mark: This puzzle feeds nothing, so it and its "
                           "answers are out of Unassigned Feeders.")
     assert cog.service.refresh_unassigned_safe.await_count == 2
@@ -174,10 +174,10 @@ async def test_feeds_nothing_forms():
 async def test_feeds_something_forms():
     cog, p, g, ctx = _setup("GREY WHALE")
     await _run(cog.feeds_something.callback(cog, ctx, answer="GREY WHALE"))
-    cog.service.set_feeds_nothing.assert_awaited_with(p, 10, False)
+    cog.service.set_feeds_nothing.assert_awaited_with(p, 10, False, guild="GUILD")
     assert _last(ctx) == ":white_check_mark: `GREY WHALE` is back in Unassigned Feeders."
     await _run(cog.feeds_something.callback(cog, ctx))
-    cog.service.set_feeds_nothing.assert_awaited_with(p, None, False)
+    cog.service.set_feeds_nothing.assert_awaited_with(p, None, False, guild="GUILD")
     assert _last(ctx) == ":white_check_mark: This puzzle is back in Unassigned Feeders."
     assert cog.service.refresh_unassigned_safe.await_count == 2
 
