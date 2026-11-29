@@ -1332,58 +1332,90 @@ class Puzzles(commands.Cog):
             return None
         jobs = self._pin_refresh_jobs(ctx.guild, hunt)
         _PIN_REFRESH_RUNNING.add(hunt.id)
-        await ctx.send(f":arrows_counterclockwise: Refreshing {len(jobs)} pinned messages "
-                       f"in {hunt.name}…")
-        task = asyncio.create_task(self._run_pin_refresh(ctx.channel, hunt, jobs))
+        try:
+            await ctx.send(f":arrows_counterclockwise: Refreshing {len(jobs)} pinned messages "
+                           f"in {hunt.name}…")
+            task = asyncio.create_task(self._run_pin_refresh(ctx.channel, hunt.id, jobs))
+        except BaseException:
+            # No task will ever release the flag: release it here.
+            _PIN_REFRESH_RUNNING.discard(hunt.id)
+            raise
         _PIN_REFRESH_TASKS.add(task)  # keep a reference until it finishes
         task.add_done_callback(_PIN_REFRESH_TASKS.discard)
         return task
 
     def _pin_refresh_jobs(self, guild, hunt):
-        """(label, handler, channel, kwargs) for every pinned info message in the
-        hunt whose channel still exists, through the same per-channel render
-        paths as the notifier's refreshes. Mini-puzzle threads are left out."""
+        """(label, kind, row id, channel) for every pinned info message in the
+        hunt whose channel still exists; kind is "hunt", "group", "target" or
+        "puzzle". Ids, not rows: each row is re-read right before it is rendered
+        (_render_pin_job), so a change made mid-run isn't overwritten by a stale
+        snapshot. Mini-puzzle threads are left out."""
         from bot.core.notifier import group_info_channel
-        guild_data = GuildSettingsDb.get(guild.id)
-        common = {"hunt": hunt, "guild_data": guild_data, "update": True}
         jobs = []
         hunt_channel = guild.get_channel_or_thread(hunt.channel_id) if hunt.channel_id else None
         if hunt_channel is not None:
-            jobs.append((hunt.name, self.send_initial_hunt_channel_messages, hunt_channel, common))
+            jobs.append((hunt.name, "hunt", hunt.id, hunt_channel))
         for group in TagGroupJsonDb.get_all(hunt.id):
             channel = group_info_channel(guild, group)
             if channel is not None:
-                jobs.append((f"{group.name} chat", self.send_initial_group_channel_messages,
-                             channel, {**common, "tag_group": group}))
+                jobs.append((f"{group.name} chat", "group", group.id, channel))
         puzzles = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.parent_puzzle_id is None]
         # Targets first, then the other puzzles (solved included).
         for puzzle in sorted(puzzles, key=lambda p: not p.is_target):
             channel = guild.get_channel_or_thread(puzzle.channel_id) if puzzle.channel_id else None
-            if channel is None:
-                continue
-            if puzzle.is_target:
-                jobs.append((puzzle.name, self.send_initial_metapuzzle_channel_messages, channel,
-                             {**common, "puzzle": puzzle,
-                              "tag_group": TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)}))
-            else:
-                jobs.append((puzzle.name, self.send_initial_puzzle_channel_messages, channel,
-                             {**common, "puzzle": puzzle}))
+            if channel is not None:
+                jobs.append((puzzle.name, "target" if puzzle.is_target else "puzzle",
+                             puzzle.id, channel))
         return jobs
 
-    async def _run_pin_refresh(self, reply_channel, hunt, jobs):
+    async def _render_pin_job(self, guild_data, hunt_id, kind, row_id, channel):
+        """Re-read the job's rows and render its pin through the existing
+        send_initial_*(update=True) path. Returns "gone" when the row no longer
+        exists (skipped, not a failure), else the handler's result (None = the
+        pin couldn't be edited or re-sent)."""
+        hunt = HuntJsonDb.get_by_attr(id=hunt_id)
+        if hunt is None:
+            return "gone"
+        common = {"hunt": hunt, "guild_data": guild_data, "update": True}
+        if kind == "hunt":
+            return await self.send_initial_hunt_channel_messages(None, channel, **common)
+        if kind == "group":
+            group = TagGroupJsonDb.get_by_attr(id=row_id)
+            if group is None:
+                return "gone"
+            return await self.send_initial_group_channel_messages(
+                None, channel, tag_group=group, **common)
+        # A puzzle pin: hold its mutex (as with_puzzle_mutex does) so it can't
+        # interleave with a bang command on that puzzle, and read it under the lock.
+        async with _PUZZLE_LOCKS[row_id]:
+            puzzle = PuzzleJsonDb.get_by_attr(id=row_id)
+            if puzzle is None:
+                return "gone"
+            if puzzle.is_target:
+                return await self.send_initial_metapuzzle_channel_messages(
+                    None, channel, puzzle=puzzle,
+                    tag_group=TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id), **common)
+            return await self.send_initial_puzzle_channel_messages(
+                None, channel, puzzle=puzzle, **common)
+
+    async def _run_pin_refresh(self, reply_channel, hunt_id, jobs):
         """Run the jobs one at a time (discord.py's limiter handles 429s); one
         failure is logged and named in the summary, and the rest carry on."""
         failed = []
+        refreshed = 0
         try:
-            for label, handler, channel, kwargs in jobs:
+            guild_data = GuildSettingsDb.get(reply_channel.guild.id)
+            for label, kind, row_id, channel in jobs:
                 try:
-                    # _refresh_pinned_info returns None when it couldn't edit or re-pin.
-                    if await handler(None, channel, **kwargs) is None:
-                        failed.append(label)
+                    result = await self._render_pin_job(guild_data, hunt_id, kind, row_id, channel)
                 except Exception:
-                    logger.exception("refresh_pins: failed for %s in hunt %s", label, hunt.id)
+                    logger.exception("refresh_pins: failed for %s in hunt %s", label, hunt_id)
+                    result = None
+                if result is None:
                     failed.append(label)
-            summary = f"✅ Refreshed {len(jobs) - len(failed)} pinned messages"
+                elif result != "gone":
+                    refreshed += 1
+            summary = f"✅ Refreshed {refreshed} pinned messages"
             if failed:
                 names = ", ".join(failed)
                 if len(names) > 1500:
@@ -1391,7 +1423,7 @@ class Puzzles(commands.Cog):
                 summary += f" · {len(failed)} couldn't be refreshed: {names}"
             await reply_channel.send(summary)
         finally:
-            _PIN_REFRESH_RUNNING.discard(hunt.id)
+            _PIN_REFRESH_RUNNING.discard(hunt_id)
 
     @staticmethod
     def _format_media_report(count, total_bytes):
@@ -4159,7 +4191,7 @@ class Puzzles(commands.Cog):
         relative embed url (website_url unset), so only an absolute one is set."""
         embed = discord.Embed(title=(title or "")[:EMBED_TITLE_LIMIT], description=description,
                               colour=colour)
-        if url and str(url).startswith(("http://", "https://")):
+        if Puzzles._is_absolute(url):
             embed.url = url
         return embed
 
@@ -4170,6 +4202,10 @@ class Puzzles(commands.Cog):
         if puzzle.parent_puzzle_id is not None:
             return url
         return f"{url}?puzzle={puzzle.id}"
+
+    @staticmethod
+    def _is_absolute(url) -> bool:
+        return bool(url) and str(url).startswith(("http://", "https://"))
 
     @staticmethod
     def _timestamp(ts) -> str:
@@ -4195,7 +4231,8 @@ class Puzzles(commands.Cog):
 
         files_mode = hunt.sheet_mode == "files"
         sheet_label = "Reference sheet" if files_mode else "Google Sheet"
-        links = [f"[Dashboard]({dashboard})"]
+        # Without website_url the dashboard link would be relative (unclickable).
+        links = [f"[Dashboard]({dashboard})"] if self._is_absolute(dashboard) else []
         if hunt.url:
             links.append(f"[Hunt website]({urls.normalize_external_url(hunt.url)})")
         if hunt.google_sheet_id:
@@ -4242,7 +4279,8 @@ class Puzzles(commands.Cog):
         """One " · "-separated line: Dashboard first, then the puzzle's page,
         its sheet, the hunt's reference sheet (files mode) and voice channel.
         Links with nothing to point at are left out rather than shown as "?"."""
-        links = [f"[Dashboard]({self._overview_url(ctx, hunt, guild_data)})"]
+        dashboard = self._overview_url(ctx, hunt, guild_data)
+        links = [f"[Dashboard]({dashboard})"] if self._is_absolute(dashboard) else []
         if puzzle.url:
             links.append(f"[Puzzle]({urls.normalize_external_url(puzzle.url)})")
         if hunt.google_sheet_id:
@@ -4266,8 +4304,12 @@ class Puzzles(commands.Cog):
     )
 
     @classmethod
-    def _solve_commands_field_value(cls, *, extra=()):
-        return "\n".join((*cls._SOLVE_COMMAND_LINES, *extra))
+    def _solve_commands_field_value(cls, *, extra=(), mini=False):
+        lines: list[str] = list(cls._SOLVE_COMMAND_LINES)
+        if mini:
+            # A solved mini's thread is archived, not moved.
+            lines[0] = lines[0].replace("(moves this channel to Solved)", "(archives this thread)")
+        return "\n".join((*lines, *extra))
 
     # Per-puzzle detail lines shared by the meta and puzzle pins (#78: one source).
     _PUZZLE_COMMAND_LINES = (
@@ -4282,8 +4324,10 @@ class Puzzles(commands.Cog):
         return "\n".join(cls._PUZZLE_COMMAND_LINES)
 
     @staticmethod
-    def _code_footer(code) -> str:
-        return f"Code {code} — use it with !feeds / !informs in other puzzles' channels"
+    def _code_footer(code, *, capstone=False) -> str:
+        # #70: a capstone's members inform it; feeds is the wrong tag for them.
+        commands_ = "!informs" if capstone else "!feeds / !informs"
+        return f"Code {code} — use it with {commands_} in other puzzles' channels"
 
     @staticmethod
     def _tagging_field_value(code, noun, *, capstone=False):
@@ -4315,7 +4359,15 @@ class Puzzles(commands.Cog):
         sheets_count = len(embed_list)
         minis = self.service.get_minis(puzzle.id)
         if minis:
-            embed_list.append(self._build_mini_list_embed(puzzle, minis, hunt))
+            # The 6000-char budget is per MESSAGE: the minis embed may only use what
+            # the main and extra-sheets embeds, and the images embed sized after it
+            # (below), leave. A provisional images embed measures that room; the
+            # margin covers the images builder's own allowance for its heading.
+            provisional = self._build_images_embed(ctx, embed_list, puzzle, hunt, guild_data)
+            used = sum(len(e) for e in embed_list)
+            if provisional is not None:
+                used += len(provisional) + len("Images") + 50
+            embed_list.append(self._build_mini_list_embed(puzzle, minis, hunt, already_used=used))
         images_embed = self._build_images_embed(ctx, embed_list, puzzle, hunt, guild_data)
         if images_embed is not None:
             embed_list.insert(sheets_count, images_embed)
@@ -4360,6 +4412,7 @@ class Puzzles(commands.Cog):
         *,
         title: str = "Mini-puzzles",
         overflow_hint: str = "use `!list_minis`",
+        already_used: int = 0,
     ) -> discord.Embed:
         """Render the mini list into one embed that respects Discord's limits.
 
@@ -4375,8 +4428,12 @@ class Puzzles(commands.Cog):
         # The title, the field names and the overflow note all spend from the
         # same 6000-char embed budget as the values. Reserve the fixed costs
         # here; per-field names are charged as they are actually emitted.
+        # already_used: what the other embeds of the same message spend, since
+        # Discord's 6000 cap is on the whole message (a pin with extra sheets
+        # and a full mini list otherwise went over and the edit was rejected).
         reserved = (
-            len(title)
+            already_used
+            + len(title)
             + len(overflow_name)
             + len(f"…and 999 more — {overflow_hint}")
         )
@@ -4442,7 +4499,7 @@ class Puzzles(commands.Cog):
             "and answers) and get overwritten.",
             {"capstone": self.WELCOME_COLOUR_CAPSTONE,
              "runaround": self.WELCOME_COLOUR_RUNAROUND}.get(kind, self.WELCOME_COLOUR_META))
-        embed.set_footer(text=self._code_footer(code))
+        embed.set_footer(text=self._code_footer(code, capstone=tag_group.type == "Capstone"))
         # Section order matches the puzzle pin: Links, status, Solving, Commands,
         # Tagging, Puzzle details, Organisers.
         self._add_puzzle_links_field(ctx, embed, puzzle, hunt, guild_data)
@@ -4527,7 +4584,8 @@ class Puzzles(commands.Cog):
             self.WELCOME_COLOUR_PUZZLE)
         self._add_puzzle_links_field(ctx, embed, puzzle, hunt, guild_data)
         self._add_puzzle_status_fields(embed, puzzle)
-        embed.add_field(name="Solving", value=self._solve_commands_field_value(), inline=False)
+        embed.add_field(name="Solving", inline=False, value=self._solve_commands_field_value(
+            mini=puzzle.parent_puzzle_id is not None))
         # !p here creates the new puzzle in the group whose category this channel
         # sits in (cog_before_invoke's tag_group), i.e. alongside this one.
         embed.add_field(

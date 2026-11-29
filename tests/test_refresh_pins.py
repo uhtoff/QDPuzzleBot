@@ -54,24 +54,38 @@ def _setup(*, channel_type="Hunt", archived=False):
     for name in ("send_initial_hunt_channel_messages", "send_initial_group_channel_messages",
                  "send_initial_metapuzzle_channel_messages", "send_initial_puzzle_channel_messages"):
         setattr(cog, name, AsyncMock(return_value=MagicMock()))
-    groups = {g.target_puzzle_id: g for g in (kept, cap)}
+    # The "database": rows are re-read by id while the run renders them, so a
+    # test can change or delete a row after the run has started.
+    db_groups = {g.id: g for g in (bare, kept, cap)}
+    db_puzzles = {p.id: p for p in puzzles}
+    by_target = {g.target_puzzle_id: g for g in (kept, cap)}
+
+    def group_by_attr(**kw):
+        if "target_puzzle_id" in kw:
+            return by_target.get(kw["target_puzzle_id"])
+        return db_groups.get(kw["id"])
+
     patches = [
         patch("bot.cogs.puzzles.GuildSettingsDb"),
         patch("bot.cogs.puzzles.TagGroupJsonDb"),
         patch("bot.cogs.puzzles.PuzzleJsonDb"),
+        patch("bot.cogs.puzzles.HuntJsonDb"),
         patch("bot.core.notifier.group_info_channel", side_effect=lambda g, grp: chats[grp.id]),
     ]
     started = [p.start() for p in patches]
-    _, tgdb, pdb, _ = started
+    _, tgdb, pdb, hdb, _ = started
     tgdb.get_all.return_value = [bare, kept, cap]
-    tgdb.get_by_attr.side_effect = lambda target_puzzle_id: groups.get(target_puzzle_id)
+    tgdb.get_by_attr.side_effect = group_by_attr
     pdb.get_all_from_hunt.return_value = puzzles
-    return SimpleSetup(cog, ctx, hunt, patches)
+    pdb.get_by_attr.side_effect = lambda id: db_puzzles.get(id)
+    hdb.get_by_attr.side_effect = lambda id: hunt if id == hunt.id else None
+    return SimpleSetup(cog, ctx, hunt, patches, db_puzzles, db_groups)
 
 
 class SimpleSetup:
-    def __init__(self, cog, ctx, hunt, patches):
+    def __init__(self, cog, ctx, hunt, patches, db_puzzles, db_groups):
         self.cog, self.ctx, self.hunt, self._patches = cog, ctx, hunt, patches
+        self.db_puzzles, self.db_groups = db_puzzles, db_groups
 
     def stop(self):
         for p in self._patches:
@@ -168,6 +182,74 @@ async def test_a_second_concurrent_run_is_refused():
         gate.set()
         await task
         assert s.cog.send_initial_hunt_channel_messages.await_count == 1
+        assert 10 not in mod._PIN_REFRESH_RUNNING
+    finally:
+        s.stop()
+
+
+async def test_a_puzzle_changed_after_the_run_starts_is_rendered_fresh():
+    """The jobs hold ids; each row is re-read just before its pin is rendered,
+    so a !s landing mid-run isn't overwritten by the pre-solve snapshot."""
+    s = _setup()
+    gate = asyncio.Event()
+
+    async def slow(*a, **k):
+        await gate.wait()
+        return MagicMock()
+    s.cog.send_initial_hunt_channel_messages.side_effect = slow
+    try:
+        task = await Puzzles.refresh_pins.callback(s.cog, s.ctx)
+        await asyncio.sleep(0)
+        solved_now = make_puzzle(id=70, name="Open", solved=True, solution="NEW",
+                                 channel_id=2070)
+        s.db_puzzles[70] = solved_now          # the mid-run !s commits a new row
+        del s.db_puzzles[71]                   # ...and another puzzle is deleted
+        s.db_groups.pop(1)                     # ...and the bare group too
+        gate.set()
+        await task
+        rendered = [c.kwargs["puzzle"] for c in
+                    s.cog.send_initial_puzzle_channel_messages.await_args_list]
+        assert rendered == [solved_now]
+        assert rendered[0].solution == "NEW"
+        assert _channels_for(s.cog.send_initial_group_channel_messages) == [3002]
+        # Gone rows are skipped, not failures.
+        s.ctx.channel.send.assert_awaited_once_with("✅ Refreshed 5 pinned messages")
+    finally:
+        s.stop()
+
+
+async def test_each_puzzle_pin_holds_that_puzzles_mutex_and_only_then():
+    from bot.core.locks import _PUZZLE_LOCKS
+    s = _setup()
+    held = []
+
+    async def record(_ctx, _channel, **kw):
+        held.append((kw["puzzle"].id, _PUZZLE_LOCKS[kw["puzzle"].id].locked(),
+                     _PUZZLE_LOCKS[50].locked()))
+        return MagicMock()
+    s.cog.send_initial_puzzle_channel_messages.side_effect = record
+    hunt_locks = []
+
+    async def hunt_pin(*a, **k):
+        hunt_locks.append(any(lock.locked() for lock in _PUZZLE_LOCKS.values()))
+        return MagicMock()
+    s.cog.send_initial_hunt_channel_messages.side_effect = hunt_pin
+    try:
+        await _run(s)
+        # Its own lock is held while it renders; the meta's (50) was released.
+        assert held == [(70, True, False), (71, True, False)]
+        assert hunt_locks == [False]
+        assert not _PUZZLE_LOCKS[70].locked()
+    finally:
+        s.stop()
+
+
+async def test_a_failed_start_message_releases_the_running_flag():
+    s = _setup()
+    s.ctx.send = AsyncMock(side_effect=RuntimeError("discord down"))
+    try:
+        with pytest.raises(RuntimeError):
+            await Puzzles.refresh_pins.callback(s.cog, s.ctx)
         assert 10 not in mod._PIN_REFRESH_RUNNING
     finally:
         s.stop()

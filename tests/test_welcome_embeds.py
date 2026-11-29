@@ -321,9 +321,10 @@ async def test_puzzle_p_line_says_it_adds_alongside_this_puzzle():
     assert "this round" not in value
 
 
-@pytest.mark.parametrize("make", ["meta", "capstone", "group", "targeted-group"])
+@pytest.mark.parametrize("make", ["meta", "runaround", "group", "targeted-group"])
 async def test_meta_and_group_footers_carry_the_group_code(make):
-    embed = await {"meta": lambda: meta_embed(), "capstone": lambda: meta_embed("Capstone"),
+    # The capstone's informs-only footer has its own test below.
+    embed = await {"meta": lambda: meta_embed(), "runaround": lambda: meta_embed("Runaround"),
                    "group": lambda: group_embed(),
                    "targeted-group": lambda: group_embed("Metapuzzle", 70)}[make]()
     assert embed.footer.text == (
@@ -391,3 +392,66 @@ async def test_add_on_headings_match_the_main_embeds_style():
     assert minis.title == "Mini-puzzles"
     assert (sheets.fields[0].value or "").splitlines()[0].startswith("1. [Grid scratch](")
     assert sum(len(e) for e in [main, sheets, images, minis]) <= 6000
+
+
+@pytest.mark.parametrize("with_images", [False, True])
+async def test_a_full_pin_with_many_extra_sheets_and_minis_stays_under_6000(with_images):
+    """Review repro: 5 extra sheets + 40 long-named minis built [1756, 557, 5886]
+    = 8199 chars, because the minis embed only reserved its own title, and
+    Discord rejected the whole pin edit (50035). It now spends only what the
+    rest of the message leaves, and says how many it dropped."""
+    from bot.core.pin_images import PinImage
+    from bot.store.puzzle_data import AdditionalSheetData
+    puzzle = _puzzle(id=88)
+    puzzle.additional_sheets = [
+        AdditionalSheetData(google_page_id=str(1000 + i),
+                            puzzle_name=f"Extra working sheet number {i} for the long grid")
+        for i in range(5)]
+    minis = []
+    for i in range(40):
+        m = make_puzzle(id=500 + i, parent_puzzle_id=88,
+                        name=f"Mini puzzle {i} with a fairly long descriptive name attached")
+        m.channel_id = 1300000000000000000 + i
+        m.google_page_id = str(600000 + i)
+        minis.append(m)
+    images = [PinImage(700 + i, f"evidence note {i}", i % 2 == 0) for i in range(12)] if with_images else []
+    cog = _cog()
+    cog.service.get_minis.return_value = minis
+    channel = MagicMock(); channel.send = AsyncMock()
+    with patch("bot.cogs.puzzles.pin_images_for", return_value=images):
+        await cog.send_initial_puzzle_channel_messages(
+            None, channel, puzzle=puzzle, hunt=_hunt(), guild_data=_guild_data())
+    embeds = channel.send.await_args.kwargs["embeds"]
+    assert sum(len(e) for e in embeds) <= 6000, [len(e) for e in embeds]
+    mini_embed = embeds[-1]
+    assert mini_embed.title == "Mini-puzzles"
+    more = next(f.value for f in mini_embed.fields if f.name == "More")
+    assert more.startswith("…and ") and more.endswith("more — use `!list_minis`")
+    if with_images:
+        assert any(f.name == "Images" for e in embeds for f in e.fields)
+
+
+async def test_dashboard_link_is_left_out_without_an_absolute_base():
+    cog = _cog()
+    channel = MagicMock(); channel.send = AsyncMock()
+    gd = SimpleNamespace(website_url="")
+    await cog.send_initial_hunt_channel_messages(None, channel, hunt=_hunt(), guild_data=gd)
+    hunt = channel.send.await_args.kwargs["embed"]
+    assert "Dashboard" not in _field(hunt, "Hunt")
+    assert _field(hunt, "Hunt").splitlines()[1].startswith("[Hunt website](")
+    await cog.send_initial_puzzle_channel_messages(None, channel, puzzle=_puzzle(), hunt=_hunt(),
+                                                   guild_data=gd)
+    links = _field(channel.send.await_args.kwargs["embeds"][0], "Links")
+    assert "Dashboard" not in links and links.startswith("[Puzzle](")
+
+
+async def test_capstone_footer_says_informs_only():
+    assert (await meta_embed("Capstone")).footer.text == (
+        "Code LH42XY — use it with !informs in other puzzles' channels")
+    assert "!feeds" in (await meta_embed("Runaround")).footer.text
+
+
+async def test_a_mini_threads_solve_line_says_it_archives_the_thread():
+    mini = await puzzle_embed(_puzzle(id=90, parent_puzzle_id=88))
+    assert _field(mini, "Solving").startswith("`!s ANSWER` solve it (archives this thread)")
+    assert "(moves this channel to Solved)" in _field(await puzzle_embed(), "Solving")
