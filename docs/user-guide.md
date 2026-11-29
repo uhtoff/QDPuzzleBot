@@ -735,7 +735,7 @@ side panel, and in **Firefox** 140 or later on the desktop, as a sidebar.
   have listed the Chrome extension on the server (`web.extension_origins`), or the live chat
   connection is refused.
 - **Firefox:** open
-  [puzzle-chat-firefox-1.2.0.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.2.0.xpi)
+  [puzzle-chat-firefox-1.2.2.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.2.2.xpi)
   in Firefox and click **Add**. It updates itself after that, and nothing needs adding on the
   server. Firefox for Android isn't supported (it has no sidebar).
 
@@ -848,6 +848,62 @@ Organisers who aren't admins see only the Canvas switch and Maintenance.
 
 ![Manage](img/userguide/08-manage.png)
 
+### Setting up a team server, step by step
+
+Some hunts are played on a server of their own: one fresh Discord server per team, per hunt,
+tied to your main server (the **hub**), where the team's role decides who is on the team. This
+is how several teams field the same hunt without seeing each other's work. A hub admin does
+the steps below once for each team. They assume the hub is already prepared (a stored
+template link, pinned admin roles, a bot command channel hidden from `@everyone`); the
+[new server playbook](new-server-playbook.md#team-servers-one-per-team-per-hunt) covers that
+one-off preparation.
+
+1. **Register the team** (or teams) on the hunt's website.
+2. **Make a role for the team on the hub**, one per team. You don't need to hand it out or
+   decide who is on which team yet. Don't name it after a permission tier (`admin`, `mod`,
+   `Moderator`, `Organiser`): setup refuses those.
+3. **Create the server from the template.** `!show_template_link` on the hub posts the link
+   in the hub's bot command channel (pin it there so it is easy to find next time). Open the
+   link while signed in to the generic team account, so the new server isn't owned by one
+   person's own account. If the Discord app ignores the link, use the browser link posted
+   beside it.
+4. **Name the server `Hunt - Team`** (for example `Big Hunt - Team Rocket`) and give it an
+   icon. The dashboard lists hunts by server, so a clear name helps there too.
+5. **Invite the bot.** `!invite` on the hub posts the bot's invite link: follow it, choose
+   the new server and leave Administrator ticked. The bot greets you in the new server's
+   `#bot-commands` with the remaining steps and a link to the setup page.
+6. **Move the bot's role above `mod`** (the new server's Server Settings → Roles).
+7. **Follow the greeting's link to the dashboard setup page**, as the server's owner or as a
+   hub admin, and fill it in:
+   - **Hub** and **Hub role**: your main server, and the team's role from step 2.
+   - **Are we fielding more than one team?** Answer **Yes** for a multi-team hunt and use the
+     same hunt name on every team's server. The first team starts the multi-team hunt; for
+     the rest, click its button under **Running on this hub** to join it. See *Multi-team
+     hunts* below for what that adds on the hub.
+   - **Hunt name** and **Hunt website**.
+   - Under **Advanced**: the start time, the hunt site's shared username and password, and
+     whether each puzzle gets its own spreadsheet (the default) or a tab in one spreadsheet.
+   - **Send invites when setup finishes**: leave it off if you want to look the server over
+     first.
+
+   Press **Set up**. The page lists each step as it happens; if it stops, fix what it names
+   and press **Set up** again. Other hunt settings (sheet header style, voice channels, the
+   canvas view) are on the hunt board's **Manage** tab afterwards.
+8. **Click Join in `#lobby`.** That gives your account the team role and, because you are a
+   hub admin, `mod`, which you need to run commands on the team server.
+9. **Give the team's hub role to everyone on the team.**
+10. **Invite the team:** `!send_invites <hunt name>` in the team server's `#bot-commands`
+    (skip this if you switched on **Send invites** in step 7). Everyone holding the hub role
+    gets a private, single-use invite by DM and the team role when they arrive. The reply
+    names anyone whose DMs are closed: run `!invite_player <user>` for each.
+
+From then on the hub role is the membership list. Give it to someone and they are DM'd an
+invite; take it away and the bot removes them from the team server. Someone already on the
+server who gets the role later clicks **Join** in `#lobby`. You can optionally hand server
+ownership to a member of the team once it is running. When the hunt is over, `!archive_hunt`
+in any hunt channel (or **Archive hunt** on the dashboard) moves the history to the hub and
+removes the bot from the team server.
+
 ### Setting up and running hunts
 
 The full [command reference](commands.md) lists every command; highlights:
@@ -857,13 +913,13 @@ The full [command reference](commands.md) lists every command; highlights:
   channel and Google Drive folders, and holds the team-server template link. If a tier
   still says *matched by name*, anyone who can create a role can grant themselves that
   tier — pin it.
-- **Team servers (one per team per hunt):** clone the hub's template, invite the bot, drag
-  its role above `mod`, then follow the link in the bot's greeting to the dashboard's setup
-  page (or run `!setup_server`). The setup page can send the players' invites too. On the
+- **Team servers (one per team per hunt):** follow
+  [Setting up a team server, step by step](#setting-up-a-team-server-step-by-step) above
+  (`!setup_server` is the command alternative to the setup page). On the
   hub, Server settings → **Team servers** shows each team hunt's members, outstanding
   invites and access history (admins only). The
   [new server playbook](new-server-playbook.md#team-servers-one-per-team-per-hunt) has
-  the full steps.
+  the one-off hub preparation and the template's exact contents.
 - **Multi-team hunts:** when several teams field the same hunt, answer **Yes** to "Are we
   fielding more than one team?" on the setup page (or end the `!setup_server` hunt name with
   `, multi-team`). Teams that use the same hunt name join one multi-team hunt, and the hub
