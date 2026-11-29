@@ -117,28 +117,28 @@ def group_chat_channel(guild, tag_group, target_channel_id=None):
     The chat is the channel named clean_channel_name(tag_group.name): it was
     created from that and every rename keeps the invariant, so matching by name
     (not by category name, which can gain a create-time collision suffix the
-    channel never receives) is required. The target's own channel is NEVER
-    returned, even when it carries the same name (a stale, unglyphed meta
-    channel of a round named like its meta): pass the target's
-    ``target_channel_id`` when the caller holds it; otherwise a targeted group's
-    target is looked up and its channel excluded.
+    channel never receives) is required. A channel that belongs to ANY puzzle
+    row is NEVER returned, even when it carries the chat's name: the target's
+    own (a stale, unglyphed meta channel of a round named like its meta), or a
+    demoted ex-target's (a round's default meta is named like the round, and
+    after a swap its glyph-refreshed channel IS the bare chat name). Only
+    name-matched candidates are checked, in one read.
 
-    ``target_channel_id``: None means "look the target up" (a DB read, only for
-    a targeted group); 0 means "known: there is no target channel to exclude"
-    (no lookup); any other id is the target's channel, excluded.
+    ``target_channel_id``: the target's channel when the caller holds it, so
+    that one is excluded without a read; None or 0 means "not given" (every
+    candidate is checked against the puzzles table).
     """
     primary = primary_category(guild, tag_group)
     if primary is None:
         return None
-    if target_channel_id is None and tag_group.has_target:
-        from bot.store import PuzzleJsonDb
-        target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
-        target_channel_id = getattr(target, "channel_id", None) if target is not None else None
     name = clean_channel_name(tag_group.name)
-    return next(
-        (ch for ch in primary.text_channels
-         if ch.name == name and (target_channel_id is None or ch.id != target_channel_id)),
-        None)
+    candidates = [ch for ch in primary.text_channels
+                  if ch.name == name and not (target_channel_id and ch.id == target_channel_id)]
+    if not candidates:
+        return None
+    from bot.store import PuzzleJsonDb
+    puzzle_channels = PuzzleJsonDb.get_solved_by_channel_ids(ch.id for ch in candidates)
+    return next((ch for ch in candidates if ch.id not in puzzle_channels), None)
 
 
 def base_name(guild, tag_group):

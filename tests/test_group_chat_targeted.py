@@ -49,15 +49,57 @@ def test_group_chat_channel_found_for_targeted_group():
 
 
 def test_group_chat_channel_found_for_targeted_group_looks_up_target():
-    # No target_channel_id given: the target is looked up and excluded.
+    # No target_channel_id given: the target's channel is recognised as a
+    # puzzle channel (one read over the name-matched candidates) and excluded.
     group = _targeted_group()
     target_ch = _chan(400, clean_channel_name(group.name))   # stale, unglyphed
     chat = _chan(300, clean_channel_name(group.name))
     guild = _guild_with(target_ch, chat)
+    reads = []
+
+    def solved_by_channel(ids):
+        ids = list(ids)
+        reads.append(sorted(ids))
+        return {cid: False for cid in ids if cid == 400}
     with patch("bot.store.PuzzleJsonDb") as pdb:
-        pdb.get_by_attr.return_value = SimpleNamespace(id=7, channel_id=400)
+        pdb.get_solved_by_channel_ids.side_effect = solved_by_channel
         assert layout.group_chat_channel(guild, group) is chat
-    pdb.get_by_attr.assert_called_once_with(id=7)
+    assert reads == [[300, 400]]   # one read, over the name-matched candidates
+
+
+def test_group_chat_channel_skips_a_demoted_ex_targets_channel():
+    """After a swap on a `!r` round whose default meta is named like the round,
+    the demoted ex-meta's glyph-refreshed channel IS the bare chat name. It
+    belongs to a puzzle row, so it is not the group's chat: there is none."""
+    group = _targeted_group(target_puzzle_id=9)   # the new target, elsewhere
+    ex_meta_ch = _chan(400, clean_channel_name(group.name))
+    new_target_ch = _chan(500, "⭐🧩-late-meta")
+    guild = _guild_with(ex_meta_ch, new_target_ch)
+    with patch("bot.store.PuzzleJsonDb") as pdb:
+        pdb.get_solved_by_channel_ids.side_effect = lambda ids: {
+            cid: False for cid in ids if cid in (400, 500)}
+        assert layout.group_chat_channel(guild, group, target_channel_id=500) is None
+        assert layout.group_chat_channel(guild, group) is None
+
+
+def test_group_chat_channel_still_finds_a_genuine_chat_beside_a_puzzle_channel():
+    group = _targeted_group(target_puzzle_id=9)
+    name = clean_channel_name(group.name)
+    ex_meta_ch = _chan(400, name)    # listed FIRST: a plain name match would pick it
+    chat = _chan(300, name)          # no puzzle row: the real chat
+    guild = _guild_with(ex_meta_ch, chat)
+    with patch("bot.store.PuzzleJsonDb") as pdb:
+        pdb.get_solved_by_channel_ids.side_effect = lambda ids: {
+            cid: False for cid in ids if cid == 400}
+        assert layout.group_chat_channel(guild, group, target_channel_id=500) is chat
+
+
+def test_group_chat_channel_reads_nothing_when_no_channel_has_the_name():
+    group = _targeted_group()
+    guild = _guild_with(_chan(400, "⭐🧩-alpha"))
+    with patch("bot.store.PuzzleJsonDb") as pdb:
+        assert layout.group_chat_channel(guild, group) is None
+    pdb.get_solved_by_channel_ids.assert_not_called()
 
 
 def test_group_chat_channel_never_returns_target_channel():
@@ -65,10 +107,13 @@ def test_group_chat_channel_never_returns_target_channel():
     name = clean_channel_name(group.name)
     target_ch = _chan(400, name)   # listed FIRST, so a plain name match would pick it
     chat = _chan(300, name)
-    assert layout.group_chat_channel(
-        _guild_with(target_ch, chat), group, target_channel_id=400) is chat
-    assert layout.group_chat_channel(
-        _guild_with(target_ch), group, target_channel_id=400) is None
+    # The puzzles table is empty here, so only target_channel_id excludes 400.
+    with patch("bot.store.PuzzleJsonDb") as pdb:
+        pdb.get_solved_by_channel_ids.return_value = {}
+        assert layout.group_chat_channel(
+            _guild_with(target_ch, chat), group, target_channel_id=400) is chat
+        assert layout.group_chat_channel(
+            _guild_with(target_ch), group, target_channel_id=400) is None
 
 
 # ------------------------------------------------------------ reconcile reservation
@@ -96,7 +141,9 @@ def test_rename_plan_renames_kept_chat_not_target():
     dao = MagicMock()
     dao.get_for_group.return_value = []
     with patch("bot.store.PuzzleJsonDb") as pdb:
-        pdb.get_by_attr.return_value = SimpleNamespace(id=7, channel_id=400)
+        # 400 is the target's (a puzzle row's) channel; 300 is no puzzle's.
+        pdb.get_solved_by_channel_ids.side_effect = lambda ids: {
+            cid: False for cid in ids if cid == 400}
         plan = layout.group_rename_plan(guild, group, "Beta", dao)
     renamed = {obj.id: new for obj, new in plan if obj in (chat, target_ch)}
     assert renamed == {300: clean_channel_name("Beta")}

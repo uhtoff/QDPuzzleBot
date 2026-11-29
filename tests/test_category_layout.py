@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from bot.store.tag_group_category_data import (
     TagGroupCategoryData, ROLE_UNSOLVED, ROLE_SOLVED,
@@ -1094,7 +1094,10 @@ def test_group_chat_channel_finds_by_name():
     primary.text_channels = [chat_ch]
     guild = MagicMock()
     guild.categories = [primary]
-    assert layout.group_chat_channel(guild, tag_group) is chat_ch
+    # The candidate is checked against the puzzles table: no puzzle owns it.
+    with patch("bot.store.PuzzleJsonDb") as pdb:
+        pdb.get_solved_by_channel_ids.return_value = {}
+        assert layout.group_chat_channel(guild, tag_group) is chat_ch
 
 
 # ----------------------------------------------------------------- move_channel_to_owner
