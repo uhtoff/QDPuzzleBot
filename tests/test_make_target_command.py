@@ -213,12 +213,12 @@ async def test_make_target_cmd_excludes_a_group_it_already_targets():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("group_type, choice, keep_label", [
-    ("Metapuzzle", "keep", "Keep Old as a feeder"),
-    ("Metapuzzle", "remove", "Keep Old as a feeder"),
-    ("Capstone", "keep", "Keep Old as informing"),
+@pytest.mark.parametrize("group_type, choice, reset_to", [
+    ("Metapuzzle", "keep", "feeds (the default for a meta)"),
+    ("Metapuzzle", "remove", "feeds (the default for a meta)"),
+    ("Capstone", "keep", "informs (the default for a capstone)"),
 ])
-async def test_make_target_cmd_swap_prompts_and_passes_choice(group_type, choice, keep_label):
+async def test_make_target_cmd_swap_prompts_and_passes_choice(group_type, choice, reset_to):
     puzzle = make_puzzle(id=53, name="New", tags=[7001])
     old = make_puzzle(id=60, name="Old", tags=[7001], is_target=True)
     group = _round(id=7001, name="Bog", type=group_type, target_puzzle_id=60,
@@ -240,8 +240,11 @@ async def test_make_target_cmd_swap_prompts_and_passes_choice(group_type, choice
 
     [view] = made
     assert [(k, label) for k, label, _ in view.choices] == [
-        ("keep", keep_label), ("remove", "Remove Old from Bog"), ("cancel", "Cancel")]
+        ("keep", "Keep Old in Bog"), ("remove", "Remove Old from Bog"), ("cancel", "Cancel")]
     assert view.author_id == ctx.author.id
+    # The prompt warns that the swap resets every member's tag.
+    assert _sent(ctx)[0].endswith(
+        f"Every puzzle in Bog will have its tag reset to {reset_to}.")
     # Swap keeps the type: no new_type unless a word was given.
     cog.service.make_group_target.assert_awaited_once_with(
         ctx.guild, hunt, group, puzzle, new_type=None, old_target=choice)
@@ -262,8 +265,10 @@ async def test_make_target_cmd_swap_with_type_word_retypes():
     ctx = _ctx()
     rdb, pdb = _dbs({7001: group}, {54: puzzle, 60: old})
     await _run(cog, ctx, rdb, pdb, "capstone", view_cls=view_cls)
-    # The prompt is labelled for the type the group will have.
-    assert made[0].choices[0][1] == "Keep Old as informing"
+    # The prompt names the default tag of the type the group will have.
+    assert made[0].choices[0][1] == "Keep Old in Bog"
+    assert _sent(ctx)[0].endswith(
+        "Every puzzle in Bog will have its tag reset to informs (the default for a capstone).")
     cog.service.make_group_target.assert_awaited_once_with(
         ctx.guild, hunt, group, puzzle, new_type="Capstone", old_target="keep")
 

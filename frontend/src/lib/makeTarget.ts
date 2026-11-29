@@ -11,6 +11,25 @@ export function targetKind(groupType: string | null): string | null {
   return (groupType && KIND[groupType]) || null;
 }
 
+/** Each target type's default tag: what every member's tag is reset to when
+ * the group gets a target (mirrors TYPE_DEFAULTS in puzzle_service.py). */
+const DEFAULT_TAG: Record<string, string> = {
+  Metapuzzle: "feeds",
+  Capstone: "informs",
+  Runaround: "feeds",
+};
+
+/**
+ * The swap warning: making a different puzzle the target resets every
+ * member's tag to the type's default. Null for a bare Group (no target type).
+ */
+export function tagResetNote(groupName: string, groupType: string | null): string | null {
+  const kind = targetKind(groupType);
+  const tag = groupType ? DEFAULT_TAG[groupType] : undefined;
+  if (!kind || !tag) return null;
+  return `Every puzzle in ${groupName} will have its tag reset to ${tag} (the default for a ${kind}).`;
+}
+
 /** The type a promote defaults to (a bare Group has none of its own). */
 export const DEFAULT_PROMOTE_TYPE = "Metapuzzle";
 

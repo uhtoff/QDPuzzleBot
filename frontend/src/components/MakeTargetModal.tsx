@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button, Modal, Radio, Select, Stack, Text } from "@mantine/core";
 import type { BoardGroup, Puzzle } from "../types";
-import { DEFAULT_PROMOTE_TYPE, hasTarget, targetKind } from "../lib/makeTarget";
+import { DEFAULT_PROMOTE_TYPE, hasTarget, tagResetNote, targetKind } from "../lib/makeTarget";
 import { groupTarget } from "../lib/groupTarget";
 
 export type OldTarget = "keep" | "remove";
@@ -36,6 +36,7 @@ export function MakeTargetModal({
   const kind = targetKind(group.group_type) ?? "meta";
   const old = groupTarget(group);
   const oldName = old?.name ?? "the current target";
+  const resetNote = tagResetNote(group.name, group.group_type);
   const [type, setType] = useState<string>(DEFAULT_PROMOTE_TYPE);
   const [oldTarget, setOldTarget] = useState<OldTarget>("keep");
 
@@ -47,6 +48,7 @@ export function MakeTargetModal({
             ? `Make "${puzzle.name}" the ${kind} of ${group.name}? ${oldName} becomes an ordinary puzzle; nothing is deleted.`
             : `Make "${puzzle.name}" the target of ${group.name}? Nothing is deleted.`}
         </Text>
+        {swap && resetNote && <Text size="sm">{resetNote}</Text>}
         {!swap && (
           <Select
             label="Type"

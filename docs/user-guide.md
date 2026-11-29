@@ -333,24 +333,30 @@ Plain feeders have none. New and converted targets get their glyph automatically
 hunt created before this feature, an organiser can run `!backfill_glyphs` once to add them.
 
 **On the dashboard** (organisers), in the **Arrange** view: a puzzle card's `⋮` menu has
-**Convert to meta**, **Convert to capstone**, **Convert to runaround** and **Make
-minimeta**; a group's `⋮` menu has **Change type**, **Convert to feeder (keep puzzle)…**,
+**Convert to meta**, **Convert to capstone**, **Convert to runaround**, **Make
+minimeta** and, in a group's column, **Make this the meta** (see below); a group's `⋮` menu has **Change type**, **Convert to feeder (keep puzzle)…**,
 **Extract to own category…** or **Fold into another category…** (see below) and
 **Delete group…**.
 
 **In Discord,** from the puzzle's channel (organisers/mods): `!convert_to_meta`, `!convert_to_capstone`,
 `!convert_to_runaround`, `!convert_to_group`, `!convert_to_metapuzzle`,
 `!convert_to_puzzle` — promote a feeder to a meta, turn a meta back into a plain
-puzzle, and so on. Feeders and their tags survive the conversion.
+puzzle, and so on. Feeders and their tags survive the conversion. `!convert_to_group` deletes
+the meta only when it is the one the bot made with the round (named like the round, with no
+separate chat channel); any other meta stays in the group as an ordinary puzzle, with its
+channel and sheet.
 
 **Making a different puzzle the meta.** If the wrong puzzle became a group's meta, or a plain
 group's real meta turns up as one of its puzzles, run `!make_target` in that puzzle's channel
 (organisers). A plain group becomes a meta round with that puzzle as its meta; add `capstone` or
 `runaround` for those types instead (`!make_target capstone`). If the group already has a meta,
-the bot asks whether to keep the old one tagged to the group as a feeder (as informing, for a
-capstone) or remove it from the group. Nothing is deleted or renamed: both channels and sheets
-stay, and the group's chat keeps its history. If the puzzle is tagged to several groups, add the
-group's code: `!make_target BOG001`.
+the bot asks whether to keep the old one in the group or remove it from the group. Either way,
+every puzzle in the group has its tag reset to the type's default — feeds for a meta or a
+runaround, informs for a capstone — so re-tag any puzzle you had set differently. Nothing is
+deleted or renamed: both channels and sheets stay, and the group's chat keeps its history. If the
+puzzle is tagged to several groups, add the group's code: `!make_target BOG001`. On the dashboard,
+the same is **Make this the meta** (or capstone/runaround) in a puzzle card's `⋮` menu in
+**Arrange**.
 
 **Moving metas between Discord categories.** Giving a meta its own category: on the dashboard,
 **Extract to own category…** in the meta's `⋮` menu in **Arrange** (the dialog lists exactly

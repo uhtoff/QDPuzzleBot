@@ -2800,10 +2800,9 @@ class Puzzles(commands.Cog):
         if sheet_warning is not None:
             await self._warn_stale_sheets(ctx, sheet_warning)
 
-    # !make_target's type words, and the kind each stored type reads as.
+    # !make_target's type words (each stored type reads as _GROUP_TARGET_KIND).
     _MAKE_TARGET_TYPE_WORDS = {"meta": "Metapuzzle", "metapuzzle": "Metapuzzle",
                                "capstone": "Capstone", "runaround": "Runaround"}
-    _TARGET_KIND = {"Metapuzzle": "meta", "Capstone": "capstone", "Runaround": "runaround"}
 
     # Discord rejects a button label longer than this.
     _BUTTON_LABEL_MAX = 80
@@ -2824,10 +2823,10 @@ class Puzzles(commands.Cog):
         *word_type* is the type the user asked for, if any: on already_target
         with a different type, point at the command that retypes."""
         group = tag_group.name
-        kind = self._TARGET_KIND.get(tag_group.type, "target")
+        kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
         already = f"This puzzle is already the {kind} of {group}."
         if word_type and word_type != tag_group.type and word_type in self._RETYPE_COMMAND:
-            already += (f" To make it a {self._TARGET_KIND[word_type]} instead, run "
+            already += (f" To make it a {_GROUP_TARGET_KIND[word_type]} instead, run "
                         f"`{self._RETYPE_COMMAND[word_type]}` here.")
         return {
             "already_target": already,
@@ -2907,18 +2906,19 @@ class Puzzles(commands.Cog):
             old = PuzzleJsonDb.get_by_attr(id=chosen_old_id)
             if old is not None:
                 final_type = word_type or tag_group.type
-                as_what = "as informing" if final_type == "Capstone" else "as a feeder"
                 view = ChoiceView(ctx.author.id, [
-                    ("keep", self._button_label(f"Keep {old.name} {as_what}"),
+                    ("keep", self._button_label(f"Keep {old.name} in {tag_group.name}"),
                      discord.ButtonStyle.primary),
                     ("remove", self._button_label(f"Remove {old.name} from {tag_group.name}"),
                      discord.ButtonStyle.danger),
                     ("cancel", "Cancel", discord.ButtonStyle.secondary),
                 ])
                 view.message = await ctx.send(
-                    f"{old.name} is currently the {self._TARGET_KIND.get(tag_group.type, 'target')} "
+                    f"{old.name} is currently the {_GROUP_TARGET_KIND.get(tag_group.type, 'target')} "
                     f"of {tag_group.name}. Make {puzzle.name} the target instead — and what "
-                    f"happens to {old.name}?",
+                    f"happens to {old.name}? Every puzzle in {tag_group.name} will have its "
+                    f"tag reset to {TYPE_DEFAULTS[final_type]['default_edge']} (the default "
+                    f"for a {_GROUP_TARGET_KIND.get(final_type, 'target')}).",
                     view=view,
                 )
                 await view.wait()
@@ -2984,7 +2984,7 @@ class Puzzles(commands.Cog):
         self.set_channel_type(ctx, tag_group.type)
         # This channel is now the target's: its pin becomes the target welcome.
         await self.info(ctx, update=True)
-        kind = self._TARGET_KIND.get(tag_group.type, "target")
+        kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
         text = f":white_check_mark: {puzzle.name} is now the {kind} of {tag_group.name}."
         if summary:
             text += f" {summary}"
