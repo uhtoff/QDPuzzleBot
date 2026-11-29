@@ -946,7 +946,7 @@ def test_reconcile_report_only_leaves_the_unassigned_tab_alone():
 
 def test_reconcile_apply_reports_a_failed_unassigned_rebuild_and_carries_on():
     report, order = _run_reconcile_unassigned(True, RuntimeError("quota"))
-    assert [t for t, _ in report.failures] == ["Unassigned Feeders tab"]
+    assert [t for t, _ in report.failures] == ["Meta Matching tab"]
     assert order[-1] == "links"
 
 

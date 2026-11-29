@@ -170,8 +170,8 @@ def _notifier():
     return n
 
 
-@pytest.mark.parametrize("is_target,expected", [(True, 1), (False, 0)])
-async def test_solve_triggers_only_for_a_target(is_target, expected):
+@pytest.mark.parametrize("is_target,expected", [(True, 1), (False, 1)])
+async def test_solve_triggers_for_targets_and_feeders(is_target, expected):
     bot = MagicMock()
     bot.get_cog.return_value = None
     svc = PuzzleService(bot, notifier=_notifier())
@@ -185,8 +185,8 @@ async def test_solve_triggers_only_for_a_target(is_target, expected):
     assert safe.await_count == expected
 
 
-@pytest.mark.parametrize("is_target,expected", [(True, 1), (False, 0)])
-async def test_unsolve_triggers_only_for_a_target(is_target, expected):
+@pytest.mark.parametrize("is_target,expected", [(True, 1), (False, 1)])
+async def test_unsolve_triggers_for_targets_and_feeders(is_target, expected):
     bot = MagicMock()
     bot.get_cog.return_value = None
     svc = PuzzleService(bot, notifier=_notifier())
@@ -198,3 +198,24 @@ async def test_unsolve_triggers_only_for_a_target(is_target, expected):
         await svc.unsolve(guild=MagicMock(), hunt=make_hunt(), puzzle=puzzle)
     await asyncio.sleep(0)
     assert safe.await_count == expected
+
+
+async def test_convert_to_puzzle_triggers():
+    from bot.core.puzzle_service import PuzzleService
+    bot = MagicMock()
+    bot.get_cog.return_value = None
+    svc = PuzzleService(bot)
+    svc.safe_rename = AsyncMock()
+    svc._refresh_channel_glyph = AsyncMock()
+    svc._refresh_host_target_glyphs = AsyncMock()
+    svc.notifier = _notifier()
+    svc.feeders_orphaned_by_convert = MagicMock(return_value=[])
+    safe = _patched(svc)
+    meta = make_puzzle(id=1, is_target=True, channel_id=901, tags=[])
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as tgdb:
+        pdb.commit.side_effect = lambda p: None
+        tgdb.get_by_attr.return_value = None
+        await svc.convert_to_puzzle(None, make_hunt(), meta)
+    await asyncio.sleep(0)
+    safe.assert_awaited_once()

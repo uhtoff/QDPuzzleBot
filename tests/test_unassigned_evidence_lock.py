@@ -98,10 +98,11 @@ async def test_concurrent_unassigned_refreshes_do_not_interleave():
     order = []
     gsheet = _tracking_gsheet(order, [0.02, 0.0])
 
-    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch.object(svc, "_gsheet_cog", return_value=gsheet):
+        hdb.get_by_attr.return_value = None  # no fresher row: use the caller's object
         pdb.get_all_from_hunt.return_value = []
         gdb.get_all.return_value = []
         await asyncio.gather(svc.refresh_matching_tab(hunt), svc.refresh_matching_tab(hunt))
@@ -135,11 +136,12 @@ async def test_unassigned_and_evidence_do_not_block_each_other():
     order = []
     gsheet = _tracking_gsheet(order, [0.02, 0.0])
 
-    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.EvidenceJsonDb") as edb, \
          patch.object(svc, "_gsheet_cog", return_value=gsheet):
+        hdb.get_by_attr.return_value = None  # no fresher row: use the caller's object
         pdb.get_all_from_hunt.return_value = []
         gdb.get_all.return_value = []
         edb.get_all.return_value = []

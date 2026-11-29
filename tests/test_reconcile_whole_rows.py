@@ -71,7 +71,7 @@ def test_whole_rows_does_not_adopt_rows_below():
     flat = _flat(sent)
     kinds = [next(iter(r)) for r in flat]
     assert "deleteDimension" not in kinds and "insertDimension" not in kinds
-    assert reads[0].endswith("5")
+    assert reads == ["'Meta'!A1:B5"]
     for r in flat:
         for body in r.values():
             rg = body.get("range") or body.get("table", {}).get("range", {})
@@ -107,3 +107,40 @@ def test_default_mode_unchanged():
         "updateCells", "updateCells", "deleteRange", "deleteRange", "updateCells",
         "updateTable", "repeatCell", "repeatCell"]
     assert sent[-1]["_retry_ambiguous"] is False
+
+
+def test_whole_rows_two_deletes_go_bottom_up():
+    cog = _cog()
+    values = [[], [], [], ["key", "A"]] + [[f"m:{i}", f"P{i}"] for i in (1, 2, 3, 4)]
+    sent, _ = _setup(cog, values, {"startRowIndex": 3, "endRowIndex": 8,
+                                   "startColumnIndex": 0, "endColumnIndex": 2})
+    asyncio.run(cog.reconcile_table(page_id=900, data_col_count=2,
+                                    desired_rows=[["m:2", "P2"], ["m:4", "P4"]],
+                                    table_name="Meta Matching 900", whole_rows=True))
+    deletes = [r["deleteDimension"]["range"]["startIndex"]
+               for r in _flat(sent) if "deleteDimension" in r]
+    assert deletes == [6, 4]  # m:3 (row 6) before m:1 (row 4)
+
+
+def test_whole_rows_first_row_into_empty_table_does_not_inherit_from_header():
+    cog = _cog()
+    sent, _ = _setup(cog, [[], [], [], ["key", "A"]],
+                     {"startRowIndex": 3, "endRowIndex": 4,
+                      "startColumnIndex": 0, "endColumnIndex": 2})
+    asyncio.run(cog.reconcile_table(page_id=900, data_col_count=2,
+                                    desired_rows=[["m:1", "P1"]],
+                                    table_name="Meta Matching 900", whole_rows=True))
+    ins = [r["insertDimension"] for r in _flat(sent) if "insertDimension" in r]
+    assert len(ins) == 1 and ins[0]["range"]["startIndex"] == 4
+    assert ins[0]["inheritFromBefore"] is False
+
+
+def test_whole_rows_empty_header_only_table_with_no_desired_rows_sends_no_row_ops():
+    cog = _cog()
+    sent, _ = _setup(cog, [[], [], [], ["key", "A"]],
+                     {"startRowIndex": 3, "endRowIndex": 4,
+                      "startColumnIndex": 0, "endColumnIndex": 2})
+    asyncio.run(cog.reconcile_table(page_id=900, data_col_count=2, desired_rows=[],
+                                    table_name="Meta Matching 900", whole_rows=True))
+    kinds = [next(iter(r)) for r in _flat(sent)]
+    assert not {"updateCells", "deleteDimension", "insertDimension"} & set(kinds)

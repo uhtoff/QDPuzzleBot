@@ -35,6 +35,7 @@ async def test_first_refresh_creates_and_stores_three_ids(PuzzleDb, GroupDb, Hun
     hunt = _hunt()
     PuzzleDb.get_all_from_hunt.return_value = []
     GroupDb.get_all.return_value = []
+    HuntDb.get_by_attr.return_value = None  # no fresher row: use the caller's object
     g = _gsheet()
     await _svc(g).refresh_matching_tab(hunt)
     assert (hunt.matching_sheet_page_id, hunt.matching_metas_table_id,
@@ -51,6 +52,7 @@ async def test_feeders_reconciled_before_metas_with_whole_rows_and_one_snapshot(
     hunt = _hunt()
     PuzzleDb.get_all_from_hunt.return_value = []
     GroupDb.get_all.return_value = []
+    HuntDb.get_by_attr.return_value = None  # no fresher row: use the caller's object
     snap = [{"properties": {"sheetId": 42}}]
     g = _gsheet(snap)
     await _svc(g).refresh_matching_tab(hunt)
@@ -70,6 +72,7 @@ async def test_refresh_on_empty_hunt_creates_tab_and_writes_no_rows(PuzzleDb, Gr
     hunt = _hunt()
     PuzzleDb.get_all_from_hunt.return_value = []
     GroupDb.get_all.return_value = []
+    HuntDb.get_by_attr.return_value = None  # no fresher row: use the caller's object
     g = _gsheet()
     await _svc(g).refresh_matching_tab(hunt)
     g.ensure_matching_tab.assert_awaited_once()
@@ -85,6 +88,7 @@ async def test_feeder_row_is_built_from_puzzles(PuzzleDb, GroupDb, HuntDb):
     p.google_page_id = 55
     PuzzleDb.get_all_from_hunt.return_value = [p]
     GroupDb.get_all.return_value = []
+    HuntDb.get_by_attr.return_value = None  # no fresher row: use the caller's object
     g = _gsheet()
     await _svc(g).refresh_matching_tab(hunt)
     feeders = g.reconcile_table.await_args_list[0].kwargs["desired_rows"]
@@ -100,6 +104,7 @@ async def test_second_refresh_does_not_recreate_the_tab(PuzzleDb, GroupDb, HuntD
     hunt = _hunt()
     PuzzleDb.get_all_from_hunt.return_value = []
     GroupDb.get_all.return_value = []
+    HuntDb.get_by_attr.return_value = None  # no fresher row: use the caller's object
     g = _gsheet()
     svc = _svc(g)
     await svc.refresh_matching_tab(hunt)
@@ -116,6 +121,7 @@ async def test_ensure_failure_stores_nothing_and_next_refresh_retries(PuzzleDb, 
     hunt = _hunt()
     PuzzleDb.get_all_from_hunt.return_value = []
     GroupDb.get_all.return_value = []
+    HuntDb.get_by_attr.return_value = None  # no fresher row: use the caller's object
     g = _gsheet()
     g.ensure_matching_tab = AsyncMock(side_effect=[RuntimeError("boom"), (7, 8)])
     svc = _svc(g)
@@ -148,3 +154,61 @@ async def test_orphan_scan_skips_the_matching_tab_and_reserved_titles():
         S.get_by_hunt.return_value = []
         await svc._collect_orphan_tabs(hunt, [], report)
     report.add_orphan_tab.assert_called_once_with(78, "Stray")
+
+
+def _tab_with_tables(page_id=42, with_metas=True, with_feeders=True):
+    tables = []
+    if with_metas:
+        tables.append({"tableId": 501, "name": "MatchingMetas"})
+    if with_feeders:
+        tables.append({"tableId": 502, "name": "MatchingFeeders"})
+    return {"properties": {"sheetId": page_id, "title": "Meta Matching"}, "tables": tables}
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_refresh_rereads_the_three_ids_from_the_db_inside_the_lock(PuzzleDb, GroupDb, HuntDb):
+    # The caller's object is stale (ids NULL) but the DB already has the tab.
+    stale = _hunt()
+    fresh = _hunt(matching_sheet_page_id=42, matching_metas_table_id=7,
+                  matching_feeders_table_id=8)
+    HuntDb.get_by_attr.return_value = fresh
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    g = _gsheet()
+    await _svc(g).refresh_matching_tab(stale)
+    HuntDb.get_by_attr.assert_called_with(id=stale.id)
+    g.ensure_matching_tab.assert_not_awaited()
+    g.create_blank_tab.assert_not_awaited()
+    HuntDb.commit.assert_not_called()
+    assert [c.kwargs["page_id"] for c in g.reconcile_table.await_args_list] == [42, 42]
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_tab_that_already_has_both_tables_adopts_their_ids(PuzzleDb, GroupDb, HuntDb):
+    hunt = _hunt(matching_sheet_page_id=42)  # page known, table ids lost
+    HuntDb.get_by_attr.return_value = None
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    g = _gsheet([_tab_with_tables(42)])
+    await _svc(g).refresh_matching_tab(hunt)
+    g.ensure_matching_tab.assert_not_awaited()
+    assert (hunt.matching_sheet_page_id, hunt.matching_metas_table_id,
+            hunt.matching_feeders_table_id) == (42, 501, 502)
+    HuntDb.commit.assert_called_once_with(hunt)
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_tab_with_only_one_table_still_goes_through_ensure(PuzzleDb, GroupDb, HuntDb):
+    hunt = _hunt(matching_sheet_page_id=42)
+    HuntDb.get_by_attr.return_value = None
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    g = _gsheet([_tab_with_tables(42, with_feeders=False)])
+    await _svc(g).refresh_matching_tab(hunt)
+    g.ensure_matching_tab.assert_awaited_once_with(42)

@@ -53,7 +53,7 @@ def test_header_rows_written_before_tables():
     first_table = kinds.index("addTable")
     headers = {}
     for i, r in enumerate(reqs):
-        if "updateCells" in r:
+        if "updateCells" in r and r["updateCells"]["start"]["rowIndex"] != 0:
             assert i < first_table
             st = r["updateCells"]["start"]
             headers[st["rowIndex"]] = [v["userEnteredValue"]["stringValue"]
@@ -98,3 +98,12 @@ def test_conditional_rule_tab_pin_and_hidden_key_column():
     hide = _of(reqs, "updateDimensionProperties")[0]
     assert hide["range"]["startIndex"] == 0 and hide["range"]["endIndex"] == 1
     assert hide["properties"] == {"hiddenByUser": True}
+
+
+def test_row_one_formulas_come_after_both_add_table_requests():
+    _, reqs = _run()
+    kinds = [next(iter(r)) for r in reqs]
+    last_table = max(i for i, k in enumerate(kinds) if k == "addTable")
+    row0 = next(i for i, r in enumerate(reqs)
+                if "updateCells" in r and r["updateCells"]["start"]["rowIndex"] == 0)
+    assert row0 > last_table

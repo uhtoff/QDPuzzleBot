@@ -2562,7 +2562,7 @@ class Puzzles(commands.Cog):
         if puzzle is None:
             return await self.send_not_puzzle_channel(ctx)
         if puzzle.is_target:
-            await ctx.send(":x: Metapuzzles never appear in Unassigned Feeders, "
+            await ctx.send(":x: Metapuzzles never appear in the Meta Matching tab's unassigned list, "
                            "so this doesn't apply to them.")
             return
         row = None
@@ -2577,19 +2577,19 @@ class Puzzles(commands.Cog):
         except SheetRefreshError as exc:
             warning = exc
         except ValueError:
-            await ctx.send(":x: Metapuzzles never appear in Unassigned Feeders, "
+            await ctx.send(":x: Metapuzzles never appear in the Meta Matching tab's unassigned list, "
                            "so this doesn't apply to them.")
             return
         asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if warning is not None:
             await self._warn_stale_sheets(ctx, warning)
         if on:
-            msg = (f"`{row.answer}` feeds nothing, so it's out of Unassigned Feeders."
+            msg = (f"`{row.answer}` feeds nothing, so it's out of the Meta Matching tab's unassigned list."
                    if row else "This puzzle feeds nothing, so it and its answers are out "
-                               "of Unassigned Feeders.")
+                               "of the Meta Matching tab's unassigned list.")
         else:
-            msg = (f"`{row.answer}` is back in Unassigned Feeders."
-                   if row else "This puzzle is back in Unassigned Feeders.")
+            msg = (f"`{row.answer}` is back in the Meta Matching tab's unassigned list."
+                   if row else "This puzzle is back in the Meta Matching tab's unassigned list.")
         await ctx.send(f":white_check_mark: {msg}")
 
     @commands.hybrid_command(
@@ -2600,7 +2600,7 @@ class Puzzles(commands.Cog):
     @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
     @with_puzzle_mutex(wait=True)
     async def feeds_nothing(self, ctx, *, answer: str = ""):
-        """*Mark this puzzle, or one answer, as feeding nothing: out of Unassigned Feeders.*
+        """*Mark this puzzle, or one answer, as feeding nothing: out of the Meta Matching unassigned list.*
 
         Usage: `!feeds_nothing [answer]`
         Example: `!feeds_nothing` or `!feeds_nothing GREY WHALE`
@@ -2610,12 +2610,12 @@ class Puzzles(commands.Cog):
 
     @commands.hybrid_command(
         name="feeds_something",
-        description="Put this puzzle (or one answer) back in Unassigned Feeders",
+        description="Put this puzzle (or one answer) back in the Meta Matching unassigned list",
     )
     @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
     @with_puzzle_mutex(wait=True)
     async def feeds_something(self, ctx, *, answer: str = ""):
-        """*Undo "feeds nothing": put this puzzle, or one answer, back in Unassigned Feeders.*
+        """*Undo "feeds nothing": put this puzzle, or one answer, back in the Meta Matching unassigned list.*
 
         Usage: `!feeds_something [answer]`
         Example: `!feeds_something` or `!feeds_something GREY WHALE`
@@ -4755,7 +4755,7 @@ class Puzzles(commands.Cog):
 
         `text` overrides the update embed's text (the !partial embed names the
         answer just added rather than the whole list)."""
-        # Any answer write can change Unassigned Feeders membership; schedule
+        # Any answer write can change Meta Matching membership; schedule
         # exactly one refresh per write (the solved branch skips its own).
         asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if puzzle.solved and not was_solved:

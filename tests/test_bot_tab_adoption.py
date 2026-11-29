@@ -160,11 +160,12 @@ async def test_matching_adopts_a_tab_no_puzzle_claims():
     svc, hunt = _service(), _hunt(713)
     gsheet = _gsheet("Meta Matching")
 
-    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.SheetsJsonDb") as sdb, \
          patch.object(svc, "_gsheet_cog", return_value=gsheet):
+        hdb.get_by_attr.return_value = None  # no fresher row: use the caller's object
         gdb.get_all.return_value = []
         pdb.get_by_attr.return_value = None
         pdb.get_all_from_hunt.return_value = []
@@ -182,11 +183,12 @@ async def test_matching_never_writes_into_a_puzzles_tab():
     svc, hunt = _service(), _hunt(714)
     gsheet = _gsheet("Meta Matching")
 
-    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.SheetsJsonDb") as sdb, \
          patch.object(svc, "_gsheet_cog", return_value=gsheet):
+        hdb.get_by_attr.return_value = None  # no fresher row: use the caller's object
         gdb.get_all.return_value = []
         pdb.get_by_attr.return_value = _owner(_EXISTING_PAGE)
         pdb.get_all_from_hunt.return_value = []

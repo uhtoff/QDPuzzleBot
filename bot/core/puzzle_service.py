@@ -970,14 +970,14 @@ class PuzzleService:
                     logger.exception("reconcile: minimeta roll-up failed for %s",
                                      minimeta.name)
                     report.add_failure(f"minimeta roll-up ({minimeta.name})", error)
-            # The hunt-wide Unassigned Feeders tab. Awaited (not the _safe
+            # The hunt-wide Meta Matching tab. Awaited (not the _safe
             # fire-and-forget) so a failure lands in the report; this is also
             # the dashboard's only route to the !rebuild_matching rebuild.
             try:
                 await self.refresh_matching_tab(hunt)
             except Exception as error:  # noqa: BLE001
-                logger.exception("reconcile: Unassigned Feeders refresh failed")
-                report.add_failure("Unassigned Feeders tab", error)
+                logger.exception("reconcile: Meta Matching refresh failed")
+                report.add_failure("Meta Matching tab", error)
             for name in await self.refresh_header_links(hunt, puzzles) or []:
                 report.add_failure(f"header links ({name})",
                                    RuntimeError("Feeds line write failed"))
@@ -2624,9 +2624,9 @@ class PuzzleService:
                                      puzzle.parent_puzzle_id)
 
         await self._refresh_minis_header_links(hunt, puzzle)
-        # A solved/unsolved target changes its Meta Matching row.
-        if puzzle.is_target:
-            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
+        # A solve changes the Meta Matching tab: a target's row, or a feeder's
+        # Feeders-table row and its group's Need/Unsolved counts. Coalesced.
+        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return failed_group_ids, failed_puzzle_ids
 
     async def _leave_solved(self, guild, hunt, puzzle, after_commit=None):
@@ -2726,8 +2726,7 @@ class PuzzleService:
                 round_.solve_time = None
                 round_.status = "active"
                 TagGroupJsonDb.commit(round_)
-        if puzzle.is_target:
-            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
+        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return failed_group_ids, failed_puzzle_ids
 
     @pushes_board()
@@ -2857,6 +2856,8 @@ class PuzzleService:
         # so a Sheets failure there leaves a targeted puzzle on an untouched tab —
         # demoting that deletes columns A-D of an ordinary solver grid.
         await self._demote_tab_if_promoted(hunt, puzzle)
+        # The meta's group is gone: drop its Metas row, add the puzzle as a feeder.
+        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return orphaned
 
     async def absorb_category(self, guild, hunt, category):
@@ -2997,7 +2998,7 @@ class PuzzleService:
         # Minis are children keyed by parent_puzzle_id, and that FK is ON DELETE
         # SET NULL -- so deleting their parent left the rows behind with a null
         # parent, which is exactly what get_unassigned selects on. They surfaced
-        # on the Unassigned Feeders tab and the board, each holding a thread id
+        # on the (old) Unassigned Feeders tab and the board, each holding a thread id
         # whose parent channel had just been deleted (M1).
         #
         # Deleted directly rather than through delete_mini: that seam re-renders
@@ -3011,7 +3012,7 @@ class PuzzleService:
             await gsheet_cog.delete_puzzle_spreadsheet(puzzle)
         target_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
         PuzzleJsonDb.delete(puzzle.id)
-        # Keep the Unassigned Feeders tab in sync: the board drops the puzzle via
+        # Keep the Meta Matching tab in sync: the board drops the puzzle via
         # the push, but the sheet Table only reconciles when refreshed. Skipped for
         # minis -- they are never on the tab, and the parent's own refresh runs
         # after they are gone, so one refresh covers the whole teardown.
@@ -3955,7 +3956,7 @@ class PuzzleService:
                 logger.exception("rename_puzzle: voice channel rename failed for %s", puzzle.id)
 
         PuzzleJsonDb.commit(puzzle)
-        # The Unassigned Feeders tab shows the name; it only reconciles when
+        # The Meta Matching tab shows the name; it only reconciles when
         # refreshed. Scheduled straight after the commit so a sheet failure below
         # cannot skip it. Minis are never on the tab.
         if puzzle.parent_puzzle_id is None:
@@ -4692,7 +4693,7 @@ class PuzzleService:
 
         Adopting by name alone is never safe. ensure_evidence_table opens with a
         full-tab _values_clear and runs exactly on this path, so a stolen tab is
-        a wiped tab; ensure_unassigned_table is milder but still writes the bot
+        a wiped tab; ensure_matching_tab is milder but still writes the bot
         header over A1 and reconciles rows into a live solving grid.
         """
         try:
@@ -4726,7 +4727,7 @@ class PuzzleService:
         # one: different tabs, no shared rows, no reason to queue behind it.
         async with rollup_lock(("evidence", hunt.id)):
             # Lazy-create the tab + native Table. ensure_evidence_table pins the tab to
-            # index 1 (after Unassigned Feeders), writes the header and wraps it in a
+            # index 1 (after Meta Matching), writes the header and wraps it in a
             # Table, and returns the table id to persist on the hunt.
             dirty = False
             if hunt.evidence_sheet_page_id is None:
@@ -5013,9 +5014,11 @@ class PuzzleService:
             logger.exception("refresh_target_for_puzzle: failed for puzzle %s", target_puzzle_id)
 
     OLD_UNASSIGNED_TITLE = "Unassigned Feeders (old)"
+    UNASSIGNED_TITLE = "Unassigned Feeders"
 
     async def _cutover_read_old_notes(self, gsheet_cog, old_page_id):
-        """Step 1: {puzzle_id: note} from the old tab's A:E. Best effort."""
+        """Step 1: {puzzle_id: note} from the old tab's A:E, or None if the read
+        failed (the cut-over then stays pending and retries on the next refresh)."""
         try:
             from bot.core import matching
             ss = gsheet_cog.get_spreadsheet_id()
@@ -5027,20 +5030,22 @@ class PuzzleService:
             return matching.old_tab_notes(resp.get("values"))
         except Exception:
             logger.exception("matching cut-over: could not read the old tab's notes")
-            return {}
+            return None
 
     async def _cutover_rename_old_tab(self, gsheet_cog, old_page_id):
-        """Step 2: retitle the old tab so nobody mistakes it for the live one."""
+        """Final step: retitle the old tab so nobody mistakes it for the live one.
+        It is also the marker that the cut-over is done, so it goes LAST."""
         try:
             await gsheet_cog.batch_update({"requests": [
                 gsheet_cog._sheet_props_request(old_page_id, "title", self.OLD_UNASSIGNED_TITLE)]})
         except Exception:
             logger.exception("matching cut-over: could not rename the old tab")
 
-    async def _cutover_write_notes(self, gsheet_cog, hunt, notes):
-        """Step 3: copy each note to column F of its puzzle's first Feeders row."""
+    async def _cutover_write_notes(self, gsheet_cog, hunt, notes) -> bool:
+        """Copy each note to column F of its puzzle's first Feeders row.
+        Returns False on failure (the cut-over then retries on the next refresh)."""
         if not notes:
-            return
+            return True
         try:
             from bot.core import matching
             ss = gsheet_cog.get_spreadsheet_id()
@@ -5049,7 +5054,7 @@ class PuzzleService:
                          if sh["properties"]["sheetId"] == hunt.matching_sheet_page_id)
             table = select_table(sheet.get("tables"), MATCHING_FEEDERS_TABLE_NAME)
             if table is None:
-                return
+                return False
             rng = table["range"]
             start, end = rng.get("startRowIndex", 0), rng["endRowIndex"]
             safe = sheet["properties"]["title"].replace("'", "''")
@@ -5065,17 +5070,24 @@ class PuzzleService:
             }} for pid, note in sorted(notes.items()) if pid in first]
             if requests:
                 await gsheet_cog.batch_update({"requests": requests})
+            return True
         except Exception:
             logger.exception("matching cut-over: could not copy the old notes")
+            return False
 
     async def refresh_matching_tab(self, hunt):
         """Reconcile the Meta Matching tab: Feeders table, then Metas table.
 
         Creates the tab and both Tables lazily; the page id is stored
-        only together with the table ids, so a half-made tab is retried cleanly
-        (_ensure_bot_tab adopts the unclaimed leftover by name). On the refresh
-        that creates the tab for a hunt that still has the old Unassigned Feeders
-        tab, that tab is retitled "(old)" and its Notes are copied across once.
+        only together with the table ids. If the tab already holds Tables named
+        MatchingMetas/MatchingFeeders (a creation batch whose ids were lost), their
+        ids are adopted instead of re-adding them.
+
+        Cut-over from the old tab is pending while the hunt has an old
+        Unassigned Feeders page that is still titled "Unassigned Feeders". Order:
+        read old notes, create/adopt the new tab, reconcile Feeders, copy notes,
+        rename the old tab LAST. A failure before the rename leaves the old title in
+        place, so the next refresh retries the whole cut-over.
         """
         from bot.core import matching
 
@@ -5088,18 +5100,49 @@ class PuzzleService:
         # Deadlock-safe: every caller is lock-free and nothing inside takes
         # another lock.
         async with rollup_lock(("matching", hunt.id)):
-            old_page_id = getattr(hunt, "unassigned_sheet_page_id", None)
-            cutover = hunt.matching_sheet_page_id is None and bool(old_page_id)
-            notes: dict[int, str] = {}
-            if cutover:
-                notes = await self._cutover_read_old_notes(gsheet_cog, old_page_id)
-                await self._cutover_rename_old_tab(gsheet_cog, old_page_id)
+            # The caller's object may be stale (an awaited command, or a background
+            # run that created the tab meanwhile): trust the DB for the three ids.
+            fresh = HuntJsonDb.get_by_attr(id=hunt.id)
+            if fresh is not None:
+                hunt.matching_sheet_page_id = fresh.matching_sheet_page_id
+                hunt.matching_metas_table_id = fresh.matching_metas_table_id
+                hunt.matching_feeders_table_id = fresh.matching_feeders_table_id
 
-            if hunt.matching_metas_table_id is None or hunt.matching_feeders_table_id is None:
+            ss = gsheet_cog.get_spreadsheet_id()
+            old_page_id = getattr(hunt, "unassigned_sheet_page_id", None)
+            needs_create = (hunt.matching_metas_table_id is None
+                            or hunt.matching_feeders_table_id is None)
+            snapshot: list = []
+            if old_page_id or needs_create:
+                snapshot = (await gsheet_cog.sheet_list(ss))["sheets"]
+
+            cutover = False
+            notes: dict[int, str] = {}
+            if old_page_id:
+                old_sheet = next((sh for sh in snapshot
+                                  if sh.get("properties", {}).get("sheetId") == old_page_id), None)
+                cutover = (old_sheet is not None
+                           and old_sheet["properties"].get("title") == self.UNASSIGNED_TITLE)
+            if cutover:
+                read = await self._cutover_read_old_notes(gsheet_cog, old_page_id)
+                if read is None:
+                    cutover = False  # still pending: retried on the next refresh
+                else:
+                    notes = read
+
+            if needs_create:
                 page_id = hunt.matching_sheet_page_id
                 if page_id is None:
                     page_id = await self._ensure_bot_tab(hunt, gsheet_cog, "Meta Matching")
-                metas_id, feeders_id = await gsheet_cog.ensure_matching_tab(page_id)
+                adopted = None
+                tab = next((sh for sh in snapshot
+                            if sh.get("properties", {}).get("sheetId") == page_id), None)
+                if tab is not None:
+                    metas_t = select_table(tab.get("tables"), MATCHING_METAS_TABLE_NAME)
+                    feeders_t = select_table(tab.get("tables"), MATCHING_FEEDERS_TABLE_NAME)
+                    if metas_t is not None and feeders_t is not None:
+                        adopted = (metas_t["tableId"], feeders_t["tableId"])
+                metas_id, feeders_id = adopted or await gsheet_cog.ensure_matching_tab(page_id)
                 hunt.matching_sheet_page_id = page_id
                 hunt.matching_metas_table_id = metas_id
                 hunt.matching_feeders_table_id = feeders_id
@@ -5111,7 +5154,7 @@ class PuzzleService:
 
             # One snapshot, taken after the tab exists: changing the lower
             # table never moves the upper one, so it stays valid for both.
-            snapshot = (await gsheet_cog.sheet_list(gsheet_cog.get_spreadsheet_id()))["sheets"]
+            snapshot = (await gsheet_cog.sheet_list(ss))["sheets"]
 
             await gsheet_cog.reconcile_table(
                 page_id=hunt.matching_sheet_page_id,
@@ -5120,8 +5163,8 @@ class PuzzleService:
                 table_name=MATCHING_FEEDERS_TABLE_NAME,
                 whole_rows=True, sheet_snapshot=snapshot,
             )
-            if cutover:
-                await self._cutover_write_notes(gsheet_cog, hunt, notes)
+            if cutover and await self._cutover_write_notes(gsheet_cog, hunt, notes):
+                await self._cutover_rename_old_tab(gsheet_cog, old_page_id)
             await gsheet_cog.reconcile_table(
                 page_id=hunt.matching_sheet_page_id,
                 desired_rows=matching.metas_rows(groups, puzzles, link_for),

@@ -162,11 +162,11 @@ async def test_feeds_nothing_forms():
     await _run(cog.feeds_nothing.callback(cog, ctx, answer="GREY WHALE"))
     cog.service.set_feeds_nothing.assert_awaited_with(p, 10, True, guild="GUILD")
     assert _last(ctx) == (":white_check_mark: `GREY WHALE` feeds nothing, "
-                          "so it's out of Unassigned Feeders.")
+                          "so it's out of the Meta Matching tab's unassigned list.")
     await _run(cog.feeds_nothing.callback(cog, ctx))
     cog.service.set_feeds_nothing.assert_awaited_with(p, None, True, guild="GUILD")
     assert _last(ctx) == (":white_check_mark: This puzzle feeds nothing, so it and its "
-                          "answers are out of Unassigned Feeders.")
+                          "answers are out of the Meta Matching tab's unassigned list.")
     assert cog.service.refresh_matching_tab_safe.await_count == 2
 
 
@@ -175,10 +175,10 @@ async def test_feeds_something_forms():
     cog, p, g, ctx = _setup("GREY WHALE")
     await _run(cog.feeds_something.callback(cog, ctx, answer="GREY WHALE"))
     cog.service.set_feeds_nothing.assert_awaited_with(p, 10, False, guild="GUILD")
-    assert _last(ctx) == ":white_check_mark: `GREY WHALE` is back in Unassigned Feeders."
+    assert _last(ctx) == ":white_check_mark: `GREY WHALE` is back in the Meta Matching tab's unassigned list."
     await _run(cog.feeds_something.callback(cog, ctx))
     cog.service.set_feeds_nothing.assert_awaited_with(p, None, False, guild="GUILD")
-    assert _last(ctx) == ":white_check_mark: This puzzle is back in Unassigned Feeders."
+    assert _last(ctx) == ":white_check_mark: This puzzle is back in the Meta Matching tab's unassigned list."
     assert cog.service.refresh_matching_tab_safe.await_count == 2
 
 
@@ -188,7 +188,7 @@ async def test_feeds_something_forms():
 async def test_metapuzzle_refused(cmd, answer):
     cog, p, g, ctx = _setup("GREY WHALE", is_target=True)
     await _run(getattr(cog, cmd).callback(cog, ctx, answer=answer))
-    assert _last(ctx) == (":x: Metapuzzles never appear in Unassigned Feeders, "
+    assert _last(ctx) == (":x: Metapuzzles never appear in the Meta Matching tab's unassigned list, "
                           "so this doesn't apply to them.")
     cog.service.set_feeds_nothing.assert_not_awaited()
 

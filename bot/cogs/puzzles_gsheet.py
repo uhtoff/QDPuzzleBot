@@ -1503,9 +1503,9 @@ class GoogleSheets(commands.Cog):
     EVIDENCE_HEADER = ["id", "Source Puzzle", "Note", "Target Puzzle", "Logged At"]
 
     async def ensure_evidence_table(self, page_id, spreadsheet_id: str | None = None):
-        """Prepare the Evidence tab: pin it just after Unassigned Feeders, clear any
+        """Prepare the Evidence tab: pin it just after Meta Matching, clear any
         old flat aggregate_to_tab render, write the header, and wrap it in a native
-        Table (hidden id key column). 
+        Table (hidden id key column).
 
         A hunt-level tab: `spreadsheet_id` None -> the hunt's live spreadsheet
         (the context-var id set by _gsheet_cog). Returns the native Table's id (or the page id as a harmless sentinel if the Table API is
@@ -1518,7 +1518,7 @@ class GoogleSheets(commands.Cog):
             raise RuntimeError(f"ensure_evidence_table: no tab with page id {page_id}")
         safe_name = tab_name.replace("'", "''")
 
-        # Pin the Evidence tab to index 1 — immediately after Unassigned Feeders (0).
+        # Pin the Evidence tab to index 1 — immediately after Meta Matching (0).
         # It is created with create_blank_tab, which sets no index, so Sheets appends
         # it at the END — move it. Best effort: tab order is cosmetic.
         try:
@@ -1528,7 +1528,7 @@ class GoogleSheets(commands.Cog):
                 on_retry=self._notify_retry,
             )
         except Exception:
-            logger.exception("ensure_evidence_table: could not move tab after Unassigned Feeders")
+            logger.exception("ensure_evidence_table: could not move tab after Meta Matching")
 
         # One-time migration: wipe the old flat aggregate_to_tab render (header at A5
         # + rows) so the native Table anchored at A1 starts clean and no stale rows
@@ -1636,9 +1636,6 @@ class GoogleSheets(commands.Cog):
 
         requests = [
             self._sheet_props_request(page_id, "index", 0),
-            cells(0, 1, [text("Answers still needed:"), formula(self.MATCHING_NEEDED_FORMULA),
-                         text("Unassigned:"), formula(self.MATCHING_UNASSIGNED_FORMULA),
-                         {}, formula(self.MATCHING_WARNING_FORMULA)]),
             cells(1, 1, [text(self.MATCHING_FILTER_TIP)]),
             cells(self.MATCHING_METAS_ROW, 0, [text(h) for h in self.MATCHING_METAS_HEADER]),
             cells(self.MATCHING_FEEDERS_ROW, 0, [text(h) for h in self.MATCHING_FEEDERS_HEADER]),
@@ -1646,6 +1643,11 @@ class GoogleSheets(commands.Cog):
                   self.MATCHING_METAS_ROW, (3, 4, 6)),
             table(MATCHING_FEEDERS_TABLE_NAME, self.MATCHING_FEEDERS_HEADER,
                   self.MATCHING_FEEDERS_ROW, (3,)),
+            # Formulas reference the Tables by name, so they go AFTER both addTable
+            # requests (the batch applies in order).
+            cells(0, 1, [text("Answers still needed:"), formula(self.MATCHING_NEEDED_FORMULA),
+                         text("Unassigned:"), formula(self.MATCHING_UNASSIGNED_FORMULA),
+                         {}, formula(self.MATCHING_WARNING_FORMULA)]),
             {"updateDimensionProperties": {
                 "range": {"sheetId": page_id, "dimension": "COLUMNS",
                           "startIndex": 0, "endIndex": 1},
@@ -1679,7 +1681,7 @@ class GoogleSheets(commands.Cog):
         Columns: A key (hidden), B Source, C Type, D Content. The table range
         starts at header_row and initially spans the header only; appendCells
         grows it over the body. Returns the native tableId (or page_id sentinel
-        if the Table API is unavailable, matching ensure_unassigned_table).
+        if the Table API is unavailable, matching ensure_matching_tab).
 
         The header NAMES are written into the header-row cells (A-D) in the SAME
         batch, BEFORE the addTable, so the Table anchors to exactly these four
@@ -1915,7 +1917,8 @@ class GoogleSheets(commands.Cog):
                     "range": {"sheetId": page_id, "dimension": "ROWS",
                               "startIndex": next_row,
                               "endIndex": next_row + len(plan.appends)},
-                    "inheritFromBefore": True}})
+                    # Never inherit from the header row (an empty Table).
+                    "inheritFromBefore": next_row > header_row + 1}})
         elif table_id is not None:
             # Deletes, bottom-up so each index is still valid when it runs: remove
             # the row across the Table's FULL width (solver columns go with it) and
