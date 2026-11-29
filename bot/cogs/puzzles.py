@@ -1124,7 +1124,7 @@ class Puzzles(commands.Cog):
             if not await self._confirm_channel_suffix(ctx, clash, "created"):
                 return
             mode = "suffix"
-        asyncio.create_task(self.service.refresh_unassigned_safe(hunt))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(hunt))
 
     # --- legacy create twins removed (Phase 5 strangle) ---
 
@@ -1170,23 +1170,23 @@ class Puzzles(commands.Cog):
                     + ", ".join(str(f) for f in failed))
         await ctx.send(msg)
 
-    @commands.hybrid_command(name="rebuild_unassigned", description="Rebuild the Unassigned Feeders tab (organiser only)")
+    @commands.hybrid_command(name="rebuild_matching", aliases=["rebuild_unassigned"], description="Rebuild the Unassigned Feeders tab (organiser only)")
     @is_organiser()
-    async def rebuild_unassigned(self, ctx, *, show_round: bool = False):
+    async def rebuild_matching(self, ctx, *, show_round: bool = False):
         """*Reconcile the hunt's "Unassigned Feeders" sheet tab with current data.*
 
-        Usage: `!rebuild_unassigned [show_round]`
-        Example: `!rebuild_unassigned true`
+        Usage: `!rebuild_matching [show_round]`
+        Example: `!rebuild_matching true`
         Pass a truthy value (e.g. `true`) to include the round column. Organisers/admins only."""
         hunt = self.get_hunt(ctx)
         if hunt is None:
             await ctx.send(":x: I can't tell which hunt this is — run this in a hunt channel.")
             return
         try:
-            await self.service.refresh_unassigned(hunt, show_round=show_round)
+            await self.service.refresh_matching_tab(hunt, show_round=show_round)
             await ctx.send(":white_check_mark: Unassigned Feeders tab reconciled.")
         except Exception as exc:
-            logger.exception("rebuild_unassigned failed for hunt %s", hunt.id if hunt else "?")
+            logger.exception("rebuild_matching failed for hunt %s", hunt.id if hunt else "?")
             await ctx.send(f":warning: Failed to reconcile unassigned tab: `{type(exc).__name__}: {exc}`")
 
     @staticmethod
@@ -2370,7 +2370,7 @@ class Puzzles(commands.Cog):
             # One write per spreadsheet; never raises.
             await self.service.refresh_header_links(hunt, touched, reload=True)
         if hunt is not None:
-            asyncio.create_task(self.service.refresh_unassigned_safe(hunt))
+            asyncio.create_task(self.service.refresh_matching_tab_safe(hunt))
 
         msg = f":white_check_mark: Synced {updated} puzzle(s) to {target_group.name}"
         if errors:
@@ -2406,7 +2406,7 @@ class Puzzles(commands.Cog):
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=False)
         before = self._feeding_counts_for(ctx, target_group)
         await self.service.tag_with_edge(puzzle, target_group, "feeds")
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle now feeds {target_group.name}. Meta sheets are being updated."
             + self._overfill_line(ctx, target_group, before))
@@ -2440,7 +2440,7 @@ class Puzzles(commands.Cog):
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=True)
         before = self._feeding_counts_for(ctx, target_group)
         await self.service.tag_edge_only(puzzle, target_group, "feeds", self.get_guild(ctx))
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated."
             + self._overfill_line(ctx, target_group, before))
@@ -2476,7 +2476,7 @@ class Puzzles(commands.Cog):
         if answer.strip():
             return await self._unplace_answer_cmd(ctx, puzzle, target_group, answer)
         await self.service.untag_from(puzzle, target_group)
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle has been removed from {target_group.name}.")
 
@@ -2530,7 +2530,7 @@ class Puzzles(commands.Cog):
                 await ctx.send(f":x: {group.name} has no metapuzzle, "
                                "so an answer can't feed it.")
             return
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if warning is not None:
             await self._warn_stale_sheets(ctx, warning)
         word = "only " if only else ""
@@ -2550,7 +2550,7 @@ class Puzzles(commands.Cog):
         except ValueError:
             await ctx.send(f":x: `{row.answer}` isn't assigned to {group.name}.")
             return
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if warning is not None:
             await self._warn_stale_sheets(ctx, warning)
         await ctx.send(f":white_check_mark: `{row.answer}` no longer feeds {group.name}.")
@@ -2581,7 +2581,7 @@ class Puzzles(commands.Cog):
             await ctx.send(":x: Metapuzzles never appear in Unassigned Feeders, "
                            "so this doesn't apply to them.")
             return
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if warning is not None:
             await self._warn_stale_sheets(ctx, warning)
         if on:
@@ -2647,7 +2647,7 @@ class Puzzles(commands.Cog):
         if not target_group:
             return
         await self.service.tag_with_edge(puzzle, target_group, "informs")
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle now informs {target_group.name}. Meta sheets are being updated.")
 
@@ -2674,7 +2674,7 @@ class Puzzles(commands.Cog):
         if not target_group:
             return
         await self.service.tag_edge_only(puzzle, target_group, "informs", guild=None)
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated.")
 
@@ -2701,7 +2701,7 @@ class Puzzles(commands.Cog):
         if not target_group:
             return
         await self.service.tag_with_edge(puzzle, target_group, "none")
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle is now in {target_group.name}.")
 
@@ -2728,7 +2728,7 @@ class Puzzles(commands.Cog):
         if not target_group:
             return
         await self.service.tag_edge_only(puzzle, target_group, "none", guild=None)
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}.")
 
@@ -2996,7 +2996,7 @@ class Puzzles(commands.Cog):
     def _schedule_unassigned_refresh(self, ctx):
         """Fire-and-forget refresh of the Unassigned view after a convert /
         make-target write changed answer placements (web routes do the same)."""
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
 
     async def _promote_plain_group(self, ctx, tag_group, new_type):
         """Bang twin of the web change_group_type route for a plain Group:
@@ -4758,7 +4758,7 @@ class Puzzles(commands.Cog):
         answer just added rather than the whole list)."""
         # Any answer write can change Unassigned Feeders membership; schedule
         # exactly one refresh per write (the solved branch skips its own).
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if puzzle.solved and not was_solved:
             await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning, refresh=False)
             return
@@ -4833,7 +4833,7 @@ class Puzzles(commands.Cog):
         else:
             await ctx.send(":white_check_mark: Sheets all tidied away.")
         if refresh:
-            asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+            asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
 
     async def _partial_impl(self, ctx, *args):
         solution = self._normalize_solution(args)
@@ -5255,7 +5255,7 @@ class Puzzles(commands.Cog):
         except SheetRefreshError as exc:
             sheet_warning = exc
 
-        asyncio.create_task(self.service.refresh_unassigned_safe(hunt))
+        asyncio.create_task(self.service.refresh_matching_tab_safe(hunt))
         await self.move_to_bottom(ctx)
         await self.info(ctx, update=True)
         if sheet_warning:

@@ -12,7 +12,7 @@ from tests.conftest import make_hunt, make_puzzle
 def _cog():
     cog = Puzzles(MagicMock())
     cog.check_available_space = AsyncMock(return_value=True)
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     return cog
 
 

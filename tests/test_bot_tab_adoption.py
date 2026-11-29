@@ -2,7 +2,7 @@
 
 `refresh_evidence` had no fallback at all: when a tab named "Evidence" already
 existed, `create_blank_tab` 400s on the duplicate name and the refresh wedged
-permanently. `refresh_unassigned` had the opposite bug — a fallback that adopted
+permanently. `refresh_matching_tab` had the opposite bug — a fallback that adopted
 ANY tab carrying the name, including a puzzle's.
 
 Copying the sibling's fallback into `refresh_evidence` (what the review's stated
@@ -164,7 +164,7 @@ async def test_unassigned_adopts_a_tab_no_puzzle_claims():
         pdb.get_by_attr.return_value = None
         pdb.get_unassigned.return_value = []
         sdb.get_by_page_id.return_value = None
-        await svc.refresh_unassigned(hunt)
+        await svc.refresh_matching_tab(hunt)
 
     assert hunt.unassigned_sheet_page_id == _EXISTING_PAGE
     gsheet.get_unique_tab_name.assert_not_awaited()
@@ -184,7 +184,7 @@ async def test_unassigned_never_writes_into_a_puzzles_tab():
         pdb.get_by_attr.return_value = _owner(_EXISTING_PAGE)
         pdb.get_unassigned.return_value = []
         sdb.get_by_page_id.return_value = None
-        await svc.refresh_unassigned(hunt)
+        await svc.refresh_matching_tab(hunt)
 
     assert hunt.unassigned_sheet_page_id == _FRESH_PAGE
     gsheet.create_blank_tab.assert_awaited_with("SHEET_ID", "Unassigned Feeders (2)")

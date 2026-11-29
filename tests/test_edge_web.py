@@ -29,7 +29,7 @@ from tests.conftest import (make_hunt_ctx, make_puzzle, make_round, make_web_app
 _ASYNC_SERVICE_METHODS = [
     "tag_with_edge", "tag_edge_only", "untag_from",
     "create_tag_group", "convert_to_type", "convert_to_meta",
-    "convert_to_puzzle", "refresh_unassigned_safe", "set_source_mode",
+    "convert_to_puzzle", "refresh_matching_tab_safe", "set_source_mode",
 ]
 
 

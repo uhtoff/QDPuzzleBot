@@ -23,7 +23,7 @@ class TestRefreshUnassigned:
         bot = MagicMock()
         bot.get_cog.return_value = None
         svc = PuzzleService(bot)
-        await svc.refresh_unassigned(make_hunt(unassigned_sheet_page_id=None, unassigned_table_id=None))   # must not raise
+        await svc.refresh_matching_tab(make_hunt(unassigned_sheet_page_id=None, unassigned_table_id=None))   # must not raise
 
     @patch("bot.core.puzzle_service.HuntJsonDb")
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
@@ -37,7 +37,7 @@ class TestRefreshUnassigned:
         gsheet.reconcile_table = AsyncMock()
         bot = MagicMock(); bot.get_cog.return_value = gsheet
         svc = PuzzleService(bot)
-        await svc.refresh_unassigned(hunt)
+        await svc.refresh_matching_tab(hunt)
         assert hunt.unassigned_sheet_page_id == 42
         assert hunt.unassigned_table_id == 7
         HuntDb.commit.assert_called_once_with(hunt)
@@ -56,7 +56,7 @@ class TestRefreshUnassigned:
         gsheet.reconcile_table = AsyncMock()
         bot = MagicMock(); bot.get_cog.return_value = gsheet
         svc = PuzzleService(bot)
-        await svc.refresh_unassigned(hunt)
+        await svc.refresh_matching_tab(hunt)
         # The full desired set is handed to reconcile_table (which does the single
         # diff against the live sheet): rows carry uppercased answer + length,
         # blank for unsolved. Length col is flagged numeric.
@@ -81,5 +81,5 @@ class TestRefreshUnassigned:
         gsheet.reconcile_table = AsyncMock()
         bot = MagicMock(); bot.get_cog.return_value = gsheet
         svc = PuzzleService(bot)
-        await svc.refresh_unassigned(hunt)
+        await svc.refresh_matching_tab(hunt)
         assert gsheet.reconcile_table.call_args.kwargs["desired_rows"] == []

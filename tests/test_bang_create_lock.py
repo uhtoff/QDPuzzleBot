@@ -80,7 +80,7 @@ def _seed_environment(cog, ctx, hunt):
 def _make_cog():
     cog = Puzzles(MagicMock())
     cog.check_available_space = AsyncMock(return_value=True)
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     cog.service.refresh_target = AsyncMock()
     # The auto-extract-on-overflow probe walks real Discord categories; it is not
     # part of the check-then-create window under test.

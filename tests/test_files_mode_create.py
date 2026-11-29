@@ -439,7 +439,7 @@ def web():
     cog.service.create_puzzle = AsyncMock()
     cog.service.create_mini = AsyncMock()
     cog.service.create_tag_group = AsyncMock()
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     cog.web_refresh_info = AsyncMock()
     app = make_web_app("actions", cog=cog)
     ctx = make_hunt_ctx()

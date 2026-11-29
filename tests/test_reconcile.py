@@ -26,7 +26,7 @@ def _stub_unassigned_refresh():
     tests here exercise other steps against a MagicMock sheets cog, where the
     real rebuild would fail or create a tab; stub it file-wide. The tests that
     cover the rebuild patch the instance on top of this."""
-    with patch.object(PuzzleService, "refresh_unassigned", new=AsyncMock()):
+    with patch.object(PuzzleService, "refresh_matching_tab", new=AsyncMock()):
         yield
 
 
@@ -926,7 +926,7 @@ def _run_reconcile_unassigned(apply, unassigned_side_effect=None):
          patch.object(svc, "_reconcile_tabs", new=AsyncMock(return_value=[])), \
          patch.object(svc, "refresh_targets", new=AsyncMock(side_effect=targets)), \
          patch.object(svc, "refresh_header_links", new=AsyncMock(side_effect=links)), \
-         patch.object(svc, "refresh_unassigned", new=AsyncMock(side_effect=unassigned)):
+         patch.object(svc, "refresh_matching_tab", new=AsyncMock(side_effect=unassigned)):
         report = asyncio.run(svc.reconcile(_guild_with(), _hunt(), apply=apply))
     return report, order
 

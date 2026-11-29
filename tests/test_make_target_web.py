@@ -18,7 +18,7 @@ async def _noop_lock(_ids):
 def web():
     cog = MagicMock()
     cog.service.make_group_target = AsyncMock(return_value=(make_round(id=5), "kept 2 as feeds", None))
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     app = make_web_app("actions", cog=cog)
 
     ctx = make_hunt_ctx()

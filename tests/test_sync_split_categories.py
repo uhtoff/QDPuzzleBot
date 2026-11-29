@@ -27,7 +27,7 @@ def _make_sync_ctx(primary_category, extra_categories=()):
     cog.get_channel_type = lambda ctx: "Metapuzzle"
     cog.get_hunt = lambda ctx: None
     cog.service.tag_edge_only = AsyncMock()
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     cog.service.refresh_header_links = AsyncMock()
 
     ctx = make_ctx()

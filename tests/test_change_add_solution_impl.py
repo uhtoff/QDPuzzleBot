@@ -16,7 +16,7 @@ from tests.conftest import make_cog, make_ctx, make_puzzle
 def _wire_for_embed(cog):
     cog.get_guild = lambda ctx: MagicMock()
     cog.get_guild_data = lambda ctx: MagicMock(discord_bot_emoji=":x:")
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     cog.info = AsyncMock()
     cog._warn_stale_sheets = AsyncMock()
     return cog

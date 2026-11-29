@@ -969,9 +969,9 @@ class PuzzleService:
                     report.add_failure(f"minimeta roll-up ({minimeta.name})", error)
             # The hunt-wide Unassigned Feeders tab. Awaited (not the _safe
             # fire-and-forget) so a failure lands in the report; this is also
-            # the dashboard's only route to the !rebuild_unassigned rebuild.
+            # the dashboard's only route to the !rebuild_matching rebuild.
             try:
-                await self.refresh_unassigned(hunt)
+                await self.refresh_matching_tab(hunt)
             except Exception as error:  # noqa: BLE001
                 logger.exception("reconcile: Unassigned Feeders refresh failed")
                 report.add_failure("Unassigned Feeders tab", error)
@@ -3005,7 +3005,7 @@ class PuzzleService:
         # minis -- they are never on the tab, and the parent's own refresh runs
         # after they are gone, so one refresh covers the whole teardown.
         if puzzle.parent_puzzle_id is None:
-            asyncio.create_task(self.refresh_unassigned_safe(hunt))
+            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         failed = await self.refresh_targets(hunt, target_groups)
         channel = guild.get_channel(puzzle.channel_id) \
             if guild is not None and puzzle.channel_id else None
@@ -3231,7 +3231,7 @@ class PuzzleService:
         # deleted members must leave the tab. Only after the group row is gone:
         # the members' tags rows cascade off it, so an earlier refresh would
         # reconcile against the old membership.
-        asyncio.create_task(self.refresh_unassigned_safe(hunt))
+        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return failed_channels
 
     async def _relocate_kept_puzzle(self, guild, hunt, tag_group, puzzle, channel,
@@ -3947,7 +3947,7 @@ class PuzzleService:
         # refreshed. Scheduled straight after the commit so a sheet failure below
         # cannot skip it. Minis are never on the tab.
         if puzzle.parent_puzzle_id is None:
-            asyncio.create_task(self.refresh_unassigned_safe(hunt))
+            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
@@ -4704,7 +4704,7 @@ class PuzzleService:
         if gsheet_cog is None:
             return
 
-        # Serialize per hunt PER TAB, exactly as refresh_unassigned does and for
+        # Serialize per hunt PER TAB, exactly as refresh_matching_tab does and for
         # the same reason (M22) -- reconcile_table's read-then-write means two
         # concurrent evidence refreshes lose one another's appended rows. The
         # ("evidence", hunt.id) key is deliberately distinct from the unassigned
@@ -4997,7 +4997,7 @@ class PuzzleService:
         except Exception:
             logger.exception("refresh_target_for_puzzle: failed for puzzle %s", target_puzzle_id)
 
-    async def refresh_unassigned(self, hunt, show_round=False):
+    async def refresh_matching_tab(self, hunt, show_round=False):
         """Incremental reconcile of the Unassigned Puzzles tab.
 
         Creates the tab and table lazily on first call. Appends new puzzles,
@@ -5021,7 +5021,7 @@ class PuzzleService:
         #
         # Deadlock-safe on the same grounds as refresh_meta: every caller is
         # lock-free (fire-and-forget create_task sites, plus the awaited
-        # !rebuild_unassigned, which holds no rollup lock), and nothing inside
+        # !rebuild_matching, which holds no rollup lock), and nothing inside
         # takes another lock.
         async with rollup_lock(("unassigned", hunt.id)):
             # Lazy-create tab + table
@@ -5058,20 +5058,20 @@ class PuzzleService:
                 table_name=UNASSIGNED_TABLE_NAME,
             )
 
-    async def refresh_unassigned_safe(self, hunt, show_round=False):
+    async def refresh_matching_tab_safe(self, hunt, show_round=False):
         """Fire-and-forget wrapper for the background reconcile.
 
         Never raises and logs any failure (with hunt id) to discord.log, so a
         broken background sync is visible there instead of surfacing only as a
         stray asyncio "Task exception was never retrieved" trace. Use this for
         every asyncio.create_task(...) trigger; the awaited !rebuild path calls
-        refresh_unassigned directly so it can report to the channel.
+        refresh_matching_tab directly so it can report to the channel.
         """
         try:
-            await self.refresh_unassigned(hunt, show_round=show_round)
+            await self.refresh_matching_tab(hunt, show_round=show_round)
         except Exception:
             logger.exception(
-                "background refresh_unassigned failed for hunt %s",
+                "background refresh_matching_tab failed for hunt %s",
                 getattr(hunt, "id", "?"),
             )
 

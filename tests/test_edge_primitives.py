@@ -50,7 +50,7 @@ def _service_mocks(cog, groups_by_id=None):
 
     cog.service.refresh_target = AsyncMock()
     cog.service.refresh_targets = AsyncMock(return_value=[])
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     cog.service.notifier = MagicMock()
     cog.service.notifier.board_changed = AsyncMock()
 

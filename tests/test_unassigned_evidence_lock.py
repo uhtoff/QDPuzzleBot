@@ -4,7 +4,7 @@ Both render through gsheet_cog.reconcile_table, which is read-then-write across
 three awaits (read the key column, compute next_row = max(existing)+1, then
 batch_update). Two interleaved refreshes of the same tab therefore compute the
 same next_row and the second append overwrites the first. Roughly 21 fire-and-
-forget create_task sites drive refresh_unassigned and 6 drive refresh_evidence,
+forget create_task sites drive refresh_matching_tab and 6 drive refresh_evidence,
 so the interleaving is routine rather than theoretical.
 
 The fix is rollup_lock keyed per hunt PER TAB — ("unassigned", hunt.id) and
@@ -91,7 +91,7 @@ async def test_concurrent_unassigned_refreshes_do_not_interleave():
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch.object(svc, "_gsheet_cog", return_value=gsheet):
         pdb.get_unassigned.return_value = []
-        await asyncio.gather(svc.refresh_unassigned(hunt), svc.refresh_unassigned(hunt))
+        await asyncio.gather(svc.refresh_matching_tab(hunt), svc.refresh_matching_tab(hunt))
 
     assert _no_interleave(order), order
 
@@ -128,7 +128,7 @@ async def test_unassigned_and_evidence_do_not_block_each_other():
          patch.object(svc, "_gsheet_cog", return_value=gsheet):
         pdb.get_unassigned.return_value = []
         edb.get_all.return_value = []
-        await asyncio.gather(svc.refresh_unassigned(hunt), svc.refresh_evidence(hunt))
+        await asyncio.gather(svc.refresh_matching_tab(hunt), svc.refresh_evidence(hunt))
 
     # Evidence starts AND finishes inside the unassigned run's critical section.
     assert order == ["U1-start", "E1-start", "E1-end", "U1-end"], order

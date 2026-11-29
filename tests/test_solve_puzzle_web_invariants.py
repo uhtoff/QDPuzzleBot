@@ -26,7 +26,7 @@ def web():
     cog.web_post_solved_embed = AsyncMock()
     cog.web_post_solution_update_embed = AsyncMock()
     cog.web_present_answer_write = AsyncMock()
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
 
     app = make_web_app("actions", cog=cog)
 

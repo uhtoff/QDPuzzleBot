@@ -16,7 +16,7 @@ def web():
     puzzle = make_puzzle(id=9, channel_id=100)
     cog.service.create_puzzle = AsyncMock(return_value=puzzle)
     cog.service.rename_puzzle = AsyncMock()
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     app = make_web_app("actions", cog=cog)
     ctx = make_hunt_ctx()
     patches = [

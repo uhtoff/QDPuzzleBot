@@ -21,7 +21,7 @@ def web():
     cog = MagicMock()
     for name in ("solve", "add_partial", "change_solution", "add_solution",
                  "set_expected_answers", "edit_answer", "remove_answer",
-                 "refresh_unassigned_safe"):
+                 "refresh_matching_tab_safe"):
         setattr(cog.service, name, AsyncMock())
     cog.web_present_answer_write = AsyncMock()
     cog.web_post_solved_embed = AsyncMock()

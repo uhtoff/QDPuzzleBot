@@ -17,7 +17,7 @@ def _wire(cog):
     cog.move_to_solved = AsyncMock()
     cog.move_to_bottom = AsyncMock()
     cog._warn_stale_sheets = AsyncMock()
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     return cog
 
 
@@ -566,7 +566,7 @@ class TestUnassignedRefreshOnDiscordWrites:
         cog = _wire(make_cog(puzzle=puzzle))
         cog.service.add_partial = AsyncMock()
         await cog.partial.callback(cog, make_ctx(), answer="kiwi")
-        assert cog.service.refresh_unassigned_safe.call_count == 1
+        assert cog.service.refresh_matching_tab_safe.call_count == 1
 
     @pytest.mark.asyncio
     async def test_partial_that_solves_still_schedules_exactly_once(self):
@@ -581,7 +581,7 @@ class TestUnassignedRefreshOnDiscordWrites:
 
         cog.service.add_partial = AsyncMock(side_effect=_partial)
         await cog.partial.callback(cog, make_ctx(), answer="kiwi")
-        assert cog.service.refresh_unassigned_safe.call_count == 1
+        assert cog.service.refresh_matching_tab_safe.call_count == 1
 
     @pytest.mark.asyncio
     async def test_unsolve_schedules_refresh(self):
@@ -589,7 +589,7 @@ class TestUnassignedRefreshOnDiscordWrites:
         cog = _wire(make_cog(puzzle=puzzle))
         cog.service.unsolve = AsyncMock()
         await cog.unsolve.callback(cog, make_ctx())
-        assert cog.service.refresh_unassigned_safe.call_count == 1
+        assert cog.service.refresh_matching_tab_safe.call_count == 1
 
 
 class TestInfoAnswersField:

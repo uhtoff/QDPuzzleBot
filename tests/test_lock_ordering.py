@@ -200,7 +200,7 @@ async def test_group_keyed_convert_route_holds_target_and_members():
 
     cog = MagicMock()
     cog.service.convert_tag_group_type = fake_convert
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     app = make_web_app("actions", cog=cog)
 
     rdb = MagicMock(); rdb.get_by_attr.return_value = tag_group
@@ -246,7 +246,7 @@ async def test_puzzle_keyed_convert_route_holds_target_and_members():
 
     cog = MagicMock()
     cog.service.convert_to_type = fake_convert
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
     app = make_web_app("actions", cog=cog)
 
     def puzzle_get(**kwargs):
@@ -304,7 +304,7 @@ async def test_bang_convert_holds_target_and_members():
     cog.info = AsyncMock()
     cog.service = MagicMock()
     cog.service.convert_to_type = fake_convert
-    cog.service.refresh_unassigned_safe = AsyncMock()
+    cog.service.refresh_matching_tab_safe = AsyncMock()
 
     pdb = MagicMock()
     pdb.get_by_attr.return_value = puzzle
