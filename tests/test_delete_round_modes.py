@@ -145,3 +145,30 @@ def test_bare_group_keep_text_says_only_its_chat_goes():
     assert Puzzles._delete_round_text(group, members, keep=True) == (
         "Delete group **Loose**? Its general chat channel is deleted; its 2 puzzles are kept "
         "and moved to another group they're in, or else the hunt's general category.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("members, target", [
+    ([], 0),                                                    # empty bare group
+    ([make_puzzle(id=3, name="C", tags=[7], is_target=True)], 3),   # only its meta
+], ids=["empty-group", "only-the-meta"])
+async def test_no_arg_with_nothing_to_keep_skips_the_choice(members, target):
+    """Keeping and deleting the puzzles are the same when the group holds no
+    puzzle but its own target: no three-button prompt, straight to the
+    destructive confirm, then a full delete."""
+    cog, ctx, group, _ = _setup(members=members, target=target,
+                                type_="Group" if not target else "Metapuzzle")
+    view_cls, made = _fake_choice_view("keep")
+    await _run(cog, ctx, members, view_cls=view_cls)
+    assert made == []
+    cog._confirm_destructive.assert_awaited_once()
+    assert cog.service.delete_round.await_args.kwargs["keep_puzzles"] is False
+
+
+@pytest.mark.asyncio
+async def test_no_arg_with_one_other_puzzle_still_asks():
+    members = _members()[:2]          # the meta + A
+    cog, ctx, group, _ = _setup(members=members)
+    view_cls, made = _fake_choice_view("cancel")
+    await _run(cog, ctx, members, view_cls=view_cls)
+    assert len(made) == 1

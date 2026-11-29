@@ -5598,6 +5598,10 @@ class Puzzles(commands.Cog):
         # window. The id set is re-read after confirming so it reflects the
         # state we lock.
         chosen = False
+        # Nothing but (at most) the group's own target: keeping and deleting the
+        # puzzles do the same thing, so skip the choice and just confirm.
+        if not mode and not any(p.id != tag_group.target_puzzle_id for p in members):
+            mode = "all"
         if not mode:
             view = ChoiceView(ctx.author.id, [
                 ("keep", "Keep the puzzles", discord.ButtonStyle.primary),
