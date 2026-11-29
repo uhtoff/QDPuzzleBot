@@ -442,13 +442,29 @@ async def test_make_target_cmd_swap_labels_fit_discord_limit():
     rdb, pdb = _dbs({7001: group}, {70: puzzle, 60: old})
     await _run(cog, ctx, rdb, pdb, view_cls=view_cls)
 
+    # Changed 2026-11-29: names are cut per name (puzzle 25, group 20, each
+    # ending "…" when cut), not just the whole label at Discord's 80.
     labels = [label for _, label, _ in made[0].choices]
     assert all(len(label) <= 80 for label in labels)
-    assert labels[0].startswith("Keep OOO") and labels[0].endswith("…")
-    assert labels[1].startswith("Remove OOO") and labels[1].endswith("…")
-    assert labels[2].startswith("Delete OOO") and labels[2].endswith("…")
-    assert labels[3] == "Cancel"
+    old_cut, group_cut = "O" * 24 + "…", "G" * 19 + "…"
+    assert labels == [f"Keep {old_cut} in {group_cut}", f"Remove {old_cut} from {group_cut}",
+                      f"Delete {old_cut}", "Cancel"]
     assert long_old in _sent(ctx)[0] and long_group in _sent(ctx)[0]
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_swap_labels_keep_names_at_the_cap_whole():
+    """A puzzle name of exactly 25 and a group name of exactly 20 are not cut;
+    one character more is."""
+    puzzle = make_puzzle(id=72, name="New", tags=[7001])
+    old = make_puzzle(id=60, name="P" * 25, tags=[7001], is_target=True)
+    group = _round(id=7001, name="G" * 21, type="Capstone", target_puzzle_id=60)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    view_cls, made = _fake_choice_view("cancel")
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {72: puzzle, 60: old})
+    await _run(cog, ctx, rdb, pdb, view_cls=view_cls)
+    assert made[0].choices[0][1] == f"Keep {'P' * 25} in {'G' * 19}…"
 
 
 @pytest.mark.asyncio

@@ -2887,6 +2887,18 @@ class Puzzles(commands.Cog):
     # Discord rejects a button label longer than this.
     _BUTTON_LABEL_MAX = 80
 
+    # Names inside a button label are cut to these lengths (the prompt text
+    # above the buttons keeps the full names).
+    _LABEL_PUZZLE_NAME_MAX = 25
+    _LABEL_GROUP_NAME_MAX = 20
+
+    @staticmethod
+    def _short_name(name, limit):
+        """*name* cut to *limit* characters, ending in an ellipsis when cut."""
+        if len(name) <= limit:
+            return name
+        return name[:limit - 1].rstrip() + "…"
+
     @classmethod
     def _button_label(cls, text):
         """*text* cut to Discord's button-label limit, ending in an ellipsis."""
@@ -3004,12 +3016,14 @@ class Puzzles(commands.Cog):
             old = PuzzleJsonDb.get_by_attr(id=chosen_old_id)
             if old is not None:
                 final_type = word_type or tag_group.type
+                old_short = self._short_name(old.name, self._LABEL_PUZZLE_NAME_MAX)
+                group_short = self._short_name(tag_group.name, self._LABEL_GROUP_NAME_MAX)
                 view = ChoiceView(ctx.author.id, [
-                    ("keep", self._button_label(f"Keep {old.name} in {tag_group.name}"),
+                    ("keep", self._button_label(f"Keep {old_short} in {group_short}"),
                      discord.ButtonStyle.primary),
-                    ("remove", self._button_label(f"Remove {old.name} from {tag_group.name}"),
+                    ("remove", self._button_label(f"Remove {old_short} from {group_short}"),
                      discord.ButtonStyle.danger),
-                    ("delete", self._button_label(f"Delete {old.name}"),
+                    ("delete", self._button_label(f"Delete {old_short}"),
                      discord.ButtonStyle.danger),
                     ("cancel", "Cancel", discord.ButtonStyle.secondary),
                 ])
@@ -3036,7 +3050,7 @@ class Puzzles(commands.Cog):
                     # The one irreversible choice: a second, explicit gate,
                     # still before any lock is taken.
                     confirm = ConfirmView(ctx.author.id, confirm_label=self._button_label(
-                        f"Delete {old.name}"))
+                        f"Delete {old_short}"))
                     confirm.message = await ctx.send(
                         f"This deletes {old.name}: its channel (and chat history), its sheet, "
                         "and its record. This can't be undone.", view=confirm)
