@@ -1369,9 +1369,11 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
           : ", or onto Unassigned Feeders to remove it from all groups. "}Use the ⋮ menu on a card to add it to an additional group, move it without dragging, or remove it from just one.
       </Text>
       <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+        {/* Its own scrollbar hidden: BoardHorizontalScrollbar below is the one
+            sideways bar (sticky to the window bottom); showing both stacked two
+            bars at the foot of the board. Wheel / trackpad scrolling still works. */}
         <ScrollArea
-          type="auto"
-          offsetScrollbars
+          type="never"
           viewportRef={boardViewportRef}
         >
           <Group align="flex-start" wrap="nowrap" gap="sm" pb="sm">
