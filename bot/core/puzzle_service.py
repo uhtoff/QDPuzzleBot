@@ -1584,9 +1584,12 @@ class PuzzleService:
         # flip (which excludes the target's self-edge) has run. Only for a
         # PRE-EXISTING group — never the promote-in-place branch above, which just
         # created the group around this puzzle (that would delete it immediately).
-        torn_down = already_grouped and new_type == "Group" and tag_group.target_puzzle_id == puzzle.id
-        if torn_down:
-            await self._teardown_group_target(guild, hunt, tag_group, puzzle)
+        # True only when the teardown DELETED `puzzle`; a kept-chat group demotes
+        # it to a member instead, and the puzzle lives on.
+        target_deleted = False
+        if already_grouped and new_type == "Group" and tag_group.target_puzzle_id == puzzle.id:
+            target_deleted = await self._teardown_group_target(
+                guild, hunt, tag_group, puzzle)
 
         # Set source_mode from defaults. Done last (after edges/teardown are
         # committed) because it ends in a sheet refresh that can raise
@@ -1598,10 +1601,12 @@ class PuzzleService:
         default_sm = TYPE_DEFAULTS[new_type]["default_source_mode"]
         await self.set_source_mode(hunt, tag_group, default_sm)
 
-        # Skip the glyph refresh when the target was just torn down: `puzzle` no
+        # Skip the glyph refresh when the target was just deleted: `puzzle` no
         # longer exists (its DB row was deleted) and its channel was repurposed
         # into the group's general chat, not renamed to a glyphed puzzle name.
-        if not torn_down:
+        # A demoted target still exists, so it is refreshed (the demote already
+        # did once; a duplicate refresh is harmless).
+        if not target_deleted:
             await self._refresh_channel_glyph(guild, hunt, puzzle)
             # The channel is a different KIND now, so its pinned welcome is stale:
             # wrong wording, and missing the group code + meta/capstone tagging
@@ -1747,11 +1752,22 @@ class PuzzleService:
         return summary
 
     async def _teardown_group_target(self, guild, hunt, tag_group, target):
-        """Convert a targeted group into a bare Group: delete the target meta's
+        """Convert a targeted group into a bare Group. Returns True when it
+        DELETED *target*, False when it demoted it.
+
+        If the group kept its own general chat (the target was adopted from a
+        member, so its channel is not the chat), the target is a real puzzle:
+        demote it to a plain 'none' member and keep its channel, sheet and
+        history (see _demote_group_target). Otherwise delete the target meta's
         sheet + DB record, clear the group's target, and repurpose the meta's
         channel into the group's general chat channel (rename + group welcome pin).
         The DB mutation is the durable part; Discord/Sheets steps are best-effort.
         """
+        if guild is not None and category_layout.group_chat_channel(
+                guild, tag_group, getattr(target, "channel_id", 0) or 0) is not None:
+            await self._demote_group_target(guild, hunt, tag_group, target)
+            return False
+
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             try:
@@ -1777,6 +1793,26 @@ class PuzzleService:
             if channel is not None:
                 await self.safe_rename(channel, clean_channel_name(tag_group.name))
                 await self.notifier.refresh_group_info(guild, hunt, tag_group)
+        return True
+
+    async def _demote_group_target(self, guild, hunt, tag_group, target):
+        """The kept-chat branch of _teardown_group_target: *target* becomes a
+        plain 'none' member of *tag_group* (a Group's default edge). Never
+        deletes or renames anything — this path rescues game state, so a real
+        puzzle must survive it. DB first, then Sheets/Discord."""
+        tag_group.target_puzzle_id = 0
+        TagGroupJsonDb.commit(tag_group)
+        # Add the member edge before dropping the self-edge, so the membership
+        # row is never absent in between.
+        PuzzleJsonDb.tag_puzzle_with_edge(target.id, tag_group.id, "none")
+        target.add_edge(tag_group.id, "none")
+        PuzzleJsonDb.delete_tag_edge(target.id, tag_group.id, "target")
+        target.remove_edge(tag_group.id, "target")
+        await self._clear_target_status(
+            guild, hunt, target,
+            [gid for gid in getattr(target, "tags", []) if gid != tag_group.id])
+        await self._demote_tab_if_promoted(hunt, target)
+        await self.notifier.refresh_group_info(guild, hunt, tag_group)
 
     async def collect_subtree_puzzles(self, root_group):
         """The puzzles a runaround (source_mode='subtree') rolls up: every puzzle
