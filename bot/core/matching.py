@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Mapping, Sequence
 
 from bot.core import placements as pl
+from bot.core.sheet_location import Link
 from bot.store.puzzle_data import PuzzleData
 from bot.store.tag_group_data import TagGroupData
 
@@ -111,3 +112,60 @@ def format_need(need: int | None, confirmed: bool) -> str:
         return ""
     text = f"{-need} over" if need < 0 else str(need)
     return text if confirmed else f"{text}?"
+
+
+def metas_rows(groups, puzzles, link_for) -> list[list]:
+    """Rows for the Meta Matching tab's Metas table, one per listed meta, by group id."""
+    target_of = {g.id: g.target_puzzle_id or 0 for g in groups}
+    by_id = {p.id: p for p in puzzles}
+    rows = []
+    for g in sorted(listed_metas(groups, puzzles), key=lambda g: g.id):
+        target = by_id.get(g.target_puzzle_id or 0)
+        url = link_for(target) if (link_for is not None and target is not None) else None
+        answer = target.solution.upper() if target is not None and target.solved and target.solution else ""
+        c = group_count(g, puzzles, target_of)
+        rows.append([
+            f"m:{g.id}", Link(g.name, url), answer, c.assigned, c.pending or "",
+            format_expected(c.expected, c.confirmed),
+            "" if c.need is None else c.need,
+        ])
+    return rows
+
+
+def assigned_to_text(puzzle, answer, name_of: Mapping[int, str], target_of) -> str:
+    """The "Assigned to" cell; blank means unassigned (see the stage 4 design)."""
+    eligible = _eligible(puzzle, target_of)
+    if answer is not None:
+        placed = pl.effective_placements(answer, eligible)
+        if placed:
+            return ", ".join(name_of.get(g, "") for g in placed)
+        return "Feeds nothing" if pl.answer_state(answer, eligible) == "excluded" else ""
+    if puzzle.expected_answers == 0:
+        return "No answer"
+    if puzzle.no_meta:
+        return "Feeds nothing"
+    return ", ".join(name_of.get(g, "") for g in eligible)
+
+
+def feeders_rows(groups, puzzles, link_for) -> list[list]:
+    """Rows for the Feeders table: one per answer, or a placeholder for an answerless puzzle."""
+    target_of = {g.id: g.target_puzzle_id or 0 for g in groups}
+    name_of = {g.id: g.name for g in groups}
+    rows = []
+    for p in sorted(puzzles, key=lambda p: p.id):
+        if not is_feeder(p):
+            continue
+        link = Link(p.name, link_for(p) if link_for is not None else None)
+        answers = sorted(p.answers or [], key=lambda a: a.position)
+        for a in answers:
+            text = a.answer.upper()
+            rows.append([
+                f"a:{p.id}:{a.id}", link, text, len(text.replace(" ", "")),
+                assigned_to_text(p, a, name_of, target_of),
+            ])
+        if not answers:
+            rows.append([
+                f"p:{p.id}", link, "✅" if p.expected_answers == 0 else "", "",
+                assigned_to_text(p, None, name_of, target_of),
+            ])
+    return rows
