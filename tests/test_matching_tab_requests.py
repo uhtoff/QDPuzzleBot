@@ -17,8 +17,19 @@ def _run():
                             if "addTable" in r else {} for r in reqs]}
 
     cog.batch_update = fake
+    typed = []
+
+    async def fake_name(page_id, spreadsheet_id=None):
+        return "Meta Matching"
+
+    async def fake_typed(spreadsheet_id, a1_range, values):
+        typed.append((a1_range, values, len(calls)))
+
+    cog.get_page_name_by_id = fake_name
+    cog._values_update_user_entered = fake_typed
     result = asyncio.run(cog.ensure_matching_tab(900))
     assert len(calls) == 1
+    _run.typed = typed
     return result, calls[0]["requests"]
 
 
@@ -61,22 +72,24 @@ def test_header_rows_written_before_tables():
     assert headers[6] == ["key", "Puzzle", "Answer", "Length", "Assigned to", "Notes"]
 
 
-def test_formulas_verbatim_as_formula_values():
+def test_row1_formulas_typed_after_the_tables_exist():
+    # USER_ENTERED values write, after the batch that creates the Tables: a
+    # batchUpdate formulaValue left Table references unresolved (#ERROR!, live).
     _, reqs = _run()
-    row0 = next(r["updateCells"] for r in reqs
-                if "updateCells" in r and r["updateCells"]["start"]["rowIndex"] == 0)
-    assert row0["start"]["columnIndex"] == 1
-    v = [c.get("userEnteredValue") for c in row0["rows"][0]["values"]]
-    assert v[0] == {"stringValue": "Answers still needed:"}
-    assert v[1] == {"formulaValue": '=IFERROR(SUMIF(MatchingMetas[Need],">0"),0)'}
-    assert v[2] == {"stringValue": "Unassigned:"}
-    assert v[3] == {"formulaValue":
-        '=IFERROR(COUNTIFS(MatchingFeeders[Puzzle],"<>",MatchingFeeders[Assigned to],""),0)'}
-    assert v[5] == {"formulaValue":
+    assert not any("updateCells" in r and r["updateCells"]["start"]["rowIndex"] == 0
+                   for r in reqs)
+    [(a1, values, batches_before)] = _run.typed
+    assert batches_before == 1
+    assert a1 == "'Meta Matching'!B1:G1"
+    assert values == [[
+        "Answers still needed:", '=IFERROR(SUMIF(MatchingMetas[Need],">0"),0)',
+        "Unassigned:",
+        '=IFERROR(COUNTIFS(MatchingFeeders[Puzzle],"<>",MatchingFeeders[Assigned to],""),0)',
+        "",
         '=IFERROR(LET(h, E1 - SUM(MAP(MatchingFeeders[Puzzle], MatchingFeeders[Assigned to], '
         'LAMBDA(p,a, SUBTOTAL(103,p)*(a="")))), '
-        'IF(h>0, "⚠ "&h&" unassigned hidden by a filter - reapply it", "")),"")'}
-    assert "OFFSET" not in v[5]["formulaValue"]
+        'IF(h>0, "⚠ "&h&" unassigned hidden by a filter - reapply it", "")),"")']]
+    assert "OFFSET" not in values[0][5]
 
 
 def test_conditional_rule_tab_pin_and_hidden_key_column():
@@ -97,10 +110,3 @@ def test_conditional_rule_tab_pin_and_hidden_key_column():
     assert hide["properties"] == {"hiddenByUser": True}
 
 
-def test_row_one_formulas_come_after_both_add_table_requests():
-    _, reqs = _run()
-    kinds = [next(iter(r)) for r in reqs]
-    last_table = max(i for i, k in enumerate(kinds) if k == "addTable")
-    row0 = next(i for i, r in enumerate(reqs)
-                if "updateCells" in r and r["updateCells"]["start"]["rowIndex"] == 0)
-    assert row0 > last_table

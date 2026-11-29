@@ -1481,6 +1481,17 @@ class GoogleSheets(commands.Cog):
         )
         return await execute_with_retry(req, on_retry=self._notify_retry)
 
+    async def _values_update_user_entered(self, spreadsheet_id, a1_range, values):
+        """Like _values_update but parsed as if typed (formulas, Table references).
+        Only for bot-authored constants -- never for solver- or puzzle-supplied text."""
+        req = get_sheet().values().update(
+            spreadsheetId=spreadsheet_id,
+            range=a1_range,
+            valueInputOption="USER_ENTERED",
+            body={"values": values},
+        )
+        return await execute_with_retry(req, on_retry=self._notify_retry)
+
     async def _values_clear(self, spreadsheet_id, a1_range):
         req = get_sheet().values().clear(
             spreadsheetId=spreadsheet_id,
@@ -1613,9 +1624,6 @@ class GoogleSheets(commands.Cog):
         def text(v):
             return {"userEnteredValue": {"stringValue": v}}
 
-        def formula(v):
-            return {"userEnteredValue": {"formulaValue": v}}
-
         def cells(row, start_col, values):
             return {"updateCells": {
                 "rows": [{"values": values}],
@@ -1643,11 +1651,6 @@ class GoogleSheets(commands.Cog):
                   self.MATCHING_METAS_ROW),
             table(MATCHING_FEEDERS_TABLE_NAME, self.MATCHING_FEEDERS_HEADER,
                   self.MATCHING_FEEDERS_ROW),
-            # Formulas reference the Tables by name, so they go AFTER both addTable
-            # requests (the batch applies in order).
-            cells(0, 1, [text("Answers still needed:"), formula(self.MATCHING_NEEDED_FORMULA),
-                         text("Unassigned:"), formula(self.MATCHING_UNASSIGNED_FORMULA),
-                         {}, formula(self.MATCHING_WARNING_FORMULA)]),
             {"updateDimensionProperties": {
                 "range": {"sheetId": page_id, "dimension": "COLUMNS",
                           "startIndex": 0, "endIndex": 1},
@@ -1670,6 +1673,17 @@ class GoogleSheets(commands.Cog):
         result = await self.batch_update({"requests": requests}, spreadsheet_id)
         table_ids = [r["addTable"]["table"]["tableId"]
                      for r in result["replies"] if "addTable" in r]
+        # Row 1 AFTER the Tables exist, and through the values API as USER_ENTERED
+        # (as if typed). A batchUpdate formulaValue does not resolve Table
+        # references like MatchingMetas[Need] -- it showed #ERROR! live
+        # (2026-11-29); the typed path is the one the spike verified.
+        tab_name = await self.get_page_name_by_id(page_id, spreadsheet_id)
+        if tab_name is not None:
+            await self._values_update_user_entered(
+                spreadsheet_id, f"'{tab_name.replace(chr(39), chr(39) * 2)}'!B1:G1",
+                [["Answers still needed:", self.MATCHING_NEEDED_FORMULA,
+                  "Unassigned:", self.MATCHING_UNASSIGNED_FORMULA,
+                  "", self.MATCHING_WARNING_FORMULA]])
         return table_ids[0], table_ids[1]
 
     # --- Task 6: contribution Table create --------------------------------
