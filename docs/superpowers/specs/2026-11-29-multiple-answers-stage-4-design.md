@@ -1,6 +1,6 @@
 # Multiple answers, stage 4 — Matching panel, Meta Matching tab, expected counts — design
 
-Date: 2026-11-29. Status: **draft for approval.**
+Date: 2026-11-29. Status: **approved by the user 2026-11-29** (decisions 1–12 and the calls listed below).
 
 Parent design: `2026-11-25-multiple-answers-design.md`. This document **supersedes** that
 document's sections "The Meta Matching tab", "Expected feeders" (in Placement rules), the
@@ -109,6 +109,11 @@ metas sliding up from the bottom (chosen; "love the phone view").
 8. Placing onto a meta that already has its **definite** expected count asks "are you sure?".
 9. Placement in the panel is as quick as the prototype, with the real work in the background.
 10. Build split B; stages 3 and 4 ship to `main` together.
+11. **Every solver gets the panel**, not only organisers. (Arrange is organiser-only on a server
+    with the organiser gate on; matching is a whole-team job.)
+12. The rename in "Rename (approved)" below goes ahead.
+13. Hunts already in flight get the new sheet tab **as a new tab alongside the old one**; the old
+    tab is kept, never removed.
 
 ## The counting rule
 
@@ -279,8 +284,23 @@ solve says nothing.
 The prototype is the reference for layout, wording and flow. Real components follow the
 dashboard's Mantine conventions, not the prototype's CSS.
 
-**Where it lives.** Inside the Arrange view (`DragBoard`), so it can reuse the lifted Add/Move
-picker and confirm modal.
+**Where it lives.** One self-contained `MatchingPanel` component, mounted in two places:
+
+- **Organisers** (`can_manage`): inside Arrange, as the slide-out described below.
+- **Everyone else, on a hunt that is not archived:** a new view, **"Matching"**, in the view
+  switcher (`frontend/src/lib/boardViews.ts` gains the value and its test a case). It shows the
+  panel alone, filling the width — answers and metas side by side on a desktop, the phone layout
+  when narrow. There is no board beside it and nothing else from Arrange.
+
+Every command and route the panel uses is already open to any hunt member (`!feeds`,
+`!feeds_only`, `!remove_from`, `!feeds_nothing`, `!feeds_something` are "anyone" in
+`tests/test_command_gating.py`; `/puzzles/<id>/meta`, `/answers/<id>/placement` and
+`/feeds_nothing` are in the open tier of `tests/test_web_route_gating.py`), so this changes no
+permission. Because it is mounted outside `DragBoard` too, the panel cannot depend on the
+picker and confirm modal lifted inside `DragBoard`; how they are shared is the builder's, but
+"Also feeds…" and the over-fill prompt must work in both mounts.
+
+In Arrange:
 
 - Desktop: a **Matching** button on Arrange. Closed (the default, remembered per device), the
   button reads "Matching ▸ 11 unassigned · 11 needed" and the board is exactly as today. Open,
@@ -501,10 +521,12 @@ group created, deleted, renamed, or its type changed; a target solved or unsolve
 organiser rebuild command rebuilds this tab.
 
 **Cut-over for a hunt that already has the old tab** (first refresh with
-`matching_sheet_page_id` NULL):
+`matching_sheet_page_id` NULL — for a hunt in flight that is the first change after the deploy
+reaches it, so it happens mid-hunt):
 
-- the old tab is renamed "Unassigned Feeders (old)" and otherwise left alone;
-- the new tab is created;
+- the old tab stays in the spreadsheet with everything on it. Only its title changes, to
+  "Unassigned Feeders (old)", so nobody takes a tab that has stopped updating for the live one;
+- the new tab is created as a new tab, pinned far left;
 - **once, at creation only**, each non-empty Notes cell on the old tab is copied to the Notes
   cell of that puzzle's first row in the new Feeders table (old rows are keyed by puzzle id).
 
@@ -557,18 +579,20 @@ Feeders"; update them for the new tab and the panel.
 - The Feeds Nothing bucket fix in 4a (a small change to today's board column).
 - The expected-count route is open to anyone on the hunt, like `!feeders`.
 
-## Needs the user's decision before 4c
+## Rename (approved 2026-11-29)
 
-**A rename.** `refresh_unassigned` / `refresh_unassigned_safe` will refresh the Meta Matching
-tab, so the names become false. Proposed: `refresh_matching_tab` / `refresh_matching_tab_safe`,
-and `!rebuild_unassigned` → `!rebuild_matching` with the old name kept as an alias. Per house
-rules this is its own commit and needs approval; if declined, the old names stay, 4c keeps them
-wherever this document says `refresh_matching_tab*`, and the debt is recorded in the code.
+`refresh_unassigned` / `refresh_unassigned_safe` will refresh the Meta Matching tab, so the names
+would be false. They become `refresh_matching_tab` / `refresh_matching_tab_safe`, and
+`!rebuild_unassigned` becomes `!rebuild_matching` with the old name kept as an alias.
+
+It is **its own commit, the first of 4c, purely mechanical** (no behaviour change in it), so the
+diff stays reviewable.
 
 Counted on staging `b89981ac`: `refresh_unassigned_safe` — 34 references in `bot/` outside tests,
 59 in tests (30 files); bare `refresh_unassigned` — 7 and 16 (7 files); `rebuild_unassigned` — 7,
 1, and 3 in docs. Production files: `bot/web/actions.py`, `bot/cogs/puzzles.py`,
 `bot/core/puzzle_service.py`. No schema, route path or stored data carries these names.
+Re-count before starting; if 4a or 4b added references, they are renamed in the same commit.
 
 ## Left to the builder
 
