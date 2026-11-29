@@ -802,7 +802,7 @@ side panel, and in **Firefox** 140 or later on the desktop, as a sidebar.
   have listed the Chrome extension on the server (`web.extension_origins`), or the live chat
   connection is refused.
 - **Firefox:** open
-  [puzzle-chat-firefox-1.2.2.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.2.2.xpi)
+  [puzzle-chat-firefox-1.3.0.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.3.0.xpi)
   in Firefox and click **Add**. It updates itself after that, and nothing needs adding on the
   server. Firefox for Android isn't supported (it has no sidebar).
 
@@ -824,7 +824,9 @@ Options and click **Allow access to Google Sheets**.
 
 - **Open the panel:** click the extension's toolbar button. Once open (and pinned, in
   Chrome) it follows your active tab: a puzzle sheet shows its chat, a hunt board on the
-  dashboard shows that hunt's general channel, and any other tab shows "not a puzzle". The
+  dashboard shows that hunt's general channel (or, while a puzzle's drawer is open there, that
+  puzzle's chat), and any other tab shows "not a puzzle". The hunt's own spreadsheet on a
+  tab that is no puzzle's (Reference, Meta Matching) shows the general channel too. The
   general channel's history in the panel starts from when this feature went live. A puzzle's hunt page also shows its chat if you opened it from
   the dashboard (the **Puzzle page** link, or **Open puzzle as a tab group**); pages opened
   from Discord or the sheet, or with ctrl/cmd/middle-click, show "not a puzzle".
@@ -882,7 +884,10 @@ Options and click **Allow access to Google Sheets**.
   out of the group or to another window. Puzzle pages you opened from Discord or the sheet
   stay open.
 - **Duplicate sheets:** in files mode, opening a puzzle sheet that is already open switches to
-  the existing tab and closes the duplicate (unless it is the only tab in its window).
+  the existing tab and closes the duplicate (unless it is the only tab in its window). A link
+  to the hunt's own spreadsheet (Reference, Meta Matching) does the same: the tab already
+  showing that spreadsheet switches to the linked sheet tab and is focused. A tab showing a
+  tabs-mode puzzle is never taken over this way.
 - **Tabs-mode hunts:** only the chat panel applies; it follows the sheet tab you are on.
 
 ---
