@@ -299,9 +299,8 @@ Commands (user decisions, 2026-11-25):
 - **Meta header:** "Assigned 3 / Expected 5" with inline edit of expected (and guess toggle).
 - **Unassigned column:** answer-level, so a puzzle with one placed and one unplaced answer appears
   there with only the unplaced chip.
-- A dashboard **Meta Matching view** mirroring the tab (metas with counts; feeder answers with a
-  "show assigned" toggle and target filter) — parity with the sheet. *Builder may land this after
-  the sheet tab.*
+- ~~A dashboard **Meta Matching view** mirroring the tab~~ — **superseded 2026-11-29 (user), see
+  "Stage 4 direction" below**: no separate view; a Matching panel on Arrange instead.
 - **Discord:** puzzle info/solve messages say "1 of 3"; feeder announcements per placement.
 
 ### Build order (each a reviewable stage)
@@ -311,8 +310,38 @@ Commands (user decisions, 2026-11-25):
 2. Expected answer count, derived solved / k-of-n, command and dashboard changes for answers.
 3. Per-answer placement: auto-placement, answer forms of `!feeds`/`!feeds_only`/`!remove_from`,
    `!feeds_nothing`/`!feeds_something`, per-answer meta-table rows, dashboard answer chips.
-4. Meta Matching tab, `expected_feeders`, dashboard counts and Meta Matching view.
+4. Meta Matching tab, `expected_feeders`, dashboard counts and the Arrange **Matching panel** (see "Stage 4 direction").
 5. *(Later phase)* pencilled placements, round grid for situation 2.
+
+### Stage 4 direction (user decisions, 2026-11-29 — design session in progress)
+
+Stage 3 is on staging/test (not main). **Stages 3 and 4 ship to main together.** The old
+Unassigned Feeders tab stays puzzle-level until stage 4 replaces it.
+
+- **No separate dashboard Meta Matching view** — it overlapped Arrange too much. Instead a
+  **Matching panel** on Arrange: answers list on the left (puzzle, answer, length; unassigned by
+  default, filterable: all / one meta / feeds nothing), metas list on the right (assigned /
+  expected / still needed, expected editable inline; "Feeds nothing" as its last row), plus the
+  two headline totals. Place an answer by **tap answer → tap meta** (works on touch) or a
+  **short drag** across; long-press → the existing menu. Why: meta matching is where the bulk of
+  the time goes in PB-style hunts, and dragging across a board of more than ~3 meta columns is
+  clumsy and nearly impossible on touch. A radial target menu was considered earlier and rejected
+  (doesn't scale past ~6–8 metas, tiny labels, hard on touch) — a list scales and carries counts.
+- **Board columns stay for structure** (groups, capstones/informs, channel moves); occasional
+  moves use the existing Move to… / Add to… pickers. No further chip-drag work on the board.
+- **Arrange chips (shipped in stage 3 follow-ups):** a multi-answer card shows only the chips
+  placed on that column's meta; Unassigned shows unassigned answers, Feeds Nothing excluded ones;
+  a chip dropped on its own column does nothing. The group view keeps slash-joined answers with
+  non-placed ones greyed.
+- **Proposed, not yet confirmed:** the panel replaces the board's Unassigned Feeders and Feeds
+  Nothing columns (they would duplicate its answers list); the panel is collapsible / quiet on
+  hunts with nothing to match.
+- **Open question (asked, unanswered):** do unsolved puzzles appear in the panel's answers list?
+  Proposed: yes, greyed as "Puzzle 4 (unsolved)", and placing one tags the puzzle (`feeds`) so
+  its answer auto-places when solved — mirrors the sheet's Feeders-table placeholders.
+  Alternative: answers only.
+- Still to design: the sheet tab (Metas above Feeders needs the reconciler to insert rows),
+  `!feeders N` / `N?`, payload for expected feeders, panel layout on narrow screens.
 
 ## Constraints
 

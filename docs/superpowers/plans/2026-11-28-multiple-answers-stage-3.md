@@ -242,3 +242,28 @@ JOIN tag_group g ON g.id = t.tag_group_id AND g.target_puzzle_id > 0;
 - [ ] Full pytest suite, vitest, `pipenv run basedpyright bot/` (0 errors), `pipenv run ruff check`. Compare pass and skip counts with the Task 0 baseline.
 - [ ] `ls migrations` in every worktree (`git worktree list`): no other `070_*`.
 - [ ] Hand over a Discord + dashboard test script to the user (they test from stetson, not this machine). It needs one puzzle feeding one meta solved with `!solve` (row unchanged, notes kept), and one puzzle with two answers across two metas covering every command and chip action in Tasks 6/8.
+
+---
+
+## Deferred review findings (record, 2026-11-29)
+
+Shipped to staging: 984965f5 (stage 3), f8b1785c + d44f9733 (testing follow-ups), 7c66aa69 (chips
+only where placed). Reviews were clean; these minors were left on purpose:
+
+- `!remove_from CODE ANSWER` on a self-feeding meta hits the existing "can't remove the target from
+  its own group" guard before the answer branch (dashboard chip works). A meta that self-feeds AND
+  feeds a metameta lands its answer unplaced on solve (two targets).
+- Web: an unrecognised ValueError from place/unplace maps to `bad_request` without logging;
+  `set_feeds_nothing` maps every ValueError to `cannot_on_meta`; clear mode calls the private
+  `service._eligible` (as does the cog's `_list_answers`) — consider a public accessor.
+- Tests not written: SheetRefreshError aggregation in `place_answer` / `set_feeds_nothing`; ambiguous
+  answer text in the cog; the live `get_unassigned` test doesn't cover the targetless-group filter.
+- `_is_unassigned_payload` keeps a `group_info` fallback that real payloads never reach.
+- Dashboard: a chip stays draggable while its card's retag is pending; no pending indicator for
+  placement / feeds-nothing requests; the empty Feeds Nothing column appears mid-drag and shifts
+  the other columns right.
+- Deploy: answers added between `migrate` and the restart get no placement — after 070 reaches
+  main, run the unplaced-answers query and fix with `!feeds CODE`.
+- Rulings taken: k-of-n denominator = max(answers, expected), "?" for an unconfirmed guess above
+  the answers in; New Group defaults to Metapuzzle; bulk re-edges place answers only for members
+  newly feeding the group; chip dnd id `answer:<pid>:<aid>:<columnId>`.
