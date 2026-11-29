@@ -308,8 +308,9 @@ class TestTeardownWithKeptChat:
     def cog(self):
         return _make_cog_convert()
 
-    async def _run(self, cog, gsheet=None):
+    async def _run(self, cog, gsheet=None, real_tab_demote=False, raises=None):
         puz = make_puzzle(id=7, is_target=True, channel_id=555, tags=[42, 8])
+        puz.google_page_id = 1234
         puz.add_edge(42, "target")
         puz.add_edge(8, "feeds")
         group = make_round(id=42, name="Alpha", target_puzzle_id=7, category_id=999)
@@ -325,12 +326,14 @@ class TestTeardownWithKeptChat:
         cog.service._refresh_channel_glyph = AsyncMock()
         seen = {}
         committed_targets = []  # group.target_puzzle_id at each group commit
+        seen["committed_targets"] = committed_targets
 
         async def _demote(hunt, p):
             # DB-first: the group's target is cleared and committed before any
             # Sheets step runs.
             seen["committed_targets_at_demote"] = list(committed_targets)
-        cog.service._demote_tab_if_promoted = AsyncMock(side_effect=_demote)
+        if not real_tab_demote:
+            cog.service._demote_tab_if_promoted = AsyncMock(side_effect=_demote)
         if gsheet is not None:
             cog.bot.get_cog.return_value = gsheet
         hunt = make_hunt()
@@ -345,8 +348,30 @@ class TestTeardownWithKeptChat:
             mrdb.get_by_attr.return_value = group
             mhdb.get_by_attr.return_value = hunt
             mcl.group_chat_channel.return_value = chat
-            await cog.service.convert_to_type(guild, hunt, puz, "Group")
+            if raises is None:
+                await cog.service.convert_to_type(guild, hunt, puz, "Group")
+            else:
+                with pytest.raises(raises):
+                    await cog.service.convert_to_type(guild, hunt, puz, "Group")
         return puz, group, mpdb, mcl, guild, seen
+
+    @pytest.mark.asyncio
+    async def test_tab_demote_failure_still_refreshes_group_pin_and_saves(self, cog):
+        """The tab demote is the only Sheets step. If it raises, the kept chat's
+        group welcome has already been refreshed and the DB state is saved."""
+        gsheet = MagicMock()
+        gsheet.delete_puzzle_spreadsheet = AsyncMock()
+        gsheet.demote_tab_to_puzzle = AsyncMock(side_effect=RuntimeError("sheets down"))
+        cog.service._has_contribution_table = AsyncMock(return_value=True)
+        puz, group, mpdb, _mcl, _guild, seen = await self._run(
+            cog, gsheet=gsheet, real_tab_demote=True, raises=RuntimeError)
+        gsheet.demote_tab_to_puzzle.assert_awaited_once()
+        cog.service.notifier.refresh_group_info.assert_awaited_once()
+        assert seen["committed_targets"][-1] == 0  # the cleared target was saved
+        assert puz.is_target is False
+        mpdb.commit.assert_any_call(puz)
+        gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
+        mpdb.delete.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_teardown_with_kept_chat_demotes_not_deletes(self, cog):

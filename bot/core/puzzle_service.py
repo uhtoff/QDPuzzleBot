@@ -1811,8 +1811,10 @@ class PuzzleService:
         await self._clear_target_status(
             guild, hunt, target,
             [gid for gid in getattr(target, "tags", []) if gid != tag_group.id])
-        await self._demote_tab_if_promoted(hunt, target)
+        # The group pin before the tab demote, the only Sheets step: a Sheets
+        # failure there must not leave the kept chat's welcome stale.
         await self.notifier.refresh_group_info(guild, hunt, tag_group)
+        await self._demote_tab_if_promoted(hunt, target)
 
     async def collect_subtree_puzzles(self, root_group):
         """The puzzles a runaround (source_mode='subtree') rolls up: every puzzle
