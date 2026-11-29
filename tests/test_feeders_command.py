@@ -7,12 +7,13 @@ from bot.core.matching import MetaCount
 from tests.conftest import make_cog, make_ctx, make_puzzle
 
 
-def _setup(counts=None, listed=True):
+def _setup(counts=None, listed=True, kind="meta"):
     p = make_puzzle(id=1, is_target=True)
     cog = make_cog(puzzle=p)
     group = MagicMock()
     group.name = "Fire"
-    cog.service.meta_group_for_target = MagicMock(return_value=group if listed else None)
+    cog.service.target_group_kind = MagicMock(
+        return_value=(group, kind) if listed else (None, None))
     cog.service.feeding_counts = MagicMock(return_value=counts)
     cog.service.set_expected_feeding_answers = AsyncMock()
     ctx = make_ctx()
@@ -91,12 +92,18 @@ async def test_bad_count_usage(bad):
 
 
 @pytest.mark.parametrize("count", ["", "6", "clear"])
-async def test_not_a_listed_meta_refused(count):
-    cog, p, g, ctx = _setup(listed=False)
+@pytest.mark.parametrize("listed,kind,line", [
+    (False, None, ":x: `!feeders` runs in a metapuzzle's own channel."),
+    (True, "capstone", ":x: Capstones don't accept feeder counts."),
+    (True, "runaround", ":x: Runarounds don't accept feeder counts."),
+    (True, "metameta", ":x: Metametas don't accept feeder counts — their feeders are other metas."),
+])
+async def test_refusals_name_the_kind(count, listed, kind, line):
+    cog, p, g, ctx = _setup(listed=listed, kind=kind)
     await cog.feeders.callback(cog, ctx, count=count)
     cog.service.set_expected_feeding_answers.assert_not_awaited()
     cog.service.feeding_counts.assert_not_called()
-    assert _last(ctx).startswith(":x: ") and "metapuzzle's own channel" in _last(ctx)
+    assert _last(ctx) == line
 
 
 async def test_report_singular():
@@ -111,4 +118,4 @@ async def test_service_valueerror_gets_refusal_line(count):
     cog, p, g, ctx = _setup()
     cog.service.set_expected_feeding_answers.side_effect = ValueError("metameta")
     await cog.feeders.callback(cog, ctx, count=count)
-    assert _last(ctx) == ":x: `!feeders` runs in a metapuzzle's own channel."
+    assert _last(ctx) == ":x: Metametas don't accept feeder counts — their feeders are other metas."

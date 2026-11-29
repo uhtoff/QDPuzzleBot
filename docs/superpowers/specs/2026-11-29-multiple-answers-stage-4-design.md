@@ -137,8 +137,11 @@ Terms, for a tag group **G** that has a target puzzle:
 
 Hunt-level:
 
-- **Listed metas** = groups with `type == "Metapuzzle"` and a target that are **not metametas**,
-  in board order. A metameta is a group with at least one `feeds` member where every `feeds`
+- **Listed metas** = groups with a target whose board kind is "meta" (amended 2026-11-29: the
+  board's `derive_meta_kind` rule, not the stored type alone — Runaround by type; every
+  `feeds` member a meta → metameta; any `feeds` member → meta; only `informs` members →
+  capstone; none → stored type), in board order. `!feeders` on a capstone, runaround or
+  metameta refuses naming the kind ("Capstones don't accept feeder counts."). A metameta is a group with at least one `feeds` member where every `feeds`
   member is itself a target puzzle — the test the board already uses (`_meta_sub_rank` in
   `bot/web/data.py`). Its feeders are targets, which are never feeders, so it would sit at
   "0 of N" for ever and inflate the totals. This keeps the parent design's non-goal.

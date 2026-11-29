@@ -5094,12 +5094,11 @@ class Puzzles(commands.Cog):
             await self.send_not_puzzle_channel(ctx)
             return
         hunt = self.get_hunt(ctx)
-        group = self.service.meta_group_for_target(hunt, puzzle)
-        if group is None:
-            await ctx.send(":x: `!feeders` runs in a metapuzzle's own channel.")
+        group, kind = self.service.target_group_kind(hunt, puzzle)
+        if group is None or kind != "meta":
+            await ctx.send(self._feeders_refusal(kind))
             return
         text = count.strip()
-        refusal = ":x: `!feeders` runs in a metapuzzle's own channel."
         if not text:
             c = self.service.feeding_counts(hunt, group)
             expected = matching.format_expected(c.expected, c.confirmed) or "an unknown number"
@@ -5118,8 +5117,8 @@ class Puzzles(commands.Cog):
             try:
                 await self.service.set_expected_feeding_answers(
                     hunt, group, None, confirmed=True, by=ctx.author.display_name)
-            except ValueError:
-                await ctx.send(refusal)
+            except ValueError as exc:
+                await ctx.send(self._feeders_refusal(str(exc)))
                 return
             await ctx.send(f":white_check_mark: {group.name}'s expected count is cleared.")
             return
@@ -5132,11 +5131,20 @@ class Puzzles(commands.Cog):
         try:
             await self.service.set_expected_feeding_answers(
                 hunt, group, n, confirmed=confirmed, by=ctx.author.display_name)
-        except ValueError:
-            await ctx.send(refusal)
+        except ValueError as exc:
+            await ctx.send(self._feeders_refusal(str(exc)))
             return
         await ctx.send(f":white_check_mark: {group.name} now expects "
                        f"{matching.format_expected(n, confirmed)} feeding answers.")
+
+    @staticmethod
+    def _feeders_refusal(kind):
+        """The one-line refusal for `!feeders` on a target that takes no count."""
+        return {
+            "capstone": ":x: Capstones don't accept feeder counts.",
+            "runaround": ":x: Runarounds don't accept feeder counts.",
+            "metameta": ":x: Metametas don't accept feeder counts \u2014 their feeders are other metas.",
+        }.get(kind or "", ":x: `!feeders` runs in a metapuzzle's own channel.")
 
     def _list_answers(self, puzzle):
         rows = sorted(puzzle.answers or [], key=lambda r: r.position)

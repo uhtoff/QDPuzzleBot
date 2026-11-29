@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Puzzle } from "../types";
 import {
   applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOverfill, listedMetas, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection, tapResult,
+  isOverfill, listedMetas, metaKind, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection, tapResult,
   type Selection,
   type MatchRow, type MetaCount, type PendingOp,
 } from "./matching";
@@ -33,6 +33,20 @@ describe("panelPuzzles / listedMetas", () => {
   it("excludes the metameta SUN", () => {
     const { board, puzzles } = setup();
     expect(listedMetas(board, puzzles).map((g) => g.name)).toEqual(["Fire", "Water", "Sky", "Earth"]);
+  });
+  it("follows the board's kind, not only the stored type", () => {
+    const { board, puzzles } = setup();
+    const fire = board.find((g) => g.name === "Fire")!;
+    // Informs-only members: the board calls it a capstone, so it is not listed.
+    const informsOnly = puzzles.map((p) => ({
+      ...p, rounds: p.rounds.map((r) => (r.id === fire.tag_group_id && !r.is_target_of ? { ...r, edges: ["informs"] } : r)),
+    }));
+    expect(metaKind(fire, informsOnly)).toBe("capstone");
+    expect(listedMetas(board, informsOnly).map((g) => g.name)).not.toContain("Fire");
+    // Stored Capstone with feeds members: the board calls it a meta.
+    expect(metaKind({ ...fire, group_type: "Capstone" }, puzzles)).toBe("meta");
+    expect(metaKind({ ...fire, group_type: "Runaround" }, puzzles)).toBe("runaround");
+    expect(metaKind({ ...fire, group_type: "Capstone" }, [])).toBe("capstone");
   });
 });
 

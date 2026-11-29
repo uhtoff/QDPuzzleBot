@@ -3426,26 +3426,26 @@ class PuzzleService:
         target_of = {g.id: g.target_puzzle_id or 0 for g in groups}
         return matching.group_count(group, puzzles, target_of)
 
-    def meta_group_for_target(self, hunt, puzzle) -> "TagGroupData | None":
-        """The listed meta (Metapuzzle with a target, not a metameta) whose target
-        is *puzzle*, else None. The one check `!feeders` uses for every form."""
+    def target_group_kind(self, hunt, puzzle) -> "tuple[TagGroupData | None, str | None]":
+        """(group whose target is *puzzle*, its matching.meta_kind), or (None, None)
+        when *puzzle* is no group's target. `!feeders` works only for kind "meta"
+        and names the kind when it refuses."""
         puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
-        groups = TagGroupJsonDb.get_all(hunt.id)
-        for g in matching.listed_metas(groups, puzzles):
-            if g.target_puzzle_id == puzzle.id:
-                return g
-        return None
+        for g in TagGroupJsonDb.get_all(hunt.id):
+            if (g.target_puzzle_id or 0) > 0 and g.target_puzzle_id == puzzle.id:
+                return g, matching.meta_kind(g, puzzles)
+        return None, None
 
     @pushes_board()
     async def set_expected_feeding_answers(self, hunt, group, count: "int | None",
                                            *, confirmed: bool, by=None) -> None:
         """Set a meta's expected feeding-answer count (None = unknown, stored
-        confirmed). ValueError("not a metapuzzle") for a non-Metapuzzle or one
-        with no target; ValueError("metameta") for a metameta; before any write."""
-        if group.type != "Metapuzzle" or (group.target_puzzle_id or 0) <= 0:
-            raise ValueError("not a metapuzzle")
-        if matching.is_metameta(group, PuzzleJsonDb.get_all_from_hunt(hunt.id)):
-            raise ValueError("metameta")
+        confirmed). Only for matching.meta_kind "meta"; otherwise ValueError
+        naming the kind ("capstone", "runaround", "metameta", or "no target"),
+        before any write."""
+        kind = matching.meta_kind(group, PuzzleJsonDb.get_all_from_hunt(hunt.id))
+        if kind != "meta":
+            raise ValueError(kind or "no target")
         if count is None:
             confirmed = True
         TagGroupJsonDb.set_expected_feeding_answers(group.id, count, confirmed)

@@ -7,7 +7,7 @@ TypeScript for the panel's instant counts; both are checked against the same
 worked examples (see the stage 4 design, "The counting rule").
 """
 from dataclasses import dataclass
-from typing import Mapping, Sequence
+from typing import Literal, Mapping, Sequence
 
 from bot.core import placements as pl
 from bot.core.sheet_location import Link
@@ -35,13 +35,35 @@ def is_metameta(group: TagGroupData, puzzles: Sequence[PuzzleData]) -> bool:
     return bool(members) and all(p.is_target for p in members)
 
 
+MetaKind = Literal["meta", "metameta", "capstone", "runaround"]
+
+
+def meta_kind(group: TagGroupData, puzzles: Sequence[PuzzleData]) -> MetaKind | None:
+    """What the board calls this group's target (`derive_meta_kind` in
+    bot/web/data.py, same precedence), or None for a group with no target.
+    Runaround by stored type; then from the tags: every `feeds` member a meta ->
+    metameta; any `feeds` member -> meta; only `informs` members -> capstone;
+    no members -> the stored type (Capstone -> capstone, else meta)."""
+    if (group.target_puzzle_id or 0) <= 0:
+        return None
+    if group.type == "Runaround":
+        return "runaround"
+    members = [p for p in puzzles if p.id != group.target_puzzle_id]
+    feeds = [p for p in members if p.has_edge(group.id, "feeds")]
+    if feeds and all(p.is_target for p in feeds):
+        return "metameta"
+    if feeds:
+        return "meta"
+    if any(p.has_edge(group.id, "informs") for p in members):
+        return "capstone"
+    return "capstone" if group.type == "Capstone" else "meta"
+
+
 def listed_metas(
     groups: Sequence[TagGroupData], puzzles: Sequence[PuzzleData]
 ) -> list[TagGroupData]:
-    return [
-        g for g in groups
-        if g.type == "Metapuzzle" and (g.target_puzzle_id or 0) > 0 and not is_metameta(g, puzzles)
-    ]
+    """The metas that take an expected feeding count and get matched: kind "meta"."""
+    return [g for g in groups if meta_kind(g, puzzles) == "meta"]
 
 
 def _eligible(puzzle: PuzzleData, target_of: Mapping[int, int]) -> list[int]:

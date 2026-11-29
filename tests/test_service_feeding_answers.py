@@ -63,9 +63,10 @@ async def test_clear_stores_unknown_confirmed(dbs):
 
 
 @pytest.mark.parametrize("group,msg", [
-    (_group(type_="Capstone"), "not a metapuzzle"),
-    (_group(target=0), "not a metapuzzle"),
-    (_group(target=None), "not a metapuzzle"),
+    (_group(type_="Capstone"), "capstone"),     # stored Capstone, no members yet
+    (_group(type_="Runaround"), "runaround"),
+    (_group(target=0), "no target"),
+    (_group(target=None), "no target"),
 ])
 async def test_refuses_non_meta(dbs, group, msg):
     pdb, gdb = dbs
@@ -73,6 +74,28 @@ async def test_refuses_non_meta(dbs, group, msg):
         await PuzzleService(None).set_expected_feeding_answers(
             make_hunt(), group, 3, confirmed=True)
     gdb.set_expected_feeding_answers.assert_not_called()
+
+
+async def test_board_capstone_refused_even_when_stored_as_metapuzzle(dbs):
+    # The board calls a target with only informs-tagged members a capstone
+    # (derive_meta_kind); !feeders follows the board, not the stored type.
+    pdb, gdb = dbs
+    g = _group()
+    informer = _feeder(1)
+    informer.add_edge(GID, "informs")
+    pdb.get_all_from_hunt.return_value = [informer]
+    with pytest.raises(ValueError, match="capstone"):
+        await PuzzleService(None).set_expected_feeding_answers(
+            make_hunt(), g, 3, confirmed=True)
+    gdb.set_expected_feeding_answers.assert_not_called()
+
+
+async def test_stored_capstone_with_feeds_members_is_a_meta(dbs):
+    pdb, gdb = dbs
+    g = _group(type_="Capstone")
+    pdb.get_all_from_hunt.return_value = [_feeder(1, feeds=[GID])]
+    await PuzzleService(None).set_expected_feeding_answers(make_hunt(), g, 3, confirmed=True)
+    gdb.set_expected_feeding_answers.assert_called_once_with(GID, 3, True)
 
 
 async def test_refuses_metameta(dbs):
@@ -103,17 +126,19 @@ def test_feeding_counts(dbs):
     assert (c.group_id, c.assigned, c.pending) == (GID, 1, 1)
 
 
-def test_meta_group_for_target(dbs):
+def test_target_group_kind(dbs):
     pdb, gdb = dbs
     meta = _group(GID, TARGET_ID)
     cap = _group(8, 101, "Capstone")
     mm = _group(9, 102)
+    run = _group(10, 103, "Runaround")
     sub = make_puzzle(id=200, name="sub", is_target=True)
     sub.add_edge(9, "feeds")
     pdb.get_all_from_hunt.return_value = [sub]
-    gdb.get_all.return_value = [meta, cap, mm]
+    gdb.get_all.return_value = [meta, cap, mm, run]
     svc, hunt = PuzzleService(None), make_hunt()
-    assert svc.meta_group_for_target(hunt, make_puzzle(id=TARGET_ID)) is meta
-    assert svc.meta_group_for_target(hunt, make_puzzle(id=101)) is None
-    assert svc.meta_group_for_target(hunt, make_puzzle(id=102)) is None
-    assert svc.meta_group_for_target(hunt, make_puzzle(id=555)) is None
+    assert svc.target_group_kind(hunt, make_puzzle(id=TARGET_ID)) == (meta, "meta")
+    assert svc.target_group_kind(hunt, make_puzzle(id=101)) == (cap, "capstone")
+    assert svc.target_group_kind(hunt, make_puzzle(id=102)) == (mm, "metameta")
+    assert svc.target_group_kind(hunt, make_puzzle(id=103)) == (run, "runaround")
+    assert svc.target_group_kind(hunt, make_puzzle(id=555)) == (None, None)

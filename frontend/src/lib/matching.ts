@@ -47,16 +47,27 @@ function isMetameta(g: BoardGroup, puzzles: Puzzle[]): boolean {
   return members.length > 0 && members.every(isTarget);
 }
 
-/** Groups with a target that are not metametas, in board order. */
+export type MetaKind = "meta" | "metameta" | "capstone" | "runaround";
+
+/** What the board calls this group's target — mirrors bot/core/matching.py
+ *  meta_kind (and derive_meta_kind in bot/web/data.py): Runaround by stored
+ *  type; then from the tags: every feeds member a meta → metameta; any feeds
+ *  member → meta; only informs members → capstone; no members → the stored
+ *  type (Capstone → capstone, else meta). null for a group with no target. */
+export function metaKind(g: BoardGroup, puzzles: Puzzle[]): MetaKind | null {
+  if (g.bucket != null || g.tag_group_id <= 0 || (g.target_puzzle_id ?? 0) <= 0) return null;
+  if (g.group_type === "Runaround") return "runaround";
+  if (isMetameta(g, puzzles)) return "metameta";
+  if (puzzles.some((p) => feedsRound(p, g.tag_group_id))) return "meta";
+  const informs = puzzles.some((p) =>
+    p.rounds.some((r) => r.id === g.tag_group_id && !r.is_target_of && r.edges.includes("informs")));
+  if (informs) return "capstone";
+  return g.group_type === "Capstone" ? "capstone" : "meta";
+}
+
+/** The metas that take an expected count and get matched (kind "meta"), in board order. */
 export function listedMetas(board: BoardGroup[], puzzles: Puzzle[]): BoardGroup[] {
-  return board.filter(
-    (g) =>
-      g.bucket == null &&
-      g.tag_group_id > 0 &&
-      g.group_type === "Metapuzzle" &&
-      (g.target_puzzle_id ?? 0) > 0 &&
-      !isMetameta(g, puzzles),
-  );
+  return board.filter((g) => metaKind(g, puzzles) === "meta");
 }
 
 export function groupCount(g: BoardGroup, puzzles: Puzzle[]): MetaCount {
