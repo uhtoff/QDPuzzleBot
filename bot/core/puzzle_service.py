@@ -1989,6 +1989,18 @@ class PuzzleService:
         tag_group.type = new_type
         TagGroupJsonDb.commit(tag_group)
 
+        # A promote (or a make_group_target) that failed after giving a member
+        # the `target` edge but before recording it as the target left that
+        # member behind: finish with that one, or asking again would make a
+        # second meta (and a second sheet). A reused member may be an ordinary
+        # puzzle with its OWN channel, so the general chat is neither
+        # pre-renamed nor retired for it (only a fresh create_puzzle can have
+        # made the duplicate channel that the retire below is for).
+        puzzle: Any = next(
+            (p for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
+             if p.has_edge(tag_group.id, "target")), None)
+        created = puzzle is None
+
         chat = None
         if guild is not None:
             # Find the general chat by its bare name FIRST, then pre-rename it to
@@ -1997,17 +2009,11 @@ class PuzzleService:
             # otherwise create_puzzle spawns a fresh glyphed channel and we'd
             # wrongly retire (delete) this channel and its history.
             chat = category_layout.group_chat_channel(guild, tag_group)
-            if chat is not None:
+            if chat is not None and created:
                 want = self._desired_target_channel_name(guild, hunt, tag_group)
                 if self.needs_rename(chat, want):
                     await self.safe_rename(chat, want)
 
-        # A promote that failed after making the meta but before recording it
-        # as the target left a member with a `target` edge: finish with that
-        # one, or asking again would make a second meta (and a second sheet).
-        puzzle: Any = next(
-            (p for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
-             if p.has_edge(tag_group.id, "target")), None)
         if puzzle is None:
             puzzle = await self.create_puzzle(
                 guild, hunt, tag_group, tag_group.name, is_meta=True, notifier=self.notifier,
@@ -2018,8 +2024,10 @@ class PuzzleService:
         if chat is not None:
             if puzzle.channel_id and puzzle.channel_id != chat.id:
                 # create_puzzle made a fresh meta channel (general channel was gone):
-                # retire the now-duplicate general channel.
-                await self._safe_delete_channel(guild, chat.id)
+                # retire the now-duplicate general channel. A reused member with
+                # its own channel keeps the chat as the group's general chat.
+                if created:
+                    await self._safe_delete_channel(guild, chat.id)
             elif not puzzle.channel_id:
                 # create_puzzle reused the general channel by name but left it
                 # unlinked (created=False): adopt it as the meta channel.

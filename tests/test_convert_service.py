@@ -1098,3 +1098,31 @@ class TestPromoteRecoversAHalfDonePromote:
             await service._promote_group_to_target(None, MagicMock(), group, "Metapuzzle")
         service.create_puzzle.assert_awaited_once()
         assert group.target_puzzle_id == 500
+
+    @pytest.mark.asyncio
+    async def test_reusing_a_member_with_its_own_channel_keeps_the_chat(self):
+        # G1: make_group_target can die after writing the chosen member's
+        # `target` edge but before recording it (step 5). That member is an
+        # ordinary puzzle with its OWN channel; the retry reuses it, and must
+        # neither rename the group's general chat to the target's name nor
+        # delete it (and its history) as a "leftover".
+        service, group, puzzles = self._run([(41, "none"), (42, "target")])
+        puzzles[1].channel_id = 444
+        service.safe_rename = AsyncMock(return_value=True)
+        service._safe_delete_channel = AsyncMock(return_value=True)
+        service.notifier = MagicMock()
+        service.notifier.refresh_info = AsyncMock()
+        guild = MagicMock()
+        chat = MagicMock(); chat.id = 321; chat.name = "g"; chat.mention = "<#321>"
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+                patch("bot.core.puzzle_service.TagGroupJsonDb"), \
+                patch("bot.core.puzzle_service.HuntJsonDb"), \
+                patch("bot.core.puzzle_service.category_layout") as mcl:
+            pdb.get_all_from_tag_group.return_value = puzzles
+            mcl.group_chat_channel.return_value = chat
+            await service._promote_group_to_target(guild, MagicMock(), group, "Metapuzzle")
+        service.create_puzzle.assert_not_awaited()
+        service._safe_delete_channel.assert_not_awaited()
+        service.safe_rename.assert_not_awaited()
+        assert puzzles[1].channel_id == 444
+        assert group.target_puzzle_id == 42
