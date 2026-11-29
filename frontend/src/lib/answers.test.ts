@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, ordinal, wouldReopenOnRemove } from "./answers";
 
-const row = (n: number) => ({ id: n, answer: `A${n}`, position: n });
+const row = (n: number) => ({ id: n, answer: `A${n}`, position: n, no_meta: false, placements: [] });
 const p = (answers: number, expected: number, confirmed: boolean) => ({
   answers: Array.from({ length: answers }, (_, i) => row(i + 1)),
   expected_answers: expected,

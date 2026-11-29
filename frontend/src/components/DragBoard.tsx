@@ -40,6 +40,8 @@ import {
   useMakeMinimeta,
   useRemoveMinimeta,
   useRenameGroup,
+  useFeedsNothing,
+  usePlaceAnswer,
   useRetagPuzzle,
   type EdgeType,
   type RetagMode,
@@ -48,10 +50,12 @@ import {
 import { formatStatus, fullDeletePuzzleCount, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
+import { chipsFor } from "../lib/placements";
 import { groupTarget } from "../lib/groupTarget";
 import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
+import { AnswerChip, type AnswerOps } from "./AnswerChip";
 import { ConfirmModal } from "./ConfirmModal";
 import { getKind, kindAccentVar } from "./MetaBadge";
 import { TypedConfirmModal } from "./TypedConfirmModal";
@@ -112,6 +116,8 @@ interface CardProps {
   onConvertToMeta: (puzzleId: number) => void;
   onConvertToCapstone: (puzzleId: number) => void;
   onConvertToRunaround: (puzzleId: number) => void;
+  answerOps: AnswerOps;
+  columnId: number;
   isOrganiser: boolean;
   isPending: boolean;
 }
@@ -133,6 +139,8 @@ const PuzzleCard = memo(function PuzzleCard({
   onConvertToMeta,
   onConvertToCapstone,
   onConvertToRunaround,
+  answerOps,
+  columnId,
   isOrganiser,
   isPending,
 }: CardProps) {
@@ -151,6 +159,7 @@ const PuzzleCard = memo(function PuzzleCard({
   // Arrange is space-constrained (narrow columns), so the puzzle's kind shows
   // as a coloured left-edge line instead of the MetaBadge used elsewhere.
   const kind = getKind(puzzle);
+  const chips = chipsFor(puzzle, columnGroupCode == null);
 
   // Only compute candidate lists and remove eligibility while the menu is open.
   const menuData = menuOpen ? pickerCandidates(puzzle, metas) : null;
@@ -229,6 +238,16 @@ const PuzzleCard = memo(function PuzzleCard({
                   }}
                 >
                   Move to group…
+                </Menu.Item>
+              )}
+              {!puzzle.is_meta && (
+                <Menu.Item
+                  onClick={() => {
+                    setMenuOpen(false);
+                    answerOps.onFeedsNothing(puzzle.id, !puzzle.no_meta, null);
+                  }}
+                >
+                  {puzzle.no_meta ? "Feeds something" : "Feeds nothing"}
                 </Menu.Item>
               )}
               {canRemove && (
@@ -374,6 +393,13 @@ const PuzzleCard = memo(function PuzzleCard({
           )}
         </Group>
       )}
+      {chips.length > 0 && (
+        <Group gap={4} mt={4}>
+          {chips.map((a) => (
+            <AnswerChip key={a.id} puzzle={puzzle} answer={a} columnId={columnId} ops={answerOps} />
+          ))}
+        </Group>
+      )}
       {isPending && (
         <Group gap={4} mt={4}>
           <Loader size="xs" color="blue" />
@@ -400,6 +426,7 @@ const Column = memo(function Column({
   onConvertToCapstone,
   onConvertToRunaround,
   onMakeTarget,
+  answerOps,
   onRenameGroup,
   onChangeType,
   onConvertGroupToFeeder,
@@ -423,6 +450,7 @@ const Column = memo(function Column({
   onConvertToCapstone: (puzzleId: number) => void;
   onConvertToRunaround: (puzzleId: number) => void;
   onMakeTarget: (group: BoardGroup, puzzle: Puzzle) => void;
+  answerOps: AnswerOps;
   onRenameGroup: (tagGroupId: number, name: string) => void;
   onChangeType: (group: BoardGroup, type: string) => void;
   onConvertGroupToFeeder: (group: BoardGroup) => void;
@@ -629,6 +657,8 @@ const Column = memo(function Column({
             onConvertToMeta={onConvertToMeta}
             onConvertToCapstone={onConvertToCapstone}
             onConvertToRunaround={onConvertToRunaround}
+            answerOps={answerOps}
+            columnId={group.tag_group_id}
             isOrganiser={isOrganiser}
             isPending={pendingIds.has(p.id)}
           />
@@ -714,6 +744,8 @@ function BoardHorizontalScrollbar({
 export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: HuntDetail; uid: string }) {
   const renameGroup = useRenameGroup(uid);
   const retag = useRetagPuzzle(uid);
+  const placeAnswer = usePlaceAnswer(uid);
+  const feedsNothing = useFeedsNothing(uid);
   const convert = useConvertToFeeder(uid);
   const deletePuzzleMut = useDeletePuzzle(uid);
   const makeMinimeta = useMakeMinimeta(uid);
@@ -727,7 +759,10 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const [active, setActive] = useState<Puzzle | null>(null);
   // Single lifted Add/Move picker shared across all cards on the board.
-  const [pickerTarget, setPickerTarget] = useState<{ puzzleId: number; mode: "add" | "move" } | null>(null);
+  // answerId set = the picker acts on one answer's placement, not the puzzle's tags.
+  const [pickerTarget, setPickerTarget] = useState<{ puzzleId: number; mode: "add" | "move"; answerId?: number } | null>(null);
+  // An answer chip being dragged (for the overlay).
+  const [activeAnswer, setActiveAnswer] = useState<{ puzzle: Puzzle; answerId: number } | null>(null);
   // Single lifted ConfirmModal for card menu actions (minimeta / convert-to-*).
   const [cardConfirm, setCardConfirm] = useState<PendingCardAction | null>(null);
   // The metapuzzle awaiting a convert-to-feeder confirm (null = modal closed).
@@ -785,13 +820,31 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   // Derive the open picker's candidate list from the live puzzle object; if a
   // refresh empties the list while the picker is open, close it so a later
   // refresh that restores candidates doesn't spuriously re-open it.
+  const groupsById = useMemo(
+    () => new Map(detail.board.map((g) => [g.tag_group_id, { name: g.name, code: g.group_code }])),
+    [detail.board],
+  );
   const pickerPuzzle = pickerTarget ? byId.get(pickerTarget.puzzleId) ?? null : null;
   const pickerState = useMemo(() => {
     if (!pickerTarget || !pickerPuzzle) return null;
+    if (pickerTarget.answerId != null) {
+      // Per-answer: offer every group this answer is not already placed in.
+      const ans = pickerPuzzle.answers.find((a) => a.id === pickerTarget.answerId);
+      if (!ans) return null;
+      const placedCodes = new Set(
+        ans.placements.map((id) => groupsById.get(id)?.code).filter((c): c is string => c != null),
+      );
+      const items = metas.filter((m) => !placedCodes.has(m.code));
+      return {
+        ownTargetCode: null, selfFeeds: false, selfInforms: false,
+        addable: items, moveable: items, items, mode: pickerTarget.mode, puzzleId: pickerPuzzle.id,
+        answerId: pickerTarget.answerId,
+      };
+    }
     const c = pickerCandidates(pickerPuzzle, metas);
     const items = pickerTarget.mode === "move" ? c.moveable : c.addable;
-    return { ...c, items, mode: pickerTarget.mode, puzzleId: pickerPuzzle.id };
-  }, [pickerTarget, pickerPuzzle, metas]);
+    return { ...c, items, mode: pickerTarget.mode, puzzleId: pickerPuzzle.id, answerId: undefined as number | undefined };
+  }, [pickerTarget, pickerPuzzle, metas, groupsById]);
 
   useEffect(() => {
     if (pickerTarget && (!pickerState || pickerState.items.length === 0)) {
@@ -834,6 +887,34 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   const onOpenPicker = useCallback((puzzleId: number, mode: "add" | "move") => {
     setPickerTarget({ puzzleId, mode });
   }, []);
+
+  const { mutateAsync: placeAsync } = placeAnswer;
+  const runPlace = useCallback(
+    (puzzleId: number, answerId: number, mode: "add" | "only" | "remove" | "clear", groupCode?: string) => {
+      placeAsync({ puzzleId, answerId, groupCode, mode })
+        .then((data) => showSheetWarning(data))
+        .catch(notifyError);
+    },
+    [placeAsync],
+  );
+  const { mutateAsync: feedsNothingAsync } = feedsNothing;
+  const runFeedsNothing = useCallback(
+    (puzzleId: number, on: boolean, answerId: number | null) => {
+      feedsNothingAsync({ puzzleId, on, answerId })
+        .then((data) => showSheetWarning(data))
+        .catch(notifyError);
+    },
+    [feedsNothingAsync],
+  );
+  const answerOps: AnswerOps = useMemo(
+    () => ({
+      groupsById,
+      onOpenPicker: (puzzleId, answerId, mode) => setPickerTarget({ puzzleId, mode, answerId }),
+      onRemoveFrom: (puzzleId, answerId, groupCode) => runPlace(puzzleId, answerId, "remove", groupCode),
+      onFeedsNothing: runFeedsNothing,
+    }),
+    [groupsById, runPlace, runFeedsNothing],
+  );
 
   function runConvertToFeeder() {
     if (!convertTarget) return;
@@ -1064,12 +1145,35 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
   }
 
   function onDragStart(e: DragStartEvent) {
+    if (e.active.data.current?.kind === "answer") {
+      const pz = byId.get(e.active.data.current.puzzleId as number);
+      setActive(null);
+      setActiveAnswer(pz ? { puzzle: pz, answerId: e.active.data.current.answerId as number } : null);
+      return;
+    }
     const puzzleId = e.active.data.current?.puzzleId as number | undefined;
     setActive(puzzleId ? byId.get(puzzleId) ?? null : null);
   }
 
   function onDragEnd(e: DragEndEvent) {
     setActive(null);
+    setActiveAnswer(null);
+    // A chip drag moves one answer; the card's own handling below is untouched.
+    if (e.active.data.current?.kind === "answer") {
+      if (e.over == null) return;
+      const pid = e.active.data.current.puzzleId as number;
+      const aid = e.active.data.current.answerId as number;
+      const code = e.over.data.current?.groupCode as string | null | undefined;
+      const ans = byId.get(pid)?.answers.find((a) => a.id === aid);
+      if (!ans) return;
+      if (code == null) {
+        if (ans.placements.length > 0) runPlace(pid, aid, "clear");
+        return;
+      }
+      const already = ans.placements.length === 1 && groupsById.get(ans.placements[0])?.code === code;
+      if (!already) runPlace(pid, aid, "only", code);
+      return;
+    }
     const puzzleId = e.active.data.current?.puzzleId as number | undefined;
     const sourceGroupCode = e.active.data.current?.sourceGroupCode as string | null | undefined;
     if (!puzzleId || e.over == null) return;
@@ -1161,6 +1265,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
                 onConvertToCapstone={onConvertToCapstone}
                 onConvertToRunaround={onConvertToRunaround}
                 onMakeTarget={onMakeTarget}
+                answerOps={answerOps}
                 onRenameGroup={onRenameGroup}
                 onChangeType={onChangeType}
                 convertingTo={typeChanges[group.tag_group_id]}
@@ -1174,7 +1279,13 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
         </ScrollArea>
         <BoardHorizontalScrollbar viewportRef={boardViewportRef} board={detail.board} />
         <DragOverlay>
-          {active ? (
+          {activeAnswer ? (
+            <Card withBorder padding="xs" radius="sm" style={{ cursor: "grabbing" }}>
+              <Text size="xs" ff="monospace" fw={600}>
+                {activeAnswer.puzzle.answers.find((a) => a.id === activeAnswer.answerId)?.answer}
+              </Text>
+            </Card>
+          ) : active ? (
             <Card withBorder padding="xs" radius="sm" style={{ cursor: "grabbing" }}>
               <Text size="sm" fw={active.is_meta ? 600 : 400}>
                 {active.name}
@@ -1196,9 +1307,12 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
             selfFeeds={picker.mode === "add" ? picker.selfFeeds : false}
             selfInforms={picker.mode === "add" ? picker.selfInforms : false}
             onRetag={
-              picker.mode === "move"
-                ? (id, groupCode) => requestMove(id, groupCode)
-                : runRetag
+              picker.answerId != null
+                ? (id, groupCode) =>
+                    runPlace(id, picker.answerId!, picker.mode === "move" ? "only" : "add", groupCode)
+                : picker.mode === "move"
+                  ? (id, groupCode) => requestMove(id, groupCode)
+                  : runRetag
             }
           />
         )}

@@ -738,6 +738,45 @@ export function useRetagPuzzle(uid: string) {
   });
 }
 
+export type PlaceMode = "add" | "only" | "remove";
+
+/** Place / move / unplace one answer of a multi-answer puzzle. */
+export function usePlaceAnswer(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      puzzleId,
+      answerId,
+      groupCode,
+      mode,
+    }: {
+      puzzleId: number;
+      answerId: number;
+      groupCode?: string;
+      mode: PlaceMode | "clear";
+    }) =>
+      apiSend<{ ok: boolean; sheet_warning?: string }>(
+        `/api/puzzles/${puzzleId}/answers/${answerId}/placement`,
+        "POST",
+        mode === "clear" ? { mode } : { group_code: groupCode, mode },
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** Mark a puzzle (answerId null) or one answer as feeding nothing, or undo it. */
+export function useFeedsNothing(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ puzzleId, on, answerId }: { puzzleId: number; on: boolean; answerId: number | null }) =>
+      apiSend<{ ok: boolean; sheet_warning?: string }>(`/api/puzzles/${puzzleId}/feeds_nothing`, "POST", {
+        on,
+        answer_id: answerId,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
 export interface ConvertPreview {
   orphan_count: number;
   orphan_feeders: { id: number; name: string }[];
