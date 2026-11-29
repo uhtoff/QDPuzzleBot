@@ -425,11 +425,16 @@ class Puzzles(commands.Cog):
                     tag_group = TagGroupJsonDb.get_by_attr(category_id=channel_category.id,)
                 if tag_group:
                     channel_type = tag_group.type
-                if tag_group:
-                    channel_type = tag_group.type
                     hunt = HuntJsonDb.get_by_attr(id=tag_group.hunt_id)
+                    # Only the target's OWN channel resolves as the target. A
+                    # targeted group may keep its general chat (make_group_target),
+                    # and that chat is the group's channel: resolving it as the
+                    # target made !solve or !convert_to_metapuzzle typed there act
+                    # on the meta. The chat gets puzzle None + the group's type.
                     if tag_group.target_puzzle_id:
-                        puzzle = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+                        target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+                        if target is not None and target.channel_id == ctx.channel.id:
+                            puzzle = target
             if channel_type == 'Puzzle':
                 puzzle = PuzzleJsonDb.get_by_attr(channel_id=ctx.channel.id,)
                 # Check if we've actually got the metapuzzle for a group and set the right channel type if so
@@ -620,9 +625,12 @@ class Puzzles(commands.Cog):
         tag_group = self.get_tag_group(ctx)
         if tag_group is None:
             return None
-        if self.get_channel_type(ctx) == "Group":
-            return tag_group
         puzzle = self.get_puzzle(ctx)
+        channel_type = self.get_channel_type(ctx)
+        # A plain Group's chat, or a targeted group's kept general chat (no
+        # puzzle in context, the channel typed as the group's type).
+        if channel_type == "Group" or (puzzle is None and channel_type in GROUP_TYPES):
+            return tag_group
         if puzzle is not None and tag_group.target_puzzle_id == puzzle.id:
             return tag_group
         return None
@@ -4167,9 +4175,10 @@ class Puzzles(commands.Cog):
         ch_type = self.get_channel_type(ctx)
         if ch_type == "Hunt":
             await self.send_initial_hunt_channel_messages(ctx, ctx.channel, update=update)
-        elif ch_type in ("Metapuzzle", "Capstone", "Runaround"):
+        elif ch_type in ("Metapuzzle", "Capstone", "Runaround") and self.get_puzzle(ctx) is not None:
             await self.send_initial_metapuzzle_channel_messages(ctx, ctx.channel, update=update)
-        elif ch_type == "Group":
+        elif ch_type in GROUP_TYPES:
+            # A plain Group's chat, or a targeted group's kept general chat.
             await self.send_initial_group_channel_messages(ctx, ctx.channel, update=update)
         elif ch_type == "Puzzle":
             await self.send_initial_puzzle_channel_messages(ctx, ctx.channel, update=update)

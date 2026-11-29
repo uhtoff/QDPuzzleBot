@@ -87,7 +87,10 @@ def test_get_settings_routes_capstone_to_tag_group():
 
 async def test_info_capstone_calls_metapuzzle_handler():
     from bot.cogs.puzzles import Puzzles
-    cog = make_cog()
+    # The capstone's own channel: its target is the puzzle in context (a
+    # capstone-typed channel WITHOUT one is the group's kept general chat,
+    # which gets the group welcome; tests/test_kept_chat_context.py).
+    cog = make_cog(puzzle=make_puzzle(id=9, is_target=True))
     cog.get_channel_type = lambda ctx: "Capstone"
     cog.send_initial_metapuzzle_channel_messages = AsyncMock()
     await Puzzles.info.callback(cog, make_ctx())
