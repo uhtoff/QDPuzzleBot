@@ -970,22 +970,40 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         return row is not None
 
     def get_unassigned(self, hunt_id) -> List[PuzzleData]:
-        """Return feeder puzzles with no `feeds` edge to any meta (Unassigned Feeders tab).
+        """Return puzzles with an unplaced answer (Unassigned Feeders tab).
 
-        A puzzle whose answer feeds nothing is an unassigned feeder regardless of any
-        informs / none membership. Excludes target puzzles (B2 derivation) and mini-meta feeders.
+        SQL mirror of `bot.core.placements.is_unassigned_puzzle`. With answers: any
+        answer that is neither no_meta nor effectively placed (a placement counts
+        only through a `feeds` edge to a group that has a target). Without answers:
+        no eligible feeds target, not puzzle no_meta, and not completed
+        (expected_answers = 0). Excludes target puzzles and mini-meta feeders.
         """
+        eligible_join = (
+            " JOIN tags t ON t.puzzle_id = a.puzzle_id"
+            "  AND t.tag_group_id = ap.tag_group_id AND t.edge_type = 'feeds'"
+            " JOIN tag_group g ON g.id = t.tag_group_id AND g.target_puzzle_id > 0"
+        )
         rows = self._fetch_all(
             "SELECT p.* FROM puzzles p"
             " WHERE p.hunt_id = %s"
             "   AND NOT EXISTS (SELECT 1 FROM tag_group mt WHERE mt.target_puzzle_id = p.id)"
             "   AND p.parent_puzzle_id IS NULL"   # mini-meta feeders are assigned
-            "   AND NOT EXISTS ("
-            "       SELECT 1 FROM tags t"
-            "       JOIN tag_group r ON t.tag_group_id = r.id"
-            "       WHERE t.puzzle_id = p.id"
-            "         AND r.target_puzzle_id > 0"
-            "         AND t.edge_type = 'feeds'"
+            "   AND ("
+            "     EXISTS ("
+            "       SELECT 1 FROM puzzle_answers a"
+            "       WHERE a.puzzle_id = p.id AND a.no_meta = 0"
+            "         AND NOT EXISTS ("
+            "           SELECT 1 FROM answer_placements ap" + eligible_join +
+            "           WHERE ap.answer_id = a.id)"
+            "     )"
+            "     OR ("
+            "       NOT EXISTS (SELECT 1 FROM puzzle_answers a0 WHERE a0.puzzle_id = p.id)"
+            "       AND p.expected_answers <> 0 AND p.no_meta = 0"
+            "       AND NOT EXISTS ("
+            "         SELECT 1 FROM tags t"
+            "         JOIN tag_group g ON g.id = t.tag_group_id AND g.target_puzzle_id > 0"
+            "         WHERE t.puzzle_id = p.id AND t.edge_type = 'feeds')"
+            "     )"
             "   )",
             (hunt_id,),
         )

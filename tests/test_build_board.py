@@ -449,3 +449,41 @@ def test_has_own_category():
     assert has_own_category(0, 5000, None) is False        # target-less group
     assert has_own_category(88, None, 1234) is False       # no home
     assert has_own_category(88, 5000, None) is True        # target has no channel
+
+
+def _bb_ans(id, placements=(), no_meta=False):
+    return {"id": id, "answer": f"A{id}", "position": id, "no_meta": no_meta,
+            "placements": list(placements)}
+
+
+def _bb_unassigned_ids(puzzles):
+    for g in build_board(puzzles):
+        if g["tag_group_id"] == 0:
+            return {p["id"] for p in g["puzzles"]}
+    return set()
+
+
+def test_build_board_unassigned_answer_level():
+    feeds5 = make_round_ref(id=5, name="R5", target_puzzle_id=90)
+    informs6 = make_round_ref(id=6, name="R6", edges=("informs",), target_puzzle_id=91)
+
+    def pz(id, answers=None, rounds=(feeds5,), **kw):
+        p = make_puzzle_row(id=id, name=f"P{id}", rounds=list(rounds))
+        p["answers"] = answers if answers is not None else []
+        p["expected_answers"] = kw.pop("expected_answers", 1)
+        p["no_meta"] = kw.pop("no_meta", False)
+        return p
+
+    partly = pz(1, [_bb_ans(1, [5]), _bb_ans(2)])                  # one unplaced -> in
+    all_placed = pz(2, [_bb_ans(3, [5]), _bb_ans(4, [5])])         # out
+    all_excluded = pz(3, [_bb_ans(5, no_meta=True)], rounds=())    # out
+    no_meta_puz = pz(4, rounds=(), no_meta=True)                   # out
+    completed = pz(5, rounds=(), expected_answers=0)               # out
+    untagged = pz(6, rounds=())                                    # in
+    only_informs = pz(7, [_bb_ans(6, [6])], rounds=(informs6,))    # placement ineffective -> in
+    meta = pz(8, rounds=())
+    meta["is_meta"] = True                                         # out
+
+    got = _bb_unassigned_ids([partly, all_placed, all_excluded, no_meta_puz,
+                              completed, untagged, only_informs, meta])
+    assert got == {1, 6, 7}

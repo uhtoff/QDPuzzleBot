@@ -178,13 +178,15 @@ def make_puzzle_row(
     }
 
 
-def make_round_ref(id, name, group_code="RC", is_target_of=False, edges=("feeds",)):
+def make_round_ref(id, name, group_code="RC", is_target_of=False, edges=("feeds",),
+                   target_puzzle_id=1):
     """Build a round reference dict as embedded in a puzzle row."""
     return {
         "id": id,
         "name": name,
         "group_code": group_code,
         "is_target_of": is_target_of,
+        "target_puzzle_id": target_puzzle_id,
         "edges": list(edges),
     }
 

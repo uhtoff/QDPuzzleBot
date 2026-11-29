@@ -407,6 +407,39 @@ async def find_puzzle_by_id(puzzle_id):
     return await _with_parent_and_hunt(match)
 
 
+def _eligible_group_ids(puz):
+    """Group ids the puzzle dict feeds whose group has a target puzzle."""
+    return {r["id"] for r in puz["rounds"]
+            if "feeds" in r["edges"] and (r.get("target_puzzle_id") or 0) > 0}
+
+
+def _is_unassigned_payload(puz, group_info):
+    """Payload-level mirror of `bot.core.placements.is_unassigned_puzzle`.
+
+    It works on the dashboard's puzzle dicts, not PuzzleData, so it cannot call
+    placements.py; keep the two (and the SQL in get_unassigned) in step.
+    A group's target comes from the round entry, else `group_info`.
+    """
+    if puz["is_meta"] or puz.get("parent_puzzle_id"):
+        return False
+    eligible = {
+        r["id"] for r in puz["rounds"]
+        if "feeds" in r["edges"]
+        and (r.get("target_puzzle_id")
+             or group_info.get(r["id"], {}).get("target_puzzle_id") or 0) > 0
+    }
+    answers = puz.get("answers") or []
+    if not answers:
+        if puz.get("expected_answers", 1) == 0:
+            return False
+        return not eligible and not puz.get("no_meta", False)
+    return any(
+        not a.get("no_meta", False)
+        and not any(g in eligible for g in a.get("placements", []))
+        for a in answers
+    )
+
+
 async def get_hunt_puzzles(hunt, guild_snowflake):
     """Flat list of every puzzle in the hunt, each with its rounds and last activity.
 
@@ -421,7 +454,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "EXISTS(SELECT 1 FROM tag_group mt WHERE mt.target_puzzle_id = puzzles.id) AS is_target, "
         "puzzles.status, puzzles.solved, puzzles.on_solved_sheet, puzzles.solution, "
         "puzzles.priority, puzzles.puzzle_type, puzzles.notes, "
-        "puzzles.expected_answers, puzzles.expected_answers_confirmed, "
+        "puzzles.expected_answers, puzzles.expected_answers_confirmed, puzzles.no_meta, "
         "puzzles.start_time, puzzles.solve_time, puzzles.solved_by, puzzles.voice_channel_id, "
         "tag_group.id AS tag_group_id, tag_group.name AS tag_group_name, "
         "tag_group.target_puzzle_id AS tag_group_target_puzzle_id, tag_group.group_code AS tag_group_group_code, "
@@ -461,6 +494,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                     on_solved_sheet=bool(row["on_solved_sheet"]),
                     google_page_id=row["google_page_id"])).url,
                 "is_meta": bool(row["is_target"]),
+                "no_meta": bool(row.get("no_meta", 0)),
                 "status": row["status"],
                 "solved": bool(row["solved"]),
                 "on_solved_sheet": bool(row["on_solved_sheet"]),
@@ -498,6 +532,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                     "name": row["tag_group_name"],
                     "group_code": row["tag_group_group_code"],
                     "is_target_of": row["tag_group_target_puzzle_id"] == pid,
+                    "target_puzzle_id": row["tag_group_target_puzzle_id"] or 0,
                     "edges": [],
                     "group_type": row["tag_group_type"],
                 }
@@ -542,6 +577,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                 "solved": bool(m["solved"]),
                 "solution": m["solution"],
                 "answers": [],
+                "no_meta": False,
                 "expected_answers": m.get("expected_answers", 1),
                 "expected_answers_confirmed": bool(m.get("expected_answers_confirmed", 1)),
                 "channel_id": str(m["channel_id"]) if m["channel_id"] else None,
@@ -554,16 +590,33 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
 
     # Every answer of the hunt, in position order, for top-level puzzles and minis.
     answer_rows = await fetch_all(
-        "SELECT a.id, a.puzzle_id, a.answer, a.position "
+        "SELECT a.id, a.puzzle_id, a.answer, a.position, a.no_meta "
         "FROM puzzle_answers a JOIN puzzles p ON p.id = a.puzzle_id "
         "WHERE p.hunt_id = %s ORDER BY a.puzzle_id, a.position, a.id",
         (hunt_id,),
     )
+    stored_placements: dict[int, list[int]] = {}
+    for r in await fetch_all(
+        "SELECT ap.answer_id, ap.tag_group_id "
+        "FROM answer_placements ap JOIN puzzle_answers a ON a.id = ap.answer_id "
+        "JOIN puzzles p ON p.id = a.puzzle_id WHERE p.hunt_id = %s "
+        "ORDER BY ap.answer_id, ap.tag_group_id",
+        (hunt_id,),
+    ):
+        stored_placements.setdefault(r["answer_id"], []).append(r["tag_group_id"])
     for a in answer_rows:
-        owner = puzzles.get(a["puzzle_id"]) or minis_by_id.get(a["puzzle_id"])
+        top = puzzles.get(a["puzzle_id"])
+        owner = top or minis_by_id.get(a["puzzle_id"])
         if owner is not None:
-            owner["answers"].append(
-                {"id": a["id"], "answer": a["answer"], "position": a["position"]})
+            # Effective placements: only groups the puzzle feeds that still have a
+            # target. Minis are never placed.
+            eligible = _eligible_group_ids(top) if top is not None else set()
+            owner["answers"].append({
+                "id": a["id"], "answer": a["answer"], "position": a["position"],
+                "no_meta": bool(a.get("no_meta")) if top is not None else False,
+                "placements": [g for g in stored_placements.get(a["id"], [])
+                               if g in eligible],
+            })
 
     # Puzzle-keyed (minimeta) rollups — excluded from get_rollups_by_tag_group since
     # they are not group badges. Attach stale/error directly to each minimeta puzzle.
@@ -816,14 +869,13 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
                 grp["num_feeders"] += 1
                 if puz["solved"]:
                     grp["num_solved_feeders"] += 1
-        # Unassigned Feeders bucket: a non-meta puzzle whose answer feeds nothing
-        # (no 'feeds' edge to any meta). It still appears under any group it
-        # informs or is a grab-bag ('none') member of, but also surfaces here as
-        # needing a feed target.
+        # Unassigned Feeders bucket: a non-meta puzzle with an answer that is
+        # neither placed on a feeds-target meta nor marked no-meta (see
+        # _is_unassigned_payload). It still appears under any group it informs or
+        # is a grab-bag ('none') member of, but also surfaces here.
         # Target puzzles are excluded; mini-meta feeders are already absent
         # (get_hunt_puzzles drops puzzles with a parent_puzzle_id).
-        feeds_something = any("feeds" in rnd["edges"] for rnd in puz["rounds"])
-        if not puz["is_meta"] and not feeds_something:
+        if _is_unassigned_payload(puz, group_info):
             grp = ensure(0, "Unassigned Feeders", None)
             grp["puzzles"].append(puz)
             grp["num_feeders"] += 1
