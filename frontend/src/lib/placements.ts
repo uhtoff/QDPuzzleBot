@@ -15,3 +15,16 @@ export function chipsFor(p: { answers: PuzzleAnswer[] }, inUnassignedColumn: boo
   if (p.answers.length < 2) return [];
   return inUnassignedColumn ? p.answers.filter((a) => answerState(a) === "unassigned") : p.answers;
 }
+
+/** Codes of the groups an answer can be placed on: those with a metapuzzle
+ *  target (target_puzzle_id > 0). A targetless group has nothing to feed, and
+ *  the server rejects it with `no_target`. */
+export function answerTargetCodes(
+  board: { group_code: string | null; target_puzzle_id: number | null }[],
+): Set<string> {
+  return new Set(
+    board
+      .filter((g) => g.group_code != null && (g.target_puzzle_id ?? 0) > 0)
+      .map((g) => g.group_code as string),
+  );
+}

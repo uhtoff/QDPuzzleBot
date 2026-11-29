@@ -841,10 +841,18 @@ async def place_puzzle_answer(puzzle_id, answer_id):
             row = next((a for a in puzzle.answers or [] if a.id == answer_id), None)
             if row is None:
                 raise LookupError(f"no answer with id {answer_id}")
+            # Each unplace commits before its sheet refresh, so one refresh
+            # failure must not abort the rest: collect and warn once.
+            failed: list[int] = []
             for gid in effective_placements(row, cog.service._eligible(puzzle)):
                 g = TagGroupJsonDb.get_by_attr(id=gid)
                 if g is not None:
-                    await cog.service.unplace_answer(puzzle, g, answer_id)
+                    try:
+                        await cog.service.unplace_answer(puzzle, g, answer_id)
+                    except SheetRefreshError as exc:
+                        failed.extend(exc.failed_group_ids)
+            if failed:
+                raise SheetRefreshError(failed_group_ids=sorted(set(failed)))
 
     async def guarded(cog, guild, hunt_obj, puzzle):
         try:

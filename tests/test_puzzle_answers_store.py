@@ -139,3 +139,19 @@ def test_expected_answer_columns_round_trip():
         assert not q.expected_answers_confirmed  # TINYINT reads back 0, like puzzles.solved
     finally:
         _delete_puzzle(pid)
+
+
+def test_hydrate_ignores_placement_for_answer_inserted_between_selects():
+    """A placement whose answer wasn't in the first SELECT (inserted between
+    the two queries) is skipped, not a KeyError."""
+    from unittest.mock import MagicMock
+    from bot.store.mysqldb import MySQLPuzzleJsonDb
+    db = MySQLPuzzleJsonDb.__new__(MySQLPuzzleJsonDb)
+    puzzle = MagicMock(id=7)
+    db._fetch_all = MagicMock(side_effect=[
+        [{"id": 1, "puzzle_id": 7, "answer": "A", "position": 1,
+          "no_meta": 0, "created_by": None, "created_at": None}],
+        [{"answer_id": 1, "tag_group_id": 5}, {"answer_id": 99, "tag_group_id": 6}],
+    ])
+    db._hydrate_answers([puzzle])
+    assert puzzle.answers[0].placements == [5]

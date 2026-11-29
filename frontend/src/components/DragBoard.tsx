@@ -50,7 +50,7 @@ import {
 import { formatStatus, fullDeletePuzzleCount, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
-import { chipsFor } from "../lib/placements";
+import { answerTargetCodes, chipsFor } from "../lib/placements";
 import { groupTarget } from "../lib/groupTarget";
 import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
@@ -834,7 +834,8 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
       const placedCodes = new Set(
         ans.placements.map((id) => groupsById.get(id)?.code).filter((c): c is string => c != null),
       );
-      const items = metas.filter((m) => !placedCodes.has(m.code));
+      const targeted = answerTargetCodes(detail.board);
+      const items = metas.filter((m) => targeted.has(m.code) && !placedCodes.has(m.code));
       return {
         ownTargetCode: null, selfFeeds: false, selfInforms: false,
         addable: items, moveable: items, items, mode: pickerTarget.mode, puzzleId: pickerPuzzle.id,
@@ -844,7 +845,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
     const c = pickerCandidates(pickerPuzzle, metas);
     const items = pickerTarget.mode === "move" ? c.moveable : c.addable;
     return { ...c, items, mode: pickerTarget.mode, puzzleId: pickerPuzzle.id, answerId: undefined as number | undefined };
-  }, [pickerTarget, pickerPuzzle, metas, groupsById]);
+  }, [pickerTarget, pickerPuzzle, metas, groupsById, detail.board]);
 
   useEffect(() => {
     if (pickerTarget && (!pickerState || pickerState.items.length === 0)) {
@@ -1170,6 +1171,8 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
         if (ans.placements.length > 0) runPlace(pid, aid, "clear");
         return;
       }
+      // A targetless column has nothing to feed: ignore the drop.
+      if (!answerTargetCodes(detail.board).has(code)) return;
       const already = ans.placements.length === 1 && groupsById.get(ans.placements[0])?.code === code;
       if (!already) runPlace(pid, aid, "only", code);
       return;

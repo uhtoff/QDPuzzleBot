@@ -4713,8 +4713,11 @@ class Puzzles(commands.Cog):
 
         `text` overrides the update embed's text (the !partial embed names the
         answer just added rather than the whole list)."""
+        # Any answer write can change Unassigned Feeders membership; schedule
+        # exactly one refresh per write (the solved branch skips its own).
+        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
         if puzzle.solved and not was_solved:
-            await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning)
+            await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning, refresh=False)
             return
 
         guild_data = self.get_guild_data(ctx)
@@ -4766,7 +4769,7 @@ class Puzzles(commands.Cog):
         if sheet_warning:
             await self._warn_stale_sheets(ctx, sheet_warning)
 
-    async def _present_solved(self, ctx, puzzle, *, sheet_warning=None, note=None):
+    async def _present_solved(self, ctx, puzzle, *, sheet_warning=None, note=None, refresh=True):
         """The !solve presentation: solved embed, move to solved, pin refresh,
         sheets note, and the unassigned-feeders refresh."""
         from bot.core.notifier import build_solved_embed
@@ -4786,7 +4789,8 @@ class Puzzles(commands.Cog):
             await self._warn_stale_sheets(ctx, sheet_warning)
         else:
             await ctx.send(":white_check_mark: Sheets all tidied away.")
-        asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
+        if refresh:
+            asyncio.create_task(self.service.refresh_unassigned_safe(self.get_hunt(ctx)))
 
     async def _partial_impl(self, ctx, *args):
         solution = self._normalize_solution(args)
@@ -5150,6 +5154,7 @@ class Puzzles(commands.Cog):
         except SheetRefreshError as exc:
             sheet_warning = exc
 
+        asyncio.create_task(self.service.refresh_unassigned_safe(hunt))
         await self.move_to_bottom(ctx)
         await self.info(ctx, update=True)
         if sheet_warning:

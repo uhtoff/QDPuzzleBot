@@ -1106,7 +1106,10 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             f" WHERE a.puzzle_id IN ({self._placeholders(len(by_id))})",
             tuple(by_id),
         ):
-            by_answer[row['answer_id']].placements.append(row['tag_group_id'])
+            # An answer inserted between the two SELECTs isn't in by_answer: skip it.
+            answer = by_answer.get(row['answer_id'])
+            if answer is not None:
+                answer.placements.append(row['tag_group_id'])
         for ans in by_answer.values():
             ans.placements.sort()
 

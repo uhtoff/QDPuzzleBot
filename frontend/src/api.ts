@@ -214,6 +214,14 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Enter the answer text.";
     case "answer_not_found":
       return "That answer no longer exists — refresh and try again.";
+    case "no_target":
+      return "That group has no metapuzzle, so an answer can't feed it.";
+    case "not_placed":
+      return "That answer isn't assigned there.";
+    case "mini":
+      return "A mini-puzzle's answers feed its minimeta.";
+    case "cannot_on_meta":
+      return "Metapuzzles never appear in Unassigned Feeders.";
     case "change_needs_one":
       return "This puzzle has several answers — edit or take back one of them instead.";
     case "would_reopen":

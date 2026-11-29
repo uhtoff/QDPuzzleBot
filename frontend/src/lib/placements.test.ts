@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerState, chipsFor } from "./placements";
+import { answerState, chipsFor, answerTargetCodes } from "./placements";
 
 const ans = (id: number, placements: number[] = [], no_meta = false) => ({
   id,
@@ -39,5 +39,18 @@ describe("chipsFor", () => {
   it("never shows an excluded answer in Unassigned", () => {
     const p = { answers: [ans(1, [], true), ans(2), ans(3, [5])] };
     expect(chipsFor(p, true).map((a) => a.id)).toEqual([2]);
+  });
+});
+
+describe("answerTargetCodes", () => {
+  it("keeps only coded groups that have a target puzzle", () => {
+    const board = [
+      { group_code: "A", target_puzzle_id: 5 },
+      { group_code: "B", target_puzzle_id: null },
+      { group_code: "C", target_puzzle_id: 0 },
+      { group_code: null, target_puzzle_id: 9 },
+      { group_code: "D", target_puzzle_id: 7 },
+    ];
+    expect([...answerTargetCodes(board)]).toEqual(["A", "D"]);
   });
 });

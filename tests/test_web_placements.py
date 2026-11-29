@@ -93,6 +93,16 @@ async def test_clear_unplaces_each_effective_placement_only(web):
 
 
 @pytest.mark.asyncio
+async def test_clear_continues_past_a_sheet_refresh_failure(web):
+    web.cog.service.unplace_answer.side_effect = [
+        SheetRefreshError(failed_group_ids=[1]), None]
+    status, body = await _post(web, {"mode": "clear"})
+    assert status == 200 and body["ok"] is True and body["sheet_warning"]
+    ids = [c.args[1].id for c in web.cog.service.unplace_answer.await_args_list]
+    assert ids == [1, 2]
+
+
+@pytest.mark.asyncio
 async def test_clear_with_no_placements_is_a_noop(web):
     web.puzzle.answers[0].placements = []
     status, body = await _post(web, {"mode": "clear"})
