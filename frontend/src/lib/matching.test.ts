@@ -1,76 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { BoardGroup, Puzzle, PuzzleAnswer, PuzzleTagGroup } from "../types";
+import type { Puzzle } from "../types";
 import {
   applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOverfill, listedMetas, opFor, panelPuzzles,
+  isOverfill, listedMetas, opFor, panelPuzzles, reconcileSelection, tapResult,
+  type Selection,
   type MatchRow, type MetaCount, type PendingOp,
 } from "./matching";
 
-// ---- the spec's shared fixture (stage 4 design, "Worked examples") ----
-const FIRE = 1, WATER = 2, SKY = 3, EARTH = 4, SUN = 5;
-const NAMES: Record<number, string> = { 1: "Fire", 2: "Water", 3: "Sky", 4: "Earth", 5: "Sun" };
+import { EARTH, FIRE, NAMES, SKY, WATER, ans, fixtureBoard } from "./matchingFixture";
 
-const ans = (id: number, answer: string, placements: number[] = [], no_meta = false): PuzzleAnswer => ({
-  id, answer, position: id, no_meta, placements,
-});
-const rd = (id: number, edges: string[], is_target_of = false): PuzzleTagGroup => ({
-  id, name: NAMES[id], group_code: NAMES[id].toLowerCase(), is_target_of, edges, group_type: "Metapuzzle",
-});
-const mk = (id: number, name: string, o: Partial<Puzzle> = {}): Puzzle => ({
-  id, name, url: null, channel_id: null, discord_url: null, discord_deep_url: null, sheet_url: null,
-  is_meta: false, meta_kind: null, is_minimeta: false, no_meta: false, status: null, solved: false,
-  on_solved_sheet: false, solution: null, answers: [], expected_answers: 1, expected_answers_confirmed: true,
-  priority: null, puzzle_type: null, notes: [], start_time: null, solve_time: null, last_activity: null,
-  activity: null, rounds: [], sheets: [], mini_puzzles: [], voice_channel_id: null, voice_url: null,
-  voice_count: 0, ...o,
-});
-
-function fixturePuzzles(): Puzzle[] {
-  return [
-    mk(1, "P1", { solved: true, answers: [ans(1, "KIWI", [FIRE])], rounds: [rd(FIRE, ["feeds"])] }),
-    mk(2, "P2", { rounds: [rd(FIRE, ["feeds"])] }),
-    mk(3, "P3", { expected_answers: 2, answers: [ans(2, "FIG", [FIRE])], rounds: [rd(FIRE, ["feeds"])] }),
-    mk(4, "P4", {
-      solved: true, expected_answers: 2, answers: [ans(3, "LEMON", [FIRE]), ans(4, "LIME")],
-      rounds: [rd(FIRE, ["feeds"]), rd(WATER, ["feeds"])],
-    }),
-    mk(5, "P5", {
-      expected_answers: 2, answers: [ans(5, "PEAR", [WATER])], rounds: [rd(WATER, ["feeds"]), rd(SKY, ["feeds"])],
-    }),
-    mk(6, "P6"),
-    mk(7, "P7", { solved: true, answers: [ans(6, "PLUM")] }),
-    mk(8, "P8", { solved: true, answers: [ans(7, "DATE", [], true)] }),
-    mk(9, "P9", { no_meta: true }),
-    mk(10, "P10", { solved: true, expected_answers: 0, rounds: [rd(EARTH, ["feeds"])] }),
-    mk(11, "P11", { solved: true, answers: [ans(8, "GRAPE", [EARTH])], rounds: [rd(EARTH, ["feeds"])] }),
-    mk(12, "P12", { solved: true, answers: [ans(9, "OLIVE", [EARTH])], rounds: [rd(EARTH, ["feeds"])] }),
-    mk(13, "P13", { solved: true, answers: [ans(10, "MELON", [EARTH])], rounds: [rd(EARTH, ["feeds"])] }),
-    mk(14, "P14", { solved: true, answers: [ans(11, "PEACH", [])] }), // stored FIRE placement not effective
-    mk(100, "M1", {
-      is_meta: true, solved: true, answers: [ans(12, "EMBER", [SUN])],
-      rounds: [rd(FIRE, ["target"], true), rd(SUN, ["feeds"])],
-    }),
-  ];
-}
-
-function fixtureBoard(puzzles: Puzzle[] = fixturePuzzles()): BoardGroup[] {
-  const grp = (id: number, expected: number | null, confirmed: boolean, target: number): BoardGroup => ({
-    tag_group_id: id, name: NAMES[id] ?? "", group_code: (NAMES[id] ?? "").toLowerCase(), bucket: null,
-    puzzles: puzzles.filter((p) => p.rounds.some((r) => r.id === id)),
-    target_solution: null, target_solved: false, num_feeders: 0, num_solved_feeders: 0,
-    rollup_stale: false, rollup_error: null, source_mode: "round", group_type: "Metapuzzle",
-    target_puzzle_id: target, expected_feeding_answers: expected, expected_feeding_answers_confirmed: confirmed,
-  });
-  const bucket = (id: number, b: "unassigned" | "feeds_nothing", ids: number[]): BoardGroup => ({
-    ...grp(id, null, true, 0), name: b, group_code: null, bucket: b, group_type: null, target_puzzle_id: null,
-    puzzles: puzzles.filter((p) => ids.includes(p.id)),
-  });
-  return [
-    grp(FIRE, 5, true, 100), grp(WATER, 6, false, 102), grp(SKY, null, false, 103),
-    grp(EARTH, 2, true, 104), grp(SUN, 3, true, 105),
-    bucket(0, "unassigned", [6, 7, 14]), bucket(-1, "feeds_nothing", [8, 9]),
-  ];
-}
 
 const setup = () => {
   const board = fixtureBoard();
@@ -362,5 +300,76 @@ describe("applyPending", () => {
     expect(ids([retag("remove", WATER)])).toEqual([SKY]);
     const moved = applyPending(puzzles, board, [retag("move", FIRE)]).find((p) => p.id === 5)!.rounds[0];
     expect(moved).toEqual({ id: FIRE, name: "Fire", group_code: "fire", is_target_of: false, edges: ["feeds"], group_type: "Metapuzzle" });
+  });
+});
+
+describe("tapResult", () => {
+  const none: Selection = { kind: "none" };
+  const metaTap = (groupId: number) => ({ kind: "meta" as const, groupId, groupCode: NAMES[groupId].toLowerCase() });
+  it("answer first: tap a row selects it; tapping a meta places and clears", () => {
+    const { puzzles } = setup();
+    const row = rowOf(puzzles, "a:7:6"); // PLUM, unassigned
+    const sel = tapResult(none, { kind: "row", row }, puzzles);
+    expect(sel).toEqual({ sel: { kind: "row", key: "a:7:6" }, ops: [] });
+    const done = tapResult(sel.sel, metaTap(FIRE), puzzles);
+    expect(done.sel).toEqual(none);
+    expect(done.ops).toEqual(opFor(row, { kind: "meta", groupId: FIRE, groupCode: "fire" }, puzzles));
+    expect(done.ops).toEqual([placeAdd(7, 6, FIRE)]);
+  });
+  it("answer first: Feeds nothing and Back to unassigned targets go through opFor", () => {
+    const { puzzles } = setup();
+    const row = rowOf(puzzles, "a:1:1"); // KIWI placed on FIRE
+    const sel: Selection = { kind: "row", key: row.key };
+    expect(tapResult(sel, { kind: "target", target: { kind: "unassign" } }, puzzles))
+      .toEqual({ sel: none, ops: [{ kind: "clearAnswer", puzzleId: 1, answerId: 1 }] });
+    expect(tapResult(sel, { kind: "target", target: { kind: "feedsNothing" } }, puzzles).ops)
+      .toEqual([{ kind: "feedsNothing", puzzleId: 1, answerId: 1, on: true }]);
+  });
+  it("tapping the selected row again cancels; another row moves the selection", () => {
+    const { puzzles } = setup();
+    const a = rowOf(puzzles, "a:7:6"), b = rowOf(puzzles, "a:4:4");
+    const sel: Selection = { kind: "row", key: a.key };
+    expect(tapResult(sel, { kind: "row", row: a }, puzzles)).toEqual({ sel: none, ops: [] });
+    expect(tapResult(sel, { kind: "row", row: b }, puzzles)).toEqual({ sel: { kind: "row", key: b.key }, ops: [] });
+  });
+  it("escape cancels any selection", () => {
+    const { puzzles } = setup();
+    expect(tapResult({ kind: "row", key: "a:7:6" }, { kind: "escape" }, puzzles)).toEqual({ sel: none, ops: [] });
+    expect(tapResult({ kind: "fill", groupId: FIRE }, { kind: "escape" }, puzzles)).toEqual({ sel: none, ops: [] });
+  });
+  it("meta first: enters fill; each row tap yields ops and stays in fill; same meta again ends it", () => {
+    const { puzzles } = setup();
+    const fill = tapResult(none, metaTap(EARTH), puzzles);
+    expect(fill).toEqual({ sel: { kind: "fill", groupId: EARTH }, ops: [] });
+    const r1 = tapResult(fill.sel, { kind: "row", row: rowOf(puzzles, "a:7:6") }, puzzles);
+    expect(r1.sel).toEqual({ kind: "fill", groupId: EARTH });
+    expect(r1.ops).toEqual([placeAdd(7, 6, EARTH)]);
+    const r2 = tapResult(r1.sel, { kind: "row", row: rowOf(puzzles, "a:4:4") }, puzzles);
+    expect(r2.ops).toEqual([placeAdd(4, 4, EARTH)]);
+    expect(r2.sel).toEqual({ kind: "fill", groupId: EARTH });
+    expect(tapResult(r2.sel, metaTap(EARTH), puzzles)).toEqual({ sel: none, ops: [] });
+  });
+  it("meta first: tapping a different meta switches the fill target", () => {
+    const { puzzles } = setup();
+    expect(tapResult({ kind: "fill", groupId: FIRE }, metaTap(SKY), puzzles))
+      .toEqual({ sel: { kind: "fill", groupId: SKY }, ops: [] });
+  });
+  it("a Feeds nothing / unassign tap with no row selected does nothing", () => {
+    const { puzzles } = setup();
+    expect(tapResult(none, { kind: "target", target: { kind: "feedsNothing" } }, puzzles)).toEqual({ sel: none, ops: [] });
+  });
+});
+
+describe("reconcileSelection", () => {
+  const keysIn = new Set(["a:7:6"]), metasIn = new Set([FIRE]);
+  it("keeps a selection that still exists", () => {
+    expect(reconcileSelection({ kind: "row", key: "a:7:6" }, keysIn, metasIn)).toEqual({ kind: "row", key: "a:7:6" });
+    expect(reconcileSelection({ kind: "fill", groupId: FIRE }, keysIn, metasIn)).toEqual({ kind: "fill", groupId: FIRE });
+  });
+  it("a missing row key clears to none", () => {
+    expect(reconcileSelection({ kind: "row", key: "a:9:9" }, keysIn, metasIn)).toEqual({ kind: "none" });
+  });
+  it("a missing fill meta clears to none", () => {
+    expect(reconcileSelection({ kind: "fill", groupId: WATER }, keysIn, metasIn)).toEqual({ kind: "none" });
   });
 });

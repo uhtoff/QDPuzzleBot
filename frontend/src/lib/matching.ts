@@ -325,3 +325,64 @@ export function inverseOps(row: MatchRow, puzzles: Puzzle[], board: BoardGroup[]
   }
   return null;
 }
+
+// ---- selection (the tap flow) ----
+
+export type Selection = { kind: "none" } | { kind: "row"; key: string } | { kind: "fill"; groupId: number };
+
+export type Tap =
+  | { kind: "row"; row: MatchRow }
+  | { kind: "target"; target: OpTarget }
+  | { kind: "meta"; groupId: number; groupCode: string }
+  | { kind: "escape" };
+
+const NONE: Selection = { kind: "none" };
+
+function groupCodeOf(puzzles: Puzzle[], groupId: number): string | null {
+  for (const p of puzzles) {
+    const code = p.rounds.find((r) => r.id === groupId)?.group_code;
+    if (code) return code;
+  }
+  return null;
+}
+
+/** The tap flow: answer first (row, then target) or meta first (fill mode, each row
+ *  tapped is placed). Pure; the caller enqueues `ops` and keeps `sel`. */
+export function tapResult(sel: Selection, tap: Tap, puzzles: Puzzle[]): { sel: Selection; ops: PendingOp[] } {
+  const stay = (s: Selection) => ({ sel: s, ops: [] as PendingOp[] });
+  if (tap.kind === "escape") return stay(NONE);
+
+  if (tap.kind === "row") {
+    if (sel.kind === "fill") {
+      const groupCode = groupCodeOf(puzzles, sel.groupId);
+      if (!groupCode) return stay(sel);
+      return { sel, ops: opFor(tap.row, { kind: "meta", groupId: sel.groupId, groupCode }, puzzles) };
+    }
+    if (sel.kind === "row" && sel.key === tap.row.key) return stay(NONE);
+    return stay({ kind: "row", key: tap.row.key });
+  }
+
+  if (tap.kind === "meta") {
+    if (sel.kind === "row") return tapResult(sel, { kind: "target", target: tap }, puzzles);
+    if (sel.kind === "fill" && sel.groupId === tap.groupId) return stay(NONE);
+    return stay({ kind: "fill", groupId: tap.groupId });
+  }
+
+  // target
+  if (sel.kind !== "row") return stay(sel);
+  const row = allRows(puzzles).find((r) => r.key === sel.key);
+  if (!row) return stay(NONE);
+  return { sel: NONE, ops: opFor(row, tap.target, puzzles) };
+}
+
+/** Drop a selection whose row or meta no longer exists (another user's change arrived). */
+export function reconcileSelection(sel: Selection, rowKeys: Set<string>, metaIds: Set<number>): Selection {
+  if (sel.kind === "row" && !rowKeys.has(sel.key)) return NONE;
+  if (sel.kind === "fill" && !metaIds.has(sel.groupId)) return NONE;
+  return sel;
+}
+
+/** Every row the panel could show, for selection lookups. */
+export function allMatchRows(puzzles: Puzzle[]): MatchRow[] {
+  return allRows(puzzles);
+}

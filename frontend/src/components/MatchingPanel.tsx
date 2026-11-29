@@ -1,0 +1,494 @@
+import { ActionIcon, Badge, Button, Chip, Group, Loader, Menu, ScrollArea, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  feedsNothingRequest, placeAnswerRequest, retagRequest, useSetExpectedFeedingAnswers,
+} from "../api";
+import { PendingQueue } from "../lib/pendingQueue";
+import {
+  allMatchRows, applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
+  isOverfill, listedMetas, opFor, panelPuzzles, reconcileSelection, tapResult,
+  type MatchRow, type OpTarget, type PendingOp, type RowFilter, type Selection, type Tap,
+} from "../lib/matching";
+import type { BoardGroup, HuntDetail } from "../types";
+import { notifyError } from "../util";
+import { AddToGroupPicker } from "./AddToGroupPicker";
+import { ConfirmModal } from "./ConfirmModal";
+
+type SortCol = "puzzle" | "answer" | "len";
+
+interface PendingConfirm {
+  title: string;
+  message: string;
+  run: () => void;
+}
+
+const NONE: Selection = { kind: "none" };
+
+function describeOp(op: PendingOp): string {
+  switch (op.kind) {
+    case "place": return "place the answer";
+    case "clearAnswer": return "unassign the answer";
+    case "feedsNothing": return op.on ? "mark as feeding nothing" : "clear feeding nothing";
+    case "retag": return "update the puzzle's meta";
+  }
+}
+
+function send(op: PendingOp): Promise<{ sheet_warning?: string }> {
+  switch (op.kind) {
+    case "place":
+      return placeAnswerRequest({ puzzleId: op.puzzleId, answerId: op.answerId, groupCode: op.groupCode, mode: op.mode });
+    case "clearAnswer":
+      return placeAnswerRequest({ puzzleId: op.puzzleId, answerId: op.answerId, mode: "clear" });
+    case "feedsNothing":
+      return feedsNothingRequest({ puzzleId: op.puzzleId, answerId: op.answerId, on: op.on });
+    case "retag":
+      return retagRequest({
+        puzzleId: op.puzzleId, metaCode: op.groupCode, mode: op.mode, ...(op.mode === "add" ? { edge: "feeds" as const } : {}),
+      });
+  }
+}
+
+/** "6", "6?" or empty (unknown). null = not valid. */
+function parseExpected(text: string): { count: number | null; guess: boolean } | null {
+  const t = text.trim();
+  if (!t) return { count: null, guess: false };
+  if (!/^\d+\??$/.test(t)) return null;
+  return { count: parseInt(t, 10), guess: t.endsWith("?") };
+}
+
+const rowBg = (kind: "sel" | "target" | null) =>
+  kind === "sel" ? "var(--mantine-color-blue-1)" : kind === "target" ? "var(--mantine-color-green-0)" : undefined;
+
+export function MatchingPanel({ detail, uid }: {
+  detail: HuntDetail;
+  uid: string;
+  layout: "desktop" | "phone";
+  onPick?: (puzzleId: number) => void;
+}) {
+  const board = detail.board;
+  const qc = useQueryClient();
+  const setExpected = useSetExpectedFeedingAnswers(uid);
+
+  const [ops, setOps] = useState<PendingOp[]>([]);
+  const queueRef = useRef<PendingQueue | null>(null);
+  if (queueRef.current === null) {
+    queueRef.current = new PendingQueue({
+      send,
+      refetch: () => qc.refetchQueries({ queryKey: ["hunt", uid] }).then(() => undefined),
+      onChange: setOps,
+      onError: (op, message) =>
+        notifications.show({ color: "red", message: `Couldn't ${describeOp(op)}: ${message}` }),
+      onWarning: (message) => notifications.show({ color: "yellow", message, autoClose: 8000 }),
+    });
+  }
+  const queue = queueRef.current;
+
+  const [sel, setSel] = useState<Selection>(NONE);
+  const [filter, setFilter] = useState<RowFilter>({ kind: "unassigned" });
+  const [find, setFind] = useState("");
+  const [sort, setSort] = useState<{ col: SortCol; dir: "asc" | "desc" }>({ col: "puzzle", dir: "asc" });
+  const [unsolvedOpen, setUnsolvedOpen] = useState(true);
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+  const [pick, setPick] = useState<MatchRow | null>(null);
+  const [editing, setEditing] = useState<number | null>(null);
+
+  const serverPuzzles = useMemo(() => panelPuzzles(board), [board]);
+  const display = useMemo(() => applyPending(serverPuzzles, board, ops), [serverPuzzles, board, ops]);
+  const metas = useMemo(() => listedMetas(board, display), [board, display]);
+  const totals = useMemo(() => huntTotals(board, display), [board, display]);
+  const allRows = useMemo(() => allMatchRows(display), [display]);
+  const { answers, unsolved } = useMemo(
+    () => buildRows(display, { filter, find, sort }),
+    [display, filter, find, sort],
+  );
+  const feedsNothingCount = allRows.filter((r) => r.state === "excluded").length;
+
+  // Another user's change arrived and the selected row / filled meta is gone.
+  useEffect(() => {
+    const keys = new Set(allRows.map((r) => r.key));
+    const ids = new Set(metas.map((g) => g.tag_group_id));
+    setSel((prev) => reconcileSelection(prev, keys, ids));
+  }, [allRows, metas]);
+
+  const apply = (tap: Tap): { ops: PendingOp[] } => {
+    const result = tapResult(sel, tap, display);
+    setSel(result.sel);
+    return result;
+  };
+
+  useEffect(() => {
+    if (sel.kind === "none") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSel(NONE);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sel]);
+
+  const selectedRow = sel.kind === "row" ? allRows.find((r) => r.key === sel.key) ?? null : null;
+  const fillMeta = sel.kind === "fill" ? metas.find((g) => g.tag_group_id === sel.groupId) ?? null : null;
+
+  const labelOf = (row: MatchRow) => row.answer ?? row.puzzleName;
+
+  function showUndo(row: MatchRow, newOps: PendingOp[], targetName: string, movedOnMeta: boolean) {
+    const after = applyPending(display, board, newOps);
+    const inverse = inverseOps(row, after, board);
+    const puzzle = display.find((p) => p.id === row.puzzleId);
+    const channelStays =
+      movedOnMeta && row.answerId !== null && row.state === "assigned" && !!puzzle &&
+      puzzle.solved && puzzle.answers.length >= puzzle.expected_answers;
+    const id = `matching-undo-${Date.now()}-${Math.random()}`;
+    const text = `${labelOf(row)} → ${targetName}${channelStays ? " (the channel stays where it is)" : ""}`;
+    const message: ReactNode = inverse ? (
+      <Group gap="xs" wrap="nowrap">
+        <Text size="sm">{text} ·</Text>
+        <Button
+          size="compact-xs"
+          variant="light"
+          onClick={() => {
+            inverse.forEach((o) => queue.enqueue(o));
+            notifications.hide(id);
+          }}
+        >
+          Undo
+        </Button>
+      </Group>
+    ) : text;
+    notifications.show({ id, message, autoClose: 6000 });
+  }
+
+  /** Enqueue a tap's ops, asking first when it over-fills a meta. */
+  function commit(row: MatchRow, newOps: PendingOp[], meta: BoardGroup | null, targetName: string) {
+    if (newOps.length === 0) return;
+    const run = () => {
+      newOps.forEach((o) => queue.enqueue(o));
+      showUndo(row, newOps, targetName, meta !== null);
+    };
+    if (meta) {
+      const before = groupCount(meta, display);
+      const after = groupCount(meta, applyPending(display, board, newOps));
+      if (isOverfill(before, after)) {
+        setConfirm({
+          title: "Over the expected count",
+          message: `${meta.name} expects ${before.expected} answers and already has ${before.assigned + before.pending}. Place ${labelOf(row)} there anyway?`,
+          run,
+        });
+        return;
+      }
+    }
+    run();
+  }
+
+  const metaById = (id: number) => metas.find((g) => g.tag_group_id === id) ?? null;
+
+  function tapRow(row: MatchRow) {
+    const { ops: newOps } = apply({ kind: "row", row });
+    if (sel.kind === "fill") commit(row, newOps, fillMeta, fillMeta?.name ?? "");
+  }
+
+  function tapMeta(g: BoardGroup) {
+    const row = selectedRow;
+    const { ops: newOps } = apply({ kind: "meta", groupId: g.tag_group_id, groupCode: g.group_code ?? "" });
+    if (row) commit(row, newOps, g, g.name);
+  }
+
+  function tapSpecial(target: Extract<OpTarget, { kind: "feedsNothing" | "unassign" }>) {
+    const row = selectedRow;
+    const { ops: newOps } = apply({ kind: "target", target });
+    if (row) commit(row, newOps, null, target.kind === "feedsNothing" ? "Feeds nothing" : "Unassigned");
+  }
+
+  function alsoFeeds(row: MatchRow, g: BoardGroup) {
+    const target: OpTarget = { kind: "meta", groupId: g.tag_group_id, groupCode: g.group_code ?? "" };
+    const newOps = row.answerId !== null
+      ? opFor({ ...row, state: "unassigned" }, target, display) // always "add"
+      : [{ kind: "retag", puzzleId: row.puzzleId, groupId: g.tag_group_id, groupCode: g.group_code ?? "", mode: "add" } as PendingOp];
+    commit(row, newOps, g, g.name);
+  }
+
+  function saveExpected(g: BoardGroup, text: string) {
+    setEditing(null);
+    const parsed = parseExpected(text);
+    if (!parsed) {
+      notifications.show({ color: "red", message: "Enter a number, a number followed by ? for a guess, or leave empty." });
+      return;
+    }
+    setExpected.mutate({ tagGroupId: g.tag_group_id, ...parsed }, { onError: notifyError });
+  }
+
+  const sortBy = (col: SortCol) =>
+    setSort((s) => (s.col === col ? { col, dir: s.dir === "asc" ? "desc" : "asc" } : { col, dir: "asc" }));
+  const arrow = (col: SortCol) => (sort.col === col ? (sort.dir === "asc" ? " ▲" : " ▼") : "");
+
+  const pendingRow = (r: MatchRow) =>
+    ops.some((o) => o.puzzleId === r.puzzleId && (!("answerId" in o) || o.answerId === null || o.answerId === r.answerId));
+
+  const showsWhere = filter.kind === "all" || filter.kind === "meta";
+
+  const renderRow = (r: MatchRow) => {
+    const isSel = sel.kind === "row" && sel.key === r.key;
+    const where = showsWhere && r.metaIds.length > 0
+      ? r.metaIds.map((id) => board.find((g) => g.tag_group_id === id)?.name ?? "").filter(Boolean).join(", ")
+      : null;
+    const unsolvedRow = r.answerId === null;
+    return (
+      <Table.Tr
+        key={r.key}
+        data-testid={`row-${r.key}`}
+        style={{ cursor: "pointer", background: rowBg(isSel ? "sel" : sel.kind === "fill" ? "target" : null) }}
+        onClick={() => tapRow(r)}
+        onContextMenu={(e) => { e.preventDefault(); setPick(r); }}
+      >
+        <Table.Td>
+          <Group gap={6} wrap="nowrap">
+            <div>
+              <Text size="sm" fw={unsolvedRow ? 600 : 400} lineClamp={1}>{r.puzzleName}</Text>
+              {where && <Text size="xs" c="dimmed">{`→ ${where}`}</Text>}
+            </div>
+            {pendingRow(r) && <Loader size={10} aria-label="Saving" />}
+          </Group>
+        </Table.Td>
+        <Table.Td>
+          {unsolvedRow
+            ? <Text size="sm" c="dimmed">unsolved</Text>
+            : <Text size="sm" ff="monospace" fw={600}>{r.answer}</Text>}
+        </Table.Td>
+        <Table.Td ta="right">{r.length ?? ""}</Table.Td>
+        <Table.Td w={32} onClick={(e) => e.stopPropagation()}>
+          <Menu position="bottom-end" withinPortal>
+            <Menu.Target>
+              <ActionIcon variant="subtle" color="gray" size="sm" aria-label={`Actions for ${labelOf(r)}`}>⋯</ActionIcon>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item onClick={() => setPick(r)}>Also feeds…</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </Table.Td>
+      </Table.Tr>
+    );
+  };
+
+  const targeting = selectedRow !== null;
+  const hint = selectedRow
+    ? `Now tap a meta for ${labelOf(selectedRow)}`
+    : fillMeta ? "" : "Tap an answer, then a meta";
+
+  const filterChips = (
+    <Group gap={6}>
+      {([["unassigned", "Unassigned"], ["all", "All"], ["feedsNothing", "Feeds nothing"]] as const).map(([kind, label]) => (
+        <Chip key={kind} size="xs" checked={filter.kind === kind} onChange={() => setFilter({ kind })}>{label}</Chip>
+      ))}
+      {filter.kind === "meta" && (
+        <Chip size="xs" checked onChange={() => setFilter({ kind: "unassigned" })}>
+          {`${metaById(filter.groupId)?.name ?? "Meta"} ✕`}
+        </Chip>
+      )}
+    </Group>
+  );
+
+  const answersPane = (
+    <Stack gap="xs" style={{ flex: 1.1, minWidth: 0 }}>
+      <Stack gap={6} px="xs" pt="xs">
+        <TextInput size="xs" placeholder="Find a puzzle or answer" value={find} onChange={(e) => setFind(e.currentTarget.value)} />
+        {filterChips}
+      </Stack>
+      <ScrollArea h={520}>
+        <Table highlightOnHover stickyHeader verticalSpacing={4}>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th style={{ cursor: "pointer" }} onClick={() => sortBy("puzzle")}>{`Puzzle${arrow("puzzle")}`}</Table.Th>
+              <Table.Th style={{ cursor: "pointer" }} onClick={() => sortBy("answer")}>{`Answer${arrow("answer")}`}</Table.Th>
+              <Table.Th ta="right" style={{ cursor: "pointer" }} onClick={() => sortBy("len")}>{`Len${arrow("len")}`}</Table.Th>
+              <Table.Th />
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {answers.map(renderRow)}
+            {unsolved.length > 0 && (
+              <Table.Tr style={{ cursor: "pointer" }} onClick={() => setUnsolvedOpen((o) => !o)}>
+                <Table.Td colSpan={4}>
+                  <Text size="xs" c="dimmed">{`${unsolvedOpen ? "▾" : "▸"} Unsolved puzzles (${unsolved.length})`}</Text>
+                </Table.Td>
+              </Table.Tr>
+            )}
+            {unsolvedOpen && unsolved.map(renderRow)}
+            {answers.length + unsolved.length === 0 && (
+              <Table.Tr><Table.Td colSpan={4}><Text size="sm" c="dimmed">Nothing here.</Text></Table.Td></Table.Tr>
+            )}
+          </Table.Tbody>
+        </Table>
+      </ScrollArea>
+    </Stack>
+  );
+
+  const metaTone = (g: BoardGroup): "sel" | "target" | null =>
+    sel.kind === "fill" && sel.groupId === g.tag_group_id ? "sel" : targeting ? "target" : null;
+
+  const metasPane = (
+    <Stack gap="xs" style={{ flex: 0.9, minWidth: 0 }}>
+      <ScrollArea h={560}>
+        <Table highlightOnHover stickyHeader verticalSpacing={6}>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Meta</Table.Th>
+              <Table.Th ta="right">Assigned</Table.Th>
+              <Table.Th ta="right">Expect</Table.Th>
+              <Table.Th ta="right">Need</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {metas.map((g) => {
+              const c = groupCount(g, display);
+              const solved = g.target_solved;
+              return (
+                <Table.Tr
+                  key={g.tag_group_id}
+                  style={{ cursor: "pointer", background: rowBg(metaTone(g)) }}
+                  onClick={() => tapMeta(g)}
+                >
+                  <Table.Td>
+                    <Text size="sm" c={solved ? "dimmed" : undefined}>
+                      {g.name}
+                      {solved && <> ✓ <Text span ff="monospace">{g.target_solution}</Text></>}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td ta="right">
+                    <UnstyledButton
+                      disabled={sel.kind !== "none"}
+                      title="Show these"
+                      onClick={(e) => { e.stopPropagation(); setFilter({ kind: "meta", groupId: g.tag_group_id }); }}
+                      style={{ textDecoration: "underline dotted" }}
+                    >
+                      {c.assigned}
+                    </UnstyledButton>
+                    {c.pending > 0 && <Text span size="xs" c="dimmed">{` +${c.pending}`}</Text>}
+                  </Table.Td>
+                  <Table.Td ta="right" onClick={(e) => e.stopPropagation()}>
+                    {editing === g.tag_group_id ? (
+                      <ExpectInput
+                        initial={c.expected == null ? "" : formatExpected(c)}
+                        onSave={(text) => saveExpected(g, text)}
+                        onCancel={() => setEditing(null)}
+                      />
+                    ) : (
+                      <UnstyledButton title="Edit" onClick={() => setEditing(g.tag_group_id)} style={{ borderBottom: "1px dashed var(--mantine-color-gray-5)" }}>
+                        {formatExpected(c)}
+                      </UnstyledButton>
+                    )}
+                  </Table.Td>
+                  <Table.Td ta="right">
+                    <Text size="sm" span c={c.need != null && c.need < 0 ? "orange.8" : c.need === 0 ? "green.8" : undefined} fw={c.need != null && c.need < 0 ? 600 : undefined}>
+                      {formatNeed(c)}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+              );
+            })}
+            <Table.Tr style={{ cursor: "pointer", background: targeting ? rowBg("target") : undefined }} onClick={() => tapSpecial({ kind: "feedsNothing" })}>
+              <Table.Td><Text size="sm" fs="italic">Feeds nothing</Text></Table.Td>
+              <Table.Td ta="right">
+                <UnstyledButton
+                  disabled={sel.kind !== "none"}
+                  title="Show these"
+                  onClick={(e) => { e.stopPropagation(); setFilter({ kind: "feedsNothing" }); }}
+                  style={{ textDecoration: "underline dotted" }}
+                >
+                  {feedsNothingCount}
+                </UnstyledButton>
+              </Table.Td>
+              <Table.Td /><Table.Td />
+            </Table.Tr>
+            {selectedRow && selectedRow.state !== "unassigned" && (
+              <Table.Tr style={{ cursor: "pointer", background: rowBg("target") }} onClick={() => tapSpecial({ kind: "unassign" })}>
+                <Table.Td colSpan={4}><Text size="sm" fs="italic">Back to unassigned</Text></Table.Td>
+              </Table.Tr>
+            )}
+          </Table.Tbody>
+        </Table>
+      </ScrollArea>
+    </Stack>
+  );
+
+  const pickItems = pick
+    ? metas.filter((g) => g.group_code && !pick.metaIds.includes(g.tag_group_id)).map((g) => ({ code: g.group_code as string, name: g.name }))
+    : [];
+
+  return (
+    <Stack gap={0} data-testid="matching-panel">
+      <Group gap="md" px="sm" py="xs" style={{ borderBottom: "1px solid var(--mantine-color-gray-3)" }}>
+        <Text fw={700}>Matching</Text>
+        <Badge variant="light" size="lg" radius="xl" tt="none">{`Still needed ${totals.stillNeeded}`}</Badge>
+        <Badge variant="light" size="lg" radius="xl" tt="none">{`Unassigned ${totals.unassigned}`}</Badge>
+        {hint && <Text size="xs" c="dimmed" ml="auto">{hint}</Text>}
+      </Group>
+      {fillMeta && (
+        <Group px="sm" py={6} bg="yellow.0" justify="space-between" style={{ borderBottom: "1px solid var(--mantine-color-yellow-3)" }}>
+          <Text size="sm">
+            Filling <Text span fw={700}>{fillMeta.name}</Text> — tap each answer that belongs to it
+          </Text>
+          <Button size="compact-xs" variant="default" onClick={() => setSel(NONE)}>Done</Button>
+        </Group>
+      )}
+      <Group align="flex-start" gap={0} wrap="nowrap">
+        {answersPane}
+        <div style={{ borderLeft: "1px solid var(--mantine-color-gray-3)", alignSelf: "stretch" }} />
+        {metasPane}
+      </Group>
+
+      <ConfirmModal
+        opened={confirm !== null}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => { confirm?.run(); setConfirm(null); }}
+        title={confirm?.title ?? ""}
+        message={confirm?.message ?? ""}
+        confirmLabel="Place anyway"
+      />
+      {pick && (
+        <AddToGroupPicker
+          opened
+          mode="add"
+          onClose={() => setPick(null)}
+          puzzleId={pick.puzzleId}
+          items={pickItems}
+          ownTargetCode={null}
+          selfFeeds={false}
+          selfInforms={false}
+          onRetag={(_puzzleId, groupCode) => {
+            const g = metas.find((m) => m.group_code === groupCode);
+            if (g) alsoFeeds(pick, g);
+          }}
+        />
+      )}
+    </Stack>
+  );
+}
+
+function ExpectInput({ initial, onSave, onCancel }: {
+  initial: string;
+  onSave: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const cancelled = useRef(false);
+  return (
+    <TextInput
+      size="xs"
+      w={56}
+      autoFocus
+      defaultValue={initial}
+      aria-label="Expected answers"
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          cancelled.current = true;
+          onCancel();
+        }
+      }}
+      onBlur={(e) => {
+        if (!cancelled.current) onSave(e.currentTarget.value);
+      }}
+    />
+  );
+}
