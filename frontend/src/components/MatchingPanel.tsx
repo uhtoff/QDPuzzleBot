@@ -88,6 +88,11 @@ function queueFor(uid: string, qc: QueryClient) {
   return entry;
 }
 
+/** `text` cut to `max` characters with an ellipsis, for one-line toasts. */
+function shorten(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
 /** Keyed on the hunt, so selection, filter and queue never carry across hunts. */
 export function MatchingPanel(props: { detail: HuntDetail; uid: string; layout: "desktop" | "phone" }) {
   return <MatchingPanelInner key={props.uid} {...props} />;
@@ -172,18 +177,28 @@ function MatchingPanelInner({ detail, uid, layout }: {
       puzzle.solved && puzzle.answers.length >= puzzle.expected_answers;
     const id = `matching-undo-${Date.now()}-${Math.random()}`;
     let undone = false;
-    const text = `${labelOf(row)} → ${targetName}${channelStays ? " (the channel stays where it is)" : ""}`;
+    const label = shorten(labelOf(row), 40);
+    const text = `${label} → ${targetName}`;
     const message: ReactNode = inverse ? (
-      <Group gap="xs" wrap="nowrap">
-        <Text size="sm">{text} ·</Text>
+      <Group gap="xs" wrap="nowrap" align="center">
+        <Text size="sm" style={{ flex: 1, minWidth: 0 }}>{text}</Text>
         <Button
           size="compact-xs"
           variant="light"
+          style={{ flexShrink: 0 }}
           onClick={() => {
             if (undone) return;
             undone = true;
             inverse.forEach((o) => queue.enqueue(o));
             notifications.hide(id);
+            // Undo puts the answer back, but a channel the move relocated is
+            // not moved back (user, 2026-11-29) — say so only now.
+            if (channelStays) {
+              notifications.show({
+                message: `${label} is back. Its channel stays where it is now.`,
+                autoClose: 6000,
+              });
+            }
           }}
         >
           Undo

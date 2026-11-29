@@ -608,8 +608,10 @@ Three staging commits landed after this design was approved. Effect on it:
 - `fa89d16e` (that drop moves the channel out of the meta's category): a panel **move** of an
   answer on a complete puzzle can move its Discord channel. Undo puts the answer (and tag) back
   but **not** the channel (the user, 2026-11-29: it is a target for a future reconcile). When
-  the moved answer's puzzle is complete (solved, all expected answers in), the Undo toast adds
-  "(the channel stays where it is)" — computed in the browser, no route change.
+  the moved answer's puzzle is complete (solved, all expected answers in), pressing Undo shows
+  "<answer> is back. Its channel stays where it is now." — computed in the browser, no route
+  change. (The user, 2026-11-29: the note belongs to Undo, not to the move, which does move
+  the channel.)
 
 ## Left to the builder
 
