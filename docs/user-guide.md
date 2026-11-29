@@ -342,9 +342,12 @@ Row 1 shows the counts, and a warning if a filter is hiding rows (so you know th
 are not the whole picture). To see only the feeders still to place, filter the Feeders
 table's **Assigned to** column by condition **Is empty**.
 
-Add your own notes in the **Notes** column of the Feeders table. A note stays with its row
-for the life of the row; assigning the feeder never removes it. Don't put columns between
-the bot's columns, and don't rename the tables.
+Add your own notes in the **Notes** column of either table. A note stays with its row for
+the life of the row; assigning the feeder never removes it. You can add more columns of your
+own **after Notes** (they stay part of the table, and a row's cells go with it if the row is
+removed). Don't insert a column between the bot's columns — the bot writes its columns by
+position, so it would write into yours — and don't rename the bot's column headers or the
+tables (the row 1 counts look them up by name).
 
 On a hunt that already had the old **Unassigned Feeders** tab, the first refresh renames it
 **Unassigned Feeders (old)** (nothing writes to it any more) and copies each of its Notes

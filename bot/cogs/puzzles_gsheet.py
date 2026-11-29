@@ -1601,7 +1601,8 @@ class GoogleSheets(commands.Cog):
     MATCHING_METAS_ROW = 3
     MATCHING_FEEDERS_ROW = 6
     MATCHING_FILTER_TIP = ('To hide assigned rows: filter "Assigned to" by condition '
-                           '\u2192 Is empty (not by ticking Blanks).')
+                           '\u2192 Is empty (not by ticking Blanks). Add your own columns '
+                           'after Notes, never between the bot\'s columns.')
     MATCHING_NEEDED_FORMULA = '=IFERROR(SUMIF(MatchingMetas[Need],">0"),0)'
     MATCHING_UNASSIGNED_FORMULA = (
         '=IFERROR(COUNTIFS(MatchingFeeders[Puzzle],"<>",MatchingFeeders[Assigned to],""),0)')
