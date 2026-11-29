@@ -123,9 +123,10 @@ describe("answerIsHome", () => {
     expect(answerIsHome(ans(1, [7]), grp(0, "unassigned"))).toBe(false);
     expect(answerIsHome(ans(1, [], true), grp(0, "unassigned"))).toBe(false);
   });
-  it("feeds-nothing column: never home", () => {
-    expect(answerIsHome(ans(1, [], true), grp(-1, "feeds_nothing"))).toBe(false);
+  it("feeds-nothing column: home only when excluded", () => {
+    expect(answerIsHome(ans(1, [], true), grp(-1, "feeds_nothing"))).toBe(true);
     expect(answerIsHome(ans(1), grp(-1, "feeds_nothing"))).toBe(false);
+    expect(answerIsHome(ans(1, [7]), grp(-1, "feeds_nothing"))).toBe(false);
   });
 });
 
@@ -140,7 +141,7 @@ describe("greyedAnswerIds", () => {
   it("in Unassigned greys placed and excluded answers", () => {
     expect(greyedAnswerIds(answers, grp(0, "unassigned"))).toEqual(new Set([1, 2, 4]));
   });
-  it("in Feeds Nothing greys everything", () => {
-    expect(greyedAnswerIds(answers, grp(-1, "feeds_nothing"))).toEqual(new Set([1, 2, 3, 4]));
+  it("in Feeds Nothing greys all but the excluded answers", () => {
+    expect(greyedAnswerIds(answers, grp(-1, "feeds_nothing"))).toEqual(new Set([1, 2, 3]));
   });
 });

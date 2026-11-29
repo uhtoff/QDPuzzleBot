@@ -876,15 +876,20 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         # is a grab-bag ('none') member of, but also surfaces here.
         # Target puzzles are excluded; mini-meta feeders are already absent
         # (get_hunt_puzzles drops puzzles with a parent_puzzle_id).
-        if not puz["is_meta"] and not puz.get("parent_puzzle_id") and puz.get("no_meta"):
-            # A whole puzzle that feeds nothing (puzzle-level flag): its own bucket,
-            # not Unassigned (its answers are excluded from every meta).
+        # Feeds Nothing bucket: a non-meta puzzle with an excluded answer, or one
+        # flagged feeds-nothing as a whole. Answer-level, like Unassigned: placing
+        # one answer clears the puzzle flag, but its other excluded answers still
+        # belong here. A puzzle with both an excluded and an unassigned answer
+        # appears in both buckets.
+        if not puz["is_meta"] and not puz.get("parent_puzzle_id") and (
+                puz.get("no_meta")
+                or any(a.get("no_meta") for a in puz.get("answers") or [])):
             grp = ensure(-1, "Feeds Nothing", None, bucket="feeds_nothing")
             grp["puzzles"].append(puz)
             grp["num_feeders"] += 1
             if puz["solved"]:
                 grp["num_solved_feeders"] += 1
-        elif _is_unassigned_payload(puz, group_info):
+        if _is_unassigned_payload(puz, group_info):
             grp = ensure(0, "Unassigned Feeders", None, bucket="unassigned")
             grp["puzzles"].append(puz)
             grp["num_feeders"] += 1

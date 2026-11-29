@@ -61,13 +61,13 @@ export function isRealGroup(g: { tag_group_id: number; bucket?: BoardBucket }): 
   return g.tag_group_id > 0;
 }
 
-/** Whether an answer "belongs" in this board group: placed on it, or (in the
- *  Unassigned bucket) unassigned. Nothing is home in Feeds Nothing. */
+/** Whether an answer "belongs" in this board group: placed on it, (in the
+ *  Unassigned bucket) unassigned, or (in Feeds Nothing) excluded. */
 export function answerIsHome(
   a: Pick<PuzzleAnswer, "placements" | "no_meta">,
   g: { tag_group_id: number; bucket?: BoardBucket },
 ): boolean {
-  if (g.bucket === "feeds_nothing" || g.tag_group_id === -1) return false;
+  if (g.bucket === "feeds_nothing" || g.tag_group_id === -1) return answerState(a) === "excluded";
   if (g.bucket === "unassigned" || g.tag_group_id === 0) return answerState(a) === "unassigned";
   return a.placements.includes(g.tag_group_id);
 }

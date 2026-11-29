@@ -525,3 +525,39 @@ class TestBuildBoardFeedsNothingBucket:
         assert all("bucket" in g for g in board)
         by_id = {g["tag_group_id"]: g["bucket"] for g in board}
         assert by_id[0] == "unassigned" and by_id[5] is None and by_id[9] is None
+
+
+class TestBuildBoardFeedsNothingIsAnswerLevel:
+    """The Feeds Nothing column shows excluded ANSWERS (spec: "Feeds Nothing
+    excluded ones"), not just puzzles carrying the puzzle-level flag. Seen live:
+    moving one answer out of a feeds-nothing puzzle cleared the puzzle flag and
+    the column vanished although the other answer was still excluded; marking
+    that answer feeds-nothing again did not bring it back."""
+
+    def _fn_ids(self, board):
+        fn = next((g for g in board if g["tag_group_id"] == -1), None)
+        return [p["id"] for p in fn["puzzles"]] if fn else []
+
+    def test_excluded_answer_without_puzzle_flag_lands_in_feeds_nothing(self):
+        r = make_round_ref(id=5, name="R", group_code="GR")
+        r["target_puzzle_id"] = 50
+        p = make_puzzle_row(id=1, name="Two", rounds=[r])
+        p["answers"] = [_bb_ans(1, [5]), _bb_ans(2, no_meta=True)]
+        p["no_meta"] = False                     # cleared when answer 1 was placed
+        board = build_board([p])
+        assert self._fn_ids(board) == [1]
+        assert 1 in [x["id"] for g in board if g["tag_group_id"] == 5 for x in g["puzzles"]]
+
+    def test_puzzle_with_excluded_and_unassigned_answers_is_in_both_buckets(self):
+        p = make_puzzle_row(id=1, name="Split")
+        p["answers"] = [_bb_ans(1), _bb_ans(2, no_meta=True)]
+        p["no_meta"] = False
+        board = build_board([p])
+        assert self._fn_ids(board) == [1]
+        assert [x["id"] for x in _unassigned(board)["puzzles"]] == [1]
+
+    def test_no_excluded_answers_and_no_flag_is_not_in_feeds_nothing(self):
+        p = make_puzzle_row(id=1, name="Plain")
+        p["answers"] = [_bb_ans(1), _bb_ans(2)]
+        p["no_meta"] = False
+        assert self._fn_ids(build_board([p])) == []
