@@ -350,6 +350,34 @@ On a hunt that already had the old **Unassigned Feeders** tab, the first refresh
 **Unassigned Feeders (old)** (nothing writes to it any more) and copies each of its Notes
 across once, to that puzzle's first row on the new tab.
 
+### The Matching panel
+
+The **Matching panel** is the dashboard's way of deciding which answer feeds which meta
+without typing commands. Organisers open it from the **Matching** button above the **Arrange**
+board; it slides out beside the board and remembers whether you left it open. Everyone else
+sees it as the hunt's **Matching** view. On a phone it is a **Matching | Board** switch
+at the top instead of a side panel.
+
+The panel lists one row per answer (and one for each unsolved puzzle with no answer yet), and
+one tile per meta with its **Expected**, **assigned** and **needed** counts.
+
+- **Two taps.** Tap a row, then tap the meta it belongs to. The tag is applied at once, and a
+  small **Undo** appears for a few seconds.
+- **Fill mode.** Tap a meta first, then tap rows one after another to put each of them there.
+  Press Escape to leave fill mode.
+- **Expected counts.** Each meta has an expected number of feeding answers. Type it in the meta's
+  **Expect** cell (a trailing `?` marks it as a guess), or use `!feeders N`,
+  `!feeders N?` for a guess, or `!feeders clear` to forget it.
+- **The over-fill question.** If a meta's count is definite and a placement would take it over,
+  you are asked "Place anyway?" first. Guesses and unknown counts never ask, and "Place anyway"
+  leaves the expected count alone. Dropping a card or an answer chip on a meta's column on the
+  **Arrange** board asks the same question.
+- **Moving a solved puzzle.** Moving a solved puzzle's tag to another meta from here changes the
+  tag only; the Discord channel stays where it is.
+
+The same numbers appear on the hunt's [Meta Matching tab](#the-meta-matching-tab) in the
+spreadsheet, which is the place to leave your own notes.
+
 ### Changing your mind about what a puzzle is
 
 Target channels carry a leading emoji so you can spot them in the channel list: 🧩 a

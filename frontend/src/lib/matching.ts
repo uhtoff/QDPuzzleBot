@@ -89,6 +89,30 @@ export function isOverfill(before: MetaCount, after: MetaCount): boolean {
   return after.need < 0 && after.need < before.need;
 }
 
+/** The shared over-fill confirm copy (panel taps and board drops). */
+export function overfillPrompt(meta: BoardGroup, before: MetaCount, label: string) {
+  return {
+    title: "Over the expected count",
+    message: `${meta.name} expects ${before.expected} answers and already has ${before.assigned + before.pending}. Place ${label} there anyway?`,
+    confirmLabel: "Place anyway",
+  };
+}
+
+/** For a board drop of `op` onto group `groupId`: the listed meta and its count before, when the
+ *  drop over-fills it; null otherwise (not a listed meta, or no over-fill). */
+export function overfillFor(
+  board: BoardGroup[],
+  puzzles: Puzzle[],
+  groupId: number,
+  op: PendingOp,
+): { meta: BoardGroup; before: MetaCount } | null {
+  const meta = listedMetas(board, puzzles).find((g) => g.tag_group_id === groupId);
+  if (!meta) return null;
+  const before = groupCount(meta, puzzles);
+  const after = groupCount(meta, applyPending(puzzles, board, [op]));
+  return isOverfill(before, after) ? { meta, before } : null;
+}
+
 export function formatExpected(c: MetaCount): string {
   if (c.expected == null) return "–";
   return c.confirmed ? String(c.expected) : `${c.expected}?`;

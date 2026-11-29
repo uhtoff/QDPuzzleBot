@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Puzzle } from "../types";
 import {
   applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOverfill, listedMetas, opFor, panelPuzzles, reconcileSelection, tapResult,
+  isOverfill, listedMetas, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection, tapResult,
   type Selection,
   type MatchRow, type MetaCount, type PendingOp,
 } from "./matching";
@@ -371,5 +371,33 @@ describe("reconcileSelection", () => {
   });
   it("a missing fill meta clears to none", () => {
     expect(reconcileSelection({ kind: "fill", groupId: WATER }, keysIn, metasIn)).toEqual({ kind: "none" });
+  });
+});
+
+describe("overfillFor / overfillPrompt", () => {
+  const { board, puzzles } = setup();
+  const placeOnly = (g: number): PendingOp => ({ kind: "place", puzzleId: 7, answerId: 6, groupId: g, groupCode: NAMES[g].toLowerCase(), mode: "only" });
+
+  it("asks for PLUM -> EARTH (confirmed 2, already full)", () => {
+    const r = overfillFor(board, puzzles, EARTH, placeOnly(EARTH));
+    expect(r?.meta.tag_group_id).toBe(EARTH);
+    expect(r?.before.need).toBe(-1);
+  });
+  it("does not ask for PLUM -> FIRE, a guess (WATER) or an unknown count (SKY)", () => {
+    expect(overfillFor(board, puzzles, FIRE, placeOnly(FIRE))).toBeNull();
+    expect(overfillFor(board, puzzles, WATER, placeOnly(WATER))).toBeNull();
+    expect(overfillFor(board, puzzles, SKY, placeOnly(SKY))).toBeNull();
+  });
+  it("asks for a card move of unsolved P6 onto EARTH", () => {
+    const op: PendingOp = { kind: "retag", puzzleId: 6, groupId: EARTH, groupCode: "earth", mode: "move" };
+    expect(overfillFor(board, puzzles, EARTH, op)).not.toBeNull();
+  });
+  it("formats the shared prompt", () => {
+    const r = overfillFor(board, puzzles, EARTH, placeOnly(EARTH))!;
+    expect(overfillPrompt(r.meta, r.before, "PLUM")).toEqual({
+      title: "Over the expected count",
+      message: "Earth expects 2 answers and already has 3. Place PLUM there anyway?",
+      confirmLabel: "Place anyway",
+    });
   });
 });

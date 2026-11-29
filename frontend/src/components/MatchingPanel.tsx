@@ -8,7 +8,7 @@ import {
 import { PendingQueue } from "../lib/pendingQueue";
 import {
   allMatchRows, applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOverfill, listedMetas, opFor, panelPuzzles, reconcileSelection, tapResult,
+  isOverfill, listedMetas, opFor, overfillPrompt, panelPuzzles, reconcileSelection, tapResult,
   type MatchRow, type OpTarget, type PendingOp, type RowFilter, type Selection, type Tap,
 } from "../lib/matching";
 import type { BoardGroup, HuntDetail } from "../types";
@@ -179,11 +179,8 @@ export function MatchingPanel({ detail, uid, layout }: {
       const before = groupCount(meta, display);
       const after = groupCount(meta, applyPending(display, board, newOps));
       if (isOverfill(before, after)) {
-        setConfirm({
-          title: "Over the expected count",
-          message: `${meta.name} expects ${before.expected} answers and already has ${before.assigned + before.pending}. Place ${labelOf(row)} there anyway?`,
-          run,
-        });
+        const prompt = overfillPrompt(meta, before, labelOf(row));
+        setConfirm({ title: prompt.title, message: prompt.message, run });
         return;
       }
     }

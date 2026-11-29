@@ -59,7 +59,7 @@ import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
 import { MatchingPanel } from "./MatchingPanel";
-import { huntTotals, panelPuzzles } from "../lib/matching";
+import { huntTotals, overfillFor, overfillPrompt, panelPuzzles, type PendingOp } from "../lib/matching";
 import { loadMatchingOpen, saveMatchingOpen } from "../lib/matchingOpen";
 import { AnswerChip, type AnswerOps } from "./AnswerChip";
 import { ConfirmModal } from "./ConfirmModal";
@@ -836,6 +836,8 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   // grey out just one card.
   const [pendingIds, setPendingIds] = useState<Set<number>>(() => new Set());
   // Deferred drag action awaiting confirmation via ConfirmModal.
+  // Over-fill question for a drop on a listed meta; `run` is the deferred drop.
+  const [overfillConfirm, setOverfillConfirm] = useState<{ title: string; message: string; confirmLabel: string; run: () => void } | null>(null);
   const [dragConfirm, setDragConfirm] = useState<{ title: string; message: string; puzzleId: number; groupCode: string; mode: RetagMode } | null>(null);
 
   const boardViewportRef = useRef<HTMLDivElement | null>(null);
@@ -1223,7 +1225,11 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
         bucket: e.over.data.current?.bucket as BoardBucket | undefined,
       });
       if (action.kind === "clear") runPlace(pid, aid, "clear");
-      else if (action.kind === "place") runPlace(pid, aid, "only", action.groupCode);
+      else if (action.kind === "place") {
+        const groupId = e.over.data.current?.tagGroupId as number;
+        const op: PendingOp = { kind: "place", puzzleId: pid, answerId: aid, groupId, groupCode: action.groupCode, mode: "only" };
+        askOverfill(groupId, op, ans.answer, () => runPlace(pid, aid, "only", action.groupCode));
+      }
       return;
     }
     const puzzleId = e.active.data.current?.puzzleId as number | undefined;
@@ -1280,10 +1286,23 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   // group…" picker: the server clears all of this puzzle's meta tags and
   // re-adds only the target, silently detaching it from any other metas — warn
   // first when that would actually lose memberships.
-  const requestMove = useCallback(
-    (puzzleId: number, groupCode: string) => {
-      const p = byId.get(puzzleId);
-      if (!p) return;
+  const askOverfill = useCallback(
+    (groupId: number, op: PendingOp, label: string, proceed: () => void) => {
+      const puzzles = panelPuzzles(detail.board);
+      const hit = overfillFor(detail.board, puzzles, groupId, op);
+      if (!hit) {
+        proceed();
+        return;
+      }
+      setOverfillConfirm({ ...overfillPrompt(hit.meta, hit.before, label), run: proceed });
+    },
+    [detail.board],
+  );
+
+  // The existing "also in other groups" check, then the move itself.
+  const confirmMove = useCallback(
+    (p: Puzzle, groupCode: string) => {
+      const puzzleId = p.id;
       if (!p.is_meta && p.rounds.filter((r) => r.group_code).length > 1) {
         const lost = p.rounds.filter((r) => r.group_code && r.group_code !== groupCode);
         const names = lost.map((r) => r.name).join(", ");
@@ -1302,7 +1321,22 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
       }
       runRetag(puzzleId, groupCode, "move");
     },
-    [byId, runRetag],
+    [runRetag],
+  );
+
+  const requestMove = useCallback(
+    (puzzleId: number, groupCode: string) => {
+      const p = byId.get(puzzleId);
+      if (!p) return;
+      const target = detail.board.find((g) => g.group_code === groupCode && g.bucket == null);
+      if (target) {
+        const op: PendingOp = { kind: "retag", puzzleId, groupId: target.tag_group_id, groupCode, mode: "move" };
+        askOverfill(target.tag_group_id, op, p.name, () => confirmMove(p, groupCode));
+        return;
+      }
+      confirmMove(p, groupCode);
+    },
+    [byId, detail.board, askOverfill, confirmMove],
   );
 
   return (
@@ -1501,6 +1535,23 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
               ordinary puzzle. This cannot be undone.
             </Text>
           </TypedConfirmModal>
+        )}
+      </Lingering>
+
+      <Lingering value={overfillConfirm}>
+        {(ask, opened) => (
+          <ConfirmModal
+            opened={opened}
+            onClose={() => setOverfillConfirm(null)}
+            onConfirm={() => {
+              ask.run();
+              setOverfillConfirm(null);
+            }}
+            title={ask.title}
+            message={ask.message}
+            confirmLabel={ask.confirmLabel}
+            confirmColor="blue"
+          />
         )}
       </Lingering>
 
