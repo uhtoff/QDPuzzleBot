@@ -1,0 +1,243 @@
+"""The four pinned info ("welcome") embeds: dashboard-first titles, the Create
+list in the dashboard's group-type order, and Discord's size limits.
+
+render_all() renders all four from the real builders with long, realistic
+names and links; test_welcome_message_indentation reuses it."""
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from bot.cogs.puzzles import Puzzles
+from tests.conftest import make_hunt, make_puzzle, make_round
+
+SITE = "https://puzzbot.example.com"
+BOARD = f"{SITE}/hunts/k3x9q2"
+LONG = "The Extraordinarily Long-Winded Puzzle About Lighthouses, Keepers and Their Many Cats"
+
+
+def _cog():
+    cog = Puzzles.__new__(Puzzles)
+    cog.get_puzzle_sheet = lambda ctx, puzzle, hunt: hunt.google_sheet_id
+    cog.service = MagicMock()
+    cog.service.get_minis.return_value = []
+    return cog
+
+
+def _guild_data():
+    return SimpleNamespace(website_url=SITE)
+
+
+def _hunt(**kw):
+    h = make_hunt(google_sheet_id="1" + "A" * 43, solved_sheet_id="1" + "Z" * 43, **kw)
+    h.uid = "k3x9q2"
+    h.name = "Brown University Puzzlethon 2026: The Return of the Mystery Hunt Afficionados"
+    h.url = "https://puzzlethon.brown.edu/2026/hunt/index.html?team=quarantined-decrypters"
+    h.start_timestamp = 1764950400
+    h.end_timestamp = 1765123200
+    h.username = "quarantined-decrypters-team-login"
+    h.password = "correct-horse-battery-staple-extra-long"
+    h.voice_channel_id = 1234567890123456789
+    return h
+
+
+def _group(gtype="Group", target=0):
+    g = make_round(id=5, name=LONG, group_code="LH42XY", target_puzzle_id=target)
+    g.type = gtype
+    return g
+
+
+def _puzzle(id=88, **kw):
+    p = make_puzzle(id=id, name=LONG, status="in progress", puzzle_type="Word", **kw)
+    p.url = "https://puzzlethon.brown.edu/2026/puzzles/" + "lighthouse-keepers-cats-" * 4
+    p.google_page_id = 987654321
+    p.voice_channel_id = 2234567890123456789
+    return p
+
+
+async def hunt_embed(hunt=None):
+    channel = MagicMock(); channel.send = AsyncMock()
+    await _cog().send_initial_hunt_channel_messages(
+        None, channel, hunt=hunt or _hunt(), guild_data=_guild_data())
+    return channel.send.await_args.kwargs["embed"]
+
+
+async def group_embed(gtype="Group", target=0):
+    channel = MagicMock(); channel.send = AsyncMock()
+    with patch("bot.cogs.puzzles.PuzzleJsonDb") as pdb:
+        pdb.get_by_attr.return_value = SimpleNamespace(id=target, channel_mention="<#555000111222333444>")
+        await _cog().send_initial_group_channel_messages(
+            None, channel, tag_group=_group(gtype, target), hunt=_hunt(), guild_data=_guild_data())
+    return channel.send.await_args.kwargs["embed"]
+
+
+async def meta_embed(gtype="Metapuzzle"):
+    channel = MagicMock(); channel.send = AsyncMock()
+    await _cog().send_initial_metapuzzle_channel_messages(
+        None, channel, tag_group=_group(gtype, 71), hunt=_hunt(),
+        puzzle=_puzzle(id=71, is_target=True), guild_data=_guild_data())
+    return channel.send.await_args.kwargs["embeds"][0]
+
+
+async def puzzle_embed(puzzle=None):
+    channel = MagicMock(); channel.send = AsyncMock()
+    await _cog().send_initial_puzzle_channel_messages(
+        None, channel, puzzle=puzzle or _puzzle(), hunt=_hunt(), guild_data=_guild_data())
+    return channel.send.await_args.kwargs["embeds"][0]
+
+
+async def render_all():
+    return [
+        await hunt_embed(),
+        await group_embed(), await group_embed("Metapuzzle", 70),
+        await meta_embed("Metapuzzle"), await meta_embed("Capstone"), await meta_embed("Runaround"),
+        await puzzle_embed(),
+    ]
+
+
+def _field(embed, name):
+    return next(f.value for f in embed.fields if f.name == name)
+
+
+# ------------------------------------------------------------ Discord limits
+
+async def test_every_welcome_fits_discords_embed_limits():
+    for embed in await render_all():
+        assert embed.title and len(embed.title) <= 256
+        assert len(embed.description or "") <= 4096
+        assert len(embed.fields) <= 25
+        for f in embed.fields:
+            assert f.value and len(f.value) <= 1024, (embed.title, f.name, len(f.value or ""))
+            assert len(f.name) <= 256
+        assert len(embed) <= 6000
+
+
+async def test_a_title_longer_than_discord_allows_is_cut_to_256():
+    p = _puzzle()
+    p.name = "x" * 300
+    assert (await puzzle_embed(p)).title == "x" * 256
+
+
+# ------------------------------------------------------------ dashboard first
+
+async def test_hunt_title_links_the_hunt_dashboard():
+    embed = await hunt_embed()
+    assert embed.title == _hunt().name
+    assert embed.url == BOARD
+
+
+async def test_group_title_links_the_hunt_dashboard():
+    embed = await group_embed()
+    assert embed.title == LONG
+    assert embed.url == BOARD
+
+
+@pytest.mark.parametrize("gtype", ["Metapuzzle", "Capstone", "Runaround"])
+async def test_meta_title_opens_its_puzzle_on_the_board(gtype):
+    embed = await meta_embed(gtype)
+    assert embed.title == LONG
+    assert embed.url == f"{BOARD}?puzzle=71"
+
+
+async def test_puzzle_title_opens_its_puzzle_on_the_board():
+    embed = await puzzle_embed()
+    assert embed.title == LONG
+    assert embed.url == f"{BOARD}?puzzle=88"
+
+
+async def test_a_mini_title_links_the_bare_board():
+    # A mini is not on the board's puzzle list, so ?puzzle= would say it's gone.
+    assert (await puzzle_embed(_puzzle(id=90, parent_puzzle_id=88))).url == BOARD
+
+
+async def test_a_relative_dashboard_url_is_not_set_as_the_title_link():
+    # website_url unset -> _overview_url degrades to "/hunts/<uid>"; Discord
+    # rejects a relative embed url, which would fail the whole send.
+    channel = MagicMock(); channel.send = AsyncMock()
+    await _cog().send_initial_hunt_channel_messages(
+        None, channel, hunt=_hunt(), guild_data=SimpleNamespace(website_url=""))
+    assert channel.send.await_args.kwargs["embed"].url is None
+
+
+async def test_dashboard_is_the_first_link_on_every_welcome():
+    hunt = await hunt_embed()
+    assert _field(hunt, "Hunt").splitlines()[1].startswith(f"[Dashboard]({BOARD}) · ")
+    for embed in [await group_embed(), await meta_embed(), await puzzle_embed()]:
+        assert _field(embed, "Links").startswith(f"[Dashboard]({BOARD})"), embed.title
+    for embed in await render_all():
+        texts = [embed.description or ""] + [f.name + (f.value or "") for f in embed.fields]
+        assert not any("Overview Website" in t for t in texts)
+
+
+# ------------------------------------------------------------ hunt channel
+
+async def test_create_list_follows_the_dashboard_order_without_r():
+    value = _field(await hunt_embed(), "Create (organisers)")
+    assert value.splitlines() == [
+        "`!mp name` Metapuzzle",
+        "`!g name` Group (no meta)",
+        "`!cs name` Capstone",
+        "`!ra name` Runaround",
+    ]
+    assert "!r " not in value and "`!r`" not in value
+
+
+@pytest.mark.parametrize("alias, created", [
+    ("mp", "Metapuzzle"), ("g", "Group"), ("cs", "Capstone"), ("ra", "Runaround")])
+async def test_each_advertised_alias_creates_what_its_line_says(alias, created):
+    from bot.cogs import puzzles as mod
+    assert alias in mod.Puzzles.round.aliases
+    cog = _cog()
+    cog.get_hunt = MagicMock(return_value=_hunt())
+    cog.bot = MagicMock()
+    cog.service.create_tag_group = AsyncMock(return_value=(MagicMock(), None))
+    cog.service.set_source_mode = AsyncMock()
+    with patch("bot.core.notifier.DiscordNotifier"):
+        await cog._round_impl(MagicMock(), "Bog", alias)
+    assert cog.service.create_tag_group.await_args.kwargs["round_type"] == created
+
+
+async def test_hunt_login_is_omitted_when_unset():
+    h = _hunt()
+    h.username = h.password = ""
+    value = _field(await hunt_embed(h), "Hunt")
+    assert "Login" not in value and "Password" not in value
+
+
+async def test_hunt_login_shows_only_the_parts_that_are_set():
+    h = _hunt()
+    h.username, h.password = "team", "pw"
+    assert _field(await hunt_embed(h), "Hunt").splitlines()[-1] == "Login: team / pw"
+    h.password = ""
+    assert _field(await hunt_embed(h), "Hunt").splitlines()[-1] == "Login: team"
+    h.username, h.password = "", "pw"
+    assert _field(await hunt_embed(h), "Hunt").splitlines()[-1] == "Password: pw"
+
+
+async def test_hunt_shows_the_voice_channel():
+    assert _field(await hunt_embed(), "Hunt").splitlines()[1].endswith(" · 🔊 <#1234567890123456789>")
+
+
+# ------------------------------------------------------------ meta tagging
+
+async def test_capstone_meta_still_steers_members_to_informs():
+    value = _field(await meta_embed("Capstone"), "Tagging (run in the other puzzle's channel)")
+    assert value.startswith("`!informs LH42XY` inform this capstone (use this for its members)")
+    assert value.index("!informs") < value.index("!feeds_only")
+    assert "not for capstones" in value
+
+
+async def test_plain_meta_tagging_line_leads_with_feeds_only():
+    value = _field(await meta_embed("Metapuzzle"), "Tagging (run in the other puzzle's channel)")
+    assert value == ("`!feeds_only LH42XY` join this meta and move here · "
+                     "`!feeds LH42XY` join, channel stays put · "
+                     "`!informs LH42XY` inform it · `!remove_from LH42XY` leave it")
+
+
+async def test_feeders_is_offered_on_a_meta_only():
+    assert "`!feeders N`" in _field(await meta_embed("Metapuzzle"), "Solving")
+    assert "!feeders" not in _field(await meta_embed("Capstone"), "Solving")
+
+
+async def test_meta_keeps_the_sheet_columns_warning():
+    assert "first columns of its sheet are the bot's" in (await meta_embed()).description

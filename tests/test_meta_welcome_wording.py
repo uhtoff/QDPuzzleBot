@@ -45,11 +45,12 @@ class TestCapstoneWelcome:
     @pytest.mark.asyncio
     async def test_recommends_informs_not_feeds(self):
         _, fields = await _welcome_embed("Capstone")
-        commands = fields["General Commands"]
+        commands = fields["Tagging (run in the other puzzle's channel)"]
         informs_pos = commands.index("!informs")
         feeds_only_pos = commands.index("!feeds_only")
         assert informs_pos < feeds_only_pos
-        assert "this is the edge capstone members should use" in commands
+        assert "`!informs AB12CD` inform this capstone (use this for its members)" in commands
+        assert "not for capstones" in commands
 
 
 class TestRunaroundWelcome:
@@ -69,7 +70,7 @@ class TestPlainMetaWelcomeUnchanged:
     @pytest.mark.asyncio
     async def test_feeds_only_still_leads_for_plain_meta(self):
         _, fields = await _welcome_embed("Metapuzzle")
-        commands = fields["General Commands"]
+        commands = fields["Tagging (run in the other puzzle's channel)"]
         feeds_only_pos = commands.index("!feeds_only")
         informs_pos = commands.index("!informs")
         assert feeds_only_pos < informs_pos

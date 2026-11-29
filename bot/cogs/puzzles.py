@@ -17,6 +17,7 @@ from bot.store import PuzzleData, PuzzleJsonDb, GuildSettings, GuildSettingsDb, 
     resolve_group, MediaJsonDb, CanvasJsonDb, MultiTeamDb
 from bot.store.puzzle_data import AdditionalSheetData
 from bot.utils.chunking import (
+    EMBED_TITLE_LIMIT,
     FIELD_NAME_LIMIT,
     MAX_FIELDS,
     build_note_embeds,
@@ -25,7 +26,6 @@ from bot.utils.chunking import (
 from bot.utils.components import (
     build_plain_messages, build_sectioned_views, send_plain, send_views,
 )
-from bot.utils.text import flush_left
 from bot.core.pin_images import images_field_value, pin_images_for
 from bot.core.constants import (DEFAULT_HEADER_STYLE, HEADER_FULL, HEADER_STYLES,
                                 HEADER_STYLE_LABELS, ADMIN_ROLES, ORGANISER_ROLES, ORGANISER_ROLE_NAMES, STATUSES, PRIORITIES, format_status, format_priority)
@@ -4044,145 +4044,150 @@ class Puzzles(commands.Cog):
             logger.exception("_refresh_pinned_info: cannot send/pin replacement in channel %s", channel.id)
             return None
 
+    # --- Pinned info ("welcome") embeds -------------------------------------
+    # All four (hunt, group chat, meta, puzzle) share one shape: the title is
+    # the thing's name and links to its dashboard page, a one-sentence
+    # description says what the channel is for, then links, then commands
+    # (everyday first, tagging next, organiser-only last). Lines are built
+    # flat - no indented literals - so nothing needs flush_left.
+
+    @staticmethod
+    def _welcome_embed(title, url, description) -> discord.Embed:
+        """Embed whose title is ``title`` linked to ``url``. Discord rejects a
+        relative embed url (website_url unset), so only an absolute one is set."""
+        embed = discord.Embed(title=(title or "")[:EMBED_TITLE_LIMIT], description=description)
+        if url and str(url).startswith(("http://", "https://")):
+            embed.url = url
+        return embed
+
+    def _board_puzzle_url(self, ctx, hunt, puzzle, guild_data=None) -> str:
+        """The puzzle's dashboard deep link: the hunt board with its drawer open
+        (?puzzle=<id>). A mini is not on the board, so it gets the bare board."""
+        url = self._overview_url(ctx, hunt, guild_data)
+        if puzzle.parent_puzzle_id is not None:
+            return url
+        return f"{url}?puzzle={puzzle.id}"
+
+    @staticmethod
+    def _timestamp(ts) -> str:
+        return f"<t:{ts}:f> (<t:{ts}:R>)"
+
     async def send_initial_hunt_channel_messages(self, ctx, channel: discord.TextChannel, **kwargs):
         hunt = kwargs.get('hunt',self.get_hunt(ctx))
         assert hunt is not None  # hunt channel welcomes always have their hunt row
-        embed = discord.Embed(
-            description=f"""Welcome to the general channel for {hunt.name}!"""
-        )
-        embed.add_field(
-            name="Overview",
-            value="This channel "
-            " has info about the hunt itself and it is where you will create new round channels",
-            inline=False,
-        )
+        dashboard = self._overview_url(ctx, hunt, kwargs.get('guild_data'))
+        embed = self._welcome_embed(
+            hunt.name, dashboard,
+            "The hunt's general channel. New rounds and groups are created here.")
+
+        lines = []
+        times = []
+        if hunt.start_timestamp:
+            times.append(f"Starts {self._timestamp(hunt.start_timestamp)}")
+        if hunt.end_timestamp:
+            times.append(f"Ends {self._timestamp(hunt.end_timestamp)}")
+        if times:
+            lines.append(" · ".join(times))
+
         files_mode = hunt.sheet_mode == "files"
         sheet_label = "Reference sheet" if files_mode else "Google Sheet"
-        end_line = (f"• Hunt End Time: <t:{hunt.end_timestamp}:f>\n                        "
-                    if hunt.end_timestamp else "")
-        puzzle_links = (f"""The following are some useful links and information:
-                        • [Hunt Website]({urls.normalize_external_url(hunt.url)})
-                        • Hunt Start Time: <t:{hunt.start_timestamp}:f>
-                        {end_line}• [{sheet_label}](https://docs.google.com/spreadsheets/d/{hunt.google_sheet_id})
-                        """)
+        links = [f"[Dashboard]({dashboard})"]
+        if hunt.url:
+            links.append(f"[Hunt website]({urls.normalize_external_url(hunt.url)})")
+        if hunt.google_sheet_id:
+            links.append(f"[{sheet_label}]({spreadsheet_link(hunt.google_sheet_id)})")
         folder = drive_folder_link(hunt.drive_folder_id) if files_mode else None
         if folder:
-            puzzle_links += f"""• [Drive folder]({folder})
-            """
+            links.append(f"[Drive folder]({folder})")
         if hunt.solved_sheet_id and not files_mode:
-            puzzle_links += f"""• [Solved Puzzles Sheet](https://docs.google.com/spreadsheets/d/{hunt.solved_sheet_id})
-            """
-        if hunt.username:
-            puzzle_links += f"""• Hunt Username: {hunt.username}
-            """
-        if hunt.password:
-            puzzle_links += f"""• Hunt Password: {hunt.password}
-            """
+            links.append(f"[Solved sheet]({spreadsheet_link(hunt.solved_sheet_id)})")
         if _voice_id(hunt):
-            puzzle_links += f"""• Voice: <#{hunt.voice_channel_id}>
-            """
-        puzzle_links += f"""• [Overview Website]({self._overview_url(ctx, hunt, kwargs.get('guild_data'))})"""
+            links.append(f"🔊 <#{hunt.voice_channel_id}>")
+        lines.append(" · ".join(links))
+
+        if hunt.username and hunt.password:
+            lines.append(f"Login: {hunt.username} / {hunt.password}")
+        elif hunt.username:
+            lines.append(f"Login: {hunt.username}")
+        elif hunt.password:
+            lines.append(f"Password: {hunt.password}")
+        embed.add_field(name="Hunt", value="\n".join(lines), inline=False)
+
+        # The dashboard's group-type order; !r still works but isn't advertised.
         embed.add_field(
-            name="Hunt Information",
-            value=flush_left(puzzle_links),
+            name="Create (organisers)",
+            value="\n".join((
+                "`!mp name` Metapuzzle",
+                "`!g name` Group (no meta)",
+                "`!cs name` Capstone",
+                "`!ra name` Runaround",
+            )),
             inline=False,
         )
         embed.add_field(
-                    name="Useful commands",
-                    value=flush_left("""The following are some useful commands:
-        • `!r <round name>` : Create a new round with a metapuzzle channel
-        • `!mp <metapuzzle name>` : Create a new metapuzzle
-        • `!group <group name>` : Create a group without a metapuzzle channel
-        • `!info` : Repeat this message
-        • `!set_login username:password` : Set the login details for the hunt if shared
-        """),
-                    inline=False,
-                )
+            name="Other",
+            value="`!p name` add a puzzle · `!info` re-post this · `!set_login user:password`",
+            inline=False,
+        )
         if kwargs.get("update", False):
             return await self._refresh_pinned_info(channel, embed=embed)
         else:
             return await channel.send(embed=embed)
 
     def _add_puzzle_links_field(self, ctx, embed, puzzle, hunt, guild_data=None):
-        spreadsheet_url = urls.spreadsheet_url(self.get_puzzle_sheet(ctx, puzzle, hunt),
-                                               puzzle.google_page_id) if hunt.google_sheet_id else "?"
-        puzzle_url = urls.normalize_external_url(puzzle.url) if puzzle.url else "?"
-        puzzle_links = (f"""    • [Puzzle link]({puzzle_url})
-                                • [Google Sheet]({spreadsheet_url})
-                                """)
+        """One " · "-separated line: Dashboard first, then the puzzle's page,
+        its sheet, the hunt's reference sheet (files mode) and voice channel.
+        Links with nothing to point at are left out rather than shown as "?"."""
+        links = [f"[Dashboard]({self._overview_url(ctx, hunt, guild_data)})"]
+        if puzzle.url:
+            links.append(f"[Puzzle]({urls.normalize_external_url(puzzle.url)})")
+        if hunt.google_sheet_id:
+            spreadsheet_url = urls.spreadsheet_url(self.get_puzzle_sheet(ctx, puzzle, hunt),
+                                                   puzzle.google_page_id)
+            links.append(f"[Google Sheet]({spreadsheet_url})")
         if hunt.sheet_mode == "files":
             # The puzzle's link above is its own file; the hunt-wide one is here.
-            puzzle_links += f"""• [Reference sheet]({spreadsheet_link(hunt.google_sheet_id)})
-                                """
+            links.append(f"[Reference sheet]({spreadsheet_link(hunt.google_sheet_id)})")
         if _voice_id(puzzle):
             # <#id> renders as a clickable link to the voice channel.
-            puzzle_links += f"""• Voice: <#{puzzle.voice_channel_id}>
-                                """
-        puzzle_links += f"""• [Overview Website]({self._overview_url(ctx, hunt, guild_data)})"""
-        embed.add_field(
-            name="Puzzle Links",
-            value=flush_left(puzzle_links),
-            inline=False,
-        )
+            links.append(f"🔊 <#{puzzle.voice_channel_id}>")
+        embed.add_field(name="Links", value=" · ".join(links), inline=False)
 
-    # Bullets shared verbatim between the meta and puzzle channel pins' solve-related
-    # command field (the puzzle pin also gets a leading !p line — see
-    # _solve_commands_field_value). Single source so the two pins can't drift.
-    _SOLVE_COMMAND_BULLETS = (
-        "`!s SOLUTION` will mark this puzzle as solved and archive this channel",
-        "`!ps SOLUTION` will record one of several answers without solving (it solves once "
-        "the answers meet a count set with `!answers N`); finish with !s SOLUTION with the "
-        "final answer, or just !s if all answers are in",
-        "`!answers N` says how many answers this puzzle has (`N?` for a guess); "
-        "`!remove_answer ANSWER` takes back one answer — the count stays, so a solved "
-        "puzzle reopens (`!unsolve` clears them all)",
-        "`!mark_as_complete` will mark the puzzle solved with a tick (for interactions or "
-        "puzzles without a traditional answer)",
-        "`!add_sheet <name>` will add an additional working sheet to the puzzle, for "
-        "sub-puzzles or just tidier work (name is optional)",
+    # Solve/answer lines shared verbatim by the meta and puzzle pins (the meta
+    # pin adds !feeders). Single source so the two pins can't drift.
+    _SOLVE_COMMAND_LINES = (
+        "`!s ANSWER` solve it and archive this channel · `!mark_as_complete` solved, no answer",
+        "`!ps ANSWER` add one of several answers · `!answers N` how many (`N?` a guess; "
+        "solves once all are in) · `!remove_answer ANSWER` take one back · `!unsolve` reopen",
     )
 
     @classmethod
-    def _solve_commands_field_value(cls, *, prefix=()):
-        bullets = [*prefix, *cls._SOLVE_COMMAND_BULLETS]
-        return "\n".join(f"• {b}" for b in bullets)
+    def _solve_commands_field_value(cls, *, extra=()):
+        return "\n".join((*cls._SOLVE_COMMAND_LINES, *extra))
 
-    # Bullets shared between the meta and puzzle channel pins' "Puzzle commands" field.
-    # The puzzle pin additionally gets !info right after !link (redundant on the meta
-    # pin, which already lists it under General Commands) and !feeds/!informs/
-    # !rename_puzzle appended at the end (meta-only commands live elsewhere). Single
-    # source so the two pins can't drift the way they had (#78).
-    _PUZZLE_COMMAND_COMMON_BULLETS = (
-        "`!link <url>` will update the link to the puzzle on the hunt website",
-        "`!type <puzzle type>` will mark the type of the puzzle",
-        "`!priority <priority>` will mark the priority of the puzzle",
-        "`!status <status>` will update the status of the puzzle",
-        "`!note <note>` can be used to leave a note about ideas/progress",
-        "`!notes` can be used to see the notes that have been left",
-        "`!erase_note <note number>` can be used to erase the specified note",
-        "`!clue <text>` logs a clue/observation to the hunt's evidence sheet "
-        "(`!clues` for several at once)",
+    # Per-puzzle detail lines shared by the meta and puzzle pins (#78: one source).
+    _PUZZLE_COMMAND_LINES = (
+        "`!status S` · `!type T` · `!priority P` · `!link url` set this puzzle's details",
+        "`!note text` add a note · `!notes` list them · `!erase_note N` erase one",
+        "`!clue text` log a clue to the evidence sheet (`!clues` for several) · "
+        "`!add_sheet name` add a working sheet",
     )
 
     @classmethod
-    def _puzzle_commands_field_value(cls, *, insert_after_first=(), append=()):
-        common = cls._PUZZLE_COMMAND_COMMON_BULLETS
-        bullets = [common[0], *insert_after_first, *common[1:], *append]
-        return "\n".join(f"• {b}" for b in bullets)
+    def _puzzle_commands_field_value(cls):
+        return "\n".join(cls._PUZZLE_COMMAND_LINES)
 
-    @classmethod
-    def _add_metapuzzle_command_fields(cls, embed):
-        """Add the shared Metapuzzle/Puzzle command-help fields to an embed."""
-        embed.add_field(
-                        name="Metapuzzle commands",
-                        value=cls._solve_commands_field_value(),
-                        inline=False,
-                    )
-        embed.add_field(
-            name="Puzzle commands",
-            value=cls._puzzle_commands_field_value(),
-            inline=False,
-        )
+    @staticmethod
+    def _tagging_field_value(code, noun, *, capstone=False):
+        """One line of tagging commands for a group, run in a member's channel."""
+        if capstone:
+            # #70: capstone members inform; feeds would shift it toward a meta.
+            return (f"`!informs {code}` inform this capstone (use this for its members) · "
+                    f"`!remove_from {code}` leave it · "
+                    f"`!feeds_only {code}` / `!feeds {code}` make a feeder instead — not for capstones")
+        return (f"`!feeds_only {code}` join this {noun} and move here · "
+                f"`!feeds {code}` join, channel stays put · "
+                f"`!informs {code}` inform it · `!remove_from {code}` leave it")
 
     def _build_embed_list(self, ctx=None, embed: Optional[discord.Embed] = None, puzzle: Optional[PuzzleData] = None, hunt: Optional[HuntData] = None, guild_data: Optional[GuildSettings] = None):
         """Wrap the main embed plus optional sheets, images and minis embeds in a list."""
@@ -4283,16 +4288,17 @@ class Puzzles(commands.Cog):
 
     @staticmethod
     def _add_puzzle_status_fields(embed, puzzle):
-        """Add Status/Solution/Type/Priority fields for a puzzle to an embed."""
+        """Add Status/Solution/Answers/Type/Priority fields for a puzzle to an
+        embed, inline so they share a row."""
         try:
-            embed.add_field(name="Status", value=format_status(puzzle.status) or "?", inline=False,)
+            embed.add_field(name="Status", value=format_status(puzzle.status) or "?", inline=True,)
             if puzzle.solution:
-                embed.add_field(name="Solution", value=puzzle.solution, inline=False,)
+                embed.add_field(name="Solution", value=puzzle.solution, inline=True,)
             progress = answer_progress(puzzle)
             if progress is not None:
-                embed.add_field(name="Answers", value=progress, inline=False,)
-            embed.add_field(name="Type", value=puzzle.puzzle_type or "?", inline=False,)
-            embed.add_field(name="Priority", value=format_priority(puzzle.priority) or "?", inline=False,)
+                embed.add_field(name="Answers", value=progress, inline=True,)
+            embed.add_field(name="Type", value=puzzle.puzzle_type or "?", inline=True,)
+            embed.add_field(name="Priority", value=format_priority(puzzle.priority) or "?", inline=True,)
         except Exception:
             logger.exception("Failed to add puzzle status fields to embed")
 
@@ -4303,6 +4309,7 @@ class Puzzles(commands.Cog):
         puzzle = kwargs.get('puzzle', self.get_puzzle(ctx))
         # Meta channel welcomes always resolve their group, hunt and target puzzle.
         assert tag_group is not None and hunt is not None and puzzle is not None
+        guild_data = kwargs.get('guild_data')
 
         # Capstone/runaround share this welcome with plain metas, but their default
         # tagging edge differs (TYPE_DEFAULTS): a capstone's members should use
@@ -4311,43 +4318,38 @@ class Puzzles(commands.Cog):
         # recommended tagging command to match the group's actual type.
         kind = {"Capstone": "capstone", "Runaround": "runaround"}.get(tag_group.type, "meta")
         rename_target = "metapuzzle" if kind == "meta" else kind
-        if tag_group.type == "Capstone":
-            tagging_hints = (
-                f"        • `!informs {tag_group.group_code}` when used in another puzzle channel will tag it as informing this capstone — this is the edge capstone members should use.\n"
-                f"        • `!feeds_only {tag_group.group_code}` / `!feeds {tag_group.group_code}` tag a puzzle as a standard feeder instead; do not use these for capstone members.\n"
-            )
-        else:
-            tagging_hints = (
-                f"        • `!feeds_only {tag_group.group_code}` when used in another puzzle channel will add it to this {kind} as a feeder and move it to this category.\n"
-                f"        • `!feeds {tag_group.group_code}` when used in another puzzle channel will add it to this {kind} as a feeder but not move it (e.g. if a puzzle feeds multiple metas).\n"
-                f"        • `!informs {tag_group.group_code}` when used in another puzzle channel will tag it as informing this {kind} — it contributes without being a standard feeder (e.g. capstones / cross-references).\n"
-            )
+        code = tag_group.group_code
 
-        embed = discord.Embed(
-            description=f"""Welcome to the {kind} channel for {tag_group.name}!"""
-        )
+        embed = self._welcome_embed(
+            puzzle.name, self._board_puzzle_url(ctx, hunt, puzzle, guild_data),
+            f"The {kind} channel for {tag_group.name}: discuss the round and solve the "
+            f"{kind} here. The first columns of its sheet are the bot's (puzzle titles "
+            "and answers) and get overwritten.")
+        self._add_puzzle_links_field(ctx, embed, puzzle, hunt, guild_data)
+        self._add_puzzle_status_fields(embed, puzzle)
         embed.add_field(
-            name="Overview",
-            value=f"This channel is for general discussion of the round and working on the {kind}, please note the first two column of the sheet are reserved for the puzzle titles and answers and will be overwritten by the bot!",
+            name="Commands",
+            value=f"`!p name` add a puzzle to this {kind} · `!list` its puzzles · `!info` re-post this",
             inline=False,
         )
+        # !feeders counts a meta's feeding answers; it refuses on other kinds.
+        feeders = ("`!feeders N` how many answers feed this meta",) if kind == "meta" else ()
+        embed.add_field(name="Solving", value=self._solve_commands_field_value(extra=feeders),
+                        inline=False)
         embed.add_field(
-                        name="General Commands",
-                        value=flush_left(f"""The following may be useful discord commands:
-        • `!p <puzzle-name>` will add a puzzle to this {kind}.
-        • `!list` : List all puzzles in this {kind}.
-        • `!info` will re-post this message.
-{tagging_hints}        • `!remove_from {tag_group.group_code}` when used in another puzzle channel will remove it from this {kind}.
-        • `!sync` (organisers/admins) when used in this channel will assign all the puzzles in the category to the {kind}.
-        • `!rename_meta <puzzle-name>` (organisers/admins) will rename the {rename_target}.
-        """),
-                        inline=False,
-                    )
-
-        self._add_metapuzzle_command_fields(embed)
-        self._add_puzzle_links_field(ctx, embed, puzzle, hunt, kwargs.get('guild_data'))
-        self._add_puzzle_status_fields(embed, puzzle)
-        embed_list = self._build_embed_list(ctx=ctx, embed=embed, puzzle=puzzle, hunt=hunt, guild_data=kwargs.get('guild_data'))
+            name="Tagging (run in the other puzzle's channel)",
+            value=self._tagging_field_value(code, kind, capstone=tag_group.type == "Capstone"),
+            inline=False,
+        )
+        embed.add_field(name="Puzzle details", value=self._puzzle_commands_field_value(),
+                        inline=False)
+        embed.add_field(
+            name="Organisers",
+            value=(f"`!sync` tag every puzzle in this category into the {kind} · "
+                   f"`!rename_meta name` rename the {rename_target}"),
+            inline=False,
+        )
+        embed_list = self._build_embed_list(ctx=ctx, embed=embed, puzzle=puzzle, hunt=hunt, guild_data=guild_data)
 
         if kwargs.get("update", False):
             return await self._refresh_pinned_info(channel, embeds=embed_list)
@@ -4359,37 +4361,33 @@ class Puzzles(commands.Cog):
         tag_group = kwargs.get('tag_group', self.get_tag_group(ctx))
         hunt = kwargs.get('hunt', self.get_hunt(ctx))
         assert tag_group is not None  # group channel welcomes always have their group row
-        embed = discord.Embed(
-            description=f"""Welcome to the round channel for {tag_group.name}!"""
-        )
-        overview = "This channel is for general discussion of the round."
+        dashboard = self._overview_url(ctx, hunt, kwargs.get('guild_data'))
+        description = f"General chat for {tag_group.name}."
         if tag_group.target_puzzle_id:
             # A targeted group that kept its chat: point at the target.
             target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
             kind = _GROUP_TARGET_KIND.get(tag_group.type)
             if target is not None and kind is not None and target.channel_mention:
-                overview += f" Its {kind} is {target.channel_mention}."
+                description += f" Its {kind} is {target.channel_mention}."
+        embed = self._welcome_embed(tag_group.name, dashboard, description)
+        embed.add_field(name="Links", value=f"[Dashboard]({dashboard})", inline=False)
+        code = tag_group.group_code
         embed.add_field(
-            name="Overview",
-            value=overview,
+            name="Commands",
+            value="`!p name` add a puzzle to this group · `!list` its puzzles · `!info` re-post this",
             inline=False,
         )
         embed.add_field(
-                        name="General Commands",
-                        value=flush_left(f"""The following may be useful discord commands:
-        • `!p <puzzle-name>` will add a puzzle to this round.
-        • `!list` : List all puzzles in this round.
-        • `!info` will re-post this message.
-        • `!feeds_only {tag_group.group_code}` when used in another puzzle channel will add it to this round as a feeder and move it to this category.
-        • `!feeds {tag_group.group_code}` when used in another puzzle channel will add it to this round as a feeder but not move it (e.g. if a puzzle feeds multiple rounds).
-        • `!informs {tag_group.group_code}` when used in another puzzle channel will tag it as informing this round — it contributes to the round without being a standard feeder.
-        • `!remove_from {tag_group.group_code}` when used in another puzzle channel will remove it from this round.
-        • `!sync` (organisers/admins) when used in this channel will assign all the puzzles in the category to the round.
-        """),
-                        inline=False,
-                    )
-        embed.add_field(name="Overview Website", value=self._overview_url(ctx, hunt, kwargs.get('guild_data')),
-                        inline=False)
+            name="Tagging (run in the other puzzle's channel)",
+            value=self._tagging_field_value(code, "group"),
+            inline=False,
+        )
+        embed.add_field(
+            name="Organisers",
+            value=("`!sync` tag every puzzle in this category into the group · "
+                   "`!make_target` in a member's channel makes it this group's meta"),
+            inline=False,
+        )
         if kwargs.get("update", False):
             return await self._refresh_pinned_info(channel, embed=embed)
         else:
@@ -4400,44 +4398,39 @@ class Puzzles(commands.Cog):
         puzzle = kwargs.get("puzzle", self.get_puzzle(ctx))
         hunt = kwargs.get('hunt', self.get_hunt(ctx))
         assert puzzle is not None and hunt is not None  # puzzle channel welcomes always have both
-        embed = discord.Embed(
-            description=f"""Welcome to the puzzle channel for {puzzle.name} in {hunt.name}!"""
-        )
-        embed.add_field(
-            name="Overview",
-            value="This channel is a good place to discuss how to tackle this puzzle. Usually you'll want to do most of the puzzle work itself on Google Sheets / Docs.",
-            inline=False,
-        )
-        embed.add_field(
-                        name="Commands",
-                        value=self._solve_commands_field_value(
-                            prefix=("`!p <puzzle-name>` will add a puzzle to this round/meta puzzle.",)
-                        ),
-                        inline=False,
-                    )
-        embed.add_field(
-            name="Puzzle commands",
-            value=self._puzzle_commands_field_value(
-                insert_after_first=("`!info` will re-post this message",),
-                append=(
-                    "`!feeds <meta_code>` tags this puzzle as a feeder of a meta/round (code is "
-                    "in the meta's pinned message); `!informs <meta_code>` tags it as informing "
-                    "one without being a standard feeder",
-                    "`!rename_puzzle <puzzle-name>` (organisers/admins) will rename the puzzle.",
-                ),
-            ),
-            inline=False,
-        )
-        self._add_puzzle_links_field(ctx, embed, puzzle, hunt, kwargs.get('guild_data'))
+        guild_data = kwargs.get('guild_data')
+        embed = self._welcome_embed(
+            puzzle.name, self._board_puzzle_url(ctx, hunt, puzzle, guild_data),
+            f"A puzzle in {hunt.name}: talk it through here and do the work in its sheet.")
+        self._add_puzzle_links_field(ctx, embed, puzzle, hunt, guild_data)
         self._add_puzzle_status_fields(embed, puzzle)
+        embed.add_field(name="Solving", value=self._solve_commands_field_value(), inline=False)
+        embed.add_field(
+            name="Commands",
+            value="`!info` re-post this · `!p name` add a puzzle to this round",
+            inline=False,
+        )
+        embed.add_field(name="Puzzle details", value=self._puzzle_commands_field_value(),
+                        inline=False)
+        embed.add_field(
+            name="Tagging (CODE is in the group's pinned message)",
+            value=("`!feeds CODE` feed a meta · `!informs CODE` inform a meta or capstone · "
+                   "`!remove_from CODE` leave it"),
+            inline=False,
+        )
+        embed.add_field(
+            name="Organisers",
+            value=("`!rename_puzzle name` rename this puzzle · "
+                   "`!make_target` make it its group's meta, capstone or runaround"),
+            inline=False,
+        )
 
-        embed_list = self._build_embed_list(ctx=ctx, embed=embed, puzzle=puzzle, hunt=hunt, guild_data=kwargs.get('guild_data'))
+        embed_list = self._build_embed_list(ctx=ctx, embed=embed, puzzle=puzzle, hunt=hunt, guild_data=guild_data)
 
         if kwargs.get("update",False):
             return await self._refresh_pinned_info(channel, embeds=embed_list)
         else:
             return await channel.send(embeds=embed_list)
-
     async def send_not_puzzle_channel(self, ctx):
         category = ctx.channel.category if ctx.channel else None
         if category is not None and category.name.endswith(f"-{self.SOLVED_PUZZLES_CATEGORY}"):
