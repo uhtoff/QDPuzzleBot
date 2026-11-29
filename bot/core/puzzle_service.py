@@ -5075,7 +5075,7 @@ class PuzzleService:
             logger.exception("matching cut-over: could not copy the old notes")
             return False
 
-    async def refresh_matching_tab(self, hunt):
+    async def refresh_matching_tab(self, hunt, *, rewrite_header_rows: bool = False):
         """Reconcile the Meta Matching tab: Feeders table, then Metas table.
 
         Creates the tab and both Tables lazily; the page id is stored
@@ -5152,6 +5152,10 @@ class PuzzleService:
                 hunt.matching_metas_table_id = metas_id
                 hunt.matching_feeders_table_id = feeders_id
                 HuntJsonDb.commit(hunt)
+            elif rewrite_header_rows:
+                # !rebuild_matching: repair rows 1-2 of an existing tab (a row 1
+                # broken by an older build, or edited by hand).
+                await gsheet_cog.write_matching_header_rows(hunt.matching_sheet_page_id)
 
             groups = TagGroupJsonDb.get_all(hunt_id=hunt.id)
             puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)

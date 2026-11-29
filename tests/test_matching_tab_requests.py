@@ -72,24 +72,26 @@ def test_header_rows_written_before_tables():
     assert headers[6] == ["key", "Puzzle", "Answer", "Length", "Assigned to", "Notes"]
 
 
-def test_row1_formulas_typed_after_the_tables_exist():
-    # USER_ENTERED values write, after the batch that creates the Tables: a
-    # batchUpdate formulaValue left Table references unresolved (#ERROR!, live).
+def test_rows_1_and_2_typed_after_the_tables_exist():
+    # USER_ENTERED values write after the creation batch. The formulas count rows
+    # by their hidden key, never by Table reference: a typed Table reference is
+    # frozen to the data range, which is #REF! while a Table is empty (live).
     _, reqs = _run()
-    assert not any("updateCells" in r and r["updateCells"]["start"]["rowIndex"] == 0
+    assert not any("updateCells" in r and r["updateCells"]["start"]["rowIndex"] in (0, 1)
                    for r in reqs)
     [(a1, values, batches_before)] = _run.typed
     assert batches_before == 1
-    assert a1 == "'Meta Matching'!B1:G1"
-    assert values == [[
-        "Answers still needed:", '=IFERROR(SUMIF(MatchingMetas[Need],">0"),0)',
-        "Unassigned:",
-        '=IFERROR(COUNTIFS(MatchingFeeders[Puzzle],"<>",MatchingFeeders[Assigned to],""),0)',
+    assert a1 == "'Meta Matching'!B1:G2"
+    assert values[0] == [
+        "Answers still needed:", '=SUMIFS(G3:G,A3:A,"m:*",G3:G,">0")',
+        "Unassigned:", '=COUNTIFS(A3:A,"a:*",E3:E,"")+COUNTIFS(A3:A,"p:*",E3:E,"")',
         "",
-        '=IFERROR(LET(h, E1 - SUM(MAP(MatchingFeeders[Puzzle], MatchingFeeders[Assigned to], '
-        'LAMBDA(p,a, SUBTOTAL(103,p)*(a="")))), '
-        'IF(h>0, "⚠ "&h&" unassigned hidden by a filter - reapply it", "")),"")']]
-    assert "OFFSET" not in values[0][5]
+        '=IFERROR(LET(h,E1-SUM(MAP(A3:A,B3:B,E3:E,LAMBDA(k,p,a,'
+        'IF(REGEXMATCH(k&"","^[ap]:"),SUBTOTAL(103,p)*(a=""),0)))),'
+        'IF(h>0,"⚠ "&h&" unassigned hidden by a filter - reapply it","")),"")']
+    assert values[1][0].endswith("Add your own columns after Notes, never between the bot's columns.")
+    flat = "".join(values[0])
+    assert "Matching" not in flat and "OFFSET" not in flat
 
 
 def test_conditional_rule_tab_pin_and_hidden_key_column():

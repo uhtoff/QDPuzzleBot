@@ -1603,13 +1603,19 @@ class GoogleSheets(commands.Cog):
     MATCHING_FILTER_TIP = ('To hide assigned rows: filter "Assigned to" by condition '
                            '\u2192 Is empty (not by ticking Blanks). Add your own columns '
                            'after Notes, never between the bot\'s columns.')
-    MATCHING_NEEDED_FORMULA = '=IFERROR(SUMIF(MatchingMetas[Need],">0"),0)'
-    MATCHING_UNASSIGNED_FORMULA = (
-        '=IFERROR(COUNTIFS(MatchingFeeders[Puzzle],"<>",MatchingFeeders[Assigned to],""),0)')
+    # Row 1 counts the rows by their hidden key (column A: "m:" Metas, "a:"/"p:"
+    # Feeders), over open-ended ranges from row 3 -- NOT by Table reference.
+    # Typed Table references are frozen to the Table's data range at entry, and
+    # a Table with no data rows yet gives #REF! (live, 2026-11-29). Keys find
+    # each table's rows wherever the tables have moved. Columns are positional
+    # (Metas G = Need, Feeders B = Puzzle, E = Assigned to), like the bot's
+    # writes. Ranges start at row 3 so no formula reads its own row.
+    MATCHING_NEEDED_FORMULA = '=SUMIFS(G3:G,A3:A,"m:*",G3:G,">0")'
+    MATCHING_UNASSIGNED_FORMULA = '=COUNTIFS(A3:A,"a:*",E3:E,"")+COUNTIFS(A3:A,"p:*",E3:E,"")'
     MATCHING_WARNING_FORMULA = (
-        '=IFERROR(LET(h, E1 - SUM(MAP(MatchingFeeders[Puzzle], MatchingFeeders[Assigned to], '
-        'LAMBDA(p,a, SUBTOTAL(103,p)*(a="")))), '
-        'IF(h>0, "\u26a0 "&h&" unassigned hidden by a filter - reapply it", "")),"")')
+        '=IFERROR(LET(h,E1-SUM(MAP(A3:A,B3:B,E3:E,LAMBDA(k,p,a,'
+        'IF(REGEXMATCH(k&"","^[ap]:"),SUBTOTAL(103,p)*(a=""),0)))),'
+        'IF(h>0,"\u26a0 "&h&" unassigned hidden by a filter - reapply it","")),"")')
 
     async def ensure_matching_tab(self, page_id, spreadsheet_id: str | None = None):
         """Prepare the Meta Matching tab in one batch: pin it far left, write rows 1-2
@@ -1645,7 +1651,6 @@ class GoogleSheets(commands.Cog):
 
         requests = [
             self._sheet_props_request(page_id, "index", 0),
-            cells(1, 1, [text(self.MATCHING_FILTER_TIP)]),
             cells(self.MATCHING_METAS_ROW, 0, [text(h) for h in self.MATCHING_METAS_HEADER]),
             cells(self.MATCHING_FEEDERS_ROW, 0, [text(h) for h in self.MATCHING_FEEDERS_HEADER]),
             table(MATCHING_METAS_TABLE_NAME, self.MATCHING_METAS_HEADER,
@@ -1674,18 +1679,24 @@ class GoogleSheets(commands.Cog):
         result = await self.batch_update({"requests": requests}, spreadsheet_id)
         table_ids = [r["addTable"]["table"]["tableId"]
                      for r in result["replies"] if "addTable" in r]
-        # Row 1 AFTER the Tables exist, and through the values API as USER_ENTERED
-        # (as if typed). A batchUpdate formulaValue does not resolve Table
-        # references like MatchingMetas[Need] -- it showed #ERROR! live
-        # (2026-11-29); the typed path is the one the spike verified.
-        tab_name = await self.get_page_name_by_id(page_id, spreadsheet_id)
-        if tab_name is not None:
-            await self._values_update_user_entered(
-                spreadsheet_id, f"'{tab_name.replace(chr(39), chr(39) * 2)}'!B1:G1",
-                [["Answers still needed:", self.MATCHING_NEEDED_FORMULA,
-                  "Unassigned:", self.MATCHING_UNASSIGNED_FORMULA,
-                  "", self.MATCHING_WARNING_FORMULA]])
+        await self.write_matching_header_rows(page_id, spreadsheet_id)
         return table_ids[0], table_ids[1]
+
+    async def write_matching_header_rows(self, page_id, spreadsheet_id: str | None = None):
+        """(Re)write the Meta Matching tab's rows 1-2: the counts, the hidden-row
+        warning and the tip. Typed (USER_ENTERED) so the formulas are parsed as
+        formulas; a batchUpdate formulaValue showed #ERROR! live. Run at creation
+        and by !rebuild_matching, which repairs a row 1 that was broken or edited."""
+        spreadsheet_id = spreadsheet_id or self.get_spreadsheet_id()
+        tab_name = await self.get_page_name_by_id(page_id, spreadsheet_id)
+        if tab_name is None:
+            return
+        await self._values_update_user_entered(
+            spreadsheet_id, f"'{tab_name.replace(chr(39), chr(39) * 2)}'!B1:G2",
+            [["Answers still needed:", self.MATCHING_NEEDED_FORMULA,
+              "Unassigned:", self.MATCHING_UNASSIGNED_FORMULA,
+              "", self.MATCHING_WARNING_FORMULA],
+             [self.MATCHING_FILTER_TIP, "", "", "", "", ""]])
 
     # --- Task 6: contribution Table create --------------------------------
 

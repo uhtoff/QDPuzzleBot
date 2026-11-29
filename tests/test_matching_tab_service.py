@@ -15,6 +15,7 @@ def _gsheet(snapshot=None):
     g = MagicMock()
     g.create_blank_tab = AsyncMock(return_value=42)
     g.ensure_matching_tab = AsyncMock(return_value=(7, 8))
+    g.write_matching_header_rows = AsyncMock()
     g.reconcile_table = AsyncMock()
     g.get_spreadsheet_id = MagicMock(return_value="SS")
     g.sheet_list = AsyncMock(return_value={"sheets": snapshot if snapshot is not None
@@ -246,3 +247,21 @@ async def test_existing_tab_is_not_rebuilt_and_one_snapshot_is_read(PuzzleDb, Gr
     await _svc(g).refresh_matching_tab(hunt)
     g.ensure_matching_tab.assert_not_awaited()
     assert g.sheet_list.await_count == 1
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_rebuild_rewrites_rows_1_2_of_an_existing_tab(PuzzleDb, GroupDb, HuntDb):
+    hunt = _hunt(matching_sheet_page_id=42, matching_metas_table_id=7,
+                 matching_feeders_table_id=8)
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    HuntDb.get_by_attr.return_value = None
+    g = _gsheet()
+    svc = _svc(g)
+    await svc.refresh_matching_tab(hunt)
+    g.write_matching_header_rows.assert_not_awaited()      # ordinary refresh: no extra write
+    await svc.refresh_matching_tab(hunt, rewrite_header_rows=True)
+    g.write_matching_header_rows.assert_awaited_once_with(42)
+    g.ensure_matching_tab.assert_not_awaited()

@@ -1182,7 +1182,7 @@ class Puzzles(commands.Cog):
             await ctx.send(":x: I can't tell which hunt this is — run this in a hunt channel.")
             return
         try:
-            await self.service.refresh_matching_tab(hunt)
+            await self.service.refresh_matching_tab(hunt, rewrite_header_rows=True)
             await ctx.send(":white_check_mark: Meta Matching tab reconciled.")
         except Exception as exc:
             logger.exception("rebuild_matching failed for hunt %s", hunt.id if hunt else "?")
