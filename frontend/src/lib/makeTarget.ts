@@ -80,3 +80,24 @@ export function makeTargetLabel(group: BoardGroup): string {
   const kind = targetKind(group.group_type);
   return kind && hasTarget(group) ? `Make this the ${kind}` : "Make this the meta…";
 }
+
+/**
+ * What the make-target dialog does on a refused request. `target_changed`
+ * (the group's target moved while the dialog was open) closes it, since its
+ * choices are stale, and the board is re-read so reopening shows the current
+ * target; the toast invites trying again. Any other error keeps the dialog
+ * open with the server's message.
+ */
+export function makeTargetErrorOutcome(
+  slug: string | undefined,
+  message: string,
+  groupName: string,
+): { close: boolean; message: string } {
+  if (slug === "target_changed") {
+    return {
+      close: true,
+      message: `${groupName}'s target changed while this was open — reopen the menu to try again.`,
+    };
+  }
+  return { close: false, message };
+}

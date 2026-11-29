@@ -43,12 +43,13 @@ import {
   useRetagPuzzle,
   type EdgeType,
   type RetagMode,
+  ApiError,
 } from "../api";
 import { formatStatus, fullDeletePuzzleCount, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
 import { groupTarget } from "../lib/groupTarget";
-import { canMakeTarget, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
+import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
 import { ConfirmModal } from "./ConfirmModal";
@@ -1016,7 +1017,15 @@ export const DragBoard = memo(function DragBoard({ detail, uid }: { detail: Hunt
             notifications.show({ message, color: "green" });
             if (deleteWarning) notifications.show({ message: deleteWarning, color: "yellow" });
           },
-          onError: notifyError,
+          onError: (err) => {
+            const outcome = makeTargetErrorOutcome(
+              err instanceof ApiError ? err.slug : undefined,
+              err instanceof Error ? err.message : String(err),
+              group.name,
+            );
+            if (outcome.close) setMakeTarget(null);
+            notifications.show({ message: outcome.message, color: "red" });
+          },
         },
       );
     },

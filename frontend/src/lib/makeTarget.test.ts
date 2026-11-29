@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BoardGroup, Puzzle } from "../types";
 import {
+  makeTargetErrorOutcome,
   canMakeTarget, makeTargetConfirmLabel, makeTargetLabel, makeTargetToast, swapTagNote,
 } from "./makeTarget";
 
@@ -85,5 +86,22 @@ describe("makeTargetToast", () => {
   it("says nothing about deletion when none ran", () => {
     expect(makeTargetToast("New", "Bog", "capstone", {}))
       .toEqual({ message: '"New" is now the capstone of "Bog".', deleteWarning: null });
+  });
+});
+
+describe("makeTargetErrorOutcome", () => {
+  it("closes the dialog on target_changed and invites a retry", () => {
+    expect(makeTargetErrorOutcome("target_changed", "server text", "Beta")).toEqual({
+      close: true,
+      message: "Beta's target changed while this was open — reopen the menu to try again.",
+    });
+  });
+
+  it("keeps the dialog open with the server's message otherwise", () => {
+    for (const slug of ["is_minimeta", "not_member", undefined]) {
+      expect(makeTargetErrorOutcome(slug, "server text", "Beta")).toEqual({
+        close: false, message: "server text",
+      });
+    }
   });
 });

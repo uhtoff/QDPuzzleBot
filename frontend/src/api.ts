@@ -491,6 +491,13 @@ export function useMakeGroupTarget(uid: string) {
           ...(type ? { type } : {}) },
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+    // The target moved while the dialog was open: re-read the board so the
+    // reopened dialog shows the current target.
+    onError: (err) => {
+      if (err instanceof ApiError && err.slug === "target_changed") {
+        void qc.invalidateQueries({ queryKey: ["hunt", uid] });
+      }
+    },
   });
 }
 
