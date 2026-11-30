@@ -140,6 +140,7 @@ async def me():
         "google_linking_enabled": google_enabled,
         "google_account": google_account,
         "google_revoke_pending": google_revoke_pending,
+        "is_root": is_root(user),
     }
     return jsonify({"authenticated": True, "user": payload})
 
@@ -169,6 +170,19 @@ async def _fetch_user(access_token):
 
 def current_user():
     return session.get("user")
+
+
+def is_root(user) -> bool:
+    """True if *user* (a session user dict, or None) may see the root load data.
+
+    Root is a config list of Discord user ids (``web.root_user_ids``), not a
+    guild role: the load data spans every server the bot is in."""
+    if not user:
+        return False
+    try:
+        return int(user["id"]) in config.web_root_user_ids
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def discord_avatar_url(user_id, avatar_hash, size=64):

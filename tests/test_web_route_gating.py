@@ -164,6 +164,11 @@ PUBLIC = {
     ("GET", "/auth/me"): "answers 401 itself when signed out; the SPA asks it who is logged in",
     ("GET", "/auth/google/callback"):
         "Google's redirect; checks current_user itself and redirects with auth_required",
+    # Root-only, but deliberately not @login_required: that answers 401 when signed
+    # out, revealing the route exists. @root_required answers 404 to everyone who
+    # is not root, signed out included (tests/test_load_api.py).
+    ("GET", "/root/load"): "@root_required answers 404 to anyone not root, signed out included",
+    ("GET", "/root/servers"): "@root_required answers 404 to anyone not root, signed out included",
     ("GET", "/"): "the SPA's landing page, shown before login",
     ("GET", "/<path:path>"): "the SPA's static files and client routes; /api/* is a 404 here",
 }

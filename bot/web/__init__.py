@@ -208,6 +208,7 @@ def create_app(bot):
     from .google_auth import google_auth_bp
     from .api import api_bp
     from .actions import actions_bp
+    from .load import load_bp
 
     app = BotQuart(__name__)
     app.secret_key = config.web_session_secret
@@ -224,6 +225,7 @@ def create_app(bot):
     app.register_blueprint(google_auth_bp)
     app.register_blueprint(api_bp)
     app.register_blueprint(actions_bp)
+    app.register_blueprint(load_bp)
     _register_spa(app)
 
     # Phase B: register WebNotifier as a board-push sink on the service's composite.
