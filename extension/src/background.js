@@ -845,7 +845,17 @@ const queueBoardReuse = (tabId) => {
   reuseChain = reuseChain.then(() => maybeReuseBoard(tabId)).catch(() => {});
 };
 
-const onTabUpdated = createTabUpdateHandler({ arrivals, ready, registry, refreshTab, queueBoardReuse, queueReuse });
+// `registry` is reassigned once `ready` rehydrates it, so hand over a view that reads the
+// binding at call time: the object of this moment would never see a lookup land, and no
+// sheet tab would be folded.
+const onTabUpdated = createTabUpdateHandler({
+  arrivals,
+  ready,
+  registry: { get: (tabId) => registry.get(tabId) },
+  refreshTab,
+  queueBoardReuse,
+  queueReuse,
+});
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   onTabUpdated(tabId, info, tab);
 });

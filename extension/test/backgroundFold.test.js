@@ -1,0 +1,230 @@
+// Runs the REAL background.js against a fake `chrome` and `fetch`, to replay a browser's
+// tab events end to end (tabs.onCreated/onUpdated/onActivated/onRemoved) through the
+// lookup, the new-tab gate (tabUpdate.js) and the fold (maybeReuse / foldDuplicate).
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+
+const ORIGIN = "https://puzzbot.example";
+const HUNT_SS = "HUNTSS";
+const FILES_SS = "FILESS";
+const sheet = (ss, gid) => `https://docs.google.com/spreadsheets/d/${ss}/edit#gid=${gid}`;
+// Sheets rewrites the URL as it loads (history.replaceState): the gid moves into the query too.
+const rewritten = (ss, gid) => `https://docs.google.com/spreadsheets/d/${ss}/edit?gid=${gid}#gid=${gid}`;
+
+function event() {
+  const listeners = [];
+  return { listeners, addListener: (f) => listeners.push(f), removeListener() {}, hasListener: () => false, fire: (...a) => listeners.forEach((f) => f(...a)) };
+}
+
+// Anything background.js touches that the scenario does not care about: event-like for
+// `on*`, otherwise a callable that resolves to undefined.
+function auto() {
+  return new Proxy(function () {}, {
+    get: (_t, k) => (k === "then" ? undefined : typeof k === "string" && k.startsWith("on") ? event() : auto()),
+    apply: () => Promise.resolve(undefined),
+  });
+}
+
+function store(initial = {}) {
+  const data = { ...initial };
+  return {
+    data,
+    get: async (defaults) => {
+      if (defaults && typeof defaults === "object" && !Array.isArray(defaults)) return { ...defaults, ...Object.fromEntries(Object.keys(defaults).filter((k) => k in data).map((k) => [k, data[k]])) };
+      return { ...data };
+    },
+    set: async (o) => void Object.assign(data, o),
+    remove: async () => {},
+  };
+}
+
+function fakeChrome() {
+  const tabs = new Map();
+  const log = [];
+  let nextId = 100;
+  const ev = { onCreated: event(), onUpdated: event(), onActivated: event(), onRemoved: event(), onAttached: event(), onReplaced: event(), onMoved: event() };
+  const copy = (t) => ({ ...t });
+  const activate = (id) => {
+    const t = tabs.get(id);
+    if (!t || t.active) return;
+    for (const o of tabs.values()) if (o.windowId === t.windowId) o.active = false;
+    t.active = true;
+    ev.onActivated.fire({ tabId: id, windowId: t.windowId });
+  };
+  const api = {
+    ...ev,
+    get: async (id) => {
+      const t = tabs.get(id);
+      if (!t) throw new Error("No tab with id: " + id);
+      return copy(t);
+    },
+    query: async (q = {}) =>
+      [...tabs.values()]
+        .filter((t) => (q.windowId === undefined || t.windowId === q.windowId) && (q.active === undefined || t.active === q.active))
+        .filter((t) => !q.url || (t.url ?? "").startsWith(String(q.url).replace(/\*$/, "")))
+        .map(copy),
+    update: async (id, props) => {
+      const t = tabs.get(id);
+      if (!t) throw new Error("No tab with id: " + id);
+      log.push(["update", id, props]);
+      if (props.active) activate(id);
+      if (props.url) {
+        t.url = props.url;
+        ev.onUpdated.fire(id, { status: "loading", url: props.url }, copy(t));
+      }
+      return copy(t);
+    },
+    remove: async (id) => {
+      if (!tabs.has(id)) throw new Error("No tab with id: " + id);
+      log.push(["remove", id]);
+      tabs.delete(id);
+      ev.onRemoved.fire(id, { windowId: 1, isWindowClosing: false });
+    },
+    group: async () => -1,
+    move: async (id) => copy(tabs.get(id)),
+    // The dashboard content script takes a board link without reloading.
+    sendMessage: async (_id, msg) => msg?.type === "openBoardLink",
+  };
+  const chrome = new Proxy(
+    {
+      tabs: api,
+      windows: { update: async () => ({}), getLastFocused: async () => ({ id: 1 }), WINDOW_ID_NONE: -1, onFocusChanged: event(), onRemoved: event() },
+      storage: { session: store(), local: store(), sync: store({ dashboardOrigin: ORIGIN }), onChanged: event() },
+      runtime: new Proxy({ id: "ext", getURL: (p) => "chrome-extension://ext/" + p, getManifest: () => ({ version: "1.3.1" }) }, { get: (t, k) => (k in t ? t[k] : typeof k === "string" && k.startsWith("on") ? (t[k] = event()) : auto()) }),
+      alarms: { get: async () => undefined, create: async () => {}, clear: async () => true, onAlarm: event() },
+      action: auto(),
+    },
+    { get: (t, k) => (k in t ? t[k] : (t[k] = auto())) },
+  );
+  // Open a tab already registered: as if it was opened earlier (not a new arrival).
+  const existing = (url, extra = {}) => {
+    const id = nextId++;
+    tabs.set(id, { id, windowId: 1, index: tabs.size, url, active: false, groupId: -1, ...extra });
+    return id;
+  };
+  // A link clicked with target=_blank: the event sequence a real Chromium gives (probe of
+  // Chromium 1228): created with no URL, then the first page, then Sheets' URL rewrite.
+  const clickLink = (url, rewrite) => {
+    const id = nextId++;
+    const t = { id, windowId: 1, index: tabs.size, url: "", pendingUrl: undefined, active: false, groupId: -1, openerTabId: undefined };
+    tabs.set(id, t);
+    activate(id);
+    ev.onCreated.fire(copy(t));
+    t.url = url;
+    t.status = "loading";
+    ev.onUpdated.fire(id, { status: "loading", url }, copy(t));
+    t.status = "complete";
+    ev.onUpdated.fire(id, { status: "complete" }, copy(t));
+    if (rewrite) {
+      t.url = rewrite;
+      t.status = "loading";
+      ev.onUpdated.fire(id, { status: "loading", url: rewrite }, copy(t));
+      t.status = "complete";
+      ev.onUpdated.fire(id, { status: "complete" }, copy(t));
+    }
+    return id;
+  };
+  // An already-open tab navigated (typed URL, in-page link): not a new arrival.
+  const navigate = (id, url) => {
+    const t = tabs.get(id);
+    t.url = url;
+    ev.onUpdated.fire(id, { status: "loading", url }, copy(t));
+    ev.onUpdated.fire(id, { status: "complete" }, copy(t));
+  };
+  return { chrome, tabs, log, existing, clickLink, navigate };
+}
+
+// The dashboard's by-sheet answers: the hunt's own spreadsheet is a `hunt_sheet` (the hunt's
+// general chat, no id or sheet_mode) on any gid; FILES_SS is a files-mode puzzle.
+function fakeFetch() {
+  return vi.fn(async (url) => {
+    const u = new URL(url);
+    const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+    if (u.pathname === "/api/puzzles/by-sheet") {
+      const ss = u.searchParams.get("spreadsheet");
+      if (ss === HUNT_SS)
+        return json(200, { puzzle: { id: null, name: "Hunt (general)", solved: false, channel_id: "9", hunt_uid: "h1", hunt_archived: false, hunt_chat: true, hunt_sheet: true }, bridge_enabled: true });
+      if (ss === FILES_SS)
+        return json(200, { puzzle: { id: 5, name: "P", solved: false, channel_id: "10", hunt_uid: "h1", sheet_mode: "files" }, bridge_enabled: true });
+      return json(404, { error: "not_found_or_forbidden" });
+    }
+    return json(404, { error: "not_found" });
+  });
+}
+
+// Let every queued promise chain (lookups, the reuse chain, the fold) run out.
+const settle = async () => {
+  for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
+};
+
+let fake;
+beforeEach(async () => {
+  vi.resetModules();
+  fake = fakeChrome();
+  vi.stubGlobal("chrome", fake.chrome);
+  vi.stubGlobal("fetch", fakeFetch());
+});
+afterEach(() => vi.unstubAllGlobals());
+
+async function start() {
+  await import("../src/background.js");
+  await settle(); // `ready`, and the scan of already-open sheet tabs registers them
+}
+
+// Regression (1.3.1): the onUpdated handler was built at module load with the registry
+// object of that moment, but `ready` replaces `registry` with the rehydrated one, so the
+// handler never saw a lookup land and no sheet tab was ever folded.
+describe("background: folding a new tab into an open one (real background.js)", () => {
+  it("folds a second hunt-sheet (Reference) tab into the open one", async () => {
+    const ref = fake.existing(rewritten(HUNT_SS, 5));
+    fake.existing("https://example.com/"); // the window has other tabs
+    await start();
+    const dup = fake.clickLink(sheet(HUNT_SS, 5), rewritten(HUNT_SS, 5));
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(false);
+    expect(fake.tabs.has(ref)).toBe(true);
+    expect(fake.tabs.get(ref).active).toBe(true);
+    expect(fake.tabs.get(ref).url).toBe(rewritten(HUNT_SS, 5)); // already on that sheet tab
+  });
+
+  it("folds a link to another sheet tab of the hunt spreadsheet, and takes the kept tab there", async () => {
+    const ref = fake.existing(rewritten(HUNT_SS, 5));
+    fake.existing("https://example.com/");
+    await start();
+    const dup = fake.clickLink(sheet(HUNT_SS, 7), rewritten(HUNT_SS, 7));
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(false);
+    expect(fake.tabs.get(ref).active).toBe(true);
+    expect(fake.tabs.get(ref).url).toBe(rewritten(HUNT_SS, 7));
+  });
+
+  it("folds a files-mode puzzle's sheet opened twice", async () => {
+    const kept = fake.existing(rewritten(FILES_SS, 0));
+    fake.existing("https://example.com/");
+    await start();
+    const dup = fake.clickLink(sheet(FILES_SS, 0), rewritten(FILES_SS, 0));
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(false);
+    expect(fake.tabs.get(kept).active).toBe(true);
+  });
+
+  it("hands a second hunt-board tab to the open board", async () => {
+    const board = fake.existing(`${ORIGIN}/hunts/h1`);
+    fake.existing("https://example.com/");
+    await start();
+    const dup = fake.clickLink(`${ORIGIN}/hunts/h1`);
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(false);
+    expect(fake.tabs.get(board).active).toBe(true);
+  });
+
+  it("never folds a long-open tab navigated to the hunt spreadsheet (not a new tab)", async () => {
+    const ref = fake.existing(rewritten(HUNT_SS, 5));
+    const old = fake.existing("https://example.com/");
+    await start();
+    fake.navigate(old, sheet(HUNT_SS, 5));
+    await settle();
+    expect(fake.tabs.has(old)).toBe(true);
+    expect(fake.tabs.has(ref)).toBe(true);
+    expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
+  });
+});
