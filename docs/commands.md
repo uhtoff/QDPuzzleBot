@@ -200,7 +200,7 @@ Run in the member puzzle's channel; `meta_code` is the **target** group's code. 
 | `!informs_only` *(slash)* | | `meta_code` | informs | Assign as informer, clear other informer tags. |
 | `!groups_with` *(slash)* | | `meta_code` | none | Add to a group without contributing to its meta. |
 | `!groups_only_with` *(slash)* | | `meta_code` | none | Assign with a `none` edge, clear other `none` tags. |
-| `!remove_from` *(slash)* | `!remove_from_meta`, `!remove_from_round` | `meta_code [answer]` | — | Remove the puzzle from a group (its answers' placements there go too). With an answer, only that answer leaves the group; the tag stays. |
+| `!remove_from` *(slash)* | `!remove_from_meta`, `!remove_from_round` | `meta_code [answer]` | — | Remove the puzzle from a group (its answers' placements there go too). With an answer, only that answer leaves the group; the tag stays, unless the puzzle is complete with every answer placed elsewhere or marked feeds-nothing. |
 | `!feeds_nothing` *(slash)* | `!no_meta` | `[answer]` | — | Mark the puzzle, or one answer, as feeding no meta: it stops counting as unassigned and is not deleted. The whole-puzzle form drops its feeds tags, moves the channel to the hunt's general area and covers later answers. Refused on a target puzzle. |
 | `!feeds_something` *(slash)* | | `[answer]` | — | Undo `!feeds_nothing`: unassigned again, placing nothing (assign with `!feeds`). |
 | `!sync` | `!sync_meta`, `!sync_feeders`, `!sync_round` | — | — | Tag every puzzle in this category to the group (organisers/admins; run in the group's main channel). Bang-only, by design. |

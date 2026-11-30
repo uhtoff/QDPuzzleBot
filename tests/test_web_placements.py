@@ -90,6 +90,9 @@ async def test_clear_unplaces_each_effective_placement_only(web):
     assert (status, body) == (200, {"ok": True})
     ids = [c.args[1].id for c in web.cog.service.unplace_answer.await_args_list]
     assert ids == [1, 2]
+    # Unassigned at the end: no step may drop a tag (A2, review 2026-11-29).
+    assert all(c.kwargs.get("untag_unused") is False
+               for c in web.cog.service.unplace_answer.await_args_list)
 
 
 @pytest.mark.asyncio

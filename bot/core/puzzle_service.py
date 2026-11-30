@@ -1645,9 +1645,15 @@ class PuzzleService:
             raise SheetRefreshError(failed_group_ids=failed)
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
-    async def unplace_answer(self, puzzle, group, answer_id: int) -> None:
-        """Take one answer off `group`; the tag stays. LookupError for an unknown
-        answer id, ValueError("not placed") if `group` is not one of its
+    async def unplace_answer(self, puzzle, group, answer_id: int, *, guild=None,
+                             untag_unused: bool = True) -> None:
+        """Take one answer off `group`; the tag stays unless the puzzle is then
+        complete with every answer still resolved and `group` holds none of
+        them (_untag_unused_feeds, which also takes the channel out of a dropped
+        group's category given a `guild`). `untag_unused=False` skips that, for
+        a caller taking the answer off several groups in turn ("back to
+        unassigned"), where only the end state counts. LookupError for an
+        unknown answer id, ValueError("not placed") if `group` is not one of its
         effective placements, both before any write."""
         row = self._find_answer_row(puzzle, answer_id)
         if group.id not in effective_placements(row, self._eligible(puzzle)):
@@ -1655,7 +1661,13 @@ class PuzzleService:
         unplace(puzzle, row, group.id)
         PuzzleJsonDb.commit(puzzle)
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
-        failed = await self.refresh_targets(hunt, [group])
+        failed = []
+        untagged = []
+        if untag_unused:
+            # untag_from re-renders each group it drops.
+            untagged, failed = await self._untag_unused_feeds(puzzle, guild, hunt)
+        if group.id not in untagged:
+            failed.extend(await self.refresh_targets(hunt, [group]))
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
@@ -2810,6 +2822,8 @@ class PuzzleService:
                                         answer=added, targets=targets)
 
         failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
+        # Complete now: drop feeds tags to metas holding none of its answers.
+        failed_group_ids.extend((await self._untag_unused_feeds(puzzle, guild, hunt))[1])
 
         if failed_group_ids or failed_puzzle_ids:
             raise SheetRefreshError(failed_group_ids=failed_group_ids, failed_puzzle_ids=failed_puzzle_ids)
@@ -3391,8 +3405,12 @@ class PuzzleService:
                 await self._announce_to_fed(
                     guild, puzzle, announce_kind, old_solution, puzzle.solution or "",
                     answer=answer, targets=new_targets if kind == "added" else None)
+            # A solved puzzle losing an answer may have emptied a meta.
+            # Before the refresh, which then skips the groups it dropped (each
+            # re-rendered by its untag).
+            failed_group_ids = (await self._untag_unused_feeds(puzzle, guild, hunt))[1]
             tag_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
-            failed_group_ids = await self.refresh_targets(hunt, tag_groups)
+            failed_group_ids.extend(await self.refresh_targets(hunt, tag_groups))
             failed_puzzle_ids = []
             gsheet_cog = self._gsheet_cog(hunt)
             # Partials show in the header too (user, 2026-11-26). update_solution

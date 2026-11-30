@@ -842,7 +842,7 @@ async def place_puzzle_answer(puzzle_id, answer_id):
         elif mode == "only":
             await cog.service.place_answer(puzzle, group, answer_id, only=True, guild=guild)
         elif mode == "remove":
-            await cog.service.unplace_answer(puzzle, group, answer_id)
+            await cog.service.unplace_answer(puzzle, group, answer_id, guild=guild)
         else:
             row = next((a for a in puzzle.answers or [] if a.id == answer_id), None)
             if row is None:
@@ -854,7 +854,10 @@ async def place_puzzle_answer(puzzle_id, answer_id):
                 g = TagGroupJsonDb.get_by_attr(id=gid)
                 if g is not None:
                     try:
-                        await cog.service.unplace_answer(puzzle, g, answer_id)
+                        # Unassigned at the end, so every tag stays: no
+                        # untag between the steps.
+                        await cog.service.unplace_answer(puzzle, g, answer_id, guild=guild,
+                                                         untag_unused=False)
                     except SheetRefreshError as exc:
                         failed.extend(exc.failed_group_ids)
             if failed:

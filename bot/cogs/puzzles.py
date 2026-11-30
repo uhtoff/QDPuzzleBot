@@ -2650,7 +2650,8 @@ class Puzzles(commands.Cog):
         Usage: `!remove_from meta_code [answer]`
         Example: `!remove_from AB12CD` or `!remove_from AB12CD GREY WHALE`
         Run in the puzzle's channel; `meta_code` is the group's 6-char code.
-        With an answer (its text or number), only that answer leaves the group; the tag stays.
+        With an answer (its text or number), only that answer leaves the group; the tag stays,
+        unless the puzzle is complete and every answer is placed elsewhere or feeds nothing.
         Aliases: `!remove_from_meta`, `!remove_from_round`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
@@ -2735,7 +2736,8 @@ class Puzzles(commands.Cog):
             return
         warning = None
         try:
-            await self.service.unplace_answer(puzzle, group, row.id)
+            await self.service.unplace_answer(puzzle, group, row.id,
+                                              guild=self.get_guild(ctx))
         except SheetRefreshError as exc:
             warning = exc
         except ValueError:

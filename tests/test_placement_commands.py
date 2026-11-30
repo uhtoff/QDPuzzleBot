@@ -91,7 +91,7 @@ async def test_feeds_only_answer_never_moves_channel():
 async def test_remove_from_answer():
     cog, p, g, ctx = _setup("GREY WHALE")
     await _run(cog.remove_from.callback(cog, ctx, "CODE", answer="GREY WHALE"))
-    cog.service.unplace_answer.assert_awaited_once_with(p, g, 10)
+    cog.service.unplace_answer.assert_awaited_once_with(p, g, 10, guild="GUILD")
     cog.service.untag_from.assert_not_awaited()
     cog.service.refresh_matching_tab_safe.assert_awaited_once()
     assert _last(ctx) == ":white_check_mark: `GREY WHALE` no longer feeds Animals."
