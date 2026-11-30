@@ -14,7 +14,7 @@ import pytest
 import bot.cogs.puzzles_gsheet as gsheet_mod
 from bot.cogs.puzzles_gsheet import GoogleSheets
 from bot.cogs import sheet_layout
-from bot.core.sheet_tables import UNASSIGNED_TABLE_NAME, contribution_table_name
+from bot.core.sheet_tables import MATCHING_FEEDERS_TABLE_NAME, contribution_table_name
 from bot.store.puzzle_data import PuzzleData
 from bot.utils import config
 
@@ -285,7 +285,7 @@ def test_reconcile_table_numeric_length_and_resizes_table():
     async def _fake_sheet_list(spreadsheet_id=None):
         return {"sheets": [{
             "properties": {"sheetId": 700, "title": "Unassigned Feeders", "index": 0},
-            "tables": [{"tableId": "UT", "name": UNASSIGNED_TABLE_NAME, "range": {
+            "tables": [{"tableId": "UT", "name": MATCHING_FEEDERS_TABLE_NAME, "range": {
                 "sheetId": 700, "startRowIndex": 0, "startColumnIndex": 0,
                 "endRowIndex": 1, "endColumnIndex": 5}}],
         }]}
@@ -305,7 +305,7 @@ def test_reconcile_table_numeric_length_and_resizes_table():
     desired = [[1, "Solved", "CAT", 3], [2, "Open", "", ""]]
     asyncio.run(cog.reconcile_table(page_id=700, desired_rows=desired,
                                     data_col_count=4, numeric_cols=(3,),
-                                    table_name=UNASSIGNED_TABLE_NAME))
+                                    table_name=MATCHING_FEEDERS_TABLE_NAME))
     flat = [r for body in sent for r in body["requests"]]
     append = [r for r in flat if "updateCells" in r][-1]["updateCells"]["rows"]
     assert append[0]["values"][3] == {"userEnteredValue": {"numberValue": 3}}
