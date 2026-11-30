@@ -386,6 +386,41 @@ async def test_code_then_answer_still_splits_off_the_answer():
 
 
 @pytest.mark.asyncio
+async def test_feeds_an_unquoted_two_word_group_name_then_an_answer():
+    """`!feeds Ocarina Temple GREY WHALE` (unquoted) places GREY WHALE on
+    "Ocarina Temple"; it used to look for a group "Ocarina"."""
+    groups = _named_groups("Forest Temple", "Ocarina Temple")
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "GREY WHALE")
+    try:
+        await _run(cog.feeds.callback(cog, ctx, "Ocarina", answer="Temple GREY WHALE"))
+    finally:
+        patcher.stop()
+    cog.service.place_answer.assert_awaited_once_with(p, groups[1], 11, only=False,
+                                                      guild="GUILD")
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_split_names_both_groups_and_says_to_quote():
+    """`!add_to_meta Act 2` with groups "Act" and "Act 2" could be either:
+    nothing is tagged, and the reply lists both and shows the quoted form
+    under the command name the user typed."""
+    groups = _named_groups("Act", "Act 2")
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "GREY WHALE")
+    ctx.invoked_with = "add_to_meta"
+    try:
+        await _run(cog.feeds.callback(cog, ctx, "Act", answer="2"))
+    finally:
+        patcher.stop()
+    cog.service.tag_with_edge.assert_not_awaited()
+    cog.service.place_answer.assert_not_awaited()
+    assert _last(ctx) == (
+        ":grey_question: That could mean more than one group:\n"
+        "• Act (`GRP000`)\n"
+        "• Act 2 (`GRP001`)\n"
+        'Put the group name in quotes, e.g. `!add_to_meta "<name>" <answer>`.')
+
+
+@pytest.mark.asyncio
 async def test_quoted_group_then_answer_splits():
     groups = _named_groups("Forest Temple", "Ocarina Temple")
     cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "GREY WHALE")

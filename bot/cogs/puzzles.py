@@ -16,7 +16,7 @@ from bot.utils import urls
 from bot.utils import config
 from bot.store import PuzzleData, PuzzleJsonDb, GuildSettings, GuildSettingsDb, \
     TagGroupJsonDb, TagGroupData, HuntData, HuntJsonDb, TagGroupCategoryDb, HuntCategoryDb, \
-    resolve_group, MediaJsonDb, CanvasJsonDb, MultiTeamDb
+    resolve_group, split_group_and_answer, MediaJsonDb, CanvasJsonDb, MultiTeamDb
 from bot.store.puzzle_data import AdditionalSheetData
 from bot.utils.chunking import (
     EMBED_TITLE_LIMIT,
@@ -649,22 +649,25 @@ class Puzzles(commands.Cog):
 
     async def resolve_group_and_answer(self, ctx, meta_code, answer):
         """`(group, answer)` for a command taking `meta_code [answer]`, or
-        `(None, "")` after replying why not (resolve_target_group).
+        `(None, "")` after replying why not.
 
-        The whole argument string is tried as a group reference first, so an
-        unquoted name keeps its words: `!feeds Ocarina Temple`, or
-        `!remove_from Act 2` with a group "Act 2" (not answer 2). Only a match
-        on the code or within a group's NAME counts there: resolve_group's
-        loose substring match also spans "name code id", where "AB12CD 2"
-        would find a group with id 2x and swallow answer 2. Failing that, the
-        first word is the group and the rest the answer, as before."""
-        if answer.strip():
-            whole = f"{meta_code} {answer}".strip()
-            match = resolve_group(whole, self._hunt_groups(ctx))
-            group = match.group
-            if group is not None and ((group.group_code or "").upper() == whole.upper()
-                                      or whole.lower() in group.name.lower()):
-                return group, ""
+        An unquoted group name may run into the answer, so
+        split_group_and_answer tries each run of leading words as the group:
+        `!feeds Ocarina Temple GREY WHALE`, or `!remove_from Act 2` with a
+        group "Act 2" (not answer 2). When the words could name several
+        groups, it asks for quotes. A quoted `meta_code`, or words naming no
+        group, go to resolve_target_group as the group, with the answer as
+        given (its "No group matches" replies)."""
+        split = split_group_and_answer([meta_code, *answer.split()], self._hunt_groups(ctx))
+        if split.status == "match":
+            return split.group, split.answer
+        if split.status == "ambiguous":
+            command = ctx.invoked_with or ctx.command.name
+            listing = "\n".join(f"• {g.name} (`{g.group_code}`)" for g in split.candidates[:10])
+            await ctx.send(
+                f":grey_question: That could mean more than one group:\n{listing}\n"
+                f'Put the group name in quotes, e.g. `!{command} "<name>" <answer>`.')
+            return None, ""
         group = await self.resolve_target_group(ctx, meta_code)
         if not group:
             return None, ""
@@ -2484,7 +2487,7 @@ class Puzzles(commands.Cog):
         Usage: `!feeds meta_code [answer]`
         Example: `!feeds AB12CD` or `!feeds AB12CD GREY WHALE`
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
-        A group name works too (quote it when an answer follows).
+        A group name works too, unquoted (quote it only if the bot asks).
         With an answer (its text or number), only that answer is placed on the group.
         Use `!feeds_only` to also move the channel. Aliases: `!add_to_meta`, `!add_to_round`."""
         if self.get_channel_type(ctx) == "Hunt":
@@ -2518,7 +2521,7 @@ class Puzzles(commands.Cog):
         Usage: `!feeds_only meta_code [answer]`
         Example: `!feeds_only AB12CD` or `!feeds_only AB12CD GREY WHALE`
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
-        A group name works too (quote it when an answer follows).
+        A group name works too, unquoted (quote it only if the bot asks).
         With an answer (its text or number), only that answer moves to the group; the channel stays.
         Use `!feeds` to add without moving. Aliases: `!move_to_meta`, `!move_to_round`."""
         if self.get_channel_type(ctx) == "Hunt":
@@ -2552,7 +2555,7 @@ class Puzzles(commands.Cog):
         Usage: `!remove_from meta_code [answer]`
         Example: `!remove_from AB12CD` or `!remove_from AB12CD GREY WHALE`
         Run in the puzzle's channel; `meta_code` is the group's 6-char code.
-        A group name works too (quote it when an answer follows).
+        A group name works too, unquoted (quote it only if the bot asks).
         With an answer (its text or number), only that answer leaves the group; the tag stays,
         unless the puzzle is complete and every answer is placed elsewhere or feeds nothing.
         Aliases: `!remove_from_meta`, `!remove_from_round`."""
