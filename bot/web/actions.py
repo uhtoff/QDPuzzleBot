@@ -2370,7 +2370,10 @@ async def make_group_target(tag_group_id):
         return jsonify({"error": "invalid_old_target"}), 400
     raw_type = body.get("type")
     new_type = GROUP_TYPE_INPUT_ALIASES.get(raw_type, raw_type) if raw_type else None
-    check_target = "expected_target_id" in body
+    # Required (null: the modal showed no target): the dashboard always sends
+    # it, and the stale-choice guard below only works when it is present.
+    if "expected_target_id" not in body:
+        return jsonify({"error": "invalid_expected_target_id"}), 400
     expected_target_id = body.get("expected_target_id")
     if expected_target_id is not None and (
             not isinstance(expected_target_id, int) or isinstance(expected_target_id, bool)):
@@ -2392,7 +2395,7 @@ async def make_group_target(tag_group_id):
         nonlocal summary, deletion
         # The target moved on while the user was choosing (the bang twin's
         # guard): a stale choice must not swap out a puzzle they never saw.
-        if check_target and (fresh.target_puzzle_id or 0) != (expected_target_id or 0):
+        if (fresh.target_puzzle_id or 0) != (expected_target_id or 0):
             return "target_changed"
         current = PuzzleJsonDb.get_by_attr(id=puzzle_id)
         if current is None:

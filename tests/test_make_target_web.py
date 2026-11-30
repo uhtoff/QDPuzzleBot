@@ -54,7 +54,7 @@ URL = "/api/tag_groups/5/make-target"
 @pytest.mark.asyncio
 async def test_make_target_calls_service_with_choice(web):
     resp = await web.client.post(
-        URL, json={"puzzle_id": 9, "type": "Round", "old_target": "remove"})
+        URL, json={"puzzle_id": 9, "type": "Round", "old_target": "remove", "expected_target_id": None})
     assert resp.status_code == 200
     body = await resp.get_json()
     assert body == {"ok": True, "summary": "kept 2 as feeds"}
@@ -68,7 +68,7 @@ async def test_make_target_calls_service_with_choice(web):
 
 @pytest.mark.asyncio
 async def test_make_target_defaults_to_keep_and_no_type(web):
-    resp = await web.client.post(URL, json={"puzzle_id": 9})
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "expected_target_id": None})
     assert resp.status_code == 200
     assert web.cog.service.make_group_target.await_args.kwargs == {
         "new_type": None, "old_target": "keep"}
@@ -77,7 +77,7 @@ async def test_make_target_defaults_to_keep_and_no_type(web):
 @pytest.mark.asyncio
 async def test_make_target_accepts_delete_old_target(web):
     resp = await web.client.post(
-        URL, json={"puzzle_id": 9, "old_target": "delete"})
+        URL, json={"puzzle_id": 9, "old_target": "delete", "expected_target_id": None})
     assert resp.status_code == 200
     assert web.cog.service.make_group_target.await_args.kwargs == {
         "new_type": None, "old_target": "delete"}
@@ -87,7 +87,7 @@ async def test_make_target_accepts_delete_old_target(web):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("bad", ["destroy", "DELETE", 1, None])
 async def test_make_target_rejects_bad_old_target_without_calling_service(web, bad):
-    resp = await web.client.post(URL, json={"puzzle_id": 9, "old_target": bad})
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "old_target": bad, "expected_target_id": None})
     assert resp.status_code == 400
     assert (await resp.get_json())["error"] == "invalid_old_target"
     web.cog.service.make_group_target.assert_not_awaited()
@@ -96,7 +96,7 @@ async def test_make_target_rejects_bad_old_target_without_calling_service(web, b
 @pytest.mark.asyncio
 async def test_make_target_maps_runtime_error_400(web):
     web.cog.service.make_group_target = AsyncMock(side_effect=RuntimeError("type_needed"))
-    resp = await web.client.post(URL, json={"puzzle_id": 9})
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "expected_target_id": None})
     assert resp.status_code == 400
     assert (await resp.get_json())["error"] == "type_needed"
     web.audit.assert_not_awaited()
@@ -107,7 +107,7 @@ async def test_make_target_sheet_warning_200(web):
     from bot.core.errors import SheetRefreshError
     web.cog.service.make_group_target = AsyncMock(
         side_effect=SheetRefreshError(failed_group_ids=[5], failed_puzzle_ids=()))
-    resp = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle"})
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle", "expected_target_id": None})
     assert resp.status_code == 200
     body = await resp.get_json()
     assert body["ok"] is True and body["sheet_warning"]
@@ -119,7 +119,7 @@ async def test_make_target_http_error_is_a_warning_not_a_500(web):
     from googleapiclient.errors import HttpError
     web.cog.service.make_group_target = AsyncMock(
         side_effect=HttpError(MagicMock(status=503), b"down"))
-    resp = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle"})
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle", "expected_target_id": None})
     assert resp.status_code == 200
     assert "sheet_warning" in await resp.get_json()
 
@@ -133,8 +133,12 @@ async def test_make_target_route_rereads_under_lock(web):
     web.rdb.get_by_attr.side_effect = [stale, fresh, stale, fresh]
     web.cog.service.make_group_target = AsyncMock(
         side_effect=[(fresh, "done", None), RuntimeError("already_target")])
-    first = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle"})
-    second = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle"})
+    # expected 9: the target the (second) modal showed; the first request's
+    # under-lock read already sees it, so neither is a stale choice.
+    first = await web.client.post(
+        URL, json={"puzzle_id": 9, "type": "Metapuzzle", "expected_target_id": 9})
+    second = await web.client.post(
+        URL, json={"puzzle_id": 9, "type": "Metapuzzle", "expected_target_id": 9})
     assert first.status_code == 200
     assert second.status_code == 400
     assert (await second.get_json())["error"] == "already_target"
@@ -146,7 +150,7 @@ async def test_make_target_route_rereads_under_lock(web):
 @pytest.mark.asyncio
 async def test_make_target_missing_puzzle_is_404(web):
     web.pdb.get_by_attr.return_value = None
-    resp = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle"})
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle", "expected_target_id": None})
     assert resp.status_code == 404
     assert (await resp.get_json())["error"] == "puzzle_not_found"
     web.cog.service.make_group_target.assert_not_awaited()
@@ -155,7 +159,7 @@ async def test_make_target_missing_puzzle_is_404(web):
 @pytest.mark.asyncio
 async def test_make_target_missing_group_is_404(web):
     web.rdb.get_by_attr.return_value = None
-    resp = await web.client.post(URL, json={"puzzle_id": 9})
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "expected_target_id": None})
     assert resp.status_code == 404
     assert (await resp.get_json())["error"] == "round_not_found"
 
@@ -164,7 +168,7 @@ async def test_make_target_missing_group_is_404(web):
 async def test_make_target_requires_organiser(web):
     with patch("bot.web.actions.require_organiser",
                AsyncMock(return_value=({"error": "insufficient_role"}, 403))):
-        resp = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle"})
+        resp = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle", "expected_target_id": None})
     assert resp.status_code == 403
     web.cog.service.make_group_target.assert_not_awaited()
 
@@ -218,7 +222,7 @@ async def test_make_target_reports_the_delete_outcome(web, deleted):
     note = "Old was deleted." if deleted else "Old could not be deleted; retry."
     web.cog.service.make_group_target = AsyncMock(
         return_value=(web.group, "", OldTargetDeletion(deleted, note)))
-    resp = await web.client.post(URL, json={"puzzle_id": 9, "old_target": "delete"})
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "old_target": "delete", "expected_target_id": None})
     assert resp.status_code == 200
     body = await resp.get_json()
     assert body["ok"] is True
@@ -233,7 +237,7 @@ async def test_make_target_delete_outcome_on_sheet_warning(web):
     exc = SheetRefreshError(failed_group_ids=[5])
     exc.old_target_deletion = OldTargetDeletion(False, "Old could not be deleted; retry.")
     web.cog.service.make_group_target = AsyncMock(side_effect=exc)
-    resp = await web.client.post(URL, json={"puzzle_id": 9, "old_target": "delete"})
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "old_target": "delete", "expected_target_id": None})
     body = await resp.get_json()
     assert resp.status_code == 200 and body["sheet_warning"]
     assert body["deleted"] is False
@@ -241,6 +245,18 @@ async def test_make_target_delete_outcome_on_sheet_warning(web):
 
 @pytest.mark.asyncio
 async def test_make_target_no_delete_outcome_without_a_delete(web):
-    resp = await web.client.post(URL, json={"puzzle_id": 9})
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "expected_target_id": None})
     body = await resp.get_json()
     assert "deleted" not in body and "delete_note" not in body
+
+
+@pytest.mark.asyncio
+async def test_make_target_without_expected_target_id_is_400(web):
+    """The dashboard always sends the target its modal showed (null: none), and
+    the stale-choice guard only works when it does: a body without it is
+    refused, not run unchecked."""
+    web.rdb.get_by_attr.return_value = make_round(id=5, name="G", target_puzzle_id=8)
+    resp = await web.client.post(URL, json={"puzzle_id": 9, "old_target": "remove"})
+    assert resp.status_code == 400
+    assert (await resp.get_json())["error"] == "invalid_expected_target_id"
+    web.cog.service.make_group_target.assert_not_awaited()
