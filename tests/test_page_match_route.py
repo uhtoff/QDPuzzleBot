@@ -139,3 +139,18 @@ async def test_route_sites_ignore_guessed_urls(make_env):
     urls[0]["url"] = "https://other.ex/custom"
     code, body = await _get(c, url="https://other.ex/page", title="t")
     assert body["hunt"]["uid"] == "A"
+
+
+@pytest.mark.asyncio
+async def test_route_guess_uses_hunt_prefix_and_sep(make_env):
+    # A non-blank URL that is the bot's guess under this hunt's own prefix and
+    # separator (sep "" included) still ranks as a guess, ahead of a hand-set one.
+    a = _hunt("A", "Alpha", "https://alpha.ex/hunt/", 1, prefix="pz", sep="")
+    guessed = "https://alpha.ex/hunt/pz/bigcrossword"
+    pzs = {"A": [_pz(1, "Aardvark", "https://alpha.ex/hunt/hand-set"),
+                 _pz(2, "Big Crossword", guessed)]}
+    env, c = make_env([a], pzs, urls=[{"hunt_id": 1, "name": "Big Crossword", "url": guessed}])
+    code, body = await _get(c, url="https://alpha.ex/hunt/hand-set", title="Aardvark")
+    assert code == 200
+    assert [p["id"] for p in body["puzzles"]] == [2, 1]
+    assert [p["url_is_guess"] for p in body["puzzles"]] == [True, False]

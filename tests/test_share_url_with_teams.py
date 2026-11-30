@@ -10,6 +10,7 @@ from bot.utils.urls import guess_puzzle_url
 from tests.conftest import make_hunt, make_puzzle, make_web_app, start_patches, stop_patches
 
 REAL = "https://real.example/puzzles/tide-7"
+OLD = "https://old.example/puzzles/tide-7"
 
 
 def _hunt(hid, archived=False):
@@ -58,7 +59,7 @@ class Env:
         self.svc = PuzzleService(bot, notifier=self.notifier)
         self.guild = MagicMock()
 
-    def run(self):
+    def run(self, **kw):
         patches = [
             patch("bot.core.puzzle_service.MultiTeamDb", self.mt),
             patch("bot.core.puzzle_service.PuzzleJsonDb", self.pdb),
@@ -69,15 +70,15 @@ class Env:
         ]
         start_patches(patches)
         self._patches = patches
-        return self.svc.share_url_with_teams(self.source)
+        return self.svc.share_url_with_teams(self.source, **kw)
 
     def stop(self):
         stop_patches(self._patches)
 
 
-async def _share(env):
+async def _share(env, **kw):
     try:
-        return await env.run()
+        return await env.run(**kw)
     finally:
         env.stop()
 
@@ -110,6 +111,49 @@ async def test_share_never_overwrites_hand_set():
     assert [p.id for _h, p in got] == [30]
     assert env.sib[2].url == "https://other.example/x"
     assert env.sib[3].url == REAL
+
+
+async def test_share_follows_a_corrected_link():
+    """A set W copied to B; A now sets C -> B (still holding W) gets C."""
+    env = Env(sibling_urls={2: OLD, 3: "https://own.example/hand"})
+    got = await _share(env, previous_url=OLD)
+    assert [p.id for _h, p in got] == [20]
+    assert env.sib[2].url == REAL
+    assert env.sib[3].url == "https://own.example/hand"     # its own hand-set URL
+
+
+async def test_share_previous_match_ignores_scheme_and_trailing_slash():
+    env = Env(members=((1, 0), (2, 0)), sibling_urls={2: "http://www.old.example/puzzles/tide-7/"})
+    got = await _share(env, previous_url=OLD)
+    assert [p.id for _h, p in got] == [20]
+
+
+async def test_share_blank_previous_only_touches_guess_or_blank():
+    env = Env(sibling_urls={2: OLD, 3: ""})
+    got = await _share(env, previous_url="")
+    assert [p.id for _h, p in got] == [30]
+    assert env.sib[2].url == OLD
+    env = Env(sibling_urls={2: OLD, 3: OLD})
+    assert [p.id for _h, p in await _share(env)] == []
+
+
+async def test_share_guess_with_empty_url_sep_is_still_a_guess():
+    env = Env(members=((1, 0), (2, 0)))
+    env.hunts[2] = make_hunt(id=2, url="https://h2.example/", puzzle_prefix="p", url_sep="")
+    env.sib[2].url = guess_puzzle_url("https://h2.example/", "p", "", "Tide Pool")
+    env.sib[2].name = "Tide Pool"
+    env.source.name = "Tide Pool"
+    got = await _share(env)
+    assert [p.id for _h, p in got] == [20]
+    assert env.sib[2].url == REAL
+
+
+async def test_share_source_deleted_is_a_quiet_noop():
+    env = Env()
+    env.pdb.get_by_attr.side_effect = lambda **kw: None     # the re-read finds nothing
+    assert await _share(env) == []
+    env.pdb.commit.assert_not_called()
+    env.gsheet.update_puzzle.assert_not_awaited()
 
 
 async def test_share_noop_when_source_is_guess():
@@ -184,7 +228,10 @@ async def test_web_route_shares_after_lock_released():
     sib_hunt, sib = _hunt(2), make_puzzle(id=20, name="Tide", hunt_id=2)
     gate = asyncio.Event()
 
-    async def share(_p):
+    seen = {}
+
+    async def share(_p, previous_url=None):
+        seen["previous_url"] = previous_url
         await gate.wait()           # the response must not wait for this
         order.append("share")
         return [(sib_hunt, sib)]
@@ -193,7 +240,9 @@ async def test_web_route_shares_after_lock_released():
     ctx = {"hunt": {"id": 10, "uid": "U1", "archived": False}, "guild_snowflake": "123"}
     audit = AsyncMock()
     pdb = MagicMock()
-    pdb.get_by_attr.return_value = make_puzzle(id=7)
+    before = make_puzzle(id=7)
+    before.url = OLD
+    pdb.get_by_attr.return_value = before
     patches = [
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
         patch("bot.web.actions._route_ctx",
@@ -215,6 +264,7 @@ async def test_web_route_shares_after_lock_released():
     finally:
         stop_patches(patches)
     assert order == ["enter", "exit", "share"]
+    assert seen["previous_url"] == OLD          # captured before the set
     audit.assert_any_await({"id": 1, "username": "t"}, "link_shared", puzzle_id=20,
                            hunt_uid=sib_hunt.uid, detail="from puzzle 7")
 
@@ -226,6 +276,7 @@ async def test_bang_link_shares_after_unlock():
     cog.service.share_url_with_teams = AsyncMock()
     cog.send_state = AsyncMock()
     puzzle = make_puzzle(id=7)
+    puzzle.url = OLD
     cog.get_puzzle = MagicMock(return_value=puzzle)
     cog.get_hunt = MagicMock(return_value=make_hunt(id=1))
     handed = []
@@ -243,7 +294,7 @@ async def test_bang_link_shares_after_unlock():
     cog.service.share_url_with_teams.assert_not_awaited()   # only handed over
     assert len(handed) == 1
     await handed[0]()
-    cog.service.share_url_with_teams.assert_awaited_once_with(puzzle)
+    cog.service.share_url_with_teams.assert_awaited_once_with(puzzle, previous_url=OLD)
 
 
 # --- pull: a new puzzle takes another team's hand-set URL ---------------------

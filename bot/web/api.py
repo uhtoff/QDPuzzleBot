@@ -25,7 +25,7 @@ from bot.core import channel_relay, drive_sharing, page_match, role_gate, role_p
 from bot.store import MultiTeamDb
 from bot.core.sheet_location import drive_folder_link, puzzle_location, spreadsheet_link
 from bot.utils import config
-from bot.utils.urls import url_is_guess
+from bot.utils.urls import sep_or_default, url_is_guess
 from bot.core.role_gate import organiser_gate_active
 
 logger = logging.getLogger(__name__)
@@ -171,7 +171,7 @@ async def page_match_route():
         for r in await data.get_puzzle_urls_for_hunts([h["id"] for h in rows]):
             h = rows_by_id[r["hunt_id"]]
             if not url_is_guess(r["url"], h["url"], h.get("puzzle_prefix"),
-                                h.get("url_sep") or "-", r["name"]):
+                                sep_or_default(h.get("url_sep")), r["name"]):
                 hand_set.setdefault(h["id"], []).append(r["url"])
         cands = [page_match.HuntCandidate(
             h["uid"], h["name"], h["url"] or "",
@@ -295,7 +295,7 @@ async def hunt_detail(uid):
             "end_timestamp": hunt.get("end_timestamp"),
             "username": hunt.get("username") or "",
             "password": hunt.get("password") or "",
-            "url_sep": hunt.get("url_sep") or "-",
+            "url_sep": sep_or_default(hunt.get("url_sep")),
             "puzzle_prefix": hunt.get("puzzle_prefix") or "puzzle",
             **data.voice_fields(guild_snowflake, hunt.get("voice_channel_id")),
             "voice_per_puzzle": bool(hunt.get("voice_per_puzzle")),
@@ -687,7 +687,7 @@ async def post_media_to_channel(media_id):
     if len(text) > 2000:
         return jsonify({"error": "too_long"}), 400
 
-    slug = urls.puzzle_url_slug(slug_name or "image", hunt.get("url_sep") or "-") or "image"
+    slug = urls.puzzle_url_slug(slug_name or "image", sep_or_default(hunt.get("url_sep"))) or "image"
     filename = f"{slug}-markup.{_POST_EXT[content_type]}"
     try:
         message_id = await channel_relay.send_as(channel, member, text, raw, filename)

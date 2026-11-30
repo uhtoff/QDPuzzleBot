@@ -37,6 +37,11 @@ def normalize_external_url(url: str) -> str:
     return f"https://{url}"
 
 
+def sep_or_default(sep: str | None) -> str:
+    """A hunt's word separator; only None means "unset" -- an empty string is a real choice."""
+    return "-" if sep is None else sep
+
+
 def guess_puzzle_url(hunt_url: str | None, puzzle_prefix: str | None,
                      url_sep: str, name: str) -> str:
     """The URL a puzzle is *guessed* to live at on its hunt site.

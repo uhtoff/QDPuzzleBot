@@ -4837,11 +4837,13 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if puzzle:
             hunt = self.get_hunt(ctx)
+            previous_url = puzzle.url
             await self.service.set_puzzle_url(ctx.guild, hunt, puzzle, url)
             await self.send_state(
                 ctx, ctx.channel, puzzle, description=":white_check_mark: I've updated:" if url else None
             )
-            await after_puzzle_unlock(lambda: self.service.share_url_with_teams(puzzle))
+            await after_puzzle_unlock(
+                lambda: self.service.share_url_with_teams(puzzle, previous_url=previous_url))
         else:
             await self.send_not_puzzle_channel(ctx)
 

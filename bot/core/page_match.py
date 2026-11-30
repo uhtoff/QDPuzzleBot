@@ -5,7 +5,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Iterable
 
-from bot.utils.urls import comparable_url, url_is_guess
+from bot.utils.urls import comparable_url, sep_or_default, url_is_guess
 
 SHARED_HOSTS: frozenset[str] = frozenset({
     "docs.google.com", "drive.google.com", "sheets.google.com",
@@ -106,7 +106,7 @@ def rank_puzzles(puzzles: list[dict], hunt: dict, title: str,
             id=p["id"], name=name, url=p.get("url") or "",
             url_is_guess=url_is_guess(p.get("url"), hunt.get("url"),
                                       hunt.get("puzzle_prefix"),
-                                      hunt.get("url_sep") or "-", name),
+                                      sep_or_default(hunt.get("url_sep")), name),
             solved=bool(p.get("solved")), sheet_url=p.get("sheet_url"),
             score=score))
     out.sort(key=lambda r: (not r.url_is_guess, -r.score, r.solved, r.name.casefold()))

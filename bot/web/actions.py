@@ -897,11 +897,12 @@ async def set_puzzle_feeds_nothing(puzzle_id):
 _SHARE_TASKS: set = set()   # strong refs so a background share isn't garbage-collected
 
 
-async def _share_link_in_background(cog, puzzle, user):
+async def _share_link_in_background(cog, puzzle, user, previous_url=None):
     """Share a hand-set URL with the other teams, auditing each copy as *user*
     (captured before spawning: the request context is gone by now). Never raises."""
     try:
-        for sibling_hunt, sibling in await cog.service.share_url_with_teams(puzzle):
+        for sibling_hunt, sibling in await cog.service.share_url_with_teams(
+                puzzle, previous_url=previous_url):
             await _audit_as(user, "link_shared", puzzle_id=sibling.id,
                             hunt_uid=sibling_hunt.uid, detail=f"from puzzle {puzzle.id}")
     except Exception:
@@ -927,6 +928,7 @@ async def set_puzzle_link(puzzle_id):
         if puzzle is None:
             return jsonify({"error": "puzzle_not_found"}), 404
 
+        previous_url = puzzle.url
         await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, url)
         await _audit("link", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
@@ -934,7 +936,7 @@ async def set_puzzle_link(puzzle_id):
     # Outside the lock: sharing takes each sibling's own lock, one at a time.
     # In the background: other teams' Sheets/Discord work must not delay this reply.
     user = current_user() or {}
-    task = asyncio.create_task(_share_link_in_background(cog, puzzle, user))
+    task = asyncio.create_task(_share_link_in_background(cog, puzzle, user, previous_url))
     _SHARE_TASKS.add(task)
     task.add_done_callback(_SHARE_TASKS.discard)
 
