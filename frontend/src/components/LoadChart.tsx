@@ -1,12 +1,13 @@
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Paper, Text } from "@mantine/core";
 import { formatTick, formatValue, timeTicks, toPath, yMaxFor, type LoadPanel } from "../lib/loadChart";
 
-const W = 600;
-const H = 180;
-// The SVG scales to its container (about 0.6x on a 390px phone), so the label
-// size is in viewBox units: 19 renders at about 11px there.
-const FONT = 19;
-const PAD = { l: 80, r: 12, t: 12, b: 30 };
+const DEFAULT_W = 600;
+const H = 160;
+// 1 SVG unit = 1 CSS px (the viewBox width is the measured container width),
+// so text is FONT px at every screen width.
+const FONT = 11;
+const PAD = { l: 56, r: 12, t: 16, b: 22 };
 const TICKS = 4;
 const COLORS = [
   "var(--mantine-color-blue-5)",
@@ -17,7 +18,23 @@ const COLORS = [
   "var(--mantine-color-red-6)",
 ];
 
+function useWidth(): [RefObject<HTMLDivElement>, number] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(DEFAULT_W);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    setW(Math.round(el.getBoundingClientRect().width) || DEFAULT_W);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width) || DEFAULT_W));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w];
+}
+
 export function LoadChart({ panel }: { panel: LoadPanel }) {
+  const [wrapRef, W] = useWidth();
   const { series, limit, unit } = panel;
   const yMax = yMaxFor(series, limit);
   const iw = W - PAD.l - PAD.r;
@@ -37,18 +54,20 @@ export function LoadChart({ panel }: { panel: LoadPanel }) {
           ({unit})
         </Text>
       </Text>
+      <div ref={wrapRef}>
       {hasData ? (
         <svg
           viewBox={`0 0 ${W} ${H}`}
-          width="100%"
+          width={W}
+          height={H}
           role="img"
           aria-label={`${panel.title} (${unit})`}
-          style={{ display: "block", maxWidth: W }}
+          style={{ display: "block" }}
         >
           <g transform={`translate(${PAD.l} ${PAD.t})`}>
             <line x1={0} x2={iw} y1={ih} y2={ih} stroke={stroke} />
             <line x1={0} x2={0} y1={0} y2={ih} stroke={stroke} />
-            <text x={-4} y={FONT * 0.75} textAnchor="end" fontSize={FONT} fill="var(--mantine-color-dimmed)">
+            <text x={-4} y={FONT * 0.35} textAnchor="end" fontSize={FONT} fill="var(--mantine-color-dimmed)">
               {formatValue(yMax, unit)}
             </text>
             <text x={-4} y={ih} textAnchor="end" fontSize={FONT} fill="var(--mantine-color-dimmed)">
@@ -79,7 +98,7 @@ export function LoadChart({ panel }: { panel: LoadPanel }) {
                 />
                 <text
                   x={iw}
-                  y={Math.max(limitY - 3, FONT)}
+                  y={limitY - 4}
                   textAnchor="end"
                   fontSize={FONT}
                   fill="var(--mantine-color-red-6)"
@@ -104,6 +123,7 @@ export function LoadChart({ panel }: { panel: LoadPanel }) {
           No data in this range.
         </Text>
       )}
+      </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px" }}>
         {series.map((s, i) => (
           <Text key={`${i}:${s.label}`} size="xs" c="dimmed">
