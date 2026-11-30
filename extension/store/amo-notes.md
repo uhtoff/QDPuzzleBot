@@ -22,8 +22,9 @@ They mirror the Chrome Store disclosure in `listing.md` ("Data use disclosure"):
 - **personalCommunications** - the extension shows Discord messages received from the dashboard
   and sends messages the user types to it.
 
-Nothing else is collected (no browsing history; a linked page's address and title are sent only when the user links it). Data goes only to the dashboard the user configured, and is not sold or
-shared. All code is bundled (no remote code). Privacy policy: https://quarantinedecrypters.com/privacy
+Nothing else is collected (no web history beyond the Sheets IDs above; a linked page's address and
+title are sent only when the user links it). Data goes only to the dashboard the user configured,
+and is not sold or shared. All code is bundled (no remote code). Privacy policy: https://quarantinedecrypters.com/privacy
 
 ## Permissions added for linking a page
 
