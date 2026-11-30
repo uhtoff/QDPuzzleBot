@@ -43,7 +43,9 @@ from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids,
                             group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
-from bot.core.answers import AnswerCountShort, answer_count, would_reopen_on_remove
+from bot.core.answers import (
+    MAX_ANSWER_LENGTH, AnswerCountShort, AnswerTooLong, answer_count, would_reopen_on_remove,
+)
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_tiling import run_bounded_image_work, schedule_tiling
@@ -593,6 +595,9 @@ async def solve_puzzle(puzzle_id):
             # Raised before any write, so there is nothing to present or audit.
             return jsonify({"error": "answers_short", "have": exc.have,
                             "expected": exc.expected}), 409
+        except AnswerTooLong:
+            # Also raised before any write (the seam's length guard).
+            return jsonify({"error": "answer_too_long", "max": MAX_ANSWER_LENGTH}), 400
         except SheetRefreshError as exc:
             warning = str(exc)
         except HttpError:
@@ -716,6 +721,7 @@ async def edit_puzzle_answer(puzzle_id, answer_id):
     return await _answer_write_route(
         puzzle_id, "answer_edit", "change", write,
         errors=((LookupError, ("answer_not_found", 404)),
+                (AnswerTooLong, ("answer_too_long", 400)),
                 (ValueError, ("bad_answer", 400))))
 
 

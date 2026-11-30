@@ -77,7 +77,7 @@ async function apiUpload<T>(path: string, form: FormData): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string; have?: number; expected?: number; answer?: string }, status: number): string {
+export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string; have?: number; expected?: number; answer?: string; max?: number }, status: number): string {
   switch (d.error) {
     case "archived":
       return "This hunt is archived (read-only).";
@@ -212,6 +212,10 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "The number of answers must be between 1 and 50.";
     case "bad_answer":
       return "Enter the answer text.";
+    case "answer_too_long":
+      return d.max != null
+        ? `That answer is too long — an answer can be at most ${d.max} characters.`
+        : "That answer is too long.";
     case "answer_not_found":
       return "That answer no longer exists — refresh and try again.";
     case "no_target":

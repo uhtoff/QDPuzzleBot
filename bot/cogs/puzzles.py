@@ -58,7 +58,8 @@ from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYP
 from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.placements import effective_placements
 from bot.core.answers import (
-    AnswerCountShort, answer_count, answer_progress, find_answer, is_declared, ordinal,
+    AnswerCountShort, AnswerTooLong, answer_count, answer_progress, find_answer, is_declared,
+    ordinal,
     parse_expected,
     would_reopen_on_remove,
 )
@@ -5042,6 +5043,9 @@ class Puzzles(commands.Cog):
                                            by=ctx.author.display_name)
         except SheetRefreshError as exc:
             sheet_warning = exc
+        except AnswerTooLong as exc:  # refused before any change
+            await ctx.send(f":x: {exc}")
+            return
 
         await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="partial",
                                          sheet_warning=sheet_warning, text=solution)
@@ -5088,6 +5092,9 @@ class Puzzles(commands.Cog):
             sheet_warning = exc
         except AnswerCountShort as short:
             await self._solve_cut_short(ctx, puzzle, hunt, solution, short)
+            return
+        except AnswerTooLong as exc:  # refused before any change
+            await ctx.send(f":x: {exc}")
             return
         if not applied:
             await ctx.send(":x: Nice try, but you need to give a solution!")
@@ -5204,6 +5211,9 @@ class Puzzles(commands.Cog):
                                                 by=ctx.author.display_name)
         except SheetRefreshError as exc:
             sheet_warning = exc
+        except AnswerTooLong as exc:  # refused before any change
+            await ctx.send(f":x: {exc}")
+            return
 
         await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode=mode,
                                          sheet_warning=sheet_warning)

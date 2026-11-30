@@ -50,8 +50,14 @@ describe("friendlyError answers slugs", () => {
       "This puzzle is expecting 3 answers and this would only be the 2nd.",
     );
   });
+  it("names the limit for answer_too_long", () => {
+    expect(friendlyError({ error: "answer_too_long", max: 250 }, 400)).toBe(
+      "That answer is too long — an answer can be at most 250 characters.",
+    );
+  });
   it("has copy for the other answer slugs", () => {
-    for (const slug of ["bad_count", "bad_answer", "answer_not_found", "change_needs_one"]) {
+    for (const slug of ["bad_count", "bad_answer", "answer_not_found", "change_needs_one",
+                        "answer_too_long"]) {
       expect(friendlyError({ error: slug }, 400)).not.toBe(slug);
     }
   });
