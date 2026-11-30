@@ -201,10 +201,19 @@ async def test_hunt_sheet_flag_puzzle_gid_still_resolves_to_the_puzzle():
 
 @pytest.mark.asyncio
 async def test_hunt_sheet_flag_hidden_hunt_is_404():
-    async with _hunt_sheet_client(visible=False) as c:
+    # Only THIS hunt is hidden: a route that checked any other hunt (or none)
+    # would find it visible and answer 200.
+    checked = []
+
+    def visible(h):
+        checked.append(h)
+        return h["uid"] != HUNT_ROW["uid"]
+
+    async with _hunt_sheet_client(visible=visible) as c:
         resp = await c.get("/api/puzzles/by-sheet?spreadsheet=LIVE&gid=77&hunt_sheets=1")
         assert resp.status_code == 404
         assert await resp.get_json() == {"error": "not_found_or_forbidden"}
+    assert checked == [HUNT_ROW]
 
 
 @pytest.mark.asyncio
