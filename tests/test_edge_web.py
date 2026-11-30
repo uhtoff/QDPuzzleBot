@@ -419,3 +419,19 @@ async def test_retag_add_and_remove_pass_the_guild_for_host_glyphs(web):
     await web.client.post("/api/puzzles/5/meta",
                           json={"group_code": "X", "mode": "remove", "edge": "feeds"})
     assert web.svc.untag_from.call_args.kwargs.get("guild") is guild
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [
+    {"group_code": 123, "mode": "add"},
+    {"group_code": ["X"], "mode": "add"},
+    {"group_code": {"a": 1}, "mode": "add"},
+    {"group_code": "X", "mode": ["add"]},
+    {"group_code": "X", "mode": 7},
+], ids=["code-int", "code-list", "code-dict", "mode-list", "mode-int"])
+async def test_retag_non_string_fields_are_400(web, body):
+    resp = await web.client.post("/api/puzzles/5/meta", json=body)
+    assert resp.status_code == 400
+    want = "bad_mode" if not isinstance(body["mode"], str) else "bad_request"
+    assert (await resp.get_json())["error"] == want
+    web.svc.tag_with_edge.assert_not_called()

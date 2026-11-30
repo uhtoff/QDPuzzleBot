@@ -533,8 +533,14 @@ async def solve_puzzle(puzzle_id):
     assert ctx is not None and hunt_obj is not None and cog is not None
 
     body = await request.get_json(silent=True) or {}
-    solution = (body.get("solution") or "").strip()
-    mode = (body.get("mode") or "full").strip().lower()
+    solution = body.get("solution") or ""
+    mode = body.get("mode") or "full"
+    if not isinstance(mode, str):
+        return jsonify({"error": "bad_mode"}), 400
+    if not isinstance(solution, str):
+        return jsonify({"error": "bad_request"}), 400
+    solution = solution.strip()
+    mode = mode.strip().lower()
     if mode not in ("full", "partial", "change", "add"):
         return jsonify({"error": "bad_mode"}), 400
 
@@ -1704,10 +1710,13 @@ async def retag_puzzle(puzzle_id):
     # membership without an organiser around. Reaching here already means
     # a logged-in guild member who passes hunt_visible.
     body = await request.get_json(silent=True) or {}
-    group_code = (body.get("group_code") or "").strip()
+    group_code = body.get("group_code") or ""
     mode = body.get("mode") or "move"
-    if mode not in ("move", "add", "remove", "clear"):
+    if not isinstance(mode, str) or mode not in ("move", "add", "remove", "clear"):
         return jsonify({"error": "bad_mode"}), 400
+    if not isinstance(group_code, str):
+        return jsonify({"error": "bad_request"}), 400
+    group_code = group_code.strip()
 
     explicit_edge = body.get("edge")
     # 'target' is system-assigned and normally not user-selectable, but the dashboard

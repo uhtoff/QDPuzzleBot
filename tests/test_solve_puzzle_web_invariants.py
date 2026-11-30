@@ -157,3 +157,22 @@ async def test_change_on_unsolved_several_answers_is_refused(web):
     web.cog.service.change_solution.assert_not_awaited()
     web.cog.service.solve.assert_not_awaited()
     web.cog.service.notifier.answer_written.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [
+    {"solution": 123, "mode": "full"},
+    {"solution": ["GREY"], "mode": "full"},
+    {"solution": {"a": 1}},
+    {"solution": "GREY", "mode": 5},
+    {"solution": "GREY", "mode": ["full"]},
+], ids=["solution-int", "solution-list", "solution-dict", "mode-int", "mode-list"])
+async def test_non_string_fields_are_400(web, body):
+    web.pdb.get_by_attr.return_value = make_puzzle(id=9, solved=False, solution=None)
+
+    resp = await web.client.post("/api/puzzles/9/solve", json=body)
+
+    assert resp.status_code == 400
+    want = "bad_mode" if not isinstance(body.get("mode", ""), str) else "bad_request"
+    assert (await resp.get_json())["error"] == want
+    web.cog.service.solve.assert_not_awaited()
