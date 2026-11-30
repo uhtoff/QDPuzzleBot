@@ -18,6 +18,7 @@ import {
   IconBrandGoogle,
   IconCheck,
   IconEye,
+  IconChartLine,
   IconLogout,
   IconSettings,
   IconUsersGroup,
@@ -154,6 +155,17 @@ export function AppShellLayout({ user, children }: { user: User; children: React
                     onClick={() => navigate(`/guilds/${firstAdminGuild.id}/teams`)}
                   >
                     Team servers
+                  </Menu.Item>
+                  <Menu.Divider />
+                </>
+              )}
+              {user.is_root && (
+                <>
+                  <Menu.Item
+                    leftSection={<IconChartLine size={16} />}
+                    onClick={() => navigate("/root/load")}
+                  >
+                    Load
                   </Menu.Item>
                   <Menu.Divider />
                 </>

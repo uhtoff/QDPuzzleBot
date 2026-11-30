@@ -71,6 +71,8 @@ export interface User {
   /** Unlinked, but a Drive revoke from the last unlink failed; unlinking
    *  again retries it. */
   google_revoke_pending?: boolean;
+  /** Operator-level access: sees the Load page. */
+  is_root?: boolean;
 }
 
 export interface HuntSummary {
