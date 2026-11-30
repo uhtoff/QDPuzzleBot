@@ -1794,6 +1794,14 @@ class PuzzleService:
                 changed = set_puzzle_no_meta(m, False) or changed
                 if changed:
                     PuzzleJsonDb.commit(m)
+        elif new_edge != "feeds":
+            # Leaving feeds: the group's placements go, as untag_from drops them.
+            # Kept, they would come back to life when a later feeds tag (e.g.
+            # placing one answer) makes the group eligible again (A3). Reloaded
+            # for the same reason as above (#27).
+            for m in PuzzleJsonDb.get_all_from_tag_group(tag_group.id):
+                if m.id != tag_group.target_puzzle_id and unplace_all(m, tag_group.id):
+                    PuzzleJsonDb.commit(m)
 
         # Build summary string listing only non-zero edge types
         parts = [f"{v} {k}" for k, v in counter.items() if v]

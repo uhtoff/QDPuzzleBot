@@ -157,3 +157,28 @@ async def test_demote_group_target_keep_none_places_nothing(db):
     await _service()._demote_group_target(None, make_hunt(), _group(), old, "none")
     assert a.placements == []
     assert not old.answers_dirty
+
+
+# ----------- A3 (review 2026-11-29): edges leaving feeds take the group's placements
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("new_edge", ["informs", "none"])
+async def test_bulk_re_edge_away_from_feeds_deletes_the_groups_placements(db, new_edge):
+    """X and Y placed on G; G turns Capstone (feeds -> informs). The rows on G go,
+    so a later feeds tag (placing only X) cannot bring Y's back to life. Other
+    groups' placements stay."""
+    pdb, _ = db
+    x = _ans(1, "X", placements=[GID, OTHER])
+    y = _ans(2, "Y", placements=[GID])
+    z = _ans(3, "Z", placements=[OTHER])
+    m1 = _member(1, "feeds", [x, y])
+    m2 = _member(2, "feeds", [z])
+    _wire(pdb, [m1, m2], new_edge=new_edge)
+    await _service().bulk_re_edge(_group(), new_edge, make_hunt())
+    assert x.placements == [OTHER] and y.placements == [] and z.placements == [OTHER]
+    committed = [c.args[0] for c in pdb.commit.call_args_list]
+    # Only the member that changed is committed, and it is the RELOADED copy
+    # (committing the pre-flip one would revert the flip, #27).
+    assert [c.id for c in committed] == [1]
+    assert committed[0] is not m1 and committed[0].has_edge(GID, new_edge)
+    assert committed[0].answers_dirty
