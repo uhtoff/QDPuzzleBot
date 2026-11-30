@@ -905,6 +905,7 @@ def _run_reconcile_unassigned(apply, unassigned_side_effect=None, problems=()):
     svc = _service()
     p1 = _puzzle(name="A", id=1, google_page_id="11")
     order = []
+    matching_kwargs = []
 
     async def targets(hunt, groups):
         order.append("targets")
@@ -916,6 +917,7 @@ def _run_reconcile_unassigned(apply, unassigned_side_effect=None, problems=()):
 
     async def unassigned(hunt, **kw):
         order.append("unassigned")
+        matching_kwargs.append(kw)
         if unassigned_side_effect is not None:
             raise unassigned_side_effect
         return list(problems)
@@ -929,6 +931,7 @@ def _run_reconcile_unassigned(apply, unassigned_side_effect=None, problems=()):
          patch.object(svc, "refresh_header_links", new=AsyncMock(side_effect=links)), \
          patch.object(svc, "refresh_matching_tab", new=AsyncMock(side_effect=unassigned)):
         report = asyncio.run(svc.reconcile(_guild_with(), _hunt(), apply=apply))
+    report.matching_kwargs = matching_kwargs
     return report, order
 
 
@@ -938,6 +941,13 @@ def test_reconcile_apply_rebuilds_the_unassigned_tab():
     report, order = _run_reconcile_unassigned(True)
     assert order == ["targets", "unassigned", "links"]
     assert report.failures == []
+
+
+def test_reconcile_apply_rebuilds_the_matching_tab_as_rebuild_matching_does():
+    # Documented as "the Meta Matching tab (as !rebuild_matching)": that
+    # includes repairing rows 1-2, which only rewrite_header_rows does.
+    report, _order = _run_reconcile_unassigned(True)
+    assert report.matching_kwargs == [{"rewrite_header_rows": True}]
 
 
 def test_reconcile_report_only_leaves_the_unassigned_tab_alone():

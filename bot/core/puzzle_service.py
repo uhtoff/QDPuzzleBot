@@ -972,9 +972,10 @@ class PuzzleService:
                     report.add_failure(f"minimeta roll-up ({minimeta.name})", error)
             # The hunt-wide Meta Matching tab. Awaited (not the _safe
             # fire-and-forget) so a failure lands in the report; this is also
-            # the dashboard's only route to the !rebuild_matching rebuild.
+            # the dashboard's only route to the !rebuild_matching rebuild, so
+            # it repairs rows 1-2 the same way.
             try:
-                problems = await self.refresh_matching_tab(hunt)
+                problems = await self.refresh_matching_tab(hunt, rewrite_header_rows=True)
             except Exception as error:  # noqa: BLE001
                 logger.exception("reconcile: Meta Matching refresh failed")
                 report.add_failure("Meta Matching tab", error)
