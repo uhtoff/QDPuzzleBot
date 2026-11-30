@@ -905,6 +905,27 @@ Options and click **Allow access to Google Sheets**.
   tabs-mode puzzle is never taken over this way.
 - **Tabs-mode hunts:** only the chat panel applies; it follows the sheet tab you are on.
 
+### Link a page to its puzzle
+
+If the bot guessed a puzzle's address wrongly, you can fix it from the page itself. Open the
+puzzle's page on the hunt site, then do any one of these:
+
+- press the extension's toolbar button,
+- right-click the page and choose **This is the page for…**, or
+- press **Alt+Shift+L**.
+
+The side panel shows a list of the hunt's puzzles. Puzzles still on the bot's guessed address
+come first, and within them the best match for the page's title is at the top; pick the
+puzzle this page belongs to. If that puzzle already has a hand-set link, the panel asks
+whether to replace it.
+
+**Right-click a link** (a PDF, say) and choose the same item to link the address the link
+points to. The link opens beside the page with the chat on both.
+
+On a hunt that several teams share, the link also reaches the other teams' copies of the
+puzzle, wherever their copy is still on the bot's guess. Addresses those teams set by hand
+are left alone.
+
 ---
 
 ## 11. For organisers and admins
