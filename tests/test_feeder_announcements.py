@@ -292,6 +292,28 @@ def test_announcement_names_a_puzzle_with_no_channel():
     assert build_feeder_announcement(p, "solved", "", "APPLE") == "✅ **Feeder** solved: `APPLE`"
 
 
+@pytest.mark.parametrize("kind", ["solved", "added", "partial", "changed", "removed",
+                                  "removed_reopened", "reopened", "unsolved", "cleared",
+                                  "placed"])
+def test_announcement_stays_under_discords_message_limit(kind):
+    """Full old and new solutions are interpolated; each is clipped, so a long
+    multi-answer puzzle's announcement still fits one 2,000-character message."""
+    p = make_puzzle(id=1, name="F" * 100, channel_id=None)
+    old = "/".join(f"OLD{i:04}" for i in range(400))          # ~3,200 chars
+    new = "/".join(f"NEW{i:04}" for i in range(400))
+    answer = "A" * 3000
+    text = build_feeder_announcement(p, kind, old, new, answer=answer)
+    assert len(text) <= 2000
+    assert "…" in text
+
+
+def test_a_short_announcement_is_not_clipped():
+    p = make_puzzle(id=1, name="Feeder", channel_id=111)
+    value = "A" * 800
+    assert build_feeder_announcement(p, "changed", value, value) == \
+        f"✏️ <#111> answer changed: `{value}` → `{value}`"
+
+
 # ------------------------------------------------------------------ discord
 
 @pytest.mark.asyncio

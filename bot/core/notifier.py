@@ -446,37 +446,54 @@ def build_feeder_announcement(puzzle, kind, old, new, *, answer=None) -> str:
     is a channel link (a mini's thread links too), or its bold name if it has no
     channel. `answer` names the answer added or taken back; the string
     arithmetic on `old`/`new` is only a fallback when it is not given."""
+    return _clip(_feeder_announcement(puzzle, kind, old, new, answer=answer),
+                 _MESSAGE_LIMIT)
+
+
+# Discord refuses a message over 2,000 characters. An announcement quotes at
+# most two solutions, so each is clipped to fit both beside the name.
+_MESSAGE_LIMIT = 2000
+_ANNOUNCED_VALUE_LIMIT = 850
+
+
+def _clip(text, limit=_ANNOUNCED_VALUE_LIMIT) -> str:
+    text = text or ""
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _feeder_announcement(puzzle, kind, old, new, *, answer=None) -> str:
     who = f"<#{puzzle.channel_id}>" if puzzle.channel_id else f"**{puzzle.name}**"
+    c = _clip
     if kind == "solved":
-        return f"✅ {who} solved: `{new}`"
+        return f"✅ {who} solved: `{c(new)}`"
     if kind in ("added", "partial"):
         if answer is not None:
             added = answer
         else:
             added = new[len(old) + 1:] if old and new.startswith(old + "/") else new
         if kind == "added":
-            return f"➕ {who} has another answer: `{added}` (now `{new}`)"
+            return f"➕ {who} has another answer: `{c(added)}` (now `{c(new)}`)"
         from bot.core.answers import answer_progress
         progress = answer_progress(puzzle)
-        return f"🧩 {who} is partially solved: `{added}`" + (f" ({progress})" if progress else "")
+        return f"🧩 {who} is partially solved: `{c(added)}`" + (f" ({progress})" if progress else "")
     if kind == "changed":
-        return f"✏️ {who} answer changed: `{old}` → `{new}`"
+        return f"✏️ {who} answer changed: `{c(old)}` → `{c(new)}`"
     if kind in ("removed", "removed_reopened"):
         if answer is not None:
             taken = answer
         else:
             kept = (new or "").split("/")
             taken = "/".join(f for f in (old or "").split("/") if f not in kept) or old
-        text = f"➖ {who} answer taken back: `{taken}`" + (f" (now `{new}`)" if new else "")
+        text = f"➖ {who} answer taken back: `{c(taken)}`" + (f" (now `{c(new)}`)" if new else "")
         return text + " — reopened" if kind == "removed_reopened" else text
     if kind == "reopened":
-        return f"↩️ {who} reopened, more answers to come" + (f" (has `{new}`)" if new else "")
+        return f"↩️ {who} reopened, more answers to come" + (f" (has `{c(new)}`)" if new else "")
     if kind == "unsolved":
-        return f"↩️ {who} unsolved (was `{old}`)" if old else f"↩️ {who} unsolved"
+        return f"↩️ {who} unsolved (was `{c(old)}`)" if old else f"↩️ {who} unsolved"
     if kind == "cleared":
-        return f"↩️ {who} partial answers cleared (was `{old}`)"
+        return f"↩️ {who} partial answers cleared (was `{c(old)}`)"
     if kind == "placed":
-        return f"📌 {who}'s answer `{answer}` now feeds this meta."
+        return f"📌 {who}'s answer `{c(answer)}` now feeds this meta."
     raise ValueError(f"unknown announcement kind {kind!r}")
 
 
