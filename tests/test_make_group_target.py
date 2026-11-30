@@ -238,6 +238,8 @@ class TestPromote:
         r["mpdb"].tag_puzzle_with_edge.assert_any_call(NEW_ID, GROUP_ID, "target")
         # Members re-edged to the Capstone default; source mode set last.
         assert svc.bulk_re_edge.await_args.args[1] == "informs"
+        # The group gained a target: existing feeders get placed (A4).
+        assert svc.bulk_re_edge.await_args.kwargs.get("gained_target") is True
         svc.set_source_mode.assert_awaited_once()
         assert r["result"] == (group, "flipped 2 feeds → informs", None)
         # The chat's welcome now names the target; the new target's own pin too.
@@ -283,6 +285,8 @@ class TestSwap:
         # the source_mode to the new type's defaults.
         svc.bulk_re_edge.assert_awaited_once()
         assert svc.bulk_re_edge.await_args.args[1] == "feeds"
+        # A swap: the group had a target, so its feeders' placements stand (A4).
+        assert not svc.bulk_re_edge.await_args.kwargs.get("gained_target")
         svc.set_source_mode.assert_awaited_once_with(r["hunt"], group, "round")
         svc.refresh_target.assert_not_awaited()
 

@@ -1732,8 +1732,15 @@ class PuzzleService:
                              "to the hunt general area", puzzle.id)
 
     @pushes_board()
-    async def bulk_re_edge(self, tag_group, new_edge, hunt, *, refresh=True):
+    async def bulk_re_edge(self, tag_group, new_edge, hunt, *, refresh=True,
+                           gained_target: bool = False):
         """Flip every member of *tag_group* to *new_edge*.
+
+        ``gained_target`` (the group has just gained a target, from none): a
+        member that already fed it while targetless holds a feeds edge and no
+        placements, so a flip to ``feeds`` also places its answers there (not
+        an answer marked feeds-nothing), unless one is already stored on the
+        group (then it was placed by hand, and the rest stay as they are).
 
         Returns a human-readable summary string, e.g.
         ``'flipped 3 feeds + 2 none → informs'`` or ``'0 members'``.
@@ -1784,14 +1791,26 @@ class PuzzleService:
         # placements (a type change must not re-place a hand-moved answer).
         if new_edge == "feeds" and (tag_group.target_puzzle_id or 0) > 0:
             newly_feeding = {m.id for m in members if not m.has_edge(tag_group.id, "feeds")}
+            # Fed while targetless: nothing placed here yet (A4).
+            unplaced_feeders = {
+                m.id for m in members
+                if gained_target and m.id not in newly_feeding
+                and not any(tag_group.id in a.placements for a in m.answers or [])}
             # Reload: the pre-flip objects hold stale tag_edges, and committing them
             # would revert the flip through commit's bidirectional tag sync (#27).
             for m in PuzzleJsonDb.get_all_from_tag_group(tag_group.id):
-                if (m.id not in newly_feeding or m.id == tag_group.target_puzzle_id
-                        or m.parent_puzzle_id):
+                if m.id == tag_group.target_puzzle_id or m.parent_puzzle_id:
                     continue
-                changed = place_all(m, tag_group.id, only=False)
-                changed = set_puzzle_no_meta(m, False) or changed
+                if m.id in newly_feeding:
+                    changed = place_all(m, tag_group.id, only=False)
+                    changed = set_puzzle_no_meta(m, False) or changed
+                elif m.id in unplaced_feeders:
+                    changed = False
+                    for a in m.answers or []:
+                        if not a.no_meta:
+                            changed = place(m, a, tag_group.id, only=False) or changed
+                else:
+                    continue
                 if changed:
                     PuzzleJsonDb.commit(m)
         elif new_edge != "feeds":
@@ -2083,7 +2102,7 @@ class PuzzleService:
             await self.notifier.refresh_info(guild, hunt, puzzle)
 
         summary = await self._attach_target(hunt, tag_group, puzzle, new_type,
-                                            re_edge=re_edge)
+                                            re_edge=re_edge, gained_target=True)
         asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return tag_group, summary
 
@@ -2247,7 +2266,7 @@ class PuzzleService:
         summary = ""
         try:
             summary = await self._attach_target(hunt, tag_group, puzzle, final_type,
-                                                re_edge=re_edge)
+                                                re_edge=re_edge, gained_target=old is None)
         except SheetRefreshError as exc:
             sheet_error = sheet_error or exc
         except Exception as exc:  # noqa: BLE001 — deferred to step 11
@@ -2392,7 +2411,7 @@ class PuzzleService:
                            exc_info=True)
 
     async def _attach_target(self, hunt, tag_group, puzzle, new_type, *,
-                             re_edge: bool = True) -> str:
+                             re_edge: bool = True, gained_target: bool = False) -> str:
         """Record *puzzle* as the group's target, re-edge the members to the type's
         default edge, then set the default source_mode LAST (its render is the only
         one, so the sheet reflects the final membership). Returns the re-edge summary.
@@ -2402,7 +2421,11 @@ class PuzzleService:
 
         ``re_edge=False`` (a target swap with no type change) records the target
         and only re-renders the roll-up for it: the members' tags and the
-        group's source_mode are kept as they are. Returns "" then."""
+        group's source_mode are kept as they are. Returns "" then.
+
+        ``gained_target``: the group had no target before (a promote, not a
+        swap), so the re-edge also places members that already fed it
+        (bulk_re_edge)."""
         tag_group.target_puzzle_id = puzzle.id
         TagGroupJsonDb.commit(tag_group)
         if not re_edge:
@@ -2410,7 +2433,8 @@ class PuzzleService:
             return ""
         defaults = TYPE_DEFAULTS[new_type]
         summary = await self.bulk_re_edge(
-            tag_group, defaults["default_edge"], hunt, refresh=False)
+            tag_group, defaults["default_edge"], hunt, refresh=False,
+            gained_target=gained_target)
         await self.set_source_mode(hunt, tag_group, defaults["default_source_mode"])
         return summary
 

@@ -182,3 +182,45 @@ async def test_bulk_re_edge_away_from_feeds_deletes_the_groups_placements(db, ne
     assert [c.id for c in committed] == [1]
     assert committed[0] is not m1 and committed[0].has_edge(GID, new_edge)
     assert committed[0].answers_dirty
+
+
+# ----------- A4 (review 2026-11-29): a group gaining a target places its feeders
+
+@pytest.mark.asyncio
+async def test_gaining_a_target_places_feeders_with_nothing_on_the_group(db):
+    """!feeds GRP on a targetless group gave a feeds edge and no placements. When
+    GRP gains a target, that member's answers land there, in addition to where
+    they already sit; an answer marked feeds-nothing stays excluded."""
+    pdb, _ = db
+    a1 = _ans(1, "ONE")
+    a2 = _ans(2, "TWO", placements=[OTHER])
+    a3 = _ans(3, "THREE", no_meta=True)
+    m = _member(1, "feeds", [a1, a2, a3])
+    _wire(pdb, [m])
+    await _service().bulk_re_edge(_group(), "feeds", make_hunt(), gained_target=True)
+    assert a1.placements == [GID] and a2.placements == [OTHER, GID]
+    assert a3.placements == [] and a3.no_meta
+    committed = [c.args[0] for c in pdb.commit.call_args_list]
+    assert [c.id for c in committed] == [1] and committed[0] is not m
+    assert committed[0].answers_dirty
+
+
+@pytest.mark.asyncio
+async def test_gaining_a_target_leaves_a_feeder_already_placed_there_alone(db):
+    pdb, _ = db
+    a1 = _ans(1, "ONE", placements=[GID])
+    a2 = _ans(2, "TWO")                      # taken off GID by hand: stays off
+    _wire(pdb, [_member(1, "feeds", [a1, a2])])
+    await _service().bulk_re_edge(_group(), "feeds", make_hunt(), gained_target=True)
+    assert a1.placements == [GID] and a2.placements == []
+    pdb.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_gaining_a_target_skips_minis(db):
+    pdb, _ = db
+    a = _ans(1, "ONE")
+    _wire(pdb, [_member(1, "feeds", [a], parent=77)])
+    await _service().bulk_re_edge(_group(), "feeds", make_hunt(), gained_target=True)
+    assert a.placements == []
+    pdb.commit.assert_not_called()

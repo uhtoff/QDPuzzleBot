@@ -1102,6 +1102,8 @@ class TestPromoteRecoversAHalfDonePromote:
             await service._promote_group_to_target(None, MagicMock(), group, "Metapuzzle")
         service.create_puzzle.assert_awaited_once()
         assert group.target_puzzle_id == 500
+        # A bare Group gained a target: existing feeders get placed (A4).
+        assert service.bulk_re_edge.await_args.kwargs.get("gained_target") is True
 
     @pytest.mark.asyncio
     async def test_reusing_a_member_with_its_own_channel_keeps_the_chat(self):
