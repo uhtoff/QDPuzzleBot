@@ -2,9 +2,10 @@
 
 LIVE MySQL (puzzlebot_test). Executes every statement of the real
 066_puzzle_answers_repair.sql file (via migrate.split_statements), on one cursor
-as migrate.py does (the file uses a TEMPORARY table). The repair runs over every
-puzzle in the table; assertions look only at the puzzles each test inserts, and
-each test deletes them (answers cascade).
+as migrate.py does (the file uses a TEMPORARY table). Each statement is scoped
+to the puzzles the test inserts (_scope), so the suite never rewrites other rows
+in puzzlebot_test: since 070, rebuilding a puzzle's answer rows cascade-deletes
+its placements. Each test deletes its puzzles (answers cascade).
 """
 
 import pathlib
@@ -42,10 +43,36 @@ def _delete(pid):
     mydb.commit()
 
 
-def _run_repair():
+# Statements that touch only the TEMPORARY table, or rows already chosen through
+# it, run as written; every other statement gets the test's puzzle ids appended
+# to its top-level WHERE.
+_UNSCOPED_PREFIXES = (
+    "CREATE TEMPORARY TABLE",
+    "DELETE FROM `repair_066`",
+    "DELETE a FROM `puzzle_answers` a JOIN `repair_066`",
+    "DROP TEMPORARY TABLE",
+)
+
+
+def _scope(stmt, ids):
+    if stmt.startswith(_UNSCOPED_PREFIXES):
+        return stmt
+    id_list = ", ".join(str(int(i)) for i in ids)
+    if stmt.startswith("UPDATE `puzzle_answers`"):
+        column = "`puzzle_id`"
+    elif ") f\nWHERE f.frag" in stmt:
+        column = "f.id"
+    else:
+        column = "p.id"
+    assert "WHERE" in stmt, stmt
+    return f"{stmt} AND {column} IN ({id_list})"
+
+
+def _run_repair(*ids):
+    assert ids, "scope the repair to the test's own puzzles"
     cur = mydb.cursor()
     for stmt in split_statements(REPAIR.read_text(encoding="utf-8")):
-        cur.execute(stmt)
+        cur.execute(_scope(stmt, ids))
     cur.close()
     mydb.commit()
 
@@ -64,7 +91,7 @@ def _state(pid):
 def _check(rows, want_expected, want_confirmed, **insert_kwargs):
     pid = _insert(**insert_kwargs)
     try:
-        _run_repair()
+        _run_repair(pid)
         got_rows, counts = _state(pid)
         assert got_rows == rows
         assert counts == (want_expected, want_confirmed)
@@ -106,13 +133,27 @@ def test_repair_leaves_consistent_puzzles():
     _check([], 0, 1, solution="✅", solved=1, status="solved", expected=0)
 
 
+def test_repair_leaves_puzzles_outside_its_scope_alone():
+    # Both puzzles have drifted; only the one in scope may be repaired.
+    pid = _insert("FIG", 1, "solved", expected=3, answers=["fig "])
+    other = _insert("KIWI", 1, "solved", expected=3, answers=["kiwi "])
+    try:
+        before = (_rows_with_ids(other), _state(other)[1])
+        _run_repair(pid)
+        assert _state(pid) == ([("FIG", 1)], (1, 1))
+        assert (_rows_with_ids(other), _state(other)[1]) == before
+    finally:
+        _delete(pid)
+        _delete(other)
+
+
 def test_repair_is_rerunnable():
     pid = _insert("FIG/LEMON", 1, "solved", expected=5, answers=["fig"])
     pid2 = _insert("PEAR", 0, "partially solved", expected=1, answers=["PEAR"])
     try:
-        _run_repair()
+        _run_repair(pid, pid2)
         first = (_state(pid), _state(pid2))
-        _run_repair()
+        _run_repair(pid, pid2)
         assert (_state(pid), _state(pid2)) == first
         assert first[0] == ([("FIG", 1), ("LEMON", 2)], (2, 1))
         assert first[1] == ([("PEAR", 1)], (2, 0))
@@ -164,7 +205,7 @@ def _check_untouched(solution, answers, expected):
     pid = _insert(solution, 1, "solved", expected=expected, answers=answers)
     try:
         before = _rows_with_ids(pid)
-        _run_repair()
+        _run_repair(pid)
         assert _rows_with_ids(pid) == before
         assert [r[1] for r in before] == list(answers)
         assert _state(pid)[1] == (expected, 1)

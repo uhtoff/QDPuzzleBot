@@ -4,6 +4,9 @@
 -- lowercase rows, counts that disagree with the rows) before readers rely on it.
 --
 -- Safe to re-run: every statement only touches rows that are inconsistent.
+-- NOT safe to re-run after 070: from 070, answer_placements references
+-- puzzle_answers.id ON DELETE CASCADE, so rebuilding a drifted puzzle's rows
+-- (step 2) silently deletes every placement of its answers.
 -- Rows beside an empty, NULL or tick-only solution are cleared on purpose: before
 -- stage 2 ships, the solution string is the record stage 1 kept.
 --
