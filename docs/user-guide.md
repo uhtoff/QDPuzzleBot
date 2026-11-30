@@ -583,7 +583,7 @@ single spreadsheet with a tab per puzzle, turn off the **One spreadsheet per puz
 
 - The hunt gets a Drive folder named after it, with a **Solved** subfolder, and a
   `<hunt> Reference` spreadsheet in the folder. The Reference spreadsheet holds REFERENCE,
-  Unassigned, Evidence and any loose hunt sheets -- not the roll-ups: a meta's or
+  Meta Matching, Evidence and any loose hunt sheets -- not the roll-ups: a meta's or
   minimeta's roll-up table lives in that puzzle's own file.
 - Each puzzle is its own file in the folder, named after the puzzle. Minis are tabs in their
   minimeta's file, and extra sheets are tabs in their puzzle's file.

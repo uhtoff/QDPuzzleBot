@@ -22,7 +22,7 @@ from tests.conftest import make_hunt
 
 @pytest.fixture(autouse=True)
 def _stub_unassigned_refresh():
-    """reconcile apply also rebuilds the hunt-wide Unassigned Feeders tab. Most
+    """reconcile apply also rebuilds the hunt-wide Meta Matching tab. Most
     tests here exercise other steps against a MagicMock sheets cog, where the
     real rebuild would fail or create a tab; stub it file-wide. The tests that
     cover the rebuild patch the instance on top of this."""

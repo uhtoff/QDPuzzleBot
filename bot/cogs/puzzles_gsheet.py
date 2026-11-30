@@ -92,7 +92,7 @@ class GoogleSheets(commands.Cog):
     def spreadsheet_of(self, obj) -> str:
         """The spreadsheet a puzzle's or extra's tab lives in: the location rule
         (sheet_location.spreadsheet_for) applied to the hunt ids in context.
-        Hunt-level tabs (Unassigned, Evidence, hunt sheets) do not come through
+        Hunt-level tabs (Meta Matching, Evidence, hunt sheets) do not come through
         here -- they are on the hunt's live spreadsheet (spreadsheet_id=None)."""
         return spreadsheet_for(obj, self.get_spreadsheet_id() or "",
                                self.get_solved_sheet_id() or "")
@@ -1802,13 +1802,14 @@ class GoogleSheets(commands.Cog):
 
         Adaptive: locates the Table on the page and reads its own range, so the
         header row and key (first) column come from where the Table actually sits
-        — unassigned at row 0 col A, the contribution table at row 4 col A. Keys are
-        matched as strings (sheet cells read back as text) so int ids (Unassigned)
-        and string keys ("feeds:2") both work.
+        — Evidence at row 0 col A, the contribution table at row 4 col A, the Meta
+        Matching tables at rows 3 and 6. Keys are matched as strings (sheet cells
+        read back as text) so int ids (Evidence) and string keys ("feeds:2") both
+        work.
 
         `numeric_cols` lists 0-based column indices (relative to the table's first
         column) written as numbers — blank cell when the value isn't numeric. The
-        Unassigned Length column NEEDS this: a number-typed Table column rejects a
+        Meta Matching Length column NEEDS this: a number-typed Table column rejects a
         string (esp. "" when unsolved), failing the whole atomic batch.
 
         After writing, resizes the Table to cover its header + all data rows, so the
@@ -1845,7 +1846,7 @@ class GoogleSheets(commands.Cog):
         asked for is not on it. Callers that report to a person name the False."""
         from bot.core.table_reconcile import plan_rows
         # The spreadsheet holding `page_id`: None -> live (the hunt-level
-        # Unassigned/Evidence tabs); a puzzle's render passes spreadsheet_of.
+        # Meta Matching/Evidence tabs); a puzzle's render passes spreadsheet_of.
         spreadsheet_id = spreadsheet_id or self.get_spreadsheet_id()
 
         sheet = None
@@ -1883,7 +1884,7 @@ class GoogleSheets(commands.Cog):
             key_col = rng.get("startColumnIndex", 0)
             # Preserve the Table's column span on resize: the bot writes
             # `data_col_count` columns but the Table may legitimately span more
-            # (Unassigned's solver-owned Notes column), which must stay in it.
+            # (the Meta Matching tables' solver-owned Notes column), which must stay in it.
             end_col = rng.get("endColumnIndex", key_col + data_col_count)
             table_end = rng.get("endRowIndex")
             table_id = table.get("tableId")

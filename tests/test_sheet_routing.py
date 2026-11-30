@@ -7,7 +7,7 @@ puzzle that lives in its own spreadsheet (files mode), and it silently missed a
 solved minimeta's tab in a tab hunt (its roll-up render read the LIVE sheet,
 found no such tab and returned).
 
-Hunt-level tabs (Unassigned, Evidence, hunt sheets) keep the hunt's live
+Hunt-level tabs (Meta Matching, Evidence, hunt sheets) keep the hunt's live
 spreadsheet: `spreadsheet_id=None` means live.
 """
 import asyncio

@@ -853,7 +853,7 @@ def test_reconcile_clears_grey_under_data_rows():
 
 
 def test_reconcile_no_grey_by_default():
-    # The shared reconciler (e.g. the Unassigned tab) must NOT grey below unless asked.
+    # The shared reconciler (e.g. the Meta Matching tab) must NOT grey below unless asked.
     sent = _reconcile_with_table(grey_below=False)
     assert _bg_ranges(sent, _SOCIAL_GREY) == []
     assert _clear_ranges(sent) == []
@@ -1087,7 +1087,7 @@ def test_generate_puzzle_tab_passes_index_to_create_blank_tab():
     assert seen["index"] == cog.INITIAL_OFFSET
 
 
-# --- Evidence tab: native Table + position after Unassigned Feeders ----------
+# --- Evidence tab: native Table + position after Meta Matching ---------------
 
 def _run_ensure_evidence(page_id=800):
     """Drive ensure_evidence_table over a mocked Sheets API; return
@@ -1127,7 +1127,7 @@ def _run_ensure_evidence(page_id=800):
 def test_ensure_evidence_table_pins_tab_after_unassigned():
     """The Evidence tab is created with create_blank_tab (no index), so Sheets
     appends it last. ensure_evidence_table must move it to index 1 — immediately
-    after Unassigned Feeders (index 0)."""
+    after Meta Matching (index 0)."""
     _tid, _hdr, _clr, bodies = _run_ensure_evidence(page_id=800)
     moves = [r["updateSheetProperties"] for b in bodies for r in b["requests"]
              if "updateSheetProperties" in r]

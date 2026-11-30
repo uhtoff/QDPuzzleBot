@@ -2553,7 +2553,7 @@ class PuzzleService:
 
         # Minis first, through delete_puzzle, as delete_puzzle sweeps its own:
         # parent_puzzle_id is ON DELETE SET NULL, so deleting the target alone
-        # left them as parentless rows the Unassigned view and board pick up.
+        # left them as parentless rows the Meta Matching tab and board pick up.
         # Isolated per mini, like remove_minimeta.
         for mini in PuzzleJsonDb.get_children(target.id):
             try:
@@ -3206,9 +3206,10 @@ class PuzzleService:
             )
         # Minis are children keyed by parent_puzzle_id, and that FK is ON DELETE
         # SET NULL -- so deleting their parent left the rows behind with a null
-        # parent, which is exactly what get_unassigned selects on. They surfaced
-        # on the (old) Unassigned Feeders tab and the board, each holding a thread id
-        # whose parent channel had just been deleted (M1).
+        # parent, and the unassigned rule (placements.is_unassigned_puzzle) excludes
+        # a mini only by that parent. They surfaced as unassigned feeders on the
+        # sheet and the board, each holding a thread id whose parent channel had
+        # just been deleted (M1).
         #
         # Deleted directly rather than through delete_mini: that seam re-renders
         # the parent's rollup after every removal, and the parent is about to be
@@ -4905,9 +4906,9 @@ class PuzzleService:
         return await gsheet_cog.create_blank_tab(hunt.google_sheet_id, unique)
 
     async def refresh_evidence(self, hunt):
-        """Render the Evidence sheet tab as a native Table (mirrors Unassigned
-        Feeders). Lazily creates the tab + Table, pins the tab just after Unassigned
-        Feeders, and reconciles rows keyed on the hidden evidence id.
+        """Render the Evidence sheet tab as a native Table (mirrors the Meta
+        Matching tab). Lazily creates the tab + Table, pins the tab just after Meta
+        Matching, and reconciles rows keyed on the hidden evidence id.
         """
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
@@ -4916,7 +4917,7 @@ class PuzzleService:
         # Serialize per hunt PER TAB, exactly as refresh_matching_tab does and for
         # the same reason (M22) -- reconcile_table's read-then-write means two
         # concurrent evidence refreshes lose one another's appended rows. The
-        # ("evidence", hunt.id) key is deliberately distinct from the unassigned
+        # ("evidence", hunt.id) key is deliberately distinct from the matching
         # one: different tabs, no shared rows, no reason to queue behind it.
         async with rollup_lock(("evidence", hunt.id)):
             # The caller's object may predate a refresh that made the tab (this

@@ -784,7 +784,7 @@ async def test_make_target_cmd_in_kept_chat_with_new_type_retypes():
     assert _sent(ctx) == [":white_check_mark: Real Meta is now the runaround of Beta."]
     # This chat's pin (the group welcome) is refreshed for the new kind.
     cog.info.assert_awaited_once_with(ctx, update=True)
-    # The re-edge may have placed answers: Unassigned is refreshed once.
+    # The re-edge may have placed answers: Meta Matching is refreshed once.
     cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
