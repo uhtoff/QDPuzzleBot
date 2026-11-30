@@ -68,8 +68,7 @@ async def test_route_picks_hunt_and_ranks(make_env):
     code, body = await _get(c, url="https://alpha.ex/hunt/mango-custom", title="Mango")
     assert code == 200
     assert body["hunt"] == {"uid": "A", "name": "Alpha"}
-    assert [c["uid"] for c in body["candidates"]] == ["B", "A"] or \
-        [c["uid"] for c in body["candidates"]] == ["A", "B"]
+    assert [c["uid"] for c in body["candidates"]] == ["A", "B"]
     assert [p["id"] for p in body["puzzles"]] == [1, 3, 2]
     assert [p["url_is_guess"] for p in body["puzzles"]] == [True, False, False]
     assert set(body["puzzles"][0]) == {"id", "name", "url", "url_is_guess",

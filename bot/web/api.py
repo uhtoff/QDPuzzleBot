@@ -167,8 +167,9 @@ async def page_match_route():
             return jsonify({"error": "not_found"}), 404
     else:
         hand_set: dict[int, list[str]] = {}
+        rows_by_id = {h["id"]: h for h in rows}
         for r in await data.get_puzzle_urls_for_hunts([h["id"] for h in rows]):
-            h = next(x for x in rows if x["id"] == r["hunt_id"])
+            h = rows_by_id[r["hunt_id"]]
             if not url_is_guess(r["url"], h["url"], h.get("puzzle_prefix"),
                                 h.get("url_sep") or "-", r["name"]):
                 hand_set.setdefault(h["id"], []).append(r["url"])
