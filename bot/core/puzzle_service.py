@@ -368,6 +368,14 @@ def meta_puzzle_name_for(input_label, name):
     return name + CREATE_META_NAME_SUFFIX.get(input_label, "")
 
 
+def bot_made_meta_names(group_name):
+    """Every name the create command could have given the meta of a group
+    called *group_name* (one per create type that makes a meta, via
+    meta_puzzle_name_for), e.g. "Alpha" (`!mp`) and "Alpha - meta" (`!r`)."""
+    labels = (*TYPE_DEFAULTS, *GROUP_TYPE_INPUT_ALIASES)
+    return {n for label in labels if (n := meta_puzzle_name_for(label, group_name))}
+
+
 def default_source_mode_for(round_type):
     """The source_mode this stored type wants, or None if it wants the default."""
     mode = TYPE_DEFAULTS.get(round_type, {}).get("default_source_mode")
@@ -2622,12 +2630,14 @@ class PuzzleService:
     @staticmethod
     def _target_is_bot_made(guild, hunt, tag_group, target):
         """True only on positive evidence that *target* is the meta the bot made
-        with its round, so a Group convert may delete it: the guild is in hand,
-        the group has NO kept general chat (the meta's channel is the round's
-        only chat), and the target is named like the group under the same
-        case/accent-insensitive comparison as the duplicate-name check (the
-        `puzzles.name` collation, via check_duplicates_in_hunt: a puzzle named
-        like the group exists, and no puzzle but the target is). Anything less
+        with its group, so a Group convert may delete it: the guild is in hand,
+        the group has NO kept general chat (the meta's channel is the group's
+        only chat), and the target has a name the create command could have
+        given it (bot_made_meta_names: "Alpha" from `!mp Alpha`, "Alpha - meta"
+        from `!r Alpha`) under the same case/accent-insensitive comparison as
+        the duplicate-name check (the `puzzles.name` collation, via
+        check_duplicates_in_hunt: a puzzle with that name exists, and no puzzle
+        but the target has it). Anything less
         (no guild; a kept chat; a member adopted by make_group_target, or a
         renamed meta, named unlike the group) answers False, and the caller
         demotes instead.
@@ -2647,11 +2657,11 @@ class PuzzleService:
         if category_layout.group_chat_channel(
                 guild, tag_group, target_channel_id) is not None:
             return False
-        name = tag_group.name or ""
-        return bool(
+        return any(
             PuzzleJsonDb.check_duplicates_in_hunt(name, hunt.id)
             and not PuzzleJsonDb.check_duplicates_in_hunt(
-                name, hunt.id, exclude_puzzle_id=target.id))
+                name, hunt.id, exclude_puzzle_id=target.id)
+            for name in bot_made_meta_names(tag_group.name or ""))
 
     @staticmethod
     def _merge_sheet_errors(first, second):

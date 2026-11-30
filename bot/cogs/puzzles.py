@@ -3552,8 +3552,8 @@ class Puzzles(commands.Cog):
         Example: `!convert_to_group`
         Run in a meta puzzle's channel. Deletes the meta (its sheet and record,
         and its channel becomes the group's chat) only when it is the one the bot
-        made with the group: named like the group, in the group's own category,
-        with no separate chat channel. It asks you to confirm first. Any other
+        made with the group: named like the group (or "name - meta", as `!r`
+        names it), in the group's own category, with no separate chat channel. It asks you to confirm first. Any other
         meta stays in the group as an ordinary puzzle, with its channel and
         sheet. Organisers/admins only."""
         await self._run_convert_to_type(
