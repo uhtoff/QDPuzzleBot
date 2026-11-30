@@ -42,23 +42,28 @@ export function panelPuzzles(board: BoardGroup[]): Puzzle[] {
   return out;
 }
 
+/** Feeds the group as a member: the group's own (self-feeding) target is not one. */
+const feedsAsMember = (p: Puzzle, groupId: number) =>
+  p.rounds.some((r) => r.id === groupId && !r.is_target_of && r.edges.includes("feeds"));
+
 function isMetameta(g: BoardGroup, puzzles: Puzzle[]): boolean {
-  const members = puzzles.filter((p) => feedsRound(p, g.tag_group_id));
+  const members = puzzles.filter((p) => feedsAsMember(p, g.tag_group_id));
   return members.length > 0 && members.every(isTarget);
 }
 
 export type MetaKind = "meta" | "metameta" | "capstone" | "runaround";
 
 /** What the board calls this group's target — mirrors bot/core/matching.py
- *  meta_kind (and derive_meta_kind in bot/web/data.py): Runaround by stored
- *  type; then from the tags: every feeds member a meta → metameta; any feeds
+ *  classify_meta, the one Python rule (board badge, Metas table, !feeders,
+ *  Discord glyphs): Runaround by stored type; then from the members other than
+ *  the group's own target: every feeds member a target → metameta; any feeds
  *  member → meta; only informs members → capstone; no members → the stored
  *  type (Capstone → capstone, else meta). null for a group with no target. */
 export function metaKind(g: BoardGroup, puzzles: Puzzle[]): MetaKind | null {
   if (g.bucket != null || g.tag_group_id <= 0 || (g.target_puzzle_id ?? 0) <= 0) return null;
   if (g.group_type === "Runaround") return "runaround";
   if (isMetameta(g, puzzles)) return "metameta";
-  if (puzzles.some((p) => feedsRound(p, g.tag_group_id))) return "meta";
+  if (puzzles.some((p) => feedsAsMember(p, g.tag_group_id))) return "meta";
   const informs = puzzles.some((p) =>
     p.rounds.some((r) => r.id === g.tag_group_id && !r.is_target_of && r.edges.includes("informs")));
   if (informs) return "capstone";

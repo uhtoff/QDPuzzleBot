@@ -36,7 +36,8 @@ def classify_meta(
     group_type: str | None, feeds_are_targets: Sequence[bool], has_informs: bool
 ) -> MetaKind:
     """THE rule for what kind of meta a group's target is; every Python caller
-    (the board payload, the Metas table, `!feeders`) goes
+    (the board payload, the Metas table, `!feeders`, the `!feeds`
+    over-fill warning, the Discord channel glyphs) goes
     through it, and frontend/src/lib/matching.ts `metaKind` mirrors it.
 
     *feeds_are_targets* has one entry per `feeds` member of the group OTHER than

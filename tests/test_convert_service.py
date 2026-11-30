@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from bot.core.puzzle_service import PuzzleService, default_edge_for_group
+from bot.core.puzzle_service import default_edge_for_group
 from tests.conftest import make_hunt, make_puzzle, make_round
 
 
@@ -520,8 +520,7 @@ class TestConvertTagGroupType:
         chat = MagicMock(); chat.id = 321; chat.name = "bag"; chat.mention = "<#321>"
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
-             patch("bot.core.puzzle_service.category_layout") as mcl, \
-             patch.object(PuzzleService, "_is_metameta_group", return_value=False):
+             patch("bot.core.puzzle_service.category_layout") as mcl:
             mpdb.commit.side_effect = lambda p: None
             mrdb.commit.side_effect = lambda r: None
             mcl.group_chat_channel.return_value = chat

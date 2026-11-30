@@ -212,7 +212,8 @@ def _mc(need, confirmed=True, assigned=3, pending=0, expected=3):
 
 
 def _meta(cog, group, counts):
-    group.type = "Metapuzzle"
+    # The warning follows the derived kind (S2), not group.type.
+    cog.service.group_meta_kind = MagicMock(return_value="meta")
     cog.service.feeding_counts = MagicMock(side_effect=counts)
 
 
@@ -262,6 +263,7 @@ async def test_guess_has_no_overfill_line():
 async def test_non_metapuzzle_group_skips_counts():
     cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
     g.type = "Round"
+    cog.service.group_meta_kind = MagicMock(return_value="capstone")
     cog.service.feeding_counts = MagicMock()
     await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
     cog.service.feeding_counts.assert_not_called()
@@ -363,3 +365,27 @@ async def test_quoted_group_then_answer_splits():
         patcher.stop()
     cog.service.place_answer.assert_awaited_once_with(p, groups[1], 11, only=False,
                                                       guild="GUILD")
+
+
+@pytest.mark.asyncio
+async def test_overfill_follows_derived_kind_not_stored_type():
+    """S2: a Capstone-typed group the board calls a meta still warns."""
+    cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
+    g.type = "Capstone"
+    cog.service.group_meta_kind = MagicMock(return_value="meta")
+    cog.service.feeding_counts = MagicMock(side_effect=[_mc(0), _mc(-1, assigned=4)])
+    await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
+    cog.service.group_meta_kind.assert_called_with(g)
+    assert _last(ctx).split("\n")[-1] == "⚠ Animals now has 4 of an expected 3."
+
+
+@pytest.mark.asyncio
+async def test_metapuzzle_typed_metameta_skips_counts():
+    """S2: a Metapuzzle-typed group the board calls a metameta takes no count."""
+    cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
+    g.type = "Metapuzzle"
+    cog.service.group_meta_kind = MagicMock(return_value="metameta")
+    cog.service.feeding_counts = MagicMock()
+    await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
+    cog.service.feeding_counts.assert_not_called()
+    assert "⚠" not in _last(ctx)

@@ -8,7 +8,7 @@ import {
   type MatchRow, type MetaCount, type PendingOp,
 } from "./matching";
 
-import { EARTH, FIRE, HOLD, NAMES, SKY, WATER, ans, edgeShapesFixture, fixtureBoard } from "./matchingFixture";
+import { EARTH, FIRE, HOLD, NAMES, SKY, SUN, WATER, ans, edgeShapesFixture, fixtureBoard, metaKindFixture } from "./matchingFixture";
 
 
 const setup = () => {
@@ -48,6 +48,23 @@ describe("panelPuzzles / listedMetas", () => {
     expect(metaKind({ ...fire, group_type: "Capstone" }, puzzles)).toBe("meta");
     expect(metaKind({ ...fire, group_type: "Runaround" }, puzzles)).toBe("runaround");
     expect(metaKind({ ...fire, group_type: "Capstone" }, [])).toBe("capstone");
+  });
+});
+
+describe("metaKind: self-feed and mixed feeders (S2/M6, mirrors tests/test_matching.py)", () => {
+  const kindOf = (id: number) => {
+    const { board, puzzles } = metaKindFixture();
+    return metaKind(board.find((g) => g.tag_group_id === id)!, puzzles);
+  };
+  it("a self-feeding target alone is a meta, not a metameta (M6)", () => expect(kindOf(FIRE)).toBe("meta"));
+  it("ordinary feeders plus one sub-meta is a meta", () => expect(kindOf(WATER)).toBe("meta"));
+  it("a plain meta", () => expect(kindOf(SKY)).toBe("meta"));
+  it("only sub-metas: metameta", () => expect(kindOf(SUN)).toBe("metameta"));
+  it("a self-feed plus one sub-meta: metameta", () => expect(kindOf(EARTH)).toBe("metameta"));
+  it("a Capstone-typed self-feed alone falls back to the stored type", () => expect(kindOf(HOLD)).toBe("capstone"));
+  it("listedMetas takes the self-feed and the mixed meta", () => {
+    const { board, puzzles } = metaKindFixture();
+    expect(listedMetas(board, puzzles).map((g) => g.tag_group_id)).toEqual([FIRE, WATER, SKY]);
   });
 });
 

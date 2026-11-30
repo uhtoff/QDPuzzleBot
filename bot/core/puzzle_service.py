@@ -289,19 +289,6 @@ def resolve_puzzle_names(puzzle_ids):
     return {pid: found.get(pid, f"Puzzle {pid}") for pid in puzzle_ids}
 
 
-def is_metameta(tag_group, all_tag_groups: list, puzzles_in_group: list) -> bool:
-    """Return True if the group's feeders are themselves meta groups (have targets).
-
-    A group is metameta when its feeding members are target puzzles of other groups
-    — i.e. the group aggregates meta answers, not feeder answers.
-    """
-    target_puzzle_ids = {g.target_puzzle_id for g in all_tag_groups if g.target_puzzle_id}
-    return any(
-        p.has_edge(tag_group.id, "feeds") and p.id in target_puzzle_ids
-        for p in puzzles_in_group
-    )
-
-
 # Dict order is the order types are offered as options (Metapuzzle, Group,
 # Capstone, Runaround; the "Round" alias comes last -- see CREATE_META_TYPES).
 TYPE_DEFAULTS = {
@@ -564,31 +551,23 @@ class PuzzleService:
             return {"hunt": hunt}
         return {}
 
-    def _is_metameta_group(self, hunt, group):
-        """Whether *group*'s feeders include another group's target (a sub-meta)."""
-        all_groups = TagGroupJsonDb.get_all(hunt_id=hunt.id)
-        members = PuzzleJsonDb.get_all_from_tag_group(group.id)
-        return is_metameta(group, all_groups, members)
+    def group_meta_kind(self, group) -> "matching.MetaKind | None":
+        """matching.meta_kind for *group*, read from its members: what the board
+        calls its target, or None when it has no target."""
+        return matching.meta_kind(group, PuzzleJsonDb.get_all_from_tag_group(group.id))
 
     def _target_kind(self, hunt, puzzle, group=None):
         """Glyph kind for *puzzle* as a target ('runaround'/'metameta'/'meta'/
-        'capstone'), or None if not a target. *group* may be supplied by the create
-        path where target_puzzle_id isn't committed yet."""
+        'capstone'), or None if not a target: the board's derived kind
+        (matching.group_kind), never the stored type alone. *group* may be
+        supplied by the create path where target_puzzle_id isn't committed yet."""
         if group is None:
             if not getattr(puzzle, "is_target", False):
                 return None
             group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
             if group is None:
                 return None
-        if group.type == "Runaround":
-            return "runaround"
-        if self._is_metameta_group(hunt, group):
-            return "metameta"
-        if group.type == "Metapuzzle":
-            return "meta"
-        if group.type == "Capstone":
-            return "capstone"
-        return None
+        return matching.group_kind(group, PuzzleJsonDb.get_all_from_tag_group(group.id))
 
     def desired_channel_name(self, guild, hunt, puzzle, group=None):
         """Canonical Discord channel name: ⭐ (if this is a category's OWN target) +
@@ -2081,7 +2060,7 @@ class PuzzleService:
         """Re-glyph the target puzzle of each group in *group_ids*.
 
         Gaining or losing a member that is another group's target flips a host
-        between meta and metameta (``is_metameta``), so the host's OWN target
+        between meta and metameta (``matching.classify_meta``), so the host's OWN target
         channel should gain or lose the second 🧩. Nothing else does this: every
         other ``_refresh_channel_glyph`` call site refreshes the puzzle it was
         handed, never a host, so before this a host kept a stale glyph until

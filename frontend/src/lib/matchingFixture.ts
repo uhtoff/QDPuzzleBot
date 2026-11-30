@@ -86,3 +86,35 @@ export function edgeShapesFixture(): { puzzles: Puzzle[]; board: BoardGroup[] } 
   });
   return { puzzles, board };
 }
+
+/** Meta kind with a self-feeding target and mixed feeders (S2/M6). Mirrored in
+ *  tests/test_matching.py _kind_fixture(); keep the two in step. A group is a
+ *  metameta only when EVERY feeds member other than its own target is a target.
+ *  FIRE: target self-feeds, nothing else. WATER: an ordinary feeder plus one
+ *  sub-meta. SKY: a plain meta. SUN: only sub-metas. EARTH: self-feeds plus one
+ *  sub-meta. HOLD: Capstone-typed, target self-feeds. */
+export function metaKindFixture(): { puzzles: Puzzle[]; board: BoardGroup[] } {
+  const r = (id: number, edges: string[], is_target_of = false, group_type = "Metapuzzle"): PuzzleTagGroup =>
+    ({ ...rd(id, edges, is_target_of), group_type });
+  const puzzles = [
+    mk(100, "P100", { is_meta: true, rounds: [r(FIRE, ["feeds"], true), r(EARTH, ["feeds"])] }),
+    mk(101, "P101", { is_meta: true, rounds: [r(SKY, ["target"], true), r(WATER, ["feeds"]), r(SUN, ["feeds"])] }),
+    mk(102, "P102", { is_meta: true, rounds: [r(WATER, ["target"], true), r(SUN, ["feeds"])] }),
+    mk(103, "P103", { is_meta: true, rounds: [r(SUN, ["target"], true)] }),
+    mk(104, "P104", { is_meta: true, rounds: [r(EARTH, ["feeds"], true)] }),
+    mk(105, "P105", { is_meta: true, rounds: [r(HOLD, ["feeds"], true, "Capstone")] }),
+    mk(1, "P1", { rounds: [r(WATER, ["feeds"])] }),
+    mk(2, "P2", { rounds: [r(SKY, ["feeds"])] }),
+  ];
+  const grp = (id: number, target: number, group_type = "Metapuzzle"): BoardGroup => ({
+    tag_group_id: id, name: NAMES[id], group_code: NAMES[id].toLowerCase(), bucket: null,
+    puzzles: puzzles.filter((p) => p.rounds.some((x) => x.id === id)),
+    target_solution: null, target_solved: false, num_feeders: 0, num_solved_feeders: 0,
+    rollup_stale: false, rollup_error: null, source_mode: "round", group_type,
+    target_puzzle_id: target, expected_feeding_answers: null, expected_feeding_answers_confirmed: true,
+  });
+  const board = [
+    grp(FIRE, 100), grp(WATER, 102), grp(SKY, 101), grp(SUN, 103), grp(EARTH, 104), grp(HOLD, 105, "Capstone"),
+  ];
+  return { puzzles, board };
+}

@@ -2712,8 +2712,9 @@ class Puzzles(commands.Cog):
         return None
 
     def _feeding_counts_for(self, ctx, group):
-        """Feeding counts for a metapuzzle's group, else None (nothing to warn about)."""
-        if group.type != "Metapuzzle":
+        """Feeding counts for a group the board calls a meta (its derived kind,
+        not its stored type), else None (nothing to warn about)."""
+        if self.service.group_meta_kind(group) != "meta":
             return None
         return self.service.feeding_counts(self.get_hunt(ctx), group)
 

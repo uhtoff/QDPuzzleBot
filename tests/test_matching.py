@@ -165,3 +165,62 @@ def test_format_helpers():
     assert m.format_need(2, False) == "2?"
     assert m.format_need(-1, True) == "1 over"
     assert m.format_need(None, True) == ""
+
+
+# --- meta kind: self-feed and mixed feeders (S2/M6) -------------------------
+# Mirrored in frontend/src/lib/matchingFixture.ts metaKindFixture(); keep the
+# two in step. A group is a metameta only when EVERY feeds member other than
+# its own target is some group's target.
+K_FIRE, K_WATER, K_SKY, K_SUN, K_EARTH, K_HOLD = 1, 2, 3, 5, 4, 6
+
+
+def _kind_fixture():
+    def grp(gid, target, gtype="Metapuzzle"):
+        g = _group(gid, f"g{gid}", target, None)
+        g.type = gtype
+        return g
+
+    groups = [
+        grp(K_FIRE, 100),               # target self-feeds, no other member
+        grp(K_WATER, 102),              # an ordinary feeder plus one sub-meta
+        grp(K_SKY, 101),                # a plain meta
+        grp(K_SUN, 103),                # only sub-metas feed it
+        grp(K_EARTH, 104),              # self-feeds plus one sub-meta
+        grp(K_HOLD, 105, "Capstone"),   # Capstone-typed, target self-feeds
+    ]
+
+    def pz(pid, edges, *, target=False):
+        p = make_puzzle(id=pid, name=f"P{pid}", is_target=target)
+        for gid, edge in edges:
+            p.add_edge(gid, edge)
+        return p
+
+    puzzles = [
+        pz(100, [(K_FIRE, "feeds"), (K_EARTH, "feeds")], target=True),
+        pz(101, [(K_SKY, "target"), (K_WATER, "feeds"), (K_SUN, "feeds")], target=True),
+        pz(102, [(K_WATER, "target"), (K_SUN, "feeds")], target=True),
+        pz(103, [(K_SUN, "target")], target=True),
+        pz(104, [(K_EARTH, "feeds")], target=True),
+        pz(105, [(K_HOLD, "feeds")], target=True),
+        pz(1, [(K_WATER, "feeds")]),
+        pz(2, [(K_SKY, "feeds")]),
+    ]
+    return groups, puzzles
+
+
+@pytest.mark.parametrize("gid,kind", [
+    (K_FIRE, "meta"),        # M6: the self-feed is not a member, so not a metameta
+    (K_WATER, "meta"),       # S2: mixed feeders are a meta (the old "any" rule said metameta)
+    (K_SKY, "meta"),
+    (K_SUN, "metameta"),
+    (K_EARTH, "metameta"),   # the self-feed does not stop a metameta either
+    (K_HOLD, "capstone"),    # no member besides the target: the stored type
+])
+def test_meta_kind_self_feed_and_mixed(gid, kind):
+    groups, puzzles = _kind_fixture()
+    assert m.meta_kind(_by_id(groups, gid), puzzles) == kind
+
+
+def test_listed_metas_with_self_feed_and_mixed():
+    groups, puzzles = _kind_fixture()
+    assert [g.id for g in m.listed_metas(groups, puzzles)] == [K_FIRE, K_WATER, K_SKY]
