@@ -4170,15 +4170,20 @@ class Puzzles(commands.Cog):
         same embed would be rejected again, and after a failed pins read our
         pin may well exist.
         """
+        # The info pin is the bot's OLDEST pin. Every pin is read (limit=None):
+        # the default newest 50 missed it past 50 pins, and each refresh then
+        # posted another copy.
+        bot_pin = None
         try:
-            pins = await channel.pins()
+            async for m in channel.pins(limit=None, oldest_first=True):
+                if m.author.id == self.bot.user.id:
+                    bot_pin = m
+                    break
         except discord.Forbidden:
             logger.exception("_refresh_pinned_info: cannot fetch pins in channel %s", channel.id)
-            pins = []
         except discord.HTTPException:
             logger.exception("_refresh_pinned_info: fetching pins failed in channel %s", channel.id)
             return None
-        bot_pin = next((m for m in reversed(pins) if m.author.id == self.bot.user.id), None)
         if bot_pin is not None:
             try:
                 return await (bot_pin.edit(embeds=embeds) if embeds is not None else bot_pin.edit(embed=embed))
