@@ -13,7 +13,8 @@ import { createNameCache, resolveName } from "./lib/channelNames.js";
 import { notificationText } from "./lib/discordText.js";
 import { clockSkew, createMarkers, snowflakeAt } from "./lib/readMarkers.js";
 import { applyMessage, badgeCount, badgeText, clearAll, clearChannel, isListed, listHuntName, listRows, nextGraceEnd, peekPuzzle, replayMessages, totals } from "./lib/unreadList.js";
-import { validateAction, isNewArrival } from "./lib/actions.js";
+import { validateAction } from "./lib/actions.js";
+import { createTabUpdateHandler } from "./lib/tabUpdate.js";
 import { panelWindow } from "./lib/panelWindow.js";
 import { groupMove } from "./lib/groupMove.js";
 import { pickColour, findRoundGroup, findPuzzleGroup } from "./lib/groupColour.js";
@@ -834,17 +835,9 @@ const queueBoardReuse = (tabId) => {
   reuseChain = reuseChain.then(() => maybeReuseBoard(tabId)).catch(() => {});
 };
 
+const onTabUpdated = createTabUpdateHandler({ arrivals, ready, registry, refreshTab, queueBoardReuse, queueReuse });
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
-  // Before any await, so the first page is claimed in event order.
-  if (info.url && arrivals.arrived(tabId, info.url, Date.now())) queueBoardReuse(tabId);
-  if (!(info.url || info.status === "complete")) return;
-  (async () => {
-    await ready;
-    const before = registry.get(tabId)?.spreadsheetId;
-    await refreshTab(tab);
-    // Only a tab newly arriving at a spreadsheet is a duplicate candidate, not a reload or in-file navigation.
-    if (isNewArrival(before, registry.get(tabId)?.spreadsheetId)) queueReuse(tabId);
-  })();
+  onTabUpdated(tabId, info, tab);
 });
 chrome.tabs.onAttached.addListener(async (tabId, { newWindowId }) => {
   await ready;
@@ -866,6 +859,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   lookupGen.drop(tabId); // synchronous: before any in-flight lookup can resolve
   arrivals.removed(tabId);
+  onTabUpdated.removed(tabId);
   await ready;
   registry.delete(tabId);
   pageTabs.remove(tabId);
