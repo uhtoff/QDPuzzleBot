@@ -1,7 +1,9 @@
 import { Group, Radio, Text } from "@mantine/core";
 import { TypedConfirmModal } from "./TypedConfirmModal";
 import type { BoardGroup } from "../types";
-import { deleteGroupConsequence, deleteGroupKeepLabel } from "../lib/deleteRound";
+import {
+  deleteGroupAllLabel, deleteGroupConsequence, deleteGroupHeading, deleteGroupKeepLabel,
+} from "../lib/deleteRound";
 
 /**
  * The type-to-confirm modal for deleting a TagGroup, with the keep-or-delete
@@ -12,18 +14,12 @@ import { deleteGroupConsequence, deleteGroupKeepLabel } from "../lib/deleteRound
  * lost the detail about targetless groups and about where the surviving
  * channels go, which is exactly the text a user needs before confirming
  * something irreversible.
- *
- * `noun` is the presentation label the calling surface uses for a TagGroup
- * ("round" on the board, "group" on the drag board). It is a label only: both
- * delete the same thing through the same endpoint.
  */
 export function DeleteRoundModal({
   opened,
   onClose,
   onConfirm,
   group,
-  noun,
-  puzzleCount,
   loading = false,
   deleteAllPuzzles,
   onDeleteAllPuzzlesChange,
@@ -33,38 +29,42 @@ export function DeleteRoundModal({
   onConfirm: () => void;
   /** The group being deleted: the consequence text names its target and counts. */
   group: BoardGroup;
-  noun: "round" | "group";
-  puzzleCount: number;
   loading?: boolean;
   deleteAllPuzzles: boolean;
   onDeleteAllPuzzlesChange: (value: boolean) => void;
 }) {
-  const Noun = noun[0].toUpperCase() + noun.slice(1);
-  const plural = puzzleCount === 1 ? "" : "s";
   const name = group.name;
+  // Null when a full delete would remove nothing more than keeping the puzzles
+  // (every other member is shared or another group's target): no choice then.
+  const allLabel = deleteGroupAllLabel(group);
+  const deleteAll = allLabel !== null && deleteAllPuzzles;
 
   return (
     <TypedConfirmModal
       opened={opened}
       onClose={onClose}
       onConfirm={onConfirm}
-      title={`Delete ${noun} "${name}"`}
+      title={`Delete group "${name}"`}
       confirmPhrase={name}
-      confirmLabel={`Delete ${noun}`}
+      confirmLabel={`Delete group`}
       loading={loading}
     >
-      <Radio.Group
-        value={deleteAllPuzzles ? "all" : "keep"}
-        onChange={(v) => onDeleteAllPuzzlesChange(v === "all")}
-        label={`What should happen to this ${noun}'s puzzles?`}
-      >
-        <Group mt="xs">
-          <Radio value="keep" label={deleteGroupKeepLabel(group, noun)} />
-          <Radio value="all" label={`${Noun} + all ${puzzleCount} puzzle${plural}`} />
-        </Group>
-      </Radio.Group>
+      {allLabel === null ? (
+        <Text size="sm" fw={500}>{deleteGroupHeading(group)}</Text>
+      ) : (
+        <Radio.Group
+          value={deleteAll ? "all" : "keep"}
+          onChange={(v) => onDeleteAllPuzzlesChange(v === "all")}
+          label={deleteGroupHeading(group)}
+        >
+          <Group mt="xs">
+            <Radio value="keep" label={deleteGroupKeepLabel(group)} />
+            <Radio value="all" label={allLabel} />
+          </Group>
+        </Radio.Group>
+      )}
       <Text size="sm" c="red" mt="xs">
-        ⚠️ {deleteGroupConsequence(group, noun, deleteAllPuzzles)}
+        ⚠️ {deleteGroupConsequence(group, deleteAll)}
       </Text>
     </TypedConfirmModal>
   );

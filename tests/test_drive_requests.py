@@ -234,4 +234,3 @@ def test_unshare_permission_propagates_non_404_errors():
     cog = _cog()
     with pytest.raises(HttpError):
         _run(cog.unshare_permission("FILE1", "PERM9"), raises=_http_error(403))
-

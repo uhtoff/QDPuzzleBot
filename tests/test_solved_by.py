@@ -58,7 +58,7 @@ async def test_bang_solve_passes_the_authors_display_name():
 async def test_web_solve_passes_the_users_display_name():
     cog = MagicMock()
     cog.service.solve = AsyncMock()
-    cog.web_present_answer_write = AsyncMock()
+    cog.service.notifier.answer_written = AsyncMock()
     cog.service.refresh_matching_tab_safe = AsyncMock()
     app = make_web_app("actions", cog=cog)
     pdb = MagicMock()
@@ -70,7 +70,6 @@ async def test_web_solve_passes_the_users_display_name():
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "uhtoff", "global_name": "Uhtoff"}}),
         patch("bot.web.actions._visible_hunt_for_puzzle", AsyncMock(return_value=(ctx, None))),
         patch("bot.web.actions._audit", AsyncMock()),
-        patch("bot.web.actions._refresh_parent_minimeta_pin", AsyncMock()),
         patch("bot.store.HuntJsonDb", hdb),
         patch("bot.store.PuzzleJsonDb", pdb),
     ]

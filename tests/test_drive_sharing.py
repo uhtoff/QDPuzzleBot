@@ -54,6 +54,23 @@ def _access_still_holds():
         yield
 
 
+def _set_linking(monkeypatch, on: bool):
+    """Google linking is on when the three google_oauth_* web settings are
+    set (config.web_google_oauth_enabled, the routes' flag)."""
+    from bot.utils import config
+    monkeypatch.setattr(config, "web_google_oauth_client_id", "gid" if on else "")
+    monkeypatch.setattr(config, "web_google_oauth_client_secret", "gsecret" if on else "")
+    monkeypatch.setattr(config, "web_google_oauth_redirect_uri",
+                        "https://dash.test/api/auth/google/callback" if on else "")
+
+
+@pytest.fixture(autouse=True)
+def _linking_on(monkeypatch):
+    """Sharing runs only while Google linking is configured; on by default
+    here, since CI's config has none of it."""
+    _set_linking(monkeypatch, True)
+
+
 @pytest.fixture(autouse=True)
 def _reset_cooldowns():
     drive_sharing._failed_cooldowns.clear()
@@ -633,3 +650,95 @@ async def test_set_hunt_role_schedules_a_full_sync_not_just_a_preshare():
 
     sync.assert_called_once_with(service.bot, hunt, guild=guild)
     preshare.assert_not_called()
+
+
+# --- Linking switched off: nothing new is shared, revokes still run ----------
+
+async def test_with_linking_off_no_path_shares_anything(monkeypatch):
+    """Blanking the google_oauth_* settings hides the link/unlink routes; the
+    background sharing must stop too, or existing links keep being shared
+    onto new hunts with no menu to unlink."""
+    _set_linking(monkeypatch, False)
+    gsheet = MagicMock()
+    gsheet.share_user_writer = AsyncMock(return_value="P1")
+    guild = MagicMock()
+    guild.id = 999
+    guild.chunked = True
+    member = _make_member(1, role_ids=(50,), guild=guild)
+    role = MagicMock(); role.id = 50; role.members = [member]
+    guild.get_role.return_value = role
+    guild.get_member.return_value = member
+    guild.members = [member]
+    bot = _make_bot(gsheet, guilds=[guild])
+    hunt = make_hunt(id=7, google_sheet_id="S7", solved_sheet_id="", role_id=50)
+
+    with patch("bot.core.drive_sharing.GoogleLinkDb") as gldb, \
+            patch("bot.core.drive_sharing.HuntJsonDb") as hdb, \
+            patch("bot.core.drive_sharing.DriveShareDb") as dsdb:
+        gldb.get.return_value = {"discord_user_id": 1, "google_email": "a@example.com"}
+        gldb.get_many.return_value = {1: "a@example.com"}
+        hdb.get_active_for_guild.return_value = [hunt]
+        hdb.get_all_active_with_guild.return_value = [(hunt, 999)]
+        dsdb.get.return_value = None
+        dsdb.list_for_hunt.return_value = []
+        await drive_sharing.ensure_user_hunt_shared(bot, hunt, 1)
+        await drive_sharing.ensure_user_hunt_shared(bot, hunt, 1, email="a@example.com")
+        await drive_sharing.preshare_hunt(bot, hunt, guild=guild)
+        await drive_sharing.preshare_user_active_hunts(bot, 1)
+        await drive_sharing.on_member_join(bot, member)
+        await drive_sharing.on_member_roles_changed(
+            bot, _make_member(1, guild=guild), member, {50}, set())
+        await drive_sharing.sync_hunt_shares(bot, hunt, guild=guild)
+        await drive_sharing.reconcile_active_hunts(bot)
+
+    gsheet.share_user_writer.assert_not_awaited()
+    dsdb.upsert.assert_not_called()
+
+
+async def test_with_linking_on_the_same_paths_do_share():
+    """The control for the test above: the same world shares when linking is on."""
+    gsheet = MagicMock()
+    gsheet.share_user_writer = AsyncMock(return_value="P1")
+    guild = MagicMock()
+    guild.id = 999
+    guild.chunked = True
+    member = _make_member(1, role_ids=(50,), guild=guild)
+    role = MagicMock(); role.id = 50; role.members = [member]
+    guild.get_role.return_value = role
+    bot = _make_bot(gsheet, guilds=[guild])
+    hunt = make_hunt(id=7, google_sheet_id="S7", solved_sheet_id="", role_id=50)
+
+    with patch("bot.core.drive_sharing.GoogleLinkDb") as gldb, \
+            patch("bot.core.drive_sharing.DriveShareDb") as dsdb:
+        gldb.get_many.return_value = {1: "a@example.com"}
+        dsdb.get.return_value = None
+        await drive_sharing.preshare_hunt(bot, hunt, guild=guild)
+
+    gsheet.share_user_writer.assert_awaited_once_with("S7", "a@example.com")
+
+
+async def test_with_linking_off_a_lost_role_still_revokes(monkeypatch):
+    """Off stops new shares only: a member who loses the team role still loses
+    the Drive access an earlier share gave them."""
+    _set_linking(monkeypatch, False)
+    gsheet = MagicMock()
+    gsheet.unshare_permission = AsyncMock()
+    guild = MagicMock()
+    guild.id = 777
+    before = _make_member(42, role_ids=(20,), guild=guild)
+    after = _make_member(42, role_ids=(), guild=guild)
+    guild.get_member.return_value = after
+    bot = _make_bot(gsheet)
+    hunt = make_hunt(id=2, role_id=20, google_sheet_id="S2", solved_sheet_id="")
+    row = {"hunt_id": 2, "discord_user_id": 42, "drive_file_id": "S2",
+           "google_email": "a@example.com", "permission_id": "PERM2"}
+
+    with patch("bot.core.drive_sharing.HuntJsonDb") as hdb, \
+            patch("bot.core.drive_sharing.DriveShareDb") as dsdb:
+        hdb.get_active_for_guild.return_value = [hunt]
+        dsdb.list_active_for_user.return_value = [row]
+        dsdb.get.return_value = row
+        dsdb.has_other_user_share.return_value = False
+        await drive_sharing.on_member_roles_changed(bot, before, after, set(), {20})
+
+    gsheet.unshare_permission.assert_awaited_once_with("S2", "PERM2")

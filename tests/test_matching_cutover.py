@@ -163,3 +163,26 @@ async def test_feeders_reconcile_failure_leaves_cutover_pending_then_retry_finis
     assert any("updateCells" in r for r in reqs)
     assert [r["updateSheetProperties"]["properties"]["title"]
             for r in reqs if "updateSheetProperties" in r] == ["Unassigned Feeders (old)"]
+
+
+async def test_a_retried_cutover_never_overwrites_a_note_typed_on_the_new_tab():
+    # The old tab's rename failed last time, so this refresh copies the old notes
+    # again. Puzzle 5's first Feeders row already has a note (the copy, or one a
+    # solver has typed since): it is left alone; puzzle 6's empty cell is filled (M7).
+    g = _gsheet(KEYS, OLD)
+    g._values_get = AsyncMock(side_effect=[
+        {"values": OLD},
+        {"values": [["id", "", "", "", "", "Notes"],
+                    ["a:5:50", "Five", "CAT", "3", "", "typed on the new tab"],
+                    ["a:5:51", "Five", "DOG", "3"],
+                    ["p:6"],
+                    ["a:7:70", "Seven", "EEL", "3", "", ""]]},
+    ])
+    await _run(_hunt(), g)
+    reqs = _requests(g)
+    cells = [r["updateCells"] for r in reqs if "updateCells" in r]
+    written = {c["range"]["startRowIndex"]: c["rows"][0]["values"][0]["userEnteredValue"]
+               for c in cells}
+    assert written == {13: {"stringValue": "placeholder note"}}
+    # Still the read of the bot's key column, now out to Notes (column F).
+    assert g._values_get.await_args_list[1].args[1] == "'Meta Matching'!A11:F15"

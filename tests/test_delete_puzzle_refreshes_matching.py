@@ -1,4 +1,4 @@
-"""Deleting a puzzle must refresh the Unassigned Feeders sheet tab.
+"""Deleting a puzzle must refresh the Meta Matching sheet tab.
 
 The board drops the puzzle at once (delete_puzzle pushes it, and the board reads
 the DB), but the sheet tab is a native Table reconciled only when something
@@ -39,7 +39,7 @@ async def _delete(svc, hunt, puzzle, children=None):
 
 
 @pytest.mark.asyncio
-async def test_deleting_a_puzzle_refreshes_the_unassigned_tab_for_its_hunt():
+async def test_deleting_a_puzzle_refreshes_the_matching_tab_for_its_hunt():
     svc = _svc()
     hunt = make_hunt()
     puzzle = make_puzzle(id=1, tags=[], channel_id=None)
@@ -84,7 +84,7 @@ def _round_guild(round_cat_id=100):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("keep_puzzles", [True, False])
-async def test_deleting_a_round_refreshes_the_unassigned_tab_after_the_group_goes(
+async def test_deleting_a_round_refreshes_the_matching_tab_after_the_group_goes(
         keep_puzzles):
     """Kept members lose their feeds edge only when the tag_group row is deleted
     (the tags rows cascade off it), so the refresh must come AFTER that delete

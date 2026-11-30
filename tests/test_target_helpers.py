@@ -90,4 +90,5 @@ async def test_attach_target_re_edges_before_render():
     db.commit.assert_called_once_with(group)
     assert [o[0] for o in order] == ["re_edge", "render"]
     assert order[0][1] == 5
-    assert order[0][2] == {"refresh": False}
+    # gained_target (A4) defaults off: only a promote passes it.
+    assert order[0][2] == {"refresh": False, "gained_target": False}

@@ -74,7 +74,7 @@ async def test_renders_a_components_v2_view_not_an_embed(ctx):
     assert "embed" not in kwargs and "embeds" not in kwargs, "should no longer send an embed"
 
     text = _sent_text(ctx)
-    assert "Puzzles in Round Alpha" in text
+    assert "Puzzles in Group Alpha" in text
     assert "aaa" in text and "type:meta" in text
     assert "sol:**ANSWER**" in text
 

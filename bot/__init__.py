@@ -13,6 +13,7 @@ from discord.ext import commands
 
 from bot import utils
 from bot.utils import config
+from bot.help_command import PuzzleHelpCommand
 
 __version__ = "0.1.0"
 
@@ -35,7 +36,8 @@ class PuzzleBot(commands.AutoShardedBot):
     _web_shutdown: asyncio.Event
 
 
-bot = PuzzleBot(command_prefix=get_prefix, intents=discord.Intents.all(), case_insensitive=True)
+bot = PuzzleBot(command_prefix=get_prefix, intents=discord.Intents.all(), case_insensitive=True,
+                help_command=PuzzleHelpCommand())
 bot.version = __version__
 
 @bot.event

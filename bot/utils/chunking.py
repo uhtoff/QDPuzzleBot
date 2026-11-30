@@ -5,6 +5,7 @@ from typing import List, Optional
 
 FIELD_VALUE_LIMIT = 1024
 FIELD_NAME_LIMIT = 256
+EMBED_TITLE_LIMIT = 256
 DESCRIPTION_LIMIT = 4096
 EMBED_TOTAL_LIMIT = 6000
 MAX_FIELDS = 25
@@ -86,6 +87,34 @@ def split_lines_for_embed(
         kept=index,
         dropped=len(lines) - index,
     )
+
+def truncate_field(text: str, limit: int = FIELD_VALUE_LIMIT) -> str:
+    """``text`` cut to ``limit`` characters, ending in an ellipsis when cut."""
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def cap_lines_for_field(text: str, overflow_hint: str, limit: int = FIELD_VALUE_LIMIT) -> str:
+    """A newline-separated listing fitted to one field value: whole lines only
+    (a markdown link cut in half is junk), then "…and N more — <hint>" counting
+    what did not fit. A listing that fits comes back unchanged (less trailing
+    newlines)."""
+    lines = text.rstrip("\n").split("\n") if text else []
+    whole = "\n".join(lines)
+    if len(whole) <= limit:
+        return whole
+    # The note's own length, sized for the largest count it could show.
+    reserve = len(f"\n…and {len(lines)} more — {overflow_hint}")
+    kept: List[str] = []
+    used = 0
+    for line in lines:
+        cost = len(line) + (1 if kept else 0)
+        if used + cost > limit - reserve:
+            break
+        kept.append(line)
+        used += cost
+    note = f"…and {len(lines) - len(kept)} more — {overflow_hint}"
+    return "\n".join((*kept, note)) if kept else truncate_field(note, limit)
+
 
 def chunk_note_pretty(text: str, limit: int = 1024) -> List[str]:
     """

@@ -276,7 +276,10 @@ async def set_complete(bot, hunt, complete: bool) -> CompleteOutcome:
     except Exception:
         # Take the finish back, so asking again is a fresh finish that gets
         # announced, rather than "already complete" with nothing ever posted.
-        MultiTeamDb.set_completed(hunt.id, False)
+        # Not for an archived hunt (archive-to-hub's finish): it can never be
+        # marked complete again by hand, so taking it back would strand it.
+        if not hunt.archived:
+            MultiTeamDb.set_completed(hunt.id, False)
         raise
     # Not for an archived hunt: archive-to-hub marks complete after re-homing the
     # hunt, so its channel_id is then its archive channel on the hub.

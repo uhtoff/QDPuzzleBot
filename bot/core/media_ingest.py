@@ -10,7 +10,7 @@ for that to happen again.
 import logging
 
 from bot.core.image_tiler import exceeds_pixel_limit, needs_tiling, probe_dimensions
-from bot.core.media_store import MediaRejected, save_image_bytes
+from bot.core.media_store import MediaTooLarge, save_image_bytes
 from bot.core.message_media import media_root
 
 logger = logging.getLogger(__name__)
@@ -47,7 +47,7 @@ def ingest_image_bytes(hunt_id: int, filename: str, raw: bytes, origin: str, db,
             (media_root() / saved["path"]).unlink()
         except OSError:
             logger.exception("could not remove oversize upload %s", saved["path"])
-        raise MediaRejected(
+        raise MediaTooLarge(
             f"Image too large: {width}x{height} pixels exceeds the limit."
         )
     tiled = needs_tiling(width, height)

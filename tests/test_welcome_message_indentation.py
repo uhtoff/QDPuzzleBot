@@ -57,14 +57,14 @@ def _fake_puzzle():
 
 def test_puzzle_links_field_has_no_leading_whitespace():
     """This field was the worst offender: 4 spaces on the first bullet and 32
-    on the rest."""
+    on the rest. It is now one " · "-separated line, Dashboard first."""
     from bot.cogs.puzzles import Puzzles
 
     cog = object.__new__(Puzzles)
     cog.get_puzzle_sheet = MagicMock(return_value="sheet-id")
     cog._overview_url = MagicMock(return_value="https://example.com/overview")
 
-    hunt = MagicMock(); hunt.google_sheet_id = "hunt-sheet"
+    hunt = MagicMock(); hunt.google_sheet_id = "hunt-sheet"; hunt.sheet_mode = "tabs"
     embed = discord.Embed()
 
     with patch("bot.cogs.puzzles.urls.spreadsheet_url", return_value="https://sheet"), \
@@ -78,7 +78,8 @@ def test_puzzle_links_field_has_no_leading_whitespace():
     for ln in lines:
         assert ln == ln.lstrip(), f"leading whitespace survived: {ln!r}"
     # All three links still present - stripping must not have eaten content.
-    assert value.count("•") == 3
+    assert value == ("[Dashboard](https://example.com/overview) · [Puzzle](https://puz) · "
+                     "[Google Sheet](https://sheet)")
 
 
 # ----------------------------------------------------- regression guard
@@ -156,29 +157,30 @@ def _hunt_welcome_info(hunt):
         sent["embed"] = embed
     channel.send = send
     asyncio.run(cog.send_initial_hunt_channel_messages(None, channel, hunt=hunt))
-    field = next(f for f in sent["embed"].fields if f.name == "Hunt Information")
+    field = next(f for f in sent["embed"].fields if f.name == "Hunt")
     return field.value or ""
 
 
 def _welcome_hunt(**kw):
     from tests.conftest import make_hunt
+    start = kw.pop("start_timestamp", 0)
     h = make_hunt(google_sheet_id="REF", **kw)
     h.name = "H"
     h.url = "https://hunt.example"
-    h.start_timestamp = 0
+    h.start_timestamp = start
     return h
 
 
 def test_files_hunt_welcome_links_the_reference_sheet_and_no_solved_sheet():
     value = _hunt_welcome_info(_welcome_hunt(solved_sheet_id="", sheet_mode="files"))
-    assert "• [Reference sheet](https://docs.google.com/spreadsheets/d/REF)" in value
+    assert "[Reference sheet](https://docs.google.com/spreadsheets/d/REF)" in value
     assert "Google Sheet" not in value
-    assert "Solved Puzzles Sheet" not in value
+    assert "Solved sheet" not in value
 
 
 def test_files_hunt_welcome_links_the_drive_folder():
     value = _hunt_welcome_info(_welcome_hunt(sheet_mode="files", drive_folder_id="FOLDER"))
-    assert "• [Drive folder](https://drive.google.com/drive/folders/FOLDER)" in value
+    assert "[Drive folder](https://drive.google.com/drive/folders/FOLDER)" in value
 
 
 def test_welcome_has_no_drive_folder_line_without_a_folder():
@@ -188,8 +190,8 @@ def test_welcome_has_no_drive_folder_line_without_a_folder():
 
 def test_tabs_hunt_welcome_is_unchanged():
     value = _hunt_welcome_info(_welcome_hunt(solved_sheet_id="ARCH"))
-    assert "• [Google Sheet](https://docs.google.com/spreadsheets/d/REF)" in value
-    assert "• [Solved Puzzles Sheet](https://docs.google.com/spreadsheets/d/ARCH)" in value
+    assert "[Google Sheet](https://docs.google.com/spreadsheets/d/REF)" in value
+    assert "[Solved sheet](https://docs.google.com/spreadsheets/d/ARCH)" in value
     assert "Reference sheet" not in value
 
 
@@ -208,17 +210,17 @@ def test_files_puzzle_links_keep_the_puzzles_file_and_add_the_reference_sheet():
     cog._add_puzzle_links_field(None, embed, puzzle, hunt, None)
 
     value = embed.fields[0].value or ""
-    assert "• [Google Sheet](https://docs.google.com/spreadsheets/d/PFILE/edit#gid=5)" in value
-    assert "• [Reference sheet](https://docs.google.com/spreadsheets/d/REF)" in value
-    assert value.count("•") == 4
+    assert "[Google Sheet](https://docs.google.com/spreadsheets/d/PFILE/edit#gid=5)" in value
+    assert "[Reference sheet](https://docs.google.com/spreadsheets/d/REF)" in value
+    assert value.count("](") == 4   # Dashboard, Puzzle, its file, the reference sheet
     for ln in (ln for ln in value.splitlines() if ln):
         assert ln == ln.lstrip()
 
 
 
 def test_puzzle_links_field_includes_the_voice_channel_link():
-    """A puzzle with a voice channel gets a clickable <#id> line in its pin,
-    flush left like the rest; the plain fake (no int id) gets none (above)."""
+    """A puzzle with a voice channel gets a clickable <#id> link in its pin,
+    after the sheet links; the plain fake (no int id) gets none (above)."""
     from bot.cogs.puzzles import Puzzles
 
     cog = object.__new__(Puzzles)
@@ -230,15 +232,29 @@ def test_puzzle_links_field_includes_the_voice_channel_link():
     with patch("bot.cogs.puzzles.urls.spreadsheet_url", return_value="https://sheet"), \
          patch("bot.cogs.puzzles.urls.normalize_external_url", return_value="https://puz"):
         cog._add_puzzle_links_field(None, embed, puzzle, hunt, None)
-    lines = [ln for ln in (embed.fields[0].value or "").splitlines() if ln]
-    assert "• Voice: <#987>" in lines
-    assert lines[-1].startswith("• [Overview Website]")
+    links = (embed.fields[0].value or "").split(" · ")
+    assert links[-1] == "🔊 <#987>"
+    assert links[0].startswith("[Dashboard](")
 
 
 def test_hunt_welcome_shows_end_time_only_when_set():
-    with_end = _hunt_welcome_info(_welcome_hunt(end_timestamp=1767398400))
-    lines = with_end.splitlines()
-    end = next(i for i, ln in enumerate(lines) if "Hunt End Time" in ln)
-    assert lines[end] == "• Hunt End Time: <t:1767398400:f>"   # no leftover indentation
-    assert "Hunt Start Time" in lines[end - 1]                  # sits right under the start
-    assert "Hunt End Time" not in _hunt_welcome_info(_welcome_hunt())
+    with_end = _hunt_welcome_info(_welcome_hunt(start_timestamp=1767312000, end_timestamp=1767398400))
+    times = with_end.splitlines()[0]                             # no leftover indentation
+    assert times == ("Starts <t:1767312000:f> (<t:1767312000:R>) · "
+                     "Ends <t:1767398400:f> (<t:1767398400:R>)")  # end sits right after start
+    assert "Ends" not in _hunt_welcome_info(_welcome_hunt(start_timestamp=1767312000))
+
+
+# ------------------------------------- every welcome: no indentation artefacts
+
+
+async def test_no_welcome_field_line_has_leading_whitespace():
+    """The four welcomes are now built from flat lines; prove no field value
+    or description line in any of them starts with whitespace (the original
+    32-column indentation bug)."""
+    from tests.test_welcome_embeds import render_all
+    for embed in await render_all():
+        texts = [embed.description or ""] + [f.value or "" for f in embed.fields]
+        for text in texts:
+            for ln in text.splitlines():
+                assert ln == ln.lstrip(), f"{embed.title}: leading whitespace in {ln!r}"

@@ -49,6 +49,8 @@ def _db(targets, feeding=None):
          patch("bot.core.puzzle_service.TagGroupJsonDb") as tdb, \
          patch("bot.core.puzzle_service.feeds_targets", return_value=targets):
         tdb.get_by_attr.side_effect = lambda id=None, **_: groups.get(id)
+        tdb.get_target_puzzle_ids.side_effect = lambda ids: {
+            g: groups[g].target_puzzle_id or 0 for g in ids if g in groups}
         pdb.get_by_attr.return_value = None
         pdb.get_all_from_hunt.return_value = []
         pdb.get_children.return_value = []
@@ -288,6 +290,28 @@ def test_announcement_wording_reopened_and_cleared():
 def test_announcement_names_a_puzzle_with_no_channel():
     p = make_puzzle(id=1, name="Feeder", channel_id=None)
     assert build_feeder_announcement(p, "solved", "", "APPLE") == "✅ **Feeder** solved: `APPLE`"
+
+
+@pytest.mark.parametrize("kind", ["solved", "added", "partial", "changed", "removed",
+                                  "removed_reopened", "reopened", "unsolved", "cleared",
+                                  "placed"])
+def test_announcement_stays_under_discords_message_limit(kind):
+    """Full old and new solutions are interpolated; each is clipped, so a long
+    multi-answer puzzle's announcement still fits one 2,000-character message."""
+    p = make_puzzle(id=1, name="F" * 100, channel_id=None)
+    old = "/".join(f"OLD{i:04}" for i in range(400))          # ~3,200 chars
+    new = "/".join(f"NEW{i:04}" for i in range(400))
+    answer = "A" * 3000
+    text = build_feeder_announcement(p, kind, old, new, answer=answer)
+    assert len(text) <= 2000
+    assert "…" in text
+
+
+def test_a_short_announcement_is_not_clipped():
+    p = make_puzzle(id=1, name="Feeder", channel_id=111)
+    value = "A" * 800
+    assert build_feeder_announcement(p, "changed", value, value) == \
+        f"✏️ <#111> answer changed: `{value}` → `{value}`"
 
 
 # ------------------------------------------------------------------ discord

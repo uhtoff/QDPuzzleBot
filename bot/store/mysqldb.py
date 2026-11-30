@@ -229,8 +229,13 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
     TABLE_NAME = 'hunts'
     GENERATED_UNIQUE_FIELDS = ('uid',)
     # Written only by set_voice_channel / set_voice_per_puzzle / set_header_style /
-    # set_canvas_enabled, so a stale HuntData saved whole can't revert them.
-    SPECIAL_ATTR = ['voice_channel_id', 'voice_per_puzzle', 'header_style', 'canvas_enabled']
+    # set_canvas_enabled / set_matching_ids / set_evidence_ids, so a stale
+    # HuntData saved whole can't revert them. The tab ids are saved after
+    # awaited Sheets calls, when a stale commit from the other tab's refresh (or
+    # any command) is most likely to land on top (review 2026-11-29, M3).
+    SPECIAL_ATTR = ['voice_channel_id', 'voice_per_puzzle', 'header_style', 'canvas_enabled',
+                    'matching_sheet_page_id', 'matching_metas_table_id',
+                    'matching_feeders_table_id', 'evidence_sheet_page_id', 'evidence_table_id']
     def get_by_attr(self,**kwargs):
         """Retrieve Hunt by attribute.  Only first sent attribute processed"""
         keyword, value = kwargs.popitem()
@@ -425,6 +430,21 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
         """Show or hide the hunt's Canvas view. Its own UPDATE (see above)."""
         self._exec("UPDATE `hunts` SET `canvas_enabled` = %s WHERE `id` = %s",
                    (1 if on else 0, hunt_id))
+
+    def set_matching_ids(self, hunt_id, page_id, metas_table_id, feeders_table_id):
+        """Store the Meta Matching tab's page id with its two Table ids. Its own
+        UPDATE (see SPECIAL_ATTR)."""
+        self._exec("UPDATE `hunts` SET `matching_sheet_page_id` = %s, "
+                   "`matching_metas_table_id` = %s, `matching_feeders_table_id` = %s "
+                   "WHERE `id` = %s",
+                   (page_id, metas_table_id, feeders_table_id, hunt_id))
+
+    def set_evidence_ids(self, hunt_id, page_id, table_id):
+        """Store the Evidence tab's page id and Table id. Its own UPDATE (see
+        SPECIAL_ATTR)."""
+        self._exec("UPDATE `hunts` SET `evidence_sheet_page_id` = %s, "
+                   "`evidence_table_id` = %s WHERE `id` = %s",
+                   (page_id, table_id, hunt_id))
 
     def mod_invite_code(self, hunt_id):
         row = self._fetch_one(
@@ -659,6 +679,18 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
                 return TagGroupData.import_dict(row)
             logger.info(f"Unable to find TagGroup for {keyword} - {value}")
             return None
+
+    def get_target_puzzle_ids(self, tag_group_ids) -> dict:
+        """{tag_group_id: target_puzzle_id (0 when none)} for the given ids, in
+        one query; unknown ids are absent."""
+        ids = list(dict.fromkeys(tag_group_ids))
+        if not ids:
+            return {}
+        placeholders = ",".join(["%s"] * len(ids))
+        rows = self._fetch_all(
+            f"SELECT id, target_puzzle_id FROM `{self.TABLE_NAME}` WHERE id IN ({placeholders})",
+            tuple(ids))
+        return {row["id"]: row["target_puzzle_id"] or 0 for row in rows}
 
     def get_all(self, hunt_id: int) -> List[TagGroupData]:
         """Retrieve all tag groups for hunt"""
@@ -1053,7 +1085,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         for puzzle in puzzles:
             puzzle.answers = []
         rows = self._fetch_all(
-            "SELECT id, puzzle_id, answer, position, no_meta, created_by, created_at"
+            "SELECT id, puzzle_id, answer, position, feeds_nothing, created_by, created_at"
             " FROM puzzle_answers"
             f" WHERE puzzle_id IN ({self._placeholders(len(by_id))})"
             " ORDER BY position, id",
@@ -1065,7 +1097,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                 created_at = created_at.replace(tzinfo=datetime.timezone.utc)
             by_id[row['puzzle_id']].answers.append(AnswerData(
                 id=row['id'], answer=row['answer'], position=row['position'],
-                no_meta=bool(row['no_meta']), created_by=row['created_by'],
+                feeds_nothing=bool(row['feeds_nothing']), created_by=row['created_by'],
                 created_at=created_at,
             ))
         by_answer = {a.id: a for p in puzzles for a in p.answers}
@@ -1217,9 +1249,9 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             for ans in puzzle.answers:
                 if ans.id > 0:
                     cursor.execute(
-                        "UPDATE puzzle_answers SET answer = %s, position = %s, no_meta = %s"
+                        "UPDATE puzzle_answers SET answer = %s, position = %s, feeds_nothing = %s"
                         " WHERE id = %s AND puzzle_id = %s",
-                        (ans.answer, ans.position, ans.no_meta, ans.id, puzzle.id),
+                        (ans.answer, ans.position, ans.feeds_nothing, ans.id, puzzle.id),
                     )
                 else:
                     created = ans.created_at
@@ -1229,9 +1261,9 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                         created = created.astimezone(datetime.timezone.utc).replace(tzinfo=None)
                     cursor.execute(
                         "INSERT INTO puzzle_answers"
-                        " (puzzle_id, answer, position, no_meta, created_by, created_at)"
+                        " (puzzle_id, answer, position, feeds_nothing, created_by, created_at)"
                         " VALUES (%s, %s, %s, %s, %s, %s)",
-                        (puzzle.id, ans.answer, ans.position, ans.no_meta,
+                        (puzzle.id, ans.answer, ans.position, ans.feeds_nothing,
                          ans.created_by, created),
                     )
                     ans.id = cursor.lastrowid

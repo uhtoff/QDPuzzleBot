@@ -50,6 +50,11 @@ class MediaRejected(Exception):
     """An upload failed validation. The message is safe to show a user."""
 
 
+class MediaTooLarge(MediaRejected):
+    """The upload is over the byte cap or the pixel ceiling. Routes answer
+    413 with the `too_large` slug, which the overlay's 1x fallback keys on."""
+
+
 class SavedMedia(TypedDict):
     """What a validated, stored image needs for its `media` row.
 
@@ -86,7 +91,7 @@ def validate_image_bytes(raw: bytes, *, enforce_size_limit: bool = True) -> str:
     """
     limit = max_upload_bytes()
     if enforce_size_limit and len(raw) > limit:
-        raise MediaRejected(f"Image too large (limit {limit} bytes).")
+        raise MediaTooLarge(f"Image too large (limit {limit} bytes).")
     content_type = sniff_image_type(raw[:16])
     if content_type is None or content_type not in ALLOWED_IMAGE_TYPES:
         raise MediaRejected(

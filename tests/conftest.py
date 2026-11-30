@@ -97,7 +97,7 @@ def live_hunt_id():
     """Return the id of a real hunts row for live-DB tests to FK against.
 
     The store-layer live tests (test_tag_edges, test_is_target_derivation,
-    test_get_unassigned) insert tag_group/puzzle rows whose hunt_id FKs
+    test_puzzle_answers_store) insert tag_group/puzzle rows whose hunt_id FKs
     hunts(id). Rather than depend on a fixed seeded hunt id, look one up at
     runtime; only if the hunts table is empty do we create a throwaway hunt so
     there is always a valid parent. The result is cached for the test session.
@@ -321,6 +321,25 @@ def stop_patches(patches):
     """Stop every patch in `patches` (the same list passed to start_patches)."""
     for p in patches:
         p.stop()
+
+
+def wire_answer_notifier(cog, emoji=":x:"):
+    """Give a make_cog() stub the real DiscordNotifier for answer presentation
+    (Notifier.answer_written), with the Discord-touching steps observable: the
+    channel moves are the cog's (_apply_solved_move / _apply_unsolved_move,
+    AsyncMocks), the pins are the returned notifier's refresh_info (an
+    AsyncMock) and the bot emoji is `emoji`. Returns the notifier."""
+    from bot.core.notifier import DiscordNotifier
+
+    bot = MagicMock()
+    bot.get_cog.return_value = cog
+    notifier = DiscordNotifier(bot)
+    notifier._emoji = lambda guild: emoji
+    notifier.refresh_info = AsyncMock()
+    cog._apply_solved_move = AsyncMock()
+    cog._apply_unsolved_move = AsyncMock()
+    cog.service.notifier = notifier
+    return notifier
 
 
 def make_cog(puzzle=None, hunt=None):

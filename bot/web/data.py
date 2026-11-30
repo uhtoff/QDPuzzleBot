@@ -15,9 +15,11 @@ from types import SimpleNamespace
 from mysql.connector import pooling
 from mysql.connector.errors import PoolError
 
+from bot.core import placements as pl
 from bot.core import voice_presence
 from bot.core.voice import voice_url
 from bot.core.activity_sparkline import squash
+from bot.core.matching import classify_meta
 from bot.core.sheet_location import (
     additional_sheet_location, hunt_sheet_location, puzzle_location, spreadsheet_for)
 
@@ -422,36 +424,27 @@ async def find_puzzle_by_id(puzzle_id):
     return await _with_parent_and_hunt(match)
 
 
-def _eligible_group_ids(puz):
-    """Group ids the puzzle dict feeds whose group has a target puzzle."""
-    return {r["id"] for r in puz["rounds"]
-            if "feeds" in r["edges"] and (r.get("target_puzzle_id") or 0) > 0}
+def _eligible_group_ids(puz, group_info=None):
+    """Group ids the puzzle dict can place an answer on
+    (`bot.core.placements.eligible_group_ids`). A group's target comes from the
+    round entry, else `group_info` when given."""
+    info = group_info or {}
+    return set(pl.eligible_group_ids(
+        (r["id"], r["edges"],
+         r.get("target_puzzle_id") or info.get(r["id"], {}).get("target_puzzle_id") or 0)
+        for r in puz["rounds"]
+    ))
 
 
 def _is_unassigned_payload(puz, group_info):
-    """Payload-level mirror of `bot.core.placements.is_unassigned_puzzle`.
-
-    It works on the dashboard's puzzle dicts, not PuzzleData, so it cannot call
-    placements.py; keep the two in step.
-    A group's target comes from the round entry, else `group_info`.
-    """
-    if puz["is_meta"] or puz.get("parent_puzzle_id"):
-        return False
-    eligible = {
-        r["id"] for r in puz["rounds"]
-        if "feeds" in r["edges"]
-        and (r.get("target_puzzle_id")
-             or group_info.get(r["id"], {}).get("target_puzzle_id") or 0) > 0
-    }
-    answers = puz.get("answers") or []
-    if not answers:
-        if puz.get("expected_answers", 1) == 0:
-            return False
-        return not eligible and not puz.get("no_meta", False)
-    return any(
-        not a.get("no_meta", False)
-        and not any(g in eligible for g in a.get("placements", []))
-        for a in answers
+    """`bot.core.placements.is_unassigned` on the dashboard's puzzle dicts."""
+    return pl.is_unassigned(
+        excluded=bool(puz["is_meta"] or puz.get("parent_puzzle_id")),
+        answers=[(a.get("placements", []), a.get("feeds_nothing", False))
+                 for a in puz.get("answers") or []],
+        expected_answers=puz.get("expected_answers", 1),
+        feeds_nothing=puz.get("feeds_nothing", False),
+        eligible=_eligible_group_ids(puz, group_info),
     )
 
 
@@ -469,7 +462,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "EXISTS(SELECT 1 FROM tag_group mt WHERE mt.target_puzzle_id = puzzles.id) AS is_target, "
         "puzzles.status, puzzles.solved, puzzles.on_solved_sheet, puzzles.solution, "
         "puzzles.priority, puzzles.puzzle_type, puzzles.notes, "
-        "puzzles.expected_answers, puzzles.expected_answers_confirmed, puzzles.no_meta, "
+        "puzzles.expected_answers, puzzles.expected_answers_confirmed, puzzles.feeds_nothing, "
         "puzzles.start_time, puzzles.solve_time, puzzles.solved_by, puzzles.voice_channel_id, "
         "tag_group.id AS tag_group_id, tag_group.name AS tag_group_name, "
         "tag_group.target_puzzle_id AS tag_group_target_puzzle_id, tag_group.group_code AS tag_group_group_code, "
@@ -509,7 +502,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                     on_solved_sheet=bool(row["on_solved_sheet"]),
                     google_page_id=row["google_page_id"])).url,
                 "is_meta": bool(row["is_target"]),
-                "no_meta": bool(row.get("no_meta", 0)),
+                "feeds_nothing": bool(row.get("feeds_nothing", 0)),
                 "status": row["status"],
                 "solved": bool(row["solved"]),
                 "on_solved_sheet": bool(row["on_solved_sheet"]),
@@ -575,13 +568,22 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
 
     mini_rows = await fetch_all(
         "SELECT id, name, solved, solution, channel_id, parent_puzzle_id, "
-        "(SELECT GROUP_CONCAT(pi.media_id) FROM puzzle_images pi "
-        " WHERE pi.puzzle_id = puzzles.id) AS image_media_ids, "
         "expected_answers, expected_answers_confirmed "
         "FROM puzzles WHERE hunt_id = %s AND parent_puzzle_id IS NOT NULL "
         "ORDER BY id ASC",
         (hunt_id,),
     )
+    # The minis' own image ids, as rows grouped here: GROUP_CONCAT truncates
+    # at group_concat_max_len (1,024 bytes by default, about 170 ids).
+    mini_image_ids: dict[int, list[int]] = {}
+    for r in await fetch_all(
+        "SELECT pi.puzzle_id, pi.media_id FROM puzzle_images pi "
+        "JOIN puzzles p ON p.id = pi.puzzle_id "
+        "WHERE p.hunt_id = %s AND p.parent_puzzle_id IS NOT NULL "
+        "ORDER BY pi.puzzle_id, pi.media_id",
+        (hunt_id,),
+    ):
+        mini_image_ids.setdefault(int(r["puzzle_id"]), []).append(int(r["media_id"]))
     minis_by_id = {}
     for m in mini_rows:
         parent = puzzles.get(m["parent_puzzle_id"])
@@ -592,20 +594,20 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                 "solved": bool(m["solved"]),
                 "solution": m["solution"],
                 "answers": [],
-                "no_meta": False,
+                "feeds_nothing": False,
                 "expected_answers": m.get("expected_answers", 1),
                 "expected_answers_confirmed": bool(m.get("expected_answers_confirmed", 1)),
                 "channel_id": str(m["channel_id"]) if m["channel_id"] else None,
                 # A mini isn't on the board, so its own images reach it only
                 # here: the board checks an image-only link against them.
-                "image_media_ids": _id_list(m.get("image_media_ids")),
+                "image_media_ids": mini_image_ids.get(m["id"], []),
             }
             parent["mini_puzzles"].append(mini)
             minis_by_id[m["id"]] = mini
 
     # Every answer of the hunt, in position order, for top-level puzzles and minis.
     answer_rows = await fetch_all(
-        "SELECT a.id, a.puzzle_id, a.answer, a.position, a.no_meta "
+        "SELECT a.id, a.puzzle_id, a.answer, a.position, a.feeds_nothing "
         "FROM puzzle_answers a JOIN puzzles p ON p.id = a.puzzle_id "
         "WHERE p.hunt_id = %s ORDER BY a.puzzle_id, a.position, a.id",
         (hunt_id,),
@@ -628,7 +630,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
             eligible = _eligible_group_ids(top) if top is not None else set()
             owner["answers"].append({
                 "id": a["id"], "answer": a["answer"], "position": a["position"],
-                "no_meta": bool(a.get("no_meta")) if top is not None else False,
+                "feeds_nothing": bool(a.get("feeds_nothing")) if top is not None else False,
                 "placements": [g for g in stored_placements.get(a["id"], [])
                                if g in eligible],
             })
@@ -710,16 +712,9 @@ async def get_hunt_sheets(hunt):
 def derive_meta_kind(puzzles):
     """Annotate each puzzle dict in-place with ``meta_kind`` — the single label
     shown for a target puzzle, derived (not stored on the puzzle) from the feeder
-    edges of the group(s) it is the target of.
-
-    Precedence (highest first) — a target gets exactly one label:
-      - ``runaround``: the group's stored type is Runaround (a specialised meta;
-        it keeps feeds edges, so it is not edge-distinguishable — read the type).
-      - ``metameta``: a meta all of whose feeds-edge feeders are themselves metas.
-      - ``meta``: any feeds-edge feeder (an informs edge alongside feeds stays a meta).
-      - ``capstone``: only informs-edge feeders, no feeds.
-    A target with no qualifying feeders falls back to its stored group type
-    (Capstone -> capstone), else meta. Non-targets get ``None``.
+    edges of the group(s) it is the target of, by ``bot.core.matching.classify_meta``
+    (the one rule; see its docstring). The target's own edge on its group is
+    not a feeder edge (``is_target_of`` rounds are skipped). Non-targets get ``None``.
 
     Mutates and returns ``puzzles`` (a list of the dicts built by get_hunt_puzzles).
     """
@@ -738,20 +733,13 @@ def derive_meta_kind(puzzles):
         target_groups = [r for r in p["rounds"] if r["is_target_of"]]
         group_types = {r.get("group_type") for r in target_groups}
         feeders = [fe for r in target_groups for fe in group_feeders.get(r["id"], [])]
-        feeds_pids = [pid for pid, edge in feeders if edge == "feeds"]
+        feeds_are_targets = [bool(is_meta_by_id.get(pid)) for pid, edge in feeders if edge == "feeds"]
         has_informs = any(edge == "informs" for _, edge in feeders)
-        if "Runaround" in group_types:
-            p["meta_kind"] = "runaround"
-        elif feeds_pids and all(is_meta_by_id.get(pid) for pid in feeds_pids):
-            p["meta_kind"] = "metameta"
-        elif feeds_pids:
-            p["meta_kind"] = "meta"
-        elif has_informs:
-            p["meta_kind"] = "capstone"
-        elif "Capstone" in group_types:
-            p["meta_kind"] = "capstone"
-        else:
-            p["meta_kind"] = "meta"
+        # A puzzle that is the target of several groups: Runaround wins, and
+        # Capstone is the stored-type fallback if any of them is one.
+        gtype = ("Runaround" if "Runaround" in group_types
+                 else "Capstone" if "Capstone" in group_types else None)
+        p["meta_kind"] = classify_meta(gtype, feeds_are_targets, has_informs)
     return puzzles
 
 
@@ -795,12 +783,24 @@ async def get_all_tag_groups(hunt_id):
             "type": r["type"], "target_puzzle_id": r["target_puzzle_id"],
             "own_category": has_own_category(
                 r["target_puzzle_id"], r.get("category_id"), r.get("target_channel_id")),
+            "has_category": has_category(r.get("category_id"), r.get("target_channel_id")),
             "expected_feeding_answers": r.get("expected_feeding_answers"),
             "expected_feeding_answers_confirmed": bool(
                 r.get("expected_feeding_answers_confirmed", True)),
         }
         for r in rows
     ]
+
+
+def has_category(category_id, target_channel_id):
+    """Whether a group's home is a Discord category, with or without a target.
+
+    The home (tag_group.category_id) is a category unless it is unset or is
+    the target puzzle's channel (a meta made in place; see TagGroupData). The
+    delete dialog uses this to say whether a category goes too. DB-only."""
+    if not category_id:
+        return False
+    return int(category_id) != int(target_channel_id or 0)
 
 
 def has_own_category(target_puzzle_id, category_id, target_channel_id):
@@ -874,6 +874,7 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
                 "group_type": group_info.get(tag_group_id, {}).get("type"),
                 "target_puzzle_id": group_info.get(tag_group_id, {}).get("target_puzzle_id") or 0,
                 "own_category": bool(group_info.get(tag_group_id, {}).get("own_category")),
+                "has_category": bool(group_info.get(tag_group_id, {}).get("has_category")),
                 "expected_feeding_answers": group_info.get(
                     tag_group_id, {}).get("expected_feeding_answers"),
                 "expected_feeding_answers_confirmed": bool(group_info.get(
@@ -905,8 +906,8 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         # belong here. A puzzle with both an excluded and an unassigned answer
         # appears in both buckets.
         if not puz["is_meta"] and not puz.get("parent_puzzle_id") and (
-                puz.get("no_meta")
-                or any(a.get("no_meta") for a in puz.get("answers") or [])):
+                puz.get("feeds_nothing")
+                or any(a.get("feeds_nothing") for a in puz.get("answers") or [])):
             grp = ensure(-1, "Feeds Nothing", None, bucket="feeds_nothing")
             grp["puzzles"].append(puz)
             grp["num_feeders"] += 1
@@ -1155,13 +1156,6 @@ async def get_attachment_with_channel(attachment_id):
 
 # --- Google account links & Drive shares --------------------------------------
 
-def _id_list(concatenated) -> list[int]:
-    """A GROUP_CONCAT of ids ("71,72", bytes on some drivers, NULL) as ints."""
-    if isinstance(concatenated, (bytes, bytearray)):
-        concatenated = concatenated.decode()
-    return [int(part) for part in (concatenated or "").split(",") if part]
-
-
 async def get_user_google_link(discord_user_id: int):
     """One user's linked Google account ({google_email, linked_at}), or None."""
     row = await fetch_one(
@@ -1209,6 +1203,18 @@ async def upsert_user_google_link(discord_user_id: int, google_sub: str, google_
         "linked_at = VALUES(linked_at)",
         (int(discord_user_id), google_sub, google_email.strip().lower(), now),
     )
+
+
+async def has_active_drive_shares(discord_user_id: int) -> bool:
+    """Whether a Drive share record remains for *discord_user_id* on an active
+    hunt. With no link left, that is a revoke that failed at unlink; unlinking
+    again retries it (google_auth.unlink_google)."""
+    row = await fetch_one(
+        "SELECT 1 AS pending FROM drive_user_shares s JOIN hunts h ON h.id = s.hunt_id "
+        "WHERE s.discord_user_id = %s AND h.archived = 0 LIMIT 1",
+        (int(discord_user_id),),
+    )
+    return row is not None
 
 
 async def unlink_user_google_link(discord_user_id: int):

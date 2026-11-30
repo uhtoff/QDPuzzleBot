@@ -49,8 +49,10 @@ def _row(**kw):
 class _Dispatcher:
     """Answers each of get_hunt_puzzles' six queries by matching its SQL."""
 
-    def __init__(self, main=(), sheets=(), minis=(), rollups=(), slots=(), answers=(), placements=()):
+    def __init__(self, main=(), sheets=(), minis=(), rollups=(), slots=(), answers=(), placements=(),
+                 images=()):
         self.main, self.sheets, self.minis, self.rollups = main, sheets, minis, rollups
+        self.images = images
         self.slots = slots
         self.answers = answers
         self.placements = placements
@@ -58,6 +60,8 @@ class _Dispatcher:
 
     async def __call__(self, sql, params=()):
         self.queries.append(sql)
+        if sql.startswith("SELECT pi.puzzle_id, pi.media_id"):
+            return list(self.images)
         if "FROM puzzle_activity_slots" in sql:
             return list(self.slots)
         if "FROM answer_placements" in sql:
@@ -119,17 +123,36 @@ async def test_minis_attach_to_their_parent_and_are_not_top_level():
 async def test_a_mini_carries_the_ids_of_its_own_images():
     """The board checks an image-only link (the form a mini's links take)
     against these; without them a mini's own image reads as deleted."""
+    # Rows, not a GROUP_CONCAT column (which truncates at 1,024 bytes): each
+    # row lands on its own mini, interleaved rows included.
     out, _ = await _run(
         main=[_row(id=1, name="Minimeta")],
         minis=[{"id": 2, "name": "Mini one", "solved": 0, "solution": None,
-                "channel_id": 901, "parent_puzzle_id": 1, "image_media_ids": "71,72"},
+                "channel_id": 901, "parent_puzzle_id": 1},
                {"id": 3, "name": "Mini two", "solved": 0, "solution": None,
-                "channel_id": 902, "parent_puzzle_id": 1, "image_media_ids": None},
+                "channel_id": 902, "parent_puzzle_id": 1},
                {"id": 4, "name": "Mini three", "solved": 0, "solution": None,
-                "channel_id": 903, "parent_puzzle_id": 1, "image_media_ids": b"73"}],
+                "channel_id": 903, "parent_puzzle_id": 1}],
+        images=[{"puzzle_id": 2, "media_id": 71}, {"puzzle_id": 4, "media_id": 73},
+                {"puzzle_id": 2, "media_id": 72}],
     )
 
     assert [m["image_media_ids"] for m in out[0]["mini_puzzles"]] == [[71, 72], [], [73]]
+
+
+@pytest.mark.asyncio
+async def test_a_mini_with_many_images_carries_every_id():
+    """About 170 ids overflow GROUP_CONCAT's default 1,024 bytes and were cut
+    off silently; the ids are fetched as rows, so all of them arrive."""
+    ids = list(range(100000, 100400))
+    out, fake = await _run(
+        main=[_row(id=1, name="Minimeta")],
+        minis=[{"id": 2, "name": "Mini", "solved": 0, "solution": None,
+                "channel_id": 901, "parent_puzzle_id": 1}],
+        images=[{"puzzle_id": 2, "media_id": i} for i in ids],
+    )
+    assert out[0]["mini_puzzles"][0]["image_media_ids"] == ids
+    assert not any("GROUP_CONCAT" in q for q in fake.queries)
 
 
 @pytest.mark.asyncio
@@ -198,8 +221,12 @@ async def test_the_queries_issued_carry_the_filters_the_payload_depends_on():
     assert "parent_puzzle_id IS NOT NULL" in joined
     # Puzzle-keyed rollups only: group badges come from get_rollups_by_tag_group.
     assert "target_puzzle_id IS NOT NULL" in joined
-    # Seven: main, additional sheets, minis, answers, placements, rollups, activity slots.
-    assert len(fake.queries) == 7, fake.queries
+    # The minis' image ids are scoped to this hunt's minis.
+    image_sql = next(q for q in fake.queries if q.startswith("SELECT pi.puzzle_id, pi.media_id"))
+    assert "p.hunt_id = %s" in image_sql and "p.parent_puzzle_id IS NOT NULL" in image_sql
+    # Eight: main, additional sheets, minis, the minis' images (rows, replacing a
+    # truncating GROUP_CONCAT column), answers, placements, rollups, activity slots.
+    assert len(fake.queries) == 8, fake.queries
 
 
 # --- server-built sheet URLs (files mode task 3) ----------------------------
@@ -315,11 +342,11 @@ async def test_payload_answers_carry_effective_placements():
     """Placements reach the payload only through a feeds edge to a group that has
     a target. Answer 11 is placed on three groups: 5 (feeds, targeted -> kept),
     6 (informs only -> dropped), 7 (feeds but targetless -> dropped). Answer 12
-    shows no_meta passes through and a minis answer never carries placements."""
+    shows feeds_nothing passes through and a minis answer never carries placements."""
     out, _ = await _run(
         main=[
             _row(id=1, tag_group_id=5, tag_group_name="A", tag_edge_type="feeds",
-                 tag_group_target_puzzle_id=90, no_meta=1),
+                 tag_group_target_puzzle_id=90, feeds_nothing=1),
             _row(id=1, tag_group_id=6, tag_group_name="B", tag_edge_type="informs",
                  tag_group_target_puzzle_id=91),
             _row(id=1, tag_group_id=7, tag_group_name="C", tag_edge_type="feeds",
@@ -328,9 +355,9 @@ async def test_payload_answers_carry_effective_placements():
         minis=[{"id": 2, "name": "Mini", "solved": 0, "solution": None,
                 "channel_id": 901, "parent_puzzle_id": 1}],
         answers=[
-            {"id": 11, "puzzle_id": 1, "answer": "AAA", "position": 0, "no_meta": 0},
-            {"id": 12, "puzzle_id": 1, "answer": "BBB", "position": 1, "no_meta": 1},
-            {"id": 13, "puzzle_id": 2, "answer": "CCC", "position": 0, "no_meta": 0},
+            {"id": 11, "puzzle_id": 1, "answer": "AAA", "position": 0, "feeds_nothing": 0},
+            {"id": 12, "puzzle_id": 1, "answer": "BBB", "position": 1, "feeds_nothing": 1},
+            {"id": 13, "puzzle_id": 2, "answer": "CCC", "position": 0, "feeds_nothing": 0},
         ],
         placements=[{"answer_id": 11, "tag_group_id": 5},
                     {"answer_id": 11, "tag_group_id": 6},
@@ -339,11 +366,11 @@ async def test_payload_answers_carry_effective_placements():
     )
 
     puz = out[0]
-    assert puz["no_meta"] is True
+    assert puz["feeds_nothing"] is True
     by_id = {a["id"]: a for a in puz["answers"]}
     assert by_id[11]["placements"] == [5]
-    assert by_id[11]["no_meta"] is False
-    assert by_id[12]["no_meta"] is True and by_id[12]["placements"] == []
+    assert by_id[11]["feeds_nothing"] is False
+    assert by_id[12]["feeds_nothing"] is True and by_id[12]["placements"] == []
     mini_ans = puz["mini_puzzles"][0]["answers"][0]
-    assert mini_ans["placements"] == [] and mini_ans["no_meta"] is False
-    assert puz["mini_puzzles"][0]["no_meta"] is False
+    assert mini_ans["placements"] == [] and mini_ans["feeds_nothing"] is False
+    assert puz["mini_puzzles"][0]["feeds_nothing"] is False

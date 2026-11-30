@@ -5,16 +5,19 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   feedsNothingRequest, placeAnswerRequest, retagRequest, useSetExpectedFeedingAnswers,
 } from "../api";
-import { PendingQueue } from "../lib/pendingQueue";
+import { PendingQueue, refetchFresh, watchFreshData } from "../lib/pendingQueue";
 import {
   allMatchRows, applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOverfill, listedMetas, opFor, overfillPrompt, panelPuzzles, reconcileSelection, tapResult,
+  isOverfill, listedMetas, opFor, overfillPrompt, panelPuzzles, reconcileSelection, retagParams,
+  tapResult,
   type MatchRow, type OpTarget, type PendingOp, type RowFilter, type Selection, type Tap,
 } from "../lib/matching";
 import type { BoardGroup, HuntDetail } from "../types";
 import { notifyError } from "../util";
 import { AddToGroupPicker } from "./AddToGroupPicker";
 import { ConfirmModal } from "./ConfirmModal";
+import { rowActivate } from "../lib/rowActivate";
+import { UndoToasts } from "../lib/undoToasts";
 
 type SortCol = "puzzle" | "answer" | "len";
 
@@ -44,9 +47,7 @@ function send(op: PendingOp): Promise<{ sheet_warning?: string }> {
     case "feedsNothing":
       return feedsNothingRequest({ puzzleId: op.puzzleId, answerId: op.answerId, on: op.on });
     case "retag":
-      return retagRequest({
-        puzzleId: op.puzzleId, metaCode: op.groupCode, mode: op.mode, ...(op.mode === "add" ? { edge: "feeds" as const } : {}),
-      });
+      return retagRequest(retagParams(op));
   }
 }
 
@@ -70,18 +71,31 @@ const rowBg = (kind: "sel" | "target" | null) =>
  *  sees two at once") or lose the optimistic overlay. The panel subscribes while mounted. */
 const queues = new Map<string, { queue: PendingQueue; listeners: Set<(ops: PendingOp[]) => void> }>();
 
+/** Undo toasts outlive the panel (like the queue), so they are kept per hunt. */
+const undoRegistries = new Map<string, UndoToasts>();
+function undoToastsFor(uid: string): UndoToasts {
+  let r = undoRegistries.get(uid);
+  if (!r) {
+    r = new UndoToasts();
+    undoRegistries.set(uid, r);
+  }
+  return r;
+}
+
 function queueFor(uid: string, qc: QueryClient) {
   let entry = queues.get(uid);
   if (!entry) {
     const listeners = new Set<(ops: PendingOp[]) => void>();
     const queue = new PendingQueue({
       send,
-      refetch: () => qc.refetchQueries({ queryKey: ["hunt", uid] }).then(() => undefined),
+      refetch: () => refetchFresh(qc, ["hunt", uid]),
       onChange: (ops) => listeners.forEach((l) => l(ops)),
       onError: (op, message) =>
         notifications.show({ color: "red", message: `Couldn't ${describeOp(op)}: ${message}` }),
       onWarning: (message) => notifications.show({ color: "yellow", message, autoClose: 8000 }),
     });
+    // A change whose reload failed keeps its overlay until fresh data does land (the poll).
+    watchFreshData(qc, ["hunt", uid], () => queue.dataRefreshed());
     entry = { queue, listeners };
     queues.set(uid, entry);
   }
@@ -128,6 +142,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const undoToasts = undoToastsFor(uid);
   const longPressed = useRef(false);
 
   const serverPuzzles = useMemo(() => panelPuzzles(board), [board]);
@@ -177,6 +192,9 @@ function MatchingPanelInner({ detail, uid, layout }: {
       puzzle.solved && puzzle.answers.length >= puzzle.expected_answers;
     const id = `matching-undo-${Date.now()}-${Math.random()}`;
     let undone = false;
+    // An older toast for this answer would undo to a state before this move.
+    const subject = { puzzleId: row.puzzleId, answerId: row.answerId };
+    undoToasts.supersede(subject).forEach((old) => notifications.hide(old));
     const label = shorten(labelOf(row), 40);
     const text = `${label} → ${targetName}`;
     const message: ReactNode = inverse ? (
@@ -189,6 +207,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
           onClick={() => {
             if (undone) return;
             undone = true;
+            undoToasts.remove(id);
             inverse.forEach((o) => queue.enqueue(o));
             notifications.hide(id);
             // Undo puts the answer back, but a channel the move relocated is
@@ -205,7 +224,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
         </Button>
       </Group>
     ) : text;
-    notifications.show({ id, message, autoClose: 6000 });
+    if (inverse) undoToasts.add(id, subject, () => { undone = true; });
+    notifications.show({ id, message, autoClose: 6000, onClose: () => undoToasts.remove(id) });
   }
 
   /** Enqueue a tap's ops, asking first when it over-fills a meta. */
@@ -307,6 +327,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
         data-testid={`row-${r.key}`}
         style={{ cursor: "pointer", background: rowBg(isSel ? "sel" : sel.kind === "fill" ? "target" : null) }}
         onClick={() => tapRow(r)}
+        {...rowActivate(() => tapRow(r))}
+        aria-pressed={isSel}
         onContextMenu={(e) => { e.preventDefault(); setMenuFor(r.key); }}
         onTouchStart={() => startPress(r.key)}
         onTouchMove={cancelPress}
@@ -379,7 +401,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
           <Table.Tbody>
             {answers.map(renderRow)}
             {unsolved.length > 0 && (
-              <Table.Tr style={{ cursor: "pointer" }} onClick={() => setUnsolvedOpen((o) => !o)}>
+              <Table.Tr style={{ cursor: "pointer" }} onClick={() => setUnsolvedOpen((o) => !o)}
+                        {...rowActivate(() => setUnsolvedOpen((o) => !o))} aria-expanded={unsolvedOpen}>
                 <Table.Td colSpan={4}>
                   <Text size="xs" c="dimmed">{`${unsolvedOpen ? "▾" : "▸"} Unsolved puzzles (${unsolved.length})`}</Text>
                 </Table.Td>
@@ -422,6 +445,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
                   key={g.tag_group_id}
                   style={{ cursor: "pointer", background: rowBg(metaTone(g)) }}
                   onClick={() => tapMeta(g)}
+                  {...rowActivate(() => tapMeta(g))}
                 >
                   <Table.Td style={{ whiteSpace: "normal" }}>
                     <Text size="sm" c={solved ? "dimmed" : undefined}>
@@ -464,7 +488,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
                 </Table.Tr>
               );
             })}
-            <Table.Tr style={{ cursor: "pointer", background: targeting ? rowBg("target") : undefined }} onClick={() => tapSpecial({ kind: "feedsNothing" })}>
+            <Table.Tr style={{ cursor: "pointer", background: targeting ? rowBg("target") : undefined }} onClick={() => tapSpecial({ kind: "feedsNothing" })}
+                      {...rowActivate(() => tapSpecial({ kind: "feedsNothing" }))}>
               <Table.Td style={{ whiteSpace: "normal" }}><Text size="sm" fs="italic">Feeds nothing</Text></Table.Td>
               <Table.Td ta="right">
                 <UnstyledButton
@@ -482,7 +507,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
               <Table.Td /><Table.Td />
             </Table.Tr>
             {selectedRow && selectedRow.state !== "unassigned" && (
-              <Table.Tr style={{ cursor: "pointer", background: rowBg("target") }} onClick={() => tapSpecial({ kind: "unassign" })}>
+              <Table.Tr style={{ cursor: "pointer", background: rowBg("target") }} onClick={() => tapSpecial({ kind: "unassign" })}
+                        {...rowActivate(() => tapSpecial({ kind: "unassign" }))}>
                 <Table.Td colSpan={4}><Text size="sm" fs="italic">Back to unassigned</Text></Table.Td>
               </Table.Tr>
             )}

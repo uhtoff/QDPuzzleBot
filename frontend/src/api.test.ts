@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { friendlyError } from "./api";
+import { deleteRoundBody, friendlyError } from "./api";
 
 describe("friendlyError sheet-mode slugs", () => {
   it("explains each sheet-mode refusal in plain English", () => {
@@ -38,9 +38,17 @@ describe("friendlyError voice slugs", () => {
 
 describe("friendlyError placement slugs", () => {
   it("has copy for the placement slugs", () => {
-    for (const slug of ["no_target", "not_placed", "mini", "cannot_on_meta"]) {
+    for (const slug of ["no_target", "not_placed", "mini_answer", "cannot_on_meta"]) {
       expect(friendlyError({ error: slug }, 400)).not.toBe(slug);
     }
+  });
+  it("gives a placement refused for a mini its own text, not the voice one", () => {
+    expect(friendlyError({ error: "mini_answer" }, 400)).toBe(
+      "A mini-puzzle's answers feed its minimeta.",
+    );
+    expect(friendlyError({ error: "mini" }, 409)).toBe(
+      "Minis share their minimeta's voice channel.",
+    );
   });
 });
 
@@ -50,8 +58,14 @@ describe("friendlyError answers slugs", () => {
       "This puzzle is expecting 3 answers and this would only be the 2nd.",
     );
   });
+  it("names the limit for answer_too_long", () => {
+    expect(friendlyError({ error: "answer_too_long", max: 250 }, 400)).toBe(
+      "That answer is too long — an answer can be at most 250 characters.",
+    );
+  });
   it("has copy for the other answer slugs", () => {
-    for (const slug of ["bad_count", "bad_answer", "answer_not_found", "change_needs_one"]) {
+    for (const slug of ["bad_count", "bad_answer", "answer_not_found", "change_needs_one",
+                        "answer_too_long"]) {
       expect(friendlyError({ error: slug }, 400)).not.toBe(slug);
     }
   });
@@ -61,5 +75,15 @@ describe("friendlyError make-target slugs", () => {
   it("explains a target that changed while the user was choosing", () => {
     expect(friendlyError({ error: "target_changed" }, 409)).toBe(
       "This group's target changed while you were choosing — nothing was changed. Refresh and try again.");
+  });
+});
+
+describe("deleteRoundBody", () => {
+  it("sends the target the dialog showed, and null for none", () => {
+    expect(deleteRoundBody({ target_puzzle_id: 42 }, true)).toEqual(
+      { keep_puzzles: true, expected_target_id: 42 });
+    expect(deleteRoundBody({ target_puzzle_id: 0 }, false)).toEqual(
+      { keep_puzzles: false, expected_target_id: null });
+    expect(deleteRoundBody({ target_puzzle_id: null }, true).expected_target_id).toBeNull();
   });
 });

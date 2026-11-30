@@ -1,4 +1,4 @@
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field as dc_field, fields
 from dataclasses_json import dataclass_json
 import datetime
 import logging
@@ -132,3 +132,70 @@ def resolve_group(raw, groups) -> GroupMatch:
 
     return GroupMatch(None, [], "none")
 
+
+
+@dataclass
+class GroupSplit:
+    """Outcome of splitting `meta_code [answer]` words into a group and an answer.
+
+    status:
+      "match"     — one group; ``group`` and ``answer`` (possibly "") are set.
+      "ambiguous" — split at different points, the words name several groups;
+                    ``candidates`` lists them.
+      "ambiguous_whole" — only the whole text matches, and it matches several
+                    groups (``candidates``): a plain ambiguous reference.
+      "quoted"    — the first word holds whitespace, so it was quoted: the caller
+                    resolves it whole and keeps the answer as given.
+      "none"      — no prefix of the words names a group; the caller falls back
+                    to the first word as the group.
+    """
+    status: str
+    group: Optional["TagGroupData"] = None
+    answer: str = ""
+    candidates: List["TagGroupData"] = dc_field(default_factory=list)
+
+
+def split_group_and_answer(text_words, groups) -> GroupSplit:
+    """Where the group reference ends and the answer begins in ``text_words``
+    (``[meta_code, *answer words]``, as the command parsed them).
+
+    Every prefix of the words is a candidate group text, the remaining words
+    its answer. Exact tier first: a prefix equal to a group's code or name.
+    Only if none hits, the substring tier: a prefix inside a group's NAME (a
+    prefix inside several names offers each of them). Not resolve_group's
+    loose "name code id" haystack, where "AB12CD 2" would find a group with id
+    2x and swallow answer 2. A group hit by several prefixes keeps the longest,
+    so `Ocarina Temp GREY` leaves the answer GREY. One group matches; more is
+    ambiguous (``ambiguous_whole`` when every group matched only the whole text). Only metas (a 6-char ``group_code``) are eligible.
+    """
+    words = list(text_words)
+    if not words:
+        return GroupSplit("none")
+    if any(c.isspace() for c in words[0]):
+        return GroupSplit("quoted")
+    words = " ".join(words).split()
+    metas = [g for g in groups if isinstance(g.group_code, str) and len(g.group_code) == 6]
+
+    def exact(text):
+        return [g for g in metas
+                if g.group_code.upper() == text.upper() or g.name.lower() == text.lower()]
+
+    def within(text):
+        return [g for g in metas if text.lower() in g.name.lower()]
+
+    for hits_for in (exact, within):
+        best = {}                                  # id(group) -> (group, longest k)
+        for k in range(1, len(words) + 1):
+            for g in hits_for(" ".join(words[:k])):
+                best[id(g)] = (g, k)
+        if len(best) == 1:
+            group, k = next(iter(best.values()))
+            return GroupSplit("match", group, " ".join(words[k:]))
+        if best:
+            hit = {id(g) for g, _k in best.values()}
+            # Every candidate is the whole text: no split point is in doubt,
+            # so quoting would not help.
+            whole = all(k == len(words) for _g, k in best.values())
+            return GroupSplit("ambiguous_whole" if whole else "ambiguous",
+                              candidates=[g for g in metas if id(g) in hit])
+    return GroupSplit("none")

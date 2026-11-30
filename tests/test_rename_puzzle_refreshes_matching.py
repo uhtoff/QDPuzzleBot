@@ -1,4 +1,4 @@
-"""Renaming a puzzle must refresh the Unassigned Feeders sheet tab.
+"""Renaming a puzzle must refresh the Meta Matching sheet tab.
 
 The tab is a native Table reconciled only when something calls
 refresh_matching_tab, and rename_puzzle refreshed the metas the puzzle feeds but
@@ -35,7 +35,7 @@ async def _rename(svc, hunt, puzzle, name):
 
 
 @pytest.mark.asyncio
-async def test_renaming_a_puzzle_refreshes_the_unassigned_tab_for_its_hunt():
+async def test_renaming_a_puzzle_refreshes_the_matching_tab_for_its_hunt():
     svc = _svc()
     hunt = make_hunt()
     puzzle = make_puzzle(id=1, name="Old", tags=[], channel_id=None)
@@ -46,7 +46,7 @@ async def test_renaming_a_puzzle_refreshes_the_unassigned_tab_for_its_hunt():
 
 
 @pytest.mark.asyncio
-async def test_renaming_a_mini_does_not_refresh_the_unassigned_tab():
+async def test_renaming_a_mini_does_not_refresh_the_matching_tab():
     """Minis are never on the tab, so their rename has nothing to reconcile."""
     svc = _svc()
     hunt = make_hunt()

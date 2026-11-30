@@ -77,7 +77,7 @@ class PuzzleData:
     expected_answers: int = 1
     expected_answers_confirmed: bool = True
     # Puzzle-level "belongs to no meta" flag (migration 070).
-    no_meta: bool = False
+    feeds_nothing: bool = False
 
     @classmethod
     def import_dict(cls, puzzle_data: dict):
@@ -100,7 +100,7 @@ class PuzzleData:
                 if db_date is not None:
                     utc_date = db_date.replace(tzinfo=datetime.timezone.utc)
                     setattr(puz,attr,utc_date)
-            elif attr == "no_meta":
+            elif attr == "feeds_nothing":
                 setattr(puz, attr, bool(puzzle_data.get(attr)))
             elif attr in puzzle_data:
                 setattr(puz, attr, puzzle_data.get(attr))

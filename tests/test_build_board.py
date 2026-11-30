@@ -451,8 +451,30 @@ def test_has_own_category():
     assert has_own_category(88, 5000, None) is True        # target has no channel
 
 
-def _bb_ans(id, placements=(), no_meta=False):
-    return {"id": id, "answer": f"A{id}", "position": id, "no_meta": no_meta,
+def test_build_board_has_category_passes_through_per_group():
+    all_groups = [
+        {"id": 6, "name": "Cat", "group_code": "CA", "type": "Group",
+         "target_puzzle_id": 0, "has_category": True},
+        {"id": 7, "name": "InPlace", "group_code": "IP", "type": "Metapuzzle",
+         "target_puzzle_id": 89, "has_category": False},
+    ]
+    board = {g["tag_group_id"]: g for g in build_board(puzzles=[], all_groups=all_groups)}
+    assert board[6]["has_category"] is True
+    assert board[7]["has_category"] is False
+
+
+def test_has_category():
+    # Unlike has_own_category, a target-less group counts: the delete dialog
+    # needs to know whether a category goes with it.
+    from bot.web.data import has_category
+    assert has_category(5000, None) is True        # bare Group with its category
+    assert has_category(5000, 1234) is True        # meta with its own category
+    assert has_category(1234, 1234) is False       # home is the target's channel
+    assert has_category(None, None) is False       # no home
+
+
+def _bb_ans(id, placements=(), feeds_nothing=False):
+    return {"id": id, "answer": f"A{id}", "position": id, "feeds_nothing": feeds_nothing,
             "placements": list(placements)}
 
 
@@ -471,20 +493,20 @@ def test_build_board_unassigned_answer_level():
         p = make_puzzle_row(id=id, name=f"P{id}", rounds=list(rounds))
         p["answers"] = answers if answers is not None else []
         p["expected_answers"] = kw.pop("expected_answers", 1)
-        p["no_meta"] = kw.pop("no_meta", False)
+        p["feeds_nothing"] = kw.pop("feeds_nothing", False)
         return p
 
     partly = pz(1, [_bb_ans(1, [5]), _bb_ans(2)])                  # one unplaced -> in
     all_placed = pz(2, [_bb_ans(3, [5]), _bb_ans(4, [5])])         # out
-    all_excluded = pz(3, [_bb_ans(5, no_meta=True)], rounds=())    # out
-    no_meta_puz = pz(4, rounds=(), no_meta=True)                   # out
+    all_excluded = pz(3, [_bb_ans(5, feeds_nothing=True)], rounds=())    # out
+    feeds_nothing_puz = pz(4, rounds=(), feeds_nothing=True)                   # out
     completed = pz(5, rounds=(), expected_answers=0)               # out
     untagged = pz(6, rounds=())                                    # in
     only_informs = pz(7, [_bb_ans(6, [6])], rounds=(informs6,))    # placement ineffective -> in
     meta = pz(8, rounds=())
     meta["is_meta"] = True                                         # out
 
-    got = _bb_unassigned_ids([partly, all_placed, all_excluded, no_meta_puz,
+    got = _bb_unassigned_ids([partly, all_placed, all_excluded, feeds_nothing_puz,
                               completed, untagged, only_informs, meta])
     assert got == {1, 6, 7}
 
@@ -492,7 +514,7 @@ def test_build_board_unassigned_answer_level():
 class TestBuildBoardFeedsNothingBucket:
     def test_flagged_puzzle_lands_in_feeds_nothing_bucket_not_unassigned(self):
         flagged = make_puzzle_row(id=1, name="Flagged")
-        flagged["no_meta"] = True
+        flagged["feeds_nothing"] = True
         orphan = make_puzzle_row(id=2, name="Orphan")
         board = build_board([flagged, orphan])
         fn = next(g for g in board if g["tag_group_id"] == -1)
@@ -506,14 +528,14 @@ class TestBuildBoardFeedsNothingBucket:
 
     def test_flagged_solved_puzzle_counts_as_solved_feeder(self):
         flagged = make_puzzle_row(id=1, name="F", solved=True)
-        flagged["no_meta"] = True
+        flagged["feeds_nothing"] = True
         board = build_board([flagged])
         assert [g["tag_group_id"] for g in board] == [-1]
         assert (board[0]["num_feeders"], board[0]["num_solved_feeders"]) == (1, 1)
 
     def test_flagged_metapuzzle_does_not_land_there(self):
         meta = make_puzzle_row(id=1, name="Meta", is_meta=True)
-        meta["no_meta"] = True
+        meta["feeds_nothing"] = True
         assert all(g["tag_group_id"] != -1 for g in build_board([meta]))
 
     def test_bucket_absent_when_empty_and_every_group_has_bucket_key(self):
@@ -542,16 +564,16 @@ class TestBuildBoardFeedsNothingIsAnswerLevel:
         r = make_round_ref(id=5, name="R", group_code="GR")
         r["target_puzzle_id"] = 50
         p = make_puzzle_row(id=1, name="Two", rounds=[r])
-        p["answers"] = [_bb_ans(1, [5]), _bb_ans(2, no_meta=True)]
-        p["no_meta"] = False                     # cleared when answer 1 was placed
+        p["answers"] = [_bb_ans(1, [5]), _bb_ans(2, feeds_nothing=True)]
+        p["feeds_nothing"] = False                     # cleared when answer 1 was placed
         board = build_board([p])
         assert self._fn_ids(board) == [1]
         assert 1 in [x["id"] for g in board if g["tag_group_id"] == 5 for x in g["puzzles"]]
 
     def test_puzzle_with_excluded_and_unassigned_answers_is_in_both_buckets(self):
         p = make_puzzle_row(id=1, name="Split")
-        p["answers"] = [_bb_ans(1), _bb_ans(2, no_meta=True)]
-        p["no_meta"] = False
+        p["answers"] = [_bb_ans(1), _bb_ans(2, feeds_nothing=True)]
+        p["feeds_nothing"] = False
         board = build_board([p])
         assert self._fn_ids(board) == [1]
         assert [x["id"] for x in _unassigned(board)["puzzles"]] == [1]
@@ -559,7 +581,7 @@ class TestBuildBoardFeedsNothingIsAnswerLevel:
     def test_no_excluded_answers_and_no_flag_is_not_in_feeds_nothing(self):
         p = make_puzzle_row(id=1, name="Plain")
         p["answers"] = [_bb_ans(1), _bb_ans(2)]
-        p["no_meta"] = False
+        p["feeds_nothing"] = False
         assert self._fn_ids(build_board([p])) == []
 
 
@@ -582,8 +604,8 @@ def test_group_carries_expected_feeding_answers():
 
 def test_untagged_puzzle_with_its_only_answer_excluded_is_in_feeds_nothing():
     p = make_puzzle_row(id=8, name="P8")
-    p["answers"] = [_bb_ans(1, no_meta=True)]
-    p["no_meta"] = False
+    p["answers"] = [_bb_ans(1, feeds_nothing=True)]
+    p["feeds_nothing"] = False
     board = build_board([p])
     fn = next((g for g in board if g["tag_group_id"] == -1), None)
     assert fn is not None and [x["id"] for x in fn["puzzles"]] == [8]

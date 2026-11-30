@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { answerState, chipsFor, chipDropAction, answerTargetCodes, answerIsHome, greyedAnswerIds, isRealGroup } from "./placements";
 
-const ans = (id: number, placements: number[] = [], no_meta = false) => ({
+const ans = (id: number, placements: number[] = [], feeds_nothing = false) => ({
   id,
   answer: `A${id}`,
   position: id,
-  no_meta,
+  feeds_nothing,
   placements,
 });
 
@@ -16,7 +16,7 @@ describe("answerState", () => {
   it("assigned beats excluded", () => {
     expect(answerState(ans(1, [5], true))).toBe("assigned");
   });
-  it("is excluded when no_meta and unplaced", () => {
+  it("is excluded when feeds_nothing and unplaced", () => {
     expect(answerState(ans(1, [], true))).toBe("excluded");
   });
   it("is unassigned when neither", () => {

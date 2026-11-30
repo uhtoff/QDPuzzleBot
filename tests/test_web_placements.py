@@ -71,7 +71,7 @@ async def test_add_and_only_modes_call_place_answer(web):
         assert args.kwargs["only"] is only and "guild" in args.kwargs
     web.cog.service.unplace_answer.assert_not_awaited()
     assert web.audit.await_args.args[0] == "answer_placement"
-    web.cog.service.refresh_matching_tab_safe.assert_called()
+    web.cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -90,6 +90,9 @@ async def test_clear_unplaces_each_effective_placement_only(web):
     assert (status, body) == (200, {"ok": True})
     ids = [c.args[1].id for c in web.cog.service.unplace_answer.await_args_list]
     assert ids == [1, 2]
+    # Unassigned at the end: no step may drop a tag (A2, review 2026-11-29).
+    assert all(c.kwargs.get("untag_unused") is False
+               for c in web.cog.service.unplace_answer.await_args_list)
 
 
 @pytest.mark.asyncio
@@ -138,7 +141,7 @@ async def test_bad_group_code(web):
 async def test_service_errors_map_to_slugs(web):
     cases = [
         (web.cog.service.place_answer, ValueError("no target"), 400, "no_target"),
-        (web.cog.service.place_answer, ValueError("mini"), 400, "mini"),
+        (web.cog.service.place_answer, ValueError("mini"), 400, "mini_answer"),
         (web.cog.service.place_answer, LookupError("5"), 404, "answer_not_found"),
         (web.cog.service.unplace_answer, ValueError("not placed"), 400, "not_placed"),
         (web.cog.service.unplace_answer, LookupError("5"), 404, "answer_not_found"),

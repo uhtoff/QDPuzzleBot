@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { onAuthLost } from "./queryClient";
-import type { CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkKind, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
+import type { BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkKind, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
 import type { SiteInfo } from "./lib/siteInfo";
 import { cutShortPrompt } from "./lib/answers";
 
@@ -77,7 +77,7 @@ async function apiUpload<T>(path: string, form: FormData): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string; have?: number; expected?: number; answer?: string }, status: number): string {
+export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string; have?: number; expected?: number; answer?: string; max?: number }, status: number): string {
   switch (d.error) {
     case "archived":
       return "This hunt is archived (read-only).";
@@ -202,6 +202,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "You aren't a member of this server.";
     case "missing_role_name":
       return "Enter a team role name.";
+    case "too_large":
+      return d.message || "That image is too large.";
     case "google_oauth_not_configured":
       return "Google account linking is not configured on this server.";
     case "answers_short":
@@ -212,13 +214,17 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "The number of answers must be between 1 and 50.";
     case "bad_answer":
       return "Enter the answer text.";
+    case "answer_too_long":
+      return d.max != null
+        ? `That answer is too long — an answer can be at most ${d.max} characters.`
+        : "That answer is too long.";
     case "answer_not_found":
       return "That answer no longer exists — refresh and try again.";
     case "no_target":
       return "That group has no metapuzzle, so an answer can't feed it.";
     case "not_placed":
       return "That answer isn't assigned there.";
-    case "mini":
+    case "mini_answer":
       return "A mini-puzzle's answers feed its minimeta.";
     case "cannot_on_meta":
       return "Metapuzzles never appear in Unassigned Feeders.";
@@ -857,28 +863,6 @@ export function useConvertToRunaround(uid: string) {
   });
 }
 
-export function useConvertToGroup(uid: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
-        `/api/puzzles/${puzzleId}/convert-to-group`, "POST",
-      ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
-  });
-}
-
-export function useConvertToMetapuzzle(uid: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
-        `/api/puzzles/${puzzleId}/convert-to-metapuzzle`, "POST",
-      ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
-  });
-}
-
 export function useDeletePuzzle(uid: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -893,14 +877,26 @@ export interface DeleteRoundResult {
   failed_channels?: string[];
 }
 
+/** The delete-group body. `expected_target_id` is the target the dialog
+ *  showed (the board's 0 means none, sent as null); the server refuses with
+ *  409 target_changed if the group's target is different by then. */
+export function deleteRoundBody(group: { target_puzzle_id: number | null }, keepPuzzles: boolean) {
+  return { keep_puzzles: keepPuzzles, expected_target_id: group.target_puzzle_id || null };
+}
+
 export function useDeleteRound(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ roundId, keepPuzzles }: { roundId: number; keepPuzzles: boolean }) =>
-      apiSend<DeleteRoundResult>(`/api/tag_groups/${roundId}`, "DELETE", {
-        keep_puzzles: keepPuzzles,
-      }),
+    mutationFn: ({ group, keepPuzzles }: { group: BoardGroup; keepPuzzles: boolean }) =>
+      apiSend<DeleteRoundResult>(`/api/tag_groups/${group.tag_group_id}`, "DELETE",
+        deleteRoundBody(group, keepPuzzles)),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+    // A changed target: reload so the dialog shows what a retry would delete.
+    onError: (err) => {
+      if (err instanceof ApiError && err.slug === "target_changed") {
+        void qc.invalidateQueries({ queryKey: ["hunt", uid] });
+      }
+    },
   });
 }
 

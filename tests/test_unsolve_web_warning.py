@@ -27,7 +27,7 @@ async def _noop_lock(_id):
 def _web(unsolve_side_effect=None):
     cog = MagicMock()
     cog.service.unsolve = AsyncMock(side_effect=unsolve_side_effect)
-    cog.web_post_unsolved = AsyncMock()
+    cog.service.notifier.answer_written = AsyncMock()
     app = make_web_app("actions", cog=cog)
 
     puzzle = make_puzzle(id=7)
@@ -43,7 +43,6 @@ def _web(unsolve_side_effect=None):
         patch("bot.web.actions._visible_hunt_for_puzzle",
               AsyncMock(return_value=(make_hunt_ctx(), None))),
         patch("bot.web.actions._audit", AsyncMock()),
-        patch("bot.web.actions._refresh_parent_minimeta_pin", AsyncMock()),
         patch("bot.web.actions.puzzle_lock", _noop_lock),
         patch("bot.store.PuzzleJsonDb", pdb),
         patch("bot.store.HuntJsonDb", hdb),
@@ -67,7 +66,7 @@ async def test_a_stale_meta_sheet_is_a_warning_not_a_500():
     assert "sheet_warning" in body
     assert "5" in body["sheet_warning"]
     # The rest of the route still ran -- the unsolve is real.
-    web.cog.web_post_unsolved.assert_awaited_once()
+    web.cog.service.notifier.answer_written.assert_awaited_once()
 
 
 @pytest.mark.asyncio

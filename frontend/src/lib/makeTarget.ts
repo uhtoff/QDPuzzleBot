@@ -54,6 +54,16 @@ export function makeTargetToast(
 /** The type a promote defaults to (a bare Group has none of its own). */
 export const DEFAULT_PROMOTE_TYPE = "Metapuzzle";
 
+/**
+ * The type the make-target dialog preselects on a group with no target: its
+ * stored type when it has one (a typed group left targetless by a failed
+ * swap; picking Metapuzzle there would retype it and re-tag every member),
+ * else DEFAULT_PROMOTE_TYPE for a bare Group.
+ */
+export function promoteDefaultType(group: BoardGroup): string {
+  return targetKind(group.group_type) ? (group.group_type as string) : DEFAULT_PROMOTE_TYPE;
+}
+
 /** Whether the group already has a target (so the action is a swap). */
 export function hasTarget(group: BoardGroup): boolean {
   return (group.target_puzzle_id ?? 0) > 0;

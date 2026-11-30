@@ -1,4 +1,5 @@
 /** Export of the overlay scene: size check, PNG render, copy and download. */
+import { ApiError } from "../../api";
 import { drawScene, exportView } from "./draw";
 import { exportBounds, fitCanvasLimits, layerBounds, MAX_AREA, MAX_SIDE } from "./geometry";
 import type { Bounds, Scene } from "./types";
@@ -139,7 +140,10 @@ export async function uploadSharpest<T>(
   try {
     return { result: await upload(await render(scale)), scale };
   } catch (err) {
-    if (scale <= 1) throw err;
+    // Only a size refusal: a bare 413 (the body-size guard) or the upload
+    // route's too_large slug. Anything else would fail at 1× too.
+    const tooLarge = err instanceof ApiError && (err.status === 413 || err.slug === "too_large");
+    if (scale <= 1 || !tooLarge) throw err;
     return { result: await upload(await render(1)), scale: 1 };
   }
 }

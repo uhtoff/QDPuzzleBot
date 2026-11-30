@@ -349,8 +349,12 @@ async def test_renaming_a_target_rewrites_each_feeders_header_with_the_new_name(
     pooled.google_page_id = 703
     pooled.add_edge(1, "none")
     svc, gsheet = _service_with_cog()
+    # The target's glyph follows its derived kind ("meta" here; S2), so the
+    # channel name asks category_layout for the star even with no guild.
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
-         patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb, \
+         patch("bot.core.puzzle_service.category_layout") as mcl:
+        mcl.primary_category.return_value = None
         _wire(mpdb, mtdb, {21: meta, 7: f1, 8: f2, 9: pooled}, {1: group},
               members_by_group={1: [meta, f1, f2, pooled]})
         await svc.rename_puzzle(None, hunt, meta, "New Name")

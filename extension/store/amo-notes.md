@@ -41,7 +41,7 @@ Run against the test instance (`https://puzzbot.com`, staging) before uploading:
 4. History loads in the sidebar (the dashboard cookie is sent on the extension's requests).
 5. A message posted in Discord appears live; a reply typed in the sidebar posts in Discord.
 6. From the dashboard: **Work on this puzzle** (switches tabs, sidebar updates if open),
-   **Open puzzle as a tab group**, **Open round as a tab group**, **Close solved tabs**.
+   **Open puzzle as a tab group**, **Open group as a tab group**, **Close solved tabs**.
 7. Revoke "Access your data for docs.google.com" in `about:addons` -> Permissions; Options shows
    **Allow access to Google Sheets**, and clicking it restores puzzle detection.
 8. **Close the sidebar** (an open sidebar may keep the background page awake), have a puzzle

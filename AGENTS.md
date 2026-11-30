@@ -97,7 +97,7 @@ timeout 180 pipenv run python -m pytest tests/ -q > /tmp/test.log 2>&1
 - Always wrap in `timeout` and write to a file (a killed run exits 124; read the log).
 - `bot/store/__init__.py` connects to MySQL on first use, so tests need a reachable DB; a
   gitignored `config.json` (local `puzzlebot_test`) provides creds. **Most** tests patch the
-  DAOs (below) and never touch it — but a dozen store-layer files deliberately do run real
+  DAOs (below) and never touch it — but 35 store-layer files deliberately do run real
   queries against `puzzlebot_test`. See "Live-DB tests" below.
 
 ### Test harness
@@ -137,12 +137,24 @@ indexes, and what the driver actually raises — so these files insert real rows
 `puzzlebot_test` and tear them down in a `finally` block:
 
 ```
-test_backfill_consistency.py   test_bang_edge_atomicity.py     test_bulk_edge_atomicity.py
-test_hunt_category_cascade.py   test_is_target_derivation.py
-test_media_gc.py               test_message_delete_cascade.py  test_missing_row_update_logs.py
-test_puzzle_image_positions.py test_tag_edges.py               test_header_style_store.py
-test_canvas_toggle_store.py
-test_expected_feeding_answers_store.py
+test_access_log_live_db.py               test_activity_slots_live_db.py
+test_answer_placements_store.py          test_backfill_consistency.py
+test_bang_create_lock.py                 test_bang_edge_atomicity.py
+test_bang_group_lock_atomicity.py        test_bulk_edge_atomicity.py
+test_canvas_toggle_store.py              test_channel_activity_live_db.py
+test_convert_feeder_lock.py              test_expected_feeding_answers_store.py
+test_google_link_store.py                test_header_style_store.py
+test_hunt_category_cascade.py            test_hunt_guild_scoping.py
+test_hunt_tab_ids_store.py               test_is_target_derivation.py
+test_media_caption_live_db.py            test_media_gc.py
+test_message_delete_cascade.py           test_missing_row_update_logs.py
+test_multi_team_category_live_db.py      test_multi_team_live_db.py
+test_puzzle_answers_repair_migration.py  test_puzzle_answers_store.py
+test_puzzle_image_positions.py           test_puzzle_lookup_live_db.py
+test_tag_edges.py                        test_tag_group_target_ids_store.py
+test_team_access_live_db.py              test_team_invites_live_db.py
+test_template_link_live_db.py            test_unread_counts_live_db.py
+test_voice_store.py
 ```
 
 The convention: `from bot.store import mydb` for a cursor, and `live_hunt_id()` from
@@ -231,10 +243,14 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   command to have a web-dashboard equivalent (both surfaces call the shared `bot/core/`
   service layer — see *Architecture notes*). A few are **bang-only by design**, with no web
   equivalent — don't file these as parity gaps: the **channel-archiving family**
-  (`!archive_round` / `!archive_category` / `!archive_channel` / `!archive_solved_manually`),
+  (`!archive_group` / `!archive_category` / `!archive_channel` / `!archive_solved_manually`),
   which is Discord message-history plumbing (copy a channel's history into a thread, then
   delete it) with no model logic to expose, and the **`!sync`** family, a Discord-ergonomics
-  bulk-tag shortcut. See the *Archiving* section of `docs/commands.md`.
+  bulk-tag shortcut. See the *Archiving* section of `docs/commands.md`. Two organiser
+  maintenance commands are bang-only too: **`!refresh_pins`** (re-posts Discord pinned info
+  messages after a layout change; it changes no model data) and **`!tidy_category`**
+  (re-sorts a Discord category's channel order around the solved divider; Discord layout
+  only).
 
 ## Deployment & infrastructure
 

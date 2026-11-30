@@ -114,10 +114,10 @@ export function AnswerChip({
             <Menu.Item
               onClick={() => {
                 setMenuOpen(false);
-                ops.onFeedsNothing(puzzle.id, !answer.no_meta, answer.id);
+                ops.onFeedsNothing(puzzle.id, !answer.feeds_nothing, answer.id);
               }}
             >
-              {answer.no_meta ? "Feeds something" : "Feeds nothing"}
+              {answer.feeds_nothing ? "Feeds something" : "Feeds nothing"}
             </Menu.Item>
           </>
         )}

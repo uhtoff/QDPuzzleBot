@@ -97,4 +97,3 @@ class Config:
             and self.web_google_oauth_client_secret
             and self.web_google_oauth_redirect_uri
         )
-

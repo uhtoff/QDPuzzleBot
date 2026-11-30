@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boardLink, drawerSearch, isOwnAddress, parseBoardLink } from "./deepLink";
+import { drawerSearch, isOwnAddress, parseBoardLink } from "./deepLink";
 
 describe("parseBoardLink", () => {
   it("reads puzzle and image", () => {
@@ -10,18 +10,6 @@ describe("parseBoardLink", () => {
   });
   it("handles empty", () => {
     expect(parseBoardLink("")).toEqual({ puzzleId: null, mediaId: null });
-  });
-});
-
-describe("boardLink", () => {
-  it("builds with only image", () => {
-    expect(boardLink("abc", { mediaId: 9 })).toBe("/hunts/abc?image=9");
-  });
-  it("builds with both", () => {
-    expect(boardLink("abc", { puzzleId: 5, mediaId: 9 })).toBe("/hunts/abc?puzzle=5&image=9");
-  });
-  it("builds with neither", () => {
-    expect(boardLink("abc", {})).toBe("/hunts/abc");
   });
 });
 

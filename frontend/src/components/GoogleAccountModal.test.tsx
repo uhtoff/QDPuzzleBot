@@ -21,6 +21,38 @@ describe("GoogleAccountContent", () => {
     expect(html).toContain("/api/auth/google/link?next=%2Fhunts%2FABC");
   });
 
+  it("offers to retry the unlink when an earlier Drive revoke failed", () => {
+    const html = renderToStaticMarkup(
+      <MantineProvider>
+        <GoogleAccountContent
+          account={null}
+          revokePending
+          onUnlink={() => {}}
+          unlinking={false}
+          linkHref="/api/auth/google/link"
+        />
+      </MantineProvider>,
+    );
+    expect(html).toContain("Retry unlink");
+    expect(html).toContain("couldn&#x27;t be removed");
+    expect(html).toContain("Link with Google");
+  });
+
+  it("offers no retry when nothing is left to revoke", () => {
+    const html = renderToStaticMarkup(
+      <MantineProvider>
+        <GoogleAccountContent
+          account={null}
+          revokePending={false}
+          onUnlink={() => {}}
+          unlinking={false}
+          linkHref="/api/auth/google/link"
+        />
+      </MantineProvider>,
+    );
+    expect(html).not.toContain("Retry unlink");
+  });
+
   it("renders linked email, switch and unlink actions when linked", () => {
     const html = renderToStaticMarkup(
       <MantineProvider>

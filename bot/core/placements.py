@@ -4,7 +4,7 @@ An answer is *placed* on the tag groups (metas) it feeds. No I/O, no store
 singletons: callers pass in the puzzle/answer objects and an `eligible` set of
 group ids (the puzzle's feeds-edge groups that still have a target).
 """
-from typing import Callable, Collection, Literal, Sequence
+from typing import Callable, Collection, Iterable, Literal, Sequence
 
 from bot.store.answer_data import AnswerData
 from bot.store.puzzle_data import PuzzleData
@@ -12,12 +12,19 @@ from bot.store.puzzle_data import PuzzleData
 AnswerState = Literal["assigned", "excluded", "unassigned"]
 
 
+def eligible_group_ids(memberships: Iterable[tuple[int, Collection[str], int]]) -> list[int]:
+    """THE eligibility rule, on (group id, edges, group's target id) memberships:
+    the groups an answer can be placed on are the feeds-edge ones with a target.
+    In input order. bot/web/data.py applies it to the board payload."""
+    return [gid for gid, edges, target in memberships if "feeds" in edges and target > 0]
+
+
 def eligible_targets(puzzle: PuzzleData, target_of: Callable[[int], int]) -> list[int]:
     """Feeds-edge group ids with a target puzzle, in puzzle.tags order."""
-    return [
-        gid for gid in puzzle.tags
-        if puzzle.has_edge(gid, "feeds") and target_of(gid) > 0
-    ]
+    return eligible_group_ids(
+        (gid, puzzle.tag_edges.get(gid, set()), target_of(gid))
+        for gid in puzzle.tags if puzzle.has_edge(gid, "feeds")
+    )
 
 
 def effective_placements(answer: AnswerData, eligible: Collection[int]) -> list[int]:
@@ -28,27 +35,48 @@ def effective_placements(answer: AnswerData, eligible: Collection[int]) -> list[
 def answer_state(answer: AnswerData, eligible: Collection[int]) -> AnswerState:
     if effective_placements(answer, eligible):
         return "assigned"
-    if answer.no_meta:
+    if answer.feeds_nothing:
         return "excluded"
     return "unassigned"
 
 
-def is_unassigned_puzzle(puzzle: PuzzleData, eligible: Collection[int]) -> bool:
-    if puzzle.is_target or puzzle.parent_puzzle_id:
+def is_unassigned(
+    *, excluded: bool, answers: Sequence[tuple[Collection[int], bool]],
+    expected_answers: int, feeds_nothing: bool, eligible: Collection[int],
+) -> bool:
+    """THE "unassigned" rule (the Unassigned Feeders bucket and count), on plain
+    values. *excluded*: a target or a mini, never unassigned. *answers*: one
+    (stored placements, feeds_nothing) per answer. No answers yet: unassigned unless
+    it expects none, is flagged feeds-nothing, or has an eligible group to feed.
+    Otherwise: any answer neither placed on an eligible group nor excluded.
+    bot/web/data.py applies it to the board payload."""
+    if excluded:
         return False
-    answers = puzzle.answers or []
     if not answers:
-        if puzzle.expected_answers == 0:
+        if expected_answers == 0:
             return False
-        return not eligible and not puzzle.no_meta
-    return any(answer_state(a, eligible) == "unassigned" for a in answers)
+        return not eligible and not feeds_nothing
+    return any(
+        not a_feeds_nothing and not any(g in eligible for g in placements)
+        for placements, a_feeds_nothing in answers
+    )
+
+
+def is_unassigned_puzzle(puzzle: PuzzleData, eligible: Collection[int]) -> bool:
+    return is_unassigned(
+        excluded=bool(puzzle.is_target or puzzle.parent_puzzle_id),
+        answers=[(a.placements, a.feeds_nothing) for a in puzzle.answers or []],
+        expected_answers=puzzle.expected_answers,
+        feeds_nothing=puzzle.feeds_nothing,
+        eligible=eligible,
+    )
 
 
 def auto_place(puzzle: PuzzleData, answer: AnswerData, eligible: Sequence[int]) -> bool:
-    if puzzle.no_meta:
-        if answer.no_meta:
+    if puzzle.feeds_nothing:
+        if answer.feeds_nothing:
             return False
-        answer.no_meta = True
+        answer.feeds_nothing = True
         puzzle.answers_dirty = True
         return True
     if len(eligible) == 1 and answer.placements != [eligible[0]]:
@@ -67,11 +95,11 @@ def place(puzzle: PuzzleData, answer: AnswerData, gid: int, *, only: bool) -> bo
     elif gid not in answer.placements:
         answer.placements = [*answer.placements, gid]
         changed = True
-    if answer.no_meta:
-        answer.no_meta = False
+    if answer.feeds_nothing:
+        answer.feeds_nothing = False
         changed = True
-    if puzzle.no_meta:
-        puzzle.no_meta = False
+    if puzzle.feeds_nothing:
+        puzzle.feeds_nothing = False
         changed = True
     if changed:
         puzzle.answers_dirty = True
@@ -100,10 +128,10 @@ def unplace_all(puzzle: PuzzleData, gid: int) -> bool:
     return changed
 
 
-def set_answer_no_meta(puzzle: PuzzleData, answer: AnswerData, on: bool) -> bool:
+def set_answer_feeds_nothing(puzzle: PuzzleData, answer: AnswerData, on: bool) -> bool:
     changed = False
-    if answer.no_meta != on:
-        answer.no_meta = on
+    if answer.feeds_nothing != on:
+        answer.feeds_nothing = on
         changed = True
     if on and answer.placements:
         answer.placements = []
@@ -113,14 +141,14 @@ def set_answer_no_meta(puzzle: PuzzleData, answer: AnswerData, on: bool) -> bool
     return changed
 
 
-def set_puzzle_no_meta(puzzle: PuzzleData, on: bool) -> bool:
+def set_puzzle_feeds_nothing(puzzle: PuzzleData, on: bool) -> bool:
     changed = False
-    if puzzle.no_meta != on:
-        puzzle.no_meta = on
+    if puzzle.feeds_nothing != on:
+        puzzle.feeds_nothing = on
         changed = True
     for a in puzzle.answers or []:
-        if a.no_meta != on:
-            a.no_meta = on
+        if a.feeds_nothing != on:
+            a.feeds_nothing = on
             changed = True
         if on and a.placements:
             a.placements = []

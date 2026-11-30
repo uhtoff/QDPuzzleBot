@@ -28,8 +28,17 @@ import weakref
 from googleapiclient.errors import HttpError
 
 from bot.store import DriveShareDb, GoogleLinkDb, HuntJsonDb
+from bot.utils import config
 
 logger = logging.getLogger(__name__)
+
+
+def linking_enabled() -> bool:
+    """Whether Google linking is switched on: the flag the link routes use
+    (config.web_google_oauth_enabled, all three google_oauth_* settings set).
+    Off means nothing new is shared, on any path; revocations still run, so
+    existing shares are still taken back from people who lose access."""
+    return config.web_google_oauth_enabled
 
 # Cap concurrent Drive permission API calls during team-wide pre-shares so a
 # burst at hunt creation does not starve interactive sheet operations.
@@ -351,7 +360,10 @@ async def ensure_user_hunt_shared(
     email: Optional[str] = None,
 ) -> None:
     """Ensure every Drive target of active *hunt* is shared with *discord_user_id*'s
-    linked Google account. No-op for archived hunts or unlinked users."""
+    linked Google account. No-op for archived hunts or unlinked users, and
+    while linking is switched off."""
+    if not linking_enabled():
+        return
     targets = hunt_share_targets(hunt)
     if not targets:
         return
@@ -373,6 +385,8 @@ async def ensure_user_hunt_shared(
 async def preshare_hunt(bot: Any, hunt: Any, *, guild: Any = None) -> None:
     """Proactively share active *hunt*'s Drive target(s) with every guild member
     who currently has access to the hunt and has linked a Google account."""
+    if not linking_enabled():
+        return
     targets = hunt_share_targets(hunt)
     if not targets or bot is None:
         return
@@ -457,7 +471,7 @@ async def reconcile_active_hunts(bot: Any) -> None:
 async def preshare_user_active_hunts(bot: Any, discord_user_id: int) -> None:
     """Share every currently active hunt visible to *discord_user_id* (called
     after linking or switching their Google account)."""
-    if bot is None:
+    if bot is None or not linking_enabled():
         return
     link = GoogleLinkDb.get(discord_user_id)
     if link is None:
@@ -544,7 +558,7 @@ async def revoke_file_shares(bot: Any, drive_file_id: str) -> list[str]:
 async def on_member_join(bot: Any, member: Any) -> None:
     """Share active open hunts (or any hunt whose role the arrival already holds)
     when a linked member joins a guild."""
-    if getattr(member, "bot", False):
+    if getattr(member, "bot", False) or not linking_enabled():
         return
     link = GoogleLinkDb.get(member.id)
     if link is None:
@@ -686,4 +700,3 @@ def forget_file(drive_file_id: str) -> None:
             "drive_sharing: could not prune share rows for deleted file %s",
             drive_file_id, exc_info=True,
         )
-

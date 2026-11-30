@@ -447,6 +447,39 @@ async def test_delete_puzzle_triggers_consolidation():
     trigger.assert_called_once_with(guild, source_cat)
 
 
+@pytest.mark.parametrize("deleted", [True, False])
+@pytest.mark.asyncio
+async def test_delete_puzzle_reports_whether_its_channel_went(deleted):
+    """_safe_delete_channel swallows a failed channel delete; delete_puzzle
+    passes its answer on so a caller can say the channel may still be there."""
+    from bot.core.errors import SheetRefreshError
+    svc, _gsheet = _service_with_sheets()
+    guild = MagicMock()
+    puzzle = make_puzzle(id=7, name="P", channel_id=555)
+    puzzle.tags = []
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.category_layout.maybe_consolidate_category"), \
+         patch.object(svc, "_safe_delete_channel", AsyncMock(return_value=deleted)):
+        pdb.get_children.return_value = []
+        assert await svc.delete_puzzle(guild, _svc_hunt(), puzzle) is deleted
+        # On a failed parent refresh the answer rides on the raised error.
+        svc.refresh_targets = AsyncMock(return_value=[9])
+        with pytest.raises(SheetRefreshError) as err:
+            await svc.delete_puzzle(guild, _svc_hunt(), puzzle)
+        assert err.value.channel_deleted is deleted
+
+
+@pytest.mark.asyncio
+async def test_delete_puzzle_with_no_channel_counts_as_channel_gone():
+    svc, _gsheet = _service_with_sheets()
+    puzzle = make_puzzle(id=7, name="P", channel_id=0)
+    puzzle.tags = []
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.category_layout.maybe_consolidate_category"):
+        pdb.get_children.return_value = []
+        assert await svc.delete_puzzle(MagicMock(), _svc_hunt(), puzzle) is True
+
+
 # --- files mode (Task 7): the hunt reaches the cog's dispatch point ---------
 
 def _files_hunt():

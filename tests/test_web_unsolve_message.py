@@ -1,22 +1,31 @@
-"""web_post_unsolved must write to the puzzle channel like the bang !unsolve.
+"""A dashboard unsolve must write to the puzzle channel like the bang !unsolve.
 
 Previously the web unsolve path only repositioned the channel and posted no
 message, so an unsolve triggered from the dashboard was silent in Discord.
-web_post_unsolved now posts an UNSOLVED embed (mirroring web_post_solved_embed)
-and refreshes the pinned info, in addition to the reposition.
+It now posts an UNSOLVED embed and refreshes the pinned info, in addition to
+the reposition.
+
+S3: was web_post_unsolved; both edges now present through
+Notifier.answer_written (mode="unsolved"), so these drive it directly.
 """
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import discord
 
-from bot.cogs.puzzles import Puzzles
+from bot.core.notifier import DiscordNotifier
+from tests.conftest import make_puzzle
 
 
-def _make_cog():
-    cog = Puzzles.__new__(Puzzles)
-    cog.web_refresh_info = AsyncMock()
+def _make_notifier():
+    cog = MagicMock()
+    cog._apply_solved_move = AsyncMock()
     cog._apply_unsolved_move = AsyncMock()
-    return cog
+    bot = MagicMock()
+    bot.get_cog.return_value = cog
+    n = DiscordNotifier(bot)
+    n._emoji = lambda guild: ":x:"
+    n.refresh_info = AsyncMock()
+    return n, cog
 
 
 def _guild_with_channel(channel):
@@ -26,36 +35,37 @@ def _guild_with_channel(channel):
     return guild
 
 
+async def _unsolve(n, guild, puzzle):
+    await n.answer_written(guild, MagicMock(), puzzle, was_solved=True, mode="unsolved",
+                           origin="dashboard", prev_solution="ANSWER")
+
+
 async def test_posts_embed_repositions_and_refreshes_for_a_channel():
-    cog = _make_cog()
+    n, cog = _make_notifier()
     channel = MagicMock()  # not a discord.Thread
     channel.category = MagicMock()
     channel.send = AsyncMock()
     guild = _guild_with_channel(channel)
-    puzzle = MagicMock(channel_id=111)
+    puzzle = make_puzzle(channel_id=111)
 
-    with patch("bot.cogs.puzzles.GuildSettingsDb") as gs:
-        gs.get.return_value = MagicMock(discord_bot_emoji=":x:")
-        await cog.web_post_unsolved(guild, MagicMock(), puzzle, prev_solution="ANSWER")
+    await _unsolve(n, guild, puzzle)
 
     channel.send.assert_awaited_once()
     embed = channel.send.call_args.kwargs["embed"]
     assert "ANSWER" in embed.description
     cog._apply_unsolved_move.assert_awaited_once_with(guild, channel)
-    cog.web_refresh_info.assert_awaited_once()
+    n.refresh_info.assert_awaited_once()
 
 
 async def test_thread_gets_embed_and_refresh_but_no_reposition():
-    cog = _make_cog()
+    n, cog = _make_notifier()
     thread = MagicMock(spec=discord.Thread)
     thread.send = AsyncMock()
     guild = _guild_with_channel(thread)
-    puzzle = MagicMock(channel_id=222)
+    puzzle = make_puzzle(channel_id=222)
 
-    with patch("bot.cogs.puzzles.GuildSettingsDb") as gs:
-        gs.get.return_value = MagicMock(discord_bot_emoji=":x:")
-        await cog.web_post_unsolved(guild, MagicMock(), puzzle, prev_solution="ANSWER")
+    await _unsolve(n, guild, puzzle)
 
     thread.send.assert_awaited_once()
     cog._apply_unsolved_move.assert_not_awaited()
-    cog.web_refresh_info.assert_awaited_once()
+    n.refresh_info.assert_awaited_once()

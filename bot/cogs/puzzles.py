@@ -8,24 +8,28 @@ from discord import app_commands
 from discord.ext import tasks, commands
 from googleapiclient.errors import HttpError
 import asyncio
+import contextvars
+from contextlib import asynccontextmanager
 from functools import wraps
 
 from bot.utils import urls
 from bot.utils import config
 from bot.store import PuzzleData, PuzzleJsonDb, GuildSettings, GuildSettingsDb, \
     TagGroupJsonDb, TagGroupData, HuntData, HuntJsonDb, TagGroupCategoryDb, HuntCategoryDb, \
-    resolve_group, MediaJsonDb, CanvasJsonDb, MultiTeamDb
+    resolve_group, split_group_and_answer, GroupSplit, MediaJsonDb, CanvasJsonDb, MultiTeamDb
 from bot.store.puzzle_data import AdditionalSheetData
 from bot.utils.chunking import (
+    EMBED_TITLE_LIMIT,
     FIELD_NAME_LIMIT,
     MAX_FIELDS,
     build_note_embeds,
+    cap_lines_for_field,
     split_lines_for_embed,
+    truncate_field,
 )
 from bot.utils.components import (
     build_plain_messages, build_sectioned_views, send_plain, send_views,
 )
-from bot.utils.text import flush_left
 from bot.core.pin_images import images_field_value, pin_images_for
 from bot.core.constants import (DEFAULT_HEADER_STYLE, HEADER_FULL, HEADER_STYLES,
                                 HEADER_STYLE_LABELS, ADMIN_ROLES, ORGANISER_ROLES, ORGANISER_ROLE_NAMES, STATUSES, PRIORITIES, format_status, format_priority)
@@ -49,16 +53,18 @@ _GROUP_TARGET_KIND = {"Metapuzzle": "meta", "Capstone": "capstone", "Runaround":
 
 # Per-puzzle async mutex — shared with the web edge via bot/core/locks so a
 # dashboard write serializes against the matching bang-command (see M4).
-from bot.core.locks import (_PUZZLE_LOCKS, puzzles_lock, convert_lock_ids,
+from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lock_ids,
                             group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.errors import ChannelNameClash, SheetRefreshError
-from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES
+from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES, \
+    full_delete_puzzles
 from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.placements import effective_placements
 from bot.core.answers import (
-    AnswerCountShort, answer_count, answer_progress, find_answer, is_declared, ordinal,
+    AnswerCountShort, AnswerTooLong, answer_count, answer_progress, find_answer, is_declared,
+    ordinal,
     parse_expected,
     would_reopen_on_remove,
 )
@@ -143,6 +149,12 @@ _UNSTORED_SETTING_KEYS = {
         "voice_channel_id": "The bot manages voice channels: use `!voice` (`!vc`) and "
                             "`!voice_cleanup`.",
         "canvas_enabled": "Use `!canvas on` / `!canvas off` (organisers).",
+        **{key: ("The bot keeps the Meta Matching tab's ids itself: run "
+                 "`!rebuild_matching`, or delete the tab and the bot makes a new one.")
+           for key in ("matching_sheet_page_id", "matching_metas_table_id",
+                       "matching_feeders_table_id")},
+        **{key: "The bot keeps the Evidence tab's ids itself."
+           for key in ("evidence_sheet_page_id", "evidence_table_id")},
     },
     TagGroupData: {
         "expected_feeding_answers": "Use `!feeders N` (or `N?`, or `clear`).",
@@ -151,29 +163,16 @@ _UNSTORED_SETTING_KEYS = {
 }
 
 
+# Hunts with a !refresh_pins run in progress, and the running tasks (held so
+# they aren't garbage-collected mid-run).
+_PIN_REFRESH_RUNNING: set[int] = set()
+_PIN_REFRESH_TASKS: set = set()
+
+
 def _voice_id(row) -> int:
     """The row's stored voice channel id, or 0 (NULL, unset, or a non-int)."""
     vid = getattr(row, "voice_channel_id", None)
     return vid if isinstance(vid, int) and not isinstance(vid, bool) else 0
-
-
-def _added_open_parts(puzzle) -> tuple[str, str]:
-    """(new answer, progress) for an "add" that left the puzzle open: the answer
-    is the last by position (an add appends), the progress "k of n", else
-    "more to come". Shared by the bang and dashboard presentations."""
-    rows = sorted(puzzle.answers or [], key=lambda r: r.position)
-    added = rows[-1].answer if rows else (puzzle.solution or "")
-    return added, answer_progress(puzzle) or "more to come"
-
-
-def _count_set_text(puzzle) -> str:
-    """The `!answers` reply text: the count SET ("3 answers", a guess keeps its
-    "?"), plus how many are in when any are ("3 answers (2 in)")."""
-    count = puzzle.expected_answers
-    mark = "" if puzzle.expected_answers_confirmed else "?"
-    text = f"{count} answer{mark}" if count == 1 else f"{count} answers{mark}"
-    have = len(puzzle.answers or [])
-    return f"{text} ({have} in)" if have else text
 
 
 def _is_organiser(ctx):
@@ -199,14 +198,53 @@ def is_organiser():
     return commands.check(predicate)
 
 
+# Work a with_puzzle_mutex command hands to after_puzzle_unlock, run once the
+# command has returned and its puzzle lock is released (L1). None outside one.
+_AFTER_UNLOCK: contextvars.ContextVar[Optional[list]] = contextvars.ContextVar(
+    "puzzbot_after_unlock", default=None)
+
+
+async def after_puzzle_unlock(fn):
+    """Run ``await fn()`` once the enclosing with_puzzle_mutex command has
+    released its puzzle lock, or at once when there is no enclosing command.
+
+    For a button prompt (L1): the web puzzle_lock never times out, so holding
+    the lock across a 30-second prompt hangs every dashboard write to that
+    puzzle. *fn* prompts, then takes the lock again (Puzzles._relock_puzzle)
+    and re-checks that what the user confirmed still holds. The command should
+    return straight after handing *fn* over: *fn* runs after it finishes."""
+    pending = _AFTER_UNLOCK.get()
+    if pending is None:
+        await fn()
+    else:
+        pending.append(fn)
+
+
+# !refresh_pins renders a puzzle's pin at most this many times when the row
+# keeps changing under it (see _render_pin_job).
+_PIN_RERENDER_LIMIT = 3
+
+
 def with_puzzle_mutex(*, wait: bool = True):
     """
     Decorator that serializes commands per puzzle.
     If wait=False, it will error immediately if busy.
+    Work handed to after_puzzle_unlock runs after the lock is released.
     """
     def decorator(func):
         @wraps(func)
         async def wrapper(self, ctx: commands.Context, *args, **kwargs):
+            pending = []
+            token = _AFTER_UNLOCK.set(pending)
+            try:
+                result = await locked(self, ctx, *args, **kwargs)
+            finally:
+                _AFTER_UNLOCK.reset(token)
+            for fn in pending:
+                await fn()
+            return result
+
+        async def locked(self, ctx, *args, **kwargs):
             env = getattr(ctx, "env", None) or self.environment.get(ctx.message.id)
             puzzle = (env or {}).get("puzzle")
 
@@ -354,6 +392,21 @@ class Puzzles(commands.Cog):
             refreshed_hunt = HuntJsonDb.get_by_attr(id=env["hunt"].id)
             if refreshed_hunt is not None:
                 env["hunt"] = refreshed_hunt
+
+    @asynccontextmanager
+    async def _relock_puzzle(self, ctx, puzzle_id):
+        """Take a puzzle's lock again after a prompt run outside it
+        (after_puzzle_unlock, L1), re-read the command's environment, and yield
+        the puzzle as it is now: None if it was deleted while the user chose.
+        The caller re-checks that what the user confirmed still holds."""
+        async with puzzle_lock(puzzle_id):
+            self._refresh_environment(ctx, puzzle_id)
+            yield PuzzleJsonDb.get_by_attr(id=puzzle_id)
+
+    @staticmethod
+    def _answers_state(puzzle):
+        """What an answer prompt showed: re-checked under the lock afterwards."""
+        return (puzzle.solved, puzzle.solution, puzzle.expected_answers)
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -567,8 +620,7 @@ class Puzzles(commands.Cog):
         input, accepts a group *name* as well as its 6-char code, scopes to the current hunt,
         and replies with an actionable message (disambiguation list / available groups)
         instead of a bare ":x: invalid". Used by feeds / informs / groups_with / remove_from."""
-        hunt = self.get_hunt(ctx)
-        groups = TagGroupJsonDb.get_all(hunt.id) if hunt else []
+        groups = self._hunt_groups(ctx)
         match = resolve_group(meta_code, groups)
         if match.group:
             return match.group
@@ -590,6 +642,47 @@ class Puzzles(commands.Cog):
             else:
                 await ctx.send(":x: This hunt has no groups to assign to yet.")
         return None
+
+    def _hunt_groups(self, ctx):
+        """Every group of the current hunt (none outside one)."""
+        hunt = self.get_hunt(ctx)
+        return TagGroupJsonDb.get_all(hunt.id) if hunt else []
+
+    async def resolve_group_and_answer(self, ctx, meta_code, answer):
+        """`(group, answer)` for a command taking `meta_code [answer]`, or
+        `(None, "")` after replying why not.
+
+        An unquoted group name may run into the answer, so
+        split_group_and_answer tries each run of leading words as the group:
+        `!feeds Ocarina Temple GREY WHALE`, or `!remove_from Act 2` with a
+        group "Act 2" (not answer 2). When the words could name several
+        groups at different split points, it asks for quotes; when only the
+        whole text is ambiguous, resolve_target_group says to be more
+        specific. A quoted `meta_code`, a slash invocation (its fields are
+        already separate), or words naming no group go to
+        resolve_target_group as the group, with the answer as given."""
+        if ctx.interaction is not None:
+            # A slash command's group and answer are separate fields already.
+            split = GroupSplit("quoted")
+        else:
+            split = split_group_and_answer([meta_code, *answer.split()], self._hunt_groups(ctx))
+        if split.status == "ambiguous_whole":
+            # No split point in doubt: resolve_target_group's "be more specific".
+            group = await self.resolve_target_group(ctx, " ".join([meta_code, *answer.split()]))
+            return (group, "") if group else (None, "")
+        if split.status == "match":
+            return split.group, split.answer
+        if split.status == "ambiguous":
+            command = ctx.invoked_with or ctx.command.name
+            listing = "\n".join(f"• {g.name} (`{g.group_code}`)" for g in split.candidates[:10])
+            await ctx.send(
+                f":grey_question: That could mean more than one group:\n{listing}\n"
+                f'Put the group name in quotes, e.g. `!{command} "<name>" <answer>`.')
+            return None, ""
+        group = await self.resolve_target_group(ctx, meta_code)
+        if not group:
+            return None, ""
+        return group, answer
 
     def get_channel_type(self, ctx):
         return self.environment[ctx.message.id]['channel_type'] or None
@@ -1053,11 +1146,11 @@ class Puzzles(commands.Cog):
     @commands.command(aliases=["p"])
     @with_puzzle_mutex(wait=True)
     async def puzzle(self, ctx, *, arg):
-        """*Create a new puzzle channel and Google sheet in the current round/hunt.*
+        """*Create a new puzzle channel and Google sheet in the current group/hunt.*
 
         Usage: `!puzzle puzzle-name`
         Example: `!puzzle clueless-crossword`
-        Run in the hunt or round you want the puzzle to belong to. Alias: `!p`
+        Run in the hunt or group you want the puzzle to belong to. Alias: `!p`
 
         Delegates to PuzzleService.create_puzzle (Phase 5 strangle).
         Bang-edge duplicate check + ctx.send ack stay at this level.
@@ -1124,7 +1217,6 @@ class Puzzles(commands.Cog):
             if not await self._confirm_channel_suffix(ctx, clash, "created"):
                 return
             mode = "suffix"
-        asyncio.create_task(self.service.refresh_matching_tab_safe(hunt))
 
     # --- legacy create twins removed (Phase 5 strangle) ---
 
@@ -1133,7 +1225,7 @@ class Puzzles(commands.Cog):
     async def rebuild(self, ctx):
         """*Rebuild meta roll-up sheets from the current puzzle data.*
 
-        In a round/meta channel rebuilds just that round's meta; run anywhere else
+        In a group's channel rebuilds just that group's meta; run anywhere else
         in the hunt it rebuilds every meta.
         Usage: `!rebuild`
         Example: `!rebuild`
@@ -1175,18 +1267,34 @@ class Puzzles(commands.Cog):
     async def rebuild_matching(self, ctx):
         """*Reconcile the hunt's "Meta Matching" sheet tab with current data.*
 
+        If one of the tab's tables was deleted, the tab is kept as
+        "Meta Matching (old)" and a fresh one is built, with the notes carried over.
+
         Usage: `!rebuild_matching`
         Organisers/admins only."""
         hunt = self.get_hunt(ctx)
         if hunt is None:
             await ctx.send(":x: I can't tell which hunt this is — run this in a hunt channel.")
             return
+        repairs: list[str] = []
         try:
-            await self.service.refresh_matching_tab(hunt, rewrite_header_rows=True)
-            await ctx.send(":white_check_mark: Meta Matching tab reconciled.")
+            problems = await self.service.refresh_matching_tab(
+                hunt, rewrite_header_rows=True, repair_missing_tables=True, repairs=repairs)
         except Exception as exc:
             logger.exception("rebuild_matching failed for hunt %s", hunt.id if hunt else "?")
-            await ctx.send(f":warning: Failed to reconcile the Meta Matching tab: `{type(exc).__name__}: {exc}`")
+            await ctx.send(f":warning: Failed to reconcile the Meta Matching tab: `{type(exc).__name__}: {exc}`"
+                           + ". Run `!rebuild_matching` again to finish.")
+            return
+        lines = [f":wrench: {line}" for line in repairs]
+        if problems:
+            # A Table that could not be put right is skipped, not raised: say which.
+            lines.append(
+                ":warning: Meta Matching tab only partly reconciled: "
+                + "; ".join(problems) + ". Rename a table back by hand if it could not be, "
+                "or run `!rebuild_matching` again.")
+        elif not repairs:
+            lines.append(":white_check_mark: Meta Matching tab reconciled.")
+        await ctx.send("\n".join(lines))
 
     @staticmethod
     def _orphan_name_lines(report, *, limit=20):
@@ -1219,6 +1327,9 @@ class Puzzles(commands.Cog):
             lines += [f"- {kind}: {n}" for kind, n in sorted(counts.items())]
         else:
             lines.append("- no channel/tab changes needed")
+        # The Meta Matching repair says what it did in full (old tab, notes).
+        lines += [f":wrench: {a.detail}" for a in report.actions
+                  if a.kind == "matching_tab_rebuilt"]
         if report.orphan_channels:
             lines.append(f":wastebasket: {len(report.orphan_channels)} orphan channel"
                          f"{'s' if len(report.orphan_channels) != 1 else ''} "
@@ -1302,6 +1413,137 @@ class Puzzles(commands.Cog):
         await ctx.send(
             f":white_check_mark: Glyph backfill complete — {renamed} channel(s) renamed.")
 
+    @commands.command()
+    @is_organiser()
+    async def refresh_pins(self, ctx):
+        """*Re-post every pinned info message in this hunt with the current layout.*
+
+        Usage: `!refresh_pins`
+        Example: `!refresh_pins`
+        Refreshes the hunt channel's pin, every group chat, every meta/capstone/
+        runaround and every puzzle (solved ones too; not mini-puzzle threads),
+        one channel at a time in the background, then posts a summary here.
+        Run in the main Hunt channel. Organisers/admins only."""
+        if self.get_channel_type(ctx) != "Hunt":
+            await ctx.channel.send(":x: This command must be done from the main Hunt channel")
+            return None
+        hunt = self.get_hunt(ctx)
+        assert hunt is not None  # a Hunt channel always resolves its hunt
+        if hunt.archived:
+            await ctx.send(f":x: **{hunt.name}** is archived.")
+            return None
+        if hunt.id in _PIN_REFRESH_RUNNING:
+            await ctx.send(f":x: Pins are already being refreshed in **{hunt.name}**.")
+            return None
+        jobs = self._pin_refresh_jobs(ctx.guild, hunt)
+        _PIN_REFRESH_RUNNING.add(hunt.id)
+        try:
+            await ctx.send(f":arrows_counterclockwise: Refreshing {len(jobs)} pinned messages "
+                           f"in {hunt.name}…")
+            task = asyncio.create_task(self._run_pin_refresh(ctx.channel, hunt.id, jobs))
+        except BaseException:
+            # No task will ever release the flag: release it here.
+            _PIN_REFRESH_RUNNING.discard(hunt.id)
+            raise
+        _PIN_REFRESH_TASKS.add(task)  # keep a reference until it finishes
+        task.add_done_callback(_PIN_REFRESH_TASKS.discard)
+        return task
+
+    def _pin_refresh_jobs(self, guild, hunt):
+        """(label, kind, row id, channel) for every pinned info message in the
+        hunt whose channel still exists; kind is "hunt", "group", "target" or
+        "puzzle". Ids, not rows: each row is re-read right before it is rendered
+        (_render_pin_job), so a change made mid-run isn't overwritten by a stale
+        snapshot. Mini-puzzle threads are left out."""
+        from bot.core.notifier import group_info_channel
+        jobs = []
+        hunt_channel = guild.get_channel_or_thread(hunt.channel_id) if hunt.channel_id else None
+        if hunt_channel is not None:
+            jobs.append((hunt.name, "hunt", hunt.id, hunt_channel))
+        for group in TagGroupJsonDb.get_all(hunt.id):
+            channel = group_info_channel(guild, group)
+            if channel is not None:
+                jobs.append((f"{group.name} chat", "group", group.id, channel))
+        puzzles = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.parent_puzzle_id is None]
+        # Targets first, then the other puzzles (solved included).
+        for puzzle in sorted(puzzles, key=lambda p: not p.is_target):
+            channel = guild.get_channel_or_thread(puzzle.channel_id) if puzzle.channel_id else None
+            if channel is not None:
+                jobs.append((puzzle.name, "target" if puzzle.is_target else "puzzle",
+                             puzzle.id, channel))
+        return jobs
+
+    async def _render_pin_job(self, guild_data, hunt_id, kind, row_id, channel):
+        """Re-read the job's rows and render its pin through the existing
+        send_initial_*(update=True) path. Returns "gone" when the row no longer
+        exists (skipped, not a failure), else the handler's result (None = the
+        pin couldn't be edited or re-sent)."""
+        hunt = HuntJsonDb.get_by_attr(id=hunt_id)
+        if hunt is None:
+            return "gone"
+        common = {"hunt": hunt, "guild_data": guild_data, "update": True}
+        if kind == "hunt":
+            return await self.send_initial_hunt_channel_messages(None, channel, **common)
+        if kind == "group":
+            group = TagGroupJsonDb.get_by_attr(id=row_id)
+            if group is None:
+                return "gone"
+            return await self.send_initial_group_channel_messages(
+                None, channel, tag_group=group, **common)
+        # A puzzle pin: read the row under its mutex (as with_puzzle_mutex
+        # does), but make the Discord calls outside it, so a wait=False command
+        # such as !partial in that channel isn't refused as busy while the pin
+        # is fetched and edited. A command that changed the row meanwhile may
+        # have rendered its own pin before this stale render landed, so re-read
+        # after rendering and render again until the row is unchanged (bounded).
+        lock = _PUZZLE_LOCKS[row_id]
+        async with lock:
+            puzzle = PuzzleJsonDb.get_by_attr(id=row_id)
+        result = None
+        for _ in range(_PIN_RERENDER_LIMIT):
+            if puzzle is None:
+                return "gone"
+            if puzzle.is_target:
+                result = await self.send_initial_metapuzzle_channel_messages(
+                    None, channel, puzzle=puzzle,
+                    tag_group=TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id), **common)
+            else:
+                result = await self.send_initial_puzzle_channel_messages(
+                    None, channel, puzzle=puzzle, **common)
+            async with lock:
+                fresh = PuzzleJsonDb.get_by_attr(id=row_id)
+            if fresh == puzzle:
+                break
+            puzzle = fresh
+        return result
+
+    async def _run_pin_refresh(self, reply_channel, hunt_id, jobs):
+        """Run the jobs one at a time (discord.py's limiter handles 429s); one
+        failure is logged and named in the summary, and the rest carry on."""
+        failed = []
+        refreshed = 0
+        try:
+            guild_data = GuildSettingsDb.get(reply_channel.guild.id)
+            for label, kind, row_id, channel in jobs:
+                try:
+                    result = await self._render_pin_job(guild_data, hunt_id, kind, row_id, channel)
+                except Exception:
+                    logger.exception("refresh_pins: failed for %s in hunt %s", label, hunt_id)
+                    result = None
+                if result is None:
+                    failed.append(label)
+                elif result != "gone":
+                    refreshed += 1
+            summary = f"✅ Refreshed {refreshed} pinned messages"
+            if failed:
+                names = ", ".join(failed)
+                if len(names) > 1500:
+                    names = names[:1500].rsplit(", ", 1)[0] + ", …"
+                summary += f" · {len(failed)} couldn't be refreshed: {names}"
+            await reply_channel.send(summary)
+        finally:
+            _PIN_REFRESH_RUNNING.discard(hunt_id)
+
     @staticmethod
     def _format_media_report(count, total_bytes):
         """The one-line orphan summary both media commands report.
@@ -1380,138 +1622,6 @@ class Puzzles(commands.Cog):
             await notifier.refresh_info(guild, hunt, puzzle)
         except Exception:
             logger.exception("web_refresh_info: failed to refresh pinned info for puzzle %s", puzzle.id)
-
-    async def web_post_solved_embed(self, guild, hunt, puzzle):
-        """Best-effort dashboard-side presentation after service.solve: post the
-        SOLVED embed in the puzzle channel, reposition it to the solved section,
-        and refresh the pinned info. Never raises."""
-        # get_channel_or_thread (not get_channel) so a mini-puzzle, whose channel_id
-        # is a thread snowflake, also resolves — otherwise the SOLVED embed is silently
-        # skipped for minis.
-        from bot.core.notifier import build_solved_embed
-        channel = guild.get_channel_or_thread(puzzle.channel_id) if (guild and puzzle.channel_id) else None
-        if channel is not None:
-            guild_data = GuildSettingsDb.get(guild.id)
-            emoji = guild_data.discord_bot_emoji if guild_data else ""
-            embed = build_solved_embed(emoji, puzzle, "Solved from the dashboard. Tidying up the sheets…")
-            try:
-                await channel.send(embed=embed)
-            except Exception:
-                logger.exception("web_post_solved_embed: failed to post solved message")
-        if isinstance(channel, discord.Thread):
-            # A mini-puzzle thread can't be repositioned, and the solve service has
-            # already archived it on solve — nothing to do here beyond the embed above.
-            pass
-        elif channel is not None and channel.category is not None:
-            try:
-                await self._apply_solved_move(guild, channel)
-            except Exception:
-                logger.exception("web_post_solved_embed: failed to reposition channel")
-        await self.web_refresh_info(guild, hunt, puzzle)
-
-    async def web_post_solution_update_embed(self, guild, hunt, puzzle, mode):
-        """Best-effort dashboard-side presentation after service.add_partial/
-        change_solution/add_solution and the answer-count/edit/remove routes
-        (mode in "partial"/"change"/"add"/"answers"/"removed"): post the
-        mode-appropriate embed in the puzzle channel, mirroring the bang
-        !partial/!change_solution/!add_solution messages, and refresh the pinned
-        info. Never raises. Unlike web_post_solved_embed/web_post_unsolved, these
-        modes don't change solved state, so the channel is never repositioned."""
-        # get_channel_or_thread (not get_channel) so a mini-puzzle, whose channel_id
-        # is a thread snowflake, also resolves — otherwise the embed is skipped for minis.
-        channel = guild.get_channel_or_thread(puzzle.channel_id) if (guild and puzzle.channel_id) else None
-        if channel is not None:
-            guild_data = GuildSettingsDb.get(guild.id)
-            emoji = guild_data.discord_bot_emoji if guild_data else ""
-            from bot.core.notifier import build_solution_update_embed
-            text = puzzle.solution
-            progress = ""
-            if mode == "add" and not puzzle.solved:
-                mode = "added_open"
-                text, progress = _added_open_parts(puzzle)
-            elif mode == "answers":
-                text = _count_set_text(puzzle)
-            elif mode == "removed":
-                text = puzzle.solution or "(none)"
-            embed = build_solution_update_embed(
-                mode, emoji, text, "Updated from the dashboard.", progress=progress)
-            try:
-                await channel.send(embed=embed)
-            except Exception:
-                logger.exception("web_post_solution_update_embed: failed to post %s message", mode)
-        await self.web_refresh_info(guild, hunt, puzzle)
-
-    async def web_post_unsolved(self, guild, hunt, puzzle, prev_solution=""):
-        """Best-effort dashboard-side presentation after service.unsolve: post the
-        UNSOLVED embed in the puzzle channel, move it back to an unsolved category
-        (split state) or above the divider (single state), and refresh the pinned
-        info. Never raises. Mirrors web_post_solved_embed, and now SHARES its embed
-        with the bang !unsolve via build_unsolved_embed — the two copies had
-        drifted while each was independently maintained. Only the Follow-up text
-        differs. service.unsolve has already cleared the solution by this point,
-        so the caller passes prev_solution for the message."""
-        # get_channel_or_thread (not get_channel) so a mini-puzzle, whose channel_id
-        # is a thread snowflake, also resolves — otherwise the embed is skipped for minis.
-        channel = guild.get_channel_or_thread(puzzle.channel_id) if (guild and puzzle.channel_id) else None
-        if channel is not None:
-            guild_data = GuildSettingsDb.get(guild.id)
-            emoji = guild_data.discord_bot_emoji if guild_data else ""
-            from bot.core.notifier import build_unsolved_embed
-            embed = build_unsolved_embed(
-                emoji, prev_solution, "Unsolved from the dashboard. Restoring the sheets…")
-            try:
-                await channel.send(embed=embed)
-            except Exception:
-                logger.exception("web_post_unsolved: failed to post unsolved message")
-        await self._web_move_unsolved(guild, channel, "web_post_unsolved")
-        await self.web_refresh_info(guild, hunt, puzzle)
-
-    async def _web_move_unsolved(self, guild, channel, caller):
-        """Best-effort move of a channel back to the unsolved section (threads
-        and uncategorised channels stay put). Never raises."""
-        if channel is not None and not isinstance(channel, discord.Thread) and channel.category is not None:
-            try:
-                await self._apply_unsolved_move(guild, channel)
-            except Exception:
-                logger.exception("%s: failed to reposition channel", caller)
-
-    async def web_post_reopened(self, guild, hunt, puzzle):
-        """Best-effort dashboard-side presentation of an answer write that took a
-        solved puzzle back below its count: the "reopened" embed, the channel
-        moved back to unsolved, and the pin refreshed. Never raises."""
-        channel = guild.get_channel_or_thread(puzzle.channel_id) if (guild and puzzle.channel_id) else None
-        if channel is not None:
-            guild_data = GuildSettingsDb.get(guild.id)
-            emoji = guild_data.discord_bot_emoji if guild_data else ""
-            from bot.core.notifier import build_solution_update_embed
-            n = len(puzzle.answers or [])
-            progress = answer_progress(puzzle) or f"{n} of {puzzle.expected_answers}"
-            embed = build_solution_update_embed(
-                "reopened", emoji, progress,
-                "Updated from the dashboard. Restoring the sheets…")
-            try:
-                await channel.send(embed=embed)
-            except Exception:
-                logger.exception("web_post_reopened: failed to post reopened message")
-        await self._web_move_unsolved(guild, channel, "web_post_reopened")
-        await self.web_refresh_info(guild, hunt, puzzle)
-
-    async def web_present_answer_write(self, guild, hunt, puzzle, *, was_solved, mode, prev_solution=""):
-        """Present any dashboard answer write by where it left the puzzle
-        (`was_solved` captured before the service call, `puzzle.solved` read
-        after): entering solved -> the solved embed + move; leaving solved -> the
-        "reopened" embed + move back; otherwise the `mode` update embed. Never
-        raises, like the web_post_* helpers it dispatches to. `prev_solution` is
-        the text before the write, for callers that want it."""
-        try:
-            if puzzle.solved and not was_solved:
-                await self.web_post_solved_embed(guild, hunt, puzzle)
-            elif was_solved and not puzzle.solved:
-                await self.web_post_reopened(guild, hunt, puzzle)
-            else:
-                await self.web_post_solution_update_embed(guild, hunt, puzzle, mode)
-        except Exception:
-            logger.exception("web_present_answer_write failed for puzzle %s", puzzle.id)
 
     def _tag_group_for_channel(self, channel):
         """Resolve the tag_group owning a channel's category — primary category
@@ -1890,26 +2000,35 @@ class Puzzles(commands.Cog):
             sheets = self.service.get_hunt_sheets(hunt)
             if not sheets:
                 return await ctx.send(':x: No hunt sheets found!')
-            embed = discord.Embed()
-            embed.add_field(
-                name="Hunt Sheet Links",
-                value=self.create_hunt_sheet_list(hunt, sheets),
-                inline=False,
-            )
-            return await ctx.send(embed=embed)
+            return await ctx.send(embed=self._sheet_list_embed(
+                "Hunt Sheet Links", self.create_hunt_sheet_list(hunt, sheets)))
 
         if len(puzzle.additional_sheets) == 0:
             return await ctx.send(':x: No additional sheets found!')
 
-        embed = discord.Embed()
+        return await ctx.send(embed=self._sheet_list_embed(
+            "Additional Sheet Links", self.create_additional_sheet_list(ctx, puzzle)))
 
-        embed.add_field(
-            name="Additional Sheet Links",
-            value=self.create_additional_sheet_list(ctx, puzzle),
-            inline=False,
+    @staticmethod
+    def _sheet_list_embed(title, listing):
+        """A numbered sheet listing as one embed. Each line is a long sheet URL,
+        so ten already pass one field's 1,024 characters: the description
+        (4,096) comes first, then "(cont.)" fields, whole lines only, and what
+        does not fit the 6,000-character message is counted."""
+        overflow_name = "More sheets"
+        continuation_name = "(cont.)"
+        fit = split_lines_for_embed(
+            listing.rstrip("\n"),
+            reserved=len(title) + len(overflow_name) + len("…and 999 more."),
+            field_name_cost=len(continuation_name),
+            max_fields=MAX_FIELDS - 1,  # leave one slot for the overflow note
         )
-
-        return await ctx.send(embed=embed)
+        embed = discord.Embed(title=title, description=fit.description)
+        for value in fit.fields:
+            embed.add_field(name=continuation_name, value=value, inline=False)
+        if fit.dropped:
+            embed.add_field(name=overflow_name, value=f"…and {fit.dropped} more.", inline=False)
+        return embed
 
     @commands.command()
     async def make_minimeta(self, ctx):
@@ -2254,7 +2373,7 @@ class Puzzles(commands.Cog):
             spreadsheet_url = urls.spreadsheet_url(
                 self.get_additional_sheet_spreadsheet(ctx, sheet, hunt),
                 sheet.google_page_id)
-            sheet_links += f"{count}: [{sheet.puzzle_name}]({spreadsheet_url})\n"
+            sheet_links += f"{count}. [{sheet.puzzle_name}]({spreadsheet_url})\n"
             count+=1
         return sheet_links
 
@@ -2289,8 +2408,8 @@ class Puzzles(commands.Cog):
 
         Usage: `!sync`
         Example: `!sync`
-        Run in a round/meta/group's main channel. Organisers/admins only.
-        Aliases: `!sync_meta`, `!sync_feeders`, `!sync_round`."""
+        Run in a group's main channel. Organisers/admins only.
+        Aliases: `!sync_meta`, `!sync_feeders`."""
         if self.get_channel_type(ctx) not in GROUP_TYPES:
             await ctx.send(":x: This does not appear to be a main group channel")
             return
@@ -2358,7 +2477,8 @@ class Puzzles(commands.Cog):
                     # Feeds lines are written once for the whole sync, below,
                     # not once per puzzle.
                     await self.service.tag_edge_only(puz, target_group, default_edge,
-                                                     guild=None, refresh_headers=False)
+                                                     guild=None, refresh_headers=False,
+                                                     glyph_guild=ctx.guild)
                     updated += 1
                 except Exception as exc:
                     errors.append((puz.name, str(exc)))
@@ -2368,8 +2488,6 @@ class Puzzles(commands.Cog):
         if touched:
             # One write per spreadsheet; never raises.
             await self.service.refresh_header_links(hunt, touched, reload=True)
-        if hunt is not None:
-            asyncio.create_task(self.service.refresh_matching_tab_safe(hunt))
 
         msg = f":white_check_mark: Synced {updated} puzzle(s) to {target_group.name}"
         if errors:
@@ -2390,25 +2508,25 @@ class Puzzles(commands.Cog):
         Usage: `!feeds meta_code [answer]`
         Example: `!feeds AB12CD` or `!feeds AB12CD GREY WHALE`
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
+        A group name works too, unquoted (quote it only if the bot asks).
         With an answer (its text or number), only that answer is placed on the group.
-        Use `!feeds_only` to also move the channel. Aliases: `!add_to_meta`, `!add_to_round`."""
+        Use `!feeds_only` to also move the channel. Alias: `!add_to_meta`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
             return
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return await self.send_not_puzzle_channel(ctx)
-        target_group = await self.resolve_target_group(ctx, meta_code)
+        target_group, answer = await self.resolve_group_and_answer(ctx, meta_code, answer)
         if not target_group:
             return
         if answer.strip():
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=False)
-        before = self._feeding_counts_for(ctx, target_group)
-        await self.service.tag_with_edge(puzzle, target_group, "feeds")
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
+        before = await self._feeding_counts_for(ctx, target_group)
+        await self.service.tag_with_edge(puzzle, target_group, "feeds", guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle now feeds {target_group.name}. Meta sheets are being updated."
-            + self._overfill_line(ctx, target_group, before))
+            + await self._overfill_line(ctx, target_group, before))
 
     @commands.hybrid_command(
         name="feeds_only",
@@ -2424,25 +2542,25 @@ class Puzzles(commands.Cog):
         Usage: `!feeds_only meta_code [answer]`
         Example: `!feeds_only AB12CD` or `!feeds_only AB12CD GREY WHALE`
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
+        A group name works too, unquoted (quote it only if the bot asks).
         With an answer (its text or number), only that answer moves to the group; the channel stays.
-        Use `!feeds` to add without moving. Aliases: `!move_to_meta`, `!move_to_round`."""
+        Use `!feeds` to add without moving. Alias: `!move_to_meta`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
             return
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return await self.send_not_puzzle_channel(ctx)
-        target_group = await self.resolve_target_group(ctx, meta_code)
+        target_group, answer = await self.resolve_group_and_answer(ctx, meta_code, answer)
         if not target_group:
             return
         if answer.strip():
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=True)
-        before = self._feeding_counts_for(ctx, target_group)
+        before = await self._feeding_counts_for(ctx, target_group)
         await self.service.tag_edge_only(puzzle, target_group, "feeds", self.get_guild(ctx))
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated."
-            + self._overfill_line(ctx, target_group, before))
+            + await self._overfill_line(ctx, target_group, before))
 
     @commands.hybrid_command(
         name="remove_from",
@@ -2458,15 +2576,17 @@ class Puzzles(commands.Cog):
         Usage: `!remove_from meta_code [answer]`
         Example: `!remove_from AB12CD` or `!remove_from AB12CD GREY WHALE`
         Run in the puzzle's channel; `meta_code` is the group's 6-char code.
-        With an answer (its text or number), only that answer leaves the group; the tag stays.
-        Aliases: `!remove_from_meta`, `!remove_from_round`."""
+        A group name works too, unquoted (quote it only if the bot asks).
+        With an answer (its text or number), only that answer leaves the group; the tag stays,
+        unless the puzzle is complete and every answer is placed elsewhere or feeds nothing.
+        Alias: `!remove_from_meta`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
             return
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return await self.send_not_puzzle_channel(ctx)
-        target_group = await self.resolve_target_group(ctx, meta_code)
+        target_group, answer = await self.resolve_group_and_answer(ctx, meta_code, answer)
         if not target_group:
             return
         if puzzle.id == target_group.target_puzzle_id:
@@ -2474,8 +2594,10 @@ class Puzzles(commands.Cog):
             return
         if answer.strip():
             return await self._unplace_answer_cmd(ctx, puzzle, target_group, answer)
-        await self.service.untag_from(puzzle, target_group)
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
+        if target_group.id not in (puzzle.tags or []):
+            await ctx.send(f":x: This puzzle isn't in {target_group.name}.")
+            return
+        await self.service.untag_from(puzzle, target_group, guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle has been removed from {target_group.name}.")
 
@@ -2494,17 +2616,26 @@ class Puzzles(commands.Cog):
                            f"{self._list_answers(puzzle)}")
         return None
 
-    def _feeding_counts_for(self, ctx, group):
-        """Feeding counts for a metapuzzle's group, else None (nothing to warn about)."""
-        if group.type != "Metapuzzle":
+    async def _feeding_counts_for(self, ctx, group):
+        """Feeding counts for a group the board calls a meta (its derived kind,
+        not its stored type), else None (nothing to warn about). Also None when
+        the count is unconfirmed or unknown: that can never warn, and a tag
+        doesn't change it, so the second whole-hunt read is skipped. Both
+        reads run off the event loop."""
+        if await asyncio.to_thread(self.service.group_meta_kind, group) != "meta":
             return None
-        return self.service.feeding_counts(self.get_hunt(ctx), group)
+        before = await asyncio.to_thread(self.service.feeding_counts,
+                                         self.get_hunt(ctx), group)
+        if not before.confirmed or before.need is None:
+            return None
+        return before
 
-    def _overfill_line(self, ctx, group, before):
+    async def _overfill_line(self, ctx, group, before):
         """A new-line warning when this change pushed a confirmed meta over its count."""
         if before is None:
             return ""
-        after = self.service.feeding_counts(self.get_hunt(ctx), group)
+        after = await asyncio.to_thread(self.service.feeding_counts,
+                                        self.get_hunt(ctx), group)
         if not matching.is_overfill(before, after):
             return ""
         return (f"\n⚠ {group.name} now has {after.assigned + after.pending} "
@@ -2515,7 +2646,7 @@ class Puzzles(commands.Cog):
         if row is None:
             return
         warning = None
-        before = self._feeding_counts_for(ctx, group)
+        before = await self._feeding_counts_for(ctx, group)
         try:
             await self.service.place_answer(puzzle, group, row.id, only=only,
                                             guild=self.get_guild(ctx))
@@ -2529,13 +2660,12 @@ class Puzzles(commands.Cog):
                 await ctx.send(f":x: {group.name} has no metapuzzle, "
                                "so an answer can't feed it.")
             return
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if warning is not None:
             await self._warn_stale_sheets(ctx, warning)
         word = "only " if only else ""
         await ctx.send(f":white_check_mark: `{row.answer}` now feeds {word}{group.name}. "
                        "Meta sheets are being updated."
-                       + self._overfill_line(ctx, group, before))
+                       + await self._overfill_line(ctx, group, before))
 
     async def _unplace_answer_cmd(self, ctx, puzzle, group, ref):
         row = await self._resolve_answer(ctx, puzzle, ref)
@@ -2543,13 +2673,13 @@ class Puzzles(commands.Cog):
             return
         warning = None
         try:
-            await self.service.unplace_answer(puzzle, group, row.id)
+            await self.service.unplace_answer(puzzle, group, row.id,
+                                              guild=self.get_guild(ctx))
         except SheetRefreshError as exc:
             warning = exc
         except ValueError:
             await ctx.send(f":x: `{row.answer}` isn't assigned to {group.name}.")
             return
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if warning is not None:
             await self._warn_stale_sheets(ctx, warning)
         await ctx.send(f":white_check_mark: `{row.answer}` no longer feeds {group.name}.")
@@ -2580,7 +2710,6 @@ class Puzzles(commands.Cog):
             await ctx.send(":x: Metapuzzles never appear in the Meta Matching tab's unassigned list, "
                            "so this doesn't apply to them.")
             return
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if warning is not None:
             await self._warn_stale_sheets(ctx, warning)
         if on:
@@ -2645,8 +2774,7 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_with_edge(puzzle, target_group, "informs")
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
+        await self.service.tag_with_edge(puzzle, target_group, "informs", guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle now informs {target_group.name}. Meta sheets are being updated.")
 
@@ -2672,8 +2800,8 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_edge_only(puzzle, target_group, "informs", guild=None)
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
+        await self.service.tag_edge_only(puzzle, target_group, "informs", guild=None,
+                                         glyph_guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated.")
 
@@ -2699,8 +2827,7 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_with_edge(puzzle, target_group, "none")
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
+        await self.service.tag_with_edge(puzzle, target_group, "none", guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle is now in {target_group.name}.")
 
@@ -2726,8 +2853,8 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_edge_only(puzzle, target_group, "none", guild=None)
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
+        await self.service.tag_edge_only(puzzle, target_group, "none", guild=None,
+                                         glyph_guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}.")
 
@@ -2739,7 +2866,8 @@ class Puzzles(commands.Cog):
           !mp / !metapuzzle → Metapuzzle (creates meta puzzle named "name")
           !capstone / !cs   → Capstone (creates meta puzzle)
           !runaround / !ra  → Runaround (creates meta puzzle, source_mode=subtree)
-          !group            → Group (no meta puzzle)
+          !new_group / !group / !g → Group (no meta puzzle)
+        (!round is a hidden legacy alias of !new_group but keeps its old type.)
         """
         from bot.core.notifier import DiscordNotifier
         from bot.core.puzzle_service import (
@@ -2763,6 +2891,7 @@ class Puzzles(commands.Cog):
             "ra": "Runaround",
             "group": "Group",
             "g": "Group",
+            "new_group": "Group",
         }
 
         input_label = command_map[command_key]
@@ -2814,20 +2943,23 @@ class Puzzles(commands.Cog):
                 )
             return None, None  # error already sent, stop further processing
 
-    @commands.command(aliases=["r","mp","metapuzzle",
-                               "capstone", "cs", "runaround", "ra", "group", "g"])
+    # "round" is a legacy alias (bot/help_command.py LEGACY_ALIASES): it still
+    # works but !help hides it. The method keeps its name; name= sets the command's.
+    @commands.command(name="new_group", aliases=["r","mp","metapuzzle",
+                               "capstone", "cs", "runaround", "ra", "group", "g",
+                               "round"])
     @is_organiser()
     async def round(self, ctx, *, arg):
-        """*Create a new round/group category; the alias you use picks the type.*
+        """*Create a new group category; the alias you use picks the type.*
 
-        Usage: `!round name` (or one of the type aliases below)
-        Example: `!round the-bog`
+        Usage: `!new_group name` (or one of the type aliases below)
+        Example: `!new_group the-bog`
         Run in the main Hunt channel. The created type depends on the alias:
-        • `!r` / `!round name` — a round (also makes a "name - meta" meta puzzle)
-        • `!mp` / `!metapuzzle name` — a metapuzzle
+        • `!new_group name` / `!g` / `!group name` — a group (no meta puzzle)
+        • `!r name` — a group with a meta puzzle named "name - meta"
+        • `!mp` / `!metapuzzle name` — a metapuzzle (its meta is named "name")
         • `!cs` / `!capstone name` — a capstone
         • `!ra` / `!runaround name` — a runaround
-        • `!g` / `!group name` — a group (no meta puzzle)
         Organisers/admins only — creating a group is gated like renaming, deleting
         and converting one. Adding a puzzle (`!p`) stays open to everyone."""
 
@@ -2836,7 +2968,7 @@ class Puzzles(commands.Cog):
             return
 
         if await self.check_available_space(ctx,5,1) is False:
-            return await ctx.send(":x: There is not enough enough space on the server to create a new round, please inform the moderators.")
+            return await ctx.send(":x: There is not enough enough space on the server to create a new group, please inform the moderators.")
 
         command = ctx.invoked_with
 
@@ -2877,28 +3009,35 @@ class Puzzles(commands.Cog):
                 return
             await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
             return
-        if error_if_not_meta is None:
-            is_wrong_state = False
-        else:
-            is_wrong_state = puzzle.is_target if not error_if_not_meta else not puzzle.is_target
-        if is_wrong_state:
-            await ctx.channel.send(f":x: {wrong_state_msg}")
-            return
+
+        # A Group convert that will DELETE the meta (the one the bot made with
+        # its round: see _target_is_bot_made) asks first (G5). No lock is held
+        # here (these commands take theirs below), so the prompt never blocks a
+        # dashboard write; the answer is re-checked under the lock (as L1 does).
+        expect_delete = None
+        if new_type == "Group":
+            expect_delete = self.service.group_convert_deletes_target(
+                ctx.guild, self.get_hunt(ctx), puzzle)
+            if expect_delete and not await self._confirm_destructive(
+                    ctx, f"Convert **{puzzle.name}** to a plain group? It is the meta the bot "
+                         "made with this group, so it is deleted: its sheet and its record. "
+                         "This channel becomes the group's general chat; its feeders stay "
+                         "in the group."):
+                return
 
         # Target + every member, in ONE sorted acquisition (H5) — the same set the
         # web convert routes and the delete/archive edges take. These commands
         # deliberately carry no with_puzzle_mutex (the lock covers the whole group,
         # not just the puzzle in context), so this is their only acquisition; the
-        # puzzle is re-read under it rather than trusting the pre-lock snapshot.
+        # puzzle is re-read under it, and its state checked there (G4), rather
+        # than trusting the pre-lock snapshot.
         try:
-            tag_group, summary = await self._convert_to_type_locked(ctx, puzzle, new_type)
+            tag_group, summary = await self._convert_to_type_locked(
+                ctx, puzzle, new_type, error_if_not_meta=error_if_not_meta,
+                wrong_state_msg=wrong_state_msg, expect_delete=expect_delete)
         except RuntimeError as e:
-            if isinstance(e, SheetRefreshError):
-                # The flip committed (answers may have been placed); only a sheet is stale.
-                self._schedule_unassigned_refresh(ctx)
             await ctx.send(f":x: {e}")
             return
-        self._schedule_unassigned_refresh(ctx)
         if (new_type == "Group" and tag_group.target_puzzle_id != puzzle.id
                 and PuzzleJsonDb.get_by_attr(id=puzzle.id) is not None):
             # The teardown DEMOTED the target rather than deleting it (it may be
@@ -2913,21 +3052,44 @@ class Puzzles(commands.Cog):
         await self.info(ctx, update=True)
         await ctx.send(success_msg(tag_group, summary))
 
-    async def _convert_to_type_locked(self, ctx, puzzle, new_type, *, require_target=None):
+    async def _convert_to_type_locked(self, ctx, puzzle, new_type, *, require_target=None,
+                                      error_if_not_meta=None, wrong_state_msg="",
+                                      expect_delete=None):
         """The locked core of the puzzle-keyed converts: the target + every
         member in ONE sorted acquisition (H5), the puzzle re-read under it, then
         service.convert_to_type. Returns ``(tag_group, summary)``.
 
+        A puzzle whose row is gone once the lock is taken (a convert that ran
+        first deleted it) is refused with RuntimeError, never converted from
+        the stale copy (G4). ``error_if_not_meta`` (True = targets only, False =
+        non-targets only, None = any) is checked on the RE-READ puzzle and
+        refuses with RuntimeError(wrong_state_msg), as the web twin
+        _convert_to_type_handler does.
+
         ``require_target=<tag_group id>`` (!make_target's retype) refuses with
         RuntimeError("target_changed") when, under the locks, the puzzle is no
         longer THAT group's target: convert_to_type would otherwise promote it
-        into a NEW group of its own, or retype a different group."""
+        into a NEW group of its own, or retype a different group.
+
+        ``expect_delete`` (a Group convert: whether the edge prompted for a
+        delete of the meta) refuses with RuntimeError when, under the locks,
+        service.group_convert_deletes_target answers otherwise: a delete
+        nobody confirmed, or a confirmed one that no longer holds (G5)."""
         async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
-            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id) or puzzle
+            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id)
+            if puzzle is None:
+                raise RuntimeError("This puzzle no longer exists.")
+            if error_if_not_meta is not None and puzzle.is_target != error_if_not_meta:
+                raise RuntimeError(wrong_state_msg)
             if require_target is not None:
                 owner = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
                 if owner is None or owner.id != require_target:
                     raise RuntimeError("target_changed")
+            if expect_delete is not None and self.service.group_convert_deletes_target(
+                    ctx.guild, self.get_hunt(ctx), puzzle) != expect_delete:
+                raise RuntimeError(
+                    f"{puzzle.name} changed while you were deciding, so nothing was "
+                    "changed. Run `!convert_to_group` again.")
             return await self.service.convert_to_type(
                 ctx.guild, self.get_hunt(ctx), puzzle, new_type)
 
@@ -2954,8 +3116,6 @@ class Puzzles(commands.Cog):
             else:
                 await ctx.send(f":x: {self._make_target_refusal(str(e), tag_group) or e}")
             return
-        # Committed (a sheet warning included): the re-edge may have placed answers.
-        self._schedule_unassigned_refresh(ctx)
         self.set_tag_group(ctx, tag_group)
         self.set_channel_type(ctx, tag_group.type)
         await self.info(ctx, update=True)
@@ -2977,7 +3137,9 @@ class Puzzles(commands.Cog):
                            "puzzle's channel to make that puzzle another group's target.")
             return
         if not tag_group.target_puzzle_id:
-            await self._promote_plain_group(ctx, tag_group, word_type or "Metapuzzle")
+            # A typed group left targetless by a failed swap keeps its type.
+            await self._promote_plain_group(
+                ctx, tag_group, word_type or self._promote_default_type(tag_group))
             return
         target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
         if target is None:
@@ -2991,11 +3153,6 @@ class Puzzles(commands.Cog):
             f":information_source: This is {tag_group.name}'s general channel; its {kind} is "
             f"{target.channel_mention or target.name}. Run `!make_target` in a puzzle's "
             f"channel to make that puzzle the {kind} instead.")
-
-    def _schedule_unassigned_refresh(self, ctx):
-        """Fire-and-forget refresh of the Unassigned view after a convert /
-        make-target write changed answer placements (web routes do the same)."""
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
 
     async def _promote_plain_group(self, ctx, tag_group, new_type):
         """Bang twin of the web change_group_type route for a plain Group:
@@ -3030,13 +3187,11 @@ class Puzzles(commands.Cog):
                 await ctx.send(f":x: This group is already a {kind}.")
                 return
             tag_group = tag_group_out[0]
-            self._schedule_unassigned_refresh(ctx)
         # SheetRefreshError subclasses RuntimeError: the promote is committed,
         # only a sheet is stale, so report success and warn.
         except SheetRefreshError as exc:
             sheet_warning = exc
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
-            self._schedule_unassigned_refresh(ctx)
         except RuntimeError as e:
             await ctx.send(f":x: {e}")
             return
@@ -3085,9 +3240,25 @@ class Puzzles(commands.Cog):
             return text
         return text[:cls._BUTTON_LABEL_MAX - 1].rstrip() + "…"
 
-    def _make_target_refusal(self, code, tag_group, word_type=None):
-        """One plain-English sentence for each make_group_target refusal code.
-        (*word_type* is unused since !make_target retypes the group itself.)"""
+    @staticmethod
+    def _promote_default_type(tag_group):
+        """The type a targetless group is promoted to when no word gives one:
+        its stored type when it has a target type (left targetless by a
+        failed swap), else Metapuzzle for a bare Group."""
+        return tag_group.type if tag_group.type in TARGET_GROUP_TYPES else "Metapuzzle"
+
+    @staticmethod
+    def _make_target_default_type(tag_group):
+        """!make_target's type when no word gives one: None (keep the stored
+        type) for a targeted group, or a typed one left targetless by a failed
+        swap; "Metapuzzle" only for a bare Group. Defaulting a targetless
+        Capstone to Metapuzzle would retype it and re-tag every member."""
+        if tag_group.target_puzzle_id or tag_group.type in TARGET_GROUP_TYPES:
+            return None
+        return "Metapuzzle"
+
+    def _make_target_refusal(self, code, tag_group):
+        """One plain-English sentence for each make_group_target refusal code."""
         group = tag_group.name
         kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
         return {
@@ -3105,6 +3276,9 @@ class Puzzles(commands.Cog):
 
     @commands.hybrid_command(description="Make this puzzle its group's meta, capstone or runaround")
     @is_organiser()
+    @app_commands.rename(first="type", second="group_code")
+    @app_commands.describe(first="meta, capstone or runaround (optional; either option takes either)",
+                           second="The group's code, when the puzzle is in several groups")
     async def make_target(self, ctx, first: str = "", second: str = ""):
         """*Make this puzzle the target (meta/capstone/runaround) of a group it's tagged to.*
 
@@ -3120,6 +3294,10 @@ class Puzzles(commands.Cog):
         given), like `!convert_to_metapuzzle` there. In the target's own channel,
         or a group's general channel, a different type word retypes the group
         (e.g. `!make_target capstone`). Organisers/admins only."""
+        # Hybrid-friendly sending: as a slash command the swap (sheet work, a
+        # confirm prompt) can outlast the interaction window, so defer first.
+        if ctx.interaction:
+            await ctx.defer()
         usage = "Usage: `!make_target [meta|capstone|runaround] [group_code]`"
         word_type = None
         code = None
@@ -3182,9 +3360,9 @@ class Puzzles(commands.Cog):
         try:
             self.service.check_group_target(
                 tag_group, puzzle, old_target="keep",
-                new_type=word_type or (None if tag_group.target_puzzle_id else "Metapuzzle"))
+                new_type=word_type or self._make_target_default_type(tag_group))
         except RuntimeError as e:
-            message = self._make_target_refusal(str(e), tag_group, word_type) or str(e)
+            message = self._make_target_refusal(str(e), tag_group) or str(e)
             await ctx.send(f":x: {message}")
             return
 
@@ -3254,7 +3432,7 @@ class Puzzles(commands.Cog):
             if fresh.target_puzzle_id and fresh.target_puzzle_id not in (chosen_old_id,
                                                                          puzzle_id):
                 return "target_changed"
-            new_type = word_type or (None if fresh.target_puzzle_id else "Metapuzzle")
+            new_type = word_type or self._make_target_default_type(fresh)
             out, text, deletion = await self.service.make_group_target(
                 ctx.guild, hunt, fresh, current, new_type=new_type, old_target=old_target)
             return out, current, text, deletion
@@ -3272,9 +3450,8 @@ class Puzzles(commands.Cog):
             deletion = exc.old_target_deletion
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
             puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id) or puzzle
-            self._schedule_unassigned_refresh(ctx)
         except RuntimeError as e:
-            message = self._make_target_refusal(str(e), tag_group, word_type) or str(e)
+            message = self._make_target_refusal(str(e), tag_group) or str(e)
             await ctx.send(f":x: {message}")
             return
         else:
@@ -3293,13 +3470,13 @@ class Puzzles(commands.Cog):
                 return
             assert isinstance(outcome, tuple)
             tag_group, puzzle, summary, deletion = outcome
-            self._schedule_unassigned_refresh(ctx)
 
         self.set_tag_group(ctx, tag_group)
         self.set_puzzle(ctx, puzzle)
         self.set_channel_type(ctx, tag_group.type)
-        # This channel is now the target's: its pin becomes the target welcome.
-        await self.info(ctx, update=True)
+        # This channel is now the target's: make_group_target already re-rendered
+        # its pin as the target welcome (the web route relies on the same), so
+        # no second refresh here (S3).
         kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
         text = f":white_check_mark: {puzzle.name} is now the {kind} of {tag_group.name}."
         # The service reports the delete only when it ran (a target that went
@@ -3377,7 +3554,12 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_group`
         Example: `!convert_to_group`
-        Run in a meta puzzle's channel. Organisers/admins only."""
+        Run in a meta puzzle's channel. Deletes the meta (its sheet and record,
+        and its channel becomes the group's chat) only when it is the one the bot
+        made with the group: named like the group (or "name - meta", as `!r`
+        names it), in the group's own category, with no separate chat channel. It asks you to confirm first. Any other
+        meta stays in the group as an ordinary puzzle, with its channel and
+        sheet. Organisers/admins only."""
         await self._run_convert_to_type(
             ctx, "Group", "Group",
             error_if_not_meta=True,
@@ -3692,7 +3874,7 @@ class Puzzles(commands.Cog):
     @commands.hybrid_command(description="Show channel settings (admin only)",)
     @is_admin()
     async def show_settings(self, ctx):
-        """*Dump the raw settings for this channel's object (puzzle/round/hunt/guild) as JSON.*
+        """*Dump the raw settings for this channel's object (puzzle/group/hunt/guild) as JSON.*
 
         Usage: `!show_settings`
         Example: `!show_settings`
@@ -3810,7 +3992,7 @@ class Puzzles(commands.Cog):
     @commands.command(aliases=["update_setting","update_puzzle_setting","update_puzzle_settings"])
     @is_admin()
     async def update_settings(self, ctx, setting_key: str, setting_value: str):
-        """*Set a single setting field on this channel's object (puzzle/round/hunt/guild).*
+        """*Set a single setting field on this channel's object (puzzle/group/hunt/guild).*
 
         Usage: `!update_settings key value`
         Example: `!update_settings discord_bot_emoji ":dog:"`
@@ -3930,11 +4112,11 @@ class Puzzles(commands.Cog):
 
     @commands.hybrid_command(description="List puzzles",aliases=["list"])
     async def list_puzzles(self, ctx):
-        """*List the puzzles in the current round with their type, status and solution.*
+        """*List the puzzles in the current group with their type, status and solution.*
 
         Usage: `!list_puzzles`
         Example: `!list_puzzles`
-        Run in a puzzle or round/meta channel. Alias: `!list`.
+        Run in a puzzle or group channel. Alias: `!list`.
         For a whole-hunt overview, use the dashboard website."""
         all_puzzles = {}
         embed_title = ""
@@ -3946,7 +4128,7 @@ class Puzzles(commands.Cog):
                         'name': tag_group.name,
                         'puzzles': round_puzzles
                     }
-            embed_title = f"Puzzles in Round {tag_group.name}"
+            embed_title = f"Puzzles in Group {tag_group.name}"
         elif hunt is not None:
             # Outside a round but still inside a hunt (e.g. the hunt's own
             # channel): list every round. This used to point at the website
@@ -4018,13 +4200,27 @@ class Puzzles(commands.Cog):
         it, or the channel has >50 pins so [-1] isn't the oldest), that raised
         IndexError/Forbidden after the DB mutation had already committed. Find our
         pin by author instead, and re-send + re-pin rather than crash if it's gone.
+
+        Any other Discord error (P1: a 400 for an over-long field, or a 5xx) is
+        logged and None returned: the caller's change is already saved, so a
+        stale pin must not kill the command. Nothing is re-sent then -- the
+        same embed would be rejected again, and after a failed pins read our
+        pin may well exist.
         """
+        # The info pin is the bot's OLDEST pin. Every pin is read (limit=None):
+        # the default newest 50 missed it past 50 pins, and each refresh then
+        # posted another copy.
+        bot_pin = None
         try:
-            pins = await channel.pins()
+            async for m in channel.pins(limit=None, oldest_first=True):
+                if m.author.id == self.bot.user.id:
+                    bot_pin = m
+                    break
         except discord.Forbidden:
             logger.exception("_refresh_pinned_info: cannot fetch pins in channel %s", channel.id)
-            pins = []
-        bot_pin = next((m for m in reversed(pins) if m.author.id == self.bot.user.id), None)
+        except discord.HTTPException:
+            logger.exception("_refresh_pinned_info: fetching pins failed in channel %s", channel.id)
+            return None
         if bot_pin is not None:
             try:
                 return await (bot_pin.edit(embeds=embeds) if embeds is not None else bot_pin.edit(embed=embed))
@@ -4032,6 +4228,11 @@ class Puzzles(commands.Cog):
                 logger.exception(
                     "_refresh_pinned_info: cannot edit pin %s in channel %s", bot_pin.id, channel.id
                 )
+            except discord.HTTPException:
+                logger.exception(
+                    "_refresh_pinned_info: Discord rejected the edit of pin %s in channel %s",
+                    bot_pin.id, channel.id)
+                return None
         try:
             if embeds is not None:
                 message = await channel.send(embeds=embeds)
@@ -4040,169 +4241,224 @@ class Puzzles(commands.Cog):
                 message = await channel.send(embed=embed)
             await message.pin()
             return message
-        except discord.Forbidden:
+        except discord.HTTPException:  # Forbidden included
             logger.exception("_refresh_pinned_info: cannot send/pin replacement in channel %s", channel.id)
             return None
+
+    # --- Pinned info ("welcome") embeds -------------------------------------
+    # All four (hunt, group chat, meta, puzzle) share one shape: the title is
+    # the thing's name and links to its dashboard page, a one-sentence
+    # description says what the channel is for, then links, then commands
+    # (everyday first, tagging next, organiser-only last). Lines are built
+    # flat - no indented literals - so nothing needs flush_left.
+
+    # Accent colour per channel kind, so a pin is recognisable at a glance.
+    # Target kinds match the dashboard's badges (frontend MetaBadge.tsx KINDS, Mantine
+    # shade 6): meta grape, capstone orange, runaround red. The others are Mantine
+    # blue.6 / teal.6 and a neutral slate. Add-on embeds take their main embed's colour.
+    WELCOME_COLOUR_HUNT = discord.Colour(0x5C6B7A)       # slate
+    WELCOME_COLOUR_GROUP = discord.Colour(0x12B886)      # teal.6
+    WELCOME_COLOUR_META = discord.Colour(0xBE4BDB)       # grape.6
+    WELCOME_COLOUR_CAPSTONE = discord.Colour(0xFD7E14)   # orange.6
+    WELCOME_COLOUR_RUNAROUND = discord.Colour(0xFA5252)  # red.6
+    WELCOME_COLOUR_PUZZLE = discord.Colour(0x228BE6)     # blue.6
+
+    @staticmethod
+    def _welcome_embed(title, url, description, colour) -> discord.Embed:
+        """Embed whose title is ``title`` linked to ``url``. Discord rejects a
+        relative embed url (website_url unset), so only an absolute one is set."""
+        embed = discord.Embed(title=(title or "")[:EMBED_TITLE_LIMIT], description=description,
+                              colour=colour)
+        if Puzzles._is_absolute(url):
+            embed.url = url
+        return embed
+
+    def _board_puzzle_url(self, ctx, hunt, puzzle, guild_data=None) -> str:
+        """The puzzle's dashboard deep link: the hunt board with its drawer open
+        (?puzzle=<id>). A mini is not on the board, so it gets the bare board."""
+        url = self._overview_url(ctx, hunt, guild_data)
+        if puzzle.parent_puzzle_id is not None:
+            return url
+        return f"{url}?puzzle={puzzle.id}"
+
+    @staticmethod
+    def _is_absolute(url) -> bool:
+        return bool(url) and str(url).startswith(("http://", "https://"))
+
+    @staticmethod
+    def _timestamp(ts) -> str:
+        return f"<t:{ts}:f> (<t:{ts}:R>)"
 
     async def send_initial_hunt_channel_messages(self, ctx, channel: discord.TextChannel, **kwargs):
         hunt = kwargs.get('hunt',self.get_hunt(ctx))
         assert hunt is not None  # hunt channel welcomes always have their hunt row
-        embed = discord.Embed(
-            description=f"""Welcome to the general channel for {hunt.name}!"""
-        )
-        embed.add_field(
-            name="Overview",
-            value="This channel "
-            " has info about the hunt itself and it is where you will create new round channels",
-            inline=False,
-        )
+        dashboard = self._overview_url(ctx, hunt, kwargs.get('guild_data'))
+        embed = self._welcome_embed(
+            hunt.name, dashboard, None, self.WELCOME_COLOUR_HUNT)
+
+        lines = []
+        times = []
+        if hunt.start_timestamp:
+            times.append(f"Starts {self._timestamp(hunt.start_timestamp)}")
+        if hunt.end_timestamp:
+            times.append(f"Ends {self._timestamp(hunt.end_timestamp)}")
+        if times:
+            lines.append(" · ".join(times))
+
         files_mode = hunt.sheet_mode == "files"
         sheet_label = "Reference sheet" if files_mode else "Google Sheet"
-        end_line = (f"• Hunt End Time: <t:{hunt.end_timestamp}:f>\n                        "
-                    if hunt.end_timestamp else "")
-        puzzle_links = (f"""The following are some useful links and information:
-                        • [Hunt Website]({urls.normalize_external_url(hunt.url)})
-                        • Hunt Start Time: <t:{hunt.start_timestamp}:f>
-                        {end_line}• [{sheet_label}](https://docs.google.com/spreadsheets/d/{hunt.google_sheet_id})
-                        """)
+        # Without website_url the dashboard link would be relative (unclickable).
+        links = [f"[Dashboard]({dashboard})"] if self._is_absolute(dashboard) else []
+        if hunt.url:
+            links.append(f"[Hunt website]({urls.normalize_external_url(hunt.url)})")
+        if hunt.google_sheet_id:
+            links.append(f"[{sheet_label}]({spreadsheet_link(hunt.google_sheet_id)})")
         folder = drive_folder_link(hunt.drive_folder_id) if files_mode else None
         if folder:
-            puzzle_links += f"""• [Drive folder]({folder})
-            """
+            links.append(f"[Drive folder]({folder})")
         if hunt.solved_sheet_id and not files_mode:
-            puzzle_links += f"""• [Solved Puzzles Sheet](https://docs.google.com/spreadsheets/d/{hunt.solved_sheet_id})
-            """
-        if hunt.username:
-            puzzle_links += f"""• Hunt Username: {hunt.username}
-            """
-        if hunt.password:
-            puzzle_links += f"""• Hunt Password: {hunt.password}
-            """
+            links.append(f"[Solved sheet]({spreadsheet_link(hunt.solved_sheet_id)})")
         if _voice_id(hunt):
-            puzzle_links += f"""• Voice: <#{hunt.voice_channel_id}>
-            """
-        puzzle_links += f"""• [Overview Website]({self._overview_url(ctx, hunt, kwargs.get('guild_data'))})"""
+            links.append(f"🔊 <#{hunt.voice_channel_id}>")
+        lines.append(" · ".join(links))
+
+        if hunt.username and hunt.password:
+            lines.append(f"Login: {hunt.username} / {hunt.password}")
+        elif hunt.username:
+            lines.append(f"Login: {hunt.username}")
+        elif hunt.password:
+            lines.append(f"Password: {hunt.password}")
+        # Discord rejects an empty field (no times, links or login) and one
+        # over 1024 characters; either fails the whole pin.
+        lines = [line for line in lines if line]
+        if lines:
+            embed.add_field(name="Hunt", value=truncate_field("\n".join(lines)), inline=False)
+
+        # The dashboard's group-type order; !r still works but isn't advertised.
         embed.add_field(
-            name="Hunt Information",
-            value=flush_left(puzzle_links),
+            name="Create (organisers)",
+            value="\n".join((
+                "`!mp name` Metapuzzle",
+                "`!g name` Group (no meta)",
+                "`!cs name` Capstone",
+                "`!ra name` Runaround",
+            )),
             inline=False,
         )
         embed.add_field(
-                    name="Useful commands",
-                    value=flush_left("""The following are some useful commands:
-        • `!r <round name>` : Create a new round with a metapuzzle channel
-        • `!mp <metapuzzle name>` : Create a new metapuzzle
-        • `!group <group name>` : Create a group without a metapuzzle channel
-        • `!info` : Repeat this message
-        • `!set_login username:password` : Set the login details for the hunt if shared
-        """),
-                    inline=False,
-                )
+            name="Other",
+            value="`!p name` add a puzzle · `!info` re-post this · `!set_login user:password`",
+            inline=False,
+        )
         if kwargs.get("update", False):
             return await self._refresh_pinned_info(channel, embed=embed)
         else:
             return await channel.send(embed=embed)
 
     def _add_puzzle_links_field(self, ctx, embed, puzzle, hunt, guild_data=None):
-        spreadsheet_url = urls.spreadsheet_url(self.get_puzzle_sheet(ctx, puzzle, hunt),
-                                               puzzle.google_page_id) if hunt.google_sheet_id else "?"
-        puzzle_url = urls.normalize_external_url(puzzle.url) if puzzle.url else "?"
-        puzzle_links = (f"""    • [Puzzle link]({puzzle_url})
-                                • [Google Sheet]({spreadsheet_url})
-                                """)
+        """One " · "-separated line: Dashboard first, then the puzzle's page,
+        its sheet, the hunt's reference sheet (files mode) and voice channel.
+        Links with nothing to point at are left out rather than shown as "?"."""
+        dashboard = self._overview_url(ctx, hunt, guild_data)
+        links = [f"[Dashboard]({dashboard})"] if self._is_absolute(dashboard) else []
+        if puzzle.url:
+            links.append(f"[Puzzle]({urls.normalize_external_url(puzzle.url)})")
+        if hunt.google_sheet_id:
+            spreadsheet_url = urls.spreadsheet_url(self.get_puzzle_sheet(ctx, puzzle, hunt),
+                                                   puzzle.google_page_id)
+            links.append(f"[Google Sheet]({spreadsheet_url})")
         if hunt.sheet_mode == "files":
             # The puzzle's link above is its own file; the hunt-wide one is here.
-            puzzle_links += f"""• [Reference sheet]({spreadsheet_link(hunt.google_sheet_id)})
-                                """
+            links.append(f"[Reference sheet]({spreadsheet_link(hunt.google_sheet_id)})")
         if _voice_id(puzzle):
             # <#id> renders as a clickable link to the voice channel.
-            puzzle_links += f"""• Voice: <#{puzzle.voice_channel_id}>
-                                """
-        puzzle_links += f"""• [Overview Website]({self._overview_url(ctx, hunt, guild_data)})"""
-        embed.add_field(
-            name="Puzzle Links",
-            value=flush_left(puzzle_links),
-            inline=False,
-        )
+            links.append(f"🔊 <#{puzzle.voice_channel_id}>")
+        # No links at all is an empty field, which Discord rejects (and with it
+        # the whole pin), so the field is left out.
+        if links:
+            embed.add_field(name="Links", value=truncate_field(" · ".join(links)), inline=False)
 
-    # Bullets shared verbatim between the meta and puzzle channel pins' solve-related
-    # command field (the puzzle pin also gets a leading !p line — see
-    # _solve_commands_field_value). Single source so the two pins can't drift.
-    _SOLVE_COMMAND_BULLETS = (
-        "`!s SOLUTION` will mark this puzzle as solved and archive this channel",
-        "`!ps SOLUTION` will record one of several answers without solving (it solves once "
-        "the answers meet a count set with `!answers N`); finish with !s SOLUTION with the "
-        "final answer, or just !s if all answers are in",
-        "`!answers N` says how many answers this puzzle has (`N?` for a guess); "
-        "`!remove_answer ANSWER` takes back one answer — the count stays, so a solved "
-        "puzzle reopens (`!unsolve` clears them all)",
-        "`!mark_as_complete` will mark the puzzle solved with a tick (for interactions or "
-        "puzzles without a traditional answer)",
-        "`!add_sheet <name>` will add an additional working sheet to the puzzle, for "
-        "sub-puzzles or just tidier work (name is optional)",
+    # Solve/answer lines shared verbatim by the meta and puzzle pins (the meta
+    # pin adds !feeders). Single source so the two pins can't drift.
+    _SOLVE_COMMAND_LINES = (
+        "`!s ANSWER` solve it (moves this channel to Solved) · `!mark_as_complete` solved, no answer",
+        "`!ps ANSWER` add one of several answers · `!answers N` how many (`N?` a guess; "
+        "solves once all are in) · `!remove_answer ANSWER` take one back · `!unsolve` reopen",
     )
 
     @classmethod
-    def _solve_commands_field_value(cls, *, prefix=()):
-        bullets = [*prefix, *cls._SOLVE_COMMAND_BULLETS]
-        return "\n".join(f"• {b}" for b in bullets)
+    def _solve_commands_field_value(cls, *, extra=(), mini=False):
+        lines: list[str] = list(cls._SOLVE_COMMAND_LINES)
+        if mini:
+            # A solved mini's thread is archived, not moved.
+            lines[0] = lines[0].replace("(moves this channel to Solved)", "(archives this thread)")
+        return "\n".join((*lines, *extra))
 
-    # Bullets shared between the meta and puzzle channel pins' "Puzzle commands" field.
-    # The puzzle pin additionally gets !info right after !link (redundant on the meta
-    # pin, which already lists it under General Commands) and !feeds/!informs/
-    # !rename_puzzle appended at the end (meta-only commands live elsewhere). Single
-    # source so the two pins can't drift the way they had (#78).
-    _PUZZLE_COMMAND_COMMON_BULLETS = (
-        "`!link <url>` will update the link to the puzzle on the hunt website",
-        "`!type <puzzle type>` will mark the type of the puzzle",
-        "`!priority <priority>` will mark the priority of the puzzle",
-        "`!status <status>` will update the status of the puzzle",
-        "`!note <note>` can be used to leave a note about ideas/progress",
-        "`!notes` can be used to see the notes that have been left",
-        "`!erase_note <note number>` can be used to erase the specified note",
-        "`!clue <text>` logs a clue/observation to the hunt's evidence sheet "
-        "(`!clues` for several at once)",
+    # Per-puzzle detail lines shared by the meta and puzzle pins (#78: one source).
+    _PUZZLE_COMMAND_LINES = (
+        "`!status S` · `!type T` · `!priority P` · `!link url` set this puzzle's details",
+        "`!note text` add a note · `!notes` list them · `!erase_note N` erase one",
+        "`!clue text` log a clue to the evidence sheet (`!clues` for several) · "
+        "`!add_sheet name` add a working sheet",
     )
 
     @classmethod
-    def _puzzle_commands_field_value(cls, *, insert_after_first=(), append=()):
-        common = cls._PUZZLE_COMMAND_COMMON_BULLETS
-        bullets = [common[0], *insert_after_first, *common[1:], *append]
-        return "\n".join(f"• {b}" for b in bullets)
+    def _puzzle_commands_field_value(cls):
+        return "\n".join(cls._PUZZLE_COMMAND_LINES)
 
-    @classmethod
-    def _add_metapuzzle_command_fields(cls, embed):
-        """Add the shared Metapuzzle/Puzzle command-help fields to an embed."""
-        embed.add_field(
-                        name="Metapuzzle commands",
-                        value=cls._solve_commands_field_value(),
-                        inline=False,
-                    )
-        embed.add_field(
-            name="Puzzle commands",
-            value=cls._puzzle_commands_field_value(),
-            inline=False,
-        )
+    @staticmethod
+    def _code_footer(code, *, capstone=False) -> str:
+        # #70: a capstone's members inform it; feeds is the wrong tag for them.
+        commands_ = "!informs" if capstone else "!feeds / !informs"
+        return f"Code {code} — use it with {commands_} in other puzzles' channels"
+
+    @staticmethod
+    def _tagging_field_value(code, noun, *, capstone=False):
+        """One line of tagging commands for a group, run in a member's channel."""
+        if capstone:
+            # #70: capstone members inform; feeds would shift it toward a meta.
+            return (f"`!informs {code}` inform this capstone (use this for its members) · "
+                    f"`!remove_from {code}` leave it · "
+                    f"`!feeds_only {code}` / `!feeds {code}` make a feeder instead — not for capstones")
+        return (f"`!feeds_only {code}` join this {noun} and move here · "
+                f"`!feeds {code}` join, channel stays put · "
+                f"`!informs {code}` inform it · `!remove_from {code}` leave it")
 
     def _build_embed_list(self, ctx=None, embed: Optional[discord.Embed] = None, puzzle: Optional[PuzzleData] = None, hunt: Optional[HuntData] = None, guild_data: Optional[GuildSettings] = None):
-        """Wrap the main embed plus optional sheets, images and minis embeds in a list."""
+        """Wrap the main embed plus optional sheets, images and minis embeds in a list.
+
+        Each add-on takes the main embed's colour so Discord shows the pin as one
+        stack (colour costs nothing in the 6000-char budget)."""
         assert embed is not None and puzzle is not None  # callers always pass both; defaults are keyword-style only
         embed_list = [embed]
         if len(puzzle.additional_sheets) > 0:
             sheets_embed = discord.Embed()
+            # Each line is a long sheet URL: ten short names already pass the
+            # 1024-character field limit, so the rest are counted.
             sheets_embed.add_field(
-                name="Additional Sheet Links",
-                value=self.create_additional_sheet_list(ctx, puzzle, hunt),
+                name="Extra sheets",
+                value=cap_lines_for_field(self.create_additional_sheet_list(ctx, puzzle, hunt),
+                                          "use `!list_sheets`"),
                 inline=False,
             )
             embed_list.append(sheets_embed)
         sheets_count = len(embed_list)
         minis = self.service.get_minis(puzzle.id)
         if minis:
-            embed_list.append(self._build_mini_list_embed(puzzle, minis, hunt))
+            # The 6000-char budget is per MESSAGE: the minis embed may only use what
+            # the main and extra-sheets embeds, and the images embed sized after it
+            # (below), leave. A provisional images embed measures that room; the
+            # margin covers the images builder's own allowance for its heading.
+            provisional = self._build_images_embed(ctx, embed_list, puzzle, hunt, guild_data)
+            used = sum(len(e) for e in embed_list)
+            if provisional is not None:
+                used += len(provisional) + len("Images") + 50
+            embed_list.append(self._build_mini_list_embed(puzzle, minis, hunt, already_used=used))
         images_embed = self._build_images_embed(ctx, embed_list, puzzle, hunt, guild_data)
         if images_embed is not None:
             embed_list.insert(sheets_count, images_embed)
+        for extra in embed_list[1:]:
+            extra.colour = embed.colour
         return embed_list
 
     def _build_images_embed(self, ctx, embed_list, puzzle: PuzzleData, hunt: Optional[HuntData],
@@ -4242,6 +4498,7 @@ class Puzzles(commands.Cog):
         *,
         title: str = "Mini-puzzles",
         overflow_hint: str = "use `!list_minis`",
+        already_used: int = 0,
     ) -> discord.Embed:
         """Render the mini list into one embed that respects Discord's limits.
 
@@ -4257,8 +4514,12 @@ class Puzzles(commands.Cog):
         # The title, the field names and the overflow note all spend from the
         # same 6000-char embed budget as the values. Reserve the fixed costs
         # here; per-field names are charged as they are actually emitted.
+        # already_used: what the other embeds of the same message spend, since
+        # Discord's 6000 cap is on the whole message (a pin with extra sheets
+        # and a full mini list otherwise went over and the edit was rejected).
         reserved = (
-            len(title)
+            already_used
+            + len(title)
             + len(overflow_name)
             + len(f"…and 999 more — {overflow_hint}")
         )
@@ -4283,16 +4544,20 @@ class Puzzles(commands.Cog):
 
     @staticmethod
     def _add_puzzle_status_fields(embed, puzzle):
-        """Add Status/Solution/Type/Priority fields for a puzzle to an embed."""
+        """Add Status/Solution/Answers/Type/Priority fields for a puzzle to an
+        embed, inline so they share a row. A field with nothing set is left out."""
         try:
-            embed.add_field(name="Status", value=format_status(puzzle.status) or "?", inline=False,)
-            if puzzle.solution:
-                embed.add_field(name="Solution", value=puzzle.solution, inline=False,)
             progress = answer_progress(puzzle)
-            if progress is not None:
-                embed.add_field(name="Answers", value=progress, inline=False,)
-            embed.add_field(name="Type", value=puzzle.puzzle_type or "?", inline=False,)
-            embed.add_field(name="Priority", value=format_priority(puzzle.priority) or "?", inline=False,)
+            for name, value in (
+                ("Status", format_status(puzzle.status)),
+                ("Solution", puzzle.solution),
+                ("Answers", progress),
+                ("Type", puzzle.puzzle_type),
+                ("Priority", format_priority(puzzle.priority)),
+            ):
+                if value:
+                    # A many-answer Solution passes the 1024-character field limit.
+                    embed.add_field(name=name, value=truncate_field(value), inline=True)
         except Exception:
             logger.exception("Failed to add puzzle status fields to embed")
 
@@ -4303,6 +4568,7 @@ class Puzzles(commands.Cog):
         puzzle = kwargs.get('puzzle', self.get_puzzle(ctx))
         # Meta channel welcomes always resolve their group, hunt and target puzzle.
         assert tag_group is not None and hunt is not None and puzzle is not None
+        guild_data = kwargs.get('guild_data')
 
         # Capstone/runaround share this welcome with plain metas, but their default
         # tagging edge differs (TYPE_DEFAULTS): a capstone's members should use
@@ -4311,43 +4577,43 @@ class Puzzles(commands.Cog):
         # recommended tagging command to match the group's actual type.
         kind = {"Capstone": "capstone", "Runaround": "runaround"}.get(tag_group.type, "meta")
         rename_target = "metapuzzle" if kind == "meta" else kind
-        if tag_group.type == "Capstone":
-            tagging_hints = (
-                f"        • `!informs {tag_group.group_code}` when used in another puzzle channel will tag it as informing this capstone — this is the edge capstone members should use.\n"
-                f"        • `!feeds_only {tag_group.group_code}` / `!feeds {tag_group.group_code}` tag a puzzle as a standard feeder instead; do not use these for capstone members.\n"
-            )
-        else:
-            tagging_hints = (
-                f"        • `!feeds_only {tag_group.group_code}` when used in another puzzle channel will add it to this {kind} as a feeder and move it to this category.\n"
-                f"        • `!feeds {tag_group.group_code}` when used in another puzzle channel will add it to this {kind} as a feeder but not move it (e.g. if a puzzle feeds multiple metas).\n"
-                f"        • `!informs {tag_group.group_code}` when used in another puzzle channel will tag it as informing this {kind} — it contributes without being a standard feeder (e.g. capstones / cross-references).\n"
-            )
+        code = tag_group.group_code
 
-        embed = discord.Embed(
-            description=f"""Welcome to the {kind} channel for {tag_group.name}!"""
-        )
+        embed = self._welcome_embed(
+            puzzle.name, self._board_puzzle_url(ctx, hunt, puzzle, guild_data),
+            f"The {kind} channel for {tag_group.name}: discuss the group and solve the "
+            f"{kind} here. The first columns of its sheet are the bot's (puzzle titles "
+            "and answers) and get overwritten.",
+            {"capstone": self.WELCOME_COLOUR_CAPSTONE,
+             "runaround": self.WELCOME_COLOUR_RUNAROUND}.get(kind, self.WELCOME_COLOUR_META))
+        embed.set_footer(text=self._code_footer(code, capstone=tag_group.type == "Capstone"))
+        # Section order matches the puzzle pin: Links, status, Solving, Commands,
+        # Tagging, Puzzle details, Organisers.
+        self._add_puzzle_links_field(ctx, embed, puzzle, hunt, guild_data)
+        self._add_puzzle_status_fields(embed, puzzle)
+        # !feeders counts a meta's feeding answers; it refuses on other kinds.
+        feeders = ("`!feeders N` how many answers feed this meta",) if kind == "meta" else ()
+        embed.add_field(name="Solving", value=self._solve_commands_field_value(extra=feeders),
+                        inline=False)
         embed.add_field(
-            name="Overview",
-            value=f"This channel is for general discussion of the round and working on the {kind}, please note the first two column of the sheet are reserved for the puzzle titles and answers and will be overwritten by the bot!",
+            name="Commands",
+            value=f"`!p name` add a puzzle to this {kind} · `!list` its puzzles · `!info` re-post this",
             inline=False,
         )
         embed.add_field(
-                        name="General Commands",
-                        value=flush_left(f"""The following may be useful discord commands:
-        • `!p <puzzle-name>` will add a puzzle to this {kind}.
-        • `!list` : List all puzzles in this {kind}.
-        • `!info` will re-post this message.
-{tagging_hints}        • `!remove_from {tag_group.group_code}` when used in another puzzle channel will remove it from this {kind}.
-        • `!sync` (organisers/admins) when used in this channel will assign all the puzzles in the category to the {kind}.
-        • `!rename_meta <puzzle-name>` (organisers/admins) will rename the {rename_target}.
-        """),
-                        inline=False,
-                    )
-
-        self._add_metapuzzle_command_fields(embed)
-        self._add_puzzle_links_field(ctx, embed, puzzle, hunt, kwargs.get('guild_data'))
-        self._add_puzzle_status_fields(embed, puzzle)
-        embed_list = self._build_embed_list(ctx=ctx, embed=embed, puzzle=puzzle, hunt=hunt, guild_data=kwargs.get('guild_data'))
+            name="Tagging (run in the other puzzle's channel)",
+            value=self._tagging_field_value(code, kind, capstone=tag_group.type == "Capstone"),
+            inline=False,
+        )
+        embed.add_field(name="Puzzle details", value=self._puzzle_commands_field_value(),
+                        inline=False)
+        embed.add_field(
+            name="Organisers",
+            value=(f"`!sync` tag every puzzle in this category into the {kind} · "
+                   f"`!rename_meta name` rename the {rename_target}"),
+            inline=False,
+        )
+        embed_list = self._build_embed_list(ctx=ctx, embed=embed, puzzle=puzzle, hunt=hunt, guild_data=guild_data)
 
         if kwargs.get("update", False):
             return await self._refresh_pinned_info(channel, embeds=embed_list)
@@ -4359,37 +4625,35 @@ class Puzzles(commands.Cog):
         tag_group = kwargs.get('tag_group', self.get_tag_group(ctx))
         hunt = kwargs.get('hunt', self.get_hunt(ctx))
         assert tag_group is not None  # group channel welcomes always have their group row
-        embed = discord.Embed(
-            description=f"""Welcome to the round channel for {tag_group.name}!"""
-        )
-        overview = "This channel is for general discussion of the round."
+        dashboard = self._overview_url(ctx, hunt, kwargs.get('guild_data'))
+        description = f"General chat for {tag_group.name}."
         if tag_group.target_puzzle_id:
             # A targeted group that kept its chat: point at the target.
             target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
             kind = _GROUP_TARGET_KIND.get(tag_group.type)
             if target is not None and kind is not None and target.channel_mention:
-                overview += f" Its {kind} is {target.channel_mention}."
+                description += f" Its {kind} is {target.channel_mention}."
+        # The title already links the dashboard, the group's only link: no Links field.
+        embed = self._welcome_embed(tag_group.name, dashboard, description,
+                                    self.WELCOME_COLOUR_GROUP)
+        code = tag_group.group_code
+        embed.set_footer(text=self._code_footer(code))
         embed.add_field(
-            name="Overview",
-            value=overview,
+            name="Commands",
+            value="`!p name` add a puzzle to this group · `!list` its puzzles · `!info` re-post this",
             inline=False,
         )
         embed.add_field(
-                        name="General Commands",
-                        value=flush_left(f"""The following may be useful discord commands:
-        • `!p <puzzle-name>` will add a puzzle to this round.
-        • `!list` : List all puzzles in this round.
-        • `!info` will re-post this message.
-        • `!feeds_only {tag_group.group_code}` when used in another puzzle channel will add it to this round as a feeder and move it to this category.
-        • `!feeds {tag_group.group_code}` when used in another puzzle channel will add it to this round as a feeder but not move it (e.g. if a puzzle feeds multiple rounds).
-        • `!informs {tag_group.group_code}` when used in another puzzle channel will tag it as informing this round — it contributes to the round without being a standard feeder.
-        • `!remove_from {tag_group.group_code}` when used in another puzzle channel will remove it from this round.
-        • `!sync` (organisers/admins) when used in this channel will assign all the puzzles in the category to the round.
-        """),
-                        inline=False,
-                    )
-        embed.add_field(name="Overview Website", value=self._overview_url(ctx, hunt, kwargs.get('guild_data')),
-                        inline=False)
+            name="Tagging (run in the other puzzle's channel)",
+            value=self._tagging_field_value(code, "group"),
+            inline=False,
+        )
+        embed.add_field(
+            name="Organisers",
+            value=("`!sync` tag every puzzle in this category into the group · "
+                   "`!make_target` in a member's channel makes it this group's meta"),
+            inline=False,
+        )
         if kwargs.get("update", False):
             return await self._refresh_pinned_info(channel, embed=embed)
         else:
@@ -4400,44 +4664,42 @@ class Puzzles(commands.Cog):
         puzzle = kwargs.get("puzzle", self.get_puzzle(ctx))
         hunt = kwargs.get('hunt', self.get_hunt(ctx))
         assert puzzle is not None and hunt is not None  # puzzle channel welcomes always have both
-        embed = discord.Embed(
-            description=f"""Welcome to the puzzle channel for {puzzle.name} in {hunt.name}!"""
-        )
-        embed.add_field(
-            name="Overview",
-            value="This channel is a good place to discuss how to tackle this puzzle. Usually you'll want to do most of the puzzle work itself on Google Sheets / Docs.",
-            inline=False,
-        )
-        embed.add_field(
-                        name="Commands",
-                        value=self._solve_commands_field_value(
-                            prefix=("`!p <puzzle-name>` will add a puzzle to this round/meta puzzle.",)
-                        ),
-                        inline=False,
-                    )
-        embed.add_field(
-            name="Puzzle commands",
-            value=self._puzzle_commands_field_value(
-                insert_after_first=("`!info` will re-post this message",),
-                append=(
-                    "`!feeds <meta_code>` tags this puzzle as a feeder of a meta/round (code is "
-                    "in the meta's pinned message); `!informs <meta_code>` tags it as informing "
-                    "one without being a standard feeder",
-                    "`!rename_puzzle <puzzle-name>` (organisers/admins) will rename the puzzle.",
-                ),
-            ),
-            inline=False,
-        )
-        self._add_puzzle_links_field(ctx, embed, puzzle, hunt, kwargs.get('guild_data'))
+        guild_data = kwargs.get('guild_data')
+        embed = self._welcome_embed(
+            puzzle.name, self._board_puzzle_url(ctx, hunt, puzzle, guild_data),
+            None, self.WELCOME_COLOUR_PUZZLE)
+        self._add_puzzle_links_field(ctx, embed, puzzle, hunt, guild_data)
         self._add_puzzle_status_fields(embed, puzzle)
+        embed.add_field(name="Solving", inline=False, value=self._solve_commands_field_value(
+            mini=puzzle.parent_puzzle_id is not None))
+        # !p here creates the new puzzle in the group whose category this channel
+        # sits in (cog_before_invoke's tag_group), i.e. alongside this one.
+        embed.add_field(
+            name="Commands",
+            value="`!info` re-post this · `!p name` add another puzzle alongside this one",
+            inline=False,
+        )
+        embed.add_field(
+            name="Tagging (CODE is in the group's pinned message)",
+            value=("`!feeds CODE` feed a meta · `!informs CODE` inform a meta or capstone · "
+                   "`!remove_from CODE` leave it"),
+            inline=False,
+        )
+        embed.add_field(name="Puzzle details", value=self._puzzle_commands_field_value(),
+                        inline=False)
+        embed.add_field(
+            name="Organisers",
+            value=("`!rename_puzzle name` rename this puzzle · "
+                   "`!make_target` make it its group's meta, capstone or runaround"),
+            inline=False,
+        )
 
-        embed_list = self._build_embed_list(ctx=ctx, embed=embed, puzzle=puzzle, hunt=hunt, guild_data=kwargs.get('guild_data'))
+        embed_list = self._build_embed_list(ctx=ctx, embed=embed, puzzle=puzzle, hunt=hunt, guild_data=guild_data)
 
         if kwargs.get("update",False):
             return await self._refresh_pinned_info(channel, embeds=embed_list)
         else:
             return await channel.send(embeds=embed_list)
-
     async def send_not_puzzle_channel(self, ctx):
         category = ctx.channel.category if ctx.channel else None
         if category is not None and category.name.endswith(f"-{self.SOLVED_PUZZLES_CATEGORY}"):
@@ -4454,7 +4716,7 @@ class Puzzles(commands.Cog):
 
         Usage: `!info`
         Example: `!info`
-        Works in hunt, round, meta and puzzle channels; content adapts to the channel type."""
+        Works in hunt, group, meta and puzzle channels; content adapts to the channel type."""
         update = kwargs.get("update", False)
         ch_type = self.get_channel_type(ctx)
         if ch_type == "Hunt":
@@ -4537,10 +4799,10 @@ class Puzzles(commands.Cog):
         """*Rename this group and its Discord category/channel.*
 
         Usage: `!rename_group new name`
-        Example: `!rename_group the wonderland round`
+        Example: `!rename_group the wonderland`
         Run from the group's target-puzzle channel, or from a regular group's
-        channel. Organisers/admins only. Aliases: `!rename_round`,
-        `!rename_metapuzzle`. Does NOT rename the target puzzle."""
+        channel. Organisers/admins only. Alias: `!rename_metapuzzle`.
+        Does NOT rename the target puzzle."""
         tag_group = self._resolve_group_for_rename(ctx)
         if tag_group is None:
             await ctx.send(
@@ -4744,95 +5006,29 @@ class Puzzles(commands.Cog):
         return f"{base}/hunts/{hunt.uid or hunt.id}"
 
     async def _present_answer_write(self, ctx, puzzle, *, was_solved: bool, mode: str,
-                                    sheet_warning=None, text=None):
-        """Present any answer write by where it left the puzzle. `was_solved` is
-        captured before the service call; `puzzle.solved` is read after it.
+                                    sheet_warning=None, note=None, prev_solution=""):
+        """Present an answer write from a bang command. The embed, the channel
+        move and the pins are the Notifier's (answer_written, the same as the
+        dashboard's); this edge adds only its reply to the invoker, the sheets
+        note, before a solved mini's thread is archived.
 
-        - entering solved: the !solve presentation (solved embed, move to solved,
-          pin refresh, unassigned refresh);
-        - leaving solved: the "reopened" embed, move back to unsolved, pin refresh;
-        - otherwise: the `mode` update embed and a pin refresh.
-
-        `text` overrides the update embed's text (the !partial embed names the
-        answer just added rather than the whole list)."""
-        # Any answer write can change Meta Matching membership; schedule
-        # exactly one refresh per write (the solved branch skips its own).
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
-        if puzzle.solved and not was_solved:
-            await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning, refresh=False)
-            return
-
-        guild_data = self.get_guild_data(ctx)
-        assert guild_data is not None  # guilds running hunt commands always have a settings row
-        emoji = guild_data.discord_bot_emoji
-        from bot.core.notifier import build_solution_update_embed
-        n = len(puzzle.answers or [])
-
-        if was_solved and not puzzle.solved:
-            progress = answer_progress(puzzle) or f"{n} of {puzzle.expected_answers}"
-            embed = build_solution_update_embed(
-                "reopened", emoji, progress,
-                "Add the rest with `!partial`, or fix the count with `!answers N`. "
-                "Give me a sec to restore the sheets.",
-            )
-            await ctx.send(embed=embed)
-            await self.move_to_bottom(ctx)
-            await self.info(ctx, update=True)
-            if sheet_warning:
-                await self._warn_stale_sheets(ctx, sheet_warning)
-            else:
-                await ctx.send(":white_check_mark: Sheets all restored.")
-            return
-
-        progress = ""
-        if mode == "add" and not puzzle.solved:
-            # Still open below its count: not an extra SOLUTION, and nothing
-            # to !unsolve.
-            mode = "added_open"
-            text, progress = _added_open_parts(puzzle)
-        if text is None:
-            if mode == "answers":
-                text = _count_set_text(puzzle)
-            elif mode == "removed":
-                text = puzzle.solution or "(none)"
-            else:
-                text = puzzle.solution
-        follow_up = {
-            "partial": "If you need to clear the partial solutions then use !unsolve and they will all be wiped. ",
-            "answers": "Record answers with `!partial`; take one back with `!remove_answer`. ",
-            "removed": "Use `!partial` to add an answer back, or `!unsolve` to clear them all. ",
-            "added_open": "Use `!remove_answer` to take it back. ",
-        }.get(mode, (
-            "If the solution was entered incorrectly, please use `!update_solution` to update it, "
-            "if the puzzle isn't actually solved at all then use `!unsolve`. "))
-        embed = build_solution_update_embed(mode, emoji, text, follow_up, progress=progress)
-        await ctx.send(embed=embed)
-        await self.info(ctx, update=True)
+        `was_solved` is captured before the service call; `puzzle.solved` is
+        read after it. `mode` is the write (see Notifier.answer_written)."""
+        from bot.core.notifier import answer_transition
+        guild = self.get_guild(ctx)
+        notifier = self.service.notifier
+        await notifier.answer_written(
+            guild, self.get_hunt(ctx), puzzle, was_solved=was_solved, mode=mode,
+            origin="discord", prev_solution=prev_solution, note=note, send=ctx.send,
+            defer_archive=True)
+        transition = answer_transition(puzzle, was_solved, mode)
         if sheet_warning:
             await self._warn_stale_sheets(ctx, sheet_warning)
-
-    async def _present_solved(self, ctx, puzzle, *, sheet_warning=None, note=None, refresh=True):
-        """The !solve presentation: solved embed, move to solved, pin refresh,
-        sheets note, and the unassigned-feeders refresh."""
-        from bot.core.notifier import build_solved_embed
-        guild_data = self.get_guild_data(ctx)
-        assert guild_data is not None  # guilds running hunt commands always have a settings row
-        emoji = guild_data.discord_bot_emoji
-        embed = build_solved_embed(
-            emoji, puzzle,
-            "If the solution was entered incorrectly, please use `!update_solution` to update it, if the puzzle isn't actually solved at all then use `!unsolve`.  \nGive me a sec to tidy up the sheets."
-        )
-        if note:
-            embed.description = f"{embed.description}\n{note}"
-        await ctx.send(embed=embed)
-        await self.move_to_solved(ctx)
-        await self.info(ctx, update=True)
-        if sheet_warning:
-            await self._warn_stale_sheets(ctx, sheet_warning)
-        else:
+        elif transition == "solved":
             await ctx.send(":white_check_mark: Sheets all tidied away.")
-        if refresh:
-            asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
+        elif transition in ("reopened", "unsolved"):
+            await ctx.send(":white_check_mark: Sheets all restored.")
+        await notifier.archive_solved_mini(guild, puzzle)
 
     async def _partial_impl(self, ctx, *args):
         solution = self._normalize_solution(args)
@@ -4850,9 +5046,12 @@ class Puzzles(commands.Cog):
                                            by=ctx.author.display_name)
         except SheetRefreshError as exc:
             sheet_warning = exc
+        except AnswerTooLong as exc:  # refused before any change
+            await ctx.send(f":x: {exc}")
+            return
 
         await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="partial",
-                                         sheet_warning=sheet_warning, text=solution)
+                                         sheet_warning=sheet_warning)
 
     @commands.hybrid_command(aliases=["ps"], description="Record one answer of several without marking the puzzle solved")
     @with_puzzle_mutex(wait=False)
@@ -4897,43 +5096,70 @@ class Puzzles(commands.Cog):
         except AnswerCountShort as short:
             await self._solve_cut_short(ctx, puzzle, hunt, solution, short)
             return
+        except AnswerTooLong as exc:  # refused before any change
+            await ctx.send(f":x: {exc}")
+            return
         if not applied:
             await ctx.send(":x: Nice try, but you need to give a solution!")
             return
 
         # A guessed count the solve lowered to the answers actually recorded.
-        n = len(puzzle.answers or [])
-        note = None
-        if not declared_before and n and expected_before > n:
-            note = f"Answer count set to {n}."
-        await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning, note=note)
+        from bot.core.notifier import count_lowered_note
+        await self._present_answer_write(
+            ctx, puzzle, was_solved=False, mode="full", sheet_warning=sheet_warning,
+            note=count_lowered_note(puzzle, expected_before, declared_before))
 
     async def _solve_cut_short(self, ctx, puzzle, hunt, solution, short):
         """!solve would leave fewer answers than the declared count: ask whether
         to solve anyway (the count drops to the answers in), just add the
-        answer, or cancel. Nothing is written until a choice is made."""
-        have_txt = f"{short.have} answer" if short.have == 1 else f"{short.have} answers"
-        view = ChoiceView(ctx.author.id, [
-            ("solve", f"Solve with {have_txt}", discord.ButtonStyle.success),
-            ("add", "Just add the answer", discord.ButtonStyle.primary),
-            ("cancel", "Cancel", discord.ButtonStyle.secondary),
-        ])
-        view.message = await ctx.send(
-            f"This puzzle is expecting {short.expected} answers and this would only be "
-            f"the {ordinal(short.have)}.",
-            view=view,
-        )
-        await view.wait()
+        answer, or cancel. Nothing is written until a choice is made.
 
-        if view.value == "solve":
+        The prompt runs after the command's puzzle lock is released (L1); the
+        chosen write takes it again and goes ahead only if the puzzle's answers
+        are still what the prompt described."""
+        shown = self._answers_state(puzzle)
+        puzzle_id = puzzle.id
+
+        async def prompt_then_write():
+            have_txt = f"{short.have} answer" if short.have == 1 else f"{short.have} answers"
+            view = ChoiceView(ctx.author.id, [
+                ("solve", f"Solve with {have_txt}", discord.ButtonStyle.success),
+                ("add", "Just add the answer", discord.ButtonStyle.primary),
+                ("cancel", "Cancel", discord.ButtonStyle.secondary),
+            ])
+            view.message = await ctx.send(
+                f"This puzzle is expecting {short.expected} answers and this would only be "
+                f"the {ordinal(short.have)}.",
+                view=view,
+            )
+            await view.wait()
+            if view.value not in ("solve", "add"):
+                await ctx.send(":x: Cancelled — nothing recorded.")
+                return
+            async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+                if fresh is None:
+                    await ctx.send(":x: This puzzle no longer exists — nothing recorded.")
+                    return
+                if self._answers_state(fresh) != shown:
+                    await ctx.send(":x: This puzzle's answers changed while you were choosing "
+                                   "— nothing recorded. Run `!solve` again.")
+                    return
+                await self._write_cut_short(ctx, hunt, fresh, solution, view.value)
+
+        await after_puzzle_unlock(prompt_then_write)
+
+    async def _write_cut_short(self, ctx, hunt, puzzle, solution, choice):
+        """The write the !solve cut-short prompt chose, under the puzzle lock."""
+        if choice == "solve":
             sheet_warning = None
             try:
                 await self.service.solve(self.get_guild(ctx), hunt, puzzle, solution,
                                          solved_by=ctx.author.display_name, allow_short=True)
             except SheetRefreshError as exc:
                 sheet_warning = exc
-            await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning)
-        elif view.value == "add":
+            await self._present_answer_write(ctx, puzzle, was_solved=False, mode="full",
+                                             sheet_warning=sheet_warning)
+        else:
             was_solved = puzzle.solved
             sheet_warning = None
             try:
@@ -4943,8 +5169,6 @@ class Puzzles(commands.Cog):
                 sheet_warning = exc
             await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="add",
                                              sheet_warning=sheet_warning)
-        else:
-            await ctx.send(":x: Cancelled — nothing recorded.")
 
     @commands.hybrid_command(aliases=["s"], description="Mark this puzzle solved, record the answer and move it to solved")
     @with_puzzle_mutex(wait=False)
@@ -5012,6 +5236,9 @@ class Puzzles(commands.Cog):
                                                 by=ctx.author.display_name)
         except SheetRefreshError as exc:
             sheet_warning = exc
+        except AnswerTooLong as exc:  # refused before any change
+            await ctx.send(f":x: {exc}")
+            return
 
         await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode=mode,
                                          sheet_warning=sheet_warning)
@@ -5189,17 +5416,44 @@ class Puzzles(commands.Cog):
             return
 
         if would_reopen_on_remove(puzzle):
+            # Ask after the lock is released (L1), then take it again and go
+            # ahead only if the answers are still the ones the prompt named.
+            shown = self._answers_state(puzzle)
             have = answer_count(puzzle) - 1
-            view = ConfirmView(ctx.author.id, confirm_label="Take back and reopen")
-            view.message = await ctx.send(
-                f"Taking back `{target.answer}` leaves {have} of {puzzle.expected_answers} "
-                "answers, so this puzzle reopens: its channel and sheet go back to unsolved.",
-                view=view)
-            await view.wait()
-            if view.value is not True:
-                await ctx.send(":x: Cancelled — nothing changed.")
-                return
+            puzzle_id = puzzle.id
 
+            async def confirm_then_remove():
+                view = ConfirmView(ctx.author.id, confirm_label="Take back and reopen")
+                view.message = await ctx.send(
+                    f"Taking back `{target.answer}` leaves {have} of {puzzle.expected_answers} "
+                    "answers, so this puzzle reopens: its channel and sheet go back to unsolved.",
+                    view=view)
+                await view.wait()
+                if view.value is not True:
+                    await ctx.send(":x: Cancelled — nothing changed.")
+                    return
+                async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+                    if fresh is None:
+                        await ctx.send(":x: This puzzle no longer exists — nothing changed.")
+                        return
+                    try:
+                        fresh_target = find_answer(fresh, ref)
+                    except (LookupError, ValueError):   # no match / now ambiguous
+                        fresh_target = None
+                    if self._answers_state(fresh) != shown or fresh_target is None:
+                        await ctx.send(":x: This puzzle's answers changed while you were "
+                                       "confirming — nothing changed. Run `!remove_answer` "
+                                       "again.")
+                        return
+                    await self._remove_answer_now(ctx, fresh, fresh_target)
+
+            await after_puzzle_unlock(confirm_then_remove)
+            return
+
+        await self._remove_answer_now(ctx, puzzle, target)
+
+    async def _remove_answer_now(self, ctx, puzzle, target):
+        """!remove_answer's write and presentation, under the puzzle lock."""
         hunt = self.get_hunt(ctx)
         was_solved = puzzle.solved
         sheet_warning = None
@@ -5246,15 +5500,8 @@ class Puzzles(commands.Cog):
             return
 
         hunt = self.get_hunt(ctx)
-        prev_solution = puzzle.solution
-
-        guild_data = self.get_guild_data(ctx)
-        assert guild_data is not None  # guilds running hunt commands always have a settings row
-        emoji = guild_data.discord_bot_emoji
-        from bot.core.notifier import build_unsolved_embed
-        embed = build_unsolved_embed(
-            emoji, prev_solution, "Give me a sec to restore the sheets.")
-        await ctx.send(embed=embed)
+        prev_solution = puzzle.solution or ""
+        was_solved = puzzle.solved
 
         sheet_warning = None
         try:
@@ -5262,13 +5509,9 @@ class Puzzles(commands.Cog):
         except SheetRefreshError as exc:
             sheet_warning = exc
 
-        asyncio.create_task(self.service.refresh_matching_tab_safe(hunt))
-        await self.move_to_bottom(ctx)
-        await self.info(ctx, update=True)
-        if sheet_warning:
-            await self._warn_stale_sheets(ctx, sheet_warning)
-        else:
-            await ctx.send(":white_check_mark: Sheets all restored.")
+        await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="unsolved",
+                                         sheet_warning=sheet_warning,
+                                         prev_solution=prev_solution)
 
     @commands.command()
     @is_organiser()
@@ -5307,14 +5550,14 @@ class Puzzles(commands.Cog):
         await ctx.send("\n".join(lines))
         return not report["failed"]
 
-    @commands.command()
+    @commands.command(name="archive_group", aliases=["archive_round"])
     @is_admin()
     async def archive_round(self, ctx):
-        """*Archive this round: copy every channel in the category into threads, then delete the category.*
+        """*Archive this group: copy every channel in the category into threads, then delete the category.*
 
-        Usage: `!archive_round`
-        Example: `!archive_round`
-        Run in a channel of the round to archive. Admins/mods only.
+        Usage: `!archive_group`
+        Example: `!archive_group`
+        Run in a channel of the group to archive. Admins/mods only.
         Bang-only: no web-dashboard equivalent, by design."""
         hunt_general_channel = self.get_hunt_channel(ctx)
         category = ctx.channel.category
@@ -5343,13 +5586,13 @@ class Puzzles(commands.Cog):
             assert dao is not None  # _owner_for_channel returns owner and dao together
             dao.delete_for_group(owner.id)
             await hunt_general_channel.send(
-                f":white_check_mark: Round {category.name} successfully archived.")
+                f":white_check_mark: Group {category.name} successfully archived.")
             return True
 
         success = await self.archive_category(ctx, hunt_general_channel, ignore_channels = ignore_channels, delete_channels=[self.SOLVE_DIVIDER])
         if success:
             await ctx.channel.category.delete(reason=self.DELETE_REASON)
-            await hunt_general_channel.send(f":white_check_mark: Round {category.name} successfully archived.")
+            await hunt_general_channel.send(f":white_check_mark: Group {category.name} successfully archived.")
             return True
         else:
             return False
@@ -5362,7 +5605,7 @@ class Puzzles(commands.Cog):
         Usage: `!archive_category`
         Example: `!archive_category`
         Run in a channel of the category to archive; defaults to archiving into the hunt
-        general channel. Admins/mods only. Usually called via `!archive_round`.
+        general channel. Admins/mods only. Usually called via `!archive_group`.
         Bang-only: no web-dashboard equivalent, by design."""
         if ignore_channels is None:
             ignore_channels = []
@@ -5397,7 +5640,7 @@ class Puzzles(commands.Cog):
         Usage: `!archive_channel`
         Example: `!archive_channel`
         Run in the channel to archive (creates the destination webhook if missing). Admins/mods only.
-        Usually called via `!archive_round` / `!archive_category`.
+        Usually called via `!archive_group` / `!archive_category`.
         Bang-only: no web-dashboard equivalent, by design."""
         if channel is None:
             channel = ctx.channel
@@ -5748,9 +5991,23 @@ class Puzzles(commands.Cog):
 
         puzzle = self.get_puzzle(ctx)
         assert puzzle is not None  # Puzzle channel checked above
-        if not await self._confirm_destructive(ctx, f"Delete puzzle **{puzzle.name}**, its channel and its sheet?"):
-            return
+        # Confirm after the lock is released (L1), then take it again.
+        puzzle_id = puzzle.id
 
+        async def confirm_then_delete():
+            if not await self._confirm_destructive(
+                    ctx, f"Delete puzzle **{puzzle.name}**, its channel and its sheet?"):
+                return
+            async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+                if fresh is None:
+                    await ctx.send(":x: This puzzle no longer exists — nothing was deleted.")
+                    return
+                await self._delete_puzzle_now(ctx, fresh)
+
+        await after_puzzle_unlock(confirm_then_delete)
+
+    async def _delete_puzzle_now(self, ctx, puzzle):
+        """!delete_puzzle's delete and replies, under the puzzle lock."""
         hunt = self.get_hunt(ctx)
         assert hunt is not None  # puzzle channels always resolve their hunt
         hunt_general_channel = self.bot.get_channel(hunt.channel_id)
@@ -5768,14 +6025,6 @@ class Puzzles(commands.Cog):
             await ctx.send(":x: Channel deletion failed")
         self.set_puzzle(ctx, None)
 
-    async def delete_puzzle_data(self, ctx, puzzle: PuzzleData, delete_sheet=True):
-        if delete_sheet is True:
-            gsheet_cog = self.get_gsheet_cog(ctx)
-            if gsheet_cog is not None:
-                await gsheet_cog.delete_puzzle_spreadsheet(puzzle)
-        PuzzleJsonDb.delete(puzzle.id)
-        return True
-
     async def _warn_failed_channels(self, channel, failed):
         """Notify `channel` about puzzles whose channels could not be deleted."""
         if failed:
@@ -5785,57 +6034,147 @@ class Puzzles(commands.Cog):
             )
 
     @staticmethod
-    def _delete_round_text(tag_group, members, *, keep):
-        """Exactly what deleting *tag_group* does, with names and counts
-        (user, 2026-11-29: "keep the puzzles" read as keeping every puzzle).
-        Mirrors service.delete_round: keeping the puzzles still deletes the
-        group's own target and its general chat; a full delete keeps shared
-        feeders and other groups' targets. Kept channels move to another group
-        they are in, else the hunt's general category."""
-        def count(n):
-            return f"{n} puzzle{'' if n == 1 else 's'}"
-
+    def _delete_round_parts(tag_group, members):
+        """(target or None, the other members, those a full delete also removes,
+        those it keeps anyway) for the !delete_group copy."""
         target = next((p for p in members
                        if tag_group.target_puzzle_id and p.id == tag_group.target_puzzle_id), None)
-        noun = "round" if target is not None else "group"
-        moved = (f"moved to another {noun} they're in, or else the hunt's general category")
-        if keep:
-            if target is not None:
-                kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
-                others = len(members) - 1
-                return (f"Delete {noun} **{tag_group.name}**? Its {kind} **{target.name}** "
-                        f"(channel, chat history and sheet) and its general chat channel, if it "
-                        f"has one, are deleted; the other {count(others)} "
-                        f"{'is' if others == 1 else 'are'} kept and {moved}.")
-            return (f"Delete {noun} **{tag_group.name}**? Its general chat channel is deleted; "
-                    f"its {count(len(members))} {'is' if len(members) == 1 else 'are'} kept "
-                    f"and {moved}.")
-        deleted = [p for p in members
-                   if p.id == tag_group.target_puzzle_id
-                   or (not p.is_target and set(p.tags) <= {tag_group.id})]
-        kept = len(members) - len(deleted)
-        text = (f"Delete {noun} **{tag_group.name}** and {count(len(deleted))}: their channels "
-                f"(with chat history) and sheets, and the {noun}'s general chat channel if it "
-                f"has one?")
-        if kept:
-            text += (f" {count(kept)} shared with another {noun}, or another {noun}'s target, "
-                     f"{'is' if kept == 1 else 'are'} kept and {moved}.")
-        return text
+        others = [p for p in members if target is None or p.id != target.id]
+        gone = {p.id for p in full_delete_puzzles(tag_group, members)}
+        return (target, others, [p for p in others if p.id in gone],
+                [p for p in others if p.id not in gone])
 
-    @commands.command(aliases=['delete_metapuzzle','delete_group'])
+    @staticmethod
+    def _bold_list(ps):
+        names = [f"**{p.name}**" for p in ps[:5]]
+        if len(ps) > 5:
+            names.append(f"{len(ps) - 5} more")
+        return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+    @staticmethod
+    def _delete_round_kept_reasons(kept, kinds=None):
+        """Why each member a full delete keeps is kept, as clauses ("**B** is
+        also in another group; **Sub** is another group's meta"); user,
+        2026-11-30: a metameta's "delete all" read as deleting its sub-meta.
+        *kinds* maps a kept target's id to its own group's kind."""
+        kinds = kinds or {}
+        clauses = []
+        shared = [p for p in kept if not p.is_target]
+        if shared:
+            clauses.append(f"{Puzzles._bold_list(shared)} "
+                           + ("is also in another group" if len(shared) == 1
+                              else "are also in other groups"))
+        by_kind: dict[str, list] = {}
+        for p in kept:
+            if p.is_target:
+                by_kind.setdefault(kinds.get(p.id, "target"), []).append(p)
+        for kind, ps in by_kind.items():
+            clauses.append(f"{Puzzles._bold_list(ps)} "
+                           + (f"is another group's {kind}" if len(ps) == 1
+                              else f"are other groups' {kind}s"))
+        return "; ".join(clauses)
+
+    @staticmethod
+    def _delete_round_has_category(tag_group, target):
+        """Whether the group's home is a Discord category (not a meta made in
+        place, whose home is its target's channel); as web data.has_category."""
+        home = tag_group.category_id or 0
+        return bool(home) and (target is None or int(home) != int(target.channel_id or 0))
+
+    @staticmethod
+    def _delete_round_heading(tag_group, members, kinds=None):
+        """The prompt's question, as the dashboard's deleteGroupHeading: what
+        always goes, then what about the other puzzles; when a full delete
+        would remove nothing more, says they're kept and why."""
+        target, others, extra, kept = Puzzles._delete_round_parts(tag_group, members)
+        if target is not None:
+            kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+            first = f"Deleting the group always deletes its {kind} **{target.name}**."
+        elif Puzzles._delete_round_has_category(tag_group, None):
+            first = "Deleting the group always deletes its general chat channel."
+        else:
+            first = "This group has no channel or category of its own."
+        n = len(others)
+        if n == 0:
+            return first
+        if target is not None:
+            which = "its other puzzle" if n == 1 else f"its other {n} puzzles"
+        else:
+            which = "its only puzzle" if n == 1 else f"its {n} puzzles"
+        if extra:
+            return f"{first} What about {which}?"
+        return (f"{first} {which[0].upper()}{which[1:]} {'is' if n == 1 else 'are'} kept: "
+                f"{Puzzles._delete_round_kept_reasons(kept, kinds)}.")
+
+    @staticmethod
+    def _delete_round_labels(tag_group, members, kinds=None):
+        """(keep label, full-delete label, kept note) for the !delete_group
+        buttons. Labels stay short (Discord's 80-character cap), so the kept
+        note -- what a full delete keeps anyway, and why -- goes in the prompt
+        text. The full-delete label is None when a full delete would remove
+        nothing more than keeping the puzzles."""
+        _, others, extra, kept = Puzzles._delete_round_parts(tag_group, members)
+        n = len(others)
+        keep = "Keep it" if n == 1 else "Keep both" if n == 2 else f"Keep all {n}"
+        if not extra:
+            return keep, None, ""
+        if not kept:
+            return keep, ("Delete it" if n == 1 else "Delete both" if n == 2
+                          else f"Delete all {n}"), ""
+        note = (f"{Puzzles._delete_round_kept_reasons(kept, kinds)}, so "
+                + ("it's" if len(kept) == 1 else "they're") + " kept")
+        return keep, f"Delete {len(extra)} of them", note
+
+    @staticmethod
+    def _kept_target_kinds(tag_group, members):
+        """{puzzle id: kind} for members that are ANOTHER group's target, so the
+        prompt can say "X is another group's meta"."""
+        kinds = {}
+        for p in members:
+            if p.is_target and p.id != tag_group.target_puzzle_id:
+                other = TagGroupJsonDb.get_by_attr(target_puzzle_id=p.id)
+                kinds[p.id] = _GROUP_TARGET_KIND.get(other.type, "target") if other else "target"
+        return kinds
+
+    @staticmethod
+    def _delete_round_text(tag_group, members, *, keep):
+        """The warning: only what *tag_group*'s delete destroys and where kept
+        channels go (counts and the kept note are in the question and the
+        buttons). Mirrors service.delete_round: keeping the puzzles still
+        deletes the group's own target and its general chat; a full delete
+        keeps shared feeders and other groups' targets."""
+        target, others, extra, kept = Puzzles._delete_round_parts(tag_group, members)
+        category = (", and its Discord category"
+                    if Puzzles._delete_round_has_category(tag_group, target) else "")
+        chat = f"the group's general chat channel if it has one{category}"
+        gone = ([target] if target is not None else []) + ([] if keep else extra)
+        if not gone:
+            text = f"This permanently deletes {chat}."
+        elif len(gone) == 1:
+            text = (f"This permanently deletes **{gone[0].name}** (its channel, chat history "
+                    f"and sheet tab), {chat}.")
+        else:
+            text = (f"This permanently deletes {Puzzles._bold_list(gone)} (their channels, chat "
+                    f"history and sheet tabs), {chat}.")
+        if (others if keep else kept):
+            text += (" Kept puzzles' channels move to another group they're in, or else the "
+                     "hunt's general category.")
+        return text + " This cannot be undone."
+
+    @commands.command(name="delete_group", aliases=['delete_metapuzzle', 'delete_round'])
     @is_organiser()
     async def delete_round(self, ctx, mode: str = ""):
-        """*Delete this round/group, keeping its puzzles or deleting them too (asks first).*
+        """*Delete this group, keeping its puzzles or deleting them too (asks first).*
 
-        Usage: `!delete_round [keep|all]`
-        Example: `!delete_round keep`
-        Run in the round/group's main channel. `keep` deletes only the round's
+        Usage: `!delete_group [keep|all]`
+        Example: `!delete_group keep`
+        Run in the group's main channel. `keep` deletes only the group's
         own meta (channel, chat history and sheet) and its general chat, and
-        moves its other puzzles to another round they're in or the hunt's
+        moves its other puzzles to another group they're in or the hunt's
         general category. `all` deletes its puzzles too (shared feeders and
-        other rounds' targets are kept). With neither, it asks which.
+        other groups' targets are kept). With neither, it asks which.
         Organisers/admins only. Not recoverable.
-        Aliases: `!delete_metapuzzle`, `!delete_group`."""
+        Alias: `!delete_metapuzzle`."""
         if self.get_channel_type(ctx) not in GROUP_TYPES:
             await ctx.send(":x: This command must be done from the main group channel")
             return
@@ -5844,12 +6183,15 @@ class Puzzles(commands.Cog):
         assert tag_group is not None  # group channel checked above
         mode = (mode or "").strip().lower()
         if mode not in ("", "keep", "all"):
-            await ctx.send(":x: Usage: `!delete_round [keep|all]` — `keep` keeps the puzzles, "
+            await ctx.send(":x: Usage: `!delete_group [keep|all]` — `keep` keeps the puzzles, "
                            "`all` deletes them too.")
             return
         members = PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
+        kinds = self._kept_target_kinds(tag_group, members)
         keep_text = self._delete_round_text(tag_group, members, keep=True)
         all_text = self._delete_round_text(tag_group, members, keep=False)
+        keep_label, all_label, kept_note = self._delete_round_labels(tag_group, members, kinds)
+        asked = f"Delete group **{tag_group.name}**?"
         # Ask and confirm BEFORE locking: holding every member's lock across the
         # human click blocks all solves/retags in the round for the confirm
         # window. The id set is re-read after confirming so it reflects the
@@ -5860,16 +6202,21 @@ class Puzzles(commands.Cog):
         if not mode and not any(p.id != tag_group.target_puzzle_id for p in members):
             mode = "all"
         if not mode:
-            view = ChoiceView(ctx.author.id, [
-                ("keep", "Keep the puzzles", discord.ButtonStyle.primary),
-                ("all", "Delete everything", discord.ButtonStyle.danger),
-                ("cancel", "Cancel", discord.ButtonStyle.secondary),
-            ])
-            view.message = await ctx.send(
-                f"How should I delete **{tag_group.name}**?\n"
-                f"• **Keep the puzzles:** {keep_text}\n"
-                f"• **Delete everything:** {all_text}",
-                view=view)
+            # The question names what always goes and asks about the other
+            # puzzles; each button counts only what it really deletes, and what
+            # a full delete keeps anyway is named beside it (buttons cap at 80
+            # characters). When a full delete would remove nothing more, only
+            # the keep button is offered and the question says why.
+            choices = [("keep", keep_label, discord.ButtonStyle.primary)]
+            lines = [f"{asked} {self._delete_round_heading(tag_group, members, kinds)}",
+                     f"• **{keep_label}:** {keep_text}"]
+            if all_label is not None:
+                choices.append(("all", all_label, discord.ButtonStyle.danger))
+                why = f" ({kept_note})" if kept_note else ""
+                lines.append(f"• **{all_label}**{why}: {all_text}")
+            choices.append(("cancel", "Cancel", discord.ButtonStyle.secondary))
+            view = ChoiceView(ctx.author.id, choices)
+            view.message = await ctx.send("\n".join(lines), view=view)
             await view.wait()
             if view.value not in ("keep", "all"):
                 await ctx.send(":x: Cancelled — nothing was deleted.")
@@ -5881,30 +6228,49 @@ class Puzzles(commands.Cog):
             # Choosing "Keep the puzzles" on the prompt above (which named what
             # goes) is the confirmation; typed `keep` still asks once.
             if not chosen and not await self._confirm_destructive(
-                    ctx, keep_text, sheets_deleted=bool(tag_group.target_puzzle_id),
+                    ctx, f"{asked} {keep_text}", sheets_deleted=bool(tag_group.target_puzzle_id),
                     title="⚠️ Confirm deletion",
                     timeout_msg=":hourglass: Confirmation timed out — nothing was deleted."):
                 return
-        elif not await self._confirm_destructive(ctx, all_text):
+        elif not await self._confirm_destructive(
+                ctx, f"{asked} {all_text}" + (f" {kept_note}." if kept_note else "")):
             return
-        member_puzzle_ids = [p.id for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)]
-        async with puzzles_lock(member_puzzle_ids):
-            hunt = self.get_hunt(ctx)
-            assert hunt is not None  # group channels always resolve their hunt
-            hunt_general_channel = self.bot.get_channel(hunt.channel_id)
+        hunt = self.get_hunt(ctx)
+        assert hunt is not None  # group channels always resolve their hunt
+        confirmed_target = tag_group.target_puzzle_id or 0
 
-            failed = await self.service.delete_round(
-                ctx.guild, hunt, tag_group, keep_puzzles=keep_puzzles)
+        async def _delete(fresh):
+            # Under the group's locks (members + target + group_lock), on the
+            # re-read group (G3): a make-target swap or a promote that ran while
+            # the user was confirming changed the target, and deleting with the
+            # confirmed copy would delete the old target and orphan the new one.
+            if (fresh.target_puzzle_id or 0) != confirmed_target:
+                return "target_changed"
+            return await self.service.delete_round(
+                ctx.guild, hunt, fresh, keep_puzzles=keep_puzzles)
 
-            if keep_puzzles:
-                await hunt_general_channel.send(
-                    f":white_check_mark: {tag_group.name} deleted. Its puzzles were kept and "
-                    f"moved to another round they're in, or this hunt's general category.")
-            else:
-                await hunt_general_channel.send(
-                    f":white_check_mark: Round {tag_group.name} successfully deleted, with its "
-                    f"puzzles' channels and sheets. Any shared feeders were kept.")
-            await self._warn_failed_channels(hunt_general_channel, failed)
+        failed = await run_group_locked(tag_group.id, _delete, initial=tag_group)
+        if failed is GROUP_MISSING:
+            await ctx.send(":x: This group no longer exists.")
+            return
+        if failed is GROUP_BUSY:
+            await ctx.send(":x: The group kept changing while I waited — nothing was deleted. "
+                           "Try again.")
+            return
+        if failed == "target_changed":
+            await ctx.send(f":x: {tag_group.name} changed while you were confirming (its target "
+                           "is different now) — nothing was deleted. Run `!delete_group` again.")
+            return
+        hunt_general_channel = self.bot.get_channel(hunt.channel_id)
+        if keep_puzzles:
+            await hunt_general_channel.send(
+                f":white_check_mark: {tag_group.name} deleted. Its puzzles were kept and "
+                f"moved to another group they're in, or this hunt's general category.")
+        else:
+            await hunt_general_channel.send(
+                f":white_check_mark: Group {tag_group.name} successfully deleted, with its "
+                f"puzzles' channels and sheets. Any shared feeders were kept.")
+        await self._warn_failed_channels(hunt_general_channel, failed)
         self.set_puzzle(ctx, None)
         self.set_tag_group(ctx, None)
 
@@ -5989,7 +6355,7 @@ class Puzzles(commands.Cog):
     @commands.command()
     @is_admin()
     async def delete_hunt(self, ctx):
-        """*Permanently delete the ENTIRE hunt: every round, puzzle, channel and sheet (asks to confirm).*
+        """*Permanently delete the ENTIRE hunt: every group, puzzle, channel and sheet (asks to confirm).*
 
         Usage: `!delete_hunt`
         Example: `!delete_hunt`
@@ -6005,7 +6371,7 @@ class Puzzles(commands.Cog):
         # Confirm BEFORE locking: holding every puzzle's lock across the human
         # click blocks all solves/retags in the hunt for the confirm window. The
         # id set is re-read after confirming so it reflects the state we lock.
-        if not await self._confirm_destructive(ctx, f"Delete the ENTIRE hunt **{hunt.name}**: {n} puzzle(s), all rounds, channels and sheets?"):
+        if not await self._confirm_destructive(ctx, f"Delete the ENTIRE hunt **{hunt.name}**: {n} puzzle(s), all groups, channels and sheets?"):
             return
         member_puzzle_ids = [p.id for p in PuzzleJsonDb.get_all_from_hunt(hunt.id)]
         async with puzzles_lock(member_puzzle_ids):

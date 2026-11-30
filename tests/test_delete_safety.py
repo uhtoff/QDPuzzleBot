@@ -134,11 +134,17 @@ async def test_delete_puzzle_aborts_when_not_confirmed(monkeypatch):
         "channel": chan,
     }
     cog._confirm_destructive = AsyncMock(return_value=False)   # user cancels
-    cog.delete_puzzle_data = AsyncMock(return_value=True)
+    cog._delete_puzzle_now = AsyncMock()
+    # Were the prompt ignored, the re-read would find the puzzle and delete it:
+    # without this the real DB lookup misses and the test could not fail.
+    cog._refresh_environment = MagicMock()
+    monkeypatch.setattr("bot.cogs.puzzles.PuzzleJsonDb.get_by_attr",
+                        MagicMock(return_value=puzzle))
 
     await cog.delete_puzzle.callback(cog, ctx)
 
-    cog.delete_puzzle_data.assert_not_awaited()   # nothing deleted
+    cog._confirm_destructive.assert_awaited_once()
+    cog._delete_puzzle_now.assert_not_awaited()   # nothing deleted
     chan.delete.assert_not_awaited()
 
 

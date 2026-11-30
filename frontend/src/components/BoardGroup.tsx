@@ -39,7 +39,7 @@ import { MiniCountBadge } from "./MiniCountBadge";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { StatusCell } from "./PuzzleEditCells";
 import { PuzzleRowActions } from "./PuzzleRowActions";
-import { formatStatus, fullDeletePuzzleCount, notifyError, relativeTime, sortPuzzles, statusColor } from "../util";
+import { formatStatus, notifyError, relativeTime, sortPuzzles, statusColor } from "../util";
 import { extensionSupports, openRound } from "../lib/extension";
 import { groupTarget } from "../lib/groupTarget";
 import { greyedAnswerIds, isRealGroup } from "../lib/placements";
@@ -274,12 +274,6 @@ export const BoardGroup = memo(function BoardGroup({
   // target puzzle's own kind colour. Mirrors the Arrange board's group lines.
   const targetPuzzle = groupTarget(group);
   const groupKind = targetPuzzle ? getKind(targetPuzzle) : null;
-  // Puzzles a full delete actually removes (excludes shared feeders and foreign
-  // targets, which are kept & relocated) — the warning must not over-promise.
-  const deleteCount = useMemo(
-    () => (deleteMounted ? fullDeletePuzzleCount(group) : 0),
-    [deleteMounted, group],
-  );
 
   // Reset the scope choice once the modal has gone, so a reopen (this round
   // or another) starts from "keep" rather than a stale "all" selection.
@@ -313,17 +307,17 @@ export const BoardGroup = memo(function BoardGroup({
 
   function runDeleteRound() {
     deleteRoundMut.mutate(
-      { roundId: group.tag_group_id, keepPuzzles: !deleteAllPuzzles },
+      { group, keepPuzzles: !deleteAllPuzzles },
       {
         onSuccess: (data) => {
           if (data.failed_channels && data.failed_channels.length > 0) {
             notifications.show({
-              message: `Round "${group.name}" deleted. Could not delete/relocate channels for: ${data.failed_channels.join(", ")}.`,
+              message: `Group "${group.name}" deleted. Could not delete/relocate channels for: ${data.failed_channels.join(", ")}.`,
               color: "yellow",
               autoClose: 10000,
             });
           } else {
-            notifications.show({ message: `Round "${group.name}" permanently deleted.`, color: "green" });
+            notifications.show({ message: `Group "${group.name}" permanently deleted.`, color: "green" });
           }
           setDeleteRoundOpen(false);
         },
@@ -413,8 +407,8 @@ export const BoardGroup = memo(function BoardGroup({
                 group.puzzles.flatMap((p) => (p.sheet_url ? [p.sheet_url] : [])),
               );
             }}
-            data-tip="Open round as a tab group"
-            aria-label="Open round as a tab group"
+            data-tip="Open group as a tab group"
+            aria-label="Open group as a tab group"
           >
             <IconBrowserPlus size={16} />
           </ActionIcon>
@@ -445,8 +439,8 @@ export const BoardGroup = memo(function BoardGroup({
               e.stopPropagation();
               setDeleteRoundOpen(true);
             }}
-            data-tip="Delete this round…"
-            aria-label="Delete round"
+            data-tip="Delete this group…"
+            aria-label="Delete group"
           >
             <IconTrash size={16} />
           </ActionIcon>
@@ -528,8 +522,6 @@ export const BoardGroup = memo(function BoardGroup({
           onClose={() => setDeleteRoundOpen(false)}
           onConfirm={runDeleteRound}
           group={group}
-          noun="round"
-          puzzleCount={deleteCount}
           loading={deleteRoundMut.isPending}
           deleteAllPuzzles={deleteAllPuzzles}
           onDeleteAllPuzzlesChange={setDeleteAllPuzzles}

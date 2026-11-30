@@ -8,7 +8,7 @@ things in sync for you during a hunt:
 - **Google Sheets** — a sheet for every puzzle, created automatically (a tab in the hunt's
   spreadsheet, or its own spreadsheet), plus roll-up tables that gather feeder answers
   under their meta.
-- **Discord** — a category and channel for every round and puzzle, so discussion stays
+- **Discord** — a category and channel for every group and puzzle, so discussion stays
   organised and findable.
 
 You can do almost everything from the dashboard in your browser, or with `!` chat commands
@@ -80,7 +80,7 @@ notes.
 One flat table of every puzzle with search, and filters by status, priority and type
 (plus a "hide solved" toggle). This is the quickest way to find "that puzzle with FUR
 COAT in the answer" or everything currently *Stuck* or *Needs Extraction*. Search looks
-at the name, the answer and the round names, and compares letters and digits only:
+at the name, the answer and the group names, and compares letters and digits only:
 punctuation, spaces, capitals and accents are ignored, so `worlds best` finds
 "World’s Best Crossword" and `cafe` finds "Café". The same search and filters appear on **By group**,
 and stay set when you switch between the two views. There a puzzle matches on its own
@@ -138,28 +138,30 @@ way first, then the Discord command. Section 1 tours the dashboard in detail.
 
 ### Where things live
 
-- **The dashboard** shows the whole hunt at a glance: every puzzle, its round, status and
+- **The dashboard** shows the whole hunt at a glance: every puzzle, its group, status and
   answer, with buttons to create, edit and solve puzzles.
 - **Google Sheets:** every puzzle gets a sheet: its own tab in the hunt's spreadsheet, or
   in [files mode](#files-mode-one-spreadsheet-per-puzzle) its own spreadsheet.
-- **Discord:** each hunt is a set of categories, one per round (or "group"), plus a
+- **Discord:** each hunt is a set of categories, one per group, plus a
   `solved` area. Every puzzle gets **its own text channel**, whose pinned info message
-  links to the puzzle page and its sheet and shows its status (`!info` refreshes a stale
-  pin).
+  links to the puzzle page and its sheet, shows its status and lists the commands you are
+  most likely to need there. The pin's title opens the puzzle on the dashboard (`!info`
+  refreshes a stale pin). The hunt channel, each group's chat and each meta have a pin of
+  the same shape, coloured by kind as on the dashboard.
 
 ### Creating a puzzle
 
 **On the dashboard:** click **New puzzle** at the top right of the hunt board, name it, and
-pick the round or meta it belongs to (or *Unassigned*).
+pick the group or meta it belongs to (or *Unassigned*).
 
-**In Discord:** in the hunt's main channel or a round channel:
+**In Discord:** in the hunt's main channel or a group's channel:
 
 ```
 !p Puzzle Name
 ```
 
 Either way the bot creates the channel and the sheet and posts a welcome message with all
-the links. A puzzle created in a round channel lands in that round.
+the links. A puzzle created in a group's channel lands in that group.
 
 Every puzzle gets a channel of its own. If its channel name is already taken in that
 category (a puzzle called "General" next to the hunt's `#general`, or "Foo Bar" next to an
@@ -269,26 +271,28 @@ puzzles, with their status and answers.
   from a puzzle channel). Unlike the rest of this list, `!clue` also works outside a
   puzzle channel — use that for a hunt-wide fact that doesn't belong to any one
   puzzle's notes; it's logged with no source puzzle.
-- `!list_puzzles` — list the puzzles in the current round with status and answers.
+- `!list_puzzles` — list the puzzles in the current group with status and answers.
 
 ---
 
-## 4. Rounds, metas and groups
+## 4. Groups, Metas, Capstones and Runarounds
 
 ### Creating them
 
 **On the dashboard:** click **New Group** at the top right of the hunt board, name it and
-pick its **Type**: metapuzzle (the default), plain group, capstone, runaround or round.
+pick its **Type**: metapuzzle (the default), plain group, capstone, runaround, or
+**Metapuzzle (meta named "X - meta")**, whose meta puzzle is named `Name - meta`, as `!r`
+makes.
 
 **In Discord,** in the hunt's main channel:
 
 | Command | Creates |
 |---|---|
 | `!mp Meta Name` | A **metapuzzle** |
-| `!group Name` (or `!g Name`) | A plain **group** — a category with no meta puzzle |
+| `!new_group Name` (or `!group Name`, `!g Name`) | A plain **group** — a category with no meta puzzle |
 | `!cs Name` | A **capstone** (fed by *information* rather than answers) |
 | `!ra Name` | A **runaround** (an end-of-hunt group) |
-| `!r Round Name` | A **round** — new category plus a `Round Name - meta` puzzle |
+| `!r Name` | A **group with a meta** — new category plus a meta puzzle named `Name - meta` |
 
 Every group gets a **6-character group code** (shown on the board and on its pinned info,
 e.g. `SULXHX`). Commands that point at a group take this code — or just the group's name
@@ -416,6 +420,13 @@ removed). Don't insert a column between the bot's columns: the bot (and the row 
 use its columns by position, so it would write into yours. If row 1 ever shows an error,
 `!rebuild_matching` rewrites it.
 
+If someone renames one of the two tables, the next refresh renames it back. If one is
+deleted, `!rebuild_matching` (or **Reconcile** on the dashboard) renames the damaged tab
+**Meta Matching (old)** (or **(old 2)**, and so on, if that name is taken), builds a fresh
+Meta Matching tab, and copies the Notes from both tables across into empty Notes cells. It
+says when it has done this. The old tab stays for you to check and delete; don't delete the
+Meta Matching tab yourself to rebuild it, since that loses its notes.
+
 On a hunt that already had the old **Unassigned Feeders** tab, the first refresh renames it
 **Unassigned Feeders (old)** (nothing writes to it any more) and copies each of its Notes
 across once, to that puzzle's first row on the new tab.
@@ -465,27 +476,29 @@ minimeta** and, in a group's column, **Make this the meta** (see below); a group
 `!convert_to_runaround`, `!convert_to_group`, `!convert_to_metapuzzle`,
 `!convert_to_puzzle` — promote a feeder to a meta, turn a meta back into a plain
 puzzle, and so on. Feeders and their tags survive the conversion. `!convert_to_group` deletes
-the meta only when it is the one the bot made with the round (named like the round, with no
-separate chat channel); any other meta stays in the group as an ordinary puzzle, with its
-channel and sheet.
+the meta only when it is the one the bot made with the group (named like the group, or
+`Name - meta` as `!r` names it, in the group's own category, with no separate chat channel), and asks you to confirm before it deletes
+the meta's sheet. Any other meta, including a puzzle turned into a meta with `!convert_to_meta`,
+stays in the group as an ordinary puzzle, with its channel and sheet. The dashboard's **Change
+type** to Group follows the same rule.
 
 **Making a different puzzle the meta.** If the wrong puzzle became a group's meta, or a plain
 group's real meta turns up as one of its puzzles, run `!make_target` in that puzzle's channel
-(organisers). A plain group becomes a meta round with that puzzle as its meta; add `capstone` or
+(organisers). A plain group becomes a meta group with that puzzle as its meta; add `capstone` or
 `runaround` for those types instead (`!make_target capstone`). If the group already has a meta,
 the bot asks what happens to the old one: keep it in the group as an ordinary puzzle, remove it
-from the group, or delete it. Delete suits the placeholder meta a `!r` round made before its real
+from the group, or delete it. Delete suits the placeholder meta `!r` made before its real
 meta turned up: it deletes the old meta's channel (with its chat history), its sheet and its
 record, asks you to confirm first, and can't be undone. The other
 puzzles keep their tags: only the meta moves. Tags are reset to the type's default (feeds for a
 meta or a runaround, informs for a capstone) only if you also change the type, for example
-`!make_target capstone` on a meta round. Unless you choose delete, nothing is deleted or
+`!make_target capstone` on a meta group. Unless you choose delete, nothing is deleted or
 renamed: both channels and sheets stay, and the group's chat keeps its history either way. The
 new meta's channel moves into the group's category if it was elsewhere; an old meta you remove
 moves out, to another group it's tagged to or the hunt's general category. If the
 puzzle is tagged to several groups, add the group's code: `!make_target BOG001`.
 `!make_target` is also the one command for "this is the group's meta": in a plain group's chat
-channel it turns the group into a meta round (like `!convert_to_metapuzzle` there; add a type for
+channel it turns the group into a meta group (like `!convert_to_metapuzzle` there; add a type for
 a capstone or runaround), and in the meta's own channel or the group's chat a different type
 word retypes the group (`!make_target capstone`). On the dashboard,
 the same is **Make this the meta** (or capstone/runaround) in a puzzle card's `⋮` menu in
@@ -500,13 +513,13 @@ sharing. Shared feeders and nested metas stay where they are.
 
 The reverse is **Fold into another category…** in the same menu (shown once the meta has its
 own category), or `!consolidate_to <destination>` run in the meta's own puzzle channel. It
-moves the meta and its puzzles into the destination round's category and deletes this
+moves the meta and its puzzles into the destination group's category and deletes this
 meta's category — handy when you're short on categories but have channel room to spare. If
 the destination would overflow, the bot asks you to confirm first.
 
 You usually won't need to run `!extract_target_to_category` by hand: when a category fills
 up, the bot automatically extracts a promoted-in-place meta into its own category (the one
-you're adding to, or the fullest nested meta in the round) so puzzle creation keeps working
+you're adding to, or the fullest nested meta in the group) so puzzle creation keeps working
 instead of erroring. It only does this when it actually frees up space.
 
 **Renames:** on the dashboard, click a puzzle's name at the top of its drawer, or a group's
@@ -515,16 +528,18 @@ name in **Arrange**, then Enter or **✓** to save (Escape or **✕** cancels). 
 
 **Deleting:** on the dashboard, a puzzle from its drawer or its `⋮` menu in **Arrange**, a
 group from its `⋮` menu in **Arrange**, and a hunt from **Manage** → **Danger zone**. In
-Discord, `!delete_puzzle`, `!delete_round` and `!delete_hunt`. Either way it asks for
+Discord, `!delete_puzzle`, `!delete_group` and `!delete_hunt`. Either way it asks for
 confirmation — and really does delete channels and sheets.
 
-Deleting a round or group offers two choices (`!delete_round keep` / `!delete_round all`, or
-with neither it asks with buttons; on the dashboard, a choice in the dialog). **Keep the
-puzzles** still deletes the round's own meta (its channel, chat history and sheet) and its
-general chat channel; every other puzzle is kept and moves to another round it's in, or else
-the hunt's general category. **Delete everything** deletes its puzzles too, except puzzles shared
-with another round and other rounds' metas, which are kept and moved the same way. The prompt
-names the meta and counts what is deleted and kept.
+Deleting a group offers two choices (`!delete_group keep` / `!delete_group all`, or
+with neither it asks with buttons; on the dashboard, a choice in the dialog). Keeping the
+puzzles still deletes the group's own meta (its channel, chat history and sheet) and its
+general chat channel; every other puzzle is kept and moves to another group it's in, or else
+the hunt's general category. Deleting the puzzles too deletes them as well, except puzzles shared
+with another group and other groups' metas, which are kept and moved the same way. Each choice
+counts only what it really deletes, and the prompt names the puzzles it keeps and why. When
+deleting the puzzles too would delete nothing more (say, a metameta whose only other members
+are its sub-metas), only the keep choice is offered.
 
 ---
 
@@ -579,7 +594,7 @@ single spreadsheet with a tab per puzzle, turn off the **One spreadsheet per puz
 
 - The hunt gets a Drive folder named after it, with a **Solved** subfolder, and a
   `<hunt> Reference` spreadsheet in the folder. The Reference spreadsheet holds REFERENCE,
-  Unassigned, Evidence and any loose hunt sheets -- not the roll-ups: a meta's or
+  Meta Matching, Evidence and any loose hunt sheets -- not the roll-ups: a meta's or
   minimeta's roll-up table lives in that puzzle's own file.
 - Each puzzle is its own file in the folder, named after the puzzle. Minis are tabs in their
   minimeta's file, and extra sheets are tabs in their puzzle's file.
@@ -775,7 +790,7 @@ Click **Draw a region** and drag a box round something. You are then asked what 
 - **no puzzle** — just a box for now. Perfectly reasonable while you are still working
   out what is on the sheet.
 
-You can also **create a new puzzle straight from a box**, naming it and choosing its round
+You can also **create a new puzzle straight from a box**, naming it and choosing its group
 in one go; the bot makes the channel and the sheet as usual. **Extract text** works here
 too, reading whatever is inside the box.
 
@@ -871,12 +886,12 @@ Options and click **Allow access to Google Sheets**.
   opens it as an ordinary link instead.
 - **Open puzzle as a tab group** (an icon on the puzzle row, a labelled button in the
   drawer): opens the puzzle's sheet and its hunt page in a tab group named after the puzzle,
-  or focuses that group if it is already open. If the sheet is already open in a round's
-  group, it moves into the puzzle's group.
-- **Open round as a tab group** (an icon in each round's header; files-mode hunts only):
-  opens the round's puzzle sheets in a named tab group, reusing tabs that are already open
+  or focuses that group if it is already open. If the sheet is already open in a puzzle
+  group's tab group, it moves into the puzzle's tab group.
+- **Open group as a tab group** (an icon in each group's header; files-mode hunts only):
+  opens the group's puzzle sheets in a named tab group, reusing tabs that are already open
   and moving them into the group. **Chrome:** Chrome hides saved, closed tab groups from
-  extensions, so reopen a closed round from Chrome's saved-groups bar rather than the
+  extensions, so reopen a closed group's tabs from Chrome's saved-groups bar rather than the
   dashboard, or you'll get a second saved group.
 - **Close solved tabs** (in the hunt board header; files-mode hunts only): closes the sheets
   of solved puzzles, and the hunt pages of solved puzzles that you opened from the dashboard
@@ -899,7 +914,7 @@ Options and click **Allow access to Google Sheets**.
 The **Arrange** view is the organisers' drag board for re-organising a hunt. What you can
 do in it (tagging puzzles into groups, converting them, renaming and deleting groups) is
 covered with the matching Discord commands in
-[4. Rounds, metas and groups](#4-rounds-metas-and-groups).
+[4. Groups, Metas, Capstones and Runarounds](#4-groups-metas-capstones-and-runarounds).
 
 ### Manage (organisers/admins)
 
@@ -1024,6 +1039,10 @@ The full [command reference](commands.md) lists every command; highlights:
 - **Keeping things tidy mid-hunt:** `!sync` (in a group's channel) tags every channel in
   the category into the group; `!rebuild` regenerates meta roll-up sheets;
   `!reconcile apply` heals any drift between Discord, Sheets and the database.
+  `!refresh_pins` (in the hunt's main channel) re-posts every pinned info message in the
+  hunt with the current layout: run it once on a hunt started before the pins were
+  redesigned. It works through the channels in the background, then posts a summary naming
+  any it couldn't refresh; mini-puzzle threads are skipped.
   If a category's channels end up out of order (solved puzzles above the `———solved———`
   divider, say), run `!tidy_category` in any of its channels: general (or the meta, while
   unsolved) goes back on top, then unsolved puzzles, the divider, and solved puzzles below it.
@@ -1050,7 +1069,7 @@ The full [command reference](commands.md) lists every command; highlights:
   confirm). If the server (the hub, for a hub archive) has an **Archive category** set
   under Server settings (or `!update_settings archive_category "<name>"`), the archive
   channel goes at the top of it, made if missing; empty leaves it at the top level.
-  `!archive_round` / `!archive_channel` do the same for smaller scopes. Apart
+  `!archive_group` / `!archive_channel` do the same for smaller scopes. Apart
   from archiving a team hunt to its hub, these are Discord-only clean-ups and
   deliberately have no web equivalent.
 - **Reminders:** `!start_reminders` / `!stop_reminders` toggles the periodic tips loop.

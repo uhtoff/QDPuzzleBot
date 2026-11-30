@@ -1,4 +1,4 @@
-"""The Unassigned Feeders and Evidence refreshes must serialise per tab (M22).
+"""The Meta Matching and Evidence refreshes must serialise per tab (M22).
 
 Both render through gsheet_cog.reconcile_table, which is read-then-write across
 three awaits (read the key column, compute next_row = max(existing)+1, then
@@ -22,7 +22,7 @@ import pytest
 from bot.core.puzzle_service import PuzzleService
 from bot.store.hunt_data import HuntData
 
-_UNASSIGNED_PAGE = 900
+_MATCHING_PAGE = 900
 _EVIDENCE_PAGE = 901
 
 
@@ -43,7 +43,7 @@ def _lock_hunt(hunt_id):
     h.name = "H"
     h.google_sheet_id = "SHEET_ID"
     # Pre-set so neither refresh takes its lazy tab/table creation path.
-    h.matching_sheet_page_id = _UNASSIGNED_PAGE
+    h.matching_sheet_page_id = _MATCHING_PAGE
     h.matching_metas_table_id = 11
     h.matching_feeders_table_id = 13
     h.evidence_sheet_page_id = _EVIDENCE_PAGE
@@ -55,10 +55,10 @@ def _tracking_gsheet(order, holds):
     """A gsheet cog whose reconcile_table logs "<tag>-start"/"<tag>-end" around a
     sleep, so two concurrent refreshes visibly interleave unless serialised.
 
-    Tags are "U<n>"/"E<n>" by tab and arrival order; `holds` is consumed in call
+    Tags are "M<n>"/"E<n>" by tab and arrival order; `holds` is consumed in call
     order, so the first arrival can be made the slow one.
     """
-    names = {_UNASSIGNED_PAGE: "U", _EVIDENCE_PAGE: "E"}
+    names = {_MATCHING_PAGE: "M", _EVIDENCE_PAGE: "E"}
     counts = defaultdict(int)
     holds_iter = iter(holds)
     gsheet = MagicMock()
@@ -68,8 +68,8 @@ def _tracking_gsheet(order, holds):
         # Feeders call as its start and the Metas call as its end, so the
         # whole refresh is one start..end span a second refresh must not enter.
         if table_name == "MatchingMetas":
-            counts["U-end"] += 1
-            order.append(f"U{counts['U-end']}-end")
+            counts["M-end"] += 1
+            order.append(f"M{counts['M-end']}-end")
             return
         counts[page_id] += 1
         tag = f"{names[page_id]}{counts[page_id]}"
@@ -80,7 +80,7 @@ def _tracking_gsheet(order, holds):
 
     gsheet.reconcile_table = AsyncMock(side_effect=reconcile)
     gsheet.get_spreadsheet_id = MagicMock(return_value="SHEET_ID")
-    gsheet.sheet_list = AsyncMock(return_value={"sheets": [{"properties": {"sheetId": _UNASSIGNED_PAGE}}]})
+    gsheet.sheet_list = AsyncMock(return_value={"sheets": [{"properties": {"sheetId": _MATCHING_PAGE}}]})
     return gsheet
 
 
@@ -93,7 +93,7 @@ def _no_interleave(order):
 
 
 @pytest.mark.asyncio
-async def test_concurrent_unassigned_refreshes_do_not_interleave():
+async def test_concurrent_matching_refreshes_do_not_interleave():
     svc, hunt = _lock_service(), _lock_hunt(701)
     order = []
     gsheet = _tracking_gsheet(order, [0.02, 0.0])
@@ -116,10 +116,11 @@ async def test_concurrent_evidence_refreshes_do_not_interleave():
     order = []
     gsheet = _tracking_gsheet(order, [0.02, 0.0])
 
-    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb"), \
          patch("bot.core.puzzle_service.EvidenceJsonDb") as edb, \
          patch.object(svc, "_gsheet_cog", return_value=gsheet):
+        hdb.get_by_attr.return_value = None  # no fresher row: use the caller's object
         edb.get_all.return_value = []
         await asyncio.gather(svc.refresh_evidence(hunt), svc.refresh_evidence(hunt))
 
@@ -127,9 +128,9 @@ async def test_concurrent_evidence_refreshes_do_not_interleave():
 
 
 @pytest.mark.asyncio
-async def test_unassigned_and_evidence_do_not_block_each_other():
+async def test_matching_and_evidence_do_not_block_each_other():
     """Pins the PER-TAB key: they are different tabs and cannot race, so a slow
-    unassigned refresh must not hold up an evidence refresh of the same hunt.
+    matching refresh must not hold up an evidence refresh of the same hunt.
     A single ("rollup", hunt.id) key would serialise them and fail here.
     """
     svc, hunt = _lock_service(), _lock_hunt(703)
@@ -147,11 +148,11 @@ async def test_unassigned_and_evidence_do_not_block_each_other():
         edb.get_all.return_value = []
         await asyncio.gather(svc.refresh_matching_tab(hunt), svc.refresh_evidence(hunt))
 
-    # Evidence starts AND finishes inside the unassigned run's critical section.
-    assert order == ["U1-start", "E1-start", "E1-end", "U1-end"], order
+    # Evidence starts AND finishes inside the matching run's critical section.
+    assert order == ["M1-start", "E1-start", "E1-end", "M1-end"], order
 
 
-def test_unassigned_and_evidence_keys_are_distinct_locks():
+def test_matching_and_evidence_keys_are_distinct_locks():
     """The two tuple keys must land on different locks in the shared registry."""
     from bot.core.locks import _ROLLUP_LOCKS
 

@@ -2,10 +2,10 @@
 
 Minis are children keyed by parent_puzzle_id, and the FK is ON DELETE SET NULL,
 so deleting the parent left the mini ROWS behind with parent_puzzle_id NULL.
-get_unassigned filters on exactly `parent_puzzle_id IS NULL` and no feeds edge,
-so the orphans then surfaced on the Unassigned Feeders tab and on the dashboard
-board -- each carrying a thread channel_id whose parent channel had just been
-deleted.
+The unassigned rule (placements.is_unassigned_puzzle) excludes a mini only by
+its parent_puzzle_id, so the orphans then surfaced as unassigned feeders on the
+sheet and on the dashboard board -- each carrying a thread channel_id whose
+parent channel had just been deleted.
 
 Nothing routed a plain delete through the tidy paths that exist (delete_mini,
 remove_minimeta), and no test covered deleting a minimeta parent at all.

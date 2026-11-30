@@ -14,8 +14,8 @@ from dataclasses import dataclass, field
 
 def member_identity(key: str) -> str | None:
     """The puzzle a contribution-row key belongs to, or None when the key is not a
-    per-member key (hunt-level evidence ``informs:free:N``, the Evidence and
-    Unassigned tables' bare ids, an empty cell). Keys are ``<edge>:<puzzle_id>``
+    per-member key (hunt-level evidence ``informs:free:N``, the Evidence
+    table's bare ids, an empty cell). Keys are ``<edge>:<puzzle_id>``
     with an optional ``:<evidence_id>`` suffix."""
     parts = str(key).split(":")
     if len(parts) >= 2 and parts[1].isdigit():

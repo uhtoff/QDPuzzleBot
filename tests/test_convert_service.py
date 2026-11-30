@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from bot.core.puzzle_service import PuzzleService, default_edge_for_group
+from bot.core.puzzle_service import default_edge_for_group
 from tests.conftest import make_hunt, make_puzzle, make_round
 
 
@@ -192,8 +192,12 @@ class TestConvertToType:
 
     @pytest.mark.asyncio
     async def test_group_type_bulk_re_edge_none(self, cog):
-        puz = make_puzzle(id=7)
-        await _run_convert(cog, puz, "Group")
+        # A target's group retyped to Group (G4: an UNGROUPED puzzle can no
+        # longer be promoted into a Group, so this drives the grouped path).
+        puz = make_puzzle(id=7, is_target=True)
+        cog.service._teardown_group_target = AsyncMock(return_value=True)
+        await _run_convert(cog, puz, "Group",
+                           existing_group=make_round(id=3, target_puzzle_id=7))
         cog.service.bulk_re_edge.assert_called_once()
         assert _new_edge_passed(cog.service.bulk_re_edge) == "none"
 
@@ -516,8 +520,7 @@ class TestConvertTagGroupType:
         chat = MagicMock(); chat.id = 321; chat.name = "bag"; chat.mention = "<#321>"
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
-             patch("bot.core.puzzle_service.category_layout") as mcl, \
-             patch.object(PuzzleService, "_is_metameta_group", return_value=False):
+             patch("bot.core.puzzle_service.category_layout") as mcl:
             mpdb.commit.side_effect = lambda p: None
             mrdb.commit.side_effect = lambda r: None
             mcl.group_chat_channel.return_value = chat
@@ -637,11 +640,20 @@ class TestConvertBangGuards:
         ctx.channel.send = AsyncMock()
         return cog, ctx
 
+    @staticmethod
+    def _db(puzzle):
+        """The convert re-reads the puzzle under its lock; serve this one rather
+        than whatever row the real test DB happens to hold (CI's is empty)."""
+        pdb = MagicMock()
+        pdb.get_by_attr.return_value = puzzle
+        return patch("bot.cogs.puzzles.PuzzleJsonDb", pdb)
+
     @pytest.mark.asyncio
     async def test_capstone_allows_regular_puzzle(self):
         puz = make_puzzle(id=7, channel_id=555, is_target=False)
         cog, ctx = self._cog_with(puz)
-        await cog.convert_to_capstone.callback(cog, ctx)
+        with self._db(puz):
+            await cog.convert_to_capstone.callback(cog, ctx)
         cog.service.convert_to_type.assert_awaited_once()
         assert cog.service.convert_to_type.call_args.args[-1] == "Capstone"
 
@@ -649,7 +661,8 @@ class TestConvertBangGuards:
     async def test_runaround_allows_regular_puzzle(self):
         puz = make_puzzle(id=7, channel_id=555, is_target=False)
         cog, ctx = self._cog_with(puz)
-        await cog.convert_to_runaround.callback(cog, ctx)
+        with self._db(puz):
+            await cog.convert_to_runaround.callback(cog, ctx)
         cog.service.convert_to_type.assert_awaited_once()
         assert cog.service.convert_to_type.call_args.args[-1] == "Runaround"
 
@@ -657,14 +670,16 @@ class TestConvertBangGuards:
     async def test_capstone_allows_solved_puzzle(self):
         puz = make_puzzle(id=7, channel_id=555, is_target=False, solved=True)
         cog, ctx = self._cog_with(puz)
-        await cog.convert_to_capstone.callback(cog, ctx)
+        with self._db(puz):
+            await cog.convert_to_capstone.callback(cog, ctx)
         cog.service.convert_to_type.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_capstone_still_works_on_a_meta(self):
         puz = make_puzzle(id=7, channel_id=555, is_target=True)
         cog, ctx = self._cog_with(puz)
-        await cog.convert_to_capstone.callback(cog, ctx)
+        with self._db(puz):
+            await cog.convert_to_capstone.callback(cog, ctx)
         cog.service.convert_to_type.assert_awaited_once()
 
 
@@ -1098,3 +1113,68 @@ class TestPromoteRecoversAHalfDonePromote:
             await service._promote_group_to_target(None, MagicMock(), group, "Metapuzzle")
         service.create_puzzle.assert_awaited_once()
         assert group.target_puzzle_id == 500
+        # A bare Group gained a target: existing feeders get placed (A4).
+        assert service.bulk_re_edge.await_args.kwargs.get("gained_target") is True
+
+    @pytest.mark.asyncio
+    async def test_reusing_a_member_with_its_own_channel_keeps_the_chat(self):
+        # G1: make_group_target can die after writing the chosen member's
+        # `target` edge but before recording it (step 5). That member is an
+        # ordinary puzzle with its OWN channel; the retry reuses it, and must
+        # neither rename the group's general chat to the target's name nor
+        # delete it (and its history) as a "leftover".
+        service, group, puzzles = self._run([(41, "none"), (42, "target")])
+        puzzles[1].channel_id = 444
+        service.safe_rename = AsyncMock(return_value=True)
+        service._safe_delete_channel = AsyncMock(return_value=True)
+        service.notifier = MagicMock()
+        service.notifier.refresh_info = AsyncMock()
+        guild = MagicMock()
+        chat = MagicMock(); chat.id = 321; chat.name = "g"; chat.mention = "<#321>"
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+                patch("bot.core.puzzle_service.TagGroupJsonDb"), \
+                patch("bot.core.puzzle_service.HuntJsonDb"), \
+                patch("bot.core.puzzle_service.category_layout") as mcl:
+            pdb.get_all_from_tag_group.return_value = puzzles
+            mcl.group_chat_channel.return_value = chat
+            await service._promote_group_to_target(guild, MagicMock(), group, "Metapuzzle")
+        service.create_puzzle.assert_not_awaited()
+        service._safe_delete_channel.assert_not_awaited()
+        service.safe_rename.assert_not_awaited()
+        assert puzzles[1].channel_id == 444
+        assert group.target_puzzle_id == 42
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("leftover", [True, False])
+    async def test_typed_targetless_group_keeps_its_members_tags(self, leftover):
+        # G2 (group-chat path): a Capstone left targetless by a failed swap,
+        # promoted again as a Capstone (!convert_to_capstone / !make_target in
+        # its chat, or the dashboard's change-type), keeps every member's tag
+        # and its source_mode: only the target is recorded and rendered.
+        members = [(41, "informs"), (42, "target")] if leftover else [(41, "informs")]
+        service, group, puzzles = self._run(members)
+        group.type = "Capstone"
+        service.refresh_target = AsyncMock()
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+                patch("bot.core.puzzle_service.TagGroupJsonDb"), \
+                patch("bot.core.puzzle_service.HuntJsonDb"):
+            pdb.get_all_from_tag_group.return_value = puzzles
+            await service._promote_group_to_target(None, MagicMock(), group, "Capstone")
+        assert group.type == "Capstone"
+        service.bulk_re_edge.assert_not_awaited()
+        service.set_source_mode.assert_not_awaited()
+        service.refresh_target.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_typed_targetless_group_given_a_new_type_re_edges(self):
+        service, group, puzzles = self._run([(41, "informs"), (42, "target")])
+        group.type = "Capstone"
+        service.refresh_target = AsyncMock()
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+                patch("bot.core.puzzle_service.TagGroupJsonDb"), \
+                patch("bot.core.puzzle_service.HuntJsonDb"):
+            pdb.get_all_from_tag_group.return_value = puzzles
+            await service._promote_group_to_target(None, MagicMock(), group, "Metapuzzle")
+        assert group.type == "Metapuzzle"
+        assert _new_edge_passed(service.bulk_re_edge) == "feeds"
+        service.set_source_mode.assert_awaited_once()

@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Button, Modal, Radio, Select, Stack, Text } from "@mantine/core";
 import type { BoardGroup, Puzzle } from "../types";
 import {
-  DEFAULT_PROMOTE_TYPE, hasTarget, makeTargetConfirmLabel, swapTagNote, targetKind,
+  DEFAULT_PROMOTE_TYPE, hasTarget, makeTargetConfirmLabel, promoteDefaultType, swapTagNote,
+  targetKind,
 } from "../lib/makeTarget";
 import { groupTarget } from "../lib/groupTarget";
 
@@ -39,7 +40,7 @@ export function MakeTargetModal({
   const old = groupTarget(group);
   const oldName = old?.name ?? "the current target";
   const tagNote = swapTagNote(group.name, group.group_type);
-  const [type, setType] = useState<string>(DEFAULT_PROMOTE_TYPE);
+  const [type, setType] = useState<string>(() => promoteDefaultType(group));
   const [oldTarget, setOldTarget] = useState<OldTarget>("keep");
 
   return (

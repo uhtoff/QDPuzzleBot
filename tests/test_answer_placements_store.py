@@ -1,5 +1,5 @@
 """Multiple answers, stage 3, task 1: answer_placements hydrate + dirty-gated
-reconcile, puzzles.no_meta, and the migration 070 backfill.
+reconcile, puzzles.feeds_nothing, and the migration 070 backfill.
 
 LIVE MySQL (puzzlebot_test). Each test inserts its own rows and cleans up in a
 finally block (placements/answers cascade).
@@ -153,14 +153,14 @@ def test_clean_commit_leaves_placements(cleanup):
     assert PuzzleJsonDb.get_by_attr(id=pid).answers[0].placements == [g1]
 
 
-def test_puzzle_no_meta_round_trips(cleanup):
+def test_puzzle_feeds_nothing_round_trips(cleanup):
     pids, _ = cleanup
     pid = _ap_puzzle(); pids.append(pid)
     p = PuzzleJsonDb.get_by_attr(id=pid)
-    assert p.no_meta is False
-    p.no_meta = True
+    assert p.feeds_nothing is False
+    p.feeds_nothing = True
     PuzzleJsonDb.commit(p)
-    assert PuzzleJsonDb.get_by_attr(id=pid).no_meta is True
-    p.no_meta = False
+    assert PuzzleJsonDb.get_by_attr(id=pid).feeds_nothing is True
+    p.feeds_nothing = False
     PuzzleJsonDb.commit(p)
-    assert PuzzleJsonDb.get_by_attr(id=pid).no_meta is False
+    assert PuzzleJsonDb.get_by_attr(id=pid).feeds_nothing is False

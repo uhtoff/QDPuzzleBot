@@ -52,6 +52,8 @@ def _cog(*, puzzle=None, tag_group=None):
     cog.service.convert_to_type = AsyncMock()
     cog.service.convert_tag_group_type = AsyncMock()
     cog.service.refresh_matching_tab_safe = AsyncMock()
+    # The demote path: no G5 delete prompt (tests/test_convert_to_group_confirm.py).
+    cog.service.group_convert_deletes_target = MagicMock(return_value=False)
     return cog, hunt, env
 
 
@@ -113,7 +115,7 @@ async def test_plain_group_chat_channel_promotes_the_group(command, new_type):
     assert env["puzzle"] is meta
     cog.info.assert_awaited_once_with(ctx, update=True)
     assert any(t.startswith(":white_check_mark:") and "summary text" in t for t in _sent(ctx))
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -178,7 +180,7 @@ async def test_group_promote_sheet_refresh_error_is_saved_and_warned():
     assert env["tag_group"] is promoted
     assert any(t.startswith(":white_check_mark:") for t in _sent(ctx))
     cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -225,7 +227,7 @@ async def test_puzzle_channel_keeps_the_puzzle_path():
 
     cog.service.convert_to_type.assert_awaited_once_with(ctx.guild, hunt, puzzle, "Metapuzzle")
     cog.service.convert_tag_group_type.assert_not_awaited()
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -257,7 +259,10 @@ def _convert_to_group_in_target_channel(puzzle_survives):
     cog.service.convert_to_type = AsyncMock(return_value=(torn_down, "flipped 2"))
     ctx = _ctx()
     pdb = MagicMock()
-    pdb.get_by_attr.side_effect = lambda **kw: meta if puzzle_survives else None
+    # The row goes only when the convert deletes it: the under-lock re-read
+    # before the convert still finds it (G4 refuses a puzzle already gone).
+    pdb.get_by_attr.side_effect = lambda **kw: (
+        meta if puzzle_survives or not cog.service.convert_to_type.await_count else None)
     pdb.get_all_from_tag_group.return_value = []
     rdb = MagicMock(); rdb.get_by_attr.return_value = None
 

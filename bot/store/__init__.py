@@ -25,7 +25,7 @@ class DictCursor(Protocol):
 
 from .puzzle_settings import GuildSettings
 from .puzzle_data import PuzzleData, MissingPuzzleError, AdditionalSheetData
-from .tag_group_data import TagGroupData, resolve_group, GroupMatch
+from .tag_group_data import TagGroupData, resolve_group, GroupMatch, split_group_and_answer, GroupSplit
 from .rollup_data import RollupData
 from .hunt_data import HuntData
 from .evidence_data import EvidenceData
@@ -168,41 +168,28 @@ if config.storage == 'mysql':
     MultiTeamDb = MySQLMultiTeamDb(mydb=mydb)
     SheetsJsonDb = MySQLAdditionalSheetsDb(mydb=mydb)
     RollupsJsonDb = MySQLRollupJsonDb(mydb=mydb)
-    # The activity writer fires on *every* human message and is drained on a
-    # background worker via asyncio.to_thread (see bot/cogs/activity.py). A
-    # mysql.connector connection is not safe to share across threads, so give the
-    # activity DB its own dedicated connection rather than reusing the shared one.
-    activity_db = MySQLReconnector(
-        host="localhost",
-        user=config.mysql_username,
-        password=config.mysql_password,
-        database=config.database,
-        charset="utf8mb4",
-    )
+    # ONE MySQLReconnector for every DAO (2026-11-30). The names below
+    # (activity_db, sheet_activity_conn, message_db_conn, bridge_channels_conn)
+    # used to be separate MySQLReconnector instances, each giving a background
+    # writer its own connection because a mysql.connector connection is not
+    # thread-safe to share. Since the reconnector went per-thread (8d6a9b5a) that
+    # isolation comes from threading.local, so the extra instances only multiplied
+    # connections: five instances x (event loop + up to 16 to_thread workers) was a
+    # worst case of ~85 per process against a shared MariaDB with
+    # max_connections=151. They are now aliases of `mydb` (worst case ~17), kept so
+    # call sites and test patch targets (patch("bot.store.bridge_channels_conn"))
+    # still work. Do not give any of them its own instance again --
+    # tests/test_store_single_connection_pool.py guards this.
+    activity_db = mydb
     ChannelActivityDb = MySQLChannelActivityDb(mydb=activity_db)
-    # Chat slot counts are written by the same ChannelActivity drain worker, so
-    # they share its dedicated connection.
+    # Chat slot counts are written by the same ChannelActivity drain worker.
     PuzzleActivityDb = MySQLPuzzleActivityDb(mydb=activity_db)
     # The sheet-activity poller (bot/cogs/sheet_activity.py) writes from its own
-    # asyncio.to_thread calls, concurrently with the drain worker; connections
-    # are not thread-safe to share, so it gets its own.
-    sheet_activity_conn = MySQLReconnector(
-        host="localhost",
-        user=config.mysql_username,
-        password=config.mysql_password,
-        database=config.database,
-        charset="utf8mb4",
-    )
+    # asyncio.to_thread calls; per-thread connections keep it apart from the drain.
+    sheet_activity_conn = mydb
     SheetActivityDb = MySQLPuzzleActivityDb(mydb=sheet_activity_conn)
-    # The bridge worker writes on a background thread (asyncio.to_thread), and a
-    # mysql.connector connection is not thread-safe to share; give it its own.
-    message_db_conn = MySQLReconnector(
-        host="localhost",
-        user=config.mysql_username,
-        password=config.mysql_password,
-        database=config.database,
-        charset="utf8mb4",
-    )
+    # The bridge worker writes on a background thread (asyncio.to_thread).
+    message_db_conn = mydb
     MessageDb = MySQLMessageDb(mydb=message_db_conn)
     EvidenceJsonDb = MySQLEvidenceDb(mydb=mydb)
     MediaJsonDb = MySQLMediaDb(mydb=mydb)
@@ -213,15 +200,7 @@ if config.storage == 'mysql':
     GoogleLinkDb = MySQLGoogleLinkDb(mydb=mydb)
     DriveShareDb = MySQLDriveShareDb(mydb=mydb)
     # The bridge cog's puzzle-channel gate queries run on a background thread via
-    # asyncio.to_thread (bot/cogs/bridge.py _load_puzzle_channels/_lookup_puzzle_channel).
-    # A mysql.connector connection is not thread-safe to share, so give this its own
-    # dedicated connection rather than reusing the shared `mydb` (which every
-    # synchronous, event-loop-thread DB call above also uses) -- sharing it caused a
-    # SIGABRT heap-corruption crash under concurrent access.
-    bridge_channels_conn = MySQLReconnector(
-        host="localhost",
-        user=config.mysql_username,
-        password=config.mysql_password,
-        database=config.database,
-        charset="utf8mb4",
-    )
+    # asyncio.to_thread (bot/cogs/bridge.py). A shared connection used from two
+    # threads once caused a SIGABRT heap-corruption crash; per-thread connections
+    # (MySQLReconnector._local) now prevent that, so this is an alias like the rest.
+    bridge_channels_conn = mydb

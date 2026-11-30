@@ -29,34 +29,50 @@ def is_feeder(puzzle: PuzzleData) -> bool:
     return not puzzle.is_target and not puzzle.parent_puzzle_id
 
 
-def is_metameta(group: TagGroupData, puzzles: Sequence[PuzzleData]) -> bool:
-    """At least one `feeds` member, and every `feeds` member is itself a target."""
-    members = [p for p in puzzles if p.has_edge(group.id, "feeds")]
-    return bool(members) and all(p.is_target for p in members)
-
-
 MetaKind = Literal["meta", "metameta", "capstone", "runaround"]
 
 
+def classify_meta(
+    group_type: str | None, feeds_are_targets: Sequence[bool], has_informs: bool
+) -> MetaKind:
+    """THE rule for what kind of meta a group's target is; every Python caller
+    (the board payload, the Metas table, `!feeders`, the `!feeds`
+    over-fill warning, the Discord channel glyphs) goes
+    through it, and frontend/src/lib/matching.ts `metaKind` mirrors it.
+
+    *feeds_are_targets* has one entry per `feeds` member of the group OTHER than
+    the group's own target (a self-feeding target is not a member here): whether
+    that member is itself some group's target. *has_informs* is whether any such
+    member has an `informs` edge. Precedence: Runaround by stored type; every
+    `feeds` member a target -> metameta; any `feeds` member -> meta; only
+    `informs` members -> capstone; no members -> the stored type (Capstone ->
+    capstone, else meta)."""
+    if group_type == "Runaround":
+        return "runaround"
+    if feeds_are_targets and all(feeds_are_targets):
+        return "metameta"
+    if feeds_are_targets:
+        return "meta"
+    if has_informs:
+        return "capstone"
+    return "capstone" if group_type == "Capstone" else "meta"
+
+
+def group_kind(group: TagGroupData, puzzles: Sequence[PuzzleData]) -> MetaKind:
+    """`classify_meta` for *group*, read from *puzzles* (any superset of its
+    members), whether or not the group's target is committed yet."""
+    members = [p for p in puzzles if p.id != group.target_puzzle_id]
+    feeds = [p.is_target for p in members if p.has_edge(group.id, "feeds")]
+    informs = any(p.has_edge(group.id, "informs") for p in members)
+    return classify_meta(group.type, feeds, informs)
+
+
 def meta_kind(group: TagGroupData, puzzles: Sequence[PuzzleData]) -> MetaKind | None:
-    """What the board calls this group's target (`derive_meta_kind` in
-    bot/web/data.py, same precedence), or None for a group with no target.
-    Runaround by stored type; then from the tags: every `feeds` member a meta ->
-    metameta; any `feeds` member -> meta; only `informs` members -> capstone;
-    no members -> the stored type (Capstone -> capstone, else meta)."""
+    """What the board calls this group's target (`classify_meta`), or None for
+    a group with no target."""
     if (group.target_puzzle_id or 0) <= 0:
         return None
-    if group.type == "Runaround":
-        return "runaround"
-    members = [p for p in puzzles if p.id != group.target_puzzle_id]
-    feeds = [p for p in members if p.has_edge(group.id, "feeds")]
-    if feeds and all(p.is_target for p in feeds):
-        return "metameta"
-    if feeds:
-        return "meta"
-    if any(p.has_edge(group.id, "informs") for p in members):
-        return "capstone"
-    return "capstone" if group.type == "Capstone" else "meta"
+    return group_kind(group, puzzles)
 
 
 def listed_metas(
@@ -94,28 +110,6 @@ def group_count(
     )
 
 
-def hunt_totals(
-    groups: Sequence[TagGroupData], puzzles: Sequence[PuzzleData]
-) -> tuple[int, int]:
-    """(still_needed, unassigned)."""
-    target_of = {g.id: g.target_puzzle_id or 0 for g in groups}
-    still_needed = 0
-    for g in listed_metas(groups, puzzles):
-        need = group_count(g, puzzles, target_of).need
-        if need is not None and need > 0:
-            still_needed += need
-    unassigned = 0
-    for p in puzzles:
-        if not is_feeder(p):
-            continue
-        eligible = _eligible(p, target_of)
-        if p.answers:
-            unassigned += sum(1 for a in p.answers if pl.answer_state(a, eligible) == "unassigned")
-        elif pl.is_unassigned_puzzle(p, eligible):
-            unassigned += 1
-    return still_needed, unassigned
-
-
 def is_overfill(before: MetaCount, after: MetaCount) -> bool:
     """Confirmed count, now over, and worse than before."""
     if not after.confirmed or before.need is None or after.need is None:
@@ -127,13 +121,6 @@ def format_expected(count: int | None, confirmed: bool) -> str:
     if count is None:
         return ""
     return str(count) if confirmed else f"{count}?"
-
-
-def format_need(need: int | None, confirmed: bool) -> str:
-    if need is None:
-        return ""
-    text = f"{-need} over" if need < 0 else str(need)
-    return text if confirmed else f"{text}?"
 
 
 def metas_rows(groups, puzzles, link_for) -> list[list]:
@@ -164,7 +151,7 @@ def assigned_to_text(puzzle, answer, name_of: Mapping[int, str], target_of) -> s
         return "Feeds nothing" if pl.answer_state(answer, eligible) == "excluded" else ""
     if puzzle.expected_answers == 0:
         return "No answer"
-    if puzzle.no_meta:
+    if puzzle.feeds_nothing:
         return "Feeds nothing"
     return ", ".join(name_of.get(g, "") for g in eligible)
 
@@ -209,6 +196,15 @@ def old_tab_notes(values) -> dict[int, str]:
     return notes
 
 
+def _key_id(key, prefixes) -> int | None:
+    """The id in a hidden key (`a:<pid>:<aid>`, `p:<pid>`, `m:<group id>`) whose
+    prefix is one of `prefixes`, else None (the header, blanks, junk)."""
+    parts = str(key).split(":")
+    if parts[0] in prefixes and len(parts) > 1 and parts[1].isdigit():
+        return int(parts[1])
+    return None
+
+
 def first_row_by_puzzle(keys) -> dict[int, int]:
     """{puzzle_id: index of its first row} from a Feeders key column.
 
@@ -217,7 +213,45 @@ def first_row_by_puzzle(keys) -> dict[int, int]:
     """
     first: dict[int, int] = {}
     for i, key in enumerate(keys):
-        parts = str(key).split(":")
-        if parts[0] in ("a", "p") and len(parts) > 1 and parts[1].isdigit():
-            first.setdefault(int(parts[1]), i)
+        pid = _key_id(key, ("a", "p"))
+        if pid is not None:
+            first.setdefault(pid, i)
     return first
+
+
+def first_row_by_meta(keys) -> dict[int, int]:
+    """{group_id: index of its row} from a Metas key column (`m:<group id>`)."""
+    first: dict[int, int] = {}
+    for i, key in enumerate(keys):
+        gid = _key_id(key, ("m",))
+        if gid is not None:
+            first.setdefault(gid, i)
+    return first
+
+
+def matching_tab_notes(values) -> dict[str, dict[int, str]]:
+    """The solvers' notes on a Meta Matching tab, from its A:H values.
+
+    {"feeders": {puzzle_id: note}, "metas": {group_id: note}}. Rows are found
+    by their hidden key in column A, not by Table, so a tab whose Table was
+    deleted or turned back into a plain range still gives up its notes.
+    Feeders notes are column F, Metas notes column H. A puzzle with several
+    answer rows gets its distinct notes joined, one per line, since the new
+    tab takes them on the puzzle's first row.
+    """
+    feeders: dict[int, list[str]] = {}
+    metas: dict[int, str] = {}
+    for row in values or []:
+        if not row:
+            continue
+        pid = _key_id(row[0], ("a", "p"))
+        if pid is not None:
+            note = str(row[5]).strip() if len(row) > 5 else ""
+            if note and note not in feeders.setdefault(pid, []):
+                feeders[pid].append(note)
+            continue
+        gid = _key_id(row[0], ("m",))
+        if gid is not None and len(row) > 7 and str(row[7]).strip():
+            metas.setdefault(gid, str(row[7]).strip())
+    return {"feeders": {pid: "\n".join(n) for pid, n in feeders.items() if n},
+            "metas": metas}

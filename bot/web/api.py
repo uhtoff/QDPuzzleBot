@@ -823,7 +823,7 @@ async def upload_media(uid):
     """
     import functools
     from bot.core.media_ingest import ingest_image_bytes
-    from bot.core.media_store import MediaRejected, max_upload_bytes
+    from bot.core.media_store import MediaRejected, MediaTooLarge, max_upload_bytes
     from bot.core.media_tiling import schedule_tiling
     from bot.store import MediaJsonDb
     hunt, guild_or_status = await _load_visible_hunt(uid)
@@ -849,6 +849,8 @@ async def upload_media(uid):
             origin="upload",
             db=MediaJsonDb,
         )
+    except MediaTooLarge as exc:
+        return jsonify({"error": "too_large", "message": str(exc)}), 413
     except MediaRejected as exc:
         return jsonify({"error": str(exc)}), 400
     if media.tile_status == "pending":

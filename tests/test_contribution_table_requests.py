@@ -14,7 +14,7 @@ import pytest
 import bot.cogs.puzzles_gsheet as gsheet_mod
 from bot.cogs.puzzles_gsheet import GoogleSheets
 from bot.cogs import sheet_layout
-from bot.core.sheet_tables import UNASSIGNED_TABLE_NAME, contribution_table_name
+from bot.core.sheet_tables import MATCHING_FEEDERS_TABLE_NAME, contribution_table_name
 from bot.store.puzzle_data import PuzzleData
 from bot.utils import config
 
@@ -285,7 +285,7 @@ def test_reconcile_table_numeric_length_and_resizes_table():
     async def _fake_sheet_list(spreadsheet_id=None):
         return {"sheets": [{
             "properties": {"sheetId": 700, "title": "Unassigned Feeders", "index": 0},
-            "tables": [{"tableId": "UT", "name": UNASSIGNED_TABLE_NAME, "range": {
+            "tables": [{"tableId": "UT", "name": MATCHING_FEEDERS_TABLE_NAME, "range": {
                 "sheetId": 700, "startRowIndex": 0, "startColumnIndex": 0,
                 "endRowIndex": 1, "endColumnIndex": 5}}],
         }]}
@@ -305,7 +305,7 @@ def test_reconcile_table_numeric_length_and_resizes_table():
     desired = [[1, "Solved", "CAT", 3], [2, "Open", "", ""]]
     asyncio.run(cog.reconcile_table(page_id=700, desired_rows=desired,
                                     data_col_count=4, numeric_cols=(3,),
-                                    table_name=UNASSIGNED_TABLE_NAME))
+                                    table_name=MATCHING_FEEDERS_TABLE_NAME))
     flat = [r for body in sent for r in body["requests"]]
     append = [r for r in flat if "updateCells" in r][-1]["updateCells"]["rows"]
     assert append[0]["values"][3] == {"userEnteredValue": {"numberValue": 3}}
@@ -853,7 +853,7 @@ def test_reconcile_clears_grey_under_data_rows():
 
 
 def test_reconcile_no_grey_by_default():
-    # The shared reconciler (e.g. the Unassigned tab) must NOT grey below unless asked.
+    # The shared reconciler (e.g. the Meta Matching tab) must NOT grey below unless asked.
     sent = _reconcile_with_table(grey_below=False)
     assert _bg_ranges(sent, _SOCIAL_GREY) == []
     assert _clear_ranges(sent) == []
@@ -1087,7 +1087,7 @@ def test_generate_puzzle_tab_passes_index_to_create_blank_tab():
     assert seen["index"] == cog.INITIAL_OFFSET
 
 
-# --- Evidence tab: native Table + position after Unassigned Feeders ----------
+# --- Evidence tab: native Table + position after Meta Matching ---------------
 
 def _run_ensure_evidence(page_id=800):
     """Drive ensure_evidence_table over a mocked Sheets API; return
@@ -1124,10 +1124,10 @@ def _run_ensure_evidence(page_id=800):
     return table_id, header_updates, clears, bodies
 
 
-def test_ensure_evidence_table_pins_tab_after_unassigned():
+def test_ensure_evidence_table_pins_tab_after_matching():
     """The Evidence tab is created with create_blank_tab (no index), so Sheets
     appends it last. ensure_evidence_table must move it to index 1 — immediately
-    after Unassigned Feeders (index 0)."""
+    after Meta Matching (index 0)."""
     _tid, _hdr, _clr, bodies = _run_ensure_evidence(page_id=800)
     moves = [r["updateSheetProperties"] for b in bodies for r in b["requests"]
              if "updateSheetProperties" in r]

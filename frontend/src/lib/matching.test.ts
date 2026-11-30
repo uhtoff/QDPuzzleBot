@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { Puzzle } from "../types";
 import {
   applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOverfill, listedMetas, metaKind, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection, tapResult,
+  isOverfill, listedMetas, metaKind, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection, retagParams,
+  tapResult,
   type Selection,
   type MatchRow, type MetaCount, type PendingOp,
 } from "./matching";
 
-import { EARTH, FIRE, NAMES, SKY, WATER, ans, fixtureBoard } from "./matchingFixture";
+import { EARTH, FIRE, HOLD, NAMES, SKY, SUN, WATER, ans, edgeShapesFixture, fixtureBoard, metaKindFixture } from "./matchingFixture";
 
 
 const setup = () => {
@@ -47,6 +48,23 @@ describe("panelPuzzles / listedMetas", () => {
     expect(metaKind({ ...fire, group_type: "Capstone" }, puzzles)).toBe("meta");
     expect(metaKind({ ...fire, group_type: "Runaround" }, puzzles)).toBe("runaround");
     expect(metaKind({ ...fire, group_type: "Capstone" }, [])).toBe("capstone");
+  });
+});
+
+describe("metaKind: self-feed and mixed feeders (S2/M6, mirrors tests/test_matching.py)", () => {
+  const kindOf = (id: number) => {
+    const { board, puzzles } = metaKindFixture();
+    return metaKind(board.find((g) => g.tag_group_id === id)!, puzzles);
+  };
+  it("a self-feeding target alone is a meta, not a metameta (M6)", () => expect(kindOf(FIRE)).toBe("meta"));
+  it("ordinary feeders plus one sub-meta is a meta", () => expect(kindOf(WATER)).toBe("meta"));
+  it("a plain meta", () => expect(kindOf(SKY)).toBe("meta"));
+  it("only sub-metas: metameta", () => expect(kindOf(SUN)).toBe("metameta"));
+  it("a self-feed plus one sub-meta: metameta", () => expect(kindOf(EARTH)).toBe("metameta"));
+  it("a Capstone-typed self-feed alone falls back to the stored type", () => expect(kindOf(HOLD)).toBe("capstone"));
+  it("listedMetas takes the self-feed and the mixed meta", () => {
+    const { board, puzzles } = metaKindFixture();
+    expect(listedMetas(board, puzzles).map((g) => g.tag_group_id)).toEqual([FIRE, WATER, SKY]);
   });
 });
 
@@ -332,10 +350,10 @@ describe("applyPending", () => {
     const only = applyPending(puzzles, board, [{ ...placeAdd(1, 1, WATER), mode: "only" }]);
     expect(only.find((p) => p.id === 1)!.answers[0].placements).toEqual([WATER]);
   });
-  it("place clears no_meta on answer and puzzle", () => {
+  it("place clears feeds_nothing on answer and puzzle", () => {
     const { board, puzzles } = setup();
     const out = applyPending(puzzles, board, [placeAdd(8, 7, FIRE)]);
-    expect(out.find((p) => p.id === 8)!.answers[0]).toMatchObject({ no_meta: false, placements: [FIRE] });
+    expect(out.find((p) => p.id === 8)!.answers[0]).toMatchObject({ feeds_nothing: false, placements: [FIRE] });
   });
   it("feedsNothing: answer and whole puzzle", () => {
     const { board, puzzles } = setup();
@@ -343,8 +361,8 @@ describe("applyPending", () => {
       { kind: "feedsNothing", puzzleId: 1, answerId: 1, on: true },
       { kind: "feedsNothing", puzzleId: 6, answerId: null, on: true },
     ]);
-    expect(out.find((p) => p.id === 1)!.answers[0]).toMatchObject({ no_meta: true, placements: [] });
-    expect(out.find((p) => p.id === 6)!.no_meta).toBe(true);
+    expect(out.find((p) => p.id === 1)!.answers[0]).toMatchObject({ feeds_nothing: true, placements: [] });
+    expect(out.find((p) => p.id === 6)!.feeds_nothing).toBe(true);
   });
   it("retag add / move / remove", () => {
     const { board, puzzles } = setup();
@@ -357,7 +375,7 @@ describe("applyPending", () => {
     const moved = applyPending(puzzles, board, [retag("move", FIRE)]).find((p) => p.id === 5)!.rounds[0];
     expect(moved).toEqual({ id: FIRE, name: "Fire", group_code: "fire", is_target_of: false, edges: ["feeds"], group_type: "Metapuzzle" });
   });
-  it("retag add/move of a solved puzzle places all its answers there and clears no_meta (tag_with_edge feeds)", () => {
+  it("retag add/move of a solved puzzle places all its answers there and clears feeds_nothing (tag_with_edge feeds)", () => {
     const { board, puzzles } = setup();
     const retag = (mode: "add" | "move", puzzleId: number): PendingOp =>
       ({ kind: "retag", puzzleId, groupId: EARTH, groupCode: "earth", mode });
@@ -365,9 +383,9 @@ describe("applyPending", () => {
     expect(plum.answers[0].placements).toEqual([EARTH]);
     // an excluded puzzle (and its answers) is un-excluded
     const nine = applyPending(puzzles, board, [retag("add", 9)]).find((p) => p.id === 9)!;
-    expect(nine.no_meta).toBe(false);
+    expect(nine.feeds_nothing).toBe(false);
     const date = applyPending(puzzles, board, [retag("add", 8)]).find((p) => p.id === 8)!;
-    expect(date.answers[0]).toMatchObject({ no_meta: false, placements: [EARTH] });
+    expect(date.answers[0]).toMatchObject({ feeds_nothing: false, placements: [EARTH] });
   });
   it("retag move unplaces answers from the swept feeds groups; add keeps them", () => {
     const { board, puzzles } = setup();
@@ -391,13 +409,13 @@ describe("applyPending", () => {
     const on = applyPending(puzzles, board, [{ kind: "feedsNothing", puzzleId: 2, answerId: null, on: true }])
       .find((p) => p.id === 2)!;
     expect(on.rounds).toEqual([]);
-    expect(on.no_meta).toBe(true);
+    expect(on.feeds_nothing).toBe(true);
     // pending(FIRE) no longer counts P2: 4 assigned... P2 gone, need rises to 2
     const fire = board.find((g) => g.tag_group_id === FIRE)!;
     expect(groupCount(fire, applyPending(puzzles, board, [{ kind: "feedsNothing", puzzleId: 2, answerId: null, on: true }])).pending).toBe(0);
     const p4 = applyPending(puzzles, board, [{ kind: "feedsNothing", puzzleId: 4, answerId: null, on: true }]).find((p) => p.id === 4)!;
     expect(p4.rounds).toEqual([]);
-    expect(p4.answers.every((a) => a.placements.length === 0 && a.no_meta)).toBe(true);
+    expect(p4.answers.every((a) => a.placements.length === 0 && a.feeds_nothing)).toBe(true);
   });
 });
 
@@ -509,5 +527,58 @@ describe("overfillFor / overfillPrompt", () => {
       message: "Earth expects 2 answers and already has 3. Place PLUM there anyway?",
       confirmLabel: "Place anyway",
     });
+  });
+});
+
+describe("removes take only the feeds edge (review M1)", () => {
+  const FIRE_T = { kind: "meta" as const, groupId: FIRE, groupCode: "fire" };
+  const boardRow = (puzzles: Puzzle[], board: ReturnType<typeof fixtureBoard>, key: string): MatchRow => {
+    const r = buildRows(puzzles, { filter: { kind: "all" }, find: "", sort: { col: "puzzle", dir: "asc" }, board });
+    return [...r.answers, ...r.unsolved].find((x) => x.key === key)!;
+  };
+  const roundsOf = (puzzles: Puzzle[], id: number) =>
+    puzzles.find((p) => p.id === id)!.rounds.map((r) => ({ id: r.id, edges: [...r.edges].sort() }));
+
+  it("every retag remove is sent as edge feeds; add too; move is left to the group's default", () => {
+    const op = (mode: "add" | "move" | "remove"): Extract<PendingOp, { kind: "retag" }> =>
+      ({ kind: "retag", puzzleId: 6, groupId: FIRE, groupCode: "fire", mode });
+    expect(retagParams(op("remove"))).toEqual({ puzzleId: 6, metaCode: "fire", mode: "remove", edge: "feeds" });
+    expect(retagParams(op("add"))).toEqual({ puzzleId: 6, metaCode: "fire", mode: "add", edge: "feeds" });
+    expect(retagParams(op("move"))).toEqual({ puzzleId: 6, metaCode: "fire", mode: "move" });
+  });
+
+  it("A: Undo of placing an answer whose puzzle only informs FIRE keeps the informs tag", () => {
+    const { puzzles, board } = edgeShapesFixture();
+    const row = boardRow(puzzles, board, "a:20:20");
+    expect(row.state).toBe("unassigned");
+    const after = applyPending(puzzles, board, opFor(row, FIRE_T, puzzles));
+    expect(roundsOf(after, 20)).toEqual([{ id: FIRE, edges: ["feeds", "informs"] }]);
+    const inv = inverseOps(row, puzzles, after, board)!;
+    expect(inv).toEqual([
+      { kind: "clearAnswer", puzzleId: 20, answerId: 20 },
+      { kind: "retag", puzzleId: 20, groupId: FIRE, groupCode: "fire", mode: "remove" },
+    ]);
+    const back = applyPending(after, board, inv);
+    expect(roundsOf(back, 20)).toEqual([{ id: FIRE, edges: ["informs"] }]);
+    expect(back.find((p) => p.id === 20)!.answers[0].placements).toEqual([]);
+  });
+
+  it("B: Undo of tagging an unassigned puzzle onto FIRE removes FIRE only, not its targetless group", () => {
+    const { puzzles, board } = edgeShapesFixture();
+    const row = boardRow(puzzles, board, "p:21");
+    expect(row.state).toBe("unassigned");
+    const after = applyPending(puzzles, board, opFor(row, FIRE_T, puzzles));
+    expect(roundsOf(after, 21)).toEqual([{ id: HOLD, edges: ["feeds"] }, { id: FIRE, edges: ["feeds"] }]);
+    const inv = inverseOps(row, puzzles, after, board);
+    expect(inv).toEqual([{ kind: "retag", puzzleId: 21, groupId: FIRE, groupCode: "fire", mode: "remove" }]);
+    expect(roundsOf(applyPending(after, board, inv!), 21)).toEqual([{ id: HOLD, edges: ["feeds"] }]);
+  });
+
+  it("C: Back to unassigned on a row that feeds and informs FIRE keeps the informs tag", () => {
+    const { puzzles, board } = edgeShapesFixture();
+    const row = boardRow(puzzles, board, "p:22");
+    const ops = opFor(row, { kind: "unassign" }, puzzles);
+    expect(ops).toEqual([{ kind: "retag", puzzleId: 22, groupId: FIRE, groupCode: "fire", mode: "remove" }]);
+    expect(roundsOf(applyPending(puzzles, board, ops), 22)).toEqual([{ id: FIRE, edges: ["informs"] }]);
   });
 });

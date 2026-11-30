@@ -203,6 +203,7 @@ export function AppShellLayout({ user, children }: { user: User; children: React
           opened={googleModalOpen}
           onClose={closeGoogleModal}
           account={user.google_account}
+          revokePending={user.google_revoke_pending}
         />
       )}
     </AppShell>

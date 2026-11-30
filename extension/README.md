@@ -123,7 +123,7 @@ origin, so it must be listed explicitly in the `web` block of `config.json`:
   on the puzzle row, labelled button in the drawer), "Open puzzle as a tab group" (icon on
   the puzzle row, labelled button in the drawer; opens the puzzle's sheet and hunt page in a
   group named after the puzzle, or focuses that group if it is already open), an icon button
-  in each round header ("Open round as a tab group", files-mode hunts only; reuses
+  in each group header ("Open group as a tab group", files-mode hunts only; reuses
   already-open tabs and moves them into the group) and "Close solved tabs" in the board
   header (files-mode only; also closes the hunt pages of solved puzzles that the extension
   opened from the dashboard — "Open puzzle as a tab group" or the "Puzzle page" link —
@@ -135,7 +135,7 @@ origin, so it must be listed explicitly in the `web` block of `config.json`:
   A tab showing a tabs-mode puzzle is never reused for such a link, nor such a link folded
   into it. "Open puzzle as a tab group" reuses a group only
   if it holds that puzzle's remembered hunt page, not merely one with the same name (a
-  round's group, often named like its meta, holds the meta's sheet); the sheet moves into
+  puzzle group's tab group, often named like its meta, holds the meta's sheet); the sheet moves into
   the new puzzle group.
 - The content script publishes the dashboard requests it relays (`data-puzzbot-actions` on the
   page, straight from its `ACTIONS` gate), and the dashboard shows each extension button only

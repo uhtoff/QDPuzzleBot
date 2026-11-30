@@ -311,7 +311,10 @@ async def test_bang_convert_holds_target_and_members():
     pdb.get_all_from_tag_group.return_value = [MagicMock(id=5250), MagicMock(id=5248)]
     rdb = MagicMock(); rdb.get_by_attr.return_value = tag_group
 
-    with patch("bot.store.PuzzleJsonDb", pdb), patch("bot.store.TagGroupJsonDb", rdb):
+    # bot.cogs.puzzles too: the under-lock re-read of the puzzle (G4 refuses a
+    # row that is gone, so it must find this one).
+    with patch("bot.store.PuzzleJsonDb", pdb), patch("bot.store.TagGroupJsonDb", rdb), \
+         patch("bot.cogs.puzzles.PuzzleJsonDb", pdb):
         await asyncio.wait_for(
             Puzzles.convert_to_capstone.callback(cog, make_ctx()), timeout=5)
 
@@ -348,8 +351,11 @@ async def test_bang_delete_round_confirms_before_locking():
 
     cog._confirm_destructive = confirm
 
+    # G3: delete_round's lock is run_group_locked's puzzles_lock (bot.core.locks).
+    rdb = MagicMock(); rdb.get_by_attr.return_value = tag_group
     with patch("bot.cogs.puzzles.PuzzleJsonDb") as PuzzleDb, \
-         patch("bot.cogs.puzzles.puzzles_lock") as lock_mock:
+         patch("bot.store.PuzzleJsonDb", PuzzleDb), patch("bot.store.TagGroupJsonDb", rdb), \
+         patch("bot.core.locks.puzzles_lock") as lock_mock:
         PuzzleDb.get_all_from_tag_group.return_value = [make_puzzle(id=1), make_puzzle(id=2)]
         lock_mock.side_effect = lambda ids: order.append("lock") or _null_cm()
         # "all": with no mode the command now asks keep-or-all first (2026-11-29);

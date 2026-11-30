@@ -24,7 +24,7 @@ def _group(gid=GID, target=TARGET_ID, type_="Metapuzzle"):
 def _feeder(pid, feeds=(), solved=False, answers=None):
     p = make_puzzle(id=pid, name=f"P{pid}", solved=solved)
     p.expected_answers = 1
-    p.no_meta = False
+    p.feeds_nothing = False
     p.answers = answers if answers is not None else []
     for g in feeds:
         p.add_edge(g, "feeds")

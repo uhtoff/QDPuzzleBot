@@ -13,7 +13,8 @@ import { createNameCache, resolveName } from "./lib/channelNames.js";
 import { notificationText } from "./lib/discordText.js";
 import { clockSkew, createMarkers, snowflakeAt } from "./lib/readMarkers.js";
 import { applyMessage, badgeCount, badgeText, clearAll, clearChannel, isListed, listHuntName, listRows, nextGraceEnd, peekPuzzle, replayMessages, totals } from "./lib/unreadList.js";
-import { validateAction, isNewArrival } from "./lib/actions.js";
+import { validateAction } from "./lib/actions.js";
+import { createTabUpdateHandler } from "./lib/tabUpdate.js";
 import { panelWindow } from "./lib/panelWindow.js";
 import { groupMove } from "./lib/groupMove.js";
 import { pickColour, findRoundGroup, findPuzzleGroup } from "./lib/groupColour.js";
@@ -766,11 +767,21 @@ async function maybeReuse(tabId) {
   await foldDuplicate({
     newTabId: tabId,
     targetId: target,
+    spreadsheetId: entry.spreadsheetId,
     switchTo,
     api: {
       focus: () => focusTab(current),
-      // Re-check after the awaits: the target may have been closed meanwhile.
-      stillTarget: async (id) => !!registry.get(id) && !!(await chrome.tabs.get(id).catch(() => null)),
+      // Re-check after the awaits: the target may have been closed, or moved to another
+      // sheet, and the new tab may no longer reuse it.
+      stillTarget: async (id, spreadsheetId) => {
+        if (registry.get(id)?.spreadsheetId !== spreadsheetId) return false;
+        if (!(await chrome.tabs.get(id).catch(() => null))) return false;
+        const now = await chrome.tabs.get(tabId).catch(() => null);
+        if (!now) return false;
+        const count = (await chrome.tabs.query({ windowId: now.windowId }).catch(() => [])).length;
+        return registry.reuseTarget(tabId, spreadsheetId, count) === id;
+      },
+      currentSheet: (id) => chrome.tabs.get(id).then((t) => parseSheetUrl(t.url ?? "")?.spreadsheetId),
       remove: (id) => chrome.tabs.remove(id),
       update: (id, props) => chrome.tabs.update(id, props),
     },
@@ -834,17 +845,19 @@ const queueBoardReuse = (tabId) => {
   reuseChain = reuseChain.then(() => maybeReuseBoard(tabId)).catch(() => {});
 };
 
+// `registry` is reassigned once `ready` rehydrates it, so hand over a view that reads the
+// binding at call time: the object of this moment would never see a lookup land, and no
+// sheet tab would be folded.
+const onTabUpdated = createTabUpdateHandler({
+  arrivals,
+  ready,
+  registry: { get: (tabId) => registry.get(tabId) },
+  refreshTab,
+  queueBoardReuse,
+  queueReuse,
+});
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
-  // Before any await, so the first page is claimed in event order.
-  if (info.url && arrivals.arrived(tabId, info.url, Date.now())) queueBoardReuse(tabId);
-  if (!(info.url || info.status === "complete")) return;
-  (async () => {
-    await ready;
-    const before = registry.get(tabId)?.spreadsheetId;
-    await refreshTab(tab);
-    // Only a tab newly arriving at a spreadsheet is a duplicate candidate, not a reload or in-file navigation.
-    if (isNewArrival(before, registry.get(tabId)?.spreadsheetId)) queueReuse(tabId);
-  })();
+  onTabUpdated(tabId, info, tab);
 });
 chrome.tabs.onAttached.addListener(async (tabId, { newWindowId }) => {
   await ready;
@@ -866,6 +879,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   lookupGen.drop(tabId); // synchronous: before any in-flight lookup can resolve
   arrivals.removed(tabId);
+  onTabUpdated.removed(tabId);
   await ready;
   registry.delete(tabId);
   pageTabs.remove(tabId);

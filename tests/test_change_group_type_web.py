@@ -259,3 +259,22 @@ async def test_a_type_change_that_waited_holds_the_meta_made_while_it_waited():
     assert (a.status_code, b.status_code) == (200, 200)
     assert meta_locked == {"Capstone": True}
     assert not locks._PUZZLE_LOCKS[4321].locked()
+
+
+@pytest.mark.asyncio
+async def test_change_type_gives_up_with_409_when_the_group_keeps_growing(web):
+    """Each re-read under the lock finds a member that is not held, so the route
+    re-takes the set; after TYPE_CHANGE_LOCK_TRIES passes it answers group_busy
+    and changes nothing."""
+    from bot.core import locks
+
+    fresh_ids = iter(range(1000, 2000))
+    with patch.object(locks, "convert_lock_ids", lambda **kw: {next(fresh_ids)}):
+        resp = await web.client.post("/api/tag_groups/5/change-type", json={"type": "Group"})
+
+    assert resp.status_code == 409
+    assert (await resp.get_json()) == {"error": "group_busy"}
+    web.cog.service.convert_tag_group_type.assert_not_awaited()
+    # One read before the lock, then one re-read per try: three tries.
+    assert locks.TYPE_CHANGE_LOCK_TRIES == 3
+    assert web.rdb.get_by_attr.call_count == 1 + 3

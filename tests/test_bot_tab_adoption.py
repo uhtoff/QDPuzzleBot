@@ -29,6 +29,10 @@ _EXISTING_PAGE = 555        # the tab already carrying the reserved name
 _FRESH_PAGE = 556           # what create_blank_tab returns for a uniquified name
 
 
+# refresh_evidence re-reads its ids from the DB; None = use the caller's object.
+_NO_FRESHER_ROW = {"get_by_attr.return_value": None}
+
+
 def _service():
     bot = MagicMock()
     bot.get_cog.return_value = None
@@ -88,7 +92,7 @@ async def test_evidence_adopts_a_tab_no_puzzle_claims():
     svc, hunt = _service(), _hunt(710)
     gsheet = _gsheet("Evidence")
 
-    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+    with patch("bot.core.puzzle_service.HuntJsonDb", **_NO_FRESHER_ROW), \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.SheetsJsonDb") as sdb, \
          patch("bot.core.puzzle_service.EvidenceJsonDb") as edb, \
@@ -113,7 +117,7 @@ async def test_evidence_never_clears_a_tab_a_puzzle_owns():
     svc, hunt = _service(), _hunt(711)
     gsheet = _gsheet("Evidence")
 
-    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+    with patch("bot.core.puzzle_service.HuntJsonDb", **_NO_FRESHER_ROW), \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.SheetsJsonDb") as sdb, \
          patch("bot.core.puzzle_service.EvidenceJsonDb") as edb, \
@@ -137,7 +141,7 @@ async def test_evidence_never_adopts_an_additional_sheets_tab():
     svc, hunt = _service(), _hunt(712)
     gsheet = _gsheet("Evidence")
 
-    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+    with patch("bot.core.puzzle_service.HuntJsonDb", **_NO_FRESHER_ROW), \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.SheetsJsonDb") as sdb, \
          patch("bot.core.puzzle_service.EvidenceJsonDb") as edb, \
@@ -215,7 +219,7 @@ async def test_a_create_failure_with_no_matching_tab_is_not_swallowed():
     gsheet = _gsheet("Evidence")
     gsheet.get_page_id_by_name = AsyncMock(return_value=None)
 
-    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+    with patch("bot.core.puzzle_service.HuntJsonDb", **_NO_FRESHER_ROW), \
          patch("bot.core.puzzle_service.PuzzleJsonDb"), \
          patch("bot.core.puzzle_service.SheetsJsonDb"), \
          patch("bot.core.puzzle_service.EvidenceJsonDb") as edb, \

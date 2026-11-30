@@ -26,8 +26,8 @@ from bot.core.answers import (
 )
 from bot.core import category_layout, drive_sharing, hunt_archive, media_gc, mod_invite, voice
 from bot.core.placements import (
-    answer_state, auto_place, effective_placements, eligible_targets, place, place_all, set_answer_no_meta,
-    set_puzzle_no_meta, unplace, unplace_all,
+    answer_state, auto_place, effective_placements, eligible_targets, place, place_all, set_answer_feeds_nothing,
+    set_puzzle_feeds_nothing, unplace, unplace_all,
 )
 from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
@@ -69,7 +69,100 @@ _board_push_depth = contextvars.ContextVar("_board_push_depth", default=0)
 AUTO_VOICE_HEADROOM = 25
 
 
-def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=None):
+# Re-entrancy depth for the Meta Matching refresh, and the hunts the current
+# outermost operation has asked to refresh. Contextvars for the same reason as
+# _board_push_depth.
+_matching_depth = contextvars.ContextVar("_matching_depth", default=0)
+_matching_pending: "contextvars.ContextVar[list | None]" = contextvars.ContextVar(
+    "_matching_pending", default=None)
+
+
+def refreshes_matching(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=None):
+    """Decorator: schedule one coalesced ``refresh_matching_tab_safe`` after a
+    PuzzleService mutation that can change the Meta Matching tab. This is the
+    one place the refresh is triggered; edges (cog, web routes) fire nothing.
+
+    A call counts as applied when it returns, or raises ``SheetRefreshError`` or
+    a raw ``HttpError`` (the write is committed, only a sheet is stale). Any other
+    exception (a refusal, a rollback) requests nothing.
+
+    Nested decorated calls collapse: each applied call records its hunt, and
+    the outermost one schedules one refresh per hunt when it exits, even if it
+    then raises (what its inner calls committed stays committed). So e.g.
+    ``add_partial`` -> ``_enter_solved`` or ``tag_edge_only`` -> ``untag_from`` +
+    ``tag_with_edge`` schedules one refresh, not two.
+
+    ``hunt`` is as for :func:`pushes_board`. ``when`` is an optional predicate
+    on the bound arguments (not the result): the call only requests a refresh
+    when it is truthy (e.g. a mini's rename or delete: minis are never on the tab).
+    """
+    def decorator(fn):
+        sig = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        async def wrapper(*args, **kwargs):
+            outermost = _matching_depth.get() == 0
+            depth_token = _matching_depth.set(_matching_depth.get() + 1)
+            pending_token = _matching_pending.set([]) if outermost else None
+            pending = _matching_pending.get()
+            applied = False
+            try:
+                result = await fn(*args, **kwargs)
+                applied = True
+                return result
+            except (SheetRefreshError, HttpError):
+                applied = True
+                raise
+            finally:
+                _matching_depth.reset(depth_token)
+                if applied and pending is not None:
+                    bound = sig.bind(*args, **kwargs)
+                    bound.apply_defaults()
+                    if when is None or when(bound.arguments):
+                        pending.append((bound.arguments["self"], hunt, bound.arguments))
+                if pending_token is not None:
+                    _matching_pending.reset(pending_token)
+                    _schedule_matching_refreshes(pending or [])
+
+        setattr(wrapper, "_refreshes_matching", True)  # read by the trigger tests
+        return wrapper
+
+    return decorator
+
+
+def _schedule_matching_refreshes(pending: list) -> None:
+    """Schedule one refresh per hunt among the recorded requests. A request whose
+    seam has the hunt as a parameter is used as is; the callable resolvers (a
+    puzzle's hunt_id lookup) are only consulted when no request had one, which
+    spares a nested seam its own hunt query."""
+    direct = [(svc, args.get(spec)) for svc, spec, args in pending if not callable(spec)]
+    found = [(svc, h) for svc, h in direct if h is not None]
+    if not found:
+        for svc, spec, args in pending:
+            if not callable(spec):
+                continue
+            try:
+                h = spec(args)
+            except Exception:  # noqa: BLE001 -- must not mask the seam's own outcome
+                logger.exception("Meta Matching refresh: could not resolve the hunt")
+                continue
+            if h is not None:
+                found.append((svc, h))
+    seen = set()
+    for svc, h in found:
+        if h.id in seen:
+            continue
+        seen.add(h.id)
+        asyncio.create_task(svc.refresh_matching_tab_safe(h))
+
+
+def _not_a_mini(args) -> bool:
+    """Minis are never on the Meta Matching tab (matching.is_feeder)."""
+    return args["puzzle"].parent_puzzle_id is None
+
+
+def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=None,
+                 matching: "bool | Callable[[dict[str, Any]], Any]" = False):
     """Decorator: emit a single ``notifier.board_changed`` after a PuzzleService
     mutation, instead of every method calling the notifier by hand.
 
@@ -86,8 +179,15 @@ def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=No
 
     A re-entrancy guard collapses nested decorated calls to one push (the
     outermost), so e.g. ``create_tag_group`` → ``create_puzzle`` emits one event.
+
+    ``matching`` marks a mutation that can change the Meta Matching tab: it
+    also wraps the method in :func:`refreshes_matching` (same ``hunt``). True,
+    or a predicate on the bound arguments for a seam that only sometimes
+    changes the tab.
     """
     def decorator(fn):
+        if matching:
+            fn = refreshes_matching(hunt, when=matching if callable(matching) else None)(fn)
         sig = inspect.signature(fn)
 
         @functools.wraps(fn)
@@ -189,19 +289,6 @@ def resolve_puzzle_names(puzzle_ids):
     return {pid: found.get(pid, f"Puzzle {pid}") for pid in puzzle_ids}
 
 
-def is_metameta(tag_group, all_tag_groups: list, puzzles_in_group: list) -> bool:
-    """Return True if the group's feeders are themselves meta groups (have targets).
-
-    A group is metameta when its feeding members are target puzzles of other groups
-    — i.e. the group aggregates meta answers, not feeder answers.
-    """
-    target_puzzle_ids = {g.target_puzzle_id for g in all_tag_groups if g.target_puzzle_id}
-    return any(
-        p.has_edge(tag_group.id, "feeds") and p.id in target_puzzle_ids
-        for p in puzzles_in_group
-    )
-
-
 # Dict order is the order types are offered as options (Metapuzzle, Group,
 # Capstone, Runaround; the "Round" alias comes last -- see CREATE_META_TYPES).
 TYPE_DEFAULTS = {
@@ -226,14 +313,26 @@ class OldTargetDeletion(NamedTuple):
 
 
 def _old_target_deletion(name, outcome):
-    """The OldTargetDeletion for *outcome*: "deleted", "sheet_failed" (its
-    sheet delete failed, so the record was kept) or "failed" (anything else)."""
+    """The OldTargetDeletion for *outcome*: "deleted", "channel_failed" (the
+    record went but its Discord channel delete failed), "sheet_failed" (its
+    sheet delete failed, so the record was kept) or "failed" (anything else,
+    at an unknown step). A delete skips the old target's tab demote, glyph and
+    pin refresh, so a survivor still looks like a target: the notes say so."""
     if outcome == "deleted":
         return OldTargetDeletion(True, f"{name} was deleted.")
-    reason = " (its sheet delete failed)" if outcome == "sheet_failed" else ""
+    if outcome == "channel_failed":
+        return OldTargetDeletion(True, (
+            f"{name} was deleted, but its Discord channel could not be — "
+            "delete the channel by hand."))
+    if outcome == "sheet_failed":
+        return OldTargetDeletion(False, (
+            f"{name} could not be deleted (its sheet delete failed). It has left the "
+            "group, but its sheet tab, channel name and pinned message still show it "
+            "as a target — run `!delete_puzzle` in its channel to retry."))
     return OldTargetDeletion(False, (
-        f"{name} could not be deleted{reason}; it is now a loose puzzle — "
-        "run `!delete_puzzle` in its channel to retry."))
+        f"{name} could not be fully deleted. If its channel is still there, "
+        "run `!delete_puzzle` in it to retry; until then its sheet tab, channel "
+        "name and pinned message may still show it as a target."))
 
 # Create-time input labels mapped to stored types.
 GROUP_TYPE_INPUT_ALIASES = {"Round": "Metapuzzle"}
@@ -269,10 +368,33 @@ def meta_puzzle_name_for(input_label, name):
     return name + CREATE_META_NAME_SUFFIX.get(input_label, "")
 
 
+def bot_made_meta_names(group_name):
+    """Every name the create command could have given the meta of a group
+    called *group_name* (one per create type that makes a meta, via
+    meta_puzzle_name_for), e.g. "Alpha" (`!mp`) and "Alpha - meta" (`!r`)."""
+    labels = (*TYPE_DEFAULTS, *GROUP_TYPE_INPUT_ALIASES)
+    return {n for label in labels if (n := meta_puzzle_name_for(label, group_name))}
+
+
 def default_source_mode_for(round_type):
     """The source_mode this stored type wants, or None if it wants the default."""
     mode = TYPE_DEFAULTS.get(round_type, {}).get("default_source_mode")
     return mode if mode and mode != GROUP_DEFAULT_SOURCE_MODE else None
+
+
+def full_delete_puzzles(tag_group, members):
+    """The members of *tag_group* that a full delete (``delete_round`` with
+    keep_puzzles=False) removes: the group's own target, plus members tagged
+    EXCLUSIVELY to this group that are not some group's target. A member also
+    tagged to another group (a shared feeder) is kept, and so is another
+    group's target (deleting it would orphan that group's target_puzzle_id).
+    Minis are not members and are not counted here. The one rule both
+    ``delete_round`` and the !delete_group prompt use."""
+    return [
+        p for p in members
+        if p.id == tag_group.target_puzzle_id
+        or (not p.is_target and set(p.tags) <= {tag_group.id})
+    ]
 
 
 def default_edge_for_group(group) -> str:
@@ -464,31 +586,23 @@ class PuzzleService:
             return {"hunt": hunt}
         return {}
 
-    def _is_metameta_group(self, hunt, group):
-        """Whether *group*'s feeders include another group's target (a sub-meta)."""
-        all_groups = TagGroupJsonDb.get_all(hunt_id=hunt.id)
-        members = PuzzleJsonDb.get_all_from_tag_group(group.id)
-        return is_metameta(group, all_groups, members)
+    def group_meta_kind(self, group) -> "matching.MetaKind | None":
+        """matching.meta_kind for *group*, read from its members: what the board
+        calls its target, or None when it has no target."""
+        return matching.meta_kind(group, PuzzleJsonDb.get_all_from_tag_group(group.id))
 
     def _target_kind(self, hunt, puzzle, group=None):
         """Glyph kind for *puzzle* as a target ('runaround'/'metameta'/'meta'/
-        'capstone'), or None if not a target. *group* may be supplied by the create
-        path where target_puzzle_id isn't committed yet."""
+        'capstone'), or None if not a target: the board's derived kind
+        (matching.group_kind), never the stored type alone. *group* may be
+        supplied by the create path where target_puzzle_id isn't committed yet."""
         if group is None:
             if not getattr(puzzle, "is_target", False):
                 return None
             group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
             if group is None:
                 return None
-        if group.type == "Runaround":
-            return "runaround"
-        if self._is_metameta_group(hunt, group):
-            return "metameta"
-        if group.type == "Metapuzzle":
-            return "meta"
-        if group.type == "Capstone":
-            return "capstone"
-        return None
+        return matching.group_kind(group, PuzzleJsonDb.get_all_from_tag_group(group.id))
 
     def desired_channel_name(self, guild, hunt, puzzle, group=None):
         """Canonical Discord channel name: ⭐ (if this is a category's OWN target) +
@@ -972,12 +1086,22 @@ class PuzzleService:
                     report.add_failure(f"minimeta roll-up ({minimeta.name})", error)
             # The hunt-wide Meta Matching tab. Awaited (not the _safe
             # fire-and-forget) so a failure lands in the report; this is also
-            # the dashboard's only route to the !rebuild_matching rebuild.
+            # the dashboard's only route to the !rebuild_matching rebuild, so
+            # it repairs rows 1-2 the same way.
+            # It also repairs a tab whose Table is really gone (cut-over route).
+            repairs: list[str] = []
             try:
-                await self.refresh_matching_tab(hunt)
+                problems = await self.refresh_matching_tab(
+                    hunt, rewrite_header_rows=True, repair_missing_tables=True,
+                    repairs=repairs)
             except Exception as error:  # noqa: BLE001
                 logger.exception("reconcile: Meta Matching refresh failed")
                 report.add_failure("Meta Matching tab", error)
+            else:
+                for line in repairs:
+                    report.add("matching_tab_rebuilt", self.MATCHING_TITLE, line)
+                if problems:
+                    report.add_failure("Meta Matching tab", RuntimeError("; ".join(problems)))
             for name in await self.refresh_header_links(hunt, puzzles) or []:
                 report.add_failure(f"header links ({name})",
                                    RuntimeError("Feeds line write failed"))
@@ -1103,7 +1227,7 @@ class PuzzleService:
                 continue
             title = props.get("title", "")
             # Skip template/structural tabs not tracked by a page id (e.g. REFERENCE).
-            if title in self.RESERVED_TAB_TITLES:
+            if title in self.RESERVED_TAB_TITLES or self.OLD_MATCHING_TITLE.match(title):
                 continue
             sheet_id = props.get("sheetId")
             if str(sheet_id) in valid:
@@ -1336,9 +1460,9 @@ class PuzzleService:
                 failed.append(tag_group.id)
         return failed
 
-    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def tag_with_edge(self, puzzle, group, edge, *, refresh_headers=True,
-                            place_answers: bool = True):
+                            place_answers: bool = True, guild=None):
         """Upsert an edge for (puzzle, group) in the DB, then keep in-memory
         ``puzzle.tags`` + ``puzzle.tag_edges`` in sync.
 
@@ -1351,6 +1475,9 @@ class PuzzleService:
         the puzzle and its answers (never on a mini: minis get no placements).
         ``place_answers=False`` (place_answer adding the tag for one answer)
         places nothing.
+
+        Given a *guild*, the group's target channel is re-glyphed: the edge
+        can change its derived kind (best-effort; renamed only if it differs).
         """
         fed_before = self._feeds_target_ids(puzzle)
         PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, group.id, edge)
@@ -1375,22 +1502,26 @@ class PuzzleService:
         if (edge == "feeds" and place_answers and (group.target_puzzle_id or 0) > 0
                 and not puzzle.parent_puzzle_id):
             place_all(puzzle, group.id, only=False)
-            set_puzzle_no_meta(puzzle, False)
+            set_puzzle_feeds_nothing(puzzle, False)
         PuzzleJsonDb.commit(puzzle)
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         failed = await self.refresh_targets(hunt, [group])
         if refresh_headers:
             await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
+        if guild is not None:
+            await self._refresh_host_target_glyphs(guild, hunt, [group.id])
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
     def _eligible(self, puzzle) -> list[int]:
         """The groups an answer of `puzzle` can be placed on: its feeds-edge
-        groups that have a target (placements.eligible_targets)."""
-        def target_of(gid):
-            group = TagGroupJsonDb.get_by_attr(id=gid)
-            return (group.target_puzzle_id or 0) if group is not None else 0
-        return eligible_targets(puzzle, target_of)
+        groups that have a target (placements.eligible_targets). One query for
+        all of them, none when the puzzle feeds nothing."""
+        feeds = [gid for gid in puzzle.tags if puzzle.has_edge(gid, "feeds")]
+        if not feeds:
+            return []
+        targets = TagGroupJsonDb.get_target_puzzle_ids(feeds)
+        return eligible_targets(puzzle, lambda gid: targets.get(gid, 0))
 
     @staticmethod
     def _find_answer_row(puzzle, answer_id):
@@ -1438,7 +1569,9 @@ class PuzzleService:
             if edge == "feeds":
                 unplace_all(puzzle, group.id)
 
-    async def tag_edge_only(self, puzzle, group, edge, guild=None, *, refresh_headers=True):
+    @refreshes_matching(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
+    async def tag_edge_only(self, puzzle, group, edge, guild=None, *, refresh_headers=True,
+                            glyph_guild=None):
         """Tag *puzzle* into *group* with *edge*, removing any other edges
         of the **same type** (other groups carrying *edge* are swept).
 
@@ -1447,10 +1580,15 @@ class PuzzleService:
         :meth:`tag_with_edge`. The sweep and the tag write the Feeds line once
         between them, at the end; ``refresh_headers=False`` skips even that (see
         tag_with_edge).
+
+        Every touched group's target channel is re-glyphed (see tag_with_edge)
+        with *glyph_guild*, else *guild*: a caller that must not move the
+        channel passes ``guild=None`` and still gets the glyphs.
         """
         fed_before = self._feeds_target_ids(puzzle)
         try:
-            await self._tag_edge_only(puzzle, group, edge, guild)
+            await self._tag_edge_only(puzzle, group, edge, guild,
+                                      glyph_guild if glyph_guild is not None else guild)
         finally:
             if refresh_headers:
                 try:
@@ -1460,7 +1598,7 @@ class PuzzleService:
                 else:
                     await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
 
-    async def _tag_edge_only(self, puzzle, group, edge, guild):
+    async def _tag_edge_only(self, puzzle, group, edge, guild, glyph_guild):
         # Sweep other groups that carry the same edge type
         other_groups = [] 
         for gid in list(puzzle.tags):
@@ -1468,7 +1606,7 @@ class PuzzleService:
                 other_group = TagGroupJsonDb.get_by_attr(id=gid)
                 if other_group is not None:
                     await self.untag_from(puzzle, other_group, edge=edge,
-                                          refresh_headers=False)
+                                          refresh_headers=False, guild=glyph_guild)
                     other_groups.append(other_group)
 
         # Move channel for feeds edges (backward compat with move_to_meta). Routed
@@ -1482,15 +1620,16 @@ class PuzzleService:
                     guild, group, TagGroupCategoryDb, channel, puzzle.solved,
                 )
 
-        await self.tag_with_edge(puzzle, group, edge, refresh_headers=False)
+        await self.tag_with_edge(puzzle, group, edge, refresh_headers=False, guild=glyph_guild)
 
-    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
-    async def untag_from(self, puzzle, group, edge=None, *, refresh_headers=True):
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
+    async def untag_from(self, puzzle, group, edge=None, *, refresh_headers=True, guild=None):
         """Remove *puzzle* from *group*, optionally guarded by edge type.
 
         When *edge* is provided and the membership edge doesn't match, this is
         a no-op.  Mirrors remove_from_meta's guard against removing the last
-        tag of a metapuzzle. ``refresh_headers=False``: see tag_with_edge.
+        tag of a metapuzzle. ``refresh_headers=False`` and *guild* (re-glyph
+        the group's target): see tag_with_edge.
         """
         if edge is not None and not puzzle.has_edge(group.id, edge):
             return
@@ -1514,6 +1653,8 @@ class PuzzleService:
         failed = await self.refresh_targets(hunt, [group])
         if refresh_headers:
             await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
+        if guild is not None:
+            await self._refresh_host_target_glyphs(guild, hunt, [group.id])
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
@@ -1545,7 +1686,7 @@ class PuzzleService:
             if group is None:
                 continue
             try:
-                await self.untag_from(puzzle, group, edge="feeds")
+                await self.untag_from(puzzle, group, edge="feeds", guild=guild)
             except SheetRefreshError as exc:
                 failed.extend(exc.failed_group_ids)
             except ValueError:
@@ -1596,7 +1737,7 @@ class PuzzleService:
             logger.warning("could not move puzzle %s's channel after dropping tags",
                            puzzle.id, exc_info=True)
 
-    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def place_answer(self, puzzle, group, answer_id: int, *, only: bool,
                            guild=None) -> None:
         """Place one answer on `group` (`only`: and take it off every other
@@ -1623,7 +1764,8 @@ class PuzzleService:
         else:
             # Placed first so the tag's own commit and refresh carry it.
             try:
-                await self.tag_with_edge(puzzle, group, "feeds", place_answers=False)
+                await self.tag_with_edge(puzzle, group, "feeds", place_answers=False,
+                                         guild=guild)
             except SheetRefreshError as exc:
                 failed.extend(exc.failed_group_ids)
             affected = []
@@ -1640,10 +1782,16 @@ class PuzzleService:
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
-    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
-    async def unplace_answer(self, puzzle, group, answer_id: int) -> None:
-        """Take one answer off `group`; the tag stays. LookupError for an unknown
-        answer id, ValueError("not placed") if `group` is not one of its
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
+    async def unplace_answer(self, puzzle, group, answer_id: int, *, guild=None,
+                             untag_unused: bool = True) -> None:
+        """Take one answer off `group`; the tag stays unless the puzzle is then
+        complete with every answer still resolved and `group` holds none of
+        them (_untag_unused_feeds, which also takes the channel out of a dropped
+        group's category given a `guild`). `untag_unused=False` skips that, for
+        a caller taking the answer off several groups in turn ("back to
+        unassigned"), where only the end state counts. LookupError for an
+        unknown answer id, ValueError("not placed") if `group` is not one of its
         effective placements, both before any write."""
         row = self._find_answer_row(puzzle, answer_id)
         if group.id not in effective_placements(row, self._eligible(puzzle)):
@@ -1651,11 +1799,17 @@ class PuzzleService:
         unplace(puzzle, row, group.id)
         PuzzleJsonDb.commit(puzzle)
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
-        failed = await self.refresh_targets(hunt, [group])
+        failed = []
+        untagged = []
+        if untag_unused:
+            # untag_from re-renders each group it drops.
+            untagged, failed = await self._untag_unused_feeds(puzzle, guild, hunt)
+        if group.id not in untagged:
+            failed.extend(await self.refresh_targets(hunt, [group]))
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
-    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def set_feeds_nothing(self, puzzle, answer_id: int | None, on: bool,
                                 guild=None) -> None:
         """"Feeds nothing" on (`on`) or off, for one answer or (`answer_id`
@@ -1679,11 +1833,12 @@ class PuzzleService:
                     if g is None:
                         continue
                     try:
-                        await self.untag_from(puzzle, g, edge="feeds", refresh_headers=False)
+                        await self.untag_from(puzzle, g, edge="feeds", refresh_headers=False,
+                                              guild=guild)
                     except SheetRefreshError as exc:
                         failed.extend(exc.failed_group_ids)
                     untagged = True
-            if set_puzzle_no_meta(puzzle, on):
+            if set_puzzle_feeds_nothing(puzzle, on):
                 PuzzleJsonDb.commit(puzzle)
             if (on and guild is not None and puzzle.channel_id
                     and puzzle.parent_puzzle_id is None):
@@ -1693,7 +1848,7 @@ class PuzzleService:
         else:
             row = self._find_answer_row(puzzle, answer_id)
             was_effective = effective_placements(row, self._eligible(puzzle)) if on else []
-            if set_answer_no_meta(puzzle, row, on):
+            if set_answer_feeds_nothing(puzzle, row, on):
                 PuzzleJsonDb.commit(puzzle)
                 untagged, untag_failed = await self._untag_unused_feeds(puzzle, guild, hunt)
                 failed.extend(untag_failed)
@@ -1715,9 +1870,16 @@ class PuzzleService:
             logger.exception("set_feeds_nothing: could not move channel of puzzle %s "
                              "to the hunt general area", puzzle.id)
 
-    @pushes_board()
-    async def bulk_re_edge(self, tag_group, new_edge, hunt, *, refresh=True):
+    @pushes_board(matching=True)
+    async def bulk_re_edge(self, tag_group, new_edge, hunt, *, refresh=True,
+                           gained_target: bool = False):
         """Flip every member of *tag_group* to *new_edge*.
+
+        ``gained_target`` (the group has just gained a target, from none): a
+        member that already fed it while targetless holds a feeds edge and no
+        placements, so a flip to ``feeds`` also places its answers there (not
+        an answer marked feeds-nothing), unless one is already stored on the
+        group (then it was placed by hand, and the rest stay as they are).
 
         Returns a human-readable summary string, e.g.
         ``'flipped 3 feeds + 2 none → informs'`` or ``'0 members'``.
@@ -1768,15 +1930,35 @@ class PuzzleService:
         # placements (a type change must not re-place a hand-moved answer).
         if new_edge == "feeds" and (tag_group.target_puzzle_id or 0) > 0:
             newly_feeding = {m.id for m in members if not m.has_edge(tag_group.id, "feeds")}
+            # Fed while targetless: nothing placed here yet (A4).
+            unplaced_feeders = {
+                m.id for m in members
+                if gained_target and m.id not in newly_feeding
+                and not any(tag_group.id in a.placements for a in m.answers or [])}
             # Reload: the pre-flip objects hold stale tag_edges, and committing them
             # would revert the flip through commit's bidirectional tag sync (#27).
             for m in PuzzleJsonDb.get_all_from_tag_group(tag_group.id):
-                if (m.id not in newly_feeding or m.id == tag_group.target_puzzle_id
-                        or m.parent_puzzle_id):
+                if m.id == tag_group.target_puzzle_id or m.parent_puzzle_id:
                     continue
-                changed = place_all(m, tag_group.id, only=False)
-                changed = set_puzzle_no_meta(m, False) or changed
+                if m.id in newly_feeding:
+                    changed = place_all(m, tag_group.id, only=False)
+                    changed = set_puzzle_feeds_nothing(m, False) or changed
+                elif m.id in unplaced_feeders:
+                    changed = False
+                    for a in m.answers or []:
+                        if not a.feeds_nothing:
+                            changed = place(m, a, tag_group.id, only=False) or changed
+                else:
+                    continue
                 if changed:
+                    PuzzleJsonDb.commit(m)
+        elif new_edge != "feeds":
+            # Leaving feeds: the group's placements go, as untag_from drops them.
+            # Kept, they would come back to life when a later feeds tag (e.g.
+            # placing one answer) makes the group eligible again (A3). Reloaded
+            # for the same reason as above (#27).
+            for m in PuzzleJsonDb.get_all_from_tag_group(tag_group.id):
+                if m.id != tag_group.target_puzzle_id and unplace_all(m, tag_group.id):
                     PuzzleJsonDb.commit(m)
 
         # Build summary string listing only non-zero edge types
@@ -1835,7 +2017,7 @@ class PuzzleService:
             await gsheet_cog.promote_tab_to_group(
                 puzzle, **self._header_links_kw(self._header_links(hunt, puzzle)))
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def convert_to_type(self, guild, hunt, puzzle, new_type):
         """Convert *puzzle* into a group of *new_type*.
 
@@ -1853,6 +2035,11 @@ class PuzzleService:
         tag_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
         already_grouped = tag_group is not None
 
+        if tag_group is None and new_type == "Group":
+            # Promoting an ungrouped puzzle "into a Group" would make a Group
+            # with a target, which the model forbids (G4: a second
+            # !convert_to_group after the first demoted the target).
+            raise RuntimeError("not_a_metapuzzle")
         if tag_group is None:
             # Bare puzzle — promote in-place (no Discord channel creation)
             tag_group = TagGroupData(
@@ -1924,20 +2111,18 @@ class PuzzleService:
         await self._refresh_host_target_glyphs(
             guild, hunt, [gid for gid in host_group_ids if gid != tag_group.id])
 
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return tag_group, summary
 
     async def _refresh_host_target_glyphs(self, guild, hunt, group_ids):
         """Re-glyph the target puzzle of each group in *group_ids*.
 
-        Gaining or losing a member that is another group's target flips a host
-        between meta and metameta (``is_metameta``), so the host's OWN target
-        channel should gain or lose the second 🧩. Nothing else does this: every
-        other ``_refresh_channel_glyph`` call site refreshes the puzzle it was
-        handed, never a host, so before this a host kept a stale glyph until
-        someone ran ``!backfill_glyphs``.
+        A member gained or lost, or an edge changed, can flip a host's derived
+        kind (``matching.classify_meta``: meta / metameta / capstone), so the
+        host's OWN target channel is re-glyphed. Called by the conversions and
+        by the tag seams (tag_with_edge, tag_edge_only, untag_from) when given
+        a guild; only a name that differs is renamed (needs_rename).
 
-        Best-effort per host: the conversion is already committed, and a stale
+        Best-effort per host: the change is already committed, and a stale
         glyph must not fail it."""
         for group_id in group_ids:
             try:
@@ -1952,7 +2137,7 @@ class PuzzleService:
                 logger.warning(
                     "could not refresh host glyph for group %s", group_id, exc_info=True)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def convert_tag_group_type(self, guild, hunt, tag_group, new_type):
         """Change a TagGroup's type, keyed on the group (not its target puzzle).
 
@@ -1985,9 +2170,27 @@ class PuzzleService:
         the channel from discord.py's cache on the later CHANNEL_DELETE gateway
         event, so a subsequent create could still find the stale channel and skip
         linking. Repurposing in place sidesteps that race and preserves history.
+
+        Members are re-tagged to the type's default edge (and the source_mode
+        reset) only when the type really changes: a group already typed
+        *new_type* but left targetless by a failed swap keeps its members'
+        tags, as make_group_target does.
         """
+        re_edge = tag_group.type != new_type
         tag_group.type = new_type
         TagGroupJsonDb.commit(tag_group)
+
+        # A promote (or a make_group_target) that failed after giving a member
+        # the `target` edge but before recording it as the target left that
+        # member behind: finish with that one, or asking again would make a
+        # second meta (and a second sheet). A reused member may be an ordinary
+        # puzzle with its OWN channel, so the general chat is neither
+        # pre-renamed nor retired for it (only a fresh create_puzzle can have
+        # made the duplicate channel that the retire below is for).
+        puzzle: Any = next(
+            (p for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
+             if p.has_edge(tag_group.id, "target")), None)
+        created = puzzle is None
 
         chat = None
         if guild is not None:
@@ -1997,17 +2200,11 @@ class PuzzleService:
             # otherwise create_puzzle spawns a fresh glyphed channel and we'd
             # wrongly retire (delete) this channel and its history.
             chat = category_layout.group_chat_channel(guild, tag_group)
-            if chat is not None:
+            if chat is not None and created:
                 want = self._desired_target_channel_name(guild, hunt, tag_group)
                 if self.needs_rename(chat, want):
                     await self.safe_rename(chat, want)
 
-        # A promote that failed after making the meta but before recording it
-        # as the target left a member with a `target` edge: finish with that
-        # one, or asking again would make a second meta (and a second sheet).
-        puzzle: Any = next(
-            (p for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
-             if p.has_edge(tag_group.id, "target")), None)
         if puzzle is None:
             puzzle = await self.create_puzzle(
                 guild, hunt, tag_group, tag_group.name, is_meta=True, notifier=self.notifier,
@@ -2018,8 +2215,10 @@ class PuzzleService:
         if chat is not None:
             if puzzle.channel_id and puzzle.channel_id != chat.id:
                 # create_puzzle made a fresh meta channel (general channel was gone):
-                # retire the now-duplicate general channel.
-                await self._safe_delete_channel(guild, chat.id)
+                # retire the now-duplicate general channel. A reused member with
+                # its own channel keeps the chat as the group's general chat.
+                if created:
+                    await self._safe_delete_channel(guild, chat.id)
             elif not puzzle.channel_id:
                 # create_puzzle reused the general channel by name but left it
                 # unlinked (created=False): adopt it as the meta channel.
@@ -2039,8 +2238,8 @@ class PuzzleService:
         if adopted and self.notifier is not None:
             await self.notifier.refresh_info(guild, hunt, puzzle)
 
-        summary = await self._attach_target(hunt, tag_group, puzzle, new_type)
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
+        summary = await self._attach_target(hunt, tag_group, puzzle, new_type,
+                                            re_edge=re_edge, gained_target=True)
         return tag_group, summary
 
     def check_group_target(self, tag_group, puzzle, *, new_type=None, old_target="keep"):
@@ -2067,9 +2266,11 @@ class PuzzleService:
             raise RuntimeError("is_mini")
         if getattr(puzzle, "puzzle_type", "") == "Minimeta" or self.get_minis(puzzle.id):
             raise RuntimeError("is_minimeta")
-        # A bare Group needs a target type; "Group" on a targeted group is
+        # A bare Group needs a target type ("Group" itself is not one); a
+        # typed group with no target (a swap that failed half-way) keeps its
+        # stored type when none is given. "Group" on a targeted group is
         # !convert_to_group's job, so it is a bad type here.
-        if not tag_group.target_puzzle_id and new_type in (None, "Group"):
+        if not tag_group.target_puzzle_id and new_type == "Group":
             raise RuntimeError("type_needed")
         if new_type is not None and new_type not in TARGET_GROUP_TYPES:
             raise RuntimeError("bad_type")
@@ -2083,7 +2284,7 @@ class PuzzleService:
                 raise RuntimeError("target_missing")
         return final_type, old
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def make_group_target(self, guild, hunt, tag_group, puzzle, *, new_type=None,
                                 old_target="keep",
                                 ) -> tuple[TagGroupData, str, "OldTargetDeletion | None"]:
@@ -2118,8 +2319,11 @@ class PuzzleService:
         RuntimeError("<code>") before any change: not_member, already_target,
         target_elsewhere, is_mini, is_minimeta, type_needed, bad_type,
         target_missing. After a committed change, raises SheetRefreshError (a
-        re-render failed, or a raw HttpError from a Sheets step, chained as its
-        __cause__), but only once every DB step has run."""
+        re-render failed, or any other error from a Sheets or Discord step of
+        the demote/promote/attach, e.g. an HttpError or a transport error after
+        the retries, chained as its __cause__), but only once every DB step has
+        run. The glyph and pin refreshes, the channel moves and the tidy are
+        best-effort: logged, never raised."""
         # 1. Validate (no writes; the edges ran the same check before prompting).
         final_type, old = self.check_group_target(tag_group, puzzle, new_type=new_type,
                                                   old_target=old_target)
@@ -2131,16 +2335,19 @@ class PuzzleService:
             host_group_ids += [gid for gid in old.tags
                                if gid != tag_group.id and gid not in host_group_ids]
 
-        # Sheets failures are deferred until every DB step has run.
+        # Sheets (and Discord) failures are deferred until every DB step has
+        # run: anything raised past a committed write would otherwise leave the
+        # group targetless, and a retry would see a bare-looking group.
         sheet_error = None
-        http_error = None
+        step_error = None
         # The old target's tab, when its demote failed: !rebuild renders only
         # current targets, so the warning must not promise that it fixes this.
         stale_tab_ids = []
 
         # 3. Swap: demote the old target (clears target_puzzle_id first). Its
-        # only Sheets step that raises HttpError is the tab demote, skipped for
-        # "delete" (the tab is about to go with the puzzle, step 8).
+        # DB steps come first; after them its glyph/pin refreshes (Discord) and
+        # the tab demote (Sheets, last; skipped for "delete", the tab is about
+        # to go with the puzzle, step 8) can raise.
         if old is not None:
             edge = TYPE_DEFAULTS[final_type]["default_edge"] if old_target == "keep" else None
             try:
@@ -2148,14 +2355,18 @@ class PuzzleService:
                                                 deleting=old_target == "delete")
             except SheetRefreshError as exc:
                 sheet_error = exc
-            except HttpError as exc:
-                http_error = exc
-                stale_tab_ids.append(old.id)
+            except Exception as exc:  # noqa: BLE001 — deferred to step 11
+                # The tab demote is the demote's last step, so it did not run.
+                step_error = exc
+                if old_target != "delete":
+                    stale_tab_ids.append(old.id)
 
         # 4. The type. Members are re-tagged to the type default (and the
-        # source_mode reset) only when the type changes here, or on a bare-Group
-        # promote; a plain swap keeps every member's tags as they are.
-        re_edge = old is None or tag_group.type != final_type
+        # source_mode reset) only when the type changes here, which includes
+        # every bare-Group promote ("Group" is never a final type); a plain
+        # swap, or a retry on a typed group left targetless, keeps every
+        # member's tags as they are.
+        re_edge = tag_group.type != final_type
         if tag_group.type != final_type:
             tag_group.type = final_type
             TagGroupJsonDb.commit(tag_group)
@@ -2174,8 +2385,8 @@ class PuzzleService:
         group_sheet_failed = False
         try:
             await self._make_target_in_place(hunt, puzzle, tag_group)
-        except HttpError as exc:
-            http_error = http_error or exc
+        except Exception as exc:  # noqa: BLE001 — deferred to step 11
+            step_error = step_error or exc
             group_sheet_failed = True
 
         # 6. A group whose home is its target's own channel (made by
@@ -2191,20 +2402,27 @@ class PuzzleService:
         summary = ""
         try:
             summary = await self._attach_target(hunt, tag_group, puzzle, final_type,
-                                                re_edge=re_edge)
+                                                re_edge=re_edge, gained_target=old is None)
         except SheetRefreshError as exc:
             sheet_error = sheet_error or exc
-        except HttpError as exc:
-            http_error = http_error or exc
+        except Exception as exc:  # noqa: BLE001 — deferred to step 11
+            step_error = step_error or exc
             group_sheet_failed = True
 
         # 7. Glyphs and pins: the new target's own, its and the old target's
         # hosts (the old one's own were refreshed by its demote), and the
-        # group chat's welcome, which now names the target.
-        await self._refresh_channel_glyph(guild, hunt, puzzle)
-        await self.notifier.refresh_info(guild, hunt, puzzle)
-        await self._refresh_host_target_glyphs(guild, hunt, host_group_ids)
-        await self.notifier.refresh_group_info(guild, hunt, tag_group)
+        # group chat's welcome, which now names the target. Best-effort, each
+        # on its own: a failed rename must not skip the delete (step 8).
+        for refresh in (
+                lambda: self._refresh_channel_glyph(guild, hunt, puzzle),
+                lambda: self.notifier.refresh_info(guild, hunt, puzzle),
+                lambda: self._refresh_host_target_glyphs(guild, hunt, host_group_ids),
+                lambda: self.notifier.refresh_group_info(guild, hunt, tag_group)):
+            try:
+                await refresh()
+            except Exception:  # noqa: BLE001
+                logger.warning("make_group_target: a glyph/pin refresh failed for group %s",
+                               tag_group.id, exc_info=True)
 
         # 8. "delete": delete the old target, now an ordinary puzzle outside the
         # group (delete_puzzle refuses a target; step 3 cleared is_target and
@@ -2222,9 +2440,12 @@ class PuzzleService:
         if old is not None and old_target == "delete":
             outcome = "deleted"
             try:
-                await self.delete_puzzle(guild, hunt, old)
+                if await self.delete_puzzle(guild, hunt, old) is False:
+                    outcome = "channel_failed"
             except SheetRefreshError as exc:
                 sheet_error = self._merge_sheet_errors(sheet_error, exc)
+                if exc.channel_deleted is False:
+                    outcome = "channel_failed"
             except HttpError:
                 # Its sheet delete failed before the record went.
                 logger.warning("make_group_target: could not delete old target %s's sheet",
@@ -2272,9 +2493,9 @@ class PuzzleService:
         # retried by !rebuild (its render re-promotes a tableless target tab,
         # compact or plain: _ensure_contribution_table), so the group is named
         # for rebuild; a failed demote of the old one is not, and is named apart.
-        if http_error is not None:
+        if step_error is not None:
             logger.warning("make_group_target: a sheet step failed for group %s",
-                           tag_group.id, exc_info=http_error)
+                           tag_group.id, exc_info=step_error)
             group_ids = list(sheet_error.failed_group_ids) if sheet_error else []
             if group_sheet_failed and tag_group.id not in group_ids:
                 group_ids.append(tag_group.id)
@@ -2284,7 +2505,7 @@ class PuzzleService:
                 stale_target_tab_ids=stale_tab_ids,
             )
             error.old_target_deletion = deletion
-            raise error from http_error
+            raise error from step_error
         if sheet_error is not None:
             sheet_error.old_target_deletion = deletion
             raise sheet_error
@@ -2329,7 +2550,7 @@ class PuzzleService:
                            exc_info=True)
 
     async def _attach_target(self, hunt, tag_group, puzzle, new_type, *,
-                             re_edge: bool = True) -> str:
+                             re_edge: bool = True, gained_target: bool = False) -> str:
         """Record *puzzle* as the group's target, re-edge the members to the type's
         default edge, then set the default source_mode LAST (its render is the only
         one, so the sheet reflects the final membership). Returns the re-edge summary.
@@ -2339,7 +2560,11 @@ class PuzzleService:
 
         ``re_edge=False`` (a target swap with no type change) records the target
         and only re-renders the roll-up for it: the members' tags and the
-        group's source_mode are kept as they are. Returns "" then."""
+        group's source_mode are kept as they are. Returns "" then.
+
+        ``gained_target``: the group had no target before (a promote, not a
+        swap), so the re-edge also places members that already fed it
+        (bulk_re_edge)."""
         tag_group.target_puzzle_id = puzzle.id
         TagGroupJsonDb.commit(tag_group)
         if not re_edge:
@@ -2347,7 +2572,8 @@ class PuzzleService:
             return ""
         defaults = TYPE_DEFAULTS[new_type]
         summary = await self.bulk_re_edge(
-            tag_group, defaults["default_edge"], hunt, refresh=False)
+            tag_group, defaults["default_edge"], hunt, refresh=False,
+            gained_target=gained_target)
         await self.set_source_mode(hunt, tag_group, defaults["default_source_mode"])
         return summary
 
@@ -2356,7 +2582,7 @@ class PuzzleService:
         DELETED *target*, False when it demoted it.
 
         Deletes ONLY on positive evidence that the target is the bot-made meta
-        of a `!r`-style round (see _target_is_bot_made): its sheet + DB record
+        of a `!r`-style round (see _target_is_bot_made): its minis, sheet + DB record
         go, the group's target is cleared, and its channel is repurposed into
         the group's general chat (rename + group welcome pin). In every other
         case the target may be a real puzzle with solver history (adopted from
@@ -2368,6 +2594,16 @@ class PuzzleService:
         if not self._target_is_bot_made(guild, hunt, tag_group, target):
             await self._demote_group_target(guild, hunt, tag_group, target)
             return False
+
+        # Minis first, through delete_puzzle, as delete_puzzle sweeps its own:
+        # parent_puzzle_id is ON DELETE SET NULL, so deleting the target alone
+        # left them as parentless rows the Meta Matching tab and board pick up.
+        # Isolated per mini, like remove_minimeta.
+        for mini in PuzzleJsonDb.get_children(target.id):
+            try:
+                await self.delete_puzzle(guild, hunt, mini)
+            except Exception:
+                logger.exception("_teardown_group_target: failed to delete mini %s", mini.id)
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
@@ -2396,28 +2632,51 @@ class PuzzleService:
                 await self.notifier.refresh_group_info(guild, hunt, tag_group)
         return True
 
+    def group_convert_deletes_target(self, guild, hunt, puzzle) -> bool:
+        """Whether convert_to_type(guild, hunt, *puzzle*, "Group") would DELETE
+        *puzzle* (its sheet and record) rather than demote it: it is a group's
+        target and _target_is_bot_made says so. Reads only; the bang
+        !convert_to_group asks it before prompting, and again under the lock."""
+        tag_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+        if tag_group is None or tag_group.target_puzzle_id != puzzle.id:
+            return False
+        return self._target_is_bot_made(guild, hunt, tag_group, puzzle)
+
     @staticmethod
     def _target_is_bot_made(guild, hunt, tag_group, target):
         """True only on positive evidence that *target* is the meta the bot made
-        with its round, so a Group convert may delete it: the guild is in hand,
-        the group has NO kept general chat (the meta's channel is the round's
-        only chat), and the target is named like the group under the same
-        case/accent-insensitive comparison as the duplicate-name check (the
-        `puzzles.name` collation, via check_duplicates_in_hunt: a puzzle named
-        like the group exists, and no puzzle but the target is). Anything less
+        with its group, so a Group convert may delete it: the guild is in hand,
+        the group has NO kept general chat (the meta's channel is the group's
+        only chat), and the target has a name the create command could have
+        given it (bot_made_meta_names: "Alpha" from `!mp Alpha`, "Alpha - meta"
+        from `!r Alpha`) under the same case/accent-insensitive comparison as
+        the duplicate-name check (the `puzzles.name` collation, via
+        check_duplicates_in_hunt: a puzzle with that name exists, and no puzzle
+        but the target has it). Anything less
         (no guild; a kept chat; a member adopted by make_group_target, or a
         renamed meta, named unlike the group) answers False, and the caller
-        demotes instead."""
+        demotes instead.
+
+        A group whose home is its target's own channel
+        (``tag_group.category_id == target.channel_id``) was made by promoting
+        that puzzle in place (!convert_to_meta, the dashboard's convert, or a
+        consolidate_to into it): positive evidence that the target is a puzzle
+        solvers may have worked in, so it answers False whatever its name (G5).
+        Delete-and-repurpose stays for a meta made WITH its round, whose group
+        owns a category of its own."""
         if guild is None:
             return False
-        if category_layout.group_chat_channel(
-                guild, tag_group, getattr(target, "channel_id", 0) or 0) is not None:
+        target_channel_id = getattr(target, "channel_id", 0) or 0
+        if target_channel_id and tag_group.category_id == target_channel_id:
             return False
-        name = tag_group.name or ""
-        return bool(
+        if category_layout.group_chat_channel(
+                guild, tag_group, target_channel_id) is not None:
+            return False
+        return any(
             PuzzleJsonDb.check_duplicates_in_hunt(name, hunt.id)
             and not PuzzleJsonDb.check_duplicates_in_hunt(
-                name, hunt.id, exclude_puzzle_id=target.id))
+                name, hunt.id, exclude_puzzle_id=target.id)
+            for name in bot_made_meta_names(tag_group.name or ""))
 
     @staticmethod
     def _merge_sheet_errors(first, second):
@@ -2469,7 +2728,7 @@ class PuzzleService:
                 # Now a feeder: bare-tag semantics place its answers here. Persisted
                 # by the commit in _clear_target_status below.
                 place_all(target, tag_group.id, only=False)
-                set_puzzle_no_meta(target, False)
+                set_puzzle_feeds_nothing(target, False)
             PuzzleJsonDb.delete_tag_edge(target.id, tag_group.id, "target")
             target.remove_edge(tag_group.id, "target")
         await self._clear_target_status(guild, hunt, target, host_group_ids,
@@ -2624,9 +2883,6 @@ class PuzzleService:
                                      puzzle.parent_puzzle_id)
 
         await self._refresh_minis_header_links(hunt, puzzle)
-        # A solve changes the Meta Matching tab: a target's row, or a feeder's
-        # Feeders-table row and its group's Need/Unsolved counts. Coalesced.
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return failed_group_ids, failed_puzzle_ids
 
     async def _leave_solved(self, guild, hunt, puzzle, after_commit=None):
@@ -2726,10 +2982,9 @@ class PuzzleService:
                 round_.solve_time = None
                 round_.status = "active"
                 TagGroupJsonDb.commit(round_)
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return failed_group_ids, failed_puzzle_ids
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def solve(self, guild, hunt, puzzle, solution, *, solved_by=None, allow_short: bool = False):
         """Mark a puzzle solved: set status/solution/solve_time, refresh metas,
         stamp the round solve_time if this is the round's meta, archive the sheet,
@@ -2767,12 +3022,14 @@ class PuzzleService:
                                         answer=added, targets=targets)
 
         failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
+        # Complete now: drop feeds tags to metas holding none of its answers.
+        failed_group_ids.extend((await self._untag_unused_feeds(puzzle, guild, hunt))[1])
 
         if failed_group_ids or failed_puzzle_ids:
             raise SheetRefreshError(failed_group_ids=failed_group_ids, failed_puzzle_ids=failed_puzzle_ids)
         return True
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def unsolve(self, guild, hunt, puzzle):
         """Clear a puzzle's solve state and restore its sheet.
 
@@ -2801,7 +3058,7 @@ class PuzzleService:
             raise SheetRefreshError(failed_group_ids=failed_group_ids,
                                     failed_puzzle_ids=failed_puzzle_ids)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def convert_to_puzzle(self, guild, hunt, puzzle):
         """Demote a metapuzzle back to an ordinary puzzle (ctx-free seam for the
         !convert_to_puzzle bang and the web endpoint).
@@ -2856,8 +3113,6 @@ class PuzzleService:
         # so a Sheets failure there leaves a targeted puzzle on an untouched tab —
         # demoting that deletes columns A-D of an ordinary solver grid.
         await self._demote_tab_if_promoted(hunt, puzzle)
-        # The meta's group is gone: drop its Metas row, add the puzzle as a feeder.
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return orphaned
 
     async def absorb_category(self, guild, hunt, category):
@@ -2980,7 +3235,7 @@ class PuzzleService:
             logger.exception("delete: could not delete channel %s", channel_id)
             return False
 
-    @pushes_board()
+    @pushes_board(matching=_not_a_mini)
     async def delete_puzzle(self, guild, hunt, puzzle):
         """Delete a puzzle: sheet tab, DB record, Discord channel, then refresh any
         parent metas. Ctx-free seam for !delete_puzzle and the web endpoint.
@@ -2989,7 +3244,10 @@ class PuzzleService:
         and channel already deleted). The bang edge should send warnings to the hunt
         general channel rather than ctx.send after calling this.
         Raises ValueError if the puzzle is a target (meta/capstone/runaround): deleting
-        it as an ordinary puzzle would orphan its tag_group.target_puzzle_id."""
+        it as an ordinary puzzle would orphan its tag_group.target_puzzle_id.
+        Returns whether its Discord channel is gone (True when it had none, or
+        guild is None); False means _safe_delete_channel could not delete it.
+        A raised SheetRefreshError carries the same as ``channel_deleted``."""
         if puzzle.is_target:
             raise ValueError(
                 "cannot delete a target puzzle; delete its tag group or "
@@ -2997,9 +3255,10 @@ class PuzzleService:
             )
         # Minis are children keyed by parent_puzzle_id, and that FK is ON DELETE
         # SET NULL -- so deleting their parent left the rows behind with a null
-        # parent, which is exactly what get_unassigned selects on. They surfaced
-        # on the (old) Unassigned Feeders tab and the board, each holding a thread id
-        # whose parent channel had just been deleted (M1).
+        # parent, and the unassigned rule (placements.is_unassigned_puzzle) excludes
+        # a mini only by that parent. They surfaced as unassigned feeders on the
+        # sheet and the board, each holding a thread id whose parent channel had
+        # just been deleted (M1).
         #
         # Deleted directly rather than through delete_mini: that seam re-renders
         # the parent's rollup after every removal, and the parent is about to be
@@ -3012,17 +3271,12 @@ class PuzzleService:
             await gsheet_cog.delete_puzzle_spreadsheet(puzzle)
         target_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
         PuzzleJsonDb.delete(puzzle.id)
-        # Keep the Meta Matching tab in sync: the board drops the puzzle via
-        # the push, but the sheet Table only reconciles when refreshed. Skipped for
-        # minis -- they are never on the tab, and the parent's own refresh runs
-        # after they are gone, so one refresh covers the whole teardown.
-        if puzzle.parent_puzzle_id is None:
-            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         failed = await self.refresh_targets(hunt, target_groups)
         channel = guild.get_channel(puzzle.channel_id) \
             if guild is not None and puzzle.channel_id else None
         category = getattr(channel, "category", None)
-        await self._safe_delete_channel(guild, puzzle.channel_id)
+        channel_deleted = (guild is None or not puzzle.channel_id
+                           or await self._safe_delete_channel(guild, puzzle.channel_id))
         if guild is not None:
             try:
                 await voice.delete_puzzle_voice_now(guild, puzzle)
@@ -3036,9 +3290,12 @@ class PuzzleService:
         if category is not None:
             category_layout.maybe_consolidate_category(guild, category)
         if failed:
-            raise SheetRefreshError(failed_group_ids=failed)
+            error = SheetRefreshError(failed_group_ids=failed)
+            error.channel_deleted = channel_deleted
+            raise error
+        return channel_deleted
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def delete_round(self, guild, hunt, tag_group, keep_puzzles=True):
         """Delete a group's Discord category (including its solved-divider channel)
         and the group DB record. Per-puzzle/channel failures are isolated: one
@@ -3082,11 +3339,7 @@ class PuzzleService:
             # nested meta's target) orphan that group's target_puzzle_id, the
             # same case delete_puzzle forbids outright. Kept members are
             # auto-untagged from this group when its row is deleted below.
-            to_delete = [
-                p for p in all_puzzles
-                if p.id == tag_group.target_puzzle_id
-                or (not p.is_target and set(p.tags) <= {tag_group.id})
-            ]
+            to_delete = full_delete_puzzles(tag_group, all_puzzles)
             to_keep = [p for p in all_puzzles if p not in to_delete]
 
         # Minis are deliberately untagged (see create_mini), so
@@ -3239,11 +3492,6 @@ class PuzzleService:
 
         TagGroupJsonDb.delete(tag_group.id)
         await self.refresh_header_links(hunt, orphaned_feeders, reload=True)
-        # Kept members that fed this group's target are now unassigned, and
-        # deleted members must leave the tab. Only after the group row is gone:
-        # the members' tags rows cascade off it, so an earlier refresh would
-        # reconcile against the old membership.
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return failed_channels
 
     async def _relocate_kept_puzzle(self, guild, hunt, tag_group, puzzle, channel,
@@ -3348,8 +3596,12 @@ class PuzzleService:
                 await self._announce_to_fed(
                     guild, puzzle, announce_kind, old_solution, puzzle.solution or "",
                     answer=answer, targets=new_targets if kind == "added" else None)
+            # A solved puzzle losing an answer may have emptied a meta.
+            # Before the refresh, which then skips the groups it dropped (each
+            # re-rendered by its untag).
+            failed_group_ids = (await self._untag_unused_feeds(puzzle, guild, hunt))[1]
             tag_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
-            failed_group_ids = await self.refresh_targets(hunt, tag_groups)
+            failed_group_ids.extend(await self.refresh_targets(hunt, tag_groups))
             failed_puzzle_ids = []
             gsheet_cog = self._gsheet_cog(hunt)
             # Partials show in the header too (user, 2026-11-26). update_solution
@@ -3369,7 +3621,7 @@ class PuzzleService:
         if failed_group_ids or failed_puzzle_ids:
             raise SheetRefreshError(failed_group_ids=failed_group_ids, failed_puzzle_ids=failed_puzzle_ids)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def add_partial(self, guild, hunt, puzzle, solution, *, by=None):
         """Record a partial answer. Stays unsolved unless it meets a declared
         count, which solves the puzzle through the full solve tail."""
@@ -3380,7 +3632,7 @@ class PuzzleService:
                                         old_solution=old_solution, kind="added", by=by,
                                         answer=added)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def change_solution(self, guild, hunt, puzzle, solution, *, by=None):
         """Replace a one-answer puzzle's answer (one entry, one answer; a '/' is
         part of it), keeping its id. ValueError before any write when the
@@ -3392,7 +3644,7 @@ class PuzzleService:
         await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
                                         old_solution=old_solution, kind="changed", by=by)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def add_solution(self, guild, hunt, puzzle, solution, *, by=None):
         """Add an answer. On a solved puzzle the count grows with it; on an
         unsolved one it solves the puzzle when the answers meet the count
@@ -3404,7 +3656,7 @@ class PuzzleService:
                                         old_solution=old_solution, kind="added", by=by,
                                         answer=added)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def set_expected_answers(self, guild, hunt, puzzle, count: int, *, confirmed: bool, by=None):
         """Set the expected answer count. Meeting it solves the puzzle; raising
         it above the answers on a solved puzzle reopens it, answers kept.
@@ -3436,7 +3688,7 @@ class PuzzleService:
                 return g, matching.meta_kind(g, puzzles)
         return None, None
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def set_expected_feeding_answers(self, hunt, group, count: "int | None",
                                            *, confirmed: bool, by=None) -> None:
         """Set a meta's expected feeding-answer count (None = unknown, stored
@@ -3453,9 +3705,8 @@ class PuzzleService:
         group.expected_feeding_answers_confirmed = confirmed
         logger.info("expected feeding answers for group %s set to %s (confirmed=%s) by %s",
                     group.id, count, confirmed, by)
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def remove_answer(self, guild, hunt, puzzle, answer_id: int):
         """Remove one answer by id; the count never changes, so a solved puzzle
         drops below it and reopens. LookupError (unknown id) before any commit."""
@@ -3465,7 +3716,7 @@ class PuzzleService:
                                         old_solution=old_solution, kind="removed", by=None,
                                         answer=taken)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def edit_answer(self, guild, hunt, puzzle, answer_id: int, text: str):
         """Replace one answer's text by id. LookupError (unknown id) or
         ValueError (empty text) before any commit. A '/' is part of the answer."""
@@ -3907,7 +4158,7 @@ class PuzzleService:
         await self._refresh_channel_glyph(guild, hunt, target_puzzle)
         return destination
 
-    @pushes_board()
+    @pushes_board(matching=_not_a_mini)
     async def rename_puzzle(self, guild, hunt, puzzle, name, on_channel_clash="suffix"):
         """Rename a puzzle: set name/channel_name, commit, refresh metas.
 
@@ -3956,11 +4207,6 @@ class PuzzleService:
                 logger.exception("rename_puzzle: voice channel rename failed for %s", puzzle.id)
 
         PuzzleJsonDb.commit(puzzle)
-        # The Meta Matching tab shows the name; it only reconciles when
-        # refreshed. Scheduled straight after the commit so a sheet failure below
-        # cannot skip it. Minis are never on the tab.
-        if puzzle.parent_puzzle_id is None:
-            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
@@ -3994,7 +4240,7 @@ class PuzzleService:
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def rename_group(self, guild, hunt, tag_group, name):
         """Rename a group: rename its Discord container(s) and set tag_group.name.
 
@@ -4011,7 +4257,6 @@ class PuzzleService:
 
         tag_group.name = name
         TagGroupJsonDb.commit(tag_group)
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
 
     def get_minis(self, minimeta_id):
         """Return ordered list of mini-puzzle PuzzleData for a minimeta."""
@@ -4314,7 +4559,7 @@ class PuzzleService:
         if text_channel_named(category, want) is not None:
             raise ChannelNameClash(want, free_suffixed_name(category, want))
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def create_puzzle(self, guild, hunt, round_data, name, is_meta=False, notifier=None,
                             on_channel_clash="suffix"):
         """Create a new puzzle: DB row + Google sheet + Discord channel.
@@ -4506,7 +4751,7 @@ class PuzzleService:
                 logger.exception("create_puzzle: sheet update failed for group %s", tag)
         return new_puzzle
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def create_tag_group(self, guild, hunt, name, notifier=None,
                                meta_puzzle_name=None, round_type="Metapuzzle"):
         """Create a new metapuzzle/round: category clone + group row + optional meta puzzle.
@@ -4591,7 +4836,6 @@ class PuzzleService:
                         guild, hunt, tag_group=new_round,
                         puzzle=None, channel=group_text_channel,
                     )
-                asyncio.create_task(self.refresh_matching_tab_safe(hunt))
                 return new_round, None
 
             # Create the meta puzzle for this round (skip for Metaless variants).
@@ -4605,7 +4849,6 @@ class PuzzleService:
 
             TagGroupJsonDb.commit(new_round)
 
-            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
             return new_round, puzzle
         except Exception:
             # Roll back so partial create leaves neither a meta-less round row
@@ -4712,9 +4955,9 @@ class PuzzleService:
         return await gsheet_cog.create_blank_tab(hunt.google_sheet_id, unique)
 
     async def refresh_evidence(self, hunt):
-        """Render the Evidence sheet tab as a native Table (mirrors Unassigned
-        Feeders). Lazily creates the tab + Table, pins the tab just after Unassigned
-        Feeders, and reconciles rows keyed on the hidden evidence id.
+        """Render the Evidence sheet tab as a native Table (mirrors the Meta
+        Matching tab). Lazily creates the tab + Table, pins the tab just after Meta
+        Matching, and reconciles rows keyed on the hidden evidence id.
         """
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
@@ -4723,9 +4966,18 @@ class PuzzleService:
         # Serialize per hunt PER TAB, exactly as refresh_matching_tab does and for
         # the same reason (M22) -- reconcile_table's read-then-write means two
         # concurrent evidence refreshes lose one another's appended rows. The
-        # ("evidence", hunt.id) key is deliberately distinct from the unassigned
+        # ("evidence", hunt.id) key is deliberately distinct from the matching
         # one: different tabs, no shared rows, no reason to queue behind it.
         async with rollup_lock(("evidence", hunt.id)):
+            # The caller's object may predate a refresh that made the tab (this
+            # one may have queued behind it on the lock): trust the DB for the
+            # two ids, as refresh_matching_tab does. Stale NULLs would send this
+            # run through ensure_evidence_table, which clears the whole tab.
+            fresh = HuntJsonDb.get_by_attr(id=hunt.id)
+            if fresh is not None:
+                hunt.evidence_sheet_page_id = fresh.evidence_sheet_page_id
+                hunt.evidence_table_id = fresh.evidence_table_id
+
             # Lazy-create the tab + native Table. ensure_evidence_table pins the tab to
             # index 1 (after Meta Matching), writes the header and wraps it in a
             # Table, and returns the table id to persist on the hunt.
@@ -4741,7 +4993,10 @@ class PuzzleService:
                 dirty = True
 
             if dirty:
-                HuntJsonDb.commit(hunt)
+                # The two ids only: a whole-row commit of this (possibly stale)
+                # object would blank the Matching tab's ids (M3).
+                HuntJsonDb.set_evidence_ids(
+                    hunt.id, hunt.evidence_sheet_page_id, hunt.evidence_table_id)
 
             # Reconcile the native Table against the full desired set. The hidden id
             # column (col A) is the reconcile key — evidence item ids are unique, unlike
@@ -5015,19 +5270,28 @@ class PuzzleService:
 
     OLD_UNASSIGNED_TITLE = "Unassigned Feeders (old)"
     UNASSIGNED_TITLE = "Unassigned Feeders"
+    MATCHING_TITLE = "Meta Matching"
+    # A tab set aside by the Meta Matching repair: "<title> (old)", "(old 2)", ...
+    OLD_TAB_SUFFIX = re.compile(r" \(old(?: (\d+))?\)$")
+    OLD_MATCHING_TITLE = re.compile(r"^Meta Matching \(old(?: (\d+))?\)$")
 
-    async def _cutover_read_old_notes(self, gsheet_cog, old_page_id):
-        """Step 1: {puzzle_id: note} from the old tab's A:E, or None if the read
-        failed (the cut-over then stays pending and retries on the next refresh)."""
+    async def _cutover_read_old_notes(self, gsheet_cog, old_page_id, *,
+                                      cols="A:E", parse=matching.old_tab_notes):
+        """Step 1: the notes on the old tab, or None if the read failed (the
+        cut-over then stays pending and retries on the next refresh).
+
+        By default the old Unassigned Feeders layout: {puzzle_id: note} from
+        A:E. The Meta Matching repair passes cols="A:H" and
+        parse=matching.matching_tab_notes to read a set-aside Meta Matching tab.
+        """
         try:
-            from bot.core import matching
             ss = gsheet_cog.get_spreadsheet_id()
             title = await gsheet_cog.get_page_name_by_id(old_page_id, ss)
             if title is None:
-                return {}
+                return parse(None)
             safe = title.replace("'", "''")
-            resp = await gsheet_cog._values_get(ss, f"'{safe}'!A:E")
-            return matching.old_tab_notes(resp.get("values"))
+            resp = await gsheet_cog._values_get(ss, f"'{safe}'!{cols}")
+            return parse(resp.get("values"))
         except Exception:
             logger.exception("matching cut-over: could not read the old tab's notes")
             return None
@@ -5041,33 +5305,45 @@ class PuzzleService:
         except Exception:
             logger.exception("matching cut-over: could not rename the old tab")
 
-    async def _cutover_write_notes(self, gsheet_cog, hunt, notes) -> bool:
-        """Copy each note to column F of its puzzle's first Feeders row.
+    async def _cutover_write_notes(self, gsheet_cog, hunt, notes, *,
+                                   table_name=MATCHING_FEEDERS_TABLE_NAME, notes_col=5,
+                                   first_rows=matching.first_row_by_puzzle) -> bool:
+        """Copy each note to column F of its puzzle's first Feeders row, where
+        that cell is still empty. The cut-over retries until the old tab's
+        rename lands, so the copy may already be there, or a solver may have
+        typed over it since; neither is overwritten (M7).
+        The Meta Matching repair also passes the Metas Table, its Notes column
+        (H, notes_col=7) and matching.first_row_by_meta, keyed by group id.
         Returns False on failure (the cut-over then retries on the next refresh)."""
         if not notes:
             return True
         try:
-            from bot.core import matching
             ss = gsheet_cog.get_spreadsheet_id()
             sheets = (await gsheet_cog.sheet_list(ss))["sheets"]
             sheet = next(sh for sh in sheets
                          if sh["properties"]["sheetId"] == hunt.matching_sheet_page_id)
-            table = select_table(sheet.get("tables"), MATCHING_FEEDERS_TABLE_NAME)
+            table = select_table(sheet.get("tables"), table_name)
             if table is None:
                 return False
             rng = table["range"]
             start, end = rng.get("startRowIndex", 0), rng["endRowIndex"]
             safe = sheet["properties"]["title"].replace("'", "''")
-            resp = await gsheet_cog._values_get(ss, f"'{safe}'!A{start + 1}:A{end}")
-            keys = [row[0] if row else "" for row in resp.get("values", [])]
-            first = matching.first_row_by_puzzle(keys)
+            last_col = chr(ord("A") + notes_col)
+            resp = await gsheet_cog._values_get(ss, f"'{safe}'!A{start + 1}:{last_col}{end}")
+            values = resp.get("values", [])
+            keys = [row[0] if row else "" for row in values]
+            first = first_rows(keys)
+
+            def notes_cell_empty(i):
+                return len(values[i]) <= notes_col or not str(values[i][notes_col]).strip()
             requests = [{"updateCells": {
                 "range": {"sheetId": hunt.matching_sheet_page_id,
                           "startRowIndex": start + first[pid], "endRowIndex": start + first[pid] + 1,
-                          "startColumnIndex": 5, "endColumnIndex": 6},
+                          "startColumnIndex": notes_col, "endColumnIndex": notes_col + 1},
                 "rows": [{"values": [{"userEnteredValue": {"stringValue": note}}]}],
                 "fields": "userEnteredValue",
-            }} for pid, note in sorted(notes.items()) if pid in first]
+            }} for pid, note in sorted(notes.items())
+                if pid in first and notes_cell_empty(first[pid])]
             if requests:
                 await gsheet_cog.batch_update({"requests": requests})
             return True
@@ -5075,8 +5351,166 @@ class PuzzleService:
             logger.exception("matching cut-over: could not copy the old notes")
             return False
 
-    async def refresh_matching_tab(self, hunt, *, rewrite_header_rows: bool = False):
+    async def _heal_matching_table_names(self, gsheet_cog, hunt, snapshot) -> dict[str, str]:
+        """Find the tab's two Tables by name, else by their stored ids.
+
+        Tables are looked up by name everywhere else, so a Table a solver
+        renamed would be skipped for good. Found by id instead, it is renamed
+        back, and `snapshot` is updated in place so both reconciles see it.
+        Returns {table name: what is wrong} for each Table it could not put
+        right: one deleted from the tab (no Table carries its name or id), or a
+        rename back that failed.
+        """
+        tab = next((sh for sh in snapshot
+                    if sh.get("properties", {}).get("sheetId") == hunt.matching_sheet_page_id),
+                   None)
+        tables = (tab or {}).get("tables") or []
+        problems: dict[str, str] = {}
+        for name, stored_id in ((MATCHING_FEEDERS_TABLE_NAME, hunt.matching_feeders_table_id),
+                                (MATCHING_METAS_TABLE_NAME, hunt.matching_metas_table_id)):
+            if select_table(tables, name) is not None:
+                continue
+            # Sheets gives table ids as strings; the hunt row stores them as ints.
+            found = next((t for t in tables if str(t.get("tableId")) == str(stored_id)), None)
+            if found is None:
+                problems[name] = f"the {name} table is missing from the tab"
+                continue
+            try:
+                await gsheet_cog.batch_update({"requests": [{"updateTable": {
+                    "table": {"tableId": found["tableId"], "name": name},
+                    "fields": "name"}}]})
+            except Exception:
+                logger.exception("refresh_matching_tab: could not rename table %r back to %r",
+                                 found.get("name"), name)
+                problems[name] = (f"the {name} table was renamed to "
+                                  f"\"{found.get('name')}\" and could not be renamed back")
+                continue
+            found["name"] = name
+        return problems
+
+    @staticmethod
+    def _matching_tables_gone(hunt, snapshot) -> list[str]:
+        """Names of the tab's Tables that no Table carries by name or by stored id."""
+        tab = next((sh for sh in snapshot
+                    if sh.get("properties", {}).get("sheetId") == hunt.matching_sheet_page_id),
+                   None)
+        tables = (tab or {}).get("tables") or []
+        return [name for name, stored_id in (
+                    (MATCHING_FEEDERS_TABLE_NAME, hunt.matching_feeders_table_id),
+                    (MATCHING_METAS_TABLE_NAME, hunt.matching_metas_table_id))
+                if select_table(tables, name) is None
+                and not any(str(t.get("tableId")) == str(stored_id) for t in tables)]
+
+    def _free_old_title(self, title, snapshot) -> str:
+        """"<title> (old)", or "(old 2)", "(old 3)"... when that is taken."""
+        taken = {sh.get("properties", {}).get("title") for sh in snapshot}
+        candidate, n = f"{title} (old)", 1
+        while candidate in taken:
+            n += 1
+            candidate = f"{title} (old {n})"
+        return candidate
+
+    async def _set_aside_matching_tab(self, gsheet_cog, hunt, snapshot):
+        """Repair steps 1-2 for a tab with a Table really gone: read its notes,
+        retitle it "<title> (old)", then clear the stored ids so the refresh
+        builds a fresh tab. The cut-over route, with the rename FIRST, since the
+        fresh tab needs the title. Its Tables give up the bot's names in the same
+        batch, since the fresh tab needs those too.
+
+        Returns ((old title, notes), None) once the ids are cleared, or
+        (None, problem) when nothing was changed. A tab already titled "(old)"
+        is one a previous run renamed before failing to clear the ids: it is
+        not renamed again. A failure to clear the ids raises.
+        """
+        page_id = hunt.matching_sheet_page_id
+        tab = next(sh for sh in snapshot
+                   if sh.get("properties", {}).get("sheetId") == page_id)
+        title = tab["properties"].get("title", self.MATCHING_TITLE)
+        notes = await self._cutover_read_old_notes(
+            gsheet_cog, page_id, cols="A:H", parse=matching.matching_tab_notes)
+        if notes is None:
+            return None, ("its notes could not be read, so the tab was left as it is; "
+                          "run `!rebuild_matching` again")
+        old_title = title
+        # The set-aside tab's Tables give up the bot's names in the same batch
+        # as the tab rename: Table names are unique across the whole
+        # spreadsheet, so the fresh tab's addTable would clash with them.
+        renames = self._free_matching_table_names(snapshot, {page_id})
+        requests = [req for req, _t, _name in renames]
+        if not self.OLD_TAB_SUFFIX.search(title):
+            old_title = self._free_old_title(title, snapshot)
+            requests.append(gsheet_cog._sheet_props_request(page_id, "title", old_title))
+        if requests:
+            try:
+                await gsheet_cog.batch_update({"requests": requests})
+            except Exception:
+                logger.exception("matching repair: could not set %r aside as %r",
+                                 title, old_title)
+                what = (f"the tab could not be renamed to \"{old_title}\"" if old_title != title
+                        else "its tables could not be renamed")
+                return None, (f"{what}, so it was left as it is; "
+                              "run `!rebuild_matching` again")
+            self._apply_table_renames(renames)
+        HuntJsonDb.set_matching_ids(hunt.id, None, None, None)
+        hunt.matching_sheet_page_id = None
+        hunt.matching_metas_table_id = None
+        hunt.matching_feeders_table_id = None
+        return (old_title, notes), None
+
+    @staticmethod
+    def _free_matching_table_names(snapshot, page_ids):
+        """[(updateTable request, table, new name)] that rename every Table on
+        `page_ids` carrying a bot Matching Table name to a free one:
+        "MatchingMetasOld", then "MatchingMetasOld2", ... Free means no Table
+        anywhere in the spreadsheet (`snapshot`) has it, since Sheets requires
+        Table names to be unique across the whole spreadsheet and answers a
+        clashing addTable with a 500. The snapshot is left alone; pass the
+        result to _apply_table_renames once the batch has gone through."""
+        taken = {t.get("name") for sh in snapshot for t in (sh.get("tables") or [])}
+        out = []
+        for sh in snapshot:
+            if sh.get("properties", {}).get("sheetId") not in page_ids:
+                continue
+            for t in sh.get("tables") or []:
+                if t.get("name") not in (MATCHING_METAS_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME):
+                    continue
+                base = f"{t['name']}Old"
+                candidate, n = base, 1
+                while candidate in taken:
+                    n += 1
+                    candidate = f"{base}{n}"
+                taken.add(candidate)
+                out.append(({"updateTable": {
+                    "table": {"tableId": t["tableId"], "name": candidate},
+                    "fields": "name"}}, t, candidate))
+        return out
+
+    @staticmethod
+    def _apply_table_renames(renames):
+        """Record renames that Sheets accepted in the snapshot they came from."""
+        for _req, table, name in renames:
+            table["name"] = name
+
+    def _newest_old_matching_tab(self, snapshot):
+        """(page id, title) of the most recent "Meta Matching (old N)" tab, or None."""
+        best = None
+        for sh in snapshot:
+            props = sh.get("properties", {})
+            m = self.OLD_MATCHING_TITLE.match(props.get("title", ""))
+            if m:
+                n = int(m.group(1) or 1)
+                if best is None or n > best[0]:
+                    best = (n, props.get("sheetId"), props["title"])
+        return None if best is None else (best[1], best[2])
+
+    async def refresh_matching_tab(self, hunt, *, rewrite_header_rows: bool = False,
+                                   repair_missing_tables: bool = False,
+                                   repairs: list[str] | None = None) -> list[str]:
         """Reconcile the Meta Matching tab: Feeders table, then Metas table.
+
+        Returns one line per Table that could not be updated (deleted from the
+        tab, or renamed and not renamed back); empty when both were. Sheets
+        errors still raise.
 
         Creates the tab and both Tables lazily; the page id is stored
         only together with the table ids. If the tab already holds Tables named
@@ -5088,12 +5522,27 @@ class PuzzleService:
         read old notes, create/adopt the new tab, reconcile Feeders, copy notes,
         rename the old tab LAST. A failure before the rename leaves the old title in
         place, so the next refresh retries the whole cut-over.
+
+        repair_missing_tables (the explicit rebuilds only: !rebuild_matching and
+        the reconcile apply): a Table that is really gone (neither its name nor
+        its stored id is on the tab) is repaired through the same route. The tab
+        is renamed "<title> (old)" and kept, the ids are cleared, a fresh tab is
+        built, and the notes are carried across with the cut-over's writer. A
+        run that fails after the rename leaves no live tab and an "(old)" one;
+        the next explicit rebuild carries the notes from the newest "(old)"
+        tab into the tab it builds. A sentence per repair is appended to
+        `repairs`. The background refresh never passes it: it only reports.
+        Table names are unique across the whole spreadsheet, so the set-aside
+        tab's Tables are renamed ("MatchingMetasOld", ...) with the tab; an
+        explicit rebuild also renames any an older run left on an "(old)" tab
+        before it adds the fresh Tables (else Sheets answers the addTable with
+        a 500), and adopts an empty "Meta Matching" tab such a run left behind.
         """
         from bot.core import matching
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
-            return
+            return []
 
         # Serialize per hunt for this tab (reconcile_table is read-then-write).
         # Keyed ("matching", hunt.id), distinct from the evidence tab's lock.
@@ -5120,6 +5569,41 @@ class PuzzleService:
                 hunt.matching_feeders_table_id = None
             needs_create = (hunt.matching_metas_table_id is None
                             or hunt.matching_feeders_table_id is None)
+            problems: dict[str, str] = {}
+            if not needs_create:
+                problems = await self._heal_matching_table_names(gsheet_cog, hunt, snapshot)
+
+            # (old title, notes, names of the Tables that were gone) to carry
+            # into the tab this run builds.
+            carry = None
+            if repair_missing_tables and not needs_create:
+                gone = self._matching_tables_gone(hunt, snapshot)
+                if gone:
+                    aside, problem = await self._set_aside_matching_tab(
+                        gsheet_cog, hunt, snapshot)
+                    if aside is None:
+                        missing = problems.get(
+                            gone[0], f"the {gone[0]} table is missing from the tab")
+                        problems[gone[0]] = f"{missing}, and {problem}"
+                    else:
+                        carry = (*aside, gone)
+                        needs_create = True
+                        problems = {}
+            elif repair_missing_tables and needs_create and not any(
+                    sh.get("properties", {}).get("title") == self.MATCHING_TITLE
+                    and (select_table(sh.get("tables"), MATCHING_METAS_TABLE_NAME)
+                         or select_table(sh.get("tables"), MATCHING_FEEDERS_TABLE_NAME))
+                    for sh in snapshot):
+                # An earlier repair renamed the tab and failed before the new
+                # one had its Tables (no "Meta Matching" tab, or one with
+                # neither Table, which is adopted below): carry the notes from
+                # the newest "(old)" tab.
+                old = self._newest_old_matching_tab(snapshot)
+                if old is not None:
+                    read = await self._cutover_read_old_notes(
+                        gsheet_cog, old[0], cols="A:H", parse=matching.matching_tab_notes)
+                    if read is not None:
+                        carry = (old[1], read, None)
 
             cutover = False
             notes: dict[int, str] = {}
@@ -5138,7 +5622,7 @@ class PuzzleService:
             if needs_create:
                 page_id = hunt.matching_sheet_page_id
                 if page_id is None:
-                    page_id = await self._ensure_bot_tab(hunt, gsheet_cog, "Meta Matching")
+                    page_id = await self._ensure_bot_tab(hunt, gsheet_cog, self.MATCHING_TITLE)
                 adopted = None
                 tab = next((sh for sh in snapshot
                             if sh.get("properties", {}).get("sheetId") == page_id), None)
@@ -5147,11 +5631,34 @@ class PuzzleService:
                     feeders_t = select_table(tab.get("tables"), MATCHING_FEEDERS_TABLE_NAME)
                     if metas_t is not None and feeders_t is not None:
                         adopted = (metas_t["tableId"], feeders_t["tableId"])
-                metas_id, feeders_id = adopted or await gsheet_cog.ensure_matching_tab(page_id)
+                if adopted is not None:
+                    # Tables already there means a creation whose ids were lost,
+                    # maybe because its rows 1-2 write failed after the Tables
+                    # were made. No later refresh comes this way once the ids
+                    # are saved, so write the rows now (idempotent), before them.
+                    await gsheet_cog.write_matching_header_rows(page_id)
+                    metas_id, feeders_id = adopted
+                else:
+                    if repair_missing_tables:
+                        # A set-aside tab whose Tables still carry the bot's
+                        # names (a repair from before they were renamed with
+                        # the tab) would make the addTables below clash.
+                        renames = self._free_matching_table_names(snapshot, {
+                            sh.get("properties", {}).get("sheetId") for sh in snapshot
+                            if self.OLD_MATCHING_TITLE.match(
+                                sh.get("properties", {}).get("title", ""))})
+                        if renames:
+                            await gsheet_cog.batch_update(
+                                {"requests": [req for req, _t, _name in renames]})
+                            self._apply_table_renames(renames)
+                    metas_id, feeders_id = await gsheet_cog.ensure_matching_tab(page_id)
                 hunt.matching_sheet_page_id = page_id
                 hunt.matching_metas_table_id = metas_id
                 hunt.matching_feeders_table_id = feeders_id
-                HuntJsonDb.commit(hunt)
+                # The three ids only: a whole-row commit of this object, loaded
+                # before the Sheets calls above, would blank the Evidence tab's
+                # ids or revert a rename saved meanwhile (M3).
+                HuntJsonDb.set_matching_ids(hunt.id, page_id, metas_id, feeders_id)
             elif rewrite_header_rows:
                 # !rebuild_matching: repair rows 1-2 of an existing tab (a row 1
                 # broken by an older build, or edited by hand).
@@ -5161,27 +5668,71 @@ class PuzzleService:
             puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
             link_for = self._sheet_link_for(hunt)
 
+            # Ordinary refreshes leave unchanged rows alone (M5); !rebuild_matching
+            # rewrites every row, the way back from anything the skip cannot see
+            # (a link edited by hand, a cell restyled).
             # One snapshot, taken after the tab exists: changing the lower
             # table never moves the upper one, so it stays valid for both.
             if needs_create:
                 snapshot = (await gsheet_cog.sheet_list(ss))["sheets"]
 
-            await gsheet_cog.reconcile_table(
-                page_id=hunt.matching_sheet_page_id,
-                desired_rows=matching.feeders_rows(groups, puzzles, link_for),
-                data_col_count=5, numeric_cols=(3,),
-                table_name=MATCHING_FEEDERS_TABLE_NAME,
-                whole_rows=True, sheet_snapshot=snapshot,
-            )
+            if not await gsheet_cog.reconcile_table(
+                    page_id=hunt.matching_sheet_page_id,
+                    desired_rows=matching.feeders_rows(groups, puzzles, link_for),
+                    data_col_count=5, numeric_cols=(3,),
+                    table_name=MATCHING_FEEDERS_TABLE_NAME,
+                    whole_rows=True, sheet_snapshot=snapshot,
+                    skip_unchanged=not rewrite_header_rows):
+                problems.setdefault(MATCHING_FEEDERS_TABLE_NAME,
+                                    f"the {MATCHING_FEEDERS_TABLE_NAME} table was not found, "
+                                    "so it was not updated")
             if cutover and await self._cutover_write_notes(gsheet_cog, hunt, notes):
                 await self._cutover_rename_old_tab(gsheet_cog, old_page_id)
-            await gsheet_cog.reconcile_table(
-                page_id=hunt.matching_sheet_page_id,
-                desired_rows=matching.metas_rows(groups, puzzles, link_for),
-                data_col_count=7, numeric_cols=(3, 4, 6),
-                table_name=MATCHING_METAS_TABLE_NAME,
-                whole_rows=True, sheet_snapshot=snapshot,
-            )
+            carried = carry is None or await self._cutover_write_notes(
+                gsheet_cog, hunt, carry[1]["feeders"])
+            if not await gsheet_cog.reconcile_table(
+                    page_id=hunt.matching_sheet_page_id,
+                    desired_rows=matching.metas_rows(groups, puzzles, link_for),
+                    data_col_count=7, numeric_cols=(3, 4, 6),
+                    table_name=MATCHING_METAS_TABLE_NAME,
+                    whole_rows=True, sheet_snapshot=snapshot,
+                    skip_unchanged=not rewrite_header_rows):
+                problems.setdefault(MATCHING_METAS_TABLE_NAME,
+                                    f"the {MATCHING_METAS_TABLE_NAME} table was not found, "
+                                    "so it was not updated")
+            if carry is not None:
+                carried = await self._cutover_write_notes(
+                    gsheet_cog, hunt, carry[1]["metas"], table_name=MATCHING_METAS_TABLE_NAME,
+                    notes_col=7, first_rows=matching.first_row_by_meta) and carried
+                self._report_matching_repair(carry, carried, problems, repairs)
+            return [problems[name] for name in
+                    (MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME, "notes")
+                    if name in problems]
+
+    @staticmethod
+    def _report_matching_repair(carry, carried, problems, repairs):
+        """Say what the repair did (into `repairs`) and whether the notes made it."""
+        old_title, _notes, gone = carry
+        if gone:
+            what = " and ".join(gone)
+            tables = "table was" if len(gone) == 1 else "tables were"
+            line = (f"The {what} {tables} missing, so I rebuilt the Meta Matching tab "
+                    f"and kept the old one as `{old_title}`")
+        else:
+            line = f"Rebuilt the Meta Matching tab from the set-aside `{old_title}`"
+        if carried:
+            line += "; notes were carried over."
+        else:
+            line += "."
+            problems.setdefault("notes", f"the notes could not be carried over; they are "
+                                         f"still on `{old_title}`")
+        if repairs is not None:
+            repairs.append(line)
+
+    # Seconds to wait before a queued re-run, so triggers arriving one by one
+    # (the panel's queue sends one op at a time) join it instead of starting
+    # back-to-back refreshes on the shared Sheets quota (M5).
+    MATCHING_RERUN_DELAY = 3.0
 
     async def refresh_matching_tab_safe(self, hunt):
         """Fire-and-forget, coalesced wrapper for the background reconcile.
@@ -5189,9 +5740,12 @@ class PuzzleService:
         Never raises; failures are logged (with hunt id) to discord.log. While a
         refresh runs for a hunt, further requests only set a "queued" flag, so a
         burst collapses into at most one trailing re-run (which reloads the hunt,
-        as the caller's object may be stale).
-        Use this for every asyncio.create_task(...) trigger; the awaited !rebuild
-        path calls refresh_matching_tab directly so it can report to the channel.
+        as the caller's object may be stale). The re-run waits
+        MATCHING_RERUN_DELAY first, and requests in that wait join it too.
+        Scheduled by @refreshes_matching (directly or via
+        @pushes_board(matching=...)) on the seams that change the tab; the
+        awaited !rebuild path calls refresh_matching_tab directly so it can
+        report to the channel.
         """
         st = self._matching_refresh.setdefault(hunt.id, {"running": False, "queued": False})
         if st["running"]:
@@ -5202,11 +5756,16 @@ class PuzzleService:
             while True:
                 st["queued"] = False
                 try:
-                    await self.refresh_matching_tab(HuntJsonDb.get_by_attr(id=hunt.id) or hunt)
+                    problems = await self.refresh_matching_tab(
+                        HuntJsonDb.get_by_attr(id=hunt.id) or hunt)
+                    if problems:
+                        logger.error("background refresh_matching_tab for hunt %s: %s",
+                                     hunt.id, "; ".join(problems))
                 except Exception:
                     logger.exception("background refresh_matching_tab failed for hunt %s", hunt.id)
                 if not st["queued"]:
                     break
+                await asyncio.sleep(self.MATCHING_RERUN_DELAY)
         finally:
             st["running"] = False
 

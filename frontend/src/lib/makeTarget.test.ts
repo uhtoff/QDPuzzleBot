@@ -3,6 +3,7 @@ import type { BoardGroup, Puzzle } from "../types";
 import {
   makeTargetErrorOutcome,
   canMakeTarget, makeTargetConfirmLabel, makeTargetLabel, makeTargetToast, swapTagNote,
+  promoteDefaultType,
 } from "./makeTarget";
 
 function group(over: Partial<BoardGroup> = {}): BoardGroup {
@@ -103,5 +104,17 @@ describe("makeTargetErrorOutcome", () => {
         close: false, message: "server text",
       });
     }
+  });
+});
+
+describe("promoteDefaultType", () => {
+  it("defaults a bare Group to Metapuzzle", () => {
+    expect(promoteDefaultType(group({ group_type: "Group" }))).toBe("Metapuzzle");
+  });
+  it("keeps the stored type of a typed group left with no target", () => {
+    // Review 2026-11-29 G2: a Capstone whose swap failed half-way must not
+    // default to Metapuzzle, which would retype it and re-tag every member.
+    expect(promoteDefaultType(group({ group_type: "Capstone" }))).toBe("Capstone");
+    expect(promoteDefaultType(group({ group_type: "Runaround" }))).toBe("Runaround");
   });
 });

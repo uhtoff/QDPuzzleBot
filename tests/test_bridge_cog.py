@@ -78,7 +78,7 @@ async def test_on_message_enqueues_insert_for_puzzle_channel():
 # --- Dedicated DB connection (regression: shared `mydb` used from a background
 # thread caused a SIGABRT heap-corruption crash under concurrent access) --------
 
-def test_load_puzzle_channels_uses_dedicated_connection():
+def test_load_puzzle_channels_reads_through_bridge_channels_conn():
     from bot.cogs.bridge import MessageBridge
     import bot.store as store
 
@@ -95,7 +95,7 @@ def test_load_puzzle_channels_uses_dedicated_connection():
     shared_mydb.dict_cursor.assert_not_called()
 
 
-def test_lookup_puzzle_channel_uses_dedicated_connection():
+def test_lookup_puzzle_channel_reads_through_bridge_channels_conn():
     from bot.cogs.bridge import MessageBridge
     import bot.store as store
 
@@ -288,7 +288,7 @@ async def test_worker_keeps_first_bot_embed_in_hunt_general_channel():
     db.write.assert_called_once()
 
 
-def test_load_hunt_channels_uses_dedicated_connection():
+def test_load_hunt_channels_reads_through_bridge_channels_conn():
     from bot.cogs.bridge import MessageBridge
     import bot.store as store
 

@@ -1,3 +1,18 @@
+-- 070_answer_placements.sql
+-- Multiple answers, stage 3: which tag groups each answer is placed on.
+--   1. answer_placements: one row per (answer, feeds target). Both FKs cascade, so
+--      deleting an answer row or a group drops its placements.
+--   2. puzzles.no_meta: the "feeds no meta" flag (renamed feeds_nothing by 072).
+--   3. Backfill: every existing answer is placed on every feeds target its puzzle
+--      is tagged into (today's behaviour preserved).
+--
+-- Header added after it was applied (review 2026-11-29); the SQL is unchanged.
+--
+-- NOT safe to re-run. Step 1 is IF NOT EXISTS, but step 2 fails loudly on the
+-- existing column, and step 3 would put back every placement a user has removed
+-- since. After a partial failure, run only the statements that did not apply,
+-- by hand, and record the migration as applied. Step 3 is safe to run by hand
+-- only before anyone has edited placements.
 CREATE TABLE IF NOT EXISTS `answer_placements` (
   `answer_id` INT NOT NULL,
   `tag_group_id` INT NOT NULL,

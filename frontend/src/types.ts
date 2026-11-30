@@ -68,6 +68,9 @@ export interface User {
   avatar_url: string | null;
   google_linking_enabled: boolean;
   google_account: GoogleAccountLink | null;
+  /** Unlinked, but a Drive revoke from the last unlink failed; unlinking
+   *  again retries it. */
+  google_revoke_pending?: boolean;
 }
 
 export interface HuntSummary {
@@ -134,7 +137,7 @@ export interface PuzzleAnswer {
   answer: string;
   position: number;
   /** Deliberately feeds nothing (effective, server-computed). */
-  no_meta: boolean;
+  feeds_nothing: boolean;
   /** tag_group ids this answer is placed in (effective). */
   placements: number[];
 }
@@ -164,7 +167,7 @@ export interface Puzzle {
   is_meta: boolean;
   meta_kind: "runaround" | "metameta" | "meta" | "capstone" | null;
   is_minimeta: boolean;
-  no_meta: boolean;
+  feeds_nothing: boolean;
   status: string | null;
   solved: boolean;
   on_solved_sheet: boolean;
@@ -209,6 +212,9 @@ export interface BoardGroup {
   /** A target group with a Discord category of its own (false for a meta made
    *  in place, and for target-less groups). Drives Extract vs Fold in Arrange. */
   own_category?: boolean;
+  /** The group's home is a Discord category (false for a meta made in place,
+   *  whose home is its target's channel). Says whether a delete takes one. */
+  has_category?: boolean;
   /** How many answers this metapuzzle expects to be fed; null = unknown. */
   expected_feeding_answers?: number | null;
   /** False when the expected feeding count is only a guess ("?"). */

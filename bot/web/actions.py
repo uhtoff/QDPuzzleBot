@@ -43,7 +43,10 @@ from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids,
                             group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
-from bot.core.answers import AnswerCountShort, answer_count, would_reopen_on_remove
+from bot.core.answers import (
+    MAX_ANSWER_LENGTH, AnswerCountShort, AnswerTooLong, answer_count, is_declared,
+    would_reopen_on_remove,
+)
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_tiling import run_bounded_image_work, schedule_tiling
@@ -187,19 +190,6 @@ async def _notify_board_for_hunt_id(hunt_id):
     guilds_map = await data.get_guilds_map()
     guild_snowflake = guilds_map.get(hunt_row.guild_id, {}).get("guild_snowflake")
     _notify_board(hunt_row.uid, guild_snowflake)
-
-
-async def _refresh_parent_minimeta_pin(cog, guild, hunt_obj, puzzle):
-    """If *puzzle* is a mini-puzzle, refresh its PARENT minimeta's pinned mini-list
-    (the mini's solved/unsolved state shows there). Mirrors the bang !solve_mini/
-    !unsolve_mini path, which calls info(update=True) on the minimeta channel.
-    No-op for non-minis; web_refresh_info is itself best-effort."""
-    if cog is None or not getattr(puzzle, "parent_puzzle_id", None):
-        return
-    from bot.store import PuzzleJsonDb
-    parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
-    if parent is not None:
-        await cog.web_refresh_info(guild, hunt_obj, parent)
 
 
 async def refresh_pins_for_puzzles(hunt_id, guild_snowflake, puzzle_ids):
@@ -543,8 +533,14 @@ async def solve_puzzle(puzzle_id):
     assert ctx is not None and hunt_obj is not None and cog is not None
 
     body = await request.get_json(silent=True) or {}
-    solution = (body.get("solution") or "").strip()
-    mode = (body.get("mode") or "full").strip().lower()
+    solution = body.get("solution") or ""
+    mode = body.get("mode") or "full"
+    if not isinstance(mode, str):
+        return jsonify({"error": "bad_mode"}), 400
+    if not isinstance(solution, str):
+        return jsonify({"error": "bad_request"}), 400
+    solution = solution.strip()
+    mode = mode.strip().lower()
     if mode not in ("full", "partial", "change", "add"):
         return jsonify({"error": "bad_mode"}), 400
 
@@ -577,7 +573,7 @@ async def solve_puzzle(puzzle_id):
 
         warning = None
         was_solved = bool(puzzle.solved)
-        prev_solution = puzzle.solution or ""
+        expected_before, declared_before = puzzle.expected_answers, is_declared(puzzle)
         by = _display_name(current_user() or {})
         try:
             if mode == "full":
@@ -593,6 +589,9 @@ async def solve_puzzle(puzzle_id):
             # Raised before any write, so there is nothing to present or audit.
             return jsonify({"error": "answers_short", "have": exc.have,
                             "expected": exc.expected}), 409
+        except AnswerTooLong:
+            # Also raised before any write (the seam's length guard).
+            return jsonify({"error": "answer_too_long", "max": MAX_ANSWER_LENGTH}), 400
         except SheetRefreshError as exc:
             warning = str(exc)
         except HttpError:
@@ -601,17 +600,14 @@ async def solve_puzzle(puzzle_id):
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
 
-        # Present by where the write left the puzzle (solved / reopened / still
-        # open); a write that crossed the solved line in either direction also
-        # refreshes a parent minimeta pin, since that is when rollup state moves.
-        await cog.web_present_answer_write(
-            guild, hunt_obj, puzzle, was_solved=was_solved, mode=mode,
-            prev_solution=prev_solution)
-        if bool(puzzle.solved) != was_solved:
-            await _refresh_parent_minimeta_pin(cog, guild, hunt_obj, puzzle)
+        # Present by where the write left the puzzle, as the bang edge does:
+        # embed, channel move, the puzzle's pin and a mini's minimeta pin.
+        from bot.core.notifier import count_lowered_note
+        await cog.service.notifier.answer_written(
+            guild, hunt_obj, puzzle, was_solved=was_solved, mode=mode, origin="dashboard",
+            note=count_lowered_note(puzzle, expected_before, declared_before)
+            if mode == "full" else None)
 
-        # Best-effort: keep the Unassigned Puzzles tab in sync.
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
         await _audit(
             f"solve_{mode}",
             puzzle_id=puzzle.id,
@@ -648,7 +644,6 @@ async def _answer_write_route(puzzle_id, audit_name, mode, write, errors=(), pre
                 return early
 
         was_solved = bool(puzzle.solved)
-        prev_solution = puzzle.solution or ""
         warning = None
         try:
             await write(cog, guild, hunt_obj, puzzle)
@@ -663,12 +658,8 @@ async def _answer_write_route(puzzle_id, audit_name, mode, write, errors=(), pre
             slug, status = next(v for t, v in errors if isinstance(exc, t))
             return jsonify({"error": slug}), status
 
-        await cog.web_present_answer_write(
-            guild, hunt_obj, puzzle, was_solved=was_solved, mode=mode,
-            prev_solution=prev_solution)
-        if bool(puzzle.solved) != was_solved:
-            await _refresh_parent_minimeta_pin(cog, guild, hunt_obj, puzzle)
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
+        await cog.service.notifier.answer_written(
+            guild, hunt_obj, puzzle, was_solved=was_solved, mode=mode, origin="dashboard")
         await _audit(audit_name, puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
                      detail=puzzle.solution)
         resp = {"ok": True, "solution": puzzle.solution, "solved": bool(puzzle.solved)}
@@ -716,6 +707,7 @@ async def edit_puzzle_answer(puzzle_id, answer_id):
     return await _answer_write_route(
         puzzle_id, "answer_edit", "change", write,
         errors=((LookupError, ("answer_not_found", 404)),
+                (AnswerTooLong, ("answer_too_long", 400)),
                 (ValueError, ("bad_answer", 400))))
 
 
@@ -792,7 +784,6 @@ async def _placement_write_route(puzzle_id, audit_name, detail, write, errors):
             slug, status = next(v for t, v in errors if isinstance(exc, t))
             return jsonify({"error": slug}), status
 
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
         await _audit(audit_name, puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
                      detail=detail)
         resp: dict[str, Any] = {"ok": True}
@@ -836,7 +827,7 @@ async def place_puzzle_answer(puzzle_id, answer_id):
         elif mode == "only":
             await cog.service.place_answer(puzzle, group, answer_id, only=True, guild=guild)
         elif mode == "remove":
-            await cog.service.unplace_answer(puzzle, group, answer_id)
+            await cog.service.unplace_answer(puzzle, group, answer_id, guild=guild)
         else:
             row = next((a for a in puzzle.answers or [] if a.id == answer_id), None)
             if row is None:
@@ -848,7 +839,10 @@ async def place_puzzle_answer(puzzle_id, answer_id):
                 g = TagGroupJsonDb.get_by_attr(id=gid)
                 if g is not None:
                     try:
-                        await cog.service.unplace_answer(puzzle, g, answer_id)
+                        # Unassigned at the end, so every tag stays: no
+                        # untag between the steps.
+                        await cog.service.unplace_answer(puzzle, g, answer_id, guild=guild,
+                                                         untag_unused=False)
                     except SheetRefreshError as exc:
                         failed.extend(exc.failed_group_ids)
             if failed:
@@ -858,7 +852,7 @@ async def place_puzzle_answer(puzzle_id, answer_id):
         try:
             await write(cog, guild, hunt_obj, puzzle)
         except ValueError as exc:
-            slug = {"no target": "no_target", "mini": "mini",
+            slug = {"no target": "no_target", "mini": "mini_answer",
                     "not placed": "not_placed"}.get(str(exc), "bad_request")
             raise _PlacementError(slug) from exc
 
@@ -916,8 +910,6 @@ async def set_puzzle_link(puzzle_id):
         await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, url)
         await _audit("link", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
-        # Best-effort: keep the Unassigned Puzzles tab in sync.
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
 
     return jsonify({"ok": True})
 
@@ -1006,8 +998,6 @@ async def make_minimeta_puzzle(puzzle_id):
 
         await cog.service.make_minimeta(puzzle)
         await _audit("make_minimeta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
-        # Best-effort: keep the Unassigned Puzzles tab in sync.
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
 
     return jsonify({"ok": True})
@@ -1048,8 +1038,6 @@ async def remove_minimeta_puzzle(puzzle_id):
 
         await _audit("remove_minimeta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
-        # Best-effort: keep the Unassigned Puzzles tab in sync.
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
 
     return jsonify({"ok": True})
 
@@ -1097,8 +1085,6 @@ async def convert_to_meta(puzzle_id):
             raise
 
         await _audit("convert_to_meta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
-        # Best-effort: keep the Unassigned Puzzles tab in sync.
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
 
     resp: dict[str, Any] = {"ok": True}
     if warning:
@@ -1724,10 +1710,13 @@ async def retag_puzzle(puzzle_id):
     # membership without an organiser around. Reaching here already means
     # a logged-in guild member who passes hunt_visible.
     body = await request.get_json(silent=True) or {}
-    group_code = (body.get("group_code") or "").strip()
+    group_code = body.get("group_code") or ""
     mode = body.get("mode") or "move"
-    if mode not in ("move", "add", "remove", "clear"):
+    if not isinstance(mode, str) or mode not in ("move", "add", "remove", "clear"):
         return jsonify({"error": "bad_mode"}), 400
+    if not isinstance(group_code, str):
+        return jsonify({"error": "bad_request"}), 400
+    group_code = group_code.strip()
 
     explicit_edge = body.get("edge")
     # 'target' is system-assigned and normally not user-selectable, but the dashboard
@@ -1785,15 +1774,17 @@ async def retag_puzzle(puzzle_id):
             elif mode == "add" and only:
                 await cog.service.tag_edge_only(puzzle, target_group, edge, guild)
             elif mode == "add":
-                await cog.service.tag_with_edge(puzzle, target_group, edge)
+                await cog.service.tag_with_edge(puzzle, target_group, edge, guild=guild)
             elif mode == "remove":
-                await cog.service.untag_from(puzzle, target_group, edge=explicit_edge)
+                await cog.service.untag_from(puzzle, target_group, edge=explicit_edge,
+                                             guild=guild)
             elif mode == "clear":
                 for gid in list(puzzle.tags):
                     g = TagGroupJsonDb.get_by_attr(id=gid)
                     if g is not None:
                         # The Feeds line is written once, after the loop.
-                        await cog.service.untag_from(puzzle, g, refresh_headers=False)
+                        await cog.service.untag_from(puzzle, g, refresh_headers=False,
+                                                     guild=guild)
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
         except SheetRefreshError as exc:
@@ -1812,9 +1803,6 @@ async def retag_puzzle(puzzle_id):
             # Every untag above skipped its own write; one now (never raises).
             await cog.service.refresh_header_links(hunt_obj, [puzzle], reload=True)
         await _audit("retag", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"], detail=group_code)
-        # Best-effort: keep the Unassigned Puzzles tab in sync.
-        if hunt_obj is not None:
-            asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
         resp: dict[str, Any] = {"ok": True}
         if warning:
             resp["sheet_warning"] = warning
@@ -1895,7 +1883,6 @@ async def convert_to_feeder(puzzle_id):
             logger.exception("web convert_to_feeder: sheet revert failed for puzzle %s", puzzle.id)
             warning = "A sheet update failed; the change is saved. Use Rebuild to retry."
 
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
         await _audit("convert_to_feeder", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         resp: dict[str, Any] = {"ok": True}
         if orphaned is not None:
@@ -1964,7 +1951,6 @@ def _convert_to_type_handler(puzzle_id, new_type, error_if_not_meta: bool | None
                 logger.exception("convert_to_%s: sheet update failed for puzzle %s", new_type.lower(), puzzle.id)
                 warning = "A sheet update failed; the change is saved. Use Rebuild to retry."
 
-            asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
             await _audit(f"convert_to_{new_type.lower()}", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             resp: dict[str, Any] = {"ok": True, "summary": summary}
             if warning:
@@ -2133,14 +2119,17 @@ async def delete_tag_group(tag_group_id):
     record are always deleted. Per-puzzle/channel failures are isolated.
     Returns failed_channels (names whose Discord channel could not be
     deleted or relocated) alongside ok:true so the caller can surface what
-    remains. Organiser-gated, audited, board pushed."""
+    remains. Body `expected_target_id` (required, int or null) is the target
+    the dialog showed; if the group's target differs under the lock the reply
+    is 409 target_changed and nothing is deleted. Organiser-gated, audited,
+    board pushed."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_for_tag_group(tag_group_id), tier="organiser")
     if err:
         return err
     assert ctx is not None and hunt_obj is not None and cog is not None
 
-    from bot.store import PuzzleJsonDb, TagGroupJsonDb
+    from bot.store import TagGroupJsonDb
 
     tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
     if tag_group is None:
@@ -2148,15 +2137,38 @@ async def delete_tag_group(tag_group_id):
 
     body = await request.get_json(silent=True) or {}
     keep_puzzles = bool(body.get("keep_puzzles", True))
+    # The target the delete dialog showed (null: none), required like
+    # make-target's: a target that changed after the dialog opened is already
+    # in the read above, so comparing against that read would let it through.
+    if "expected_target_id" not in body:
+        return jsonify({"error": "invalid_expected_target_id"}), 400
+    expected_target_id = body.get("expected_target_id")
+    if expected_target_id is not None and (
+            not isinstance(expected_target_id, int) or isinstance(expected_target_id, bool)):
+        return jsonify({"error": "invalid_expected_target_id"}), 400
 
-    member_puzzle_ids = [p.id for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)]
+    confirmed_target = expected_target_id or 0
+
+    async def _delete(fresh):
+        # Under the group's locks (members + target + group_lock), on the group
+        # re-read after the wait (G3): a make-target swap or promote that held
+        # the locks first changed the target, and deleting with the copy read
+        # above would delete the old target and orphan the new one.
+        if (fresh.target_puzzle_id or 0) != confirmed_target:
+            return "target_changed"
+        return await cog.service.delete_round(
+            guild, hunt_obj, fresh, keep_puzzles=keep_puzzles)
 
     try:
-        async with puzzles_lock(member_puzzle_ids):
-            failed_channels = await cog.service.delete_round(
-                guild, hunt_obj, tag_group, keep_puzzles=keep_puzzles)
+        failed_channels = await run_group_locked(tag_group_id, _delete, initial=tag_group)
     except (discord.RateLimited, discord.HTTPException) as exc:
         return _discord_error_response(exc)
+    if failed_channels is GROUP_MISSING:
+        return jsonify({"error": "round_not_found"}), 404
+    if failed_channels is GROUP_BUSY:
+        return jsonify({"error": "group_busy"}), 409
+    if failed_channels == "target_changed":
+        return jsonify({"error": "target_changed"}), 409
 
     await _audit("delete_round", hunt_uid=ctx["hunt"]["uid"],
                  detail=f"tag_group_id={tag_group_id} name={tag_group.name}")
@@ -2311,7 +2323,6 @@ async def change_group_type(tag_group_id):
                          tag_group_id)
         warning = "A sheet update failed; the change is saved. Use Rebuild to retry."
 
-    asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
     await _audit("change_group_type", hunt_uid=ctx["hunt"]["uid"],
                  detail=f"tag_group_id={tag_group_id} type={new_type}")
     resp: dict[str, Any] = {"ok": True, "summary": summary}
@@ -2350,7 +2361,10 @@ async def make_group_target(tag_group_id):
         return jsonify({"error": "invalid_old_target"}), 400
     raw_type = body.get("type")
     new_type = GROUP_TYPE_INPUT_ALIASES.get(raw_type, raw_type) if raw_type else None
-    check_target = "expected_target_id" in body
+    # Required (null: the modal showed no target): the dashboard always sends
+    # it, and the stale-choice guard below only works when it is present.
+    if "expected_target_id" not in body:
+        return jsonify({"error": "invalid_expected_target_id"}), 400
     expected_target_id = body.get("expected_target_id")
     if expected_target_id is not None and (
             not isinstance(expected_target_id, int) or isinstance(expected_target_id, bool)):
@@ -2372,7 +2386,7 @@ async def make_group_target(tag_group_id):
         nonlocal summary, deletion
         # The target moved on while the user was choosing (the bang twin's
         # guard): a stale choice must not swap out a puzzle they never saw.
-        if check_target and (fresh.target_puzzle_id or 0) != (expected_target_id or 0):
+        if (fresh.target_puzzle_id or 0) != (expected_target_id or 0):
             return "target_changed"
         current = PuzzleJsonDb.get_by_attr(id=puzzle_id)
         if current is None:
@@ -2406,7 +2420,6 @@ async def make_group_target(tag_group_id):
                          tag_group_id)
         warning = "A sheet update failed; the change is saved. Use Rebuild to retry."
 
-    asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
     await _audit("make_group_target", hunt_uid=ctx["hunt"]["uid"],
                  detail=f"tag_group_id={tag_group_id} puzzle_id={puzzle_id} "
                         f"old_target={old_target}")
@@ -3316,8 +3329,6 @@ async def create_puzzle(uid):
         return failed
     assert puzzle is not None  # no failure response means the puzzle was made
     await _audit("create_puzzle", puzzle_id=puzzle.id, hunt_uid=uid, detail=name)
-    # Best-effort: keep the Unassigned Puzzles tab in sync (a no-meta create adds one).
-    asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
     return jsonify({"ok": True, "puzzle_id": puzzle.id, "name": puzzle.name})
 
 
@@ -3494,6 +3505,7 @@ async def unsolve_puzzle(puzzle_id):
 
         # Capture before service.unsolve clears it, for the channel message.
         prev_solution = puzzle.solution or ""
+        was_solved = bool(puzzle.solved)
         warning = None
         try:
             await cog.service.unsolve(guild, hunt_obj, puzzle)
@@ -3504,9 +3516,10 @@ async def unsolve_puzzle(puzzle_id):
             warning = str(exc)
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
-        await cog.web_post_unsolved(guild, hunt_obj, puzzle, prev_solution)
+        await cog.service.notifier.answer_written(
+            guild, hunt_obj, puzzle, was_solved=was_solved, mode="unsolved",
+            origin="dashboard", prev_solution=prev_solution)
         await _audit("unsolve", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
-        await _refresh_parent_minimeta_pin(cog, guild, hunt_obj, puzzle)
 
         if warning:
             return jsonify({"ok": True, "sheet_warning": warning})
@@ -4357,7 +4370,6 @@ async def create_puzzle_from_region(canvas_id, region_id):
         await refresh_pins_for_puzzles(hunt_obj.id, ctx["guild_snowflake"], [puzzle.id])
     await _audit("create_puzzle_from_region", puzzle_id=puzzle.id,
                  hunt_uid=hunt_obj.uid, detail=name)
-    asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
     assert region is not None
     return jsonify(web_data.region_to_json(region)), 201
 

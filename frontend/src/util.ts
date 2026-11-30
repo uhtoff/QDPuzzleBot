@@ -37,19 +37,15 @@ export function isTextEntryTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * How many puzzles a full "delete round + all its puzzles" actually deletes.
+ * Whether a full "delete group + its puzzles" deletes *p*.
  *
- * Mirrors the backend delete predicate (puzzle_service.delete_round with
- * keep_puzzles=False): only the round's OWN target puzzle plus non-target
- * feeders tagged EXCLUSIVELY to this round are deleted. Shared feeders (also
- * tagged in another round) and puzzles that are some other round's target are
- * kept and relocated — so `group.puzzles.length` over-counts the warning.
+ * Mirrors the backend rule, full_delete_puzzles in bot/core/puzzle_service.py
+ * (used by delete_round with keep_puzzles=False): only the group's OWN target
+ * plus non-target members tagged EXCLUSIVELY to this group are deleted. Shared
+ * members (also tagged to another group) and puzzles that are some other
+ * group's target are kept and relocated.
  */
-export function fullDeletePuzzleCount(group: BoardGroup): number {
-  return group.puzzles.filter((p) => deletedByFullDelete(p, group)).length;
-}
-
-function deletedByFullDelete(p: Puzzle, group: BoardGroup): boolean {
+export function deletedByFullDelete(p: Puzzle, group: BoardGroup): boolean {
   // The round's own target puzzle is always deleted.
   if (p.id === group.target_puzzle_id) return true;
   // A puzzle that is some round's target (is_meta) is kept and relocated.

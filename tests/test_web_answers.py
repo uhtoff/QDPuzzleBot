@@ -23,9 +23,7 @@ def web():
                  "set_expected_answers", "edit_answer", "remove_answer",
                  "refresh_matching_tab_safe"):
         setattr(cog.service, name, AsyncMock())
-    cog.web_present_answer_write = AsyncMock()
-    cog.web_post_solved_embed = AsyncMock()
-    cog.web_post_solution_update_embed = AsyncMock()
+    cog.service.notifier.answer_written = AsyncMock()
 
     app = make_web_app("actions", cog=cog)
     hdb = MagicMock()
@@ -35,7 +33,6 @@ def web():
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
         patch("bot.web.actions._visible_hunt_for_puzzle", AsyncMock(return_value=(_ctx(), None))),
         patch("bot.web.actions._audit", AsyncMock()),
-        patch("bot.web.actions._refresh_parent_minimeta_pin", AsyncMock()),
         patch("bot.store.HuntJsonDb", hdb),
         patch("bot.store.PuzzleJsonDb", pdb),
     ]
@@ -57,8 +54,7 @@ async def test_solve_short_returns_409_and_writes_nothing(web):
     assert await resp.get_json() == {"error": "answers_short", "have": 1, "expected": 3}
     web.cog.service.solve.assert_awaited_once()
     assert web.cog.service.solve.await_args.kwargs["allow_short"] is False
-    web.cog.web_present_answer_write.assert_not_awaited()
-    web.cog.web_post_solved_embed.assert_not_awaited()
+    web.cog.service.notifier.answer_written.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -78,8 +74,8 @@ async def test_solve_allow_short_solves(web):
     body = await resp.get_json()
     assert body["solved"] is True and body["solution"] == "A"
     assert web.cog.service.solve.await_args.kwargs["allow_short"] is True
-    web.cog.web_present_answer_write.assert_awaited_once()
-    kw = web.cog.web_present_answer_write.await_args.kwargs
+    web.cog.service.notifier.answer_written.assert_awaited_once()
+    kw = web.cog.service.notifier.answer_written.await_args.kwargs
     assert kw["was_solved"] is False and kw["mode"] == "full"
 
 
@@ -116,7 +112,7 @@ async def test_patch_and_delete_answer_routes(web):
     assert resp.status_code == 200
     args = web.cog.service.edit_answer.await_args
     assert args.args[3] == 5 and args.args[4] == "fixed"
-    web.cog.web_present_answer_write.assert_awaited_once()
+    web.cog.service.notifier.answer_written.assert_awaited_once()
 
     # PATCH bad answer / unknown id
     web.cog.service.edit_answer.side_effect = ValueError("nope")
@@ -132,11 +128,11 @@ async def test_patch_and_delete_answer_routes(web):
     async def _remove(guild, hunt, p, answer_id):
         p.solved = False
     web.cog.service.remove_answer.side_effect = _remove
-    web.cog.web_present_answer_write.reset_mock()
+    web.cog.service.notifier.answer_written.reset_mock()
     resp = await web.client.delete("/api/puzzles/9/answers/5")
     assert resp.status_code == 200
     assert (await resp.get_json())["solved"] is False
-    kw = web.cog.web_present_answer_write.await_args.kwargs
+    kw = web.cog.service.notifier.answer_written.await_args.kwargs
     assert kw["was_solved"] is True and kw["mode"] == "removed"
 
     web.cog.service.remove_answer.side_effect = LookupError("5")
@@ -166,7 +162,7 @@ async def test_delete_that_would_reopen_returns_409_and_writes_nothing(web):
     assert await resp.get_json() == {"error": "would_reopen", "answer": "B",
                                      "have": 1, "expected": 2}
     web.cog.service.remove_answer.assert_not_awaited()
-    web.cog.web_present_answer_write.assert_not_awaited()
+    web.cog.service.notifier.answer_written.assert_not_awaited()
 
 
 @pytest.mark.parametrize("how", ["json", "query"])
@@ -230,8 +226,8 @@ async def test_hunt_puzzles_payload_carries_answers():
     )
     by_id = {p["id"]: p for p in out}
     assert by_id[1]["answers"] == [
-        {"id": 12, "answer": "FIRST", "position": 1, "no_meta": False, "placements": []},
-        {"id": 11, "answer": "SECOND", "position": 2, "no_meta": False, "placements": []},
+        {"id": 12, "answer": "FIRST", "position": 1, "feeds_nothing": False, "placements": []},
+        {"id": 11, "answer": "SECOND", "position": 2, "feeds_nothing": False, "placements": []},
     ]
     assert by_id[1]["expected_answers"] == 2
     assert by_id[1]["expected_answers_confirmed"] is True
@@ -249,47 +245,50 @@ async def _runner(**kw):
         return await data.get_hunt_puzzles(HUNT, "123"), fake
 
 
-# --- web_present_answer_write: presentation follows where the write left the puzzle
+# --- answer_written: presentation follows where the write left the puzzle
+# (was web_present_answer_write, S3: the dashboard's twin is gone).
 
-def _present_cog():
-    from bot.cogs.puzzles import Puzzles
-    cog = Puzzles.__new__(Puzzles)
-    cog.web_refresh_info = AsyncMock()
+def _present_notifier():
+    from bot.core.notifier import DiscordNotifier
+    cog = MagicMock()
+    cog._apply_solved_move = AsyncMock()
     cog._apply_unsolved_move = AsyncMock()
-    cog.web_post_solved_embed = AsyncMock()
-    return cog
+    bot = MagicMock()
+    bot.get_cog.return_value = cog
+    n = DiscordNotifier(bot)
+    n._emoji = lambda guild: ":x:"
+    n.refresh_info = AsyncMock()
+    return n, cog
 
 
 @pytest.mark.asyncio
 async def test_present_dispatches_on_solved_transition():
-    cog = _present_cog()
-    p = make_puzzle(id=9, solved=True, solution="A / B")
-    await cog.web_present_answer_write(MagicMock(), MagicMock(), p, was_solved=False, mode="add")
-    cog.web_post_solved_embed.assert_awaited_once()
-    assert cog._apply_unsolved_move.await_count == 0
-
-    cog.web_post_solved_embed.reset_mock()
+    n, cog = _present_notifier()
     channel = MagicMock(category=MagicMock())
     channel.send = AsyncMock()
     guild = MagicMock(id=99)
     guild.get_channel_or_thread.return_value = channel
+    p = make_puzzle(id=9, solved=True, solution="A / B")
+    await n.answer_written(guild, MagicMock(), p, was_solved=False, mode="add",
+                           origin="dashboard")
+    assert channel.send.call_args.kwargs["embed"].title == "PUZZLE SOLVED!"
+    assert cog._apply_unsolved_move.await_count == 0
+
+    channel.send.reset_mock()
     p = make_puzzle(id=9, solved=False, solution="A")
     p.expected_answers, p.expected_answers_confirmed = 2, True
     p.answers = [AnswerData(id=1, answer="A", position=1)]
-    with patch("bot.cogs.puzzles.GuildSettingsDb") as gs:
-        gs.get.return_value = MagicMock(discord_bot_emoji=":x:")
-        await cog.web_present_answer_write(guild, MagicMock(), p, was_solved=True, mode="removed")
-    cog.web_post_solved_embed.assert_not_awaited()
+    await n.answer_written(guild, MagicMock(), p, was_solved=True, mode="removed",
+                           origin="dashboard")
     assert channel.send.call_args.kwargs["embed"].title == "PUZZLE REOPENED"
     cog._apply_unsolved_move.assert_awaited_once()
-    cog.web_refresh_info.assert_awaited()
+    n.refresh_info.assert_awaited()
 
     # still open before and after: the mode's own embed, no channel move
     cog._apply_unsolved_move.reset_mock()
     channel.send.reset_mock()
-    with patch("bot.cogs.puzzles.GuildSettingsDb") as gs:
-        gs.get.return_value = MagicMock(discord_bot_emoji=":x:")
-        await cog.web_present_answer_write(guild, MagicMock(), p, was_solved=False, mode="answers")
+    await n.answer_written(guild, MagicMock(), p, was_solved=False, mode="answers",
+                           origin="dashboard")
     assert channel.send.call_args.kwargs["embed"].title == "ANSWER COUNT UPDATED"
     cog._apply_unsolved_move.assert_not_awaited()
 
@@ -301,7 +300,7 @@ async def test_partial_refuses_empty_solution(web):
     assert resp.status_code == 400
     assert (await resp.get_json())["error"] == "empty_solution"
     web.cog.service.add_partial.assert_not_awaited()
-    web.cog.web_present_answer_write.assert_not_awaited()
+    web.cog.service.notifier.answer_written.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -311,4 +310,4 @@ async def test_expected_route_maps_mini_refusal_to_bad_count(web):
     resp = await web.client.post("/api/puzzles/9/answers/expected", json={"count": 3})
     assert resp.status_code == 400
     assert (await resp.get_json())["error"] == "bad_count"
-    web.cog.web_present_answer_write.assert_not_awaited()
+    web.cog.service.notifier.answer_written.assert_not_awaited()

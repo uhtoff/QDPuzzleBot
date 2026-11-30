@@ -25,6 +25,7 @@ def _round(*, type, **kw):
 def _ctx():
     ctx = make_ctx()
     ctx.channel.send = AsyncMock()
+    ctx.interaction = None      # a bang invocation unless a test says otherwise
     return ctx
 
 
@@ -175,8 +176,10 @@ async def test_make_target_cmd_promotes_bare_group(args, new_type):
             in _sent(ctx))
     assert env["tag_group"] is done and env["channel_type"] == new_type
     assert env["puzzle"] is fresh_puzzle
-    cog.info.assert_awaited_once_with(ctx, update=True)
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    # Changed 2026-11-30 (S3): the pin is make_group_target's to refresh (its
+    # step 7, which the web route relies on too); the edge refreshed it again.
+    cog.info.assert_not_awaited()
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -416,9 +419,9 @@ async def test_make_target_cmd_sheet_warning_still_succeeds():
 
     assert ":white_check_mark: Lily is now the meta of Bog." in _sent(ctx)
     assert env["tag_group"] is done
-    cog.info.assert_awaited_once_with(ctx, update=True)
+    cog.info.assert_not_awaited()   # S3: the service's step 7 refreshed it, before raising
     cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -782,8 +785,8 @@ async def test_make_target_cmd_in_kept_chat_with_new_type_retypes():
     assert _sent(ctx) == [":white_check_mark: Real Meta is now the runaround of Beta."]
     # This chat's pin (the group welcome) is refreshed for the new kind.
     cog.info.assert_awaited_once_with(ctx, update=True)
-    # The re-edge may have placed answers: Unassigned is refreshed once.
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    # The re-edge may have placed answers: Meta Matching is refreshed once.
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -813,7 +816,7 @@ async def test_make_target_cmd_retype_sheet_warning_still_succeeds():
     await _run(cog, ctx, rdb, pdb, "capstone")
     assert ":white_check_mark: Real Meta is now the meta of Beta." in _sent(ctx)
     cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -837,3 +840,95 @@ async def test_retype_refuses_when_the_puzzle_now_targets_a_different_group():
         with pytest.raises(RuntimeError, match="target_changed"):
             await cog._convert_to_type_locked(_ctx(), target, "Capstone", require_target=7003)
     cog.service.convert_to_type.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_typed_targetless_group_keeps_its_type():
+    # Review 2026-11-29 G2: a Capstone left targetless by an aborted swap
+    # must not be retyped to Metapuzzle by a bare !make_target.
+    puzzle = make_puzzle(id=82, name="Lily", tags=[7001])
+    group = _round(id=7001, name="Bog", type="Capstone", target_puzzle_id=0)
+    done = _round(id=7001, name="Bog", type="Capstone", target_puzzle_id=82)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.check_group_target = MagicMock(return_value=("Capstone", None))
+    cog.service.make_group_target = AsyncMock(return_value=(done, "", None))
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {82: puzzle})
+    await _run(cog, ctx, rdb, pdb)
+    cog.service.check_group_target.assert_called_once_with(
+        group, puzzle, new_type=None, old_target="keep")
+    cog.service.make_group_target.assert_awaited_once_with(
+        ctx.guild, hunt, group, puzzle, new_type=None, old_target="keep")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("args, new_type", [((), "Capstone"), (("meta",), "Metapuzzle")])
+async def test_make_target_cmd_in_typed_targetless_chat_keeps_the_type(args, new_type):
+    # G2 (group-chat path): a Capstone left targetless by a failed swap is
+    # promoted as a Capstone, not defaulted to Metapuzzle; a type word still
+    # changes it.
+    group = _round(id=7001, name="Bog", type="Capstone", target_puzzle_id=0, group_code="BOG001")
+    cog, hunt, env = _chat_cog(group)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {})
+    await _run(cog, ctx, rdb, pdb, *args)
+    cog._promote_plain_group.assert_awaited_once_with(ctx, group, new_type)
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_refreshes_the_pin_once():
+    """S3: !make_target refreshed this channel's pin twice, once in the service
+    (make_group_target step 7) and again at the edge. The service's stays."""
+    puzzle = make_puzzle(id=50, name="Lily", tags=[7001])
+    group = _round(id=7001, name="Bog", type="Group", target_puzzle_id=0, group_code="BOG001")
+    done = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=50,
+                  group_code="BOG001")
+    cog, hunt, _env = _cog(puzzle=puzzle)
+    cog.service.notifier.refresh_info = AsyncMock()
+
+    async def fake_make(guild, h, tg, p, *, new_type=None, old_target="keep"):
+        await cog.service.notifier.refresh_info(guild, h, p)   # stands in for step 7
+        return done, "", None
+
+    cog.service.make_group_target = AsyncMock(side_effect=fake_make)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {50: puzzle})
+    await _run(cog, ctx, rdb, pdb)
+
+    assert cog.service.notifier.refresh_info.await_count + cog.info.await_count == 1
+
+
+async def test_a_slash_invocation_defers_before_answering():
+    """As a slash command the swap can take longer than Discord's 3-second
+    interaction window (sheet work, a confirm prompt), so it defers first."""
+    p = make_puzzle(id=5, name="Foo", tags=[])
+    cog, _hunt, _env = _cog(puzzle=p)
+    ctx = _ctx()
+    ctx.interaction = MagicMock()
+    order = []
+    ctx.defer = AsyncMock(side_effect=lambda *a, **k: order.append("defer"))
+    ctx.send = AsyncMock(side_effect=lambda *a, **k: order.append("send"))
+    rdb, pdb = _dbs({}, {5: p})
+    await _run(cog, ctx, rdb, pdb)
+    ctx.defer.assert_awaited_once()
+    assert order[0] == "defer" and "send" in order
+
+
+async def test_a_bang_invocation_does_not_defer():
+    p = make_puzzle(id=5, name="Foo", tags=[])
+    cog, _hunt, _env = _cog(puzzle=p)
+    ctx = _ctx()
+    ctx.defer = AsyncMock()
+    rdb, pdb = _dbs({}, {5: p})
+    await _run(cog, ctx, rdb, pdb)
+    ctx.defer.assert_not_awaited()
+
+
+def test_slash_options_have_meaningful_names_and_descriptions():
+    """The bang keeps its two positional words (either order); the slash
+    options are named for what they take, not `first` / `second`."""
+    from bot.cogs.puzzles import Puzzles
+    params = Puzzles.make_target.app_command.parameters
+    assert [p.display_name for p in params] == ["type", "group_code"]
+    assert all(p.description and p.description != "…" for p in params)
+    assert not any(p.required for p in params)

@@ -69,7 +69,8 @@ def test_feeders_rows_answers_in_position_order_and_length():
 def test_blank_assigned_to_count_equals_unassigned():
     groups, puzzles = _fx()
     rows = m.feeders_rows(groups, puzzles, _link)
-    assert sum(1 for r in rows if r[4] == "") == m.hunt_totals(groups, puzzles)[1] == 4
+    # The fixture has four unassigned feeding answers, each a blank Assigned to.
+    assert sum(1 for r in rows if r[4] == "") == 4
 
 
 def test_metas_rows():
@@ -92,7 +93,7 @@ def test_assigned_to_text_excluded_vs_plain_unassigned():
     name_of = {g.id: g.name for g in groups}
     p = _pid(puzzles, "P8")
     assert m.assigned_to_text(p, p.answers[0], name_of, target_of) == "Feeds nothing"
-    p.answers[0].no_meta = False
+    p.answers[0].feeds_nothing = False
     assert m.assigned_to_text(p, p.answers[0], name_of, target_of) == ""
 
 

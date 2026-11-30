@@ -114,6 +114,9 @@ async def me():
         return jsonify({"authenticated": False}), 401
     google_enabled = bool(config.web_google_oauth_enabled)
     google_account = None
+    # Unlinked, but a Drive revoke from the last unlink failed: the modal offers
+    # to unlink again, which retries it.
+    google_revoke_pending = False
     if google_enabled:
         from . import data as web_data
         try:
@@ -126,11 +129,17 @@ async def me():
                 "email": link["google_email"],
                 "linked_at": link["linked_at"],
             }
+        else:
+            try:
+                google_revoke_pending = await web_data.has_active_drive_shares(int(user["id"]))
+            except Exception:
+                logger.warning("Could not read Drive shares for user %s", user["id"], exc_info=True)
     payload = {
         **user,
         "avatar_url": discord_avatar_url(user["id"], user.get("avatar")),
         "google_linking_enabled": google_enabled,
         "google_account": google_account,
+        "google_revoke_pending": google_revoke_pending,
     }
     return jsonify({"authenticated": True, "user": payload})
 

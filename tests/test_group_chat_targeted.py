@@ -187,9 +187,7 @@ async def test_group_welcome_names_target(gtype, kind):
         await Puzzles.send_initial_group_channel_messages(
             cog, None, channel, tag_group=group, hunt=make_hunt(), guild_data=guild_data)
     embed = channel.send.await_args.kwargs["embed"]
-    overview = next(f for f in embed.fields if f.name == "Overview")
-    assert overview.value == (
-        f"This channel is for general discussion of the round. Its {kind} is <#400>.")
+    assert embed.description == f"General chat for {group.name}. Its {kind} is <#400>."
 
 
 @pytest.mark.asyncio
@@ -206,8 +204,7 @@ async def test_group_welcome_targetless_unchanged():
             guild_data=MagicMock(website_url="https://x"))
     pdb.get_by_attr.assert_not_called()
     embed = channel.send.await_args.kwargs["embed"]
-    overview = next(f for f in embed.fields if f.name == "Overview")
-    assert overview.value == "This channel is for general discussion of the round."
+    assert embed.description == "General chat for Alpha."
 
 
 # ------------------------------------------------------------ welcome: empty mention
@@ -225,8 +222,7 @@ async def test_group_welcome_empty_target_mention_keeps_plain_text():
             cog, None, channel, tag_group=group, hunt=make_hunt(),
             guild_data=MagicMock(website_url="https://x"))
     embed = channel.send.await_args.kwargs["embed"]
-    overview = next(f for f in embed.fields if f.name == "Overview")
-    assert overview.value == "This channel is for general discussion of the round."
+    assert embed.description == f"General chat for {group.name}."
 
 
 # ------------------------------------------------------------ deletes: stale target channel

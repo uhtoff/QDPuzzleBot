@@ -20,6 +20,7 @@ def _setup(*answers, is_target=False):
     cog.get_channel_type = lambda ctx: "Puzzle"
     cog.get_guild = lambda ctx: "GUILD"
     cog.resolve_target_group = AsyncMock(return_value=group)
+    cog._hunt_groups = lambda ctx: []     # no group answers to "CODE answer"
     cog.service.place_answer = AsyncMock()
     cog.service.unplace_answer = AsyncMock()
     cog.service.set_feeds_nothing = AsyncMock()
@@ -29,7 +30,9 @@ def _setup(*answers, is_target=False):
     cog.service.refresh_matching_tab_safe = AsyncMock()
     cog.service._eligible = lambda puzzle: []
     cog._warn_stale_sheets = AsyncMock()
-    return cog, p, group, make_ctx()
+    ctx = make_ctx()
+    ctx.interaction = None      # a bang invocation unless a test says otherwise
+    return cog, p, group, ctx
 
 
 def _last(ctx):
@@ -46,7 +49,7 @@ async def _run(coro):
 async def test_bare_feeds_unchanged():
     cog, p, g, ctx = _setup("GREY WHALE")
     await _run(cog.feeds.callback(cog, ctx, "CODE"))
-    cog.service.tag_with_edge.assert_awaited_once_with(p, g, "feeds")
+    cog.service.tag_with_edge.assert_awaited_once_with(p, g, "feeds", guild="GUILD")
     cog.service.place_answer.assert_not_awaited()
     assert _last(ctx) == ":white_check_mark: This puzzle now feeds Animals. Meta sheets are being updated."
 
@@ -57,7 +60,7 @@ async def test_feeds_answer():
     await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
     cog.service.place_answer.assert_awaited_once_with(p, g, 11, only=False, guild="GUILD")
     cog.service.tag_with_edge.assert_not_awaited()
-    cog.service.refresh_matching_tab_safe.assert_awaited_once()
+    cog.service.refresh_matching_tab_safe.assert_not_awaited()   # the seam's job (S1)
     assert _last(ctx) == (":white_check_mark: `GREY WHALE` now feeds Animals. "
                           "Meta sheets are being updated.")
 
@@ -82,7 +85,7 @@ async def test_feeds_only_answer_never_moves_channel():
     await _run(cog.feeds_only.callback(cog, ctx, "CODE", answer="GREY WHALE"))
     cog.service.place_answer.assert_awaited_once_with(p, g, 10, only=True, guild="GUILD")
     cog.service.tag_edge_only.assert_not_awaited()
-    cog.service.refresh_matching_tab_safe.assert_awaited_once()
+    cog.service.refresh_matching_tab_safe.assert_not_awaited()   # the seam's job (S1)
     assert _last(ctx) == (":white_check_mark: `GREY WHALE` now feeds only Animals. "
                           "Meta sheets are being updated.")
 
@@ -91,10 +94,30 @@ async def test_feeds_only_answer_never_moves_channel():
 async def test_remove_from_answer():
     cog, p, g, ctx = _setup("GREY WHALE")
     await _run(cog.remove_from.callback(cog, ctx, "CODE", answer="GREY WHALE"))
-    cog.service.unplace_answer.assert_awaited_once_with(p, g, 10)
+    cog.service.unplace_answer.assert_awaited_once_with(p, g, 10, guild="GUILD")
     cog.service.untag_from.assert_not_awaited()
-    cog.service.refresh_matching_tab_safe.assert_awaited_once()
+    cog.service.refresh_matching_tab_safe.assert_not_awaited()   # the seam's job (S1)
     assert _last(ctx) == ":white_check_mark: `GREY WHALE` no longer feeds Animals."
+
+
+@pytest.mark.asyncio
+async def test_bare_remove_from_untags_a_tagged_puzzle():
+    cog, p, g, ctx = _setup("GREY WHALE")
+    g.id = 5
+    p.tags = [7, 5]
+    await _run(cog.remove_from.callback(cog, ctx, "CODE"))
+    cog.service.untag_from.assert_awaited_once_with(p, g, guild="GUILD")
+    assert _last(ctx) == ":white_check_mark: This puzzle has been removed from Animals."
+
+
+@pytest.mark.asyncio
+async def test_bare_remove_from_says_when_the_puzzle_is_not_in_the_group():
+    cog, p, g, ctx = _setup("GREY WHALE")
+    g.id = 5
+    p.tags = [7]
+    await _run(cog.remove_from.callback(cog, ctx, "CODE"))
+    cog.service.untag_from.assert_not_awaited()
+    assert _last(ctx) == ":x: This puzzle isn't in Animals."
 
 
 @pytest.mark.asyncio
@@ -167,7 +190,7 @@ async def test_feeds_nothing_forms():
     cog.service.set_feeds_nothing.assert_awaited_with(p, None, True, guild="GUILD")
     assert _last(ctx) == (":white_check_mark: This puzzle feeds nothing, so it and its "
                           "answers are out of the Meta Matching tab's unassigned list.")
-    assert cog.service.refresh_matching_tab_safe.await_count == 2
+    cog.service.refresh_matching_tab_safe.assert_not_awaited()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -179,7 +202,7 @@ async def test_feeds_something_forms():
     await _run(cog.feeds_something.callback(cog, ctx))
     cog.service.set_feeds_nothing.assert_awaited_with(p, None, False, guild="GUILD")
     assert _last(ctx) == ":white_check_mark: This puzzle is back in the Meta Matching tab's unassigned list."
-    assert cog.service.refresh_matching_tab_safe.await_count == 2
+    cog.service.refresh_matching_tab_safe.assert_not_awaited()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -211,7 +234,8 @@ def _mc(need, confirmed=True, assigned=3, pending=0, expected=3):
 
 
 def _meta(cog, group, counts):
-    group.type = "Metapuzzle"
+    # The warning follows the derived kind (S2), not group.type.
+    cog.service.group_meta_kind = MagicMock(return_value="meta")
     cog.service.feeding_counts = MagicMock(side_effect=counts)
 
 
@@ -261,6 +285,7 @@ async def test_guess_has_no_overfill_line():
 async def test_non_metapuzzle_group_skips_counts():
     cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
     g.type = "Round"
+    cog.service.group_meta_kind = MagicMock(return_value="capstone")
     cog.service.feeding_counts = MagicMock()
     await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
     cog.service.feeding_counts.assert_not_called()
@@ -284,3 +309,205 @@ async def test_overfill_before_is_taken_before_the_mutation():
     cog.service.feeding_counts.side_effect = [_mc(0), _mc(-1, assigned=3, pending=1)]
     await _run(cog.feeds.callback(cog, ctx, "CODE"))
     cog.service.tag_with_edge.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_meta_that_cannot_overfill_reads_its_counts_once():
+    """An unconfirmed (or unknown) count can never warn, and a tag doesn't
+    change it, so !feeds on such a meta reads the whole hunt only once."""
+    for before in (_mc(0, confirmed=False), _mc(None, confirmed=False, expected=None)):
+        cog, p, g, ctx = _setup("KIWI")
+        _meta(cog, g, [before, _mc(-1, assigned=4)])
+        await _run(cog.feeds.callback(cog, ctx, "CODE"))
+        assert cog.service.feeding_counts.call_count == 1
+        assert "⚠" not in _last(ctx)
+
+
+@pytest.mark.asyncio
+async def test_feeding_counts_are_read_off_the_event_loop():
+    import threading
+    cog, p, g, ctx = _setup("KIWI")
+    threads = []
+    counts = iter([_mc(0), _mc(-1, assigned=3, pending=1)])
+
+    def read(*_a):
+        threads.append(threading.current_thread())
+        return next(counts)
+    cog.service.group_meta_kind = MagicMock(return_value="meta")
+    cog.service.feeding_counts = MagicMock(side_effect=read)
+    await _run(cog.feeds.callback(cog, ctx, "CODE"))
+    assert len(threads) == 2
+    assert all(t is not threading.main_thread() for t in threads)
+    assert _last(ctx).split("\n")[-1] == "⚠ Animals now has 4 of an expected 3."
+
+
+# ------ A5 (review 2026-11-29): the whole argument is tried as a group reference first
+
+def _named_groups(*names):
+    from bot.store.tag_group_data import TagGroupData
+    return [TagGroupData(id=50 + i, name=n, group_code=f"GRP{i:03d}", target_puzzle_id=90 + i)
+            for i, n in enumerate(names)]
+
+
+def _setup_real_resolver(groups, *answers):
+    cog, p, _g, ctx = _setup(*answers)
+    del cog.resolve_target_group          # use the real resolver
+    del cog._hunt_groups
+    patcher = patch("bot.cogs.puzzles.TagGroupJsonDb")
+    db = patcher.start()
+    db.get_all.return_value = groups
+    return cog, p, ctx, patcher
+
+
+@pytest.mark.asyncio
+async def test_remove_from_a_group_named_like_code_plus_answer_removes_the_puzzle():
+    """`!remove_from Act 2` with a group named "Act 2" and a two-answer puzzle
+    removes the puzzle from "Act 2" (it used to unplace answer 2)."""
+    groups = _named_groups("Prologue", "Act 2")    # "Act" alone resolves to it too
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "GREY WHALE")
+    p.tags = [groups[1].id]     # in the group, so there is a tag to remove
+    try:
+        await _run(cog.remove_from.callback(cog, ctx, "Act", answer="2"))
+    finally:
+        patcher.stop()
+    cog.service.untag_from.assert_awaited_once_with(p, groups[1], guild="GUILD")
+    cog.service.unplace_answer.assert_not_awaited()
+    assert _last(ctx) == ":white_check_mark: This puzzle has been removed from Act 2."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cmd,service", [("feeds", "tag_with_edge"),
+                                         ("feeds_only", "tag_edge_only")])
+async def test_feeds_an_unquoted_two_word_group_name(cmd, service):
+    """`!feeds Ocarina Temple` (unquoted) tags the puzzle to "Ocarina Temple",
+    even though "Ocarina" alone also resolves to it."""
+    groups = _named_groups("Forest Temple", "Ocarina Temple")
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI")
+    try:
+        await _run(getattr(cog, cmd).callback(cog, ctx, "Ocarina", answer="Temple"))
+    finally:
+        patcher.stop()
+    getattr(cog.service, service).assert_awaited_once()
+    assert getattr(cog.service, service).await_args.args[:3] == (p, groups[1], "feeds")
+    cog.service.place_answer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_code_then_answer_still_splits_off_the_answer():
+    """No group answers to the whole string: the first word is the group and
+    the rest the answer, as before -- here "GRP001 2", which the loose
+    substring match would find in "Act 2 GRP001 51" were ids counted."""
+    groups = _named_groups("Act 1", "Act 2")
+    groups[1].id = 251                    # haystack "act 2 grp001 251" contains "grp001 2"
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "GREY WHALE")
+    try:
+        await _run(cog.remove_from.callback(cog, ctx, "GRP001", answer="2"))
+    finally:
+        patcher.stop()
+    cog.service.unplace_answer.assert_awaited_once_with(p, groups[1], 11, guild="GUILD")
+    cog.service.untag_from.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_feeds_an_unquoted_two_word_group_name_then_an_answer():
+    """`!feeds Ocarina Temple GREY WHALE` (unquoted) places GREY WHALE on
+    "Ocarina Temple"; it used to look for a group "Ocarina"."""
+    groups = _named_groups("Forest Temple", "Ocarina Temple")
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "GREY WHALE")
+    try:
+        await _run(cog.feeds.callback(cog, ctx, "Ocarina", answer="Temple GREY WHALE"))
+    finally:
+        patcher.stop()
+    cog.service.place_answer.assert_awaited_once_with(p, groups[1], 11, only=False,
+                                                      guild="GUILD")
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_split_names_both_groups_and_says_to_quote():
+    """`!add_to_meta Act 2` with groups "Act" and "Act 2" could be either:
+    nothing is tagged, and the reply lists both and shows the quoted form
+    under the command name the user typed."""
+    groups = _named_groups("Act", "Act 2")
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "GREY WHALE")
+    ctx.invoked_with = "add_to_meta"
+    try:
+        await _run(cog.feeds.callback(cog, ctx, "Act", answer="2"))
+    finally:
+        patcher.stop()
+    cog.service.tag_with_edge.assert_not_awaited()
+    cog.service.place_answer.assert_not_awaited()
+    assert _last(ctx) == (
+        ":grey_question: That could mean more than one group:\n"
+        "• Act (`GRP000`)\n"
+        "• Act 2 (`GRP001`)\n"
+        'Put the group name in quotes, e.g. `!add_to_meta "<name>" <answer>`.')
+
+
+@pytest.mark.asyncio
+async def test_one_word_inside_two_names_gets_the_be_more_specific_reply():
+    """`!feeds Red` with "Red Meta" and "Red Herring": no split point is in
+    doubt, so quoting would not help -- resolve_target_group's reply."""
+    groups = _named_groups("Red Meta", "Red Herring")
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI")
+    ctx.invoked_with = "feeds"
+    try:
+        await _run(cog.feeds.callback(cog, ctx, "Red"))
+    finally:
+        patcher.stop()
+    cog.service.tag_with_edge.assert_not_awaited()
+    assert _last(ctx) == (
+        ":grey_question: `Red` matches several groups — be more specific:\n"
+        "• Red Meta (`GRP000`)\n"
+        "• Red Herring (`GRP001`)")
+
+
+@pytest.mark.asyncio
+async def test_slash_fields_are_taken_as_given():
+    """/feeds meta_code:Ocarina answer:Temple -- the fields are already
+    separate, so "Ocarina" is the group and "Temple" the answer to place."""
+    groups = _named_groups("Forest Temple", "Ocarina Temple")
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "TEMPLE")
+    ctx.interaction = MagicMock()
+    try:
+        await _run(cog.feeds.callback(cog, ctx, "Ocarina", answer="Temple"))
+    finally:
+        patcher.stop()
+    cog.service.place_answer.assert_awaited_once_with(p, groups[1], 11, only=False,
+                                                      guild="GUILD")
+    cog.service.tag_with_edge.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_quoted_group_then_answer_splits():
+    groups = _named_groups("Forest Temple", "Ocarina Temple")
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "GREY WHALE")
+    try:
+        await _run(cog.feeds.callback(cog, ctx, "Ocarina Temple", answer="grey whale"))
+    finally:
+        patcher.stop()
+    cog.service.place_answer.assert_awaited_once_with(p, groups[1], 11, only=False,
+                                                      guild="GUILD")
+
+
+@pytest.mark.asyncio
+async def test_overfill_follows_derived_kind_not_stored_type():
+    """S2: a Capstone-typed group the board calls a meta still warns."""
+    cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
+    g.type = "Capstone"
+    cog.service.group_meta_kind = MagicMock(return_value="meta")
+    cog.service.feeding_counts = MagicMock(side_effect=[_mc(0), _mc(-1, assigned=4)])
+    await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
+    cog.service.group_meta_kind.assert_called_with(g)
+    assert _last(ctx).split("\n")[-1] == "⚠ Animals now has 4 of an expected 3."
+
+
+@pytest.mark.asyncio
+async def test_metapuzzle_typed_metameta_skips_counts():
+    """S2: a Metapuzzle-typed group the board calls a metameta takes no count."""
+    cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
+    g.type = "Metapuzzle"
+    cog.service.group_meta_kind = MagicMock(return_value="metameta")
+    cog.service.feeding_counts = MagicMock()
+    await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
+    cog.service.feeding_counts.assert_not_called()
+    assert "⚠" not in _last(ctx)

@@ -97,3 +97,20 @@ def test_empty_capstone_falls_back_to_type():
 def test_empty_meta_falls_back_to_meta():
     meta = _target(1, group_id=1, group_type="Metapuzzle")
     assert _kind([meta], 1) == "meta"
+
+
+def test_self_feeding_target_alone_is_meta():
+    # M6 (mirrors frontend metaKind): the target's own self-feed edge is not a
+    # feeder edge, so a lone self-feed is a meta, not a metameta.
+    meta = _target(1, group_id=1)
+    meta["rounds"][0]["edges"] = ["feeds"]
+    assert _kind([meta], 1) == "meta"
+
+
+def test_mixed_feeders_with_a_submeta_is_meta():
+    # S2: ALL feeds members must be metas; one ordinary feeder keeps it a meta.
+    meta = _target(1, group_id=1)
+    sub = _target(2, group_id=2)
+    sub["rounds"].append({"id": 1, "is_target_of": False, "edges": ["feeds"], "group_type": "Metapuzzle"})
+    feeder = _feeder(3, group_id=1, edge_type="feeds")
+    assert _kind([meta, sub, feeder], 1) == "meta"

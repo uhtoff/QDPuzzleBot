@@ -42,23 +42,28 @@ export function panelPuzzles(board: BoardGroup[]): Puzzle[] {
   return out;
 }
 
+/** Feeds the group as a member: the group's own (self-feeding) target is not one. */
+const feedsAsMember = (p: Puzzle, groupId: number) =>
+  p.rounds.some((r) => r.id === groupId && !r.is_target_of && r.edges.includes("feeds"));
+
 function isMetameta(g: BoardGroup, puzzles: Puzzle[]): boolean {
-  const members = puzzles.filter((p) => feedsRound(p, g.tag_group_id));
+  const members = puzzles.filter((p) => feedsAsMember(p, g.tag_group_id));
   return members.length > 0 && members.every(isTarget);
 }
 
 export type MetaKind = "meta" | "metameta" | "capstone" | "runaround";
 
 /** What the board calls this group's target — mirrors bot/core/matching.py
- *  meta_kind (and derive_meta_kind in bot/web/data.py): Runaround by stored
- *  type; then from the tags: every feeds member a meta → metameta; any feeds
+ *  classify_meta, the one Python rule (board badge, Metas table, !feeders,
+ *  Discord glyphs): Runaround by stored type; then from the members other than
+ *  the group's own target: every feeds member a target → metameta; any feeds
  *  member → meta; only informs members → capstone; no members → the stored
  *  type (Capstone → capstone, else meta). null for a group with no target. */
 export function metaKind(g: BoardGroup, puzzles: Puzzle[]): MetaKind | null {
   if (g.bucket != null || g.tag_group_id <= 0 || (g.target_puzzle_id ?? 0) <= 0) return null;
   if (g.group_type === "Runaround") return "runaround";
   if (isMetameta(g, puzzles)) return "metameta";
-  if (puzzles.some((p) => feedsRound(p, g.tag_group_id))) return "meta";
+  if (puzzles.some((p) => feedsAsMember(p, g.tag_group_id))) return "meta";
   const informs = puzzles.some((p) =>
     p.rounds.some((r) => r.id === g.tag_group_id && !r.is_target_of && r.edges.includes("informs")));
   if (informs) return "capstone";
@@ -174,10 +179,11 @@ function unplaceAll(p: Puzzle, groupId: number) {
 }
 
 /** untag_from(edge="feeds") on every feeds round except `keep` (tag_edge_only's sweep, and the
- *  puzzle form of set_feeds_nothing): unplace_all, drop the feeds edge, and the round once it
- *  has no edge left. */
-function dropFeeds(p: Puzzle, keep?: number) {
-  const dropped = p.rounds.filter((r) => r.id !== keep && r.edges.includes("feeds"));
+ *  puzzle form of set_feeds_nothing), or on round `only`: unplace_all, drop the feeds edge, and
+ *  the round once it has no edge left. */
+function dropFeeds(p: Puzzle, keep?: number, only?: number) {
+  const dropped = p.rounds.filter(
+    (r) => r.id !== keep && (only === undefined || r.id === only) && r.edges.includes("feeds"));
   for (const r of dropped) unplaceAll(p, r.id);
   p.rounds = p.rounds
     .map((r) => (dropped.includes(r) ? { ...r, edges: r.edges.filter((e) => e !== "feeds") } : r))
@@ -185,12 +191,12 @@ function dropFeeds(p: Puzzle, keep?: number) {
 }
 
 /** tag_with_edge(..., "feeds"): for a group with a target, place_all(only=False) and
- *  set_puzzle_no_meta(False) (clears every answer's no_meta too). */
+ *  set_puzzle_feeds_nothing(False) (clears every answer's feeds_nothing too). */
 function placeAll(p: Puzzle, board: BoardGroup[], groupId: number) {
   if (!hasTarget(board, groupId)) return;
   for (const a of p.answers) if (!a.placements.includes(groupId)) a.placements = [...a.placements, groupId];
-  p.no_meta = false;
-  for (const a of p.answers) a.no_meta = false;
+  p.feeds_nothing = false;
+  for (const a of p.answers) a.feeds_nothing = false;
 }
 
 /** Server data with the pending operations applied on top. Pure: inputs are not mutated.
@@ -208,8 +214,8 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
         if (!a) break;
         if (op.mode === "only") a.placements = [op.groupId];
         else if (!a.placements.includes(op.groupId)) a.placements = [...a.placements, op.groupId];
-        a.no_meta = false;
-        p.no_meta = false;
+        a.feeds_nothing = false;
+        p.feeds_nothing = false;
         ensureFeeds(p, board, op.groupId);
         break;
       }
@@ -217,21 +223,21 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
         const a = answer(op.answerId);
         if (!a) break;
         a.placements = [];
-        a.no_meta = false;
+        a.feeds_nothing = false;
         break;
       }
       case "feedsNothing": {
         if (op.answerId != null) {
           const a = answer(op.answerId);
           if (!a) break;
-          a.no_meta = op.on;
+          a.feeds_nothing = op.on;
           if (op.on) a.placements = [];
         } else {
           // set_feeds_nothing, puzzle form: on drops every feeds tag first.
           if (op.on) dropFeeds(p);
-          p.no_meta = op.on;
+          p.feeds_nothing = op.on;
           for (const a of p.answers) {
-            a.no_meta = op.on;
+            a.feeds_nothing = op.on;
             if (op.on) a.placements = [];
           }
         }
@@ -239,9 +245,10 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
       }
       case "retag": {
         if (op.mode === "remove") {
-          // untag_from(edge=None): unplace_all when it carried feeds, then the tag goes.
-          unplaceAll(p, op.groupId);
-          p.rounds = p.rounds.filter((r) => r.id !== op.groupId);
+          // untag_from(edge="feeds") -- the panel only ever removes feeds (retagParams):
+          // unplace_all and drop that edge; an informs edge (and so the tag) stays.
+          // No feeds edge there: a no-op, as the server's guard makes it.
+          dropFeeds(p, undefined, op.groupId);
         } else {
           // move = tag_edge_only (sweep the other feeds groups, then tag); add = tag_with_edge.
           if (op.mode === "move") dropFeeds(p, op.groupId);
@@ -253,6 +260,18 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
     }
   }
   return out;
+}
+
+/** The retag request a panel op sends. The panel deals only in feeds: an add tags with feeds
+ *  and a remove takes ONLY the feeds edge (without one the server deletes the whole tag,
+ *  informs included). A move keeps the group's default edge (tag_edge_only). */
+export function retagParams(op: Extract<PendingOp, { kind: "retag" }>): {
+  puzzleId: number; metaCode: string; mode: "add" | "move" | "remove"; edge?: "feeds";
+} {
+  return {
+    puzzleId: op.puzzleId, metaCode: op.groupCode, mode: op.mode,
+    ...(op.mode === "move" ? {} : { edge: "feeds" as const }),
+  };
 }
 
 // ---- rows ----
@@ -293,7 +312,7 @@ function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
   }
   if (p.expected_answers === 0) return [];
   const metaIds = metaFeedIds(p, targeted);
-  const state = p.no_meta ? "excluded" : metaIds.length > 0 ? "assigned" : "unassigned";
+  const state = p.feeds_nothing ? "excluded" : metaIds.length > 0 ? "assigned" : "unassigned";
   return [{
     key: `p:${p.id}`, puzzleId: p.id, answerId: null, puzzleName: p.name, answer: null, length: null,
     state, metaIds, solved: p.solved,
@@ -403,9 +422,12 @@ export function inverseOps(row: MatchRow, before: Puzzle[], after: Puzzle[], boa
       }
       return ops;
     }
+    // Only the feeds tags the tap added (before vs after), as the answer branch does: a
+    // feeds tag to a targetless group left the row unassigned and was there all along.
     const p = after.find((x) => x.id === puzzleId);
+    const pb = before.find((x) => x.id === puzzleId);
     const ops = (p?.rounds ?? [])
-      .filter((r) => r.group_code != null && r.edges.includes("feeds"))
+      .filter((r) => r.group_code != null && r.edges.includes("feeds") && !(pb && feedsRound(pb, r.id)))
       .map((r): PendingOp => ({ kind: "retag", puzzleId, groupId: r.id, groupCode: r.group_code as string, mode: "remove" }));
     return ops.length > 0 ? ops : null;
   }

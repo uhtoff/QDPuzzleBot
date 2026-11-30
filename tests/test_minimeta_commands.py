@@ -1,5 +1,5 @@
 """Tests for M8 minimeta bang commands."""
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 import discord
 import pytest
 
@@ -397,7 +397,7 @@ class TestMoveToSolvedThread:
         assert "position" not in ctx.channel.edit.call_args.kwargs
 
 
-class TestWebPostSolvedEmbedThread:
+class TestDashboardSolvedEmbedThread:
     """Dashboard solve of a mini must post the SOLVED embed in its thread
     (resolved via get_channel_or_thread) and never try to reposition it."""
 
@@ -410,12 +410,17 @@ class TestWebPostSolvedEmbedThread:
         guild = MagicMock()
         guild.get_channel_or_thread = MagicMock(return_value=thread)
 
-        cog = Puzzles.__new__(Puzzles)
-        cog.web_refresh_info = AsyncMock()
+        # S3: was web_post_solved_embed; the dashboard presents through
+        # Notifier.answer_written now.
+        from bot.core.notifier import DiscordNotifier
+        cog = MagicMock()
+        cog._apply_solved_move = AsyncMock()
+        n = DiscordNotifier(MagicMock(**{"get_cog.return_value": cog}))
+        n._emoji = lambda guild: ""
+        n.refresh_info = AsyncMock()
 
-        with patch("bot.cogs.puzzles.GuildSettingsDb") as gsdb:
-            gsdb.get.return_value = MagicMock(discord_bot_emoji="")
-            await cog.web_post_solved_embed(guild, MagicMock(), puzzle)
+        await n.answer_written(guild, MagicMock(), puzzle, was_solved=False, mode="full",
+                               origin="dashboard")
 
         # Thread resolved via get_channel_or_thread, embed posted into it.
         guild.get_channel_or_thread.assert_called_once_with(9001)
@@ -423,6 +428,7 @@ class TestWebPostSolvedEmbedThread:
         # Never repositions a thread (Thread.edit has no position=).
         for call in thread.edit.await_args_list:
             assert "position" not in call.kwargs
+        cog._apply_solved_move.assert_not_awaited()
 
 
 class TestDeleteMiniCommand:

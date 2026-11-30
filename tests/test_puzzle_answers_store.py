@@ -150,7 +150,7 @@ def test_hydrate_ignores_placement_for_answer_inserted_between_selects():
     puzzle = MagicMock(id=7)
     db._fetch_all = MagicMock(side_effect=[
         [{"id": 1, "puzzle_id": 7, "answer": "A", "position": 1,
-          "no_meta": 0, "created_by": None, "created_at": None}],
+          "feeds_nothing": 0, "created_by": None, "created_at": None}],
         [{"answer_id": 1, "tag_group_id": 5}, {"answer_id": 99, "tag_group_id": 6}],
     ])
     db._hydrate_answers([puzzle])

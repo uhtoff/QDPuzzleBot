@@ -30,6 +30,20 @@ class AnswerCountShort(Exception):
         self.expected = expected
 
 
+# The widest answer the store holds: puzzle_answers.answer is VARCHAR(250)
+# (migrations/064_puzzle_answers.sql). The one place the limit lives.
+MAX_ANSWER_LENGTH = 250
+
+
+class AnswerTooLong(ValueError):
+    """An answer longer than MAX_ANSWER_LENGTH, refused before any change."""
+
+    def __init__(self, length: int) -> None:
+        super().__init__(f"That answer is {length} characters; an answer can be at most "
+                         f"{MAX_ANSWER_LENGTH} characters.")
+        self.length = length
+
+
 def ordinal(n: int) -> str:
     """English ordinal: 1st 2nd 3rd 4th ... 11th 12th 13th ... 21st 22nd ..."""
     if n % 100 in (11, 12, 13):
@@ -60,8 +74,13 @@ def parse_expected(text: str) -> tuple[int, bool]:
 
 
 def normalize_answer(text: Optional[str]) -> str:
-    """One typed answer: stripped and upper-cased, never split ('' for empty)."""
-    return (text or "").strip().upper()
+    """One typed answer: stripped and upper-cased, never split ('' for empty).
+    AnswerTooLong past MAX_ANSWER_LENGTH: every writer normalises its text
+    before it changes anything, so this is the length guard for all of them."""
+    answer = (text or "").strip().upper()
+    if len(answer) > MAX_ANSWER_LENGTH:
+        raise AnswerTooLong(len(answer))
+    return answer
 
 
 # Stored solutions known to be ONE answer containing '/', by the HEX of their
@@ -221,10 +240,11 @@ def _finish(puzzle: PuzzleData, was_solved: bool) -> None:
 
 def record_solve(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> Optional[str]:
     """Returns the answer appended (one entry, one answer), or None."""
+    typed = normalize_answer(text)  # AnswerTooLong before any change
     was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
     added = None
-    if normalize_answer(text) == COMPLETE_MARK and not rows:
+    if typed == COMPLETE_MARK and not rows:
         puzzle.expected_answers = 0
     else:
         added = _append(rows, text, by)
@@ -237,6 +257,7 @@ def record_solve(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> 
 
 def record_partial(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> Optional[str]:
     """Returns the answer appended, or None."""
+    normalize_answer(text)  # AnswerTooLong before any change
     was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
     added = _append(rows, text, by)
@@ -255,6 +276,7 @@ def record_partial(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -
 
 def record_add(puzzle: PuzzleData, text: str, *, by: Optional[str] = None) -> Optional[str]:
     """Returns the answer appended, or None."""
+    normalize_answer(text)  # AnswerTooLong before any change
     was_solved = puzzle.solved
     rows = ensure_loaded(puzzle)
     added = _append(rows, text, by)
