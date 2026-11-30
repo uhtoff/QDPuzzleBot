@@ -174,10 +174,11 @@ function unplaceAll(p: Puzzle, groupId: number) {
 }
 
 /** untag_from(edge="feeds") on every feeds round except `keep` (tag_edge_only's sweep, and the
- *  puzzle form of set_feeds_nothing): unplace_all, drop the feeds edge, and the round once it
- *  has no edge left. */
-function dropFeeds(p: Puzzle, keep?: number) {
-  const dropped = p.rounds.filter((r) => r.id !== keep && r.edges.includes("feeds"));
+ *  puzzle form of set_feeds_nothing), or on round `only`: unplace_all, drop the feeds edge, and
+ *  the round once it has no edge left. */
+function dropFeeds(p: Puzzle, keep?: number, only?: number) {
+  const dropped = p.rounds.filter(
+    (r) => r.id !== keep && (only === undefined || r.id === only) && r.edges.includes("feeds"));
   for (const r of dropped) unplaceAll(p, r.id);
   p.rounds = p.rounds
     .map((r) => (dropped.includes(r) ? { ...r, edges: r.edges.filter((e) => e !== "feeds") } : r))
@@ -239,9 +240,10 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
       }
       case "retag": {
         if (op.mode === "remove") {
-          // untag_from(edge=None): unplace_all when it carried feeds, then the tag goes.
-          unplaceAll(p, op.groupId);
-          p.rounds = p.rounds.filter((r) => r.id !== op.groupId);
+          // untag_from(edge="feeds") -- the panel only ever removes feeds (retagParams):
+          // unplace_all and drop that edge; an informs edge (and so the tag) stays.
+          // No feeds edge there: a no-op, as the server's guard makes it.
+          dropFeeds(p, undefined, op.groupId);
         } else {
           // move = tag_edge_only (sweep the other feeds groups, then tag); add = tag_with_edge.
           if (op.mode === "move") dropFeeds(p, op.groupId);
@@ -253,6 +255,18 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
     }
   }
   return out;
+}
+
+/** The retag request a panel op sends. The panel deals only in feeds: an add tags with feeds
+ *  and a remove takes ONLY the feeds edge (without one the server deletes the whole tag,
+ *  informs included). A move keeps the group's default edge (tag_edge_only). */
+export function retagParams(op: Extract<PendingOp, { kind: "retag" }>): {
+  puzzleId: number; metaCode: string; mode: "add" | "move" | "remove"; edge?: "feeds";
+} {
+  return {
+    puzzleId: op.puzzleId, metaCode: op.groupCode, mode: op.mode,
+    ...(op.mode === "move" ? {} : { edge: "feeds" as const }),
+  };
 }
 
 // ---- rows ----
@@ -403,9 +417,12 @@ export function inverseOps(row: MatchRow, before: Puzzle[], after: Puzzle[], boa
       }
       return ops;
     }
+    // Only the feeds tags the tap added (before vs after), as the answer branch does: a
+    // feeds tag to a targetless group left the row unassigned and was there all along.
     const p = after.find((x) => x.id === puzzleId);
+    const pb = before.find((x) => x.id === puzzleId);
     const ops = (p?.rounds ?? [])
-      .filter((r) => r.group_code != null && r.edges.includes("feeds"))
+      .filter((r) => r.group_code != null && r.edges.includes("feeds") && !(pb && feedsRound(pb, r.id)))
       .map((r): PendingOp => ({ kind: "retag", puzzleId, groupId: r.id, groupCode: r.group_code as string, mode: "remove" }));
     return ops.length > 0 ? ops : null;
   }

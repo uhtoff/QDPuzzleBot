@@ -8,7 +8,8 @@ import {
 import { PendingQueue } from "../lib/pendingQueue";
 import {
   allMatchRows, applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOverfill, listedMetas, opFor, overfillPrompt, panelPuzzles, reconcileSelection, tapResult,
+  isOverfill, listedMetas, opFor, overfillPrompt, panelPuzzles, reconcileSelection, retagParams,
+  tapResult,
   type MatchRow, type OpTarget, type PendingOp, type RowFilter, type Selection, type Tap,
 } from "../lib/matching";
 import type { BoardGroup, HuntDetail } from "../types";
@@ -44,9 +45,7 @@ function send(op: PendingOp): Promise<{ sheet_warning?: string }> {
     case "feedsNothing":
       return feedsNothingRequest({ puzzleId: op.puzzleId, answerId: op.answerId, on: op.on });
     case "retag":
-      return retagRequest({
-        puzzleId: op.puzzleId, metaCode: op.groupCode, mode: op.mode, ...(op.mode === "add" ? { edge: "feeds" as const } : {}),
-      });
+      return retagRequest(retagParams(op));
   }
 }
 

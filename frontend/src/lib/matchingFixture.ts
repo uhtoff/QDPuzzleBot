@@ -1,8 +1,8 @@
 import type { BoardGroup, Puzzle, PuzzleAnswer, PuzzleTagGroup } from "../types";
 
 // ---- the spec's shared fixture (stage 4 design, "Worked examples") ----
-export const FIRE = 1, WATER = 2, SKY = 3, EARTH = 4, SUN = 5;
-export const NAMES: Record<number, string> = { 1: "Fire", 2: "Water", 3: "Sky", 4: "Earth", 5: "Sun" };
+export const FIRE = 1, WATER = 2, SKY = 3, EARTH = 4, SUN = 5, HOLD = 6;
+export const NAMES: Record<number, string> = { 1: "Fire", 2: "Water", 3: "Sky", 4: "Earth", 5: "Sun", 6: "Hold" };
 
 export const ans = (id: number, answer: string, placements: number[] = [], no_meta = false): PuzzleAnswer => ({
   id, answer, position: id, no_meta, placements,
@@ -64,4 +64,25 @@ export function fixtureBoard(puzzles: Puzzle[] = fixturePuzzles()): BoardGroup[]
     grp(EARTH, 2, true, 104), grp(SUN, 3, true, 105),
     bucket(0, "unassigned", [6, 7, 14]), bucket(-1, "feeds_nothing", [8, 9]),
   ];
+}
+
+/** Review M1's edge shapes, on top of the spec fixture (which they would otherwise skew):
+ *  P20 is solved with an unassigned answer and only an `informs` tag on FIRE; P21 is unsolved
+ *  with a `feeds` tag on HOLD, a group with no target, so its row is unassigned; P22 is
+ *  unsolved and both feeds and informs FIRE. */
+export function edgeShapesFixture(): { puzzles: Puzzle[]; board: BoardGroup[] } {
+  const puzzles = [
+    ...fixturePuzzles(),
+    mk(20, "P20", { solved: true, answers: [ans(20, "APPLE")], rounds: [rd(FIRE, ["informs"])] }),
+    mk(21, "P21", { rounds: [rd(HOLD, ["feeds"])] }),
+    mk(22, "P22", { rounds: [rd(FIRE, ["feeds", "informs"])] }),
+  ];
+  const board = fixtureBoard(puzzles);
+  const fire = board.find((g) => g.tag_group_id === FIRE)!;
+  board.push({
+    ...fire, tag_group_id: HOLD, name: NAMES[HOLD], group_code: NAMES[HOLD].toLowerCase(),
+    group_type: "Group", target_puzzle_id: 0, expected_feeding_answers: null,
+    puzzles: puzzles.filter((p) => p.rounds.some((r) => r.id === HOLD)),
+  });
+  return { puzzles, board };
 }

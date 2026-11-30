@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { Puzzle } from "../types";
 import {
   applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOverfill, listedMetas, metaKind, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection, tapResult,
+  isOverfill, listedMetas, metaKind, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection, retagParams,
+  tapResult,
   type Selection,
   type MatchRow, type MetaCount, type PendingOp,
 } from "./matching";
 
-import { EARTH, FIRE, NAMES, SKY, WATER, ans, fixtureBoard } from "./matchingFixture";
+import { EARTH, FIRE, HOLD, NAMES, SKY, WATER, ans, edgeShapesFixture, fixtureBoard } from "./matchingFixture";
 
 
 const setup = () => {
@@ -509,5 +510,58 @@ describe("overfillFor / overfillPrompt", () => {
       message: "Earth expects 2 answers and already has 3. Place PLUM there anyway?",
       confirmLabel: "Place anyway",
     });
+  });
+});
+
+describe("removes take only the feeds edge (review M1)", () => {
+  const FIRE_T = { kind: "meta" as const, groupId: FIRE, groupCode: "fire" };
+  const boardRow = (puzzles: Puzzle[], board: ReturnType<typeof fixtureBoard>, key: string): MatchRow => {
+    const r = buildRows(puzzles, { filter: { kind: "all" }, find: "", sort: { col: "puzzle", dir: "asc" }, board });
+    return [...r.answers, ...r.unsolved].find((x) => x.key === key)!;
+  };
+  const roundsOf = (puzzles: Puzzle[], id: number) =>
+    puzzles.find((p) => p.id === id)!.rounds.map((r) => ({ id: r.id, edges: [...r.edges].sort() }));
+
+  it("every retag remove is sent as edge feeds; add too; move is left to the group's default", () => {
+    const op = (mode: "add" | "move" | "remove"): Extract<PendingOp, { kind: "retag" }> =>
+      ({ kind: "retag", puzzleId: 6, groupId: FIRE, groupCode: "fire", mode });
+    expect(retagParams(op("remove"))).toEqual({ puzzleId: 6, metaCode: "fire", mode: "remove", edge: "feeds" });
+    expect(retagParams(op("add"))).toEqual({ puzzleId: 6, metaCode: "fire", mode: "add", edge: "feeds" });
+    expect(retagParams(op("move"))).toEqual({ puzzleId: 6, metaCode: "fire", mode: "move" });
+  });
+
+  it("A: Undo of placing an answer whose puzzle only informs FIRE keeps the informs tag", () => {
+    const { puzzles, board } = edgeShapesFixture();
+    const row = boardRow(puzzles, board, "a:20:20");
+    expect(row.state).toBe("unassigned");
+    const after = applyPending(puzzles, board, opFor(row, FIRE_T, puzzles));
+    expect(roundsOf(after, 20)).toEqual([{ id: FIRE, edges: ["feeds", "informs"] }]);
+    const inv = inverseOps(row, puzzles, after, board)!;
+    expect(inv).toEqual([
+      { kind: "clearAnswer", puzzleId: 20, answerId: 20 },
+      { kind: "retag", puzzleId: 20, groupId: FIRE, groupCode: "fire", mode: "remove" },
+    ]);
+    const back = applyPending(after, board, inv);
+    expect(roundsOf(back, 20)).toEqual([{ id: FIRE, edges: ["informs"] }]);
+    expect(back.find((p) => p.id === 20)!.answers[0].placements).toEqual([]);
+  });
+
+  it("B: Undo of tagging an unassigned puzzle onto FIRE removes FIRE only, not its targetless group", () => {
+    const { puzzles, board } = edgeShapesFixture();
+    const row = boardRow(puzzles, board, "p:21");
+    expect(row.state).toBe("unassigned");
+    const after = applyPending(puzzles, board, opFor(row, FIRE_T, puzzles));
+    expect(roundsOf(after, 21)).toEqual([{ id: HOLD, edges: ["feeds"] }, { id: FIRE, edges: ["feeds"] }]);
+    const inv = inverseOps(row, puzzles, after, board);
+    expect(inv).toEqual([{ kind: "retag", puzzleId: 21, groupId: FIRE, groupCode: "fire", mode: "remove" }]);
+    expect(roundsOf(applyPending(after, board, inv!), 21)).toEqual([{ id: HOLD, edges: ["feeds"] }]);
+  });
+
+  it("C: Back to unassigned on a row that feeds and informs FIRE keeps the informs tag", () => {
+    const { puzzles, board } = edgeShapesFixture();
+    const row = boardRow(puzzles, board, "p:22");
+    const ops = opFor(row, { kind: "unassign" }, puzzles);
+    expect(ops).toEqual([{ kind: "retag", puzzleId: 22, groupId: FIRE, groupCode: "fire", mode: "remove" }]);
+    expect(roundsOf(applyPending(puzzles, board, ops), 22)).toEqual([{ id: FIRE, edges: ["informs"] }]);
   });
 });
