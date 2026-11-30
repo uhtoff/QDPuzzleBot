@@ -222,7 +222,7 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "That group has no metapuzzle, so an answer can't feed it.";
     case "not_placed":
       return "That answer isn't assigned there.";
-    case "mini":
+    case "mini_answer":
       return "A mini-puzzle's answers feed its minimeta.";
     case "cannot_on_meta":
       return "Metapuzzles never appear in Unassigned Feeders.";

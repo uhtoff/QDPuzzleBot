@@ -141,7 +141,7 @@ async def test_bad_group_code(web):
 async def test_service_errors_map_to_slugs(web):
     cases = [
         (web.cog.service.place_answer, ValueError("no target"), 400, "no_target"),
-        (web.cog.service.place_answer, ValueError("mini"), 400, "mini"),
+        (web.cog.service.place_answer, ValueError("mini"), 400, "mini_answer"),
         (web.cog.service.place_answer, LookupError("5"), 404, "answer_not_found"),
         (web.cog.service.unplace_answer, ValueError("not placed"), 400, "not_placed"),
         (web.cog.service.unplace_answer, LookupError("5"), 404, "answer_not_found"),

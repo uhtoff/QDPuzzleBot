@@ -846,7 +846,7 @@ async def place_puzzle_answer(puzzle_id, answer_id):
         try:
             await write(cog, guild, hunt_obj, puzzle)
         except ValueError as exc:
-            slug = {"no target": "no_target", "mini": "mini",
+            slug = {"no target": "no_target", "mini": "mini_answer",
                     "not placed": "not_placed"}.get(str(exc), "bad_request")
             raise _PlacementError(slug) from exc
 

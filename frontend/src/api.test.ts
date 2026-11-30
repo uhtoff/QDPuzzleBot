@@ -38,9 +38,17 @@ describe("friendlyError voice slugs", () => {
 
 describe("friendlyError placement slugs", () => {
   it("has copy for the placement slugs", () => {
-    for (const slug of ["no_target", "not_placed", "mini", "cannot_on_meta"]) {
+    for (const slug of ["no_target", "not_placed", "mini_answer", "cannot_on_meta"]) {
       expect(friendlyError({ error: slug }, 400)).not.toBe(slug);
     }
+  });
+  it("gives a placement refused for a mini its own text, not the voice one", () => {
+    expect(friendlyError({ error: "mini_answer" }, 400)).toBe(
+      "A mini-puzzle's answers feed its minimeta.",
+    );
+    expect(friendlyError({ error: "mini" }, 409)).toBe(
+      "Minis share their minimeta's voice channel.",
+    );
   });
 });
 
