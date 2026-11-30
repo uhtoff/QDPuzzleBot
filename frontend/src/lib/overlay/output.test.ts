@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../api";
 import { copyPng, EXPORT_SCALE_MAX, exportCheck, exportScale, uploadSharpest } from "./output";
 import { exportBounds, MAX_AREA, MAX_SIDE } from "./geometry";
 import type { Background, Layer, Scene } from "./types";
@@ -193,12 +194,41 @@ describe("uploadSharpest", () => {
       async (b) => {
         const k = await scaleOf(b);
         tried.push(k);
-        if (k > 1) throw new Error("File too large");
+        if (k > 1) throw new ApiError("too large", "too_large", 413);
         return `id-${k}`;
       },
     );
     expect(out).toEqual({ result: "id-1", scale: 1 });
     expect(tried).toEqual([4, 1]);
+  });
+
+  it("falls back on a bare 413 (the body-size guard has no slug)", async () => {
+    const tried: number[] = [];
+    const out = await uploadSharpest(
+      2,
+      async (k) => blobOf(k),
+      async (b) => {
+        const k = await scaleOf(b);
+        tried.push(k);
+        if (k > 1) throw new ApiError("413", undefined, 413);
+        return `id-${k}`;
+      },
+    );
+    expect(out).toEqual({ result: "id-1", scale: 1 });
+    expect(tried).toEqual([2, 1]);
+  });
+
+  it("does not fall back on an error that is not about size", async () => {
+    for (const err of [new Error("offline"), new ApiError("archived", "hunt_archived", 403),
+                       new ApiError("Not a supported image", "Not a supported image", 400)]) {
+      const tried: number[] = [];
+      await expect(uploadSharpest(
+        3,
+        async (k) => blobOf(k),
+        async (b) => { tried.push(await scaleOf(b)); throw err; },
+      )).rejects.toBe(err);
+      expect(tried).toEqual([3]);
+    }
   });
 
   it("does not retry a 1× export, and reports the failure", async () => {
@@ -215,7 +245,7 @@ describe("uploadSharpest", () => {
     await expect(uploadSharpest(
       2,
       async (k) => blobOf(k),
-      async (b) => { throw new Error(`refused at ${await scaleOf(b)}`); },
+      async (b) => { throw new ApiError(`refused at ${await scaleOf(b)}`, "too_large", 413); },
     )).rejects.toThrow("refused at 1");
   });
 });

@@ -291,7 +291,35 @@ class TestMediaUpload:
                 "/api/hunts/U1/media",
                 files={"file": _file("big.png", raw, "image/png")},
             )
+        # 413 + the too_large slug: the overlay falls back to 1x on exactly this.
+        assert resp.status_code == 413
+        body = await resp.get_json()
+        assert body["error"] == "too_large"
+        assert "too large" in body["message"]
+
+    async def test_rejects_an_image_over_the_pixel_limit_as_too_large(self, web):
+        app, _, _ = web
+        with patch("bot.store.MediaJsonDb") as mdb, \
+             patch("bot.core.media_ingest.probe_dimensions",
+                   return_value=(40000, 40000)):
+            resp = await app.test_client().post(
+                "/api/hunts/U1/media",
+                files={"file": _file("big.png", b"\x89PNG\r\n\x1a\npayload", "image/png")},
+            )
+        assert resp.status_code == 413
+        assert (await resp.get_json())["error"] == "too_large"
+        mdb.create.assert_not_called()
+
+    async def test_a_non_image_is_not_too_large(self, web):
+        """The other rejection keeps 400 and its own text, so the overlay
+        does not retry it at 1x."""
+        app, _, _ = web
+        resp = await app.test_client().post(
+            "/api/hunts/U1/media",
+            files={"file": _file("x.txt", b"hello there", "text/plain")},
+        )
         assert resp.status_code == 400
+        assert (await resp.get_json())["error"] != "too_large"
 
 
 class TestMediaTiles:

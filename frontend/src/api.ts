@@ -202,6 +202,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "You aren't a member of this server.";
     case "missing_role_name":
       return "Enter a team role name.";
+    case "too_large":
+      return d.message || "That image is too large.";
     case "google_oauth_not_configured":
       return "Google account linking is not configured on this server.";
     case "answers_short":
