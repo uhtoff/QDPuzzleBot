@@ -467,9 +467,11 @@ minimeta** and, in a group's column, **Make this the meta** (see below); a group
 `!convert_to_runaround`, `!convert_to_group`, `!convert_to_metapuzzle`,
 `!convert_to_puzzle` — promote a feeder to a meta, turn a meta back into a plain
 puzzle, and so on. Feeders and their tags survive the conversion. `!convert_to_group` deletes
-the meta only when it is the one the bot made with the round (named like the round, with no
-separate chat channel); any other meta stays in the group as an ordinary puzzle, with its
-channel and sheet.
+the meta only when it is the one the bot made with the round (named like the round, in the
+round's own category, with no separate chat channel), and asks you to confirm before it deletes
+the meta's sheet. Any other meta, including a puzzle turned into a meta with `!convert_to_meta`,
+stays in the group as an ordinary puzzle, with its channel and sheet. The dashboard's **Change
+type** to Group follows the same rule.
 
 **Making a different puzzle the meta.** If the wrong puzzle became a group's meta, or a plain
 group's real meta turns up as one of its puzzles, run `!make_target` in that puzzle's channel

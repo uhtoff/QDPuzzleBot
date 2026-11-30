@@ -3089,6 +3089,21 @@ class Puzzles(commands.Cog):
             await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
             return
 
+        # A Group convert that will DELETE the meta (the one the bot made with
+        # its round: see _target_is_bot_made) asks first (G5). No lock is held
+        # here (these commands take theirs below), so the prompt never blocks a
+        # dashboard write; the answer is re-checked under the lock (as L1 does).
+        expect_delete = None
+        if new_type == "Group":
+            expect_delete = self.service.group_convert_deletes_target(
+                ctx.guild, self.get_hunt(ctx), puzzle)
+            if expect_delete and not await self._confirm_destructive(
+                    ctx, f"Convert **{puzzle.name}** to a plain group? It is the meta the bot "
+                         "made with this round, so it is deleted: its sheet and its record. "
+                         "This channel becomes the group's general chat; its feeders stay "
+                         "in the group."):
+                return
+
         # Target + every member, in ONE sorted acquisition (H5) — the same set the
         # web convert routes and the delete/archive edges take. These commands
         # deliberately carry no with_puzzle_mutex (the lock covers the whole group,
@@ -3098,7 +3113,7 @@ class Puzzles(commands.Cog):
         try:
             tag_group, summary = await self._convert_to_type_locked(
                 ctx, puzzle, new_type, error_if_not_meta=error_if_not_meta,
-                wrong_state_msg=wrong_state_msg)
+                wrong_state_msg=wrong_state_msg, expect_delete=expect_delete)
         except RuntimeError as e:
             await ctx.send(f":x: {e}")
             return
@@ -3117,7 +3132,8 @@ class Puzzles(commands.Cog):
         await ctx.send(success_msg(tag_group, summary))
 
     async def _convert_to_type_locked(self, ctx, puzzle, new_type, *, require_target=None,
-                                      error_if_not_meta=None, wrong_state_msg=""):
+                                      error_if_not_meta=None, wrong_state_msg="",
+                                      expect_delete=None):
         """The locked core of the puzzle-keyed converts: the target + every
         member in ONE sorted acquisition (H5), the puzzle re-read under it, then
         service.convert_to_type. Returns ``(tag_group, summary)``.
@@ -3132,7 +3148,12 @@ class Puzzles(commands.Cog):
         ``require_target=<tag_group id>`` (!make_target's retype) refuses with
         RuntimeError("target_changed") when, under the locks, the puzzle is no
         longer THAT group's target: convert_to_type would otherwise promote it
-        into a NEW group of its own, or retype a different group."""
+        into a NEW group of its own, or retype a different group.
+
+        ``expect_delete`` (a Group convert: whether the edge prompted for a
+        delete of the meta) refuses with RuntimeError when, under the locks,
+        service.group_convert_deletes_target answers otherwise: a delete
+        nobody confirmed, or a confirmed one that no longer holds (G5)."""
         async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
             puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id)
             if puzzle is None:
@@ -3143,6 +3164,11 @@ class Puzzles(commands.Cog):
                 owner = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
                 if owner is None or owner.id != require_target:
                     raise RuntimeError("target_changed")
+            if expect_delete is not None and self.service.group_convert_deletes_target(
+                    ctx.guild, self.get_hunt(ctx), puzzle) != expect_delete:
+                raise RuntimeError(
+                    f"{puzzle.name} changed while you were deciding, so nothing was "
+                    "changed. Run `!convert_to_group` again.")
             return await self.service.convert_to_type(
                 ctx.guild, self.get_hunt(ctx), puzzle, new_type)
 
@@ -3600,7 +3626,12 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_group`
         Example: `!convert_to_group`
-        Run in a meta puzzle's channel. Organisers/admins only."""
+        Run in a meta puzzle's channel. Deletes the meta (its sheet and record,
+        and its channel becomes the group's chat) only when it is the one the bot
+        made with the round: named like the round, in the round's own category,
+        with no separate chat channel. It asks you to confirm first. Any other
+        meta stays in the group as an ordinary puzzle, with its channel and
+        sheet. Organisers/admins only."""
         await self._run_convert_to_type(
             ctx, "Group", "Group",
             error_if_not_meta=True,

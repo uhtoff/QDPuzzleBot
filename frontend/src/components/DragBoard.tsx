@@ -1111,9 +1111,15 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     (group: BoardGroup, type: string) => {
       const isTargeted = (group.target_puzzle_id ?? 0) > 0;
       if (isTargeted && type === "Group") {
+        // The server deletes the metapuzzle only when it is the one the bot made
+        // with the round, which needs a category of the group's own; a meta made
+        // in place (own_category false) is always kept as an ordinary puzzle (G5).
+        const fate = group.own_category
+          ? "If its metapuzzle is the one the bot made with the round (named like the round, with no separate chat channel), this deletes that metapuzzle and its Google sheet and turns its channel into the round's general channel. Any other metapuzzle stays in the group as an ordinary puzzle, with its channel and sheet."
+          : "Its metapuzzle stays in the group as an ordinary puzzle, with its channel and sheet.";
         setChangeTypeConfirm({
           group, type,
-          message: `Convert "${group.name}" to a group? This removes its metapuzzle, deletes its Google sheet, and turns its channel into the round's general channel. Feeders remain but become pooled (untagged).`,
+          message: `Convert "${group.name}" to a group? ${fate} Feeders remain but become pooled (untagged).`,
         });
       } else if (!isTargeted && type !== "Group") {
         setChangeTypeConfirm({

@@ -52,6 +52,8 @@ def _cog(*, puzzle=None, tag_group=None):
     cog.service.convert_to_type = AsyncMock()
     cog.service.convert_tag_group_type = AsyncMock()
     cog.service.refresh_matching_tab_safe = AsyncMock()
+    # The demote path: no G5 delete prompt (tests/test_convert_to_group_confirm.py).
+    cog.service.group_convert_deletes_target = MagicMock(return_value=False)
     return cog, hunt, env
 
 

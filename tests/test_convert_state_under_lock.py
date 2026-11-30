@@ -34,6 +34,8 @@ def _cog(puzzle):
     cog.service = MagicMock()
     cog.service.convert_to_type = AsyncMock(return_value=(make_round(id=8800), "ok"))
     cog.service.refresh_matching_tab_safe = AsyncMock()
+    # The demote path: no G5 delete prompt (tests/test_convert_to_group_confirm.py).
+    cog.service.group_convert_deletes_target = MagicMock(return_value=False)
     return cog
 
 
