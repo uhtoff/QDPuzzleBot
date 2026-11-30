@@ -19,7 +19,7 @@ import discord
 import pytz
 from googleapiclient.errors import HttpError
 
-from bot.store import PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
+from bot.store import PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
 from bot.core.answers import (
     AnswerCountShort, record_add, record_change, record_edit, record_partial, record_remove,
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
@@ -3814,6 +3814,62 @@ class PuzzleService:
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             await gsheet_cog.update_puzzle(puzzle)
+
+    async def share_url_with_teams(self, puzzle) -> list[tuple[HuntData, PuzzleData]]:
+        """Copy a hand-set URL to the same-named puzzle of every other team in
+        the hunt's multi-team row, where theirs is blank or still the bot's
+        guess. Returns the (hunt, sibling) pairs updated. Never raises.
+
+        Call WITHOUT holding *puzzle*'s lock: each sibling is locked on its own,
+        one at a time, and re-read and re-checked inside its lock."""
+        try:
+            return await self._share_url_with_teams(puzzle)
+        except Exception:
+            logger.exception("share_url_with_teams failed for puzzle %s", puzzle.id)
+            return []
+
+    async def _share_url_with_teams(self, puzzle):
+        own = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
+        if own is None or not puzzle.url or urls.url_is_guess(
+                puzzle.url, own.url, own.puzzle_prefix, own.url_sep or "-", puzzle.name):
+            return []
+        mt = MultiTeamDb.for_hunt(puzzle.hunt_id)
+        if not mt:
+            return []
+        shared = []
+        for member in MultiTeamDb.members(mt["multi_team_id"]):
+            if member["hunt_id"] == puzzle.hunt_id or member.get("archived"):
+                continue
+            try:
+                hunt = HuntJsonDb.get_by_attr(id=member["hunt_id"])
+                if hunt is None:
+                    continue
+                sibling = PuzzleJsonDb.find_top_level_by_name(hunt.id, puzzle.name)
+                if sibling is None or not self._url_is_guess_in(hunt, sibling):
+                    continue
+                async with puzzle_lock(sibling.id):
+                    sibling = PuzzleJsonDb.get_by_attr(id=sibling.id)
+                    if sibling is None or not self._url_is_guess_in(hunt, sibling):
+                        continue
+                    sibling.url = puzzle.url
+                    PuzzleJsonDb.commit(sibling)
+                    gsheet_cog = self._gsheet_cog(hunt)
+                    if gsheet_cog is not None:
+                        await gsheet_cog.update_puzzle(sibling)
+                    guild = voice._guild_for_hunt(self.bot, hunt)
+                    if guild is not None and self.notifier is not None:
+                        await self.notifier.refresh_info(guild, hunt, sibling)
+                logger.info("shared URL from puzzle %s to puzzle %s", puzzle.id, sibling.id)
+                shared.append((hunt, sibling))
+            except Exception:
+                logger.exception("Could not share URL from puzzle %s to hunt %s",
+                                 puzzle.id, member["hunt_id"])
+        return shared
+
+    @staticmethod
+    def _url_is_guess_in(hunt, puzzle) -> bool:
+        return urls.url_is_guess(puzzle.url, hunt.url, hunt.puzzle_prefix,
+                                 hunt.url_sep or "-", puzzle.name)
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
     async def make_minimeta(self, puzzle):

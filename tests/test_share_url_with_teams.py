@@ -1,0 +1,221 @@
+"""A hand-set puzzle URL reaches the same-named puzzle of the other teams in the
+same multi-team hunt -- only where theirs is blank or still the bot's guess."""
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from bot.core.puzzle_service import PuzzleService
+from bot.utils.urls import guess_puzzle_url
+from tests.conftest import make_hunt, make_puzzle, make_web_app, start_patches, stop_patches
+
+REAL = "https://real.example/puzzles/tide-7"
+
+
+def _hunt(hid, archived=False):
+    return make_hunt(id=hid, url=f"https://h{hid}.example/", puzzle_prefix="p",
+                     url_sep="-", archived=archived)
+
+
+def _guess(hunt, name="Tide"):
+    return guess_puzzle_url(hunt.url, hunt.puzzle_prefix, hunt.url_sep, name)
+
+
+@asynccontextmanager
+async def _noop_lock(_id):
+    yield
+
+
+class Env:
+    """Hunts 1 (source), 2, 3 in one multi-team row; hunt 4 outside it."""
+
+    def __init__(self, members=((1, 0), (2, 0), (3, 0)), sibling_urls=None):
+        self.hunts = {h: _hunt(h) for h in (1, 2, 3, 4)}
+        self.source = make_puzzle(id=10, name="Tide", hunt_id=1)
+        self.source.url = REAL
+        urls = sibling_urls or {}
+        self.sib = {}
+        for i, h in ((20, 2), (30, 3), (40, 4)):
+            p = make_puzzle(id=i, name="Tide", hunt_id=h)
+            p.url = urls.get(h, "")
+            self.sib[h] = p
+        self.mt = MagicMock()
+        self.mt.for_hunt.return_value = {"multi_team_id": 5}
+        self.mt.members.return_value = [{"hunt_id": h, "archived": a} for h, a in members]
+        self.pdb = MagicMock()
+        self.pdb.find_top_level_by_name.side_effect = lambda hid, name: self.sib.get(hid)
+        self.pdb.get_by_attr.side_effect = lambda **kw: next(
+            (p for p in self.sib.values() if p.id == kw["id"]), None)
+        self.hdb = MagicMock()
+        self.hdb.get_by_attr.side_effect = lambda **kw: self.hunts.get(kw["id"])
+        self.gsheet = MagicMock()
+        self.gsheet.update_puzzle = AsyncMock()
+        self.notifier = MagicMock()
+        self.notifier.refresh_info = AsyncMock()
+        bot = MagicMock()
+        bot.get_cog.return_value = self.gsheet
+        self.svc = PuzzleService(bot, notifier=self.notifier)
+        self.guild = MagicMock()
+
+    def run(self):
+        patches = [
+            patch("bot.core.puzzle_service.MultiTeamDb", self.mt),
+            patch("bot.core.puzzle_service.PuzzleJsonDb", self.pdb),
+            patch("bot.core.puzzle_service.HuntJsonDb", self.hdb),
+            patch("bot.core.puzzle_service.puzzle_lock", _noop_lock),
+            patch("bot.core.puzzle_service.voice._guild_for_hunt",
+                  lambda bot, hunt: self.guild),
+        ]
+        start_patches(patches)
+        self._patches = patches
+        return self.svc.share_url_with_teams(self.source)
+
+    def stop(self):
+        stop_patches(self._patches)
+
+
+async def _share(env):
+    try:
+        return await env.run()
+    finally:
+        env.stop()
+
+
+async def test_share_fills_guess_sibling():
+    env = Env(sibling_urls={2: "", 3: _guess(_hunt(3))})
+    got = await _share(env)
+    assert [(h.id, p.id) for h, p in got] == [(2, 20), (3, 30)]
+    assert env.sib[2].url == REAL and env.sib[3].url == REAL
+    assert env.pdb.commit.call_count == 2
+    assert env.gsheet.update_puzzle.await_count == 2
+    assert env.notifier.refresh_info.await_count == 2
+    env.notifier.refresh_info.assert_any_await(env.guild, env.hunts[2], env.sib[2])
+
+
+async def test_share_never_overwrites_hand_set():
+    env = Env(sibling_urls={2: "https://other.example/x", 3: ""})
+    got = await _share(env)
+    assert [p.id for _h, p in got] == [30]
+    assert env.sib[2].url == "https://other.example/x"
+    assert env.sib[3].url == REAL
+
+
+async def test_share_noop_when_source_is_guess():
+    env = Env()
+    env.source.url = _guess(env.hunts[1])
+    assert await _share(env) == []
+    env.pdb.commit.assert_not_called()
+    env.pdb.find_top_level_by_name.assert_not_called()
+
+
+async def test_share_noop_when_source_blank_or_not_multi_team():
+    env = Env()
+    env.source.url = ""
+    assert await _share(env) == []
+    env = Env()
+    env.mt.for_hunt.return_value = None
+    assert await _share(env) == []
+    env.pdb.commit.assert_not_called()
+
+
+async def test_share_skips_archived_and_non_members():
+    env = Env(members=((1, 0), (2, 1), (3, 0)))
+    got = await _share(env)
+    assert [p.id for _h, p in got] == [30]
+    asked = [c.args[0] for c in env.pdb.find_top_level_by_name.call_args_list]
+    assert asked == [3]          # not 1 (own), 2 (archived), 4 (outside the row)
+    assert env.sib[2].url == "" and env.sib[4].url == ""
+
+
+async def test_share_one_sibling_failure_does_not_stop_others():
+    env = Env()
+    env.gsheet.update_puzzle.side_effect = [RuntimeError("sheets down"), None]
+    got = await _share(env)
+    assert [p.id for _h, p in got] == [30]
+    assert env.sib[3].url == REAL
+
+
+async def test_share_skips_refresh_without_guild_but_still_writes():
+    env = Env(members=((1, 0), (2, 0)))
+    env.guild = None
+    got = await _share(env)
+    assert [p.id for _h, p in got] == [20]
+    env.notifier.refresh_info.assert_not_awaited()
+    env.gsheet.update_puzzle.assert_awaited_once()
+
+
+async def test_share_rechecks_guess_inside_the_lock():
+    env = Env(members=((1, 0), (2, 0)))
+    # Someone hand-sets sibling 2's URL between the first look and the lock.
+    fresh = make_puzzle(id=20, name="Tide", hunt_id=2)
+    fresh.url = "https://hand.example/"
+    env.pdb.get_by_attr.side_effect = lambda **kw: fresh
+    got = await _share(env)
+    assert got == []
+    env.pdb.commit.assert_not_called()
+
+
+async def test_web_route_shares_after_lock_released():
+    order = []
+
+    @asynccontextmanager
+    async def lock(_id):
+        order.append("enter")
+        try:
+            yield
+        finally:
+            order.append("exit")
+
+    cog = MagicMock()
+    cog.service.set_puzzle_url = AsyncMock()
+    cog.web_refresh_info = AsyncMock()
+    sib_hunt, sib = _hunt(2), make_puzzle(id=20, name="Tide", hunt_id=2)
+    cog.service.share_url_with_teams = AsyncMock(
+        side_effect=lambda p: order.append("share") or [(sib_hunt, sib)])
+    app = make_web_app("actions", cog=cog)
+    ctx = {"hunt": {"id": 10, "uid": "U1", "archived": False}, "guild_snowflake": "123"}
+    audit = AsyncMock()
+    pdb = MagicMock()
+    pdb.get_by_attr.return_value = make_puzzle(id=7)
+    patches = [
+        patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+        patch("bot.web.actions._route_ctx",
+              AsyncMock(return_value=(ctx, make_hunt(), cog, MagicMock(), None))),
+        patch("bot.web.actions._audit", audit),
+        patch("bot.web.actions.puzzle_lock", lock),
+        patch("bot.store.PuzzleJsonDb", pdb),
+    ]
+    start_patches(patches)
+    try:
+        resp = await app.test_client().post("/api/puzzles/7/link", json={"url": REAL})
+    finally:
+        stop_patches(patches)
+    assert resp.status_code == 200
+    assert order == ["enter", "exit", "share"]
+    audit.assert_any_await("link_shared", puzzle_id=20, hunt_uid=sib_hunt.uid,
+                           detail="from puzzle 7")
+
+
+async def test_bang_link_shares_after_unlock():
+    from bot.cogs.puzzles import Puzzles
+    cog = Puzzles(MagicMock())
+    cog.service.set_puzzle_url = AsyncMock()
+    cog.service.share_url_with_teams = AsyncMock()
+    cog.send_state = AsyncMock()
+    puzzle = make_puzzle(id=7)
+    cog.get_puzzle = MagicMock(return_value=puzzle)
+    cog.get_hunt = MagicMock(return_value=make_hunt(id=1))
+    handed = []
+
+    async def fake_after(fn):
+        handed.append(fn)
+
+    ctx = MagicMock()
+    ctx.env = None
+    ctx.message.id = 4242
+    cog.environment[4242] = {"puzzle": puzzle}
+    cog._refresh_environment = MagicMock()
+    with patch("bot.cogs.puzzles.after_puzzle_unlock", fake_after):
+        await Puzzles.link.callback(cog, ctx, url=REAL)
+    cog.service.share_url_with_teams.assert_not_awaited()   # only handed over
+    assert len(handed) == 1
+    await handed[0]()
+    cog.service.share_url_with_teams.assert_awaited_once_with(puzzle)

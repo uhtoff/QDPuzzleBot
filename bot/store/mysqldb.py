@@ -1025,6 +1025,16 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         row = self._fetch_one(query, tuple(params))
         return row is not None
 
+    def find_top_level_by_name(self, hunt_id: int, name: str):
+        """The hunt's top-level (non-mini) puzzle called *name*, or None.
+        The column collation does the case/accent folding."""
+        row = self._fetch_one(
+            "SELECT * FROM puzzles WHERE hunt_id = %s AND name = %s "
+            "AND parent_puzzle_id IS NULL ORDER BY id LIMIT 1",
+            (hunt_id, name),
+        )
+        return self.construct_puzzle(row) if row else None
+
     @staticmethod
     def _placeholders(count: int) -> str:
         return ", ".join(["%s"] * count)

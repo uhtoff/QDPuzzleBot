@@ -912,6 +912,11 @@ async def set_puzzle_link(puzzle_id):
         await _audit("link", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
 
+    # Outside the lock: sharing takes each sibling's own lock, one at a time.
+    for sibling_hunt, sibling in await cog.service.share_url_with_teams(puzzle):
+        await _audit("link_shared", puzzle_id=sibling.id, hunt_uid=sibling_hunt.uid,
+                     detail=f"from puzzle {puzzle.id}")
+
     return jsonify({"ok": True})
 
 
