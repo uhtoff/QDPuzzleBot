@@ -1,5 +1,9 @@
 # Puzzbot staging review — 29 November 2026
 
+> **Status: fully remediated and LIVE (main 789f9acb, 2026-11-30).** Every finding, including the
+> decided ones (G5, S2, S3, N1), was fixed on staging, smoke-tested on test and shipped. Work log:
+> `.ai/archive/2026-11-30-staging-review-remediation/`. This document is now a record, not a to-do list.
+
 Reviewed local `staging` at `1d457aaf`: the 244 commits of the previous 48 hours
 (`6cc8ee56~1..1d457aaf`, about 35,000 lines). Line numbers are for that commit. Nothing
 was fixed during the review.
