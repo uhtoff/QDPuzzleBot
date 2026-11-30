@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   feedsNothingRequest, placeAnswerRequest, retagRequest, useSetExpectedFeedingAnswers,
 } from "../api";
-import { PendingQueue } from "../lib/pendingQueue";
+import { PendingQueue, refetchFresh, watchFreshData } from "../lib/pendingQueue";
 import {
   allMatchRows, applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
   isOverfill, listedMetas, opFor, overfillPrompt, panelPuzzles, reconcileSelection, retagParams,
@@ -75,12 +75,14 @@ function queueFor(uid: string, qc: QueryClient) {
     const listeners = new Set<(ops: PendingOp[]) => void>();
     const queue = new PendingQueue({
       send,
-      refetch: () => qc.refetchQueries({ queryKey: ["hunt", uid] }).then(() => undefined),
+      refetch: () => refetchFresh(qc, ["hunt", uid]),
       onChange: (ops) => listeners.forEach((l) => l(ops)),
       onError: (op, message) =>
         notifications.show({ color: "red", message: `Couldn't ${describeOp(op)}: ${message}` }),
       onWarning: (message) => notifications.show({ color: "yellow", message, autoClose: 8000 }),
     });
+    // A change whose reload failed keeps its overlay until fresh data does land (the poll).
+    watchFreshData(qc, ["hunt", uid], () => queue.dataRefreshed());
     entry = { queue, listeners };
     queues.set(uid, entry);
   }
