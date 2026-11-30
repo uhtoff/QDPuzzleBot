@@ -3400,8 +3400,9 @@ class Puzzles(commands.Cog):
         self.set_tag_group(ctx, tag_group)
         self.set_puzzle(ctx, puzzle)
         self.set_channel_type(ctx, tag_group.type)
-        # This channel is now the target's: its pin becomes the target welcome.
-        await self.info(ctx, update=True)
+        # This channel is now the target's: make_group_target already re-rendered
+        # its pin as the target welcome (the web route relies on the same), so
+        # no second refresh here (S3).
         kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
         text = f":white_check_mark: {puzzle.name} is now the {kind} of {tag_group.name}."
         # The service reports the delete only when it ran (a target that went

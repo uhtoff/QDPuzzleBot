@@ -242,9 +242,10 @@ class TestPromote:
         assert svc.bulk_re_edge.await_args.kwargs.get("gained_target") is True
         svc.set_source_mode.assert_awaited_once()
         assert r["result"] == (group, "flipped 2 feeds → informs", None)
-        # The chat's welcome now names the target; the new target's own pin too.
+        # The chat's welcome now names the target; the new target's own pin too,
+        # exactly once (the bang edge no longer refreshes it again, S3).
         svc.notifier.refresh_group_info.assert_awaited()
-        assert any(c.args[2] is new for c in svc.notifier.refresh_info.await_args_list)
+        assert sum(c.args[2] is new for c in svc.notifier.refresh_info.await_args_list) == 1
         svc.notifier.board_changed.assert_awaited_once()
 
 

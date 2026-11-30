@@ -175,7 +175,9 @@ async def test_make_target_cmd_promotes_bare_group(args, new_type):
             in _sent(ctx))
     assert env["tag_group"] is done and env["channel_type"] == new_type
     assert env["puzzle"] is fresh_puzzle
-    cog.info.assert_awaited_once_with(ctx, update=True)
+    # Changed 2026-11-30 (S3): the pin is make_group_target's to refresh (its
+    # step 7, which the web route relies on too); the edge refreshed it again.
+    cog.info.assert_not_awaited()
     cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
@@ -416,7 +418,7 @@ async def test_make_target_cmd_sheet_warning_still_succeeds():
 
     assert ":white_check_mark: Lily is now the meta of Bog." in _sent(ctx)
     assert env["tag_group"] is done
-    cog.info.assert_awaited_once_with(ctx, update=True)
+    cog.info.assert_not_awaited()   # S3: the service's step 7 refreshed it, before raising
     cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
     cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
@@ -870,3 +872,26 @@ async def test_make_target_cmd_in_typed_targetless_chat_keeps_the_type(args, new
     rdb, pdb = _dbs({7001: group}, {})
     await _run(cog, ctx, rdb, pdb, *args)
     cog._promote_plain_group.assert_awaited_once_with(ctx, group, new_type)
+
+
+@pytest.mark.asyncio
+async def test_make_target_cmd_refreshes_the_pin_once():
+    """S3: !make_target refreshed this channel's pin twice, once in the service
+    (make_group_target step 7) and again at the edge. The service's stays."""
+    puzzle = make_puzzle(id=50, name="Lily", tags=[7001])
+    group = _round(id=7001, name="Bog", type="Group", target_puzzle_id=0, group_code="BOG001")
+    done = _round(id=7001, name="Bog", type="Metapuzzle", target_puzzle_id=50,
+                  group_code="BOG001")
+    cog, hunt, _env = _cog(puzzle=puzzle)
+    cog.service.notifier.refresh_info = AsyncMock()
+
+    async def fake_make(guild, h, tg, p, *, new_type=None, old_target="keep"):
+        await cog.service.notifier.refresh_info(guild, h, p)   # stands in for step 7
+        return done, "", None
+
+    cog.service.make_group_target = AsyncMock(side_effect=fake_make)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {50: puzzle})
+    await _run(cog, ctx, rdb, pdb)
+
+    assert cog.service.notifier.refresh_info.await_count + cog.info.await_count == 1
