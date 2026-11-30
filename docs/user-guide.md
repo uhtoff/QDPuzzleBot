@@ -923,9 +923,9 @@ whether to replace it.
 points to. The link opens beside the page with the chat on both.
 
 On a hunt that several teams share, the link also reaches the other teams' puzzle of the same
-name when theirs has no address or is still the bot's guess (or still holds a link copied from
-you that you have since corrected). A puzzle another team creates later picks up the link. A
-link a team set by hand is never changed.
+name when theirs has no address or is still the bot's guess. A puzzle another team creates
+later picks up the link. Once a team's puzzle has a link, another team's change never replaces
+it, so if you correct a link you shared, the other teams keep the earlier one until they fix it.
 
 ---
 

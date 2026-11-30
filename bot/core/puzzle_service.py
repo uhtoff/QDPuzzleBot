@@ -3815,23 +3815,23 @@ class PuzzleService:
         if gsheet_cog is not None:
             await gsheet_cog.update_puzzle(puzzle)
 
-    async def share_url_with_teams(
-            self, puzzle, previous_url: str | None = None) -> list[tuple[HuntData, PuzzleData]]:
+    async def share_url_with_teams(self, puzzle) -> list[tuple[HuntData, PuzzleData]]:
         """Copy a hand-set URL to the same-named puzzle of every other team in
-        the hunt's multi-team row, where theirs is blank, still the bot's
-        guess, or still holds *previous_url* (the source's URL before this set,
-        i.e. a copy of it: a corrected link follows its copies). Returns the
+        the hunt's multi-team row, where theirs is blank or still the bot's
+        guess. A link another team already holds -- even one copied from here
+        earlier -- is never replaced, so one team's mistake can't overwrite
+        another team's working link (user, 2026-11-30). Returns the
         (hunt, sibling) pairs updated. Never raises.
 
         Call WITHOUT holding *puzzle*'s lock: each sibling is locked on its own,
         one at a time, and re-read and re-checked inside its lock."""
         try:
-            return await self._share_url_with_teams(puzzle, previous_url)
+            return await self._share_url_with_teams(puzzle)
         except Exception:
             logger.exception("share_url_with_teams failed for puzzle %s", puzzle.id)
             return []
 
-    async def _share_url_with_teams(self, puzzle, previous_url=None):
+    async def _share_url_with_teams(self, puzzle):
         # Re-read: a second set between the caller's unlock and now must win.
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id)
         own = HuntJsonDb.get_by_attr(id=puzzle.hunt_id) if puzzle is not None else None
@@ -3841,11 +3841,8 @@ class PuzzleService:
         mt = MultiTeamDb.for_hunt(puzzle.hunt_id)
         if not mt:
             return []
-        previous = urls.comparable_url(previous_url)
-
         def takes_link(hunt, sibling):
-            return (not sibling.url or self._url_is_guess_in(hunt, sibling)
-                    or (previous and urls.comparable_url(sibling.url) == previous))
+            return not sibling.url or self._url_is_guess_in(hunt, sibling)
 
         shared = []
         for member in MultiTeamDb.members(mt["multi_team_id"]):

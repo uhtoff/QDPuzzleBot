@@ -113,28 +113,15 @@ async def test_share_never_overwrites_hand_set():
     assert env.sib[3].url == REAL
 
 
-async def test_share_follows_a_corrected_link():
-    """A set W copied to B; A now sets C -> B (still holding W) gets C."""
-    env = Env(sibling_urls={2: OLD, 3: "https://own.example/hand"})
-    got = await _share(env, previous_url=OLD)
-    assert [p.id for _h, p in got] == [20]
-    assert env.sib[2].url == REAL
-    assert env.sib[3].url == "https://own.example/hand"     # its own hand-set URL
-
-
-async def test_share_previous_match_ignores_scheme_and_trailing_slash():
-    env = Env(members=((1, 0), (2, 0)), sibling_urls={2: "http://www.old.example/puzzles/tide-7/"})
-    got = await _share(env, previous_url=OLD)
-    assert [p.id for _h, p in got] == [20]
-
-
-async def test_share_blank_previous_only_touches_guess_or_blank():
+async def test_share_never_replaces_a_set_link_even_a_copy():
+    """Only blank or guessed links take a share. A link another team holds --
+    even one copied from this team earlier -- is left alone, so one team's
+    mistake can't overwrite another team's working link."""
     env = Env(sibling_urls={2: OLD, 3: ""})
-    got = await _share(env, previous_url="")
+    got = await _share(env)
     assert [p.id for _h, p in got] == [30]
     assert env.sib[2].url == OLD
-    env = Env(sibling_urls={2: OLD, 3: OLD})
-    assert [p.id for _h, p in await _share(env)] == []
+    assert env.sib[3].url == REAL
 
 
 async def test_share_guess_with_empty_url_sep_is_still_a_guess():
@@ -228,10 +215,7 @@ async def test_web_route_shares_after_lock_released():
     sib_hunt, sib = _hunt(2), make_puzzle(id=20, name="Tide", hunt_id=2)
     gate = asyncio.Event()
 
-    seen = {}
-
-    async def share(_p, previous_url=None):
-        seen["previous_url"] = previous_url
+    async def share(_p):
         await gate.wait()           # the response must not wait for this
         order.append("share")
         return [(sib_hunt, sib)]
@@ -264,7 +248,6 @@ async def test_web_route_shares_after_lock_released():
     finally:
         stop_patches(patches)
     assert order == ["enter", "exit", "share"]
-    assert seen["previous_url"] == OLD          # captured before the set
     audit.assert_any_await({"id": 1, "username": "t"}, "link_shared", puzzle_id=20,
                            hunt_uid=sib_hunt.uid, detail="from puzzle 7")
 
@@ -294,7 +277,7 @@ async def test_bang_link_shares_after_unlock():
     cog.service.share_url_with_teams.assert_not_awaited()   # only handed over
     assert len(handed) == 1
     await handed[0]()
-    cog.service.share_url_with_teams.assert_awaited_once_with(puzzle, previous_url=OLD)
+    cog.service.share_url_with_teams.assert_awaited_once_with(puzzle)
 
 
 # --- pull: a new puzzle takes another team's hand-set URL ---------------------
