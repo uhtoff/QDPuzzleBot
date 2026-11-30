@@ -13,13 +13,20 @@ ungated, which is how a first draft of this audit produced a false alarm.
 
 Adding a route means adding a line here. That is the point: the tier is a
 decision, not an implementation detail.
+
+Every module in bot/web/ is read (a glob, so a new module is covered without
+anyone remembering to add it), and every route must also carry @login_required
+unless it is listed in PUBLIC with the reason. Rules are written relative to
+/api, the prefix of the dashboard API, so "/auth/login" is GET /api/auth/login;
+a route outside /api (the SPA's own pages) keeps its full path.
 """
 import ast
 import pathlib
 
 import pytest
 
-_SOURCES = ["bot/web/actions.py", "bot/web/api.py"]
+_SOURCES = sorted(str(p) for p in pathlib.Path("bot/web").glob("*.py"))
+_API = "/api"
 
 # Every gated route, as (method, rule) -> tier. Routes absent from this map must
 # resolve to no gate at all — see test_ungated_routes_are_exactly_the_rest — and
@@ -146,6 +153,21 @@ UNGATED_BY_DECISION = [
     ("POST", "/hunts/<uid>/unread"),
 ]
 
+# Reachable WITHOUT a session, each with the reason. Every other route must carry
+# @login_required (test_every_route_requires_login). These are tier-less too, so
+# they also count as named for test_every_route_is_accounted_for.
+PUBLIC = {
+    ("GET", "/auth/login"): "starts the Discord login; there is no session yet",
+    ("GET", "/auth/callback"): "Discord's OAuth redirect lands here to create the session",
+    ("POST", "/auth/logout"): "clears whatever session there is; harmless without one",
+    ("GET", "/auth/site"): "public facts for the signed-out login page",
+    ("GET", "/auth/me"): "answers 401 itself when signed out; the SPA asks it who is logged in",
+    ("GET", "/auth/google/callback"):
+        "Google's redirect; checks current_user itself and redirects with auth_required",
+    ("GET", "/"): "the SPA's landing page, shown before login",
+    ("GET", "/<path:path>"): "the SPA's static files and client routes; /api/* is a 404 here",
+}
+
 # The rest of the open surface: reads, and the writes nobody has argued about.
 # Flat and unannotated on purpose — UNGATED_BY_DECISION above carries the reasons
 # for the routes a tightening pass would start from, and this list carries only
@@ -157,7 +179,9 @@ UNGATED_REMAINDER = [
     ("DELETE", "/media/<int:media_id>/markup/<int:mark_id>"),
     ("DELETE", "/puzzles/<int:puzzle_id>/images/<int:image_id>"),
     ("DELETE", "/puzzles/<int:puzzle_id>/notes/<int:index>"),
+    ("DELETE", "/auth/google"),
     ("GET", "/attachments/<int:attachment_id>"),
+    ("GET", "/auth/google/link"),
     ("GET", "/channels/<int:channel_id>/messages"),
     ("GET", "/evidence"),
     ("GET", "/extension/csrf"),
@@ -295,26 +319,7 @@ def _resolve():
     the map claiming MORE protection than the code has. That is the direction this
     fix narrows, not one it removes: keep route-level tests as the real check.
     """
-    funcs, routes = {}, []
-    for source in _SOURCES:
-        tree = ast.parse(pathlib.Path(source).read_text())
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            order, defaults = _signature(node)
-            funcs[node.name] = (order, defaults, _calls(node, order))
-            for dec in node.decorator_list:
-                if isinstance(dec, ast.Call) and _dec_name(dec).endswith(".route"):
-                    methods = ["GET"]
-                    for kw in dec.keywords:
-                        if kw.arg == "methods" and isinstance(kw.value, ast.List):
-                            methods = [e.value for e in kw.value.elts
-                                       if isinstance(e, ast.Constant)]
-                    rule = dec.args[0] if dec.args else None
-                    if not isinstance(rule, ast.Constant):
-                        continue
-                    for method in methods:
-                        routes.append((node.name, method, rule.value))
+    funcs, routes = _parse()
 
     def value_of(param, order, defaults, args, kwargs):
         if param in kwargs:
@@ -350,7 +355,53 @@ def _resolve():
                 best = "organiser"
         return best
 
-    return {(method, rule): gate(name) for name, method, rule in routes}
+    return {(method, rule): gate(name) for name, method, rule, _login in routes}
+
+
+def _prefixes(tree):
+    """{blueprint variable: url_prefix} for `x = Blueprint(..., url_prefix="...")`."""
+    out = {}
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, ast.Call)
+                and _dec_name(node.value.func) == "Blueprint"):
+            for kw in node.value.keywords:
+                if kw.arg == "url_prefix" and isinstance(kw.value, ast.Constant):
+                    out[node.targets[0].id] = kw.value.value
+    return out
+
+
+def _parse():
+    """(funcs, routes) across bot/web/*.py. A route is (function, method, rule,
+    has @login_required), the rule written relative to /api (see the module doc)."""
+    funcs, routes = {}, []
+    for source in _SOURCES:
+        tree = ast.parse(pathlib.Path(source).read_text())
+        prefixes = _prefixes(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            order, defaults = _signature(node)
+            funcs[node.name] = (order, defaults, _calls(node, order))
+            login = any(_dec_name(d) == "login_required" for d in node.decorator_list)
+            for dec in node.decorator_list:
+                if isinstance(dec, ast.Call) and _dec_name(dec).endswith(".route"):
+                    methods = ["GET"]
+                    for kw in dec.keywords:
+                        if kw.arg == "methods" and isinstance(kw.value, ast.List):
+                            methods = [e.value for e in kw.value.elts
+                                       if isinstance(e, ast.Constant)]
+                    rule = dec.args[0] if dec.args else None
+                    if not isinstance(rule, ast.Constant):
+                        continue
+                    blueprint = _dec_name(dec.func).rsplit(".", 1)[0]
+                    path = prefixes.get(blueprint, "") + rule.value
+                    if path == _API or path.startswith(_API + "/"):
+                        path = path[len(_API):]
+                    for method in methods:
+                        routes.append((node.name, method, path, login))
+    return funcs, routes
 
 
 @pytest.fixture(scope="module")
@@ -391,7 +442,7 @@ def test_every_route_is_accounted_for(gates):
     Pinning the open half too means a new route fails here until someone puts it
     in a list on purpose.
     """
-    named = set(EXPECTED) | set(UNGATED_BY_DECISION) | set(UNGATED_REMAINDER)
+    named = set(EXPECTED) | set(UNGATED_BY_DECISION) | set(UNGATED_REMAINDER) | set(PUBLIC)
     unnamed = set(gates) - named
     assert not unnamed, (
         "new route(s) not in any list — add to EXPECTED with a tier, or to an "
@@ -399,3 +450,22 @@ def test_every_route_is_accounted_for(gates):
     )
     stale = named - set(gates)
     assert not stale, f"listed route(s) no longer exist — drop them: {sorted(stale)}"
+
+
+def test_every_web_module_is_read():
+    """The glob, not a hand-kept list: google_auth.py was missed by the old one."""
+    assert "bot/web/google_auth.py" in _SOURCES
+    assert "bot/web/auth.py" in _SOURCES
+
+
+def test_every_route_requires_login():
+    """A route without @login_required serves a signed-out visitor. Only the
+    PUBLIC routes may, and each says why."""
+    _funcs, routes = _parse()
+    open_routes = {(method, rule) for _name, method, rule, login in routes if not login}
+    assert open_routes - set(PUBLIC) == set(), (
+        "route(s) without @login_required — add the decorator, or list them in "
+        f"PUBLIC with the reason: {sorted(open_routes - set(PUBLIC))}")
+    assert set(PUBLIC) - open_routes == set(), (
+        "PUBLIC lists route(s) that now need a login (or no longer exist) — drop them: "
+        f"{sorted(set(PUBLIC) - open_routes)}")
