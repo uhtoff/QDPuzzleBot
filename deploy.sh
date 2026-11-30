@@ -107,8 +107,10 @@ fi
 
 if [ -n "${RESTART_CMD:-}" ]; then
   echo "[deploy] Restarting bot via RESTART_CMD: $RESTART_CMD"
+  # Run it rather than exec it, so the EXIT trap still logs the exit line.
   # shellcheck disable=SC2086
-  exec $RESTART_CMD
+  $RESTART_CMD
+  exit $?
 fi
 
 # Default: detached user-process restart. setsid + nohup + closed stdin so the
