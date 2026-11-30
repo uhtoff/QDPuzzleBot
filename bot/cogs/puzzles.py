@@ -3237,6 +3237,9 @@ class Puzzles(commands.Cog):
 
     @commands.hybrid_command(description="Make this puzzle its group's meta, capstone or runaround")
     @is_organiser()
+    @app_commands.rename(first="type", second="group_code")
+    @app_commands.describe(first="meta, capstone or runaround (optional; either option takes either)",
+                           second="The group's code, when the puzzle is in several groups")
     async def make_target(self, ctx, first: str = "", second: str = ""):
         """*Make this puzzle the target (meta/capstone/runaround) of a group it's tagged to.*
 
@@ -3252,6 +3255,10 @@ class Puzzles(commands.Cog):
         given), like `!convert_to_metapuzzle` there. In the target's own channel,
         or a group's general channel, a different type word retypes the group
         (e.g. `!make_target capstone`). Organisers/admins only."""
+        # Hybrid-friendly sending: as a slash command the swap (sheet work, a
+        # confirm prompt) can outlast the interaction window, so defer first.
+        if ctx.interaction:
+            await ctx.defer()
         usage = "Usage: `!make_target [meta|capstone|runaround] [group_code]`"
         word_type = None
         code = None

@@ -25,6 +25,7 @@ def _round(*, type, **kw):
 def _ctx():
     ctx = make_ctx()
     ctx.channel.send = AsyncMock()
+    ctx.interaction = None      # a bang invocation unless a test says otherwise
     return ctx
 
 
@@ -895,3 +896,39 @@ async def test_make_target_cmd_refreshes_the_pin_once():
     await _run(cog, ctx, rdb, pdb)
 
     assert cog.service.notifier.refresh_info.await_count + cog.info.await_count == 1
+
+
+async def test_a_slash_invocation_defers_before_answering():
+    """As a slash command the swap can take longer than Discord's 3-second
+    interaction window (sheet work, a confirm prompt), so it defers first."""
+    p = make_puzzle(id=5, name="Foo", tags=[])
+    cog, _hunt, _env = _cog(puzzle=p)
+    ctx = _ctx()
+    ctx.interaction = MagicMock()
+    order = []
+    ctx.defer = AsyncMock(side_effect=lambda *a, **k: order.append("defer"))
+    ctx.send = AsyncMock(side_effect=lambda *a, **k: order.append("send"))
+    rdb, pdb = _dbs({}, {5: p})
+    await _run(cog, ctx, rdb, pdb)
+    ctx.defer.assert_awaited_once()
+    assert order[0] == "defer" and "send" in order
+
+
+async def test_a_bang_invocation_does_not_defer():
+    p = make_puzzle(id=5, name="Foo", tags=[])
+    cog, _hunt, _env = _cog(puzzle=p)
+    ctx = _ctx()
+    ctx.defer = AsyncMock()
+    rdb, pdb = _dbs({}, {5: p})
+    await _run(cog, ctx, rdb, pdb)
+    ctx.defer.assert_not_awaited()
+
+
+def test_slash_options_have_meaningful_names_and_descriptions():
+    """The bang keeps its two positional words (either order); the slash
+    options are named for what they take, not `first` / `second`."""
+    from bot.cogs.puzzles import Puzzles
+    params = Puzzles.make_target.app_command.parameters
+    assert [p.display_name for p in params] == ["type", "group_code"]
+    assert all(p.description and p.description != "…" for p in params)
+    assert not any(p.required for p in params)
