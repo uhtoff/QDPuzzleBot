@@ -6,7 +6,7 @@ import { attachmentView } from "./lib/attachments.js";
 import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
-import { filterPuzzles, needsConfirm, pageMatchPath, pickerView } from "./lib/linkPicker.js";
+import { dropRequestOnActivate, filterPuzzles, needsConfirmFor, pageMatchPath, pickerView } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 
 const KIND_COMMAND = 3;
@@ -467,8 +467,16 @@ const pickerBox = document.getElementById("picker");
 const relinkBar = document.getElementById("relink");
 let linkReq = null; // the request being worked on
 let pickerSeq = 0;
+let busy = false; // a write is in flight
+
+function dropLink() {
+  linkReq = null;
+  relinkBar.hidden = true;
+  closePicker();
+}
 
 function closePicker() {
+  busy = false;
   pickerSeq++;
   pickerBox.hidden = true;
   pickerBox.replaceChildren();
@@ -502,11 +510,11 @@ async function loadPicker(huntUid) {
   if (res.error && res.error !== "bad_url") return pickerMessage("Could not load the hunt's puzzles (" + res.error + ")");
   const view = pickerView(res);
   if (view.mode === "notice") pickerMessage(view.text);
-  else if (view.mode === "choose_hunt") renderChooser(view.candidates, huntUid);
-  else renderPuzzleList(view, huntUid);
+  else if (view.mode === "choose_hunt") renderChooser(view.candidates);
+  else renderPuzzleList(view);
 }
 
-function renderChooser(candidates, current) {
+function renderChooser(candidates) {
   pickerBox.replaceChildren(pickerHeader(el("span", "p-title", "Which hunt is this page for?")));
   if (!candidates.length) {
     pickerBox.append(el("div", "p-msg", "No active hunts."));
@@ -526,7 +534,7 @@ function renderChooser(candidates, current) {
 function renderPuzzleList(view) {
   const title = el("span", "p-title", "This is the page for\u2026");
   const hunt = el("span", "p-hunt", view.hunt.name + " ");
-  hunt.append(button("p-link", "Change", () => renderChooser(view.candidates, view.hunt.uid)));
+  hunt.append(button("p-link", "Change", () => renderChooser(view.candidates)));
   title.append(hunt);
   const filter = el("input", "p-filter");
   filter.type = "search";
@@ -535,7 +543,12 @@ function renderPuzzleList(view) {
   const ul = el("ul", "p-list");
   const draw = () => {
     ul.replaceChildren();
-    for (const p of filterPuzzles(view.puzzles, filter.value)) {
+    const shown = filterPuzzles(view.puzzles, filter.value);
+    if (!shown.length) {
+      ul.append(el("li", "p-msg", view.puzzles.length ? "No matches." : "No puzzles in this hunt yet."));
+      return;
+    }
+    for (const p of shown) {
       const li = el("li");
       const row = button("p-row", null, () => pickPuzzle(p));
       row.append(el("span", "p-name", p.name));
@@ -553,15 +566,20 @@ function renderPuzzleList(view) {
 
 async function pickPuzzle(p) {
   const req = linkReq;
-  if (needsConfirm(p) && !window.confirm(`Puzzle ${p.name} already links to ${p.url}. Replace it?`)) return;
-  const seq = ++pickerSeq;
-  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", { url: req.linkUrl ?? req.url });
-  if (seq !== pickerSeq) return;
-  if (res.authRequired) return pickerMessage("Log in to the dashboard", await getOrigin());
-  if (res.error) return pickerMessage("Could not link the page (" + res.error + ")");
-  closePicker();
+  if (busy || !req) return;
+  const url = req.linkUrl ?? req.url;
+  if (needsConfirmFor(p, url) && !window.confirm(`Puzzle ${p.name} already links to ${p.url}. Replace it?`)) return;
+  busy = true;
+  const seq = pickerSeq;
+  pickerBox.querySelectorAll(".p-row").forEach((b) => (b.disabled = true));
+  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", { url });
+  const current = seq === pickerSeq; // false once the view moved on
+  if (current) busy = false;
+  if (res.authRequired) return current ? pickerMessage("Log in to the dashboard", await getOrigin()) : undefined;
+  if (res.error) return current ? pickerMessage("Could not link the page (" + res.error + ")") : undefined;
+  if (current) closePicker();
   post({ type: "linked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null, openUrl: req.linkUrl ?? null });
-  if (!p.sheet_url) showNotice("Linked");
+  if (current && !p.sheet_url) showNotice("Linked");
 }
 
 function onLink(msg) {
@@ -671,5 +689,8 @@ chrome.windows.getCurrent().then((w) => {
 });
 // Only this window's tab switches: one elsewhere must not end this panel's peek.
 chrome.tabs.onActivated.addListener((info) => {
-  if (info.windowId === windowId) askState();
+  if (info.windowId === windowId) {
+    if (dropRequestOnActivate(linkReq, info.tabId)) dropLink();
+    askState();
+  }
 });

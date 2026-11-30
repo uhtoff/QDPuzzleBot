@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterPuzzles, needsConfirm, pageMatchPath, pickerView } from "../src/lib/linkPicker.js";
+import { dropRequestOnActivate, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchPath, pickerView } from "../src/lib/linkPicker.js";
 
 describe("pageMatchPath", () => {
   it("pathEncodesAndOmitsEmpty", () => {
@@ -38,5 +38,18 @@ describe("pickerView", () => {
     const v = pickerView({ hunt: { uid: "a", name: "A" }, candidates: [], puzzles: [{ id: 1 }] });
     expect(v.mode).toBe("list");
     expect(v.puzzles).toEqual([{ id: 1 }]);
+  });
+});
+
+describe("request lifetime and confirm skip", () => {
+  it("drops only for another tab", () => {
+    expect(dropRequestOnActivate({ tabId: 1 }, 2)).toBe(true);
+    expect(dropRequestOnActivate({ tabId: 1 }, 1)).toBe(false);
+    expect(dropRequestOnActivate(null, 1)).toBe(false);
+  });
+  it("skips confirm for same url ignoring trailing slash", () => {
+    expect(needsConfirmFor({ url_is_guess: false, url: "https://x.org/a/" }, "https://x.org/a")).toBe(false);
+    expect(needsConfirmFor({ url_is_guess: false, url: "https://x.org/a" }, "https://x.org/b")).toBe(true);
+    expect(needsConfirmFor({ url_is_guess: true, url: "https://x.org/a" }, "https://x.org/b")).toBe(false);
   });
 });

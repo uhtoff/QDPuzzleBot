@@ -24,7 +24,18 @@ export function needsConfirm(puzzle) {
 }
 
 export function pickerView(res) {
-  if (res?.error === "bad_url") return { mode: "notice", text: "This page can't be linked: its address isn't readable." };
+  if (res?.error === "bad_url") return { mode: "notice", text: "This page can't be linked to a puzzle." };
   if (!res?.hunt) return { mode: "choose_hunt", candidates: res?.candidates ?? [] };
   return { mode: "list", hunt: res.hunt, candidates: res.candidates ?? [], puzzles: res.puzzles ?? [] };
+}
+
+// Should an open link request be dropped when *activatedTabId* becomes active in this window?
+export function dropRequestOnActivate(req, activatedTabId) {
+  return !!req && req.tabId !== activatedTabId;
+}
+
+const trim = (u) => String(u ?? "").replace(/\/+$/, "");
+// Replace a hand-set url only after a confirmation, unless it already equals the new one.
+export function needsConfirmFor(puzzle, newUrl) {
+  return needsConfirm(puzzle) && trim(puzzle.url) !== trim(newUrl);
 }
