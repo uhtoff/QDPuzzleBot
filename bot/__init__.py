@@ -32,6 +32,7 @@ class PuzzleBot(commands.AutoShardedBot):
     version: str
     invite: str
     web_task: "asyncio.Task | None"
+    metrics_task: "asyncio.Task | None"
     _web_shutdown: asyncio.Event
 
 
@@ -97,6 +98,11 @@ async def setup_hook():
         bot.web_task = await start_web(bot)
     except Exception:
         traceback.print_exc()
+    # Optional Prometheus endpoint; bind retries run in the background so a
+    # slow-releasing port never delays startup.
+    if config.metrics_enabled:
+        from bot.core import metrics
+        bot.metrics_task = asyncio.create_task(metrics.start_metrics_server(config.metrics_port))
     if config.development:
         # Only one sync call per guild.
         for gid in TEST_GUILD_IDS:

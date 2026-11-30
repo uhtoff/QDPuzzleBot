@@ -25,11 +25,11 @@ def hunt_label(hunt: Any) -> str:
 def _guild_label(guild: Any) -> str:
     if guild is None:
         return NONE
-    return str(getattr(guild, "id", guild))
+    return str(getattr(guild, "id", guild)) or NONE
 
 
 def _hunt_arg(hunt: Any) -> str:
-    return hunt if isinstance(hunt, str) else hunt_label(hunt)
+    return (hunt or NONE) if isinstance(hunt, str) else hunt_label(hunt)
 
 
 def set_current(guild: Any = None, hunt: Any = None) -> None:

@@ -71,3 +71,10 @@ def test_metrics_values_read(tmp_path):
                                       "prometheus_url": "http://x:1"}})
     assert (cfg.metrics_enabled, cfg.metrics_port, cfg.metrics_instance,
             cfg.metrics_prometheus_url) == (True, 9200, "live", "http://x:1")
+
+
+async def test_empty_guild_or_hunt_is_none():
+    with usage.usage_context(guild="", hunt=""):
+        assert usage.current_labels() == ("none", "none")
+    usage.set_current(guild="", hunt="x")
+    assert usage.current_labels() == ("none", "x")
