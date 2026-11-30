@@ -5266,6 +5266,9 @@ class PuzzleService:
             puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
             link_for = self._sheet_link_for(hunt)
 
+            # Ordinary refreshes leave unchanged rows alone (M5); !rebuild_matching
+            # rewrites every row, the way back from anything the skip cannot see
+            # (a link edited by hand, a cell restyled).
             # One snapshot, taken after the tab exists: changing the lower
             # table never moves the upper one, so it stays valid for both.
             if needs_create:
@@ -5276,7 +5279,8 @@ class PuzzleService:
                     desired_rows=matching.feeders_rows(groups, puzzles, link_for),
                     data_col_count=5, numeric_cols=(3,),
                     table_name=MATCHING_FEEDERS_TABLE_NAME,
-                    whole_rows=True, sheet_snapshot=snapshot):
+                    whole_rows=True, sheet_snapshot=snapshot,
+                    skip_unchanged=not rewrite_header_rows):
                 problems.setdefault(MATCHING_FEEDERS_TABLE_NAME,
                                     f"the {MATCHING_FEEDERS_TABLE_NAME} table was not found, "
                                     "so it was not updated")
@@ -5287,12 +5291,18 @@ class PuzzleService:
                     desired_rows=matching.metas_rows(groups, puzzles, link_for),
                     data_col_count=7, numeric_cols=(3, 4, 6),
                     table_name=MATCHING_METAS_TABLE_NAME,
-                    whole_rows=True, sheet_snapshot=snapshot):
+                    whole_rows=True, sheet_snapshot=snapshot,
+                    skip_unchanged=not rewrite_header_rows):
                 problems.setdefault(MATCHING_METAS_TABLE_NAME,
                                     f"the {MATCHING_METAS_TABLE_NAME} table was not found, "
                                     "so it was not updated")
             return [problems[name] for name in
                     (MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME) if name in problems]
+
+    # Seconds to wait before a queued re-run, so triggers arriving one by one
+    # (the panel's queue sends one op at a time) join it instead of starting
+    # back-to-back refreshes on the shared Sheets quota (M5).
+    MATCHING_RERUN_DELAY = 3.0
 
     async def refresh_matching_tab_safe(self, hunt):
         """Fire-and-forget, coalesced wrapper for the background reconcile.
@@ -5300,7 +5310,8 @@ class PuzzleService:
         Never raises; failures are logged (with hunt id) to discord.log. While a
         refresh runs for a hunt, further requests only set a "queued" flag, so a
         burst collapses into at most one trailing re-run (which reloads the hunt,
-        as the caller's object may be stale).
+        as the caller's object may be stale). The re-run waits
+        MATCHING_RERUN_DELAY first, and requests in that wait join it too.
         Use this for every asyncio.create_task(...) trigger; the awaited !rebuild
         path calls refresh_matching_tab directly so it can report to the channel.
         """
@@ -5322,6 +5333,7 @@ class PuzzleService:
                     logger.exception("background refresh_matching_tab failed for hunt %s", hunt.id)
                 if not st["queued"]:
                     break
+                await asyncio.sleep(self.MATCHING_RERUN_DELAY)
         finally:
             st["running"] = False
 

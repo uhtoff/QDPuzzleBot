@@ -62,6 +62,16 @@ class GoogleSheets(commands.Cog):
         self._puzzle_data = None
         self.overview_page_id = None
         self.sheets_service = get_sheet()
+        self._written_rows: dict = {}
+
+    def _written_rows_cache(self) -> dict:
+        """{(spreadsheet, page, table name): {key: row}} -- the rows the last
+        reconcile_table of each Table wrote, for skip_unchanged. In memory only:
+        a restart (or a failed batch) forgets it, and the next run writes all."""
+        cache = self.__dict__.get("_written_rows")
+        if cache is None:   # built without __init__ (tests)
+            cache = self._written_rows = {}
+        return cache
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -1777,7 +1787,8 @@ class GoogleSheets(commands.Cog):
     async def reconcile_table(self, page_id, desired_rows, data_col_count, numeric_cols=(),
                               grey_below=False, table_name=None, sheet_snapshot=None,
                               spreadsheet_id: str | None = None,
-                              whole_rows: bool = False) -> bool:
+                              whole_rows: bool = False,
+                              skip_unchanged: bool = False) -> bool:
         """Incrementally reconcile the native Table on `page_id` against the FULL
         `desired_rows` (the single source of truth — callers pass the whole desired
         set, not a pre-diff).
@@ -1820,6 +1831,14 @@ class GoogleSheets(commands.Cog):
         rows, bottom-up) and appends via one `insertDimension` before writing the
         new rows. `grey_below` is ignored. No Table found -> logs and writes
         nothing. Default (False) behaviour is unchanged.
+
+        `skip_unchanged=True` (the Meta Matching tab, refreshed on every
+        assignment) leaves out a row whose cells already read back as wanted AND
+        which this process last wrote with the same values -- the second check
+        because values().get shows a link's text, not its target. The Table
+        resize is left out when the extent has not moved, so an unchanged Table
+        sends no batch at all. Fewer rows written is also fewer rows that a sort
+        mid-refresh can misplace (review 2026-11-29, M5).
 
         Returns True when the reconcile ran (whether or not anything needed
         writing), False when it refused: the page is gone, or the Table it was
@@ -1901,6 +1920,28 @@ class GoogleSheets(commands.Cog):
         plan = plan_rows(rows, norm_rows, header_row)
 
         numeric = set(numeric_cols)
+        cache_key = (spreadsheet_id, int(page_id), table_name)
+        written = self._written_rows_cache()
+        last_written = written.get(cache_key, {})
+        current_cells = dict(rows)
+
+        def _shown(col, v):
+            # The text values().get reads back for what _cell writes.
+            if col in numeric:
+                if isinstance(v, int) and not isinstance(v, bool):
+                    return str(v)
+                s = str(v).strip()
+                return str(int(s)) if s and s.lstrip("-").isdigit() else ""
+            if isinstance(v, Link):
+                return v.text
+            return str(v)
+
+        def _unchanged(grid_row, row):
+            if not skip_unchanged or last_written.get(row[0]) != tuple(row):
+                return False
+            shown = [_shown(c, v) for c, v in enumerate(row)]
+            cells = (list(current_cells.get(grid_row, [])) + [""] * len(shown))[:len(shown)]
+            return cells == shown
 
         def _cell(col, v):
             if col in numeric:
@@ -1928,6 +1969,8 @@ class GoogleSheets(commands.Cog):
         # (key_col..key_col+data_col_count-1). A re-keyed member lands here too, so
         # it keeps its row and the solver columns beside it in the Table.
         for grid_row, row in plan.updates:
+            if _unchanged(grid_row, row):
+                continue
             requests.append({"updateCells": {
                 "range": {"sheetId": page_id, "startRowIndex": grid_row,
                           "endRowIndex": grid_row + 1, "startColumnIndex": key_col,
@@ -2000,7 +2043,9 @@ class GoogleSheets(commands.Cog):
         # Set the Table to exactly header + data rows. Sheets already shrinks a Table
         # on deleteRange (live-checked 2026-11-07); this makes the end explicit for
         # the append case and is consistent either way.
-        if table_id is not None:
+        resized = not (skip_unchanged and not plan.deletes and not plan.appends
+                       and table_end == plan.end_row)
+        if table_id is not None and resized:
             end_row = plan.end_row
             requests.append({"updateTable": {
                 "table": {
@@ -2039,6 +2084,9 @@ class GoogleSheets(commands.Cog):
                         "fields": "userEnteredFormat.backgroundColor"}})
 
         if requests:
+            # Forgotten until the batch lands: a failed one leaves the sheet
+            # as read, which the cache may no longer describe.
+            written.pop(cache_key, None)
             deletes = any("deleteRange" in r or "deleteDimension" in r
                           or "insertDimension" in r for r in requests)
             if deletes:
@@ -2049,6 +2097,7 @@ class GoogleSheets(commands.Cog):
                                         retry_ambiguous=False)
             else:
                 await self.batch_update({"requests": requests}, spreadsheet_id=spreadsheet_id)
+        written[cache_key] = {row[0]: tuple(row) for row in norm_rows}
         return True
 
     # --- Task 8: code-generated puzzle tab ---------------------------------

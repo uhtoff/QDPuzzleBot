@@ -20,6 +20,7 @@ def _svc():
 
 async def test_ten_calls_during_a_running_refresh_coalesce_to_two():
     svc = _svc()
+    svc.MATCHING_RERUN_DELAY = 0  # the trailing delay has its own test
     hunt = make_hunt()
     gate = asyncio.Event()
     started = asyncio.Event()
@@ -46,6 +47,7 @@ async def test_ten_calls_during_a_running_refresh_coalesce_to_two():
 
 async def test_failed_first_refresh_still_runs_the_queued_one_and_state_resets():
     svc = _svc()
+    svc.MATCHING_RERUN_DELAY = 0  # the trailing delay has its own test
     hunt = make_hunt()
     gate = asyncio.Event()
     started = asyncio.Event()
