@@ -21,7 +21,7 @@ from tests.conftest import make_hunt
 # --------------------------------------------------------------------------
 
 @pytest.fixture(autouse=True)
-def _stub_unassigned_refresh():
+def _stub_matching_refresh():
     """reconcile apply also rebuilds the hunt-wide Meta Matching tab. Most
     tests here exercise other steps against a MagicMock sheets cog, where the
     real rebuild would fail or create a tab; stub it file-wide. The tests that
@@ -900,7 +900,7 @@ def test_reconcile_apply_reports_a_failed_minimeta_refresh_and_carries_on():
     links_m.assert_awaited_once()
 
 
-def _run_reconcile_unassigned(apply, unassigned_side_effect=None, problems=()):
+def _run_reconcile_matching(apply, unassigned_side_effect=None, problems=()):
     """Run reconcile with every sheet step stubbed; return (report, order)."""
     svc = _service()
     p1 = _puzzle(name="A", id=1, google_page_id="11")
@@ -935,10 +935,10 @@ def _run_reconcile_unassigned(apply, unassigned_side_effect=None, problems=()):
     return report, order
 
 
-def test_reconcile_apply_rebuilds_the_unassigned_tab():
+def test_reconcile_apply_rebuilds_the_matching_tab():
     # Awaited, not fire-and-forget: reconcile must report a failure, and the
     # dashboard's Reconcile panel is the only web route to this rebuild.
-    report, order = _run_reconcile_unassigned(True)
+    report, order = _run_reconcile_matching(True)
     assert order == ["targets", "unassigned", "links"]
     assert report.failures == []
 
@@ -946,17 +946,17 @@ def test_reconcile_apply_rebuilds_the_unassigned_tab():
 def test_reconcile_apply_rebuilds_the_matching_tab_as_rebuild_matching_does():
     # Documented as "the Meta Matching tab (as !rebuild_matching)": that
     # includes repairing rows 1-2, which only rewrite_header_rows does.
-    report, _order = _run_reconcile_unassigned(True)
+    report, _order = _run_reconcile_matching(True)
     assert report.matching_kwargs == [{"rewrite_header_rows": True}]
 
 
-def test_reconcile_report_only_leaves_the_unassigned_tab_alone():
-    _report, order = _run_reconcile_unassigned(False)
+def test_reconcile_report_only_leaves_the_matching_tab_alone():
+    _report, order = _run_reconcile_matching(False)
     assert "unassigned" not in order
 
 
-def test_reconcile_apply_reports_a_failed_unassigned_rebuild_and_carries_on():
-    report, order = _run_reconcile_unassigned(True, RuntimeError("quota"))
+def test_reconcile_apply_reports_a_failed_matching_rebuild_and_carries_on():
+    report, order = _run_reconcile_matching(True, RuntimeError("quota"))
     assert [t for t, _ in report.failures] == ["Meta Matching tab"]
     assert order[-1] == "links"
 
@@ -964,7 +964,7 @@ def test_reconcile_apply_reports_a_failed_unassigned_rebuild_and_carries_on():
 def test_reconcile_apply_names_a_table_the_matching_refresh_could_not_update():
     # A missing Table is not an exception: refresh_matching_tab returns it, and
     # the report must carry it rather than read as a clean rebuild (M2).
-    report, order = _run_reconcile_unassigned(
+    report, order = _run_reconcile_matching(
         True, problems=["the MatchingFeeders table is missing from the tab"])
     assert [t for t, _ in report.failures] == ["Meta Matching tab"]
     assert "MatchingFeeders table is missing" in str(report.failures[0][1])

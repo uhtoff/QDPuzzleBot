@@ -1124,7 +1124,7 @@ def _run_ensure_evidence(page_id=800):
     return table_id, header_updates, clears, bodies
 
 
-def test_ensure_evidence_table_pins_tab_after_unassigned():
+def test_ensure_evidence_table_pins_tab_after_matching():
     """The Evidence tab is created with create_blank_tab (no index), so Sheets
     appends it last. ensure_evidence_table must move it to index 1 — immediately
     after Meta Matching (index 0)."""
