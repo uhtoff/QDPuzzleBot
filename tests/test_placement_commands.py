@@ -289,6 +289,36 @@ async def test_overfill_before_is_taken_before_the_mutation():
     cog.service.tag_with_edge.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_a_meta_that_cannot_overfill_reads_its_counts_once():
+    """An unconfirmed (or unknown) count can never warn, and a tag doesn't
+    change it, so !feeds on such a meta reads the whole hunt only once."""
+    for before in (_mc(0, confirmed=False), _mc(None, confirmed=False, expected=None)):
+        cog, p, g, ctx = _setup("KIWI")
+        _meta(cog, g, [before, _mc(-1, assigned=4)])
+        await _run(cog.feeds.callback(cog, ctx, "CODE"))
+        assert cog.service.feeding_counts.call_count == 1
+        assert "⚠" not in _last(ctx)
+
+
+@pytest.mark.asyncio
+async def test_feeding_counts_are_read_off_the_event_loop():
+    import threading
+    cog, p, g, ctx = _setup("KIWI")
+    threads = []
+    counts = iter([_mc(0), _mc(-1, assigned=3, pending=1)])
+
+    def read(*_a):
+        threads.append(threading.current_thread())
+        return next(counts)
+    cog.service.group_meta_kind = MagicMock(return_value="meta")
+    cog.service.feeding_counts = MagicMock(side_effect=read)
+    await _run(cog.feeds.callback(cog, ctx, "CODE"))
+    assert len(threads) == 2
+    assert all(t is not threading.main_thread() for t in threads)
+    assert _last(ctx).split("\n")[-1] == "⚠ Animals now has 4 of an expected 3."
+
+
 # ------ A5 (review 2026-11-29): the whole argument is tried as a group reference first
 
 def _named_groups(*names):

@@ -2498,11 +2498,11 @@ class Puzzles(commands.Cog):
             return
         if answer.strip():
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=False)
-        before = self._feeding_counts_for(ctx, target_group)
+        before = await self._feeding_counts_for(ctx, target_group)
         await self.service.tag_with_edge(puzzle, target_group, "feeds", guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle now feeds {target_group.name}. Meta sheets are being updated."
-            + self._overfill_line(ctx, target_group, before))
+            + await self._overfill_line(ctx, target_group, before))
 
     @commands.hybrid_command(
         name="feeds_only",
@@ -2532,11 +2532,11 @@ class Puzzles(commands.Cog):
             return
         if answer.strip():
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=True)
-        before = self._feeding_counts_for(ctx, target_group)
+        before = await self._feeding_counts_for(ctx, target_group)
         await self.service.tag_edge_only(puzzle, target_group, "feeds", self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated."
-            + self._overfill_line(ctx, target_group, before))
+            + await self._overfill_line(ctx, target_group, before))
 
     @commands.hybrid_command(
         name="remove_from",
@@ -2589,18 +2589,26 @@ class Puzzles(commands.Cog):
                            f"{self._list_answers(puzzle)}")
         return None
 
-    def _feeding_counts_for(self, ctx, group):
+    async def _feeding_counts_for(self, ctx, group):
         """Feeding counts for a group the board calls a meta (its derived kind,
-        not its stored type), else None (nothing to warn about)."""
-        if self.service.group_meta_kind(group) != "meta":
+        not its stored type), else None (nothing to warn about). Also None when
+        the count is unconfirmed or unknown: that can never warn, and a tag
+        doesn't change it, so the second whole-hunt read is skipped. Both
+        reads run off the event loop."""
+        if await asyncio.to_thread(self.service.group_meta_kind, group) != "meta":
             return None
-        return self.service.feeding_counts(self.get_hunt(ctx), group)
+        before = await asyncio.to_thread(self.service.feeding_counts,
+                                         self.get_hunt(ctx), group)
+        if not before.confirmed or before.need is None:
+            return None
+        return before
 
-    def _overfill_line(self, ctx, group, before):
+    async def _overfill_line(self, ctx, group, before):
         """A new-line warning when this change pushed a confirmed meta over its count."""
         if before is None:
             return ""
-        after = self.service.feeding_counts(self.get_hunt(ctx), group)
+        after = await asyncio.to_thread(self.service.feeding_counts,
+                                        self.get_hunt(ctx), group)
         if not matching.is_overfill(before, after):
             return ""
         return (f"\n⚠ {group.name} now has {after.assigned + after.pending} "
@@ -2611,7 +2619,7 @@ class Puzzles(commands.Cog):
         if row is None:
             return
         warning = None
-        before = self._feeding_counts_for(ctx, group)
+        before = await self._feeding_counts_for(ctx, group)
         try:
             await self.service.place_answer(puzzle, group, row.id, only=only,
                                             guild=self.get_guild(ctx))
@@ -2630,7 +2638,7 @@ class Puzzles(commands.Cog):
         word = "only " if only else ""
         await ctx.send(f":white_check_mark: `{row.answer}` now feeds {word}{group.name}. "
                        "Meta sheets are being updated."
-                       + self._overfill_line(ctx, group, before))
+                       + await self._overfill_line(ctx, group, before))
 
     async def _unplace_answer_cmd(self, ctx, puzzle, group, ref):
         row = await self._resolve_answer(ctx, puzzle, ref)
