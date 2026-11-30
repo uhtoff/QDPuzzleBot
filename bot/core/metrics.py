@@ -166,7 +166,7 @@ class GuildCountCollector:
             try:
                 gid = str(guild.id)
                 counts = (
-                    ("categories", _category_count(guild)),
+                    ("categories", category_count(guild)),
                     ("channels", len(guild.channels)),
                     ("roles", len(guild.roles)),
                 )
@@ -178,7 +178,7 @@ class GuildCountCollector:
         yield family
 
 
-def _category_count(guild: Any) -> int:
+def category_count(guild: Any) -> int:
     """``len(guild.categories)``, retried once.
 
     discord.py builds this by iterating the live channel dict, which the event

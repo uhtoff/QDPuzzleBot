@@ -20,7 +20,7 @@ from typing import Any
 import aiohttp
 from quart import Blueprint, abort, jsonify, request
 
-from bot.core.metrics import _category_count
+from bot.core.metrics import category_count
 from bot.core.usage import hunt_row_label
 from bot.utils import config
 
@@ -189,7 +189,7 @@ async def servers():
             "guild_id": gid,
             "name": guild.name,
             "hunts": hunts.get(int(guild.id), []),
-            "categories": _category_count(guild),
+            "categories": category_count(guild),
             "channels": len(guild.channels),
             "roles": len(guild.roles),
             # Prometheus answered but has no series for this guild: no load seen.
