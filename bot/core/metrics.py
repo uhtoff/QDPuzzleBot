@@ -31,7 +31,11 @@ GOOGLE_RETRY_SECONDS = Counter(
 )
 DB_QUERIES = Counter("puzzbot_db_queries_total", "Database queries.", ["guild", "hunt"])
 DB_QUERY_SECONDS = Histogram("puzzbot_db_query_seconds", "Database query duration.")
-DB_CONNECTIONS = Gauge("puzzbot_db_connections_open", "Open database connections.")
+DB_CONNECTIONS = Gauge(
+    "puzzbot_db_connections_open",
+    "Open database connections. Connections held by threads that exit without "
+    "close() are not decremented.",
+)
 DISCORD_REQUESTS = Counter(
     "puzzbot_discord_requests_total",
     "Discord REST requests.",
@@ -97,6 +101,7 @@ class RateLimitCounter(logging.Filter):
     """Count discord.py's internally retried 429s from its log records.
 
     Matches on the unformatted ``record.msg``; never suppresses a record.
+    Only sees records while the ``discord.http`` logger is at WARNING or lower.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -122,7 +127,8 @@ def install_discord_counter(http_client: Any) -> None:
         except discord.HTTPException as e:
             DISCORD_REQUESTS.labels(guild=guild, outcome=str(e.status)).inc()
             raise
-        except BaseException:
+        except Exception:
+            # CancelledError is a BaseException: a cancelled request is not an error.
             DISCORD_REQUESTS.labels(guild=guild, outcome="error").inc()
             raise
         DISCORD_REQUESTS.labels(guild=guild, outcome="ok").inc()

@@ -41,6 +41,41 @@ def test_cog_before_invoke_sets_guild_and_hunt():
     assert asyncio.run(run()) == ("987", "huntuid")
 
 
+def test_cog_before_invoke_attributes_its_own_lookups_to_the_guild():
+    from bot.cogs.puzzles import Puzzles
+
+    ctx = MagicMock()
+    ctx.channel = MagicMock(); ctx.channel.id = 10
+    ctx.guild.id = 987
+    ctx.message.id = 2
+    bot = MagicMock(); bot.get_cog.return_value = None
+    cog = Puzzles(bot)
+    seen = []
+
+    async def run():
+        usage.set_current(guild=None, hunt=None)
+        with patch("bot.cogs.puzzles.GuildSettingsDb") as G, \
+             patch("bot.cogs.puzzles.PuzzleJsonDb") as P, \
+             patch("bot.cogs.puzzles.HuntJsonDb") as H, \
+             patch("bot.cogs.puzzles.TagGroupJsonDb") as T:
+            def get(_gid):
+                seen.append(usage.current_labels()[0])
+                return MagicMock()
+            G.get.side_effect = get
+            G.get_channel_type.return_value = None
+            P.get_by_attr.return_value = None
+            H.get_by_attr.return_value = None
+            T.get_by_attr.return_value = None
+            cog._tag_group_for_channel = MagicMock(return_value=None)
+            try:
+                await cog.cog_before_invoke(ctx)
+            except Exception:
+                pass  # only the first lookup's attribution matters here
+
+    asyncio.run(run())
+    assert seen and seen[0] == "987"
+
+
 def test_global_hook_sets_guild_and_keeps_hunt():
     from bot import _label_command_guild
 

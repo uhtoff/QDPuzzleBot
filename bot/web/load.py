@@ -18,7 +18,7 @@ import time
 from typing import Any
 
 import aiohttp
-from quart import Blueprint, jsonify, request
+from quart import Blueprint, abort, jsonify, request
 
 from bot.core.metrics import _category_count
 from bot.core.usage import hunt_row_label
@@ -64,7 +64,9 @@ def root_required(view):
     @functools.wraps(view)
     async def wrapper(*args, **kwargs):
         if not is_root(current_user()):
-            return jsonify({"error": "not_found"}), 404
+            # Exactly what an unknown /api path gets, so the route's existence
+            # isn't advertised.
+            abort(404)
         return await view(*args, **kwargs)
     return wrapper
 
@@ -102,7 +104,10 @@ async def _panel_json(panel: load_queries.PanelSpec, start: int, end: int, step:
     if panel.limit_promql is not None:
         limit_body = await _prom_get("/api/v1/query", {"query": panel.limit_promql, "time": str(end)})
         rows = _result(limit_body)
-        limit = _number(rows[0]["value"][1]) if rows else None
+        try:
+            limit = _number(rows[0]["value"][1]) if rows else None
+        except (KeyError, IndexError, TypeError) as e:
+            raise PrometheusUnavailable("malformed limit sample") from e
     return {"key": panel.key, "title": panel.title, "unit": panel.unit,
             "limit": limit, "series": series}
 
@@ -121,10 +126,18 @@ async def load():
         return jsonify({"error": "bad_view"}), 400
     end = int(time.time())
     start = end - rng.seconds
+    # TaskGroup: one failing panel cancels its siblings instead of leaving
+    # them querying Prometheus for a response nobody will read.
+    unavailable = False
+    out: list[dict[str, Any]] = []
     try:
-        out = await asyncio.gather(*(_panel_json(p, start, end, rng.step) for p in panels))
-    except PrometheusUnavailable:
+        async with asyncio.TaskGroup() as tg:
+            tasks = [tg.create_task(_panel_json(p, start, end, rng.step)) for p in panels]
+        out = [t.result() for t in tasks]
+    except* PrometheusUnavailable:
         logger.warning("Prometheus unavailable for load view %s", view, exc_info=True)
+        unavailable = True
+    if unavailable:
         return jsonify({"error": "prometheus_unavailable"}), 503
     return jsonify({"panels": list(out)})
 
@@ -151,10 +164,15 @@ async def _peaks(range_key: str) -> dict[str, dict[str, float | None]] | None:
     except PrometheusUnavailable:
         logger.warning("Prometheus unavailable for servers peaks", exc_info=True)
         return None
-    return {
-        field: {str(r.get("metric", {}).get("guild")): _number(r["value"][1]) for r in _result(body)}
-        for field, body in zip(queries, bodies)
-    }
+    try:
+        return {
+            field: {str(r.get("metric", {}).get("guild")): _number(r["value"][1])
+                    for r in _result(body)}
+            for field, body in zip(queries, bodies)
+        }
+    except (KeyError, IndexError, TypeError, AttributeError):
+        logger.warning("Prometheus returned a malformed servers peaks body", exc_info=True)
+        return None
 
 
 @load_bp.route("/servers")

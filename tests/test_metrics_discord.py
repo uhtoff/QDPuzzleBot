@@ -1,3 +1,4 @@
+import asyncio
 """Discord REST request counting (load monitoring, task 4)."""
 import inspect
 import logging
@@ -60,6 +61,15 @@ async def test_other_exception_counted_as_error():
     with pytest.raises(RuntimeError):
         await http.request(_route(57))
     assert sample(guild="57", outcome="error") == before + 1
+
+
+async def test_cancellation_reraised_and_not_counted_as_error():
+    http = SimpleNamespace(request=AsyncMock(side_effect=asyncio.CancelledError()))
+    metrics.install_discord_counter(http)
+    before = sample(guild="59", outcome="error")
+    with pytest.raises(asyncio.CancelledError):
+        await http.request(_route(59))
+    assert sample(guild="59", outcome="error") == before
 
 
 async def test_install_is_idempotent():

@@ -92,8 +92,8 @@ def _global(instance: str) -> list[PanelSpec]:
             f"sum by (instance) (rate(puzzbot_db_queries_total{{{me}}}[1m]))", "instance"),
         PanelSpec(
             "discord_rps", "Discord REST requests", "requests/s",
-            f"sum by (outcome) (rate(puzzbot_discord_requests_total{{{me}}}[1m]))",
-            "outcome", limit=DISCORD_LIMIT_PER_S),
+            f"sum by (instance) (rate(puzzbot_discord_requests_total{{{me}}}[1m]))",
+            "instance", limit=DISCORD_LIMIT_PER_S),
         PanelSpec(
             "process_memory", "Bot memory", "bytes",
             f'sum by (instance) (process_resident_memory_bytes{{job="puzzbot",{me}}})',
@@ -121,8 +121,8 @@ def _scoped(selector: str, with_discord: bool) -> list[PanelSpec]:
     if with_discord:
         panels.append(PanelSpec(
             "discord_rps", "Discord REST requests", "requests/s",
-            f"sum by (outcome) (rate(puzzbot_discord_requests_total{{{selector}}}[1m]))",
-            "outcome", limit=DISCORD_LIMIT_PER_S))
+            f"sum by (instance) (rate(puzzbot_discord_requests_total{{{selector}}}[1m]))",
+            "instance", limit=DISCORD_LIMIT_PER_S))
     panels += [
         PanelSpec(
             "web_rps", "Dashboard requests", "requests/s",

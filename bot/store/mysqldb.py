@@ -1387,7 +1387,7 @@ class MySQLPuzzleActivityDb(_MySQLBaseDb):
             "WHERE hunts.sheet_mode = 'files' AND hunts.archived = 0 "
             "AND hunts.drive_folder_id <> ''")
         return [(r["id"], r["drive_folder_id"], r["guild_snowflake"],
-                 r["uid"] or f"id:{r['id']}") for r in rows]
+                 usage.hunt_row_label(r)) for r in rows]
 
 _UNSET: Any = object()  # sentinel: "argument not provided" (distinct from None)
 

@@ -39,6 +39,7 @@ from .mysqldb import MySQLPuzzleJsonDb, MySQLGuildSettingsDb, MySQLTagGroupJsonD
 from bot.utils import config
 from bot.core import metrics
 
+
 class _CountingCursor:
     """Transparent proxy over a mysql cursor that counts and times statements.
 

@@ -207,10 +207,10 @@ def _is_rate_limit(exc: HttpError) -> bool:
 
 
 def _hunt_usage_label(hunt: Any) -> str:
-    """Usage label for a hunt object or a hunt dict row (web layer): uid, else
-    ``id:<id>``."""
-    uid = _hunt_field(hunt, "uid", "") or ""
-    return str(uid) or f"id:{_hunt_field(hunt, 'id', '?')}"
+    """Usage label for a hunt object or a hunt dict row (web layer)."""
+    if isinstance(hunt, dict):
+        return usage.hunt_row_label(hunt)
+    return usage.hunt_label(hunt)
 
 
 def _spawn(

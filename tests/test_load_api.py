@@ -79,8 +79,11 @@ def fake_prometheus():
 async def test_non_root_and_logged_out_get_404_and_no_prometheus_call(app, fake_prometheus, path, user_id):
     client = await _client(app, user_id)
     resp = await client.get(path)
-    assert resp.status_code == 404
-    assert await resp.get_json() == {"error": "not_found"}
+    # Indistinguishable from an unknown /api path: same status and body.
+    unknown = await client.get("/api/root/no-such-route")
+    assert unknown.status_code == 404
+    assert resp.status_code == unknown.status_code
+    assert await resp.get_data() == await unknown.get_data()
     assert fake_prometheus == []
 
 
@@ -320,6 +323,13 @@ def test_shared_global_panels_split_by_instance_with_total():
         assert 'instance="live"' in panels[key].promql, key
 
 
+def test_discord_rps_panels_split_by_instance():
+    for view, ident in (("global", None), ("guild", "123456789012345678")):
+        p = next(p for p in load_queries.panels_for(view, ident, "live") if p.key == "discord_rps")
+        assert p.promql.startswith("sum by (instance)"), view
+        assert p.label_by == "instance", view
+
+
 def test_instance_value_is_escaped():
     p = load_queries.panels_for("global", None, 'li"ve')[1]
     assert 'instance="li\\"ve"' in p.promql
@@ -344,3 +354,27 @@ def test_root_check():
         assert is_root({"id": str(ROOT_ID)}) is True
         assert is_root({"id": OTHER_ID}) is False
         assert is_root(None) is False
+
+
+# --- malformed Prometheus bodies ---------------------------------------------------
+
+async def test_load_malformed_limit_sample_is_503(app):
+    async def fake(path, params):
+        if path == "/api/v1/query":
+            return {"status": "success", "data": {"result": [{"metric": {}, "value": []}]}}
+        return _matrix(({"instance": "live"}, [[1700000000, "1"]]))
+
+    with patch("bot.web.load._prom_get", side_effect=fake):
+        resp = await (await _client(app, ROOT_ID)).get("/api/root/load?view=global&range=1h")
+    assert resp.status_code == 503
+
+
+async def test_servers_malformed_peak_sample_gives_null_peaks(app):
+    async def fake(path, params):
+        return {"status": "success", "data": {"result": [{"metric": {"guild": "1"}, "value": []}]}}
+
+    with patch("bot.web.load._prom_get", side_effect=fake):
+        resp = await (await _client(app, ROOT_ID)).get("/api/root/servers?range=1h")
+    assert resp.status_code == 200
+    for server in (await resp.get_json())["servers"]:
+        assert server["peak_google_per_min"] is None and server["peak_db_qps"] is None

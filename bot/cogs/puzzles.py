@@ -436,6 +436,9 @@ class Puzzles(commands.Cog):
         """For separating commands use ctx.message.id"""
         """For logging ctx.author.name and ctx.message.content"""
         """Before command invoked setup puzzle objects and channel type"""
+        # First, so the lookups below are attributed to this guild (set_current
+        # later adds the hunt).
+        usage.set_guild(ctx.guild)
         guild = None
         guild_data = None
         channel_type = None
