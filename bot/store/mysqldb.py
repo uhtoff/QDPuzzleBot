@@ -680,6 +680,18 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
             logger.info(f"Unable to find TagGroup for {keyword} - {value}")
             return None
 
+    def get_target_puzzle_ids(self, tag_group_ids) -> dict:
+        """{tag_group_id: target_puzzle_id (0 when none)} for the given ids, in
+        one query; unknown ids are absent."""
+        ids = list(dict.fromkeys(tag_group_ids))
+        if not ids:
+            return {}
+        placeholders = ",".join(["%s"] * len(ids))
+        rows = self._fetch_all(
+            f"SELECT id, target_puzzle_id FROM `{self.TABLE_NAME}` WHERE id IN ({placeholders})",
+            tuple(ids))
+        return {row["id"]: row["target_puzzle_id"] or 0 for row in rows}
+
     def get_all(self, hunt_id: int) -> List[TagGroupData]:
         """Retrieve all tag groups for hunt"""
         tag_group_datas = []

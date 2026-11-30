@@ -351,6 +351,8 @@ def patched():
     patchers = [patch(f"bot.core.puzzle_service.{name}") for name in names]
     mocks = dict(zip(names, (p.start() for p in patchers)))
     mocks["TagGroupJsonDb"].get_by_attr.side_effect = lambda id=None, **_: GROUPS.get(id)
+    mocks["TagGroupJsonDb"].get_target_puzzle_ids.side_effect = lambda ids: {
+        g: GROUPS[g].target_puzzle_id or 0 for g in ids if g in GROUPS}
     mocks["PuzzleJsonDb"].get_by_attr.side_effect = lambda id=None, **_: TARGETS.get(id)
     mocks["PuzzleJsonDb"].get_all_from_hunt.return_value = []
     mocks["PuzzleJsonDb"].get_children.return_value = []

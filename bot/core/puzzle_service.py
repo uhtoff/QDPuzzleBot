@@ -1490,11 +1490,13 @@ class PuzzleService:
 
     def _eligible(self, puzzle) -> list[int]:
         """The groups an answer of `puzzle` can be placed on: its feeds-edge
-        groups that have a target (placements.eligible_targets)."""
-        def target_of(gid):
-            group = TagGroupJsonDb.get_by_attr(id=gid)
-            return (group.target_puzzle_id or 0) if group is not None else 0
-        return eligible_targets(puzzle, target_of)
+        groups that have a target (placements.eligible_targets). One query for
+        all of them, none when the puzzle feeds nothing."""
+        feeds = [gid for gid in puzzle.tags if puzzle.has_edge(gid, "feeds")]
+        if not feeds:
+            return []
+        targets = TagGroupJsonDb.get_target_puzzle_ids(feeds)
+        return eligible_targets(puzzle, lambda gid: targets.get(gid, 0))
 
     @staticmethod
     def _find_answer_row(puzzle, answer_id):

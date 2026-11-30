@@ -49,6 +49,8 @@ def _db(targets, feeding=None):
          patch("bot.core.puzzle_service.TagGroupJsonDb") as tdb, \
          patch("bot.core.puzzle_service.feeds_targets", return_value=targets):
         tdb.get_by_attr.side_effect = lambda id=None, **_: groups.get(id)
+        tdb.get_target_puzzle_ids.side_effect = lambda ids: {
+            g: groups[g].target_puzzle_id or 0 for g in ids if g in groups}
         pdb.get_by_attr.return_value = None
         pdb.get_all_from_hunt.return_value = []
         pdb.get_children.return_value = []
