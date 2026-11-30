@@ -195,3 +195,13 @@ def test_mark_sheet_edited_counts_only_a_sheet_a_puzzle_owns():
         assert _sample("sheet_edit", "g78", "hh") == before
         _db(rows).mark_sheet_edited("SHEET", datetime.datetime(2026, 1, 1))
     assert _sample("sheet_edit", "g78", "hh") == before + 1
+
+
+def test_files_hunt_folders_labels_empty_uid_by_row_id():
+    db = object.__new__(PuzzleActivityDb)
+    rows = [
+        {"id": 4, "drive_folder_id": "F4", "uid": "", "guild_snowflake": 111},
+        {"id": 5, "drive_folder_id": "F5", "uid": "abc", "guild_snowflake": 222},
+    ]
+    with patch.object(PuzzleActivityDb, "_fetch_all", return_value=rows):
+        assert db.files_hunt_folders() == [(4, "F4", 111, "id:4"), (5, "F5", 222, "abc")]

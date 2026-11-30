@@ -1,5 +1,5 @@
-import asyncio
 """Discord REST request counting (load monitoring, task 4)."""
+import asyncio
 import inspect
 import logging
 from types import SimpleNamespace

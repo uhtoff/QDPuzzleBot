@@ -208,9 +208,14 @@ def _is_rate_limit(exc: HttpError) -> bool:
 
 def _hunt_usage_label(hunt: Any) -> str:
     """Usage label for a hunt object or a hunt dict row (web layer)."""
-    if isinstance(hunt, dict):
-        return usage.hunt_row_label(hunt)
-    return usage.hunt_label(hunt)
+    # Labelling must never break the bot.
+    try:
+        if isinstance(hunt, dict):
+            return usage.hunt_row_label(hunt)
+        return usage.hunt_label(hunt)
+    except Exception:
+        logger.debug("could not label hunt %r for usage", hunt, exc_info=True)
+        return "none"
 
 
 def _spawn(
