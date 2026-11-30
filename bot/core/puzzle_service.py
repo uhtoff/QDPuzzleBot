@@ -5092,7 +5092,10 @@ class PuzzleService:
             logger.exception("matching cut-over: could not rename the old tab")
 
     async def _cutover_write_notes(self, gsheet_cog, hunt, notes) -> bool:
-        """Copy each note to column F of its puzzle's first Feeders row.
+        """Copy each note to column F of its puzzle's first Feeders row, where
+        that cell is still empty. The cut-over retries until the old tab's
+        rename lands, so the copy may already be there, or a solver may have
+        typed over it since; neither is overwritten (M7).
         Returns False on failure (the cut-over then retries on the next refresh)."""
         if not notes:
             return True
@@ -5108,16 +5111,21 @@ class PuzzleService:
             rng = table["range"]
             start, end = rng.get("startRowIndex", 0), rng["endRowIndex"]
             safe = sheet["properties"]["title"].replace("'", "''")
-            resp = await gsheet_cog._values_get(ss, f"'{safe}'!A{start + 1}:A{end}")
-            keys = [row[0] if row else "" for row in resp.get("values", [])]
+            resp = await gsheet_cog._values_get(ss, f"'{safe}'!A{start + 1}:F{end}")
+            values = resp.get("values", [])
+            keys = [row[0] if row else "" for row in values]
             first = matching.first_row_by_puzzle(keys)
+
+            def notes_cell_empty(i):
+                return len(values[i]) <= 5 or not str(values[i][5]).strip()
             requests = [{"updateCells": {
                 "range": {"sheetId": hunt.matching_sheet_page_id,
                           "startRowIndex": start + first[pid], "endRowIndex": start + first[pid] + 1,
                           "startColumnIndex": 5, "endColumnIndex": 6},
                 "rows": [{"values": [{"userEnteredValue": {"stringValue": note}}]}],
                 "fields": "userEnteredValue",
-            }} for pid, note in sorted(notes.items()) if pid in first]
+            }} for pid, note in sorted(notes.items())
+                if pid in first and notes_cell_empty(first[pid])]
             if requests:
                 await gsheet_cog.batch_update({"requests": requests})
             return True
