@@ -49,14 +49,26 @@ def _setup(members=None, target=3, type_="Metapuzzle"):
     return cog, ctx, tag_group, _members() if members is None else members
 
 
+def _other_meta_group(kw):
+    assert set(kw) == {"target_puzzle_id"}, kw
+    g = make_round(id=8, name="Other", target_puzzle_id=kw["target_puzzle_id"])
+    g.type = "Metapuzzle"
+    return g
+
+
 async def _run(cog, ctx, members, *args, view_cls=None):
     from bot.cogs.puzzles import Puzzles
     # bot.store.*: run_group_locked re-reads the group (and its members) under
     # the lock (G3); the group is unchanged here.
     rdb = MagicMock()
     rdb.get_by_attr.return_value = cog.get_tag_group(ctx)
+    # The prompt names a kept member that is another group's target by that
+    # group's kind; every such group here is a Metapuzzle (a "meta").
+    other = MagicMock()
+    other.get_by_attr.side_effect = lambda **kw: _other_meta_group(kw)
     with patch("bot.cogs.puzzles.PuzzleJsonDb") as PuzzleDb, \
          patch("bot.store.PuzzleJsonDb", PuzzleDb), patch("bot.store.TagGroupJsonDb", rdb), \
+         patch("bot.cogs.puzzles.TagGroupJsonDb", other), \
          patch("bot.cogs.puzzles.ChoiceView", view_cls or MagicMock()):
         PuzzleDb.get_all_from_tag_group.return_value = members
         await Puzzles.delete_round.callback(cog, ctx, *args)
@@ -83,7 +95,7 @@ async def test_all_passes_keep_puzzles_false_with_confirm():
     text = cog._confirm_destructive.await_args.args[1]
     # 3 deleted (the meta, A, D); B is shared and kept.
     assert text.startswith("Delete group **Alpha** and 3 puzzles:")
-    assert "1 puzzle shared with another group, or another group's target, is kept" in text
+    assert "**B** is shared with another group, so it's kept." in text
 
 
 @pytest.mark.asyncio
@@ -112,7 +124,8 @@ async def test_no_arg_prompts_and_cancel_does_nothing(choice):
         await _run(cog, ctx, members, view_cls=view_cls)
     [view] = made
     assert [(k, label) for k, label, _ in view.choices] == [
-        ("keep", "Keep the puzzles"), ("all", "Delete everything"), ("cancel", "Cancel")]
+        ("keep", "Group and its meta — keep the other 3 puzzles"),
+        ("all", "Group, its meta and 2 other puzzles"), ("cancel", "Cancel")]
     import discord
     assert view.choices[1][2] is discord.ButtonStyle.danger
     lock_mock.assert_not_called()
@@ -127,8 +140,9 @@ async def test_no_arg_keep_proceeds_without_a_second_confirm():
     view_cls, made = _fake_choice_view("keep")
     await _run(cog, ctx, members, view_cls=view_cls)
     prompt = ctx.send.await_args_list[0].args[0]
-    assert "**Keep the puzzles:** Delete group **Alpha**? Its meta **C**" in prompt
-    assert "**Delete everything:** Delete group **Alpha** and 3 puzzles" in prompt
+    assert ("**Group and its meta — keep the other 3 puzzles:** Delete group **Alpha**? "
+            "Its meta **C**") in prompt
+    assert "**Group, its meta and 2 other puzzles:** Delete group **Alpha** and 3 puzzles" in prompt
     cog._confirm_destructive.assert_not_awaited()
     assert cog.service.delete_round.await_args.kwargs["keep_puzzles"] is True
 
@@ -177,3 +191,64 @@ async def test_no_arg_with_one_other_puzzle_still_asks():
     view_cls, made = _fake_choice_view("cancel")
     await _run(cog, ctx, members, view_cls=view_cls)
     assert len(made) == 1
+
+
+# Russ, 2026-11-30: a metameta whose only other member is a sub-meta (another
+# group's target) offered to delete "all" of it, though a full delete keeps the
+# sub-meta and so removes nothing more than keeping. The buttons count only what
+# is really deleted, and the full-delete button goes when it would add nothing.
+
+def _metameta_members():
+    mm = make_puzzle(id=3, name="Meta Meta", tags=[7], is_target=True)
+    sub = make_puzzle(id=9, name="Sub Meta", tags=[7], is_target=True)   # group 8's meta
+    return [mm, sub]
+
+
+@pytest.mark.asyncio
+async def test_metameta_offers_only_keep_and_names_the_sub_meta():
+    members = _metameta_members()
+    cog, ctx, group, _ = _setup(members=members)
+    view_cls, made = _fake_choice_view("keep")
+    await _run(cog, ctx, members, view_cls=view_cls)
+    [view] = made
+    assert [(k, label) for k, label, _ in view.choices] == [
+        ("keep", "Group and its meta — keep the other 1 puzzle"), ("cancel", "Cancel")]
+    prompt = ctx.send.await_args_list[0].args[0]
+    assert "**Sub Meta** is another group's meta, so it's kept." in prompt
+    assert cog.service.delete_round.await_args.kwargs["keep_puzzles"] is True
+
+
+@pytest.mark.asyncio
+async def test_shared_feeder_alone_offers_only_keep_and_names_it():
+    members = [make_puzzle(id=3, name="C", tags=[7], is_target=True),
+               make_puzzle(id=5, name="B", tags=[7, 8])]
+    cog, ctx, group, _ = _setup(members=members)
+    view_cls, made = _fake_choice_view("cancel")
+    await _run(cog, ctx, members, view_cls=view_cls)
+    [view] = made
+    assert [(k, label) for k, label, _ in view.choices] == [
+        ("keep", "Group and its meta — keep the other 1 puzzle"), ("cancel", "Cancel")]
+    prompt = ctx.send.await_args_list[0].args[0]
+    assert "**B** is shared with another group, so it's kept." in prompt
+    cog.service.delete_round.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_deletable_members_offer_both_counting_only_the_exclusive_ones():
+    cog, ctx, group, members = _setup()
+    view_cls, made = _fake_choice_view("cancel")
+    await _run(cog, ctx, members, view_cls=view_cls)
+    [view] = made
+    assert [(k, label) for k, label, _ in view.choices] == [
+        ("keep", "Group and its meta — keep the other 3 puzzles"),
+        ("all", "Group, its meta and 2 other puzzles"), ("cancel", "Cancel")]
+    prompt = ctx.send.await_args_list[0].args[0]
+    assert "**B** is shared with another group, so it's kept." in prompt
+
+
+def test_full_delete_rule_is_the_services():
+    """One rule: the prompt and delete_round both use full_delete_puzzles."""
+    from bot.core.puzzle_service import full_delete_puzzles
+    group = make_round(id=7, name="Alpha", target_puzzle_id=3)
+    members = _members() + _metameta_members()[1:]
+    assert [p.id for p in full_delete_puzzles(group, members)] == [3, 4, 6]

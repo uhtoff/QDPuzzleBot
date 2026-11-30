@@ -50,7 +50,7 @@ import {
   type RetagMode,
   ApiError,
 } from "../api";
-import { formatStatus, fullDeletePuzzleCount, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
+import { formatStatus, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
 import { answerTargetCodes, chipDropAction, chipsFor, isRealGroup, type BoardBucket } from "../lib/placements";
@@ -820,12 +820,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   const [foldTarget, setFoldTarget] = useState<BoardGroup | null>(null);
   const [deleteAllPuzzles, setDeleteAllPuzzles] = useState(false);
   const deleteGroupShown = useLingering(deleteGroupTarget);
-  // Puzzles a full delete actually removes (excludes shared feeders and foreign
-  // targets, which are kept & relocated) — so the warning doesn't over-promise.
-  const deleteGroupCount = useMemo(
-    () => (deleteGroupShown.value ? fullDeletePuzzleCount(deleteGroupShown.value) : 0),
-    [deleteGroupShown.value],
-  );
   // Group type change awaiting a confirm (null = modal closed).
   const [changeTypeConfirm, setChangeTypeConfirm] = useState<{ group: BoardGroup; type: string; message: string } | null>(null);
   // Card awaiting a make-target choice (null = modal closed).
@@ -1618,7 +1612,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
           onConfirm={runDeleteRound}
           group={deleteGroupShown.value}
           noun="group"
-          puzzleCount={deleteGroupCount}
           loading={deleteRoundMut.isPending}
           deleteAllPuzzles={deleteAllPuzzles}
           onDeleteAllPuzzlesChange={setDeleteAllPuzzles}

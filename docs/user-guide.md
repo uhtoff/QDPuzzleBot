@@ -530,12 +530,14 @@ Discord, `!delete_puzzle`, `!delete_group` and `!delete_hunt`. Either way it ask
 confirmation — and really does delete channels and sheets.
 
 Deleting a group offers two choices (`!delete_group keep` / `!delete_group all`, or
-with neither it asks with buttons; on the dashboard, a choice in the dialog). **Keep the
-puzzles** still deletes the group's own meta (its channel, chat history and sheet) and its
+with neither it asks with buttons; on the dashboard, a choice in the dialog). Keeping the
+puzzles still deletes the group's own meta (its channel, chat history and sheet) and its
 general chat channel; every other puzzle is kept and moves to another group it's in, or else
-the hunt's general category. **Delete everything** deletes its puzzles too, except puzzles shared
-with another group and other groups' metas, which are kept and moved the same way. The prompt
-names the meta and counts what is deleted and kept.
+the hunt's general category. Deleting the puzzles too deletes them as well, except puzzles shared
+with another group and other groups' metas, which are kept and moved the same way. Each choice
+counts only what it really deletes, and the prompt names the puzzles it keeps and why. When
+deleting the puzzles too would delete nothing more (say, a metameta whose only other members
+are its sub-metas), only the keep choice is offered.
 
 ---
 

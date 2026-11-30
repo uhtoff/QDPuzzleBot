@@ -382,6 +382,21 @@ def default_source_mode_for(round_type):
     return mode if mode and mode != GROUP_DEFAULT_SOURCE_MODE else None
 
 
+def full_delete_puzzles(tag_group, members):
+    """The members of *tag_group* that a full delete (``delete_round`` with
+    keep_puzzles=False) removes: the group's own target, plus members tagged
+    EXCLUSIVELY to this group that are not some group's target. A member also
+    tagged to another group (a shared feeder) is kept, and so is another
+    group's target (deleting it would orphan that group's target_puzzle_id).
+    Minis are not members and are not counted here. The one rule both
+    ``delete_round`` and the !delete_group prompt use."""
+    return [
+        p for p in members
+        if p.id == tag_group.target_puzzle_id
+        or (not p.is_target and set(p.tags) <= {tag_group.id})
+    ]
+
+
 def default_edge_for_group(group) -> str:
     """The edge a newly-added puzzle should get to maintain the group's status quo:
     a bare group with no target puzzle pools with 'none'; a group whose target is a
@@ -3324,11 +3339,7 @@ class PuzzleService:
             # nested meta's target) orphan that group's target_puzzle_id, the
             # same case delete_puzzle forbids outright. Kept members are
             # auto-untagged from this group when its row is deleted below.
-            to_delete = [
-                p for p in all_puzzles
-                if p.id == tag_group.target_puzzle_id
-                or (not p.is_target and set(p.tags) <= {tag_group.id})
-            ]
+            to_delete = full_delete_puzzles(tag_group, all_puzzles)
             to_keep = [p for p in all_puzzles if p not in to_delete]
 
         # Minis are deliberately untagged (see create_mini), so

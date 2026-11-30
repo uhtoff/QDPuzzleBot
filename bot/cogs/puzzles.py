@@ -58,7 +58,8 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lo
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.errors import ChannelNameClash, SheetRefreshError
-from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES
+from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES, \
+    full_delete_puzzles
 from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.placements import effective_placements
 from bot.core.answers import (
@@ -6033,7 +6034,69 @@ class Puzzles(commands.Cog):
             )
 
     @staticmethod
-    def _delete_round_text(tag_group, members, *, keep):
+    def _delete_round_kept_note(tag_group, members, kinds=None):
+        """Names the members a full delete keeps, and why (user, 2026-11-30: a
+        metameta's "delete all" read as deleting its sub-meta). *kinds* maps a
+        kept target's id to its own group's kind ("meta", ...). Empty when a
+        full delete keeps nothing."""
+        kinds = kinds or {}
+        deleted_ids = {p.id for p in full_delete_puzzles(tag_group, members)}
+        kept = [p for p in members if p.id not in deleted_ids]
+        shared = [p for p in kept if not p.is_target]
+        parts = []
+        if shared:
+            names = [f"**{p.name}**" for p in shared[:5]]
+            if len(shared) > 5:
+                names.append(f"{len(shared) - 5} more")
+            listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+            one = len(shared) == 1
+            parts.append(f"{listed} {'is' if one else 'are'} shared with another group, so "
+                         + ("it's" if one else "they're") + " kept.")
+        for p in kept:
+            if p.is_target:
+                parts.append(f"**{p.name}** is another group's {kinds.get(p.id, 'target')}, "
+                             f"so it's kept.")
+        return " ".join(parts)
+
+    @staticmethod
+    def _delete_round_labels(tag_group, members):
+        """(keep label, full-delete label) for the !delete_group prompt's
+        buttons, counting only what each really deletes or keeps. The
+        full-delete label is None when a full delete would remove nothing more
+        than keeping the puzzles (e.g. a metameta whose other members are all
+        other groups' metas)."""
+        def count(n):
+            return f"{n} puzzle{'' if n == 1 else 's'}"
+
+        target = next((p for p in members
+                       if tag_group.target_puzzle_id and p.id == tag_group.target_puzzle_id), None)
+        kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+        if target is not None:
+            keep = f"Group and its {kind} — keep the other {count(len(members) - 1)}"
+        else:
+            keep = f"Group only — keep its {count(len(members))}"
+        extra = [p for p in full_delete_puzzles(tag_group, members)
+                 if target is None or p.id != target.id]
+        if not extra:
+            return keep, None
+        n = len(extra)
+        if target is not None:
+            return keep, f"Group, its {kind} and {n} other puzzle{'' if n == 1 else 's'}"
+        return keep, f"Group and {count(n)}"
+
+    @staticmethod
+    def _kept_target_kinds(tag_group, members):
+        """{puzzle id: kind} for members that are ANOTHER group's target, so the
+        prompt can say "X is another group's meta"."""
+        kinds = {}
+        for p in members:
+            if p.is_target and p.id != tag_group.target_puzzle_id:
+                other = TagGroupJsonDb.get_by_attr(target_puzzle_id=p.id)
+                kinds[p.id] = _GROUP_TARGET_KIND.get(other.type, "target") if other else "target"
+        return kinds
+
+    @staticmethod
+    def _delete_round_text(tag_group, members, *, keep, kinds=None):
         """Exactly what deleting *tag_group* does, with names and counts
         (user, 2026-11-29: "keep the puzzles" read as keeping every puzzle).
         Mirrors service.delete_round: keeping the puzzles still deletes the
@@ -6058,16 +6121,14 @@ class Puzzles(commands.Cog):
             return (f"Delete {noun} **{tag_group.name}**? Its general chat channel is deleted; "
                     f"its {count(len(members))} {'is' if len(members) == 1 else 'are'} kept "
                     f"and {moved}.")
-        deleted = [p for p in members
-                   if p.id == tag_group.target_puzzle_id
-                   or (not p.is_target and set(p.tags) <= {tag_group.id})]
-        kept = len(members) - len(deleted)
+        deleted = full_delete_puzzles(tag_group, members)
         text = (f"Delete {noun} **{tag_group.name}** and {count(len(deleted))}: their channels "
                 f"(with chat history) and sheets, and the {noun}'s general chat channel if it "
                 f"has one?")
-        if kept:
-            text += (f" {count(kept)} shared with another {noun}, or another {noun}'s target, "
-                     f"{'is' if kept == 1 else 'are'} kept and {moved}.")
+        note = Puzzles._delete_round_kept_note(tag_group, members, kinds)
+        if note:
+            text += (f" {note} Kept puzzles' channels move to another {noun} they're in, or "
+                     f"else the hunt's general category.")
         return text
 
     @commands.command(name="delete_group", aliases=['delete_metapuzzle', 'delete_round'])
@@ -6096,8 +6157,10 @@ class Puzzles(commands.Cog):
                            "`all` deletes them too.")
             return
         members = PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
+        kinds = self._kept_target_kinds(tag_group, members)
         keep_text = self._delete_round_text(tag_group, members, keep=True)
-        all_text = self._delete_round_text(tag_group, members, keep=False)
+        all_text = self._delete_round_text(tag_group, members, keep=False, kinds=kinds)
+        keep_label, all_label = self._delete_round_labels(tag_group, members)
         # Ask and confirm BEFORE locking: holding every member's lock across the
         # human click blocks all solves/retags in the round for the confirm
         # window. The id set is re-read after confirming so it reflects the
@@ -6108,16 +6171,22 @@ class Puzzles(commands.Cog):
         if not mode and not any(p.id != tag_group.target_puzzle_id for p in members):
             mode = "all"
         if not mode:
-            view = ChoiceView(ctx.author.id, [
-                ("keep", "Keep the puzzles", discord.ButtonStyle.primary),
-                ("all", "Delete everything", discord.ButtonStyle.danger),
-                ("cancel", "Cancel", discord.ButtonStyle.secondary),
-            ])
-            view.message = await ctx.send(
-                f"How should I delete **{tag_group.name}**?\n"
-                f"• **Keep the puzzles:** {keep_text}\n"
-                f"• **Delete everything:** {all_text}",
-                view=view)
+            # Each button counts only what it really deletes; when a full
+            # delete would remove nothing more (every other member is shared or
+            # another group's target), only the keep button is offered.
+            choices = [("keep", keep_label, discord.ButtonStyle.primary)]
+            lines = [f"How should I delete **{tag_group.name}**?",
+                     f"• **{keep_label}:** {keep_text}"]
+            if all_label is not None:
+                choices.append(("all", all_label, discord.ButtonStyle.danger))
+                lines.append(f"• **{all_label}:** {all_text}")
+            else:
+                note = self._delete_round_kept_note(tag_group, members, kinds)
+                if note:
+                    lines.append(note)
+            choices.append(("cancel", "Cancel", discord.ButtonStyle.secondary))
+            view = ChoiceView(ctx.author.id, choices)
+            view.message = await ctx.send("\n".join(lines), view=view)
             await view.wait()
             if view.value not in ("keep", "all"):
                 await ctx.send(":x: Cancelled — nothing was deleted.")

@@ -39,7 +39,7 @@ import { MiniCountBadge } from "./MiniCountBadge";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { StatusCell } from "./PuzzleEditCells";
 import { PuzzleRowActions } from "./PuzzleRowActions";
-import { formatStatus, fullDeletePuzzleCount, notifyError, relativeTime, sortPuzzles, statusColor } from "../util";
+import { formatStatus, notifyError, relativeTime, sortPuzzles, statusColor } from "../util";
 import { extensionSupports, openRound } from "../lib/extension";
 import { groupTarget } from "../lib/groupTarget";
 import { greyedAnswerIds, isRealGroup } from "../lib/placements";
@@ -274,12 +274,6 @@ export const BoardGroup = memo(function BoardGroup({
   // target puzzle's own kind colour. Mirrors the Arrange board's group lines.
   const targetPuzzle = groupTarget(group);
   const groupKind = targetPuzzle ? getKind(targetPuzzle) : null;
-  // Puzzles a full delete actually removes (excludes shared feeders and foreign
-  // targets, which are kept & relocated) — the warning must not over-promise.
-  const deleteCount = useMemo(
-    () => (deleteMounted ? fullDeletePuzzleCount(group) : 0),
-    [deleteMounted, group],
-  );
 
   // Reset the scope choice once the modal has gone, so a reopen (this round
   // or another) starts from "keep" rather than a stale "all" selection.
@@ -529,7 +523,6 @@ export const BoardGroup = memo(function BoardGroup({
           onConfirm={runDeleteRound}
           group={group}
           noun="round"
-          puzzleCount={deleteCount}
           loading={deleteRoundMut.isPending}
           deleteAllPuzzles={deleteAllPuzzles}
           onDeleteAllPuzzlesChange={setDeleteAllPuzzles}

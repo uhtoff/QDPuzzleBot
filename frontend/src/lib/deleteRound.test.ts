@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { BoardGroup, Puzzle } from "../types";
-import { deleteGroupConsequence, deleteGroupKeepLabel } from "./deleteRound";
+import { deleteGroupAllLabel, deleteGroupConsequence, deleteGroupKeepLabel } from "./deleteRound";
 
-function puzzle(id: number, name: string, rounds: number[], is_meta = false): Puzzle {
+function puzzle(id: number, name: string, rounds: number[], is_meta = false,
+                meta_kind: string | null = null): Puzzle {
   return {
-    id, name, is_meta,
+    id, name, is_meta, meta_kind,
     rounds: rounds.map((r) => ({ id: r, group_code: `G${r}`, is_target_of: false })),
   } as unknown as Puzzle;
 }
@@ -45,7 +46,7 @@ describe("deleteGroupConsequence", () => {
   it("full delete: counts deleted and kept (shared feeders survive)", () => {
     const text = deleteGroupConsequence(ROUND, "round", true);
     expect(text.startsWith("This permanently deletes 3 puzzles (")).toBe(true);
-    expect(text).toContain(" 1 puzzle shared with another round, or another round's target, is kept;");
+    expect(text).toContain(" \"B\" is shared with another round, so it's kept. Kept puzzles' channels move");
   });
 });
 
@@ -86,5 +87,39 @@ describe("deleteGroupKeepLabel", () => {
     expect(deleteGroupKeepLabel(ROUND, "round")).toBe("Round and its meta — keep the other 3 puzzles");
     const bare = group([puzzle(4, "A", [1])], null, "Group");
     expect(deleteGroupKeepLabel(bare, "group")).toBe("Group only — keep its 1 puzzle");
+  });
+});
+
+// Russ, 2026-11-30: deleting a metameta whose only other member is a sub-meta
+// offered "Round + all 1 puzzle", which reads as "delete the sub-meta". A full
+// delete keeps other groups' targets and shared members, so the choice must
+// count only what it really deletes, and vanish when it deletes nothing more.
+describe("delete options count only what a full delete removes", () => {
+  const METAMETA = {
+    ...group([puzzle(3, "Meta Meta", [1], true, "metameta"), puzzle(9, "Sub Meta", [1], true, "meta")],
+      3, "Metapuzzle"),
+    name: "Meta Meta",
+  } as BoardGroup;
+
+  it("metameta: one option, and the sub-meta is named as kept", () => {
+    expect(deleteGroupAllLabel(METAMETA, "round")).toBeNull();
+    expect(deleteGroupKeepLabel(METAMETA, "round")).toBe("Round and its meta — keep the other 1 puzzle");
+    expect(deleteGroupConsequence(METAMETA, "round", false)).toContain(
+      " \"Sub Meta\" is another round's meta, so it's kept.");
+  });
+
+  it("a shared feeder alone: one option, and the feeder is named as kept", () => {
+    const shared = group([puzzle(3, "C", [1], true, "meta"), puzzle(5, "B", [1, 2])], 3, "Metapuzzle");
+    expect(deleteGroupAllLabel(shared, "round")).toBeNull();
+    expect(deleteGroupConsequence(shared, "round", false)).toContain(
+      " \"B\" is shared with another round, so it's kept.");
+  });
+
+  it("deletable members: two options, counting only the exclusive members", () => {
+    // C is the target; A and D are exclusive (deleted); B is shared (kept).
+    expect(deleteGroupKeepLabel(ROUND, "round")).toBe("Round and its meta — keep the other 3 puzzles");
+    expect(deleteGroupAllLabel(ROUND, "round")).toBe("Round, its meta and 2 other puzzles");
+    const bare = group([puzzle(4, "A", [1]), puzzle(5, "B", [1, 2])], null, "Group");
+    expect(deleteGroupAllLabel(bare, "group")).toBe("Group and 1 puzzle");
   });
 });
