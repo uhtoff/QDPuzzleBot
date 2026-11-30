@@ -21,6 +21,7 @@ import { pickColour, findRoundGroup, findPuzzleGroup } from "./lib/groupColour.j
 import { needsSocket } from "./lib/connection.js";
 import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/boardReuse.js";
 import { createPanelHost } from "./lib/panelHost.js";
+import { buildRequest, classifyPress, createLinkRequests } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
 
 const PANEL_PATH = "src/panel.html";
@@ -30,7 +31,9 @@ const panelHost = createPanelHost({
   sidebarAction: globalThis.browser?.sidebarAction ?? chrome.sidebarAction,
   action: chrome.action,
   path: PANEL_PATH,
+  onAction: (tab) => handleLinkPress(tab, null),
 });
+const linkRequests = createLinkRequests(); // a press made before its window's panel connected
 let registry = createRegistry();
 let pageTabs = createPageTabs(); // hunt pages opened by Open puzzle: tabId -> its sheet
 const lookupGen = createLookupGen();
@@ -571,6 +574,7 @@ chrome.permissions.onRemoved.addListener(async (removed) => {
 
 chrome.runtime.onInstalled.addListener(async (details) => {
   setupPanel();
+  createLinkMenu();
   registerDashboardScript();
   if (details.reason !== "install") return;
   const origin = await getOrigin();
@@ -914,6 +918,8 @@ chrome.runtime.onConnect.addListener((port) => {
       const [tab] = await chrome.tabs.query({ active: true, windowId: msg.windowId });
       if (tab) await refreshTab(tab, port);
       else reconcileUnread();
+      const pendingLink = linkRequests.take(msg.windowId);
+      if (pendingLink) safePost(port, { type: "link", ...pendingLink });
     } else if (msg.type === "peek") await peekChat(port, msg.huntUid, msg.channelId ?? null);
     else if (msg.type === "goto") await gotoChat(port, msg.huntUid, msg.channelId);
     else if (msg.type === "hunt") {
@@ -921,6 +927,7 @@ chrome.runtime.onConnect.addListener((port) => {
       // outside any hunt cannot say which hunt that was.
       if (typeof msg.huntUid === "string" && !portHunt.has(port)) portHunt.set(port, msg.huntUid);
     }
+    else if (msg.type === "linked") await linkedPage(msg).catch((e) => console.warn("linked failed", e));
     else if (msg.type === "markAllRead") markAllRead();
     else if (msg.type === "undoMarkAll") undoMarkAll();
   });
@@ -1067,6 +1074,95 @@ async function openPage(sheetUrl, puzzleUrl, senderTab) {
   pageTabs.add(created.id, sheet);
   persist();
   refreshTab(created).catch(() => {});
+}
+
+// ---- "This is the page for..." (toolbar press, shortcut, right-click) ----
+
+// Chrome/Firefox create the menu on install; the click listener is registered at top level.
+function createLinkMenu() {
+  if (!chrome.contextMenus?.create) return;
+  chrome.contextMenus.remove?.("link-page", () => {
+    void chrome.runtime.lastError; // absent on first install
+    chrome.contextMenus.create({ id: "link-page", title: "This is the page for\u2026", contexts: ["page", "link"] }, () => {
+      void chrome.runtime.lastError; // duplicate id: already there
+    });
+  });
+}
+
+// Hand the tab (or a right-clicked link) to the window's panel. The panel was already opened
+// from the gesture, synchronously, before this runs.
+async function handleLinkPress(tab, info) {
+  if (!tab || typeof tab.windowId !== "number") return;
+  try {
+    await ready;
+    const origin = await getOrigin();
+    const url = tab.url ?? "";
+    const kind = classifyPress({
+      url,
+      isSheet: !!parseSheetUrl(url),
+      isBoard: parseHuntBoardUrl(url, origin) !== null,
+      pageTab: pageTabs.get(tab.id),
+    });
+    if (kind === "none") return;
+    let hintUid = null;
+    for (const [p, windowId] of ports) {
+      if (windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
+    }
+    const req = buildRequest({ kind, tab, info, hintUid });
+    let delivered = false;
+    for (const [p, windowId] of ports) {
+      if (windowId !== tab.windowId) continue;
+      safePost(p, { type: "link", ...req });
+      delivered = true;
+    }
+    if (!delivered) linkRequests.put(tab.windowId, req);
+  } catch (e) {
+    console.warn("link press failed", e);
+  }
+}
+
+if (chrome.commands?.onCommand) {
+  chrome.commands.onCommand.addListener((command, tab) => {
+    if (command !== "link-page" || !tab) return;
+    panelHost.openFromGesture(tab.windowId); // before any await: the user gesture
+    handleLinkPress(tab, null);
+  });
+}
+if (chrome.contextMenus?.onClicked) {
+  chrome.contextMenus.onClicked.addListener((info, tab) => {
+    if (info.menuItemId !== "link-page" || !tab) return;
+    panelHost.openFromGesture(tab.windowId); // before any await: the user gesture
+    handleLinkPress(tab, info);
+  });
+}
+
+// The panel linked a page: remember the tab against the puzzle's sheet, and open the
+// puzzle's URL beside it when the link came from a right-clicked link.
+async function linkedPage(msg) {
+  const { tabId, windowId } = msg;
+  if (typeof tabId !== "number") return;
+  const sheet = typeof msg.sheetUrl === "string" ? parseSheetUrl(msg.sheetUrl) : null;
+  let activeTab = null;
+  if (typeof msg.openUrl === "string" && msg.openUrl) {
+    const source = await chrome.tabs.get(tabId).catch(() => null);
+    const created = await chrome.tabs
+      .create({
+        url: msg.openUrl,
+        windowId,
+        ...(source ? { index: source.index + 1 } : {}),
+        openerTabId: tabId,
+        active: true,
+      })
+      .catch(() => null);
+    if (created) {
+      if (sheet) pageTabs.add(created.id, sheet);
+      activeTab = created;
+    }
+  }
+  if (sheet) pageTabs.add(tabId, sheet);
+  persist();
+  if (!activeTab) activeTab = await chrome.tabs.get(tabId).catch(() => null);
+  if (activeTab) refreshTab(activeTab).catch(() => {});
 }
 
 // Re-ask the server about every registered tab (cached solved flags go stale)
