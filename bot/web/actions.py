@@ -1782,15 +1782,17 @@ async def retag_puzzle(puzzle_id):
             elif mode == "add" and only:
                 await cog.service.tag_edge_only(puzzle, target_group, edge, guild)
             elif mode == "add":
-                await cog.service.tag_with_edge(puzzle, target_group, edge)
+                await cog.service.tag_with_edge(puzzle, target_group, edge, guild=guild)
             elif mode == "remove":
-                await cog.service.untag_from(puzzle, target_group, edge=explicit_edge)
+                await cog.service.untag_from(puzzle, target_group, edge=explicit_edge,
+                                             guild=guild)
             elif mode == "clear":
                 for gid in list(puzzle.tags):
                     g = TagGroupJsonDb.get_by_attr(id=gid)
                     if g is not None:
                         # The Feeds line is written once, after the loop.
-                        await cog.service.untag_from(puzzle, g, refresh_headers=False)
+                        await cog.service.untag_from(puzzle, g, refresh_headers=False,
+                                                     guild=guild)
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
         except SheetRefreshError as exc:

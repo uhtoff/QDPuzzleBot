@@ -57,7 +57,8 @@ class TestSyncSplitCategories:
             await Puzzles.sync.callback(cog, ctx)
 
         cog.service.tag_edge_only.assert_awaited_once_with(
-            puzzle, target_group, "feeds", guild=None, refresh_headers=False)
+            puzzle, target_group, "feeds", guild=None, refresh_headers=False,
+            glyph_guild=ctx.guild)   # the host glyph is refreshed, the channel not moved
 
     @pytest.mark.asyncio
     async def test_split_round_also_syncs_solved_category(self):

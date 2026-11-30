@@ -47,7 +47,7 @@ async def _run(coro):
 async def test_bare_feeds_unchanged():
     cog, p, g, ctx = _setup("GREY WHALE")
     await _run(cog.feeds.callback(cog, ctx, "CODE"))
-    cog.service.tag_with_edge.assert_awaited_once_with(p, g, "feeds")
+    cog.service.tag_with_edge.assert_awaited_once_with(p, g, "feeds", guild="GUILD")
     cog.service.place_answer.assert_not_awaited()
     assert _last(ctx) == ":white_check_mark: This puzzle now feeds Animals. Meta sheets are being updated."
 
@@ -317,7 +317,7 @@ async def test_remove_from_a_group_named_like_code_plus_answer_removes_the_puzzl
         await _run(cog.remove_from.callback(cog, ctx, "Act", answer="2"))
     finally:
         patcher.stop()
-    cog.service.untag_from.assert_awaited_once_with(p, groups[1])
+    cog.service.untag_from.assert_awaited_once_with(p, groups[1], guild="GUILD")
     cog.service.unplace_answer.assert_not_awaited()
     assert _last(ctx) == ":white_check_mark: This puzzle has been removed from Act 2."
 

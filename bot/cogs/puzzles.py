@@ -2576,7 +2576,8 @@ class Puzzles(commands.Cog):
                     # Feeds lines are written once for the whole sync, below,
                     # not once per puzzle.
                     await self.service.tag_edge_only(puz, target_group, default_edge,
-                                                     guild=None, refresh_headers=False)
+                                                     guild=None, refresh_headers=False,
+                                                     glyph_guild=ctx.guild)
                     updated += 1
                 except Exception as exc:
                     errors.append((puz.name, str(exc)))
@@ -2621,7 +2622,7 @@ class Puzzles(commands.Cog):
         if answer.strip():
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=False)
         before = self._feeding_counts_for(ctx, target_group)
-        await self.service.tag_with_edge(puzzle, target_group, "feeds")
+        await self.service.tag_with_edge(puzzle, target_group, "feeds", guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle now feeds {target_group.name}. Meta sheets are being updated."
             + self._overfill_line(ctx, target_group, before))
@@ -2692,7 +2693,7 @@ class Puzzles(commands.Cog):
             return
         if answer.strip():
             return await self._unplace_answer_cmd(ctx, puzzle, target_group, answer)
-        await self.service.untag_from(puzzle, target_group)
+        await self.service.untag_from(puzzle, target_group, guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle has been removed from {target_group.name}.")
 
@@ -2861,7 +2862,7 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_with_edge(puzzle, target_group, "informs")
+        await self.service.tag_with_edge(puzzle, target_group, "informs", guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle now informs {target_group.name}. Meta sheets are being updated.")
 
@@ -2887,7 +2888,8 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_edge_only(puzzle, target_group, "informs", guild=None)
+        await self.service.tag_edge_only(puzzle, target_group, "informs", guild=None,
+                                         glyph_guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated.")
 
@@ -2913,7 +2915,7 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_with_edge(puzzle, target_group, "none")
+        await self.service.tag_with_edge(puzzle, target_group, "none", guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle is now in {target_group.name}.")
 
@@ -2939,7 +2941,8 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_edge_only(puzzle, target_group, "none", guild=None)
+        await self.service.tag_edge_only(puzzle, target_group, "none", guild=None,
+                                         glyph_guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}.")
 

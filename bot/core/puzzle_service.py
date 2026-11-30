@@ -1421,7 +1421,7 @@ class PuzzleService:
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def tag_with_edge(self, puzzle, group, edge, *, refresh_headers=True,
-                            place_answers: bool = True):
+                            place_answers: bool = True, guild=None):
         """Upsert an edge for (puzzle, group) in the DB, then keep in-memory
         ``puzzle.tags`` + ``puzzle.tag_edges`` in sync.
 
@@ -1434,6 +1434,9 @@ class PuzzleService:
         the puzzle and its answers (never on a mini: minis get no placements).
         ``place_answers=False`` (place_answer adding the tag for one answer)
         places nothing.
+
+        Given a *guild*, the group's target channel is re-glyphed: the edge
+        can change its derived kind (best-effort; renamed only if it differs).
         """
         fed_before = self._feeds_target_ids(puzzle)
         PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, group.id, edge)
@@ -1464,6 +1467,8 @@ class PuzzleService:
         failed = await self.refresh_targets(hunt, [group])
         if refresh_headers:
             await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
+        if guild is not None:
+            await self._refresh_host_target_glyphs(guild, hunt, [group.id])
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
@@ -1524,7 +1529,8 @@ class PuzzleService:
                 unplace_all(puzzle, group.id)
 
     @refreshes_matching(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
-    async def tag_edge_only(self, puzzle, group, edge, guild=None, *, refresh_headers=True):
+    async def tag_edge_only(self, puzzle, group, edge, guild=None, *, refresh_headers=True,
+                            glyph_guild=None):
         """Tag *puzzle* into *group* with *edge*, removing any other edges
         of the **same type** (other groups carrying *edge* are swept).
 
@@ -1533,10 +1539,15 @@ class PuzzleService:
         :meth:`tag_with_edge`. The sweep and the tag write the Feeds line once
         between them, at the end; ``refresh_headers=False`` skips even that (see
         tag_with_edge).
+
+        Every touched group's target channel is re-glyphed (see tag_with_edge)
+        with *glyph_guild*, else *guild*: a caller that must not move the
+        channel passes ``guild=None`` and still gets the glyphs.
         """
         fed_before = self._feeds_target_ids(puzzle)
         try:
-            await self._tag_edge_only(puzzle, group, edge, guild)
+            await self._tag_edge_only(puzzle, group, edge, guild,
+                                      glyph_guild if glyph_guild is not None else guild)
         finally:
             if refresh_headers:
                 try:
@@ -1546,7 +1557,7 @@ class PuzzleService:
                 else:
                     await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
 
-    async def _tag_edge_only(self, puzzle, group, edge, guild):
+    async def _tag_edge_only(self, puzzle, group, edge, guild, glyph_guild):
         # Sweep other groups that carry the same edge type
         other_groups = [] 
         for gid in list(puzzle.tags):
@@ -1554,7 +1565,7 @@ class PuzzleService:
                 other_group = TagGroupJsonDb.get_by_attr(id=gid)
                 if other_group is not None:
                     await self.untag_from(puzzle, other_group, edge=edge,
-                                          refresh_headers=False)
+                                          refresh_headers=False, guild=glyph_guild)
                     other_groups.append(other_group)
 
         # Move channel for feeds edges (backward compat with move_to_meta). Routed
@@ -1568,15 +1579,16 @@ class PuzzleService:
                     guild, group, TagGroupCategoryDb, channel, puzzle.solved,
                 )
 
-        await self.tag_with_edge(puzzle, group, edge, refresh_headers=False)
+        await self.tag_with_edge(puzzle, group, edge, refresh_headers=False, guild=glyph_guild)
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
-    async def untag_from(self, puzzle, group, edge=None, *, refresh_headers=True):
+    async def untag_from(self, puzzle, group, edge=None, *, refresh_headers=True, guild=None):
         """Remove *puzzle* from *group*, optionally guarded by edge type.
 
         When *edge* is provided and the membership edge doesn't match, this is
         a no-op.  Mirrors remove_from_meta's guard against removing the last
-        tag of a metapuzzle. ``refresh_headers=False``: see tag_with_edge.
+        tag of a metapuzzle. ``refresh_headers=False`` and *guild* (re-glyph
+        the group's target): see tag_with_edge.
         """
         if edge is not None and not puzzle.has_edge(group.id, edge):
             return
@@ -1600,6 +1612,8 @@ class PuzzleService:
         failed = await self.refresh_targets(hunt, [group])
         if refresh_headers:
             await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
+        if guild is not None:
+            await self._refresh_host_target_glyphs(guild, hunt, [group.id])
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
@@ -1631,7 +1645,7 @@ class PuzzleService:
             if group is None:
                 continue
             try:
-                await self.untag_from(puzzle, group, edge="feeds")
+                await self.untag_from(puzzle, group, edge="feeds", guild=guild)
             except SheetRefreshError as exc:
                 failed.extend(exc.failed_group_ids)
             except ValueError:
@@ -1709,7 +1723,8 @@ class PuzzleService:
         else:
             # Placed first so the tag's own commit and refresh carry it.
             try:
-                await self.tag_with_edge(puzzle, group, "feeds", place_answers=False)
+                await self.tag_with_edge(puzzle, group, "feeds", place_answers=False,
+                                         guild=guild)
             except SheetRefreshError as exc:
                 failed.extend(exc.failed_group_ids)
             affected = []
@@ -1777,7 +1792,8 @@ class PuzzleService:
                     if g is None:
                         continue
                     try:
-                        await self.untag_from(puzzle, g, edge="feeds", refresh_headers=False)
+                        await self.untag_from(puzzle, g, edge="feeds", refresh_headers=False,
+                                              guild=guild)
                     except SheetRefreshError as exc:
                         failed.extend(exc.failed_group_ids)
                     untagged = True
@@ -2059,14 +2075,13 @@ class PuzzleService:
     async def _refresh_host_target_glyphs(self, guild, hunt, group_ids):
         """Re-glyph the target puzzle of each group in *group_ids*.
 
-        Gaining or losing a member that is another group's target flips a host
-        between meta and metameta (``matching.classify_meta``), so the host's OWN target
-        channel should gain or lose the second 🧩. Nothing else does this: every
-        other ``_refresh_channel_glyph`` call site refreshes the puzzle it was
-        handed, never a host, so before this a host kept a stale glyph until
-        someone ran ``!backfill_glyphs``.
+        A member gained or lost, or an edge changed, can flip a host's derived
+        kind (``matching.classify_meta``: meta / metameta / capstone), so the
+        host's OWN target channel is re-glyphed. Called by the conversions and
+        by the tag seams (tag_with_edge, tag_edge_only, untag_from) when given
+        a guild; only a name that differs is renamed (needs_rename).
 
-        Best-effort per host: the conversion is already committed, and a stale
+        Best-effort per host: the change is already committed, and a stale
         glyph must not fail it."""
         for group_id in group_ids:
             try:
