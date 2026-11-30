@@ -12,17 +12,12 @@ import { deleteGroupAllLabel, deleteGroupConsequence, deleteGroupKeepLabel } fro
  * lost the detail about targetless groups and about where the surviving
  * channels go, which is exactly the text a user needs before confirming
  * something irreversible.
- *
- * `noun` is the presentation label the calling surface uses for a TagGroup
- * ("round" on the board, "group" on the drag board). It is a label only: both
- * delete the same thing through the same endpoint.
  */
 export function DeleteRoundModal({
   opened,
   onClose,
   onConfirm,
   group,
-  noun,
   loading = false,
   deleteAllPuzzles,
   onDeleteAllPuzzlesChange,
@@ -32,7 +27,6 @@ export function DeleteRoundModal({
   onConfirm: () => void;
   /** The group being deleted: the consequence text names its target and counts. */
   group: BoardGroup;
-  noun: "round" | "group";
   loading?: boolean;
   deleteAllPuzzles: boolean;
   onDeleteAllPuzzlesChange: (value: boolean) => void;
@@ -40,7 +34,7 @@ export function DeleteRoundModal({
   const name = group.name;
   // Null when a full delete would remove nothing more than keeping the puzzles
   // (every other member is shared or another group's target): no choice then.
-  const allLabel = deleteGroupAllLabel(group, noun);
+  const allLabel = deleteGroupAllLabel(group);
   const deleteAll = allLabel !== null && deleteAllPuzzles;
 
   return (
@@ -48,27 +42,27 @@ export function DeleteRoundModal({
       opened={opened}
       onClose={onClose}
       onConfirm={onConfirm}
-      title={`Delete ${noun} "${name}"`}
+      title={`Delete group "${name}"`}
       confirmPhrase={name}
-      confirmLabel={`Delete ${noun}`}
+      confirmLabel={`Delete group`}
       loading={loading}
     >
       {allLabel === null ? (
-        <Text size="sm" fw={500}>{deleteGroupKeepLabel(group, noun)}</Text>
+        <Text size="sm" fw={500}>{deleteGroupKeepLabel(group)}</Text>
       ) : (
         <Radio.Group
           value={deleteAll ? "all" : "keep"}
           onChange={(v) => onDeleteAllPuzzlesChange(v === "all")}
-          label={`What should happen to this ${noun}'s puzzles?`}
+          label={`What should happen to this group's puzzles?`}
         >
           <Group mt="xs">
-            <Radio value="keep" label={deleteGroupKeepLabel(group, noun)} />
+            <Radio value="keep" label={deleteGroupKeepLabel(group)} />
             <Radio value="all" label={allLabel} />
           </Group>
         </Radio.Group>
       )}
       <Text size="sm" c="red" mt="xs">
-        ⚠️ {deleteGroupConsequence(group, noun, deleteAll)}
+        ⚠️ {deleteGroupConsequence(group, deleteAll)}
       </Text>
     </TypedConfirmModal>
   );

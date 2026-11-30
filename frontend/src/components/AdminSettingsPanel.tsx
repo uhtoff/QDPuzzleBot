@@ -617,7 +617,7 @@ export function AdminSettingsPanel({
           <Text size="sm" c="red" fw={600}>
             This is irreversible. The following will be permanently deleted:
           </Text>
-          <Text size="sm">• {puzzleCount} puzzle(s), all rounds, all Discord channels and categories</Text>
+          <Text size="sm">• {puzzleCount} puzzle(s), all groups, all Discord channels and categories</Text>
           <Text size="sm">• Google spreadsheets — permanently deleted from Google Drive, not recoverable</Text>
         </Stack>
       </TypedConfirmModal>

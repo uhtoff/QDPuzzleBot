@@ -312,12 +312,12 @@ export const BoardGroup = memo(function BoardGroup({
         onSuccess: (data) => {
           if (data.failed_channels && data.failed_channels.length > 0) {
             notifications.show({
-              message: `Round "${group.name}" deleted. Could not delete/relocate channels for: ${data.failed_channels.join(", ")}.`,
+              message: `Group "${group.name}" deleted. Could not delete/relocate channels for: ${data.failed_channels.join(", ")}.`,
               color: "yellow",
               autoClose: 10000,
             });
           } else {
-            notifications.show({ message: `Round "${group.name}" permanently deleted.`, color: "green" });
+            notifications.show({ message: `Group "${group.name}" permanently deleted.`, color: "green" });
           }
           setDeleteRoundOpen(false);
         },
@@ -407,8 +407,8 @@ export const BoardGroup = memo(function BoardGroup({
                 group.puzzles.flatMap((p) => (p.sheet_url ? [p.sheet_url] : [])),
               );
             }}
-            data-tip="Open round as a tab group"
-            aria-label="Open round as a tab group"
+            data-tip="Open group as a tab group"
+            aria-label="Open group as a tab group"
           >
             <IconBrowserPlus size={16} />
           </ActionIcon>
@@ -439,8 +439,8 @@ export const BoardGroup = memo(function BoardGroup({
               e.stopPropagation();
               setDeleteRoundOpen(true);
             }}
-            data-tip="Delete this round…"
-            aria-label="Delete round"
+            data-tip="Delete this group…"
+            aria-label="Delete group"
           >
             <IconTrash size={16} />
           </ActionIcon>
@@ -522,7 +522,6 @@ export const BoardGroup = memo(function BoardGroup({
           onClose={() => setDeleteRoundOpen(false)}
           onConfirm={runDeleteRound}
           group={group}
-          noun="round"
           loading={deleteRoundMut.isPending}
           deleteAllPuzzles={deleteAllPuzzles}
           onDeleteAllPuzzlesChange={setDeleteAllPuzzles}

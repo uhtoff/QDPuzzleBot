@@ -280,7 +280,9 @@ puzzles, with their status and answers.
 ### Creating them
 
 **On the dashboard:** click **New Group** at the top right of the hunt board, name it and
-pick its **Type**: metapuzzle (the default), plain group, capstone, runaround or round.
+pick its **Type**: metapuzzle (the default), plain group, capstone, runaround, or
+**Metapuzzle (meta named "X - meta")**, whose meta puzzle is named `Name - meta`, as `!r`
+makes.
 
 **In Discord,** in the hunt's main channel:
 
@@ -884,12 +886,12 @@ Options and click **Allow access to Google Sheets**.
   opens it as an ordinary link instead.
 - **Open puzzle as a tab group** (an icon on the puzzle row, a labelled button in the
   drawer): opens the puzzle's sheet and its hunt page in a tab group named after the puzzle,
-  or focuses that group if it is already open. If the sheet is already open in a round's
-  group, it moves into the puzzle's group.
-- **Open round as a tab group** (an icon in each round's header; files-mode hunts only):
-  opens the round's puzzle sheets in a named tab group, reusing tabs that are already open
+  or focuses that group if it is already open. If the sheet is already open in a puzzle
+  group's tab group, it moves into the puzzle's tab group.
+- **Open group as a tab group** (an icon in each group's header; files-mode hunts only):
+  opens the group's puzzle sheets in a named tab group, reusing tabs that are already open
   and moving them into the group. **Chrome:** Chrome hides saved, closed tab groups from
-  extensions, so reopen a closed round from Chrome's saved-groups bar rather than the
+  extensions, so reopen a closed group's tabs from Chrome's saved-groups bar rather than the
   dashboard, or you'll get a second saved group.
 - **Close solved tabs** (in the hunt board header; files-mode hunts only): closes the sheets
   of solved puzzles, and the hunt pages of solved puzzles that you opened from the dashboard

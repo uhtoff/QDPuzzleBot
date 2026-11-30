@@ -35,7 +35,7 @@ export function PuzzleFilterBar({ puzzles, filter, onChange, shown, total, child
     <Group mb="md" align="flex-end" wrap="wrap">
       <TextInput
         label="Search"
-        placeholder="Name, solution, round…"
+        placeholder="Name, solution, group…"
         leftSection={<IconSearch size={16} />}
         value={filter.search}
         onChange={(e) => set({ search: e.currentTarget.value })}

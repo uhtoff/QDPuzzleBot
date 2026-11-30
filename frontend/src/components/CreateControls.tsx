@@ -11,6 +11,16 @@ import { useChannelClashPrompt } from "./ChannelClashPrompt";
 // Sentinel dropdown value for "no meta" — sent to the API as an empty group_code.
 const UNASSIGNED = "__unassigned__";
 
+/**
+ * The New group dialog's label for a create type. The value sent stays the
+ * server's (CREATE_META_TYPES): "Round" is the !r-style input alias, stored as
+ * a Metapuzzle whose meta is named "<group> - meta" (CREATE_META_NAME_SUFFIX),
+ * so it is labelled in group terms rather than as a separate kind.
+ */
+export function metaTypeLabel(type: string): string {
+  return type === "Round" ? "Metapuzzle (meta named \"X - meta\")" : type;
+}
+
 export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: string }) {
   const [puzzleOpen, puzzle] = useDisclosure(false);
   const [metaOpen, meta] = useDisclosure(false);
@@ -29,10 +39,10 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
     [detail.board]
   );
 
-  // Create-meta type labels come from the API (CREATE_META_TYPES); the
+  // Create-meta type values come from the API (CREATE_META_TYPES); the
   // MetaType union is kept purely as a compile-time guard on the payload.
   const metaTypeOptions = useMemo(
-    () => detail.meta_types.map((t) => ({ value: t, label: t })),
+    () => detail.meta_types.map((t) => ({ value: t, label: metaTypeLabel(t) })),
     [detail.meta_types]
   );
 
