@@ -21,7 +21,7 @@ import { pickColour, findRoundGroup, findPuzzleGroup } from "./lib/groupColour.j
 import { needsSocket } from "./lib/connection.js";
 import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/boardReuse.js";
 import { createPanelHost } from "./lib/panelHost.js";
-import { buildRequest, classifyPress, createLinkRequests } from "./lib/linkRequest.js";
+import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
 
 const PANEL_PATH = "src/panel.html";
@@ -33,7 +33,7 @@ const panelHost = createPanelHost({
   path: PANEL_PATH,
   onAction: (tab) => handleLinkPress(tab, null),
 });
-const linkRequests = createLinkRequests(); // a press made before its window's panel connected
+const linkRequests = createLinkRequests(Date.now); // a press made before its window's panel connected
 let registry = createRegistry();
 let pageTabs = createPageTabs(); // hunt pages opened by Open puzzle: tabId -> its sheet
 const lookupGen = createLookupGen();
@@ -704,9 +704,10 @@ async function refreshTab(tab, only) {
   // A hunt page the extension opened shows its puzzle's chat. Its URL is unreadable while it
   // is on the hunt site. A dashboard hunt board shows the hunt's general channel; any
   // other readable non-sheet URL is "not a puzzle".
-  const pageSheet = !sheet && !tab.url && !tab.pendingUrl ? pageTabs.get(tabId) : null;
   const origin = await getOrigin();
-  const huntUid = !sheet && !pageSheet ? parseHuntBoardUrl(tab.url ?? "", origin) : null;
+  const board = parseHuntBoardUrl(tab.url ?? "", origin);
+  const pageSheet = rememberedPageSheet({ remembered: pageTabs.get(tabId), isSheet: !!sheet, isBoard: board !== null });
+  const huntUid = !sheet && !pageSheet ? board : null;
   // A board with a puzzle's drawer open (?puzzle=) shows that puzzle's chat.
   const drawerId = huntUid ? parseBoardPuzzleId(tab.url ?? "", origin) : null;
   if (drawerId !== null) {
@@ -823,7 +824,10 @@ async function focusTab(tab) {
 // A board link for a hunt whose board is already open: hand it to that tab, close this one.
 // New tabs not yet on a real page (in memory: a worker restart forgets them, so nothing is folded).
 const arrivals = createArrivals();
-chrome.runtime.onStartup.addListener(() => arrivals.quietUntil(Date.now() + 15000));
+chrome.runtime.onStartup.addListener(() => {
+  arrivals.quietUntil(Date.now() + 15000);
+  createLinkMenu();
+});
 
 async function maybeReuseBoard(tabId) {
   const origin = await getOrigin();
@@ -881,6 +885,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
   if (tab) refreshTab(tab);
 });
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  linkRequests.dropTab(tabId);
   lookupGen.drop(tabId); // synchronous: before any in-flight lookup can resolve
   arrivals.removed(tabId);
   onTabUpdated.removed(tabId);
@@ -1143,12 +1148,12 @@ async function linkedPage(msg) {
   if (typeof tabId !== "number") return;
   const sheet = typeof msg.sheetUrl === "string" ? parseSheetUrl(msg.sheetUrl) : null;
   let activeTab = null;
-  if (typeof msg.openUrl === "string" && msg.openUrl) {
+  if (isWebUrl(msg.openUrl)) {
     const source = await chrome.tabs.get(tabId).catch(() => null);
     const created = await chrome.tabs
       .create({
         url: msg.openUrl,
-        windowId,
+        windowId: source?.windowId ?? windowId,
         ...(source ? { index: source.index + 1 } : {}),
         openerTabId: tabId,
         active: true,

@@ -20,17 +20,40 @@ export function buildRequest({ kind, tab, info = null, hintUid = null }) {
   };
 }
 
+// Only http(s) pages are opened for a link.
+export function isWebUrl(u) {
+  if (typeof u !== "string") return false;
+  try {
+    const p = new URL(u).protocol;
+    return p === "http:" || p === "https:";
+  } catch {
+    return false;
+  }
+}
+
+// A remembered page tab keeps showing its puzzle's chat even once activeTab makes its URL
+// readable; only a sheet or a dashboard board URL overrides it. Returns the sheet or null.
+export function rememberedPageSheet({ remembered, isSheet, isBoard }) {
+  return remembered && !isSheet && !isBoard ? remembered : null;
+}
+
+const MAX_AGE_MS = 60000;
+
 // One pending request per window (latest wins), handed over when its panel connects.
-export function createLinkRequests() {
+// Requests older than a minute are stale; a closed tab's request is dropped.
+export function createLinkRequests(now = Date.now) {
   const pending = new Map();
   return {
     put(windowId, req) {
-      pending.set(windowId, req);
+      pending.set(windowId, { req, at: now() });
     },
     take(windowId) {
-      const r = pending.get(windowId) ?? null;
+      const e = pending.get(windowId);
       pending.delete(windowId);
-      return r;
+      return e && now() - e.at <= MAX_AGE_MS ? e.req : null;
+    },
+    dropTab(tabId) {
+      for (const [w, e] of pending) if (e.req.tabId === tabId) pending.delete(w);
     },
   };
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildRequest, classifyPress, createLinkRequests } from "../src/lib/linkRequest.js";
+import { isWebUrl, rememberedPageSheet, buildRequest, classifyPress, createLinkRequests } from "../src/lib/linkRequest.js";
 
 const sheet = { spreadsheetId: "S", gid: "0" };
 
@@ -59,5 +59,46 @@ describe("buildRequest", () => {
     const r = buildRequest({ kind: "picker", tab: { id: 1, windowId: 2 } });
     expect(r.url).toBe("");
     expect(r.title).toBe("");
+  });
+});
+
+describe("rememberedPageSheet", () => {
+  const r = { spreadsheetId: "S", gid: null };
+  it("remembered + unreadable url -> page", () => expect(rememberedPageSheet({ remembered: r, isSheet: false, isBoard: false })).toBe(r));
+  it("remembered + readable hunt url -> page", () => expect(rememberedPageSheet({ remembered: r, isSheet: false, isBoard: false })).toBe(r));
+  it("remembered + sheet url -> sheet", () => expect(rememberedPageSheet({ remembered: r, isSheet: true, isBoard: false })).toBeNull());
+  it("remembered + board url -> board", () => expect(rememberedPageSheet({ remembered: r, isSheet: false, isBoard: true })).toBeNull());
+  it("not remembered -> not puzzle", () => expect(rememberedPageSheet({ remembered: null, isSheet: false, isBoard: false })).toBeNull());
+});
+
+describe("isWebUrl", () => {
+  it("http(s) only", () => {
+    expect(isWebUrl("https://a/b")).toBe(true);
+    expect(isWebUrl("http://a")).toBe(true);
+    expect(isWebUrl("javascript:alert(1)")).toBe(false);
+    expect(isWebUrl("file:///x")).toBe(false);
+    expect(isWebUrl("nope")).toBe(false);
+    expect(isWebUrl(null)).toBe(false);
+  });
+});
+
+describe("pending expiry", () => {
+  it("stale request is ignored", () => {
+    let t = 1000;
+    const q = createLinkRequests(() => t);
+    q.put(1, { tabId: 10 });
+    t += 59000;
+    expect(q.take(1)).toEqual({ tabId: 10 });
+    q.put(1, { tabId: 10 });
+    t += 61000;
+    expect(q.take(1)).toBeNull();
+  });
+  it("dropTab removes only that tab's request", () => {
+    const q = createLinkRequests();
+    q.put(1, { tabId: 10 });
+    q.put(2, { tabId: 20 });
+    q.dropTab(10);
+    expect(q.take(1)).toBeNull();
+    expect(q.take(2)).toEqual({ tabId: 20 });
   });
 });
