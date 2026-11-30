@@ -107,12 +107,16 @@ async def setup_hook():
     except Exception:
         traceback.print_exc()
     # Optional Prometheus endpoint; bind retries run in the background so a
-    # slow-releasing port never delays startup.
-    from bot.core import metrics
-    metrics.install_discord_counter(bot.http)
-    metrics.install_guild_count_collector(bot)
-    if config.metrics_enabled:
-        bot.metrics_task = asyncio.create_task(metrics.start_metrics_server(config.metrics_port))
+    # slow-releasing port never delays startup. Metrics must never abort
+    # startup, so any failure here is logged and the bot carries on.
+    try:
+        from bot.core import metrics
+        metrics.install_discord_counter(bot.http)
+        metrics.install_guild_count_collector(bot)
+        if config.metrics_enabled:
+            bot.metrics_task = asyncio.create_task(metrics.start_metrics_server(config.metrics_port))
+    except Exception:
+        logging.getLogger(__name__).exception("Metrics setup failed; continuing without metrics")
     if config.development:
         # Only one sync call per guild.
         for gid in TEST_GUILD_IDS:

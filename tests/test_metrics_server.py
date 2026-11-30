@@ -52,3 +52,22 @@ async def test_labels_follow_usage_context(guild, hunt):
     with usage.usage_context(guild=guild, hunt=hunt):
         assert metrics.labels() == {"guild": str(guild), "hunt": hunt}
     assert metrics.labels() == {"guild": "none", "hunt": "none"}
+
+
+async def test_setup_hook_survives_metrics_setup_failure(caplog):
+    """A metrics install error is logged and setup_hook still reaches the
+    command-tree sync that follows it."""
+    from unittest.mock import AsyncMock, patch
+
+    import bot as bot_pkg
+
+    sync = AsyncMock(return_value=[])
+    with patch.object(bot_pkg, "load_extensions", AsyncMock()), \
+            patch("bot.web.start_web", AsyncMock(return_value=None)), \
+            patch.object(metrics, "install_discord_counter", side_effect=RuntimeError("boom")), \
+            patch.object(bot_pkg.config, "development", False), \
+            patch.object(bot_pkg.bot.tree, "sync", sync), \
+            caplog.at_level("ERROR"):
+        await bot_pkg.setup_hook()
+    sync.assert_awaited_once()
+    assert "Metrics setup failed" in caplog.text
