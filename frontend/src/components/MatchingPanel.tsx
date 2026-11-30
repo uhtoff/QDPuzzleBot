@@ -17,6 +17,7 @@ import { notifyError } from "../util";
 import { AddToGroupPicker } from "./AddToGroupPicker";
 import { ConfirmModal } from "./ConfirmModal";
 import { rowActivate } from "../lib/rowActivate";
+import { UndoToasts } from "../lib/undoToasts";
 
 type SortCol = "puzzle" | "answer" | "len";
 
@@ -69,6 +70,17 @@ const rowBg = (kind: "sel" | "target" | null) =>
  *  must not orphan a queue that is still sending (a second one would break "the server never
  *  sees two at once") or lose the optimistic overlay. The panel subscribes while mounted. */
 const queues = new Map<string, { queue: PendingQueue; listeners: Set<(ops: PendingOp[]) => void> }>();
+
+/** Undo toasts outlive the panel (like the queue), so they are kept per hunt. */
+const undoRegistries = new Map<string, UndoToasts>();
+function undoToastsFor(uid: string): UndoToasts {
+  let r = undoRegistries.get(uid);
+  if (!r) {
+    r = new UndoToasts();
+    undoRegistries.set(uid, r);
+  }
+  return r;
+}
 
 function queueFor(uid: string, qc: QueryClient) {
   let entry = queues.get(uid);
@@ -130,6 +142,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const undoToasts = undoToastsFor(uid);
   const longPressed = useRef(false);
 
   const serverPuzzles = useMemo(() => panelPuzzles(board), [board]);
@@ -179,6 +192,9 @@ function MatchingPanelInner({ detail, uid, layout }: {
       puzzle.solved && puzzle.answers.length >= puzzle.expected_answers;
     const id = `matching-undo-${Date.now()}-${Math.random()}`;
     let undone = false;
+    // An older toast for this answer would undo to a state before this move.
+    const subject = { puzzleId: row.puzzleId, answerId: row.answerId };
+    undoToasts.supersede(subject).forEach((old) => notifications.hide(old));
     const label = shorten(labelOf(row), 40);
     const text = `${label} → ${targetName}`;
     const message: ReactNode = inverse ? (
@@ -191,6 +207,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
           onClick={() => {
             if (undone) return;
             undone = true;
+            undoToasts.remove(id);
             inverse.forEach((o) => queue.enqueue(o));
             notifications.hide(id);
             // Undo puts the answer back, but a channel the move relocated is
@@ -207,7 +224,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
         </Button>
       </Group>
     ) : text;
-    notifications.show({ id, message, autoClose: 6000 });
+    if (inverse) undoToasts.add(id, subject, () => { undone = true; });
+    notifications.show({ id, message, autoClose: 6000, onClose: () => undoToasts.remove(id) });
   }
 
   /** Enqueue a tap's ops, asking first when it over-fills a meta. */
