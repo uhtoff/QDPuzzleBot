@@ -29,34 +29,49 @@ def is_feeder(puzzle: PuzzleData) -> bool:
     return not puzzle.is_target and not puzzle.parent_puzzle_id
 
 
-def is_metameta(group: TagGroupData, puzzles: Sequence[PuzzleData]) -> bool:
-    """At least one `feeds` member, and every `feeds` member is itself a target."""
-    members = [p for p in puzzles if p.has_edge(group.id, "feeds")]
-    return bool(members) and all(p.is_target for p in members)
-
-
 MetaKind = Literal["meta", "metameta", "capstone", "runaround"]
 
 
+def classify_meta(
+    group_type: str | None, feeds_are_targets: Sequence[bool], has_informs: bool
+) -> MetaKind:
+    """THE rule for what kind of meta a group's target is; every Python caller
+    (the board payload, the Metas table, `!feeders`) goes
+    through it, and frontend/src/lib/matching.ts `metaKind` mirrors it.
+
+    *feeds_are_targets* has one entry per `feeds` member of the group OTHER than
+    the group's own target (a self-feeding target is not a member here): whether
+    that member is itself some group's target. *has_informs* is whether any such
+    member has an `informs` edge. Precedence: Runaround by stored type; every
+    `feeds` member a target -> metameta; any `feeds` member -> meta; only
+    `informs` members -> capstone; no members -> the stored type (Capstone ->
+    capstone, else meta)."""
+    if group_type == "Runaround":
+        return "runaround"
+    if feeds_are_targets and all(feeds_are_targets):
+        return "metameta"
+    if feeds_are_targets:
+        return "meta"
+    if has_informs:
+        return "capstone"
+    return "capstone" if group_type == "Capstone" else "meta"
+
+
+def group_kind(group: TagGroupData, puzzles: Sequence[PuzzleData]) -> MetaKind:
+    """`classify_meta` for *group*, read from *puzzles* (any superset of its
+    members), whether or not the group's target is committed yet."""
+    members = [p for p in puzzles if p.id != group.target_puzzle_id]
+    feeds = [p.is_target for p in members if p.has_edge(group.id, "feeds")]
+    informs = any(p.has_edge(group.id, "informs") for p in members)
+    return classify_meta(group.type, feeds, informs)
+
+
 def meta_kind(group: TagGroupData, puzzles: Sequence[PuzzleData]) -> MetaKind | None:
-    """What the board calls this group's target (`derive_meta_kind` in
-    bot/web/data.py, same precedence), or None for a group with no target.
-    Runaround by stored type; then from the tags: every `feeds` member a meta ->
-    metameta; any `feeds` member -> meta; only `informs` members -> capstone;
-    no members -> the stored type (Capstone -> capstone, else meta)."""
+    """What the board calls this group's target (`classify_meta`), or None for
+    a group with no target."""
     if (group.target_puzzle_id or 0) <= 0:
         return None
-    if group.type == "Runaround":
-        return "runaround"
-    members = [p for p in puzzles if p.id != group.target_puzzle_id]
-    feeds = [p for p in members if p.has_edge(group.id, "feeds")]
-    if feeds and all(p.is_target for p in feeds):
-        return "metameta"
-    if feeds:
-        return "meta"
-    if any(p.has_edge(group.id, "informs") for p in members):
-        return "capstone"
-    return "capstone" if group.type == "Capstone" else "meta"
+    return group_kind(group, puzzles)
 
 
 def listed_metas(

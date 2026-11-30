@@ -15,9 +15,11 @@ from types import SimpleNamespace
 from mysql.connector import pooling
 from mysql.connector.errors import PoolError
 
+from bot.core import placements as pl
 from bot.core import voice_presence
 from bot.core.voice import voice_url
 from bot.core.activity_sparkline import squash
+from bot.core.matching import classify_meta
 from bot.core.sheet_location import (
     additional_sheet_location, hunt_sheet_location, puzzle_location, spreadsheet_for)
 
@@ -422,36 +424,27 @@ async def find_puzzle_by_id(puzzle_id):
     return await _with_parent_and_hunt(match)
 
 
-def _eligible_group_ids(puz):
-    """Group ids the puzzle dict feeds whose group has a target puzzle."""
-    return {r["id"] for r in puz["rounds"]
-            if "feeds" in r["edges"] and (r.get("target_puzzle_id") or 0) > 0}
+def _eligible_group_ids(puz, group_info=None):
+    """Group ids the puzzle dict can place an answer on
+    (`bot.core.placements.eligible_group_ids`). A group's target comes from the
+    round entry, else `group_info` when given."""
+    info = group_info or {}
+    return set(pl.eligible_group_ids(
+        (r["id"], r["edges"],
+         r.get("target_puzzle_id") or info.get(r["id"], {}).get("target_puzzle_id") or 0)
+        for r in puz["rounds"]
+    ))
 
 
 def _is_unassigned_payload(puz, group_info):
-    """Payload-level mirror of `bot.core.placements.is_unassigned_puzzle`.
-
-    It works on the dashboard's puzzle dicts, not PuzzleData, so it cannot call
-    placements.py; keep the two in step.
-    A group's target comes from the round entry, else `group_info`.
-    """
-    if puz["is_meta"] or puz.get("parent_puzzle_id"):
-        return False
-    eligible = {
-        r["id"] for r in puz["rounds"]
-        if "feeds" in r["edges"]
-        and (r.get("target_puzzle_id")
-             or group_info.get(r["id"], {}).get("target_puzzle_id") or 0) > 0
-    }
-    answers = puz.get("answers") or []
-    if not answers:
-        if puz.get("expected_answers", 1) == 0:
-            return False
-        return not eligible and not puz.get("no_meta", False)
-    return any(
-        not a.get("no_meta", False)
-        and not any(g in eligible for g in a.get("placements", []))
-        for a in answers
+    """`bot.core.placements.is_unassigned` on the dashboard's puzzle dicts."""
+    return pl.is_unassigned(
+        excluded=bool(puz["is_meta"] or puz.get("parent_puzzle_id")),
+        answers=[(a.get("placements", []), a.get("no_meta", False))
+                 for a in puz.get("answers") or []],
+        expected_answers=puz.get("expected_answers", 1),
+        no_meta=puz.get("no_meta", False),
+        eligible=_eligible_group_ids(puz, group_info),
     )
 
 
@@ -710,16 +703,9 @@ async def get_hunt_sheets(hunt):
 def derive_meta_kind(puzzles):
     """Annotate each puzzle dict in-place with ``meta_kind`` — the single label
     shown for a target puzzle, derived (not stored on the puzzle) from the feeder
-    edges of the group(s) it is the target of.
-
-    Precedence (highest first) — a target gets exactly one label:
-      - ``runaround``: the group's stored type is Runaround (a specialised meta;
-        it keeps feeds edges, so it is not edge-distinguishable — read the type).
-      - ``metameta``: a meta all of whose feeds-edge feeders are themselves metas.
-      - ``meta``: any feeds-edge feeder (an informs edge alongside feeds stays a meta).
-      - ``capstone``: only informs-edge feeders, no feeds.
-    A target with no qualifying feeders falls back to its stored group type
-    (Capstone -> capstone), else meta. Non-targets get ``None``.
+    edges of the group(s) it is the target of, by ``bot.core.matching.classify_meta``
+    (the one rule; see its docstring). The target's own edge on its group is
+    not a feeder edge (``is_target_of`` rounds are skipped). Non-targets get ``None``.
 
     Mutates and returns ``puzzles`` (a list of the dicts built by get_hunt_puzzles).
     """
@@ -738,20 +724,13 @@ def derive_meta_kind(puzzles):
         target_groups = [r for r in p["rounds"] if r["is_target_of"]]
         group_types = {r.get("group_type") for r in target_groups}
         feeders = [fe for r in target_groups for fe in group_feeders.get(r["id"], [])]
-        feeds_pids = [pid for pid, edge in feeders if edge == "feeds"]
+        feeds_are_targets = [bool(is_meta_by_id.get(pid)) for pid, edge in feeders if edge == "feeds"]
         has_informs = any(edge == "informs" for _, edge in feeders)
-        if "Runaround" in group_types:
-            p["meta_kind"] = "runaround"
-        elif feeds_pids and all(is_meta_by_id.get(pid) for pid in feeds_pids):
-            p["meta_kind"] = "metameta"
-        elif feeds_pids:
-            p["meta_kind"] = "meta"
-        elif has_informs:
-            p["meta_kind"] = "capstone"
-        elif "Capstone" in group_types:
-            p["meta_kind"] = "capstone"
-        else:
-            p["meta_kind"] = "meta"
+        # A puzzle that is the target of several groups: Runaround wins, and
+        # Capstone is the stored-type fallback if any of them is one.
+        gtype = ("Runaround" if "Runaround" in group_types
+                 else "Capstone" if "Capstone" in group_types else None)
+        p["meta_kind"] = classify_meta(gtype, feeds_are_targets, has_informs)
     return puzzles
 
 

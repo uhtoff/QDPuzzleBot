@@ -101,8 +101,9 @@ def test_hunt_totals():
 def test_listed_metas_excludes_metameta():
     groups, puzzles = _fixture()
     assert [g.name for g in m.listed_metas(groups, puzzles)] == ["Fire", "Water", "Sky", "Earth"]
-    assert m.is_metameta(_by_id(groups, SUN), puzzles) is True
-    assert m.is_metameta(_by_id(groups, FIRE), puzzles) is False
+    # Was matching.is_metameta (test-only, removed in S2): same facts via meta_kind.
+    assert m.meta_kind(_by_id(groups, SUN), puzzles) == "metameta"
+    assert m.meta_kind(_by_id(groups, FIRE), puzzles) == "meta"
 
 
 def test_is_feeder():
