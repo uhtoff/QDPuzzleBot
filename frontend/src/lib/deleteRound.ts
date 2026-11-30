@@ -2,10 +2,6 @@ import type { BoardGroup, Puzzle } from "../types";
 import { deletedByFullDelete } from "../util";
 import { targetKind } from "./makeTarget";
 
-function puzzles(n: number): string {
-  return `${n} puzzle${n === 1 ? "" : "s"}`;
-}
-
 function minis(n: number): string {
   return `${n} mini-puzzle${n === 1 ? "" : "s"}`;
 }
@@ -35,106 +31,136 @@ function nameList(ps: Puzzle[]): string {
   return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-/** Names the members a full delete keeps, and why (user, 2026-11-30: a
- *  metameta's "delete all" read as deleting its sub-meta). */
-function keptNote(group: BoardGroup): string {
-  const gone = new Set(fullDeleted(group).map((p) => p.id));
-  const kept = group.puzzles.filter((p) => !gone.has(p.id));
-  const shared = kept.filter((p) => !p.is_meta);
-  const parts: string[] = [];
-  if (shared.length > 0) {
-    const one = shared.length === 1;
-    parts.push(`${nameList(shared)} ${one ? "is" : "are"} shared with another group, so ` +
-      `${one ? "it's" : "they're"} kept.`);
-  }
-  for (const p of kept.filter((k) => k.is_meta)) {
-    parts.push(`"${p.name}" is another group's ${p.meta_kind ?? "target"}, so it's kept.`);
-  }
-  return parts.join(" ");
+function others(group: BoardGroup): Puzzle[] {
+  return group.puzzles.filter((p) => p.id !== group.target_puzzle_id);
 }
 
-/** When keeping is the only option, say why deleting the puzzles too is not
- *  offered: the members it would spare anyway. */
-function onlyKeep(group: BoardGroup): string {
-  if (extraDeleted(group).length > 0) return "";
-  const note = keptNote(group);
-  return note ? ` ${note}` : "";
+function target(group: BoardGroup): Puzzle | undefined {
+  return group.puzzles.find((p) => p.id === group.target_puzzle_id);
+}
+
+/** Members a full delete keeps: shared feeders and other groups' targets. */
+function keptByFullDelete(group: BoardGroup): Puzzle[] {
+  const gone = new Set(fullDeleted(group).map((p) => p.id));
+  return group.puzzles.filter((p) => !gone.has(p.id));
+}
+
+/** Why each kept member is kept, as clauses: '"B" is also in another group',
+ *  '"M2" and "G" are other groups' metas' (user, 2026-11-30: a metameta's
+ *  "delete all" read as deleting its sub-meta). Kinds are grouped in order. */
+function keptReasons(kept: Puzzle[]): string {
+  const clauses: string[] = [];
+  const shared = kept.filter((p) => !p.is_meta);
+  if (shared.length > 0) {
+    clauses.push(shared.length === 1
+      ? `${nameList(shared)} is also in another group`
+      : `${nameList(shared)} are also in other groups`);
+  }
+  const byKind = new Map<string, Puzzle[]>();
+  for (const p of kept.filter((k) => k.is_meta)) {
+    const kind = p.meta_kind ?? "target";
+    byKind.set(kind, [...(byKind.get(kind) ?? []), p]);
+  }
+  for (const [kind, ps] of byKind) {
+    clauses.push(ps.length === 1
+      ? `${nameList(ps)} is another group's ${kind}`
+      : `${nameList(ps)} are other groups' ${kind}s`);
+  }
+  return clauses.join("; ");
+}
+
+/** What deleting the group removes whatever is chosen. */
+function alwaysDeleted(group: BoardGroup): string {
+  const t = target(group);
+  if (t) return `its ${targetKind(group.group_type) ?? "target"} "${t.name}"`;
+  return group.has_category ? "its general chat channel" : "";
 }
 
 /**
- * Exactly what deleting a group does, with names and counts, for the delete
- * dialog (user, 2026-11-29: "keep its puzzles" read as keeping every puzzle,
- * when the round's own target is deleted too). Mirrors the server's
- * delete_round: keeping the puzzles still deletes the group's own target and
- * its general chat; a full delete keeps shared feeders and other groups'
- * targets. Kept channels move to another group they are in, else the hunt's
- * general category.
+ * The dialog's heading (user, 2026-11-30: the options didn't answer the
+ * question, and hid the puzzles a full delete keeps). It says what always
+ * goes, then asks about the other puzzles; when deleting them would remove
+ * nothing more (deleteGroupAllLabel is null) it says they're kept, and why.
+ */
+export function deleteGroupHeading(group: BoardGroup): string {
+  const t = target(group);
+  const always = alwaysDeleted(group);
+  const first = always
+    ? `Deleting the group always deletes ${always}.`
+    : `This group has no channel or category of its own.`;
+  const rest = others(group);
+  const n = rest.length;
+  if (n === 0) return first;
+  const which = t ? (n === 1 ? "its other puzzle" : `its other ${n} puzzles`)
+    : (n === 1 ? "its only puzzle" : `its ${n} puzzles`);
+  if (extraDeleted(group).length > 0) return `${first} What about ${which}?`;
+  const Which = which.charAt(0).toUpperCase() + which.slice(1);
+  return `${first} ${Which} ${n === 1 ? "is" : "are"} kept: ${keptReasons(rest)}.`;
+}
+
+/**
+ * The red warning: only what is destroyed and where kept channels go; the
+ * counts and the kept note are in the heading and the option labels. Mirrors
+ * the server's delete_round: keeping the puzzles still deletes the group's own
+ * target and its general chat; a full delete keeps shared feeders and other
+ * groups' targets. Kept channels move to another group they are in, else the
+ * hunt's general category.
  */
 export function deleteGroupConsequence(
   group: BoardGroup,
   deleteAll: boolean,
 ): string {
-  const total = group.puzzles.length;
   // A meta made in place (and a chatless group) has no category of its own.
   const category = group.has_category ? ", and its Discord category" : "";
-  const moveTo = `their channels move to another group they're in, or else the hunt's general category`;
-  if (deleteAll) {
-    const gone = fullDeleted(group);
-    const deleted = gone.length;
-    const kept = total - deleted;
-    let text =
-      `This permanently deletes ${puzzles(deleted)} (their Discord channels, chat history and ` +
-      `Google sheet tabs), the group's general chat channel if it has one${category}.`;
+  const chat = `the group's general chat channel if it has one${category}`;
+  const t = target(group);
+  const gone = deleteAll
+    ? [...(t ? [t] : []), ...fullDeleted(group).filter((p) => p.id !== t?.id)]
+    : (t ? [t] : []);
+  let text: string;
+  if (gone.length === 0) {
+    text = `This permanently deletes ${chat}.`;
+  } else if (!deleteAll) {
+    const tMinis = miniCount(gone);
+    const withMinis = tMinis > 0 ? `, and its ${minis(tMinis)}` : "";
+    text = `This permanently deletes "${gone[0].name}" (its channel, chat history and sheet ` +
+      `tab${withMinis}), ${chat}.`;
+  } else {
+    const what = gone.length === 1
+      ? "its channel, chat history and sheet tab"
+      : "their channels, chat history and sheet tabs";
+    text = `This permanently deletes ${nameList(gone)} (${what}), ${chat}.`;
     const goneMinis = miniCount(gone);
     if (goneMinis > 0) {
       text += ` The ${minis(goneMinis)} of a deleted minimeta ${goneMinis === 1 ? "goes" : "go"} too.`;
     }
-    if (kept > 0) {
-      text += ` ${keptNote(group)} Kept puzzles' channels move to another group they're ` +
-        `in, or else the hunt's general category.`;
-    }
-    return `${text} This cannot be undone.`;
   }
-  const target = group.puzzles.find((p) => p.id === group.target_puzzle_id);
-  if (target) {
-    const kind = targetKind(group.group_type) ?? "target";
-    const others = total - 1;
-    const targetMinis = miniCount([target]);
-    const withMinis = targetMinis > 0 ? `, and its ${minis(targetMinis)}` : "";
-    return (
-      `This permanently deletes the group's ${kind} "${target.name}" (its channel, chat ` +
-      `history and sheet tab${withMinis}), its general chat channel if it has one${category}. ` +
-      `The other ${puzzles(others)} ${others === 1 ? "is" : "are"} kept with their sheets and ` +
-      `channels; ${moveTo}.${onlyKeep(group)} This cannot be undone.`
-    );
+  const keptAny = deleteAll ? keptByFullDelete(group).length > 0 : others(group).length > 0;
+  if (keptAny) {
+    text += ` Kept puzzles' channels move to another group they're in, or else the hunt's ` +
+      `general category.`;
   }
-  return (
-    `This permanently deletes the group's general chat channel${group.has_category ? " and its Discord category" : ""}. ` +
-    `Its ${puzzles(total)} ${total === 1 ? "is" : "are"} kept with their sheets and channels; ` +
-    `${moveTo}.${onlyKeep(group)} This cannot be undone.`
-  );
+  return `${text} This cannot be undone.`;
 }
 
-/** The keep option's label: names how many puzzles survive. */
+/** The keep option's label. */
 export function deleteGroupKeepLabel(group: BoardGroup): string {
-  const hasTarget = group.puzzles.some((p) => p.id === group.target_puzzle_id);
-  const kept = group.puzzles.length - (hasTarget ? 1 : 0);
-  return hasTarget
-    ? `Group and its ${targetKind(group.group_type) ?? "target"} — keep the other ${puzzles(kept)}`
-    : `Group only — keep its ${puzzles(kept)}`;
+  const n = others(group).length;
+  return n === 1 ? "Keep it" : `Keep all ${n}`;
 }
 
 /**
- * The full-delete option's label, counting only what it really deletes; null
- * when a full delete would remove nothing more than keeping the puzzles (e.g. a
- * metameta whose other members are all other groups' metas), so the dialog
- * offers only the keep option.
+ * The full-delete option's label, counting only what it really deletes and
+ * naming what it keeps anyway; null when a full delete would remove nothing
+ * more than keeping the puzzles (e.g. a metameta whose other members are all
+ * other groups' metas), so the dialog offers only the keep option.
  */
 export function deleteGroupAllLabel(group: BoardGroup): string | null {
   const extra = extraDeleted(group).length;
   if (extra === 0) return null;
-  const hasTarget = group.puzzles.some((p) => p.id === group.target_puzzle_id);
-  return hasTarget
-    ? `Group, its ${targetKind(group.group_type) ?? "target"} and ${extra} other puzzle${extra === 1 ? "" : "s"}`
-    : `Group and ${puzzles(extra)}`;
+  const n = others(group).length;
+  if (extra === n) return n === 1 ? "Delete it" : `Delete all ${n}`;
+  const kept = others(group).filter((p) => !deletedByFullDelete(p, group));
+  return `Delete ${extra} of them (${keptReasons(kept)}, so ` +
+    `${kept.length === 1 ? "it's" : "they're"} kept)`;
 }

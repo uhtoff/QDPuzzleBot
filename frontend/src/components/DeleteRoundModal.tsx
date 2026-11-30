@@ -1,7 +1,9 @@
 import { Group, Radio, Text } from "@mantine/core";
 import { TypedConfirmModal } from "./TypedConfirmModal";
 import type { BoardGroup } from "../types";
-import { deleteGroupAllLabel, deleteGroupConsequence, deleteGroupKeepLabel } from "../lib/deleteRound";
+import {
+  deleteGroupAllLabel, deleteGroupConsequence, deleteGroupHeading, deleteGroupKeepLabel,
+} from "../lib/deleteRound";
 
 /**
  * The type-to-confirm modal for deleting a TagGroup, with the keep-or-delete
@@ -48,12 +50,12 @@ export function DeleteRoundModal({
       loading={loading}
     >
       {allLabel === null ? (
-        <Text size="sm" fw={500}>{deleteGroupKeepLabel(group)}</Text>
+        <Text size="sm" fw={500}>{deleteGroupHeading(group)}</Text>
       ) : (
         <Radio.Group
           value={deleteAll ? "all" : "keep"}
           onChange={(v) => onDeleteAllPuzzlesChange(v === "all")}
-          label={`What should happen to this group's puzzles?`}
+          label={deleteGroupHeading(group)}
         >
           <Group mt="xs">
             <Radio value="keep" label={deleteGroupKeepLabel(group)} />

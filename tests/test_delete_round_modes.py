@@ -81,10 +81,12 @@ async def test_keep_passes_keep_puzzles_true_after_an_accurate_confirm():
     cog.service.delete_round.assert_awaited_once()
     assert cog.service.delete_round.await_args.kwargs["keep_puzzles"] is True
     text = cog._confirm_destructive.await_args.args[1]
-    assert text == ("Delete group **Alpha**? Its meta **C** (channel, chat history and sheet) "
-                    "and its general chat channel, if it has one, are deleted; the other 3 "
-                    "puzzles are kept and moved to another group they're in, or else the "
-                    "hunt's general category.")
+    # Copy changed deliberately 2026-11-30 (Russ): the warning says only what
+    # is destroyed and where kept channels go.
+    assert text == ("Delete group **Alpha**? This permanently deletes **C** (its channel, chat "
+                    "history and sheet tab), the group's general chat channel if it has one, "
+                    "and its Discord category. Kept puzzles' channels move to another group "
+                    "they're in, or else the hunt's general category. This cannot be undone.")
 
 
 @pytest.mark.asyncio
@@ -94,8 +96,11 @@ async def test_all_passes_keep_puzzles_false_with_confirm():
     assert cog.service.delete_round.await_args.kwargs["keep_puzzles"] is False
     text = cog._confirm_destructive.await_args.args[1]
     # 3 deleted (the meta, A, D); B is shared and kept.
-    assert text.startswith("Delete group **Alpha** and 3 puzzles:")
-    assert "**B** is shared with another group, so it's kept." in text
+    assert text == ("Delete group **Alpha**? This permanently deletes **C**, **A** and **D** "
+                    "(their channels, chat history and sheet tabs), the group's general chat "
+                    "channel if it has one, and its Discord category. Kept puzzles' channels "
+                    "move to another group they're in, or else the hunt's general category. "
+                    "This cannot be undone. **B** is also in another group, so it's kept.")
 
 
 @pytest.mark.asyncio
@@ -124,8 +129,7 @@ async def test_no_arg_prompts_and_cancel_does_nothing(choice):
         await _run(cog, ctx, members, view_cls=view_cls)
     [view] = made
     assert [(k, label) for k, label, _ in view.choices] == [
-        ("keep", "Group and its meta — keep the other 3 puzzles"),
-        ("all", "Group, its meta and 2 other puzzles"), ("cancel", "Cancel")]
+        ("keep", "Keep all 3"), ("all", "Delete 2 of them"), ("cancel", "Cancel")]
     import discord
     assert view.choices[1][2] is discord.ButtonStyle.danger
     lock_mock.assert_not_called()
@@ -140,9 +144,11 @@ async def test_no_arg_keep_proceeds_without_a_second_confirm():
     view_cls, made = _fake_choice_view("keep")
     await _run(cog, ctx, members, view_cls=view_cls)
     prompt = ctx.send.await_args_list[0].args[0]
-    assert ("**Group and its meta — keep the other 3 puzzles:** Delete group **Alpha**? "
-            "Its meta **C**") in prompt
-    assert "**Group, its meta and 2 other puzzles:** Delete group **Alpha** and 3 puzzles" in prompt
+    assert prompt.startswith("Delete group **Alpha**? Deleting the group always deletes its "
+                             "meta **C**. What about its other 3 puzzles?\n"
+                             "• **Keep all 3:** This permanently deletes **C** (")
+    assert ("\n• **Delete 2 of them** (**B** is also in another group, so it's kept): "
+            "This permanently deletes **C**, **A** and **D** (") in prompt
     cog._confirm_destructive.assert_not_awaited()
     assert cog.service.delete_round.await_args.kwargs["keep_puzzles"] is True
 
@@ -162,8 +168,12 @@ def test_bare_group_keep_text_says_only_its_chat_goes():
     group = make_round(id=7, name="Loose", target_puzzle_id=0)
     members = [make_puzzle(id=4, tags=[7]), make_puzzle(id=5, tags=[7])]
     assert Puzzles._delete_round_text(group, members, keep=True) == (
-        "Delete group **Loose**? Its general chat channel is deleted; its 2 puzzles are kept "
-        "and moved to another group they're in, or else the hunt's general category.")
+        "This permanently deletes the group's general chat channel if it has one, and its "
+        "Discord category. Kept puzzles' channels move to another group they're in, or else "
+        "the hunt's general category. This cannot be undone.")
+    assert Puzzles._delete_round_heading(group, members) == (
+        "Deleting the group always deletes its general chat channel. What about its 2 puzzles?")
+    assert Puzzles._delete_round_labels(group, members) == ("Keep all 2", "Delete all 2", "")
 
 
 @pytest.mark.asyncio
@@ -204,6 +214,22 @@ def _metameta_members():
     return [mm, sub]
 
 
+def _meta_meta_two_subs():
+    """Russ's example: Meta Meta, whose other members are two sub-metas."""
+    return [make_puzzle(id=3, name="Meta Meta", tags=[7], is_target=True),
+            make_puzzle(id=8, name="Meta Two", tags=[7], is_target=True),
+            make_puzzle(id=9, name="Gamma", tags=[7], is_target=True)]
+
+
+def _meta_one():
+    """Russ's example: Meta One, meta Gamma, 4 others, Shared also elsewhere."""
+    return [make_puzzle(id=3, name="Gamma", tags=[7], is_target=True),
+            make_puzzle(id=4, name="A", tags=[7]),
+            make_puzzle(id=5, name="Shared", tags=[7, 8]),
+            make_puzzle(id=6, name="B", tags=[7]),
+            make_puzzle(id=10, name="C", tags=[7])]
+
+
 @pytest.mark.asyncio
 async def test_metameta_offers_only_keep_and_names_the_sub_meta():
     members = _metameta_members()
@@ -212,9 +238,11 @@ async def test_metameta_offers_only_keep_and_names_the_sub_meta():
     await _run(cog, ctx, members, view_cls=view_cls)
     [view] = made
     assert [(k, label) for k, label, _ in view.choices] == [
-        ("keep", "Group and its meta — keep the other 1 puzzle"), ("cancel", "Cancel")]
+        ("keep", "Keep it"), ("cancel", "Cancel")]
     prompt = ctx.send.await_args_list[0].args[0]
-    assert "**Sub Meta** is another group's meta, so it's kept." in prompt
+    assert prompt.startswith(
+        "Delete group **Alpha**? Deleting the group always deletes its meta **Meta Meta**. "
+        "Its other puzzle is kept: **Sub Meta** is another group's meta.\n")
     assert cog.service.delete_round.await_args.kwargs["keep_puzzles"] is True
 
 
@@ -227,9 +255,10 @@ async def test_shared_feeder_alone_offers_only_keep_and_names_it():
     await _run(cog, ctx, members, view_cls=view_cls)
     [view] = made
     assert [(k, label) for k, label, _ in view.choices] == [
-        ("keep", "Group and its meta — keep the other 1 puzzle"), ("cancel", "Cancel")]
+        ("keep", "Keep it"), ("cancel", "Cancel")]
     prompt = ctx.send.await_args_list[0].args[0]
-    assert "**B** is shared with another group, so it's kept." in prompt
+    assert ("always deletes its meta **C**. Its other puzzle is kept: **B** is also in "
+            "another group.\n") in prompt
     cog.service.delete_round.assert_not_awaited()
 
 
@@ -240,10 +269,78 @@ async def test_deletable_members_offer_both_counting_only_the_exclusive_ones():
     await _run(cog, ctx, members, view_cls=view_cls)
     [view] = made
     assert [(k, label) for k, label, _ in view.choices] == [
-        ("keep", "Group and its meta — keep the other 3 puzzles"),
-        ("all", "Group, its meta and 2 other puzzles"), ("cancel", "Cancel")]
+        ("keep", "Keep all 3"), ("all", "Delete 2 of them"), ("cancel", "Cancel")]
     prompt = ctx.send.await_args_list[0].args[0]
-    assert "**B** is shared with another group, so it's kept." in prompt
+    assert "• **Delete 2 of them** (**B** is also in another group, so it's kept): " in prompt
+
+
+@pytest.mark.asyncio
+async def test_meta_one_prompt_asks_about_the_others_and_names_the_kept_one():
+    members = _meta_one()
+    cog, ctx, group, _ = _setup(members=members)
+    view_cls, made = _fake_choice_view("cancel")
+    await _run(cog, ctx, members, view_cls=view_cls)
+    [view] = made
+    assert [(k, label) for k, label, _ in view.choices] == [
+        ("keep", "Keep all 4"), ("all", "Delete 3 of them"), ("cancel", "Cancel")]
+    assert ctx.send.await_args_list[0].args[0] == (
+        "Delete group **Alpha**? Deleting the group always deletes its meta **Gamma**. "
+        "What about its other 4 puzzles?\n"
+        "• **Keep all 4:** This permanently deletes **Gamma** (its channel, chat history and "
+        "sheet tab), the group's general chat channel if it has one, and its Discord category. "
+        "Kept puzzles' channels move to another group they're in, or else the hunt's general "
+        "category. This cannot be undone.\n"
+        "• **Delete 3 of them** (**Shared** is also in another group, so it's kept): This "
+        "permanently deletes **Gamma**, **A**, **B** and **C** (their channels, chat history "
+        "and sheet tabs), the group's general chat channel if it has one, and its Discord "
+        "category. Kept puzzles' channels move to another group they're in, or else the "
+        "hunt's general category. This cannot be undone.")
+
+
+@pytest.mark.asyncio
+async def test_meta_meta_with_two_sub_metas_offers_only_keep_and_says_why():
+    members = _meta_meta_two_subs()
+    cog, ctx, group, _ = _setup(members=members)
+    view_cls, made = _fake_choice_view("cancel")
+    await _run(cog, ctx, members, view_cls=view_cls)
+    [view] = made
+    assert [(k, label) for k, label, _ in view.choices] == [
+        ("keep", "Keep all 2"), ("cancel", "Cancel")]
+    assert ctx.send.await_args_list[0].args[0].split("\n")[0] == (
+        "Delete group **Alpha**? Deleting the group always deletes its meta **Meta Meta**. "
+        "Its other 2 puzzles are kept: **Meta Two** and **Gamma** are other groups' metas.")
+
+
+def test_heading_mixes_kept_kinds_and_labels_every_deletable():
+    from bot.cogs.puzzles import Puzzles
+    group = make_round(id=7, name="Alpha", target_puzzle_id=3)
+    group.type = "Metapuzzle"
+    members = [make_puzzle(id=3, name="C", tags=[7], is_target=True),
+               make_puzzle(id=5, name="B", tags=[7, 8]),
+               make_puzzle(id=9, name="Sub", tags=[7], is_target=True)]
+    assert Puzzles._delete_round_heading(group, members, {9: "capstone"}) == (
+        "Deleting the group always deletes its meta **C**. Its other 2 puzzles are kept: "
+        "**B** is also in another group; **Sub** is another group's capstone.")
+    all_deletable = [members[0], make_puzzle(id=4, name="A", tags=[7]),
+                     make_puzzle(id=6, name="D", tags=[7])]
+    assert Puzzles._delete_round_labels(group, all_deletable) == (
+        "Keep all 2", "Delete all 2", "")
+    assert Puzzles._delete_round_labels(group, all_deletable[:2]) == ("Keep it", "Delete it", "")
+
+
+def test_bare_group_nothing_deletable_and_no_category():
+    from bot.cogs.puzzles import Puzzles
+    shared = [make_puzzle(id=4, name="A", tags=[7, 8]), make_puzzle(id=5, name="B", tags=[7, 9])]
+    group = make_round(id=7, name="Loose", target_puzzle_id=0)
+    assert Puzzles._delete_round_heading(group, shared) == (
+        "Deleting the group always deletes its general chat channel. Its 2 puzzles are kept: "
+        "**A** and **B** are also in other groups.")
+    assert Puzzles._delete_round_labels(group, shared) == ("Keep all 2", None, "")
+    chatless = make_round(id=7, name="Loose", target_puzzle_id=0, category_id=0)
+    assert Puzzles._delete_round_heading(chatless, shared[:1]) == (
+        "This group has no channel or category of its own. Its only puzzle is kept: "
+        "**A** is also in another group.")
+    assert "Discord category" not in Puzzles._delete_round_text(chatless, shared, keep=True)
 
 
 def test_full_delete_rule_is_the_services():

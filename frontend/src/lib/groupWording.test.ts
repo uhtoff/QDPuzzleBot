@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { BoardGroup, Puzzle } from "../types";
 import { metaTypeLabel } from "../components/CreateControls";
-import { deleteGroupAllLabel, deleteGroupConsequence, deleteGroupKeepLabel } from "./deleteRound";
+import {
+  deleteGroupAllLabel, deleteGroupConsequence, deleteGroupHeading, deleteGroupKeepLabel,
+} from "./deleteRound";
 
 // Guard (user, 2026-11-30): the dashboard says "group" for the generic
 // TagGroup concept, never "round" (the Discord commands went first, 92bf70ca).
@@ -31,7 +33,7 @@ const SHAPES: BoardGroup[] = [
 describe("dashboard group wording never says round", () => {
   it("the delete dialog's labels and warnings", () => {
     const texts = SHAPES.flatMap((g) => [
-      deleteGroupKeepLabel(g), deleteGroupAllLabel(g) ?? "",
+      deleteGroupHeading(g), deleteGroupKeepLabel(g), deleteGroupAllLabel(g) ?? "",
       deleteGroupConsequence(g, false), deleteGroupConsequence(g, true),
     ]);
     expect(texts.filter((t) => /\bround/i.test(t))).toEqual([]);

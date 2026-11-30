@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { BoardGroup, Puzzle } from "../types";
-import { deleteGroupAllLabel, deleteGroupConsequence, deleteGroupKeepLabel } from "./deleteRound";
+import {
+  deleteGroupAllLabel, deleteGroupConsequence, deleteGroupHeading, deleteGroupKeepLabel,
+} from "./deleteRound";
 
 function puzzle(id: number, name: string, rounds: number[], is_meta = false,
                 meta_kind: string | null = null): Puzzle {
@@ -26,43 +28,174 @@ const ROUND = group(
   [puzzle(3, "C", [1], true), puzzle(4, "A", [1]), puzzle(5, "B", [1, 2]), puzzle(6, "D", [1])],
   3, "Metapuzzle");
 
+// Copy changed deliberately 2026-11-30 (Russ): the heading asks about the
+// puzzles, the options answer it ("Keep all 4" / "Delete 3 of them"), the
+// full-delete option names what it keeps anyway, and the red warning only
+// says what is destroyed.
+
+// Russ's example: Meta One, meta "Gamma", 4 other puzzles, "Shared" also in
+// another group.
+const META_ONE = {
+  ...group([puzzle(3, "Gamma", [1], true, "meta"), puzzle(4, "A", [1]),
+    puzzle(5, "Shared", [1, 2]), puzzle(6, "B", [1]), puzzle(7, "C", [1])], 3, "Metapuzzle"),
+  name: "Meta One",
+} as BoardGroup;
+
+// Russ's example: a metameta whose other members are both sub-metas.
+const META_META = {
+  ...group([puzzle(3, "Meta Meta", [1], true, "metameta"),
+    puzzle(8, "Meta Two", [1], true, "meta"), puzzle(9, "Gamma", [1], true, "meta")],
+  3, "Metapuzzle"),
+  name: "Meta Meta",
+} as BoardGroup;
+
+describe("group with a target, both options", () => {
+  it("Meta One: heading asks about the others; options answer it", () => {
+    expect(deleteGroupHeading(META_ONE)).toBe(
+      "Deleting the group always deletes its meta \"Gamma\". What about its other 4 puzzles?");
+    expect(deleteGroupKeepLabel(META_ONE)).toBe("Keep all 4");
+    expect(deleteGroupAllLabel(META_ONE)).toBe(
+      "Delete 3 of them (\"Shared\" is also in another group, so it's kept)");
+  });
+
+  it("every other puzzle deletable: Delete all N", () => {
+    const g = group([puzzle(3, "C", [1], true), puzzle(4, "A", [1]), puzzle(6, "D", [1])],
+      3, "Capstone");
+    expect(deleteGroupHeading(g)).toBe(
+      "Deleting the group always deletes its capstone \"C\". What about its other 2 puzzles?");
+    expect(deleteGroupKeepLabel(g)).toBe("Keep all 2");
+    expect(deleteGroupAllLabel(g)).toBe("Delete all 2");
+  });
+
+  it("one other puzzle: Keep it / Delete it", () => {
+    const g = group([puzzle(3, "C", [1], true), puzzle(4, "A", [1])], 3, "Runaround");
+    expect(deleteGroupHeading(g)).toBe(
+      "Deleting the group always deletes its runaround \"C\". What about its other puzzle?");
+    expect(deleteGroupKeepLabel(g)).toBe("Keep it");
+    expect(deleteGroupAllLabel(g)).toBe("Delete it");
+  });
+
+  it("several kept, mixed kinds: one note, they're kept", () => {
+    const g = group([puzzle(3, "C", [1], true), puzzle(4, "A", [1]), puzzle(5, "B", [1, 2]),
+      puzzle(6, "E", [1, 3]), puzzle(9, "Sub", [1], true, "meta")], 3, "Metapuzzle");
+    expect(deleteGroupAllLabel(g)).toBe(
+      "Delete 1 of them (\"B\" and \"E\" are also in other groups; \"Sub\" is another " +
+      "group's meta, so they're kept)");
+  });
+});
+
+describe("only the keep option", () => {
+  it("Meta Meta: no choice; the heading says the sub-metas are kept, and why", () => {
+    expect(deleteGroupAllLabel(META_META)).toBeNull();
+    expect(deleteGroupHeading(META_META)).toBe(
+      "Deleting the group always deletes its meta \"Meta Meta\". Its other 2 puzzles are kept: " +
+      "\"Meta Two\" and \"Gamma\" are other groups' metas.");
+  });
+
+  it("mixes a shared feeder with another group's meta", () => {
+    const g = group([puzzle(3, "C", [1], true), puzzle(5, "B", [1, 2]),
+      puzzle(9, "Sub", [1], true, "capstone")], 3, "Metapuzzle");
+    expect(deleteGroupAllLabel(g)).toBeNull();
+    expect(deleteGroupHeading(g)).toBe(
+      "Deleting the group always deletes its meta \"C\". Its other 2 puzzles are kept: " +
+      "\"B\" is also in another group; \"Sub\" is another group's capstone.");
+  });
+
+  it("one shared feeder: singular", () => {
+    const g = group([puzzle(3, "C", [1], true), puzzle(5, "B", [1, 2])], 3, "Metapuzzle");
+    expect(deleteGroupAllLabel(g)).toBeNull();
+    expect(deleteGroupHeading(g)).toBe(
+      "Deleting the group always deletes its meta \"C\". Its other puzzle is kept: " +
+      "\"B\" is also in another group.");
+  });
+
+  it("only its target: just what always goes", () => {
+    const g = group([puzzle(3, "C", [1], true)], 3, "Metapuzzle");
+    expect(deleteGroupAllLabel(g)).toBeNull();
+    expect(deleteGroupHeading(g)).toBe("Deleting the group always deletes its meta \"C\".");
+  });
+});
+
+describe("group with no target", () => {
+  it("asks about its puzzles; options answer it", () => {
+    const bare = group([puzzle(4, "A", [1]), puzzle(5, "B", [1, 2]), puzzle(6, "D", [1])],
+      null, "Group");
+    expect(deleteGroupHeading(bare)).toBe(
+      "Deleting the group always deletes its general chat channel. What about its 3 puzzles?");
+    expect(deleteGroupKeepLabel(bare)).toBe("Keep all 3");
+    expect(deleteGroupAllLabel(bare)).toBe(
+      "Delete 2 of them (\"B\" is also in another group, so it's kept)");
+  });
+
+  it("nothing deletable: a single-line heading", () => {
+    const bare = group([puzzle(4, "A", [1, 2]), puzzle(5, "B", [1, 3])], null, "Group");
+    expect(deleteGroupAllLabel(bare)).toBeNull();
+    expect(deleteGroupHeading(bare)).toBe(
+      "Deleting the group always deletes its general chat channel. Its 2 puzzles are kept: " +
+      "\"A\" and \"B\" are also in other groups.");
+  });
+
+  it("no category (a chatless group): says it has no channel of its own", () => {
+    const bare = group([puzzle(4, "A", [1])], null, "Group", false);
+    expect(deleteGroupHeading(bare)).toBe(
+      "This group has no channel or category of its own. What about its only puzzle?");
+  });
+});
+
 describe("deleteGroupConsequence", () => {
-  it("keep: names the target that IS deleted and counts the others kept", () => {
-    expect(deleteGroupConsequence(ROUND, false)).toBe(
-      "This permanently deletes the group's meta \"C\" (its channel, chat history and sheet " +
-      "tab), its general chat channel if it has one, and its Discord category. The other 3 " +
-      "puzzles are kept with their sheets and channels; their channels move to another group " +
-      "they're in, or else the hunt's general category. This cannot be undone.");
+  it("keep: names the target that goes, no counts", () => {
+    expect(deleteGroupConsequence(META_ONE, false)).toBe(
+      "This permanently deletes \"Gamma\" (its channel, chat history and sheet tab), the " +
+      "group's general chat channel if it has one, and its Discord category. Kept puzzles' " +
+      "channels move to another group they're in, or else the hunt's general category. " +
+      "This cannot be undone.");
+  });
+
+  it("full delete: names every deleted puzzle, target first; no kept note", () => {
+    expect(deleteGroupConsequence(META_ONE, true)).toBe(
+      "This permanently deletes \"Gamma\", \"A\", \"B\" and \"C\" (their channels, chat " +
+      "history and sheet tabs), the group's general chat channel if it has one, and its " +
+      "Discord category. Kept puzzles' channels move to another group they're in, or else " +
+      "the hunt's general category. This cannot be undone.");
+  });
+
+  it("full delete keeping nothing: no move sentence", () => {
+    const g = group([puzzle(3, "C", [1], true), puzzle(4, "A", [1])], 3, "Metapuzzle");
+    expect(deleteGroupConsequence(g, true)).toBe(
+      "This permanently deletes \"C\" and \"A\" (their channels, chat history and sheet tabs), " +
+      "the group's general chat channel if it has one, and its Discord category. " +
+      "This cannot be undone.");
   });
 
   it("keep on a bare group: only its chat goes", () => {
     const bare = group([puzzle(4, "A", [1]), puzzle(5, "B", [1])], null, "Group");
     expect(deleteGroupConsequence(bare, false)).toBe(
-      "This permanently deletes the group's general chat channel and its Discord category. " +
-      "Its 2 puzzles are kept with their sheets and channels; their channels move to another " +
-      "group they're in, or else the hunt's general category. This cannot be undone.");
+      "This permanently deletes the group's general chat channel if it has one, and its " +
+      "Discord category. Kept puzzles' channels move to another group they're in, or else " +
+      "the hunt's general category. This cannot be undone.");
   });
 
-  it("full delete: counts deleted and kept (shared feeders survive)", () => {
-    const text = deleteGroupConsequence(ROUND, true);
-    expect(text.startsWith("This permanently deletes 3 puzzles (")).toBe(true);
-    expect(text).toContain(" \"B\" is shared with another group, so it's kept. Kept puzzles' channels move");
+  it("Meta Meta keep", () => {
+    expect(deleteGroupConsequence(META_META, false)).toBe(
+      "This permanently deletes \"Meta Meta\" (its channel, chat history and sheet tab), the " +
+      "group's general chat channel if it has one, and its Discord category. Kept puzzles' " +
+      "channels move to another group they're in, or else the hunt's general category. " +
+      "This cannot be undone.");
   });
 });
 
 describe("deleteGroupConsequence: category and minis", () => {
   it("names the Discord category only when the group has one", () => {
     const inPlace = group(ROUND.puzzles, 3, "Metapuzzle", false);
-    const keep = deleteGroupConsequence(inPlace, false);
-    const all = deleteGroupConsequence(inPlace, true);
-    expect(keep).not.toContain("Discord category");
-    expect(all).not.toContain("Discord category");
-    expect(keep).toContain("its general chat channel if it has one. The other 3");
+    expect(deleteGroupConsequence(inPlace, false)).not.toContain("Discord category");
+    expect(deleteGroupConsequence(inPlace, true)).not.toContain("Discord category");
+    expect(deleteGroupConsequence(inPlace, false)).toContain(
+      "general chat channel if it has one. Kept puzzles'");
     const bare = group([puzzle(4, "A", [1])], null, "Group", false);
     expect(deleteGroupConsequence(bare, false)).toBe(
-      "This permanently deletes the group's general chat channel. " +
-      "Its 1 puzzle is kept with their sheets and channels; their channels move to another " +
-      "group they're in, or else the hunt's general category. This cannot be undone.");
+      "This permanently deletes the group's general chat channel if it has one. Kept puzzles' " +
+      "channels move to another group they're in, or else the hunt's general category. " +
+      "This cannot be undone.");
     expect(deleteGroupConsequence(ROUND, true)).toContain("and its Discord category.");
   });
 
@@ -79,47 +212,5 @@ describe("deleteGroupConsequence: category and minis", () => {
       "The 1 mini-puzzle of a deleted minimeta goes too.");
     expect(deleteGroupConsequence(ROUND, true)).not.toContain("mini");
     expect(deleteGroupConsequence(ROUND, false)).not.toContain("mini");
-  });
-});
-
-describe("deleteGroupKeepLabel", () => {
-  it("says the target goes and how many stay", () => {
-    expect(deleteGroupKeepLabel(ROUND)).toBe("Group and its meta — keep the other 3 puzzles");
-    const bare = group([puzzle(4, "A", [1])], null, "Group");
-    expect(deleteGroupKeepLabel(bare)).toBe("Group only — keep its 1 puzzle");
-  });
-});
-
-// Russ, 2026-11-30: deleting a metameta whose only other member is a sub-meta
-// offered "Round + all 1 puzzle", which reads as "delete the sub-meta". A full
-// delete keeps other groups' targets and shared members, so the choice must
-// count only what it really deletes, and vanish when it deletes nothing more.
-describe("delete options count only what a full delete removes", () => {
-  const METAMETA = {
-    ...group([puzzle(3, "Meta Meta", [1], true, "metameta"), puzzle(9, "Sub Meta", [1], true, "meta")],
-      3, "Metapuzzle"),
-    name: "Meta Meta",
-  } as BoardGroup;
-
-  it("metameta: one option, and the sub-meta is named as kept", () => {
-    expect(deleteGroupAllLabel(METAMETA)).toBeNull();
-    expect(deleteGroupKeepLabel(METAMETA)).toBe("Group and its meta — keep the other 1 puzzle");
-    expect(deleteGroupConsequence(METAMETA, false)).toContain(
-      " \"Sub Meta\" is another group's meta, so it's kept.");
-  });
-
-  it("a shared feeder alone: one option, and the feeder is named as kept", () => {
-    const shared = group([puzzle(3, "C", [1], true, "meta"), puzzle(5, "B", [1, 2])], 3, "Metapuzzle");
-    expect(deleteGroupAllLabel(shared)).toBeNull();
-    expect(deleteGroupConsequence(shared, false)).toContain(
-      " \"B\" is shared with another group, so it's kept.");
-  });
-
-  it("deletable members: two options, counting only the exclusive members", () => {
-    // C is the target; A and D are exclusive (deleted); B is shared (kept).
-    expect(deleteGroupKeepLabel(ROUND)).toBe("Group and its meta — keep the other 3 puzzles");
-    expect(deleteGroupAllLabel(ROUND)).toBe("Group, its meta and 2 other puzzles");
-    const bare = group([puzzle(4, "A", [1]), puzzle(5, "B", [1, 2])], null, "Group");
-    expect(deleteGroupAllLabel(bare)).toBe("Group and 1 puzzle");
   });
 });
