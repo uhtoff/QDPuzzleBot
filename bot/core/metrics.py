@@ -154,12 +154,34 @@ class GuildCountCollector:
 
     def collect(self) -> Iterator[GaugeMetricFamily]:
         family = GaugeMetricFamily(_GUILD_COUNT_NAME, _GUILD_COUNT_DOC, labels=["guild", "kind"])
+        # Runs on the metrics server thread. An exception here would fail the whole
+        # /metrics response, so each guild is guarded on its own.
         for guild in list(self._bot.guilds):
-            gid = str(guild.id)
-            family.add_metric([gid, "categories"], len(guild.categories))
-            family.add_metric([gid, "channels"], len(guild.channels))
-            family.add_metric([gid, "roles"], len(guild.roles))
+            try:
+                gid = str(guild.id)
+                counts = (
+                    ("categories", _category_count(guild)),
+                    ("channels", len(guild.channels)),
+                    ("roles", len(guild.roles)),
+                )
+            except Exception:
+                log.exception("guild count read failed; skipping guild in scrape")
+                continue
+            for kind, value in counts:
+                family.add_metric([gid, kind], value)
         yield family
+
+
+def _category_count(guild: Any) -> int:
+    """``len(guild.categories)``, retried once.
+
+    discord.py builds this by iterating the live channel dict, which the event
+    loop may resize mid-read (RuntimeError). ``channels``/``roles`` are safe.
+    """
+    try:
+        return len(guild.categories)
+    except RuntimeError:
+        return len(guild.categories)
 
 
 def install_guild_count_collector(bot: Any, registry: CollectorRegistry = REGISTRY) -> None:
