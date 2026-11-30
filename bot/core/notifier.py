@@ -104,6 +104,11 @@ def group_info_channel(guild, tag_group):
         # A channel-home Group: category_id IS its channel. Never for a
         # targeted group, whose channel home is the target's own channel.
         channel = guild.get_channel_or_thread(getattr(tag_group, "category_id", 0))
+        import discord
+        if isinstance(channel, discord.CategoryChannel):
+            # A chatless bare Group: category_id names its category, which
+            # holds no pin to refresh.
+            return None
     return channel
 
 

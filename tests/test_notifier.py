@@ -187,3 +187,32 @@ async def test_refresh_group_info_updates_group_pin():
 @pytest.mark.asyncio
 async def test_null_notifier_has_refresh_group_info():
     await NullNotifier().refresh_group_info(None, None, None)  # no raise
+
+
+def test_group_info_channel_skips_a_chatless_bare_groups_category():
+    """A chatless bare Group's category_id names its Discord category, not a
+    channel: group_info_channel returns None rather than the category, so
+    !refresh_pins skips the group instead of counting it as failed."""
+    import discord
+    from bot.core.notifier import group_info_channel
+    from tests.conftest import make_round
+    group = make_round(id=1, name="Bog", target_puzzle_id=0)
+    group.type, group.category_id = "Group", 555
+    category = MagicMock(spec=discord.CategoryChannel)
+    guild = MagicMock()
+    guild.get_channel_or_thread.return_value = category
+    with patch("bot.core.category_layout.group_chat_channel", return_value=None):
+        assert group_info_channel(guild, group) is None
+
+
+def test_group_info_channel_returns_a_channel_home_groups_channel():
+    import discord
+    from bot.core.notifier import group_info_channel
+    from tests.conftest import make_round
+    group = make_round(id=1, name="Bog", target_puzzle_id=0)
+    group.type, group.category_id = "Group", 555
+    channel = MagicMock(spec=discord.TextChannel)
+    guild = MagicMock()
+    guild.get_channel_or_thread.return_value = channel
+    with patch("bot.core.category_layout.group_chat_channel", return_value=None):
+        assert group_info_channel(guild, group) is channel
