@@ -5994,14 +5994,6 @@ class Puzzles(commands.Cog):
             await ctx.send(":x: Channel deletion failed")
         self.set_puzzle(ctx, None)
 
-    async def delete_puzzle_data(self, ctx, puzzle: PuzzleData, delete_sheet=True):
-        if delete_sheet is True:
-            gsheet_cog = self.get_gsheet_cog(ctx)
-            if gsheet_cog is not None:
-                await gsheet_cog.delete_puzzle_spreadsheet(puzzle)
-        PuzzleJsonDb.delete(puzzle.id)
-        return True
-
     async def _warn_failed_channels(self, channel, failed):
         """Notify `channel` about puzzles whose channels could not be deleted."""
         if failed:
