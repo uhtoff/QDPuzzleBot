@@ -51,7 +51,12 @@ def _setup(members=None, target=3, type_="Metapuzzle"):
 
 async def _run(cog, ctx, members, *args, view_cls=None):
     from bot.cogs.puzzles import Puzzles
+    # bot.store.*: run_group_locked re-reads the group (and its members) under
+    # the lock (G3); the group is unchanged here.
+    rdb = MagicMock()
+    rdb.get_by_attr.return_value = cog.get_tag_group(ctx)
     with patch("bot.cogs.puzzles.PuzzleJsonDb") as PuzzleDb, \
+         patch("bot.store.PuzzleJsonDb", PuzzleDb), patch("bot.store.TagGroupJsonDb", rdb), \
          patch("bot.cogs.puzzles.ChoiceView", view_cls or MagicMock()):
         PuzzleDb.get_all_from_tag_group.return_value = members
         await Puzzles.delete_round.callback(cog, ctx, *args)

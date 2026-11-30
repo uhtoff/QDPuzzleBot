@@ -69,7 +69,9 @@ async def test_delete_round_bang_passes_keep_puzzles_false():
     cog.service.delete_round = AsyncMock(return_value=[])
     ctx = make_ctx()
     cog.environment = {ctx.message.id: {"puzzle": None, "tag_group": tag_group}}
-    with patch("bot.cogs.puzzles.PuzzleJsonDb") as PuzzleDb:
+    with patch("bot.cogs.puzzles.PuzzleJsonDb") as PuzzleDb, \
+         patch("bot.store.PuzzleJsonDb", PuzzleDb), \
+         patch("bot.store.TagGroupJsonDb", MagicMock(**{"get_by_attr.return_value": tag_group})):
         PuzzleDb.get_all_from_tag_group.return_value = []
         # "all": with no mode the command now asks keep-or-all first (2026-11-29);
         # these tests are about the full delete's confirm, guard and locks.
@@ -122,8 +124,12 @@ async def test_delete_round_bang_locks_member_puzzles():
     cog.environment = {ctx.message.id: {"puzzle": None, "tag_group": tag_group}}
     members = [make_puzzle(id=1), make_puzzle(id=2)]
 
+    # G3: the bang edge goes through run_group_locked, whose one puzzles_lock
+    # call lives in bot.core.locks (and covers the target too; none here).
     with patch("bot.cogs.puzzles.PuzzleJsonDb") as PuzzleDb, \
-         patch("bot.cogs.puzzles.puzzles_lock") as lock_mock:
+         patch("bot.store.PuzzleJsonDb", PuzzleDb), \
+         patch("bot.store.TagGroupJsonDb", MagicMock(**{"get_by_attr.return_value": tag_group})), \
+         patch("bot.core.locks.puzzles_lock") as lock_mock:
         PuzzleDb.get_all_from_tag_group.return_value = members
         lock_mock.return_value.__aenter__ = AsyncMock(return_value=None)
         lock_mock.return_value.__aexit__ = AsyncMock(return_value=None)
@@ -131,7 +137,7 @@ async def test_delete_round_bang_locks_member_puzzles():
         # these tests are about the full delete's confirm, guard and locks.
         await Puzzles.delete_round.callback(cog, ctx, "all")
 
-    lock_mock.assert_called_once_with([1, 2])
+    lock_mock.assert_called_once_with({1, 2})
 
 
 async def test_delete_hunt_bang_locks_member_puzzles():

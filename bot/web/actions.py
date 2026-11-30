@@ -2146,7 +2146,7 @@ async def delete_tag_group(tag_group_id):
         return err
     assert ctx is not None and hunt_obj is not None and cog is not None
 
-    from bot.store import PuzzleJsonDb, TagGroupJsonDb
+    from bot.store import TagGroupJsonDb
 
     tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
     if tag_group is None:
@@ -2155,14 +2155,28 @@ async def delete_tag_group(tag_group_id):
     body = await request.get_json(silent=True) or {}
     keep_puzzles = bool(body.get("keep_puzzles", True))
 
-    member_puzzle_ids = [p.id for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)]
+    confirmed_target = tag_group.target_puzzle_id or 0
+
+    async def _delete(fresh):
+        # Under the group's locks (members + target + group_lock), on the group
+        # re-read after the wait (G3): a make-target swap or promote that held
+        # the locks first changed the target, and deleting with the copy read
+        # above would delete the old target and orphan the new one.
+        if (fresh.target_puzzle_id or 0) != confirmed_target:
+            return "target_changed"
+        return await cog.service.delete_round(
+            guild, hunt_obj, fresh, keep_puzzles=keep_puzzles)
 
     try:
-        async with puzzles_lock(member_puzzle_ids):
-            failed_channels = await cog.service.delete_round(
-                guild, hunt_obj, tag_group, keep_puzzles=keep_puzzles)
+        failed_channels = await run_group_locked(tag_group_id, _delete, initial=tag_group)
     except (discord.RateLimited, discord.HTTPException) as exc:
         return _discord_error_response(exc)
+    if failed_channels is GROUP_MISSING:
+        return jsonify({"error": "round_not_found"}), 404
+    if failed_channels is GROUP_BUSY:
+        return jsonify({"error": "group_busy"}), 409
+    if failed_channels == "target_changed":
+        return jsonify({"error": "target_changed"}), 409
 
     await _audit("delete_round", hunt_uid=ctx["hunt"]["uid"],
                  detail=f"tag_group_id={tag_group_id} name={tag_group.name}")

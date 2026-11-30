@@ -64,12 +64,14 @@ async def test_delete_round_web_locks_member_puzzles(web):
     web.pdb.get_all_from_tag_group.return_value = [
         MagicMock(id=1), MagicMock(id=2),
     ]
-    with patch("bot.web.actions.puzzles_lock") as lock_mock:
+    # G3: the route goes through run_group_locked, which takes the members (and
+    # target) in one puzzles_lock call inside bot.core.locks, plus group_lock.
+    with patch("bot.core.locks.puzzles_lock") as lock_mock:
         lock_mock.return_value.__aenter__ = AsyncMock(return_value=None)
         lock_mock.return_value.__aexit__ = AsyncMock(return_value=None)
         resp = await web.client.delete("/api/tag_groups/5")
     assert resp.status_code == 200
-    lock_mock.assert_called_once_with([1, 2])
+    lock_mock.assert_called_once_with({1, 2})
 
 
 @pytest.mark.asyncio

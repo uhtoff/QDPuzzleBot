@@ -6136,24 +6136,42 @@ class Puzzles(commands.Cog):
                 return
         elif not await self._confirm_destructive(ctx, all_text):
             return
-        member_puzzle_ids = [p.id for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)]
-        async with puzzles_lock(member_puzzle_ids):
-            hunt = self.get_hunt(ctx)
-            assert hunt is not None  # group channels always resolve their hunt
-            hunt_general_channel = self.bot.get_channel(hunt.channel_id)
+        hunt = self.get_hunt(ctx)
+        assert hunt is not None  # group channels always resolve their hunt
+        confirmed_target = tag_group.target_puzzle_id or 0
 
-            failed = await self.service.delete_round(
-                ctx.guild, hunt, tag_group, keep_puzzles=keep_puzzles)
+        async def _delete(fresh):
+            # Under the group's locks (members + target + group_lock), on the
+            # re-read group (G3): a make-target swap or a promote that ran while
+            # the user was confirming changed the target, and deleting with the
+            # confirmed copy would delete the old target and orphan the new one.
+            if (fresh.target_puzzle_id or 0) != confirmed_target:
+                return "target_changed"
+            return await self.service.delete_round(
+                ctx.guild, hunt, fresh, keep_puzzles=keep_puzzles)
 
-            if keep_puzzles:
-                await hunt_general_channel.send(
-                    f":white_check_mark: {tag_group.name} deleted. Its puzzles were kept and "
-                    f"moved to another round they're in, or this hunt's general category.")
-            else:
-                await hunt_general_channel.send(
-                    f":white_check_mark: Round {tag_group.name} successfully deleted, with its "
-                    f"puzzles' channels and sheets. Any shared feeders were kept.")
-            await self._warn_failed_channels(hunt_general_channel, failed)
+        failed = await run_group_locked(tag_group.id, _delete, initial=tag_group)
+        if failed is GROUP_MISSING:
+            await ctx.send(":x: This group no longer exists.")
+            return
+        if failed is GROUP_BUSY:
+            await ctx.send(":x: The group kept changing while I waited — nothing was deleted. "
+                           "Try again.")
+            return
+        if failed == "target_changed":
+            await ctx.send(f":x: {tag_group.name} changed while you were confirming (its target "
+                           "is different now) — nothing was deleted. Run `!delete_round` again.")
+            return
+        hunt_general_channel = self.bot.get_channel(hunt.channel_id)
+        if keep_puzzles:
+            await hunt_general_channel.send(
+                f":white_check_mark: {tag_group.name} deleted. Its puzzles were kept and "
+                f"moved to another round they're in, or this hunt's general category.")
+        else:
+            await hunt_general_channel.send(
+                f":white_check_mark: Round {tag_group.name} successfully deleted, with its "
+                f"puzzles' channels and sheets. Any shared feeders were kept.")
+        await self._warn_failed_channels(hunt_general_channel, failed)
         self.set_puzzle(ctx, None)
         self.set_tag_group(ctx, None)
 
