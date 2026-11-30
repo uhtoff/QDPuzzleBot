@@ -20,3 +20,9 @@ def test_comparable_url_keeps_path_case_insensitive_host():
     assert comparable_url("HTTPS://WWW.H.org/X/") == "h.org/X"
     assert comparable_url("") == ""
     assert comparable_url(None) == ""
+
+
+def test_comparable_url_bad_port_does_not_raise():
+    assert comparable_url("http://host:abc/x/") == "host:abc/x"
+    assert comparable_url("http://[bad/x") == ""
+    assert comparable_url("https://user:pw@WWW.h.org:8080/x") == "h.org:8080/x"
