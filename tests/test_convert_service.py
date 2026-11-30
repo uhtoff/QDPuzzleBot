@@ -892,7 +892,7 @@ class TestConvertRefreshesPinAndHostGlyphs:
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
              patch("bot.core.puzzle_service.HuntJsonDb") as mhdb:
             mpdb.commit.side_effect = lambda p: None
-            mpdb.get_by_attr.return_value = puzzle
+            mpdb.get_by_attr.return_value = None
             mrdb.commit.side_effect = lambda r: None
             mrdb.get_by_attr.side_effect = lambda **kw: (
                 None if "target_puzzle_id" in kw else host)
