@@ -20,6 +20,7 @@ def _setup(*answers, is_target=False):
     cog.get_channel_type = lambda ctx: "Puzzle"
     cog.get_guild = lambda ctx: "GUILD"
     cog.resolve_target_group = AsyncMock(return_value=group)
+    cog._hunt_groups = lambda ctx: []     # no group answers to "CODE answer"
     cog.service.place_answer = AsyncMock()
     cog.service.unplace_answer = AsyncMock()
     cog.service.set_feeds_nothing = AsyncMock()
@@ -284,3 +285,81 @@ async def test_overfill_before_is_taken_before_the_mutation():
     cog.service.feeding_counts.side_effect = [_mc(0), _mc(-1, assigned=3, pending=1)]
     await _run(cog.feeds.callback(cog, ctx, "CODE"))
     cog.service.tag_with_edge.assert_awaited_once()
+
+
+# ------ A5 (review 2026-11-29): the whole argument is tried as a group reference first
+
+def _named_groups(*names):
+    from bot.store.tag_group_data import TagGroupData
+    return [TagGroupData(id=50 + i, name=n, group_code=f"GRP{i:03d}", target_puzzle_id=90 + i)
+            for i, n in enumerate(names)]
+
+
+def _setup_real_resolver(groups, *answers):
+    cog, p, _g, ctx = _setup(*answers)
+    del cog.resolve_target_group          # use the real resolver
+    del cog._hunt_groups
+    patcher = patch("bot.cogs.puzzles.TagGroupJsonDb")
+    db = patcher.start()
+    db.get_all.return_value = groups
+    return cog, p, ctx, patcher
+
+
+@pytest.mark.asyncio
+async def test_remove_from_a_group_named_like_code_plus_answer_removes_the_puzzle():
+    """`!remove_from Act 2` with a group named "Act 2" and a two-answer puzzle
+    removes the puzzle from "Act 2" (it used to unplace answer 2)."""
+    groups = _named_groups("Prologue", "Act 2")    # "Act" alone resolves to it too
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "GREY WHALE")
+    try:
+        await _run(cog.remove_from.callback(cog, ctx, "Act", answer="2"))
+    finally:
+        patcher.stop()
+    cog.service.untag_from.assert_awaited_once_with(p, groups[1])
+    cog.service.unplace_answer.assert_not_awaited()
+    assert _last(ctx) == ":white_check_mark: This puzzle has been removed from Act 2."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cmd,service", [("feeds", "tag_with_edge"),
+                                         ("feeds_only", "tag_edge_only")])
+async def test_feeds_an_unquoted_two_word_group_name(cmd, service):
+    """`!feeds Ocarina Temple` (unquoted) tags the puzzle to "Ocarina Temple",
+    even though "Ocarina" alone also resolves to it."""
+    groups = _named_groups("Forest Temple", "Ocarina Temple")
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI")
+    try:
+        await _run(getattr(cog, cmd).callback(cog, ctx, "Ocarina", answer="Temple"))
+    finally:
+        patcher.stop()
+    getattr(cog.service, service).assert_awaited_once()
+    assert getattr(cog.service, service).await_args.args[:3] == (p, groups[1], "feeds")
+    cog.service.place_answer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_code_then_answer_still_splits_off_the_answer():
+    """No group answers to the whole string: the first word is the group and
+    the rest the answer, as before -- here "GRP001 2", which the loose
+    substring match would find in "Act 2 GRP001 51" were ids counted."""
+    groups = _named_groups("Act 1", "Act 2")
+    groups[1].id = 251                    # haystack "act 2 grp001 251" contains "grp001 2"
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "GREY WHALE")
+    try:
+        await _run(cog.remove_from.callback(cog, ctx, "GRP001", answer="2"))
+    finally:
+        patcher.stop()
+    cog.service.unplace_answer.assert_awaited_once_with(p, groups[1], 11, guild="GUILD")
+    cog.service.untag_from.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_quoted_group_then_answer_splits():
+    groups = _named_groups("Forest Temple", "Ocarina Temple")
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "GREY WHALE")
+    try:
+        await _run(cog.feeds.callback(cog, ctx, "Ocarina Temple", answer="grey whale"))
+    finally:
+        patcher.stop()
+    cog.service.place_answer.assert_awaited_once_with(p, groups[1], 11, only=False,
+                                                      guild="GUILD")

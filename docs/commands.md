@@ -192,6 +192,12 @@ Run in the member puzzle's channel; `meta_code` is the **target** group's code. 
 `*_only` variants clear the puzzle's other tags of the same edge type first;
 `feeds_only` also moves the channel into the target's category.
 
+For `!feeds`, `!feeds_only` and `!remove_from`, a group name works in place of the code,
+and the whole text after the command is tried as a group first: `!feeds Ocarina Temple`
+tags the group "Ocarina Temple". Only when no group matches is the first word the group and
+the rest an answer, so quote a multi-word name when an answer follows
+(`!feeds "Ocarina Temple" GREY WHALE`).
+
 | Command | Aliases | Arguments | Edge | Does |
 |---|---|---|---|---|
 | `!feeds` *(slash)* | `!add_to_meta`, `!add_to_round` | `meta_code [answer]` | feeds | Tag as a feeder (don't move); all the puzzle's answers are placed on the group. With an answer (its text or number), place only that answer there, adding the tag if missing. |

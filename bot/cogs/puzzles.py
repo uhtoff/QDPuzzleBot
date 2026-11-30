@@ -633,8 +633,7 @@ class Puzzles(commands.Cog):
         input, accepts a group *name* as well as its 6-char code, scopes to the current hunt,
         and replies with an actionable message (disambiguation list / available groups)
         instead of a bare ":x: invalid". Used by feeds / informs / groups_with / remove_from."""
-        hunt = self.get_hunt(ctx)
-        groups = TagGroupJsonDb.get_all(hunt.id) if hunt else []
+        groups = self._hunt_groups(ctx)
         match = resolve_group(meta_code, groups)
         if match.group:
             return match.group
@@ -656,6 +655,34 @@ class Puzzles(commands.Cog):
             else:
                 await ctx.send(":x: This hunt has no groups to assign to yet.")
         return None
+
+    def _hunt_groups(self, ctx):
+        """Every group of the current hunt (none outside one)."""
+        hunt = self.get_hunt(ctx)
+        return TagGroupJsonDb.get_all(hunt.id) if hunt else []
+
+    async def resolve_group_and_answer(self, ctx, meta_code, answer):
+        """`(group, answer)` for a command taking `meta_code [answer]`, or
+        `(None, "")` after replying why not (resolve_target_group).
+
+        The whole argument string is tried as a group reference first, so an
+        unquoted name keeps its words: `!feeds Ocarina Temple`, or
+        `!remove_from Act 2` with a group "Act 2" (not answer 2). Only a match
+        on the code or within a group's NAME counts there: resolve_group's
+        loose substring match also spans "name code id", where "AB12CD 2"
+        would find a group with id 2x and swallow answer 2. Failing that, the
+        first word is the group and the rest the answer, as before."""
+        if answer.strip():
+            whole = f"{meta_code} {answer}".strip()
+            match = resolve_group(whole, self._hunt_groups(ctx))
+            group = match.group
+            if group is not None and ((group.group_code or "").upper() == whole.upper()
+                                      or whole.lower() in group.name.lower()):
+                return group, ""
+        group = await self.resolve_target_group(ctx, meta_code)
+        if not group:
+            return None, ""
+        return group, answer
 
     def get_channel_type(self, ctx):
         return self.environment[ctx.message.id]['channel_type'] or None
@@ -2582,6 +2609,7 @@ class Puzzles(commands.Cog):
         Usage: `!feeds meta_code [answer]`
         Example: `!feeds AB12CD` or `!feeds AB12CD GREY WHALE`
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
+        A group name works too (quote it when an answer follows).
         With an answer (its text or number), only that answer is placed on the group.
         Use `!feeds_only` to also move the channel. Aliases: `!add_to_meta`, `!add_to_round`."""
         if self.get_channel_type(ctx) == "Hunt":
@@ -2590,7 +2618,7 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return await self.send_not_puzzle_channel(ctx)
-        target_group = await self.resolve_target_group(ctx, meta_code)
+        target_group, answer = await self.resolve_group_and_answer(ctx, meta_code, answer)
         if not target_group:
             return
         if answer.strip():
@@ -2616,6 +2644,7 @@ class Puzzles(commands.Cog):
         Usage: `!feeds_only meta_code [answer]`
         Example: `!feeds_only AB12CD` or `!feeds_only AB12CD GREY WHALE`
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
+        A group name works too (quote it when an answer follows).
         With an answer (its text or number), only that answer moves to the group; the channel stays.
         Use `!feeds` to add without moving. Aliases: `!move_to_meta`, `!move_to_round`."""
         if self.get_channel_type(ctx) == "Hunt":
@@ -2624,7 +2653,7 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return await self.send_not_puzzle_channel(ctx)
-        target_group = await self.resolve_target_group(ctx, meta_code)
+        target_group, answer = await self.resolve_group_and_answer(ctx, meta_code, answer)
         if not target_group:
             return
         if answer.strip():
@@ -2650,6 +2679,7 @@ class Puzzles(commands.Cog):
         Usage: `!remove_from meta_code [answer]`
         Example: `!remove_from AB12CD` or `!remove_from AB12CD GREY WHALE`
         Run in the puzzle's channel; `meta_code` is the group's 6-char code.
+        A group name works too (quote it when an answer follows).
         With an answer (its text or number), only that answer leaves the group; the tag stays,
         unless the puzzle is complete and every answer is placed elsewhere or feeds nothing.
         Aliases: `!remove_from_meta`, `!remove_from_round`."""
@@ -2659,7 +2689,7 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return await self.send_not_puzzle_channel(ctx)
-        target_group = await self.resolve_target_group(ctx, meta_code)
+        target_group, answer = await self.resolve_group_and_answer(ctx, meta_code, answer)
         if not target_group:
             return
         if puzzle.id == target_group.target_puzzle_id:
