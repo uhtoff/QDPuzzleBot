@@ -100,8 +100,9 @@ async def setup_hook():
         traceback.print_exc()
     # Optional Prometheus endpoint; bind retries run in the background so a
     # slow-releasing port never delays startup.
+    from bot.core import metrics
+    metrics.install_discord_counter(bot.http)
     if config.metrics_enabled:
-        from bot.core import metrics
         bot.metrics_task = asyncio.create_task(metrics.start_metrics_server(config.metrics_port))
     if config.development:
         # Only one sync call per guild.

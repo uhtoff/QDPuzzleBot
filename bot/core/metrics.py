@@ -8,7 +8,9 @@ registry. Nothing here may stop the bot: bind failures are logged and ignored.
 import asyncio
 import logging
 import time
+from typing import Any
 
+import discord
 from prometheus_client import Counter, Gauge, Histogram, start_http_server
 
 from bot.core import usage
@@ -81,3 +83,51 @@ async def start_metrics_server(
         await asyncio.sleep(interval)
     log.warning("metrics server could not bind 127.0.0.1:%s: %s", port, last_error)
     return False
+
+
+_RATE_LIMIT_PREFIXES = (
+    "We are being rate limited.",
+    "Global rate limit has been hit.",
+)
+
+
+class RateLimitCounter(logging.Filter):
+    """Count discord.py's internally retried 429s from its log records.
+
+    Matches on the unformatted ``record.msg``; never suppresses a record.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            if isinstance(record.msg, str) and record.msg.startswith(_RATE_LIMIT_PREFIXES):
+                DISCORD_REQUESTS.labels(guild=usage.current_labels()[0], outcome="429").inc()
+        except Exception:
+            log.debug("rate-limit counting failed", exc_info=True)
+        return True
+
+
+def install_discord_counter(http_client: Any) -> None:
+    """Count Discord REST requests by guild and outcome. Idempotent."""
+    if getattr(http_client, "_puzzbot_counted", False):
+        return
+    original = http_client.request
+
+    async def request(route: Any, *args: Any, **kwargs: Any) -> Any:
+        guild_id = getattr(route, "guild_id", None)
+        guild = str(guild_id) if guild_id is not None else usage.current_labels()[0]
+        try:
+            result = await original(route, *args, **kwargs)
+        except discord.HTTPException as e:
+            DISCORD_REQUESTS.labels(guild=guild, outcome=str(e.status)).inc()
+            raise
+        except BaseException:
+            DISCORD_REQUESTS.labels(guild=guild, outcome="error").inc()
+            raise
+        DISCORD_REQUESTS.labels(guild=guild, outcome="ok").inc()
+        return result
+
+    http_client.request = request
+    http_client._puzzbot_counted = True
+    http_logger = logging.getLogger("discord.http")
+    if not any(isinstance(f, RateLimitCounter) for f in http_logger.filters):
+        http_logger.addFilter(RateLimitCounter())
