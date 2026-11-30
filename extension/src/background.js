@@ -767,11 +767,21 @@ async function maybeReuse(tabId) {
   await foldDuplicate({
     newTabId: tabId,
     targetId: target,
+    spreadsheetId: entry.spreadsheetId,
     switchTo,
     api: {
       focus: () => focusTab(current),
-      // Re-check after the awaits: the target may have been closed meanwhile.
-      stillTarget: async (id) => !!registry.get(id) && !!(await chrome.tabs.get(id).catch(() => null)),
+      // Re-check after the awaits: the target may have been closed, or moved to another
+      // sheet, and the new tab may no longer reuse it.
+      stillTarget: async (id, spreadsheetId) => {
+        if (registry.get(id)?.spreadsheetId !== spreadsheetId) return false;
+        if (!(await chrome.tabs.get(id).catch(() => null))) return false;
+        const now = await chrome.tabs.get(tabId).catch(() => null);
+        if (!now) return false;
+        const count = (await chrome.tabs.query({ windowId: now.windowId }).catch(() => [])).length;
+        return registry.reuseTarget(tabId, spreadsheetId, count) === id;
+      },
+      currentSheet: (id) => chrome.tabs.get(id).then((t) => parseSheetUrl(t.url ?? "")?.spreadsheetId),
       remove: (id) => chrome.tabs.remove(id),
       update: (id, props) => chrome.tabs.update(id, props),
     },
