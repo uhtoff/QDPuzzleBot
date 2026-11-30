@@ -158,7 +158,10 @@ class TestListSheetsCommand:
         ctx = make_ctx()
         await Puzzles.list_additional_sheets(cog, ctx)
         embed = ctx.send.await_args.kwargs["embed"]
-        value = embed.fields[0].value
+        # The listing is the embed's description (with "(cont.)" fields only
+        # past 4,096 characters), titled "Hunt Sheet Links".
+        assert embed.title == "Hunt Sheet Links"
+        value = embed.description
         # Two sheets, numbered in the order !remove_sheet will index them.
         assert "1: [alt text]" in value
         assert "2: [site source]" in value
@@ -185,7 +188,7 @@ class TestListSheetsCommand:
         ])
         ctx = make_ctx()
         await Puzzles.list_additional_sheets(cog, ctx)
-        value = ctx.send.await_args.kwargs["embed"].fields[0].value
+        value = ctx.send.await_args.kwargs["embed"].description
         assert "SHEET1" in value
         assert "P7" in value
 
@@ -203,4 +206,4 @@ class TestListSheetsCommand:
         ctx = make_ctx()
         await Puzzles.list_additional_sheets(cog, ctx)
         cog.service.get_hunt_sheets.assert_not_called()
-        assert "grid 2" in ctx.send.await_args.kwargs["embed"].fields[0].value
+        assert "grid 2" in ctx.send.await_args.kwargs["embed"].description
