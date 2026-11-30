@@ -69,7 +69,100 @@ _board_push_depth = contextvars.ContextVar("_board_push_depth", default=0)
 AUTO_VOICE_HEADROOM = 25
 
 
-def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=None):
+# Re-entrancy depth for the Meta Matching refresh, and the hunts the current
+# outermost operation has asked to refresh. Contextvars for the same reason as
+# _board_push_depth.
+_matching_depth = contextvars.ContextVar("_matching_depth", default=0)
+_matching_pending: "contextvars.ContextVar[list | None]" = contextvars.ContextVar(
+    "_matching_pending", default=None)
+
+
+def refreshes_matching(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=None):
+    """Decorator: schedule one coalesced ``refresh_matching_tab_safe`` after a
+    PuzzleService mutation that can change the Meta Matching tab. This is the
+    one place the refresh is triggered; edges (cog, web routes) fire nothing.
+
+    A call counts as applied when it returns, or raises ``SheetRefreshError`` or
+    a raw ``HttpError`` (the write is committed, only a sheet is stale). Any other
+    exception (a refusal, a rollback) requests nothing.
+
+    Nested decorated calls collapse: each applied call records its hunt, and
+    the outermost one schedules one refresh per hunt when it exits, even if it
+    then raises (what its inner calls committed stays committed). So e.g.
+    ``add_partial`` -> ``_enter_solved`` or ``tag_edge_only`` -> ``untag_from`` +
+    ``tag_with_edge`` schedules one refresh, not two.
+
+    ``hunt`` is as for :func:`pushes_board`. ``when`` is an optional predicate
+    on the bound arguments (not the result): the call only requests a refresh
+    when it is truthy (e.g. a mini's rename or delete: minis are never on the tab).
+    """
+    def decorator(fn):
+        sig = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        async def wrapper(*args, **kwargs):
+            outermost = _matching_depth.get() == 0
+            depth_token = _matching_depth.set(_matching_depth.get() + 1)
+            pending_token = _matching_pending.set([]) if outermost else None
+            pending = _matching_pending.get()
+            applied = False
+            try:
+                result = await fn(*args, **kwargs)
+                applied = True
+                return result
+            except (SheetRefreshError, HttpError):
+                applied = True
+                raise
+            finally:
+                _matching_depth.reset(depth_token)
+                if applied and pending is not None:
+                    bound = sig.bind(*args, **kwargs)
+                    bound.apply_defaults()
+                    if when is None or when(bound.arguments):
+                        pending.append((bound.arguments["self"], hunt, bound.arguments))
+                if pending_token is not None:
+                    _matching_pending.reset(pending_token)
+                    _schedule_matching_refreshes(pending or [])
+
+        setattr(wrapper, "_refreshes_matching", True)  # read by the trigger tests
+        return wrapper
+
+    return decorator
+
+
+def _schedule_matching_refreshes(pending: list) -> None:
+    """Schedule one refresh per hunt among the recorded requests. A request whose
+    seam has the hunt as a parameter is used as is; the callable resolvers (a
+    puzzle's hunt_id lookup) are only consulted when no request had one, which
+    spares a nested seam its own hunt query."""
+    direct = [(svc, args.get(spec)) for svc, spec, args in pending if not callable(spec)]
+    found = [(svc, h) for svc, h in direct if h is not None]
+    if not found:
+        for svc, spec, args in pending:
+            if not callable(spec):
+                continue
+            try:
+                h = spec(args)
+            except Exception:  # noqa: BLE001 -- must not mask the seam's own outcome
+                logger.exception("Meta Matching refresh: could not resolve the hunt")
+                continue
+            if h is not None:
+                found.append((svc, h))
+    seen = set()
+    for svc, h in found:
+        if h.id in seen:
+            continue
+        seen.add(h.id)
+        asyncio.create_task(svc.refresh_matching_tab_safe(h))
+
+
+def _not_a_mini(args) -> bool:
+    """Minis are never on the Meta Matching tab (matching.is_feeder)."""
+    return args["puzzle"].parent_puzzle_id is None
+
+
+def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=None,
+                 matching: "bool | Callable[[dict[str, Any]], Any]" = False):
     """Decorator: emit a single ``notifier.board_changed`` after a PuzzleService
     mutation, instead of every method calling the notifier by hand.
 
@@ -86,8 +179,15 @@ def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=No
 
     A re-entrancy guard collapses nested decorated calls to one push (the
     outermost), so e.g. ``create_tag_group`` → ``create_puzzle`` emits one event.
+
+    ``matching`` marks a mutation that can change the Meta Matching tab: it
+    also wraps the method in :func:`refreshes_matching` (same ``hunt``). True,
+    or a predicate on the bound arguments for a seam that only sometimes
+    changes the tab.
     """
     def decorator(fn):
+        if matching:
+            fn = refreshes_matching(hunt, when=matching if callable(matching) else None)(fn)
         sig = inspect.signature(fn)
 
         @functools.wraps(fn)
@@ -1340,7 +1440,7 @@ class PuzzleService:
                 failed.append(tag_group.id)
         return failed
 
-    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def tag_with_edge(self, puzzle, group, edge, *, refresh_headers=True,
                             place_answers: bool = True):
         """Upsert an edge for (puzzle, group) in the DB, then keep in-memory
@@ -1442,6 +1542,7 @@ class PuzzleService:
             if edge == "feeds":
                 unplace_all(puzzle, group.id)
 
+    @refreshes_matching(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
     async def tag_edge_only(self, puzzle, group, edge, guild=None, *, refresh_headers=True):
         """Tag *puzzle* into *group* with *edge*, removing any other edges
         of the **same type** (other groups carrying *edge* are swept).
@@ -1488,7 +1589,7 @@ class PuzzleService:
 
         await self.tag_with_edge(puzzle, group, edge, refresh_headers=False)
 
-    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def untag_from(self, puzzle, group, edge=None, *, refresh_headers=True):
         """Remove *puzzle* from *group*, optionally guarded by edge type.
 
@@ -1600,7 +1701,7 @@ class PuzzleService:
             logger.warning("could not move puzzle %s's channel after dropping tags",
                            puzzle.id, exc_info=True)
 
-    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def place_answer(self, puzzle, group, answer_id: int, *, only: bool,
                            guild=None) -> None:
         """Place one answer on `group` (`only`: and take it off every other
@@ -1644,7 +1745,7 @@ class PuzzleService:
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
-    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def unplace_answer(self, puzzle, group, answer_id: int, *, guild=None,
                              untag_unused: bool = True) -> None:
         """Take one answer off `group`; the tag stays unless the puzzle is then
@@ -1671,7 +1772,7 @@ class PuzzleService:
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
-    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
+    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def set_feeds_nothing(self, puzzle, answer_id: int | None, on: bool,
                                 guild=None) -> None:
         """"Feeds nothing" on (`on`) or off, for one answer or (`answer_id`
@@ -1731,7 +1832,7 @@ class PuzzleService:
             logger.exception("set_feeds_nothing: could not move channel of puzzle %s "
                              "to the hunt general area", puzzle.id)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def bulk_re_edge(self, tag_group, new_edge, hunt, *, refresh=True,
                            gained_target: bool = False):
         """Flip every member of *tag_group* to *new_edge*.
@@ -1878,7 +1979,7 @@ class PuzzleService:
             await gsheet_cog.promote_tab_to_group(
                 puzzle, **self._header_links_kw(self._header_links(hunt, puzzle)))
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def convert_to_type(self, guild, hunt, puzzle, new_type):
         """Convert *puzzle* into a group of *new_type*.
 
@@ -1972,7 +2073,6 @@ class PuzzleService:
         await self._refresh_host_target_glyphs(
             guild, hunt, [gid for gid in host_group_ids if gid != tag_group.id])
 
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return tag_group, summary
 
     async def _refresh_host_target_glyphs(self, guild, hunt, group_ids):
@@ -2000,7 +2100,7 @@ class PuzzleService:
                 logger.warning(
                     "could not refresh host glyph for group %s", group_id, exc_info=True)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def convert_tag_group_type(self, guild, hunt, tag_group, new_type):
         """Change a TagGroup's type, keyed on the group (not its target puzzle).
 
@@ -2103,7 +2203,6 @@ class PuzzleService:
 
         summary = await self._attach_target(hunt, tag_group, puzzle, new_type,
                                             re_edge=re_edge, gained_target=True)
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return tag_group, summary
 
     def check_group_target(self, tag_group, puzzle, *, new_type=None, old_target="keep"):
@@ -2148,7 +2247,7 @@ class PuzzleService:
                 raise RuntimeError("target_missing")
         return final_type, old
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def make_group_target(self, guild, hunt, tag_group, puzzle, *, new_type=None,
                                 old_target="keep",
                                 ) -> tuple[TagGroupData, str, "OldTargetDeletion | None"]:
@@ -2711,9 +2810,6 @@ class PuzzleService:
                                      puzzle.parent_puzzle_id)
 
         await self._refresh_minis_header_links(hunt, puzzle)
-        # A solve changes the Meta Matching tab: a target's row, or a feeder's
-        # Feeders-table row and its group's Need/Unsolved counts. Coalesced.
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return failed_group_ids, failed_puzzle_ids
 
     async def _leave_solved(self, guild, hunt, puzzle, after_commit=None):
@@ -2813,10 +2909,9 @@ class PuzzleService:
                 round_.solve_time = None
                 round_.status = "active"
                 TagGroupJsonDb.commit(round_)
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return failed_group_ids, failed_puzzle_ids
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def solve(self, guild, hunt, puzzle, solution, *, solved_by=None, allow_short: bool = False):
         """Mark a puzzle solved: set status/solution/solve_time, refresh metas,
         stamp the round solve_time if this is the round's meta, archive the sheet,
@@ -2861,7 +2956,7 @@ class PuzzleService:
             raise SheetRefreshError(failed_group_ids=failed_group_ids, failed_puzzle_ids=failed_puzzle_ids)
         return True
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def unsolve(self, guild, hunt, puzzle):
         """Clear a puzzle's solve state and restore its sheet.
 
@@ -2890,7 +2985,7 @@ class PuzzleService:
             raise SheetRefreshError(failed_group_ids=failed_group_ids,
                                     failed_puzzle_ids=failed_puzzle_ids)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def convert_to_puzzle(self, guild, hunt, puzzle):
         """Demote a metapuzzle back to an ordinary puzzle (ctx-free seam for the
         !convert_to_puzzle bang and the web endpoint).
@@ -2945,8 +3040,6 @@ class PuzzleService:
         # so a Sheets failure there leaves a targeted puzzle on an untouched tab —
         # demoting that deletes columns A-D of an ordinary solver grid.
         await self._demote_tab_if_promoted(hunt, puzzle)
-        # The meta's group is gone: drop its Metas row, add the puzzle as a feeder.
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return orphaned
 
     async def absorb_category(self, guild, hunt, category):
@@ -3069,7 +3162,7 @@ class PuzzleService:
             logger.exception("delete: could not delete channel %s", channel_id)
             return False
 
-    @pushes_board()
+    @pushes_board(matching=_not_a_mini)
     async def delete_puzzle(self, guild, hunt, puzzle):
         """Delete a puzzle: sheet tab, DB record, Discord channel, then refresh any
         parent metas. Ctx-free seam for !delete_puzzle and the web endpoint.
@@ -3101,12 +3194,6 @@ class PuzzleService:
             await gsheet_cog.delete_puzzle_spreadsheet(puzzle)
         target_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
         PuzzleJsonDb.delete(puzzle.id)
-        # Keep the Meta Matching tab in sync: the board drops the puzzle via
-        # the push, but the sheet Table only reconciles when refreshed. Skipped for
-        # minis -- they are never on the tab, and the parent's own refresh runs
-        # after they are gone, so one refresh covers the whole teardown.
-        if puzzle.parent_puzzle_id is None:
-            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         failed = await self.refresh_targets(hunt, target_groups)
         channel = guild.get_channel(puzzle.channel_id) \
             if guild is not None and puzzle.channel_id else None
@@ -3127,7 +3214,7 @@ class PuzzleService:
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def delete_round(self, guild, hunt, tag_group, keep_puzzles=True):
         """Delete a group's Discord category (including its solved-divider channel)
         and the group DB record. Per-puzzle/channel failures are isolated: one
@@ -3328,11 +3415,6 @@ class PuzzleService:
 
         TagGroupJsonDb.delete(tag_group.id)
         await self.refresh_header_links(hunt, orphaned_feeders, reload=True)
-        # Kept members that fed this group's target are now unassigned, and
-        # deleted members must leave the tab. Only after the group row is gone:
-        # the members' tags rows cascade off it, so an earlier refresh would
-        # reconcile against the old membership.
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return failed_channels
 
     async def _relocate_kept_puzzle(self, guild, hunt, tag_group, puzzle, channel,
@@ -3462,7 +3544,7 @@ class PuzzleService:
         if failed_group_ids or failed_puzzle_ids:
             raise SheetRefreshError(failed_group_ids=failed_group_ids, failed_puzzle_ids=failed_puzzle_ids)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def add_partial(self, guild, hunt, puzzle, solution, *, by=None):
         """Record a partial answer. Stays unsolved unless it meets a declared
         count, which solves the puzzle through the full solve tail."""
@@ -3473,7 +3555,7 @@ class PuzzleService:
                                         old_solution=old_solution, kind="added", by=by,
                                         answer=added)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def change_solution(self, guild, hunt, puzzle, solution, *, by=None):
         """Replace a one-answer puzzle's answer (one entry, one answer; a '/' is
         part of it), keeping its id. ValueError before any write when the
@@ -3485,7 +3567,7 @@ class PuzzleService:
         await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
                                         old_solution=old_solution, kind="changed", by=by)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def add_solution(self, guild, hunt, puzzle, solution, *, by=None):
         """Add an answer. On a solved puzzle the count grows with it; on an
         unsolved one it solves the puzzle when the answers meet the count
@@ -3497,7 +3579,7 @@ class PuzzleService:
                                         old_solution=old_solution, kind="added", by=by,
                                         answer=added)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def set_expected_answers(self, guild, hunt, puzzle, count: int, *, confirmed: bool, by=None):
         """Set the expected answer count. Meeting it solves the puzzle; raising
         it above the answers on a solved puzzle reopens it, answers kept.
@@ -3529,7 +3611,7 @@ class PuzzleService:
                 return g, matching.meta_kind(g, puzzles)
         return None, None
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def set_expected_feeding_answers(self, hunt, group, count: "int | None",
                                            *, confirmed: bool, by=None) -> None:
         """Set a meta's expected feeding-answer count (None = unknown, stored
@@ -3546,9 +3628,8 @@ class PuzzleService:
         group.expected_feeding_answers_confirmed = confirmed
         logger.info("expected feeding answers for group %s set to %s (confirmed=%s) by %s",
                     group.id, count, confirmed, by)
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def remove_answer(self, guild, hunt, puzzle, answer_id: int):
         """Remove one answer by id; the count never changes, so a solved puzzle
         drops below it and reopens. LookupError (unknown id) before any commit."""
@@ -3558,7 +3639,7 @@ class PuzzleService:
                                         old_solution=old_solution, kind="removed", by=None,
                                         answer=taken)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def edit_answer(self, guild, hunt, puzzle, answer_id: int, text: str):
         """Replace one answer's text by id. LookupError (unknown id) or
         ValueError (empty text) before any commit. A '/' is part of the answer."""
@@ -4000,7 +4081,7 @@ class PuzzleService:
         await self._refresh_channel_glyph(guild, hunt, target_puzzle)
         return destination
 
-    @pushes_board()
+    @pushes_board(matching=_not_a_mini)
     async def rename_puzzle(self, guild, hunt, puzzle, name, on_channel_clash="suffix"):
         """Rename a puzzle: set name/channel_name, commit, refresh metas.
 
@@ -4049,11 +4130,6 @@ class PuzzleService:
                 logger.exception("rename_puzzle: voice channel rename failed for %s", puzzle.id)
 
         PuzzleJsonDb.commit(puzzle)
-        # The Meta Matching tab shows the name; it only reconciles when
-        # refreshed. Scheduled straight after the commit so a sheet failure below
-        # cannot skip it. Minis are never on the tab.
-        if puzzle.parent_puzzle_id is None:
-            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
@@ -4087,7 +4163,7 @@ class PuzzleService:
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def rename_group(self, guild, hunt, tag_group, name):
         """Rename a group: rename its Discord container(s) and set tag_group.name.
 
@@ -4104,7 +4180,6 @@ class PuzzleService:
 
         tag_group.name = name
         TagGroupJsonDb.commit(tag_group)
-        asyncio.create_task(self.refresh_matching_tab_safe(hunt))
 
     def get_minis(self, minimeta_id):
         """Return ordered list of mini-puzzle PuzzleData for a minimeta."""
@@ -4407,7 +4482,7 @@ class PuzzleService:
         if text_channel_named(category, want) is not None:
             raise ChannelNameClash(want, free_suffixed_name(category, want))
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def create_puzzle(self, guild, hunt, round_data, name, is_meta=False, notifier=None,
                             on_channel_clash="suffix"):
         """Create a new puzzle: DB row + Google sheet + Discord channel.
@@ -4599,7 +4674,7 @@ class PuzzleService:
                 logger.exception("create_puzzle: sheet update failed for group %s", tag)
         return new_puzzle
 
-    @pushes_board()
+    @pushes_board(matching=True)
     async def create_tag_group(self, guild, hunt, name, notifier=None,
                                meta_puzzle_name=None, round_type="Metapuzzle"):
         """Create a new metapuzzle/round: category clone + group row + optional meta puzzle.
@@ -4684,7 +4759,6 @@ class PuzzleService:
                         guild, hunt, tag_group=new_round,
                         puzzle=None, channel=group_text_channel,
                     )
-                asyncio.create_task(self.refresh_matching_tab_safe(hunt))
                 return new_round, None
 
             # Create the meta puzzle for this round (skip for Metaless variants).
@@ -4698,7 +4772,6 @@ class PuzzleService:
 
             TagGroupJsonDb.commit(new_round)
 
-            asyncio.create_task(self.refresh_matching_tab_safe(hunt))
             return new_round, puzzle
         except Exception:
             # Roll back so partial create leaves neither a meta-less round row
@@ -5375,8 +5448,10 @@ class PuzzleService:
         burst collapses into at most one trailing re-run (which reloads the hunt,
         as the caller's object may be stale). The re-run waits
         MATCHING_RERUN_DELAY first, and requests in that wait join it too.
-        Use this for every asyncio.create_task(...) trigger; the awaited !rebuild
-        path calls refresh_matching_tab directly so it can report to the channel.
+        Scheduled by @refreshes_matching (directly or via
+        @pushes_board(matching=...)) on the seams that change the tab; the
+        awaited !rebuild path calls refresh_matching_tab directly so it can
+        report to the channel.
         """
         st = self._matching_refresh.setdefault(hunt.id, {"running": False, "queued": False})
         if st["running"]:

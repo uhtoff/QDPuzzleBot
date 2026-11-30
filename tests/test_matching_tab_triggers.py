@@ -221,3 +221,281 @@ async def test_convert_to_puzzle_triggers():
         await svc.convert_to_puzzle(None, make_hunt(), meta)
     await asyncio.sleep(0)
     safe.assert_awaited_once()
+
+
+# ---- the seam is the one trigger (S1, review 2026-11-29) ----
+
+import inspect  # noqa: E402
+
+from bot.core.errors import SheetRefreshError  # noqa: E402
+from bot.core.puzzle_service import refreshes_matching  # noqa: E402
+
+# Every PuzzleService mutation that can change what the Meta Matching tab
+# shows (feeder rows: names, answers, placements, solved state, edges; metas
+# rows: group names, targets, kinds, expected counts) carries the refresh,
+# via @pushes_board(matching=...) or @refreshes_matching. Edges fire nothing.
+EXPECTED_MATCHING_METHODS = {
+    "add_partial", "add_solution", "bulk_re_edge", "change_solution",
+    "convert_tag_group_type", "convert_to_puzzle", "convert_to_type",
+    "create_puzzle", "create_tag_group", "delete_puzzle", "delete_round",
+    "edit_answer", "make_group_target", "place_answer", "remove_answer",
+    "rename_group", "rename_puzzle", "set_expected_answers",
+    "set_expected_feeding_answers", "set_feeds_nothing", "solve",
+    "tag_edge_only", "tag_with_edge", "unplace_answer", "unsolve", "untag_from",
+}
+
+
+def test_every_tab_changing_seam_carries_the_matching_refresh():
+    flagged = {
+        name
+        for name, member in inspect.getmembers(PuzzleService, inspect.isfunction)
+        if getattr(member, "_refreshes_matching", False)
+    }
+    assert flagged == EXPECTED_MATCHING_METHODS
+
+
+class _Toy:
+    """Two decorated seams, one calling the other, on a stub service."""
+
+    def __init__(self, inner_raises=None, outer_raises=None):
+        self.refresh_matching_tab_safe = AsyncMock()
+        self.inner_raises = inner_raises
+        self.outer_raises = outer_raises
+
+    @refreshes_matching()
+    async def inner(self, hunt):
+        if self.inner_raises is not None:
+            raise self.inner_raises
+
+    @refreshes_matching()
+    async def outer(self, hunt):
+        await self.inner(hunt)
+        await self.inner(hunt)
+        if self.outer_raises is not None:
+            raise self.outer_raises
+
+    @refreshes_matching(when=lambda a: a["go"])
+    async def maybe(self, hunt, go):
+        pass
+
+
+async def test_nested_seams_schedule_one_refresh_from_the_outermost():
+    toy, hunt = _Toy(), make_hunt()
+    await toy.outer(hunt)
+    await asyncio.sleep(0)
+    toy.refresh_matching_tab_safe.assert_awaited_once_with(hunt)
+
+
+async def test_a_sheet_refresh_error_still_schedules_the_refresh():
+    toy, hunt = _Toy(inner_raises=SheetRefreshError(failed_group_ids=[1])), make_hunt()
+    with pytest.raises(SheetRefreshError):
+        await toy.inner(hunt)
+    await asyncio.sleep(0)
+    toy.refresh_matching_tab_safe.assert_awaited_once_with(hunt)
+
+
+async def test_a_raw_http_error_still_schedules_the_refresh():
+    from googleapiclient.errors import HttpError
+    resp = MagicMock(); resp.status = 500
+    toy, hunt = _Toy(inner_raises=HttpError(resp, b"down")), make_hunt()
+    with pytest.raises(HttpError):
+        await toy.inner(hunt)
+    await asyncio.sleep(0)
+    toy.refresh_matching_tab_safe.assert_awaited_once_with(hunt)
+
+
+async def test_a_refusal_schedules_nothing():
+    toy, hunt = _Toy(inner_raises=ValueError("nope")), make_hunt()
+    with pytest.raises(ValueError):
+        await toy.inner(hunt)
+    await asyncio.sleep(0)
+    toy.refresh_matching_tab_safe.assert_not_awaited()
+
+
+async def test_an_outer_failure_after_inner_writes_still_refreshes_once():
+    # What the inner seams committed stays committed.
+    toy, hunt = _Toy(outer_raises=RuntimeError("late")), make_hunt()
+    with pytest.raises(RuntimeError):
+        await toy.outer(hunt)
+    await asyncio.sleep(0)
+    toy.refresh_matching_tab_safe.assert_awaited_once_with(hunt)
+
+
+@pytest.mark.parametrize("go,expected", [(True, 1), (False, 0)])
+async def test_the_predicate_gates_the_request(go, expected):
+    toy, hunt = _Toy(), make_hunt()
+    await toy.maybe(hunt, go)
+    await asyncio.sleep(0)
+    assert toy.refresh_matching_tab_safe.await_count == expected
+
+
+async def test_separate_operations_each_schedule_their_own():
+    toy, hunt = _Toy(), make_hunt()
+    await toy.inner(hunt)
+    await toy.inner(hunt)
+    await asyncio.sleep(0)
+    assert toy.refresh_matching_tab_safe.await_count == 2
+
+
+# ---- seams that did not trigger the refresh before S1 ----
+
+from tests.test_service_placements import (  # noqa: E402
+    GROUPS, G1, G2, TARGETS, _ans, _feeding, _service as _placement_service,
+)
+
+
+@pytest.fixture
+def patched():
+    """The DB patches of tests/test_service_placements.py's fixture of the same name."""
+    names = ("PuzzleJsonDb", "TagGroupJsonDb", "HuntJsonDb", "GuildSettingsDb")
+    patchers = [patch(f"bot.core.puzzle_service.{name}") for name in names]
+    mocks = dict(zip(names, (p.start() for p in patchers)))
+    mocks["TagGroupJsonDb"].get_by_attr.side_effect = lambda id=None, **_: GROUPS.get(id)
+    mocks["PuzzleJsonDb"].get_by_attr.side_effect = lambda id=None, **_: TARGETS.get(id)
+    mocks["PuzzleJsonDb"].get_all_from_hunt.return_value = []
+    mocks["PuzzleJsonDb"].get_children.return_value = []
+    mocks["HuntJsonDb"].get_by_attr.return_value = make_hunt()
+    mocks["GuildSettingsDb"].get.return_value = None
+    yield mocks
+    for p in patchers:
+        p.stop()
+
+
+def _placement_svc():
+    svc, _ = _placement_service()
+    return svc, _patched(svc)
+
+
+async def test_tag_with_edge_triggers(patched):
+    svc, safe = _placement_svc()
+    await svc.tag_with_edge(_feeding(), GROUPS[G1], "feeds")
+    await asyncio.sleep(0)
+    safe.assert_awaited_once()
+
+
+async def test_tag_edge_only_with_a_sweep_triggers_once(patched):
+    # The sweep's untag_from and the tag_with_edge are both seams: one refresh.
+    svc, safe = _placement_svc()
+    p = _feeding(G1)
+    await svc.tag_edge_only(p, GROUPS[G2], "feeds")
+    await asyncio.sleep(0)
+    assert p.has_edge(G2, "feeds") and not p.has_edge(G1, "feeds")
+    safe.assert_awaited_once()
+
+
+async def test_untag_from_triggers(patched):
+    svc, safe = _placement_svc()
+    await svc.untag_from(_feeding(G1), GROUPS[G1])
+    await asyncio.sleep(0)
+    safe.assert_awaited_once()
+
+
+async def test_place_answer_triggers(patched):
+    # Already tagged and unfinished, so no nested tag_with_edge or untag_from:
+    # the seam's own flag is what fires.
+    svc, safe = _placement_svc()
+    p = _feeding(G1, G2, answers=[_ans(1, "A")], solved=False)
+    await svc.place_answer(p, GROUPS[G1], 1, only=False)
+    assert p.answers[0].placements == [G1]
+    await asyncio.sleep(0)
+    safe.assert_awaited_once()
+
+
+async def test_refused_place_answer_does_not_trigger(patched):
+    svc, safe = _placement_svc()
+    p = _feeding(answers=[_ans(1, "A")], solved=True)
+    p.parent_puzzle_id = 999
+    with pytest.raises(ValueError):
+        await svc.place_answer(p, GROUPS[G1], 1, only=False)
+    await asyncio.sleep(0)
+    safe.assert_not_awaited()
+
+
+async def test_unplace_answer_triggers(patched):
+    svc, safe = _placement_svc()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1, G2])], solved=False)
+    await svc.unplace_answer(p, GROUPS[G1], 1)
+    await asyncio.sleep(0)
+    safe.assert_awaited_once()
+
+
+async def test_unplace_answer_not_placed_does_not_trigger(patched):
+    svc, safe = _placement_svc()
+    p = _feeding(G1, answers=[_ans(1, "A", [G2])], solved=True)
+    with pytest.raises(ValueError):
+        await svc.unplace_answer(p, GROUPS[G1], 1)
+    await asyncio.sleep(0)
+    safe.assert_not_awaited()
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_set_feeds_nothing_triggers(patched, on):
+    svc, safe = _placement_svc()
+    await svc.set_feeds_nothing(_feeding(answers=[_ans(1, "A")], solved=True), None, on)
+    await asyncio.sleep(0)
+    safe.assert_awaited_once()
+
+
+async def test_answer_write_without_a_transition_triggers(patched):
+    # _finish_answer_write's non-transition branch: a partial that stays open.
+    svc, safe = _placement_svc()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1])])
+    await svc.add_partial(None, make_hunt(), p, "b")
+    await asyncio.sleep(0)
+    assert not p.solved
+    safe.assert_awaited_once()
+
+
+async def test_answer_write_that_solves_triggers_exactly_once(patched):
+    # add_partial -> _enter_solved used to schedule one in the seam and one at
+    # each edge; nested now, it is one.
+    svc, safe = _placement_svc()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1])])
+    p.expected_answers, p.expected_answers_confirmed = 2, True
+    await svc.add_partial(None, make_hunt(), p, "b")
+    await asyncio.sleep(0)
+    assert p.solved
+    safe.assert_awaited_once()
+
+
+async def test_answer_write_that_reopens_triggers_exactly_once(patched):
+    svc, safe = _placement_svc()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1]), _ans(2, "B", [G1])], solved=True)
+    await svc.set_expected_answers(None, make_hunt(), p, 3, confirmed=True)
+    await asyncio.sleep(0)
+    assert not p.solved
+    safe.assert_awaited_once()
+
+
+async def test_create_puzzle_triggers():
+    bot = MagicMock()
+    gsheet = MagicMock()
+    gsheet.create_puzzle_spreadsheet = AsyncMock()
+    gsheet.compute_insert_index = AsyncMock(return_value=0)
+    bot.get_cog.return_value = gsheet
+    svc = PuzzleService(bot, notifier=_notifier())
+    safe = _patched(svc)
+    guild = MagicMock()
+    guild.channels = []
+    guild.categories = [MagicMock(id=999)]
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.get_or_create_channel",
+               AsyncMock(return_value=(MagicMock(id=222, mention="<#222>", name="newpuz"), True))):
+        pdb.commit.side_effect = lambda p: setattr(p, "id", 1)
+        await svc.create_puzzle(guild, make_hunt(), make_round(id=5, category_id=999), "Newpuz")
+    await asyncio.sleep(0)
+    safe.assert_awaited_once()
+
+
+async def test_make_group_target_without_a_type_change_triggers():
+    from tests.test_make_group_target import (
+        _group, _new_member, _old_target, _run as _run_make_target,
+        _service as _make_target_service,
+    )
+    svc = _make_target_service()
+    safe = _patched(svc)
+    group = _group("Metapuzzle")
+    await _run_make_target(svc, group, _new_member("feeds"), _old_target(), old_target="keep")
+    await asyncio.sleep(0)
+    assert group.type == "Metapuzzle"
+    safe.assert_awaited_once()
