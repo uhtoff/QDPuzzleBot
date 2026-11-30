@@ -219,6 +219,11 @@ async def after_puzzle_unlock(fn):
         pending.append(fn)
 
 
+# !refresh_pins renders a puzzle's pin at most this many times when the row
+# keeps changing under it (see _render_pin_job).
+_PIN_RERENDER_LIMIT = 3
+
+
 def with_puzzle_mutex(*, wait: bool = True):
     """
     Decorator that serializes commands per puzzle.
@@ -1461,18 +1466,32 @@ class Puzzles(commands.Cog):
                 return "gone"
             return await self.send_initial_group_channel_messages(
                 None, channel, tag_group=group, **common)
-        # A puzzle pin: hold its mutex (as with_puzzle_mutex does) so it can't
-        # interleave with a bang command on that puzzle, and read it under the lock.
-        async with _PUZZLE_LOCKS[row_id]:
+        # A puzzle pin: read the row under its mutex (as with_puzzle_mutex
+        # does), but make the Discord calls outside it, so a wait=False command
+        # such as !partial in that channel isn't refused as busy while the pin
+        # is fetched and edited. A command that changed the row meanwhile may
+        # have rendered its own pin before this stale render landed, so re-read
+        # after rendering and render again until the row is unchanged (bounded).
+        lock = _PUZZLE_LOCKS[row_id]
+        async with lock:
             puzzle = PuzzleJsonDb.get_by_attr(id=row_id)
+        result = None
+        for _ in range(_PIN_RERENDER_LIMIT):
             if puzzle is None:
                 return "gone"
             if puzzle.is_target:
-                return await self.send_initial_metapuzzle_channel_messages(
+                result = await self.send_initial_metapuzzle_channel_messages(
                     None, channel, puzzle=puzzle,
                     tag_group=TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id), **common)
-            return await self.send_initial_puzzle_channel_messages(
-                None, channel, puzzle=puzzle, **common)
+            else:
+                result = await self.send_initial_puzzle_channel_messages(
+                    None, channel, puzzle=puzzle, **common)
+            async with lock:
+                fresh = PuzzleJsonDb.get_by_attr(id=row_id)
+            if fresh == puzzle:
+                break
+            puzzle = fresh
+        return result
 
     async def _run_pin_refresh(self, reply_channel, hunt_id, jobs):
         """Run the jobs one at a time (discord.py's limiter handles 429s); one

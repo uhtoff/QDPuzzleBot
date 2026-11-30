@@ -218,7 +218,7 @@ async def test_a_puzzle_changed_after_the_run_starts_is_rendered_fresh():
         s.stop()
 
 
-async def test_each_puzzle_pin_holds_that_puzzles_mutex_and_only_then():
+async def test_each_puzzle_pin_is_read_under_its_mutex_and_rendered_outside_it():
     from bot.core.locks import _PUZZLE_LOCKS
     s = _setup()
     held = []
@@ -236,10 +236,70 @@ async def test_each_puzzle_pin_holds_that_puzzles_mutex_and_only_then():
     s.cog.send_initial_hunt_channel_messages.side_effect = hunt_pin
     try:
         await _run(s)
-        # Its own lock is held while it renders; the meta's (50) was released.
-        assert held == [(70, True, False), (71, True, False)]
+        # The Discord calls run with no puzzle lock held, so a wait=False
+        # command such as !partial in that channel isn't refused as busy.
+        assert held == [(70, False, False), (71, False, False)]
         assert hunt_locks == [False]
         assert not _PUZZLE_LOCKS[70].locked()
+    finally:
+        s.stop()
+
+
+async def test_the_row_is_read_under_its_mutex():
+    """The row read itself still takes the puzzle's lock, so it waits for a
+    bang command on that puzzle to finish its write."""
+    from bot.core.locks import _PUZZLE_LOCKS
+    s = _setup()
+    reads = []
+    real = mod.PuzzleJsonDb.get_by_attr.side_effect
+
+    def read(id):
+        reads.append((id, _PUZZLE_LOCKS[id].locked()))
+        return real(id)
+    mod.PuzzleJsonDb.get_by_attr.side_effect = read
+    try:
+        await _run(s)
+        assert reads and all(locked for _id, locked in reads)
+        assert {i for i, _ in reads} >= {70, 71}
+    finally:
+        s.stop()
+
+
+async def test_a_row_changed_while_its_pin_renders_is_rendered_again_fresh():
+    """A command that changes the row while the pin is being edited may post
+    its own pin first; the stale render must not be the last word."""
+    s = _setup()
+    renders = []
+
+    async def record(_ctx, _channel, **kw):
+        renders.append((kw["puzzle"].id, kw["puzzle"].solution))
+        if kw["puzzle"].id == 70 and len([r for r in renders if r[0] == 70]) == 1:
+            s.db_puzzles[70] = make_puzzle(id=70, name="Open", channel_id=2070,
+                                           solution="NEW")
+        return MagicMock()
+    s.cog.send_initial_puzzle_channel_messages.side_effect = record
+    try:
+        await _run(s)
+        assert [r for r in renders if r[0] == 70] == [(70, None), (70, "NEW")]
+        assert [r for r in renders if r[0] == 71] == [(71, "X")]
+    finally:
+        s.stop()
+
+
+async def test_a_row_that_keeps_changing_is_rendered_a_bounded_number_of_times():
+    s = _setup()
+    renders = []
+
+    async def record(_ctx, _channel, **kw):
+        renders.append(kw["puzzle"].id)
+        if kw["puzzle"].id == 70:
+            s.db_puzzles[70] = make_puzzle(id=70, name="Open", channel_id=2070,
+                                           solution=str(len(renders)))
+        return MagicMock()
+    s.cog.send_initial_puzzle_channel_messages.side_effect = record
+    try:
+        await _run(s)
+        assert renders.count(70) == mod._PIN_RERENDER_LIMIT
     finally:
         s.stop()
 
