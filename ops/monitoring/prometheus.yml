@@ -1,0 +1,24 @@
+# Prometheus config for the Plesk box. Job names and the plain-string `instance`
+# labels are load-bearing: bot/web/load_queries.py filters on job="puzzbot" and
+# instance="live"/"test". Ports must match each bot's config.json metrics.port.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: puzzbot
+    static_configs:
+      - targets: ["127.0.0.1:9101"]
+        labels:
+          instance: live
+      - targets: ["127.0.0.1:9102"]
+        labels:
+          instance: test
+
+  - job_name: mysqld
+    static_configs:
+      - targets: ["127.0.0.1:9104"]
+
+  - job_name: node
+    static_configs:
+      - targets: ["127.0.0.1:9100"]

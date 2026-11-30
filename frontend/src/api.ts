@@ -1,6 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { onAuthLost } from "./queryClient";
 import type { BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkKind, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
+import type { LoadPanel, LoadServer } from "./lib/loadChart";
 import type { SiteInfo } from "./lib/siteInfo";
 import { cutShortPrompt } from "./lib/answers";
 
@@ -304,6 +305,28 @@ export function useMe() {
     },
     retry: false,
     staleTime: 5 * 60 * 1000,
+  });
+}
+
+export function useRootLoad(view: string, id: string | null, range: string) {
+  const q = new URLSearchParams({ view, range });
+  if (id) q.set("id", id);
+  return useQuery({
+    queryKey: ["root-load", view, id, range],
+    queryFn: () => apiGet<{ panels: LoadPanel[] }>(`/api/root/load?${q}`),
+    // Keep the old charts on screen while another range/view loads.
+    placeholderData: keepPreviousData,
+    retry: false,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useRootServers(range: string) {
+  return useQuery({
+    queryKey: ["root-servers", range],
+    queryFn: () => apiGet<{ servers: LoadServer[] }>(`/api/root/servers?range=${range}`),
+    retry: false,
+    refetchInterval: 60_000,
   });
 }
 

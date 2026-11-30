@@ -1,5 +1,8 @@
 import json
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 
 default_config = {
     "discord_bot_token": "",
@@ -77,6 +80,25 @@ class Config:
             [o for o in ext_origins if isinstance(o, str)]
             if isinstance(ext_origins, list) else []
         )
+        # Discord user ids allowed to see the root load-monitoring data. JSON may
+        # hold strings or ints; unparseable entries are ignored.
+        root_ids = web.get("root_user_ids", [])
+        parsed_ids: set[int] = set()
+        for raw in root_ids if isinstance(root_ids, list) else []:
+            try:
+                parsed_ids.add(int(raw))
+            except (TypeError, ValueError):
+                continue
+        self.web_root_user_ids: frozenset[int] = frozenset(parsed_ids)
+        # Optional Prometheus metrics endpoint. Off by default.
+        metrics = self.config.get("metrics", {}) or {}
+        self.metrics_enabled = bool(metrics.get("enabled", False))
+        self.metrics_port = int(metrics.get("port", 9101))
+        self.metrics_instance = str(metrics.get("instance", "dev"))
+        self.metrics_prometheus_url = str(metrics.get("prometheus_url", "http://127.0.0.1:9090"))
+        if not self.metrics_enabled and "metrics" in web:
+            # A first install nested it here and metrics silently stayed off.
+            logger.warning("metrics block found inside web; it must be top-level")
         if not self.database:
             self.database = self.config.get("database", default_config.get("database"))
         self.debug = self.config.get("debug", default_config.get("debug"))

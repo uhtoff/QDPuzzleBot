@@ -9,7 +9,7 @@ from bot.core.discord_channels import MAX_CATEGORY_CHANNELS
 
 
 def _hunt(**kw):
-    base = dict(id=1, name="Big Hunt", category_id=500, archived=False,
+    base = dict(id=1, uid="u1", name="Big Hunt", category_id=500, archived=False,
                 voice_channel_id=0)
     base.update(kw)
     return SimpleNamespace(**base)

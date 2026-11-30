@@ -742,3 +742,10 @@ async def test_with_linking_off_a_lost_role_still_revokes(monkeypatch):
         await drive_sharing.on_member_roles_changed(bot, before, after, set(), {20})
 
     gsheet.unshare_permission.assert_awaited_once_with("S2", "PERM2")
+
+
+def test_hunt_usage_label_never_raises():
+    assert drive_sharing._hunt_usage_label(SimpleNamespace(uid="")) == "none"
+    assert drive_sharing._hunt_usage_label({"uid": ""}) == "none"
+    assert drive_sharing._hunt_usage_label(SimpleNamespace(uid="u1", id=3)) == "u1"
+    assert drive_sharing._hunt_usage_label({"uid": "", "id": 7}) == "id:7"

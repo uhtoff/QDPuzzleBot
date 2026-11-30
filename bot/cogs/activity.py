@@ -5,6 +5,7 @@ import logging
 import discord
 from discord.ext import commands
 
+from bot.core import usage
 from bot.store import ChannelActivityDb, PuzzleActivityDb
 from bot.web import events
 
@@ -95,15 +96,18 @@ class ChannelActivity(commands.Cog):
             try:
                 # Two independent writes: one failing must not lose the other.
                 # Activity tracking must never break the bot.
-                try:
-                    await asyncio.to_thread(ChannelActivityDb.record, **record)
-                except Exception:
-                    logger.exception("Failed to record channel activity")
-                try:
-                    await asyncio.to_thread(
-                        PuzzleActivityDb.add_chat, record["channel_id"], record["at"])
-                except Exception:
-                    logger.exception("Failed to count chat into the activity slot")
+                # Guild only here; the activity count takes the hunt from the
+                # matched puzzle row (PuzzleActivityDb._bump).
+                with usage.usage_context(guild=record["guild_id"]):
+                    try:
+                        await asyncio.to_thread(ChannelActivityDb.record, **record)
+                    except Exception:
+                        logger.exception("Failed to record channel activity")
+                    try:
+                        await asyncio.to_thread(
+                            PuzzleActivityDb.add_chat, record["channel_id"], record["at"])
+                    except Exception:
+                        logger.exception("Failed to count chat into the activity slot")
             finally:
                 self._queue.task_done()
 

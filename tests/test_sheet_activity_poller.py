@@ -42,7 +42,7 @@ def test_marks_human_and_anonymous_edits_not_bot_edits():
          "lastModifyingUser": {"me": True}},
         {"id": "DOC", "mimeType": "application/pdf", "modifiedTime": "2026-11-01T12:27:00.000Z"},
     ]
-    db = _poll([(1, "F1")], _FakeSheets({"F1": files}))
+    db = _poll([(1, "F1", 111, "u1")], _FakeSheets({"F1": files}))
     marked = [c.args for c in db.mark_sheet_edited.call_args_list]
     utc = datetime.timezone.utc
     assert marked == [
@@ -53,14 +53,14 @@ def test_marks_human_and_anonymous_edits_not_bot_edits():
 
 def test_looks_back_ten_minutes():
     sheets = _FakeSheets({})
-    _poll([(1, "F1")], sheets)
+    _poll([(1, "F1", 111, "u1")], sheets)
     assert sheets.calls == [("F1", NOW - datetime.timedelta(minutes=10))]
 
 
 def test_one_hunt_failing_does_not_stop_the_next():
     files = [{"id": "S2", "mimeType": SHEET, "modifiedTime": "2026-11-01T12:25:00Z"}]
     sheets = _FakeSheets({"F2": files}, fail={"F1"})
-    db = _poll([(1, "F1"), (2, "F2")], sheets)
+    db = _poll([(1, "F1", 111, "u1"), (2, "F2", 222, "u2")], sheets)
     assert [c.args[0] for c in db.mark_sheet_edited.call_args_list] == ["S2"]
     assert [f for f, _ in sheets.calls] == ["F1", "F2"]
 
@@ -76,7 +76,7 @@ def test_missing_gsheet_cog_skips_the_tick():
     bot = MagicMock()
     bot.get_cog.return_value = None
     db = MagicMock()
-    db.files_hunt_folders.return_value = [(1, "F1")]
+    db.files_hunt_folders.return_value = [(1, "F1", 111, "u1")]
     with patch("bot.cogs.sheet_activity.SheetActivityDb", db):
         asyncio.run(SheetActivity(bot).poll_once(NOW))
     db.mark_sheet_edited.assert_not_called()

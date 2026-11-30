@@ -12,6 +12,7 @@ import discord
 from discord.ext import commands
 
 from bot import utils
+from bot.core import usage
 from bot.utils import config
 from bot.help_command import PuzzleHelpCommand
 
@@ -33,12 +34,20 @@ class PuzzleBot(commands.AutoShardedBot):
     version: str
     invite: str
     web_task: "asyncio.Task | None"
+    metrics_task: "asyncio.Task | None"
     _web_shutdown: asyncio.Event
 
 
 bot = PuzzleBot(command_prefix=get_prefix, intents=discord.Intents.all(), case_insensitive=True,
                 help_command=PuzzleHelpCommand())
 bot.version = __version__
+
+
+@bot.before_invoke
+async def _label_command_guild(ctx):
+    """Attribute every command to its guild (cogs refine with the hunt)."""
+    if ctx.guild is not None:
+        usage.set_guild(ctx.guild)
 
 @bot.event
 async def on_message(message):
@@ -99,6 +108,17 @@ async def setup_hook():
         bot.web_task = await start_web(bot)
     except Exception:
         traceback.print_exc()
+    # Optional Prometheus endpoint; bind retries run in the background so a
+    # slow-releasing port never delays startup. Metrics must never abort
+    # startup, so any failure here is logged and the bot carries on.
+    try:
+        from bot.core import metrics
+        metrics.install_discord_counter(bot.http)
+        metrics.install_guild_count_collector(bot)
+        if config.metrics_enabled:
+            bot.metrics_task = asyncio.create_task(metrics.start_metrics_server(config.metrics_port))
+    except Exception:
+        logging.getLogger(__name__).exception("Metrics setup failed; continuing without metrics")
     if config.development:
         # Only one sync call per guild.
         for gid in TEST_GUILD_IDS:

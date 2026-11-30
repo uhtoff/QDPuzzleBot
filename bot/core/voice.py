@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 
 import discord
 
+from bot.core import usage
 from bot.core.discord_channels import MAX_CATEGORY_CHANNELS
 from bot.store import GuildSettingsDb, HuntJsonDb, PuzzleJsonDb
 
@@ -355,13 +356,15 @@ async def sweep_solved(bot, *, now=None, sleep=asyncio.sleep) -> None:
             # Unsolved during the warning: keep the channel (fresh read).
             return await asyncio.to_thread(PuzzleJsonDb.is_solved, puzzle.id)
 
-        try:
-            if await close_puzzle_voice(guild, hunt, puzzle, SOLVED_REASON,
-                                        sleep=sleep, still_wanted=still_solved):
-                changed[hunt.id] = hunt
-                await refresh_pin(bot, guild, hunt, puzzle)
-        except Exception:
-            logger.exception("Voice sweep failed for puzzle %s", puzzle.id)
+        # gather() runs each job as its own task, so label inside the job.
+        with usage.usage_context(guild=guild, hunt=hunt):
+            try:
+                if await close_puzzle_voice(guild, hunt, puzzle, SOLVED_REASON,
+                                            sleep=sleep, still_wanted=still_solved):
+                    changed[hunt.id] = hunt
+                    await refresh_pin(bot, guild, hunt, puzzle)
+            except Exception:
+                logger.exception("Voice sweep failed for puzzle %s", puzzle.id)
 
     jobs = []
     for puzzle in await asyncio.to_thread(PuzzleJsonDb.voice_due, now - SOLVED_GRACE):
@@ -377,7 +380,8 @@ async def sweep_solved(bot, *, now=None, sleep=asyncio.sleep) -> None:
             logger.exception("Voice sweep could not resolve puzzle %s", puzzle.id)
     await asyncio.gather(*jobs)
     for hunt in changed.values():
-        await notify_board(bot, hunt)
+        with usage.usage_context(guild=_guild_for_hunt(bot, hunt), hunt=hunt):
+            await notify_board(bot, hunt)
 
 
 async def rename_puzzle_voice(guild, puzzle, name: str) -> None:

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Iterable, List, Optional
 if TYPE_CHECKING:
     from . import MySQLReconnector
 
+from bot.core import metrics, usage
 from bot.core.activity_slots import slot_start
 from bot.core.constants import HEADER_STYLES
 from .answer_data import AnswerData
@@ -29,6 +30,18 @@ logger = logging.getLogger(__name__)
 
 #: MariaDB/MySQL ER_DUP_ENTRY -- a UNIQUE index rejected the write.
 DUPLICATE_ENTRY_ERRNO = 1062
+
+
+
+def _count_activity(kind: str, row: dict) -> None:
+    """Count one activity event for the puzzle *row* (from _bump's SELECT): the
+    guild from the usage context, the hunt from the puzzle's own hunt."""
+    guild = usage.current_labels()[0]
+    if row.get("hunt_id") is None:
+        hunt = usage.NONE
+    else:
+        hunt = usage.hunt_row_label({"uid": row.get("hunt_uid"), "id": row["hunt_id"]})
+    metrics.ACTIVITY_EVENTS.labels(guild=guild, hunt=hunt, kind=kind).inc()
 
 
 class _MySQLBaseDb:
@@ -1335,32 +1348,46 @@ class MySQLPuzzleActivityDb(_MySQLBaseDb):
     """
     TABLE_NAME = 'puzzle_activity_slots'
 
-    def _bump(self, column, value, at, update):
+    def _bump(self, column, value, at, update, kind):
         slot = slot_start(at)
-        for row in self._fetch_all(f"SELECT id FROM puzzles WHERE {column} = %s", (value,)):
+        # The hunt's uid rides along for the activity metric's hunt label (one
+        # read, still a plain lock-free SELECT). Column qualified: hunts has a
+        # google_sheet_id too.
+        rows = self._fetch_all(
+            "SELECT puzzles.id, puzzles.hunt_id, hunts.uid AS hunt_uid FROM puzzles "
+            "LEFT JOIN hunts ON hunts.id = puzzles.hunt_id "
+            f"WHERE puzzles.{column} = %s", (value,))
+        for row in rows:
             self._exec(
                 "INSERT INTO puzzle_activity_slots (puzzle_id, slot_start, chat_count, sheet_edited) "
                 f"VALUES (%s, %s, %s, %s) ON DUPLICATE KEY UPDATE {update}",
                 (row["id"], slot, 1 if column == "channel_id" else 0,
                  1 if column == "google_sheet_id" else 0),
             )
+            # Only messages/edits that land on a puzzle count.
+            _count_activity(kind, row)
 
     def add_chat(self, channel_id, at):
         """Count one human message in ``channel_id``'s puzzle, in ``at``'s slot."""
-        self._bump("channel_id", channel_id, at, "chat_count = chat_count + 1")
+        self._bump("channel_id", channel_id, at, "chat_count = chat_count + 1", "chat")
 
     def mark_sheet_edited(self, google_sheet_id, at):
         """Mark ``at``'s slot edited for the puzzle whose own spreadsheet this is."""
         if not google_sheet_id:
             return
-        self._bump("google_sheet_id", google_sheet_id, at, "sheet_edited = 1")
+        self._bump("google_sheet_id", google_sheet_id, at, "sheet_edited = 1", "sheet_edit")
 
     def files_hunt_folders(self):
-        """(hunt_id, drive_folder_id) for every live files-mode hunt."""
+        """(hunt_id, drive_folder_id, guild_snowflake, hunt_uid) for every live
+        files-mode hunt. The last two ride along for metric attribution (one query)."""
         rows = self._fetch_all(
-            "SELECT id, drive_folder_id FROM hunts "
-            "WHERE sheet_mode = 'files' AND archived = 0 AND drive_folder_id <> ''")
-        return [(r["id"], r["drive_folder_id"]) for r in rows]
+            "SELECT hunts.id, hunts.drive_folder_id, hunts.uid, "
+            "guilds.guild_id AS guild_snowflake FROM hunts "
+            "LEFT JOIN guilds ON hunts.guild_id = guilds.id "
+            "WHERE hunts.sheet_mode = 'files' AND hunts.archived = 0 "
+            "AND hunts.drive_folder_id <> ''")
+        return [(r["id"], r["drive_folder_id"], r["guild_snowflake"],
+                 usage.hunt_row_label(r)) for r in rows]
 
 _UNSET: Any = object()  # sentinel: "argument not provided" (distinct from None)
 

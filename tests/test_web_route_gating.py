@@ -164,6 +164,11 @@ PUBLIC = {
     ("GET", "/auth/me"): "answers 401 itself when signed out; the SPA asks it who is logged in",
     ("GET", "/auth/google/callback"):
         "Google's redirect; checks current_user itself and redirects with auth_required",
+    # Root-only, but deliberately not @login_required: that answers 401 when signed
+    # out, revealing the route exists. @root_required answers 404 to everyone who
+    # is not root, signed out included (tests/test_load_api.py).
+    ("GET", "/root/load"): "@root_required answers 404 to anyone not root, signed out included",
+    ("GET", "/root/servers"): "@root_required answers 404 to anyone not root, signed out included",
     ("GET", "/"): "the SPA's landing page, shown before login",
     ("GET", "/<path:path>"): "the SPA's static files and client routes; /api/* is a 404 here",
 }
@@ -469,3 +474,29 @@ def test_every_route_requires_login():
     assert set(PUBLIC) - open_routes == set(), (
         "PUBLIC lists route(s) that now need a login (or no longer exist) — drop them: "
         f"{sorted(set(PUBLIC) - open_routes)}")
+
+
+def test_every_root_route_carries_root_required():
+    """The root load API's whole privacy model is @root_required (404 to everyone
+    else); a /root/ route without it would serve any logged-in user."""
+    seen = []
+    for source in _SOURCES:
+        tree = ast.parse(pathlib.Path(source).read_text())
+        prefixes = _prefixes(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for dec in node.decorator_list:
+                if not (isinstance(dec, ast.Call) and _dec_name(dec).endswith(".route")):
+                    continue
+                rule = dec.args[0] if dec.args else None
+                if not isinstance(rule, ast.Constant):
+                    continue
+                path = prefixes.get(_dec_name(dec.func).rsplit(".", 1)[0], "") + rule.value
+                if path.startswith(_API):
+                    path = path[len(_API):]
+                if path.startswith("/root/"):
+                    seen.append((node.name, path))
+                    assert any(_dec_name(d) == "root_required" for d in node.decorator_list), (
+                        f"{path} ({node.name}) lacks @root_required")
+    assert seen, "found no /root/ routes; the path derivation is broken"

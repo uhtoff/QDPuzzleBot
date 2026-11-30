@@ -15,6 +15,7 @@ import logging
 
 from discord.ext import commands, tasks
 
+from bot.core import usage
 from bot.store import SheetActivityDb
 
 logger = logging.getLogger(__name__)
@@ -51,19 +52,20 @@ class SheetActivity(commands.Cog):
         if sheets is None:
             return
         folders = await asyncio.to_thread(SheetActivityDb.files_hunt_folders)
-        for hunt_id, folder_id in folders:
-            try:
-                files = await sheets.list_modified_since(folder_id, now - LOOK_BACK)
-                for f in files:
-                    if f.get("mimeType") != _SPREADSHEET:
-                        continue
-                    if (f.get("lastModifyingUser") or {}).get("me"):
-                        continue  # the bot's own edit
-                    edited_at = datetime.datetime.fromisoformat(f["modifiedTime"])
-                    await asyncio.to_thread(
-                        SheetActivityDb.mark_sheet_edited, f["id"], edited_at)
-            except Exception:
-                logger.exception("Sheet activity poll failed for hunt %s", hunt_id)
+        for hunt_id, folder_id, guild_snowflake, hunt_uid in folders:
+            with usage.usage_context(guild=guild_snowflake, hunt=hunt_uid):
+                try:
+                    files = await sheets.list_modified_since(folder_id, now - LOOK_BACK)
+                    for f in files:
+                        if f.get("mimeType") != _SPREADSHEET:
+                            continue
+                        if (f.get("lastModifyingUser") or {}).get("me"):
+                            continue  # the bot's own edit
+                        edited_at = datetime.datetime.fromisoformat(f["modifiedTime"])
+                        await asyncio.to_thread(
+                            SheetActivityDb.mark_sheet_edited, f["id"], edited_at)
+                except Exception:
+                    logger.exception("Sheet activity poll failed for hunt %s", hunt_id)
 
 
 async def setup(bot):
