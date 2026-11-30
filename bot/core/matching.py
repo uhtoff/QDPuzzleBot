@@ -110,28 +110,6 @@ def group_count(
     )
 
 
-def hunt_totals(
-    groups: Sequence[TagGroupData], puzzles: Sequence[PuzzleData]
-) -> tuple[int, int]:
-    """(still_needed, unassigned)."""
-    target_of = {g.id: g.target_puzzle_id or 0 for g in groups}
-    still_needed = 0
-    for g in listed_metas(groups, puzzles):
-        need = group_count(g, puzzles, target_of).need
-        if need is not None and need > 0:
-            still_needed += need
-    unassigned = 0
-    for p in puzzles:
-        if not is_feeder(p):
-            continue
-        eligible = _eligible(p, target_of)
-        if p.answers:
-            unassigned += sum(1 for a in p.answers if pl.answer_state(a, eligible) == "unassigned")
-        elif pl.is_unassigned_puzzle(p, eligible):
-            unassigned += 1
-    return still_needed, unassigned
-
-
 def is_overfill(before: MetaCount, after: MetaCount) -> bool:
     """Confirmed count, now over, and worse than before."""
     if not after.confirmed or before.need is None or after.need is None:
@@ -143,13 +121,6 @@ def format_expected(count: int | None, confirmed: bool) -> str:
     if count is None:
         return ""
     return str(count) if confirmed else f"{count}?"
-
-
-def format_need(need: int | None, confirmed: bool) -> str:
-    if need is None:
-        return ""
-    text = f"{-need} over" if need < 0 else str(need)
-    return text if confirmed else f"{text}?"
 
 
 def metas_rows(groups, puzzles, link_for) -> list[list]:

@@ -93,11 +93,6 @@ def test_group_counts_match_worked_examples(gid, assigned, pending, expected, co
     assert c == m.MetaCount(gid, assigned, pending, expected, confirmed, need)
 
 
-def test_hunt_totals():
-    groups, puzzles = _fixture()
-    assert m.hunt_totals(groups, puzzles) == (6, 4)
-
-
 def test_listed_metas_excludes_metameta():
     groups, puzzles = _fixture()
     assert [g.name for g in m.listed_metas(groups, puzzles)] == ["Fire", "Water", "Sky", "Earth"]
@@ -161,10 +156,6 @@ def test_format_helpers():
     assert m.format_expected(5, True) == "5"
     assert m.format_expected(6, False) == "6?"
     assert m.format_expected(None, True) == ""
-    assert m.format_need(1, True) == "1"
-    assert m.format_need(2, False) == "2?"
-    assert m.format_need(-1, True) == "1 over"
-    assert m.format_need(None, True) == ""
 
 
 # --- meta kind: self-feed and mixed feeders (S2/M6) -------------------------
