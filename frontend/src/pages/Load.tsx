@@ -79,7 +79,12 @@ export default function Load() {
             Hunts:
           </Text>
           {guild.hunts.map((h) => (
-            <Anchor key={h.uid} component="button" size="sm" onClick={() => go({ view: "hunt", id: h.uid })}>
+            <Anchor
+              key={h.uid}
+              component={Link}
+              size="sm"
+              to={`/root/load?view=hunt&id=${encodeURIComponent(h.uid)}&range=${range}`}
+            >
               {h.name}
             </Anchor>
           ))}

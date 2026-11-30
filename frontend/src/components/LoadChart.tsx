@@ -1,9 +1,13 @@
 import { Paper, Text } from "@mantine/core";
-import { toPath, yMaxFor, type LoadPanel } from "../lib/loadChart";
+import { formatTick, formatValue, timeTicks, toPath, yMaxFor, type LoadPanel } from "../lib/loadChart";
 
 const W = 600;
-const H = 160;
-const PAD = { l: 44, r: 8, t: 8, b: 18 };
+const H = 180;
+// The SVG scales to its container (about 0.6x on a 390px phone), so the label
+// size is in viewBox units: 19 renders at about 11px there.
+const FONT = 19;
+const PAD = { l: 80, r: 12, t: 12, b: 30 };
+const TICKS = 4;
 const COLORS = [
   "var(--mantine-color-blue-5)",
   "var(--mantine-color-orange-6)",
@@ -12,19 +16,6 @@ const COLORS = [
   "var(--mantine-color-yellow-6)",
   "var(--mantine-color-red-6)",
 ];
-
-function fmt(v: number, unit: string): string {
-  if (unit === "bytes") {
-    const units = ["B", "KB", "MB", "GB", "TB"];
-    let i = 0;
-    while (v >= 1024 && i < units.length - 1) {
-      v /= 1024;
-      i++;
-    }
-    return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
-  }
-  return v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2).replace(/\.?0+$/, "") || "0";
-}
 
 export function LoadChart({ panel }: { panel: LoadPanel }) {
   const { series, limit, unit } = panel;
@@ -36,6 +27,7 @@ export function LoadChart({ panel }: { panel: LoadPanel }) {
   const tMax = times.length ? Math.max(...times) : 1;
   const hasData = series.some((s) => s.points.some((p) => p[1] !== null));
   const limitY = limit !== null ? ih - (limit / yMax) * ih : 0;
+  const ticks = timeTicks(tMin, tMax, TICKS);
   const stroke = "var(--mantine-color-default-border)";
   return (
     <Paper withBorder p="sm" radius="md">
@@ -51,17 +43,29 @@ export function LoadChart({ panel }: { panel: LoadPanel }) {
           width="100%"
           role="img"
           aria-label={`${panel.title} (${unit})`}
-          style={{ display: "block" }}
+          style={{ display: "block", maxWidth: W }}
         >
           <g transform={`translate(${PAD.l} ${PAD.t})`}>
             <line x1={0} x2={iw} y1={ih} y2={ih} stroke={stroke} />
             <line x1={0} x2={0} y1={0} y2={ih} stroke={stroke} />
-            <text x={-4} y={4} textAnchor="end" fontSize={10} fill="var(--mantine-color-dimmed)">
-              {fmt(yMax, unit)}
+            <text x={-4} y={FONT * 0.75} textAnchor="end" fontSize={FONT} fill="var(--mantine-color-dimmed)">
+              {formatValue(yMax, unit)}
             </text>
-            <text x={-4} y={ih} textAnchor="end" fontSize={10} fill="var(--mantine-color-dimmed)">
+            <text x={-4} y={ih} textAnchor="end" fontSize={FONT} fill="var(--mantine-color-dimmed)">
               0
             </text>
+            {ticks.map((t, i) => (
+              <text
+                key={t}
+                x={((t - tMin) / (tMax - tMin || 1)) * iw}
+                y={ih + FONT + 4}
+                textAnchor={i === 0 ? "start" : i === ticks.length - 1 && ticks.length > 1 ? "end" : "middle"}
+                fontSize={FONT}
+                fill="var(--mantine-color-dimmed)"
+              >
+                {formatTick(t, tMax - tMin)}
+              </text>
+            ))}
             {limit !== null && (
               <>
                 <line
@@ -75,18 +79,18 @@ export function LoadChart({ panel }: { panel: LoadPanel }) {
                 />
                 <text
                   x={iw}
-                  y={Math.max(limitY - 3, 9)}
+                  y={Math.max(limitY - 3, FONT)}
                   textAnchor="end"
-                  fontSize={10}
+                  fontSize={FONT}
                   fill="var(--mantine-color-red-6)"
                 >
-                  limit {fmt(limit, unit)}
+                  limit {formatValue(limit, unit)}
                 </text>
               </>
             )}
             {series.map((s, i) => (
               <path
-                key={s.label}
+                key={`${i}:${s.label}`}
                 d={toPath(s.points, iw, ih, yMax, tMin, tMax)}
                 fill="none"
                 stroke={COLORS[i % COLORS.length]}
@@ -102,7 +106,7 @@ export function LoadChart({ panel }: { panel: LoadPanel }) {
       )}
       <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px" }}>
         {series.map((s, i) => (
-          <Text key={s.label} size="xs" c="dimmed">
+          <Text key={`${i}:${s.label}`} size="xs" c="dimmed">
             <span
               style={{
                 display: "inline-block",

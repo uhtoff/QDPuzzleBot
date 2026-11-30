@@ -39,7 +39,7 @@ or remove the old install first. Prometheus wants roughly 300-500 MB RAM at this
 
 Run from the checkout containing `ops/monitoring/` (sudo keeps the working directory, so
 the block finds the files via `$PWD`). Idempotent and safe to re-run: no password is passed
-through any command line or variable. On first run the block generates the exporter
+through any command line or environment. On first run the block generates the exporter
 password, writes it to `/etc/mysqld_exporter/.my.cnf` (0600), and creates the MariaDB user
 via `plesk db` (which logs in as admin itself). Re-runs reuse the password already in
 `.my.cnf`. `/usr/local/bin` is not on sudo's PATH, so promtool is called by full path. Services restart only if `promtool check config` passes.
@@ -127,16 +127,23 @@ Grants: `PROCESS`, `BINLOG MONITOR`, `SLAVE MONITOR` on `*.*`, `SELECT` on
 MariaDB >= 10.5 names (prod is 10.11); MySQL 8 would use `REPLICATION CLIENT`.
 
 ## 2. Per-bot config.json
-Add to each bot's `config.json` (keys are optional; defaults are off):
+Add to each bot's `config.json` (keys are optional; defaults are off). `metrics` is a
+TOP-LEVEL key, a sibling of `web`; `root_user_ids` goes INSIDE `web`:
 
 Live bot:
 ```json
-"metrics": {"enabled": true, "port": 9101, "instance": "live"},
-"web": {"root_user_ids": ["<Uhtoff's Discord user id>"]}
+{
+  "metrics": {"enabled": true, "port": 9101, "instance": "live"},
+  "web": {
+    "root_user_ids": ["<Uhtoff's Discord user id>"]
+  }
+}
 ```
 Test bot: same but `"port": 9102, "instance": "test"`.
 
-Merge `root_user_ids` into the existing `web` object if one exists. To copy the id: Discord
+Do not nest `metrics` inside `web`: it is ignored there and metrics silently stay off (the
+bot logs a warning at startup if it finds one). Merge `root_user_ids` into the existing
+`web` object if one exists. To copy the id: Discord
 Settings -> Advanced -> Developer Mode on, then right-click the user -> Copy User ID.
 Then restart each bot (a push does this; for test use `systemctl --user restart puzzbot`).
 

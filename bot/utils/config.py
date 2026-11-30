@@ -1,5 +1,8 @@
 import json
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 
 default_config = {
     "discord_bot_token": "",
@@ -93,6 +96,9 @@ class Config:
         self.metrics_port = int(metrics.get("port", 9101))
         self.metrics_instance = str(metrics.get("instance", "dev"))
         self.metrics_prometheus_url = str(metrics.get("prometheus_url", "http://127.0.0.1:9090"))
+        if not self.metrics_enabled and "metrics" in web:
+            # A first install nested it here and metrics silently stayed off.
+            logger.warning("metrics block found inside web; it must be top-level")
         if not self.database:
             self.database = self.config.get("database", default_config.get("database"))
         self.debug = self.config.get("debug", default_config.get("debug"))

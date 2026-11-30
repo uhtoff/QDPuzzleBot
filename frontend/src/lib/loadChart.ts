@@ -56,3 +56,35 @@ export function toPath(
   }
   return d;
 }
+
+/** *count* evenly spaced times from *tMin* to *tMax* inclusive (ascending). */
+export function timeTicks(tMin: number, tMax: number, count: number): number[] {
+  if (count < 2 || tMax <= tMin) return [tMin];
+  return Array.from({ length: count }, (_, i) => tMin + ((tMax - tMin) * i) / (count - 1));
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Local-time axis label: HH:MM for spans up to 24h, otherwise "D Mon". *t* is epoch seconds. */
+export function formatTick(t: number, spanSeconds: number): string {
+  const d = new Date(t * 1000);
+  if (spanSeconds <= 86400) {
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+/** A y-axis / limit value: bytes get a unit; others 2 sig. decimals under 10, 1 up to 100, none above. */
+export function formatValue(v: number, unit: string): string {
+  const trim = (n: number) => n.toFixed(1).replace(/\.0$/, "");
+  if (unit === "bytes") {
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0;
+    while (v >= 1024 && i < units.length - 1) {
+      v /= 1024;
+      i++;
+    }
+    return `${v >= 100 || i === 0 ? v.toFixed(0) : trim(v)} ${units[i]}`;
+  }
+  return v >= 100 ? v.toFixed(0) : v >= 10 ? trim(v) : v.toFixed(2).replace(/\.?0+$/, "") || "0";
+}

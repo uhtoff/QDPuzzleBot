@@ -78,3 +78,17 @@ async def test_empty_guild_or_hunt_is_none():
         assert usage.current_labels() == ("none", "none")
     usage.set_current(guild="", hunt="x")
     assert usage.current_labels() == ("none", "x")
+
+
+def test_metrics_nested_in_web_warns(tmp_path, caplog):
+    with caplog.at_level("WARNING", logger="bot.utils.config"):
+        cfg = _cfg(tmp_path, {"web": {"metrics": {"enabled": True}}})
+    assert cfg.metrics_enabled is False
+    assert "metrics block found inside web; it must be top-level" in caplog.text
+
+
+def test_top_level_metrics_does_not_warn(tmp_path, caplog):
+    with caplog.at_level("WARNING", logger="bot.utils.config"):
+        cfg = _cfg(tmp_path, {"web": {}, "metrics": {"enabled": True}})
+    assert cfg.metrics_enabled is True
+    assert "metrics block found" not in caplog.text
