@@ -33,6 +33,13 @@
     "site_name": "Puzzbot",
     "test_instance": false,
     "contact": "",
-    "extension_origins": []
+    "extension_origins": [],
+    "root_user_ids": []
+  },
+  "metrics": {
+    "enabled": false,
+    "port": 9101,
+    "instance": "dev",
+    "prometheus_url": "http://127.0.0.1:9090"
   }
 }
