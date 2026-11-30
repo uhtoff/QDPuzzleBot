@@ -338,4 +338,3 @@ async def test_lazy_first_load_share_in_by_sheet(monkeypatch):
 
     assert resp.status_code == 200
     sched.assert_called_once_with(bot, hunt_row, 654)
-

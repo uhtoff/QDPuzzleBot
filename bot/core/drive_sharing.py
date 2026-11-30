@@ -700,4 +700,3 @@ def forget_file(drive_file_id: str) -> None:
             "drive_sharing: could not prune share rows for deleted file %s",
             drive_file_id, exc_info=True,
         )
-

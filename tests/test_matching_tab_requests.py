@@ -110,5 +110,3 @@ def test_conditional_rule_tab_pin_and_hidden_key_column():
     hide = _of(reqs, "updateDimensionProperties")[0]
     assert hide["range"]["startIndex"] == 0 and hide["range"]["endIndex"] == 1
     assert hide["properties"] == {"hiddenByUser": True}
-
-
