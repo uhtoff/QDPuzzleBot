@@ -5403,7 +5403,8 @@ class PuzzleService:
         """Repair steps 1-2 for a tab with a Table really gone: read its notes,
         retitle it "<title> (old)", then clear the stored ids so the refresh
         builds a fresh tab. The cut-over route, with the rename FIRST, since the
-        fresh tab needs the title.
+        fresh tab needs the title. Its Tables give up the bot's names in the same
+        batch, since the fresh tab needs those too.
 
         Returns ((old title, notes), None) once the ids are cleared, or
         (None, problem) when nothing was changed. A tab already titled "(old)"
@@ -5420,20 +5421,64 @@ class PuzzleService:
             return None, ("its notes could not be read, so the tab was left as it is; "
                           "run `!rebuild_matching` again")
         old_title = title
+        # The set-aside tab's Tables give up the bot's names in the same batch
+        # as the tab rename: Table names are unique across the whole
+        # spreadsheet, so the fresh tab's addTable would clash with them.
+        renames = self._free_matching_table_names(snapshot, {page_id})
+        requests = [req for req, _t, _name in renames]
         if not self.OLD_TAB_SUFFIX.search(title):
             old_title = self._free_old_title(title, snapshot)
+            requests.append(gsheet_cog._sheet_props_request(page_id, "title", old_title))
+        if requests:
             try:
-                await gsheet_cog.batch_update({"requests": [
-                    gsheet_cog._sheet_props_request(page_id, "title", old_title)]})
+                await gsheet_cog.batch_update({"requests": requests})
             except Exception:
-                logger.exception("matching repair: could not rename %r to %r", title, old_title)
-                return None, (f"the tab could not be renamed to \"{old_title}\", so it was "
-                              "left as it is; run `!rebuild_matching` again")
+                logger.exception("matching repair: could not set %r aside as %r",
+                                 title, old_title)
+                what = (f"the tab could not be renamed to \"{old_title}\"" if old_title != title
+                        else "its tables could not be renamed")
+                return None, (f"{what}, so it was left as it is; "
+                              "run `!rebuild_matching` again")
+            self._apply_table_renames(renames)
         HuntJsonDb.set_matching_ids(hunt.id, None, None, None)
         hunt.matching_sheet_page_id = None
         hunt.matching_metas_table_id = None
         hunt.matching_feeders_table_id = None
         return (old_title, notes), None
+
+    @staticmethod
+    def _free_matching_table_names(snapshot, page_ids):
+        """[(updateTable request, table, new name)] that rename every Table on
+        `page_ids` carrying a bot Matching Table name to a free one:
+        "MatchingMetasOld", then "MatchingMetasOld2", ... Free means no Table
+        anywhere in the spreadsheet (`snapshot`) has it, since Sheets requires
+        Table names to be unique across the whole spreadsheet and answers a
+        clashing addTable with a 500. The snapshot is left alone; pass the
+        result to _apply_table_renames once the batch has gone through."""
+        taken = {t.get("name") for sh in snapshot for t in (sh.get("tables") or [])}
+        out = []
+        for sh in snapshot:
+            if sh.get("properties", {}).get("sheetId") not in page_ids:
+                continue
+            for t in sh.get("tables") or []:
+                if t.get("name") not in (MATCHING_METAS_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME):
+                    continue
+                base = f"{t['name']}Old"
+                candidate, n = base, 1
+                while candidate in taken:
+                    n += 1
+                    candidate = f"{base}{n}"
+                taken.add(candidate)
+                out.append(({"updateTable": {
+                    "table": {"tableId": t["tableId"], "name": candidate},
+                    "fields": "name"}}, t, candidate))
+        return out
+
+    @staticmethod
+    def _apply_table_renames(renames):
+        """Record renames that Sheets accepted in the snapshot they came from."""
+        for _req, table, name in renames:
+            table["name"] = name
 
     def _newest_old_matching_tab(self, snapshot):
         """(page id, title) of the most recent "Meta Matching (old N)" tab, or None."""
@@ -5476,6 +5521,11 @@ class PuzzleService:
         the next explicit rebuild carries the notes from the newest "(old)"
         tab into the tab it builds. A sentence per repair is appended to
         `repairs`. The background refresh never passes it: it only reports.
+        Table names are unique across the whole spreadsheet, so the set-aside
+        tab's Tables are renamed ("MatchingMetasOld", ...) with the tab; an
+        explicit rebuild also renames any an older run left on an "(old)" tab
+        before it adds the fresh Tables (else Sheets answers the addTable with
+        a 500), and adopts an empty "Meta Matching" tab such a run left behind.
         """
         from bot.core import matching
 
@@ -5530,9 +5580,13 @@ class PuzzleService:
                         problems = {}
             elif repair_missing_tables and needs_create and not any(
                     sh.get("properties", {}).get("title") == self.MATCHING_TITLE
+                    and (select_table(sh.get("tables"), MATCHING_METAS_TABLE_NAME)
+                         or select_table(sh.get("tables"), MATCHING_FEEDERS_TABLE_NAME))
                     for sh in snapshot):
                 # An earlier repair renamed the tab and failed before the new
-                # one existed: carry the notes from the newest "(old)" tab.
+                # one had its Tables (no "Meta Matching" tab, or one with
+                # neither Table, which is adopted below): carry the notes from
+                # the newest "(old)" tab.
                 old = self._newest_old_matching_tab(snapshot)
                 if old is not None:
                     read = await self._cutover_read_old_notes(
@@ -5574,6 +5628,18 @@ class PuzzleService:
                     await gsheet_cog.write_matching_header_rows(page_id)
                     metas_id, feeders_id = adopted
                 else:
+                    if repair_missing_tables:
+                        # A set-aside tab whose Tables still carry the bot's
+                        # names (a repair from before they were renamed with
+                        # the tab) would make the addTables below clash.
+                        renames = self._free_matching_table_names(snapshot, {
+                            sh.get("properties", {}).get("sheetId") for sh in snapshot
+                            if self.OLD_MATCHING_TITLE.match(
+                                sh.get("properties", {}).get("title", ""))})
+                        if renames:
+                            await gsheet_cog.batch_update(
+                                {"requests": [req for req, _t, _name in renames]})
+                            self._apply_table_renames(renames)
                     metas_id, feeders_id = await gsheet_cog.ensure_matching_tab(page_id)
                 hunt.matching_sheet_page_id = page_id
                 hunt.matching_metas_table_id = metas_id

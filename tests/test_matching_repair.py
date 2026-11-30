@@ -12,6 +12,8 @@ import copy
 import re
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
+from googleapiclient.errors import HttpError
+
 from bot.cogs.puzzles import Puzzles
 from bot.cogs.puzzles_gsheet import GoogleSheets
 from bot.core import matching
@@ -92,8 +94,17 @@ def _feeders_table(tid="502", name="MatchingFeeders"):
         "startColumnIndex": 0, "endColumnIndex": 6}}
 
 
+def _internal_error():
+    """What Sheets answers an addTable whose name is taken (seen live 2026-11-30)."""
+    return HttpError(MagicMock(status=500), b'{"error": {"message": "Internal error encountered."}}')
+
+
 class FakeSheets:
-    """Tabs keyed by page id: {"title", "tables", "values"}."""
+    """Tabs keyed by page id: {"title", "tables", "values"}.
+
+    Like Sheets, Table names are unique across the WHOLE spreadsheet, not per
+    tab, and a batch is atomic: a request that fails leaves nothing applied.
+    """
 
     def __init__(self, tabs):
         self.tabs = tabs
@@ -140,12 +151,35 @@ class FakeSheets:
         self.tabs[pid] = {"title": name, "tables": [], "values": []}
         return pid
 
+    def table_names(self):
+        return [t["name"] for tab in self.tabs.values() for t in tab["tables"]]
+
+    def _add_table(self, page_id, table):
+        if table["name"] in self.table_names():
+            raise _internal_error()
+        self.tabs[page_id]["tables"].append(table)
+
     async def ensure_matching_tab(self, page_id, spreadsheet_id=None):
-        self.tabs[page_id]["tables"] = [_metas_table("601"), _feeders_table("602")]
+        # One batch, as the real method sends: both addTables or neither.
+        saved = copy.deepcopy(self.tabs)
+        try:
+            self._add_table(page_id, _metas_table("601"))
+            self._add_table(page_id, _feeders_table("602"))
+        except Exception:
+            self.tabs = saved
+            raise
         self.tabs[page_id]["values"] = copy.deepcopy(NEW_GRID)
         return 601, 602
 
     async def batch_update(self, body, spreadsheet_id=None):
+        saved = copy.deepcopy(self.tabs)
+        try:
+            return self._apply(body)
+        except Exception:
+            self.tabs = saved
+            raise
+
+    def _apply(self, body):
         for req in body["requests"]:
             props = req.get("updateSheetProperties", {}).get("properties", {})
             if "title" in props:
@@ -154,6 +188,8 @@ class FakeSheets:
                 self.tabs[props["sheetId"]]["title"] = props["title"]
             upd = req.get("updateTable")
             if upd:
+                if upd["table"]["name"] in self.table_names():
+                    raise _internal_error()
                 for tab in self.tabs.values():
                     for t in tab["tables"]:
                         if t["tableId"] == upd["table"]["tableId"]:
@@ -234,12 +270,18 @@ def _patched(store):
     return hdb, groups, puzzles
 
 
+def _unclaimed():
+    """No puzzle or additional sheet owns any tab, so a leftover tab is adopted."""
+    return patch("bot.core.puzzle_service.SheetsJsonDb", **{"get_by_page_id.return_value": []})
+
+
 async def _rebuild(fake, store):
     """Run !rebuild_matching against the fake; return the reply."""
     hdb, groups, puzzles = _patched(store)
-    with hdb, groups as g, puzzles as p:
+    with hdb, groups as g, puzzles as p, _unclaimed():
         g.get_all.return_value = []
         p.get_all_from_hunt.return_value = []
+        p.get_by_attr.return_value = None
         cog = make_cog(hunt=store.hunt())
         cog.service = _svc(fake)
         ctx = make_ctx()
@@ -261,6 +303,9 @@ async def test_rebuild_matching_sets_a_damaged_tab_aside_and_builds_a_fresh_one(
     reply = await _rebuild(fake, store)
 
     assert fake.titles() == {42: "Meta Matching (old)", 77: "Meta Matching"}
+    # The set-aside Table gave up its name, so the fresh tab could take it.
+    assert [t["name"] for t in fake.tabs[42]["tables"]] == ["MatchingMetasOld"]
+    assert [t["name"] for t in fake.tabs[77]["tables"]] == ["MatchingMetas", "MatchingFeeders"]
     # Ids cleared first, then the new tab's saved.
     assert store.hdb.set_matching_ids.call_args_list == [
         call(1, None, None, None), call(1, 77, 601, 602)]
@@ -280,6 +325,44 @@ async def test_rebuild_matching_uses_the_next_free_old_title():
     assert "`Meta Matching (old 2)`" in reply
     # Carried from the tab just set aside, not the older one.
     assert fake.notes_written() == EXPECTED_NOTES
+
+
+async def test_the_set_aside_table_takes_the_next_free_old_name():
+    # An earlier repair already holds "MatchingMetasOld".
+    fake = _damaged({50: {"title": "Meta Matching (old)",
+                          "tables": [dict(_metas_table("401"), name="MatchingMetasOld")],
+                          "values": []}})
+    store = _Store()
+    reply = await _rebuild(fake, store)
+    assert [t["name"] for t in fake.tabs[42]["tables"]] == ["MatchingMetasOld2"]
+    assert [t["name"] for t in fake.tabs[50]["tables"]] == ["MatchingMetasOld"]
+    assert store.ids == (77, 601, 602)
+    assert fake.notes_written() == EXPECTED_NOTES
+    assert ":warning:" not in reply
+
+
+async def test_a_rebuild_recovers_an_empty_tab_left_by_a_table_name_clash():
+    # What the test hunt was left with on 2026-11-30: the tab was set aside
+    # with its MatchingMetas Table still named so, the ids were cleared, a
+    # fresh empty "Meta Matching" tab was made, and its addTable then clashed.
+    fake = FakeSheets({
+        42: {"title": "Meta Matching (old)", "tables": [_metas_table("501")],
+             "values": copy.deepcopy(OLD_GRID)},
+        77: {"title": "Meta Matching", "tables": [], "values": []}})
+    fake.next_page_id = 78
+    store = _Store((None, None, None))
+
+    reply = await _rebuild(fake, store)
+
+    # The empty tab is adopted by name: no third tab.
+    assert fake.titles() == {42: "Meta Matching (old)", 77: "Meta Matching"}
+    assert [t["name"] for t in fake.tabs[42]["tables"]] == ["MatchingMetasOld"]
+    assert [t["name"] for t in fake.tabs[77]["tables"]] == ["MatchingMetas", "MatchingFeeders"]
+    assert store.ids == (77, 601, 602)
+    fake.g.ensure_matching_tab.assert_awaited_once_with(77)   # writes rows 1-2 too
+    assert fake.notes_written() == EXPECTED_NOTES
+    assert "`Meta Matching (old)`" in reply and "carried" in reply
+    assert ":warning:" not in reply
 
 
 async def test_a_renamed_table_still_heals_in_place_with_no_cutover():
@@ -316,6 +399,8 @@ async def test_a_retry_after_the_rename_alone_carries_the_notes_into_one_new_tab
     assert first.startswith(":warning:")
     assert fake.titles() == {42: "Meta Matching (old)"}
     assert store.ids == (None, None, None)
+    # The Table gave up its name with the tab rename, so no clash is left behind.
+    assert [t["name"] for t in fake.tabs[42]["tables"]] == ["MatchingMetasOld"]
 
     # The retry finds no Meta Matching tab and an "(old)" one.
     reply = await _rebuild(fake, store)
