@@ -126,3 +126,20 @@ def test_a_bad_stamp_is_rejected(payload):
 def test_text_that_is_not_a_string_is_rejected_not_a_crash(text):
     with pytest.raises(MarkupRejected):
         parse_mark({"kind": "text", "points": [[0.2, 0.3]], "text": text, "size": 0.05})
+
+
+def test_a_huge_integer_is_rejected_not_an_overflow():
+    """A JSON integer of several hundred digits makes float() raise
+    OverflowError, which the routes do not catch (a 500)."""
+    huge = 10 ** 400
+    with pytest.raises(MarkupRejected):
+        parse_mark({"kind": "pen", "points": [[huge, 0.2], [0.3, 0.4]]})
+    with pytest.raises(MarkupRejected):
+        parse_mark({"kind": "stamp", "points": [[0.2, 0.3]], "size": huge, "symbol": "dot"})
+    with pytest.raises(MarkupRejected):
+        parse_style({"colour": "#e03131", "width": huge})
+
+
+def test_a_colour_with_a_trailing_newline_is_rejected():
+    with pytest.raises(MarkupRejected):
+        parse_style({"colour": "#e03131\n", "width": 0.004})

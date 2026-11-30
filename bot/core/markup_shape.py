@@ -37,11 +37,20 @@ MAX_TEXT = 500
 #: frontend/src/lib/canvasMath.ts — the editor clamps to the same bounds.
 MARGIN = 0.25
 
-_COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
+_COLOUR = re.compile(r"#[0-9a-fA-F]{6}")  # used with fullmatch: "$" lets "\n" through
 
 
 class MarkupRejected(Exception):
     """A mark was malformed. The message is safe to show a user."""
+
+
+def _float(value, message):
+    """float(value), refusing a JSON integer too big for a float (several
+    hundred digits raise OverflowError, which would surface as a 500)."""
+    try:
+        return float(value)
+    except OverflowError:
+        raise MarkupRejected(message) from None
 
 
 def _coord(value):
@@ -52,7 +61,7 @@ def _coord(value):
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise MarkupRejected("Coordinates must be numbers.")
-    out = float(value)
+    out = _float(value, f"Coordinates must be between {-MARGIN} and {1 + MARGIN}.")
     if not (-MARGIN <= out <= 1.0 + MARGIN):
         raise MarkupRejected(f"Coordinates must be between {-MARGIN} and {1 + MARGIN}.")
     return out
@@ -61,7 +70,7 @@ def _coord(value):
 def _number(value, name, low, high):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise MarkupRejected(f"{name} must be a number.")
-    out = float(value)
+    out = _float(value, f"{name} is out of range.")
     if not (low <= out <= high):
         raise MarkupRejected(f"{name} is out of range.")
     return out
@@ -122,7 +131,7 @@ def parse_style(payload) -> str:
     if not isinstance(payload, dict):
         raise MarkupRejected("A style must be an object.")
     colour = payload.get("colour")
-    if not isinstance(colour, str) or not _COLOUR.match(colour):
+    if not isinstance(colour, str) or not _COLOUR.fullmatch(colour):
         raise MarkupRejected("Colour must be a hex value like #e03131.")
     return json.dumps({
         "colour": colour.lower(),
