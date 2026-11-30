@@ -278,7 +278,7 @@ def _web_delete_patches(rdb, pdb):
     ]
 
 
-async def _web_delete(reads, members, gid):
+async def _web_delete(reads, members, gid, body=None):
     """DELETE /api/tag_groups/<gid>: *reads* are the successive group reads
     (the route's own, then run_group_locked's re-read under the lock)."""
     import asyncio
@@ -301,7 +301,11 @@ async def _web_delete(reads, members, gid):
     start_patches(patches)
     try:
         resp = await asyncio.wait_for(
-            app.test_client().delete(f"/api/tag_groups/{gid}"), timeout=5)
+            app.test_client().delete(
+                f"/api/tag_groups/{gid}",
+                json=body if body is not None else {
+                    "expected_target_id": (reads[0].target_puzzle_id or None) if reads[0] else None,
+                }), timeout=5)
     finally:
         stop_patches(patches)
     return resp, cog, seen
@@ -338,4 +342,42 @@ async def test_web_delete_round_group_gone_after_the_wait_is_404():
     resp, cog, _seen = await _web_delete([first, None], [], 9200)
     assert resp.status_code == 404
     assert (await resp.get_json())["error"] == "round_not_found"
+    cog.service.delete_round.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shown, current", [(9201, 9203), (9201, 0), (None, 9203)],
+                         ids=["swapped", "dropped", "promoted"])
+async def test_web_delete_round_refuses_when_the_target_differs_from_the_modal(shown, current):
+    """G3 web gap: the target changed between the modal opening and the request,
+    so the route's own read already sees the new target. Comparing against that
+    read would pass; the modal's expected_target_id is what was confirmed."""
+    now = make_round(id=9200, target_puzzle_id=current)
+    members = [make_puzzle(id=9201, tags=[9200]), make_puzzle(id=9203, tags=[9200])]
+    resp, cog, _seen = await _web_delete(
+        [now, now], members, 9200, body={"expected_target_id": shown})
+    assert resp.status_code == 409
+    assert (await resp.get_json())["error"] == "target_changed"
+    cog.service.delete_round.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_web_delete_round_matching_expected_target_deletes():
+    now = make_round(id=9200, target_puzzle_id=9201)
+    members = [make_puzzle(id=9201, tags=[9200])]
+    resp, cog, _seen = await _web_delete(
+        [now, now], members, 9200, body={"expected_target_id": 9201})
+    assert resp.status_code == 200
+    cog.service.delete_round.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [{}, {"keep_puzzles": True}, {"expected_target_id": "9201"},
+                                  {"expected_target_id": True}, {"expected_target_id": 1.5}],
+                         ids=["empty", "missing", "string", "bool", "float"])
+async def test_web_delete_round_requires_an_integer_expected_target_id(body):
+    now = make_round(id=9200, target_puzzle_id=9201)
+    resp, cog, _seen = await _web_delete([now, now], [], 9200, body=body)
+    assert resp.status_code == 400
+    assert (await resp.get_json())["error"] == "invalid_expected_target_id"
     cog.service.delete_round.assert_not_awaited()

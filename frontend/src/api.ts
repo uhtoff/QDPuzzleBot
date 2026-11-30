@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { onAuthLost } from "./queryClient";
-import type { CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkKind, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
+import type { BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkKind, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
 import type { SiteInfo } from "./lib/siteInfo";
 import { cutShortPrompt } from "./lib/answers";
 
@@ -899,14 +899,26 @@ export interface DeleteRoundResult {
   failed_channels?: string[];
 }
 
+/** The delete-group body. `expected_target_id` is the target the dialog
+ *  showed (the board's 0 means none, sent as null); the server refuses with
+ *  409 target_changed if the group's target is different by then. */
+export function deleteRoundBody(group: { target_puzzle_id: number | null }, keepPuzzles: boolean) {
+  return { keep_puzzles: keepPuzzles, expected_target_id: group.target_puzzle_id || null };
+}
+
 export function useDeleteRound(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ roundId, keepPuzzles }: { roundId: number; keepPuzzles: boolean }) =>
-      apiSend<DeleteRoundResult>(`/api/tag_groups/${roundId}`, "DELETE", {
-        keep_puzzles: keepPuzzles,
-      }),
+    mutationFn: ({ group, keepPuzzles }: { group: BoardGroup; keepPuzzles: boolean }) =>
+      apiSend<DeleteRoundResult>(`/api/tag_groups/${group.tag_group_id}`, "DELETE",
+        deleteRoundBody(group, keepPuzzles)),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+    // A changed target: reload so the dialog shows what a retry would delete.
+    onError: (err) => {
+      if (err instanceof ApiError && err.slug === "target_changed") {
+        void qc.invalidateQueries({ queryKey: ["hunt", uid] });
+      }
+    },
   });
 }
 

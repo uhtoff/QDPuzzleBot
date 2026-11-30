@@ -2119,7 +2119,10 @@ async def delete_tag_group(tag_group_id):
     record are always deleted. Per-puzzle/channel failures are isolated.
     Returns failed_channels (names whose Discord channel could not be
     deleted or relocated) alongside ok:true so the caller can surface what
-    remains. Organiser-gated, audited, board pushed."""
+    remains. Body `expected_target_id` (required, int or null) is the target
+    the dialog showed; if the group's target differs under the lock the reply
+    is 409 target_changed and nothing is deleted. Organiser-gated, audited,
+    board pushed."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_for_tag_group(tag_group_id), tier="organiser")
     if err:
@@ -2134,8 +2137,17 @@ async def delete_tag_group(tag_group_id):
 
     body = await request.get_json(silent=True) or {}
     keep_puzzles = bool(body.get("keep_puzzles", True))
+    # The target the delete dialog showed (null: none), required like
+    # make-target's: a target that changed after the dialog opened is already
+    # in the read above, so comparing against that read would let it through.
+    if "expected_target_id" not in body:
+        return jsonify({"error": "invalid_expected_target_id"}), 400
+    expected_target_id = body.get("expected_target_id")
+    if expected_target_id is not None and (
+            not isinstance(expected_target_id, int) or isinstance(expected_target_id, bool)):
+        return jsonify({"error": "invalid_expected_target_id"}), 400
 
-    confirmed_target = tag_group.target_puzzle_id or 0
+    confirmed_target = expected_target_id or 0
 
     async def _delete(fresh):
         # Under the group's locks (members + target + group_lock), on the group

@@ -1187,7 +1187,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     if (!deleteGroupTarget) return;
     const name = deleteGroupTarget.name;
     deleteRoundMut.mutate(
-      { roundId: deleteGroupTarget.tag_group_id, keepPuzzles: !deleteAllPuzzles },
+      { group: deleteGroupTarget, keepPuzzles: !deleteAllPuzzles },
       {
         onSuccess: (data) => {
           if (data.failed_channels?.length) {

@@ -46,7 +46,7 @@ def web():
 
 @pytest.mark.asyncio
 async def test_delete_round_defaults_to_keep_puzzles(web):
-    resp = await web.client.delete("/api/tag_groups/5")
+    resp = await web.client.delete("/api/tag_groups/5", json={"expected_target_id": None})
     assert resp.status_code == 200
     web.cog.service.delete_round.assert_awaited_once()
     assert web.cog.service.delete_round.await_args.kwargs["keep_puzzles"] is True
@@ -54,7 +54,7 @@ async def test_delete_round_defaults_to_keep_puzzles(web):
 
 @pytest.mark.asyncio
 async def test_delete_round_explicit_all_puzzles(web):
-    resp = await web.client.delete("/api/tag_groups/5", json={"keep_puzzles": False})
+    resp = await web.client.delete("/api/tag_groups/5", json={"keep_puzzles": False, "expected_target_id": None})
     assert resp.status_code == 200
     assert web.cog.service.delete_round.await_args.kwargs["keep_puzzles"] is False
 
@@ -69,7 +69,7 @@ async def test_delete_round_web_locks_member_puzzles(web):
     with patch("bot.core.locks.puzzles_lock") as lock_mock:
         lock_mock.return_value.__aenter__ = AsyncMock(return_value=None)
         lock_mock.return_value.__aexit__ = AsyncMock(return_value=None)
-        resp = await web.client.delete("/api/tag_groups/5")
+        resp = await web.client.delete("/api/tag_groups/5", json={"expected_target_id": None})
     assert resp.status_code == 200
     lock_mock.assert_called_once_with({1, 2})
 
@@ -81,6 +81,6 @@ async def test_delete_round_web_refuses_when_the_organiser_gate_denies(web):
     route can delete every member puzzle, tab and channel."""
     with patch("bot.web.actions.require_organiser",
                AsyncMock(return_value=({"error": "insufficient_role"}, 403))):
-        resp = await web.client.delete("/api/tag_groups/5", json={"keep_puzzles": False})
+        resp = await web.client.delete("/api/tag_groups/5", json={"keep_puzzles": False, "expected_target_id": None})
     assert resp.status_code == 403
     web.cog.service.delete_round.assert_not_awaited()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { friendlyError } from "./api";
+import { deleteRoundBody, friendlyError } from "./api";
 
 describe("friendlyError sheet-mode slugs", () => {
   it("explains each sheet-mode refusal in plain English", () => {
@@ -75,5 +75,15 @@ describe("friendlyError make-target slugs", () => {
   it("explains a target that changed while the user was choosing", () => {
     expect(friendlyError({ error: "target_changed" }, 409)).toBe(
       "This group's target changed while you were choosing — nothing was changed. Refresh and try again.");
+  });
+});
+
+describe("deleteRoundBody", () => {
+  it("sends the target the dialog showed, and null for none", () => {
+    expect(deleteRoundBody({ target_puzzle_id: 42 }, true)).toEqual(
+      { keep_puzzles: true, expected_target_id: 42 });
+    expect(deleteRoundBody({ target_puzzle_id: 0 }, false)).toEqual(
+      { keep_puzzles: false, expected_target_id: null });
+    expect(deleteRoundBody({ target_puzzle_id: null }, true).expected_target_id).toBeNull();
   });
 });

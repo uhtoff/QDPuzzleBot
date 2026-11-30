@@ -313,7 +313,7 @@ export const BoardGroup = memo(function BoardGroup({
 
   function runDeleteRound() {
     deleteRoundMut.mutate(
-      { roundId: group.tag_group_id, keepPuzzles: !deleteAllPuzzles },
+      { group, keepPuzzles: !deleteAllPuzzles },
       {
         onSuccess: (data) => {
           if (data.failed_channels && data.failed_channels.length > 0) {
