@@ -6,6 +6,7 @@ import { attachmentView } from "./lib/attachments.js";
 import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
+import { filterPuzzles, needsConfirm, pageMatchPath, pickerView } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 
 const KIND_COMMAND = 3;
@@ -249,7 +250,7 @@ async function setState({ state, puzzle, channelNames: names }) {
   messages = [];
   log.replaceChildren();
   if (state === "loading") showNotice("Loading\u2026");
-  else if (state === "not_puzzle") showNotice("Not a puzzle sheet.");
+  else if (state === "not_puzzle") showNotice("This page isn't linked to a puzzle. Press the toolbar button to link it.");
   else if (state === "no_channel") showNotice("This puzzle has no Discord channel.");
   else if (state === "error") {
     const origin = await getOrigin();
@@ -460,6 +461,125 @@ setInterval(() => {
   if (listOpen && !unreadBox.hidden) renderUnread(false);
 }, 60000);
 
+// ---- link picker ("This is the page for...") ----
+// The background sends {type: "link", kind, tabId, windowId, url, title, linkUrl, hintUid}.
+const pickerBox = document.getElementById("picker");
+const relinkBar = document.getElementById("relink");
+let linkReq = null; // the request being worked on
+let pickerSeq = 0;
+
+function closePicker() {
+  pickerSeq++;
+  pickerBox.hidden = true;
+  pickerBox.replaceChildren();
+  document.body.classList.remove("picking");
+}
+
+function pickerHeader(title) {
+  const head = el("div", "p-head");
+  head.append(title, button("p-close", "×", closePicker, "Close"));
+  return head;
+}
+
+function pickerMessage(text, href) {
+  pickerBox.replaceChildren(pickerHeader(el("span", "p-title", "Link this page")));
+  const m = el("div", "p-msg");
+  if (href) m.append(newTabLink(href, text));
+  else m.textContent = text;
+  pickerBox.append(m);
+}
+
+async function loadPicker(huntUid) {
+  const req = linkReq;
+  const seq = ++pickerSeq;
+  relinkBar.hidden = true;
+  pickerBox.hidden = false;
+  document.body.classList.add("picking");
+  pickerMessage("Loading\u2026");
+  const res = await apiGet(pageMatchPath({ url: req.linkUrl ?? req.url, title: req.title, huntUid, hintUid: req.hintUid }));
+  if (seq !== pickerSeq) return;
+  if (res.authRequired) return pickerMessage("Log in to the dashboard", await getOrigin());
+  if (res.error && res.error !== "bad_url") return pickerMessage("Could not load the hunt's puzzles (" + res.error + ")");
+  const view = pickerView(res);
+  if (view.mode === "notice") pickerMessage(view.text);
+  else if (view.mode === "choose_hunt") renderChooser(view.candidates, huntUid);
+  else renderPuzzleList(view, huntUid);
+}
+
+function renderChooser(candidates, current) {
+  pickerBox.replaceChildren(pickerHeader(el("span", "p-title", "Which hunt is this page for?")));
+  if (!candidates.length) {
+    pickerBox.append(el("div", "p-msg", "No active hunts."));
+    return;
+  }
+  const ul = el("ul", "p-list");
+  for (const h of candidates) {
+    const li = el("li");
+    const row = button("p-row", null, () => loadPicker(h.uid));
+    row.append(el("span", "p-name", h.name));
+    li.append(row);
+    ul.append(li);
+  }
+  pickerBox.append(ul);
+}
+
+function renderPuzzleList(view) {
+  const title = el("span", "p-title", "This is the page for\u2026");
+  const hunt = el("span", "p-hunt", view.hunt.name + " ");
+  hunt.append(button("p-link", "Change", () => renderChooser(view.candidates, view.hunt.uid)));
+  title.append(hunt);
+  const filter = el("input", "p-filter");
+  filter.type = "search";
+  filter.placeholder = "Filter puzzles";
+  filter.setAttribute("aria-label", "Filter puzzles");
+  const ul = el("ul", "p-list");
+  const draw = () => {
+    ul.replaceChildren();
+    for (const p of filterPuzzles(view.puzzles, filter.value)) {
+      const li = el("li");
+      const row = button("p-row", null, () => pickPuzzle(p));
+      row.append(el("span", "p-name", p.name));
+      if (p.solved) row.append(el("span", "p-solved", "\u2713"));
+      if (!p.url_is_guess) row.append(el("span", "p-set", "set"));
+      li.append(row);
+      ul.append(li);
+    }
+  };
+  filter.addEventListener("input", draw);
+  draw();
+  pickerBox.replaceChildren(pickerHeader(title), filter, ul);
+  filter.focus();
+}
+
+async function pickPuzzle(p) {
+  const req = linkReq;
+  if (needsConfirm(p) && !window.confirm(`Puzzle ${p.name} already links to ${p.url}. Replace it?`)) return;
+  const seq = ++pickerSeq;
+  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", { url: req.linkUrl ?? req.url });
+  if (seq !== pickerSeq) return;
+  if (res.authRequired) return pickerMessage("Log in to the dashboard", await getOrigin());
+  if (res.error) return pickerMessage("Could not link the page (" + res.error + ")");
+  closePicker();
+  post({ type: "linked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null, openUrl: req.linkUrl ?? null });
+  if (!p.sheet_url) showNotice("Linked");
+}
+
+function onLink(msg) {
+  linkReq = msg;
+  closePicker();
+  if (msg.kind === "relink") {
+    relinkBar.replaceChildren(button(null, "Link this page to a different puzzle", () => loadPicker(null)));
+    relinkBar.hidden = false;
+  } else {
+    relinkBar.hidden = true;
+    loadPicker(null);
+  }
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !pickerBox.hidden) closePicker();
+});
+
 function connectPort() {
   port = chrome.runtime.connect({ name: "panel" });
   port.onMessage.addListener((msg) => {
@@ -467,6 +587,8 @@ function connectPort() {
       peeking = msg.peek && msg.puzzle ? { huntUid: msg.puzzle.hunt_uid, channelId: msg.puzzle.channel_id } : null;
       renderPeek(msg.peek ?? null);
       setState(msg);
+    } else if (msg.type === "link") {
+      onLink(msg);
     } else if (msg.type === "unread") {
       onUnread(msg);
     } else if (msg.type === "reset") {
