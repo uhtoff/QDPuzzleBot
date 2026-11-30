@@ -33,7 +33,7 @@ from bot.utils.components import (
 from bot.core.pin_images import images_field_value, pin_images_for
 from bot.core.constants import (DEFAULT_HEADER_STYLE, HEADER_FULL, HEADER_STYLES,
                                 HEADER_STYLE_LABELS, ADMIN_ROLES, ORGANISER_ROLES, ORGANISER_ROLE_NAMES, STATUSES, PRIORITIES, format_status, format_priority)
-from bot.core import hub_channel, role_gate, template_link
+from bot.core import hub_channel, role_gate, template_link, usage
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_store import MediaRejected
 from bot.core.media_tiling import schedule_tiling
@@ -509,6 +509,8 @@ class Puzzles(commands.Cog):
                         tag_group = self._tag_group_for_channel(ctx.channel)
                     hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         print (f"Channel type: {channel_type}")
+        # Attribute the rest of this command's DB/Google/Discord work to its hunt.
+        usage.set_current(guild=guild, hunt=hunt)
         gsheet_cog = self.bot.get_cog("GoogleSheets")
         if gsheet_cog is not None:
             gsheet_cog.set_notify_channel(ctx.channel)
@@ -6295,6 +6297,8 @@ class Puzzles(commands.Cog):
     @tasks.loop(hours=2)
     async def reminder_loop(self, channel):
         reminders = self.REMINDERS
+        # Per-iteration context: the loop task's labels must not leak between runs.
+        usage.set_current(guild=getattr(channel, "guild", None))
         if self.reminder_index % 2 == 0:
             await channel.send("@everyone You can get some help on how to use PuzzleBot by referring to [Brillig's guide](https://docs.google.com/document/d/1hY-T2nMwHJLHiR-szsmG2F1ZWGIe88jyQpzKiXE1xLY/edit?usp=sharing) or with the `!help` command.  "
                                "The most useful commands are `!p <puzzle_name>` to make a new puzzle, "

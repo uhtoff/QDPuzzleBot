@@ -64,7 +64,7 @@ def test_puzzle_activity_slots_against_the_real_schema():
         ]
 
         # only the live files hunt -- not the archived files hunt, not the tabs hunt
-        mine = {(h, f) for h, f in SheetActivityDb.files_hunt_folders() if h in hunts}
+        mine = {(h, f) for h, f, *_ in SheetActivityDb.files_hunt_folders() if h in hunts}
         assert mine == {(h1, "FOLD052")}
 
         _exec("DELETE FROM puzzles WHERE id = %s", (p1,))

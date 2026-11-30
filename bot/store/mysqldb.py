@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Iterable, List, Optional
 if TYPE_CHECKING:
     from . import MySQLReconnector
 
+from bot.core import metrics, usage
 from bot.core.activity_slots import slot_start
 from bot.core.constants import HEADER_STYLES
 from .answer_data import AnswerData
@@ -29,6 +30,12 @@ logger = logging.getLogger(__name__)
 
 #: MariaDB/MySQL ER_DUP_ENTRY -- a UNIQUE index rejected the write.
 DUPLICATE_ENTRY_ERRNO = 1062
+
+
+
+def _count_activity(kind: str) -> None:
+    guild, hunt = usage.current_labels()
+    metrics.ACTIVITY_EVENTS.labels(guild=guild, hunt=hunt, kind=kind).inc()
 
 
 class _MySQLBaseDb:
@@ -1347,20 +1354,27 @@ class MySQLPuzzleActivityDb(_MySQLBaseDb):
 
     def add_chat(self, channel_id, at):
         """Count one human message in ``channel_id``'s puzzle, in ``at``'s slot."""
+        _count_activity("chat")
         self._bump("channel_id", channel_id, at, "chat_count = chat_count + 1")
 
     def mark_sheet_edited(self, google_sheet_id, at):
         """Mark ``at``'s slot edited for the puzzle whose own spreadsheet this is."""
         if not google_sheet_id:
             return
+        _count_activity("sheet_edit")
         self._bump("google_sheet_id", google_sheet_id, at, "sheet_edited = 1")
 
     def files_hunt_folders(self):
-        """(hunt_id, drive_folder_id) for every live files-mode hunt."""
+        """(hunt_id, drive_folder_id, guild_snowflake, hunt_uid) for every live
+        files-mode hunt. The last two ride along for metric attribution (one query)."""
         rows = self._fetch_all(
-            "SELECT id, drive_folder_id FROM hunts "
-            "WHERE sheet_mode = 'files' AND archived = 0 AND drive_folder_id <> ''")
-        return [(r["id"], r["drive_folder_id"]) for r in rows]
+            "SELECT hunts.id, hunts.drive_folder_id, hunts.uid, "
+            "guilds.guild_id AS guild_snowflake FROM hunts "
+            "LEFT JOIN guilds ON hunts.guild_id = guilds.id "
+            "WHERE hunts.sheet_mode = 'files' AND hunts.archived = 0 "
+            "AND hunts.drive_folder_id <> ''")
+        return [(r["id"], r["drive_folder_id"], r["guild_snowflake"],
+                 r["uid"] or f"id:{r['id']}") for r in rows]
 
 _UNSET: Any = object()  # sentinel: "argument not provided" (distinct from None)
 

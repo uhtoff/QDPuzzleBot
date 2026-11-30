@@ -12,6 +12,7 @@ import discord
 from discord.ext import commands
 
 from bot import utils
+from bot.core import usage
 from bot.utils import config
 
 __version__ = "0.1.0"
@@ -38,6 +39,13 @@ class PuzzleBot(commands.AutoShardedBot):
 
 bot = PuzzleBot(command_prefix=get_prefix, intents=discord.Intents.all(), case_insensitive=True)
 bot.version = __version__
+
+
+@bot.before_invoke
+async def _label_command_guild(ctx):
+    """Attribute every command to its guild (cogs refine with the hunt)."""
+    if ctx.guild is not None:
+        usage.set_guild(ctx.guild)
 
 @bot.event
 async def on_message(message):
