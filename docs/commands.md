@@ -8,7 +8,7 @@ disagree, **the code is the source of truth** — fix both.
 - **Prefix:** `!` (configurable via `config.json` → `prefix`). `!help` lists everything;
   `!help <command>` shows usage and examples for one command.
 - **Definitions:** commands live in two cogs —
-  - `bot/cogs/puzzles.py` — hunts, rounds, puzzles, solving, grouping, archiving.
+  - `bot/cogs/puzzles.py` — hunts, groups, puzzles, solving, grouping, archiving.
   - `bot/cogs/utility.py` — bot info/utility.
 - **Hybrid commands** (marked *slash* below) also work as Discord slash commands.
 - **Permissions** — a guild either *pins* each tier to specific role **ids**
@@ -40,8 +40,8 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | | Annotate | `!note` · `!erase_note` · `!clue` · `!clues` · `!link` · `!status` · `!priority` · `!type` |
 | | Voice | `!voice` (`!vc`) |
 | | Read | `!info` · `!list_puzzles` (`!list`) · `!list_minis` · `!list_additional_sheets` · `!canvas` · `!info_bot` · `!invite` · `!starttime` · `!uptime` |
-| **Organisers/admins** | Create groups | `!round` (`!r`, `!mp`, `!metapuzzle`, `!capstone`, `!cs`, `!runaround`, `!ra`, `!group`, `!g`) |
-| | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_round` · `!delete_mini` · `!remove_minimeta` · `!remove_sheet` |
+| **Organisers/admins** | Create groups | `!new_group` (`!r`, `!mp`, `!metapuzzle`, `!capstone`, `!cs`, `!runaround`, `!ra`, `!group`, `!g`) |
+| | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_group` · `!delete_mini` · `!remove_minimeta` · `!remove_sheet` |
 | | Restructure | `!convert_to_meta` · `!convert_to_capstone` · `!convert_to_runaround` · `!convert_to_metapuzzle` · `!convert_to_group` · `!convert_to_puzzle` · `!make_target` · `!sync` |
 | | Category layout | `!extract_target_to_category` · `!consolidate_to` · `!backfill_glyphs` · `!absorb_category` · `!move_to_top` · `!move_to_bottom` · `!move_to_solved` · `!tidy_category` |
 | | Maintenance | `!reconcile` · `!rebuild` · `!rebuild_matching` · `!list_tags` · `!media_stats` · `!media_sweep` · `!start_reminders` · `!stop_reminders` |
@@ -49,7 +49,7 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | | Settings | `!set_login` · `!set_start` · `!set_end` · `!update_settings` · `!show_settings` · `!show_puzzle_settings` |
 | | Voice | `!voice_cleanup` · `!voice_per_puzzle` |
 | | Roles | `!set_admin_roles` · `!set_organiser_roles` · `!show_auth_roles` |
-| | Archive | `!archive_hunt` · `!archive_hunt_to_hub` · `!archive_multi_team` · `!archive_round` · `!archive_category` · `!archive_channel` · `!archive_solved_manually` |
+| | Archive | `!archive_hunt` · `!archive_hunt_to_hub` · `!archive_multi_team` · `!archive_group` · `!archive_category` · `!archive_channel` · `!archive_solved_manually` |
 | | Other | `!debug_puzzle_channel` |
 
 Two things the table can't show:
@@ -76,24 +76,24 @@ Two things the table can't show:
 | `!set_template_link` *(slash)* | | `[link]` | bot channel | admins | Store the hub's team-server template link (accepted forms: `https://discord.new/<code>`, `discord.new/<code>`, `https://discord.com/template/<code>`; stored as the canonical `https://discord.new/<code>`). With no argument it clears the link. Also editable on the dashboard's Server settings. Guild-only. |
 | `!show_template_link` *(slash)* | | — | any channel | admins | Post the stored template link, plus a browser fallback (`https://discord.com/template/<code>`) for when the desktop app ignores `discord.new` links, in the hub's admin channel (the hub's `discord_bot_channel`) and nowhere else. Refuses if `@everyone` can see that channel. The reply never contains the link. Guild-only. |
 | `!use_solved_sheet` *(slash)* | `!set_to_archive` | — | Hunt channel | admins/mods | Use a separate "solved puzzles sheet": solved feeders move there, metas stay on the main sheet. Refused on a files-mode hunt, which has no solved spreadsheet. |
-| `!sheet_mode` | | `[tabs\|files]` | Hunt channel | admins/mods | Show the hunt's sheet mode, or switch it. Switching works only while the hunt has no puzzles or groups (rounds, metas); the dashboard's Admin settings has the same switch. |
+| `!sheet_mode` | | `[tabs\|files]` | Hunt channel | admins/mods | Show the hunt's sheet mode, or switch it. Switching works only while the hunt has no puzzles or groups (of any type); the dashboard's Admin settings has the same switch. |
 | `!set_login` | | `username:password` | hunt channel | admins/mods | Store the hunt login shown on hunt info. |
 | `!set_start` | | `timestamp` (UNIX seconds) | hunt channel | admins/mods | Set the hunt start time. |
 | `!set_end` | | `timestamp` (UNIX seconds) or `none` | hunt channel | admins/mods | Set the hunt end time; `none` = no end date (the default). |
 | `!set_hunt_role` | | `hunt-name, role-name` | bot channel | admins/mods | Gate an existing OPEN hunt behind a team role (applies to web + Discord); confirms if the role already exists. |
 | `!delete_hunt` | | — | Hunt channel | admins/mods | Permanently delete the whole hunt (confirms). Not recoverable. |
 
-## Rounds & groups
+## Groups
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!round` | `!r` | `name` | Hunt channel | organisers/admins | Create a round (also makes a `name - meta` meta puzzle). |
+| `!new_group` | `!group`, `!g` | `name` | Hunt channel | organisers/admins | Create a group (no meta puzzle). |
+| `!r` | | `name` | Hunt channel | organisers/admins | Create a group with a meta puzzle named `name - meta`. |
 | `!metapuzzle` | `!mp` | `name` | Hunt channel | organisers/admins | Create a metapuzzle. |
 | `!capstone` | `!cs` | `name` | Hunt channel | organisers/admins | Create a capstone. |
 | `!runaround` | `!ra` | `name` | Hunt channel | organisers/admins | Create a runaround. |
-| `!group` | `!g` | `name` | Hunt channel | organisers/admins | Create a group (no meta puzzle). |
-| `!rename_group` *(slash)* | `!rename_round`, `!rename_metapuzzle` | `new name` | group's target-puzzle or regular group channel | organisers/admins | Rename the group and its Discord category/channel. Does not rename the target puzzle. |
-| `!delete_round` | `!delete_metapuzzle`, `!delete_group` | `[keep\|all]` | group's main channel | organisers/admins | Delete a round/group. `keep`: deletes only its own meta (channel, chat history, sheet) and general chat; its other puzzles are kept and moved to another round they're in, else the hunt's general category. `all`: deletes its puzzles, channels and sheets too (shared feeders and other rounds' metas are kept and moved). With neither, asks with buttons (Keep the puzzles / Delete everything / Cancel). `all` confirms again; typed `keep` confirms once. |
+| `!rename_group` *(slash)* | `!rename_metapuzzle` | `new name` | group's target-puzzle or regular group channel | organisers/admins | Rename the group and its Discord category/channel. Does not rename the target puzzle. |
+| `!delete_group` | `!delete_metapuzzle` | `[keep\|all]` | group's main channel | organisers/admins | Delete a group. `keep`: deletes only its own meta (channel, chat history, sheet) and general chat; its other puzzles are kept and moved to another group they're in, else the hunt's general category. `all`: deletes its puzzles, channels and sheets too (shared feeders and other groups' metas are kept and moved). With neither, asks with buttons (Keep the puzzles / Delete everything / Cancel). `all` confirms again; typed `keep` confirms once. |
 | `!extract_target_to_category` *(slash)* | | — | meta's target-puzzle channel | organisers/admins | Give this meta its own Discord category, moving its target puzzle and the puzzles that feed **only** it into a fresh category. Shared feeders and nested metas stay put. Useful when a meta promoted in place has outgrown the category it was sharing. Dashboard: **Extract to own category…** in the meta's `⋮` menu in Arrange. |
 | `!consolidate_to` *(slash)* | | `destination-code` | meta's target-puzzle channel | organisers/admins | Fold this meta back into `<destination>`'s category and delete this meta's own category (frees a category slot). Confirms first if the destination would overflow. Inverse of `!extract_target_to_category`. Dashboard: **Fold into another category…** in the meta's `⋮` menu in Arrange. |
 
@@ -103,7 +103,7 @@ Two things the table can't show:
 > most one meta per puzzle, and only when doing so frees more than one channel. Toggle/tune
 > via `AUTO_EXTRACT_ON_OVERFLOW` and `EXTRACT_MIN_VALUE` in `bot/core/category_layout.py`.
 
-> `!round`/`!r`, `!mp`, `!cs`, `!ra`, `!group`/`!g` are all aliases of one command;
+> `!new_group`, `!r`, `!mp`, `!cs`, `!ra`, `!group`/`!g` are all aliases of one command;
 > the alias you type selects the type created.
 
 ## Converting a puzzle's role
@@ -118,7 +118,7 @@ through the same service.)
 | `!convert_to_meta` | | Turn a feeder into a metapuzzle others can be tagged to. |
 | `!convert_to_capstone` | | Convert a meta into a capstone. |
 | `!convert_to_runaround` | | Convert a meta into a runaround. |
-| `!convert_to_group` | | Convert a meta into a group (category without a meta puzzle). Deletes the meta's sheet and record (its channel becomes the group's chat) only when it is the meta the bot made with the round — named like the round, in the round's own category, with no separate chat — and asks to confirm first; any other meta (one made with `!convert_to_meta`, or adopted with `!make_target`) stays as an ordinary puzzle with its sheet. |
+| `!convert_to_group` | | Convert a meta into a group (category without a meta puzzle). Deletes the meta's sheet and record (its channel becomes the group's chat) only when it is the meta the bot made with the group — named like the group, in the group's own category, with no separate chat — and asks to confirm first; any other meta (one made with `!convert_to_meta`, or adopted with `!make_target`) stays as an ordinary puzzle with its sheet. |
 | `!convert_to_metapuzzle` | | Convert a capstone/runaround/group back into a plain metapuzzle (feeders revert to the `feeds` edge). |
 | `!convert_to_puzzle` | `!convert_to_feeder` | Convert a meta back into an ordinary feeder. |
 | `!make_target [meta\|capstone\|runaround] [group_code]` | | Make this puzzle the target of a group it's tagged to: a plain group becomes a meta (or the type given); a group with a target swaps it out, asking what happens to the old target: **keep** it in the group as an ordinary puzzle, **remove** it from the group, or **delete** it (its channel and chat history, its sheet and its record; asks you to confirm, and can't be undone). The other puzzles keep their tags on a swap; they are reset to the type's default (feeds for a meta or runaround, informs for a capstone) only when you also change the type, or when a plain group gets its first target. Give the group's code if the puzzle is in several. The new target's channel moves into the group's category if it was elsewhere; a removed old target's channel moves out (to another group it's tagged to, else the hunt's general category). Also runs in a group's chat channel: a plain group becomes a meta (or the type given), as `!convert_to_metapuzzle` does there. In the target's own channel or the group's general channel, a different type word retypes the group (`!make_target capstone`). Dashboard: **Make this the meta** in a card's `⋮` menu. |
@@ -132,14 +132,14 @@ type change does.
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!puzzle` | `!p` | `name` | hunt/round | anyone | Create a puzzle channel and sheet. If a channel with that name already exists in the category, asks Accept/Cancel and on Accept names the channel `name-1` (next free number). |
+| `!puzzle` | `!p` | `name` | hunt/group | anyone | Create a puzzle channel and sheet. If a channel with that name already exists in the category, asks Accept/Cancel and on Accept names the channel `name-1` (next free number). |
 | `!rename_puzzle` *(slash)* | `!rename_meta` | `new name` | puzzle channel | organisers/admins | Rename the puzzle, its channel and sheet tab. Same Accept/Cancel and `-1` channel name as `!puzzle` if the new channel name is taken. |
 | `!link` *(slash)* | | `url` | puzzle channel | anyone | Set/update the puzzle's hunt URL. |
 | `!status` *(slash)* | | `value` | puzzle channel | anyone | Set status: Unstarted, In Progress, Stuck, Needs Extraction, Needs Submission, Solved, Backsolved. Stored lowercase; the case you type does not matter. |
 | `!type` *(slash)* | | `puzzle_type` | puzzle channel | anyone | Set a freeform type label (e.g. crossword); the slash form autocompletes from types already used in the hunt. |
 | `!priority` *(slash)* | | `value` | puzzle channel | anyone | Set priority: low, medium, high, very high. |
 | `!info` | | — | any hunt channel | anyone | Re-post/refresh the channel's pinned info message. |
-| `!list_puzzles` *(slash)* | `!list` | — | puzzle/round channel | anyone | List puzzles in the current round with status/solution. |
+| `!list_puzzles` *(slash)* | `!list` | — | puzzle/group channel | anyone | List puzzles in the current group with status/solution. |
 | `!delete_puzzle` | | — | puzzle channel | organisers/admins | Delete the puzzle, its channel and sheet (confirms). |
 
 ## Voice
@@ -159,7 +159,7 @@ A voice category copies the hunt category's permissions at the moment it is crea
 hunt role overwrite on the hunt category before turning on voice. Automatic per-puzzle voice
 channels stop when the server is within 25 channels of Discord's 500-channel limit (`!voice`
 still works). Archiving or deleting a hunt removes its voice channels and voice categories;
-deleting a puzzle or a round removes the deleted puzzles' voice channels at once.
+deleting a puzzle or a group removes the deleted puzzles' voice channels at once.
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
@@ -201,16 +201,16 @@ write `!remove_from "Act 2"`. The slash forms take their group and answer fields
 
 | Command | Aliases | Arguments | Edge | Does |
 |---|---|---|---|---|
-| `!feeds` *(slash)* | `!add_to_meta`, `!add_to_round` | `meta_code [answer]` | feeds | Tag as a feeder (don't move); all the puzzle's answers are placed on the group. With an answer (its text or number), place only that answer there, adding the tag if missing. |
-| `!feeds_only` *(slash)* | `!move_to_meta`, `!move_to_round` | `meta_code [answer]` | feeds | Assign as feeder, clear other feeders, move channel; all answers end up on this group only. With an answer, only that answer moves to the group: the channel stays and no tags are removed. |
+| `!feeds` *(slash)* | `!add_to_meta` | `meta_code [answer]` | feeds | Tag as a feeder (don't move); all the puzzle's answers are placed on the group. With an answer (its text or number), place only that answer there, adding the tag if missing. |
+| `!feeds_only` *(slash)* | `!move_to_meta` | `meta_code [answer]` | feeds | Assign as feeder, clear other feeders, move channel; all answers end up on this group only. With an answer, only that answer moves to the group: the channel stays and no tags are removed. |
 | `!informs` *(slash)* | | `meta_code` | informs | Tag as informing the group (capstone). |
 | `!informs_only` *(slash)* | | `meta_code` | informs | Assign as informer, clear other informer tags. |
 | `!groups_with` *(slash)* | | `meta_code` | none | Add to a group without contributing to its meta. |
 | `!groups_only_with` *(slash)* | | `meta_code` | none | Assign with a `none` edge, clear other `none` tags. |
-| `!remove_from` *(slash)* | `!remove_from_meta`, `!remove_from_round` | `meta_code [answer]` | — | Remove the puzzle from a group (its answers' placements there go too). With an answer, only that answer leaves the group; the tag stays, unless the puzzle is complete with every answer placed elsewhere or marked feeds-nothing. |
+| `!remove_from` *(slash)* | `!remove_from_meta` | `meta_code [answer]` | — | Remove the puzzle from a group (its answers' placements there go too). With an answer, only that answer leaves the group; the tag stays, unless the puzzle is complete with every answer placed elsewhere or marked feeds-nothing. |
 | `!feeds_nothing` *(slash)* | `!no_meta` | `[answer]` | — | Mark the puzzle, or one answer, as feeding no meta: it stops counting as unassigned and is not deleted. The whole-puzzle form drops its feeds tags, moves the channel to the hunt's general area and covers later answers. Refused on a target puzzle. |
 | `!feeds_something` *(slash)* | | `[answer]` | — | Undo `!feeds_nothing`: unassigned again, placing nothing (assign with `!feeds`). |
-| `!sync` | `!sync_meta`, `!sync_feeders`, `!sync_round` | — | — | Tag every puzzle in this category to the group (organisers/admins; run in the group's main channel). Bang-only, by design. |
+| `!sync` | `!sync_meta`, `!sync_feeders` | — | — | Tag every puzzle in this category to the group (organisers/admins; run in the group's main channel). Bang-only, by design. |
 
 ## Minimetas
 
@@ -292,8 +292,8 @@ until it finishes.
 | `!archive_hunt` | any hunt channel | Archive the **whole hunt**: condense every channel into threads here, delete all categories/channels (voice included), rename this channel to `{YYYY-MM} {hunt name} - {team}`, mark the hunt archived. Confirms first, then runs unattended. Sheets kept. On a team server made by `!setup_server` it does `!archive_hunt_to_hub` instead. |
 | `!archive_hunt_to_hub [hub server id]` | any hunt channel | Archive the **whole hunt onto another server** (the hub): condense every channel, this one included, into threads on a new hub channel `{YYYY-MM} {hunt name} - {team}`, delete all categories/channels, move the hunt to the hub on the dashboard, and remove the bot from this server if no other hunt is on it. You must be an admin on the hub as well. Refuses before confirming if the bot isn't in the hub or you aren't a hub admin. If any channel fails, the bot stays in the server; re-run from the hunt's general channel. Sheets kept. On a team server made by `!setup_server` leave the id out — the hub is found from the hunt's hub role; an id that disagrees with it is refused. The dashboard's **Archive hunt** button on such a hunt does the same (type the hunt's name to confirm); progress goes to the hub's admin channel. |
 | `!archive_multi_team <hunt name>` | hub bot channel | Condense a multi-team hunt's no-spoiler and finishers channels into threads (`No spoilers`, `Finishers`) on one `{YYYY-MM} {hunt name} - all teams` channel and delete them. Happens by itself when the last team archives; use this to do it sooner (refused while any team is still playing) or to retry after a failure; it is also the way to archive when the last team's hunt was deleted, as the dashboard group disappears once no team hunts remain. Admins/mods. Dashboard: **Archive now** on the Team servers page. |
-| `!archive_round` | round channel | Copy the round's channels into threads, then delete the category. |
-| `!archive_category` | category channel | Archive every channel in the category into threads. Usually via `!archive_round`. |
+| `!archive_group` | group channel | Copy the group's channels into threads, then delete the category. |
+| `!archive_category` | category channel | Archive every channel in the category into threads. Usually via `!archive_group`. |
 | `!archive_channel` | channel | Archive one channel's messages into a thread, then delete it (auto-creates the destination webhook if missing). |
 | `!archive_solved_manually` | hunt channel | Tidy the hunt's `solved` category: keep busy channels (prefixed `solved-`), delete quiet ones. |
 
@@ -301,7 +301,7 @@ until it finishes.
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!rebuild` *(slash)* | | — | round/meta or hunt | organisers/admins | Rebuild meta roll-up sheets (targeted in a round, else hunt-wide); puzzle names in the tables link to each puzzle's sheet. |
+| `!rebuild` *(slash)* | | — | group or hunt | organisers/admins | Rebuild meta roll-up sheets (targeted in a group, else hunt-wide); puzzle names in the tables link to each puzzle's sheet. |
 | `!rebuild_matching` *(slash)* | `!rebuild_unassigned` | — | hunt channel | organisers/admins | Reconcile the Meta Matching sheet tab. A table renamed by a solver is renamed back. If a table was deleted, it renames the tab `Meta Matching (old)` (or `(old 2)`…), builds a fresh one, carries the Notes across and says so; delete the old tab yourself once checked. Safe to re-run after a failure. `!reconcile apply` does the same. |
 | `!refresh_pins` | | — | Hunt channel | organisers/admins | Re-post every pinned info message in the hunt with the current layout: the hunt channel's, every group chat's, every meta/capstone/runaround's and every puzzle's, solved ones included (not mini-puzzle threads). Runs one channel at a time in the background and posts a summary naming any that couldn't be refreshed. Refused on an archived hunt or while a run is already going. |
 | `!backfill_glyphs` *(slash)* | | — | any hunt channel | organisers/admins | Prefix every target channel with its emoji glyph (🧩 meta, 🧩🧩 metameta, 👑 capstone, 🏃 runaround). Idempotent one-off; newly created or converted targets get their glyph automatically. |

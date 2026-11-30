@@ -1,4 +1,4 @@
-"""!delete_round [keep|all] (2026-11-29): keep the puzzles, delete them too,
+"""!delete_group [keep|all] (2026-11-29): keep the puzzles, delete them too,
 or (no argument) choose on a three-button prompt before any lock. Every prompt
 says exactly what is deleted and kept, with names and counts."""
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -69,9 +69,9 @@ async def test_keep_passes_keep_puzzles_true_after_an_accurate_confirm():
     cog.service.delete_round.assert_awaited_once()
     assert cog.service.delete_round.await_args.kwargs["keep_puzzles"] is True
     text = cog._confirm_destructive.await_args.args[1]
-    assert text == ("Delete round **Alpha**? Its meta **C** (channel, chat history and sheet) "
+    assert text == ("Delete group **Alpha**? Its meta **C** (channel, chat history and sheet) "
                     "and its general chat channel, if it has one, are deleted; the other 3 "
-                    "puzzles are kept and moved to another round they're in, or else the "
+                    "puzzles are kept and moved to another group they're in, or else the "
                     "hunt's general category.")
 
 
@@ -82,8 +82,8 @@ async def test_all_passes_keep_puzzles_false_with_confirm():
     assert cog.service.delete_round.await_args.kwargs["keep_puzzles"] is False
     text = cog._confirm_destructive.await_args.args[1]
     # 3 deleted (the meta, A, D); B is shared and kept.
-    assert text.startswith("Delete round **Alpha** and 3 puzzles:")
-    assert "1 puzzle shared with another round, or another round's target, is kept" in text
+    assert text.startswith("Delete group **Alpha** and 3 puzzles:")
+    assert "1 puzzle shared with another group, or another group's target, is kept" in text
 
 
 @pytest.mark.asyncio
@@ -100,7 +100,7 @@ async def test_bad_mode_is_a_usage_error():
     await _run(cog, ctx, members, "everything")
     cog.service.delete_round.assert_not_awaited()
     cog._confirm_destructive.assert_not_awaited()
-    assert "Usage: `!delete_round [keep|all]`" in ctx.send.await_args.args[0]
+    assert "Usage: `!delete_group [keep|all]`" in ctx.send.await_args.args[0]
 
 
 @pytest.mark.asyncio
@@ -127,8 +127,8 @@ async def test_no_arg_keep_proceeds_without_a_second_confirm():
     view_cls, made = _fake_choice_view("keep")
     await _run(cog, ctx, members, view_cls=view_cls)
     prompt = ctx.send.await_args_list[0].args[0]
-    assert "**Keep the puzzles:** Delete round **Alpha**? Its meta **C**" in prompt
-    assert "**Delete everything:** Delete round **Alpha** and 3 puzzles" in prompt
+    assert "**Keep the puzzles:** Delete group **Alpha**? Its meta **C**" in prompt
+    assert "**Delete everything:** Delete group **Alpha** and 3 puzzles" in prompt
     cog._confirm_destructive.assert_not_awaited()
     assert cog.service.delete_round.await_args.kwargs["keep_puzzles"] is True
 
