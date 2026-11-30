@@ -17,15 +17,23 @@ function textOf(html: string): string {
 
 describe("MatchingPanel (static markup on the spec fixture)", () => {
   const detail = { hunt: { uid: "h1" }, board: fixtureBoard() } as unknown as HuntDetail;
-  const text = textOf(
-    renderToStaticMarkup(
-      <QueryClientProvider client={new QueryClient()}>
-        <MantineProvider>
-          <MatchingPanel detail={detail} uid="h1" layout="desktop" />
-        </MantineProvider>
-      </QueryClientProvider>,
-    ),
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <MantineProvider>
+        <MatchingPanel detail={detail} uid="h1" layout="desktop" />
+      </MantineProvider>
+    </QueryClientProvider>,
   );
+  const text = textOf(html);
+
+  it("every clickable row is keyboard reachable", () => {
+    const rows = html.match(/<tr[^>]*cursor:\s*pointer[^>]*>/g) ?? [];
+    expect(rows.length).toBeGreaterThan(3);
+    for (const r of rows) {
+      expect(r).toContain('tabindex="0"');
+      expect(r).toContain('role="button"');
+    }
+  });
 
   it("header shows the hunt totals", () => {
     expect(text).toContain("Still needed 6");
