@@ -568,13 +568,22 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
 
     mini_rows = await fetch_all(
         "SELECT id, name, solved, solution, channel_id, parent_puzzle_id, "
-        "(SELECT GROUP_CONCAT(pi.media_id) FROM puzzle_images pi "
-        " WHERE pi.puzzle_id = puzzles.id) AS image_media_ids, "
         "expected_answers, expected_answers_confirmed "
         "FROM puzzles WHERE hunt_id = %s AND parent_puzzle_id IS NOT NULL "
         "ORDER BY id ASC",
         (hunt_id,),
     )
+    # The minis' own image ids, as rows grouped here: GROUP_CONCAT truncates
+    # at group_concat_max_len (1,024 bytes by default, about 170 ids).
+    mini_image_ids: dict[int, list[int]] = {}
+    for r in await fetch_all(
+        "SELECT pi.puzzle_id, pi.media_id FROM puzzle_images pi "
+        "JOIN puzzles p ON p.id = pi.puzzle_id "
+        "WHERE p.hunt_id = %s AND p.parent_puzzle_id IS NOT NULL "
+        "ORDER BY pi.puzzle_id, pi.media_id",
+        (hunt_id,),
+    ):
+        mini_image_ids.setdefault(int(r["puzzle_id"]), []).append(int(r["media_id"]))
     minis_by_id = {}
     for m in mini_rows:
         parent = puzzles.get(m["parent_puzzle_id"])
@@ -591,7 +600,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                 "channel_id": str(m["channel_id"]) if m["channel_id"] else None,
                 # A mini isn't on the board, so its own images reach it only
                 # here: the board checks an image-only link against them.
-                "image_media_ids": _id_list(m.get("image_media_ids")),
+                "image_media_ids": mini_image_ids.get(m["id"], []),
             }
             parent["mini_puzzles"].append(mini)
             minis_by_id[m["id"]] = mini
@@ -1146,13 +1155,6 @@ async def get_attachment_with_channel(attachment_id):
 
 
 # --- Google account links & Drive shares --------------------------------------
-
-def _id_list(concatenated) -> list[int]:
-    """A GROUP_CONCAT of ids ("71,72", bytes on some drivers, NULL) as ints."""
-    if isinstance(concatenated, (bytes, bytearray)):
-        concatenated = concatenated.decode()
-    return [int(part) for part in (concatenated or "").split(",") if part]
-
 
 async def get_user_google_link(discord_user_id: int):
     """One user's linked Google account ({google_email, linked_at}), or None."""
