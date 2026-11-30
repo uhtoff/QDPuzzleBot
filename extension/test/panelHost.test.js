@@ -25,12 +25,51 @@ function firefoxEnv() {
 }
 
 describe("createPanelHost (Chrome side panel)", () => {
-  it("setup sets the action-click behaviour and the panel path", () => {
+  it("setup turns off open-on-click, sets the panel path and registers one listener", () => {
     const env = chromeEnv();
     createPanelHost(env).setup();
-    expect(env.sidePanel.setPanelBehavior).toHaveBeenCalledWith({ openPanelOnActionClick: true });
+    expect(env.sidePanel.setPanelBehavior).toHaveBeenCalledWith({ openPanelOnActionClick: false });
     expect(env.sidePanel.setOptions).toHaveBeenCalledWith({ path: PATH, enabled: true });
-    expect(env.action.onClicked.addListener).not.toHaveBeenCalled();
+    expect(env.action.onClicked.addListener).toHaveBeenCalledTimes(1);
+  });
+  it("chromeOpensThenReports: open first with the tab's window, then onAction", () => {
+    const env = chromeEnv();
+    const order = [];
+    env.sidePanel.open.mockImplementation(() => {
+      order.push("open");
+      return Promise.resolve();
+    });
+    const onAction = vi.fn(() => order.push("onAction"));
+    createPanelHost({ ...env, onAction }).setup();
+    const tab = { id: 5, windowId: 9 };
+    env.action.onClicked.addListener.mock.calls[0][0](tab);
+    expect(env.sidePanel.open).toHaveBeenCalledWith({ windowId: 9 });
+    expect(onAction).toHaveBeenCalledWith(tab);
+    expect(order).toEqual(["open", "onAction"]);
+  });
+  it("listenerRegisteredOnce: setup twice, one press, one open and one onAction", () => {
+    const env = chromeEnv();
+    const onAction = vi.fn();
+    const host = createPanelHost({ ...env, onAction });
+    host.setup();
+    host.setup();
+    expect(env.action.onClicked.addListener).toHaveBeenCalledTimes(1);
+    env.action.onClicked.addListener.mock.calls[0][0]({ windowId: 1 });
+    expect(env.sidePanel.open).toHaveBeenCalledTimes(1);
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
+  it("a press without onAction passes and a throwing open does not escape", () => {
+    const env = chromeEnv();
+    env.sidePanel.open = vi.fn(() => {
+      throw new Error("boom");
+    });
+    createPanelHost(env).setup();
+    expect(() => env.action.onClicked.addListener.mock.calls[0][0]({ windowId: 1 })).not.toThrow();
+  });
+  it("openFromGesture opens the window's side panel", () => {
+    const env = chromeEnv();
+    createPanelHost(env).openFromGesture(4);
+    expect(env.sidePanel.open).toHaveBeenCalledWith({ windowId: 4 });
   });
   it("open targets the window and swallows a rejection", async () => {
     const env = chromeEnv({ openRejects: true });
@@ -45,22 +84,35 @@ describe("createPanelHost (Chrome side panel)", () => {
 });
 
 describe("createPanelHost (Firefox sidebar)", () => {
-  it("setup twice registers one toolbar listener that toggles once", () => {
+  it("firefoxOpensNotToggles: setup twice, one press opens once, reports, never toggles", () => {
     const env = firefoxEnv();
-    const host = createPanelHost(env);
+    const onAction = vi.fn();
+    const host = createPanelHost({ ...env, onAction });
     host.setup();
     host.setup();
     expect(env.action.onClicked.addListener).toHaveBeenCalledTimes(1);
-    env.action.onClicked.addListener.mock.calls[0][0]();
-    expect(env.sidebarAction.toggle).toHaveBeenCalledTimes(1);
+    const tab = { id: 2 };
+    env.action.onClicked.addListener.mock.calls[0][0](tab);
+    expect(env.sidebarAction.open).toHaveBeenCalledTimes(1);
+    expect(env.sidebarAction.toggle).not.toHaveBeenCalled();
+    expect(onAction).toHaveBeenCalledWith(tab);
   });
-  it("the listener toggles synchronously, before returning", () => {
+  it("the listener opens synchronously, before onAction, before returning", () => {
     const env = firefoxEnv();
-    createPanelHost(env).setup();
-    const listener = env.action.onClicked.addListener.mock.calls[0][0];
-    const ret = listener();
-    expect(env.sidebarAction.toggle).toHaveBeenCalledTimes(1);
+    const order = [];
+    env.sidebarAction.open = vi.fn(() => {
+      order.push("open");
+      return Promise.resolve();
+    });
+    createPanelHost({ ...env, onAction: () => order.push("onAction") }).setup();
+    const ret = env.action.onClicked.addListener.mock.calls[0][0]({});
+    expect(order).toEqual(["open", "onAction"]);
     expect(ret instanceof Promise).toBe(false);
+  });
+  it("openFromGesture opens the sidebar", () => {
+    const env = firefoxEnv();
+    createPanelHost(env).openFromGesture(3);
+    expect(env.sidebarAction.open).toHaveBeenCalledTimes(1);
   });
   it("open is a no-op and never throws", () => {
     const env = firefoxEnv();
@@ -68,9 +120,9 @@ describe("createPanelHost (Firefox sidebar)", () => {
     expect(env.sidebarAction.open).not.toHaveBeenCalled();
     expect(env.sidebarAction.toggle).not.toHaveBeenCalled();
   });
-  it("a synchronously throwing toggle does not escape the listener", () => {
+  it("a synchronously throwing open does not escape the listener", () => {
     const env = firefoxEnv();
-    env.sidebarAction.toggle = vi.fn(() => {
+    env.sidebarAction.open = vi.fn(() => {
       throw new Error("boom");
     });
     createPanelHost(env).setup();
@@ -84,6 +136,7 @@ describe("createPanelHost (neither API)", () => {
     expect(() => {
       host.setup();
       host.open(1);
+      host.openFromGesture(1);
     }).not.toThrow();
   });
 });

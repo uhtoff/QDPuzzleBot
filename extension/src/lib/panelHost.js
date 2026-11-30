@@ -3,7 +3,8 @@
 //
 // Firefox only lets an extension open its sidebar inside a user action (toolbar click,
 // menu, shortcut), not from a dashboard button or a notification click, so open() does
-// nothing there; the toolbar button toggles the sidebar instead.
+// nothing there. The toolbar button opens the panel (it no longer toggles; the browser's
+// own X closes it) and reports the press through onAction.
 
 const swallow = (fn) => {
   try {
@@ -14,14 +15,26 @@ const swallow = (fn) => {
   }
 };
 
-export function createPanelHost({ sidePanel, sidebarAction, action, path }) {
+export function createPanelHost({ sidePanel, sidebarAction, action, path, onAction = () => {} }) {
   if (sidePanel) {
+    let registered = false;
     return {
       setup() {
-        swallow(() => sidePanel.setPanelBehavior({ openPanelOnActionClick: true }));
+        swallow(() => sidePanel.setPanelBehavior({ openPanelOnActionClick: false }));
         swallow(() => sidePanel.setOptions({ path, enabled: true }));
+        // Idempotent: setup() runs at startup and again on install/update.
+        if (registered || !action) return;
+        registered = true;
+        // No await before open(): it must run inside the click's user action.
+        action.onClicked.addListener((tab) => {
+          swallow(() => sidePanel.open({ windowId: tab?.windowId }));
+          swallow(() => onAction(tab));
+        });
       },
       open(windowId) {
+        swallow(() => sidePanel.open({ windowId }));
+      },
+      openFromGesture(windowId) {
         swallow(() => sidePanel.open({ windowId }));
       },
     };
@@ -29,18 +42,21 @@ export function createPanelHost({ sidePanel, sidebarAction, action, path }) {
   if (sidebarAction && action) {
     let registered = false;
     return {
-      // Idempotent: setup() runs at startup and again on install/update, and two
-      // listeners would toggle the sidebar open and shut on every click.
+      // Idempotent: two listeners would open and report twice per click.
       setup() {
         if (registered) return;
         registered = true;
-        // No await before toggle(): it must run inside the click's user action.
-        action.onClicked.addListener(() => {
-          swallow(() => sidebarAction.toggle());
+        // No await before open(): it must run inside the click's user action.
+        action.onClicked.addListener((tab) => {
+          swallow(() => sidebarAction.open());
+          swallow(() => onAction(tab));
         });
       },
       open() {},
+      openFromGesture() {
+        swallow(() => sidebarAction.open());
+      },
     };
   }
-  return { setup() {}, open() {} };
+  return { setup() {}, open() {}, openFromGesture() {} };
 }
