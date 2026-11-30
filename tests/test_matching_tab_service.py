@@ -271,3 +271,42 @@ async def test_rebuild_rewrites_rows_1_2_of_an_existing_tab(PuzzleDb, GroupDb, H
     await svc.refresh_matching_tab(hunt, rewrite_header_rows=True)
     g.write_matching_header_rows.assert_awaited_once_with(42)
     g.ensure_matching_tab.assert_not_awaited()
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_adopting_both_tables_writes_rows_1_2_before_saving_the_ids(
+        PuzzleDb, GroupDb, HuntDb):
+    # A first creation whose header write failed left the Tables but no ids and
+    # no rows 1-2; the adopt path is the only later refresh that runs, so it
+    # must write them (M4). Ids last, so a failed write is retried next time.
+    hunt = _hunt(matching_sheet_page_id=42)
+    HuntDb.get_by_attr.return_value = None
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    g = _gsheet([_tab_with_tables(42)])
+    order = []
+    g.write_matching_header_rows = AsyncMock(side_effect=lambda *a: order.append(("rows", a)))
+    HuntDb.set_matching_ids.side_effect = lambda *a: order.append(("ids", a))
+    await _svc(g).refresh_matching_tab(hunt)
+    assert order == [("rows", (42,)), ("ids", (hunt.id, 42, 501, 502))]
+    g.ensure_matching_tab.assert_not_awaited()
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_a_failed_adopt_header_write_saves_no_ids(PuzzleDb, GroupDb, HuntDb):
+    hunt = _hunt(matching_sheet_page_id=42)
+    HuntDb.get_by_attr.return_value = None
+    PuzzleDb.get_all_from_hunt.return_value = []
+    GroupDb.get_all.return_value = []
+    g = _gsheet([_tab_with_tables(42)])
+    g.write_matching_header_rows = AsyncMock(side_effect=RuntimeError("quota"))
+    try:
+        await _svc(g).refresh_matching_tab(hunt)
+        raise AssertionError("should have raised")
+    except RuntimeError:
+        pass
+    HuntDb.set_matching_ids.assert_not_called()

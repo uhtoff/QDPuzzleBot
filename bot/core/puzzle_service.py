@@ -5241,7 +5241,15 @@ class PuzzleService:
                     feeders_t = select_table(tab.get("tables"), MATCHING_FEEDERS_TABLE_NAME)
                     if metas_t is not None and feeders_t is not None:
                         adopted = (metas_t["tableId"], feeders_t["tableId"])
-                metas_id, feeders_id = adopted or await gsheet_cog.ensure_matching_tab(page_id)
+                if adopted is not None:
+                    # Tables already there means a creation whose ids were lost,
+                    # maybe because its rows 1-2 write failed after the Tables
+                    # were made. No later refresh comes this way once the ids
+                    # are saved, so write the rows now (idempotent), before them.
+                    await gsheet_cog.write_matching_header_rows(page_id)
+                    metas_id, feeders_id = adopted
+                else:
+                    metas_id, feeders_id = await gsheet_cog.ensure_matching_tab(page_id)
                 hunt.matching_sheet_page_id = page_id
                 hunt.matching_metas_table_id = metas_id
                 hunt.matching_feeders_table_id = feeders_id
