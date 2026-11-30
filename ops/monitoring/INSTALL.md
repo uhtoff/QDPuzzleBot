@@ -117,6 +117,9 @@ sudo sh -c 'umask 077; printf "[client]\nuser=admin\npassword=%s\n" "$(cat /etc/
 sudo sh -c 'mysql --defaults-extra-file=/root/.adm.cnf < /path/to/filled-in.sql; rm -f /root/.adm.cnf'
 ```
 
+The filled-in copy of `mysqld_exporter.sql` holds the exporter's password: delete it once
+the user exists (`shred -u /path/to/filled-in.sql`, or `rm -f`), and never commit it.
+
 Grants: `PROCESS`, `BINLOG MONITOR`, `SLAVE MONITOR` on `*.*`, `SELECT` on
 `performance_schema.*`, 3-connection cap, nothing on puzzbot schemas. These are the
 MariaDB >= 10.5 names (prod is 10.11); MySQL 8 would use `REPLICATION CLIENT`.
