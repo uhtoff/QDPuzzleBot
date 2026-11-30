@@ -128,11 +128,14 @@ class MySQLReconnector:
         self._local.conn = value
 
     def _connect(self) -> MySQLConnectionAbstract:
-        self._conn = cast(MySQLConnectionAbstract, mysql.connector.connect(**self._cfg))
-        # keep your existing behaviour
-        self._conn.autocommit = True
+        conn = cast(MySQLConnectionAbstract, mysql.connector.connect(**self._cfg))
+        # Count it the moment it exists and is held, so any later close/dec
+        # (even if setting autocommit raises) has a matching inc.
+        self._conn = conn
         metrics.DB_CONNECTIONS.inc()
-        return self._conn
+        # keep your existing behaviour
+        conn.autocommit = True
+        return conn
 
     def _ensure(self) -> MySQLConnectionAbstract:
         """Return a live connection, opening or reviving one as needed."""
@@ -148,6 +151,11 @@ class MySQLReconnector:
                 pass
             # The old connection is gone whether or not close() raised.
             metrics.DB_CONNECTIONS.dec()
+            # Forget it before reconnecting: if _connect() raises (DB down), a
+            # retained closed handle would be pinged, closed and decremented
+            # again on every later call, then revived in place by ping() with
+            # no matching inc once the DB returns.
+            self._conn = None
             return self._connect()
         return self._conn
 

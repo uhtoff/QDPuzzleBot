@@ -231,3 +231,29 @@ def test_connection_gauge_tracks_open_close_and_reconnect():
         assert _gauge() == g0
         db.close()  # already closed: no double decrement
         assert _gauge() == g0
+
+
+def test_connection_gauge_net_correct_across_db_outage():
+    """Ping fails, reconnect raises twice (DB down), then succeeds: gauge +1, not drifted."""
+    db, cur, conns, connect = _db()
+    failures = [mysql.connector.Error("down"), mysql.connector.Error("down")]
+
+    def flaky_connect(**cfg):
+        if conns and failures:
+            raise failures.pop(0)
+        return connect(**cfg)
+
+    g0 = _gauge()
+    with patch("mysql.connector.connect", flaky_connect):
+        db._ensure()
+        assert _gauge() == g0 + 1
+        conns[0].ping_fails = True
+        for _ in range(2):
+            with pytest.raises(mysql.connector.Error):
+                db._ensure()
+            assert _gauge() == g0
+        db._ensure()  # DB back: fresh connection
+        assert _gauge() == g0 + 1
+        assert len(conns) == 2
+        db.close()
+        assert _gauge() == g0
