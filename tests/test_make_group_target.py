@@ -535,8 +535,12 @@ class TestSwapDelete:
         g, _summary, deletion = r["result"]
         assert g is group
         assert deletion.deleted is False
-        assert deletion.note == ("Old Meta could not be deleted; it is now a loose puzzle — "
-                                 "run `!delete_puzzle` in its channel to retry.")
+        # Where it failed is unknown, so the note does not claim it is a
+        # loose puzzle (its tab, glyph and pin were never demoted).
+        assert deletion.note == (
+            "Old Meta could not be fully deleted. If its channel is still there, "
+            "run `!delete_puzzle` in it to retry; until then its sheet tab, channel "
+            "name and pinned message may still show it as a target.")
         svc.notifier.board_changed.assert_awaited_once()
         assert group.target_puzzle_id == NEW_ID
         assert r["group_commits"][-1] == (NEW_ID, "Metapuzzle")
@@ -576,11 +580,41 @@ class TestSwapDelete:
         r = await _run(svc, group, new, old, old_target="delete")
         _g, _summary, deletion = r["result"]
         assert deletion.deleted is False
+        # The survivor left the group, but its tab, glyph and pin were skipped
+        # for the delete: the note says so rather than "a loose puzzle".
         assert deletion.note == (
-            "Old Meta could not be deleted (its sheet delete failed); it is now a loose "
-            "puzzle — run `!delete_puzzle` in its channel to retry.")
+            "Old Meta could not be deleted (its sheet delete failed). It has left the "
+            "group, but its sheet tab, channel name and pinned message still show it "
+            "as a target — run `!delete_puzzle` in its channel to retry.")
         svc.notifier.board_changed.assert_awaited_once()
         assert group.target_puzzle_id == NEW_ID
+
+    @pytest.mark.asyncio
+    async def test_delete_with_a_failed_channel_delete_says_the_channel_may_remain(self):
+        # delete_puzzle committed but its channel delete was swallowed: the
+        # record went, so it counts as deleted, but "was deleted" alone is untrue.
+        svc = _service()
+        svc.delete_puzzle = AsyncMock(return_value=False)
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        r = await _run(svc, group, new, old, old_target="delete")
+        assert r["result"][2] == (
+            True, "Old Meta was deleted, but its Discord channel could not be — "
+                  "delete the channel by hand.")
+
+    @pytest.mark.asyncio
+    async def test_delete_sheet_refresh_error_with_a_failed_channel_delete(self):
+        svc = _service()
+        svc.refresh_targets = AsyncMock(return_value=[GROUP_ID])
+        group = _group("Metapuzzle")
+        old, new = _old_target(), _new_member("feeds")
+        exc = SheetRefreshError(failed_group_ids=[9])
+        exc.channel_deleted = False
+        svc.delete_puzzle = AsyncMock(side_effect=exc)
+        r = await _run(svc, group, new, old, old_target="delete", raises=SheetRefreshError)
+        assert r["result"].value.old_target_deletion == (
+            True, "Old Meta was deleted, but its Discord channel could not be — "
+                  "delete the channel by hand.")
 
     @pytest.mark.asyncio
     async def test_delete_success_reports_deleted_and_skips_old_glyph_and_pin(self):

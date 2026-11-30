@@ -36,6 +36,9 @@ class SheetRefreshError(RuntimeError):
         # make_group_target's old_target="delete" outcome (an OldTargetDeletion),
         # carried on the raised error so the edges can report it; None otherwise.
         self.old_target_deletion: "OldTargetDeletion | None" = None
+        # delete_puzzle's raise: whether the puzzle's Discord channel went (the
+        # delete itself committed); None from every other raiser.
+        self.channel_deleted: "bool | None" = None
         super().__init__(self._describe())
 
     def _describe(self):

@@ -313,14 +313,26 @@ class OldTargetDeletion(NamedTuple):
 
 
 def _old_target_deletion(name, outcome):
-    """The OldTargetDeletion for *outcome*: "deleted", "sheet_failed" (its
-    sheet delete failed, so the record was kept) or "failed" (anything else)."""
+    """The OldTargetDeletion for *outcome*: "deleted", "channel_failed" (the
+    record went but its Discord channel delete failed), "sheet_failed" (its
+    sheet delete failed, so the record was kept) or "failed" (anything else,
+    at an unknown step). A delete skips the old target's tab demote, glyph and
+    pin refresh, so a survivor still looks like a target: the notes say so."""
     if outcome == "deleted":
         return OldTargetDeletion(True, f"{name} was deleted.")
-    reason = " (its sheet delete failed)" if outcome == "sheet_failed" else ""
+    if outcome == "channel_failed":
+        return OldTargetDeletion(True, (
+            f"{name} was deleted, but its Discord channel could not be — "
+            "delete the channel by hand."))
+    if outcome == "sheet_failed":
+        return OldTargetDeletion(False, (
+            f"{name} could not be deleted (its sheet delete failed). It has left the "
+            "group, but its sheet tab, channel name and pinned message still show it "
+            "as a target — run `!delete_puzzle` in its channel to retry."))
     return OldTargetDeletion(False, (
-        f"{name} could not be deleted{reason}; it is now a loose puzzle — "
-        "run `!delete_puzzle` in its channel to retry."))
+        f"{name} could not be fully deleted. If its channel is still there, "
+        "run `!delete_puzzle` in it to retry; until then its sheet tab, channel "
+        "name and pinned message may still show it as a target."))
 
 # Create-time input labels mapped to stored types.
 GROUP_TYPE_INPUT_ALIASES = {"Round": "Metapuzzle"}
@@ -2399,9 +2411,12 @@ class PuzzleService:
         if old is not None and old_target == "delete":
             outcome = "deleted"
             try:
-                await self.delete_puzzle(guild, hunt, old)
+                if await self.delete_puzzle(guild, hunt, old) is False:
+                    outcome = "channel_failed"
             except SheetRefreshError as exc:
                 sheet_error = self._merge_sheet_errors(sheet_error, exc)
+                if exc.channel_deleted is False:
+                    outcome = "channel_failed"
             except HttpError:
                 # Its sheet delete failed before the record went.
                 logger.warning("make_group_target: could not delete old target %s's sheet",
@@ -3198,7 +3213,10 @@ class PuzzleService:
         and channel already deleted). The bang edge should send warnings to the hunt
         general channel rather than ctx.send after calling this.
         Raises ValueError if the puzzle is a target (meta/capstone/runaround): deleting
-        it as an ordinary puzzle would orphan its tag_group.target_puzzle_id."""
+        it as an ordinary puzzle would orphan its tag_group.target_puzzle_id.
+        Returns whether its Discord channel is gone (True when it had none, or
+        guild is None); False means _safe_delete_channel could not delete it.
+        A raised SheetRefreshError carries the same as ``channel_deleted``."""
         if puzzle.is_target:
             raise ValueError(
                 "cannot delete a target puzzle; delete its tag group or "
@@ -3226,7 +3244,8 @@ class PuzzleService:
         channel = guild.get_channel(puzzle.channel_id) \
             if guild is not None and puzzle.channel_id else None
         category = getattr(channel, "category", None)
-        await self._safe_delete_channel(guild, puzzle.channel_id)
+        channel_deleted = (guild is None or not puzzle.channel_id
+                           or await self._safe_delete_channel(guild, puzzle.channel_id))
         if guild is not None:
             try:
                 await voice.delete_puzzle_voice_now(guild, puzzle)
@@ -3240,7 +3259,10 @@ class PuzzleService:
         if category is not None:
             category_layout.maybe_consolidate_category(guild, category)
         if failed:
-            raise SheetRefreshError(failed_group_ids=failed)
+            error = SheetRefreshError(failed_group_ids=failed)
+            error.channel_deleted = channel_deleted
+            raise error
+        return channel_deleted
 
     @pushes_board(matching=True)
     async def delete_round(self, guild, hunt, tag_group, keep_puzzles=True):
