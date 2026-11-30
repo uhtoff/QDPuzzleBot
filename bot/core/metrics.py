@@ -8,10 +8,12 @@ registry. Nothing here may stop the bot: bind failures are logged and ignored.
 import asyncio
 import logging
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import discord
-from prometheus_client import Counter, Gauge, Histogram, start_http_server
+from prometheus_client import REGISTRY, Counter, CollectorRegistry, Gauge, Histogram, start_http_server
+from prometheus_client.core import GaugeMetricFamily
 
 from bot.core import usage
 
@@ -131,3 +133,42 @@ def install_discord_counter(http_client: Any) -> None:
     http_logger = logging.getLogger("discord.http")
     if not any(isinstance(f, RateLimitCounter) for f in http_logger.filters):
         http_logger.addFilter(RateLimitCounter())
+
+
+_GUILD_COUNT_NAME = "puzzbot_discord_guild_count"
+_GUILD_COUNT_DOC = "Discord structure per guild: categories, channels (incl. categories), roles."
+
+
+class GuildCountCollector:
+    """Per-guild category/channel/role counts, read from the cache at scrape time.
+
+    No API calls: ``guild.categories``/``channels``/``roles`` are discord.py's
+    cached lists. ``channels`` includes categories, matching Discord's 500 cap.
+    """
+
+    def __init__(self, bot: Any) -> None:
+        self._bot = bot
+
+    def describe(self) -> list[GaugeMetricFamily]:
+        return [GaugeMetricFamily(_GUILD_COUNT_NAME, _GUILD_COUNT_DOC, labels=["guild", "kind"])]
+
+    def collect(self) -> Iterator[GaugeMetricFamily]:
+        family = GaugeMetricFamily(_GUILD_COUNT_NAME, _GUILD_COUNT_DOC, labels=["guild", "kind"])
+        for guild in list(self._bot.guilds):
+            gid = str(guild.id)
+            family.add_metric([gid, "categories"], len(guild.categories))
+            family.add_metric([gid, "channels"], len(guild.channels))
+            family.add_metric([gid, "roles"], len(guild.roles))
+        yield family
+
+
+def install_guild_count_collector(bot: Any, registry: CollectorRegistry = REGISTRY) -> None:
+    """Register the guild gauges once per bot. Idempotent; never raises."""
+    if getattr(bot, "_puzzbot_guild_counts", False):
+        return
+    try:
+        registry.register(GuildCountCollector(bot))
+    except Exception:
+        log.exception("guild count gauges failed to register")
+        return
+    setattr(bot, "_puzzbot_guild_counts", True)

@@ -110,6 +110,7 @@ async def setup_hook():
     # slow-releasing port never delays startup.
     from bot.core import metrics
     metrics.install_discord_counter(bot.http)
+    metrics.install_guild_count_collector(bot)
     if config.metrics_enabled:
         bot.metrics_task = asyncio.create_task(metrics.start_metrics_server(config.metrics_port))
     if config.development:
