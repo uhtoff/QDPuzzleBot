@@ -2593,6 +2593,9 @@ class Puzzles(commands.Cog):
             return
         if answer.strip():
             return await self._unplace_answer_cmd(ctx, puzzle, target_group, answer)
+        if target_group.id not in (puzzle.tags or []):
+            await ctx.send(f":x: This puzzle isn't in {target_group.name}.")
+            return
         await self.service.untag_from(puzzle, target_group, guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle has been removed from {target_group.name}.")

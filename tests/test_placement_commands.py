@@ -101,6 +101,26 @@ async def test_remove_from_answer():
 
 
 @pytest.mark.asyncio
+async def test_bare_remove_from_untags_a_tagged_puzzle():
+    cog, p, g, ctx = _setup("GREY WHALE")
+    g.id = 5
+    p.tags = [7, 5]
+    await _run(cog.remove_from.callback(cog, ctx, "CODE"))
+    cog.service.untag_from.assert_awaited_once_with(p, g, guild="GUILD")
+    assert _last(ctx) == ":white_check_mark: This puzzle has been removed from Animals."
+
+
+@pytest.mark.asyncio
+async def test_bare_remove_from_says_when_the_puzzle_is_not_in_the_group():
+    cog, p, g, ctx = _setup("GREY WHALE")
+    g.id = 5
+    p.tags = [7]
+    await _run(cog.remove_from.callback(cog, ctx, "CODE"))
+    cog.service.untag_from.assert_not_awaited()
+    assert _last(ctx) == ":x: This puzzle isn't in Animals."
+
+
+@pytest.mark.asyncio
 async def test_remove_from_answer_not_placed():
     cog, p, g, ctx = _setup("GREY WHALE")
     cog.service.unplace_answer.side_effect = ValueError("not placed")
@@ -345,6 +365,7 @@ async def test_remove_from_a_group_named_like_code_plus_answer_removes_the_puzzl
     removes the puzzle from "Act 2" (it used to unplace answer 2)."""
     groups = _named_groups("Prologue", "Act 2")    # "Act" alone resolves to it too
     cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "GREY WHALE")
+    p.tags = [groups[1].id]     # in the group, so there is a tag to remove
     try:
         await _run(cog.remove_from.callback(cog, ctx, "Act", answer="2"))
     finally:
