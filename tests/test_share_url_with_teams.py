@@ -244,3 +244,80 @@ async def test_bang_link_shares_after_unlock():
     assert len(handed) == 1
     await handed[0]()
     cog.service.share_url_with_teams.assert_awaited_once_with(puzzle)
+
+
+# --- pull: a new puzzle takes another team's hand-set URL ---------------------
+
+async def _create(env, name="Tide", hunt_url="https://h1.example/"):
+    from tests.test_create_service import _service_with_sheets, _svc_hunt
+    from tests.conftest import make_round
+    svc, _gsheet = _service_with_sheets()
+    hunt = _svc_hunt()
+    hunt.id = 1
+    hunt.url = hunt_url
+    hunt.puzzle_prefix = "p"
+    hunt.url_sep = "-"
+    guild = MagicMock()
+    guild.channels = []
+    guild.categories = [MagicMock(id=999)]
+    notifier = MagicMock()
+    notifier.welcome = AsyncMock()
+    patches = [
+        patch("bot.core.puzzle_service.MultiTeamDb", env.mt),
+        patch("bot.core.puzzle_service.HuntJsonDb", env.hdb),
+        patch("bot.core.puzzle_service.category_layout.pick_unsolved_category",
+              AsyncMock(return_value=MagicMock(id=999, channels=[]))),
+        patch("bot.core.puzzle_service.get_or_create_channel",
+              AsyncMock(return_value=(MagicMock(id=222, mention="<#222>", name="newpuz"), True))),
+    ]
+    start_patches(patches)
+    try:
+        with patch("bot.core.puzzle_service.PuzzleJsonDb", env.pdb):
+            env.pdb.commit.side_effect = lambda p: setattr(p, "id", 99)
+            await svc.create_puzzle(guild, hunt, make_round(id=5, category_id=999),
+                                    name, is_meta=False, notifier=notifier)
+    finally:
+        stop_patches(patches)
+    return env.pdb.commit.call_args_list[0].args[0]
+
+
+async def test_create_uses_other_teams_hand_set_url():
+    env = Env(sibling_urls={2: REAL})
+    assert (await _create(env)).url == REAL
+
+
+async def test_create_uses_shared_url_even_when_hunt_url_blank():
+    env = Env(sibling_urls={2: REAL})
+    assert (await _create(env, hunt_url="")).url == REAL
+
+
+async def test_create_ignores_other_teams_guess():
+    env = Env(sibling_urls={2: _guess(_hunt(2)), 3: ""})
+    created = await _create(env)
+    assert created.url == _guess(_hunt(1))
+
+
+async def test_create_picks_lowest_hunt_id_hand_set():
+    env = Env(members=((3, 0), (2, 0), (1, 0)),
+              sibling_urls={2: REAL, 3: "https://other.example/x"})
+    assert (await _create(env)).url == REAL
+
+
+async def test_create_skips_archived_member():
+    env = Env(members=((1, 0), (2, 1), (3, 0)),
+              sibling_urls={2: REAL, 3: "https://other.example/x"})
+    assert (await _create(env)).url == "https://other.example/x"
+
+
+async def test_create_without_multi_team_uses_guess():
+    env = Env(sibling_urls={2: REAL})
+    env.mt.for_hunt.return_value = None
+    created = await _create(env)
+    assert created.url == _guess(_hunt(1))
+    env.pdb.find_top_level_by_name.assert_not_called()
+
+
+async def test_create_survives_shared_lookup_failure():
+    env = Env(sibling_urls={2: REAL})
+    env.mt.for_hunt.side_effect = RuntimeError("db down")
+    assert (await _create(env)).url == _guess(_hunt(1))

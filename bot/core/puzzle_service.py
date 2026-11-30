@@ -3870,6 +3870,29 @@ class PuzzleService:
                                  puzzle.id, member["hunt_id"])
         return shared
 
+    def _shared_url_for(self, hunt, name) -> str | None:
+        """The hand-set URL another team already has for a same-named puzzle:
+        the lowest-id other non-archived member hunt whose top-level puzzle of
+        that name has a non-blank URL that is not a guess for ITS hunt. None
+        if not multi-team or nothing found. Never raises."""
+        try:
+            mt = MultiTeamDb.for_hunt(hunt.id)
+            if not mt:
+                return None
+            member_ids = sorted(
+                m["hunt_id"] for m in MultiTeamDb.members(mt["multi_team_id"])
+                if m["hunt_id"] != hunt.id and not m.get("archived"))
+            for hunt_id in member_ids:
+                other = HuntJsonDb.get_by_attr(id=hunt_id)
+                if other is None:
+                    continue
+                sibling = PuzzleJsonDb.find_top_level_by_name(hunt_id, name)
+                if sibling is not None and sibling.url and not self._url_is_guess_in(other, sibling):
+                    return sibling.url
+        except Exception:
+            logger.exception("Could not look up a shared URL for %r in hunt %s", name, hunt.id)
+        return None
+
     @staticmethod
     def _url_is_guess_in(hunt, puzzle) -> bool:
         return urls.url_is_guess(puzzle.url, hunt.url, hunt.puzzle_prefix,
@@ -4690,7 +4713,12 @@ class PuzzleService:
         if is_meta:
             new_puzzle.is_target = True
         new_puzzle.header_layout = self._header_layout_for(hunt)
-        if hunt.url:
+        # Another team's hand-set URL beats the bot's guess (and applies even
+        # when this hunt has no base URL of its own).
+        shared_url = self._shared_url_for(hunt, name)
+        if shared_url:
+            new_puzzle.url = shared_url
+        elif hunt.url:
             new_puzzle.url = urls.guess_puzzle_url(
                 hunt.url, hunt.puzzle_prefix, hunt.url_sep, name)
         if round_data is not None:
