@@ -286,3 +286,16 @@ async def test_a_complete_whose_hub_update_fails_can_be_retried_in_full(env):
     out = await multi_team.set_complete(env.bot, _hunt(), True)
     assert out.changed is True
     env.hub.created[1][0].send.assert_awaited_once()
+
+
+async def test_an_archived_teams_finish_is_kept_when_the_hub_update_fails(env):
+    """Archive-to-hub marks the team complete after its hunt is archived, and
+    an archived hunt can't be marked not complete. Taking the finish back on a
+    hub failure would leave it not complete for good, so it is kept (the error
+    still propagates, and a retry repairs the hub as a no-change complete)."""
+    _wire_send(env)
+    with patch("bot.core.multi_team.ensure_channels",
+               new=AsyncMock(side_effect=RuntimeError("hub down"))):
+        with pytest.raises(RuntimeError):
+            await multi_team.set_complete(env.bot, _hunt(channel_id=77, archived=True), True)
+    assert env.db.set_calls == [(1, True)]
