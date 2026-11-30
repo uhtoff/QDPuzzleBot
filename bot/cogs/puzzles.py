@@ -3225,9 +3225,8 @@ class Puzzles(commands.Cog):
             return None
         return "Metapuzzle"
 
-    def _make_target_refusal(self, code, tag_group, word_type=None):
-        """One plain-English sentence for each make_group_target refusal code.
-        (*word_type* is unused since !make_target retypes the group itself.)"""
+    def _make_target_refusal(self, code, tag_group):
+        """One plain-English sentence for each make_group_target refusal code."""
         group = tag_group.name
         kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
         return {
@@ -3331,7 +3330,7 @@ class Puzzles(commands.Cog):
                 tag_group, puzzle, old_target="keep",
                 new_type=word_type or self._make_target_default_type(tag_group))
         except RuntimeError as e:
-            message = self._make_target_refusal(str(e), tag_group, word_type) or str(e)
+            message = self._make_target_refusal(str(e), tag_group) or str(e)
             await ctx.send(f":x: {message}")
             return
 
@@ -3420,7 +3419,7 @@ class Puzzles(commands.Cog):
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
             puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id) or puzzle
         except RuntimeError as e:
-            message = self._make_target_refusal(str(e), tag_group, word_type) or str(e)
+            message = self._make_target_refusal(str(e), tag_group) or str(e)
             await ctx.send(f":x: {message}")
             return
         else:
