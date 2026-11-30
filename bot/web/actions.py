@@ -33,7 +33,7 @@ from .auth import (
     resolve_membership,
     resolve_member_role_ids,
 )
-from bot.core import multi_team, role_gate, template_link, voice
+from bot.core import multi_team, role_gate, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
 from bot.core.sheet_location import (additional_sheet_location, hunt_sheet_location,
                                      spreadsheet_link)
@@ -230,6 +230,7 @@ async def _resolve_visible_hunt(lookup_coro, not_found_key):
     if not hunt_visible(hunt, membership, roles_by_guild, guilds_map):
         return None, (jsonify({"error": "forbidden"}), 403)
     guild = guilds_map.get(hunt["guild_id"], {})
+    usage.set_current(guild=guild.get("guild_snowflake"), hunt=usage.hunt_row_label(hunt))
     return {"hunt": hunt, "guild_snowflake": guild.get("guild_snowflake")}, None
 
 
@@ -1149,12 +1150,14 @@ async def require_organiser(guild_snowflake, roles=ORGANISER_ROLES):
     if role_ids is None:
         return jsonify({"error": "forbidden"}), 403
     if organiser_tier_bypassed(guild_snowflake, roles):
+        usage.set_current(guild=guild_snowflake)
         return None
     guild = guild_for(guild_snowflake)
     if guild is None:
         return jsonify({"error": "forbidden"}), 403
     if not role_gate.member_holds_tier(role_ids, guild, roles):
         return jsonify({"error": "insufficient_role"}), 403
+    usage.set_current(guild=guild_snowflake)
     return None
 
 

@@ -22,6 +22,11 @@ def hunt_label(hunt: Any) -> str:
     return hunt.uid or f"id:{hunt.id}"
 
 
+def hunt_row_label(row: Any) -> str:
+    """Like :func:`hunt_label` for a hunt dict row (web layer): uid, else ``id:<id>``."""
+    return row.get("uid") or f"id:{row['id']}"
+
+
 def _guild_label(guild: Any) -> str:
     if guild is None:
         return NONE

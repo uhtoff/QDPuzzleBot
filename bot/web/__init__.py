@@ -11,11 +11,13 @@ import logging
 import os
 import re
 import secrets
+import time
 from pathlib import Path
 
 from hypercorn.asyncio import serve
 from hypercorn.config import Config as HyperConfig
 
+from bot.core import metrics, usage
 from bot.utils import config
 
 logger = logging.getLogger(__name__)
@@ -199,7 +201,7 @@ def _register_spa(app):
 
 def create_app(bot):
     """Build the Quart app. Imported lazily so the bot does not hard-depend on Quart."""
-    from quart import jsonify, request, session
+    from quart import g, jsonify, request, session
 
     from .typed_app import BotQuart
     from .auth import auth_bp
@@ -229,6 +231,26 @@ def create_app(bot):
     cog = bot.get_cog("Puzzles")
     if cog is not None:
         cog.service.notifier.add_sink(WebNotifier())
+
+    @app.before_request
+    async def _metrics_start():
+        g._metrics_t0 = time.monotonic()
+
+    @app.after_request
+    async def _metrics_count(resp):
+        # Labels are the ids the handler put in the usage context after the hunt
+        # resolved and visibility passed; unknown/forbidden ids leave "none".
+        try:
+            guild, hunt = usage.current_labels()
+            rule = request.url_rule
+            route = rule.rule if rule is not None else "unmatched"
+            metrics.WEB_REQUESTS.labels(guild, hunt, route, str(resp.status_code)).inc()
+            t0 = g.get("_metrics_t0")
+            if t0 is not None:
+                metrics.WEB_REQUEST_SECONDS.labels(route).observe(time.monotonic() - t0)
+        except Exception:
+            logger.warning("web metrics failed", exc_info=True)
+        return resp
 
     @app.after_request
     async def _set_csrf_cookie(resp):

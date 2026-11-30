@@ -21,7 +21,7 @@ from .auth import (
     resolve_membership,
     user_can_manage,
 )
-from bot.core import channel_relay, drive_sharing, role_gate, role_panel
+from bot.core import channel_relay, drive_sharing, role_gate, role_panel, usage
 from bot.store import MultiTeamDb
 from bot.core.sheet_location import drive_folder_link, puzzle_location, spreadsheet_link
 from bot.utils import config
@@ -148,7 +148,9 @@ async def _load_visible_hunt(uid):
     guilds_map = await data.get_guilds_map()
     if not hunt_visible(hunt, membership, roles_by_guild, guilds_map):
         return None, 403
-    return hunt, guilds_map.get(hunt["guild_id"], {})
+    guild_info = guilds_map.get(hunt["guild_id"], {})
+    usage.set_current(guild=guild_info.get("guild_snowflake"), hunt=usage.hunt_row_label(hunt))
+    return hunt, guild_info
 
 
 @api_bp.route("/hunts/<uid>")
