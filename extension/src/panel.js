@@ -6,7 +6,7 @@ import { attachmentView } from "./lib/attachments.js";
 import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
-import { dropRequestOnActivate, filterPuzzles, needsConfirmFor, pageMatchPath, pickerView } from "./lib/linkPicker.js";
+import { dropRequestOnActivate, filterPuzzles, needsConfirmFor, pageMatchPath, pickerView, pickerLoadNotice } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 
 const KIND_COMMAND = 3;
@@ -507,6 +507,8 @@ async function loadPicker(huntUid) {
   const res = await apiGet(pageMatchPath({ url: req.linkUrl ?? req.url, title: req.title, huntUid, hintUid: req.hintUid }));
   if (seq !== pickerSeq) return;
   if (res.authRequired) return pickerMessage("Log in to the dashboard", await getOrigin());
+  const unsupported = pickerLoadNotice(res, huntUid);
+  if (unsupported) return pickerMessage(unsupported);
   if (res.error && res.error !== "bad_url") return pickerMessage("Could not load the hunt's puzzles (" + res.error + ")");
   const view = pickerView(res);
   if (view.mode === "notice") pickerMessage(view.text);
@@ -568,7 +570,34 @@ async function pickPuzzle(p) {
   const req = linkReq;
   if (busy || !req) return;
   const url = req.linkUrl ?? req.url;
-  if (needsConfirmFor(p, url) && !window.confirm(`Puzzle ${p.name} already links to ${p.url}. Replace it?`)) return;
+  if (needsConfirmFor(p, url)) return askReplace(p);
+  return doLink(p);
+}
+
+// Inline confirm in place of the list: Cancel returns to it.
+function askReplace(p) {
+  const req = linkReq;
+  const seq = pickerSeq;
+  const row = el("div", "p-confirm");
+  row.append(
+    el("div", "p-msg", `Puzzle ${p.name} already links to ${p.url}. Replace it?`),
+    button("primary", "Replace", () => {
+      if (seq === pickerSeq && !busy && linkReq === req) doLink(p);
+    }),
+    button(null, "Cancel", () => {
+      if (seq !== pickerSeq || busy) return;
+      row.remove();
+      pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = false));
+    }),
+  );
+  pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = true));
+  pickerBox.append(row);
+}
+
+async function doLink(p) {
+  const req = linkReq;
+  if (busy || !req) return;
+  const url = req.linkUrl ?? req.url;
   busy = true;
   const seq = pickerSeq;
   pickerBox.querySelectorAll(".p-row").forEach((b) => (b.disabled = true));

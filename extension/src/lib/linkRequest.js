@@ -1,10 +1,13 @@
 // A press (toolbar, shortcut, right-click) asks the panel to link a page to a puzzle.
 
-// "none" for a sheet or dashboard board (nothing to link), "relink" for a page the
-// extension already remembers, else "picker". An unreadable url is a picker too: the
-// panel shows the notice when the route says bad_url.
-export function classifyPress({ isSheet, isBoard, pageTab }) {
+// What a press does. A right-clicked link (linkUrl) always opens the picker for that link,
+// unless it is a sheet, a dashboard board or not http(s). Without one: "none" for a sheet or
+// board tab or a blank/non-web tab (the panel just opens), "relink" for a page the extension
+// already remembers, else "picker".
+export function classifyPress({ url, isSheet, isBoard, pageTab, linkUrl, linkIsSheet, linkIsBoard }) {
+  if (linkUrl) return !isWebUrl(linkUrl) || linkIsSheet || linkIsBoard ? "none" : "picker";
   if (isSheet || isBoard) return "none";
+  if (!isWebUrl(url)) return "none";
   return pageTab ? "relink" : "picker";
 }
 

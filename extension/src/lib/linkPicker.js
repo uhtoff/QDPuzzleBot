@@ -39,3 +39,9 @@ const trim = (u) => String(u ?? "").replace(/\/+$/, "");
 export function needsConfirmFor(puzzle, newUrl) {
   return needsConfirm(puzzle) && trim(puzzle.url) !== trim(newUrl);
 }
+
+// A dashboard without the page-match route answers 404 with no "not_found" body.
+export function pickerLoadNotice(res, huntUid) {
+  if (!huntUid && res?.status === 404 && res.error !== "not_found") return "This dashboard doesn't support linking pages yet.";
+  return null;
+}

@@ -4,18 +4,32 @@ import { isWebUrl, rememberedPageSheet, buildRequest, classifyPress, createLinkR
 const sheet = { spreadsheetId: "S", gid: "0" };
 
 describe("classifyPress", () => {
+  const base = { isSheet: false, isBoard: false, pageTab: null, linkUrl: null, url: "https://p/1" };
   it("sheetAndBoardDoNothing", () => {
-    expect(classifyPress({ url: "https://docs.google.com/spreadsheets/d/S/edit", isSheet: true, isBoard: false, pageTab: null })).toBe("none");
-    expect(classifyPress({ url: "https://x/hunts/h", isSheet: false, isBoard: true, pageTab: null })).toBe("none");
-    expect(classifyPress({ url: "u", isSheet: true, isBoard: false, pageTab: sheet })).toBe("none");
+    expect(classifyPress({ ...base, isSheet: true })).toBe("none");
+    expect(classifyPress({ ...base, isBoard: true })).toBe("none");
+    expect(classifyPress({ ...base, isSheet: true, pageTab: sheet })).toBe("none");
   });
-  it("rememberedPageOffersRelink", () => {
-    expect(classifyPress({ url: "https://p/1", isSheet: false, isBoard: false, pageTab: sheet })).toBe("relink");
+  it("rememberedPageWithoutLinkOffersRelink", () => {
+    expect(classifyPress({ ...base, pageTab: sheet })).toBe("relink");
+  });
+  it("rememberedPageWithLinkUrlOpensPicker", () => {
+    expect(classifyPress({ ...base, pageTab: sheet, linkUrl: "https://p/file.pdf" })).toBe("picker");
   });
   it("unknownGivesPicker", () => {
-    expect(classifyPress({ url: "https://p/1", isSheet: false, isBoard: false, pageTab: null })).toBe("picker");
-    expect(classifyPress({ url: undefined, isSheet: false, isBoard: false, pageTab: null })).toBe("picker");
-    expect(classifyPress({ url: "", isSheet: false, isBoard: false, pageTab: null })).toBe("picker");
+    expect(classifyPress(base)).toBe("picker");
+    expect(classifyPress({ ...base, linkUrl: "https://p/file.pdf" })).toBe("picker");
+  });
+  it("linkUrlThatIsASheetBoardOrNotWebDoesNothing", () => {
+    expect(classifyPress({ ...base, linkUrl: "https://docs.google.com/spreadsheets/d/S/edit", linkIsSheet: true })).toBe("none");
+    expect(classifyPress({ ...base, linkUrl: "https://x/hunts/h", linkIsBoard: true })).toBe("none");
+    expect(classifyPress({ ...base, linkUrl: "mailto:a@b.c" })).toBe("none");
+    expect(classifyPress({ ...base, linkUrl: "javascript:void(0)", pageTab: sheet })).toBe("none");
+  });
+  it("blankOrNonWebTabWithoutLinkDoesNothing", () => {
+    for (const url of [undefined, "", "chrome://newtab/", "about:blank"]) {
+      expect(classifyPress({ ...base, url })).toBe("none");
+    }
   });
 });
 

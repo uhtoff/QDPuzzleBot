@@ -112,3 +112,5 @@ body.picking > :not(#head):not(#picker) { display: none; }
 .p-solved { color: var(--ok); font-weight: 600; }
 .p-set { color: var(--dim); font-size: 11px; }
 .p-msg { padding: 10px; }
+.p-confirm { padding: 0 10px 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+.p-confirm .p-msg { flex-basis: 100%; padding: 10px 0; }

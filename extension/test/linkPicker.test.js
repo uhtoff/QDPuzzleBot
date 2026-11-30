@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropRequestOnActivate, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchPath, pickerView } from "../src/lib/linkPicker.js";
+import { dropRequestOnActivate, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchPath, pickerView, pickerLoadNotice } from "../src/lib/linkPicker.js";
 
 describe("pageMatchPath", () => {
   it("pathEncodesAndOmitsEmpty", () => {
@@ -51,5 +51,19 @@ describe("request lifetime and confirm skip", () => {
     expect(needsConfirmFor({ url_is_guess: false, url: "https://x.org/a/" }, "https://x.org/a")).toBe(false);
     expect(needsConfirmFor({ url_is_guess: false, url: "https://x.org/a" }, "https://x.org/b")).toBe(true);
     expect(needsConfirmFor({ url_is_guess: true, url: "https://x.org/a" }, "https://x.org/b")).toBe(false);
+  });
+});
+
+describe("pickerLoadNotice", () => {
+  it("noRouteIsUnsupported", () => {
+    expect(pickerLoadNotice({ error: "404", status: 404 }, null)).toBe("This dashboard doesn't support linking pages yet.");
+  });
+  it("explicitHuntNotFoundKeepsOldPath", () => {
+    expect(pickerLoadNotice({ error: "404", status: 404 }, "h1")).toBeNull();
+    expect(pickerLoadNotice({ error: "not_found", status: 404 }, null)).toBeNull();
+  });
+  it("otherErrorsAreNotThis", () => {
+    expect(pickerLoadNotice({ error: "500", status: 500 }, null)).toBeNull();
+    expect(pickerLoadNotice({ hunt: null }, null)).toBeNull();
   });
 });

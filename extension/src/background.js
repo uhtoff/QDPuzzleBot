@@ -1107,6 +1107,9 @@ async function handleLinkPress(tab, info) {
       isSheet: !!parseSheetUrl(url),
       isBoard: parseHuntBoardUrl(url, origin) !== null,
       pageTab: pageTabs.get(tab.id),
+      linkUrl: info?.linkUrl ?? null,
+      linkIsSheet: !!(info?.linkUrl && parseSheetUrl(info.linkUrl)),
+      linkIsBoard: !!(info?.linkUrl && parseHuntBoardUrl(info.linkUrl, origin) !== null),
     });
     if (kind === "none") return;
     let hintUid = null;
