@@ -1,9 +1,13 @@
 """Web request metrics: route label, status, and guild/hunt attribution."""
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from prometheus_client import generate_latest
 
 from bot.core import metrics, usage
+
+# A directory with no index.html, so the app serves the API only.
+_NO_SPA_BUILD = Path(__file__).resolve().parent / "no-spa-build-for-metrics-tests"
 
 
 def _app():
@@ -14,7 +18,9 @@ def _app():
         cfg.web_session_secret = "x" * 40
         cfg.web_oauth_redirect_uri = "https://example.test/cb"
         cfg.web_attachment_max_bytes = 1024
-        cfg.web_frontend_dist = ""
+        # Never the real frontend/dist: when a build exists, its SPA catch-all
+        # route would claim unmatched paths and these tests would see its label.
+        cfg.web_frontend_dist = str(_NO_SPA_BUILD)
         return create_app(bot)
 
 
