@@ -49,6 +49,15 @@ describe("firefoxManifest", () => {
     }
   });
 
+  it("keepsLinkPagePermissions: keeps activeTab, contextMenus and the link-page command", () => {
+    expect(ff.permissions).toEqual(expect.arrayContaining(["activeTab", "contextMenus"]));
+    expect(ff.commands["link-page"]).toEqual({
+      suggested_key: { default: "Alt+Shift+L" },
+      description: "Link this page to a puzzle",
+    });
+    expect(ff.commands).toEqual(chrome.commands);
+  });
+
   it("does not mutate its input", () => {
     const before = structuredClone(chrome);
     const out = firefoxManifest(chrome);

@@ -32,6 +32,9 @@ Show and send the team's Discord chat for the puzzle in the open Google Sheet, v
 - storage: saves the user's settings (dashboard address, notification choice, group colours) and short-lived per-session state (which tab maps to which puzzle).
 - scripting: registers a content script on the user's own dashboard origin only, so the dashboard's buttons can ask the extension to open or focus puzzle sheets.
 - alarms: wakes the background worker to re-establish the live connection to the dashboard after a network drop and as a periodic watchdog.
+- activeTab: reads the current tab's address and title only when the user presses the toolbar button, the right-click item or the keyboard shortcut, to link that page to a puzzle.
+- contextMenus: adds the "This is the page for..." right-click item that links the current page to a puzzle.
+- commands: the keyboard shortcut (Alt+Shift+L by default) that links the current page to a puzzle.
 - Host permission https://docs.google.com/spreadsheets/*: Chrome grants host permissions at the host level (paths are ignored), so the extension technically has access to docs.google.com. Its code only reads the address (URL) of Google Sheets tabs (paths under /spreadsheets/) to tell which puzzle each tab is, and nothing else on docs.google.com. No sheet content is read or modified.
 - Optional permission "notifications": requested only when the user turns on desktop notifications in the options page.
 - Optional host permission (dashboard origin): requested at runtime for the single dashboard address the user configures (default https://quarantinedecrypters.com), to call its API and open its live connection. Permission for a previously configured address is removed when the address is changed.

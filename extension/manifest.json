@@ -23,8 +23,18 @@
     "tabGroups",
     "storage",
     "scripting",
-    "alarms"
+    "alarms",
+    "activeTab",
+    "contextMenus"
   ],
+  "commands": {
+    "link-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+L"
+      },
+      "description": "Link this page to a puzzle"
+    }
+  },
   "host_permissions": [
     "https://docs.google.com/spreadsheets/*"
   ],
