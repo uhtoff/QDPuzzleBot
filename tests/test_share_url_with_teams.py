@@ -1,9 +1,11 @@
 """A hand-set puzzle URL reaches the same-named puzzle of the other teams in the
 same multi-team hunt -- only where theirs is blank or still the bot's guess."""
+import asyncio
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from bot.core.puzzle_service import PuzzleService
+from bot.web import actions
 from bot.utils.urls import guess_puzzle_url
 from tests.conftest import make_hunt, make_puzzle, make_web_app, start_patches, stop_patches
 
@@ -43,13 +45,14 @@ class Env:
         self.pdb = MagicMock()
         self.pdb.find_top_level_by_name.side_effect = lambda hid, name: self.sib.get(hid)
         self.pdb.get_by_attr.side_effect = lambda **kw: next(
-            (p for p in self.sib.values() if p.id == kw["id"]), None)
+            (p for p in [self.source, *self.sib.values()] if p.id == kw["id"]), None)
         self.hdb = MagicMock()
         self.hdb.get_by_attr.side_effect = lambda **kw: self.hunts.get(kw["id"])
         self.gsheet = MagicMock()
         self.gsheet.update_puzzle = AsyncMock()
         self.notifier = MagicMock()
         self.notifier.refresh_info = AsyncMock()
+        self.notifier.board_changed = AsyncMock()
         bot = MagicMock()
         bot.get_cog.return_value = self.gsheet
         self.svc = PuzzleService(bot, notifier=self.notifier)
@@ -88,6 +91,17 @@ async def test_share_fills_guess_sibling():
     assert env.gsheet.update_puzzle.await_count == 2
     assert env.notifier.refresh_info.await_count == 2
     env.notifier.refresh_info.assert_any_await(env.guild, env.hunts[2], env.sib[2])
+    assert [c.args[0].id for c in env.notifier.board_changed.await_args_list] == [2, 3]
+
+
+async def test_share_uses_the_source_url_as_it_is_now():
+    env = Env()
+    stored = make_puzzle(id=10, name="Tide", hunt_id=1)
+    stored.url = "https://newer.example/p"       # set again after the caller's copy
+    env.pdb.get_by_attr.side_effect = lambda **kw: (
+        stored if kw["id"] == 10 else env.sib[2] if kw["id"] == 20 else env.sib[3])
+    await _share(env)
+    assert env.sib[2].url == "https://newer.example/p"
 
 
 async def test_share_never_overwrites_hand_set():
@@ -168,8 +182,13 @@ async def test_web_route_shares_after_lock_released():
     cog.service.set_puzzle_url = AsyncMock()
     cog.web_refresh_info = AsyncMock()
     sib_hunt, sib = _hunt(2), make_puzzle(id=20, name="Tide", hunt_id=2)
-    cog.service.share_url_with_teams = AsyncMock(
-        side_effect=lambda p: order.append("share") or [(sib_hunt, sib)])
+    gate = asyncio.Event()
+
+    async def share(_p):
+        await gate.wait()           # the response must not wait for this
+        order.append("share")
+        return [(sib_hunt, sib)]
+    cog.service.share_url_with_teams = AsyncMock(side_effect=share)
     app = make_web_app("actions", cog=cog)
     ctx = {"hunt": {"id": 10, "uid": "U1", "archived": False}, "guild_snowflake": "123"}
     audit = AsyncMock()
@@ -179,19 +198,25 @@ async def test_web_route_shares_after_lock_released():
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
         patch("bot.web.actions._route_ctx",
               AsyncMock(return_value=(ctx, make_hunt(), cog, MagicMock(), None))),
-        patch("bot.web.actions._audit", audit),
+        patch("bot.web.actions._visible_hunt_for_puzzle", MagicMock()),
+        patch("bot.web.actions._audit", AsyncMock()),
+        patch("bot.web.actions._audit_as", audit),
+        patch("bot.web.actions.current_user", lambda: {"id": 1, "username": "t"}),
         patch("bot.web.actions.puzzle_lock", lock),
         patch("bot.store.PuzzleJsonDb", pdb),
     ]
     start_patches(patches)
     try:
         resp = await app.test_client().post("/api/puzzles/7/link", json={"url": REAL})
+        assert resp.status_code == 200
+        assert order == ["enter", "exit"]       # replied before sharing finished
+        gate.set()
+        await asyncio.gather(*actions._SHARE_TASKS)
     finally:
         stop_patches(patches)
-    assert resp.status_code == 200
     assert order == ["enter", "exit", "share"]
-    audit.assert_any_await("link_shared", puzzle_id=20, hunt_uid=sib_hunt.uid,
-                           detail="from puzzle 7")
+    audit.assert_any_await({"id": 1, "username": "t"}, "link_shared", puzzle_id=20,
+                           hunt_uid=sib_hunt.uid, detail="from puzzle 7")
 
 
 async def test_bang_link_shares_after_unlock():

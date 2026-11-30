@@ -141,8 +141,13 @@ def _discord_error_response(exc):
 
 async def _audit(action, *, puzzle_id=None, hunt_uid=None, detail=None):
     """Best-effort audit log write — never raises."""
+    await _audit_as(current_user() or {}, action, puzzle_id=puzzle_id,
+                    hunt_uid=hunt_uid, detail=detail)
+
+
+async def _audit_as(u, action, *, puzzle_id=None, hunt_uid=None, detail=None):
+    """_audit for a caller with no request context: *u* is the captured user dict."""
     try:
-        u = current_user() or {}
         await web_data.execute(
             "INSERT INTO audit_log (user_id, username, action, puzzle_id, hunt_uid, detail) "
             "VALUES (%s,%s,%s,%s,%s,%s)",
@@ -889,6 +894,20 @@ async def set_puzzle_feeds_nothing(puzzle_id):
 
 # --- Link a puzzle (any member of the hunt's guild) ------------------------
 
+_SHARE_TASKS: set = set()   # strong refs so a background share isn't garbage-collected
+
+
+async def _share_link_in_background(cog, puzzle, user):
+    """Share a hand-set URL with the other teams, auditing each copy as *user*
+    (captured before spawning: the request context is gone by now). Never raises."""
+    try:
+        for sibling_hunt, sibling in await cog.service.share_url_with_teams(puzzle):
+            await _audit_as(user, "link_shared", puzzle_id=sibling.id,
+                            hunt_uid=sibling_hunt.uid, detail=f"from puzzle {puzzle.id}")
+    except Exception:
+        logger.exception("background URL share failed for puzzle %s", puzzle.id)
+
+
 @actions_bp.route("/puzzles/<int:puzzle_id>/link", methods=["POST"])
 @login_required
 async def set_puzzle_link(puzzle_id):
@@ -913,9 +932,11 @@ async def set_puzzle_link(puzzle_id):
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
 
     # Outside the lock: sharing takes each sibling's own lock, one at a time.
-    for sibling_hunt, sibling in await cog.service.share_url_with_teams(puzzle):
-        await _audit("link_shared", puzzle_id=sibling.id, hunt_uid=sibling_hunt.uid,
-                     detail=f"from puzzle {puzzle.id}")
+    # In the background: other teams' Sheets/Discord work must not delay this reply.
+    user = current_user() or {}
+    task = asyncio.create_task(_share_link_in_background(cog, puzzle, user))
+    _SHARE_TASKS.add(task)
+    task.add_done_callback(_SHARE_TASKS.discard)
 
     return jsonify({"ok": True})
 

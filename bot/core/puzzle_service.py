@@ -3829,8 +3829,10 @@ class PuzzleService:
             return []
 
     async def _share_url_with_teams(self, puzzle):
-        own = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
-        if own is None or not puzzle.url or urls.url_is_guess(
+        # Re-read: a second set between the caller's unlock and now must win.
+        puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id)
+        own = HuntJsonDb.get_by_attr(id=puzzle.hunt_id) if puzzle is not None else None
+        if puzzle is None or own is None or not puzzle.url or urls.url_is_guess(
                 puzzle.url, own.url, own.puzzle_prefix, own.url_sep or "-", puzzle.name):
             return []
         mt = MultiTeamDb.for_hunt(puzzle.hunt_id)
@@ -3859,6 +3861,8 @@ class PuzzleService:
                     guild = voice._guild_for_hunt(self.bot, hunt)
                     if guild is not None and self.notifier is not None:
                         await self.notifier.refresh_info(guild, hunt, sibling)
+                if self.notifier is not None:
+                    await self.notifier.board_changed(hunt)
                 logger.info("shared URL from puzzle %s to puzzle %s", puzzle.id, sibling.id)
                 shared.append((hunt, sibling))
             except Exception:
