@@ -102,7 +102,7 @@ EXPECTED = [
     ("archive_hunt", "admin"),
     ("archive_hunt_to_hub", "admin"),
     ("archive_multi_team", "admin"),
-    ("archive_round", "admin"),
+    ("archive_group", "admin"),        # was archive_round (still an alias)
     ("archive_solved_manually", "admin"),
     ("debug_puzzle_channel", "admin"),
     ("delete_hunt", "admin"),
@@ -140,7 +140,7 @@ EXPECTED = [
     ("convert_to_runaround", "organiser"),
     ("delete_mini", "organiser"),
     ("delete_puzzle", "organiser"),
-    ("delete_round", "organiser"),
+    ("delete_group", "organiser"),     # was delete_round (still an alias)
     ("extract_target_to_category", "organiser"),
     ("list_tags", "organiser"),
     ("make_target", "organiser"),
@@ -158,7 +158,7 @@ EXPECTED = [
     ("remove_sheet", "organiser"),     # D6: was anyone; it deletes the Google tab
     ("rename_group", "organiser"),
     ("rename_puzzle", "organiser"),
-    ("round", "organiser"),            # D2: was anyone; creating a tag group
+    ("new_group", "organiser"),        # D2: was anyone; creating a tag group. Was round (still an alias)
     ("start_reminders", "organiser"),
     ("stop_reminders", "organiser"),
     ("sync", "organiser"),

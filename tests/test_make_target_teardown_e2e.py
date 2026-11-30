@@ -273,3 +273,51 @@ async def test_bot_made_delete_sweeps_the_targets_minis():
     assert deleted == [71, 7]
     gsheet.delete_puzzle_spreadsheet.assert_any_await(mini)
     gsheet.delete_puzzle_spreadsheet.assert_any_await(meta)
+
+
+# --- !r names its meta "X - meta": that is bot-made too ---------------------
+
+async def _deletes_target(group, meta, *others):
+    """What group_convert_deletes_target (the confirm prompt's predicate)
+    answers for *meta*, through the real category_layout, with *meta* and
+    *others* as the hunt's puzzles."""
+    puzzles = {p.id: p for p in (meta, *others)}
+    guild = _guild(*(_chan(p.channel_id, clean_channel_name(p.name)) for p in puzzles.values()))
+    seen = {}
+
+    async def ask(svc, guild, hunt):
+        seen["meta"] = svc.group_convert_deletes_target(guild, hunt, meta)
+
+    await _drive(group, puzzles, guild, [ask])
+    return seen["meta"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("meta_name, bot_made", [
+    ("Alpha - meta", True),    # what `!r Alpha` names it (meta_puzzle_name_for "Round")
+    ("alpha - META", True),    # same case-insensitive comparison as today
+    ("Alpha", True),           # what `!mp Alpha` names it
+    ("Final Answer", False),   # a hand-renamed meta
+    ("Alpha - meta 2", False), # near miss: not a name the create command gives
+    ("Alpha meta", False),
+])
+async def test_bot_made_accepts_either_name_the_create_command_gives(meta_name, bot_made):
+    group, meta, member = _r_round(meta_name)
+    assert await _deletes_target(group, meta, member) is bot_made
+
+
+@pytest.mark.asyncio
+async def test_an_r_meta_name_shared_with_another_puzzle_is_not_bot_made():
+    """The uniqueness check applies to the "X - meta" name too: if another
+    puzzle has that name, the target is not positively the bot's meta."""
+    group, meta, member = _r_round("Alpha - meta")
+    twin = make_puzzle(id=9, name="Alpha - Meta", channel_id=666, tags=[])
+    assert await _deletes_target(group, meta, member, twin) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("meta_name", ["Foo", "Foo - meta"])
+async def test_an_in_place_promote_is_never_bot_made_whatever_its_name(meta_name):
+    group, meta, member = _promoted_in_place("Foo")
+    meta.name = meta_name
+    assert await _deletes_target(group, meta, member) is False

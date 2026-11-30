@@ -58,7 +58,8 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lo
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.errors import ChannelNameClash, SheetRefreshError
-from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES
+from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES, \
+    full_delete_puzzles
 from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.placements import effective_placements
 from bot.core.answers import (
@@ -1147,11 +1148,11 @@ class Puzzles(commands.Cog):
     @commands.command(aliases=["p"])
     @with_puzzle_mutex(wait=True)
     async def puzzle(self, ctx, *, arg):
-        """*Create a new puzzle channel and Google sheet in the current round/hunt.*
+        """*Create a new puzzle channel and Google sheet in the current group/hunt.*
 
         Usage: `!puzzle puzzle-name`
         Example: `!puzzle clueless-crossword`
-        Run in the hunt or round you want the puzzle to belong to. Alias: `!p`
+        Run in the hunt or group you want the puzzle to belong to. Alias: `!p`
 
         Delegates to PuzzleService.create_puzzle (Phase 5 strangle).
         Bang-edge duplicate check + ctx.send ack stay at this level.
@@ -1226,7 +1227,7 @@ class Puzzles(commands.Cog):
     async def rebuild(self, ctx):
         """*Rebuild meta roll-up sheets from the current puzzle data.*
 
-        In a round/meta channel rebuilds just that round's meta; run anywhere else
+        In a group's channel rebuilds just that group's meta; run anywhere else
         in the hunt it rebuilds every meta.
         Usage: `!rebuild`
         Example: `!rebuild`
@@ -2409,8 +2410,8 @@ class Puzzles(commands.Cog):
 
         Usage: `!sync`
         Example: `!sync`
-        Run in a round/meta/group's main channel. Organisers/admins only.
-        Aliases: `!sync_meta`, `!sync_feeders`, `!sync_round`."""
+        Run in a group's main channel. Organisers/admins only.
+        Aliases: `!sync_meta`, `!sync_feeders`."""
         if self.get_channel_type(ctx) not in GROUP_TYPES:
             await ctx.send(":x: This does not appear to be a main group channel")
             return
@@ -2511,7 +2512,7 @@ class Puzzles(commands.Cog):
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
         A group name works too, unquoted (quote it only if the bot asks).
         With an answer (its text or number), only that answer is placed on the group.
-        Use `!feeds_only` to also move the channel. Aliases: `!add_to_meta`, `!add_to_round`."""
+        Use `!feeds_only` to also move the channel. Alias: `!add_to_meta`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
             return
@@ -2545,7 +2546,7 @@ class Puzzles(commands.Cog):
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
         A group name works too, unquoted (quote it only if the bot asks).
         With an answer (its text or number), only that answer moves to the group; the channel stays.
-        Use `!feeds` to add without moving. Aliases: `!move_to_meta`, `!move_to_round`."""
+        Use `!feeds` to add without moving. Alias: `!move_to_meta`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
             return
@@ -2580,7 +2581,7 @@ class Puzzles(commands.Cog):
         A group name works too, unquoted (quote it only if the bot asks).
         With an answer (its text or number), only that answer leaves the group; the tag stays,
         unless the puzzle is complete and every answer is placed elsewhere or feeds nothing.
-        Aliases: `!remove_from_meta`, `!remove_from_round`."""
+        Alias: `!remove_from_meta`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
             return
@@ -2595,6 +2596,9 @@ class Puzzles(commands.Cog):
             return
         if answer.strip():
             return await self._unplace_answer_cmd(ctx, puzzle, target_group, answer)
+        if target_group.id not in (puzzle.tags or []):
+            await ctx.send(f":x: This puzzle isn't in {target_group.name}.")
+            return
         await self.service.untag_from(puzzle, target_group, guild=self.get_guild(ctx))
         await ctx.send(
             f":white_check_mark: This puzzle has been removed from {target_group.name}.")
@@ -2864,7 +2868,8 @@ class Puzzles(commands.Cog):
           !mp / !metapuzzle → Metapuzzle (creates meta puzzle named "name")
           !capstone / !cs   → Capstone (creates meta puzzle)
           !runaround / !ra  → Runaround (creates meta puzzle, source_mode=subtree)
-          !group            → Group (no meta puzzle)
+          !new_group / !group / !g → Group (no meta puzzle)
+        (!round is a hidden legacy alias of !new_group but keeps its old type.)
         """
         from bot.core.notifier import DiscordNotifier
         from bot.core.puzzle_service import (
@@ -2888,6 +2893,7 @@ class Puzzles(commands.Cog):
             "ra": "Runaround",
             "group": "Group",
             "g": "Group",
+            "new_group": "Group",
         }
 
         input_label = command_map[command_key]
@@ -2939,20 +2945,23 @@ class Puzzles(commands.Cog):
                 )
             return None, None  # error already sent, stop further processing
 
-    @commands.command(aliases=["r","mp","metapuzzle",
-                               "capstone", "cs", "runaround", "ra", "group", "g"])
+    # "round" is a legacy alias (bot/help_command.py LEGACY_ALIASES): it still
+    # works but !help hides it. The method keeps its name; name= sets the command's.
+    @commands.command(name="new_group", aliases=["r","mp","metapuzzle",
+                               "capstone", "cs", "runaround", "ra", "group", "g",
+                               "round"])
     @is_organiser()
     async def round(self, ctx, *, arg):
-        """*Create a new round/group category; the alias you use picks the type.*
+        """*Create a new group category; the alias you use picks the type.*
 
-        Usage: `!round name` (or one of the type aliases below)
-        Example: `!round the-bog`
+        Usage: `!new_group name` (or one of the type aliases below)
+        Example: `!new_group the-bog`
         Run in the main Hunt channel. The created type depends on the alias:
-        • `!r` / `!round name` — a round (also makes a "name - meta" meta puzzle)
-        • `!mp` / `!metapuzzle name` — a metapuzzle
+        • `!new_group name` / `!g` / `!group name` — a group (no meta puzzle)
+        • `!r name` — a group with a meta puzzle named "name - meta"
+        • `!mp` / `!metapuzzle name` — a metapuzzle (its meta is named "name")
         • `!cs` / `!capstone name` — a capstone
         • `!ra` / `!runaround name` — a runaround
-        • `!g` / `!group name` — a group (no meta puzzle)
         Organisers/admins only — creating a group is gated like renaming, deleting
         and converting one. Adding a puzzle (`!p`) stays open to everyone."""
 
@@ -2961,7 +2970,7 @@ class Puzzles(commands.Cog):
             return
 
         if await self.check_available_space(ctx,5,1) is False:
-            return await ctx.send(":x: There is not enough enough space on the server to create a new round, please inform the moderators.")
+            return await ctx.send(":x: There is not enough enough space on the server to create a new group, please inform the moderators.")
 
         command = ctx.invoked_with
 
@@ -3013,7 +3022,7 @@ class Puzzles(commands.Cog):
                 ctx.guild, self.get_hunt(ctx), puzzle)
             if expect_delete and not await self._confirm_destructive(
                     ctx, f"Convert **{puzzle.name}** to a plain group? It is the meta the bot "
-                         "made with this round, so it is deleted: its sheet and its record. "
+                         "made with this group, so it is deleted: its sheet and its record. "
                          "This channel becomes the group's general chat; its feeders stay "
                          "in the group."):
                 return
@@ -3549,8 +3558,8 @@ class Puzzles(commands.Cog):
         Example: `!convert_to_group`
         Run in a meta puzzle's channel. Deletes the meta (its sheet and record,
         and its channel becomes the group's chat) only when it is the one the bot
-        made with the round: named like the round, in the round's own category,
-        with no separate chat channel. It asks you to confirm first. Any other
+        made with the group: named like the group (or "name - meta", as `!r`
+        names it), in the group's own category, with no separate chat channel. It asks you to confirm first. Any other
         meta stays in the group as an ordinary puzzle, with its channel and
         sheet. Organisers/admins only."""
         await self._run_convert_to_type(
@@ -3867,7 +3876,7 @@ class Puzzles(commands.Cog):
     @commands.hybrid_command(description="Show channel settings (admin only)",)
     @is_admin()
     async def show_settings(self, ctx):
-        """*Dump the raw settings for this channel's object (puzzle/round/hunt/guild) as JSON.*
+        """*Dump the raw settings for this channel's object (puzzle/group/hunt/guild) as JSON.*
 
         Usage: `!show_settings`
         Example: `!show_settings`
@@ -3985,7 +3994,7 @@ class Puzzles(commands.Cog):
     @commands.command(aliases=["update_setting","update_puzzle_setting","update_puzzle_settings"])
     @is_admin()
     async def update_settings(self, ctx, setting_key: str, setting_value: str):
-        """*Set a single setting field on this channel's object (puzzle/round/hunt/guild).*
+        """*Set a single setting field on this channel's object (puzzle/group/hunt/guild).*
 
         Usage: `!update_settings key value`
         Example: `!update_settings discord_bot_emoji ":dog:"`
@@ -4105,11 +4114,11 @@ class Puzzles(commands.Cog):
 
     @commands.hybrid_command(description="List puzzles",aliases=["list"])
     async def list_puzzles(self, ctx):
-        """*List the puzzles in the current round with their type, status and solution.*
+        """*List the puzzles in the current group with their type, status and solution.*
 
         Usage: `!list_puzzles`
         Example: `!list_puzzles`
-        Run in a puzzle or round/meta channel. Alias: `!list`.
+        Run in a puzzle or group channel. Alias: `!list`.
         For a whole-hunt overview, use the dashboard website."""
         all_puzzles = {}
         embed_title = ""
@@ -4121,7 +4130,7 @@ class Puzzles(commands.Cog):
                         'name': tag_group.name,
                         'puzzles': round_puzzles
                     }
-            embed_title = f"Puzzles in Round {tag_group.name}"
+            embed_title = f"Puzzles in Group {tag_group.name}"
         elif hunt is not None:
             # Outside a round but still inside a hunt (e.g. the hunt's own
             # channel): list every round. This used to point at the website
@@ -4574,7 +4583,7 @@ class Puzzles(commands.Cog):
 
         embed = self._welcome_embed(
             puzzle.name, self._board_puzzle_url(ctx, hunt, puzzle, guild_data),
-            f"The {kind} channel for {tag_group.name}: discuss the round and solve the "
+            f"The {kind} channel for {tag_group.name}: discuss the group and solve the "
             f"{kind} here. The first columns of its sheet are the bot's (puzzle titles "
             "and answers) and get overwritten.",
             {"capstone": self.WELCOME_COLOUR_CAPSTONE,
@@ -4709,7 +4718,7 @@ class Puzzles(commands.Cog):
 
         Usage: `!info`
         Example: `!info`
-        Works in hunt, round, meta and puzzle channels; content adapts to the channel type."""
+        Works in hunt, group, meta and puzzle channels; content adapts to the channel type."""
         update = kwargs.get("update", False)
         ch_type = self.get_channel_type(ctx)
         if ch_type == "Hunt":
@@ -4792,10 +4801,10 @@ class Puzzles(commands.Cog):
         """*Rename this group and its Discord category/channel.*
 
         Usage: `!rename_group new name`
-        Example: `!rename_group the wonderland round`
+        Example: `!rename_group the wonderland`
         Run from the group's target-puzzle channel, or from a regular group's
-        channel. Organisers/admins only. Aliases: `!rename_round`,
-        `!rename_metapuzzle`. Does NOT rename the target puzzle."""
+        channel. Organisers/admins only. Alias: `!rename_metapuzzle`.
+        Does NOT rename the target puzzle."""
         tag_group = self._resolve_group_for_rename(ctx)
         if tag_group is None:
             await ctx.send(
@@ -5543,14 +5552,14 @@ class Puzzles(commands.Cog):
         await ctx.send("\n".join(lines))
         return not report["failed"]
 
-    @commands.command()
+    @commands.command(name="archive_group", aliases=["archive_round"])
     @is_admin()
     async def archive_round(self, ctx):
-        """*Archive this round: copy every channel in the category into threads, then delete the category.*
+        """*Archive this group: copy every channel in the category into threads, then delete the category.*
 
-        Usage: `!archive_round`
-        Example: `!archive_round`
-        Run in a channel of the round to archive. Admins/mods only.
+        Usage: `!archive_group`
+        Example: `!archive_group`
+        Run in a channel of the group to archive. Admins/mods only.
         Bang-only: no web-dashboard equivalent, by design."""
         hunt_general_channel = self.get_hunt_channel(ctx)
         category = ctx.channel.category
@@ -5579,13 +5588,13 @@ class Puzzles(commands.Cog):
             assert dao is not None  # _owner_for_channel returns owner and dao together
             dao.delete_for_group(owner.id)
             await hunt_general_channel.send(
-                f":white_check_mark: Round {category.name} successfully archived.")
+                f":white_check_mark: Group {category.name} successfully archived.")
             return True
 
         success = await self.archive_category(ctx, hunt_general_channel, ignore_channels = ignore_channels, delete_channels=[self.SOLVE_DIVIDER])
         if success:
             await ctx.channel.category.delete(reason=self.DELETE_REASON)
-            await hunt_general_channel.send(f":white_check_mark: Round {category.name} successfully archived.")
+            await hunt_general_channel.send(f":white_check_mark: Group {category.name} successfully archived.")
             return True
         else:
             return False
@@ -5598,7 +5607,7 @@ class Puzzles(commands.Cog):
         Usage: `!archive_category`
         Example: `!archive_category`
         Run in a channel of the category to archive; defaults to archiving into the hunt
-        general channel. Admins/mods only. Usually called via `!archive_round`.
+        general channel. Admins/mods only. Usually called via `!archive_group`.
         Bang-only: no web-dashboard equivalent, by design."""
         if ignore_channels is None:
             ignore_channels = []
@@ -5633,7 +5642,7 @@ class Puzzles(commands.Cog):
         Usage: `!archive_channel`
         Example: `!archive_channel`
         Run in the channel to archive (creates the destination webhook if missing). Admins/mods only.
-        Usually called via `!archive_round` / `!archive_category`.
+        Usually called via `!archive_group` / `!archive_category`.
         Bang-only: no web-dashboard equivalent, by design."""
         if channel is None:
             channel = ctx.channel
@@ -6027,57 +6036,147 @@ class Puzzles(commands.Cog):
             )
 
     @staticmethod
-    def _delete_round_text(tag_group, members, *, keep):
-        """Exactly what deleting *tag_group* does, with names and counts
-        (user, 2026-11-29: "keep the puzzles" read as keeping every puzzle).
-        Mirrors service.delete_round: keeping the puzzles still deletes the
-        group's own target and its general chat; a full delete keeps shared
-        feeders and other groups' targets. Kept channels move to another group
-        they are in, else the hunt's general category."""
-        def count(n):
-            return f"{n} puzzle{'' if n == 1 else 's'}"
-
+    def _delete_round_parts(tag_group, members):
+        """(target or None, the other members, those a full delete also removes,
+        those it keeps anyway) for the !delete_group copy."""
         target = next((p for p in members
                        if tag_group.target_puzzle_id and p.id == tag_group.target_puzzle_id), None)
-        noun = "round" if target is not None else "group"
-        moved = (f"moved to another {noun} they're in, or else the hunt's general category")
-        if keep:
-            if target is not None:
-                kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
-                others = len(members) - 1
-                return (f"Delete {noun} **{tag_group.name}**? Its {kind} **{target.name}** "
-                        f"(channel, chat history and sheet) and its general chat channel, if it "
-                        f"has one, are deleted; the other {count(others)} "
-                        f"{'is' if others == 1 else 'are'} kept and {moved}.")
-            return (f"Delete {noun} **{tag_group.name}**? Its general chat channel is deleted; "
-                    f"its {count(len(members))} {'is' if len(members) == 1 else 'are'} kept "
-                    f"and {moved}.")
-        deleted = [p for p in members
-                   if p.id == tag_group.target_puzzle_id
-                   or (not p.is_target and set(p.tags) <= {tag_group.id})]
-        kept = len(members) - len(deleted)
-        text = (f"Delete {noun} **{tag_group.name}** and {count(len(deleted))}: their channels "
-                f"(with chat history) and sheets, and the {noun}'s general chat channel if it "
-                f"has one?")
-        if kept:
-            text += (f" {count(kept)} shared with another {noun}, or another {noun}'s target, "
-                     f"{'is' if kept == 1 else 'are'} kept and {moved}.")
-        return text
+        others = [p for p in members if target is None or p.id != target.id]
+        gone = {p.id for p in full_delete_puzzles(tag_group, members)}
+        return (target, others, [p for p in others if p.id in gone],
+                [p for p in others if p.id not in gone])
 
-    @commands.command(aliases=['delete_metapuzzle','delete_group'])
+    @staticmethod
+    def _bold_list(ps):
+        names = [f"**{p.name}**" for p in ps[:5]]
+        if len(ps) > 5:
+            names.append(f"{len(ps) - 5} more")
+        return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+    @staticmethod
+    def _delete_round_kept_reasons(kept, kinds=None):
+        """Why each member a full delete keeps is kept, as clauses ("**B** is
+        also in another group; **Sub** is another group's meta"); user,
+        2026-11-30: a metameta's "delete all" read as deleting its sub-meta.
+        *kinds* maps a kept target's id to its own group's kind."""
+        kinds = kinds or {}
+        clauses = []
+        shared = [p for p in kept if not p.is_target]
+        if shared:
+            clauses.append(f"{Puzzles._bold_list(shared)} "
+                           + ("is also in another group" if len(shared) == 1
+                              else "are also in other groups"))
+        by_kind: dict[str, list] = {}
+        for p in kept:
+            if p.is_target:
+                by_kind.setdefault(kinds.get(p.id, "target"), []).append(p)
+        for kind, ps in by_kind.items():
+            clauses.append(f"{Puzzles._bold_list(ps)} "
+                           + (f"is another group's {kind}" if len(ps) == 1
+                              else f"are other groups' {kind}s"))
+        return "; ".join(clauses)
+
+    @staticmethod
+    def _delete_round_has_category(tag_group, target):
+        """Whether the group's home is a Discord category (not a meta made in
+        place, whose home is its target's channel); as web data.has_category."""
+        home = tag_group.category_id or 0
+        return bool(home) and (target is None or int(home) != int(target.channel_id or 0))
+
+    @staticmethod
+    def _delete_round_heading(tag_group, members, kinds=None):
+        """The prompt's question, as the dashboard's deleteGroupHeading: what
+        always goes, then what about the other puzzles; when a full delete
+        would remove nothing more, says they're kept and why."""
+        target, others, extra, kept = Puzzles._delete_round_parts(tag_group, members)
+        if target is not None:
+            kind = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+            first = f"Deleting the group always deletes its {kind} **{target.name}**."
+        elif Puzzles._delete_round_has_category(tag_group, None):
+            first = "Deleting the group always deletes its general chat channel."
+        else:
+            first = "This group has no channel or category of its own."
+        n = len(others)
+        if n == 0:
+            return first
+        if target is not None:
+            which = "its other puzzle" if n == 1 else f"its other {n} puzzles"
+        else:
+            which = "its only puzzle" if n == 1 else f"its {n} puzzles"
+        if extra:
+            return f"{first} What about {which}?"
+        return (f"{first} {which[0].upper()}{which[1:]} {'is' if n == 1 else 'are'} kept: "
+                f"{Puzzles._delete_round_kept_reasons(kept, kinds)}.")
+
+    @staticmethod
+    def _delete_round_labels(tag_group, members, kinds=None):
+        """(keep label, full-delete label, kept note) for the !delete_group
+        buttons. Labels stay short (Discord's 80-character cap), so the kept
+        note -- what a full delete keeps anyway, and why -- goes in the prompt
+        text. The full-delete label is None when a full delete would remove
+        nothing more than keeping the puzzles."""
+        _, others, extra, kept = Puzzles._delete_round_parts(tag_group, members)
+        n = len(others)
+        keep = "Keep it" if n == 1 else "Keep both" if n == 2 else f"Keep all {n}"
+        if not extra:
+            return keep, None, ""
+        if not kept:
+            return keep, ("Delete it" if n == 1 else "Delete both" if n == 2
+                          else f"Delete all {n}"), ""
+        note = (f"{Puzzles._delete_round_kept_reasons(kept, kinds)}, so "
+                + ("it's" if len(kept) == 1 else "they're") + " kept")
+        return keep, f"Delete {len(extra)} of them", note
+
+    @staticmethod
+    def _kept_target_kinds(tag_group, members):
+        """{puzzle id: kind} for members that are ANOTHER group's target, so the
+        prompt can say "X is another group's meta"."""
+        kinds = {}
+        for p in members:
+            if p.is_target and p.id != tag_group.target_puzzle_id:
+                other = TagGroupJsonDb.get_by_attr(target_puzzle_id=p.id)
+                kinds[p.id] = _GROUP_TARGET_KIND.get(other.type, "target") if other else "target"
+        return kinds
+
+    @staticmethod
+    def _delete_round_text(tag_group, members, *, keep):
+        """The warning: only what *tag_group*'s delete destroys and where kept
+        channels go (counts and the kept note are in the question and the
+        buttons). Mirrors service.delete_round: keeping the puzzles still
+        deletes the group's own target and its general chat; a full delete
+        keeps shared feeders and other groups' targets."""
+        target, others, extra, kept = Puzzles._delete_round_parts(tag_group, members)
+        category = (", and its Discord category"
+                    if Puzzles._delete_round_has_category(tag_group, target) else "")
+        chat = f"the group's general chat channel if it has one{category}"
+        gone = ([target] if target is not None else []) + ([] if keep else extra)
+        if not gone:
+            text = f"This permanently deletes {chat}."
+        elif len(gone) == 1:
+            text = (f"This permanently deletes **{gone[0].name}** (its channel, chat history "
+                    f"and sheet tab), {chat}.")
+        else:
+            text = (f"This permanently deletes {Puzzles._bold_list(gone)} (their channels, chat "
+                    f"history and sheet tabs), {chat}.")
+        if (others if keep else kept):
+            text += (" Kept puzzles' channels move to another group they're in, or else the "
+                     "hunt's general category.")
+        return text + " This cannot be undone."
+
+    @commands.command(name="delete_group", aliases=['delete_metapuzzle', 'delete_round'])
     @is_organiser()
     async def delete_round(self, ctx, mode: str = ""):
-        """*Delete this round/group, keeping its puzzles or deleting them too (asks first).*
+        """*Delete this group, keeping its puzzles or deleting them too (asks first).*
 
-        Usage: `!delete_round [keep|all]`
-        Example: `!delete_round keep`
-        Run in the round/group's main channel. `keep` deletes only the round's
+        Usage: `!delete_group [keep|all]`
+        Example: `!delete_group keep`
+        Run in the group's main channel. `keep` deletes only the group's
         own meta (channel, chat history and sheet) and its general chat, and
-        moves its other puzzles to another round they're in or the hunt's
+        moves its other puzzles to another group they're in or the hunt's
         general category. `all` deletes its puzzles too (shared feeders and
-        other rounds' targets are kept). With neither, it asks which.
+        other groups' targets are kept). With neither, it asks which.
         Organisers/admins only. Not recoverable.
-        Aliases: `!delete_metapuzzle`, `!delete_group`."""
+        Alias: `!delete_metapuzzle`."""
         if self.get_channel_type(ctx) not in GROUP_TYPES:
             await ctx.send(":x: This command must be done from the main group channel")
             return
@@ -6086,12 +6185,15 @@ class Puzzles(commands.Cog):
         assert tag_group is not None  # group channel checked above
         mode = (mode or "").strip().lower()
         if mode not in ("", "keep", "all"):
-            await ctx.send(":x: Usage: `!delete_round [keep|all]` — `keep` keeps the puzzles, "
+            await ctx.send(":x: Usage: `!delete_group [keep|all]` — `keep` keeps the puzzles, "
                            "`all` deletes them too.")
             return
         members = PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
+        kinds = self._kept_target_kinds(tag_group, members)
         keep_text = self._delete_round_text(tag_group, members, keep=True)
         all_text = self._delete_round_text(tag_group, members, keep=False)
+        keep_label, all_label, kept_note = self._delete_round_labels(tag_group, members, kinds)
+        asked = f"Delete group **{tag_group.name}**?"
         # Ask and confirm BEFORE locking: holding every member's lock across the
         # human click blocks all solves/retags in the round for the confirm
         # window. The id set is re-read after confirming so it reflects the
@@ -6102,16 +6204,21 @@ class Puzzles(commands.Cog):
         if not mode and not any(p.id != tag_group.target_puzzle_id for p in members):
             mode = "all"
         if not mode:
-            view = ChoiceView(ctx.author.id, [
-                ("keep", "Keep the puzzles", discord.ButtonStyle.primary),
-                ("all", "Delete everything", discord.ButtonStyle.danger),
-                ("cancel", "Cancel", discord.ButtonStyle.secondary),
-            ])
-            view.message = await ctx.send(
-                f"How should I delete **{tag_group.name}**?\n"
-                f"• **Keep the puzzles:** {keep_text}\n"
-                f"• **Delete everything:** {all_text}",
-                view=view)
+            # The question names what always goes and asks about the other
+            # puzzles; each button counts only what it really deletes, and what
+            # a full delete keeps anyway is named beside it (buttons cap at 80
+            # characters). When a full delete would remove nothing more, only
+            # the keep button is offered and the question says why.
+            choices = [("keep", keep_label, discord.ButtonStyle.primary)]
+            lines = [f"{asked} {self._delete_round_heading(tag_group, members, kinds)}",
+                     f"• **{keep_label}:** {keep_text}"]
+            if all_label is not None:
+                choices.append(("all", all_label, discord.ButtonStyle.danger))
+                why = f" ({kept_note})" if kept_note else ""
+                lines.append(f"• **{all_label}**{why}: {all_text}")
+            choices.append(("cancel", "Cancel", discord.ButtonStyle.secondary))
+            view = ChoiceView(ctx.author.id, choices)
+            view.message = await ctx.send("\n".join(lines), view=view)
             await view.wait()
             if view.value not in ("keep", "all"):
                 await ctx.send(":x: Cancelled — nothing was deleted.")
@@ -6123,11 +6230,12 @@ class Puzzles(commands.Cog):
             # Choosing "Keep the puzzles" on the prompt above (which named what
             # goes) is the confirmation; typed `keep` still asks once.
             if not chosen and not await self._confirm_destructive(
-                    ctx, keep_text, sheets_deleted=bool(tag_group.target_puzzle_id),
+                    ctx, f"{asked} {keep_text}", sheets_deleted=bool(tag_group.target_puzzle_id),
                     title="⚠️ Confirm deletion",
                     timeout_msg=":hourglass: Confirmation timed out — nothing was deleted."):
                 return
-        elif not await self._confirm_destructive(ctx, all_text):
+        elif not await self._confirm_destructive(
+                ctx, f"{asked} {all_text}" + (f" {kept_note}." if kept_note else "")):
             return
         hunt = self.get_hunt(ctx)
         assert hunt is not None  # group channels always resolve their hunt
@@ -6153,16 +6261,16 @@ class Puzzles(commands.Cog):
             return
         if failed == "target_changed":
             await ctx.send(f":x: {tag_group.name} changed while you were confirming (its target "
-                           "is different now) — nothing was deleted. Run `!delete_round` again.")
+                           "is different now) — nothing was deleted. Run `!delete_group` again.")
             return
         hunt_general_channel = self.bot.get_channel(hunt.channel_id)
         if keep_puzzles:
             await hunt_general_channel.send(
                 f":white_check_mark: {tag_group.name} deleted. Its puzzles were kept and "
-                f"moved to another round they're in, or this hunt's general category.")
+                f"moved to another group they're in, or this hunt's general category.")
         else:
             await hunt_general_channel.send(
-                f":white_check_mark: Round {tag_group.name} successfully deleted, with its "
+                f":white_check_mark: Group {tag_group.name} successfully deleted, with its "
                 f"puzzles' channels and sheets. Any shared feeders were kept.")
         await self._warn_failed_channels(hunt_general_channel, failed)
         self.set_puzzle(ctx, None)
@@ -6249,7 +6357,7 @@ class Puzzles(commands.Cog):
     @commands.command()
     @is_admin()
     async def delete_hunt(self, ctx):
-        """*Permanently delete the ENTIRE hunt: every round, puzzle, channel and sheet (asks to confirm).*
+        """*Permanently delete the ENTIRE hunt: every group, puzzle, channel and sheet (asks to confirm).*
 
         Usage: `!delete_hunt`
         Example: `!delete_hunt`
@@ -6265,7 +6373,7 @@ class Puzzles(commands.Cog):
         # Confirm BEFORE locking: holding every puzzle's lock across the human
         # click blocks all solves/retags in the hunt for the confirm window. The
         # id set is re-read after confirming so it reflects the state we lock.
-        if not await self._confirm_destructive(ctx, f"Delete the ENTIRE hunt **{hunt.name}**: {n} puzzle(s), all rounds, channels and sheets?"):
+        if not await self._confirm_destructive(ctx, f"Delete the ENTIRE hunt **{hunt.name}**: {n} puzzle(s), all groups, channels and sheets?"):
             return
         member_puzzle_ids = [p.id for p in PuzzleJsonDb.get_all_from_hunt(hunt.id)]
         async with puzzles_lock(member_puzzle_ids):

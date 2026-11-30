@@ -270,7 +270,7 @@ export function RegionModal({ uid, canvasId, detail, region, pendingShape, onClo
           <Stack gap="sm">
             <TextInput label="New puzzle name" value={newName} error={nameError}
                        onChange={(e) => { setNewName(e.currentTarget.value); setNameError(null); }} />
-            <Select label="Round" placeholder="Pick a round" data={roundOptions}
+            <Select label="Group" placeholder="Pick a group" data={roundOptions}
                     value={roundId} onChange={setRoundId} searchable />
             <Text size="xs" c="dimmed">
               Creates the Discord channel and the sheet tab, exactly as creating a

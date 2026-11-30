@@ -50,7 +50,7 @@ import {
   type RetagMode,
   ApiError,
 } from "../api";
-import { formatStatus, fullDeletePuzzleCount, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
+import { formatStatus, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
 import { answerTargetCodes, chipDropAction, chipsFor, isRealGroup, type BoardBucket } from "../lib/placements";
@@ -342,7 +342,7 @@ const PuzzleCard = memo(function PuzzleCard({
                         setMenuOpen(false);
                         onPendingAction({
                           title: "Convert to meta",
-                          message: `Convert "${puzzle.name}" to a meta? This creates a new meta round around it.`,
+                          message: `Convert "${puzzle.name}" to a meta? This creates a new meta group around it.`,
                           onConfirm: () => onConvertToMeta(puzzle.id),
                         });
                       }}
@@ -358,7 +358,7 @@ const PuzzleCard = memo(function PuzzleCard({
                         title: "Convert to capstone",
                         message: puzzle.is_meta
                           ? `Convert "${puzzle.name}" to a capstone? Its feeders' feeds tags flip to informs.`
-                          : `Convert "${puzzle.name}" to a capstone? This creates a capstone round around it; other puzzles can then inform it.`,
+                          : `Convert "${puzzle.name}" to a capstone? This creates a capstone group around it; other puzzles can then inform it.`,
                         onConfirm: () => onConvertToCapstone(puzzle.id),
                       });
                     }}
@@ -373,7 +373,7 @@ const PuzzleCard = memo(function PuzzleCard({
                         title: "Convert to runaround",
                         message: puzzle.is_meta
                           ? `Convert "${puzzle.name}" to a runaround? Membership tags are kept.`
-                          : `Convert "${puzzle.name}" to a runaround? This creates a runaround round around it.`,
+                          : `Convert "${puzzle.name}" to a runaround? This creates a runaround group around it.`,
                         onConfirm: () => onConvertToRunaround(puzzle.id),
                       });
                     }}
@@ -820,12 +820,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   const [foldTarget, setFoldTarget] = useState<BoardGroup | null>(null);
   const [deleteAllPuzzles, setDeleteAllPuzzles] = useState(false);
   const deleteGroupShown = useLingering(deleteGroupTarget);
-  // Puzzles a full delete actually removes (excludes shared feeders and foreign
-  // targets, which are kept & relocated) — so the warning doesn't over-promise.
-  const deleteGroupCount = useMemo(
-    () => (deleteGroupShown.value ? fullDeletePuzzleCount(deleteGroupShown.value) : 0),
-    [deleteGroupShown.value],
-  );
   // Group type change awaiting a confirm (null = modal closed).
   const [changeTypeConfirm, setChangeTypeConfirm] = useState<{ group: BoardGroup; type: string; message: string } | null>(null);
   // Card awaiting a make-target choice (null = modal closed).
@@ -1115,7 +1109,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
         // with the round, which needs a category of the group's own; a meta made
         // in place (own_category false) is always kept as an ordinary puzzle (G5).
         const fate = group.own_category
-          ? "If its metapuzzle is the one the bot made with the round (named like the round, with no separate chat channel), this deletes that metapuzzle and its Google sheet and turns its channel into the round's general channel. Any other metapuzzle stays in the group as an ordinary puzzle, with its channel and sheet."
+          ? "If its metapuzzle is the one the bot made with the group (named like the group, with no separate chat channel), this deletes that metapuzzle and its Google sheet and turns its channel into the group's general channel. Any other metapuzzle stays in the group as an ordinary puzzle, with its channel and sheet."
           : "Its metapuzzle stays in the group as an ordinary puzzle, with its channel and sheet.";
         setChangeTypeConfirm({
           group, type,
@@ -1483,7 +1477,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
           loading={convert.isPending}
         >
           <Text size="sm">
-            This deletes the metapuzzle&rsquo;s round and demotes it to an ordinary feeder.
+            This deletes the metapuzzle&rsquo;s group and demotes it to an ordinary feeder.
             Its Google sheet is restructured back to a plain puzzle.
           </Text>
           {convertPreview.isLoading ? (
@@ -1617,8 +1611,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
           onClose={() => setDeleteGroupTarget(null)}
           onConfirm={runDeleteRound}
           group={deleteGroupShown.value}
-          noun="group"
-          puzzleCount={deleteGroupCount}
           loading={deleteRoundMut.isPending}
           deleteAllPuzzles={deleteAllPuzzles}
           onDeleteAllPuzzlesChange={setDeleteAllPuzzles}

@@ -368,10 +368,33 @@ def meta_puzzle_name_for(input_label, name):
     return name + CREATE_META_NAME_SUFFIX.get(input_label, "")
 
 
+def bot_made_meta_names(group_name):
+    """Every name the create command could have given the meta of a group
+    called *group_name* (one per create type that makes a meta, via
+    meta_puzzle_name_for), e.g. "Alpha" (`!mp`) and "Alpha - meta" (`!r`)."""
+    labels = (*TYPE_DEFAULTS, *GROUP_TYPE_INPUT_ALIASES)
+    return {n for label in labels if (n := meta_puzzle_name_for(label, group_name))}
+
+
 def default_source_mode_for(round_type):
     """The source_mode this stored type wants, or None if it wants the default."""
     mode = TYPE_DEFAULTS.get(round_type, {}).get("default_source_mode")
     return mode if mode and mode != GROUP_DEFAULT_SOURCE_MODE else None
+
+
+def full_delete_puzzles(tag_group, members):
+    """The members of *tag_group* that a full delete (``delete_round`` with
+    keep_puzzles=False) removes: the group's own target, plus members tagged
+    EXCLUSIVELY to this group that are not some group's target. A member also
+    tagged to another group (a shared feeder) is kept, and so is another
+    group's target (deleting it would orphan that group's target_puzzle_id).
+    Minis are not members and are not counted here. The one rule both
+    ``delete_round`` and the !delete_group prompt use."""
+    return [
+        p for p in members
+        if p.id == tag_group.target_puzzle_id
+        or (not p.is_target and set(p.tags) <= {tag_group.id})
+    ]
 
 
 def default_edge_for_group(group) -> str:
@@ -2622,12 +2645,14 @@ class PuzzleService:
     @staticmethod
     def _target_is_bot_made(guild, hunt, tag_group, target):
         """True only on positive evidence that *target* is the meta the bot made
-        with its round, so a Group convert may delete it: the guild is in hand,
-        the group has NO kept general chat (the meta's channel is the round's
-        only chat), and the target is named like the group under the same
-        case/accent-insensitive comparison as the duplicate-name check (the
-        `puzzles.name` collation, via check_duplicates_in_hunt: a puzzle named
-        like the group exists, and no puzzle but the target is). Anything less
+        with its group, so a Group convert may delete it: the guild is in hand,
+        the group has NO kept general chat (the meta's channel is the group's
+        only chat), and the target has a name the create command could have
+        given it (bot_made_meta_names: "Alpha" from `!mp Alpha`, "Alpha - meta"
+        from `!r Alpha`) under the same case/accent-insensitive comparison as
+        the duplicate-name check (the `puzzles.name` collation, via
+        check_duplicates_in_hunt: a puzzle with that name exists, and no puzzle
+        but the target has it). Anything less
         (no guild; a kept chat; a member adopted by make_group_target, or a
         renamed meta, named unlike the group) answers False, and the caller
         demotes instead.
@@ -2647,11 +2672,11 @@ class PuzzleService:
         if category_layout.group_chat_channel(
                 guild, tag_group, target_channel_id) is not None:
             return False
-        name = tag_group.name or ""
-        return bool(
+        return any(
             PuzzleJsonDb.check_duplicates_in_hunt(name, hunt.id)
             and not PuzzleJsonDb.check_duplicates_in_hunt(
-                name, hunt.id, exclude_puzzle_id=target.id))
+                name, hunt.id, exclude_puzzle_id=target.id)
+            for name in bot_made_meta_names(tag_group.name or ""))
 
     @staticmethod
     def _merge_sheet_errors(first, second):
@@ -3314,11 +3339,7 @@ class PuzzleService:
             # nested meta's target) orphan that group's target_puzzle_id, the
             # same case delete_puzzle forbids outright. Kept members are
             # auto-untagged from this group when its row is deleted below.
-            to_delete = [
-                p for p in all_puzzles
-                if p.id == tag_group.target_puzzle_id
-                or (not p.is_target and set(p.tags) <= {tag_group.id})
-            ]
+            to_delete = full_delete_puzzles(tag_group, all_puzzles)
             to_keep = [p for p in all_puzzles if p not in to_delete]
 
         # Minis are deliberately untagged (see create_mini), so
@@ -5393,7 +5414,8 @@ class PuzzleService:
         """Repair steps 1-2 for a tab with a Table really gone: read its notes,
         retitle it "<title> (old)", then clear the stored ids so the refresh
         builds a fresh tab. The cut-over route, with the rename FIRST, since the
-        fresh tab needs the title.
+        fresh tab needs the title. Its Tables give up the bot's names in the same
+        batch, since the fresh tab needs those too.
 
         Returns ((old title, notes), None) once the ids are cleared, or
         (None, problem) when nothing was changed. A tab already titled "(old)"
@@ -5410,20 +5432,64 @@ class PuzzleService:
             return None, ("its notes could not be read, so the tab was left as it is; "
                           "run `!rebuild_matching` again")
         old_title = title
+        # The set-aside tab's Tables give up the bot's names in the same batch
+        # as the tab rename: Table names are unique across the whole
+        # spreadsheet, so the fresh tab's addTable would clash with them.
+        renames = self._free_matching_table_names(snapshot, {page_id})
+        requests = [req for req, _t, _name in renames]
         if not self.OLD_TAB_SUFFIX.search(title):
             old_title = self._free_old_title(title, snapshot)
+            requests.append(gsheet_cog._sheet_props_request(page_id, "title", old_title))
+        if requests:
             try:
-                await gsheet_cog.batch_update({"requests": [
-                    gsheet_cog._sheet_props_request(page_id, "title", old_title)]})
+                await gsheet_cog.batch_update({"requests": requests})
             except Exception:
-                logger.exception("matching repair: could not rename %r to %r", title, old_title)
-                return None, (f"the tab could not be renamed to \"{old_title}\", so it was "
-                              "left as it is; run `!rebuild_matching` again")
+                logger.exception("matching repair: could not set %r aside as %r",
+                                 title, old_title)
+                what = (f"the tab could not be renamed to \"{old_title}\"" if old_title != title
+                        else "its tables could not be renamed")
+                return None, (f"{what}, so it was left as it is; "
+                              "run `!rebuild_matching` again")
+            self._apply_table_renames(renames)
         HuntJsonDb.set_matching_ids(hunt.id, None, None, None)
         hunt.matching_sheet_page_id = None
         hunt.matching_metas_table_id = None
         hunt.matching_feeders_table_id = None
         return (old_title, notes), None
+
+    @staticmethod
+    def _free_matching_table_names(snapshot, page_ids):
+        """[(updateTable request, table, new name)] that rename every Table on
+        `page_ids` carrying a bot Matching Table name to a free one:
+        "MatchingMetasOld", then "MatchingMetasOld2", ... Free means no Table
+        anywhere in the spreadsheet (`snapshot`) has it, since Sheets requires
+        Table names to be unique across the whole spreadsheet and answers a
+        clashing addTable with a 500. The snapshot is left alone; pass the
+        result to _apply_table_renames once the batch has gone through."""
+        taken = {t.get("name") for sh in snapshot for t in (sh.get("tables") or [])}
+        out = []
+        for sh in snapshot:
+            if sh.get("properties", {}).get("sheetId") not in page_ids:
+                continue
+            for t in sh.get("tables") or []:
+                if t.get("name") not in (MATCHING_METAS_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME):
+                    continue
+                base = f"{t['name']}Old"
+                candidate, n = base, 1
+                while candidate in taken:
+                    n += 1
+                    candidate = f"{base}{n}"
+                taken.add(candidate)
+                out.append(({"updateTable": {
+                    "table": {"tableId": t["tableId"], "name": candidate},
+                    "fields": "name"}}, t, candidate))
+        return out
+
+    @staticmethod
+    def _apply_table_renames(renames):
+        """Record renames that Sheets accepted in the snapshot they came from."""
+        for _req, table, name in renames:
+            table["name"] = name
 
     def _newest_old_matching_tab(self, snapshot):
         """(page id, title) of the most recent "Meta Matching (old N)" tab, or None."""
@@ -5466,6 +5532,11 @@ class PuzzleService:
         the next explicit rebuild carries the notes from the newest "(old)"
         tab into the tab it builds. A sentence per repair is appended to
         `repairs`. The background refresh never passes it: it only reports.
+        Table names are unique across the whole spreadsheet, so the set-aside
+        tab's Tables are renamed ("MatchingMetasOld", ...) with the tab; an
+        explicit rebuild also renames any an older run left on an "(old)" tab
+        before it adds the fresh Tables (else Sheets answers the addTable with
+        a 500), and adopts an empty "Meta Matching" tab such a run left behind.
         """
         from bot.core import matching
 
@@ -5520,9 +5591,13 @@ class PuzzleService:
                         problems = {}
             elif repair_missing_tables and needs_create and not any(
                     sh.get("properties", {}).get("title") == self.MATCHING_TITLE
+                    and (select_table(sh.get("tables"), MATCHING_METAS_TABLE_NAME)
+                         or select_table(sh.get("tables"), MATCHING_FEEDERS_TABLE_NAME))
                     for sh in snapshot):
                 # An earlier repair renamed the tab and failed before the new
-                # one existed: carry the notes from the newest "(old)" tab.
+                # one had its Tables (no "Meta Matching" tab, or one with
+                # neither Table, which is adopted below): carry the notes from
+                # the newest "(old)" tab.
                 old = self._newest_old_matching_tab(snapshot)
                 if old is not None:
                     read = await self._cutover_read_old_notes(
@@ -5564,6 +5639,18 @@ class PuzzleService:
                     await gsheet_cog.write_matching_header_rows(page_id)
                     metas_id, feeders_id = adopted
                 else:
+                    if repair_missing_tables:
+                        # A set-aside tab whose Tables still carry the bot's
+                        # names (a repair from before they were renamed with
+                        # the tab) would make the addTables below clash.
+                        renames = self._free_matching_table_names(snapshot, {
+                            sh.get("properties", {}).get("sheetId") for sh in snapshot
+                            if self.OLD_MATCHING_TITLE.match(
+                                sh.get("properties", {}).get("title", ""))})
+                        if renames:
+                            await gsheet_cog.batch_update(
+                                {"requests": [req for req, _t, _name in renames]})
+                            self._apply_table_renames(renames)
                     metas_id, feeders_id = await gsheet_cog.ensure_matching_tab(page_id)
                 hunt.matching_sheet_page_id = page_id
                 hunt.matching_metas_table_id = metas_id

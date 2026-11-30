@@ -98,7 +98,7 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
             browser&apos;s sync storage, its working state (which tab is which puzzle, including
             the hunt pages it opened for you, and unread counts) in the browser&apos;s session
             storage, which is cleared when the browser closes, and the colour it gave each
-            round&apos;s tab group (by round name) in the browser&apos;s local storage.
+            puzzle group&apos;s browser tab group (by group name) in the browser&apos;s local storage.
           </List.Item>
           <List.Item>
             It can open a hunt&apos;s sheets and puzzle pages, gather them into named tab
