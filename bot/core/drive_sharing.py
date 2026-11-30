@@ -27,6 +27,7 @@ import weakref
 
 from googleapiclient.errors import HttpError
 
+from bot.core import usage
 from bot.store import DriveShareDb, GoogleLinkDb, HuntJsonDb
 from bot.utils import config
 
@@ -205,8 +206,24 @@ def _is_rate_limit(exc: HttpError) -> bool:
     return b"ateLimitExceeded" in content
 
 
-def _spawn(coro: Coroutine[Any, Any, Any], label: str) -> Optional[asyncio.Task[Any]]:
-    """Run *coro* in the background with strong task retention and error logging."""
+def _hunt_usage_label(hunt: Any) -> str:
+    """Usage label for a hunt object or a hunt dict row (web layer): uid, else
+    ``id:<id>``."""
+    uid = _hunt_field(hunt, "uid", "") or ""
+    return str(uid) or f"id:{_hunt_field(hunt, 'id', '?')}"
+
+
+def _spawn(
+    coro: Coroutine[Any, Any, Any],
+    label: str,
+    *,
+    guild: Any = None,
+    hunt: Any = None,
+) -> Optional[asyncio.Task[Any]]:
+    """Run *coro* in the background with strong task retention and error logging.
+
+    Usage labels (load monitoring) are the caller's, overridden by *guild* /
+    *hunt* when given."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -217,7 +234,16 @@ def _spawn(coro: Coroutine[Any, Any, Any], label: str) -> Optional[asyncio.Task[
     # channel and its one-shot notify flag live in contextvars, and a Drive
     # retry in this background work must neither post "retrying your change"
     # to that channel nor use up the command's own notice.
-    task = loop.create_task(coro, name=f"drive-share:{label}", context=contextvars.Context())
+    # Only the usage labels are seeded into it, so the Google calls are still
+    # attributed to the guild/hunt that caused them.
+    caller_guild, caller_hunt = usage.current_labels()
+    ctx = contextvars.Context()
+    ctx.run(
+        usage.set_current,
+        guild=guild if guild is not None else caller_guild,
+        hunt=_hunt_usage_label(hunt) if hunt is not None else caller_hunt,
+    )
+    task = loop.create_task(coro, name=f"drive-share:{label}", context=ctx)
     _background_tasks.add(task)
 
     def _done(t: asyncio.Task[Any]) -> None:
@@ -463,7 +489,8 @@ async def reconcile_active_hunts(bot: Any) -> None:
             )
             continue
         try:
-            await sync_hunt_shares(bot, hunt, guild=guild)
+            with usage.usage_context(guild=guild_snowflake, hunt=_hunt_usage_label(hunt)):
+                await sync_hunt_shares(bot, hunt, guild=guild)
         except Exception:
             logger.exception("drive_sharing: startup reconcile failed for hunt %s", hunt.id)
 
@@ -488,7 +515,8 @@ async def preshare_user_active_hunts(bot: Any, discord_user_id: int) -> None:
         role_id = int(getattr(hunt, "role_id", 0) or 0)
         if role_id and role_id not in {r.id for r in member.roles}:
             continue
-        await ensure_user_hunt_shared(bot, hunt, uid, email=email)
+        with usage.usage_context(guild=guild_snowflake, hunt=_hunt_usage_label(hunt)):
+            await ensure_user_hunt_shared(bot, hunt, uid, email=email)
 
 
 async def revoke_user_active_shares(
@@ -568,7 +596,8 @@ async def on_member_join(bot: Any, member: Any) -> None:
     for hunt in HuntJsonDb.get_active_for_guild(member.guild.id):
         role_id = int(getattr(hunt, "role_id", 0) or 0)
         if role_id == 0 or role_id in held:
-            await ensure_user_hunt_shared(bot, hunt, member.id, email=email)
+            with usage.usage_context(guild=member.guild.id, hunt=_hunt_usage_label(hunt)):
+                await ensure_user_hunt_shared(bot, hunt, member.id, email=email)
 
 
 async def on_member_remove(bot: Any, member: Any) -> None:
@@ -576,7 +605,8 @@ async def on_member_remove(bot: Any, member: Any) -> None:
     if getattr(member, "bot", False):
         return
     for hunt in HuntJsonDb.get_active_for_guild(member.guild.id):
-        await revoke_user_active_shares(bot, member.id, hunt_id=hunt.id)
+        with usage.usage_context(guild=member.guild.id, hunt=_hunt_usage_label(hunt)):
+            await revoke_user_active_shares(bot, member.id, hunt_id=hunt.id)
 
 
 async def on_member_roles_changed(
@@ -603,7 +633,8 @@ async def on_member_roles_changed(
             for hunt in active_hunts:
                 role_id = int(getattr(hunt, "role_id", 0) or 0)
                 if role_id and role_id in added:
-                    await ensure_user_hunt_shared(bot, hunt, after.id, email=email)
+                    with usage.usage_context(guild=after.guild.id, hunt=_hunt_usage_label(hunt)):
+                        await ensure_user_hunt_shared(bot, hunt, after.id, email=email)
     if removed:
         # The member as they are now, not as this event saw them: events can be
         # handled out of order, and a role given straight back must not be
@@ -614,7 +645,8 @@ async def on_member_roles_changed(
         for hunt in active_hunts:
             role_id = int(getattr(hunt, "role_id", 0) or 0)
             if role_id and role_id in removed and role_id not in held_now:
-                await revoke_user_active_shares(bot, after.id, hunt_id=hunt.id)
+                with usage.usage_context(guild=after.guild.id, hunt=_hunt_usage_label(hunt)):
+                    await revoke_user_active_shares(bot, after.id, hunt_id=hunt.id)
 
 
 # --- Non-blocking schedulers for web routes and service hooks -----------------
@@ -624,6 +656,7 @@ def schedule_ensure_user_hunt_shared(bot: Any, hunt: Any, discord_user_id: int) 
     return _spawn(
         ensure_user_hunt_shared(bot, hunt, discord_user_id),
         f"ensure-hunt-{hunt_id}-user-{discord_user_id}",
+        hunt=hunt,
     )
 
 
@@ -632,6 +665,8 @@ def schedule_preshare_hunt(bot: Any, hunt: Any, *, guild: Any = None) -> Optiona
     return _spawn(
         preshare_hunt(bot, hunt, guild=guild),
         f"preshare-hunt-{hunt_id}",
+        guild=guild,
+        hunt=hunt,
     )
 
 
@@ -640,6 +675,8 @@ def schedule_sync_hunt_shares(bot: Any, hunt: Any, *, guild: Any = None) -> Opti
     return _spawn(
         sync_hunt_shares(bot, hunt, guild=guild),
         f"sync-hunt-{hunt_id}",
+        guild=guild,
+        hunt=hunt,
     )
 
 

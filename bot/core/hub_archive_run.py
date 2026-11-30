@@ -5,7 +5,7 @@ import logging
 
 import discord
 
-from bot.core import hunt_archive, multi_team
+from bot.core import hunt_archive, multi_team, usage
 from bot.core.locks import puzzles_lock
 from bot.store import PuzzleJsonDb
 
@@ -41,7 +41,16 @@ async def run_archive_to_hub(bot, service, guild, hunt, invoker, hub, hub_row, *
     """Archive *hunt* into *hub* under every member puzzle's lock, posting
     progress to *status_channel* (anything with an async `send`; None = the hub
     archive channel) and the summary to the hub archive channel and
-    *status_channel*. Returns the HuntArchiveReport, or None after a logged error."""
+    *status_channel*. Returns the HuntArchiveReport, or None after a logged error.
+
+    The whole run is attributed (load monitoring) to the team guild and *hunt*,
+    whichever entry point started it."""
+    with usage.usage_context(guild=guild, hunt=hunt):
+        return await _run_archive_to_hub(bot, service, guild, hunt, invoker, hub, hub_row,
+                                         status_channel=status_channel)
+
+
+async def _run_archive_to_hub(bot, service, guild, hunt, invoker, hub, hub_row, *, status_channel):
     status = None
     try:
         if status_channel is None:
