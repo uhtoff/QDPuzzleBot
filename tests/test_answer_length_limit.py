@@ -129,7 +129,6 @@ def _wire(cog):
     cog.get_guild = lambda ctx: MagicMock()
     cog.info = AsyncMock()
     cog.move_to_solved = AsyncMock()
-    cog._present_solved = AsyncMock()
     cog._present_answer_write = AsyncMock()
     cog._warn_stale_sheets = AsyncMock()
     cog.service.refresh_matching_tab_safe = AsyncMock()
@@ -163,8 +162,7 @@ async def test_bang_replies_with_the_limit(name, make, run):
     await run(cog, ctx)
     sent = _sent(ctx)
     assert any(f"{MAX_ANSWER_LENGTH} characters" in s and s.startswith(":x:") for s in sent), sent
-    cog._present_solved.assert_not_awaited()
-    cog._present_answer_write.assert_not_awaited()
+    cog._present_answer_write.assert_not_awaited()   # the solve presentation too (S3)
     cog.info.assert_not_awaited()
 
 
@@ -181,7 +179,7 @@ def web():
     for name in ("solve", "add_partial", "change_solution", "add_solution", "edit_answer"):
         setattr(cog.service, name, AsyncMock(side_effect=too_long))
     cog.service.refresh_matching_tab_safe = AsyncMock()
-    cog.web_present_answer_write = AsyncMock()
+    cog.service.notifier.answer_written = AsyncMock()
     app = make_web_app("actions", cog=cog)
     hdb = MagicMock()
     hdb.get_by_attr.return_value = SimpleNamespace(id=10, uid="U1")
@@ -191,7 +189,6 @@ def web():
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
         patch("bot.web.actions._visible_hunt_for_puzzle", AsyncMock(return_value=(_web_ctx(), None))),
         patch("bot.web.actions._audit", audit),
-        patch("bot.web.actions._refresh_parent_minimeta_pin", AsyncMock()),
         patch("bot.store.HuntJsonDb", hdb),
         patch("bot.store.PuzzleJsonDb", pdb),
     ]
@@ -212,7 +209,7 @@ async def test_web_solve_route_answers_400(web, mode, make):
                                  json={"solution": TOO_LONG, "mode": mode})
     assert resp.status_code == 400
     assert await resp.get_json() == {"error": "answer_too_long", "max": MAX_ANSWER_LENGTH}
-    web.cog.web_present_answer_write.assert_not_awaited()
+    web.cog.service.notifier.answer_written.assert_not_awaited()
     web.audit.assert_not_awaited()
 
 
@@ -222,4 +219,4 @@ async def test_web_answer_edit_answers_400(web):
     resp = await web.client.patch("/api/puzzles/9/answers/7", json={"answer": TOO_LONG})
     assert resp.status_code == 400
     assert (await resp.get_json())["error"] == "answer_too_long"
-    web.cog.web_present_answer_write.assert_not_awaited()
+    web.cog.service.notifier.answer_written.assert_not_awaited()

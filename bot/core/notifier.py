@@ -209,21 +209,31 @@ class DiscordNotifier(Notifier):
         if getattr(puzzle, "parent_puzzle_id", None):
             # A mini's line in its minimeta's pinned list shows its state.
             from bot.store import PuzzleJsonDb
-            parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
+            try:
+                parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
+            except Exception:
+                logger.exception("answer_written: could not read minimeta %s",
+                                 puzzle.parent_puzzle_id)
+                parent = None
             if parent is not None:
                 await self.refresh_info(guild, hunt, parent)
 
         if not defer_archive:
-            await self.archive_solved_mini(guild, puzzle)
+            await self._archive_if_solved_thread(puzzle, channel)
 
     async def archive_solved_mini(self, guild, puzzle) -> None:
-        """See Notifier.archive_solved_mini. The solve service archived the
-        thread already; the embed posted since reopened it."""
-        import discord
-        if guild is None or not puzzle.solved or not puzzle.channel_id:
+        """See Notifier.archive_solved_mini."""
+        if guild is None or not puzzle.channel_id:
             return
-        channel = guild.get_channel_or_thread(puzzle.channel_id)
-        if not isinstance(channel, discord.Thread):
+        await self._archive_if_solved_thread(
+            puzzle, guild.get_channel_or_thread(puzzle.channel_id))
+
+    @staticmethod
+    async def _archive_if_solved_thread(puzzle, channel) -> None:
+        """Archive `channel` if it is a solved puzzle's thread (a mini's). The
+        solve service archived it already; the embed posted since reopened it."""
+        import discord
+        if not puzzle.solved or not isinstance(channel, discord.Thread):
             return
         try:
             await channel.edit(archived=True)

@@ -43,7 +43,6 @@ def _cog(puzzle, ctx):
     cog.move_to_bottom = AsyncMock()
     cog._warn_stale_sheets = AsyncMock()
     cog._present_answer_write = AsyncMock()
-    cog._present_solved = AsyncMock()
     cog.service.refresh_matching_tab_safe = AsyncMock()
     cog.bot = MagicMock()
     cog.bot.get_channel.return_value = MagicMock(send=AsyncMock())

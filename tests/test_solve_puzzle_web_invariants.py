@@ -23,9 +23,7 @@ def web():
     cog.service.add_partial = AsyncMock()
     cog.service.change_solution = AsyncMock()
     cog.service.add_solution = AsyncMock()
-    cog.web_post_solved_embed = AsyncMock()
-    cog.web_post_solution_update_embed = AsyncMock()
-    cog.web_present_answer_write = AsyncMock()
+    cog.service.notifier.answer_written = AsyncMock()
     cog.service.refresh_matching_tab_safe = AsyncMock()
 
     app = make_web_app("actions", cog=cog)
@@ -38,7 +36,6 @@ def web():
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
         patch("bot.web.actions._visible_hunt_for_puzzle", AsyncMock(return_value=(_ctx(), None))),
         patch("bot.web.actions._audit", AsyncMock()),
-        patch("bot.web.actions._refresh_parent_minimeta_pin", AsyncMock()),
         patch("bot.store.HuntJsonDb", hdb),
         patch("bot.store.PuzzleJsonDb", pdb),
     ]
@@ -80,7 +77,7 @@ async def test_change_on_unsolved_puzzle_falls_back_to_solve(web):
     assert resp.status_code == 200
     web.cog.service.solve.assert_awaited_once()
     web.cog.service.change_solution.assert_not_awaited()
-    web.cog.web_present_answer_write.assert_awaited_once()
+    web.cog.service.notifier.answer_written.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -92,7 +89,7 @@ async def test_add_on_unsolved_puzzle_adds_the_answer(web):
     assert resp.status_code == 200
     web.cog.service.add_solution.assert_awaited_once()
     web.cog.service.add_partial.assert_not_awaited()
-    web.cog.web_present_answer_write.assert_awaited_once()
+    web.cog.service.notifier.answer_written.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -122,7 +119,7 @@ async def test_change_on_several_answers_is_refused(web):
     assert resp.status_code == 400
     assert (await resp.get_json())["error"] == "change_needs_one"
     web.cog.service.change_solution.assert_not_awaited()
-    web.cog.web_present_answer_write.assert_not_awaited()
+    web.cog.service.notifier.answer_written.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -159,4 +156,4 @@ async def test_change_on_unsolved_several_answers_is_refused(web):
     assert (await resp.get_json())["error"] == "change_needs_one"
     web.cog.service.change_solution.assert_not_awaited()
     web.cog.service.solve.assert_not_awaited()
-    web.cog.web_present_answer_write.assert_not_awaited()
+    web.cog.service.notifier.answer_written.assert_not_awaited()

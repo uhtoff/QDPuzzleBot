@@ -182,8 +182,9 @@ class TestBuildSolvedEmbedShared:
         assert "Marked solved by **\\_under\\_\\*star\\***" in embed.description
 
     @pytest.mark.asyncio
-    async def test_web_post_solved_embed_uses_shared_builder(self):
-        from bot.cogs.puzzles import Puzzles
+    async def test_dashboard_solved_embed_uses_shared_builder(self):
+        # S3: was web_post_solved_embed; now Notifier.answer_written.
+        from bot.core.notifier import DiscordNotifier
 
         puzzle = make_puzzle(id=2, channel_id=111, solution="ANS")
         channel = MagicMock()
@@ -192,12 +193,14 @@ class TestBuildSolvedEmbedShared:
         guild = MagicMock()
         guild.get_channel_or_thread.return_value = channel
 
-        cog = Puzzles.__new__(Puzzles)
-        cog.web_refresh_info = AsyncMock()
+        n = DiscordNotifier(MagicMock())
+        n.refresh_info = AsyncMock()
+        puzzle.solved = True
 
-        with patch("bot.cogs.puzzles.GuildSettingsDb") as gsdb:
+        with patch("bot.store.GuildSettingsDb") as gsdb:
             gsdb.get.return_value = MagicMock(discord_bot_emoji="")
-            await cog.web_post_solved_embed(guild, MagicMock(), puzzle)
+            await n.answer_written(guild, MagicMock(), puzzle, was_solved=False, mode="full",
+                                   origin="dashboard")
 
         embed = channel.send.call_args.kwargs["embed"]
         assert embed.title == "PUZZLE SOLVED!"

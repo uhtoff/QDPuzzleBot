@@ -44,7 +44,8 @@ from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.answers import (
-    MAX_ANSWER_LENGTH, AnswerCountShort, AnswerTooLong, answer_count, would_reopen_on_remove,
+    MAX_ANSWER_LENGTH, AnswerCountShort, AnswerTooLong, answer_count, is_declared,
+    would_reopen_on_remove,
 )
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.media_ingest import ingest_image_bytes
@@ -189,19 +190,6 @@ async def _notify_board_for_hunt_id(hunt_id):
     guilds_map = await data.get_guilds_map()
     guild_snowflake = guilds_map.get(hunt_row.guild_id, {}).get("guild_snowflake")
     _notify_board(hunt_row.uid, guild_snowflake)
-
-
-async def _refresh_parent_minimeta_pin(cog, guild, hunt_obj, puzzle):
-    """If *puzzle* is a mini-puzzle, refresh its PARENT minimeta's pinned mini-list
-    (the mini's solved/unsolved state shows there). Mirrors the bang !solve_mini/
-    !unsolve_mini path, which calls info(update=True) on the minimeta channel.
-    No-op for non-minis; web_refresh_info is itself best-effort."""
-    if cog is None or not getattr(puzzle, "parent_puzzle_id", None):
-        return
-    from bot.store import PuzzleJsonDb
-    parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
-    if parent is not None:
-        await cog.web_refresh_info(guild, hunt_obj, parent)
 
 
 async def refresh_pins_for_puzzles(hunt_id, guild_snowflake, puzzle_ids):
@@ -579,7 +567,7 @@ async def solve_puzzle(puzzle_id):
 
         warning = None
         was_solved = bool(puzzle.solved)
-        prev_solution = puzzle.solution or ""
+        expected_before, declared_before = puzzle.expected_answers, is_declared(puzzle)
         by = _display_name(current_user() or {})
         try:
             if mode == "full":
@@ -606,14 +594,13 @@ async def solve_puzzle(puzzle_id):
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
 
-        # Present by where the write left the puzzle (solved / reopened / still
-        # open); a write that crossed the solved line in either direction also
-        # refreshes a parent minimeta pin, since that is when rollup state moves.
-        await cog.web_present_answer_write(
-            guild, hunt_obj, puzzle, was_solved=was_solved, mode=mode,
-            prev_solution=prev_solution)
-        if bool(puzzle.solved) != was_solved:
-            await _refresh_parent_minimeta_pin(cog, guild, hunt_obj, puzzle)
+        # Present by where the write left the puzzle, as the bang edge does:
+        # embed, channel move, the puzzle's pin and a mini's minimeta pin.
+        from bot.core.notifier import count_lowered_note
+        await cog.service.notifier.answer_written(
+            guild, hunt_obj, puzzle, was_solved=was_solved, mode=mode, origin="dashboard",
+            note=count_lowered_note(puzzle, expected_before, declared_before)
+            if mode == "full" else None)
 
         await _audit(
             f"solve_{mode}",
@@ -651,7 +638,6 @@ async def _answer_write_route(puzzle_id, audit_name, mode, write, errors=(), pre
                 return early
 
         was_solved = bool(puzzle.solved)
-        prev_solution = puzzle.solution or ""
         warning = None
         try:
             await write(cog, guild, hunt_obj, puzzle)
@@ -666,11 +652,8 @@ async def _answer_write_route(puzzle_id, audit_name, mode, write, errors=(), pre
             slug, status = next(v for t, v in errors if isinstance(exc, t))
             return jsonify({"error": slug}), status
 
-        await cog.web_present_answer_write(
-            guild, hunt_obj, puzzle, was_solved=was_solved, mode=mode,
-            prev_solution=prev_solution)
-        if bool(puzzle.solved) != was_solved:
-            await _refresh_parent_minimeta_pin(cog, guild, hunt_obj, puzzle)
+        await cog.service.notifier.answer_written(
+            guild, hunt_obj, puzzle, was_solved=was_solved, mode=mode, origin="dashboard")
         await _audit(audit_name, puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
                      detail=puzzle.solution)
         resp = {"ok": True, "solution": puzzle.solution, "solved": bool(puzzle.solved)}
@@ -3501,6 +3484,7 @@ async def unsolve_puzzle(puzzle_id):
 
         # Capture before service.unsolve clears it, for the channel message.
         prev_solution = puzzle.solution or ""
+        was_solved = bool(puzzle.solved)
         warning = None
         try:
             await cog.service.unsolve(guild, hunt_obj, puzzle)
@@ -3511,9 +3495,10 @@ async def unsolve_puzzle(puzzle_id):
             warning = str(exc)
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
-        await cog.web_post_unsolved(guild, hunt_obj, puzzle, prev_solution)
+        await cog.service.notifier.answer_written(
+            guild, hunt_obj, puzzle, was_solved=was_solved, mode="unsolved",
+            origin="dashboard", prev_solution=prev_solution)
         await _audit("unsolve", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
-        await _refresh_parent_minimeta_pin(cog, guild, hunt_obj, puzzle)
 
         if warning:
             return jsonify({"ok": True, "sheet_warning": warning})
