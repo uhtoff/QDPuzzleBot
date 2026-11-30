@@ -97,11 +97,13 @@ async def test_repeat_complete_is_noop(env):
 
 
 async def test_repeat_complete_repairs_a_missing_finishers_overwrite(env):
+    # The finish was recorded but the hub update that follows it was lost: the
+    # finishers channel exists WITHOUT Team A's overwrite.
     _wire_send(env)
-    await multi_team.set_complete(env.bot, _hunt(), True)
-    fin = env.hub.created[1][0]
-    fin.send.reset_mock()
-    fin.edit.reset_mock()
+    await multi_team.ensure_channels(env.hub, MT_ID)
+    fin, fin_kw = env.hub.created[1]
+    assert _actual(fin_kw["overwrites"]) == _expect(env.hub, [])
+    env.db.members_list[0]["completed_time"] = "2026-01-01"
     out = await multi_team.set_complete(env.bot, _hunt(), True)
     assert out.changed is False
     fin.send.assert_not_awaited()
