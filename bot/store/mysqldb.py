@@ -1085,7 +1085,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         for puzzle in puzzles:
             puzzle.answers = []
         rows = self._fetch_all(
-            "SELECT id, puzzle_id, answer, position, no_meta, created_by, created_at"
+            "SELECT id, puzzle_id, answer, position, feeds_nothing, created_by, created_at"
             " FROM puzzle_answers"
             f" WHERE puzzle_id IN ({self._placeholders(len(by_id))})"
             " ORDER BY position, id",
@@ -1097,7 +1097,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                 created_at = created_at.replace(tzinfo=datetime.timezone.utc)
             by_id[row['puzzle_id']].answers.append(AnswerData(
                 id=row['id'], answer=row['answer'], position=row['position'],
-                no_meta=bool(row['no_meta']), created_by=row['created_by'],
+                feeds_nothing=bool(row['feeds_nothing']), created_by=row['created_by'],
                 created_at=created_at,
             ))
         by_answer = {a.id: a for p in puzzles for a in p.answers}
@@ -1249,9 +1249,9 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             for ans in puzzle.answers:
                 if ans.id > 0:
                     cursor.execute(
-                        "UPDATE puzzle_answers SET answer = %s, position = %s, no_meta = %s"
+                        "UPDATE puzzle_answers SET answer = %s, position = %s, feeds_nothing = %s"
                         " WHERE id = %s AND puzzle_id = %s",
-                        (ans.answer, ans.position, ans.no_meta, ans.id, puzzle.id),
+                        (ans.answer, ans.position, ans.feeds_nothing, ans.id, puzzle.id),
                     )
                 else:
                     created = ans.created_at
@@ -1261,9 +1261,9 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                         created = created.astimezone(datetime.timezone.utc).replace(tzinfo=None)
                     cursor.execute(
                         "INSERT INTO puzzle_answers"
-                        " (puzzle_id, answer, position, no_meta, created_by, created_at)"
+                        " (puzzle_id, answer, position, feeds_nothing, created_by, created_at)"
                         " VALUES (%s, %s, %s, %s, %s, %s)",
-                        (puzzle.id, ans.answer, ans.position, ans.no_meta,
+                        (puzzle.id, ans.answer, ans.position, ans.feeds_nothing,
                          ans.created_by, created),
                     )
                     ans.id = cursor.lastrowid

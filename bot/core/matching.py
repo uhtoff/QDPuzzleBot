@@ -180,7 +180,7 @@ def assigned_to_text(puzzle, answer, name_of: Mapping[int, str], target_of) -> s
         return "Feeds nothing" if pl.answer_state(answer, eligible) == "excluded" else ""
     if puzzle.expected_answers == 0:
         return "No answer"
-    if puzzle.no_meta:
+    if puzzle.feeds_nothing:
         return "Feeds nothing"
     return ", ".join(name_of.get(g, "") for g in eligible)
 

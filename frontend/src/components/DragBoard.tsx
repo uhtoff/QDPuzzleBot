@@ -269,10 +269,10 @@ const PuzzleCard = memo(function PuzzleCard({
                 <Menu.Item
                   onClick={() => {
                     setMenuOpen(false);
-                    answerOps.onFeedsNothing(puzzle.id, !puzzle.no_meta, null);
+                    answerOps.onFeedsNothing(puzzle.id, !puzzle.feeds_nothing, null);
                   }}
                 >
-                  {puzzle.no_meta ? "Feeds something" : "Feeds nothing"}
+                  {puzzle.feeds_nothing ? "Feeds something" : "Feeds nothing"}
                 </Menu.Item>
               )}
               {canRemove && (
@@ -1253,7 +1253,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
         notifications.show({ message: "A meta can't be marked as feeding nothing.", color: "yellow" });
         return;
       }
-      if (!p.no_meta) runFeedsNothing(puzzleId, true, null);
+      if (!p.feeds_nothing) runFeedsNothing(puzzleId, true, null);
       return;
     }
     // Out of Feeds Nothing onto Unassigned: just clear the flag.

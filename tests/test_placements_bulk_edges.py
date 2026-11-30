@@ -38,16 +38,16 @@ def db():
         yield p, t
 
 
-def _ans(aid, text, placements=(), no_meta=False):
+def _ans(aid, text, placements=(), feeds_nothing=False):
     return AnswerData(id=aid, answer=text, position=aid, placements=list(placements),
-                      no_meta=no_meta)
+                      feeds_nothing=feeds_nothing)
 
 
-def _member(pid, edge, answers, no_meta=False, parent=None):
+def _member(pid, edge, answers, feeds_nothing=False, parent=None):
     p = make_puzzle(id=pid, name=f"m{pid}", parent_puzzle_id=parent)
     p.add_edge(GID, edge)
     p.answers = answers
-    p.no_meta = no_meta
+    p.feeds_nothing = feeds_nothing
     return p
 
 
@@ -56,7 +56,7 @@ def _reloaded(member, edge="feeds"):
     p = make_puzzle(id=member.id, name=member.name, parent_puzzle_id=member.parent_puzzle_id)
     p.add_edge(GID, edge)
     p.answers = member.answers
-    p.no_meta = member.no_meta
+    p.feeds_nothing = member.feeds_nothing
     return p
 
 
@@ -73,9 +73,9 @@ def _wire(puzzle_db, members, *, new_edge="feeds"):
 async def test_bulk_re_edge_to_feeds_places_members_answers(db):
     pdb, _ = db
     a1, a2 = _ans(1, "ONE"), _ans(2, "TWO")
-    a3 = _ans(3, "THREE", no_meta=True)
+    a3 = _ans(3, "THREE", feeds_nothing=True)
     m1 = _member(1, "informs", [a1, a2])
-    m2 = _member(2, "none", [a3], no_meta=True)
+    m2 = _member(2, "none", [a3], feeds_nothing=True)
     _wire(pdb, [m1, m2])
     await _service().bulk_re_edge(_group(), "feeds", make_hunt())
     assert a1.placements == [GID] and a2.placements == [GID] and a3.placements == [GID]
@@ -83,7 +83,7 @@ async def test_bulk_re_edge_to_feeds_places_members_answers(db):
     committed = [c.args[0] for c in pdb.commit.call_args_list]
     assert len(committed) == 2
     assert all(c.answers_dirty and c.has_edge(GID, "feeds") for c in committed)
-    assert not a3.no_meta and not any(c.no_meta for c in committed)
+    assert not a3.feeds_nothing and not any(c.feeds_nothing for c in committed)
 
 
 @pytest.mark.asyncio
@@ -194,12 +194,12 @@ async def test_gaining_a_target_places_feeders_with_nothing_on_the_group(db):
     pdb, _ = db
     a1 = _ans(1, "ONE")
     a2 = _ans(2, "TWO", placements=[OTHER])
-    a3 = _ans(3, "THREE", no_meta=True)
+    a3 = _ans(3, "THREE", feeds_nothing=True)
     m = _member(1, "feeds", [a1, a2, a3])
     _wire(pdb, [m])
     await _service().bulk_re_edge(_group(), "feeds", make_hunt(), gained_target=True)
     assert a1.placements == [GID] and a2.placements == [OTHER, GID]
-    assert a3.placements == [] and a3.no_meta
+    assert a3.placements == [] and a3.feeds_nothing
     committed = [c.args[0] for c in pdb.commit.call_args_list]
     assert [c.id for c in committed] == [1] and committed[0] is not m
     assert committed[0].answers_dirty

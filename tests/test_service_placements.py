@@ -66,9 +66,9 @@ def _feeding(*gids, answers=None, solved=False):
     return p
 
 
-def _ans(aid, text, placements=(), no_meta=False):
+def _ans(aid, text, placements=(), feeds_nothing=False):
     return AnswerData(id=aid, answer=text, position=aid, placements=list(placements),
-                      no_meta=no_meta)
+                      feeds_nothing=feeds_nothing)
 
 
 # ------------------------------------------------------------------ auto-placement
@@ -148,14 +148,14 @@ async def test_a_mini_gets_no_placements_and_keeps_its_minimeta(patched):
 @pytest.mark.asyncio
 async def test_bare_feeds_places_all_answers_and_clears_flags(patched):
     svc, _ = _service()
-    a1, a2 = _ans(1, "A"), _ans(2, "B", no_meta=True)
+    a1, a2 = _ans(1, "A"), _ans(2, "B", feeds_nothing=True)
     p = _feeding(answers=[a1, a2], solved=True)
-    p.no_meta = True
+    p.feeds_nothing = True
     seen = []
     patched["PuzzleJsonDb"].commit.side_effect = lambda pz: seen.append(pz.answers_dirty)
     await svc.tag_with_edge(p, GROUPS[G2], "feeds")
     assert a1.placements == [G2] and a2.placements == [G2]
-    assert (a1.no_meta, a2.no_meta, p.no_meta) == (False, False, False)
+    assert (a1.feeds_nothing, a2.feeds_nothing, p.feeds_nothing) == (False, False, False)
     assert seen == [True]
 
 
@@ -164,9 +164,9 @@ async def test_bare_feeds_with_no_answers_clears_the_puzzle_flag(patched):
     svc, _ = _service()
     p = _feeding()
     p.answers = []
-    p.no_meta = True
+    p.feeds_nothing = True
     await svc.tag_with_edge(p, GROUPS[G2], "feeds")
-    assert p.no_meta is False
+    assert p.feeds_nothing is False
 
 
 @pytest.mark.asyncio
@@ -174,10 +174,10 @@ async def test_bare_feeds_to_a_targetless_group_places_nothing(patched):
     svc, _ = _service()
     a1 = _ans(1, "A")
     p = _feeding(answers=[a1], solved=True)
-    p.no_meta = True
+    p.feeds_nothing = True
     await svc.tag_with_edge(p, GROUPS[BARE], "feeds")
     assert a1.placements == []
-    assert p.no_meta is True
+    assert p.feeds_nothing is True
 
 
 @pytest.mark.asyncio
@@ -320,14 +320,14 @@ async def test_place_answer_on_mini_refused(patched):
 @pytest.mark.asyncio
 async def test_tag_with_edge_feeds_on_mini_places_nothing(patched):
     svc, _ = _service()
-    a1 = _ans(1, "A", no_meta=True)
+    a1 = _ans(1, "A", feeds_nothing=True)
     p = _feeding(answers=[a1], solved=True)
     p.parent_puzzle_id = T3.id
-    p.no_meta = True
+    p.feeds_nothing = True
     await svc.tag_with_edge(p, GROUPS[G1], "feeds")
     assert p.has_edge(G1, "feeds")
     assert a1.placements == []
-    assert (a1.no_meta, p.no_meta) == (True, True)
+    assert (a1.feeds_nothing, p.feeds_nothing) == (True, True)
 
 
 @pytest.mark.asyncio
@@ -366,22 +366,22 @@ async def test_unplace_answer_unknown_id_raises(patched):
 # ------------------------------------------------------------------ feeds nothing
 
 @pytest.mark.asyncio
-async def test_puzzle_no_meta_applies_to_later_answers(patched):
+async def test_puzzle_feeds_nothing_applies_to_later_answers(patched):
     svc, _ = _service()
     p = _feeding(G1)
     p.answers = []
     await svc.set_feeds_nothing(p, None, True)
     assert not p.has_edge(G1, "feeds")
-    assert p.no_meta is True
+    assert p.feeds_nothing is True
 
     await svc.add_partial(None, make_hunt(), p, "x")
     x = (p.answers or [])[0]
-    assert x.no_meta is True and x.placements == []
+    assert x.feeds_nothing is True and x.placements == []
     assert is_unassigned_puzzle(p, svc._eligible(p)) is False
 
     await svc.tag_with_edge(p, GROUPS[G1], "feeds")
-    assert p.no_meta is False
-    assert x.no_meta is False and x.placements == [G1]
+    assert p.feeds_nothing is False
+    assert x.feeds_nothing is False and x.placements == [G1]
 
 
 @pytest.mark.asyncio
@@ -393,18 +393,18 @@ async def test_feeds_nothing_puzzle_on_drops_every_feeds_tag_and_placement(patch
     await svc.set_feeds_nothing(p, None, True)
     assert [g for g in p.tags if p.has_edge(g, "feeds")] == []
     assert (a1.placements, a2.placements) == ([], [])
-    assert (a1.no_meta, a2.no_meta, p.no_meta) == (True, True, True)
+    assert (a1.feeds_nothing, a2.feeds_nothing, p.feeds_nothing) == (True, True, True)
     svc.refresh_header_links.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_feeds_nothing_puzzle_off_clears_flags_places_nothing(patched):
     svc, _ = _service()
-    a1 = _ans(1, "A", no_meta=True)
+    a1 = _ans(1, "A", feeds_nothing=True)
     p = _feeding(G1, answers=[a1], solved=True)
-    p.no_meta = True
+    p.feeds_nothing = True
     await svc.set_feeds_nothing(p, None, False)
-    assert (a1.no_meta, p.no_meta) == (False, False)
+    assert (a1.feeds_nothing, p.feeds_nothing) == (False, False)
     assert a1.placements == []
 
 
@@ -414,11 +414,11 @@ async def test_feeds_nothing_answer_on_and_off(patched):
     a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G1])
     p = _feeding(G1, answers=[a1, a2], solved=True)
     await svc.set_feeds_nothing(p, 1, True)
-    assert (a1.no_meta, a1.placements) == (True, [])
-    assert (a2.no_meta, a2.placements) == (False, [G1])
-    assert p.has_edge(G1, "feeds") and p.no_meta is False
+    assert (a1.feeds_nothing, a1.placements) == (True, [])
+    assert (a2.feeds_nothing, a2.placements) == (False, [G1])
+    assert p.has_edge(G1, "feeds") and p.feeds_nothing is False
     await svc.set_feeds_nothing(p, 1, False)
-    assert (a1.no_meta, a1.placements) == (False, [])
+    assert (a1.feeds_nothing, a1.placements) == (False, [])
 
 
 @pytest.mark.asyncio
@@ -442,7 +442,7 @@ async def test_feeds_nothing_puzzle_on_target_refused(patched, answer_id, on):
     patched["PuzzleJsonDb"].commit.assert_not_called()
     patched["PuzzleJsonDb"].delete_tag_edge.assert_not_called()
     assert a1.placements == [G1] and p.has_edge(G1, "feeds")
-    assert (a1.no_meta, p.no_meta) == (False, False)
+    assert (a1.feeds_nothing, p.feeds_nothing) == (False, False)
 
 
 # ------------------------------------------------------------------ wording
@@ -490,7 +490,7 @@ async def test_feeds_nothing_move_failure_does_not_fail_the_write(patched):
     with patch("bot.core.puzzle_service.category_layout.move_channel_to_owner",
                new=AsyncMock(side_effect=RuntimeError("boom"))):
         await svc.set_feeds_nothing(p, None, True, guild=guild)
-    assert p.no_meta is True
+    assert p.feeds_nothing is True
 
 
 @pytest.mark.asyncio
@@ -576,7 +576,7 @@ async def test_answer_feeds_nothing_on_a_complete_puzzle_untags_emptied_groups(p
     p = _feeding(G1, G2, answers=[a1, a2], solved=True)
     _spy_refresh(svc)
     await svc.set_feeds_nothing(p, 1, True)
-    assert a1.no_meta and a1.placements == []
+    assert a1.feeds_nothing and a1.placements == []
     assert not p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
 
 

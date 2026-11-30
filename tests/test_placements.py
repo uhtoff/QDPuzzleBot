@@ -3,8 +3,8 @@ from bot.store.answer_data import AnswerData
 from tests.conftest import make_puzzle
 
 
-def ans(placements=(), no_meta=False, id=0):
-    return AnswerData(id=id, answer="X", placements=list(placements), no_meta=no_meta)
+def ans(placements=(), feeds_nothing=False, id=0):
+    return AnswerData(id=id, answer="X", placements=list(placements), feeds_nothing=feeds_nothing)
 
 
 def pz(answers=None, edges=None, **kw):
@@ -41,13 +41,13 @@ def test_auto_place_zero_targets_unplaced():
     assert a.placements == []
 
 
-def test_auto_place_puzzle_no_meta_excludes():
+def test_auto_place_puzzle_feeds_nothing_excludes():
     a1, a2 = ans(), ans()
     p = pz([a1, a2])
-    p.no_meta = True
+    p.feeds_nothing = True
     assert pl.auto_place(p, a1, [7]) is True
-    assert a1.no_meta and a1.placements == []
-    assert not a2.no_meta
+    assert a1.feeds_nothing and a1.placements == []
+    assert not a2.feeds_nothing
 
 
 def test_effective_placements_ignore_lost_feeds_edge():
@@ -61,17 +61,17 @@ def test_effective_placements_ignore_lost_feeds_edge():
 
 
 def test_answer_state_assigned_beats_excluded():
-    assert pl.answer_state(ans([1], no_meta=True), [1]) == "assigned"
-    assert pl.answer_state(ans([], no_meta=True), [1]) == "excluded"
+    assert pl.answer_state(ans([1], feeds_nothing=True), [1]) == "assigned"
+    assert pl.answer_state(ans([], feeds_nothing=True), [1]) == "excluded"
 
 
-def test_place_only_replaces_and_clears_no_meta():
+def test_place_only_replaces_and_clears_feeds_nothing():
     a1, a2 = ans([1]), ans([5])
     p = pz([a1, a2])
-    p.no_meta = True
+    p.feeds_nothing = True
     assert pl.place(p, a1, 2, only=True) is True
     assert a1.placements == [2]
-    assert p.no_meta is False
+    assert p.feeds_nothing is False
     assert a2.placements == [5]
     assert p.answers_dirty
 
@@ -100,30 +100,30 @@ def test_unplace_all_only_that_group():
     assert pl.unplace(p, a1, 9) is False
 
 
-def test_set_answer_no_meta_clears_placements():
+def test_set_answer_feeds_nothing_clears_placements():
     a1, a2 = ans([1]), ans([1])
     p = pz([a1, a2])
-    assert pl.set_answer_no_meta(p, a1, True) is True
-    assert a1.no_meta and a1.placements == []
-    assert a2.placements == [1] and not a2.no_meta
-    assert pl.set_answer_no_meta(p, a1, True) is False
+    assert pl.set_answer_feeds_nothing(p, a1, True) is True
+    assert a1.feeds_nothing and a1.placements == []
+    assert a2.placements == [1] and not a2.feeds_nothing
+    assert pl.set_answer_feeds_nothing(p, a1, True) is False
 
 
-def test_set_puzzle_no_meta_on_then_off():
+def test_set_puzzle_feeds_nothing_on_then_off():
     a1, a2 = ans([1]), ans([2])
     p = pz([a1, a2])
-    assert pl.set_puzzle_no_meta(p, True) is True
-    assert p.no_meta and a1.no_meta and a2.no_meta
+    assert pl.set_puzzle_feeds_nothing(p, True) is True
+    assert p.feeds_nothing and a1.feeds_nothing and a2.feeds_nothing
     assert a1.placements == [] and a2.placements == []
-    assert pl.set_puzzle_no_meta(p, False) is True
-    assert not p.no_meta and not a1.no_meta and not a2.no_meta
+    assert pl.set_puzzle_feeds_nothing(p, False) is True
+    assert not p.feeds_nothing and not a1.feeds_nothing and not a2.feeds_nothing
 
 
 def test_none_answers_do_not_crash():
     p = pz(None)
     assert pl.place_all(p, 1, only=False) is False
     assert pl.unplace_all(p, 1) is False
-    assert pl.set_puzzle_no_meta(p, True) is True
+    assert pl.set_puzzle_feeds_nothing(p, True) is True
 
 
 def test_is_unassigned_puzzle():
@@ -132,10 +132,10 @@ def test_is_unassigned_puzzle():
     assert pl.is_unassigned_puzzle(pz([ans()], edges={1: {"feeds"}}), [1]) is True  # answer unplaced
     assert pl.is_unassigned_puzzle(pz([]), [1]) is False  # tagged
     flagged = pz([])
-    flagged.no_meta = True
+    flagged.feeds_nothing = True
     assert pl.is_unassigned_puzzle(flagged, []) is False
     assert pl.is_unassigned_puzzle(pz([ans([1]), ans()]), [1]) is True
-    assert pl.is_unassigned_puzzle(pz([ans(no_meta=True), ans(no_meta=True)]), []) is False
+    assert pl.is_unassigned_puzzle(pz([ans(feeds_nothing=True), ans(feeds_nothing=True)]), []) is False
     done = pz([])
     done.expected_answers = 0
     assert pl.is_unassigned_puzzle(done, []) is False

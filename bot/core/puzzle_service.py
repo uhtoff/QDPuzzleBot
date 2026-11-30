@@ -26,8 +26,8 @@ from bot.core.answers import (
 )
 from bot.core import category_layout, drive_sharing, hunt_archive, media_gc, mod_invite, voice
 from bot.core.placements import (
-    answer_state, auto_place, effective_placements, eligible_targets, place, place_all, set_answer_no_meta,
-    set_puzzle_no_meta, unplace, unplace_all,
+    answer_state, auto_place, effective_placements, eligible_targets, place, place_all, set_answer_feeds_nothing,
+    set_puzzle_feeds_nothing, unplace, unplace_all,
 )
 from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
@@ -1461,7 +1461,7 @@ class PuzzleService:
         if (edge == "feeds" and place_answers and (group.target_puzzle_id or 0) > 0
                 and not puzzle.parent_puzzle_id):
             place_all(puzzle, group.id, only=False)
-            set_puzzle_no_meta(puzzle, False)
+            set_puzzle_feeds_nothing(puzzle, False)
         PuzzleJsonDb.commit(puzzle)
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         failed = await self.refresh_targets(hunt, [group])
@@ -1797,7 +1797,7 @@ class PuzzleService:
                     except SheetRefreshError as exc:
                         failed.extend(exc.failed_group_ids)
                     untagged = True
-            if set_puzzle_no_meta(puzzle, on):
+            if set_puzzle_feeds_nothing(puzzle, on):
                 PuzzleJsonDb.commit(puzzle)
             if (on and guild is not None and puzzle.channel_id
                     and puzzle.parent_puzzle_id is None):
@@ -1807,7 +1807,7 @@ class PuzzleService:
         else:
             row = self._find_answer_row(puzzle, answer_id)
             was_effective = effective_placements(row, self._eligible(puzzle)) if on else []
-            if set_answer_no_meta(puzzle, row, on):
+            if set_answer_feeds_nothing(puzzle, row, on):
                 PuzzleJsonDb.commit(puzzle)
                 untagged, untag_failed = await self._untag_unused_feeds(puzzle, guild, hunt)
                 failed.extend(untag_failed)
@@ -1901,11 +1901,11 @@ class PuzzleService:
                     continue
                 if m.id in newly_feeding:
                     changed = place_all(m, tag_group.id, only=False)
-                    changed = set_puzzle_no_meta(m, False) or changed
+                    changed = set_puzzle_feeds_nothing(m, False) or changed
                 elif m.id in unplaced_feeders:
                     changed = False
                     for a in m.answers or []:
-                        if not a.no_meta:
+                        if not a.feeds_nothing:
                             changed = place(m, a, tag_group.id, only=False) or changed
                 else:
                     continue
@@ -2682,7 +2682,7 @@ class PuzzleService:
                 # Now a feeder: bare-tag semantics place its answers here. Persisted
                 # by the commit in _clear_target_status below.
                 place_all(target, tag_group.id, only=False)
-                set_puzzle_no_meta(target, False)
+                set_puzzle_feeds_nothing(target, False)
             PuzzleJsonDb.delete_tag_edge(target.id, tag_group.id, "target")
             target.remove_edge(tag_group.id, "target")
         await self._clear_target_status(guild, hunt, target, host_group_ids,

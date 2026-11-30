@@ -92,7 +92,7 @@ def test_assigned_to_text_excluded_vs_plain_unassigned():
     name_of = {g.id: g.name for g in groups}
     p = _pid(puzzles, "P8")
     assert m.assigned_to_text(p, p.answers[0], name_of, target_of) == "Feeds nothing"
-    p.answers[0].no_meta = False
+    p.answers[0].feeds_nothing = False
     assert m.assigned_to_text(p, p.answers[0], name_of, target_of) == ""
 
 

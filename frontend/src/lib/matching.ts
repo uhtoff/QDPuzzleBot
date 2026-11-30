@@ -191,12 +191,12 @@ function dropFeeds(p: Puzzle, keep?: number, only?: number) {
 }
 
 /** tag_with_edge(..., "feeds"): for a group with a target, place_all(only=False) and
- *  set_puzzle_no_meta(False) (clears every answer's no_meta too). */
+ *  set_puzzle_feeds_nothing(False) (clears every answer's feeds_nothing too). */
 function placeAll(p: Puzzle, board: BoardGroup[], groupId: number) {
   if (!hasTarget(board, groupId)) return;
   for (const a of p.answers) if (!a.placements.includes(groupId)) a.placements = [...a.placements, groupId];
-  p.no_meta = false;
-  for (const a of p.answers) a.no_meta = false;
+  p.feeds_nothing = false;
+  for (const a of p.answers) a.feeds_nothing = false;
 }
 
 /** Server data with the pending operations applied on top. Pure: inputs are not mutated.
@@ -214,8 +214,8 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
         if (!a) break;
         if (op.mode === "only") a.placements = [op.groupId];
         else if (!a.placements.includes(op.groupId)) a.placements = [...a.placements, op.groupId];
-        a.no_meta = false;
-        p.no_meta = false;
+        a.feeds_nothing = false;
+        p.feeds_nothing = false;
         ensureFeeds(p, board, op.groupId);
         break;
       }
@@ -223,21 +223,21 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
         const a = answer(op.answerId);
         if (!a) break;
         a.placements = [];
-        a.no_meta = false;
+        a.feeds_nothing = false;
         break;
       }
       case "feedsNothing": {
         if (op.answerId != null) {
           const a = answer(op.answerId);
           if (!a) break;
-          a.no_meta = op.on;
+          a.feeds_nothing = op.on;
           if (op.on) a.placements = [];
         } else {
           // set_feeds_nothing, puzzle form: on drops every feeds tag first.
           if (op.on) dropFeeds(p);
-          p.no_meta = op.on;
+          p.feeds_nothing = op.on;
           for (const a of p.answers) {
-            a.no_meta = op.on;
+            a.feeds_nothing = op.on;
             if (op.on) a.placements = [];
           }
         }
@@ -312,7 +312,7 @@ function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
   }
   if (p.expected_answers === 0) return [];
   const metaIds = metaFeedIds(p, targeted);
-  const state = p.no_meta ? "excluded" : metaIds.length > 0 ? "assigned" : "unassigned";
+  const state = p.feeds_nothing ? "excluded" : metaIds.length > 0 ? "assigned" : "unassigned";
   return [{
     key: `p:${p.id}`, puzzleId: p.id, answerId: null, puzzleName: p.name, answer: null, length: null,
     state, metaIds, solved: p.solved,

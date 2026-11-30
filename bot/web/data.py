@@ -440,10 +440,10 @@ def _is_unassigned_payload(puz, group_info):
     """`bot.core.placements.is_unassigned` on the dashboard's puzzle dicts."""
     return pl.is_unassigned(
         excluded=bool(puz["is_meta"] or puz.get("parent_puzzle_id")),
-        answers=[(a.get("placements", []), a.get("no_meta", False))
+        answers=[(a.get("placements", []), a.get("feeds_nothing", False))
                  for a in puz.get("answers") or []],
         expected_answers=puz.get("expected_answers", 1),
-        no_meta=puz.get("no_meta", False),
+        feeds_nothing=puz.get("feeds_nothing", False),
         eligible=_eligible_group_ids(puz, group_info),
     )
 
@@ -462,7 +462,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "EXISTS(SELECT 1 FROM tag_group mt WHERE mt.target_puzzle_id = puzzles.id) AS is_target, "
         "puzzles.status, puzzles.solved, puzzles.on_solved_sheet, puzzles.solution, "
         "puzzles.priority, puzzles.puzzle_type, puzzles.notes, "
-        "puzzles.expected_answers, puzzles.expected_answers_confirmed, puzzles.no_meta, "
+        "puzzles.expected_answers, puzzles.expected_answers_confirmed, puzzles.feeds_nothing, "
         "puzzles.start_time, puzzles.solve_time, puzzles.solved_by, puzzles.voice_channel_id, "
         "tag_group.id AS tag_group_id, tag_group.name AS tag_group_name, "
         "tag_group.target_puzzle_id AS tag_group_target_puzzle_id, tag_group.group_code AS tag_group_group_code, "
@@ -502,7 +502,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                     on_solved_sheet=bool(row["on_solved_sheet"]),
                     google_page_id=row["google_page_id"])).url,
                 "is_meta": bool(row["is_target"]),
-                "no_meta": bool(row.get("no_meta", 0)),
+                "feeds_nothing": bool(row.get("feeds_nothing", 0)),
                 "status": row["status"],
                 "solved": bool(row["solved"]),
                 "on_solved_sheet": bool(row["on_solved_sheet"]),
@@ -585,7 +585,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                 "solved": bool(m["solved"]),
                 "solution": m["solution"],
                 "answers": [],
-                "no_meta": False,
+                "feeds_nothing": False,
                 "expected_answers": m.get("expected_answers", 1),
                 "expected_answers_confirmed": bool(m.get("expected_answers_confirmed", 1)),
                 "channel_id": str(m["channel_id"]) if m["channel_id"] else None,
@@ -598,7 +598,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
 
     # Every answer of the hunt, in position order, for top-level puzzles and minis.
     answer_rows = await fetch_all(
-        "SELECT a.id, a.puzzle_id, a.answer, a.position, a.no_meta "
+        "SELECT a.id, a.puzzle_id, a.answer, a.position, a.feeds_nothing "
         "FROM puzzle_answers a JOIN puzzles p ON p.id = a.puzzle_id "
         "WHERE p.hunt_id = %s ORDER BY a.puzzle_id, a.position, a.id",
         (hunt_id,),
@@ -621,7 +621,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
             eligible = _eligible_group_ids(top) if top is not None else set()
             owner["answers"].append({
                 "id": a["id"], "answer": a["answer"], "position": a["position"],
-                "no_meta": bool(a.get("no_meta")) if top is not None else False,
+                "feeds_nothing": bool(a.get("feeds_nothing")) if top is not None else False,
                 "placements": [g for g in stored_placements.get(a["id"], [])
                                if g in eligible],
             })
@@ -884,8 +884,8 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         # belong here. A puzzle with both an excluded and an unassigned answer
         # appears in both buckets.
         if not puz["is_meta"] and not puz.get("parent_puzzle_id") and (
-                puz.get("no_meta")
-                or any(a.get("no_meta") for a in puz.get("answers") or [])):
+                puz.get("feeds_nothing")
+                or any(a.get("feeds_nothing") for a in puz.get("answers") or [])):
             grp = ensure(-1, "Feeds Nothing", None, bucket="feeds_nothing")
             grp["puzzles"].append(puz)
             grp["num_feeders"] += 1

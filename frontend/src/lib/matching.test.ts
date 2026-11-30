@@ -350,10 +350,10 @@ describe("applyPending", () => {
     const only = applyPending(puzzles, board, [{ ...placeAdd(1, 1, WATER), mode: "only" }]);
     expect(only.find((p) => p.id === 1)!.answers[0].placements).toEqual([WATER]);
   });
-  it("place clears no_meta on answer and puzzle", () => {
+  it("place clears feeds_nothing on answer and puzzle", () => {
     const { board, puzzles } = setup();
     const out = applyPending(puzzles, board, [placeAdd(8, 7, FIRE)]);
-    expect(out.find((p) => p.id === 8)!.answers[0]).toMatchObject({ no_meta: false, placements: [FIRE] });
+    expect(out.find((p) => p.id === 8)!.answers[0]).toMatchObject({ feeds_nothing: false, placements: [FIRE] });
   });
   it("feedsNothing: answer and whole puzzle", () => {
     const { board, puzzles } = setup();
@@ -361,8 +361,8 @@ describe("applyPending", () => {
       { kind: "feedsNothing", puzzleId: 1, answerId: 1, on: true },
       { kind: "feedsNothing", puzzleId: 6, answerId: null, on: true },
     ]);
-    expect(out.find((p) => p.id === 1)!.answers[0]).toMatchObject({ no_meta: true, placements: [] });
-    expect(out.find((p) => p.id === 6)!.no_meta).toBe(true);
+    expect(out.find((p) => p.id === 1)!.answers[0]).toMatchObject({ feeds_nothing: true, placements: [] });
+    expect(out.find((p) => p.id === 6)!.feeds_nothing).toBe(true);
   });
   it("retag add / move / remove", () => {
     const { board, puzzles } = setup();
@@ -375,7 +375,7 @@ describe("applyPending", () => {
     const moved = applyPending(puzzles, board, [retag("move", FIRE)]).find((p) => p.id === 5)!.rounds[0];
     expect(moved).toEqual({ id: FIRE, name: "Fire", group_code: "fire", is_target_of: false, edges: ["feeds"], group_type: "Metapuzzle" });
   });
-  it("retag add/move of a solved puzzle places all its answers there and clears no_meta (tag_with_edge feeds)", () => {
+  it("retag add/move of a solved puzzle places all its answers there and clears feeds_nothing (tag_with_edge feeds)", () => {
     const { board, puzzles } = setup();
     const retag = (mode: "add" | "move", puzzleId: number): PendingOp =>
       ({ kind: "retag", puzzleId, groupId: EARTH, groupCode: "earth", mode });
@@ -383,9 +383,9 @@ describe("applyPending", () => {
     expect(plum.answers[0].placements).toEqual([EARTH]);
     // an excluded puzzle (and its answers) is un-excluded
     const nine = applyPending(puzzles, board, [retag("add", 9)]).find((p) => p.id === 9)!;
-    expect(nine.no_meta).toBe(false);
+    expect(nine.feeds_nothing).toBe(false);
     const date = applyPending(puzzles, board, [retag("add", 8)]).find((p) => p.id === 8)!;
-    expect(date.answers[0]).toMatchObject({ no_meta: false, placements: [EARTH] });
+    expect(date.answers[0]).toMatchObject({ feeds_nothing: false, placements: [EARTH] });
   });
   it("retag move unplaces answers from the swept feeds groups; add keeps them", () => {
     const { board, puzzles } = setup();
@@ -409,13 +409,13 @@ describe("applyPending", () => {
     const on = applyPending(puzzles, board, [{ kind: "feedsNothing", puzzleId: 2, answerId: null, on: true }])
       .find((p) => p.id === 2)!;
     expect(on.rounds).toEqual([]);
-    expect(on.no_meta).toBe(true);
+    expect(on.feeds_nothing).toBe(true);
     // pending(FIRE) no longer counts P2: 4 assigned... P2 gone, need rises to 2
     const fire = board.find((g) => g.tag_group_id === FIRE)!;
     expect(groupCount(fire, applyPending(puzzles, board, [{ kind: "feedsNothing", puzzleId: 2, answerId: null, on: true }])).pending).toBe(0);
     const p4 = applyPending(puzzles, board, [{ kind: "feedsNothing", puzzleId: 4, answerId: null, on: true }]).find((p) => p.id === 4)!;
     expect(p4.rounds).toEqual([]);
-    expect(p4.answers.every((a) => a.placements.length === 0 && a.no_meta)).toBe(true);
+    expect(p4.answers.every((a) => a.placements.length === 0 && a.feeds_nothing)).toBe(true);
   });
 });
 

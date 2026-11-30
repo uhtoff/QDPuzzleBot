@@ -35,18 +35,18 @@ def effective_placements(answer: AnswerData, eligible: Collection[int]) -> list[
 def answer_state(answer: AnswerData, eligible: Collection[int]) -> AnswerState:
     if effective_placements(answer, eligible):
         return "assigned"
-    if answer.no_meta:
+    if answer.feeds_nothing:
         return "excluded"
     return "unassigned"
 
 
 def is_unassigned(
     *, excluded: bool, answers: Sequence[tuple[Collection[int], bool]],
-    expected_answers: int, no_meta: bool, eligible: Collection[int],
+    expected_answers: int, feeds_nothing: bool, eligible: Collection[int],
 ) -> bool:
     """THE "unassigned" rule (the Unassigned Feeders bucket and count), on plain
     values. *excluded*: a target or a mini, never unassigned. *answers*: one
-    (stored placements, no_meta) per answer. No answers yet: unassigned unless
+    (stored placements, feeds_nothing) per answer. No answers yet: unassigned unless
     it expects none, is flagged feeds-nothing, or has an eligible group to feed.
     Otherwise: any answer neither placed on an eligible group nor excluded.
     bot/web/data.py applies it to the board payload."""
@@ -55,28 +55,28 @@ def is_unassigned(
     if not answers:
         if expected_answers == 0:
             return False
-        return not eligible and not no_meta
+        return not eligible and not feeds_nothing
     return any(
-        not a_no_meta and not any(g in eligible for g in placements)
-        for placements, a_no_meta in answers
+        not a_feeds_nothing and not any(g in eligible for g in placements)
+        for placements, a_feeds_nothing in answers
     )
 
 
 def is_unassigned_puzzle(puzzle: PuzzleData, eligible: Collection[int]) -> bool:
     return is_unassigned(
         excluded=bool(puzzle.is_target or puzzle.parent_puzzle_id),
-        answers=[(a.placements, a.no_meta) for a in puzzle.answers or []],
+        answers=[(a.placements, a.feeds_nothing) for a in puzzle.answers or []],
         expected_answers=puzzle.expected_answers,
-        no_meta=puzzle.no_meta,
+        feeds_nothing=puzzle.feeds_nothing,
         eligible=eligible,
     )
 
 
 def auto_place(puzzle: PuzzleData, answer: AnswerData, eligible: Sequence[int]) -> bool:
-    if puzzle.no_meta:
-        if answer.no_meta:
+    if puzzle.feeds_nothing:
+        if answer.feeds_nothing:
             return False
-        answer.no_meta = True
+        answer.feeds_nothing = True
         puzzle.answers_dirty = True
         return True
     if len(eligible) == 1 and answer.placements != [eligible[0]]:
@@ -95,11 +95,11 @@ def place(puzzle: PuzzleData, answer: AnswerData, gid: int, *, only: bool) -> bo
     elif gid not in answer.placements:
         answer.placements = [*answer.placements, gid]
         changed = True
-    if answer.no_meta:
-        answer.no_meta = False
+    if answer.feeds_nothing:
+        answer.feeds_nothing = False
         changed = True
-    if puzzle.no_meta:
-        puzzle.no_meta = False
+    if puzzle.feeds_nothing:
+        puzzle.feeds_nothing = False
         changed = True
     if changed:
         puzzle.answers_dirty = True
@@ -128,10 +128,10 @@ def unplace_all(puzzle: PuzzleData, gid: int) -> bool:
     return changed
 
 
-def set_answer_no_meta(puzzle: PuzzleData, answer: AnswerData, on: bool) -> bool:
+def set_answer_feeds_nothing(puzzle: PuzzleData, answer: AnswerData, on: bool) -> bool:
     changed = False
-    if answer.no_meta != on:
-        answer.no_meta = on
+    if answer.feeds_nothing != on:
+        answer.feeds_nothing = on
         changed = True
     if on and answer.placements:
         answer.placements = []
@@ -141,14 +141,14 @@ def set_answer_no_meta(puzzle: PuzzleData, answer: AnswerData, on: bool) -> bool
     return changed
 
 
-def set_puzzle_no_meta(puzzle: PuzzleData, on: bool) -> bool:
+def set_puzzle_feeds_nothing(puzzle: PuzzleData, on: bool) -> bool:
     changed = False
-    if puzzle.no_meta != on:
-        puzzle.no_meta = on
+    if puzzle.feeds_nothing != on:
+        puzzle.feeds_nothing = on
         changed = True
     for a in puzzle.answers or []:
-        if a.no_meta != on:
-            a.no_meta = on
+        if a.feeds_nothing != on:
+            a.feeds_nothing = on
             changed = True
         if on and a.placements:
             a.placements = []

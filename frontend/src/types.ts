@@ -134,7 +134,7 @@ export interface PuzzleAnswer {
   answer: string;
   position: number;
   /** Deliberately feeds nothing (effective, server-computed). */
-  no_meta: boolean;
+  feeds_nothing: boolean;
   /** tag_group ids this answer is placed in (effective). */
   placements: number[];
 }
@@ -164,7 +164,7 @@ export interface Puzzle {
   is_meta: boolean;
   meta_kind: "runaround" | "metameta" | "meta" | "capstone" | null;
   is_minimeta: boolean;
-  no_meta: boolean;
+  feeds_nothing: boolean;
   status: string | null;
   solved: boolean;
   on_solved_sheet: boolean;

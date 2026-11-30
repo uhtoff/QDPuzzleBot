@@ -315,11 +315,11 @@ async def test_payload_answers_carry_effective_placements():
     """Placements reach the payload only through a feeds edge to a group that has
     a target. Answer 11 is placed on three groups: 5 (feeds, targeted -> kept),
     6 (informs only -> dropped), 7 (feeds but targetless -> dropped). Answer 12
-    shows no_meta passes through and a minis answer never carries placements."""
+    shows feeds_nothing passes through and a minis answer never carries placements."""
     out, _ = await _run(
         main=[
             _row(id=1, tag_group_id=5, tag_group_name="A", tag_edge_type="feeds",
-                 tag_group_target_puzzle_id=90, no_meta=1),
+                 tag_group_target_puzzle_id=90, feeds_nothing=1),
             _row(id=1, tag_group_id=6, tag_group_name="B", tag_edge_type="informs",
                  tag_group_target_puzzle_id=91),
             _row(id=1, tag_group_id=7, tag_group_name="C", tag_edge_type="feeds",
@@ -328,9 +328,9 @@ async def test_payload_answers_carry_effective_placements():
         minis=[{"id": 2, "name": "Mini", "solved": 0, "solution": None,
                 "channel_id": 901, "parent_puzzle_id": 1}],
         answers=[
-            {"id": 11, "puzzle_id": 1, "answer": "AAA", "position": 0, "no_meta": 0},
-            {"id": 12, "puzzle_id": 1, "answer": "BBB", "position": 1, "no_meta": 1},
-            {"id": 13, "puzzle_id": 2, "answer": "CCC", "position": 0, "no_meta": 0},
+            {"id": 11, "puzzle_id": 1, "answer": "AAA", "position": 0, "feeds_nothing": 0},
+            {"id": 12, "puzzle_id": 1, "answer": "BBB", "position": 1, "feeds_nothing": 1},
+            {"id": 13, "puzzle_id": 2, "answer": "CCC", "position": 0, "feeds_nothing": 0},
         ],
         placements=[{"answer_id": 11, "tag_group_id": 5},
                     {"answer_id": 11, "tag_group_id": 6},
@@ -339,11 +339,11 @@ async def test_payload_answers_carry_effective_placements():
     )
 
     puz = out[0]
-    assert puz["no_meta"] is True
+    assert puz["feeds_nothing"] is True
     by_id = {a["id"]: a for a in puz["answers"]}
     assert by_id[11]["placements"] == [5]
-    assert by_id[11]["no_meta"] is False
-    assert by_id[12]["no_meta"] is True and by_id[12]["placements"] == []
+    assert by_id[11]["feeds_nothing"] is False
+    assert by_id[12]["feeds_nothing"] is True and by_id[12]["placements"] == []
     mini_ans = puz["mini_puzzles"][0]["answers"][0]
-    assert mini_ans["placements"] == [] and mini_ans["no_meta"] is False
-    assert puz["mini_puzzles"][0]["no_meta"] is False
+    assert mini_ans["placements"] == [] and mini_ans["feeds_nothing"] is False
+    assert puz["mini_puzzles"][0]["feeds_nothing"] is False

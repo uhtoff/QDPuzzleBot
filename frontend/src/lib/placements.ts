@@ -4,9 +4,9 @@ export type AnswerState = "assigned" | "excluded" | "unassigned";
 
 /** Mirrors bot/core/placements.py answer_state. The board payload's
  *  placements are already effective, so no edge check is needed here. */
-export function answerState(a: Pick<PuzzleAnswer, "placements" | "no_meta">): AnswerState {
+export function answerState(a: Pick<PuzzleAnswer, "placements" | "feeds_nothing">): AnswerState {
   if (a.placements.length > 0) return "assigned";
-  return a.no_meta ? "excluded" : "unassigned";
+  return a.feeds_nothing ? "excluded" : "unassigned";
 }
 
 /** The answers to render as chips on a card in column `g`: none for a
@@ -66,7 +66,7 @@ export function isRealGroup(g: { tag_group_id: number; bucket?: BoardBucket }): 
 /** Whether an answer "belongs" in this board group: placed on it, (in the
  *  Unassigned bucket) unassigned, or (in Feeds Nothing) excluded. */
 export function answerIsHome(
-  a: Pick<PuzzleAnswer, "placements" | "no_meta">,
+  a: Pick<PuzzleAnswer, "placements" | "feeds_nothing">,
   g: { tag_group_id: number; bucket?: BoardBucket },
 ): boolean {
   if (g.bucket === "feeds_nothing" || g.tag_group_id === -1) return answerState(a) === "excluded";
@@ -76,7 +76,7 @@ export function answerIsHome(
 
 /** Ids of the answers to grey out when a multi-answer puzzle is listed in `g`. */
 export function greyedAnswerIds(
-  answers: Pick<PuzzleAnswer, "id" | "placements" | "no_meta">[],
+  answers: Pick<PuzzleAnswer, "id" | "placements" | "feeds_nothing">[],
   g: { tag_group_id: number; bucket?: BoardBucket },
 ): Set<number> {
   if (answers.length < 2) return new Set();

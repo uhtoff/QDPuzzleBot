@@ -20,7 +20,7 @@ const SAMPLE_PUZZLE: Puzzle = {
   is_meta: false,
   meta_kind: null,
   is_minimeta: false,
-  no_meta: false,
+  feeds_nothing: false,
   status: "in progress",
   solved: false,
   on_solved_sheet: false,

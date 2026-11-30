@@ -22,19 +22,19 @@ def _group(gid, name, target, expected, confirmed=True):
 
 
 def _pz(pid, name, *, solved=False, answers=None, feeds=(), expected=1,
-        no_meta=False, parent=None, is_target=False):
+        feeds_nothing=False, parent=None, is_target=False):
     p = make_puzzle(id=pid, name=name, solved=solved, is_target=is_target,
                     parent_puzzle_id=parent)
     p.expected_answers = expected
-    p.no_meta = no_meta
+    p.feeds_nothing = feeds_nothing
     p.answers = answers if answers is not None else []
     for g in feeds:
         p.add_edge(g, "feeds")
     return p
 
 
-def _a(text, placements=(), no_meta=False):
-    return AnswerData(answer=text, placements=list(placements), no_meta=no_meta)
+def _a(text, placements=(), feeds_nothing=False):
+    return AnswerData(answer=text, placements=list(placements), feeds_nothing=feeds_nothing)
 
 
 def _fixture():
@@ -54,8 +54,8 @@ def _fixture():
         _pz(5, "P5", expected=2, answers=[_a("PEAR", [WATER])], feeds=[WATER, SKY]),
         _pz(6, "P6"),
         _pz(7, "P7", solved=True, answers=[_a("PLUM")]),
-        _pz(8, "P8", solved=True, answers=[_a("DATE", no_meta=True)]),
-        _pz(9, "P9", no_meta=True),
+        _pz(8, "P8", solved=True, answers=[_a("DATE", feeds_nothing=True)]),
+        _pz(9, "P9", feeds_nothing=True),
         _pz(10, "P10", solved=True, expected=0, answers=[], feeds=[EARTH]),
         _pz(11, "P11", solved=True, answers=[_a("GRAPE", [EARTH])], feeds=[EARTH]),
         _pz(12, "P12", solved=True, answers=[_a("OLIVE", [EARTH])], feeds=[EARTH]),

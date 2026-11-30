@@ -226,8 +226,8 @@ async def test_hunt_puzzles_payload_carries_answers():
     )
     by_id = {p["id"]: p for p in out}
     assert by_id[1]["answers"] == [
-        {"id": 12, "answer": "FIRST", "position": 1, "no_meta": False, "placements": []},
-        {"id": 11, "answer": "SECOND", "position": 2, "no_meta": False, "placements": []},
+        {"id": 12, "answer": "FIRST", "position": 1, "feeds_nothing": False, "placements": []},
+        {"id": 11, "answer": "SECOND", "position": 2, "feeds_nothing": False, "placements": []},
     ]
     assert by_id[1]["expected_answers"] == 2
     assert by_id[1]["expected_answers_confirmed"] is True

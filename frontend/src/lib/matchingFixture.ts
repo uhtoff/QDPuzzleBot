@@ -4,15 +4,15 @@ import type { BoardGroup, Puzzle, PuzzleAnswer, PuzzleTagGroup } from "../types"
 export const FIRE = 1, WATER = 2, SKY = 3, EARTH = 4, SUN = 5, HOLD = 6;
 export const NAMES: Record<number, string> = { 1: "Fire", 2: "Water", 3: "Sky", 4: "Earth", 5: "Sun", 6: "Hold" };
 
-export const ans = (id: number, answer: string, placements: number[] = [], no_meta = false): PuzzleAnswer => ({
-  id, answer, position: id, no_meta, placements,
+export const ans = (id: number, answer: string, placements: number[] = [], feeds_nothing = false): PuzzleAnswer => ({
+  id, answer, position: id, feeds_nothing, placements,
 });
 export const rd = (id: number, edges: string[], is_target_of = false): PuzzleTagGroup => ({
   id, name: NAMES[id], group_code: NAMES[id].toLowerCase(), is_target_of, edges, group_type: "Metapuzzle",
 });
 export const mk = (id: number, name: string, o: Partial<Puzzle> = {}): Puzzle => ({
   id, name, url: null, channel_id: null, discord_url: null, discord_deep_url: null, sheet_url: null,
-  is_meta: false, meta_kind: null, is_minimeta: false, no_meta: false, status: null, solved: false,
+  is_meta: false, meta_kind: null, is_minimeta: false, feeds_nothing: false, status: null, solved: false,
   on_solved_sheet: false, solution: null, answers: [], expected_answers: 1, expected_answers_confirmed: true,
   priority: null, puzzle_type: null, notes: [], start_time: null, solve_time: null, last_activity: null,
   activity: null, rounds: [], sheets: [], mini_puzzles: [], voice_channel_id: null, voice_url: null,
@@ -34,7 +34,7 @@ export function fixturePuzzles(): Puzzle[] {
     mk(6, "P6"),
     mk(7, "P7", { solved: true, answers: [ans(6, "PLUM")] }),
     mk(8, "P8", { solved: true, answers: [ans(7, "DATE", [], true)] }),
-    mk(9, "P9", { no_meta: true }),
+    mk(9, "P9", { feeds_nothing: true }),
     mk(10, "P10", { solved: true, expected_answers: 0, rounds: [rd(EARTH, ["feeds"])] }),
     mk(11, "P11", { solved: true, answers: [ans(8, "GRAPE", [EARTH])], rounds: [rd(EARTH, ["feeds"])] }),
     mk(12, "P12", { solved: true, answers: [ans(9, "OLIVE", [EARTH])], rounds: [rd(EARTH, ["feeds"])] }),

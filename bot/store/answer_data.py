@@ -10,7 +10,7 @@ class AnswerData:
     id: int = 0
     answer: str = ""
     position: int = 0
-    no_meta: bool = False
+    feeds_nothing: bool = False
     created_by: Optional[str] = None
     created_at: Optional[datetime.datetime] = None
     # tag_group ids this answer is placed on (answer_placements, migration 070),
