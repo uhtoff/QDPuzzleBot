@@ -196,3 +196,80 @@ async def test_bot_made_name_match_is_case_insensitive():
 
     _svc, _gsheet, deleted = await _drive(group, puzzles, guild, [to_group])
     assert deleted == [7]
+
+
+# --- G5: an in-place promote is never deleted; the delete sweeps minis ------
+
+def _promoted_in_place(name="Foo"):
+    """A hand-made puzzle "Foo" (id 7, channel 555) promoted in place by
+    !convert_to_meta: the group is named like it and its home
+    (tag_group.category_id) is the puzzle's own channel, so there is no
+    primary category and no chat. One member (id 5)."""
+    group = make_round(id=GROUP_ID, name=name, target_puzzle_id=7, category_id=555)
+    group.type = "Metapuzzle"
+    meta = make_puzzle(id=7, name=name, is_target=True, channel_id=555, tags=[GROUP_ID])
+    meta.add_edge(GROUP_ID, "target")
+    member = make_puzzle(id=5, name="Feeder", channel_id=444, tags=[GROUP_ID])
+    member.add_edge(GROUP_ID, "feeds")
+    return group, meta, member
+
+
+@pytest.mark.asyncio
+async def test_in_place_promote_then_convert_to_group_demotes_and_keeps_the_sheet():
+    """G5: category_id == the target's channel is positive evidence of an
+    in-place promote, so the name match must not delete solver work."""
+    group, meta, member = _promoted_in_place()
+    puzzles = {7: meta, 5: member}
+    guild = _guild(_chan(555, "⭐🧩-foo"), _chan(444, "feeder"))
+
+    async def to_group(svc, guild, hunt):
+        assert svc.group_convert_deletes_target(guild, hunt, meta) is False
+        await svc.convert_to_type(guild, hunt, meta, "Group")
+
+    svc, gsheet, deleted = await _drive(group, puzzles, guild, [to_group])
+    assert deleted == []
+    gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
+    assert group.target_puzzle_id == 0
+    assert meta.is_target is False
+    assert meta.edges_for(GROUP_ID) == {"none"}
+
+
+@pytest.mark.asyncio
+async def test_group_convert_deletes_target_predicts_the_bot_made_delete():
+    """The predicate the confirm prompt asks answers True for the `!r` meta
+    the teardown deletes, and False for a puzzle that is not a target."""
+    group, meta, member = _r_round("Alpha")
+    puzzles = {7: meta, 5: member}
+    guild = _guild(_chan(555, "⭐🧩-alpha"), _chan(444, "late-meta"))
+    seen = {}
+
+    async def ask(svc, guild, hunt):
+        seen["meta"] = svc.group_convert_deletes_target(guild, hunt, meta)
+        seen["member"] = svc.group_convert_deletes_target(guild, hunt, member)
+
+    await _drive(group, puzzles, guild, [ask])
+    assert seen == {"meta": True, "member": False}
+
+
+@pytest.mark.asyncio
+async def test_bot_made_delete_sweeps_the_targets_minis():
+    """The delete branch removes the target's minis through delete_puzzle,
+    as delete_puzzle and delete_round do, instead of leaving them orphaned
+    (parent_puzzle_id is ON DELETE SET NULL)."""
+    group, meta, member = _r_round("Alpha")
+    mini = make_puzzle(id=71, name="Alpha mini 1", channel_id=5551, tags=[])
+    mini.parent_puzzle_id = 7
+    puzzles = {7: meta, 5: member, 71: mini}
+    guild = _guild(_chan(555, "⭐🧩-alpha"), _chan(444, "late-meta"))
+
+    async def to_group(svc, guild, hunt):
+        svc.bot.get_cog.return_value.delete_puzzle_spreadsheet.reset_mock()
+        with patch("bot.core.puzzle_service.PuzzleJsonDb.get_children",
+                   side_effect=lambda pid: [mini] if pid == 7 else []), \
+             patch("bot.core.puzzle_service.voice.delete_puzzle_voice_now", AsyncMock()):
+            await svc.convert_to_type(guild, hunt, meta, "Group")
+
+    _svc, gsheet, deleted = await _drive(group, puzzles, guild, [to_group])
+    assert deleted == [71, 7]
+    gsheet.delete_puzzle_spreadsheet.assert_any_await(mini)
+    gsheet.delete_puzzle_spreadsheet.assert_any_await(meta)

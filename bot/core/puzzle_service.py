@@ -2542,7 +2542,7 @@ class PuzzleService:
         DELETED *target*, False when it demoted it.
 
         Deletes ONLY on positive evidence that the target is the bot-made meta
-        of a `!r`-style round (see _target_is_bot_made): its sheet + DB record
+        of a `!r`-style round (see _target_is_bot_made): its minis, sheet + DB record
         go, the group's target is cleared, and its channel is repurposed into
         the group's general chat (rename + group welcome pin). In every other
         case the target may be a real puzzle with solver history (adopted from
@@ -2554,6 +2554,16 @@ class PuzzleService:
         if not self._target_is_bot_made(guild, hunt, tag_group, target):
             await self._demote_group_target(guild, hunt, tag_group, target)
             return False
+
+        # Minis first, through delete_puzzle, as delete_puzzle sweeps its own:
+        # parent_puzzle_id is ON DELETE SET NULL, so deleting the target alone
+        # left them as parentless rows the Unassigned view and board pick up.
+        # Isolated per mini, like remove_minimeta.
+        for mini in PuzzleJsonDb.get_children(target.id):
+            try:
+                await self.delete_puzzle(guild, hunt, mini)
+            except Exception:
+                logger.exception("_teardown_group_target: failed to delete mini %s", mini.id)
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
@@ -2582,6 +2592,16 @@ class PuzzleService:
                 await self.notifier.refresh_group_info(guild, hunt, tag_group)
         return True
 
+    def group_convert_deletes_target(self, guild, hunt, puzzle) -> bool:
+        """Whether convert_to_type(guild, hunt, *puzzle*, "Group") would DELETE
+        *puzzle* (its sheet and record) rather than demote it: it is a group's
+        target and _target_is_bot_made says so. Reads only; the bang
+        !convert_to_group asks it before prompting, and again under the lock."""
+        tag_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+        if tag_group is None or tag_group.target_puzzle_id != puzzle.id:
+            return False
+        return self._target_is_bot_made(guild, hunt, tag_group, puzzle)
+
     @staticmethod
     def _target_is_bot_made(guild, hunt, tag_group, target):
         """True only on positive evidence that *target* is the meta the bot made
@@ -2593,11 +2613,22 @@ class PuzzleService:
         like the group exists, and no puzzle but the target is). Anything less
         (no guild; a kept chat; a member adopted by make_group_target, or a
         renamed meta, named unlike the group) answers False, and the caller
-        demotes instead."""
+        demotes instead.
+
+        A group whose home is its target's own channel
+        (``tag_group.category_id == target.channel_id``) was made by promoting
+        that puzzle in place (!convert_to_meta, the dashboard's convert, or a
+        consolidate_to into it): positive evidence that the target is a puzzle
+        solvers may have worked in, so it answers False whatever its name (G5).
+        Delete-and-repurpose stays for a meta made WITH its round, whose group
+        owns a category of its own."""
         if guild is None:
             return False
+        target_channel_id = getattr(target, "channel_id", 0) or 0
+        if target_channel_id and tag_group.category_id == target_channel_id:
+            return False
         if category_layout.group_chat_channel(
-                guild, tag_group, getattr(target, "channel_id", 0) or 0) is not None:
+                guild, tag_group, target_channel_id) is not None:
             return False
         name = tag_group.name or ""
         return bool(
