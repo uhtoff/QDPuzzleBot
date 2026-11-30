@@ -640,11 +640,20 @@ class TestConvertBangGuards:
         ctx.channel.send = AsyncMock()
         return cog, ctx
 
+    @staticmethod
+    def _db(puzzle):
+        """The convert re-reads the puzzle under its lock; serve this one rather
+        than whatever row the real test DB happens to hold (CI's is empty)."""
+        pdb = MagicMock()
+        pdb.get_by_attr.return_value = puzzle
+        return patch("bot.cogs.puzzles.PuzzleJsonDb", pdb)
+
     @pytest.mark.asyncio
     async def test_capstone_allows_regular_puzzle(self):
         puz = make_puzzle(id=7, channel_id=555, is_target=False)
         cog, ctx = self._cog_with(puz)
-        await cog.convert_to_capstone.callback(cog, ctx)
+        with self._db(puz):
+            await cog.convert_to_capstone.callback(cog, ctx)
         cog.service.convert_to_type.assert_awaited_once()
         assert cog.service.convert_to_type.call_args.args[-1] == "Capstone"
 
@@ -652,7 +661,8 @@ class TestConvertBangGuards:
     async def test_runaround_allows_regular_puzzle(self):
         puz = make_puzzle(id=7, channel_id=555, is_target=False)
         cog, ctx = self._cog_with(puz)
-        await cog.convert_to_runaround.callback(cog, ctx)
+        with self._db(puz):
+            await cog.convert_to_runaround.callback(cog, ctx)
         cog.service.convert_to_type.assert_awaited_once()
         assert cog.service.convert_to_type.call_args.args[-1] == "Runaround"
 
@@ -660,14 +670,16 @@ class TestConvertBangGuards:
     async def test_capstone_allows_solved_puzzle(self):
         puz = make_puzzle(id=7, channel_id=555, is_target=False, solved=True)
         cog, ctx = self._cog_with(puz)
-        await cog.convert_to_capstone.callback(cog, ctx)
+        with self._db(puz):
+            await cog.convert_to_capstone.callback(cog, ctx)
         cog.service.convert_to_type.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_capstone_still_works_on_a_meta(self):
         puz = make_puzzle(id=7, channel_id=555, is_target=True)
         cog, ctx = self._cog_with(puz)
-        await cog.convert_to_capstone.callback(cog, ctx)
+        with self._db(puz):
+            await cog.convert_to_capstone.callback(cog, ctx)
         cog.service.convert_to_type.assert_awaited_once()
 
 
@@ -880,7 +892,7 @@ class TestConvertRefreshesPinAndHostGlyphs:
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
              patch("bot.core.puzzle_service.HuntJsonDb") as mhdb:
             mpdb.commit.side_effect = lambda p: None
-            mpdb.get_by_attr.return_value = None
+            mpdb.get_by_attr.return_value = puzzle
             mrdb.commit.side_effect = lambda r: None
             mrdb.get_by_attr.side_effect = lambda **kw: (
                 None if "target_puzzle_id" in kw else host)
