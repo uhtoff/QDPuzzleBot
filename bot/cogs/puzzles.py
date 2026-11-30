@@ -8,6 +8,8 @@ from discord import app_commands
 from discord.ext import tasks, commands
 from googleapiclient.errors import HttpError
 import asyncio
+import contextvars
+from contextlib import asynccontextmanager
 from functools import wraps
 
 from bot.utils import urls
@@ -51,7 +53,7 @@ _GROUP_TARGET_KIND = {"Metapuzzle": "meta", "Capstone": "capstone", "Runaround":
 
 # Per-puzzle async mutex — shared with the web edge via bot/core/locks so a
 # dashboard write serializes against the matching bang-command (see M4).
-from bot.core.locks import (_PUZZLE_LOCKS, puzzles_lock, convert_lock_ids,
+from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lock_ids,
                             group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
@@ -214,14 +216,48 @@ def is_organiser():
     return commands.check(predicate)
 
 
+# Work a with_puzzle_mutex command hands to after_puzzle_unlock, run once the
+# command has returned and its puzzle lock is released (L1). None outside one.
+_AFTER_UNLOCK: contextvars.ContextVar[Optional[list]] = contextvars.ContextVar(
+    "puzzbot_after_unlock", default=None)
+
+
+async def after_puzzle_unlock(fn):
+    """Run ``await fn()`` once the enclosing with_puzzle_mutex command has
+    released its puzzle lock, or at once when there is no enclosing command.
+
+    For a button prompt (L1): the web puzzle_lock never times out, so holding
+    the lock across a 30-second prompt hangs every dashboard write to that
+    puzzle. *fn* prompts, then takes the lock again (Puzzles._relock_puzzle)
+    and re-checks that what the user confirmed still holds. The command should
+    return straight after handing *fn* over: *fn* runs after it finishes."""
+    pending = _AFTER_UNLOCK.get()
+    if pending is None:
+        await fn()
+    else:
+        pending.append(fn)
+
+
 def with_puzzle_mutex(*, wait: bool = True):
     """
     Decorator that serializes commands per puzzle.
     If wait=False, it will error immediately if busy.
+    Work handed to after_puzzle_unlock runs after the lock is released.
     """
     def decorator(func):
         @wraps(func)
         async def wrapper(self, ctx: commands.Context, *args, **kwargs):
+            pending = []
+            token = _AFTER_UNLOCK.set(pending)
+            try:
+                result = await locked(self, ctx, *args, **kwargs)
+            finally:
+                _AFTER_UNLOCK.reset(token)
+            for fn in pending:
+                await fn()
+            return result
+
+        async def locked(self, ctx, *args, **kwargs):
             env = getattr(ctx, "env", None) or self.environment.get(ctx.message.id)
             puzzle = (env or {}).get("puzzle")
 
@@ -369,6 +405,21 @@ class Puzzles(commands.Cog):
             refreshed_hunt = HuntJsonDb.get_by_attr(id=env["hunt"].id)
             if refreshed_hunt is not None:
                 env["hunt"] = refreshed_hunt
+
+    @asynccontextmanager
+    async def _relock_puzzle(self, ctx, puzzle_id):
+        """Take a puzzle's lock again after a prompt run outside it
+        (after_puzzle_unlock, L1), re-read the command's environment, and yield
+        the puzzle as it is now: None if it was deleted while the user chose.
+        The caller re-checks that what the user confirmed still holds."""
+        async with puzzle_lock(puzzle_id):
+            self._refresh_environment(ctx, puzzle_id)
+            yield PuzzleJsonDb.get_by_attr(id=puzzle_id)
+
+    @staticmethod
+    def _answers_state(puzzle):
+        """What an answer prompt showed: re-checked under the lock afterwards."""
+        return (puzzle.solved, puzzle.solution, puzzle.expected_answers)
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -5165,21 +5216,45 @@ class Puzzles(commands.Cog):
     async def _solve_cut_short(self, ctx, puzzle, hunt, solution, short):
         """!solve would leave fewer answers than the declared count: ask whether
         to solve anyway (the count drops to the answers in), just add the
-        answer, or cancel. Nothing is written until a choice is made."""
-        have_txt = f"{short.have} answer" if short.have == 1 else f"{short.have} answers"
-        view = ChoiceView(ctx.author.id, [
-            ("solve", f"Solve with {have_txt}", discord.ButtonStyle.success),
-            ("add", "Just add the answer", discord.ButtonStyle.primary),
-            ("cancel", "Cancel", discord.ButtonStyle.secondary),
-        ])
-        view.message = await ctx.send(
-            f"This puzzle is expecting {short.expected} answers and this would only be "
-            f"the {ordinal(short.have)}.",
-            view=view,
-        )
-        await view.wait()
+        answer, or cancel. Nothing is written until a choice is made.
 
-        if view.value == "solve":
+        The prompt runs after the command's puzzle lock is released (L1); the
+        chosen write takes it again and goes ahead only if the puzzle's answers
+        are still what the prompt described."""
+        shown = self._answers_state(puzzle)
+        puzzle_id = puzzle.id
+
+        async def prompt_then_write():
+            have_txt = f"{short.have} answer" if short.have == 1 else f"{short.have} answers"
+            view = ChoiceView(ctx.author.id, [
+                ("solve", f"Solve with {have_txt}", discord.ButtonStyle.success),
+                ("add", "Just add the answer", discord.ButtonStyle.primary),
+                ("cancel", "Cancel", discord.ButtonStyle.secondary),
+            ])
+            view.message = await ctx.send(
+                f"This puzzle is expecting {short.expected} answers and this would only be "
+                f"the {ordinal(short.have)}.",
+                view=view,
+            )
+            await view.wait()
+            if view.value not in ("solve", "add"):
+                await ctx.send(":x: Cancelled — nothing recorded.")
+                return
+            async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+                if fresh is None:
+                    await ctx.send(":x: This puzzle no longer exists — nothing recorded.")
+                    return
+                if self._answers_state(fresh) != shown:
+                    await ctx.send(":x: This puzzle's answers changed while you were choosing "
+                                   "— nothing recorded. Run `!solve` again.")
+                    return
+                await self._write_cut_short(ctx, hunt, fresh, solution, view.value)
+
+        await after_puzzle_unlock(prompt_then_write)
+
+    async def _write_cut_short(self, ctx, hunt, puzzle, solution, choice):
+        """The write the !solve cut-short prompt chose, under the puzzle lock."""
+        if choice == "solve":
             sheet_warning = None
             try:
                 await self.service.solve(self.get_guild(ctx), hunt, puzzle, solution,
@@ -5187,7 +5262,7 @@ class Puzzles(commands.Cog):
             except SheetRefreshError as exc:
                 sheet_warning = exc
             await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning)
-        elif view.value == "add":
+        else:
             was_solved = puzzle.solved
             sheet_warning = None
             try:
@@ -5197,8 +5272,6 @@ class Puzzles(commands.Cog):
                 sheet_warning = exc
             await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="add",
                                              sheet_warning=sheet_warning)
-        else:
-            await ctx.send(":x: Cancelled — nothing recorded.")
 
     @commands.hybrid_command(aliases=["s"], description="Mark this puzzle solved, record the answer and move it to solved")
     @with_puzzle_mutex(wait=False)
@@ -5446,17 +5519,44 @@ class Puzzles(commands.Cog):
             return
 
         if would_reopen_on_remove(puzzle):
+            # Ask after the lock is released (L1), then take it again and go
+            # ahead only if the answers are still the ones the prompt named.
+            shown = self._answers_state(puzzle)
             have = answer_count(puzzle) - 1
-            view = ConfirmView(ctx.author.id, confirm_label="Take back and reopen")
-            view.message = await ctx.send(
-                f"Taking back `{target.answer}` leaves {have} of {puzzle.expected_answers} "
-                "answers, so this puzzle reopens: its channel and sheet go back to unsolved.",
-                view=view)
-            await view.wait()
-            if view.value is not True:
-                await ctx.send(":x: Cancelled — nothing changed.")
-                return
+            puzzle_id = puzzle.id
 
+            async def confirm_then_remove():
+                view = ConfirmView(ctx.author.id, confirm_label="Take back and reopen")
+                view.message = await ctx.send(
+                    f"Taking back `{target.answer}` leaves {have} of {puzzle.expected_answers} "
+                    "answers, so this puzzle reopens: its channel and sheet go back to unsolved.",
+                    view=view)
+                await view.wait()
+                if view.value is not True:
+                    await ctx.send(":x: Cancelled — nothing changed.")
+                    return
+                async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+                    if fresh is None:
+                        await ctx.send(":x: This puzzle no longer exists — nothing changed.")
+                        return
+                    try:
+                        fresh_target = find_answer(fresh, ref)
+                    except (LookupError, ValueError):   # no match / now ambiguous
+                        fresh_target = None
+                    if self._answers_state(fresh) != shown or fresh_target is None:
+                        await ctx.send(":x: This puzzle's answers changed while you were "
+                                       "confirming — nothing changed. Run `!remove_answer` "
+                                       "again.")
+                        return
+                    await self._remove_answer_now(ctx, fresh, fresh_target)
+
+            await after_puzzle_unlock(confirm_then_remove)
+            return
+
+        await self._remove_answer_now(ctx, puzzle, target)
+
+    async def _remove_answer_now(self, ctx, puzzle, target):
+        """!remove_answer's write and presentation, under the puzzle lock."""
         hunt = self.get_hunt(ctx)
         was_solved = puzzle.solved
         sheet_warning = None
@@ -6005,9 +6105,23 @@ class Puzzles(commands.Cog):
 
         puzzle = self.get_puzzle(ctx)
         assert puzzle is not None  # Puzzle channel checked above
-        if not await self._confirm_destructive(ctx, f"Delete puzzle **{puzzle.name}**, its channel and its sheet?"):
-            return
+        # Confirm after the lock is released (L1), then take it again.
+        puzzle_id = puzzle.id
 
+        async def confirm_then_delete():
+            if not await self._confirm_destructive(
+                    ctx, f"Delete puzzle **{puzzle.name}**, its channel and its sheet?"):
+                return
+            async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+                if fresh is None:
+                    await ctx.send(":x: This puzzle no longer exists — nothing was deleted.")
+                    return
+                await self._delete_puzzle_now(ctx, fresh)
+
+        await after_puzzle_unlock(confirm_then_delete)
+
+    async def _delete_puzzle_now(self, ctx, puzzle):
+        """!delete_puzzle's delete and replies, under the puzzle lock."""
         hunt = self.get_hunt(ctx)
         assert hunt is not None  # puzzle channels always resolve their hunt
         hunt_general_channel = self.bot.get_channel(hunt.channel_id)

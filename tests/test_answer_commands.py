@@ -61,6 +61,13 @@ def _fake_confirm_view(value):
     return _View, made
 
 
+def _reread(puzzle):
+    """The cog's PuzzleJsonDb, for the re-read a prompt's write does once it
+    takes the puzzle lock again (L1): the row is unchanged, so it is *puzzle*."""
+    return patch("bot.cogs.puzzles.PuzzleJsonDb",
+                 MagicMock(**{"get_by_attr.return_value": puzzle}))
+
+
 def _sent_texts(ctx):
     out = []
     for call in ctx.send.call_args_list:
@@ -135,7 +142,7 @@ class TestSolveCutShort:
         ctx.author.display_name = "Ann"
         view_cls, made = _fake_choice_view("solve")
 
-        with patch("bot.cogs.puzzles.ChoiceView", view_cls):
+        with patch("bot.cogs.puzzles.ChoiceView", view_cls), _reread(puzzle):
             await cog.solve.callback(cog, ctx, solution="kiwi")
 
         assert cog.service.solve.await_count == 2
@@ -165,7 +172,7 @@ class TestSolveCutShort:
         ctx.author.display_name = "Ann"
         view_cls, _ = _fake_choice_view("add")
 
-        with patch("bot.cogs.puzzles.ChoiceView", view_cls):
+        with patch("bot.cogs.puzzles.ChoiceView", view_cls), _reread(puzzle):
             await cog.solve.callback(cog, ctx, solution="kiwi")
 
         cog.service.solve.assert_awaited_once()
@@ -418,7 +425,7 @@ class TestRemoveAnswer:
         cog.service.remove_answer = AsyncMock(side_effect=_remove)
         ctx = make_ctx()
         view_cls, _made = _fake_confirm_view(True)      # this take-back reopens: confirm it
-        with patch("bot.cogs.puzzles.ConfirmView", view_cls):
+        with patch("bot.cogs.puzzles.ConfirmView", view_cls), _reread(puzzle):
             await cog.remove_answer.callback(cog, ctx, ref="2")
 
         assert cog.service.remove_answer.await_args.args[3] == 2
@@ -441,7 +448,7 @@ class TestRemoveAnswer:
         puzzle, cog = self._reopening()
         ctx = make_ctx()
         view_cls, made = _fake_confirm_view(True)
-        with patch("bot.cogs.puzzles.ConfirmView", view_cls):
+        with patch("bot.cogs.puzzles.ConfirmView", view_cls), _reread(puzzle):
             await cog.remove_answer.callback(cog, ctx, ref="kiwi")
 
         assert len(made) == 1

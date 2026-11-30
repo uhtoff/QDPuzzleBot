@@ -78,8 +78,13 @@ async def test_bang_delete_target_sends_clear_message():
 
     ctx = MagicMock()
     ctx.send = AsyncMock()
+    # L1: the delete runs after the confirm, under the lock taken again, on the
+    # re-read puzzle; bind the real helpers onto the MagicMock cog for that.
+    cog._relock_puzzle = lambda c, pid: Puzzles._relock_puzzle(cog, c, pid)
+    cog._delete_puzzle_now = lambda c, p: Puzzles._delete_puzzle_now(cog, c, p)
 
-    await Puzzles.delete_puzzle.callback(cog, ctx)
+    with patch("bot.cogs.puzzles.PuzzleJsonDb", MagicMock(**{"get_by_attr.return_value": puzzle})):
+        await Puzzles.delete_puzzle.callback(cog, ctx)
 
     sent = " ".join(
         str(c.args[0]) for c in general.send.call_args_list + ctx.send.call_args_list if c.args
