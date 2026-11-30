@@ -1985,7 +1985,13 @@ class PuzzleService:
         the channel from discord.py's cache on the later CHANNEL_DELETE gateway
         event, so a subsequent create could still find the stale channel and skip
         linking. Repurposing in place sidesteps that race and preserves history.
+
+        Members are re-tagged to the type's default edge (and the source_mode
+        reset) only when the type really changes: a group already typed
+        *new_type* but left targetless by a failed swap keeps its members'
+        tags, as make_group_target does.
         """
+        re_edge = tag_group.type != new_type
         tag_group.type = new_type
         TagGroupJsonDb.commit(tag_group)
 
@@ -2047,7 +2053,8 @@ class PuzzleService:
         if adopted and self.notifier is not None:
             await self.notifier.refresh_info(guild, hunt, puzzle)
 
-        summary = await self._attach_target(hunt, tag_group, puzzle, new_type)
+        summary = await self._attach_target(hunt, tag_group, puzzle, new_type,
+                                            re_edge=re_edge)
         asyncio.create_task(self.refresh_matching_tab_safe(hunt))
         return tag_group, summary
 

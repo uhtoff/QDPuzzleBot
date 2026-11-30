@@ -1126,3 +1126,38 @@ class TestPromoteRecoversAHalfDonePromote:
         service.safe_rename.assert_not_awaited()
         assert puzzles[1].channel_id == 444
         assert group.target_puzzle_id == 42
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("leftover", [True, False])
+    async def test_typed_targetless_group_keeps_its_members_tags(self, leftover):
+        # G2 (group-chat path): a Capstone left targetless by a failed swap,
+        # promoted again as a Capstone (!convert_to_capstone / !make_target in
+        # its chat, or the dashboard's change-type), keeps every member's tag
+        # and its source_mode: only the target is recorded and rendered.
+        members = [(41, "informs"), (42, "target")] if leftover else [(41, "informs")]
+        service, group, puzzles = self._run(members)
+        group.type = "Capstone"
+        service.refresh_target = AsyncMock()
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+                patch("bot.core.puzzle_service.TagGroupJsonDb"), \
+                patch("bot.core.puzzle_service.HuntJsonDb"):
+            pdb.get_all_from_tag_group.return_value = puzzles
+            await service._promote_group_to_target(None, MagicMock(), group, "Capstone")
+        assert group.type == "Capstone"
+        service.bulk_re_edge.assert_not_awaited()
+        service.set_source_mode.assert_not_awaited()
+        service.refresh_target.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_typed_targetless_group_given_a_new_type_re_edges(self):
+        service, group, puzzles = self._run([(41, "informs"), (42, "target")])
+        group.type = "Capstone"
+        service.refresh_target = AsyncMock()
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+                patch("bot.core.puzzle_service.TagGroupJsonDb"), \
+                patch("bot.core.puzzle_service.HuntJsonDb"):
+            pdb.get_all_from_tag_group.return_value = puzzles
+            await service._promote_group_to_target(None, MagicMock(), group, "Metapuzzle")
+        assert group.type == "Metapuzzle"
+        assert _new_edge_passed(service.bulk_re_edge) == "feeds"
+        service.set_source_mode.assert_awaited_once()

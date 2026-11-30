@@ -3100,7 +3100,9 @@ class Puzzles(commands.Cog):
                            "puzzle's channel to make that puzzle another group's target.")
             return
         if not tag_group.target_puzzle_id:
-            await self._promote_plain_group(ctx, tag_group, word_type or "Metapuzzle")
+            # A typed group left targetless by a failed swap keeps its type.
+            await self._promote_plain_group(
+                ctx, tag_group, word_type or self._promote_default_type(tag_group))
             return
         target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
         if target is None:
@@ -3207,6 +3209,13 @@ class Puzzles(commands.Cog):
         if len(text) <= cls._BUTTON_LABEL_MAX:
             return text
         return text[:cls._BUTTON_LABEL_MAX - 1].rstrip() + "…"
+
+    @staticmethod
+    def _promote_default_type(tag_group):
+        """The type a targetless group is promoted to when no word gives one:
+        its stored type when it has a target type (left targetless by a
+        failed swap), else Metapuzzle for a bare Group."""
+        return tag_group.type if tag_group.type in TARGET_GROUP_TYPES else "Metapuzzle"
 
     @staticmethod
     def _make_target_default_type(tag_group):

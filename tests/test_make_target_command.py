@@ -856,3 +856,17 @@ async def test_make_target_cmd_typed_targetless_group_keeps_its_type():
         group, puzzle, new_type=None, old_target="keep")
     cog.service.make_group_target.assert_awaited_once_with(
         ctx.guild, hunt, group, puzzle, new_type=None, old_target="keep")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("args, new_type", [((), "Capstone"), (("meta",), "Metapuzzle")])
+async def test_make_target_cmd_in_typed_targetless_chat_keeps_the_type(args, new_type):
+    # G2 (group-chat path): a Capstone left targetless by a failed swap is
+    # promoted as a Capstone, not defaulted to Metapuzzle; a type word still
+    # changes it.
+    group = _round(id=7001, name="Bog", type="Capstone", target_puzzle_id=0, group_code="BOG001")
+    cog, hunt, env = _chat_cog(group)
+    ctx = _ctx()
+    rdb, pdb = _dbs({7001: group}, {})
+    await _run(cog, ctx, rdb, pdb, *args)
+    cog._promote_plain_group.assert_awaited_once_with(ctx, group, new_type)
