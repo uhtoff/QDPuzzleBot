@@ -19,37 +19,38 @@ prometheus 3.16.0, node_exporter 1.13.1, mysqld_exporter 0.21.0.
 ```sh
 ss -ltn | grep -E ':(9090|9100|9104|9101|9102)\b' || echo "ports all free"
 free -m
+# Anything from an earlier/hand-made install?
+ls -ld /etc/prometheus /var/lib/prometheus /etc/mysqld_exporter 2>&1 | grep -v 'No such' || true
+ls -l /usr/local/bin/{prometheus,promtool,node_exporter,mysqld_exporter} 2>&1 | grep -v 'No such' || true
+ls -l /etc/systemd/system/{prometheus,node_exporter,mysqld_exporter}.service 2>&1 | grep -v 'No such' || true
+getent passwd prometheus node_exporter mysqld_exporter || echo "no such users yet"
 # Plesk's Monitoring extension (Grafana + its own collector) may already be installed
 plesk bin extension --list 2>/dev/null | grep -i -E 'monitoring|grafana' || echo "no Plesk monitoring ext listed"
 ss -ltnp 2>/dev/null | grep -i -E 'grafana|prometheus|node_exporter' || true
 systemctl list-units --all 2>/dev/null | grep -i -E 'grafana|sw-collectd|prometheus|node_exporter' || true
 ```
 
-If anything already holds 9090/9100/9104, stop and pick other ports (edit the unit files,
-`prometheus.yml`, and `metrics.prometheus_url` in the bot configs). Prometheus wants
-roughly 300-500 MB RAM at this scale; check `free -m` has room.
+If a hand-installed Prometheus/exporter exists, or anything already holds 9090/9100/9104,
+STOP: this block would overwrite its binaries, config and unit files. Pick other ports
+(edit the unit files, `prometheus.yml`, and `metrics.prometheus_url` in the bot configs)
+or remove the old install first. Prometheus wants roughly 300-500 MB RAM at this scale.
 
-## 1. MariaDB exporter password
+## 1. Root install block
 
-Pick a password and keep it in your shell for steps 2 and 3 (do not put it on a command line
-that lands in shared history; `read -rs` is safe):
-
-```sh
-read -rs EXPORTER_PW; export EXPORTER_PW
-```
-
-## 2. Root install block
-
-Run from the repo checkout that contains `ops/monitoring/` (e.g. the staging checkout, or
-scp the six files over). Idempotent: safe to re-run. Services start only if `promtool check
-config` passes.
+Run from the checkout containing `ops/monitoring/` (sudo keeps the working directory, so
+the block finds the files via `$PWD`). Idempotent and safe to re-run: no password is passed
+through any command line or variable. On first run the block generates the exporter
+password, writes it to `/etc/mysqld_exporter/.my.cnf` (0600), and creates the MariaDB user
+via `plesk db` (which logs in as admin itself). Re-runs reuse the password already in
+`.my.cnf`. Services restart only if `promtool check config` passes.
 
 ```sh
 cd /path/to/puzzbot   # the checkout containing ops/monitoring
-sudo EXPORTER_PW="$EXPORTER_PW" REPO="$PWD" sh <<'EOS'
+sudo sh <<'EOS'
 set -eu
+REPO=$PWD
 P=3.16.0; N=1.13.1; M=0.21.0
-W=$(mktemp -d); cd "$W"
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; cd "$W"
 base=https://github.com
 curl -fsSLO $base/prometheus/prometheus/releases/download/v$P/prometheus-$P.linux-amd64.tar.gz
 curl -fsSLO $base/prometheus/node_exporter/releases/download/v$N/node_exporter-$N.linux-amd64.tar.gz
@@ -73,38 +74,54 @@ install -d -m 0755 /etc/prometheus
 install -d -m 0750 -o prometheus -g prometheus /var/lib/prometheus
 install -m 0644 "$REPO/ops/monitoring/prometheus.yml" /etc/prometheus/prometheus.yml
 
+# Exporter credentials: generate once, reuse on re-runs. Password is hex (quote-safe).
 install -d -m 0750 -o mysqld_exporter -g mysqld_exporter /etc/mysqld_exporter
-umask 077
-printf '[client]\nuser=exporter\npassword=%s\nhost=localhost\n' "$EXPORTER_PW" > /etc/mysqld_exporter/.my.cnf
-chown mysqld_exporter:mysqld_exporter /etc/mysqld_exporter/.my.cnf
-chmod 0600 /etc/mysqld_exporter/.my.cnf
-umask 022
+CNF=/etc/mysqld_exporter/.my.cnf
+if [ -s "$CNF" ] && grep -q '^password=.' "$CNF"; then
+  PW=$(sed -n 's/^password=//p' "$CNF")
+else
+  PW=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  umask 077
+  # Confirm the socket path on this box: `plesk db -Ne "select @@socket"`.
+  printf '[client]\nuser=exporter\npassword=%s\nsocket=/var/lib/mysql/mysql.sock\n' "$PW" > "$CNF"
+  umask 022
+fi
+chown mysqld_exporter:mysqld_exporter "$CNF"; chmod 0600 "$CNF"
+
+# MariaDB user: SQL built with builtin printf, piped to `plesk db` (logs in as admin).
+# Same statements as mysqld_exporter.sql. Password never appears in any argv.
+printf "%s\n" \
+  "CREATE USER IF NOT EXISTS 'exporter'@'localhost' IDENTIFIED BY '$PW' WITH MAX_USER_CONNECTIONS 3;" \
+  "ALTER USER 'exporter'@'localhost' IDENTIFIED BY '$PW' WITH MAX_USER_CONNECTIONS 3;" \
+  "GRANT PROCESS, BINLOG MONITOR, SLAVE MONITOR ON *.* TO 'exporter'@'localhost';" \
+  "GRANT SELECT ON performance_schema.* TO 'exporter'@'localhost';" \
+  | plesk db
 
 for s in prometheus node_exporter mysqld_exporter; do
   install -m 0644 "$REPO/ops/monitoring/$s.service" /etc/systemd/system/$s.service
 done
 systemctl daemon-reload
 promtool check config /etc/prometheus/prometheus.yml \
-  && systemctl enable --now node_exporter mysqld_exporter prometheus
+  && systemctl enable node_exporter mysqld_exporter prometheus \
+  && systemctl restart node_exporter mysqld_exporter prometheus
 EOS
 ```
 
-## 3. MariaDB grants
-
-`mysqld_exporter.sql` creates the `exporter` user (3 connection cap; `PROCESS`,
-`BINLOG MONITOR`, `SLAVE MONITOR` on `*.*`, `SELECT` on `performance_schema.*`; nothing on
-puzzbot schemas). It works on MariaDB 10.11 (>=10.5 syntax; MySQL 8 would use
-`REPLICATION CLIENT`, not relevant here). Substitute the password and apply as the DB admin:
+If `plesk db` is unavailable, create the user by hand from `mysqld_exporter.sql` (replace
+`CHANGE_ME` with the password in `/etc/mysqld_exporter/.my.cnf`). Fallback, ASSUMPTION
+(Plesk normally keeps the admin password in `/etc/psa/.psa.shadow`; not verified on this
+box), keeping passwords out of argv via a temporary defaults file:
 
 ```sh
-sed "s/CHANGE_ME/$EXPORTER_PW/g" ops/monitoring/mysqld_exporter.sql | mysql -uadmin -p"$(sudo cat /etc/psa/.psa.shadow)"
-sudo systemctl restart mysqld_exporter
+sudo sh -c 'umask 077; printf "[client]\nuser=admin\npassword=%s\n" "$(cat /etc/psa/.psa.shadow)" > /root/.adm.cnf'
+sudo sh -c 'mysql --defaults-extra-file=/root/.adm.cnf < /path/to/filled-in.sql; rm -f /root/.adm.cnf'
 ```
 
-(Password containing `'` or `/` breaks the sed; pick an alphanumeric one.)
+Grants: `PROCESS`, `BINLOG MONITOR`, `SLAVE MONITOR` on `*.*`, `SELECT` on
+`performance_schema.*`, 3-connection cap, nothing on puzzbot schemas. These are the
+MariaDB >= 10.5 names (prod is 10.11); MySQL 8 would use `REPLICATION CLIENT`.
 
-## 4. Per-bot config.json
-
+## 2. Per-bot config.json
 Add to each bot's `config.json` (keys are optional; defaults are off):
 
 Live bot:
@@ -118,7 +135,7 @@ Merge `root_user_ids` into the existing `web` object if one exists. To copy the 
 Settings -> Advanced -> Developer Mode on, then right-click the user -> Copy User ID.
 Then restart each bot (a push does this; for test use `systemctl --user restart puzzbot`).
 
-## 5. Verify
+## 3. Verify
 
 ```sh
 curl -s 127.0.0.1:9090/api/v1/targets | python3 -c '
@@ -132,9 +149,9 @@ q 'mysql_global_variables_max_connections'         # job mysqld
 q 'node_memory_MemTotal_bytes'                     # job node
 ```
 
-Targets `puzzbot` stay down until the bots are restarted with metrics enabled (step 4).
-`mysqld` down + "Access denied" in `journalctl -u mysqld_exporter` means step 3 is missing
-or the passwords differ.
+Targets `puzzbot` stay down until the bots are restarted with metrics enabled (section 2).
+`mysqld` down + "Access denied" in `journalctl -u mysqld_exporter` means the MariaDB user (root block) was not created
+or the password differs. If the error names `'exporter'@'127.0.0.1'` or a socket error, fix the `socket=` path in `.my.cnf` or add `host=127.0.0.1` and `CREATE USER`/`GRANT` for `'exporter'@'127.0.0.1'`.
 
 ## Rollback
 
@@ -152,6 +169,6 @@ Set `metrics.enabled` false in the bot configs (the bots are unaffected either w
 ## Moving to Hetzner
 
 Prometheus is self-contained: stop it, copy `/etc/prometheus` and `/var/lib/prometheus`
-(the 90d history) to the new box, repeat step 2 there with the same pinned versions, repoint
+(the 90d history) to the new box, repeat section 1 there with the same pinned versions, repoint
 the exporter at the new MariaDB, and update `metrics.prometheus_url` in the bot configs if
 Prometheus is no longer on the same host.
