@@ -42,7 +42,7 @@ the block finds the files via `$PWD`). Idempotent and safe to re-run: no passwor
 through any command line or variable. On first run the block generates the exporter
 password, writes it to `/etc/mysqld_exporter/.my.cnf` (0600), and creates the MariaDB user
 via `plesk db` (which logs in as admin itself). Re-runs reuse the password already in
-`.my.cnf`. Services restart only if `promtool check config` passes.
+`.my.cnf`. `/usr/local/bin` is not on sudo's PATH, so promtool is called by full path. Services restart only if `promtool check config` passes.
 
 ```sh
 cd /path/to/puzzbot   # the checkout containing ops/monitoring
@@ -81,9 +81,10 @@ if [ -s "$CNF" ] && grep -q '^password=.' "$CNF"; then
   PW=$(sed -n 's/^password=//p' "$CNF")
 else
   PW=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  SOCK=$(plesk db -Ne 'select @@socket' 2>/dev/null || true)
+  [ -n "$SOCK" ] || SOCK=/var/lib/mysql/mysql.sock
   umask 077
-  # Confirm the socket path on this box: `plesk db -Ne "select @@socket"`.
-  printf '[client]\nuser=exporter\npassword=%s\nsocket=/var/lib/mysql/mysql.sock\n' "$PW" > "$CNF"
+  printf '[client]\nuser=exporter\npassword=%s\nsocket=%s\n' "$PW" "$SOCK" > "$CNF"
   umask 022
 fi
 chown mysqld_exporter:mysqld_exporter "$CNF"; chmod 0600 "$CNF"
@@ -101,9 +102,10 @@ for s in prometheus node_exporter mysqld_exporter; do
   install -m 0644 "$REPO/ops/monitoring/$s.service" /etc/systemd/system/$s.service
 done
 systemctl daemon-reload
-promtool check config /etc/prometheus/prometheus.yml \
+/usr/local/bin/promtool check config /etc/prometheus/prometheus.yml \
   && systemctl enable node_exporter mysqld_exporter prometheus \
-  && systemctl restart node_exporter mysqld_exporter prometheus
+  && systemctl restart node_exporter mysqld_exporter prometheus \
+  && echo "INSTALL OK"
 EOS
 ```
 
