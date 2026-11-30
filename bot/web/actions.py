@@ -1150,14 +1150,14 @@ async def require_organiser(guild_snowflake, roles=ORGANISER_ROLES):
     if role_ids is None:
         return jsonify({"error": "forbidden"}), 403
     if organiser_tier_bypassed(guild_snowflake, roles):
-        usage.set_current(guild=guild_snowflake)
+        usage.set_guild(guild_snowflake)
         return None
     guild = guild_for(guild_snowflake)
     if guild is None:
         return jsonify({"error": "forbidden"}), 403
     if not role_gate.member_holds_tier(role_ids, guild, roles):
         return jsonify({"error": "insufficient_role"}), 403
-    usage.set_current(guild=guild_snowflake)
+    usage.set_guild(guild_snowflake)
     return None
 
 

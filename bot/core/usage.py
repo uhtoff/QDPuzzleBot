@@ -42,6 +42,11 @@ def set_current(guild: Any = None, hunt: Any = None) -> None:
     _labels.set((_guild_label(guild), _hunt_arg(hunt)))
 
 
+def set_guild(guild: Any) -> None:
+    """Set only the guild label, keeping any hunt already set in this context."""
+    _labels.set((_guild_label(guild), _labels.get()[1]))
+
+
 @contextmanager
 def usage_context(guild: Any = None, hunt: Any = None) -> Iterator[None]:
     token = _labels.set((_guild_label(guild), _hunt_arg(hunt)))

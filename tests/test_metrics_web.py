@@ -31,6 +31,16 @@ def _api_patches(hunt):
         patch("bot.web.api.data.get_guilds_map",
               AsyncMock(return_value={1: {"guild_snowflake": 555}})),
         patch("bot.web.api.hunt_visible", return_value=True),
+        patch("bot.web.api.data.get_hunt_puzzles", AsyncMock(return_value=[])),
+        patch("bot.web.api.data.get_rollups_by_tag_group", AsyncMock(return_value={})),
+        patch("bot.web.api.data.get_all_tag_groups", AsyncMock(return_value=[])),
+        patch("bot.web.api.data.get_hunt_sheets", AsyncMock(return_value=[])),
+        patch("bot.web.api.data.build_board", return_value=[]),
+        patch("bot.web.api.user_can_manage", AsyncMock(return_value=False)),
+        patch("bot.web.api._maybe_schedule_hunt_share", AsyncMock()),
+        patch("bot.web.api.bot_app", return_value=MagicMock()),
+        patch("bot.web.api.MultiTeamDb.for_hunt", return_value=None),
+        patch("bot.web.api.organiser_gate_active", return_value=True),
     ]
 
 
@@ -47,10 +57,11 @@ async def _get(path, hunt, visible=True):
 
 
 async def test_visible_hunt_route_counted_with_guild_and_hunt():
-    # The bare harness stubs only the loader's dependencies, so the handler may
-    # fail after it (a counted 500); attribution must survive either way.
-    resp = await _get("/api/hunts/mtr5a", {"id": 3, "uid": "mtr5a", "guild_id": 1, "archived": False})
-    assert (f'guild="555",hunt="mtr5a",route="/api/hunts/<uid>",status="{resp.status_code}"'
+    resp = await _get("/api/hunts/mtr5a", {
+        "id": 3, "uid": "mtr5a", "name": "Hunt", "url": "http://x", "archived": False,
+        "guild_id": 1, "role_id": 0, "google_sheet_id": None, "solved_sheet_id": None})
+    assert resp.status_code == 200
+    assert ('guild="555",hunt="mtr5a",route="/api/hunts/<uid>",status="200"'
             in generate_latest().decode())
 
 
@@ -109,3 +120,24 @@ async def test_require_organiser_sets_guild_only_on_success():
             res = await actions.require_organiser(888)
             assert res is not None
             assert usage.current_labels() == ("none", "none")
+
+
+async def test_require_organiser_and_admin_keep_the_hunt_label():
+    from bot.web import actions
+    app = _app()
+    with patch("bot.web.actions.current_user", return_value={"id": 1}), \
+         patch("bot.web.actions.resolve_member_role_ids", AsyncMock(return_value={1})), \
+         patch("bot.web.actions.organiser_tier_bypassed", return_value=True):
+        async with app.test_request_context("/x"):
+            usage.set_current(guild="777", hunt="huntA")
+            assert await actions.require_organiser(777) is None
+            assert usage.current_labels() == ("777", "huntA")
+            usage.set_current(guild="777", hunt="huntA")
+            assert await actions.require_admin(777) is None
+            assert usage.current_labels() == ("777", "huntA")
+
+
+def test_hunt_row_label():
+    assert usage.hunt_row_label({"id": 4, "uid": "abc"}) == "abc"
+    assert usage.hunt_row_label({"id": 4, "uid": ""}) == "id:4"
+    assert usage.hunt_row_label({"id": 9, "uid": None}) == "id:9"
