@@ -1,5 +1,6 @@
 import os
 import threading
+import time
 from typing import Any, Optional, Protocol, Sequence, cast
 
 import mysql.connector
@@ -36,6 +37,52 @@ from .puzzle_image_data import PuzzleImageData
 from .mysqldb import MySQLPuzzleJsonDb, MySQLGuildSettingsDb, MySQLTagGroupJsonDb, MySQLHuntJsonDb, MySQLAdditionalSheetsDb, MySQLChannelActivityDb, MySQLRollupJsonDb, MySQLEvidenceDb, MySQLTagGroupCategoryDb, MySQLHuntCategoryDb, MySQLMessageDb, MySQLMediaDb, MySQLHuntCanvasDb, MySQLCanvasRegionDb, MySQLMediaMarkupDb, MySQLPuzzleImageDb, MySQLHuntInviteDb, MySQLHuntAccessLogDb, MySQLMultiTeamDb, MySQLPuzzleActivityDb, MySQLGoogleLinkDb, MySQLDriveShareDb
 
 from bot.utils import config
+from bot.core import metrics
+
+class _CountingCursor:
+    """Transparent proxy over a mysql cursor that counts and times statements.
+
+    Everything but execute/executemany is forwarded untouched (attributes,
+    iteration, context-manager use); errors propagate unchanged and the attempt
+    is still counted.
+    """
+
+    def __init__(self, cursor):
+        object.__setattr__(self, "_cursor", cursor)
+
+    def _timed(self, fn, *args, **kwargs):
+        metrics.DB_QUERIES.labels(**metrics.labels()).inc()
+        start = time.perf_counter()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            metrics.DB_QUERY_SECONDS.observe(time.perf_counter() - start)
+
+    def execute(self, *args, **kwargs):
+        return self._timed(self._cursor.execute, *args, **kwargs)
+
+    def executemany(self, *args, **kwargs):
+        return self._timed(self._cursor.executemany, *args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._cursor, name, value)
+
+    def __iter__(self):
+        return iter(self._cursor)
+
+    def __next__(self):
+        return next(self._cursor)
+
+    def __enter__(self):
+        self._cursor.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        return self._cursor.__exit__(*exc)
+
 
 class MySQLReconnector:
     # Every cursor()/commit()/rollback() call runs _ensure() synchronously on
@@ -84,6 +131,7 @@ class MySQLReconnector:
         self._conn = cast(MySQLConnectionAbstract, mysql.connector.connect(**self._cfg))
         # keep your existing behaviour
         self._conn.autocommit = True
+        metrics.DB_CONNECTIONS.inc()
         return self._conn
 
     def _ensure(self) -> MySQLConnectionAbstract:
@@ -98,15 +146,17 @@ class MySQLReconnector:
                 self._conn.close()
             except Exception:
                 pass
+            # The old connection is gone whether or not close() raised.
+            metrics.DB_CONNECTIONS.dec()
             return self._connect()
         return self._conn
 
     def cursor(self, *args, **kwargs):
-        return self._ensure().cursor(*args, **kwargs)
+        return _CountingCursor(self._ensure().cursor(*args, **kwargs))
 
     def dict_cursor(self) -> DictCursor:
         """A ``dictionary=True`` cursor, typed as such (see DictCursor)."""
-        return cast(DictCursor, self._ensure().cursor(dictionary=True))
+        return cast(DictCursor, _CountingCursor(self._ensure().cursor(dictionary=True)))
 
     def commit(self):
         # No-op while autocommit is on (set in _connect and _ensure): every statement
@@ -133,6 +183,7 @@ class MySQLReconnector:
         except Exception:
             return None
         finally:
+            metrics.DB_CONNECTIONS.dec()
             # Drop the dead handle so a later call reconnects rather than pinging
             # a closed connection.
             self._conn = None

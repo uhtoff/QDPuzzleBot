@@ -6,12 +6,15 @@ import ssl
 import threading
 import time
 from http.client import HTTPException
+from urllib.parse import urlsplit
 
 import google_auth_httplib2
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import build_http
+
+from bot.core import metrics
 
 logger = logging.getLogger(__name__)
 
@@ -60,8 +63,47 @@ def _thread_http():
     return http
 
 
+def _api_of(request) -> str:
+    """Which Google API a request targets, for the metrics ``api`` label."""
+    uri = getattr(request, "uri", None)
+    if not isinstance(uri, str):
+        return "other"
+    parsed = urlsplit(uri)
+    host = parsed.hostname or ""
+    if host == "sheets.googleapis.com":
+        return "sheets"
+    if host == "drive.googleapis.com" or (
+        host == "www.googleapis.com" and parsed.path.startswith("/drive")
+    ):
+        return "drive"
+    return "other"
+
+
+def _outcome_of(error) -> str:
+    """Metrics ``outcome`` label: ok, 429, 5xx or error."""
+    if error is None:
+        return "ok"
+    if isinstance(error, HttpError):
+        status = getattr(error.resp, "status", None)
+        if status == 429:
+            return "429"
+        if isinstance(status, int) and 500 <= status < 600:
+            return "5xx"
+    return "error"
+
+
 def _execute(request):
-    return request.execute(http=_thread_http())
+    # The single chokepoint for sync and async callers: one count per attempt.
+    error = None
+    try:
+        return request.execute(http=_thread_http())
+    except Exception as exc:
+        error = exc
+        raise
+    finally:
+        metrics.GOOGLE_REQUESTS.labels(
+            **metrics.labels(), api=_api_of(request), outcome=_outcome_of(error)
+        ).inc()
 
 
 def _credentials():
@@ -142,6 +184,7 @@ def execute_sync(request, max_retries=_MAX_RETRIES):
             delay = _backoff_delay(attempt, error)
             attempt += 1
             _log_retry(error, attempt, max_retries, delay)
+            metrics.GOOGLE_RETRY_SECONDS.labels(**metrics.labels()).inc(delay)
             time.sleep(delay)
 
 
@@ -179,6 +222,7 @@ async def execute_with_retry(request, max_retries=_MAX_RETRIES, on_retry=None,
             delay = _backoff_delay(attempt, error)
             attempt += 1
             _log_retry(error, attempt, max_retries, delay)
+            metrics.GOOGLE_RETRY_SECONDS.labels(**metrics.labels()).inc(delay)
             if on_retry is not None and not notified:
                 notified = True
                 try:
