@@ -146,7 +146,7 @@ export function deleteGroupConsequence(
 /** The keep option's label. */
 export function deleteGroupKeepLabel(group: BoardGroup): string {
   const n = others(group).length;
-  return n === 1 ? "Keep it" : `Keep all ${n}`;
+  return n === 1 ? "Keep it" : n === 2 ? "Keep both" : `Keep all ${n}`;
 }
 
 /**
@@ -159,7 +159,7 @@ export function deleteGroupAllLabel(group: BoardGroup): string | null {
   const extra = extraDeleted(group).length;
   if (extra === 0) return null;
   const n = others(group).length;
-  if (extra === n) return n === 1 ? "Delete it" : `Delete all ${n}`;
+  if (extra === n) return n === 1 ? "Delete it" : n === 2 ? "Delete both" : `Delete all ${n}`;
   const kept = others(group).filter((p) => !deletedByFullDelete(p, group));
   return `Delete ${extra} of them (${keptReasons(kept)}, so ` +
     `${kept.length === 1 ? "it's" : "they're"} kept)`;

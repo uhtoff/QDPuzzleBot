@@ -173,7 +173,7 @@ def test_bare_group_keep_text_says_only_its_chat_goes():
         "the hunt's general category. This cannot be undone.")
     assert Puzzles._delete_round_heading(group, members) == (
         "Deleting the group always deletes its general chat channel. What about its 2 puzzles?")
-    assert Puzzles._delete_round_labels(group, members) == ("Keep all 2", "Delete all 2", "")
+    assert Puzzles._delete_round_labels(group, members) == ("Keep both", "Delete both", "")
 
 
 @pytest.mark.asyncio
@@ -305,7 +305,7 @@ async def test_meta_meta_with_two_sub_metas_offers_only_keep_and_says_why():
     await _run(cog, ctx, members, view_cls=view_cls)
     [view] = made
     assert [(k, label) for k, label, _ in view.choices] == [
-        ("keep", "Keep all 2"), ("cancel", "Cancel")]
+        ("keep", "Keep both"), ("cancel", "Cancel")]
     assert ctx.send.await_args_list[0].args[0].split("\n")[0] == (
         "Delete group **Alpha**? Deleting the group always deletes its meta **Meta Meta**. "
         "Its other 2 puzzles are kept: **Meta Two** and **Gamma** are other groups' metas.")
@@ -324,8 +324,10 @@ def test_heading_mixes_kept_kinds_and_labels_every_deletable():
     all_deletable = [members[0], make_puzzle(id=4, name="A", tags=[7]),
                      make_puzzle(id=6, name="D", tags=[7])]
     assert Puzzles._delete_round_labels(group, all_deletable) == (
-        "Keep all 2", "Delete all 2", "")
+        "Keep both", "Delete both", "")
     assert Puzzles._delete_round_labels(group, all_deletable[:2]) == ("Keep it", "Delete it", "")
+    three = all_deletable + [make_puzzle(id=10, name="E", tags=[7])]
+    assert Puzzles._delete_round_labels(group, three) == ("Keep all 3", "Delete all 3", "")
 
 
 def test_bare_group_nothing_deletable_and_no_category():
@@ -335,7 +337,7 @@ def test_bare_group_nothing_deletable_and_no_category():
     assert Puzzles._delete_round_heading(group, shared) == (
         "Deleting the group always deletes its general chat channel. Its 2 puzzles are kept: "
         "**A** and **B** are also in other groups.")
-    assert Puzzles._delete_round_labels(group, shared) == ("Keep all 2", None, "")
+    assert Puzzles._delete_round_labels(group, shared) == ("Keep both", None, "")
     chatless = make_round(id=7, name="Loose", target_puzzle_id=0, category_id=0)
     assert Puzzles._delete_round_heading(chatless, shared[:1]) == (
         "This group has no channel or category of its own. Its only puzzle is kept: "

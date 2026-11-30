@@ -58,13 +58,20 @@ describe("group with a target, both options", () => {
       "Delete 3 of them (\"Shared\" is also in another group, so it's kept)");
   });
 
-  it("every other puzzle deletable: Delete all N", () => {
+  it("every other puzzle deletable, two of them: Keep both / Delete both", () => {
     const g = group([puzzle(3, "C", [1], true), puzzle(4, "A", [1]), puzzle(6, "D", [1])],
       3, "Capstone");
     expect(deleteGroupHeading(g)).toBe(
       "Deleting the group always deletes its capstone \"C\". What about its other 2 puzzles?");
-    expect(deleteGroupKeepLabel(g)).toBe("Keep all 2");
-    expect(deleteGroupAllLabel(g)).toBe("Delete all 2");
+    expect(deleteGroupKeepLabel(g)).toBe("Keep both");
+    expect(deleteGroupAllLabel(g)).toBe("Delete both");
+  });
+
+  it("three or more, all deletable: Keep all N / Delete all N", () => {
+    const g = group([puzzle(3, "C", [1], true), puzzle(4, "A", [1]), puzzle(6, "D", [1]),
+      puzzle(7, "E", [1])], 3, "Metapuzzle");
+    expect(deleteGroupKeepLabel(g)).toBe("Keep all 3");
+    expect(deleteGroupAllLabel(g)).toBe("Delete all 3");
   });
 
   it("one other puzzle: Keep it / Delete it", () => {
@@ -87,6 +94,7 @@ describe("group with a target, both options", () => {
 describe("only the keep option", () => {
   it("Meta Meta: no choice; the heading says the sub-metas are kept, and why", () => {
     expect(deleteGroupAllLabel(META_META)).toBeNull();
+    expect(deleteGroupKeepLabel(META_META)).toBe("Keep both");
     expect(deleteGroupHeading(META_META)).toBe(
       "Deleting the group always deletes its meta \"Meta Meta\". Its other 2 puzzles are kept: " +
       "\"Meta Two\" and \"Gamma\" are other groups' metas.");

@@ -6115,11 +6115,12 @@ class Puzzles(commands.Cog):
         nothing more than keeping the puzzles."""
         _, others, extra, kept = Puzzles._delete_round_parts(tag_group, members)
         n = len(others)
-        keep = "Keep it" if n == 1 else f"Keep all {n}"
+        keep = "Keep it" if n == 1 else "Keep both" if n == 2 else f"Keep all {n}"
         if not extra:
             return keep, None, ""
         if not kept:
-            return keep, ("Delete it" if n == 1 else f"Delete all {n}"), ""
+            return keep, ("Delete it" if n == 1 else "Delete both" if n == 2
+                          else f"Delete all {n}"), ""
         note = (f"{Puzzles._delete_round_kept_reasons(kept, kinds)}, so "
                 + ("it's" if len(kept) == 1 else "they're") + " kept")
         return keep, f"Delete {len(extra)} of them", note
