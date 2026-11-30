@@ -145,8 +145,23 @@ async def get_guilds_map():
 async def get_all_hunts():
     return await fetch_all(
         "SELECT id, uid, name, url, guild_id, role_id, archived, "
-        "google_sheet_id, solved_sheet_id, start_time, solve_time "
+        "google_sheet_id, solved_sheet_id, start_time, solve_time, "
+        "url_sep, puzzle_prefix "
         "FROM hunts"
+    )
+
+
+async def get_puzzle_urls_for_hunts(hunt_ids: list[int]) -> list[dict]:
+    """``{hunt_id, name, url}`` for every top-level puzzle of *hunt_ids* that has
+    a URL; ``[]`` for no hunts."""
+    if not hunt_ids:
+        return []
+    marks = ", ".join(["%s"] * len(hunt_ids))
+    return await fetch_all(
+        "SELECT hunt_id, name, url FROM puzzles "
+        f"WHERE hunt_id IN ({marks}) AND parent_puzzle_id IS NULL "
+        "AND url IS NOT NULL AND url != ''",
+        tuple(hunt_ids),
     )
 
 
