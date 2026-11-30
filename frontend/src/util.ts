@@ -49,7 +49,7 @@ export function fullDeletePuzzleCount(group: BoardGroup): number {
   return group.puzzles.filter((p) => deletedByFullDelete(p, group)).length;
 }
 
-function deletedByFullDelete(p: Puzzle, group: BoardGroup): boolean {
+export function deletedByFullDelete(p: Puzzle, group: BoardGroup): boolean {
   // The round's own target puzzle is always deleted.
   if (p.id === group.target_puzzle_id) return true;
   // A puzzle that is some round's target (is_meta) is kept and relocated.

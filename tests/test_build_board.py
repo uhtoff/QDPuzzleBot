@@ -451,6 +451,28 @@ def test_has_own_category():
     assert has_own_category(88, 5000, None) is True        # target has no channel
 
 
+def test_build_board_has_category_passes_through_per_group():
+    all_groups = [
+        {"id": 6, "name": "Cat", "group_code": "CA", "type": "Group",
+         "target_puzzle_id": 0, "has_category": True},
+        {"id": 7, "name": "InPlace", "group_code": "IP", "type": "Metapuzzle",
+         "target_puzzle_id": 89, "has_category": False},
+    ]
+    board = {g["tag_group_id"]: g for g in build_board(puzzles=[], all_groups=all_groups)}
+    assert board[6]["has_category"] is True
+    assert board[7]["has_category"] is False
+
+
+def test_has_category():
+    # Unlike has_own_category, a target-less group counts: the delete dialog
+    # needs to know whether a category goes with it.
+    from bot.web.data import has_category
+    assert has_category(5000, None) is True        # bare Group with its category
+    assert has_category(5000, 1234) is True        # meta with its own category
+    assert has_category(1234, 1234) is False       # home is the target's channel
+    assert has_category(None, None) is False       # no home
+
+
 def _bb_ans(id, placements=(), feeds_nothing=False):
     return {"id": id, "answer": f"A{id}", "position": id, "feeds_nothing": feeds_nothing,
             "placements": list(placements)}

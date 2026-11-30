@@ -774,12 +774,24 @@ async def get_all_tag_groups(hunt_id):
             "type": r["type"], "target_puzzle_id": r["target_puzzle_id"],
             "own_category": has_own_category(
                 r["target_puzzle_id"], r.get("category_id"), r.get("target_channel_id")),
+            "has_category": has_category(r.get("category_id"), r.get("target_channel_id")),
             "expected_feeding_answers": r.get("expected_feeding_answers"),
             "expected_feeding_answers_confirmed": bool(
                 r.get("expected_feeding_answers_confirmed", True)),
         }
         for r in rows
     ]
+
+
+def has_category(category_id, target_channel_id):
+    """Whether a group's home is a Discord category, with or without a target.
+
+    The home (tag_group.category_id) is a category unless it is unset or is
+    the target puzzle's channel (a meta made in place; see TagGroupData). The
+    delete dialog uses this to say whether a category goes too. DB-only."""
+    if not category_id:
+        return False
+    return int(category_id) != int(target_channel_id or 0)
 
 
 def has_own_category(target_puzzle_id, category_id, target_channel_id):
@@ -853,6 +865,7 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
                 "group_type": group_info.get(tag_group_id, {}).get("type"),
                 "target_puzzle_id": group_info.get(tag_group_id, {}).get("target_puzzle_id") or 0,
                 "own_category": bool(group_info.get(tag_group_id, {}).get("own_category")),
+                "has_category": bool(group_info.get(tag_group_id, {}).get("has_category")),
                 "expected_feeding_answers": group_info.get(
                     tag_group_id, {}).get("expected_feeding_answers"),
                 "expected_feeding_answers_confirmed": bool(group_info.get(

@@ -1,9 +1,19 @@
-import type { BoardGroup } from "../types";
-import { fullDeletePuzzleCount } from "../util";
+import type { BoardGroup, Puzzle } from "../types";
+import { deletedByFullDelete } from "../util";
 import { targetKind } from "./makeTarget";
 
 function puzzles(n: number): string {
   return `${n} puzzle${n === 1 ? "" : "s"}`;
+}
+
+function minis(n: number): string {
+  return `${n} mini-puzzle${n === 1 ? "" : "s"}`;
+}
+
+/** Minis are untagged, so they are not in group.puzzles, but the server
+ *  deletes the minis of every puzzle it deletes. */
+function miniCount(ps: Puzzle[]): number {
+  return ps.reduce((n, p) => n + (p.mini_puzzles?.length ?? 0), 0);
 }
 
 /**
@@ -21,13 +31,20 @@ export function deleteGroupConsequence(
   deleteAll: boolean,
 ): string {
   const total = group.puzzles.length;
+  // A meta made in place (and a chatless group) has no category of its own.
+  const category = group.has_category ? ", and its Discord category" : "";
   const moveTo = `their channels move to another ${noun} they're in, or else the hunt's general category`;
   if (deleteAll) {
-    const deleted = fullDeletePuzzleCount(group);
+    const gone = group.puzzles.filter((p) => deletedByFullDelete(p, group));
+    const deleted = gone.length;
     const kept = total - deleted;
     let text =
       `This permanently deletes ${puzzles(deleted)} (their Discord channels, chat history and ` +
-      `Google sheet tabs), the ${noun}'s general chat channel if it has one, and its Discord category.`;
+      `Google sheet tabs), the ${noun}'s general chat channel if it has one${category}.`;
+    const goneMinis = miniCount(gone);
+    if (goneMinis > 0) {
+      text += ` The ${minis(goneMinis)} of a deleted minimeta ${goneMinis === 1 ? "goes" : "go"} too.`;
+    }
     if (kept > 0) {
       text += ` ${kept === 1 ? "1 puzzle" : `${kept} puzzles`} shared with another ${noun}, or ` +
         `another ${noun}'s target, ${kept === 1 ? "is" : "are"} kept; ${moveTo}.`;
@@ -38,15 +55,17 @@ export function deleteGroupConsequence(
   if (target) {
     const kind = targetKind(group.group_type) ?? "target";
     const others = total - 1;
+    const targetMinis = miniCount([target]);
+    const withMinis = targetMinis > 0 ? `, and its ${minis(targetMinis)}` : "";
     return (
       `This permanently deletes the ${noun}'s ${kind} "${target.name}" (its channel, chat ` +
-      `history and sheet tab), its general chat channel if it has one, and its Discord category. ` +
+      `history and sheet tab${withMinis}), its general chat channel if it has one${category}. ` +
       `The other ${puzzles(others)} ${others === 1 ? "is" : "are"} kept with their sheets and ` +
       `channels; ${moveTo}. This cannot be undone.`
     );
   }
   return (
-    `This permanently deletes the ${noun}'s general chat channel and its Discord category. ` +
+    `This permanently deletes the ${noun}'s general chat channel${group.has_category ? " and its Discord category" : ""}. ` +
     `Its ${puzzles(total)} ${total === 1 ? "is" : "are"} kept with their sheets and channels; ` +
     `${moveTo}. This cannot be undone.`
   );

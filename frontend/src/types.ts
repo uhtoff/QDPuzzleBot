@@ -209,6 +209,9 @@ export interface BoardGroup {
   /** A target group with a Discord category of its own (false for a meta made
    *  in place, and for target-less groups). Drives Extract vs Fold in Arrange. */
   own_category?: boolean;
+  /** The group's home is a Discord category (false for a meta made in place,
+   *  whose home is its target's channel). Says whether a delete takes one. */
+  has_category?: boolean;
   /** How many answers this metapuzzle expects to be fed; null = unknown. */
   expected_feeding_answers?: number | null;
   /** False when the expected feeding count is only a guess ("?"). */
