@@ -914,17 +914,18 @@ puzzle's page on the hunt site, then do any one of these:
 - right-click the page and choose **This is the page for…**, or
 - press **Alt+Shift+L**.
 
-The side panel shows a list of the hunt's puzzles. Puzzles still on the bot's guessed address
-come first, and within them the best match for the page's title is at the top; pick the
-puzzle this page belongs to. If that puzzle already has a hand-set link, the panel asks
+The side panel shows a list of the hunt's puzzles. Puzzles with no address yet or still on
+the bot's guessed address come first, best title match first, and solved puzzles last; pick
+the puzzle this page belongs to. If that puzzle already has a hand-set link, the panel asks
 whether to replace it.
 
 **Right-click a link** (a PDF, say) and choose the same item to link the address the link
 points to. The link opens beside the page with the chat on both.
 
-On a hunt that several teams share, the link also reaches the other teams' copies of the
-puzzle, wherever their copy is still on the bot's guess. Addresses those teams set by hand
-are left alone.
+On a hunt that several teams share, the link also reaches the other teams' puzzle of the same
+name when theirs has no address or is still the bot's guess (or still holds a link copied from
+you that you have since corrected). A puzzle another team creates later picks up the link. A
+link a team set by hand is never changed.
 
 ---
 

@@ -44,7 +44,7 @@ Show and send the team's Discord chat for the puzzle in the open Google Sheet, v
 - Collects: Website content (limited) -- the Google Sheets spreadsheet ID and sheet (gid) of the open Sheets tabs are sent to the user's dashboard to find the matching puzzle. When the user chooses to link a page to a puzzle (toolbar button, right-click item or keyboard shortcut), that page's address (URL) and title are also sent to the user's dashboard; this happens only on that action.
 - Collects: Personal communications -- the extension displays Discord messages received from the dashboard and sends messages the user types to it.
 - Live events: while signed in to the dashboard, the extension receives live message events for all puzzle channels the user can see on the dashboard. They are used only for chat display, unread counts and optional notifications, and are kept in memory / session storage only.
-- Not collected: health, financial, location, web history beyond the Sheets IDs above (a page's address and title are sent only when the user links that page, as described above), user activity such as keystrokes or mouse position.
+- Not collected: health, financial, location, web history beyond the Sheets IDs above (a page's address and title are sent only when the user presses the toolbar button, uses the right-click item or the shortcut on that page, as described above), user activity such as keystrokes or mouse position.
 - Certifications: data is not sold or transferred to third parties outside approved use cases; not used or transferred for purposes unrelated to the extension's single purpose; not used for creditworthiness or lending.
 - Remote code: none. All code is bundled.
 
