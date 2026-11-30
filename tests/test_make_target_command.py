@@ -176,7 +176,7 @@ async def test_make_target_cmd_promotes_bare_group(args, new_type):
     assert env["tag_group"] is done and env["channel_type"] == new_type
     assert env["puzzle"] is fresh_puzzle
     cog.info.assert_awaited_once_with(ctx, update=True)
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -418,7 +418,7 @@ async def test_make_target_cmd_sheet_warning_still_succeeds():
     assert env["tag_group"] is done
     cog.info.assert_awaited_once_with(ctx, update=True)
     cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -783,7 +783,7 @@ async def test_make_target_cmd_in_kept_chat_with_new_type_retypes():
     # This chat's pin (the group welcome) is refreshed for the new kind.
     cog.info.assert_awaited_once_with(ctx, update=True)
     # The re-edge may have placed answers: Unassigned is refreshed once.
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -813,7 +813,7 @@ async def test_make_target_cmd_retype_sheet_warning_still_succeeds():
     await _run(cog, ctx, rdb, pdb, "capstone")
     assert ":white_check_mark: Real Meta is now the meta of Beta." in _sent(ctx)
     cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio

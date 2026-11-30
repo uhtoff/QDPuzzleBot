@@ -113,7 +113,7 @@ async def test_plain_group_chat_channel_promotes_the_group(command, new_type):
     assert env["puzzle"] is meta
     cog.info.assert_awaited_once_with(ctx, update=True)
     assert any(t.startswith(":white_check_mark:") and "summary text" in t for t in _sent(ctx))
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -178,7 +178,7 @@ async def test_group_promote_sheet_refresh_error_is_saved_and_warned():
     assert env["tag_group"] is promoted
     assert any(t.startswith(":white_check_mark:") for t in _sent(ctx))
     cog._warn_stale_sheets.assert_awaited_once_with(ctx, exc)
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -225,7 +225,7 @@ async def test_puzzle_channel_keeps_the_puzzle_path():
 
     cog.service.convert_to_type.assert_awaited_once_with(ctx.guild, hunt, puzzle, "Metapuzzle")
     cog.service.convert_tag_group_type.assert_not_awaited()
-    cog.service.refresh_matching_tab_safe.assert_called_once_with(hunt)
+    cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio

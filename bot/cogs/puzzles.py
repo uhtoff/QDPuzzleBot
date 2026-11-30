@@ -1217,7 +1217,6 @@ class Puzzles(commands.Cog):
             if not await self._confirm_channel_suffix(ctx, clash, "created"):
                 return
             mode = "suffix"
-        asyncio.create_task(self.service.refresh_matching_tab_safe(hunt))
 
     # --- legacy create twins removed (Phase 5 strangle) ---
 
@@ -2587,8 +2586,6 @@ class Puzzles(commands.Cog):
         if touched:
             # One write per spreadsheet; never raises.
             await self.service.refresh_header_links(hunt, touched, reload=True)
-        if hunt is not None:
-            asyncio.create_task(self.service.refresh_matching_tab_safe(hunt))
 
         msg = f":white_check_mark: Synced {updated} puzzle(s) to {target_group.name}"
         if errors:
@@ -2625,7 +2622,6 @@ class Puzzles(commands.Cog):
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=False)
         before = self._feeding_counts_for(ctx, target_group)
         await self.service.tag_with_edge(puzzle, target_group, "feeds")
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle now feeds {target_group.name}. Meta sheets are being updated."
             + self._overfill_line(ctx, target_group, before))
@@ -2660,7 +2656,6 @@ class Puzzles(commands.Cog):
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=True)
         before = self._feeding_counts_for(ctx, target_group)
         await self.service.tag_edge_only(puzzle, target_group, "feeds", self.get_guild(ctx))
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated."
             + self._overfill_line(ctx, target_group, before))
@@ -2698,7 +2693,6 @@ class Puzzles(commands.Cog):
         if answer.strip():
             return await self._unplace_answer_cmd(ctx, puzzle, target_group, answer)
         await self.service.untag_from(puzzle, target_group)
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle has been removed from {target_group.name}.")
 
@@ -2752,7 +2746,6 @@ class Puzzles(commands.Cog):
                 await ctx.send(f":x: {group.name} has no metapuzzle, "
                                "so an answer can't feed it.")
             return
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if warning is not None:
             await self._warn_stale_sheets(ctx, warning)
         word = "only " if only else ""
@@ -2773,7 +2766,6 @@ class Puzzles(commands.Cog):
         except ValueError:
             await ctx.send(f":x: `{row.answer}` isn't assigned to {group.name}.")
             return
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if warning is not None:
             await self._warn_stale_sheets(ctx, warning)
         await ctx.send(f":white_check_mark: `{row.answer}` no longer feeds {group.name}.")
@@ -2804,7 +2796,6 @@ class Puzzles(commands.Cog):
             await ctx.send(":x: Metapuzzles never appear in the Meta Matching tab's unassigned list, "
                            "so this doesn't apply to them.")
             return
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if warning is not None:
             await self._warn_stale_sheets(ctx, warning)
         if on:
@@ -2870,7 +2861,6 @@ class Puzzles(commands.Cog):
         if not target_group:
             return
         await self.service.tag_with_edge(puzzle, target_group, "informs")
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle now informs {target_group.name}. Meta sheets are being updated.")
 
@@ -2897,7 +2887,6 @@ class Puzzles(commands.Cog):
         if not target_group:
             return
         await self.service.tag_edge_only(puzzle, target_group, "informs", guild=None)
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated.")
 
@@ -2924,7 +2913,6 @@ class Puzzles(commands.Cog):
         if not target_group:
             return
         await self.service.tag_with_edge(puzzle, target_group, "none")
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle is now in {target_group.name}.")
 
@@ -2951,7 +2939,6 @@ class Puzzles(commands.Cog):
         if not target_group:
             return
         await self.service.tag_edge_only(puzzle, target_group, "none", guild=None)
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}.")
 
@@ -3113,12 +3100,8 @@ class Puzzles(commands.Cog):
                 ctx, puzzle, new_type, error_if_not_meta=error_if_not_meta,
                 wrong_state_msg=wrong_state_msg)
         except RuntimeError as e:
-            if isinstance(e, SheetRefreshError):
-                # The flip committed (answers may have been placed); only a sheet is stale.
-                self._schedule_unassigned_refresh(ctx)
             await ctx.send(f":x: {e}")
             return
-        self._schedule_unassigned_refresh(ctx)
         if (new_type == "Group" and tag_group.target_puzzle_id != puzzle.id
                 and PuzzleJsonDb.get_by_attr(id=puzzle.id) is not None):
             # The teardown DEMOTED the target rather than deleting it (it may be
@@ -3186,8 +3169,6 @@ class Puzzles(commands.Cog):
             else:
                 await ctx.send(f":x: {self._make_target_refusal(str(e), tag_group) or e}")
             return
-        # Committed (a sheet warning included): the re-edge may have placed answers.
-        self._schedule_unassigned_refresh(ctx)
         self.set_tag_group(ctx, tag_group)
         self.set_channel_type(ctx, tag_group.type)
         await self.info(ctx, update=True)
@@ -3226,11 +3207,6 @@ class Puzzles(commands.Cog):
             f"{target.channel_mention or target.name}. Run `!make_target` in a puzzle's "
             f"channel to make that puzzle the {kind} instead.")
 
-    def _schedule_unassigned_refresh(self, ctx):
-        """Fire-and-forget refresh of the Unassigned view after a convert /
-        make-target write changed answer placements (web routes do the same)."""
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
-
     async def _promote_plain_group(self, ctx, tag_group, new_type):
         """Bang twin of the web change_group_type route for a plain Group:
         the same locks (members via convert_lock_ids + group_lock, one sorted
@@ -3264,13 +3240,11 @@ class Puzzles(commands.Cog):
                 await ctx.send(f":x: This group is already a {kind}.")
                 return
             tag_group = tag_group_out[0]
-            self._schedule_unassigned_refresh(ctx)
         # SheetRefreshError subclasses RuntimeError: the promote is committed,
         # only a sheet is stale, so report success and warn.
         except SheetRefreshError as exc:
             sheet_warning = exc
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
-            self._schedule_unassigned_refresh(ctx)
         except RuntimeError as e:
             await ctx.send(f":x: {e}")
             return
@@ -3523,7 +3497,6 @@ class Puzzles(commands.Cog):
             deletion = exc.old_target_deletion
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
             puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id) or puzzle
-            self._schedule_unassigned_refresh(ctx)
         except RuntimeError as e:
             message = self._make_target_refusal(str(e), tag_group, word_type) or str(e)
             await ctx.send(f":x: {message}")
@@ -3544,7 +3517,6 @@ class Puzzles(commands.Cog):
                 return
             assert isinstance(outcome, tuple)
             tag_group, puzzle, summary, deletion = outcome
-            self._schedule_unassigned_refresh(ctx)
 
         self.set_tag_group(ctx, tag_group)
         self.set_puzzle(ctx, puzzle)
@@ -5080,17 +5052,14 @@ class Puzzles(commands.Cog):
         captured before the service call; `puzzle.solved` is read after it.
 
         - entering solved: the !solve presentation (solved embed, move to solved,
-          pin refresh, unassigned refresh);
+          pin refresh);
         - leaving solved: the "reopened" embed, move back to unsolved, pin refresh;
         - otherwise: the `mode` update embed and a pin refresh.
 
         `text` overrides the update embed's text (the !partial embed names the
         answer just added rather than the whole list)."""
-        # Any answer write can change Meta Matching membership; schedule
-        # exactly one refresh per write (the solved branch skips its own).
-        asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
         if puzzle.solved and not was_solved:
-            await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning, refresh=False)
+            await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning)
             return
 
         guild_data = self.get_guild_data(ctx)
@@ -5142,9 +5111,9 @@ class Puzzles(commands.Cog):
         if sheet_warning:
             await self._warn_stale_sheets(ctx, sheet_warning)
 
-    async def _present_solved(self, ctx, puzzle, *, sheet_warning=None, note=None, refresh=True):
+    async def _present_solved(self, ctx, puzzle, *, sheet_warning=None, note=None):
         """The !solve presentation: solved embed, move to solved, pin refresh,
-        sheets note, and the unassigned-feeders refresh."""
+        and sheets note. The Meta Matching refresh is the service seam's."""
         from bot.core.notifier import build_solved_embed
         guild_data = self.get_guild_data(ctx)
         assert guild_data is not None  # guilds running hunt commands always have a settings row
@@ -5162,8 +5131,6 @@ class Puzzles(commands.Cog):
             await self._warn_stale_sheets(ctx, sheet_warning)
         else:
             await ctx.send(":white_check_mark: Sheets all tidied away.")
-        if refresh:
-            asyncio.create_task(self.service.refresh_matching_tab_safe(self.get_hunt(ctx)))
 
     async def _partial_impl(self, ctx, *args):
         solution = self._normalize_solution(args)
@@ -5651,7 +5618,6 @@ class Puzzles(commands.Cog):
         except SheetRefreshError as exc:
             sheet_warning = exc
 
-        asyncio.create_task(self.service.refresh_matching_tab_safe(hunt))
         await self.move_to_bottom(ctx)
         await self.info(ctx, update=True)
         if sheet_warning:

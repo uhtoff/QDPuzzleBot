@@ -499,3 +499,58 @@ async def test_make_group_target_without_a_type_change_triggers():
     await asyncio.sleep(0)
     assert group.type == "Metapuzzle"
     safe.assert_awaited_once()
+
+
+# ---- seams behind edge triggers removed in S1 (the edges now fire nothing) ----
+
+async def test_make_group_target_promote_triggers():
+    # Was asserted at the !make_target edge (test_make_target_command).
+    from tests.test_make_group_target import (
+        _group, _new_member, _run as _run_make_target,
+        _service as _make_target_service,
+    )
+    svc = _make_target_service()
+    safe = _patched(svc)
+    group = _group("Group", 0)
+    await _run_make_target(svc, group, _new_member("none"), None, new_type="Capstone")
+    await asyncio.sleep(0)
+    assert group.type == "Capstone"
+    safe.assert_awaited_once()
+
+
+async def test_convert_tag_group_type_promote_triggers():
+    # Was asserted at the group-chat !convert_to_<type> edge
+    # (test_convert_group_from_chat) and the change_group_type route.
+    cog = _make_cog_convert()
+    svc = cog.service
+    safe = _patched(svc)
+    group = make_round(id=42, name="Bag", target_puzzle_id=0, category_id=999)
+    group.type = "Group"
+    svc.create_puzzle = AsyncMock(return_value=make_puzzle(id=99, is_target=True, channel_id=0))
+    svc.set_source_mode = AsyncMock()
+    svc.bulk_re_edge = AsyncMock(return_value="flipped 3 none → feeds")
+    svc._safe_delete_channel = AsyncMock(return_value=True)
+    svc.safe_rename = AsyncMock(return_value=True)
+    svc.notifier = _notifier()
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
+         patch("bot.core.puzzle_service.category_layout") as mcl:
+        mpdb.commit.side_effect = lambda p: None
+        mrdb.commit.side_effect = lambda r: None
+        chat = MagicMock(); chat.id = 321; chat.name = "bag"; chat.mention = "<#321>"
+        mcl.group_chat_channel.return_value = chat
+        await svc.convert_tag_group_type(MagicMock(), make_hunt(), group, "Metapuzzle")
+    await asyncio.sleep(0)
+    assert group.target_puzzle_id == 99
+    safe.assert_awaited_once()
+
+
+async def test_set_feeds_nothing_answer_form_triggers(patched):
+    # Was asserted at the !feeds_nothing / !feeds_something edges, which use
+    # both forms; the puzzle form is test_set_feeds_nothing_triggers.
+    svc, safe = _placement_svc()
+    p = _feeding(G1, answers=[_ans(1, "A", [G1]), _ans(2, "B")], solved=False)
+    await svc.set_feeds_nothing(p, 1, True)
+    await svc.set_feeds_nothing(p, 1, False)
+    await asyncio.sleep(0)
+    assert safe.await_count == 2

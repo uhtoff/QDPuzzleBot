@@ -615,8 +615,6 @@ async def solve_puzzle(puzzle_id):
         if bool(puzzle.solved) != was_solved:
             await _refresh_parent_minimeta_pin(cog, guild, hunt_obj, puzzle)
 
-        # Best-effort: keep the Unassigned Puzzles tab in sync.
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
         await _audit(
             f"solve_{mode}",
             puzzle_id=puzzle.id,
@@ -673,7 +671,6 @@ async def _answer_write_route(puzzle_id, audit_name, mode, write, errors=(), pre
             prev_solution=prev_solution)
         if bool(puzzle.solved) != was_solved:
             await _refresh_parent_minimeta_pin(cog, guild, hunt_obj, puzzle)
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
         await _audit(audit_name, puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
                      detail=puzzle.solution)
         resp = {"ok": True, "solution": puzzle.solution, "solved": bool(puzzle.solved)}
@@ -798,7 +795,6 @@ async def _placement_write_route(puzzle_id, audit_name, detail, write, errors):
             slug, status = next(v for t, v in errors if isinstance(exc, t))
             return jsonify({"error": slug}), status
 
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
         await _audit(audit_name, puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
                      detail=detail)
         resp: dict[str, Any] = {"ok": True}
@@ -925,8 +921,6 @@ async def set_puzzle_link(puzzle_id):
         await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, url)
         await _audit("link", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
-        # Best-effort: keep the Unassigned Puzzles tab in sync.
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
 
     return jsonify({"ok": True})
 
@@ -1015,8 +1009,6 @@ async def make_minimeta_puzzle(puzzle_id):
 
         await cog.service.make_minimeta(puzzle)
         await _audit("make_minimeta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
-        # Best-effort: keep the Unassigned Puzzles tab in sync.
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
 
     return jsonify({"ok": True})
@@ -1057,8 +1049,6 @@ async def remove_minimeta_puzzle(puzzle_id):
 
         await _audit("remove_minimeta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
-        # Best-effort: keep the Unassigned Puzzles tab in sync.
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
 
     return jsonify({"ok": True})
 
@@ -1106,8 +1096,6 @@ async def convert_to_meta(puzzle_id):
             raise
 
         await _audit("convert_to_meta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
-        # Best-effort: keep the Unassigned Puzzles tab in sync.
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
 
     resp: dict[str, Any] = {"ok": True}
     if warning:
@@ -1821,9 +1809,6 @@ async def retag_puzzle(puzzle_id):
             # Every untag above skipped its own write; one now (never raises).
             await cog.service.refresh_header_links(hunt_obj, [puzzle], reload=True)
         await _audit("retag", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"], detail=group_code)
-        # Best-effort: keep the Unassigned Puzzles tab in sync.
-        if hunt_obj is not None:
-            asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
         resp: dict[str, Any] = {"ok": True}
         if warning:
             resp["sheet_warning"] = warning
@@ -1904,7 +1889,6 @@ async def convert_to_feeder(puzzle_id):
             logger.exception("web convert_to_feeder: sheet revert failed for puzzle %s", puzzle.id)
             warning = "A sheet update failed; the change is saved. Use Rebuild to retry."
 
-        asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
         await _audit("convert_to_feeder", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         resp: dict[str, Any] = {"ok": True}
         if orphaned is not None:
@@ -1973,7 +1957,6 @@ def _convert_to_type_handler(puzzle_id, new_type, error_if_not_meta: bool | None
                 logger.exception("convert_to_%s: sheet update failed for puzzle %s", new_type.lower(), puzzle.id)
                 warning = "A sheet update failed; the change is saved. Use Rebuild to retry."
 
-            asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
             await _audit(f"convert_to_{new_type.lower()}", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             resp: dict[str, Any] = {"ok": True, "summary": summary}
             if warning:
@@ -2334,7 +2317,6 @@ async def change_group_type(tag_group_id):
                          tag_group_id)
         warning = "A sheet update failed; the change is saved. Use Rebuild to retry."
 
-    asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
     await _audit("change_group_type", hunt_uid=ctx["hunt"]["uid"],
                  detail=f"tag_group_id={tag_group_id} type={new_type}")
     resp: dict[str, Any] = {"ok": True, "summary": summary}
@@ -2432,7 +2414,6 @@ async def make_group_target(tag_group_id):
                          tag_group_id)
         warning = "A sheet update failed; the change is saved. Use Rebuild to retry."
 
-    asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
     await _audit("make_group_target", hunt_uid=ctx["hunt"]["uid"],
                  detail=f"tag_group_id={tag_group_id} puzzle_id={puzzle_id} "
                         f"old_target={old_target}")
@@ -3342,8 +3323,6 @@ async def create_puzzle(uid):
         return failed
     assert puzzle is not None  # no failure response means the puzzle was made
     await _audit("create_puzzle", puzzle_id=puzzle.id, hunt_uid=uid, detail=name)
-    # Best-effort: keep the Unassigned Puzzles tab in sync (a no-meta create adds one).
-    asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
     return jsonify({"ok": True, "puzzle_id": puzzle.id, "name": puzzle.name})
 
 
@@ -4383,7 +4362,6 @@ async def create_puzzle_from_region(canvas_id, region_id):
         await refresh_pins_for_puzzles(hunt_obj.id, ctx["guild_snowflake"], [puzzle.id])
     await _audit("create_puzzle_from_region", puzzle_id=puzzle.id,
                  hunt_uid=hunt_obj.uid, detail=name)
-    asyncio.create_task(cog.service.refresh_matching_tab_safe(hunt_obj))
     assert region is not None
     return jsonify(web_data.region_to_json(region)), 201
 

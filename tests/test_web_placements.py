@@ -71,7 +71,7 @@ async def test_add_and_only_modes_call_place_answer(web):
         assert args.kwargs["only"] is only and "guild" in args.kwargs
     web.cog.service.unplace_answer.assert_not_awaited()
     assert web.audit.await_args.args[0] == "answer_placement"
-    web.cog.service.refresh_matching_tab_safe.assert_called()
+    web.cog.service.refresh_matching_tab_safe.assert_not_called()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio

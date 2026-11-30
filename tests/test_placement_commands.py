@@ -58,7 +58,7 @@ async def test_feeds_answer():
     await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
     cog.service.place_answer.assert_awaited_once_with(p, g, 11, only=False, guild="GUILD")
     cog.service.tag_with_edge.assert_not_awaited()
-    cog.service.refresh_matching_tab_safe.assert_awaited_once()
+    cog.service.refresh_matching_tab_safe.assert_not_awaited()   # the seam's job (S1)
     assert _last(ctx) == (":white_check_mark: `GREY WHALE` now feeds Animals. "
                           "Meta sheets are being updated.")
 
@@ -83,7 +83,7 @@ async def test_feeds_only_answer_never_moves_channel():
     await _run(cog.feeds_only.callback(cog, ctx, "CODE", answer="GREY WHALE"))
     cog.service.place_answer.assert_awaited_once_with(p, g, 10, only=True, guild="GUILD")
     cog.service.tag_edge_only.assert_not_awaited()
-    cog.service.refresh_matching_tab_safe.assert_awaited_once()
+    cog.service.refresh_matching_tab_safe.assert_not_awaited()   # the seam's job (S1)
     assert _last(ctx) == (":white_check_mark: `GREY WHALE` now feeds only Animals. "
                           "Meta sheets are being updated.")
 
@@ -94,7 +94,7 @@ async def test_remove_from_answer():
     await _run(cog.remove_from.callback(cog, ctx, "CODE", answer="GREY WHALE"))
     cog.service.unplace_answer.assert_awaited_once_with(p, g, 10, guild="GUILD")
     cog.service.untag_from.assert_not_awaited()
-    cog.service.refresh_matching_tab_safe.assert_awaited_once()
+    cog.service.refresh_matching_tab_safe.assert_not_awaited()   # the seam's job (S1)
     assert _last(ctx) == ":white_check_mark: `GREY WHALE` no longer feeds Animals."
 
 
@@ -168,7 +168,7 @@ async def test_feeds_nothing_forms():
     cog.service.set_feeds_nothing.assert_awaited_with(p, None, True, guild="GUILD")
     assert _last(ctx) == (":white_check_mark: This puzzle feeds nothing, so it and its "
                           "answers are out of the Meta Matching tab's unassigned list.")
-    assert cog.service.refresh_matching_tab_safe.await_count == 2
+    cog.service.refresh_matching_tab_safe.assert_not_awaited()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio
@@ -180,7 +180,7 @@ async def test_feeds_something_forms():
     await _run(cog.feeds_something.callback(cog, ctx))
     cog.service.set_feeds_nothing.assert_awaited_with(p, None, False, guild="GUILD")
     assert _last(ctx) == ":white_check_mark: This puzzle is back in the Meta Matching tab's unassigned list."
-    assert cog.service.refresh_matching_tab_safe.await_count == 2
+    cog.service.refresh_matching_tab_safe.assert_not_awaited()   # the seam's job (S1)
 
 
 @pytest.mark.asyncio

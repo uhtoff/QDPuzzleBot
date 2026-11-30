@@ -561,22 +561,23 @@ class TestPartial:
         cog.move_to_solved.assert_awaited_once()
 
 
-class TestUnassignedRefreshOnDiscordWrites:
-    """Answer writes change Unassigned Feeders membership, so every Discord
-    write schedules exactly one refresh, solving or not."""
+class TestDiscordAnswerWritesLeaveTheMatchingRefreshToTheSeam:
+    """Answer writes change the Meta Matching tab; the service seam schedules
+    the refresh (tests/test_matching_tab_triggers.py), so the Discord edge
+    schedules none, solving or not (S1, review 2026-11-29)."""
 
     @pytest.mark.asyncio
-    async def test_partial_that_stays_open_schedules_refresh_once(self):
+    async def test_partial_that_stays_open_schedules_no_edge_refresh(self):
         puzzle = make_puzzle(id=1, solved=False, solution="APPLE")
         puzzle.answers = _rows("APPLE")
         puzzle.expected_answers = 3
         cog = _wire(make_cog(puzzle=puzzle))
         cog.service.add_partial = AsyncMock()
         await cog.partial.callback(cog, make_ctx(), answer="kiwi")
-        assert cog.service.refresh_matching_tab_safe.call_count == 1
+        cog.service.refresh_matching_tab_safe.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_partial_that_solves_still_schedules_exactly_once(self):
+    async def test_partial_that_solves_schedules_no_edge_refresh(self):
         puzzle = make_puzzle(id=1, solved=False, solution="APPLE")
         puzzle.answers = _rows("APPLE")
         puzzle.expected_answers = 2
@@ -588,15 +589,15 @@ class TestUnassignedRefreshOnDiscordWrites:
 
         cog.service.add_partial = AsyncMock(side_effect=_partial)
         await cog.partial.callback(cog, make_ctx(), answer="kiwi")
-        assert cog.service.refresh_matching_tab_safe.call_count == 1
+        cog.service.refresh_matching_tab_safe.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_unsolve_schedules_refresh(self):
+    async def test_unsolve_schedules_no_edge_refresh(self):
         puzzle = make_puzzle(id=1, solved=True, solution="APPLE")
         cog = _wire(make_cog(puzzle=puzzle))
         cog.service.unsolve = AsyncMock()
         await cog.unsolve.callback(cog, make_ctx())
-        assert cog.service.refresh_matching_tab_safe.call_count == 1
+        cog.service.refresh_matching_tab_safe.assert_not_called()
 
 
 class TestInfoAnswersField:
