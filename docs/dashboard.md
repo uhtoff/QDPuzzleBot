@@ -149,6 +149,10 @@ To enable it on an instance:
    }
    ```
 4. Restart the bot. Leave any of the three keys blank to keep the feature hidden.
+   Blanking them later switches it off: the link menu goes, and no new Drive shares
+   are made on any path (member joins, role grants, new hunts, the startup
+   reconcile). Existing shares stay, and are still revoked from anyone who loses
+   access to the hunt.
 
 ## Hunt visibility
 
