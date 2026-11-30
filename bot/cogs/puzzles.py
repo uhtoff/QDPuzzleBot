@@ -1957,26 +1957,35 @@ class Puzzles(commands.Cog):
             sheets = self.service.get_hunt_sheets(hunt)
             if not sheets:
                 return await ctx.send(':x: No hunt sheets found!')
-            embed = discord.Embed()
-            embed.add_field(
-                name="Hunt Sheet Links",
-                value=self.create_hunt_sheet_list(hunt, sheets),
-                inline=False,
-            )
-            return await ctx.send(embed=embed)
+            return await ctx.send(embed=self._sheet_list_embed(
+                "Hunt Sheet Links", self.create_hunt_sheet_list(hunt, sheets)))
 
         if len(puzzle.additional_sheets) == 0:
             return await ctx.send(':x: No additional sheets found!')
 
-        embed = discord.Embed()
+        return await ctx.send(embed=self._sheet_list_embed(
+            "Additional Sheet Links", self.create_additional_sheet_list(ctx, puzzle)))
 
-        embed.add_field(
-            name="Additional Sheet Links",
-            value=self.create_additional_sheet_list(ctx, puzzle),
-            inline=False,
+    @staticmethod
+    def _sheet_list_embed(title, listing):
+        """A numbered sheet listing as one embed. Each line is a long sheet URL,
+        so ten already pass one field's 1,024 characters: the description
+        (4,096) comes first, then "(cont.)" fields, whole lines only, and what
+        does not fit the 6,000-character message is counted."""
+        overflow_name = "More sheets"
+        continuation_name = "(cont.)"
+        fit = split_lines_for_embed(
+            listing.rstrip("\n"),
+            reserved=len(title) + len(overflow_name) + len("…and 999 more."),
+            field_name_cost=len(continuation_name),
+            max_fields=MAX_FIELDS - 1,  # leave one slot for the overflow note
         )
-
-        return await ctx.send(embed=embed)
+        embed = discord.Embed(title=title, description=fit.description)
+        for value in fit.fields:
+            embed.add_field(name=continuation_name, value=value, inline=False)
+        if fit.dropped:
+            embed.add_field(name=overflow_name, value=f"…and {fit.dropped} more.", inline=False)
+        return embed
 
     @commands.command()
     async def make_minimeta(self, ctx):

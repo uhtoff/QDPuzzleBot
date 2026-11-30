@@ -591,3 +591,49 @@ async def test_hunt_and_puzzle_pins_have_no_description_line():
     the bot's; group chats keep theirs: it names the target)."""
     assert not (await hunt_embed()).description
     assert not (await puzzle_embed()).description
+
+
+# ------------------------------------------------------------ !list_sheets
+
+def _extra_sheets(puzzle, n):
+    from bot.store.puzzle_data import AdditionalSheetData
+    puzzle.additional_sheets = [
+        AdditionalSheetData(google_page_id=str(1_000_000_000 + i), puzzle_name=f"Sheet {i}")
+        for i in range(n)]
+    return puzzle
+
+
+async def _list_sheets(puzzle):
+    cog = _cog()
+    hunt = _hunt()
+    cog.get_puzzle = lambda ctx: puzzle
+    cog.get_hunt = lambda ctx: hunt
+    cog.get_additional_sheet_spreadsheet = lambda ctx, sheet, hunt=None: "1" + "A" * 43
+    ctx = MagicMock()
+    ctx.send = AsyncMock()
+    await Puzzles.list_additional_sheets.callback(cog, ctx)
+    return ctx.send.await_args.kwargs["embed"]
+
+
+def _listed(embed):
+    text = "\n".join([embed.description or ""] + [f.value for f in embed.fields])
+    return [ln for ln in text.splitlines() if ln[:1].isdigit()]
+
+
+async def test_list_sheets_lists_every_sheet_past_one_fields_limit():
+    """Ten sheets already pass a field's 1,024 characters; !list_sheets is
+    where the pin's capped list points, so it must show all of them."""
+    embed = await _list_sheets(_extra_sheets(_puzzle(), 10))
+    _assert_message_fits("list_sheets x10", [embed])
+    listed = _listed(embed)
+    assert [ln.split(".")[0] for ln in listed] == [str(i) for i in range(1, 11)]
+    assert all(ln.endswith(")") for ln in listed)   # no link cut in half
+
+
+async def test_list_sheets_counts_what_cannot_fit_one_message():
+    embed = await _list_sheets(_extra_sheets(_puzzle(), 80))
+    _assert_message_fits("list_sheets x80", [embed])
+    listed = _listed(embed)
+    assert all(ln.endswith(")") for ln in listed)
+    assert 10 < len(listed) < 80
+    assert embed.fields[-1].value == f"…and {80 - len(listed)} more."
