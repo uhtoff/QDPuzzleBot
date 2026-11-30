@@ -78,6 +78,7 @@ _CLIENT_ROUTES = (
     re.compile(r"guilds/\d+/settings/?"),
     re.compile(r"guilds/\d+/teams/?"),
     re.compile(r"guilds/\d+/setup/?"),
+    re.compile(r"root/load/?"),
 )
 
 
