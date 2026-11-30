@@ -1266,27 +1266,34 @@ class Puzzles(commands.Cog):
     async def rebuild_matching(self, ctx):
         """*Reconcile the hunt's "Meta Matching" sheet tab with current data.*
 
+        If one of the tab's tables was deleted, the tab is kept as
+        "Meta Matching (old)" and a fresh one is built, with the notes carried over.
+
         Usage: `!rebuild_matching`
         Organisers/admins only."""
         hunt = self.get_hunt(ctx)
         if hunt is None:
             await ctx.send(":x: I can't tell which hunt this is — run this in a hunt channel.")
             return
+        repairs: list[str] = []
         try:
-            problems = await self.service.refresh_matching_tab(hunt, rewrite_header_rows=True)
+            problems = await self.service.refresh_matching_tab(
+                hunt, rewrite_header_rows=True, repair_missing_tables=True, repairs=repairs)
         except Exception as exc:
             logger.exception("rebuild_matching failed for hunt %s", hunt.id if hunt else "?")
-            await ctx.send(f":warning: Failed to reconcile the Meta Matching tab: `{type(exc).__name__}: {exc}`")
+            await ctx.send(f":warning: Failed to reconcile the Meta Matching tab: `{type(exc).__name__}: {exc}`"
+                           + ". Run `!rebuild_matching` again to finish.")
             return
+        lines = [f":wrench: {line}" for line in repairs]
         if problems:
-            # A missing Table is skipped, not raised: say which, and how to recover.
-            await ctx.send(
+            # A Table that could not be put right is skipped, not raised: say which.
+            lines.append(
                 ":warning: Meta Matching tab only partly reconciled: "
-                + "; ".join(problems) + ". Rename the table back if a solver renamed it; "
-                "if it was deleted, delete the Meta Matching tab and run `!rebuild_matching` "
-                "again to make a new one (notes typed on the old tab are not copied).")
-            return
-        await ctx.send(":white_check_mark: Meta Matching tab reconciled.")
+                + "; ".join(problems) + ". Rename a table back by hand if it could not be, "
+                "or run `!rebuild_matching` again.")
+        elif not repairs:
+            lines.append(":white_check_mark: Meta Matching tab reconciled.")
+        await ctx.send("\n".join(lines))
 
     @staticmethod
     def _orphan_name_lines(report, *, limit=20):
@@ -1319,6 +1326,9 @@ class Puzzles(commands.Cog):
             lines += [f"- {kind}: {n}" for kind, n in sorted(counts.items())]
         else:
             lines.append("- no channel/tab changes needed")
+        # The Meta Matching repair says what it did in full (old tab, notes).
+        lines += [f":wrench: {a.detail}" for a in report.actions
+                  if a.kind == "matching_tab_rebuilt"]
         if report.orphan_channels:
             lines.append(f":wastebasket: {len(report.orphan_channels)} orphan channel"
                          f"{'s' if len(report.orphan_channels) != 1 else ''} "

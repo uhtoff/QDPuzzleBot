@@ -1065,12 +1065,18 @@ class PuzzleService:
             # fire-and-forget) so a failure lands in the report; this is also
             # the dashboard's only route to the !rebuild_matching rebuild, so
             # it repairs rows 1-2 the same way.
+            # It also repairs a tab whose Table is really gone (cut-over route).
+            repairs: list[str] = []
             try:
-                problems = await self.refresh_matching_tab(hunt, rewrite_header_rows=True)
+                problems = await self.refresh_matching_tab(
+                    hunt, rewrite_header_rows=True, repair_missing_tables=True,
+                    repairs=repairs)
             except Exception as error:  # noqa: BLE001
                 logger.exception("reconcile: Meta Matching refresh failed")
                 report.add_failure("Meta Matching tab", error)
             else:
+                for line in repairs:
+                    report.add("matching_tab_rebuilt", self.MATCHING_TITLE, line)
                 if problems:
                     report.add_failure("Meta Matching tab", RuntimeError("; ".join(problems)))
             for name in await self.refresh_header_links(hunt, puzzles) or []:
@@ -1198,7 +1204,7 @@ class PuzzleService:
                 continue
             title = props.get("title", "")
             # Skip template/structural tabs not tracked by a page id (e.g. REFERENCE).
-            if title in self.RESERVED_TAB_TITLES:
+            if title in self.RESERVED_TAB_TITLES or self.OLD_MATCHING_TITLE.match(title):
                 continue
             sheet_id = props.get("sheetId")
             if str(sheet_id) in valid:
@@ -5243,19 +5249,28 @@ class PuzzleService:
 
     OLD_UNASSIGNED_TITLE = "Unassigned Feeders (old)"
     UNASSIGNED_TITLE = "Unassigned Feeders"
+    MATCHING_TITLE = "Meta Matching"
+    # A tab set aside by the Meta Matching repair: "<title> (old)", "(old 2)", ...
+    OLD_TAB_SUFFIX = re.compile(r" \(old(?: (\d+))?\)$")
+    OLD_MATCHING_TITLE = re.compile(r"^Meta Matching \(old(?: (\d+))?\)$")
 
-    async def _cutover_read_old_notes(self, gsheet_cog, old_page_id):
-        """Step 1: {puzzle_id: note} from the old tab's A:E, or None if the read
-        failed (the cut-over then stays pending and retries on the next refresh)."""
+    async def _cutover_read_old_notes(self, gsheet_cog, old_page_id, *,
+                                      cols="A:E", parse=matching.old_tab_notes):
+        """Step 1: the notes on the old tab, or None if the read failed (the
+        cut-over then stays pending and retries on the next refresh).
+
+        By default the old Unassigned Feeders layout: {puzzle_id: note} from
+        A:E. The Meta Matching repair passes cols="A:H" and
+        parse=matching.matching_tab_notes to read a set-aside Meta Matching tab.
+        """
         try:
-            from bot.core import matching
             ss = gsheet_cog.get_spreadsheet_id()
             title = await gsheet_cog.get_page_name_by_id(old_page_id, ss)
             if title is None:
-                return {}
+                return parse(None)
             safe = title.replace("'", "''")
-            resp = await gsheet_cog._values_get(ss, f"'{safe}'!A:E")
-            return matching.old_tab_notes(resp.get("values"))
+            resp = await gsheet_cog._values_get(ss, f"'{safe}'!{cols}")
+            return parse(resp.get("values"))
         except Exception:
             logger.exception("matching cut-over: could not read the old tab's notes")
             return None
@@ -5269,37 +5284,41 @@ class PuzzleService:
         except Exception:
             logger.exception("matching cut-over: could not rename the old tab")
 
-    async def _cutover_write_notes(self, gsheet_cog, hunt, notes) -> bool:
+    async def _cutover_write_notes(self, gsheet_cog, hunt, notes, *,
+                                   table_name=MATCHING_FEEDERS_TABLE_NAME, notes_col=5,
+                                   first_rows=matching.first_row_by_puzzle) -> bool:
         """Copy each note to column F of its puzzle's first Feeders row, where
         that cell is still empty. The cut-over retries until the old tab's
         rename lands, so the copy may already be there, or a solver may have
         typed over it since; neither is overwritten (M7).
+        The Meta Matching repair also passes the Metas Table, its Notes column
+        (H, notes_col=7) and matching.first_row_by_meta, keyed by group id.
         Returns False on failure (the cut-over then retries on the next refresh)."""
         if not notes:
             return True
         try:
-            from bot.core import matching
             ss = gsheet_cog.get_spreadsheet_id()
             sheets = (await gsheet_cog.sheet_list(ss))["sheets"]
             sheet = next(sh for sh in sheets
                          if sh["properties"]["sheetId"] == hunt.matching_sheet_page_id)
-            table = select_table(sheet.get("tables"), MATCHING_FEEDERS_TABLE_NAME)
+            table = select_table(sheet.get("tables"), table_name)
             if table is None:
                 return False
             rng = table["range"]
             start, end = rng.get("startRowIndex", 0), rng["endRowIndex"]
             safe = sheet["properties"]["title"].replace("'", "''")
-            resp = await gsheet_cog._values_get(ss, f"'{safe}'!A{start + 1}:F{end}")
+            last_col = chr(ord("A") + notes_col)
+            resp = await gsheet_cog._values_get(ss, f"'{safe}'!A{start + 1}:{last_col}{end}")
             values = resp.get("values", [])
             keys = [row[0] if row else "" for row in values]
-            first = matching.first_row_by_puzzle(keys)
+            first = first_rows(keys)
 
             def notes_cell_empty(i):
-                return len(values[i]) <= 5 or not str(values[i][5]).strip()
+                return len(values[i]) <= notes_col or not str(values[i][notes_col]).strip()
             requests = [{"updateCells": {
                 "range": {"sheetId": hunt.matching_sheet_page_id,
                           "startRowIndex": start + first[pid], "endRowIndex": start + first[pid] + 1,
-                          "startColumnIndex": 5, "endColumnIndex": 6},
+                          "startColumnIndex": notes_col, "endColumnIndex": notes_col + 1},
                 "rows": [{"values": [{"userEnteredValue": {"stringValue": note}}]}],
                 "fields": "userEnteredValue",
             }} for pid, note in sorted(notes.items())
@@ -5348,7 +5367,79 @@ class PuzzleService:
             found["name"] = name
         return problems
 
-    async def refresh_matching_tab(self, hunt, *, rewrite_header_rows: bool = False) -> list[str]:
+    @staticmethod
+    def _matching_tables_gone(hunt, snapshot) -> list[str]:
+        """Names of the tab's Tables that no Table carries by name or by stored id."""
+        tab = next((sh for sh in snapshot
+                    if sh.get("properties", {}).get("sheetId") == hunt.matching_sheet_page_id),
+                   None)
+        tables = (tab or {}).get("tables") or []
+        return [name for name, stored_id in (
+                    (MATCHING_FEEDERS_TABLE_NAME, hunt.matching_feeders_table_id),
+                    (MATCHING_METAS_TABLE_NAME, hunt.matching_metas_table_id))
+                if select_table(tables, name) is None
+                and not any(str(t.get("tableId")) == str(stored_id) for t in tables)]
+
+    def _free_old_title(self, title, snapshot) -> str:
+        """"<title> (old)", or "(old 2)", "(old 3)"... when that is taken."""
+        taken = {sh.get("properties", {}).get("title") for sh in snapshot}
+        candidate, n = f"{title} (old)", 1
+        while candidate in taken:
+            n += 1
+            candidate = f"{title} (old {n})"
+        return candidate
+
+    async def _set_aside_matching_tab(self, gsheet_cog, hunt, snapshot):
+        """Repair steps 1-2 for a tab with a Table really gone: read its notes,
+        retitle it "<title> (old)", then clear the stored ids so the refresh
+        builds a fresh tab. The cut-over route, with the rename FIRST, since the
+        fresh tab needs the title.
+
+        Returns ((old title, notes), None) once the ids are cleared, or
+        (None, problem) when nothing was changed. A tab already titled "(old)"
+        is one a previous run renamed before failing to clear the ids: it is
+        not renamed again. A failure to clear the ids raises.
+        """
+        page_id = hunt.matching_sheet_page_id
+        tab = next(sh for sh in snapshot
+                   if sh.get("properties", {}).get("sheetId") == page_id)
+        title = tab["properties"].get("title", self.MATCHING_TITLE)
+        notes = await self._cutover_read_old_notes(
+            gsheet_cog, page_id, cols="A:H", parse=matching.matching_tab_notes)
+        if notes is None:
+            return None, ("its notes could not be read, so the tab was left as it is; "
+                          "run `!rebuild_matching` again")
+        old_title = title
+        if not self.OLD_TAB_SUFFIX.search(title):
+            old_title = self._free_old_title(title, snapshot)
+            try:
+                await gsheet_cog.batch_update({"requests": [
+                    gsheet_cog._sheet_props_request(page_id, "title", old_title)]})
+            except Exception:
+                logger.exception("matching repair: could not rename %r to %r", title, old_title)
+                return None, (f"the tab could not be renamed to \"{old_title}\", so it was "
+                              "left as it is; run `!rebuild_matching` again")
+        HuntJsonDb.set_matching_ids(hunt.id, None, None, None)
+        hunt.matching_sheet_page_id = None
+        hunt.matching_metas_table_id = None
+        hunt.matching_feeders_table_id = None
+        return (old_title, notes), None
+
+    def _newest_old_matching_tab(self, snapshot):
+        """(page id, title) of the most recent "Meta Matching (old N)" tab, or None."""
+        best = None
+        for sh in snapshot:
+            props = sh.get("properties", {})
+            m = self.OLD_MATCHING_TITLE.match(props.get("title", ""))
+            if m:
+                n = int(m.group(1) or 1)
+                if best is None or n > best[0]:
+                    best = (n, props.get("sheetId"), props["title"])
+        return None if best is None else (best[1], best[2])
+
+    async def refresh_matching_tab(self, hunt, *, rewrite_header_rows: bool = False,
+                                   repair_missing_tables: bool = False,
+                                   repairs: list[str] | None = None) -> list[str]:
         """Reconcile the Meta Matching tab: Feeders table, then Metas table.
 
         Returns one line per Table that could not be updated (deleted from the
@@ -5365,6 +5456,16 @@ class PuzzleService:
         read old notes, create/adopt the new tab, reconcile Feeders, copy notes,
         rename the old tab LAST. A failure before the rename leaves the old title in
         place, so the next refresh retries the whole cut-over.
+
+        repair_missing_tables (the explicit rebuilds only: !rebuild_matching and
+        the reconcile apply): a Table that is really gone (neither its name nor
+        its stored id is on the tab) is repaired through the same route. The tab
+        is renamed "<title> (old)" and kept, the ids are cleared, a fresh tab is
+        built, and the notes are carried across with the cut-over's writer. A
+        run that fails after the rename leaves no live tab and an "(old)" one;
+        the next explicit rebuild carries the notes from the newest "(old)"
+        tab into the tab it builds. A sentence per repair is appended to
+        `repairs`. The background refresh never passes it: it only reports.
         """
         from bot.core import matching
 
@@ -5401,6 +5502,34 @@ class PuzzleService:
             if not needs_create:
                 problems = await self._heal_matching_table_names(gsheet_cog, hunt, snapshot)
 
+            # (old title, notes, names of the Tables that were gone) to carry
+            # into the tab this run builds.
+            carry = None
+            if repair_missing_tables and not needs_create:
+                gone = self._matching_tables_gone(hunt, snapshot)
+                if gone:
+                    aside, problem = await self._set_aside_matching_tab(
+                        gsheet_cog, hunt, snapshot)
+                    if aside is None:
+                        missing = problems.get(
+                            gone[0], f"the {gone[0]} table is missing from the tab")
+                        problems[gone[0]] = f"{missing}, and {problem}"
+                    else:
+                        carry = (*aside, gone)
+                        needs_create = True
+                        problems = {}
+            elif repair_missing_tables and needs_create and not any(
+                    sh.get("properties", {}).get("title") == self.MATCHING_TITLE
+                    for sh in snapshot):
+                # An earlier repair renamed the tab and failed before the new
+                # one existed: carry the notes from the newest "(old)" tab.
+                old = self._newest_old_matching_tab(snapshot)
+                if old is not None:
+                    read = await self._cutover_read_old_notes(
+                        gsheet_cog, old[0], cols="A:H", parse=matching.matching_tab_notes)
+                    if read is not None:
+                        carry = (old[1], read, None)
+
             cutover = False
             notes: dict[int, str] = {}
             if old_page_id:
@@ -5418,7 +5547,7 @@ class PuzzleService:
             if needs_create:
                 page_id = hunt.matching_sheet_page_id
                 if page_id is None:
-                    page_id = await self._ensure_bot_tab(hunt, gsheet_cog, "Meta Matching")
+                    page_id = await self._ensure_bot_tab(hunt, gsheet_cog, self.MATCHING_TITLE)
                 adopted = None
                 tab = next((sh for sh in snapshot
                             if sh.get("properties", {}).get("sheetId") == page_id), None)
@@ -5472,6 +5601,8 @@ class PuzzleService:
                                     "so it was not updated")
             if cutover and await self._cutover_write_notes(gsheet_cog, hunt, notes):
                 await self._cutover_rename_old_tab(gsheet_cog, old_page_id)
+            carried = carry is None or await self._cutover_write_notes(
+                gsheet_cog, hunt, carry[1]["feeders"])
             if not await gsheet_cog.reconcile_table(
                     page_id=hunt.matching_sheet_page_id,
                     desired_rows=matching.metas_rows(groups, puzzles, link_for),
@@ -5482,8 +5613,34 @@ class PuzzleService:
                 problems.setdefault(MATCHING_METAS_TABLE_NAME,
                                     f"the {MATCHING_METAS_TABLE_NAME} table was not found, "
                                     "so it was not updated")
+            if carry is not None:
+                carried = await self._cutover_write_notes(
+                    gsheet_cog, hunt, carry[1]["metas"], table_name=MATCHING_METAS_TABLE_NAME,
+                    notes_col=7, first_rows=matching.first_row_by_meta) and carried
+                self._report_matching_repair(carry, carried, problems, repairs)
             return [problems[name] for name in
-                    (MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME) if name in problems]
+                    (MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME, "notes")
+                    if name in problems]
+
+    @staticmethod
+    def _report_matching_repair(carry, carried, problems, repairs):
+        """Say what the repair did (into `repairs`) and whether the notes made it."""
+        old_title, _notes, gone = carry
+        if gone:
+            what = " and ".join(gone)
+            tables = "table was" if len(gone) == 1 else "tables were"
+            line = (f"The {what} {tables} missing, so I rebuilt the Meta Matching tab "
+                    f"and kept the old one as `{old_title}`")
+        else:
+            line = f"Rebuilt the Meta Matching tab from the set-aside `{old_title}`"
+        if carried:
+            line += "; notes were carried over."
+        else:
+            line += "."
+            problems.setdefault("notes", f"the notes could not be carried over; they are "
+                                         f"still on `{old_title}`")
+        if repairs is not None:
+            repairs.append(line)
 
     # Seconds to wait before a queued re-run, so triggers arriving one by one
     # (the panel's queue sends one op at a time) join it instead of starting

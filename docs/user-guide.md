@@ -418,6 +418,13 @@ removed). Don't insert a column between the bot's columns: the bot (and the row 
 use its columns by position, so it would write into yours. If row 1 ever shows an error,
 `!rebuild_matching` rewrites it.
 
+If someone renames one of the two tables, the next refresh renames it back. If one is
+deleted, `!rebuild_matching` (or **Reconcile** on the dashboard) renames the damaged tab
+**Meta Matching (old)** (or **(old 2)**, and so on, if that name is taken), builds a fresh
+Meta Matching tab, and copies the Notes from both tables across into empty Notes cells. It
+says when it has done this. The old tab stays for you to check and delete; don't delete the
+Meta Matching tab yourself to rebuild it, since that loses its notes.
+
 On a hunt that already had the old **Unassigned Feeders** tab, the first refresh renames it
 **Unassigned Feeders (old)** (nothing writes to it any more) and copies each of its Notes
 across once, to that puzzle's first row on the new tab.

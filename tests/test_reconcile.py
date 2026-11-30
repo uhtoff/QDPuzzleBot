@@ -945,9 +945,11 @@ def test_reconcile_apply_rebuilds_the_matching_tab():
 
 def test_reconcile_apply_rebuilds_the_matching_tab_as_rebuild_matching_does():
     # Documented as "the Meta Matching tab (as !rebuild_matching)": that
-    # includes repairing rows 1-2, which only rewrite_header_rows does.
+    # includes repairing rows 1-2, which only rewrite_header_rows does, and
+    # rebuilding a tab whose Table is really gone (repair_missing_tables).
     report, _order = _run_reconcile_matching(True)
-    assert report.matching_kwargs == [{"rewrite_header_rows": True}]
+    assert report.matching_kwargs == [{"rewrite_header_rows": True,
+                                       "repair_missing_tables": True, "repairs": []}]
 
 
 def test_reconcile_report_only_leaves_the_matching_tab_alone():

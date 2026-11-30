@@ -196,6 +196,15 @@ def old_tab_notes(values) -> dict[int, str]:
     return notes
 
 
+def _key_id(key, prefixes) -> int | None:
+    """The id in a hidden key (`a:<pid>:<aid>`, `p:<pid>`, `m:<group id>`) whose
+    prefix is one of `prefixes`, else None (the header, blanks, junk)."""
+    parts = str(key).split(":")
+    if parts[0] in prefixes and len(parts) > 1 and parts[1].isdigit():
+        return int(parts[1])
+    return None
+
+
 def first_row_by_puzzle(keys) -> dict[int, int]:
     """{puzzle_id: index of its first row} from a Feeders key column.
 
@@ -204,7 +213,45 @@ def first_row_by_puzzle(keys) -> dict[int, int]:
     """
     first: dict[int, int] = {}
     for i, key in enumerate(keys):
-        parts = str(key).split(":")
-        if parts[0] in ("a", "p") and len(parts) > 1 and parts[1].isdigit():
-            first.setdefault(int(parts[1]), i)
+        pid = _key_id(key, ("a", "p"))
+        if pid is not None:
+            first.setdefault(pid, i)
     return first
+
+
+def first_row_by_meta(keys) -> dict[int, int]:
+    """{group_id: index of its row} from a Metas key column (`m:<group id>`)."""
+    first: dict[int, int] = {}
+    for i, key in enumerate(keys):
+        gid = _key_id(key, ("m",))
+        if gid is not None:
+            first.setdefault(gid, i)
+    return first
+
+
+def matching_tab_notes(values) -> dict[str, dict[int, str]]:
+    """The solvers' notes on a Meta Matching tab, from its A:H values.
+
+    {"feeders": {puzzle_id: note}, "metas": {group_id: note}}. Rows are found
+    by their hidden key in column A, not by Table, so a tab whose Table was
+    deleted or turned back into a plain range still gives up its notes.
+    Feeders notes are column F, Metas notes column H. A puzzle with several
+    answer rows gets its distinct notes joined, one per line, since the new
+    tab takes them on the puzzle's first row.
+    """
+    feeders: dict[int, list[str]] = {}
+    metas: dict[int, str] = {}
+    for row in values or []:
+        if not row:
+            continue
+        pid = _key_id(row[0], ("a", "p"))
+        if pid is not None:
+            note = str(row[5]).strip() if len(row) > 5 else ""
+            if note and note not in feeders.setdefault(pid, []):
+                feeders[pid].append(note)
+            continue
+        gid = _key_id(row[0], ("m",))
+        if gid is not None and len(row) > 7 and str(row[7]).strip():
+            metas.setdefault(gid, str(row[7]).strip())
+    return {"feeders": {pid: "\n".join(n) for pid, n in feeders.items() if n},
+            "metas": metas}
