@@ -26,7 +26,7 @@ def _stub_unassigned_refresh():
     tests here exercise other steps against a MagicMock sheets cog, where the
     real rebuild would fail or create a tab; stub it file-wide. The tests that
     cover the rebuild patch the instance on top of this."""
-    with patch.object(PuzzleService, "refresh_matching_tab", new=AsyncMock()):
+    with patch.object(PuzzleService, "refresh_matching_tab", new=AsyncMock(return_value=[])):
         yield
 
 
@@ -900,7 +900,7 @@ def test_reconcile_apply_reports_a_failed_minimeta_refresh_and_carries_on():
     links_m.assert_awaited_once()
 
 
-def _run_reconcile_unassigned(apply, unassigned_side_effect=None):
+def _run_reconcile_unassigned(apply, unassigned_side_effect=None, problems=()):
     """Run reconcile with every sheet step stubbed; return (report, order)."""
     svc = _service()
     p1 = _puzzle(name="A", id=1, google_page_id="11")
@@ -914,10 +914,11 @@ def _run_reconcile_unassigned(apply, unassigned_side_effect=None):
         order.append("links")
         return []
 
-    async def unassigned(hunt):
+    async def unassigned(hunt, **kw):
         order.append("unassigned")
         if unassigned_side_effect is not None:
             raise unassigned_side_effect
+        return list(problems)
 
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p1]), \
          patch.object(ps.TagGroupJsonDb, "get_all", return_value=[]), \
@@ -947,6 +948,16 @@ def test_reconcile_report_only_leaves_the_unassigned_tab_alone():
 def test_reconcile_apply_reports_a_failed_unassigned_rebuild_and_carries_on():
     report, order = _run_reconcile_unassigned(True, RuntimeError("quota"))
     assert [t for t, _ in report.failures] == ["Meta Matching tab"]
+    assert order[-1] == "links"
+
+
+def test_reconcile_apply_names_a_table_the_matching_refresh_could_not_update():
+    # A missing Table is not an exception: refresh_matching_tab returns it, and
+    # the report must carry it rather than read as a clean rebuild (M2).
+    report, order = _run_reconcile_unassigned(
+        True, problems=["the MatchingFeeders table is missing from the tab"])
+    assert [t for t, _ in report.failures] == ["Meta Matching tab"]
+    assert "MatchingFeeders table is missing" in str(report.failures[0][1])
     assert order[-1] == "links"
 
 

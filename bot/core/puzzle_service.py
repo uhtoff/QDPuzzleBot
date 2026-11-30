@@ -974,10 +974,13 @@ class PuzzleService:
             # fire-and-forget) so a failure lands in the report; this is also
             # the dashboard's only route to the !rebuild_matching rebuild.
             try:
-                await self.refresh_matching_tab(hunt)
+                problems = await self.refresh_matching_tab(hunt)
             except Exception as error:  # noqa: BLE001
                 logger.exception("reconcile: Meta Matching refresh failed")
                 report.add_failure("Meta Matching tab", error)
+            else:
+                if problems:
+                    report.add_failure("Meta Matching tab", RuntimeError("; ".join(problems)))
             for name in await self.refresh_header_links(hunt, puzzles) or []:
                 report.add_failure(f"header links ({name})",
                                    RuntimeError("Feeds line write failed"))
@@ -5121,8 +5124,49 @@ class PuzzleService:
             logger.exception("matching cut-over: could not copy the old notes")
             return False
 
-    async def refresh_matching_tab(self, hunt, *, rewrite_header_rows: bool = False):
+    async def _heal_matching_table_names(self, gsheet_cog, hunt, snapshot) -> dict[str, str]:
+        """Find the tab's two Tables by name, else by their stored ids.
+
+        Tables are looked up by name everywhere else, so a Table a solver
+        renamed would be skipped for good. Found by id instead, it is renamed
+        back, and `snapshot` is updated in place so both reconciles see it.
+        Returns {table name: what is wrong} for each Table it could not put
+        right: one deleted from the tab (no Table carries its name or id), or a
+        rename back that failed.
+        """
+        tab = next((sh for sh in snapshot
+                    if sh.get("properties", {}).get("sheetId") == hunt.matching_sheet_page_id),
+                   None)
+        tables = (tab or {}).get("tables") or []
+        problems: dict[str, str] = {}
+        for name, stored_id in ((MATCHING_FEEDERS_TABLE_NAME, hunt.matching_feeders_table_id),
+                                (MATCHING_METAS_TABLE_NAME, hunt.matching_metas_table_id)):
+            if select_table(tables, name) is not None:
+                continue
+            # Sheets gives table ids as strings; the hunt row stores them as ints.
+            found = next((t for t in tables if str(t.get("tableId")) == str(stored_id)), None)
+            if found is None:
+                problems[name] = f"the {name} table is missing from the tab"
+                continue
+            try:
+                await gsheet_cog.batch_update({"requests": [{"updateTable": {
+                    "table": {"tableId": found["tableId"], "name": name},
+                    "fields": "name"}}]})
+            except Exception:
+                logger.exception("refresh_matching_tab: could not rename table %r back to %r",
+                                 found.get("name"), name)
+                problems[name] = (f"the {name} table was renamed to "
+                                  f"\"{found.get('name')}\" and could not be renamed back")
+                continue
+            found["name"] = name
+        return problems
+
+    async def refresh_matching_tab(self, hunt, *, rewrite_header_rows: bool = False) -> list[str]:
         """Reconcile the Meta Matching tab: Feeders table, then Metas table.
+
+        Returns one line per Table that could not be updated (deleted from the
+        tab, or renamed and not renamed back); empty when both were. Sheets
+        errors still raise.
 
         Creates the tab and both Tables lazily; the page id is stored
         only together with the table ids. If the tab already holds Tables named
@@ -5139,7 +5183,7 @@ class PuzzleService:
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
-            return
+            return []
 
         # Serialize per hunt for this tab (reconcile_table is read-then-write).
         # Keyed ("matching", hunt.id), distinct from the evidence tab's lock.
@@ -5166,6 +5210,9 @@ class PuzzleService:
                 hunt.matching_feeders_table_id = None
             needs_create = (hunt.matching_metas_table_id is None
                             or hunt.matching_feeders_table_id is None)
+            problems: dict[str, str] = {}
+            if not needs_create:
+                problems = await self._heal_matching_table_names(gsheet_cog, hunt, snapshot)
 
             cutover = False
             notes: dict[int, str] = {}
@@ -5215,22 +5262,28 @@ class PuzzleService:
             if needs_create:
                 snapshot = (await gsheet_cog.sheet_list(ss))["sheets"]
 
-            await gsheet_cog.reconcile_table(
-                page_id=hunt.matching_sheet_page_id,
-                desired_rows=matching.feeders_rows(groups, puzzles, link_for),
-                data_col_count=5, numeric_cols=(3,),
-                table_name=MATCHING_FEEDERS_TABLE_NAME,
-                whole_rows=True, sheet_snapshot=snapshot,
-            )
+            if not await gsheet_cog.reconcile_table(
+                    page_id=hunt.matching_sheet_page_id,
+                    desired_rows=matching.feeders_rows(groups, puzzles, link_for),
+                    data_col_count=5, numeric_cols=(3,),
+                    table_name=MATCHING_FEEDERS_TABLE_NAME,
+                    whole_rows=True, sheet_snapshot=snapshot):
+                problems.setdefault(MATCHING_FEEDERS_TABLE_NAME,
+                                    f"the {MATCHING_FEEDERS_TABLE_NAME} table was not found, "
+                                    "so it was not updated")
             if cutover and await self._cutover_write_notes(gsheet_cog, hunt, notes):
                 await self._cutover_rename_old_tab(gsheet_cog, old_page_id)
-            await gsheet_cog.reconcile_table(
-                page_id=hunt.matching_sheet_page_id,
-                desired_rows=matching.metas_rows(groups, puzzles, link_for),
-                data_col_count=7, numeric_cols=(3, 4, 6),
-                table_name=MATCHING_METAS_TABLE_NAME,
-                whole_rows=True, sheet_snapshot=snapshot,
-            )
+            if not await gsheet_cog.reconcile_table(
+                    page_id=hunt.matching_sheet_page_id,
+                    desired_rows=matching.metas_rows(groups, puzzles, link_for),
+                    data_col_count=7, numeric_cols=(3, 4, 6),
+                    table_name=MATCHING_METAS_TABLE_NAME,
+                    whole_rows=True, sheet_snapshot=snapshot):
+                problems.setdefault(MATCHING_METAS_TABLE_NAME,
+                                    f"the {MATCHING_METAS_TABLE_NAME} table was not found, "
+                                    "so it was not updated")
+            return [problems[name] for name in
+                    (MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME) if name in problems]
 
     async def refresh_matching_tab_safe(self, hunt):
         """Fire-and-forget, coalesced wrapper for the background reconcile.
@@ -5251,7 +5304,11 @@ class PuzzleService:
             while True:
                 st["queued"] = False
                 try:
-                    await self.refresh_matching_tab(HuntJsonDb.get_by_attr(id=hunt.id) or hunt)
+                    problems = await self.refresh_matching_tab(
+                        HuntJsonDb.get_by_attr(id=hunt.id) or hunt)
+                    if problems:
+                        logger.error("background refresh_matching_tab for hunt %s: %s",
+                                     hunt.id, "; ".join(problems))
                 except Exception:
                     logger.exception("background refresh_matching_tab failed for hunt %s", hunt.id)
                 if not st["queued"]:

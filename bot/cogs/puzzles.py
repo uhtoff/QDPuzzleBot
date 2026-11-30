@@ -1197,11 +1197,20 @@ class Puzzles(commands.Cog):
             await ctx.send(":x: I can't tell which hunt this is — run this in a hunt channel.")
             return
         try:
-            await self.service.refresh_matching_tab(hunt, rewrite_header_rows=True)
-            await ctx.send(":white_check_mark: Meta Matching tab reconciled.")
+            problems = await self.service.refresh_matching_tab(hunt, rewrite_header_rows=True)
         except Exception as exc:
             logger.exception("rebuild_matching failed for hunt %s", hunt.id if hunt else "?")
             await ctx.send(f":warning: Failed to reconcile the Meta Matching tab: `{type(exc).__name__}: {exc}`")
+            return
+        if problems:
+            # A missing Table is skipped, not raised: say which, and how to recover.
+            await ctx.send(
+                ":warning: Meta Matching tab only partly reconciled: "
+                + "; ".join(problems) + ". Rename the table back if a solver renamed it; "
+                "if it was deleted, delete the Meta Matching tab and run `!rebuild_matching` "
+                "again to make a new one (notes typed on the old tab are not copied).")
+            return
+        await ctx.send(":white_check_mark: Meta Matching tab reconciled.")
 
     @staticmethod
     def _orphan_name_lines(report, *, limit=20):

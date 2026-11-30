@@ -1777,7 +1777,7 @@ class GoogleSheets(commands.Cog):
     async def reconcile_table(self, page_id, desired_rows, data_col_count, numeric_cols=(),
                               grey_below=False, table_name=None, sheet_snapshot=None,
                               spreadsheet_id: str | None = None,
-                              whole_rows: bool = False):
+                              whole_rows: bool = False) -> bool:
         """Incrementally reconcile the native Table on `page_id` against the FULL
         `desired_rows` (the single source of truth — callers pass the whole desired
         set, not a pre-diff).
@@ -1819,7 +1819,11 @@ class GoogleSheets(commands.Cog):
         keyed rows below the Table), deletes with `deleteDimension` (whole sheet
         rows, bottom-up) and appends via one `insertDimension` before writing the
         new rows. `grey_below` is ignored. No Table found -> logs and writes
-        nothing. Default (False) behaviour is unchanged."""
+        nothing. Default (False) behaviour is unchanged.
+
+        Returns True when the reconcile ran (whether or not anything needed
+        writing), False when it refused: the page is gone, or the Table it was
+        asked for is not on it. Callers that report to a person name the False."""
         from bot.core.table_reconcile import plan_rows
         # The spreadsheet holding `page_id`: None -> live (the hunt-level
         # Unassigned/Evidence tabs); a puzzle's render passes spreadsheet_of.
@@ -1833,7 +1837,7 @@ class GoogleSheets(commands.Cog):
                 sheet = s
                 break
         if sheet is None:
-            return
+            return False
         safe_name = sheet["properties"]["title"].replace("'", "''")
 
         # Use the Table's own range: header row + the (hidden) key column position.
@@ -1853,7 +1857,7 @@ class GoogleSheets(commands.Cog):
                 "refusing to write into a table that is not ours",
                 table_name, page_id, len(tables),
             )
-            return
+            return False
         if table is not None:
             rng = table.get("range", {})
             header_row = rng.get("startRowIndex", 0)
@@ -1870,7 +1874,7 @@ class GoogleSheets(commands.Cog):
         if whole_rows and table is None:
             logger.error("reconcile_table: whole_rows needs a Table on page %s "
                          "(none found) — nothing written", page_id)
-            return
+            return False
 
         # Read the Table's full width (its solver-added columns included): a keyless
         # row is only deletable when every in-Table cell is empty.
@@ -2045,6 +2049,7 @@ class GoogleSheets(commands.Cog):
                                         retry_ambiguous=False)
             else:
                 await self.batch_update({"requests": requests}, spreadsheet_id=spreadsheet_id)
+        return True
 
     # --- Task 8: code-generated puzzle tab ---------------------------------
 
