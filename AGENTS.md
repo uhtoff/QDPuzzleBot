@@ -246,7 +246,11 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   (`!archive_round` / `!archive_category` / `!archive_channel` / `!archive_solved_manually`),
   which is Discord message-history plumbing (copy a channel's history into a thread, then
   delete it) with no model logic to expose, and the **`!sync`** family, a Discord-ergonomics
-  bulk-tag shortcut. See the *Archiving* section of `docs/commands.md`.
+  bulk-tag shortcut. See the *Archiving* section of `docs/commands.md`. Two organiser
+  maintenance commands are bang-only too: **`!refresh_pins`** (re-posts Discord pinned info
+  messages after a layout change; it changes no model data) and **`!tidy_category`**
+  (re-sorts a Discord category's channel order around the solved divider; Discord layout
+  only).
 
 ## Deployment & infrastructure
 
