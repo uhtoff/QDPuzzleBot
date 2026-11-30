@@ -9,15 +9,19 @@ interface Props {
   opened: boolean;
   onClose: () => void;
   account: GoogleAccountLink | null;
+  revokePending?: boolean;
 }
 
 export function GoogleAccountContent({
   account,
+  revokePending = false,
   onUnlink,
   unlinking,
   linkHref,
 }: {
   account: GoogleAccountLink | null;
+  /** No link, but share records outlived a failed Drive revoke. */
+  revokePending?: boolean;
   onUnlink: () => void;
   unlinking: boolean;
   linkHref: string;
@@ -86,7 +90,24 @@ export function GoogleAccountContent({
         silently shares active hunt folders/spreadsheets with that email. A Google account is not
         required to participate.
       </Text>
-      <Group justify="flex-end">
+      {revokePending && (
+        <Text size="sm" c="orange">
+          Some Drive permissions from your last unlink couldn&apos;t be removed. Unlink again to
+          retry removing them.
+        </Text>
+      )}
+      <Group justify="flex-end" gap="xs">
+        {revokePending && (
+          <Button
+            color="red"
+            variant="light"
+            leftSection={<IconLinkOff size={16} />}
+            loading={unlinking}
+            onClick={onUnlink}
+          >
+            Retry unlink
+          </Button>
+        )}
         <Button
           component="a"
           href={linkHref}
@@ -99,7 +120,7 @@ export function GoogleAccountContent({
   );
 }
 
-export function GoogleAccountModal({ opened, onClose, account }: Props) {
+export function GoogleAccountModal({ opened, onClose, account, revokePending }: Props) {
   const unlink = useUnlinkGoogle();
   const linkHref = typeof window !== "undefined" ? googleLinkUrl() : "/api/auth/google/link";
 
@@ -108,8 +129,10 @@ export function GoogleAccountModal({ opened, onClose, account }: Props) {
       onSuccess: () => {
         notifications.show({
           color: "green",
-          title: "Google account unlinked",
-          message: "Your Google account has been unlinked and active-hunt permissions are being removed.",
+          title: account ? "Google account unlinked" : "Retrying the unlink",
+          message: account
+            ? "Your Google account has been unlinked and active-hunt permissions are being removed."
+            : "The Drive permissions left from your last unlink are being removed.",
         });
         onClose();
       },
@@ -121,6 +144,7 @@ export function GoogleAccountModal({ opened, onClose, account }: Props) {
     <Modal opened={opened} onClose={onClose} title="Google account" centered>
       <GoogleAccountContent
         account={account}
+        revokePending={revokePending}
         onUnlink={handleUnlink}
         unlinking={unlink.isPending}
         linkHref={linkHref}

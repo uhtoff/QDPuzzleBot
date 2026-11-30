@@ -68,6 +68,9 @@ export interface User {
   avatar_url: string | null;
   google_linking_enabled: boolean;
   google_account: GoogleAccountLink | null;
+  /** Unlinked, but a Drive revoke from the last unlink failed; unlinking
+   *  again retries it. */
+  google_revoke_pending?: boolean;
 }
 
 export interface HuntSummary {

@@ -1203,6 +1203,18 @@ async def upsert_user_google_link(discord_user_id: int, google_sub: str, google_
     )
 
 
+async def has_active_drive_shares(discord_user_id: int) -> bool:
+    """Whether a Drive share record remains for *discord_user_id* on an active
+    hunt. With no link left, that is a revoke that failed at unlink; unlinking
+    again retries it (google_auth.unlink_google)."""
+    row = await fetch_one(
+        "SELECT 1 AS pending FROM drive_user_shares s JOIN hunts h ON h.id = s.hunt_id "
+        "WHERE s.discord_user_id = %s AND h.archived = 0 LIMIT 1",
+        (int(discord_user_id),),
+    )
+    return row is not None
+
+
 async def unlink_user_google_link(discord_user_id: int):
     """Remove *discord_user_id*'s Google link; the previous link, or None."""
     prev = await get_user_google_link(discord_user_id)

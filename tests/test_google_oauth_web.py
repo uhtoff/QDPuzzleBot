@@ -78,6 +78,47 @@ async def test_me_includes_linked_google_account(monkeypatch):
     }
 
 
+@pytest.mark.parametrize("pending", [True, False])
+async def test_me_says_when_an_unlinked_user_still_has_drive_shares(monkeypatch, pending):
+    """A Drive revoke that failed keeps its share record (457912bb), and
+    unlinking again retries it. /me says when such records remain, so the
+    Google account modal can offer that retry instead of only "Link"."""
+    app, _ = _make_app(monkeypatch, google_enabled=True)
+    client = app.test_client()
+    await _login_session(client, user_id=555)
+    with patch("bot.web.data.get_user_google_link", new=AsyncMock(return_value=None)), \
+            patch("bot.web.data.has_active_drive_shares",
+                  new=AsyncMock(return_value=pending)) as has_shares:
+        resp = await client.get("/api/auth/me")
+    body = await resp.get_json()
+    assert body["user"]["google_account"] is None
+    assert body["user"]["google_revoke_pending"] is pending
+    has_shares.assert_awaited_once_with(555)
+
+
+async def test_me_reports_no_revoke_pending_while_linked(monkeypatch):
+    app, _ = _make_app(monkeypatch, google_enabled=True)
+    client = app.test_client()
+    await _login_session(client, user_id=555)
+    with patch("bot.web.data.get_user_google_link", new=AsyncMock(return_value={
+        "discord_user_id": 555, "google_sub": "sub-1",
+        "google_email": "alice@gmail.com", "linked_at": "2026-11-25T10:00:00+00:00",
+    })), patch("bot.web.data.has_active_drive_shares",
+               new=AsyncMock(return_value=True), create=True):
+        resp = await client.get("/api/auth/me")
+    body = await resp.get_json()
+    assert body["user"]["google_revoke_pending"] is False
+
+
+async def test_me_reports_no_revoke_pending_when_linking_is_off(monkeypatch):
+    app, _ = _make_app(monkeypatch, google_enabled=False)
+    client = app.test_client()
+    await _login_session(client)
+    resp = await client.get("/api/auth/me")
+    body = await resp.get_json()
+    assert body["user"]["google_revoke_pending"] is False
+
+
 async def test_google_link_requires_login_and_sets_pkce_state(monkeypatch):
     app, _ = _make_app(monkeypatch, google_enabled=True)
     client = app.test_client()
