@@ -23,6 +23,6 @@ Puzzle Chat is a companion to a self-hosted web app (the Puzzbot dashboard) used
 
 ## Notes
 - The extension reads only the address (URL) of Google Sheets tabs (via the docs.google.com/spreadsheets host permission); it never reads sheet contents.
-- activeTab: reads the current tab's address and title only when the user presses the toolbar button, the right-click item ("This is the page for...") or the keyboard shortcut (Alt+Shift+L), to link that page to a puzzle. contextMenus provides that right-click item; commands provides the shortcut.
+- activeTab: reads the current tab's address and title only when the user presses the toolbar button, the right-click item ("This is the page for...") or the keyboard shortcut (Alt+Shift+L), to link that page to a puzzle; that address and title are sent to the dashboard when the user links the page. contextMenus provides that right-click item; commands provides the shortcut.
 - If the side panel shows "log in", log in to the dashboard in the same browser profile.
 - No remote code is loaded; all scripts are in the package.

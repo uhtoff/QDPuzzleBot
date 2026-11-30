@@ -16,11 +16,13 @@ They mirror the Chrome Store disclosure in `listing.md` ("Data use disclosure"):
   The browser sends the cookies to the dashboard; the extension cannot read them and stores
   no credentials.
 - **websiteContent** - the Google Sheets spreadsheet id and sheet (gid) of open Sheets tabs are
-  sent to the user's dashboard to find the matching puzzle.
+  sent to the user's dashboard to find the matching puzzle. When the user links a page to a puzzle
+  (toolbar button, right-click item or shortcut), that page's address and title are also sent to
+  the dashboard, only on that action.
 - **personalCommunications** - the extension shows Discord messages received from the dashboard
   and sends messages the user types to it.
 
-Nothing else is collected. Data goes only to the dashboard the user configured, and is not sold or
+Nothing else is collected (no browsing history; a linked page's address and title are sent only when the user links it). Data goes only to the dashboard the user configured, and is not sold or
 shared. All code is bundled (no remote code). Privacy policy: https://quarantinedecrypters.com/privacy
 
 ## Permissions added for linking a page
