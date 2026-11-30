@@ -4631,10 +4631,8 @@ class PuzzleService:
             new_puzzle.is_target = True
         new_puzzle.header_layout = self._header_layout_for(hunt)
         if hunt.url:
-            prefix = hunt.puzzle_prefix or 'puzzle'
-            hunt_url_base = urls.normalize_external_url(hunt.url).rstrip("/")
-            p_name = urls.puzzle_url_slug(name, sep=hunt.url_sep)
-            new_puzzle.url = f"{hunt_url_base}/{prefix}/{p_name}"
+            new_puzzle.url = urls.guess_puzzle_url(
+                hunt.url, hunt.puzzle_prefix, hunt.url_sep, name)
         if round_data is not None:
             new_puzzle.tags.append(round_data.id)
 

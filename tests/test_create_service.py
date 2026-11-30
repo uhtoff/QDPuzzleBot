@@ -552,3 +552,29 @@ async def test_files_create_failed_copy_leaves_no_row_and_no_channel():
             await svc.create_puzzle(guild, _files_hunt(), None, "Newpuz")
     pdb.commit.assert_not_called()
     goc.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_puzzle_url_uses_shared_guess():
+    from bot.utils.urls import guess_puzzle_url
+    svc, gsheet = _service_with_sheets()
+    hunt = _svc_hunt()
+    hunt.url = "hunt.example.com/"
+    hunt.puzzle_prefix = "puzzles"
+    hunt.url_sep = "_"
+    guild = MagicMock()
+    guild.channels = []
+    guild.categories = [MagicMock(id=999)]
+    notifier = MagicMock()
+    notifier.welcome = AsyncMock()
+    round_data = make_round(id=5, category_id=999)
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.category_layout.pick_unsolved_category",
+               AsyncMock(return_value=MagicMock(id=999, channels=[]))), \
+         patch("bot.core.puzzle_service.get_or_create_channel",
+               AsyncMock(return_value=(MagicMock(id=222, mention="<#222>", name="newpuz"), True))):
+        pdb.commit.side_effect = lambda p: setattr(p, "id", 1)
+        await svc.create_puzzle(guild, hunt, round_data, "Crème Brûlée", is_meta=False, notifier=notifier)
+    committed = pdb.commit.call_args.args[0]
+    assert committed.url == guess_puzzle_url(hunt.url, "puzzles", "_", "Crème Brûlée")
+    assert committed.url == "https://hunt.example.com/puzzles/creme_brulee"

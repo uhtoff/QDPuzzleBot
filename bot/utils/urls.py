@@ -1,4 +1,5 @@
 import re
+from urllib.parse import urlsplit
 
 from slugify import slugify
 
@@ -34,6 +35,41 @@ def normalize_external_url(url: str) -> str:
     if not url or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", url):
         return url
     return f"https://{url}"
+
+
+def guess_puzzle_url(hunt_url: str | None, puzzle_prefix: str | None,
+                     url_sep: str | None, name: str) -> str:
+    """The URL a puzzle is *guessed* to live at on its hunt site.
+
+    ``""`` when the hunt has no URL. *url_sep* is passed through unchanged.
+    """
+    if not hunt_url:
+        return ""
+    prefix = puzzle_prefix or "puzzle"
+    base = normalize_external_url(hunt_url).rstrip("/")
+    return f"{base}/{prefix}/{puzzle_url_slug(name, sep=url_sep)}"
+
+
+def comparable_url(url: str | None) -> str:
+    """Normalise *url* for equality checks: no scheme, lowercase host without
+    ``www.``, no trailing ``/`` on the path, query and fragment dropped."""
+    if not url or not url.strip():
+        return ""
+    parts = urlsplit(normalize_external_url(url))
+    host = (parts.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if parts.port:
+        host = f"{host}:{parts.port}"
+    return host + parts.path.rstrip("/")
+
+
+def url_is_guess(stored_url: str | None, hunt_url: str | None,
+                 puzzle_prefix: str | None, url_sep: str | None, name: str) -> bool:
+    """True when *stored_url* is blank or just the auto-guessed URL (not hand-set)."""
+    stored = comparable_url(stored_url)
+    return stored == "" or stored == comparable_url(
+        guess_puzzle_url(hunt_url, puzzle_prefix, url_sep, name))
 
 
 def image_link(
