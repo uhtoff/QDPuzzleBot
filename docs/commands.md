@@ -197,7 +197,7 @@ unquoted even when an answer follows: `!feeds Ocarina Temple GREY WHALE` places 
 on "Ocarina Temple". The bot tries the leading words as the group (an exact code or name
 first, then part of a name). Quotes are only needed when the bot asks, because the words
 could mean more than one group (`!remove_from Act 2` with groups "Act" and "Act 2"): then
-write `!remove_from "Act 2"`.
+write `!remove_from "Act 2"`. The slash forms take their group and answer fields as given.
 
 | Command | Aliases | Arguments | Edge | Does |
 |---|---|---|---|---|

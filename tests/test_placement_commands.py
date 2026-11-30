@@ -30,7 +30,9 @@ def _setup(*answers, is_target=False):
     cog.service.refresh_matching_tab_safe = AsyncMock()
     cog.service._eligible = lambda puzzle: []
     cog._warn_stale_sheets = AsyncMock()
-    return cog, p, group, make_ctx()
+    ctx = make_ctx()
+    ctx.interaction = None      # a bang invocation unless a test says otherwise
+    return cog, p, group, ctx
 
 
 def _last(ctx):
@@ -418,6 +420,40 @@ async def test_ambiguous_split_names_both_groups_and_says_to_quote():
         "• Act (`GRP000`)\n"
         "• Act 2 (`GRP001`)\n"
         'Put the group name in quotes, e.g. `!add_to_meta "<name>" <answer>`.')
+
+
+@pytest.mark.asyncio
+async def test_one_word_inside_two_names_gets_the_be_more_specific_reply():
+    """`!feeds Red` with "Red Meta" and "Red Herring": no split point is in
+    doubt, so quoting would not help -- resolve_target_group's reply."""
+    groups = _named_groups("Red Meta", "Red Herring")
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI")
+    ctx.invoked_with = "feeds"
+    try:
+        await _run(cog.feeds.callback(cog, ctx, "Red"))
+    finally:
+        patcher.stop()
+    cog.service.tag_with_edge.assert_not_awaited()
+    assert _last(ctx) == (
+        ":grey_question: `Red` matches several groups — be more specific:\n"
+        "• Red Meta (`GRP000`)\n"
+        "• Red Herring (`GRP001`)")
+
+
+@pytest.mark.asyncio
+async def test_slash_fields_are_taken_as_given():
+    """/feeds meta_code:Ocarina answer:Temple -- the fields are already
+    separate, so "Ocarina" is the group and "Temple" the answer to place."""
+    groups = _named_groups("Forest Temple", "Ocarina Temple")
+    cog, p, ctx, patcher = _setup_real_resolver(groups, "KIWI", "TEMPLE")
+    ctx.interaction = MagicMock()
+    try:
+        await _run(cog.feeds.callback(cog, ctx, "Ocarina", answer="Temple"))
+    finally:
+        patcher.stop()
+    cog.service.place_answer.assert_awaited_once_with(p, groups[1], 11, only=False,
+                                                      guild="GUILD")
+    cog.service.tag_with_edge.assert_not_awaited()
 
 
 @pytest.mark.asyncio

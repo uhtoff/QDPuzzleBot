@@ -140,7 +140,10 @@ class GroupSplit:
 
     status:
       "match"     — one group; ``group`` and ``answer`` (possibly "") are set.
-      "ambiguous" — the words could name several groups; ``candidates`` lists them.
+      "ambiguous" — split at different points, the words name several groups;
+                    ``candidates`` lists them.
+      "ambiguous_whole" — only the whole text matches, and it matches several
+                    groups (``candidates``): a plain ambiguous reference.
       "quoted"    — the first word holds whitespace, so it was quoted: the caller
                     resolves it whole and keeps the answer as given.
       "none"      — no prefix of the words names a group; the caller falls back
@@ -163,7 +166,7 @@ def split_group_and_answer(text_words, groups) -> GroupSplit:
     loose "name code id" haystack, where "AB12CD 2" would find a group with id
     2x and swallow answer 2. A group hit by several prefixes keeps the longest,
     so `Ocarina Temp GREY` leaves the answer GREY. One group matches; more is
-    ambiguous. Only metas (a 6-char ``group_code``) are eligible.
+    ambiguous (``ambiguous_whole`` when every group matched only the whole text). Only metas (a 6-char ``group_code``) are eligible.
     """
     words = list(text_words)
     if not words:
@@ -190,5 +193,9 @@ def split_group_and_answer(text_words, groups) -> GroupSplit:
             return GroupSplit("match", group, " ".join(words[k:]))
         if best:
             hit = {id(g) for g, _k in best.values()}
-            return GroupSplit("ambiguous", candidates=[g for g in metas if id(g) in hit])
+            # Every candidate is the whole text: no split point is in doubt,
+            # so quoting would not help.
+            whole = all(k == len(words) for _g, k in best.values())
+            return GroupSplit("ambiguous_whole" if whole else "ambiguous",
+                              candidates=[g for g in metas if id(g) in hit])
     return GroupSplit("none")

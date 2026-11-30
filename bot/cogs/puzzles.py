@@ -16,7 +16,7 @@ from bot.utils import urls
 from bot.utils import config
 from bot.store import PuzzleData, PuzzleJsonDb, GuildSettings, GuildSettingsDb, \
     TagGroupJsonDb, TagGroupData, HuntData, HuntJsonDb, TagGroupCategoryDb, HuntCategoryDb, \
-    resolve_group, split_group_and_answer, MediaJsonDb, CanvasJsonDb, MultiTeamDb
+    resolve_group, split_group_and_answer, GroupSplit, MediaJsonDb, CanvasJsonDb, MultiTeamDb
 from bot.store.puzzle_data import AdditionalSheetData
 from bot.utils.chunking import (
     EMBED_TITLE_LIMIT,
@@ -655,10 +655,20 @@ class Puzzles(commands.Cog):
         split_group_and_answer tries each run of leading words as the group:
         `!feeds Ocarina Temple GREY WHALE`, or `!remove_from Act 2` with a
         group "Act 2" (not answer 2). When the words could name several
-        groups, it asks for quotes. A quoted `meta_code`, or words naming no
-        group, go to resolve_target_group as the group, with the answer as
-        given (its "No group matches" replies)."""
-        split = split_group_and_answer([meta_code, *answer.split()], self._hunt_groups(ctx))
+        groups at different split points, it asks for quotes; when only the
+        whole text is ambiguous, resolve_target_group says to be more
+        specific. A quoted `meta_code`, a slash invocation (its fields are
+        already separate), or words naming no group go to
+        resolve_target_group as the group, with the answer as given."""
+        if ctx.interaction is not None:
+            # A slash command's group and answer are separate fields already.
+            split = GroupSplit("quoted")
+        else:
+            split = split_group_and_answer([meta_code, *answer.split()], self._hunt_groups(ctx))
+        if split.status == "ambiguous_whole":
+            # No split point in doubt: resolve_target_group's "be more specific".
+            group = await self.resolve_target_group(ctx, " ".join([meta_code, *answer.split()]))
+            return (group, "") if group else (None, "")
         if split.status == "match":
             return split.group, split.answer
         if split.status == "ambiguous":

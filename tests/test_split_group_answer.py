@@ -100,3 +100,19 @@ def test_non_meta_groups_are_never_matched():
 
 def test_no_words_falls_back():
     assert split_group_and_answer([], TEMPLES).status == "none"
+
+
+def test_ambiguity_in_the_whole_text_alone_is_not_a_split_question():
+    # `!feeds Red`: one word inside two names. No split point is in doubt,
+    # so the caller gives resolve_group's "be more specific" reply instead.
+    red = [_g("Red Meta", "RM0001", 1), _g("Red Herring", "RH0002", 2)]
+    s = split_group_and_answer(_words("Red"), red)
+    assert s.status == "ambiguous_whole"
+    assert s.candidates == red
+
+
+def test_ambiguity_across_split_points_stays_a_split_question():
+    # "Red" is in both names, "Red H" only in Red Herring: Red Meta with
+    # answer "H" or Red Herring with none. Quoting settles that.
+    red = [_g("Red Meta", "RM0001", 1), _g("Red Herring", "RH0002", 2)]
+    assert split_group_and_answer(_words("Red H"), red).status == "ambiguous"
