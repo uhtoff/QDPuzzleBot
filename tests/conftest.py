@@ -323,6 +323,25 @@ def stop_patches(patches):
         p.stop()
 
 
+def wire_answer_notifier(cog, emoji=":x:"):
+    """Give a make_cog() stub the real DiscordNotifier for answer presentation
+    (Notifier.answer_written), with the Discord-touching steps observable: the
+    channel moves are the cog's (_apply_solved_move / _apply_unsolved_move,
+    AsyncMocks), the pins are the returned notifier's refresh_info (an
+    AsyncMock) and the bot emoji is `emoji`. Returns the notifier."""
+    from bot.core.notifier import DiscordNotifier
+
+    bot = MagicMock()
+    bot.get_cog.return_value = cog
+    notifier = DiscordNotifier(bot)
+    notifier._emoji = lambda guild: emoji
+    notifier.refresh_info = AsyncMock()
+    cog._apply_solved_move = AsyncMock()
+    cog._apply_unsolved_move = AsyncMock()
+    cog.service.notifier = notifier
+    return notifier
+
+
 def make_cog(puzzle=None, hunt=None):
     """Return a Puzzles cog stub with get_puzzle/get_hunt/service mocked.
 

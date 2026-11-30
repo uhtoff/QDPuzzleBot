@@ -44,3 +44,11 @@ class WebNotifier(Notifier):
     async def feeder_answer_changed(self, guild=None, puzzle=None, targets=None,
                                     kind=None, old=None, new=None, *, answer=None) -> None:
         return None
+
+    async def answer_written(self, guild=None, hunt=None, puzzle=None, *, was_solved=False,
+                             mode="", origin="", prev_solution="", note=None, send=None,
+                             defer_archive=False) -> None:
+        return None
+
+    async def archive_solved_mini(self, guild=None, puzzle=None) -> None:
+        return None

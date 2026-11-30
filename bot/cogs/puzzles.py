@@ -61,6 +61,7 @@ from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES
 from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.placements import effective_placements
+from bot.core.notifier import _added_open_parts, _count_set_text
 from bot.core.answers import (
     AnswerCountShort, AnswerTooLong, answer_count, answer_progress, find_answer, is_declared,
     ordinal,
@@ -172,25 +173,6 @@ def _voice_id(row) -> int:
     """The row's stored voice channel id, or 0 (NULL, unset, or a non-int)."""
     vid = getattr(row, "voice_channel_id", None)
     return vid if isinstance(vid, int) and not isinstance(vid, bool) else 0
-
-
-def _added_open_parts(puzzle) -> tuple[str, str]:
-    """(new answer, progress) for an "add" that left the puzzle open: the answer
-    is the last by position (an add appends), the progress "k of n", else
-    "more to come". Shared by the bang and dashboard presentations."""
-    rows = sorted(puzzle.answers or [], key=lambda r: r.position)
-    added = rows[-1].answer if rows else (puzzle.solution or "")
-    return added, answer_progress(puzzle) or "more to come"
-
-
-def _count_set_text(puzzle) -> str:
-    """The `!answers` reply text: the count SET ("3 answers", a guess keeps its
-    "?"), plus how many are in when any are ("3 answers (2 in)")."""
-    count = puzzle.expected_answers
-    mark = "" if puzzle.expected_answers_confirmed else "?"
-    text = f"{count} answer{mark}" if count == 1 else f"{count} answers{mark}"
-    have = len(puzzle.answers or [])
-    return f"{text} ({have} in)" if have else text
 
 
 def _is_organiser(ctx):
@@ -5082,90 +5064,29 @@ class Puzzles(commands.Cog):
         return f"{base}/hunts/{hunt.uid or hunt.id}"
 
     async def _present_answer_write(self, ctx, puzzle, *, was_solved: bool, mode: str,
-                                    sheet_warning=None, text=None):
-        """Present any answer write by where it left the puzzle. `was_solved` is
-        captured before the service call; `puzzle.solved` is read after it.
+                                    sheet_warning=None, note=None, prev_solution=""):
+        """Present an answer write from a bang command. The embed, the channel
+        move and the pins are the Notifier's (answer_written, the same as the
+        dashboard's); this edge adds only its reply to the invoker, the sheets
+        note, before a solved mini's thread is archived.
 
-        - entering solved: the !solve presentation (solved embed, move to solved,
-          pin refresh);
-        - leaving solved: the "reopened" embed, move back to unsolved, pin refresh;
-        - otherwise: the `mode` update embed and a pin refresh.
-
-        `text` overrides the update embed's text (the !partial embed names the
-        answer just added rather than the whole list)."""
-        if puzzle.solved and not was_solved:
-            await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning)
-            return
-
-        guild_data = self.get_guild_data(ctx)
-        assert guild_data is not None  # guilds running hunt commands always have a settings row
-        emoji = guild_data.discord_bot_emoji
-        from bot.core.notifier import build_solution_update_embed
-        n = len(puzzle.answers or [])
-
-        if was_solved and not puzzle.solved:
-            progress = answer_progress(puzzle) or f"{n} of {puzzle.expected_answers}"
-            embed = build_solution_update_embed(
-                "reopened", emoji, progress,
-                "Add the rest with `!partial`, or fix the count with `!answers N`. "
-                "Give me a sec to restore the sheets.",
-            )
-            await ctx.send(embed=embed)
-            await self.move_to_bottom(ctx)
-            await self.info(ctx, update=True)
-            if sheet_warning:
-                await self._warn_stale_sheets(ctx, sheet_warning)
-            else:
-                await ctx.send(":white_check_mark: Sheets all restored.")
-            return
-
-        progress = ""
-        if mode == "add" and not puzzle.solved:
-            # Still open below its count: not an extra SOLUTION, and nothing
-            # to !unsolve.
-            mode = "added_open"
-            text, progress = _added_open_parts(puzzle)
-        if text is None:
-            if mode == "answers":
-                text = _count_set_text(puzzle)
-            elif mode == "removed":
-                text = puzzle.solution or "(none)"
-            else:
-                text = puzzle.solution
-        follow_up = {
-            "partial": "If you need to clear the partial solutions then use !unsolve and they will all be wiped. ",
-            "answers": "Record answers with `!partial`; take one back with `!remove_answer`. ",
-            "removed": "Use `!partial` to add an answer back, or `!unsolve` to clear them all. ",
-            "added_open": "Use `!remove_answer` to take it back. ",
-        }.get(mode, (
-            "If the solution was entered incorrectly, please use `!update_solution` to update it, "
-            "if the puzzle isn't actually solved at all then use `!unsolve`. "))
-        embed = build_solution_update_embed(mode, emoji, text, follow_up, progress=progress)
-        await ctx.send(embed=embed)
-        await self.info(ctx, update=True)
+        `was_solved` is captured before the service call; `puzzle.solved` is
+        read after it. `mode` is the write (see Notifier.answer_written)."""
+        from bot.core.notifier import answer_transition
+        guild = self.get_guild(ctx)
+        notifier = self.service.notifier
+        await notifier.answer_written(
+            guild, self.get_hunt(ctx), puzzle, was_solved=was_solved, mode=mode,
+            origin="discord", prev_solution=prev_solution, note=note, send=ctx.send,
+            defer_archive=True)
+        transition = answer_transition(puzzle, was_solved, mode)
         if sheet_warning:
             await self._warn_stale_sheets(ctx, sheet_warning)
-
-    async def _present_solved(self, ctx, puzzle, *, sheet_warning=None, note=None):
-        """The !solve presentation: solved embed, move to solved, pin refresh,
-        and sheets note. The Meta Matching refresh is the service seam's."""
-        from bot.core.notifier import build_solved_embed
-        guild_data = self.get_guild_data(ctx)
-        assert guild_data is not None  # guilds running hunt commands always have a settings row
-        emoji = guild_data.discord_bot_emoji
-        embed = build_solved_embed(
-            emoji, puzzle,
-            "If the solution was entered incorrectly, please use `!update_solution` to update it, if the puzzle isn't actually solved at all then use `!unsolve`.  \nGive me a sec to tidy up the sheets."
-        )
-        if note:
-            embed.description = f"{embed.description}\n{note}"
-        await ctx.send(embed=embed)
-        await self.move_to_solved(ctx)
-        await self.info(ctx, update=True)
-        if sheet_warning:
-            await self._warn_stale_sheets(ctx, sheet_warning)
-        else:
+        elif transition == "solved":
             await ctx.send(":white_check_mark: Sheets all tidied away.")
+        elif transition in ("reopened", "unsolved"):
+            await ctx.send(":white_check_mark: Sheets all restored.")
+        await notifier.archive_solved_mini(guild, puzzle)
 
     async def _partial_impl(self, ctx, *args):
         solution = self._normalize_solution(args)
@@ -5188,7 +5109,7 @@ class Puzzles(commands.Cog):
             return
 
         await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="partial",
-                                         sheet_warning=sheet_warning, text=solution)
+                                         sheet_warning=sheet_warning)
 
     @commands.hybrid_command(aliases=["ps"], description="Record one answer of several without marking the puzzle solved")
     @with_puzzle_mutex(wait=False)
@@ -5241,11 +5162,10 @@ class Puzzles(commands.Cog):
             return
 
         # A guessed count the solve lowered to the answers actually recorded.
-        n = len(puzzle.answers or [])
-        note = None
-        if not declared_before and n and expected_before > n:
-            note = f"Answer count set to {n}."
-        await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning, note=note)
+        from bot.core.notifier import count_lowered_note
+        await self._present_answer_write(
+            ctx, puzzle, was_solved=False, mode="full", sheet_warning=sheet_warning,
+            note=count_lowered_note(puzzle, expected_before, declared_before))
 
     async def _solve_cut_short(self, ctx, puzzle, hunt, solution, short):
         """!solve would leave fewer answers than the declared count: ask whether
@@ -5295,7 +5215,8 @@ class Puzzles(commands.Cog):
                                          solved_by=ctx.author.display_name, allow_short=True)
             except SheetRefreshError as exc:
                 sheet_warning = exc
-            await self._present_solved(ctx, puzzle, sheet_warning=sheet_warning)
+            await self._present_answer_write(ctx, puzzle, was_solved=False, mode="full",
+                                             sheet_warning=sheet_warning)
         else:
             was_solved = puzzle.solved
             sheet_warning = None
@@ -5637,15 +5558,8 @@ class Puzzles(commands.Cog):
             return
 
         hunt = self.get_hunt(ctx)
-        prev_solution = puzzle.solution
-
-        guild_data = self.get_guild_data(ctx)
-        assert guild_data is not None  # guilds running hunt commands always have a settings row
-        emoji = guild_data.discord_bot_emoji
-        from bot.core.notifier import build_unsolved_embed
-        embed = build_unsolved_embed(
-            emoji, prev_solution, "Give me a sec to restore the sheets.")
-        await ctx.send(embed=embed)
+        prev_solution = puzzle.solution or ""
+        was_solved = puzzle.solved
 
         sheet_warning = None
         try:
@@ -5653,12 +5567,9 @@ class Puzzles(commands.Cog):
         except SheetRefreshError as exc:
             sheet_warning = exc
 
-        await self.move_to_bottom(ctx)
-        await self.info(ctx, update=True)
-        if sheet_warning:
-            await self._warn_stale_sheets(ctx, sheet_warning)
-        else:
-            await ctx.send(":white_check_mark: Sheets all restored.")
+        await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="unsolved",
+                                         sheet_warning=sheet_warning,
+                                         prev_solution=prev_solution)
 
     @commands.command()
     @is_organiser()

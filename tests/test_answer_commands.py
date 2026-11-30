@@ -7,15 +7,15 @@ import pytest
 
 from bot.core.answers import AnswerCountShort
 from bot.store.answer_data import AnswerData
-from tests.conftest import make_cog, make_ctx, make_puzzle
+from tests.conftest import make_cog, make_ctx, make_puzzle, wire_answer_notifier
 
 
 def _wire(cog):
     cog.get_guild = lambda ctx: MagicMock()
     cog.get_guild_data = lambda ctx: MagicMock(discord_bot_emoji=":x:")
-    cog.info = AsyncMock()
-    cog.move_to_solved = AsyncMock()
-    cog.move_to_bottom = AsyncMock()
+    # The presentation is Notifier.answer_written's: moves on the cog's
+    # _apply_*_move, pins on the notifier's refresh_info (S3).
+    wire_answer_notifier(cog)
     cog._warn_stale_sheets = AsyncMock()
     cog.service.refresh_matching_tab_safe = AsyncMock()
     return cog
@@ -101,7 +101,7 @@ class TestSolveCutShort:
         for call in cog.service.solve.await_args_list:
             assert call.kwargs.get("allow_short") is not True
         cog.service.add_solution.assert_not_awaited()
-        cog.move_to_solved.assert_not_awaited()
+        cog._apply_solved_move.assert_not_awaited()
         assert ":x: Cancelled — nothing recorded." in _sent_texts(ctx)
         assert "This puzzle is expecting 3 answers and this would only be the 2nd." in _sent_texts(ctx)
         assert [c[0] for c in made[0].choices] == ["solve", "add", "cancel"]
@@ -150,7 +150,7 @@ class TestSolveCutShort:
         assert second.kwargs["allow_short"] is True
         assert second.kwargs["solved_by"] == "Ann"
         cog.service.add_solution.assert_not_awaited()
-        cog.move_to_solved.assert_awaited_once()
+        cog._apply_solved_move.assert_awaited_once()
         assert made[0].choices[0][1] == "Solve with 2 answers"
         assert made[0].choices[0][2] == discord.ButtonStyle.success
         assert made[0].choices[1] == ("add", "Just add the answer", discord.ButtonStyle.primary)
@@ -179,7 +179,7 @@ class TestSolveCutShort:
         cog.service.add_solution.assert_awaited_once()
         assert cog.service.add_solution.await_args.args[3] == "kiwi"
         assert cog.service.add_solution.await_args.kwargs["by"] == "Ann"
-        cog.move_to_solved.assert_not_awaited()
+        cog._apply_solved_move.assert_not_awaited()
         embed = ctx.send.call_args_list[-1].kwargs.get("embed")
         # Still open: an "answer added" note with progress, not the solved-
         # puzzle "EXTRA PUZZLE SOLUTION ADDED!" wording.
@@ -188,7 +188,8 @@ class TestSolveCutShort:
         follow_up = embed.fields[0].value
         assert "!unsolve" not in follow_up
         assert "!remove_answer" in follow_up
-        cog.info.assert_awaited_once_with(ctx, update=True)
+        cog.service.notifier.refresh_info.assert_awaited_once()
+        assert cog.service.notifier.refresh_info.await_args.args[2] is puzzle
 
 
 class TestSolveLowersGuess:
@@ -287,8 +288,8 @@ class TestAnswersCommand:
         ctx = make_ctx()
         await cog.answers.callback(cog, ctx, count="3")
 
-        cog.move_to_bottom.assert_awaited_once()
-        cog.move_to_solved.assert_not_awaited()
+        cog._apply_unsolved_move.assert_awaited_once()
+        cog._apply_solved_move.assert_not_awaited()
         embed = [c.kwargs["embed"] for c in ctx.send.call_args_list if "embed" in c.kwargs][0]
         assert embed.title == "PUZZLE REOPENED"
         assert "2 of 3" in embed.description
@@ -352,7 +353,7 @@ class TestAddAnswer:
         cog._partial_impl.assert_not_awaited()
         cog.service.add_solution.assert_awaited_once()
         assert cog.service.add_solution.await_args.kwargs["by"] == "Ann"
-        cog.move_to_solved.assert_awaited_once()
+        cog._apply_solved_move.assert_awaited_once()
         embed = ctx.send.call_args_list[0].kwargs["embed"]
         assert embed.title == "PUZZLE SOLVED!"
 
@@ -371,8 +372,8 @@ class TestAddAnswer:
         ctx = make_ctx()
         await cog.add_answer.callback(cog, ctx, answer="kiwi")
 
-        cog.move_to_solved.assert_not_awaited()
-        cog.move_to_bottom.assert_not_awaited()
+        cog._apply_solved_move.assert_not_awaited()
+        cog._apply_unsolved_move.assert_not_awaited()
         embed = ctx.send.call_args_list[0].kwargs["embed"]
         assert embed.title == "ANSWER ADDED"
         assert embed.description == ":x: Added `KIWI` — 1 of 3"
@@ -429,7 +430,7 @@ class TestRemoveAnswer:
             await cog.remove_answer.callback(cog, ctx, ref="2")
 
         assert cog.service.remove_answer.await_args.args[3] == 2
-        cog.move_to_bottom.assert_awaited_once()
+        cog._apply_unsolved_move.assert_awaited_once()
         embed = [c.kwargs["embed"] for c in ctx.send.call_args_list if "embed" in c.kwargs][0]
         assert embed.title == "PUZZLE REOPENED"
         assert "1 of 2" in embed.description
@@ -524,7 +525,7 @@ class TestRemoveAnswer:
         await cog.remove_answer.callback(cog, ctx, ref="apple")
 
         assert cog.service.remove_answer.await_args.args[3] == 1
-        cog.move_to_bottom.assert_not_awaited()
+        cog._apply_unsolved_move.assert_not_awaited()
         embed = ctx.send.call_args_list[-1].kwargs["embed"]
         assert embed.title == "ANSWER REMOVED"
         assert "`KIWI`" in embed.description
@@ -558,7 +559,7 @@ class TestPartial:
         await cog.partial.callback(cog, ctx, answer="kiwi")
 
         assert cog.service.add_partial.await_args.kwargs["by"] == "Ann"
-        cog.move_to_solved.assert_awaited_once()
+        cog._apply_solved_move.assert_awaited_once()
 
 
 class TestDiscordAnswerWritesLeaveTheMatchingRefreshToTheSeam:

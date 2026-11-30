@@ -10,14 +10,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from bot.core.notifier import build_solved_embed
-from tests.conftest import make_cog, make_ctx, make_puzzle
+from tests.conftest import make_cog, make_ctx, make_puzzle, wire_answer_notifier
 
 
 def _wire_for_embed(cog):
     cog.get_guild = lambda ctx: MagicMock()
     cog.get_guild_data = lambda ctx: MagicMock(discord_bot_emoji=":x:")
     cog.service.refresh_matching_tab_safe = AsyncMock()
-    cog.info = AsyncMock()
+    wire_answer_notifier(cog)   # S3: the presentation is Notifier.answer_written
     cog._warn_stale_sheets = AsyncMock()
     return cog
 
@@ -39,7 +39,8 @@ class TestChangeOrAddSolutionImpl:
         embed = ctx.send.call_args.kwargs["embed"]
         assert embed.title == "PUZZLE SOLUTION UPDATED!"
         assert any(f.name == "Follow-up" for f in embed.fields)
-        cog.info.assert_awaited_once_with(ctx, update=True)
+        cog.service.notifier.refresh_info.assert_awaited_once()
+        assert cog.service.notifier.refresh_info.await_args.args[2] is puzzle
 
     @pytest.mark.asyncio
     async def test_add_mode_posts_added_embed_with_follow_up(self):
@@ -56,7 +57,8 @@ class TestChangeOrAddSolutionImpl:
         embed = ctx.send.call_args.kwargs["embed"]
         assert embed.title == "EXTRA PUZZLE SOLUTION ADDED!"
         assert any(f.name == "Follow-up" for f in embed.fields)
-        cog.info.assert_awaited_once_with(ctx, update=True)
+        cog.service.notifier.refresh_info.assert_awaited_once()
+        assert cog.service.notifier.refresh_info.await_args.args[2] is puzzle
 
     @pytest.mark.asyncio
     async def test_change_mode_on_several_answers_explains_and_writes_nothing(self):

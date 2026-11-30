@@ -69,6 +69,31 @@ class Notifier(abc.ABC):
         "added", "partial", "removed", "removed_reopened"): a '/' can be part of
         an answer, so it is never worked out by splitting the strings."""
 
+    @abc.abstractmethod
+    async def answer_written(self, guild, hunt, puzzle, *, was_solved: bool, mode: str,
+                             origin: str, prev_solution: str = "",
+                             note: "Optional[str]" = None, send=None,
+                             defer_archive: bool = False) -> None:
+        """Present an answer write in `puzzle`'s own channel, the same from
+        every edge: the embed for where the write left the puzzle (see
+        answer_transition), the channel moved across the solved line when it
+        crossed it, then the puzzle's pin and, for a mini, its minimeta's pin.
+        A solved mini's thread is archived last (posting reopens a thread).
+
+        `was_solved` is read before the write, `puzzle` after it. `mode` is the
+        write: "full", "partial", "change", "add", "answers", "removed" or
+        "unsolved". `origin` ("discord" or "dashboard") picks the embed's
+        Follow-up text. `prev_solution` is the text an unsolve cleared; `note`
+        is a line added to a solved embed. `send`, if given, posts the embed
+        instead of the channel (the bang edge passes ctx.send, so a slash
+        command's reply is the embed). `defer_archive` leaves the thread for
+        archive_solved_mini, for an edge that posts more after."""
+
+    @abc.abstractmethod
+    async def archive_solved_mini(self, guild, puzzle) -> None:
+        """Archive a solved mini-puzzle's thread (a no-op for anything else).
+        For the edge that passed defer_archive to answer_written."""
+
 
 def group_info_channel(guild, tag_group):
     """The channel holding a group chat's pinned welcome (a bare Group's, or the
@@ -102,6 +127,14 @@ class NullNotifier(Notifier):
                                     kind=None, old=None, new=None, *, answer=None) -> None:
         return None
 
+    async def answer_written(self, guild=None, hunt=None, puzzle=None, *, was_solved=False,
+                             mode="", origin="", prev_solution="", note=None, send=None,
+                             defer_archive=False) -> None:
+        return None
+
+    async def archive_solved_mini(self, guild=None, puzzle=None) -> None:
+        return None
+
 
 # ------------------------------------------------------------------ discord
 class DiscordNotifier(Notifier):
@@ -133,6 +166,69 @@ class DiscordNotifier(Notifier):
             except Exception:
                 logger.exception("feeder_answer_changed: failed to post in target %s's channel",
                                  target.id)
+
+    def _emoji(self, guild) -> str:
+        """The guild's bot emoji, for the answer embeds ("" if it has no row)."""
+        from bot.store import GuildSettingsDb
+        guild_data = GuildSettingsDb.get(guild.id) if guild is not None else None
+        return guild_data.discord_bot_emoji if guild_data else ""
+
+    async def answer_written(self, guild, hunt, puzzle, *, was_solved, mode, origin,
+                             prev_solution="", note=None, send=None,
+                             defer_archive=False) -> None:
+        """See Notifier.answer_written. Each step is best-effort on its own:
+        the write is already committed, so a failed post must not skip the
+        move or the pins."""
+        import discord
+        transition = answer_transition(puzzle, was_solved, mode)
+        channel = (guild.get_channel_or_thread(puzzle.channel_id)
+                   if guild is not None and puzzle.channel_id else None)
+        post = send if send is not None else (channel.send if channel is not None else None)
+        if post is not None:
+            try:
+                embed = build_answer_embed(self._emoji(guild), puzzle, transition, mode, origin,
+                                           prev_solution=prev_solution, note=note)
+                await post(embed=embed)
+            except Exception:
+                logger.exception("answer_written: failed to post the %s embed for puzzle %s",
+                                 transition, puzzle.id)
+
+        cog = self._cog()
+        if (cog is not None and channel is not None and transition != "updated"
+                and not isinstance(channel, discord.Thread)
+                and getattr(channel, "category", None) is not None):
+            # A thread stays put: a mini is archived instead (below), and the
+            # service unarchives one that leaves solved.
+            move = cog._apply_solved_move if transition == "solved" else cog._apply_unsolved_move
+            try:
+                await move(guild, channel)
+            except Exception:
+                logger.exception("answer_written: failed to reposition channel %s", channel.id)
+
+        await self.refresh_info(guild, hunt, puzzle)
+        if getattr(puzzle, "parent_puzzle_id", None):
+            # A mini's line in its minimeta's pinned list shows its state.
+            from bot.store import PuzzleJsonDb
+            parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
+            if parent is not None:
+                await self.refresh_info(guild, hunt, parent)
+
+        if not defer_archive:
+            await self.archive_solved_mini(guild, puzzle)
+
+    async def archive_solved_mini(self, guild, puzzle) -> None:
+        """See Notifier.archive_solved_mini. The solve service archived the
+        thread already; the embed posted since reopened it."""
+        import discord
+        if guild is None or not puzzle.solved or not puzzle.channel_id:
+            return
+        channel = guild.get_channel_or_thread(puzzle.channel_id)
+        if not isinstance(channel, discord.Thread):
+            return
+        try:
+            await channel.edit(archived=True)
+        except Exception:
+            logger.exception("archive_solved_mini: failed to archive thread %s", channel.id)
 
     async def welcome(
         self,
@@ -316,6 +412,18 @@ class CompositeNotifier(Notifier):
         for n in self._notifiers:
             await n.feeder_answer_changed(guild, puzzle, targets, kind, old, new, answer=answer)
 
+    async def answer_written(self, guild, hunt, puzzle, *, was_solved, mode, origin,
+                             prev_solution="", note=None, send=None,
+                             defer_archive=False) -> None:
+        for n in self._notifiers:
+            await n.answer_written(guild, hunt, puzzle, was_solved=was_solved, mode=mode,
+                                   origin=origin, prev_solution=prev_solution, note=note,
+                                   send=send, defer_archive=defer_archive)
+
+    async def archive_solved_mini(self, guild, puzzle) -> None:
+        for n in self._notifiers:
+            await n.archive_solved_mini(guild, puzzle)
+
 
 # ------------------------------------------------------------------ helpers
 def build_feeder_announcement(puzzle, kind, old, new, *, answer=None) -> str:
@@ -457,3 +565,113 @@ def build_solved_embed(emoji, puzzle, follow_up):
     embed = discord.Embed(title="PUZZLE SOLVED!", description=description)
     embed.add_field(name="Follow-up", value=follow_up)
     return embed
+
+
+def answer_transition(puzzle, was_solved, mode) -> str:
+    """Where an answer write left `puzzle`: "unsolved" (an unsolve), "solved"
+    (it entered solved), "reopened" (it left solved, e.g. a count raised above
+    its answers) or "updated" (it stayed on the same side)."""
+    if mode == "unsolved":
+        return "unsolved"
+    if puzzle.solved and not was_solved:
+        return "solved"
+    if was_solved and not puzzle.solved:
+        return "reopened"
+    return "updated"
+
+
+def _added_open_parts(puzzle) -> "tuple[str, str]":
+    """(new answer, progress) for an answer added to a puzzle still open: the
+    answer is the last by position (an add appends), the progress "k of n",
+    else "more to come"."""
+    from bot.core.answers import answer_progress
+    rows = sorted(puzzle.answers or [], key=lambda r: r.position)
+    added = rows[-1].answer if rows else (puzzle.solution or "")
+    return added, answer_progress(puzzle) or "more to come"
+
+
+def _count_set_text(puzzle) -> str:
+    """The `!answers` reply text: the count SET ("3 answers", a guess keeps its
+    "?"), plus how many are in when any are ("3 answers (2 in)")."""
+    count = puzzle.expected_answers
+    mark = "" if puzzle.expected_answers_confirmed else "?"
+    text = f"{count} answer{mark}" if count == 1 else f"{count} answers{mark}"
+    have = len(puzzle.answers or [])
+    return f"{text} ({have} in)" if have else text
+
+
+# The embed's Follow-up text, by origin, then by transition or update mode.
+# The Discord copy names the command to use next; the dashboard copy says
+# where the change came from.
+_ANSWER_FOLLOW_UP = {
+    "discord": {
+        "solved": ("If the solution was entered incorrectly, please use `!update_solution` to "
+                   "update it, if the puzzle isn't actually solved at all then use `!unsolve`.  "
+                   "\nGive me a sec to tidy up the sheets."),
+        "reopened": ("Add the rest with `!partial`, or fix the count with `!answers N`. "
+                     "Give me a sec to restore the sheets."),
+        "unsolved": "Give me a sec to restore the sheets.",
+        "partial": ("If you need to clear the partial solutions then use !unsolve and they "
+                    "will all be wiped. "),
+        "answers": "Record answers with `!partial`; take one back with `!remove_answer`. ",
+        "removed": "Use `!partial` to add an answer back, or `!unsolve` to clear them all. ",
+        "added_open": "Use `!remove_answer` to take it back. ",
+        "update": ("If the solution was entered incorrectly, please use `!update_solution` to "
+                   "update it, if the puzzle isn't actually solved at all then use `!unsolve`. "),
+    },
+    "dashboard": {
+        "solved": "Solved from the dashboard. Tidying up the sheets…",
+        "reopened": "Updated from the dashboard. Restoring the sheets…",
+        "unsolved": "Unsolved from the dashboard. Restoring the sheets…",
+        "update": "Updated from the dashboard.",
+    },
+}
+
+
+def _answer_follow_up(origin, key) -> str:
+    table = _ANSWER_FOLLOW_UP[origin]
+    return table.get(key, table["update"])
+
+
+def count_lowered_note(puzzle, expected_before, declared_before) -> "Optional[str]":
+    """The solved embed's note when a solve lowered a guessed count to the
+    answers actually recorded, else None."""
+    n = len(puzzle.answers or [])
+    if not declared_before and n and expected_before > n:
+        return f"Answer count set to {n}."
+    return None
+
+
+def build_answer_embed(emoji, puzzle, transition, mode, origin, *, prev_solution="", note=None):
+    """The one embed answer_written posts for `transition` (answer_transition)."""
+    if transition == "solved":
+        embed = build_solved_embed(emoji, puzzle, _answer_follow_up(origin, "solved"))
+        if note:
+            embed.description = f"{embed.description}\n{note}"
+        return embed
+    if transition == "unsolved":
+        return build_unsolved_embed(emoji, prev_solution, _answer_follow_up(origin, "unsolved"))
+    if transition == "reopened":
+        from bot.core.answers import answer_progress
+        n = len(puzzle.answers or [])
+        progress = answer_progress(puzzle) or f"{n} of {puzzle.expected_answers}"
+        return build_solution_update_embed("reopened", emoji, progress,
+                                           _answer_follow_up(origin, "reopened"))
+    progress = ""
+    if mode == "add" and not puzzle.solved:
+        # Still open below its count: not an extra SOLUTION, and nothing to !unsolve.
+        mode = "added_open"
+        text, progress = _added_open_parts(puzzle)
+    elif mode == "partial":
+        # The answer just added (the last), not the whole list.
+        text = _added_open_parts(puzzle)[0]
+    elif mode == "answers":
+        text = _count_set_text(puzzle)
+    elif mode == "removed":
+        text = puzzle.solution or "(none)"
+    else:
+        if mode not in _SOLUTION_UPDATE_WORDING:
+            mode = "change"   # a "full" that didn't cross the line (defensive)
+        text = puzzle.solution
+    return build_solution_update_embed(mode, emoji, text, _answer_follow_up(origin, mode),
+                                       progress=progress)
