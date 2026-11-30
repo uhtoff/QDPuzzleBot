@@ -206,6 +206,7 @@ class TestRefreshEvidence:
         hunt = make_hunt()
         hunt.evidence_sheet_page_id = None
         hunt.evidence_table_id = None
+        HuntDb.get_by_attr.return_value = None  # no fresher row: use the caller's object
 
         EvidenceDb.get_all.return_value = []
 
@@ -223,8 +224,44 @@ class TestRefreshEvidence:
         assert hunt.evidence_sheet_page_id == 42
         assert hunt.evidence_table_id == 7
         gsheet.ensure_evidence_table.assert_awaited_once_with(42)
-        HuntDb.commit.assert_called_once_with(hunt)
+        # Only the two ids, by their own UPDATE: a whole-row commit of this
+        # object would blank ids the matching refresh saved meanwhile (M3).
+        HuntDb.set_evidence_ids.assert_called_once_with(hunt.id, 42, 7)
+        HuntDb.commit.assert_not_called()
         gsheet.reconcile_table.assert_awaited_once()
+
+    @patch("bot.core.puzzle_service.HuntJsonDb")
+    @patch("bot.core.puzzle_service.PuzzleJsonDb")
+    @patch("bot.core.puzzle_service.EvidenceJsonDb")
+    async def test_a_stale_caller_object_uses_the_ids_already_in_the_db(
+            self, EvidenceDb, PuzzleDb, HuntDb):
+        # The caller loaded the hunt before another refresh made the tab. Its NULL
+        # ids must not send this one through ensure_evidence_table, which opens
+        # by clearing the whole tab.
+        from bot.core.puzzle_service import PuzzleService
+        stale = make_hunt()
+        stale.evidence_sheet_page_id = None
+        stale.evidence_table_id = None
+        fresh = make_hunt(id=stale.id)
+        fresh.evidence_sheet_page_id = 99
+        fresh.evidence_table_id = 7
+        HuntDb.get_by_attr.return_value = fresh
+        EvidenceDb.get_all.return_value = []
+
+        gsheet = MagicMock()
+        gsheet.create_blank_tab = AsyncMock()
+        gsheet.ensure_evidence_table = AsyncMock()
+        gsheet.reconcile_table = AsyncMock()
+        bot = MagicMock()
+        bot.get_cog.return_value = gsheet
+
+        await PuzzleService(bot).refresh_evidence(stale)
+
+        HuntDb.get_by_attr.assert_called_with(id=stale.id)
+        gsheet.create_blank_tab.assert_not_called()
+        gsheet.ensure_evidence_table.assert_not_called()
+        HuntDb.set_evidence_ids.assert_not_called()
+        assert gsheet.reconcile_table.call_args.kwargs["page_id"] == 99
 
     @patch("bot.core.puzzle_service.HuntJsonDb")
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
@@ -261,6 +298,7 @@ class TestRefreshEvidence:
         hunt = make_hunt()
         hunt.evidence_sheet_page_id = 99
         hunt.evidence_table_id = 7
+        HuntDb.get_by_attr.return_value = None  # no fresher row: use the caller's object
 
         item = MagicMock()
         item.id = 5

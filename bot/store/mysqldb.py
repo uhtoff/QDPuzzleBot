@@ -229,8 +229,13 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
     TABLE_NAME = 'hunts'
     GENERATED_UNIQUE_FIELDS = ('uid',)
     # Written only by set_voice_channel / set_voice_per_puzzle / set_header_style /
-    # set_canvas_enabled, so a stale HuntData saved whole can't revert them.
-    SPECIAL_ATTR = ['voice_channel_id', 'voice_per_puzzle', 'header_style', 'canvas_enabled']
+    # set_canvas_enabled / set_matching_ids / set_evidence_ids, so a stale
+    # HuntData saved whole can't revert them. The tab ids are saved after
+    # awaited Sheets calls, when a stale commit from the other tab's refresh (or
+    # any command) is most likely to land on top (review 2026-11-29, M3).
+    SPECIAL_ATTR = ['voice_channel_id', 'voice_per_puzzle', 'header_style', 'canvas_enabled',
+                    'matching_sheet_page_id', 'matching_metas_table_id',
+                    'matching_feeders_table_id', 'evidence_sheet_page_id', 'evidence_table_id']
     def get_by_attr(self,**kwargs):
         """Retrieve Hunt by attribute.  Only first sent attribute processed"""
         keyword, value = kwargs.popitem()
@@ -425,6 +430,21 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
         """Show or hide the hunt's Canvas view. Its own UPDATE (see above)."""
         self._exec("UPDATE `hunts` SET `canvas_enabled` = %s WHERE `id` = %s",
                    (1 if on else 0, hunt_id))
+
+    def set_matching_ids(self, hunt_id, page_id, metas_table_id, feeders_table_id):
+        """Store the Meta Matching tab's page id with its two Table ids. Its own
+        UPDATE (see SPECIAL_ATTR)."""
+        self._exec("UPDATE `hunts` SET `matching_sheet_page_id` = %s, "
+                   "`matching_metas_table_id` = %s, `matching_feeders_table_id` = %s "
+                   "WHERE `id` = %s",
+                   (page_id, metas_table_id, feeders_table_id, hunt_id))
+
+    def set_evidence_ids(self, hunt_id, page_id, table_id):
+        """Store the Evidence tab's page id and Table id. Its own UPDATE (see
+        SPECIAL_ATTR)."""
+        self._exec("UPDATE `hunts` SET `evidence_sheet_page_id` = %s, "
+                   "`evidence_table_id` = %s WHERE `id` = %s",
+                   (page_id, table_id, hunt_id))
 
     def mod_invite_code(self, hunt_id):
         row = self._fetch_one(

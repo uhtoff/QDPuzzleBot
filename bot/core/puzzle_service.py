@@ -4760,6 +4760,15 @@ class PuzzleService:
         # ("evidence", hunt.id) key is deliberately distinct from the unassigned
         # one: different tabs, no shared rows, no reason to queue behind it.
         async with rollup_lock(("evidence", hunt.id)):
+            # The caller's object may predate a refresh that made the tab (this
+            # one may have queued behind it on the lock): trust the DB for the
+            # two ids, as refresh_matching_tab does. Stale NULLs would send this
+            # run through ensure_evidence_table, which clears the whole tab.
+            fresh = HuntJsonDb.get_by_attr(id=hunt.id)
+            if fresh is not None:
+                hunt.evidence_sheet_page_id = fresh.evidence_sheet_page_id
+                hunt.evidence_table_id = fresh.evidence_table_id
+
             # Lazy-create the tab + native Table. ensure_evidence_table pins the tab to
             # index 1 (after Meta Matching), writes the header and wraps it in a
             # Table, and returns the table id to persist on the hunt.
@@ -4775,7 +4784,10 @@ class PuzzleService:
                 dirty = True
 
             if dirty:
-                HuntJsonDb.commit(hunt)
+                # The two ids only: a whole-row commit of this (possibly stale)
+                # object would blank the Matching tab's ids (M3).
+                HuntJsonDb.set_evidence_ids(
+                    hunt.id, hunt.evidence_sheet_page_id, hunt.evidence_table_id)
 
             # Reconcile the native Table against the full desired set. The hidden id
             # column (col A) is the reconcile key — evidence item ids are unique, unlike
@@ -5185,7 +5197,10 @@ class PuzzleService:
                 hunt.matching_sheet_page_id = page_id
                 hunt.matching_metas_table_id = metas_id
                 hunt.matching_feeders_table_id = feeders_id
-                HuntJsonDb.commit(hunt)
+                # The three ids only: a whole-row commit of this object, loaded
+                # before the Sheets calls above, would blank the Evidence tab's
+                # ids or revert a rename saved meanwhile (M3).
+                HuntJsonDb.set_matching_ids(hunt.id, page_id, metas_id, feeders_id)
             elif rewrite_header_rows:
                 # !rebuild_matching: repair rows 1-2 of an existing tab (a row 1
                 # broken by an older build, or edited by hand).

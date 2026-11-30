@@ -43,7 +43,10 @@ async def test_first_refresh_creates_and_stores_three_ids(PuzzleDb, GroupDb, Hun
     assert (hunt.matching_sheet_page_id, hunt.matching_metas_table_id,
             hunt.matching_feeders_table_id) == (42, 7, 8)
     g.ensure_matching_tab.assert_awaited_once_with(42)
-    HuntDb.commit.assert_called_once_with(hunt)
+    # Only the three ids, by their own UPDATE: a whole-row commit of this object
+    # would blank ids another refresh saved meanwhile (M3).
+    HuntDb.set_matching_ids.assert_called_once_with(hunt.id, 42, 7, 8)
+    HuntDb.commit.assert_not_called()
 
 
 @patch("bot.core.puzzle_service.HuntJsonDb")
@@ -134,6 +137,7 @@ async def test_ensure_failure_stores_nothing_and_next_refresh_retries(PuzzleDb, 
         pass
     assert hunt.matching_sheet_page_id is None and hunt.matching_metas_table_id is None
     HuntDb.commit.assert_not_called()
+    HuntDb.set_matching_ids.assert_not_called()
     g.reconcile_table.assert_not_awaited()
     await svc.refresh_matching_tab(hunt)
     assert (hunt.matching_sheet_page_id, hunt.matching_metas_table_id) == (42, 7)
@@ -184,6 +188,7 @@ async def test_refresh_rereads_the_three_ids_from_the_db_inside_the_lock(PuzzleD
     g.ensure_matching_tab.assert_not_awaited()
     g.create_blank_tab.assert_not_awaited()
     HuntDb.commit.assert_not_called()
+    HuntDb.set_matching_ids.assert_not_called()
     assert [c.kwargs["page_id"] for c in g.reconcile_table.await_args_list] == [42, 42]
 
 
@@ -200,7 +205,8 @@ async def test_tab_that_already_has_both_tables_adopts_their_ids(PuzzleDb, Group
     g.ensure_matching_tab.assert_not_awaited()
     assert (hunt.matching_sheet_page_id, hunt.matching_metas_table_id,
             hunt.matching_feeders_table_id) == (42, 501, 502)
-    HuntDb.commit.assert_called_once_with(hunt)
+    HuntDb.set_matching_ids.assert_called_once_with(hunt.id, 42, 501, 502)
+    HuntDb.commit.assert_not_called()
 
 
 @patch("bot.core.puzzle_service.HuntJsonDb")

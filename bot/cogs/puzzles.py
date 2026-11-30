@@ -146,6 +146,12 @@ _UNSTORED_SETTING_KEYS = {
         "voice_channel_id": "The bot manages voice channels: use `!voice` (`!vc`) and "
                             "`!voice_cleanup`.",
         "canvas_enabled": "Use `!canvas on` / `!canvas off` (organisers).",
+        **{key: ("The bot keeps the Meta Matching tab's ids itself: run "
+                 "`!rebuild_matching`, or delete the tab and the bot makes a new one.")
+           for key in ("matching_sheet_page_id", "matching_metas_table_id",
+                       "matching_feeders_table_id")},
+        **{key: "The bot keeps the Evidence tab's ids itself."
+           for key in ("evidence_sheet_page_id", "evidence_table_id")},
     },
     TagGroupData: {
         "expected_feeding_answers": "Use `!feeders N` (or `N?`, or `clear`).",

@@ -116,10 +116,11 @@ async def test_concurrent_evidence_refreshes_do_not_interleave():
     order = []
     gsheet = _tracking_gsheet(order, [0.02, 0.0])
 
-    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb"), \
          patch("bot.core.puzzle_service.EvidenceJsonDb") as edb, \
          patch.object(svc, "_gsheet_cog", return_value=gsheet):
+        hdb.get_by_attr.return_value = None  # no fresher row: use the caller's object
         edb.get_all.return_value = []
         await asyncio.gather(svc.refresh_evidence(hunt), svc.refresh_evidence(hunt))
 
