@@ -115,3 +115,48 @@ async def test_embeds_variant_uses_embeds_kwarg():
     await cog._refresh_pinned_info(channel, embeds=embeds)
 
     bot_pin.edit.assert_awaited_once_with(embeds=embeds)
+
+
+def _http_error(status=400, text="Invalid Form Body"):
+    return discord.HTTPException(MagicMock(status=status), text)
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_edit_is_logged_not_raised():
+    """P1: an over-long field makes Discord reject the edit (400). That used to
+    propagate and kill the command after its change was saved. It is logged;
+    no duplicate pin is posted (the re-send would be rejected the same way)."""
+    cog = _make_cog(bot_user_id=999)
+    bot_pin = _pin(author_id=999, msg_id=1)
+    bot_pin.edit = AsyncMock(side_effect=_http_error())
+    channel = MagicMock()
+    channel.pins = AsyncMock(return_value=[bot_pin])
+    channel.send = AsyncMock()
+
+    result = await cog._refresh_pinned_info(channel, embed=MagicMock())
+
+    assert result is None
+    channel.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_resend_is_logged_not_raised():
+    cog = _make_cog(bot_user_id=999)
+    channel = MagicMock()
+    channel.pins = AsyncMock(return_value=[])
+    channel.send = AsyncMock(side_effect=_http_error())
+
+    assert await cog._refresh_pinned_info(channel, embeds=[MagicMock()]) is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_pins_fetch_is_logged_not_raised_and_posts_nothing():
+    """A 5xx reading the pins says nothing about whether our pin exists, so no
+    second copy is posted."""
+    cog = _make_cog(bot_user_id=999)
+    channel = MagicMock()
+    channel.pins = AsyncMock(side_effect=_http_error(503, "Service Unavailable"))
+    channel.send = AsyncMock()
+
+    assert await cog._refresh_pinned_info(channel, embed=MagicMock()) is None
+    channel.send.assert_not_awaited()

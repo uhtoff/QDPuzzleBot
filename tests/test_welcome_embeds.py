@@ -101,16 +101,143 @@ def _field(embed, name):
 
 # ------------------------------------------------------------ Discord limits
 
-async def test_every_welcome_fits_discords_embed_limits():
-    for embed in await render_all():
-        assert embed.title and len(embed.title) <= 256
-        assert len(embed.description or "") <= 4096
-        assert len(embed.fields) <= 25
+def _assert_message_fits(label, embeds):
+    """Discord's limits for one message: every embed, every field. An empty
+    field value is rejected too (P1: a hunt with no links built one)."""
+    assert 1 <= len(embeds) <= 10, label
+    for i, embed in enumerate(embeds):
+        where = (label, i, embed.title)
+        if i == 0:
+            assert embed.title, where
+        assert len(embed.title or "") <= 256, where
+        assert len(embed.description or "") <= 4096, where
+        assert len(embed.fields) <= 25, where
         for f in embed.fields:
-            assert f.value and len(f.value) <= 1024, (embed.title, f.name, len(f.value or ""))
-            assert len(f.name) <= 256
-        assert len(embed.footer.text or "") <= 2048
-        assert len(embed) <= 6000   # discord.py's len() counts title, description, fields, footer
+            assert f.name and len(f.name) <= 256, (where, f.name)
+            assert f.value and len(f.value) <= 1024, (where, f.name, len(f.value or ""))
+        assert len(embed.footer.text or "") <= 2048, where
+    # discord.py's len() counts title, description, fields and footer; the
+    # 6000 cap is on the whole message.
+    assert sum(len(e) for e in embeds) <= 6000, (label, [len(e) for e in embeds])
+
+
+def _ten_short_extra_sheets(puzzle):
+    # Review P1: ten short names still give a 1,251-character value -- the
+    # sheet URLs dominate.
+    from bot.store.puzzle_data import AdditionalSheetData
+    puzzle.additional_sheets = [
+        AdditionalSheetData(google_page_id=str(1_000_000_000 + i), puzzle_name=f"S{i}")
+        for i in range(10)]
+    return puzzle
+
+
+def _sixty_answers(puzzle):
+    # Review P1: sixty 19-character answers give a 1,199-character Solution.
+    from bot.store.answer_data import AnswerData
+    texts = [f"ANSWER NUMBER {i:03d}XX" for i in range(60)]
+    puzzle.answers = [AnswerData(id=i + 1, answer=t, position=i + 1) for i, t in enumerate(texts)]
+    puzzle.solution = "/".join(texts)
+    puzzle.solved = True
+    puzzle.expected_answers = 60
+    return puzzle
+
+
+def _bare_hunt():
+    """No sheet, website, voice channel, times or login: nothing for the Hunt
+    field's lines, and (with no absolute website_url) no dashboard link."""
+    h = make_hunt(google_sheet_id="", solved_sheet_id="")
+    h.uid = "k3x9q2"
+    h.name = "Bare hunt"
+    h.url = ""
+    h.start_timestamp = None
+    h.end_timestamp = None
+    h.username = ""
+    h.password = ""
+    h.voice_channel_id = None
+    return h
+
+
+def _bare_puzzle(id=88, **kw):
+    p = make_puzzle(id=id, name="Bare puzzle", **kw)
+    p.url = ""
+    p.voice_channel_id = None
+    return p
+
+
+async def _sent(builder, cog=None, **kw):
+    channel = MagicMock(); channel.send = AsyncMock()
+    await getattr(cog or _cog(), builder)(None, channel, **kw)
+    sent = channel.send.await_args.kwargs
+    return sent["embeds"] if "embeds" in sent else [sent["embed"]]
+
+
+async def every_message():
+    """(label, embeds) for every pinned-info message shape, ordinary and
+    stressed (P1): ten extra sheets, a sixty-answer solution, no links."""
+    out = []
+    gd, bare_gd = _guild_data(), SimpleNamespace(website_url="")
+    out.append(("hunt", await _sent("send_initial_hunt_channel_messages", hunt=_hunt(), guild_data=gd)))
+    out.append(("bare hunt", await _sent("send_initial_hunt_channel_messages",
+                                         hunt=_bare_hunt(), guild_data=bare_gd)))
+    for gtype, target in (("Group", 0), ("Metapuzzle", 70)):
+        out.append((f"group {gtype}", [await group_embed(gtype, target)]))
+    for which in ("meta", "capstone", "puzzle"):
+        out.append((f"{which} with add-ons", await addon_embeds(which)))
+    for gtype in ("Metapuzzle", "Capstone", "Runaround"):
+        for label, puzzle in (
+            ("plain", _puzzle(id=71, is_target=True)),
+            ("stressed", _sixty_answers(_ten_short_extra_sheets(_puzzle(id=71, is_target=True)))),
+        ):
+            out.append((f"meta {gtype} {label}", await _sent(
+                "send_initial_metapuzzle_channel_messages", tag_group=_group(gtype, 71),
+                hunt=_hunt(), puzzle=puzzle, guild_data=gd)))
+        out.append((f"bare meta {gtype}", await _sent(
+            "send_initial_metapuzzle_channel_messages", tag_group=_group(gtype, 71),
+            hunt=_bare_hunt(), puzzle=_bare_puzzle(id=71, is_target=True), guild_data=bare_gd)))
+    out.append(("puzzle", await _sent("send_initial_puzzle_channel_messages",
+                                      puzzle=_puzzle(), hunt=_hunt(), guild_data=gd)))
+    out.append(("stressed puzzle", await _sent(
+        "send_initial_puzzle_channel_messages",
+        puzzle=_sixty_answers(_ten_short_extra_sheets(_puzzle())), hunt=_hunt(), guild_data=gd)))
+    out.append(("bare puzzle", await _sent("send_initial_puzzle_channel_messages",
+                                           puzzle=_bare_puzzle(), hunt=_bare_hunt(),
+                                           guild_data=bare_gd)))
+    return out
+
+
+async def test_every_welcome_fits_discords_embed_limits():
+    for label, embeds in await every_message():
+        _assert_message_fits(label, embeds)
+
+
+async def test_ten_extra_sheets_keep_whole_lines_and_count_the_rest():
+    embeds = await _sent("send_initial_puzzle_channel_messages",
+                         puzzle=_ten_short_extra_sheets(_puzzle()), hunt=_hunt(),
+                         guild_data=_guild_data())
+    value = next(f.value for e in embeds for f in e.fields if f.name == "Extra sheets") or ""
+    lines = value.splitlines()
+    assert lines[0].startswith("1. [S0](")
+    kept = [ln for ln in lines if ln[:1].isdigit()]
+    assert all(ln.endswith(")") for ln in kept)   # no link cut in half
+    assert lines[-1] == f"…and {10 - len(kept)} more — use `!list_sheets`"
+    assert 0 < len(kept) < 10
+
+
+async def test_a_long_solution_is_cut_with_an_ellipsis():
+    embeds = await _sent("send_initial_puzzle_channel_messages",
+                         puzzle=_sixty_answers(_puzzle()), hunt=_hunt(), guild_data=_guild_data())
+    value = _field(embeds[0], "Solution")
+    assert len(value) == 1024 and value.endswith("…")
+    assert value.startswith("ANSWER NUMBER 000XX/ANSWER NUMBER 001XX/")
+
+
+async def test_an_empty_links_or_hunt_field_is_left_out():
+    hunt = (await _sent("send_initial_hunt_channel_messages", hunt=_bare_hunt(),
+                        guild_data=SimpleNamespace(website_url="")))[0]
+    assert "Hunt" not in [f.name for f in hunt.fields]
+    puzzle = (await _sent("send_initial_puzzle_channel_messages", puzzle=_bare_puzzle(),
+                          hunt=_bare_hunt(), guild_data=SimpleNamespace(website_url="")))[0]
+    assert "Links" not in [f.name for f in puzzle.fields]
 
 
 async def test_a_title_longer_than_discord_allows_is_cut_to_256():

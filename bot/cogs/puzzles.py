@@ -21,7 +21,9 @@ from bot.utils.chunking import (
     FIELD_NAME_LIMIT,
     MAX_FIELDS,
     build_note_embeds,
+    cap_lines_for_field,
     split_lines_for_embed,
+    truncate_field,
 )
 from bot.utils.components import (
     build_plain_messages, build_sectioned_views, send_plain, send_views,
@@ -4161,12 +4163,21 @@ class Puzzles(commands.Cog):
         it, or the channel has >50 pins so [-1] isn't the oldest), that raised
         IndexError/Forbidden after the DB mutation had already committed. Find our
         pin by author instead, and re-send + re-pin rather than crash if it's gone.
+
+        Any other Discord error (P1: a 400 for an over-long field, or a 5xx) is
+        logged and None returned: the caller's change is already saved, so a
+        stale pin must not kill the command. Nothing is re-sent then -- the
+        same embed would be rejected again, and after a failed pins read our
+        pin may well exist.
         """
         try:
             pins = await channel.pins()
         except discord.Forbidden:
             logger.exception("_refresh_pinned_info: cannot fetch pins in channel %s", channel.id)
             pins = []
+        except discord.HTTPException:
+            logger.exception("_refresh_pinned_info: fetching pins failed in channel %s", channel.id)
+            return None
         bot_pin = next((m for m in reversed(pins) if m.author.id == self.bot.user.id), None)
         if bot_pin is not None:
             try:
@@ -4175,6 +4186,11 @@ class Puzzles(commands.Cog):
                 logger.exception(
                     "_refresh_pinned_info: cannot edit pin %s in channel %s", bot_pin.id, channel.id
                 )
+            except discord.HTTPException:
+                logger.exception(
+                    "_refresh_pinned_info: Discord rejected the edit of pin %s in channel %s",
+                    bot_pin.id, channel.id)
+                return None
         try:
             if embeds is not None:
                 message = await channel.send(embeds=embeds)
@@ -4183,7 +4199,7 @@ class Puzzles(commands.Cog):
                 message = await channel.send(embed=embed)
             await message.pin()
             return message
-        except discord.Forbidden:
+        except discord.HTTPException:  # Forbidden included
             logger.exception("_refresh_pinned_info: cannot send/pin replacement in channel %s", channel.id)
             return None
 
@@ -4270,7 +4286,11 @@ class Puzzles(commands.Cog):
             lines.append(f"Login: {hunt.username}")
         elif hunt.password:
             lines.append(f"Password: {hunt.password}")
-        embed.add_field(name="Hunt", value="\n".join(lines), inline=False)
+        # Discord rejects an empty field (no times, links or login) and one
+        # over 1024 characters; either fails the whole pin.
+        lines = [line for line in lines if line]
+        if lines:
+            embed.add_field(name="Hunt", value=truncate_field("\n".join(lines)), inline=False)
 
         # The dashboard's group-type order; !r still works but isn't advertised.
         embed.add_field(
@@ -4311,7 +4331,10 @@ class Puzzles(commands.Cog):
         if _voice_id(puzzle):
             # <#id> renders as a clickable link to the voice channel.
             links.append(f"🔊 <#{puzzle.voice_channel_id}>")
-        embed.add_field(name="Links", value=" · ".join(links), inline=False)
+        # No links at all is an empty field, which Discord rejects (and with it
+        # the whole pin), so the field is left out.
+        if links:
+            embed.add_field(name="Links", value=truncate_field(" · ".join(links)), inline=False)
 
     # Solve/answer lines shared verbatim by the meta and puzzle pins (the meta
     # pin adds !feeders). Single source so the two pins can't drift.
@@ -4368,9 +4391,12 @@ class Puzzles(commands.Cog):
         embed_list = [embed]
         if len(puzzle.additional_sheets) > 0:
             sheets_embed = discord.Embed()
+            # Each line is a long sheet URL: ten short names already pass the
+            # 1024-character field limit, so the rest are counted.
             sheets_embed.add_field(
                 name="Extra sheets",
-                value=self.create_additional_sheet_list(ctx, puzzle, hunt),
+                value=cap_lines_for_field(self.create_additional_sheet_list(ctx, puzzle, hunt),
+                                          "use `!list_sheets`"),
                 inline=False,
             )
             embed_list.append(sheets_embed)
@@ -4488,7 +4514,8 @@ class Puzzles(commands.Cog):
                 ("Priority", format_priority(puzzle.priority)),
             ):
                 if value:
-                    embed.add_field(name=name, value=value, inline=True)
+                    # A many-answer Solution passes the 1024-character field limit.
+                    embed.add_field(name=name, value=truncate_field(value), inline=True)
         except Exception:
             logger.exception("Failed to add puzzle status fields to embed")
 
