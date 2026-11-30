@@ -38,7 +38,9 @@ def _check(log, column, ids, update):
     selects = [s for s, _ in log if s.startswith("SELECT")]
     inserts = [(s, p) for s, p in log if s.startswith("INSERT")]
     assert all("SELECT" not in s for s, _ in inserts), "INSERT ... SELECT locks puzzles rows"
-    assert len(selects) == 1 and f"WHERE {column} = %s" in selects[0]
+    # Qualified: the SELECT joins hunts (for the activity metric's hunt label),
+    # and hunts has a google_sheet_id column too.
+    assert len(selects) == 1 and f"WHERE puzzles.{column} = %s" in selects[0]
     assert [p[0] for _, p in inserts] == ids
     assert all(p[1] == datetime.datetime(2026, 11, 1, 12, 5) for _, p in inserts)
     assert all(update in s for s, _ in inserts)

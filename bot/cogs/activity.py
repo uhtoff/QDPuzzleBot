@@ -96,7 +96,8 @@ class ChannelActivity(commands.Cog):
             try:
                 # Two independent writes: one failing must not lose the other.
                 # Activity tracking must never break the bot.
-                # Guild only: the puzzle's hunt is not known without a query.
+                # Guild only here; the activity count takes the hunt from the
+                # matched puzzle row (PuzzleActivityDb._bump).
                 with usage.usage_context(guild=record["guild_id"]):
                     try:
                         await asyncio.to_thread(ChannelActivityDb.record, **record)

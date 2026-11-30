@@ -47,3 +47,27 @@ def test_last_message_failure_does_not_block_slot():
     last_db.record.side_effect = RuntimeError("db gone")
     asyncio.run(_drain([_record(1), _record(2)], last_db, slot_db))
     assert [c.args[0] for c in slot_db.add_chat.call_args_list] == [1, 2]
+
+
+def test_drain_counts_each_message_under_its_own_guild_and_puzzles_hunt():
+    """Two queued messages from different guilds: each count carries its own
+    record's guild (per-item labels, nothing stuck from the first) and the
+    hunt of the puzzle whose channel it was posted in."""
+    from bot.core import metrics
+    from bot.store.mysqldb import MySQLPuzzleActivityDb
+    from tests.test_metrics_attribution import _FakeMyDb
+
+    def sample(guild, hunt):
+        return metrics.ACTIVITY_EVENTS.labels(guild=guild, hunt=hunt, kind="chat")._value.get()
+
+    slot_db = MySQLPuzzleActivityDb(mydb=_FakeMyDb({
+        11: [{"id": 1, "hunt_id": 1, "hunt_uid": "dA"}],
+        22: [{"id": 2, "hunt_id": 2, "hunt_uid": "dB"}],
+    }))
+    a, b = sample("701", "dA"), sample("702", "dB")
+    crossed = sample("701", "dB") + sample("702", "dA")
+    records = [dict(_record(11), guild_id=701), dict(_record(22), guild_id=702)]
+    asyncio.run(_drain(records, MagicMock(), slot_db))
+    assert sample("701", "dA") == a + 1
+    assert sample("702", "dB") == b + 1
+    assert sample("701", "dB") + sample("702", "dA") == crossed

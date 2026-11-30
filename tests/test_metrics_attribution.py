@@ -108,23 +108,55 @@ def test_loop_without_labels_after_labelled_command_is_unlabelled():
     assert asyncio.run(main()) == ("none", "none")
 
 
-def _db():
-    db = PuzzleActivityDb.__new__(PuzzleActivityDb)
-    db._bump = MagicMock()
-    return db
+class _FakeMyDb:
+    """dict_cursor() whose SELECT returns ``rows_by_value[param]`` (puzzle rows
+    with their hunt); INSERTs are accepted and ignored."""
+
+    def __init__(self, rows_by_value):
+        self.rows_by_value = rows_by_value
+
+    def dict_cursor(self):
+        db = self
+        cur = MagicMock()
+        cur.rows = []
+
+        def execute(sql, params=()):
+            cur.rows = db.rows_by_value.get(params[0], []) if sql.startswith("SELECT") else []
+
+        cur.execute.side_effect = execute
+        cur.fetchall.side_effect = lambda: cur.rows
+        return cur
 
 
-def test_add_chat_counts_activity_event():
-    before = _sample("chat", "g77", "hh")
-    with usage.usage_context(guild="g77", hunt="hh"):
-        _db().add_chat(1, datetime.datetime(2026, 1, 1))
-    assert _sample("chat", "g77", "hh") == before + 1
+def _db(rows_by_value):
+    return PuzzleActivityDb(mydb=_FakeMyDb(rows_by_value))
 
 
-def test_mark_sheet_edited_counts_only_past_empty_guard():
+def test_add_chat_counts_one_event_per_puzzle_with_that_puzzles_hunt():
+    rows = {1: [{"id": 5, "hunt_id": 3, "hunt_uid": "hh"},
+                {"id": 6, "hunt_id": 4, "hunt_uid": ""}]}
+    hh, other = _sample("chat", "g77", "hh"), _sample("chat", "g77", "id:4")
+    stray = _sample("chat", "g77", "ctx-hunt")
+    with usage.usage_context(guild="g77", hunt="ctx-hunt"):
+        _db(rows).add_chat(1, datetime.datetime(2026, 1, 1))
+    assert _sample("chat", "g77", "hh") == hh + 1
+    assert _sample("chat", "g77", "id:4") == other + 1
+    assert _sample("chat", "g77", "ctx-hunt") == stray
+
+
+def test_message_in_a_non_puzzle_channel_counts_nothing():
+    before = _sample("chat", "g79", "none")
+    with usage.usage_context(guild="g79"):
+        _db({}).add_chat(999, datetime.datetime(2026, 1, 1))
+    assert _sample("chat", "g79", "none") == before
+
+
+def test_mark_sheet_edited_counts_only_a_sheet_a_puzzle_owns():
+    rows = {"SHEET": [{"id": 7, "hunt_id": 3, "hunt_uid": "hh"}]}
     before = _sample("sheet_edit", "g78", "hh")
     with usage.usage_context(guild="g78", hunt="hh"):
-        _db().mark_sheet_edited("", datetime.datetime(2026, 1, 1))
+        _db(rows).mark_sheet_edited("", datetime.datetime(2026, 1, 1))
+        _db(rows).mark_sheet_edited("NOT-A-PUZZLE", datetime.datetime(2026, 1, 1))
         assert _sample("sheet_edit", "g78", "hh") == before
-        _db().mark_sheet_edited("SHEET", datetime.datetime(2026, 1, 1))
+        _db(rows).mark_sheet_edited("SHEET", datetime.datetime(2026, 1, 1))
     assert _sample("sheet_edit", "g78", "hh") == before + 1
