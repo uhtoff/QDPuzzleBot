@@ -16,9 +16,10 @@ They mirror the Chrome Store disclosure in `listing.md` ("Data use disclosure"):
   The browser sends the cookies to the dashboard; the extension cannot read them and stores
   no credentials.
 - **websiteContent** - the Google Sheets spreadsheet id and sheet (gid) of open Sheets tabs are
-  sent to the user's dashboard to find the matching puzzle. When the user links a page to a puzzle
-  (toolbar button, right-click item or shortcut), that page's address and title are also sent to
-  the dashboard, only on that action.
+  sent to the user's dashboard to find the matching puzzle.
+- **browsingActivity** - when the user presses the toolbar button, uses the right-click item or
+  the shortcut on a page (to link it to a puzzle), that page's address and title are sent to the
+  dashboard, only on that action. No other browsing is recorded or sent.
 - **personalCommunications** - the extension shows Discord messages received from the dashboard
   and sends messages the user types to it.
 

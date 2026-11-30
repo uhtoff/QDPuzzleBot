@@ -10,7 +10,7 @@ const GECKO = {
   update_url: "https://quarantinedecrypters.com/extension/firefox-updates.json",
   // Mirrors the Chrome Store disclosure in store/listing.md ("Data use disclosure").
   data_collection_permissions: {
-    required: ["authenticationInfo", "websiteContent", "personalCommunications"],
+    required: ["authenticationInfo", "websiteContent", "browsingActivity", "personalCommunications"],
   },
 };
 

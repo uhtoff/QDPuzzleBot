@@ -36,7 +36,7 @@ describe("firefoxManifest", () => {
         // Self-distributed (unlisted) add-ons only update through a hosted manifest.
         update_url: "https://quarantinedecrypters.com/extension/firefox-updates.json",
         data_collection_permissions: {
-          required: ["authenticationInfo", "websiteContent", "personalCommunications"],
+          required: ["authenticationInfo", "websiteContent", "browsingActivity", "personalCommunications"],
         },
       },
     });
