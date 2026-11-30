@@ -1857,6 +1857,11 @@ class PuzzleService:
         tag_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
         already_grouped = tag_group is not None
 
+        if tag_group is None and new_type == "Group":
+            # Promoting an ungrouped puzzle "into a Group" would make a Group
+            # with a target, which the model forbids (G4: a second
+            # !convert_to_group after the first demoted the target).
+            raise RuntimeError("not_a_metapuzzle")
         if tag_group is None:
             # Bare puzzle — promote in-place (no Discord channel creation)
             tag_group = TagGroupData(

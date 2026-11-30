@@ -257,7 +257,10 @@ def _convert_to_group_in_target_channel(puzzle_survives):
     cog.service.convert_to_type = AsyncMock(return_value=(torn_down, "flipped 2"))
     ctx = _ctx()
     pdb = MagicMock()
-    pdb.get_by_attr.side_effect = lambda **kw: meta if puzzle_survives else None
+    # The row goes only when the convert deletes it: the under-lock re-read
+    # before the convert still finds it (G4 refuses a puzzle already gone).
+    pdb.get_by_attr.side_effect = lambda **kw: (
+        meta if puzzle_survives or not cog.service.convert_to_type.await_count else None)
     pdb.get_all_from_tag_group.return_value = []
     rdb = MagicMock(); rdb.get_by_attr.return_value = None
 

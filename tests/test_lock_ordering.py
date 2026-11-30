@@ -311,7 +311,10 @@ async def test_bang_convert_holds_target_and_members():
     pdb.get_all_from_tag_group.return_value = [MagicMock(id=5250), MagicMock(id=5248)]
     rdb = MagicMock(); rdb.get_by_attr.return_value = tag_group
 
-    with patch("bot.store.PuzzleJsonDb", pdb), patch("bot.store.TagGroupJsonDb", rdb):
+    # bot.cogs.puzzles too: the under-lock re-read of the puzzle (G4 refuses a
+    # row that is gone, so it must find this one).
+    with patch("bot.store.PuzzleJsonDb", pdb), patch("bot.store.TagGroupJsonDb", rdb), \
+         patch("bot.cogs.puzzles.PuzzleJsonDb", pdb):
         await asyncio.wait_for(
             Puzzles.convert_to_capstone.callback(cog, make_ctx()), timeout=5)
 

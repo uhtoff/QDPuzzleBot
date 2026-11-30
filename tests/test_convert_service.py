@@ -192,8 +192,12 @@ class TestConvertToType:
 
     @pytest.mark.asyncio
     async def test_group_type_bulk_re_edge_none(self, cog):
-        puz = make_puzzle(id=7)
-        await _run_convert(cog, puz, "Group")
+        # A target's group retyped to Group (G4: an UNGROUPED puzzle can no
+        # longer be promoted into a Group, so this drives the grouped path).
+        puz = make_puzzle(id=7, is_target=True)
+        cog.service._teardown_group_target = AsyncMock(return_value=True)
+        await _run_convert(cog, puz, "Group",
+                           existing_group=make_round(id=3, target_puzzle_id=7))
         cog.service.bulk_re_edge.assert_called_once()
         assert _new_edge_passed(cog.service.bulk_re_edge) == "none"
 

@@ -3018,21 +3018,17 @@ class Puzzles(commands.Cog):
                 return
             await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
             return
-        if error_if_not_meta is None:
-            is_wrong_state = False
-        else:
-            is_wrong_state = puzzle.is_target if not error_if_not_meta else not puzzle.is_target
-        if is_wrong_state:
-            await ctx.channel.send(f":x: {wrong_state_msg}")
-            return
 
         # Target + every member, in ONE sorted acquisition (H5) — the same set the
         # web convert routes and the delete/archive edges take. These commands
         # deliberately carry no with_puzzle_mutex (the lock covers the whole group,
         # not just the puzzle in context), so this is their only acquisition; the
-        # puzzle is re-read under it rather than trusting the pre-lock snapshot.
+        # puzzle is re-read under it, and its state checked there (G4), rather
+        # than trusting the pre-lock snapshot.
         try:
-            tag_group, summary = await self._convert_to_type_locked(ctx, puzzle, new_type)
+            tag_group, summary = await self._convert_to_type_locked(
+                ctx, puzzle, new_type, error_if_not_meta=error_if_not_meta,
+                wrong_state_msg=wrong_state_msg)
         except RuntimeError as e:
             if isinstance(e, SheetRefreshError):
                 # The flip committed (answers may have been placed); only a sheet is stale.
@@ -3054,17 +3050,29 @@ class Puzzles(commands.Cog):
         await self.info(ctx, update=True)
         await ctx.send(success_msg(tag_group, summary))
 
-    async def _convert_to_type_locked(self, ctx, puzzle, new_type, *, require_target=None):
+    async def _convert_to_type_locked(self, ctx, puzzle, new_type, *, require_target=None,
+                                      error_if_not_meta=None, wrong_state_msg=""):
         """The locked core of the puzzle-keyed converts: the target + every
         member in ONE sorted acquisition (H5), the puzzle re-read under it, then
         service.convert_to_type. Returns ``(tag_group, summary)``.
+
+        A puzzle whose row is gone once the lock is taken (a convert that ran
+        first deleted it) is refused with RuntimeError, never converted from
+        the stale copy (G4). ``error_if_not_meta`` (True = targets only, False =
+        non-targets only, None = any) is checked on the RE-READ puzzle and
+        refuses with RuntimeError(wrong_state_msg), as the web twin
+        _convert_to_type_handler does.
 
         ``require_target=<tag_group id>`` (!make_target's retype) refuses with
         RuntimeError("target_changed") when, under the locks, the puzzle is no
         longer THAT group's target: convert_to_type would otherwise promote it
         into a NEW group of its own, or retype a different group."""
         async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
-            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id) or puzzle
+            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id)
+            if puzzle is None:
+                raise RuntimeError("This puzzle no longer exists.")
+            if error_if_not_meta is not None and puzzle.is_target != error_if_not_meta:
+                raise RuntimeError(wrong_state_msg)
             if require_target is not None:
                 owner = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
                 if owner is None or owner.id != require_target:
