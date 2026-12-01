@@ -83,9 +83,10 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
             sheet&apos;s id to this dashboard to find the matching puzzle.
           </List.Item>
           <List.Item>
-            It also reads the address and title of the page you are on, but only when you press
-            its toolbar button, use its shortcut (Alt+Shift+L) or choose &ldquo;Link this
-            page&rdquo; from the right-click menu, and only until that tab navigates.
+            It also reads the address and title of the page you are on, or the address of the
+            link you right-click, but only when you press its toolbar button, use its shortcut
+            (Alt+Shift+L) or choose &ldquo;This is the page for&hellip;&rdquo; from the
+            right-click menu, and only until that tab navigates.
           </List.Item>
           <List.Item>
             When the &ldquo;This is the page for&hellip;&rdquo; picker opens, it sends that address
