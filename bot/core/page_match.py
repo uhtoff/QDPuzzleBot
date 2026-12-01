@@ -21,6 +21,8 @@ SHARED_HOSTS: frozenset[str] = frozenset({
 
 def host_of(url: str) -> str:
     """Host of *url* (lowercase, no ``www.``); ``""`` if blank or unparseable."""
+    # Keeps a non-default port and an IDN host as typed, where the extension's siteOf drops the port and
+    # sees punycode: such a site never matches on both sides, which fails harmlessly (no key match).
     return comparable_url(url).partition("/")[0]
 
 

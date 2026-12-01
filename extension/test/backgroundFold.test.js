@@ -192,6 +192,9 @@ let keyGate = null;
 let keyStatus = null; // when set, /api/page-keys answers this status with an error body
 // Set to a fn(release, spreadsheet) to hold a by-sheet answer for one of P1SS/P2SS/P3SS.
 let sheetGate = null;
+// When true, /api/extension/ws-ticket hands out a ticket so the background opens its socket
+// (the test stubs a WebSocket global to catch it).
+let wsTicket = false;
 const solvedIds = new Set();
 const BY_SHEET = { P1SS: 1, P2SS: 2, P3SS: 3 };
 const TABLE = {
@@ -237,6 +240,7 @@ function fakeFetch() {
       }
       return answer;
     }
+    if (u.pathname === "/api/extension/ws-ticket" && wsTicket) return json(200, { ticket: "t" });
     if (u.pathname === "/api/puzzles/by-sheet" && BY_SHEET[u.searchParams.get("spreadsheet")]) {
       const id = BY_SHEET[u.searchParams.get("spreadsheet")];
       const answer = json(200, { puzzle: { id, name: "P" + id, solved: solvedIds.has(id), channel_id: String(20 + id), hunt_uid: "h1" }, bridge_enabled: true });
@@ -279,6 +283,7 @@ beforeEach(async () => {
   keyGate = null;
   keyStatus = null;
   sheetGate = null;
+  wsTicket = false;
   solvedIds.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -669,6 +674,38 @@ describe("background: chat on a granted hunt site", () => {
     expect(snap.pageMatch).toBeNull();
   });
 
+  it("a newly loaded key table refreshes the tab each open panel shows, without a tab switch", async () => {
+    const sockets = [];
+    vi.stubGlobal("WebSocket", class { constructor(url) { this.url = url; this.readyState = 0; sockets.push(this); } close() {} });
+    wsTicket = true;
+    const { sent } = await openOn(PB("RMPLV"));
+    expect(lastPuzzle(sent).puzzle.id).toBe(1);
+    expect(sockets.length).toBeGreaterThan(0);
+    const moved = structuredClone(TABLE);
+    moved.hunts[0].puzzles[0].keys = [];
+    moved.hunts[0].puzzles[1].keys = ["rmplv"];
+    keyTableBody = moved;
+    const before = keyFetches;
+    // (Re)connected: the background reloads the key table. Every socket: a background module left
+    // over from an earlier test may have opened one too (its panels are gone, so it delivers nothing).
+    for (const ws of sockets) { ws.readyState = 1; ws.onopen(); }
+    await settle();
+    expect(keyFetches).toBeGreaterThan(before);
+    expect(lastPuzzle(sent).puzzle.id).toBe(2);
+    expect(lastPuzzle(sent).pageMatch.source).toBe("key");
+  });
+
+  it("an unchanged key table does not redo the panel's tab", async () => {
+    const sockets = [];
+    vi.stubGlobal("WebSocket", class { constructor(url) { this.url = url; this.readyState = 0; sockets.push(this); } close() {} });
+    wsTicket = true;
+    const { sent } = await openOn(PB("RMPLV"));
+    const before = sent.filter((m) => m.type === "puzzle").length;
+    for (const ws of sockets) { ws.readyState = 1; ws.onopen(); }
+    await settle();
+    expect(sent.filter((m) => m.type === "puzzle").length).toBe(before);
+  });
+
   it("an older dashboard (404) means no key matching and no error", async () => {
     const { sent } = await openOn(PB("RMPLV"), { table: null });
     const snap = lastPuzzle(sent);
@@ -901,6 +938,22 @@ describe("background: Close solved on granted sites", () => {
     const tab = await openPageFor("P1SS", PB("RMPLV"));
     await closeSolvedClick();
     expect(fake.tabs.has(tab)).toBe(false);
+  });
+
+  it("a page whose key names a solved puzzle stays open when Show its chat here names an unsolved one", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(1);
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await open(PB("RMPLV"));
+    await settle();
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage() {} };
+    fake.chrome.runtime.onConnect.fire(port);
+    port.onMessage.fire({ type: "showHere", windowId: 1, tabId: tab, url: PB("RMPLV"), target: { huntUid: "h1", puzzleId: 2, sheetUrl: sheet("P2SS", 0) } });
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(tab)).toBe(true);
+    expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
   });
 
   it("an ungranted site keeps today's rule", async () => {

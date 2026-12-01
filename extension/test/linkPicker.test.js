@@ -127,6 +127,11 @@ describe("pickerActions", () => {
     expect(pickerActions({})).toEqual(["make_page"]);
     expect(pickerActions(null)).toEqual(["make_page"]);
   });
+  it("a right-clicked link only offers Make this its page, even on a granted site", () => {
+    // "Show its chat here" would override the tab's own page (req.url), not the link.
+    expect(pickerActions({ granted: true, url: "https://h.ex/index", linkUrl: "https://h.ex/p1" })).toEqual(["make_page"]);
+    expect(pickerActions({ granted: true, url: "https://h.ex/p1", linkUrl: null })).toEqual(["show_here", "make_page"]);
+  });
 });
 
 describe("shouldLogFeedback", () => {
@@ -137,6 +142,15 @@ describe("shouldLogFeedback", () => {
     expect(shouldLogFeedback({ granted: true, kind: "picker", matched: { kind: "puzzle" } })).toBe(false);
     expect(shouldLogFeedback({ granted: false, kind: "correct", matched: { kind: "none" } })).toBe(false);
     expect(shouldLogFeedback(null)).toBe(false);
+  });
+  it("logs a granted press on a key-matched page only when a different puzzle is chosen", () => {
+    const press = { granted: true, kind: "picker", matched: { kind: "puzzle", puzzle_id: 1, key: "rmplv" } };
+    expect(shouldLogFeedback(press, 1)).toBe(false);
+    expect(shouldLogFeedback(press, 2)).toBe(true);
+    const group = { granted: true, kind: "picker", matched: { kind: "group", puzzle_id: 3, group_id: 10, key: "younglink" } };
+    expect(shouldLogFeedback(group, 3)).toBe(false);
+    expect(shouldLogFeedback(group, 1)).toBe(true);
+    expect(shouldLogFeedback({ ...press, granted: false }, 2)).toBe(false);
   });
 });
 

@@ -1024,6 +1024,10 @@ chrome.tabs.onReplaced.addListener(async (addedTabId, removedTabId) => {
   await ready;
   const movedPage = pageTabs.replace(removedTabId, addedTabId);
   const movedOverrides = overrides.replace(removedTabId, addedTabId);
+  if (pressedPages.has(removedTabId)) {
+    pressedPages.set(addedTabId, pressedPages.get(removedTabId));
+    pressedPages.delete(removedTabId);
+  }
   if (movedPage || movedOverrides) persist();
 });
 
@@ -1099,7 +1103,12 @@ async function onSiteAccessChanged(added) {
   } catch {
     grantedOrigins = [];
   }
-  if (added) await loadKeyTable();
+  if (added) await loadKeyTable({ refreshPanels: false }); // redone just below, whatever the table
+  await refreshPanelTabs();
+}
+
+// Redo the active tab of each window that has a panel open.
+async function refreshPanelTabs() {
   const windows = new Set([...ports.values()].filter((w) => typeof w === "number"));
   for (const windowId of windows) {
     const [tab] = await chrome.tabs.query({ active: true, windowId }).catch(() => []);
@@ -1358,7 +1367,10 @@ async function closeSolved() {
   // Refetch the key table first (one request): a stale table never decides. When the refetch
   // fails or is superseded, no key decides anything: a remembered page on a granted site closes
   // only on the URL it was opened with, and no page the extension never opened closes.
-  const fresh = await loadKeyTable();
+  // Its own refetch redoes no panel mid-flow (no lookups racing the closing); a changed table
+  // redoes them once the closing is done.
+  const versionBefore = keyTableVersion;
+  const fresh = await loadKeyTable({ refreshPanels: false });
   const table = fresh ? keyTable : { hunts: [] };
   const judgeTable = fresh
     ? keyTable
@@ -1449,6 +1461,7 @@ async function closeSolved() {
       if (canClose(itemFor(tabId), tab, isBoardUrl, judge)) chrome.tabs.remove(tabId).catch(() => {});
     }
   }
+  if (keyTableVersion !== versionBefore) await refreshPanelTabs();
 }
 
 async function handleDashboardAction(msg, sender) {
@@ -1509,15 +1522,18 @@ function setSocket(up) {
     // (Re)connected: anything said while the link was down is missing from the lists.
     if (up) {
       ready.then(refetchWanted);
-      ready.then(loadKeyTable);
+      ready.then(() => loadKeyTable());
     }
   }
 }
 
 // Fetch the key table when the dashboard origin is granted. True only when this call stored a
 // table derived from a response (a hunts array, or a 404/405 from an older dashboard).
+// A stored table that differs from the one before redoes the tab each open panel shows (a page
+// may now match another puzzle), unless `refreshPanels` is false: the caller redoes them itself.
 let keyGen = 0;
-async function loadKeyTable() {
+let keyTableVersion = 0; // bumped whenever a load stores a table that differs from the one before
+async function loadKeyTable({ refreshPanels = true } = {}) {
   const gen = ++keyGen; // a later load, or a reset, supersedes this one
   const origin = await getOrigin();
   const granted = await chrome.permissions.contains({ origins: [origin + "/*"] }).catch(() => false);
@@ -1526,8 +1542,13 @@ async function loadKeyTable() {
   if (gen !== keyGen || (await getOrigin()) !== origin) return false; // superseded or switched while we awaited
   const next = keyTableUpdate(res, null);
   if (!next) return false;
+  const changed = JSON.stringify(keyTable) !== JSON.stringify({ origin, hunts: next.hunts });
   keyTable = { origin, hunts: next.hunts };
   chrome.storage.session.set({ pageKeyTable: keyTable }).catch(() => {});
+  if (changed) {
+    keyTableVersion++;
+    if (refreshPanels) await refreshPanelTabs();
+  }
   return true;
 }
 const keyRefresher = createKeyRefresher({
@@ -1665,6 +1686,7 @@ async function resetDashboardState() {
   pageTabs = createPageTabs(); // the old server's puzzles
   overrides = createPageOverrides();
   pageMatches.clear();
+  pressedPages.clear(); // pressed under the old origin's table
   await saveMarkersNow(); // the old origin's read markers, before switching
   markersVersion++;
   huntCache.clear();

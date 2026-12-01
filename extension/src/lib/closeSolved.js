@@ -29,8 +29,8 @@ export function planWindowClose(windowTabs, candidates, windowId) {
 // A sheet tab must still show its spreadsheet. A hunt page the extension opened
 // is closed wherever it has navigated since, but not mid-load. A readable URL that is
 // a sheet or a dashboard board is kept; any other (a hunt page) is closed.
-// `judge(tab)` is null off a granted hunt site, else `{puzzleId}` for what the page is now
-// (null: a group, ambiguous or unmatched page). On a granted site a remembered page
+// `judge(tab)` is null off a granted hunt site, else `{puzzleId, override}` for what the page is now
+// (null: a group, ambiguous or unmatched page; `override`: chosen by "Show its chat here"). On a granted site a remembered page
 // (`puzzleId`, `openedUrl`) closes only while it is still its opened URL or its own puzzle's
 // page, and a `keyed` tab (a page the extension never opened) only while it still matches.
 export function canClose(item, tab, isBoardUrl = () => false, judge = () => null) {
@@ -38,6 +38,8 @@ export function canClose(item, tab, isBoardUrl = () => false, judge = () => null
     if (!tab || tab.status === "loading" || tab.pendingUrl) return false;
     const g = tab.url ? judge(tab) : null;
     if (g) {
+      // "Show its chat here" named another puzzle on this page: the solver says it is not this one.
+      if (g.override && g.puzzleId !== item.puzzleId) return false;
       const onOpened = !!item.openedUrl && normalisePageUrl(tab.url) === normalisePageUrl(item.openedUrl);
       return onOpened || g.puzzleId === item.puzzleId;
     }

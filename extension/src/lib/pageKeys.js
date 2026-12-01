@@ -27,6 +27,8 @@ export function urlTokens(url) {
     .split(/[^a-z0-9]+/).filter(Boolean);
 }
 
+// Hostname only: a non-default port or an IDN host may not compare equal to the server's host_of,
+// so such a page simply never matches (fails harmlessly, as an ungranted site).
 export function siteOf(url) {
   const u = parse(url);
   if (!u || u.protocol !== "https:") return "";
@@ -115,7 +117,12 @@ export function huntSiteRows(table, origins) {
       bySite.get(site).push(huntLabel(h));
     }
   }
-  return [...bySite.keys()].sort().map((site) => ({ site, hunts: bySite.get(site), granted: isSiteGranted(site, origins) }));
+  // `viaWildcard`: allowed only by a broad grant (https://*/* and the like), which removing the site's
+  // own pattern cannot take back, so Options offers no Remove for it.
+  return [...bySite.keys()].sort().map((site) => {
+    const granted = isSiteGranted(site, origins);
+    return { site, hunts: bySite.get(site), granted, viaWildcard: granted && !(origins || []).includes(siteOrigin(site)) };
+  });
 }
 
 // The key table after a /api/page-keys answer. Pure: `res` is the api helper's result. An older
@@ -168,9 +175,9 @@ export function pressContext(table, url, origins, dismissed) {
 
 // What a tab's page is for Close solved: null off a granted hunt site (1.4.1's rule applies),
 // else the puzzle it shows, by the tab's override for this page, then its key match. A group,
-// ambiguous or unmatched page names no puzzle.
+// ambiguous or unmatched page names no puzzle. `override` says the solver chose it by hand.
 export function judgeTab(tab, { table, origins, override }) {
   if (grantedHuntSite(table, tab.url, origins) === null) return null;
   const m = matchPage(table, tab.url);
-  return { puzzleId: override?.puzzleId ?? (m.kind === "puzzle" ? m.puzzle.id : null) };
+  return { puzzleId: override?.puzzleId ?? (m.kind === "puzzle" ? m.puzzle.id : null), override: !!override };
 }

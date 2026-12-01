@@ -96,4 +96,14 @@ describe("canClose", () => {
     expect(canClose(item, { ...done, url: "https://dash.example/hunts/x" }, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
     expect(canClose(item, null, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
   });
+
+  it("a remembered page on its opened URL stays when Show its chat here names another puzzle there", () => {
+    const item = { kind: "page", tabId: 5, spreadsheetId: "A", puzzleId: 1, openedUrl: "https://h.ex/p1" };
+    const done = { id: 5, status: "complete", url: "https://h.ex/p1" };
+    const by = (g) => () => g;
+    expect(canClose(item, done, () => false, by({ puzzleId: 2, override: true }))).toBe(false);
+    expect(canClose(item, done, () => false, by({ puzzleId: 1, override: true }))).toBe(true);
+    expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 1, override: true }))).toBe(true);
+    expect(canClose(item, done, () => false, by({ puzzleId: 2, override: false }))).toBe(true);
+  });
 });

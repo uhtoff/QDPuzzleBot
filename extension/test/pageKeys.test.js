@@ -126,9 +126,18 @@ describe("huntSiteRows", () => {
       { uid: "b", name: "B", team: null, sites: ["puzzleboat.com"] },
     ] };
     expect(huntSiteRows(t, ["https://*.zed.ex/*"])).toEqual([
-      { site: "puzzleboat.com", hunts: ["A — X", "B"], granted: false },
-      { site: "zed.ex", hunts: ["A — X"], granted: true },
+      { site: "puzzleboat.com", hunts: ["A — X", "B"], granted: false, viaWildcard: false },
+      { site: "zed.ex", hunts: ["A — X"], granted: true, viaWildcard: false },
     ]);
+  });
+  it("marks a site granted only through a wildcard, which a per-site Remove cannot take back", () => {
+    const t = { hunts: [{ uid: "a", name: "A", team: null, sites: ["puzzleboat.com", "zed.ex"] }] };
+    for (const wild of ["https://*/*", "*://*/*", "<all_urls>"]) {
+      expect(huntSiteRows(t, [wild, "https://*.zed.ex/*"])).toEqual([
+        { site: "puzzleboat.com", hunts: ["A"], granted: true, viaWildcard: true },
+        { site: "zed.ex", hunts: ["A"], granted: true, viaWildcard: false },
+      ]);
+    }
   });
 });
 
@@ -264,15 +273,15 @@ describe("judgeTab", () => {
     expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: [], override: null })).toBeNull();
   });
   it("names the key-matched puzzle", () => {
-    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: null })).toEqual({ puzzleId: 1 });
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: null })).toEqual({ puzzleId: 1, override: false });
   });
   it("names no puzzle for a group, ambiguous or unmatched page", () => {
     const oot = ["https://*.oot.ex/*"];
-    expect(judgeTab(t("https://oot.ex/oot/younglink/hint.pdf"), { table, origins: oot, override: null })).toEqual({ puzzleId: null });
-    expect(judgeTab(t("https://puzzleboat.com/rmplv/qwert"), { table, origins: SITE, override: null })).toEqual({ puzzleId: null });
-    expect(judgeTab(t("https://puzzleboat.com/zzzzz"), { table, origins: SITE })).toEqual({ puzzleId: null });
+    expect(judgeTab(t("https://oot.ex/oot/younglink/hint.pdf"), { table, origins: oot, override: null })).toEqual({ puzzleId: null, override: false });
+    expect(judgeTab(t("https://puzzleboat.com/rmplv/qwert"), { table, origins: SITE, override: null })).toEqual({ puzzleId: null, override: false });
+    expect(judgeTab(t("https://puzzleboat.com/zzzzz"), { table, origins: SITE })).toEqual({ puzzleId: null, override: false });
   });
   it("an override wins over the key", () => {
-    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", puzzleId: 2 } })).toEqual({ puzzleId: 2 });
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", puzzleId: 2 } })).toEqual({ puzzleId: 2, override: true });
   });
 });

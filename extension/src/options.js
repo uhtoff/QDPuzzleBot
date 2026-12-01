@@ -120,6 +120,12 @@ async function renderSites() {
     const name = document.createElement("b");
     name.textContent = row.site;
     li.append(name, " (" + row.hunts.join(", ") + ") ");
+    if (row.viaWildcard) {
+      // Allowed by a grant for every site: removing this site's own pattern would change nothing.
+      li.append("Allowed (all sites)");
+      sitesList.append(li);
+      continue;
+    }
     const btn = document.createElement("button");
     btn.type = "button";
     btn.textContent = row.granted ? "Remove" : "Allow";

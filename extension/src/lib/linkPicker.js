@@ -77,14 +77,18 @@ export function correctionRequest(snap, windowId) {
   };
 }
 
-// "Show its chat here" needs the site's grant; "Make this its page" is always available.
+// "Show its chat here" needs the site's grant; "Make this its page" is always available. A right-clicked
+// link only links: an override would land on the tab's own page (req.url), not on the link.
 export function pickerActions(req) {
-  return req?.granted ? ["show_here", "make_page"] : ["make_page"];
+  return req?.granted && !req.linkUrl ? ["show_here", "make_page"] : ["make_page"];
 }
 
-// Corrections and granted presses the key match could not answer are worth logging.
-export function shouldLogFeedback(req) {
-  return !!req?.granted && (req.kind === "correct" || ["none", "ambiguous"].includes(req.matched?.kind));
+// Every correction on a granted site is worth logging: the panel's "Not this puzzle?", a press the key
+// match could not answer, and a press on a key-matched page where the solver chose another puzzle.
+export function shouldLogFeedback(req, chosenPuzzleId) {
+  if (!req?.granted) return false;
+  if (req.kind === "correct" || ["none", "ambiguous"].includes(req.matched?.kind)) return true;
+  return ["puzzle", "group"].includes(req.matched?.kind) && chosenPuzzleId !== req.matched.puzzle_id;
 }
 
 export function feedbackBody({ req, huntUid, puzzleId, action }) {
