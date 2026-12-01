@@ -3807,13 +3807,23 @@ class PuzzleService:
 
     @pushes_board()
     async def set_puzzle_url(self, guild, hunt, puzzle, url):
-        """Set the puzzle URL, commit and push to Google Sheets. Mirrors !link."""
+        """Set the puzzle URL, commit and push to Google Sheets. Mirrors !link.
+
+        The row is committed before the Sheets write, so a Sheets failure is
+        logged and reported (False) instead of raised -- the URL IS set, and
+        raising would skip the caller's audit/refresh/share while a retry
+        early-returned on the already-stored URL. True when the sheet is current."""
         puzzle.url = url
         PuzzleJsonDb.commit(puzzle)
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
-            await gsheet_cog.update_puzzle(puzzle)
+            try:
+                await gsheet_cog.update_puzzle(puzzle)
+            except Exception:
+                logger.exception("Could not update the sheet for URL on puzzle %s", puzzle.id)
+                return False
+        return True
 
     async def share_url_with_teams(self, puzzle) -> list[tuple[HuntData, PuzzleData]]:
         """Copy a hand-set URL to the same-named puzzle of every other team in

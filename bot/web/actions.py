@@ -937,7 +937,7 @@ async def set_puzzle_link(puzzle_id):
             if current.strip() != expected:
                 return jsonify({"error": "url_changed", "current_url": current}), 409
 
-        await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, url)
+        sheet_ok = await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, url)
         await _audit("link", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
 
@@ -948,7 +948,8 @@ async def set_puzzle_link(puzzle_id):
     _SHARE_TASKS.add(task)
     task.add_done_callback(_SHARE_TASKS.discard)
 
-    return jsonify({"ok": True})
+    # The link IS stored; only the sheet cell is stale when its write failed.
+    return jsonify({"ok": True} if sheet_ok is not False else {"ok": True, "sheet_updated": False})
 
 
 # --- Voice channels ---------------------------------------------------------

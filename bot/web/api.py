@@ -275,7 +275,7 @@ async def page_keys_route():
             "uid": h["uid"], "name": h["name"], "team": team(h),
             "sites": sorted(sites),
             "puzzles": [{"id": p["id"], "name": p["name"], "sheet_url": p["sheet_url"],
-                         "solved": p["solved"], "keys": keys.puzzles.get(p["id"], [])}
+                         "url": p["url"] or "", "solved": p["solved"], "keys": keys.puzzles.get(p["id"], [])}
                         for p in pzs],
             "groups": [{"id": gid, "name": t["name"],
                         "target_puzzle_id": t["target_puzzle_id"],

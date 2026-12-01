@@ -60,7 +60,7 @@ async def test_page_keys_shape(make_env):
     assert code == 200
     hunt = body["hunts"][0]
     assert set(hunt) == {"uid", "name", "team", "sites", "puzzles", "groups"}
-    assert all(set(p) == {"id", "name", "sheet_url", "solved", "keys"} for p in hunt["puzzles"])
+    assert all(set(p) == {"id", "name", "sheet_url", "url", "solved", "keys"} for p in hunt["puzzles"])
     assert hunt["groups"] and all(
         set(g) == {"id", "name", "target_puzzle_id", "keys"} for g in hunt["groups"])
 
@@ -131,3 +131,14 @@ async def test_page_keys_team_label(make_env):
     c = make_env([h], guilds={5: {"guild_name": "Alpha", "guild_snowflake": "123"}})
     _, body = await _get(c)
     assert body["hunts"][0]["team"] == "Alpha"
+
+
+@pytest.mark.asyncio
+async def test_page_keys_puzzle_carries_stored_url_as_is(make_env):
+    h = _hunt("A", "Alpha", "https://a.ex/", 1)
+    pzs = [_pz(1, 1, "P1", "https://a.ex/custom/zz1"), _pz(2, 1, "P2", ""),
+           _pz(3, 1, "P3", None)]
+    c = make_env([h], pzs)
+    _, body = await _get(c)
+    assert {p["id"]: p["url"] for p in body["hunts"][0]["puzzles"]} == {
+        1: "https://a.ex/custom/zz1", 2: "", 3: ""}

@@ -278,10 +278,10 @@ async def test_web_route_shares_after_lock_released():
                            hunt_uid=sib_hunt.uid, detail="from puzzle 7")
 
 
-async def _post_link(stored, body):
+async def _post_link(stored, body, sheet_ok=True, audit_mock=None):
     """POST the link route with the web_route patch set; returns (resp, json, cog)."""
     cog = MagicMock()
-    cog.service.set_puzzle_url = AsyncMock()
+    cog.service.set_puzzle_url = AsyncMock(return_value=sheet_ok)
     cog.service.share_url_with_teams = AsyncMock(return_value=[])
     cog.web_refresh_info = AsyncMock()
     app = make_web_app("actions", cog=cog)
@@ -295,7 +295,7 @@ async def _post_link(stored, body):
         patch("bot.web.actions._route_ctx",
               AsyncMock(return_value=(ctx, make_hunt(), cog, MagicMock(), None))),
         patch("bot.web.actions._visible_hunt_for_puzzle", MagicMock()),
-        patch("bot.web.actions._audit", AsyncMock()),
+        patch("bot.web.actions._audit", audit_mock or AsyncMock()),
         patch("bot.web.actions._audit_as", AsyncMock()),
         patch("bot.web.actions.current_user", lambda: {"id": 1, "username": "t"}),
         patch("bot.web.actions.puzzle_lock", _noop_lock),
@@ -332,6 +332,17 @@ async def test_link_expected_url_match_writes():
     assert resp.status_code == 200
     cog.service.set_puzzle_url.assert_awaited_once()
     assert cog.service.set_puzzle_url.await_args.args[-1] == REAL
+
+
+async def test_link_sheet_failure_still_audits_refreshes_and_shares():
+    audit = AsyncMock()
+    resp, data, cog = await _post_link(OLD, {"url": REAL, "expected_url": OLD},
+                                       sheet_ok=False, audit_mock=audit)
+    assert resp.status_code == 200
+    assert data == {"ok": True, "sheet_updated": False}
+    audit.assert_awaited_once()
+    cog.web_refresh_info.assert_awaited_once()
+    cog.service.share_url_with_teams.assert_awaited_once()
 
 
 async def test_bang_link_shares_after_unlock():
