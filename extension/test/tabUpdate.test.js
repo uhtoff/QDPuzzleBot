@@ -92,6 +92,16 @@ describe("createTabUpdateHandler (the new tab's candidacy)", () => {
     expect(h.queued.reuse).toEqual([2]);
   });
 
+  it("does not fold a new tab whose first page was another spreadsheet", async () => {
+    const OTHER_SS = "https://docs.google.com/spreadsheets/d/S2/edit#gid=0";
+    const h = harness({ lookupOk: (tab) => tab.url !== OTHER_SS }); // the first page's lookup is superseded
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { url: OTHER_SS, status: "loading" }, { id: 2, url: OTHER_SS });
+    h.tick(800);
+    await h.handler(2, { url: SHEET }, { id: 2, url: SHEET });
+    expect(h.queued.reuse).toEqual([]);
+  });
+
   it("stops being a candidate 30 s after its first page", async () => {
     let ok = false;
     const h = harness({ lookupOk: () => ok });

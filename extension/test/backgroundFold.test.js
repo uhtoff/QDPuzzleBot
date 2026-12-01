@@ -174,6 +174,19 @@ async function start() {
 // object of that moment, but `ready` replaces `registry` with the rehydrated one, so the
 // handler never saw a lookup land and no sheet tab was ever folded.
 describe("background: folding a new tab into an open one (real background.js)", () => {
+  it("never folds a tab whose first page was not a sheet, even within 30 s", async () => {
+    const ref = fake.existing(rewritten(HUNT_SS, 5));
+    fake.existing("https://example.com/");
+    await start();
+    const t = fake.clickLink(`${ORIGIN}/help`);
+    await settle();
+    fake.navigate(t, sheet(HUNT_SS, 5));
+    await settle();
+    expect(fake.tabs.has(t)).toBe(true);
+    expect(fake.tabs.has(ref)).toBe(true);
+    expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
+  });
+
   it("folds a second hunt-sheet (Reference) tab into the open one", async () => {
     const ref = fake.existing(rewritten(HUNT_SS, 5));
     fake.existing("https://example.com/"); // the window has other tabs
