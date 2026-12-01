@@ -21,7 +21,7 @@ import { pickColour, findRoundGroup, findPuzzleGroup } from "./lib/groupColour.j
 import { needsSocket } from "./lib/connection.js";
 import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/boardReuse.js";
 import { createPanelHost } from "./lib/panelHost.js";
-import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet } from "./lib/linkRequest.js";
+import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet, linkRequestFits } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
 
 const PANEL_PATH = "src/panel.html";
@@ -934,7 +934,7 @@ chrome.runtime.onConnect.addListener((port) => {
       if (tab) await refreshTab(tab, port);
       else reconcileUnread();
       const pendingLink = linkRequests.take(msg.windowId);
-      if (pendingLink) safePost(port, { type: "link", ...pendingLink });
+      if (pendingLink && linkRequestFits(pendingLink, tab)) safePost(port, { type: "link", ...pendingLink });
     } else if (msg.type === "peek") await peekChat(port, msg.huntUid, msg.channelId ?? null);
     else if (msg.type === "goto") await gotoChat(port, msg.huntUid, msg.channelId);
     else if (msg.type === "hunt") {
@@ -1174,10 +1174,12 @@ async function linkedPage(msg) {
       .catch(() => null);
     if (created) {
       if (sheet) pageTabs.add(created.id, sheet);
+      else pageTabs.remove(created.id);
       activeTab = created;
     }
   }
   if (sheet) pageTabs.add(tabId, sheet);
+  else pageTabs.remove(tabId);
   persist();
   if (!activeTab) activeTab = await chrome.tabs.get(tabId).catch(() => null);
   if (activeTab) refreshTab(activeTab).catch(() => {});
@@ -1225,13 +1227,15 @@ async function closeSolved() {
     if (res.puzzle.solved) solved.push({ kind, tabId, spreadsheetId: entry.spreadsheetId });
   }
   persist();
+  const origin = await getOrigin();
+  const isBoardUrl = (u) => parseHuntBoardUrl(u, origin) !== null;
   const itemFor = (tabId) => solved.find((s) => s.tabId === tabId);
   const stillSolved = async (list) =>
     (
       await Promise.all(
         list.map(async (s) => {
           const tab = await chrome.tabs.get(s.tabId).catch(() => null);
-          return canClose(s, tab) ? tab : null;
+          return canClose(s, tab, isBoardUrl) ? tab : null;
         }),
       )
     ).filter(Boolean);
@@ -1245,7 +1249,7 @@ async function closeSolved() {
     // Re-check each tab now, before deciding on a blank tab, so none is left when nothing closes.
     const ready2 = (
       await Promise.all(
-        closing.map(async (id) => (canClose(itemFor(id), await chrome.tabs.get(id).catch(() => null)) ? id : null)),
+        closing.map(async (id) => (canClose(itemFor(id), await chrome.tabs.get(id).catch(() => null), isBoardUrl) ? id : null)),
       )
     ).filter((id) => id !== null);
     if (ready2.length !== closing.length) continue; // something changed: leave this window for the next run
@@ -1253,7 +1257,7 @@ async function closeSolved() {
     for (const tabId of closing) {
       // Final check immediately before removal: no other await between get and remove.
       const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (canClose(itemFor(tabId), tab)) chrome.tabs.remove(tabId).catch(() => {});
+      if (canClose(itemFor(tabId), tab, isBoardUrl)) chrome.tabs.remove(tabId).catch(() => {});
     }
   }
 }

@@ -52,10 +52,19 @@ describe("canClose", () => {
     expect(canClose(page, { id: 5, status: "complete" })).toBe(true);
     // A readable URL means a host the extension can see (a sheet, the dashboard): never the hunt page.
     expect(canClose(page, { id: 5, status: "complete", url: url("B") })).toBe(false);
-    expect(canClose(page, { id: 5, status: "complete", url: "https://quarantinedecrypters.com/hunts/x" })).toBe(false);
+    expect(canClose(page, { id: 5, status: "complete", url: "https://quarantinedecrypters.com/hunts/x" }, (u) => u.includes("/hunts/"))).toBe(false);
     expect(canClose(page, { id: 5, status: "complete", pendingUrl: url("B") })).toBe(false);
     expect(canClose(page, { id: 5, status: "loading" })).toBe(false);
     expect(canClose(page, null)).toBe(false);
+  });
+  it("closes a page tab on a readable hunt URL, but not a sheet or board", () => {
+    const isBoardUrl = (u) => u.startsWith("https://dash.example/hunts/");
+    const done = { id: 5, status: "complete" };
+    expect(canClose(page, { ...done, url: "https://hunt.example/p/1" }, isBoardUrl)).toBe(true);
+    expect(canClose(page, { ...done, url: url("B") }, isBoardUrl)).toBe(false);
+    expect(canClose(page, { ...done, url: "https://dash.example/hunts/x" }, isBoardUrl)).toBe(false);
+    expect(canClose(page, { ...done, url: "https://hunt.example/p/1", status: "loading" }, isBoardUrl)).toBe(false);
+    expect(canClose(page, { ...done, url: "https://hunt.example/p/1", pendingUrl: "https://hunt.example/p/2" }, isBoardUrl)).toBe(false);
   });
   it("checks a sheet tab against its spreadsheet", () => {
     expect(canClose(sheet, { id: 5, url: url("A") })).toBe(true);

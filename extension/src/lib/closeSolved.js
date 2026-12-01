@@ -26,9 +26,12 @@ export function planWindowClose(windowTabs, candidates, windowId) {
 
 // Is `tab` still safe to close as `item` ({kind, tabId, spreadsheetId})?
 // A sheet tab must still show its spreadsheet. A hunt page the extension opened
-// is closed wherever it has navigated since, but not mid-load. Its URL is unreadable
-// while it is on the hunt site; a readable URL means a sheet or the dashboard, so keep it.
-export function canClose(item, tab) {
-  if (item.kind === "page") return !!tab && tab.status !== "loading" && !tab.url && !tab.pendingUrl;
+// is closed wherever it has navigated since, but not mid-load. A readable URL that is
+// a sheet or a dashboard board is kept; any other (a hunt page) is closed.
+export function canClose(item, tab, isBoardUrl = () => false) {
+  if (item.kind === "page") {
+    if (!tab || tab.status === "loading" || tab.pendingUrl) return false;
+    return !tab.url || (!parseSheetUrl(tab.url) && !isBoardUrl(tab.url));
+  }
   return shouldCloseTab(tab, item.spreadsheetId);
 }

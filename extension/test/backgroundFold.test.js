@@ -281,3 +281,18 @@ describe("background: folding a new tab into an open one (real background.js)", 
     expect(fake.tabs.get(ref).url).toBe(rewritten(HUNT_SS, 5));
   });
 });
+
+describe("background: relinking a page tab", () => {
+  it("relinking a page to a sheetless puzzle stops showing the old chat", async () => {
+    const tab = fake.existing("https://hunt.example/p/1");
+    fake.chrome.storage.session.data.pageTabEntries = [[tab, { spreadsheetId: FILES_SS, gid: "0" }]];
+    await start();
+    expect(fake.chrome.storage.session.data.pageTabEntries.map(([id]) => id)).toContain(tab);
+    // A panel connects and reports the relink through a fake port.
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage() {} };
+    fake.chrome.runtime.onConnect.fire(port);
+    port.onMessage.fire({ type: "linked", windowId: 1, tabId: tab, sheetUrl: null });
+    await settle();
+    expect(fake.chrome.storage.session.data.pageTabEntries.map(([id]) => id)).not.toContain(tab);
+  });
+});

@@ -6,6 +6,7 @@ import { attachmentView } from "./lib/attachments.js";
 import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
+import { linkRequestFits, dropsLinkOnUpdate } from "./lib/linkRequest.js";
 import { dropRequestOnActivate, filterPuzzles, needsConfirmFor, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 
@@ -627,6 +628,10 @@ async function doLink(p, expectedUrl = p.url ?? "") {
   // The list came from another dashboard than the one the write would reach: start over.
   if ((await getOrigin()) !== pickerOrigin) return dropLink();
   if (busy || linkReq !== req) return;
+  // The tab may have moved on since the press: a link for another page is not this one's.
+  const tab = await chrome.tabs.get(req.tabId).catch(() => null);
+  if (busy || linkReq !== req) return;
+  if (!linkRequestFits(req, tab)) return dropLink();
   const url = req.linkUrl ?? req.url;
   busy = true;
   const seq = pickerSeq;
@@ -748,6 +753,10 @@ chrome.windows.getCurrent().then((w) => {
   windowId = w.id;
   connectPort();
   askState();
+});
+// The picker's tab loading or changing URL makes the request stale.
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (dropsLinkOnUpdate(linkReq, tabId, info)) dropLink();
 });
 // Only this window's tab switches: one elsewhere must not end this panel's peek.
 chrome.tabs.onActivated.addListener((info) => {

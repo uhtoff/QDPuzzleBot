@@ -40,6 +40,17 @@ export function rememberedPageSheet({ remembered, isSheet, isBoard }) {
   return remembered && !isSheet && !isBoard ? remembered : null;
 }
 
+// Does a pending request still describe `tab` (the tab it was made for, at the same readable URL)?
+// An unreadable URL cannot be confirmed, so it does not fit.
+export function linkRequestFits(req, tab) {
+  return !!tab && tab.id === req.tabId && (tab.url ?? "") === req.url;
+}
+
+// Does this tabs.onUpdated event make the panel's open picker stale?
+export function dropsLinkOnUpdate(req, tabId, info) {
+  return !!req && tabId === req.tabId && (info.status === "loading" || typeof info.url === "string");
+}
+
 const MAX_AGE_MS = 60000;
 
 // One pending request per window (latest wins), handed over when its panel connects.
