@@ -31,6 +31,9 @@ describe("PrivacyPolicy", () => {
     expect(html).toContain("no ongoing access to hunt websites&#x27; content");
     expect(html).toContain("only when you press its toolbar button");
     expect(html).toContain("even if you cancel");
+    expect(html).toContain("Choosing “Make this its page” for a puzzle saves the address");
+    expect(html).toContain("“Show its chat here” saves nothing on the dashboard");
+    expect(html).toContain("choose “Not this puzzle?” or “Choose a puzzle” in the panel");
     expect(html).toContain("or the address of the link you right-click");
     expect(html).toContain("(or any text you have selected)");
     expect(html).toContain("and of this dashboard&#x27;s own pages");

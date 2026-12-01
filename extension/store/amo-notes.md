@@ -28,7 +28,8 @@ They mirror the Chrome Store disclosure in `listing.md` ("Data use disclosure"):
 
 Nothing else is collected (no web history beyond the Sheets IDs above; a page's address and
 title are sent only when the user presses the toolbar button, uses the right-click item or the
-shortcut on that page; a right-clicked link's address, and any selected text, replace them). Data goes only to the dashboard the user configured,
+shortcut on that page, or, on a hunt site the user has allowed, chooses "Not this puzzle?" or
+"Choose a puzzle" in the panel; a right-clicked link's address, and any selected text, replace them). Data goes only to the dashboard the user configured,
 and is not sold or shared. All code is bundled (no remote code). Privacy policy: https://quarantinedecrypters.com/privacy
 
 ## Permissions added for linking a page

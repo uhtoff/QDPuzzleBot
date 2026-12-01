@@ -86,13 +86,18 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
             It also reads the address and title of the page you are on, or the address of the
             link you right-click, but only when you press its toolbar button, use its shortcut
             (Alt+Shift+L) or choose &ldquo;This is the page for&hellip;&rdquo; from the
-            right-click menu, and only until that tab navigates.
+            right-click menu, or, on a hunt site you have allowed, choose &ldquo;Not this
+            puzzle?&rdquo; or &ldquo;Choose a puzzle&rdquo; in the panel, and only until that tab
+            navigates.
           </List.Item>
           <List.Item>
             When the &ldquo;This is the page for&hellip;&rdquo; picker opens, it sends that address
             and the page&apos;s title (or any text you have selected) to this dashboard, to find the hunt and rank its puzzles. This happens
-            before you choose, and even if you cancel. Choosing a puzzle saves the address as
-            that puzzle&apos;s link.
+            before you choose, and even if you cancel. Choosing &ldquo;Make this its page&rdquo;
+            for a puzzle saves the address as that puzzle&apos;s link. On a hunt site you have
+            allowed, &ldquo;Show its chat here&rdquo; saves nothing on the dashboard: it only sets
+            which puzzle&apos;s chat the panel shows for this page, and the choice may be logged
+            as a correction.
           </List.Item>
           <List.Item>It shows that puzzle&apos;s chat.</List.Item>
           <List.Item>
