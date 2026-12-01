@@ -48,6 +48,28 @@ export function isSiteGranted(site, origins) {
   return [siteOrigin(site), "https://*/*", "*://*/*", "<all_urls>"].some((o) => have.includes(o));
 }
 
+// The hunt site of `url` when some hunt in the key table lists it and the extension may read it,
+// else null. Only then does the panel match pages on it; anywhere else behaves as 1.4.1.
+export function grantedHuntSite(table, url, origins) {
+  const site = siteOf(url);
+  if (!site) return null;
+  const listed = (table?.hunts || []).some((h) => (h.sites || []).includes(site));
+  return listed && isSiteGranted(site, origins) ? site : null;
+}
+
+// What a page on a granted hunt site shows, in precedence order: the tab's override for this page,
+// then the page's key match (a group's shows its target puzzle), then the tab's remembered sheet
+// when the match is none or ambiguous (`target` null: the caller looks up that sheet), else nothing,
+// offering the picker only when the match was ambiguous.
+export function resolvePage({ override, match, remembered }) {
+  if (override) return { source: "override", target: { ...override }, offerPicker: false };
+  if ((match?.kind === "puzzle" || match?.kind === "group") && match.puzzle) {
+    return { source: "key", target: { huntUid: match.huntUid, puzzleId: match.puzzle.id, sheetUrl: match.puzzle.sheet_url ?? null }, offerPicker: false };
+  }
+  if (remembered) return { source: "remembered", target: null, offerPicker: false };
+  return { source: "none", target: null, offerPicker: match?.kind === "ambiguous" };
+}
+
 const NONE = { kind: "none", huntUid: null, puzzle: null, group: null, key: null };
 
 export function matchPage(table, url) {

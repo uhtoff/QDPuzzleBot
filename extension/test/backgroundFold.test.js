@@ -239,6 +239,11 @@ function fakeFetch() {
       const id = BY_SHEET[u.searchParams.get("spreadsheet")];
       return json(200, { puzzle: { id, name: "P" + id, solved: solvedIds.has(id), channel_id: String(20 + id), hunt_uid: "h1" }, bridge_enabled: true });
     }
+    const byId = /^\/api\/puzzles\/(\d+)\/chat$/.exec(u.pathname);
+    if (byId && Object.values(BY_SHEET).includes(Number(byId[1]))) {
+      const id = Number(byId[1]);
+      return json(200, { puzzle: { id, name: "P" + id, solved: solvedIds.has(id), channel_id: String(20 + id), hunt_uid: "h1" }, bridge_enabled: true });
+    }
     if (u.pathname === "/api/puzzles/by-sheet") {
       const ss = u.searchParams.get("spreadsheet");
       if (ss === HUNT_SS)
@@ -487,5 +492,146 @@ describe("background: page keys", () => {
     releases[0]();
     await settle();
     expect(fake.chrome.storage.session.data.pageKeyTable).toBeUndefined();
+  });
+});
+
+describe("background: chat on a granted hunt site", () => {
+  const PB = (id) => `https://puzzleboat.com/index.php?f=showPuzzle&id=${id}`;
+  const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];
+  // The tab opens active in window 1 after start; the panel connects and asks for it.
+  async function openOn(url, { permit = SITES, remembered = null, table = TABLE } = {}) {
+    fake.permit(permit);
+    keyTableBody = table;
+    let tabId = null;
+    if (remembered) {
+      tabId = fake.existing(url, { active: true });
+      fake.chrome.storage.session.data.pageTabEntries = [[tabId, { spreadsheetId: remembered, gid: "0" }]];
+    }
+    await start();
+    if (!tabId) tabId = (await fake.chrome.tabs.create({ url, active: true })).id;
+    await settle();
+    const sent = connectPanel();
+    await settle();
+    return { tabId, sent };
+  }
+  const showHere = (sent, msg) => {
+    // connectPanel's port is the last one connected: reuse it by posting through a new port of the same window.
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage: (m) => sent.push(m) };
+    fake.chrome.runtime.onConnect.fire(port);
+    port.onMessage.fire({ type: "showHere", windowId: 1, ...msg });
+  };
+
+  it("shows the key-matched puzzle's chat", async () => {
+    const { sent } = await openOn(PB("RMPLV"));
+    const snap = lastPuzzle(sent);
+    expect(snap.puzzle.id).toBe(1);
+    expect(snap.pageMatch.source).toBe("key");
+    expect(snap.pageMatch.huntUid).toBe("h1");
+    expect(snap.pageMatch.matched).toEqual({ kind: "puzzle", puzzle_id: 1, key: "rmplv" });
+    expect(snap.pageMatch.url).toBe(PB("RMPLV"));
+    expect(snap.grantSite).toBeNull();
+  });
+
+  it("a group page shows its target puzzle's chat", async () => {
+    const { sent } = await openOn("https://puzzleboat.com/oot/younglink/hint");
+    const snap = lastPuzzle(sent);
+    expect(snap.puzzle.id).toBe(3);
+    expect(snap.pageMatch.source).toBe("key");
+    expect(snap.pageMatch.matched).toEqual({ kind: "group", puzzle_id: 3, group_id: 10, key: "younglink" });
+  });
+
+  it("in a remembered tab, navigating from A's page to B's shows B", async () => {
+    const { tabId, sent } = await openOn(PB("RMPLV"), { remembered: "P1SS" });
+    expect(lastPuzzle(sent).puzzle.id).toBe(1);
+    fake.navigate(tabId, PB("QWERT"));
+    await settle();
+    expect(lastPuzzle(sent).puzzle.id).toBe(2);
+    expect(lastPuzzle(sent).pageMatch.source).toBe("key");
+  });
+
+  it("an ambiguous page falls back to the remembered puzzle", async () => {
+    const { sent } = await openOn(PB("RMPLV") + "&next=QWERT", { remembered: "P2SS" });
+    const snap = lastPuzzle(sent);
+    expect(snap.puzzle.id).toBe(2);
+    expect(snap.pageMatch.source).toBe("remembered");
+    expect(snap.pageMatch.offerPicker).toBe(false);
+  });
+
+  it("an ambiguous page with no remembered tab offers the picker", async () => {
+    const { sent } = await openOn(PB("RMPLV") + "&next=QWERT");
+    const snap = lastPuzzle(sent);
+    expect(snap.puzzle).toBeNull();
+    expect(snap.state).toBe("not_puzzle");
+    expect(snap.pageMatch.source).toBe("none");
+    expect(snap.pageMatch.offerPicker).toBe(true);
+  });
+
+  it("an override for one URL does not leak to another URL in the same tab", async () => {
+    const { tabId, sent } = await openOn(PB("RMPLV"));
+    expect(lastPuzzle(sent).puzzle.id).toBe(1);
+    showHere(sent, { tabId, url: PB("RMPLV"), target: { huntUid: "h1", puzzleId: 3, sheetUrl: sheet("P3SS", 0) } });
+    await settle();
+    expect(lastPuzzle(sent).puzzle.id).toBe(3);
+    expect(lastPuzzle(sent).pageMatch.source).toBe("override");
+    fake.navigate(tabId, PB("QWERT"));
+    await settle();
+    expect(lastPuzzle(sent).puzzle.id).toBe(2);
+    expect(lastPuzzle(sent).pageMatch.source).toBe("key");
+    fake.navigate(tabId, PB("RMPLV") + "#top");
+    await settle();
+    expect(lastPuzzle(sent).puzzle.id).toBe(3);
+    expect(lastPuzzle(sent).pageMatch.source).toBe("override");
+    fake.navigate(tabId, PB("ZXCVB"));
+    await settle();
+    expect(lastPuzzle(sent).puzzle).toBeNull();
+    expect(lastPuzzle(sent).pageMatch.source).toBe("none");
+  });
+
+  it("ignores a showHere for a page the tab has already left", async () => {
+    const { tabId, sent } = await openOn(PB("RMPLV"));
+    fake.tabs.get(tabId).url = PB("QWERT"); // moved on before the click arrived
+    showHere(sent, { tabId, url: PB("RMPLV"), target: { huntUid: "h1", puzzleId: 3, sheetUrl: sheet("P3SS", 0) } });
+    await settle();
+    expect(fake.chrome.storage.session.data.pageOverrideEntries ?? []).toEqual([]);
+    expect(lastPuzzle(sent).puzzle.id).toBe(1);
+  });
+
+  it("a puzzle with no sheet is shown by its id", async () => {
+    const noSheet = structuredClone(TABLE);
+    noSheet.hunts[0].puzzles[1].sheet_url = null;
+    const { sent } = await openOn(PB("QWERT"), { table: noSheet });
+    const snap = lastPuzzle(sent);
+    expect(snap.puzzle.id).toBe(2);
+    expect(snap.pageMatch.source).toBe("key");
+  });
+
+  it("overrides are dropped when the tab closes", async () => {
+    const { tabId, sent } = await openOn(PB("RMPLV"));
+    showHere(sent, { tabId, url: PB("RMPLV"), target: { huntUid: "h1", puzzleId: 3, sheetUrl: sheet("P3SS", 0) } });
+    await settle();
+    expect(fake.chrome.storage.session.data.pageOverrideEntries.map(([id]) => id)).toContain(tabId);
+    await fake.chrome.tabs.remove(tabId);
+    await settle();
+    expect(fake.chrome.storage.session.data.pageOverrideEntries.map(([id]) => id)).not.toContain(tabId);
+  });
+
+  it("an ungranted site behaves as 1.4.1", async () => {
+    const { sent } = await openOn(PB("RMPLV"), { permit: [ORIGIN + "/*"] });
+    expect(lastPuzzle(sent).puzzle).toBeNull();
+    expect(lastPuzzle(sent).pageMatch).toBeNull();
+  });
+
+  it("an ungranted site in a remembered tab shows the remembered puzzle", async () => {
+    const { sent } = await openOn(PB("RMPLV"), { permit: [ORIGIN + "/*"], remembered: "P2SS" });
+    expect(lastPuzzle(sent).puzzle.id).toBe(2);
+    expect(lastPuzzle(sent).pageMatch).toBeNull();
+  });
+
+  it("an older dashboard (404) means no key matching and no error", async () => {
+    const { sent } = await openOn(PB("RMPLV"), { table: null });
+    const snap = lastPuzzle(sent);
+    expect(snap.state).toBe("not_puzzle");
+    expect(snap.puzzle).toBeNull();
+    expect(snap.pageMatch).toBeNull();
   });
 });

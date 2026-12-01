@@ -23,7 +23,8 @@ import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/board
 import { createPanelHost } from "./lib/panelHost.js";
 import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet, linkRequestFits } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
-import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher } from "./lib/pageKeys.js";
+import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, matchPage, matchedForLog, normalisePageUrl, resolvePage } from "./lib/pageKeys.js";
+import { createPageOverrides } from "./lib/pageOverrides.js";
 
 const PANEL_PATH = "src/panel.html";
 // Chrome side panel or Firefox sidebar (Firefox cannot open it from the handlers below).
@@ -78,6 +79,13 @@ let undo = null; // {prev, caches, count, timer} after Mark all read
 // The page-key table of the current dashboard (GET /api/page-keys), kept in session storage as
 // `pageKeyTable`. `origin` says which dashboard it came from.
 let keyTable = { origin: null, hunts: [] };
+// "Show its chat here" choices: tabId + page URL -> {huntUid, puzzleId, sheetUrl}, kept in session
+// storage as `pageOverrideEntries`.
+let overrides = createPageOverrides();
+// tabId -> how its granted hunt-site page was resolved (the snapshot's `pageMatch`); absent elsewhere.
+const pageMatches = new Map();
+// Host-permission origins the extension holds (chrome.permissions.getAll), read in `ready`.
+let grantedOrigins = [];
 
 // MV3: the worker is killed when idle; rehydrate the registry before any event.
 const ready = (async () => {
@@ -86,11 +94,19 @@ const ready = (async () => {
     registry = createRegistry(registryEntries);
     const { pageTabEntries } = await chrome.storage.session.get({ pageTabEntries: [] });
     pageTabs = createPageTabs(pageTabEntries);
+    const { pageOverrideEntries } = await chrome.storage.session.get({ pageOverrideEntries: [] });
+    overrides = createPageOverrides(pageOverrideEntries);
     const { pageKeyTable } = await chrome.storage.session.get({ pageKeyTable: null });
     if (pageKeyTable && Array.isArray(pageKeyTable.hunts) && pageKeyTable.origin === (await getOrigin())) keyTable = pageKeyTable;
     else if (pageKeyTable) await chrome.storage.session.set({ pageKeyTable: keyTable }); // another dashboard's table: forget it
   } catch {
     /* start empty */
+  }
+  try {
+    const all = await chrome.permissions.getAll();
+    grantedOrigins = Array.isArray(all?.origins) ? all.origins : [];
+  } catch {
+    /* no grants known: every hunt site behaves as 1.4.1 */
   }
   await loadMarkers();
   updateBadge();
@@ -115,7 +131,7 @@ async function scanOpenTabs() {
 
 const persist = () =>
   chrome.storage.session
-    .set({ registryEntries: registry.entries(), pageTabEntries: pageTabs.entries() })
+    .set({ registryEntries: registry.entries(), pageTabEntries: pageTabs.entries(), pageOverrideEntries: overrides.entries() })
     .catch(() => {});
 
 // The toolbar badge: unread in chats that have a tab open.
@@ -675,6 +691,50 @@ async function lookupDrawer(tabId, id, uid, windowId) {
   return true;
 }
 
+// A puzzle chosen for a hunt-site page (by key match or override). Same contract as lookup(). With a
+// sheet it is the remembered-page lookup of that sheet; a sheetless puzzle is looked up by id, its
+// entry valid while `keyed` is that id.
+async function lookupTarget(tabId, { puzzleId, sheetUrl }, windowId) {
+  const parsed = sheetUrl ? parseSheetUrl(sheetUrl) : null;
+  if (parsed) return lookup(tabId, parsed, windowId, true);
+  const token = lookupGen.begin(tabId);
+  const cached = registry.get(tabId);
+  if (cached && cached.keyed === puzzleId) {
+    if (registry.setWindow(tabId, windowId)) persist();
+    return true;
+  }
+  const res = await apiGet(puzzleChatPath(puzzleId));
+  if (!lookupGen.isCurrent(tabId, token)) return false;
+  registry.delete(tabId);
+  failedFor.delete(tabId);
+  if (res.authRequired) failures.set(tabId, "auth");
+  else if (res.error || !res.puzzle) failures.set(tabId, res.status === 404 ? "notfound" : "error");
+  else {
+    failures.delete(tabId);
+    registry.set(tabId, { ...res.puzzle, bridge_enabled: res.bridge_enabled, page: true, keyed: puzzleId, windowId });
+  }
+  persist();
+  return true;
+}
+
+// The tab shows no puzzle: invalidate any in-flight lookup for its old URL and forget its entry.
+function forgetTab(tabId) {
+  lookupGen.begin(tabId);
+  registry.delete(tabId);
+  failures.delete(tabId);
+  failedFor.delete(tabId);
+  persist();
+}
+
+// The URL's origin, or "" when it has none.
+function originOf(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
+}
+
 // First channel mention in a message (content or embeds), to trigger a refetch on a miss.
 function wantedChannel(message) {
   const text = [message?.content, ...(message?.embeds ?? []).flatMap((e) => [e?.title, e?.description])].join(" ");
@@ -700,7 +760,16 @@ async function snapshot(tabId) {
   const puzzle = registry.get(tabId) ?? null;
   const channelNames = namesFor(puzzle?.hunt_uid, names.cached(puzzle?.hunt_uid));
   if (puzzle?.hunt_uid) warmNames(puzzle.hunt_uid);
-  return { type: "puzzle", tabId, puzzle, channelNames, state: stateFor(puzzle ?? undefined, failures.get(tabId)), peek: null };
+  return {
+    type: "puzzle",
+    tabId,
+    puzzle,
+    channelNames,
+    state: stateFor(puzzle ?? undefined, failures.get(tabId)),
+    peek: null,
+    pageMatch: pageMatches.get(tabId) ?? null,
+    grantSite: null,
+  };
 }
 
 // Refresh a tab's state; deliver the snapshot to panels of that tab's window
@@ -719,7 +788,22 @@ async function refreshTab(tab, only) {
   const huntUid = !sheet && !pageSheet ? board : null;
   // A board with a puzzle's drawer open (?puzzle=) shows that puzzle's chat.
   const drawerId = huntUid ? parseBoardPuzzleId(tab.url ?? "", origin) : null;
-  if (drawerId !== null) {
+  // A page on a granted hunt site shows its own puzzle: override, then key match, then the
+  // remembered sheet. Ungranted sites, and every other URL, take the paths below unchanged.
+  const url = tab.url ?? "";
+  const huntSite = !sheet && board === null && originOf(url) !== origin ? grantedHuntSite(keyTable, url, grantedOrigins) : null;
+  if (!huntSite) pageMatches.delete(tabId);
+  if (huntSite) {
+    const match = matchPage(keyTable, url);
+    const remembered = pageTabs.get(tabId);
+    const { source, target, offerPicker } = resolvePage({ override: overrides.get(tabId, url), match, remembered });
+    if (target) {
+      if (!(await lookupTarget(tabId, target, tab.windowId))) return; // superseded
+    } else if (source === "remembered") {
+      if (!(await lookup(tabId, remembered, tab.windowId, true))) return; // superseded
+    } else forgetTab(tabId);
+    pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? null, matched: matchedForLog(match), offerPicker });
+  } else if (drawerId !== null) {
     if (!(await lookupDrawer(tabId, drawerId, huntUid, tab.windowId))) return; // superseded
   } else if (huntUid) {
     if (!(await lookupHunt(tabId, huntUid, tab.windowId))) return; // superseded
@@ -911,6 +995,8 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   await ready;
   registry.delete(tabId);
   pageTabs.remove(tabId);
+  overrides.dropTab(tabId);
+  pageMatches.delete(tabId);
   failures.delete(tabId);
   failedFor.delete(tabId);
   persist();
@@ -919,7 +1005,9 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 // A prerendered/discarded tab swapped for a new id keeps its page record.
 chrome.tabs.onReplaced.addListener(async (addedTabId, removedTabId) => {
   await ready;
-  if (pageTabs.replace(removedTabId, addedTabId)) persist();
+  const movedPage = pageTabs.replace(removedTabId, addedTabId);
+  const movedOverrides = overrides.replace(removedTabId, addedTabId);
+  if (movedPage || movedOverrides) persist();
 });
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -952,10 +1040,25 @@ chrome.runtime.onConnect.addListener((port) => {
       if (typeof msg.huntUid === "string" && !portHunt.has(port)) portHunt.set(port, msg.huntUid);
     }
     else if (msg.type === "linked") await linkedPage(msg).catch((e) => console.warn("linked failed", e));
+    else if (msg.type === "showHere") await showHere(msg).catch((e) => console.warn("showHere failed", e));
     else if (msg.type === "markAllRead") markAllRead();
     else if (msg.type === "undoMarkAll") undoMarkAll();
   });
 });
+
+// "Show its chat here": the panel chose a puzzle for the page its tab is on. Kept only while the
+// tab is still on that page, and only for that page.
+async function showHere({ tabId, url, target }) {
+  await ready;
+  if (typeof tabId !== "number" || typeof url !== "string" || !target || typeof target !== "object") return;
+  if (typeof target.puzzleId !== "number" && typeof target.sheetUrl !== "string") return;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  const page = normalisePageUrl(url);
+  if (!tab || !page || normalisePageUrl(tab.url ?? "") !== page) return; // the tab has moved on
+  overrides.set(tabId, url, target);
+  persist();
+  await refreshTab(tab);
+}
 
 // ---- dashboard actions (from src/dashboard.js) ----
 
@@ -1483,6 +1586,8 @@ async function resetDashboardState() {
   failedFor.clear();
   registry = createRegistry();
   pageTabs = createPageTabs(); // the old server's puzzles
+  overrides = createPageOverrides();
+  pageMatches.clear();
   await saveMarkersNow(); // the old origin's read markers, before switching
   markersVersion++;
   huntCache.clear();

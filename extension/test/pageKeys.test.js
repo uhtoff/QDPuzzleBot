@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
+import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
 
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
 
@@ -179,5 +179,47 @@ describe("createKeyRefresher", () => {
     r.cancel();
     vi.advanceTimersByTime(20000);
     expect(refresh).not.toHaveBeenCalled();
+  });
+});
+
+describe("grantedHuntSite", () => {
+  const url = "https://www.puzzleboat.com/index.php?f=showPuzzle&id=RMPLV";
+  it("is the site when it is a hunt's and granted", () => {
+    expect(grantedHuntSite(table, url, ["https://*.puzzleboat.com/*"])).toBe("puzzleboat.com");
+  });
+  it("is null for a granted site that is no hunt's", () => {
+    expect(grantedHuntSite(table, "https://elsewhere.com/p/1", ["https://*.elsewhere.com/*"])).toBeNull();
+  });
+  it("is null for a hunt's site that is not granted", () => {
+    expect(grantedHuntSite(table, url, ["https://*.oot.ex/*"])).toBeNull();
+    expect(grantedHuntSite(table, url, undefined)).toBeNull();
+  });
+  it("is null for an unreadable or non-https URL, or no table", () => {
+    expect(grantedHuntSite(table, "http://puzzleboat.com/x", ["https://*/*"])).toBeNull();
+    expect(grantedHuntSite(table, "", ["https://*/*"])).toBeNull();
+    expect(grantedHuntSite(null, url, ["https://*/*"])).toBeNull();
+  });
+});
+
+describe("resolvePage", () => {
+  const p1 = { id: 1, name: "P1", keys: ["rmplv"], sheet_url: "https://docs.google.com/spreadsheets/d/P1SS/edit#gid=0" };
+  const p3 = { id: 3, name: "P3", keys: [] };
+  const ov = { huntUid: "h9", puzzleId: 7, sheetUrl: null };
+  const P = { kind: "puzzle", huntUid: "h1", puzzle: p1, group: null, key: "rmplv" };
+  const G = { kind: "group", huntUid: "h1", puzzle: p3, group: { id: 10 }, key: "younglink" };
+  const A = { kind: "ambiguous", huntUid: "h1", puzzle: null, group: null, key: null };
+  const N = { kind: "none", huntUid: null, puzzle: null, group: null, key: null };
+  const rem = { spreadsheetId: "REMSS", gid: "0" };
+  it.each([
+    ["ov + P + rem", { override: ov, match: P, remembered: rem }, { source: "override", target: ov, offerPicker: false }],
+    ["ov + A", { override: ov, match: A, remembered: null }, { source: "override", target: ov, offerPicker: false }],
+    ["P + rem", { override: null, match: P, remembered: rem }, { source: "key", target: { huntUid: "h1", puzzleId: 1, sheetUrl: p1.sheet_url }, offerPicker: false }],
+    ["G + rem", { override: null, match: G, remembered: rem }, { source: "key", target: { huntUid: "h1", puzzleId: 3, sheetUrl: null }, offerPicker: false }],
+    ["A + rem", { override: null, match: A, remembered: rem }, { source: "remembered", target: null, offerPicker: false }],
+    ["N + rem", { override: null, match: N, remembered: rem }, { source: "remembered", target: null, offerPicker: false }],
+    ["A alone", { override: null, match: A, remembered: null }, { source: "none", target: null, offerPicker: true }],
+    ["N alone", { override: null, match: N, remembered: null }, { source: "none", target: null, offerPicker: false }],
+  ])("%s", (_name, input, expected) => {
+    expect(resolvePage(input)).toEqual(expected);
   });
 });
