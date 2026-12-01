@@ -31,8 +31,8 @@ export function planWindowClose(windowTabs, candidates, windowId) {
 // a sheet or a dashboard board is kept; any other (a hunt page) is closed.
 // `judge(tab)` is null off a granted hunt site, else `{puzzleId, override}` for what the page is now
 // (null: a group, ambiguous or unmatched page; `override`: chosen by "Show its chat here"). On a granted site a remembered page
-// (`puzzleId`, `openedUrl`) closes only while it is still its opened URL or its own puzzle's
-// page. A `keyed` tab (a page the extension never opened; `storedUrl`, its solved puzzle's stored
+// (`puzzleId`, `openedUrl`, `storedUrl`) closes only while it is on its opened URL or exactly on its
+// puzzle's non-blank stored link (unless "Show its chat here" named another puzzle there). A `keyed` tab (a page the extension never opened; `storedUrl`, its solved puzzle's stored
 // link) closes only while it still matches that puzzle and is exactly on that non-blank link.
 export function canClose(item, tab, isBoardUrl = () => false, judge = () => null) {
   if (item.kind === "page") {
@@ -41,8 +41,9 @@ export function canClose(item, tab, isBoardUrl = () => false, judge = () => null
     if (g) {
       // "Show its chat here" named another puzzle on this page: the solver says it is not this one.
       if (g.override && g.puzzleId !== item.puzzleId) return false;
-      const onOpened = !!item.openedUrl && normalisePageUrl(tab.url) === normalisePageUrl(item.openedUrl);
-      return onOpened || g.puzzleId === item.puzzleId;
+      // Only the URL it was opened with, or exactly its puzzle's stored link: a key match is not enough.
+      const on = (u) => !!u && normalisePageUrl(tab.url) === normalisePageUrl(u);
+      return on(item.openedUrl) || on(item.storedUrl);
     }
     return !tab.url || (!parseSheetUrl(tab.url) && !isBoardUrl(tab.url));
   }

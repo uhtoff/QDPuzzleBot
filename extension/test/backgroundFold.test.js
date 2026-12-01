@@ -893,6 +893,33 @@ describe("background: Close solved on granted sites", () => {
     expect(fake.tabs.has(created)).toBe(false);
   });
 
+  it("a remembered tab that moved to another page keyed to its own puzzle stays open", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(1);
+    solvedIds.add(1);
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await openPageFor("P1SS", "https://puzzleboat.com/p1/start");
+    fake.navigate(tab, "https://puzzleboat.com/rmplv/rules.html"); // keys puzzle 1; neither its opened nor stored link
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(tab)).toBe(true);
+    expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
+  });
+
+  it("a remembered tab that moved to its puzzle's stored link closes", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(1);
+    solvedIds.add(1);
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await openPageFor("P1SS", "https://puzzleboat.com/p1/start");
+    fake.navigate(tab, PB("RMPLV"));
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(tab)).toBe(false);
+  });
+
   it("a remembered tab that moved to a dashboard page stays open", async () => {
     fake.permit(SITES);
     keyTableBody = solvedTable(1);
@@ -925,12 +952,18 @@ describe("background: Close solved on granted sites", () => {
 
   it("keeps group, ambiguous and unmatched pages", async () => {
     fake.permit(SITES);
-    keyTableBody = solvedTable(1, 3);
+    // Each page is exactly some solved puzzle's stored link, so only the judge keeps it open.
+    const table = solvedTable(1, 2, 3);
+    const [p1, p2, p3] = table.hunts[0].puzzles;
+    p1.url = "https://puzzleboat.com/rmplv/qwert"; // ambiguous: keys puzzles 1 and 2
+    p2.url = PB("ZZZZZ"); // unmatched
+    p3.url = "https://puzzleboat.com/oot/younglink/hint"; // group 10, whose target is puzzle 3
+    keyTableBody = table;
     fake.existing("https://example.com/");
     await start();
-    const group = await open("https://puzzleboat.com/oot/younglink/hint");
-    const both = await open("https://puzzleboat.com/rmplv/qwert");
-    const none = await open(PB("ZZZZZ"));
+    const group = await open(p3.url);
+    const both = await open(p1.url);
+    const none = await open(p2.url);
     await settle();
     await closeSolvedClick();
     expect(fake.tabs.has(group)).toBe(true);

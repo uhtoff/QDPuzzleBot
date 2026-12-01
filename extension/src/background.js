@@ -1383,6 +1383,8 @@ async function closeSolved() {
   const judge = (t) => judgeTab(t, { table: judgeTable, origins: grantedOrigins, override: overrides.get(t.id, t.url ?? ""), dashboardOrigin: origin });
   // Each solved puzzle's stored link: a page the extension never opened closes only on exactly that.
   const solvedInTable = new Map(table.hunts.flatMap((h) => (h.puzzles || []).filter((p) => p.solved).map((p) => [p.id, p.url ?? ""])));
+  // Every puzzle's stored link, from the fresh table only (none after a failed refetch).
+  const storedUrls = new Map(table.hunts.flatMap((h) => (h.puzzles || []).map((p) => [p.id, p.url ?? ""])));
   const keyed = []; // {kind: "keyed", tabId, puzzleId, storedUrl}: granted-site pages the extension never opened
   const sites = new Set(table.hunts.flatMap((h) => h.sites || []));
   const seen = new Set();
@@ -1421,7 +1423,7 @@ async function closeSolved() {
       if (!res.puzzle.solved) continue;
       const { spreadsheetId, gid } = r.value.sheet;
       for (const tabId of pageTabsFor(pageTabs.entries(), spreadsheetId, gid)) {
-        solved.push({ kind, tabId, spreadsheetId, puzzleId: res.puzzle.id, openedUrl: pageTabs.get(tabId)?.url ?? null });
+        solved.push({ kind, tabId, spreadsheetId, puzzleId: res.puzzle.id, openedUrl: pageTabs.get(tabId)?.url ?? null, storedUrl: storedUrls.get(res.puzzle.id) ?? "" });
       }
       continue;
     }

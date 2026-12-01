@@ -72,12 +72,16 @@ describe("canClose", () => {
     expect(canClose(sheet, { id: 5, status: "complete" })).toBe(false);
   });
 
-  it("a remembered page on a granted site closes on its opened URL or its own key, and stays elsewhere", () => {
-    const item = { kind: "page", tabId: 5, spreadsheetId: "A", puzzleId: 1, openedUrl: "https://h.ex/p1/" };
+  it("a remembered page on a granted site closes on its opened URL or its puzzle's stored link, and stays elsewhere", () => {
+    const item = { kind: "page", tabId: 5, spreadsheetId: "A", puzzleId: 1, openedUrl: "https://h.ex/p1/", storedUrl: "https://h.ex/alpha.html" };
     const done = { id: 5, status: "complete" };
     const by = (g) => () => g;
     expect(canClose(item, { ...done, url: "https://h.ex/p1" }, () => false, by({ puzzleId: null }))).toBe(true);
-    expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 1 }))).toBe(true);
+    expect(canClose(item, { ...done, url: "https://h.ex/alpha.html#x" }, () => false, by({ puzzleId: 1 }))).toBe(true);
+    // A key match naming its own puzzle is not enough: /rules.html keys puzzle 1 ("html") but is neither URL.
+    expect(canClose(item, { ...done, url: "https://h.ex/rules.html" }, () => false, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose({ ...item, storedUrl: "" }, { ...done, url: "https://h.ex/alpha.html" }, () => false, by({ puzzleId: 1 }))).toBe(false);
     expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 2 }))).toBe(false);
     expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: null }))).toBe(false);
     expect(canClose({ ...item, openedUrl: null }, { ...done, url: "https://h.ex/p1" }, () => false, by({ puzzleId: null }))).toBe(false);
@@ -117,7 +121,8 @@ describe("canClose", () => {
     const by = (g) => () => g;
     expect(canClose(item, done, () => false, by({ puzzleId: 2, override: true }))).toBe(false);
     expect(canClose(item, done, () => false, by({ puzzleId: 1, override: true }))).toBe(true);
-    expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 1, override: true }))).toBe(true);
+    // An override naming its own puzzle on neither URL is not enough either (R1): keep.
+    expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 1, override: true }))).toBe(false);
     expect(canClose(item, done, () => false, by({ puzzleId: 2, override: false }))).toBe(true);
   });
 });
