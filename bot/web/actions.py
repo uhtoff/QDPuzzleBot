@@ -932,9 +932,9 @@ async def set_puzzle_link(puzzle_id):
 
         if expected is not None:
             current = puzzle.url or ""
-            if current == url:
+            if current.strip() == url:
                 return jsonify({"ok": True})    # already what the caller wants
-            if current != expected:
+            if current.strip() != expected:
                 return jsonify({"error": "url_changed", "current_url": current}), 409
 
         await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, url)

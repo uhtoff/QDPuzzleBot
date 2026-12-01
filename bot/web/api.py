@@ -154,9 +154,12 @@ async def page_match_route():
     page_url = params.get("url") or ""
     if not isinstance(page_url, str) or not page_url.lower().startswith(("http://", "https://")):
         return jsonify({"error": "bad_url"}), 400
-    title = params.get("title") or ""
-    explicit_uid = params.get("hunt_uid") or None
-    hint_uid = params.get("hint_uid") or None
+    raw_title = params.get("title")
+    title = raw_title if isinstance(raw_title, str) else ""
+    raw_explicit = params.get("hunt_uid")
+    explicit_uid = raw_explicit if isinstance(raw_explicit, str) and raw_explicit else None
+    raw_hint = params.get("hint_uid")
+    hint_uid = raw_hint if isinstance(raw_hint, str) and raw_hint else None
 
     membership, roles_by_guild = await resolve_membership(user["id"])
     guilds_map = await data.get_guilds_map()

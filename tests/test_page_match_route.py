@@ -177,6 +177,15 @@ async def test_route_post_body_matches_get(make_env):
 
 
 @pytest.mark.asyncio
+async def test_route_post_non_string_fields_are_absent(make_env):
+    a = _hunt("A", "Alpha", "https://alpha.ex/hunt/", 1)
+    env, c = make_env([a], {"A": []})
+    resp = await c.post("/api/page-match", json={
+        "url": "https://alpha.ex/hunt/x", "hint_uid": ["x"], "hunt_uid": 7, "title": 5})
+    assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_route_labels_team_by_guild_name(make_env):
     a = _hunt("A", "Hunt", "https://a.ex/", 1)
     b = _hunt("B", "Hunt", "https://b.ex/", 2)
