@@ -4,8 +4,11 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from typing import Iterable
+from urllib.parse import unquote, urlsplit
 
-from bot.utils.urls import comparable_url, sep_or_default, url_is_guess
+from bot.utils.urls import (
+    comparable_url, normalize_external_url, sep_or_default, url_is_guess,
+)
 
 SHARED_HOSTS: frozenset[str] = frozenset({
     "docs.google.com", "drive.google.com", "sheets.google.com",
@@ -111,3 +114,87 @@ def rank_puzzles(puzzles: list[dict], hunt: dict, title: str,
             score=score))
     out.sort(key=lambda r: (not r.url_is_guess, -r.score, r.solved, r.name.casefold()))
     return out
+
+
+MIN_KEY_LEN = 4
+MIN_KEYED_PUZZLES = 3
+MIN_GROUP_MEMBERS = 2
+
+
+def url_tokens(url: str, *, with_query: bool = True) -> list[str]:
+    """Lowercase ASCII alphanumeric tokens of a URL's path (and query), in
+    order, duplicates kept. The extension's JS tokeniser must agree exactly;
+    both are pinned by ``extension/test/fixtures/url-token-vectors.json``."""
+    try:
+        parts = urlsplit(normalize_external_url(url))
+    except ValueError:
+        return []
+    text = parts.path
+    if with_query and parts.query:
+        text += "?" + parts.query
+    text = unquote(text, errors="replace")
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return [t for t in re.split(r"[^a-z0-9]+", plain) if t]
+
+
+@dataclass(frozen=True)
+class KeySource:
+    id: int
+    url: str
+    group_ids: frozenset[int]
+
+
+@dataclass(frozen=True)
+class PageKeys:
+    puzzles: dict[int, list[str]]
+    groups: dict[int, list[str]]
+
+
+def derive_keys(hunt_url: str, sites: frozenset[str], puzzles: list[KeySource],
+                group_targets: dict[int, int | None]) -> PageKeys:
+    """Tokens that single out one puzzle (or one target-bearing group) by URL."""
+    hunt_path = set(url_tokens(hunt_url, with_query=False))
+    usable = {p.id: set(url_tokens(p.url)) for p in puzzles
+              if p.url.strip() and host_of(p.url) in sites}
+    if len(usable) < MIN_KEYED_PUZZLES:
+        return PageKeys({}, {})
+    all_toks = {p.id: set(url_tokens(p.url)) for p in puzzles}
+
+    def ok(t: str) -> bool:
+        return len(t) >= MIN_KEY_LEN and t not in hunt_path
+
+    puzzle_keys: dict[int, list[str]] = {}
+    for pid, toks in usable.items():
+        keys = sorted(t for t in toks if ok(t)
+                      and not any(t in other for oid, other in all_toks.items() if oid != pid))
+        if keys:
+            puzzle_keys[pid] = keys
+
+    candidates: dict[int, set[str]] = {}
+    for gid, target in group_targets.items():
+        if not target:
+            continue
+        members = [p.id for p in puzzles if p.id in usable and gid in p.group_ids]
+        if len(members) < MIN_GROUP_MEMBERS:
+            continue
+        cand = set.intersection(*(usable[m] for m in members))
+        outside = {t for p in puzzles if gid not in p.group_ids for t in all_toks[p.id]}
+        cand = {t for t in cand if ok(t)} - outside
+        if cand:
+            candidates[gid] = cand
+
+    group_keys: dict[int, list[str]] = {}
+    for gid, cand in candidates.items():
+        keys = sorted(t for t in cand
+                      if not any(t in c for g, c in candidates.items() if g != gid))
+        if keys:
+            group_keys[gid] = keys
+    return PageKeys(puzzle_keys, group_keys)
+
+
+def hand_set_urls(hunt: dict, rows: Iterable[dict]) -> list[str]:
+    """URLs of *rows* (``{name, url}``) that are non-blank and not guessed."""
+    return [r["url"] for r in rows
+            if (r["url"] or "").strip()
+            and not url_is_guess(r["url"], hunt["url"], hunt.get("puzzle_prefix"),
+                                 sep_or_default(hunt.get("url_sep")), r["name"])]

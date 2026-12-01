@@ -1,0 +1,132 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from bot.core.page_match import (
+    KeySource, PageKeys, derive_keys, hand_set_urls, url_tokens,
+)
+
+VECTORS = json.loads((Path(__file__).resolve().parents[1]
+                      / "extension/test/fixtures/url-token-vectors.json").read_text())
+
+
+def _ks(id, url, groups=()):
+    return KeySource(id, url, frozenset(groups))
+
+
+@pytest.mark.parametrize("v", VECTORS, ids=lambda v: v["url"])
+def test_url_tokens_shared_vectors(v):
+    assert url_tokens(v["url"]) == v["tokens"]
+
+
+def test_url_tokens_path_only_and_schemeless():
+    assert url_tokens("https://h.ex/hunt/2026/?x=abcd", with_query=False) == ["hunt", "2026"]
+    assert url_tokens("puzzlepeak.net/Puzzle/Tvqhjt") == ["puzzle", "tvqhjt"]
+
+
+BOAT = "https://puzzleboat.com/index.php?f=showPuzzle&id="
+
+
+def _boat(n=3):
+    ids = ["RMPLV", "QWERT", "ZXCVB", "ASDFG"][:n]
+    return [_ks(i + 1, BOAT + t) for i, t in enumerate(ids)]
+
+
+def test_puzzle_keys_puzzle_boat():
+    k = derive_keys("https://puzzleboat.com/index.php", frozenset({"puzzleboat.com"}),
+                    _boat(), {})
+    assert k == PageKeys({1: ["rmplv"], 2: ["qwert"], 3: ["zxcvb"]}, {})
+
+
+def test_no_keys_below_three_usable_urls():
+    sites = frozenset({"puzzleboat.com"})
+    assert derive_keys("https://puzzleboat.com/index.php", sites, _boat(2), {}) == PageKeys({}, {})
+    extra = _boat(2) + [_ks(3, "https://docs.google.com/document/d/ZXCVB")]
+    assert derive_keys("https://puzzleboat.com/index.php", sites, extra, {}) == PageKeys({}, {})
+
+
+def test_digit_keys_cmu():
+    ps = [_ks(i, f"https://pz.cmu.edu/puzzle/3100{n}/view/")
+          for i, n in ((1, 7), (2, 8), (3, 9))]
+    k = derive_keys("https://pz.cmu.edu/", frozenset({"pz.cmu.edu"}), ps, {})
+    assert k.puzzles == {1: ["31007"], 2: ["31008"], 3: ["31009"]}
+
+
+def test_hunt_path_tokens_are_never_keys():
+    ps = [_ks(1, "https://h.ex/winter-wonderland"), _ks(2, "https://h.ex/other"),
+          _ks(3, "https://h.ex/third")]
+    k = derive_keys("https://h.ex/hunt/winter/", frozenset({"h.ex"}), ps, {})
+    assert k.puzzles[1] == ["wonderland"]
+
+
+def test_short_tokens_are_never_keys():
+    ps = [_ks(1, "https://h.ex/p/abc"), _ks(2, "https://h.ex/p/abd"), _ks(3, "https://h.ex/p/abe")]
+    assert derive_keys("https://h.ex/", frozenset({"h.ex"}), ps, {}) == PageKeys({}, {})
+
+
+def test_token_in_any_other_stored_url_is_not_a_key():
+    ps = [_ks(1, "https://h.ex/rmplv"), _ks(2, "https://h.ex/qwert"),
+          _ks(3, "https://h.ex/zxcvb"), _ks(4, "https://elsewhere.ex/rmplv-notes")]
+    k = derive_keys("https://h.ex/", frozenset({"h.ex"}), ps, {})
+    assert 1 not in k.puzzles
+    assert k.puzzles[2] == ["qwert"]
+
+
+def _oot(extra=(), tag=lambda g: g):
+    return [
+        _ks(1, "https://oot.ex/oot/younglink/forest", tag((10,))),
+        _ks(2, "https://oot.ex/oot/younglink/water", tag((10,))),
+        _ks(3, "https://oot.ex/oot/younglink/meta", tag((10,))),
+        _ks(4, "https://oot.ex/oot/adultlink/fire", (11,)),
+        _ks(5, "https://oot.ex/oot/adultlink/shadow", (11,)),
+        _ks(6, "https://oot.ex/oot/adultlink/meta", (11,)),
+        *extra,
+    ]
+
+
+OOT_SITES = frozenset({"oot.ex"})
+
+
+def test_group_key_oot():
+    k = derive_keys("https://oot.ex/", OOT_SITES, _oot(), {10: 3, 11: 6})
+    assert k.groups == {10: ["younglink"], 11: ["adultlink"]}
+    assert k.puzzles == {1: ["forest"], 2: ["water"], 4: ["fire"], 5: ["shadow"]}
+
+
+def test_group_without_target_gets_no_key():
+    k = derive_keys("https://oot.ex/", OOT_SITES, _oot(), {10: None, 11: 0})
+    assert k.groups == {}
+
+
+def test_group_needs_two_members_with_usable_urls():
+    ps = _oot(tag=lambda g: g)
+    ps[1] = _ks(2, "https://oot.ex/oot/younglink/water")  # untagged
+    ps[2] = _ks(3, "https://oot.ex/oot/younglink/meta")   # untagged
+    ps[0] = _ks(1, "https://oot.ex/oot/younglink/forest", (10,))
+    k = derive_keys("https://oot.ex/", OOT_SITES, ps, {10: 1, 11: 6})
+    assert 10 not in k.groups
+    assert k.groups == {11: ["adultlink"]}
+
+
+def test_group_token_in_outside_puzzle_disqualifies():
+    extra = [_ks(7, "https://oot.ex/oot/younglink/extra")]
+    k = derive_keys("https://oot.ex/", OOT_SITES, _oot(extra), {10: 3, 11: 6})
+    assert 10 not in k.groups
+    assert k.groups[11] == ["adultlink"]
+
+
+def test_group_key_qualifying_for_two_groups_is_dropped():
+    ps = [_ks(1, "https://oot.ex/oot/younglink/forest", (10, 12)),
+          _ks(2, "https://oot.ex/oot/younglink/water", (10, 12)),
+          _ks(3, "https://oot.ex/oot/younglink/meta", (10, 12))]
+    k = derive_keys("https://oot.ex/", OOT_SITES, ps, {10: 3, 12: 2})
+    assert k.groups == {}
+
+
+def test_hand_set_urls_skips_guesses():
+    hunt = {"url": "https://h.ex/", "puzzle_prefix": None, "url_sep": None}
+    rows = [{"name": "Apple Tart", "url": "https://h.ex/puzzle/apple-tart"},
+            {"name": "B", "url": "https://other.ex/b"},
+            {"name": "C", "url": ""}]
+    assert hand_set_urls(hunt, rows) == ["https://other.ex/b"]
