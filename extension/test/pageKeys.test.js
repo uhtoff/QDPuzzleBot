@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
+import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, huntOfSheet, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
 
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
 
@@ -123,6 +123,80 @@ describe("matchPage", () => {
       { uid: "b", name: "B", team: null, sites: ["s.ex"], puzzles: [{ id: 2, keys: ["k2"] }], groups: [] },
     ] };
     expect(matchPage(t, "https://s.ex/k1/k2")).toMatchObject({ kind: "ambiguous", huntUid: null });
+  });
+});
+
+describe("matchPage: an exact stored link (D1) and several hunts on one site (R-C)", () => {
+  const A1 = "https://s.ex/puzzles/alpha_k1.pdf";
+  const B2 = "https://s.ex/puzzles/beta_k2.pdf";
+  const exactTable = { hunts: [{ uid: "a", name: "A", team: null, sites: ["s.ex"], groups: [],
+    puzzles: [{ id: 1, keys: ["k1", "beta"], url: A1, url_is_guess: false }, { id: 2, keys: ["k2"], url: B2, url_is_guess: false }, { id: 3, keys: [], url: "" }] }] };
+  // Two hunts list the same site and the same pages (an earlier run of the hunt).
+  const twoHunts = { hunts: [
+    { uid: "a", name: "A", team: null, sites: ["s.ex"], groups: [], puzzles: [{ id: 1, keys: ["k1"], url: A1 }, { id: 2, keys: ["k2"], url: B2 }] },
+    { uid: "b", name: "B", team: null, sites: ["s.ex"], groups: [], puzzles: [{ id: 101, keys: ["k1"], url: A1 }, { id: 102, keys: ["k2"], url: B2 }] },
+  ] };
+  it("a page exactly on a puzzle's stored link is that puzzle, before any key", () => {
+    // B2 also holds token "beta", one of puzzle 1's keys: only the exact link decides.
+    const m = matchPage(exactTable, B2);
+    expect(m).toMatchObject({ kind: "exact", huntUid: "a", key: null, group: null });
+    expect(m.puzzle.id).toBe(2);
+  });
+  it("exact means normalisePageUrl-equal: a trailing slash or #fragment still matches, another query does not", () => {
+    expect(matchPage(exactTable, A1 + "#page=2").kind).toBe("exact");
+    expect(matchPage(exactTable, A1 + "/").kind).toBe("exact");
+    expect(matchPage(exactTable, A1 + "?v=2").kind).toBe("puzzle");
+  });
+  it("exact hits in two hunts prefer the tab's hunts in order, else are ambiguous", () => {
+    expect(matchPage(twoHunts, A1)).toMatchObject({ kind: "ambiguous", huntUid: null });
+    expect(matchPage(twoHunts, A1, { preferHunts: ["b"] })).toMatchObject({ kind: "exact", huntUid: "b" });
+    expect(matchPage(twoHunts, A1, { preferHunts: ["b"] }).puzzle.id).toBe(101);
+    expect(matchPage(twoHunts, A1, { preferHunts: ["zz", "a"] }).puzzle.id).toBe(1);
+    expect(matchPage(twoHunts, A1, { preferHunts: ["zz"] }).kind).toBe("ambiguous");
+  });
+  it("key hits in two hunts prefer the tab's hunt", () => {
+    const html = "https://s.ex/index.php?id=K2";
+    expect(matchPage(twoHunts, html).kind).toBe("ambiguous");
+    const m = matchPage(twoHunts, html, { preferHunts: ["a", "b"] });
+    expect(m).toMatchObject({ kind: "puzzle", huntUid: "a", key: "k2" });
+    expect(m.puzzle.id).toBe(2);
+    expect(matchPage(twoHunts, html, { preferHunts: ["b", "a"] }).puzzle.id).toBe(102);
+  });
+  it("group hits in two hunts prefer the tab's hunt", () => {
+    const t = { hunts: [
+      { uid: "a", name: "A", team: null, sites: ["s.ex"], puzzles: [{ id: 1, keys: [] }], groups: [{ id: 5, target_puzzle_id: 1, keys: ["gk"] }] },
+      { uid: "b", name: "B", team: null, sites: ["s.ex"], puzzles: [{ id: 2, keys: [] }], groups: [{ id: 6, target_puzzle_id: 2, keys: ["gk"] }] },
+    ] };
+    expect(matchPage(t, "https://s.ex/gk").kind).toBe("ambiguous");
+    expect(matchPage(t, "https://s.ex/gk", { preferHunts: ["b"] })).toMatchObject({ kind: "group", huntUid: "b" });
+  });
+  it("the preferred hunt does not settle two hits inside it", () => {
+    const t = { hunts: [
+      { uid: "a", name: "A", team: null, sites: ["s.ex"], groups: [], puzzles: [{ id: 1, keys: ["k1"] }, { id: 2, keys: ["k2"] }] },
+      { uid: "b", name: "B", team: null, sites: ["s.ex"], groups: [], puzzles: [{ id: 3, keys: ["k1"] }] },
+    ] };
+    expect(matchPage(t, "https://s.ex/k1/k2", { preferHunts: ["a"] })).toMatchObject({ kind: "ambiguous", huntUid: "a" });
+  });
+  it("logs an exact match with its puzzle", () => {
+    expect(matchedForLog(matchPage(exactTable, B2))).toEqual({ kind: "exact", puzzle_id: 2 });
+  });
+});
+
+describe("huntSiteListed / huntOfSheet", () => {
+  it("is true only for a site some hunt lists", () => {
+    expect(huntSiteListed(table, "https://www.puzzleboat.com/x")).toBe(true);
+    expect(huntSiteListed(table, "https://other.ex/x")).toBe(false);
+    expect(huntSiteListed(table, "nonsense")).toBe(false);
+  });
+  it("names the hunt holding a puzzle on that spreadsheet", () => {
+    const t = { hunts: [
+      { uid: "a", sites: [], puzzles: [{ id: 1, sheet_url: "https://docs.google.com/spreadsheets/d/AAA/edit#gid=0" }] },
+      { uid: "b", sites: [], puzzles: [{ id: 2, sheet_url: "https://docs.google.com/spreadsheets/d/BBB/edit#gid=0" }, { id: 3, sheet_url: null }] },
+    ] };
+    expect(huntOfSheet(t, "BBB")).toBe("b");
+    expect(huntOfSheet(t, "AAA")).toBe("a");
+    expect(huntOfSheet(t, "ZZZ")).toBeNull();
+    expect(huntOfSheet(t, undefined)).toBeNull();
   });
 });
 
@@ -255,6 +329,11 @@ describe("resolvePage", () => {
   const A = { kind: "ambiguous", huntUid: "h1", puzzle: null, group: null, key: null };
   const N = { kind: "none", huntUid: null, puzzle: null, group: null, key: null };
   const rem = { spreadsheetId: "REMSS", gid: "0" };
+  const E_URL = "https://s.ex/p1";
+  const E = { kind: "exact", huntUid: "h1", puzzle: p1, group: null, key: null };
+  const gen = { huntUid: "h1", general: true };
+  const REM_URL = "https://s.ex/remembered";
+  const remAt = { ...rem, url: REM_URL };
   it.each([
     ["ov + P + rem", { override: ov, match: P, remembered: rem }, { source: "override", target: ov, offerPicker: false }],
     ["ov + A", { override: ov, match: A, remembered: null }, { source: "override", target: ov, offerPicker: false }],
@@ -264,6 +343,16 @@ describe("resolvePage", () => {
     ["N + rem", { override: null, match: N, remembered: rem }, { source: "remembered", target: null, offerPicker: false }],
     ["A alone", { override: null, match: A, remembered: null }, { source: "none", target: null, offerPicker: true }],
     ["N alone", { override: null, match: N, remembered: null }, { source: "none", target: null, offerPicker: false }],
+    // D1: an exact stored link beats an override for another puzzle, and everything after it.
+    ["E + ov + rem", { override: ov, match: E, remembered: rem, url: E_URL }, { source: "exact", target: { huntUid: "h1", puzzleId: 1, sheetUrl: p1.sheet_url }, offerPicker: false }],
+    ["E + general ov", { override: gen, match: E, remembered: null, url: E_URL }, { source: "exact", target: { huntUid: "h1", puzzleId: 1, sheetUrl: p1.sheet_url }, offerPicker: false }],
+    // R-E: a general override beats a key match and the remembered tab.
+    ["general ov + P + rem", { override: gen, match: P, remembered: rem, url: "https://s.ex/x" }, { source: "override", target: { huntUid: "h1", general: true }, offerPicker: false }],
+    // R-B: the remembered tab applies only on the page it was opened or linked with.
+    ["A + rem on its page", { override: null, match: A, remembered: remAt, url: REM_URL + "#p2" }, { source: "remembered", target: null, offerPicker: false }],
+    ["A + rem elsewhere", { override: null, match: A, remembered: remAt, url: "https://s.ex/other" }, { source: "none", target: null, offerPicker: true }],
+    ["N + rem elsewhere", { override: null, match: N, remembered: remAt, url: "https://s.ex/other" }, { source: "none", target: null, offerPicker: false }],
+    ["A + 1.4.x rem (url null)", { override: null, match: A, remembered: { ...rem, url: null }, url: "https://s.ex/other" }, { source: "remembered", target: null, offerPicker: false }],
   ])("%s", (_name, input, expected) => {
     expect(resolvePage(input)).toEqual(expected);
   });
@@ -334,6 +423,13 @@ describe("judgeTab", () => {
     const origins = [...SITE, "https://*.dash.example/*"];
     expect(judgeTab(t("https://dash.example/help/rmplv"), { table: dash, origins, override: null, dashboardOrigin: "https://dash.example" })).toBeNull();
     expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table: dash, origins, override: null, dashboardOrigin: "https://dash.example" })).toEqual({ puzzleId: 1, override: false });
+  });
+  it("an exact stored link names its puzzle", () => {
+    const t2 = { hunts: [{ ...table.hunts[0], puzzles: [{ id: 1, keys: ["rmplv"] }, { id: 2, keys: ["qwert"], url: "https://puzzleboat.com/x/rmplv" }] }] };
+    expect(judgeTab(t("https://puzzleboat.com/x/rmplv"), { table: t2, origins: SITE, override: null })).toEqual({ puzzleId: 2, override: false });
+  });
+  it("a general override names no puzzle and is kept as the solver's choice", () => {
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", general: true, puzzleId: null } })).toEqual({ puzzleId: null, override: true });
   });
   it("an override wins over the key", () => {
     expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", puzzleId: 2 } })).toEqual({ puzzleId: 2, override: true });

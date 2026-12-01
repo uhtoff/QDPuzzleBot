@@ -83,6 +83,20 @@ describe("pageEntryValid", () => {
     expect(pageEntryValid({ keyed: 4, page: true }, { target: { puzzleId: 4, sheetUrl: null }, source: "key" })).toBe(true);
     expect(pageEntryValid({ keyed: 5, page: true }, { target: { puzzleId: 4, sheetUrl: null }, source: "key" })).toBe(false);
   });
+  it("a general target matches only the hunt-chat entry of that hunt", () => {
+    const huntChat = { id: null, hunt_chat: true, hunt_uid: "h1", channel_id: "9" };
+    const target = { huntUid: "h1", general: true };
+    expect(pageEntryValid(huntChat, { target, source: "override" })).toBe(true);
+    expect(pageEntryValid({ ...huntChat, hunt_uid: "h2" }, { target, source: "override" })).toBe(false);
+    expect(pageEntryValid(p1Page, { target, source: "override" })).toBe(false);
+    // and a puzzle target never takes the hunt-chat entry
+    expect(pageEntryValid(huntChat, { target: { puzzleId: 1, sheetUrl: null }, source: "key" })).toBe(false);
+  });
+  it("an exact target is checked like a key target", () => {
+    const target = { puzzleId: 1, sheetUrl: url("P1SS") };
+    expect(pageEntryValid(p1Page, { target, source: "exact" })).toBe(true);
+    expect(pageEntryValid({ ...p1Page, spreadsheetId: "P2SS" }, { target, source: "exact" })).toBe(false);
+  });
   it("the remembered sheet matches its own page entry; none matches nothing; no entry is never valid", () => {
     expect(pageEntryValid(p1Page, { target: null, source: "remembered", remembered: p1 })).toBe(true);
     expect(pageEntryValid(p1Page, { target: null, source: "remembered", remembered: { spreadsheetId: "P2SS", gid: 0 } })).toBe(false);

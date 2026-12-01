@@ -101,6 +101,9 @@ describe("pageOffers", () => {
     expect(pageOffers({ puzzle: { id: 1 }, pageMatch: null })).toEqual({ notThis: false, whichPuzzle: false });
     expect(pageOffers(null)).toEqual({ notThis: false, whichPuzzle: false });
   });
+  it("offers 'not this puzzle' on an exact stored-link match too", () => {
+    expect(pageOffers({ puzzle: { id: 1 }, pageMatch: pm({ source: "exact" }) }).notThis).toBe(true);
+  });
   it("offers 'which puzzle' from offerPicker", () => {
     expect(pageOffers({ puzzle: null, pageMatch: pm({ source: "none", offerPicker: true }) }).whichPuzzle).toBe(true);
   });

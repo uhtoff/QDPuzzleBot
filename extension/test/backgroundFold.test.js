@@ -217,9 +217,9 @@ const TABLE = {
       team: null,
       sites: ["puzzleboat.com"],
       puzzles: [
-        { id: 1, name: "P1", keys: ["rmplv"], url: "https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV", sheet_url: sheet("P1SS", 0), solved: false },
-        { id: 2, name: "P2", keys: ["qwert"], url: "https://puzzleboat.com/index.php?f=showPuzzle&id=QWERT", sheet_url: sheet("P2SS", 0), solved: false },
-        { id: 3, name: "P3", keys: [], url: "", sheet_url: sheet("P3SS", 0), solved: false },
+        { id: 1, name: "P1", keys: ["rmplv"], url: "https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV", url_is_guess: false, sheet_url: sheet("P1SS", 0), solved: false },
+        { id: 2, name: "P2", keys: ["qwert"], url: "https://puzzleboat.com/index.php?f=showPuzzle&id=QWERT", url_is_guess: false, sheet_url: sheet("P2SS", 0), solved: false },
+        { id: 3, name: "P3", keys: [], url: "", url_is_guess: false, sheet_url: sheet("P3SS", 0), solved: false },
       ],
       groups: [{ id: 10, name: "G10", target_puzzle_id: 3, keys: ["younglink"] }],
     },
@@ -254,6 +254,8 @@ function fakeFetch() {
     }
     if (u.pathname === "/api/extension/ws-ticket" && wsTicket) return json(200, { ticket: "t" });
     if (u.pathname === "/api/hunts/h1/unread" && huntChannels) return json(200, { channels: huntChannels });
+    // Hunt h1's general chat (a hunt board, or a page set to "General").
+    if (u.pathname === "/api/hunts/h1/chat") return json(200, { puzzle: { id: null, name: "Hunt (general)", solved: false, channel_id: "9", hunt_uid: "h1", hunt_archived: false, hunt_chat: true }, bridge_enabled: true });
     if (u.pathname === "/api/puzzles/by-sheet" && BY_SHEET[u.searchParams.get("spreadsheet")]) {
       const id = BY_SHEET[u.searchParams.get("spreadsheet")];
       const answer = json(200, { puzzle: { id, name: "P" + id, solved: solvedIds.has(id), channel_id: String(20 + id), hunt_uid: "h1" }, bridge_enabled: true });
@@ -595,6 +597,8 @@ describe("background: page keys", () => {
 
 describe("background: chat on a granted hunt site", () => {
   const PB = (id) => `https://puzzleboat.com/index.php?f=showPuzzle&id=${id}`;
+  // A page keyed to the puzzle but not its stored link (which is an exact match, D1): the key path.
+  const PBK = (id) => `${PB(id)}&part=2`;
   const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];
   // The tab opens active in window 1 after start; the panel connects and asks for it.
   async function openOn(url, { permit = SITES, remembered = null, table = TABLE } = {}) {
@@ -620,13 +624,13 @@ describe("background: chat on a granted hunt site", () => {
   };
 
   it("shows the key-matched puzzle's chat", async () => {
-    const { sent } = await openOn(PB("RMPLV"));
+    const { sent } = await openOn(PBK("RMPLV"));
     const snap = lastPuzzle(sent);
     expect(snap.puzzle.id).toBe(1);
     expect(snap.pageMatch.source).toBe("key");
     expect(snap.pageMatch.huntUid).toBe("h1");
     expect(snap.pageMatch.matched).toEqual({ kind: "puzzle", puzzle_id: 1, key: "rmplv" });
-    expect(snap.pageMatch.url).toBe(PB("RMPLV"));
+    expect(snap.pageMatch.url).toBe(PBK("RMPLV"));
     expect(snap.grantSite).toBeNull();
   });
 
@@ -639,9 +643,9 @@ describe("background: chat on a granted hunt site", () => {
   });
 
   it("in a remembered tab, navigating from A's page to B's shows B", async () => {
-    const { tabId, sent } = await openOn(PB("RMPLV"), { remembered: "P1SS" });
+    const { tabId, sent } = await openOn(PBK("RMPLV"), { remembered: "P1SS" });
     expect(lastPuzzle(sent).puzzle.id).toBe(1);
-    fake.navigate(tabId, PB("QWERT"));
+    fake.navigate(tabId, PBK("QWERT"));
     await settle();
     expect(lastPuzzle(sent).puzzle.id).toBe(2);
     expect(lastPuzzle(sent).pageMatch.source).toBe("key");
@@ -665,17 +669,17 @@ describe("background: chat on a granted hunt site", () => {
   });
 
   it("an override for one URL does not leak to another URL in the same tab", async () => {
-    const { tabId, sent } = await openOn(PB("RMPLV"));
+    const { tabId, sent } = await openOn(PBK("RMPLV"));
     expect(lastPuzzle(sent).puzzle.id).toBe(1);
-    showHere(sent, { tabId, url: PB("RMPLV"), target: { huntUid: "h1", puzzleId: 3, sheetUrl: sheet("P3SS", 0) } });
+    showHere(sent, { tabId, url: PBK("RMPLV"), target: { huntUid: "h1", puzzleId: 3, sheetUrl: sheet("P3SS", 0) } });
     await settle();
     expect(lastPuzzle(sent).puzzle.id).toBe(3);
     expect(lastPuzzle(sent).pageMatch.source).toBe("override");
-    fake.navigate(tabId, PB("QWERT"));
+    fake.navigate(tabId, PBK("QWERT"));
     await settle();
     expect(lastPuzzle(sent).puzzle.id).toBe(2);
     expect(lastPuzzle(sent).pageMatch.source).toBe("key");
-    fake.navigate(tabId, PB("RMPLV") + "#top");
+    fake.navigate(tabId, PBK("RMPLV") + "#top");
     await settle();
     expect(lastPuzzle(sent).puzzle.id).toBe(3);
     expect(lastPuzzle(sent).pageMatch.source).toBe("override");
@@ -697,7 +701,7 @@ describe("background: chat on a granted hunt site", () => {
   it("a puzzle with no sheet is shown by its id", async () => {
     const noSheet = structuredClone(TABLE);
     noSheet.hunts[0].puzzles[1].sheet_url = null;
-    const { sent } = await openOn(PB("QWERT"), { table: noSheet });
+    const { sent } = await openOn(PBK("QWERT"), { table: noSheet });
     const snap = lastPuzzle(sent);
     expect(snap.puzzle.id).toBe(2);
     expect(snap.pageMatch.source).toBe("key");
@@ -791,12 +795,12 @@ describe("background: chat on a granted hunt site", () => {
 
   it("a right-clicked link's press carries the link's match, not the page's", async () => {
     fake.chrome.contextMenus = { onClicked: event(), create: () => {}, remove: (_id, cb) => cb?.() };
-    const { tabId, sent } = await openOn(PB("RMPLV"));
+    const { tabId, sent } = await openOn(PBK("RMPLV"));
     const tab = await fake.chrome.tabs.get(tabId);
-    fake.chrome.contextMenus.onClicked.fire({ menuItemId: "link-page", linkUrl: PB("QWERT") }, tab);
+    fake.chrome.contextMenus.onClicked.fire({ menuItemId: "link-page", linkUrl: PBK("QWERT") }, tab);
     await settle();
     const link = sent.filter((m) => m.type === "link").at(-1);
-    expect(link.linkUrl).toBe(PB("QWERT"));
+    expect(link.linkUrl).toBe(PBK("QWERT"));
     expect(link.granted).toBe(true);
     expect(link.matched).toEqual({ kind: "puzzle", puzzle_id: 2, key: "qwert" });
   });
@@ -863,7 +867,7 @@ describe("background: chat on a granted hunt site", () => {
     const sockets = [];
     vi.stubGlobal("WebSocket", class { constructor(url) { this.url = url; this.readyState = 0; sockets.push(this); } close() {} });
     wsTicket = true;
-    const { sent } = await openOn(PB("RMPLV"));
+    const { sent } = await openOn(PBK("RMPLV"));
     expect(lastPuzzle(sent).puzzle.id).toBe(1);
     expect(sockets.length).toBeGreaterThan(0);
     const moved = structuredClone(TABLE);
@@ -902,6 +906,8 @@ describe("background: chat on a granted hunt site", () => {
 
 describe("background: asking for a hunt site", () => {
   const PB = (id) => `https://puzzleboat.com/index.php?f=showPuzzle&id=${id}`;
+  // A page keyed to the puzzle but not its stored link (which is an exact match, D1): the key path.
+  const PBK = (id) => `${PB(id)}&part=2`;
   const SITE = "https://*.puzzleboat.com/*";
   // A second port of window 1 that records into `sent` (connectPanel's port is not returned).
   const postFrom = (sent, msg) => {
@@ -995,7 +1001,7 @@ describe("background: asking for a hunt site", () => {
   });
 
   it("granting refreshes the table and the panel", async () => {
-    fake.existing(PB("RMPLV"), { active: true });
+    fake.existing(PBK("RMPLV"), { active: true });
     await start();
     const sent = connectPanel();
     await settle();
@@ -1011,8 +1017,8 @@ describe("background: asking for a hunt site", () => {
 
   it("a grant revoked mid-session falls back to 1.4.1 behaviour", async () => {
     fake.permit([ORIGIN + "/*", SITE]);
-    const plain = fake.existing(PB("RMPLV"), { active: true });
-    const remembered = fake.existing(PB("RMPLV"));
+    const plain = fake.existing(PBK("RMPLV"), { active: true });
+    const remembered = fake.existing(PBK("RMPLV"));
     fake.chrome.storage.session.data.pageTabEntries = [[remembered, { spreadsheetId: "P2SS", gid: "0" }]];
     await start();
     const sent = connectPanel();
@@ -1153,14 +1159,16 @@ describe("background: Close solved on granted sites", () => {
     expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
   });
 
-  it("keeps group, ambiguous and unmatched pages", async () => {
+  it("a page exactly on a solved puzzle's stored link closes whatever its keys say; a link two puzzles share is kept", async () => {
     fake.permit(SITES);
-    // Each page is exactly some solved puzzle's stored link, so only the judge keeps it open.
+    // D1: a page exactly on a stored link IS that puzzle, so the keys no longer decide there. Only a
+    // link that names two puzzles (an ambiguous exact match) leaves the judge naming none.
     const table = solvedTable(1, 2, 3);
     const [p1, p2, p3] = table.hunts[0].puzzles;
-    p1.url = "https://puzzleboat.com/rmplv/qwert"; // ambiguous: keys puzzles 1 and 2
-    p2.url = PB("ZZZZZ"); // unmatched
+    p1.url = "https://puzzleboat.com/rmplv/qwert"; // keys puzzles 1 and 2
+    p2.url = PB("ZZZZZ"); // keys nothing
     p3.url = "https://puzzleboat.com/oot/younglink/hint"; // group 10, whose target is puzzle 3
+    const shared = "https://puzzleboat.com/both/start";
     keyTableBody = table;
     fake.existing("https://example.com/");
     await start();
@@ -1169,10 +1177,18 @@ describe("background: Close solved on granted sites", () => {
     const none = await open(p2.url);
     await settle();
     await closeSolvedClick();
-    expect(fake.tabs.has(group)).toBe(true);
-    expect(fake.tabs.has(both)).toBe(true);
-    expect(fake.tabs.has(none)).toBe(true);
-    expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
+    expect(fake.tabs.has(group)).toBe(false);
+    expect(fake.tabs.has(both)).toBe(false);
+    expect(fake.tabs.has(none)).toBe(false);
+    // Two solved puzzles share one stored link: the page names neither, so it is kept.
+    const again = solvedTable(1, 2);
+    again.hunts[0].puzzles[0].url = shared;
+    again.hunts[0].puzzles[1].url = shared;
+    keyTableBody = again;
+    const two = await open(shared);
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(two)).toBe(true);
   });
 
   it("refetches first: a stale table never decides (newly solved closes)", async () => {
@@ -1273,5 +1289,160 @@ describe("background: Close solved on granted sites", () => {
     expect(fake.tabs.has(hand)).toBe(true);
     expect(fake.tabs.has(moved)).toBe(true);
     expect(fake.tabs.has(stayed)).toBe(false);
+  });
+});
+
+// The user's 1.5.0 review table (stetson): one hunt on pandamagazine.com, every puzzle with a hand-set
+// link. Each by-sheet answer says hunt h1.
+describe("background: which chat a page shows (exact link, remembered page, shared site, fresh grants)", () => {
+  const PM = "https://pandamagazine.com/island10";
+  const PZ = [
+    [11, "Puzzles", ["puzzle"], `${PM}/puzzle/puzzles`, "S11"],
+    [12, "Flight Risk", ["flight", "risks", "rmplv"], `${PM}/puzzles/pba_flight_risks_rmplv.pdf`, "S12"],
+    [13, "Missing Twins", ["missing", "nqhgs", "twins"], `${PM}/puzzles/pba_missing_twins_nqhgs.pdf`, "S13"],
+    [14, "Two Face", ["face", "wkgnk"], `${PM}/puzzles/pba_two_face_wkgnk.pdf`, "S14"],
+    [15, "Cherchez La Vache", ["cherchez", "gfvzi", "vache"], `${PM}/puzzles/pba_cherchez_la_vache_gfvzi.pdf`, "S15"],
+    [16, "Bad Leads", ["fzghg", "leads"], `${PM}/puzzles/pba_bad_leads_fzghg.pdf`, "S16"],
+  ];
+  const T2 = { hunts: [{ uid: "h1", name: "1.5 Review", team: null, sites: ["pandamagazine.com"], groups: [],
+    puzzles: PZ.map(([id, name, keys, url, ss], i) => ({ id, name, keys, url, url_is_guess: false, sheet_url: sheet(ss, 100 + i), solved: false })) }] };
+  // An earlier run of the review, still visible: same site, same pages, its own puzzles and sheets.
+  const oldHunt = (except = []) => ({ ...T2.hunts[0], uid: "h0", name: "1.4 Review",
+    puzzles: T2.hunts[0].puzzles.filter((p) => !except.includes(p.id)).map((p) => ({ ...p, id: p.id + 100, sheet_url: sheet("OLD" + p.id, 0) })) });
+  const CH = T2.hunts[0].puzzles[4];
+  const BL = T2.hunts[0].puzzles[5];
+  const CH_PDF = CH.url;
+  const CH_HTML = `${PM}/index.php?f=showPuzzle&id=GFVZI`;
+  const BL_PDF = BL.url;
+  const GRANTS = ["https://*.pandamagazine.com/*", "https://docs.google.com/*", ORIGIN + "/*"];
+
+  async function setup({ table = T2, permit = GRANTS } = {}) {
+    for (const [id, , , , ss] of PZ) BY_SHEET[ss] = id;
+    fake.permit(permit);
+    keyTableBody = table;
+    await start();
+    const list = (await fake.chrome.tabs.create({ url: `${PM}/puzzle/puzzles`, active: true })).id;
+    await settle();
+    const sent = [];
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage: (m) => sent.push(m) };
+    fake.chrome.runtime.onConnect.fire(port);
+    port.onMessage.fire({ type: "get", windowId: 1 });
+    await settle();
+    const fire = async (m) => {
+      port.onMessage.fire({ windowId: 1, ...m });
+      await settle();
+    };
+    return { list, sent, fire };
+  }
+  const visit = async (tab, url) => {
+    fake.navigate(tab, url);
+    await settle();
+  };
+  const shown = (sent) => {
+    const s = lastPuzzle(sent);
+    return { id: s.puzzle?.id ?? null, source: s.pageMatch?.source ?? null, offerPicker: s.pageMatch?.offerPicker ?? null };
+  };
+  // A tab opened on Bad Leads' PDF and linked to it there ("Make this its page").
+  const linkedOnBadLeads = async (fire) => {
+    const t = fake.clickLink(BL_PDF);
+    await settle();
+    await fire({ type: "linked", tabId: t, sheetUrl: BL.sheet_url, openUrl: null, pageUrl: BL_PDF });
+    return t;
+  };
+  afterEach(() => {
+    for (const [, , , , ss] of PZ) delete BY_SHEET[ss];
+  });
+
+  it("scenario D: with two hunts on the site, a tab linked in this hunt shows Cherchez on its PDF and HTML pages", async () => {
+    const { sent, fire } = await setup({ table: { hunts: [T2.hunts[0], oldHunt()] } });
+    const t = await linkedOnBadLeads(fire);
+    await visit(t, CH_PDF);
+    expect(shown(sent)).toEqual({ id: 15, source: "exact", offerPicker: false });
+    expect(lastPuzzle(sent).pageMatch.matched).toEqual({ kind: "exact", puzzle_id: 15 });
+    await visit(t, CH_HTML);
+    expect(shown(sent)).toEqual({ id: 15, source: "key", offerPicker: false });
+    // A fresh tab has no hunt of its own to prefer: it offers the picker, never another hunt's puzzle.
+    fake.clickLink(CH_PDF);
+    await settle();
+    expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: true });
+  });
+
+  it("with two hunts on the site, a tab's current puzzle's hunt is preferred when it remembers none", async () => {
+    // Only this hunt has Bad Leads, so its PDF is not ambiguous; the tab then shows an h1 puzzle.
+    const { sent } = await setup({ table: { hunts: [T2.hunts[0], oldHunt([16])] } });
+    const t = fake.clickLink(BL_PDF);
+    await settle();
+    expect(shown(sent)).toEqual({ id: 16, source: "exact", offerPicker: false });
+    await visit(t, CH_PDF);
+    expect(shown(sent)).toEqual({ id: 15, source: "exact", offerPicker: false });
+  });
+
+  it("scenario G: Show its chat here on one of a puzzle's pages, then its other page, then back", async () => {
+    const { sent, fire } = await setup();
+    const t = await linkedOnBadLeads(fire);
+    await visit(t, CH_HTML);
+    await fire({ type: "showHere", tabId: t, url: CH_HTML, target: { huntUid: "h1", puzzleId: 14, sheetUrl: T2.hunts[0].puzzles[3].sheet_url } });
+    expect(shown(sent)).toEqual({ id: 14, source: "override", offerPicker: false });
+    await visit(t, CH_PDF);
+    expect(shown(sent)).toEqual({ id: 15, source: "exact", offerPicker: false });
+    await visit(t, CH_HTML);
+    expect(shown(sent)).toEqual({ id: 14, source: "override", offerPicker: false });
+  });
+
+  it("an exact stored link shows its puzzle even with an override for another puzzle there", async () => {
+    const { sent, fire } = await setup();
+    const t = fake.clickLink(CH_PDF);
+    await settle();
+    await fire({ type: "showHere", tabId: t, url: CH_PDF, target: { huntUid: "h1", puzzleId: 16, sheetUrl: BL.sheet_url } });
+    expect(shown(sent)).toEqual({ id: 15, source: "exact", offerPicker: false });
+  });
+
+  it("the remembered puzzle shows only on the page the tab was linked on", async () => {
+    const { sent, fire } = await setup();
+    const about = `${PM}/about.html`; // keys nothing, and is no puzzle's stored link
+    const t = fake.clickLink(about);
+    await settle();
+    await fire({ type: "linked", tabId: t, sheetUrl: BL.sheet_url, openUrl: null, pageUrl: about });
+    expect(shown(sent)).toEqual({ id: 16, source: "remembered", offerPicker: false });
+    await visit(t, `${PM}/faq.html`);
+    expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: false });
+    expect(lastPuzzle(sent).state).toBe("not_puzzle");
+    await visit(t, `${PM}/twins/nqhgs/face/wkgnk`); // two of this hunt's puzzles: ambiguous
+    expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: true });
+    await visit(t, about + "#top");
+    expect(shown(sent)).toEqual({ id: 16, source: "remembered", offerPicker: false });
+  });
+
+  it("General (hunt chat) on a page shows the hunt's chat, and Close solved keeps the page", async () => {
+    const { sent, fire } = await setup();
+    // A remembered page for Bad Leads, opened on a page that keys it but is not its stored link.
+    const page = `${PM}/puzzles/fzghg/errata.html`;
+    fake.chrome.runtime.onMessage.fire({ action: "openPage", payload: { sheetUrl: BL.sheet_url, puzzleUrl: page } }, { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } });
+    await settle();
+    const t = [...fake.tabs.values()].find((x) => x.url === page).id;
+    await fake.chrome.tabs.update(t, { active: true });
+    await settle();
+    expect(shown(sent).id).toBe(16);
+    await fire({ type: "showHere", tabId: t, url: page, target: { huntUid: "h1", general: true } });
+    const snap = lastPuzzle(sent);
+    expect(snap.puzzle).toMatchObject({ hunt_chat: true, hunt_uid: "h1", channel_id: "9" });
+    expect(snap.pageMatch.source).toBe("override");
+    expect(targetChannel(snap.state, snap.puzzle)).toBe("9");
+    solvedIds.add(16);
+    keyTableBody = { hunts: [{ ...T2.hunts[0], puzzles: T2.hunts[0].puzzles.map((p) => ({ ...p, solved: p.id === 16 })) }] };
+    fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } });
+    await settle();
+    expect(fake.tabs.has(t)).toBe(true);
+    solvedIds.delete(16);
+  });
+
+  it("a site granted without an onAdded event is recognised on the next refresh", async () => {
+    const { list, sent } = await setup({ permit: [ORIGIN + "/*", "https://docs.google.com/*"] });
+    await visit(list, CH_PDF);
+    expect(lastPuzzle(sent).pageMatch).toBeNull(); // not granted yet: 1.4.1's behaviour
+    // Options granted it, but this browser never told the background (Firefox, finding 10).
+    fake.permit(GRANTS);
+    await visit(list, CH_HTML);
+    expect(shown(sent)).toEqual({ id: 15, source: "key", offerPicker: false });
   });
 });

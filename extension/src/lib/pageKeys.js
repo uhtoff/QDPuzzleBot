@@ -1,6 +1,7 @@
 // Page-key tokeniser and matcher. Pure: no chrome.* and no network. The tokeniser is pinned to the server's
 // bot/core/page_match.py url_tokens by test/fixtures/url-token-vectors.json.
 import { huntLabel } from "./linkPicker.js";
+import { parseSheetUrl } from "./sheetUrl.js";
 
 export const PAGE_KEYS_PATH = "/api/page-keys";
 export const PAGE_FEEDBACK_PATH = "/api/page-feedback";
@@ -67,39 +68,76 @@ export function isSiteGranted(site, origins) {
   return (origins || []).includes(siteOrigin(site)) || otherGrant(site, origins) !== null;
 }
 
+// Does some hunt in the key table list `url`'s site (granted or not)?
+export function huntSiteListed(table, url) {
+  const site = siteOf(url);
+  return !!site && (table?.hunts || []).some((h) => (h.sites || []).includes(site));
+}
+
 // The hunt site of `url` when some hunt in the key table lists it and the extension may read it,
 // else null. Only then does the panel match pages on it; anywhere else behaves as 1.4.1.
 export function grantedHuntSite(table, url, origins) {
-  const site = siteOf(url);
-  if (!site) return null;
-  const listed = (table?.hunts || []).some((h) => (h.sites || []).includes(site));
-  return listed && isSiteGranted(site, origins) ? site : null;
+  return huntSiteListed(table, url) && isSiteGranted(siteOf(url), origins) ? siteOf(url) : null;
 }
 
-// What a page on a granted hunt site shows, in precedence order: the tab's override for this page,
-// then the page's key match (a group's shows its target puzzle), then the tab's remembered sheet
-// when the match is none or ambiguous (`target` null: the caller looks up that sheet), else nothing,
-// offering the picker only when the match was ambiguous.
-export function resolvePage({ override, match, remembered }) {
-  if (override) return { source: "override", target: { ...override }, offerPicker: false };
-  if ((match?.kind === "puzzle" || match?.kind === "group") && match.puzzle) {
-    return { source: "key", target: { huntUid: match.huntUid, puzzleId: match.puzzle.id, sheetUrl: match.puzzle.sheet_url ?? null }, offerPicker: false };
+// The uid of the hunt holding a puzzle whose sheet is on `spreadsheetId`, else null.
+export function huntOfSheet(table, spreadsheetId) {
+  if (!spreadsheetId) return null;
+  for (const h of table?.hunts || []) {
+    if ((h.puzzles || []).some((p) => p.sheet_url && parseSheetUrl(p.sheet_url)?.spreadsheetId === spreadsheetId)) return h.uid;
   }
-  if (remembered) return { source: "remembered", target: null, offerPicker: false };
+  return null;
+}
+
+// What a page on a granted hunt site shows, in precedence order:
+//   1. the page is exactly a puzzle's stored link (`match.kind` "exact"): that puzzle, even over an
+//      override, since the URL IS that puzzle's link;
+//   2. the tab's override for this page (a puzzle, or `general: true` for the hunt's general chat);
+//   3. the page's key match (a group's shows its target puzzle);
+//   4. the tab's remembered sheet (`target` null: the caller looks up that sheet), only while the tab
+//      is on the page it was opened or linked with (`remembered.url`; a 1.4.x entry without one
+//      applies on any page whose match is none or ambiguous);
+//   5. nothing, offering the picker only when the match was ambiguous.
+export function resolvePage({ override, match, remembered, url = "" }) {
+  const puzzleTarget = (m) => ({ huntUid: m.huntUid, puzzleId: m.puzzle.id, sheetUrl: m.puzzle.sheet_url ?? null });
+  if (match?.kind === "exact" && match.puzzle) return { source: "exact", target: puzzleTarget(match), offerPicker: false };
+  if (override) {
+    const target = override.general ? { huntUid: override.huntUid, general: true } : { huntUid: override.huntUid, puzzleId: override.puzzleId, sheetUrl: override.sheetUrl };
+    return { source: "override", target, offerPicker: false };
+  }
+  if ((match?.kind === "puzzle" || match?.kind === "group") && match.puzzle) return { source: "key", target: puzzleTarget(match), offerPicker: false };
+  if (remembered && (remembered.url == null || normalisePageUrl(remembered.url) === normalisePageUrl(url))) {
+    return { source: "remembered", target: null, offerPicker: false };
+  }
   return { source: "none", target: null, offerPicker: match?.kind === "ambiguous" };
 }
 
 const NONE = { kind: "none", huntUid: null, puzzle: null, group: null, key: null };
 
-export function matchPage(table, url) {
+// R-C: hits narrow to the first of `preferHunts` (the tab's remembered puzzle's hunt, then its
+// current entry's) that holds any; that only changes anything when they span several hunts.
+function preferred(hits, preferHunts) {
+  for (const uid of preferHunts || []) {
+    const mine = hits.filter((x) => x.huntUid === uid);
+    if (mine.length) return mine;
+  }
+  return hits;
+}
+
+// What `url` is in the key table: "exact" (normalisePageUrl-equal to a puzzle's stored link), else
+// "puzzle" or "group" by key, "ambiguous" when several hits remain after `preferHunts`, else "none".
+export function matchPage(table, url, { preferHunts = [] } = {}) {
   const site = siteOf(url);
   if (!site) return { ...NONE };
+  const page = normalisePageUrl(url);
   const tokens = urlTokens(url);
   const hunts = (table?.hunts || []).filter((h) => (h.sites || []).includes(site));
+  const exactHits = [];
   const puzzleHits = [];
   const groupHits = [];
   for (const h of hunts) {
     for (const p of h.puzzles || []) {
+      if (normalisePageUrl(p.url) === page) exactHits.push({ huntUid: h.uid, puzzle: p, key: null });
       const key = tokens.find((t) => (p.keys || []).includes(t));
       if (key) puzzleHits.push({ huntUid: h.uid, puzzle: p, key });
     }
@@ -111,10 +149,13 @@ export function matchPage(table, url) {
     }
   }
   const ambiguous = (hits) => ({ ...NONE, kind: "ambiguous", huntUid: new Set(hits.map((x) => x.huntUid)).size === 1 ? hits[0].huntUid : null });
-  if (puzzleHits.length > 1) return ambiguous(puzzleHits);
-  if (puzzleHits.length === 1) { const h = puzzleHits[0]; return { kind: "puzzle", huntUid: h.huntUid, puzzle: h.puzzle, group: null, key: h.key }; }
-  if (groupHits.length > 1) return ambiguous(groupHits);
-  if (groupHits.length === 1) { const h = groupHits[0]; return { kind: "group", huntUid: h.huntUid, puzzle: h.puzzle, group: h.group, key: h.key }; }
+  for (const [kind, all] of [["exact", exactHits], ["puzzle", puzzleHits], ["group", groupHits]]) {
+    if (!all.length) continue;
+    const hits = preferred(all, preferHunts);
+    if (hits.length > 1) return ambiguous(hits);
+    const h = hits[0];
+    return { kind, huntUid: h.huntUid, puzzle: h.puzzle, group: h.group ?? null, key: h.key };
+  }
   return { ...NONE };
 }
 
@@ -202,11 +243,14 @@ export function pressContext(table, url, origins, dismissed, linkUrl = null) {
 
 // What a tab's page is for Close solved: null off a granted hunt site (1.4.1's rule applies),
 // and on the dashboard's own origin (`dashboardOrigin`), which is never a hunt site;
-// else the puzzle it shows, by the tab's override for this page, then its key match. A group,
-// ambiguous or unmatched page names no puzzle. `override` says the solver chose it by hand.
+// else the puzzle it shows, by the tab's override for this page, then its exact stored link or key
+// match. A group, ambiguous or unmatched page names no puzzle, nor does a general (hunt chat)
+// override. `override` says the solver chose it by hand: a page the solver said is something else
+// is kept, so a hand override is still weighed first here even where an exact link shows.
 export function judgeTab(tab, { table, origins, override, dashboardOrigin }) {
   if (dashboardOrigin && parse(tab.url)?.origin === dashboardOrigin) return null;
   if (grantedHuntSite(table, tab.url, origins) === null) return null;
+  if (override) return { puzzleId: override.general ? null : (override.puzzleId ?? null), override: true };
   const m = matchPage(table, tab.url);
-  return { puzzleId: override?.puzzleId ?? (m.kind === "puzzle" ? m.puzzle.id : null), override: !!override };
+  return { puzzleId: m.kind === "puzzle" || m.kind === "exact" ? m.puzzle.id : null, override: false };
 }

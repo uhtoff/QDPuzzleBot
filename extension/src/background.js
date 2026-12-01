@@ -23,7 +23,7 @@ import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/board
 import { createPanelHost } from "./lib/panelHost.js";
 import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet, linkRequestFits } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
-import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, isSiteGranted, judgeTab, matchPage, matchedForLog, normalisePageUrl, pressContext, resolvePage, siteOrigin } from "./lib/pageKeys.js";
+import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, huntOfSheet, huntSiteListed, isSiteGranted, judgeTab, matchPage, matchedForLog, normalisePageUrl, pressContext, resolvePage, siteOrigin } from "./lib/pageKeys.js";
 import { createPageOverrides } from "./lib/pageOverrides.js";
 
 const PANEL_PATH = "src/panel.html";
@@ -84,8 +84,9 @@ let keyTable = { origin: null, hunts: [] };
 let overrides = createPageOverrides();
 // tabId -> how its granted hunt-site page was resolved (the snapshot's `pageMatch`); absent elsewhere.
 const pageMatches = new Map();
-// Host-permission origins the extension holds (chrome.permissions.getAll), read in `ready` and on
-// every permissions.onAdded / onRemoved.
+// Host-permission origins the extension holds (chrome.permissions.getAll), read in `ready`, on
+// every permissions.onAdded / onRemoved, and afresh whenever refreshTab handles a page on a site
+// the key table lists (R-D: Firefox may not fire onAdded for a grant made in Options).
 let grantedOrigins = [];
 // Hunt sites the solver answered "Not now" for: no grant banner for them this session. Kept in
 // session storage as `dismissedSites`, and kept across a dashboard origin switch (a site is a site).
@@ -811,22 +812,39 @@ async function refreshTab(tab, only) {
   const huntUid = !sheet && !pageSheet ? board : null;
   // A board with a puzzle's drawer open (?puzzle=) shows that puzzle's chat.
   const drawerId = huntUid ? parseBoardPuzzleId(tab.url ?? "", origin) : null;
-  // A page on a granted hunt site shows its own puzzle: override, then key match, then the
-  // remembered sheet. Ungranted sites, and every other URL, take the paths below unchanged.
+  // A page on a granted hunt site shows its own puzzle: its exact stored link, then the override,
+  // then key match, then the remembered sheet on its own page (resolvePage). Ungranted sites, and
+  // every other URL, take the paths below unchanged.
   const url = tab.url ?? "";
-  const huntSite = !sheet && board === null && originOf(url) !== origin ? grantedHuntSite(keyTable, url, grantedOrigins) : null;
+  const onListedSite = !sheet && board === null && originOf(url) !== origin && huntSiteListed(keyTable, url);
+  if (onListedSite) {
+    // R-D: read the grants afresh (cheap); a failed read keeps what we knew.
+    try {
+      const all = await chrome.permissions.getAll();
+      if (Array.isArray(all?.origins)) grantedOrigins = all.origins;
+    } catch {
+      /* keep the last known grants */
+    }
+  }
+  const huntSite = onListedSite ? grantedHuntSite(keyTable, url, grantedOrigins) : null;
   if (!huntSite) pageMatches.delete(tabId);
   if (huntSite) {
-    const match = matchPage(keyTable, url);
     const remembered = pageTabs.get(tabId);
-    const { source, target, offerPicker } = resolvePage({ override: overrides.get(tabId, url), match, remembered });
+    // R-C: when hits span several hunts, prefer the tab's remembered puzzle's hunt, then its current
+    // entry's. A navigation blanks the entry while its lookup is out, and a second onUpdated for the
+    // same page can refresh meanwhile, so the hunt this tab's page last resolved to stands in for it.
+    const preferHunts = [huntOfSheet(keyTable, remembered?.spreadsheetId), registry.get(tabId)?.hunt_uid, pageMatches.get(tabId)?.huntUid].filter(Boolean);
+    const match = matchPage(keyTable, url, { preferHunts });
+    const { source, target, offerPicker } = resolvePage({ override: overrides.get(tabId, url), match, remembered, url });
     // Another puzzle (or none): blank the panels before the lookup awaits, as a sheet navigation does,
     // so the composer cannot post to the old page's channel meanwhile.
     if (registry.get(tabId) && !pageEntryValid(registry.get(tabId), { target, source, remembered })) {
       blankTab({ tab, registry, failures, failedFor, lookupGen, ports, peeks, post: safePost });
       persist();
     }
-    if (target) {
+    if (target?.general) {
+      if (!(await lookupHunt(tabId, target.huntUid, tab.windowId))) return; // superseded
+    } else if (target) {
       if (!(await lookupTarget(tabId, target, tab.windowId))) return; // superseded
     } else if (source === "remembered") {
       if (!(await lookup(tabId, remembered, tab.windowId, true))) return; // superseded
@@ -1080,12 +1098,14 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-// "Show its chat here": the panel chose a puzzle for the page its tab is on. Kept only while the
-// tab is still on that page, and only for that page.
+// "Show its chat here": the panel chose a puzzle for the page its tab is on, or (`general: true`
+// with the hunt's uid) the hunt's general chat. Kept only while the tab is still on that page, and
+// only for that page.
 async function showHere({ tabId, url, target }) {
   await ready;
   if (typeof tabId !== "number" || typeof url !== "string" || !target || typeof target !== "object") return;
-  if (typeof target.puzzleId !== "number" && typeof target.sheetUrl !== "string") return;
+  const general = target.general === true && typeof target.huntUid === "string" && !!target.huntUid;
+  if (!general && typeof target.puzzleId !== "number" && typeof target.sheetUrl !== "string") return;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   const page = normalisePageUrl(url);
   if (!tab || !page || normalisePageUrl(tab.url ?? "") !== page) return; // the tab has moved on

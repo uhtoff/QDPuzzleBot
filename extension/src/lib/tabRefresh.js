@@ -1,5 +1,5 @@
 import { parseSheetUrl } from "./sheetUrl.js";
-import { cacheValid, shouldDeliver, loadingSnapshot } from "./panelState.js";
+import { cacheValid, huntCacheValid, shouldDeliver, loadingSnapshot } from "./panelState.js";
 
 // Called synchronously when a tab reports a URL, before any await. If the URL is a
 // sheet other than the one the registry entry (or a recorded failure) is for, the
@@ -28,9 +28,11 @@ export function blankTab({ tab, registry, failures, failedFor, lookupGen, ports,
 }
 
 // Is the tab's registry entry already the answer for what a granted hunt-site page resolved
-// to (resolvePage's target, or the remembered sheet)? Anything else, "none" included, is not.
+// to (resolvePage's target, a general target's hunt chat, or the remembered sheet)? Anything else,
+// "none" included, is not.
 export function pageEntryValid(entry, { target, source, remembered }) {
   if (!entry) return false;
+  if (target?.general) return huntCacheValid(entry, target.huntUid);
   if (target) {
     const parsed = target.sheetUrl ? parseSheetUrl(target.sheetUrl) : null;
     return parsed ? cacheValid(entry, parsed, true) : entry.keyed === target.puzzleId;

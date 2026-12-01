@@ -7,6 +7,14 @@ const T3 = { huntUid: "h1", puzzleId: 3, sheetUrl: "https://docs.google.com/spre
 const T4 = { huntUid: "h1", puzzleId: 4, sheetUrl: null };
 
 describe("pageOverrides", () => {
+  it("keeps a general (hunt chat) target, round trip included", () => {
+    const o = createPageOverrides();
+    o.set(7, X, { huntUid: "h1", general: true });
+    expect(o.get(7, X)).toEqual({ huntUid: "h1", puzzleId: null, sheetUrl: null, general: true });
+    expect(createPageOverrides(o.entries()).get(7, X).general).toBe(true);
+    o.set(7, Y, T3);
+    expect(o.get(7, Y)).not.toHaveProperty("general");
+  });
   it("set then get the same URL, and its trailing-slash and fragment forms", () => {
     const o = createPageOverrides();
     o.set(7, X, T3);
