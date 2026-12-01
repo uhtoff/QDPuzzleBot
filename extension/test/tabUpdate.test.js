@@ -84,37 +84,37 @@ describe("createTabUpdateHandler (sheet-tab folding only for a new tab's first p
   });
 });
 
-describe("createTabUpdateHandler (a hidden page the tab stayed on ends the candidacy, R2)", () => {
-  it("never queues a fold for a new tab that stayed over 3 s on a page with no readable address first", async () => {
+describe("createTabUpdateHandler (a hidden page ends the candidacy at once, R2)", () => {
+  it("never queues a fold for a new tab that reported a page with no readable address first", async () => {
     const h = harness({ lookupOk: (tab) => !!tab.url });
     h.arrivals.created(2, 1000);
     await h.handler(2, { status: "loading" }, { id: 2 }); // Chrome hides an ungranted host's address
     await h.handler(2, { status: "complete" }, { id: 2 });
-    h.tick(3001);
-    await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET });
+    await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET }); // no time passes
     expect(h.queued.reuse).toEqual([]);
     expect(h.queued.board).toEqual([]);
   });
 
-  it("a hidden redirect hop that reaches the sheet within 500 ms still folds", async () => {
+  it("a Sheets cell link through an unreadable redirect is not folded (accepted cost of R2)", async () => {
     const h = harness();
     h.arrivals.created(2, 1000);
     await h.handler(2, { status: "loading" }, { id: 2 }); // google.com/url or about:blank hop
     h.tick(500);
     await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET });
-    expect(h.queued.reuse).toEqual([2]);
-    expect(h.queued.sheets).toEqual([[2, "S1"]]);
+    expect(h.queued.reuse).toEqual([]);
+    expect(h.queued.board).toEqual([]);
   });
 
-  it("the gap is measured from the last hidden event, at exactly 3 s still a hop", async () => {
+  it("a page that loads hidden for 2 s, completes, and 3 s later reaches an open sheet is not folded", async () => {
     const h = harness({ lookupOk: (tab) => !!tab.url }); // a hidden page registers nothing
     h.arrivals.created(2, 1000);
     await h.handler(2, { status: "loading" }, { id: 2 });
     h.tick(2000);
     await h.handler(2, { status: "complete" }, { id: 2 });
-    h.tick(3000);
+    h.tick(3000); // the user reads the page, then navigates
     await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET });
-    expect(h.queued.reuse).toEqual([2]);
+    expect(h.queued.reuse).toEqual([]);
+    expect(h.queued.board).toEqual([]);
   });
 
   it("a status event whose tab still carries a readable address keeps the candidacy", async () => {
@@ -125,13 +125,12 @@ describe("createTabUpdateHandler (a hidden page the tab stayed on ends the candi
     expect(h.queued.reuse).toEqual([2]);
   });
 
-  it("a hidden page stayed on after the first page ends a candidacy that is still waiting for its lookup", async () => {
+  it("a hidden page after the first page ends a candidacy that is still waiting for its lookup", async () => {
     let ok = false;
     const h = harness({ lookupOk: () => ok });
     h.arrivals.created(2, 1000);
     await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET }); // lookup fails
     await h.handler(2, { status: "loading" }, { id: 2 }); // the user goes to a hidden page...
-    h.tick(3001);
     ok = true;
     await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET }); // ...and back
     expect(h.queued.reuse).toEqual([]);

@@ -12,10 +12,10 @@ import { parseSheetUrl } from "./sheetUrl.js";
 // URL as it loads (`#gid=0`), which supersedes that lookup. The candidacy is bound to
 // the first page's spreadsheet: a tab whose first page was not a sheet, or was a
 // different one, never folds into the sheet it later navigates to. A tab that reports a
-// page with no readable address (status but no URL: Chrome hides an ungranted host's), and
-// reaches its next readable page more than `hiddenMs` later, is no longer a candidate, nor
-// can it become one: the user may have navigated it on (ruling R2). A quicker hop is a
-// redirect (Sheets' google.com/url link redirect, a noreferrer about:blank) and keeps it.
+// page with no readable address (status but no URL: Chrome hides an ungranted host's) is no
+// longer a candidate, nor can it become one, at once: the user may have navigated it on
+// (ruling R2). That includes a quick redirect hop (Sheets' google.com/url link redirect, a
+// noreferrer about:blank), which therefore never folds: the accepted cost of R2.
 // The queued fold carries the sheet it was queued for, and does nothing once the tab is on
 // another.
 //
@@ -30,9 +30,7 @@ export function createTabUpdateHandler({
   queueReuse,
   now = Date.now,
   windowMs = 30000,
-  hiddenMs = 3000,
 }) {
-  const hiddenAt = new Map(); // tabId -> when it last reported a page with no readable address
   const candidates = new Map(); // tabId -> { at: when its first page was claimed, spreadsheetId: that page's sheet or null }
   const isCandidate = (tabId, spreadsheetId) => {
     const c = candidates.get(tabId);
@@ -46,14 +44,9 @@ export function createTabUpdateHandler({
   const handler = (tabId, info, tab) => {
     // Before any await, so the first page is claimed in event order. The claim covers
     // every first page, board or sheet.
-    if (info.status && !(info.url || tab?.url)) hiddenAt.set(tabId, now());
-    if (info.url && hiddenAt.has(tabId)) {
-      const lingered = now() - hiddenAt.get(tabId) > hiddenMs;
-      hiddenAt.delete(tabId);
-      if (lingered) {
-        arrivals.forfeit(tabId);
-        candidates.delete(tabId);
-      }
+    if (info.status && !(info.url || tab?.url)) {
+      arrivals.forfeit(tabId);
+      candidates.delete(tabId);
     }
     if (info.url && arrivals.arrived(tabId, info.url, now())) {
       candidates.set(tabId, { at: now(), spreadsheetId: parseSheetUrl(info.url)?.spreadsheetId ?? null });
@@ -72,9 +65,6 @@ export function createTabUpdateHandler({
       }
     })();
   };
-  handler.removed = (tabId) => {
-    candidates.delete(tabId);
-    hiddenAt.delete(tabId);
-  };
+  handler.removed = (tabId) => void candidates.delete(tabId);
   return handler;
 }

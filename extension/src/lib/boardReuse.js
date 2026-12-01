@@ -81,9 +81,9 @@ export function createArrivals(windowMs = 30000) {
       fresh.delete(tabId);
       return now - at <= windowMs;
     },
-    // The tab stayed on a page whose address the extension cannot read (no `tabs` permission:
-    // Chrome withholds it for a host without access) long enough for the user to have moved it
-    // on, so its next readable page is not its first and there is none left to claim (R2).
+    // The tab reported a page whose address the extension cannot read (no `tabs` permission:
+    // Chrome withholds it for a host without access). The user may move it on from there, so
+    // its next readable page is not its first and it forfeits the claim (R2).
     forfeit(tabId) {
       fresh.delete(tabId);
     },

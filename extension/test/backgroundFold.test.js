@@ -423,44 +423,32 @@ describe("background: folding a new tab into an open one (real background.js)", 
 // with a status but no url. A new tab that did so may have been somewhere else first (the user
 // clicked through, typed, went back), so its first READABLE page is not its first page.
 describe("background: folding never closes a tab the user navigated", () => {
-  // Only Date is faked: settle() still runs on real timers.
-  const clock = () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(1_800_000_000_000);
-    return (ms) => vi.setSystemTime(Date.now() + ms);
-  };
-  afterEach(() => vi.useRealTimers());
-
-  it("never folds a new tab that stayed over 3 s on a hidden page before reaching an already-open sheet", async () => {
+  it("never folds a new tab that reported a hidden page before reaching an already-open sheet", async () => {
     const ref = fake.existing(rewritten(HUNT_SS, 5));
     fake.existing("https://example.com/");
     fake.hideAddress((u) => u.startsWith("https://hunt.example/"));
-    const tick = clock(); // before start: background.js keeps Date.now as its clock
     await start();
     const t = fake.clickLink("https://hunt.example/p/1");
     await settle();
-    tick(3001); // the user reads the page, then clicks on
-    fake.navigate(t, sheet(HUNT_SS, 5));
+    fake.navigate(t, sheet(HUNT_SS, 5)); // straight on: no time on the hidden page is needed
     await settle();
     expect(fake.tabs.has(t)).toBe(true);
     expect(fake.tabs.has(ref)).toBe(true);
     expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
   });
 
-  it("still folds a Sheets cell link that hops through a hidden redirect to an already-open sheet", async () => {
+  it("a Sheets cell link through an unreadable redirect is not folded (accepted cost of R2)", async () => {
     const ref = fake.existing(rewritten(HUNT_SS, 5));
     fake.existing("https://example.com/");
     fake.hideAddress((u) => u.startsWith("https://www.google.com/url"));
-    const tick = clock(); // before start: background.js keeps Date.now as its clock
     await start();
     const t = fake.clickLink("https://www.google.com/url?q=" + encodeURIComponent(sheet(HUNT_SS, 5)));
     await settle();
-    tick(500); // the redirect settles
-    fake.navigate(t, sheet(HUNT_SS, 5));
+    fake.navigate(t, sheet(HUNT_SS, 5)); // the redirect lands at once
     await settle();
-    expect(fake.tabs.has(t)).toBe(false);
+    expect(fake.tabs.has(t)).toBe(true);
     expect(fake.tabs.has(ref)).toBe(true);
-    expect(fake.tabs.get(ref).active).toBe(true);
+    expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
   });
 
   it("a fold queued for one sheet does not fold the tab once it is on another", async () => {
