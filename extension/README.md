@@ -69,6 +69,13 @@ sidebar). `manifest.json` is the Chrome manifest; the Firefox one is generated f
 - **Dashboard origin** - defaults to `https://quarantinedecrypters.com` (live). The test
   instance is `https://puzzbot.com`. Saving asks Chrome for permission to that origin; if you
   refuse, the origin is not saved. https only, no path.
+- **Hunt sites** - the active hunts' sites (from the dashboard), each with an Allow or
+  Remove button (`https://*.<site>/*`). Allowing asks for the optional
+  host permission, only from a click here or on the panel banner, never at install. On allowed
+  sites every page of a puzzle shows that puzzle's chat. Smoke test: allow a site from the
+  panel banner; open a puzzle's PDF by hand and the chat appears; "Not this puzzle?" then
+  "Show its chat here" overrides the page; Close solved closes the hand-opened page of a
+  solved puzzle.
 - **Desktop notifications** - two switches, both off by default (turning either on asks
   for the optional notifications permission; turning both off gives it back):
   - **Solves**: every puzzle solved in a hunt the extension is following (one with a tab

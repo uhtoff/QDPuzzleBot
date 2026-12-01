@@ -40,6 +40,15 @@ describe("PrivacyPolicy", () => {
     expect(html).toContain("only when you click the dashboard&#x27;s buttons");
   });
 
+  it("describes per-site page matching in the extension section", () => {
+    const html = render({ name: "QD Puzzbot", contact: "ops@example.test", test_instance: false });
+    expect(html).toContain("After you allow a hunt site, the extension reads the addresses of tabs on that site");
+    expect(html).toContain("The matching happens in your browser");
+    expect(html).toContain("only when you correct a match or use the picker, and is then logged");
+    expect(html).toContain("remove a site in the extension&#x27;s Options or the browser&#x27;s extension settings");
+    expect(html).toContain("never reads page content");
+  });
+
   it("falls back to a neutral name when the site info is empty", () => {
     const html = render({ name: "", contact: "", test_instance: false });
     expect(html).toContain("Puzzbot");

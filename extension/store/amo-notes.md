@@ -21,6 +21,8 @@ They mirror the Chrome Store disclosure in `listing.md` ("Data use disclosure"):
   the shortcut on a page (to link it to a puzzle), that page's address and title are sent to the
   dashboard, only on that action. A right-clicked link's address is sent instead of the page's,
   and any text the user has selected is sent as the title. No other browsing is recorded or sent.
+  On a hunt site the user has allowed, an address and title are sent the same way when the user
+  corrects a page's match or uses the picker, and the dashboard logs it.
 - **personalCommunications** - the extension shows Discord messages received from the dashboard
   and sends messages the user types to it.
 
@@ -35,6 +37,14 @@ and is not sold or shared. All code is bundled (no remote code). Privacy policy:
   button, the right-click item or the keyboard shortcut, to link that page to a puzzle.
 - **contextMenus** - the "This is the page for..." right-click item.
 - **commands** - the keyboard shortcut (Alt+Shift+L by default).
+
+## Hunt sites (optional host permission)
+
+The optional host permission `https://*/*` is requested per hunt site (`https://*.<site>/*`)
+from an Allow button in the panel or Options, never at install. On granted sites the extension
+reads tab addresses (never page content) and matches them in the browser. Only corrections and
+picker uses send an address and title to the dashboard, and they are logged. The user can remove
+a site in Options or `about:addons`.
 
 ## Reviewer notes
 
@@ -66,3 +76,7 @@ Run against the test instance (`https://puzzbot.com`, staging) before uploading:
    about a minute.
 9. With Chat messages notifications on and the sidebar still closed, repeat step 8: the notification appears,
    and clicking it switches to the puzzle tab.
+10. Hunt sites: allow a hunt site from the panel banner and accept the prompt. Open a puzzle's
+    PDF by hand: the chat appears. Choose "Not this puzzle?" then "Show its chat here" on a
+    different puzzle. From the dashboard, **Close solved** closes the hand-opened page of a
+    solved puzzle.

@@ -120,6 +120,15 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
             linked page&apos;s address while you stay on it, but it has no ongoing access to
             hunt websites&apos; content.
           </List.Item>
+          <List.Item>
+            After you allow a hunt site, the extension reads the addresses of tabs on that site, to show the matching puzzle&apos;s
+            chat on every page of it and to close solved puzzles&apos; pages. You allow a site from
+            a button in the panel or in Options, never at install. The matching
+            happens in your browser. An address (with the page title) is sent to this dashboard only
+            when you correct a match or use the picker, and is then logged. You can remove a site
+            in the extension&apos;s Options or the browser&apos;s extension settings. The
+            extension never reads page content.
+          </List.Item>
           <List.Item>It loads avatars and custom emoji images from Discord&apos;s CDN.</List.Item>
           <List.Item>
             It does not read other sites&apos; contents, the page contents of Sheets, or your
