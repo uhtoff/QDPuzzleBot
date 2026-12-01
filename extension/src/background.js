@@ -88,6 +88,7 @@ const ready = (async () => {
     pageTabs = createPageTabs(pageTabEntries);
     const { pageKeyTable } = await chrome.storage.session.get({ pageKeyTable: null });
     if (pageKeyTable && Array.isArray(pageKeyTable.hunts) && pageKeyTable.origin === (await getOrigin())) keyTable = pageKeyTable;
+    else if (pageKeyTable) await chrome.storage.session.set({ pageKeyTable: keyTable }); // another dashboard's table: forget it
   } catch {
     /* start empty */
   }
@@ -1335,12 +1336,14 @@ function setSocket(up) {
 
 // Fetch the key table when the dashboard origin is granted. True only when this call stored a
 // table derived from a response (a hunts array, or a 404/405 from an older dashboard).
+let keyGen = 0;
 async function loadKeyTable() {
+  const gen = ++keyGen; // a later load, or a reset, supersedes this one
   const origin = await getOrigin();
   const granted = await chrome.permissions.contains({ origins: [origin + "/*"] }).catch(() => false);
   if (!granted) return false;
   const res = await apiGet(PAGE_KEYS_PATH);
-  if ((await getOrigin()) !== origin) return false; // switched while we awaited: the new origin loads its own
+  if (gen !== keyGen || (await getOrigin()) !== origin) return false; // superseded or switched while we awaited
   const next = keyTableUpdate(res, null);
   if (!next) return false;
   keyTable = { origin, hunts: next.hunts };
@@ -1468,6 +1471,7 @@ chrome.permissions.onAdded.addListener(() => {
 // Drop everything learned from the old origin and tell open panels to drop their
 // history and composer.
 async function resetDashboardState() {
+  keyGen++; // an in-flight load must not store the old origin's table
   keyTable = { origin: null, hunts: [] }; // before anything awaits: nothing may read the old origin's table
   keyRefresher.cancel();
   await ready; // else the pending session hydration overwrites the reset state with the old origin's

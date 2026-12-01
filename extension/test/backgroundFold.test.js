@@ -184,11 +184,12 @@ function fakeChrome() {
   return { chrome, tabs, log, existing, clickLink, navigate, permit };
 }
 
-// The dashboard's by-sheet answers: the hunt's own spreadsheet is a `hunt_sheet` (the hunt's
-// general chat, no id or sheet_mode) on any gid; FILES_SS is a files-mode puzzle.
 // The key table /api/page-keys serves (unset: an older dashboard, 404), and how often it was asked.
 let keyTableBody = null;
 let keyFetches = 0;
+// Set to a fn(respond) to hold a /api/page-keys answer: it receives the release callback.
+let keyGate = null;
+let keyStatus = null; // when set, /api/page-keys answers this status with an error body
 const solvedIds = new Set();
 const BY_SHEET = { P1SS: 1, P2SS: 2, P3SS: 3 };
 const TABLE = {
@@ -218,13 +219,21 @@ function connectPanel(windowId = 1) {
 }
 const lastPuzzle = (sent) => [...sent].reverse().find((m) => m.type === "puzzle");
 
+// The dashboard's by-sheet answers: the hunt's own spreadsheet is a `hunt_sheet` (the hunt's
+// general chat, no id or sheet_mode) on any gid; FILES_SS is a files-mode puzzle.
 function fakeFetch() {
   return vi.fn(async (url) => {
     const u = new URL(url);
     const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
     if (u.pathname === "/api/page-keys") {
       keyFetches++;
-      return keyTableBody ? json(200, keyTableBody) : json(404, { error: "not_found" });
+      const body = keyTableBody;
+      const answer = keyStatus ? json(keyStatus, { error: "x" }) : body ? json(200, body) : json(404, { error: "not_found" });
+      if (keyGate) {
+        const gate = keyGate;
+        return new Promise((resolve) => gate(() => resolve(answer)));
+      }
+      return answer;
     }
     if (u.pathname === "/api/puzzles/by-sheet" && BY_SHEET[u.searchParams.get("spreadsheet")]) {
       const id = BY_SHEET[u.searchParams.get("spreadsheet")];
@@ -255,6 +264,8 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", fakeFetch());
   keyTableBody = null;
   keyFetches = 0;
+  keyGate = null;
+  keyStatus = null;
   solvedIds.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -451,7 +462,30 @@ describe("background: page keys", () => {
   it("a restored table from another dashboard is discarded", async () => {
     fake.permit([ORIGIN + "/*"]);
     fake.chrome.storage.session.data.pageKeyTable = { origin: "https://old.example", hunts: TABLE.hunts };
+    keyStatus = 500; // the refetch keeps `previous`, so only the restore guard can empty the table
     await start();
+    expect(keyFetches).toBe(1);
     expect(fake.chrome.storage.session.data.pageKeyTable.hunts).toEqual([]);
+  });
+
+  it("a restored table from this dashboard is kept when the refetch fails", async () => {
+    fake.permit([ORIGIN + "/*"]);
+    fake.chrome.storage.session.data.pageKeyTable = { origin: ORIGIN, hunts: TABLE.hunts };
+    keyStatus = 500;
+    await start();
+    expect(fake.chrome.storage.session.data.pageKeyTable.hunts[0].uid).toBe("h1");
+  });
+
+  it("drops an answer that arrives after the dashboard origin changed", async () => {
+    fake.permit([ORIGIN + "/*"]);
+    keyTableBody = TABLE;
+    const releases = [];
+    keyGate = (release) => releases.push(release);
+    await start();
+    expect(releases).toHaveLength(1);
+    fake.chrome.storage.sync.data.dashboardOrigin = "https://other.example";
+    releases[0]();
+    await settle();
+    expect(fake.chrome.storage.session.data.pageKeyTable).toBeUndefined();
   });
 });
