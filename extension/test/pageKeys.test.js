@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
+import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
 
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
 
@@ -221,5 +221,38 @@ describe("resolvePage", () => {
     ["N alone", { override: null, match: N, remembered: null }, { source: "none", target: null, offerPicker: false }],
   ])("%s", (_name, input, expected) => {
     expect(resolvePage(input)).toEqual(expected);
+  });
+});
+
+describe("grantOfferFor", () => {
+  const url = "https://www.puzzleboat.com/index.php?f=showPuzzle&id=RMPLV";
+  it("offers an ungranted hunt site", () => {
+    expect(grantOfferFor(table, url, [], new Set())).toBe("puzzleboat.com");
+    expect(grantOfferFor(table, url, ["https://*.oot.ex/*"], new Set(["oot.ex"]))).toBe("puzzleboat.com");
+  });
+  it("offers nothing once the site is granted", () => {
+    expect(grantOfferFor(table, url, ["https://*.puzzleboat.com/*"], new Set())).toBeNull();
+    expect(grantOfferFor(table, url, ["https://*/*"], new Set())).toBeNull();
+  });
+  it("offers nothing for a dismissed site", () => {
+    expect(grantOfferFor(table, url, [], new Set(["puzzleboat.com"]))).toBeNull();
+  });
+  it("offers nothing for a site no hunt lists", () => {
+    expect(grantOfferFor(table, "https://elsewhere.com/p/1", [], new Set())).toBeNull();
+    expect(grantOfferFor(table, "http://puzzleboat.com/p/1", [], new Set())).toBeNull();
+    expect(grantOfferFor(null, url, [], new Set())).toBeNull();
+  });
+});
+
+describe("pressContext", () => {
+  const url = "https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV";
+  it("on a granted key page carries the match", () => {
+    expect(pressContext(table, url, ["https://*.puzzleboat.com/*"], new Set())).toEqual({ granted: true, matched: { kind: "puzzle", puzzle_id: 1, key: "rmplv" }, grantSite: null });
+  });
+  it("on an ungranted hunt site carries the grant offer", () => {
+    expect(pressContext(table, url, [], new Set())).toEqual({ granted: false, matched: null, grantSite: "puzzleboat.com" });
+  });
+  it("on a dismissed ungranted site carries neither", () => {
+    expect(pressContext(table, url, [], new Set(["puzzleboat.com"]))).toEqual({ granted: false, matched: null, grantSite: null });
   });
 });

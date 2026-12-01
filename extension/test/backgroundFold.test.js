@@ -677,3 +677,102 @@ describe("background: chat on a granted hunt site", () => {
     expect(snap.pageMatch).toBeNull();
   });
 });
+
+describe("background: asking for a hunt site", () => {
+  const PB = (id) => `https://puzzleboat.com/index.php?f=showPuzzle&id=${id}`;
+  const SITE = "https://*.puzzleboat.com/*";
+  // A second port of window 1 that records into `sent` (connectPanel's port is not returned).
+  const postFrom = (sent, msg) => {
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage: (m) => sent.push(m) };
+    fake.chrome.runtime.onConnect.fire(port);
+    port.onMessage.fire({ windowId: 1, ...msg });
+  };
+  beforeEach(() => {
+    fake.permit([ORIGIN + "/*"]);
+    keyTableBody = TABLE;
+  });
+
+  it("opening a puzzle page on an ungranted hunt site offers the grant", async () => {
+    await start();
+    const sent = connectPanel();
+    await settle();
+    fake.chrome.runtime.onMessage.fire(
+      { action: "openPage", payload: { sheetUrl: sheet("P1SS", 0), puzzleUrl: PB("RMPLV") } },
+      { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } },
+    );
+    await settle();
+    const created = [...fake.tabs.values()].find((t) => t.url === PB("RMPLV"));
+    expect(created).toBeTruthy();
+    const forTab = () => [...sent].reverse().find((m) => m.type === "puzzle" && m.tabId === created.id);
+    expect(forTab().grantSite).toBe("puzzleboat.com");
+    expect(forTab().puzzle.id).toBe(1); // still the remembered puzzle, as 1.4.1
+    const before = sent.length;
+    postFrom(sent, { type: "grantDismiss", site: "puzzleboat.com" });
+    await settle();
+    const next = sent.slice(before).find((m) => m.type === "puzzle" && m.tabId === created.id);
+    expect(next).toBeTruthy();
+    expect(next.grantSite).toBeNull();
+    expect(fake.chrome.storage.session.data.dismissedSites).toEqual(["puzzleboat.com"]);
+  });
+
+  it("a press on an ungranted hunt site carries the grant offer", async () => {
+    fake.existing(PB("RMPLV"), { active: true });
+    fake.chrome.commands = { onCommand: event() };
+    await start();
+    const [pressed] = await fake.chrome.tabs.query({ active: true, windowId: 1 });
+    fake.chrome.commands.onCommand.fire("link-page", pressed);
+    await settle();
+    const sent = connectPanel();
+    await settle();
+    const links = sent.filter((m) => m.type === "link");
+    expect(links).toHaveLength(1);
+    expect(links[0].url).toBe(PB("RMPLV"));
+    expect(links[0].grantSite).toBe("puzzleboat.com");
+    expect(links[0].granted).toBe(false);
+    expect(links[0].matched).toBeNull();
+  });
+
+  it("granting refreshes the table and the panel", async () => {
+    fake.existing(PB("RMPLV"), { active: true });
+    await start();
+    const sent = connectPanel();
+    await settle();
+    expect(lastPuzzle(sent).puzzle).toBeNull();
+    expect(lastPuzzle(sent).grantSite).toBeNull(); // only a remembered page tab offers it; a press does elsewhere
+    const fetchesBefore = keyFetches;
+    await fake.chrome.permissions.request({ origins: [SITE] });
+    await settle();
+    expect(keyFetches).toBe(fetchesBefore + 1);
+    expect(lastPuzzle(sent).puzzle.id).toBe(1);
+    expect(lastPuzzle(sent).pageMatch.source).toBe("key");
+  });
+
+  it("a grant revoked mid-session falls back to 1.4.1 behaviour", async () => {
+    fake.permit([ORIGIN + "/*", SITE]);
+    const plain = fake.existing(PB("RMPLV"), { active: true });
+    const remembered = fake.existing(PB("RMPLV"));
+    fake.chrome.storage.session.data.pageTabEntries = [[remembered, { spreadsheetId: "P2SS", gid: "0" }]];
+    await start();
+    const sent = connectPanel();
+    await settle();
+    expect(lastPuzzle(sent).tabId).toBe(plain);
+    expect(lastPuzzle(sent).puzzle.id).toBe(1);
+    await fake.chrome.tabs.update(remembered, { active: true });
+    await settle();
+    expect(lastPuzzle(sent).tabId).toBe(remembered);
+    expect(lastPuzzle(sent).puzzle.id).toBe(1); // granted: the page's key wins over the remembered sheet
+    expect(lastPuzzle(sent).pageMatch.source).toBe("key");
+    await fake.chrome.permissions.remove({ origins: [SITE] });
+    await settle();
+    await fake.chrome.tabs.update(plain, { active: true });
+    await settle();
+    expect(lastPuzzle(sent).tabId).toBe(plain);
+    expect(lastPuzzle(sent).puzzle).toBeNull();
+    expect(lastPuzzle(sent).pageMatch).toBeNull();
+    await fake.chrome.tabs.update(remembered, { active: true });
+    await settle();
+    expect(lastPuzzle(sent).tabId).toBe(remembered);
+    expect(lastPuzzle(sent).puzzle.id).toBe(2);
+    expect(lastPuzzle(sent).pageMatch).toBeNull();
+  });
+});

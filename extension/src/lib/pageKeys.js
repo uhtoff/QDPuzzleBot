@@ -145,3 +145,23 @@ export function createKeyRefresher({ delayMs = 5000, has, refresh }) {
     },
   };
 }
+
+// The hunt site to offer a grant for on `url`: some hunt lists it, the extension may not read it yet,
+// and the solver has not said "Not now" to it this session. Else null.
+export function grantOfferFor(table, url, origins, dismissed) {
+  const site = siteOf(url);
+  if (!site || dismissed?.has(site)) return null;
+  const listed = (table?.hunts || []).some((h) => (h.sites || []).includes(site));
+  return listed && !isSiteGranted(site, origins) ? site : null;
+}
+
+// What a press on `url` adds to its link request: whether the page is on a granted hunt site, its key
+// match there (for the correction log), and the grant to offer when it is not.
+export function pressContext(table, url, origins, dismissed) {
+  const granted = grantedHuntSite(table, url, origins) !== null;
+  return {
+    granted,
+    matched: granted ? matchedForLog(matchPage(table, url)) : null,
+    grantSite: grantOfferFor(table, url, origins, dismissed),
+  };
+}

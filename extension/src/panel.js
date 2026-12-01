@@ -9,6 +9,7 @@ import { apiGet, apiSend, getOrigin } from "./api.js";
 import { linkRequestFits, dropsLinkOnUpdate } from "./lib/linkRequest.js";
 import { dropRequestOnActivate, filterPuzzles, needsConfirmFor, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
+import { siteOrigin } from "./lib/pageKeys.js";
 
 const KIND_COMMAND = 3;
 const POLL_MS = 15000;
@@ -648,8 +649,39 @@ async function doLink(p, expectedUrl = p.url ?? "") {
   if (current && !p.sheet_url) showNotice("Linked");
 }
 
+// ---- grant banner ("Show chat on every <site> page?") ----
+// The background decides when to offer (pageKeys.js grantOfferFor / pressContext) and sends the
+// site as `grantSite` on a puzzle or link message; this only renders it.
+const grantBar = document.getElementById("grant");
+
+// Answered either way: hide it, and stop the open press re-offering it.
+function answered() {
+  if (linkReq) linkReq.grantSite = null;
+  renderGrant(null);
+}
+
+function renderGrant(site) {
+  grantBar.replaceChildren();
+  grantBar.hidden = !site;
+  if (!site) return;
+  grantBar.append(
+    el("span", "g-text", "Show chat on every " + site + " page?"),
+    button("primary", "Allow", async () => {
+      // First await: the browser only asks from inside the click. The background's
+      // permissions.onAdded refreshes the key table and this panel.
+      await chrome.permissions.request({ origins: [siteOrigin(site)] }).catch(() => false);
+      answered();
+    }),
+    button(null, "Not now", () => {
+      post({ type: "grantDismiss", site });
+      answered();
+    }),
+  );
+}
+
 function onLink(msg) {
   linkReq = msg;
+  if (msg.grantSite) renderGrant(msg.grantSite);
   closePicker();
   if (msg.kind === "relink") {
     relinkBar.replaceChildren(button(null, "Link this page to a different puzzle", () => loadPicker(null)));
@@ -670,6 +702,8 @@ function connectPort() {
     if (msg.type === "puzzle") {
       peeking = msg.peek && msg.puzzle ? { huntUid: msg.puzzle.hunt_uid, channelId: msg.puzzle.channel_id } : null;
       renderPeek(msg.peek ?? null);
+      // A press's offer stays up while its picker request is still current (same tab, same page).
+      renderGrant(msg.grantSite ?? (linkReq && linkReq.tabId === msg.tabId ? linkReq.grantSite : null) ?? null);
       setState(msg);
     } else if (msg.type === "link") {
       onLink(msg);

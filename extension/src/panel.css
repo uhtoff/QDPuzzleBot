@@ -94,10 +94,13 @@ img.emoji { height: 1.2em; width: auto; vertical-align: text-bottom; }
 
 /* Link picker ("This is the page for...") */
 #relink { padding: 6px 10px; border-bottom: 1px solid var(--line); }
-#relink[hidden], #picker[hidden] { display: none; }
+#relink[hidden], #picker[hidden], #grant[hidden] { display: none; }
 #relink button { font: inherit; }
+#grant { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--line); background: var(--accent-soft); }
+#grant .g-text { flex: 1 1 100%; }
+#grant button { font: inherit; }
 #picker { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-body.picking > :not(#head):not(#picker) { display: none; }
+body.picking > :not(#head):not(#grant):not(#picker) { display: none; }
 .p-head { display: flex; align-items: baseline; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .p-title { flex: 1; min-width: 0; font-weight: 600; }
 .p-hunt { color: var(--dim); font-weight: 400; margin-left: 4px; }

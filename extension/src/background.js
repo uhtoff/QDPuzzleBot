@@ -23,7 +23,7 @@ import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/board
 import { createPanelHost } from "./lib/panelHost.js";
 import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet, linkRequestFits } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
-import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, matchPage, matchedForLog, normalisePageUrl, resolvePage } from "./lib/pageKeys.js";
+import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, matchPage, matchedForLog, normalisePageUrl, pressContext, resolvePage } from "./lib/pageKeys.js";
 import { createPageOverrides } from "./lib/pageOverrides.js";
 
 const PANEL_PATH = "src/panel.html";
@@ -84,8 +84,12 @@ let keyTable = { origin: null, hunts: [] };
 let overrides = createPageOverrides();
 // tabId -> how its granted hunt-site page was resolved (the snapshot's `pageMatch`); absent elsewhere.
 const pageMatches = new Map();
-// Host-permission origins the extension holds (chrome.permissions.getAll), read in `ready`.
+// Host-permission origins the extension holds (chrome.permissions.getAll), read in `ready` and on
+// every permissions.onAdded / onRemoved.
 let grantedOrigins = [];
+// Hunt sites the solver answered "Not now" for: no grant banner for them this session. Kept in
+// session storage as `dismissedSites`, and kept across a dashboard origin switch (a site is a site).
+let dismissedSites = new Set();
 
 // MV3: the worker is killed when idle; rehydrate the registry before any event.
 const ready = (async () => {
@@ -105,6 +109,12 @@ const ready = (async () => {
     overrides = createPageOverrides(pageOverrideEntries);
   } catch {
     /* a malformed stored value: start with no overrides */
+  }
+  try {
+    const { dismissedSites: stored } = await chrome.storage.session.get({ dismissedSites: [] });
+    if (Array.isArray(stored)) dismissedSites = new Set(stored.filter((x) => typeof x === "string"));
+  } catch {
+    /* nothing dismissed */
   }
   try {
     const all = await chrome.permissions.getAll();
@@ -135,7 +145,7 @@ async function scanOpenTabs() {
 
 const persist = () =>
   chrome.storage.session
-    .set({ registryEntries: registry.entries(), pageTabEntries: pageTabs.entries(), pageOverrideEntries: overrides.entries() })
+    .set({ registryEntries: registry.entries(), pageTabEntries: pageTabs.entries(), pageOverrideEntries: overrides.entries(), dismissedSites: [...dismissedSites] })
     .catch(() => {});
 
 // The toolbar badge: unread in chats that have a tab open.
@@ -760,7 +770,9 @@ function warmNames(huntUid) {
   });
 }
 
-async function snapshot(tabId) {
+// `tab` is the tab being refreshed: a remembered page tab (the moment `openPage` opened it) on an
+// ungranted hunt site offers the grant (`grantSite`).
+async function snapshot(tabId, tab) {
   const puzzle = registry.get(tabId) ?? null;
   const channelNames = namesFor(puzzle?.hunt_uid, names.cached(puzzle?.hunt_uid));
   if (puzzle?.hunt_uid) warmNames(puzzle.hunt_uid);
@@ -772,7 +784,7 @@ async function snapshot(tabId) {
     state: stateFor(puzzle ?? undefined, failures.get(tabId)),
     peek: null,
     pageMatch: pageMatches.get(tabId) ?? null,
-    grantSite: null,
+    grantSite: tab && pageTabs.get(tabId) ? grantOfferFor(keyTable, tab.url ?? "", grantedOrigins, dismissedSites) : null,
   };
 }
 
@@ -817,7 +829,7 @@ async function refreshTab(tab, only) {
     return; // superseded: the newer refresh delivers
   }
   const token = lookupGen.current(tabId);
-  const snap = await snapshot(tabId);
+  const snap = await snapshot(tabId, tab);
   // The captured `tab.active` may be stale after the awaits: ask the browser now.
   const fresh = await chrome.tabs.get(tabId).catch(() => null);
   if (!lookupGen.isCurrent(tabId, token)) return; // a newer lookup began meanwhile
@@ -1041,6 +1053,7 @@ chrome.runtime.onConnect.addListener((port) => {
     }
     else if (msg.type === "linked") await linkedPage(msg).catch((e) => console.warn("linked failed", e));
     else if (msg.type === "showHere") await showHere(msg).catch((e) => console.warn("showHere failed", e));
+    else if (msg.type === "grantDismiss") await grantDismiss(msg.windowId, msg.site);
     else if (msg.type === "markAllRead") markAllRead();
     else if (msg.type === "undoMarkAll") undoMarkAll();
   });
@@ -1059,6 +1072,38 @@ async function showHere({ tabId, url, target }) {
   persist();
   await refreshTab(tab);
 }
+
+// "Not now" on the grant banner: no banner for that site again this session.
+async function grantDismiss(windowId, site) {
+  await ready;
+  if (typeof site !== "string" || !site) return;
+  dismissedSites.add(site);
+  persist();
+  const [tab] = await chrome.tabs.query({ active: true, windowId }).catch(() => []);
+  if (tab) await refreshTab(tab);
+}
+
+// A host permission was granted or revoked (the panel's banner, Options' Hunt sites, or the
+// browser's own settings): re-read what we hold, take a fresh key table after a grant, and redo
+// the tab each open panel shows. A revoked site's next refresh is 1.4.1's: no stale key match.
+async function onSiteAccessChanged(added) {
+  await ready;
+  try {
+    const all = await chrome.permissions.getAll();
+    grantedOrigins = Array.isArray(all?.origins) ? all.origins : [];
+  } catch {
+    grantedOrigins = [];
+  }
+  if (added) await loadKeyTable();
+  const windows = new Set([...ports.values()].filter((w) => typeof w === "number"));
+  for (const windowId of windows) {
+    const [tab] = await chrome.tabs.query({ active: true, windowId }).catch(() => []);
+    if (tab) await refreshTab(tab).catch(() => {});
+  }
+}
+// Host access only: a notifications grant changes nothing here.
+chrome.permissions.onAdded.addListener((p) => p?.origins?.length && onSiteAccessChanged(true));
+chrome.permissions.onRemoved.addListener((p) => p?.origins?.length && onSiteAccessChanged(false));
 
 // ---- dashboard actions (from src/dashboard.js) ----
 
@@ -1238,7 +1283,7 @@ async function handleLinkPress(tab, info) {
     for (const [p, windowId] of ports) {
       if (windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
     }
-    const req = buildRequest({ kind, tab, info, hintUid });
+    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites) };
     let delivered = false;
     for (const [p, windowId] of ports) {
       if (windowId !== tab.windowId) continue;
