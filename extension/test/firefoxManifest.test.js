@@ -36,7 +36,7 @@ describe("firefoxManifest", () => {
         // Self-distributed (unlisted) add-ons only update through a hosted manifest.
         update_url: "https://quarantinedecrypters.com/extension/firefox-updates.json",
         data_collection_permissions: {
-          required: ["authenticationInfo", "websiteContent", "personalCommunications"],
+          required: ["authenticationInfo", "websiteContent", "browsingActivity", "personalCommunications"],
         },
       },
     });
@@ -47,6 +47,15 @@ describe("firefoxManifest", () => {
       "host_permissions", "optional_host_permissions", "optional_permissions"]) {
       expect(ff[k]).toEqual(chrome[k]);
     }
+  });
+
+  it("keepsLinkPagePermissions: keeps activeTab, contextMenus and the link-page command", () => {
+    expect(ff.permissions).toEqual(expect.arrayContaining(["activeTab", "contextMenus"]));
+    expect(ff.commands["link-page"]).toEqual({
+      suggested_key: { default: "Alt+Shift+L" },
+      description: "Link this page to a puzzle",
+    });
+    expect(ff.commands).toEqual(chrome.commands);
   });
 
   it("does not mutate its input", () => {

@@ -4841,6 +4841,7 @@ class Puzzles(commands.Cog):
             await self.send_state(
                 ctx, ctx.channel, puzzle, description=":white_check_mark: I've updated:" if url else None
             )
+            await after_puzzle_unlock(lambda: self.service.share_url_with_teams(puzzle))
         else:
             await self.send_not_puzzle_channel(ctx)
 

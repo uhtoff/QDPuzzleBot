@@ -17,11 +17,23 @@ They mirror the Chrome Store disclosure in `listing.md` ("Data use disclosure"):
   no credentials.
 - **websiteContent** - the Google Sheets spreadsheet id and sheet (gid) of open Sheets tabs are
   sent to the user's dashboard to find the matching puzzle.
+- **browsingActivity** - when the user presses the toolbar button, uses the right-click item or
+  the shortcut on a page (to link it to a puzzle), that page's address and title are sent to the
+  dashboard, only on that action. No other browsing is recorded or sent.
 - **personalCommunications** - the extension shows Discord messages received from the dashboard
   and sends messages the user types to it.
 
-Nothing else is collected. Data goes only to the dashboard the user configured, and is not sold or
-shared. All code is bundled (no remote code). Privacy policy: https://quarantinedecrypters.com/privacy
+Nothing else is collected (no web history beyond the Sheets IDs above; a page's address and
+title are sent only when the user presses the toolbar button, uses the right-click item or the
+shortcut on that page). Data goes only to the dashboard the user configured,
+and is not sold or shared. All code is bundled (no remote code). Privacy policy: https://quarantinedecrypters.com/privacy
+
+## Permissions added for linking a page
+
+- **activeTab** - reads the current tab's address and title only when the user presses the toolbar
+  button, the right-click item or the keyboard shortcut, to link that page to a puzzle.
+- **contextMenus** - the "This is the page for..." right-click item.
+- **commands** - the keyboard shortcut (Alt+Shift+L by default).
 
 ## Reviewer notes
 

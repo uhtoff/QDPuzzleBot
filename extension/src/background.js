@@ -21,6 +21,7 @@ import { pickColour, findRoundGroup, findPuzzleGroup } from "./lib/groupColour.j
 import { needsSocket } from "./lib/connection.js";
 import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/boardReuse.js";
 import { createPanelHost } from "./lib/panelHost.js";
+import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
 
 const PANEL_PATH = "src/panel.html";
@@ -30,7 +31,9 @@ const panelHost = createPanelHost({
   sidebarAction: globalThis.browser?.sidebarAction ?? chrome.sidebarAction,
   action: chrome.action,
   path: PANEL_PATH,
+  onAction: (tab) => handleLinkPress(tab, null),
 });
+const linkRequests = createLinkRequests(Date.now); // a press made before its window's panel connected
 let registry = createRegistry();
 let pageTabs = createPageTabs(); // hunt pages opened by Open puzzle: tabId -> its sheet
 const lookupGen = createLookupGen();
@@ -571,6 +574,7 @@ chrome.permissions.onRemoved.addListener(async (removed) => {
 
 chrome.runtime.onInstalled.addListener(async (details) => {
   setupPanel();
+  createLinkMenu();
   registerDashboardScript();
   if (details.reason !== "install") return;
   const origin = await getOrigin();
@@ -700,9 +704,10 @@ async function refreshTab(tab, only) {
   // A hunt page the extension opened shows its puzzle's chat. Its URL is unreadable while it
   // is on the hunt site. A dashboard hunt board shows the hunt's general channel; any
   // other readable non-sheet URL is "not a puzzle".
-  const pageSheet = !sheet && !tab.url && !tab.pendingUrl ? pageTabs.get(tabId) : null;
   const origin = await getOrigin();
-  const huntUid = !sheet && !pageSheet ? parseHuntBoardUrl(tab.url ?? "", origin) : null;
+  const board = parseHuntBoardUrl(tab.url ?? "", origin);
+  const pageSheet = rememberedPageSheet({ remembered: pageTabs.get(tabId), isSheet: !!sheet, isBoard: board !== null });
+  const huntUid = !sheet && !pageSheet ? board : null;
   // A board with a puzzle's drawer open (?puzzle=) shows that puzzle's chat.
   const drawerId = huntUid ? parseBoardPuzzleId(tab.url ?? "", origin) : null;
   if (drawerId !== null) {
@@ -819,7 +824,10 @@ async function focusTab(tab) {
 // A board link for a hunt whose board is already open: hand it to that tab, close this one.
 // New tabs not yet on a real page (in memory: a worker restart forgets them, so nothing is folded).
 const arrivals = createArrivals();
-chrome.runtime.onStartup.addListener(() => arrivals.quietUntil(Date.now() + 15000));
+chrome.runtime.onStartup.addListener(() => {
+  arrivals.quietUntil(Date.now() + 15000);
+  createLinkMenu();
+});
 
 async function maybeReuseBoard(tabId) {
   const origin = await getOrigin();
@@ -877,6 +885,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
   if (tab) refreshTab(tab);
 });
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  linkRequests.dropTab(tabId);
   lookupGen.drop(tabId); // synchronous: before any in-flight lookup can resolve
   arrivals.removed(tabId);
   onTabUpdated.removed(tabId);
@@ -914,6 +923,8 @@ chrome.runtime.onConnect.addListener((port) => {
       const [tab] = await chrome.tabs.query({ active: true, windowId: msg.windowId });
       if (tab) await refreshTab(tab, port);
       else reconcileUnread();
+      const pendingLink = linkRequests.take(msg.windowId);
+      if (pendingLink) safePost(port, { type: "link", ...pendingLink });
     } else if (msg.type === "peek") await peekChat(port, msg.huntUid, msg.channelId ?? null);
     else if (msg.type === "goto") await gotoChat(port, msg.huntUid, msg.channelId);
     else if (msg.type === "hunt") {
@@ -921,6 +932,7 @@ chrome.runtime.onConnect.addListener((port) => {
       // outside any hunt cannot say which hunt that was.
       if (typeof msg.huntUid === "string" && !portHunt.has(port)) portHunt.set(port, msg.huntUid);
     }
+    else if (msg.type === "linked") await linkedPage(msg).catch((e) => console.warn("linked failed", e));
     else if (msg.type === "markAllRead") markAllRead();
     else if (msg.type === "undoMarkAll") undoMarkAll();
   });
@@ -1067,6 +1079,98 @@ async function openPage(sheetUrl, puzzleUrl, senderTab) {
   pageTabs.add(created.id, sheet);
   persist();
   refreshTab(created).catch(() => {});
+}
+
+// ---- "This is the page for..." (toolbar press, shortcut, right-click) ----
+
+// Chrome/Firefox create the menu on install; the click listener is registered at top level.
+function createLinkMenu() {
+  if (!chrome.contextMenus?.create) return;
+  chrome.contextMenus.remove?.("link-page", () => {
+    void chrome.runtime.lastError; // absent on first install
+    chrome.contextMenus.create({ id: "link-page", title: "This is the page for\u2026", contexts: ["page", "link"] }, () => {
+      void chrome.runtime.lastError; // duplicate id: already there
+    });
+  });
+}
+
+// Hand the tab (or a right-clicked link) to the window's panel. The panel was already opened
+// from the gesture, synchronously, before this runs.
+async function handleLinkPress(tab, info) {
+  if (!tab || typeof tab.windowId !== "number") return;
+  try {
+    await ready;
+    const origin = await getOrigin();
+    const url = tab.url ?? "";
+    const kind = classifyPress({
+      url,
+      isSheet: !!parseSheetUrl(url),
+      isBoard: parseHuntBoardUrl(url, origin) !== null,
+      pageTab: pageTabs.get(tab.id),
+      linkUrl: info?.linkUrl ?? null,
+      linkIsSheet: !!(info?.linkUrl && parseSheetUrl(info.linkUrl)),
+      linkIsBoard: !!(info?.linkUrl && parseHuntBoardUrl(info.linkUrl, origin) !== null),
+    });
+    if (kind === "none") return;
+    let hintUid = null;
+    for (const [p, windowId] of ports) {
+      if (windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
+    }
+    const req = buildRequest({ kind, tab, info, hintUid });
+    let delivered = false;
+    for (const [p, windowId] of ports) {
+      if (windowId !== tab.windowId) continue;
+      safePost(p, { type: "link", ...req });
+      delivered = true;
+    }
+    if (!delivered) linkRequests.put(tab.windowId, req);
+  } catch (e) {
+    console.warn("link press failed", e);
+  }
+}
+
+if (chrome.commands?.onCommand) {
+  chrome.commands.onCommand.addListener((command, tab) => {
+    if (command !== "link-page" || !tab) return;
+    panelHost.openFromGesture(tab.windowId); // before any await: the user gesture
+    handleLinkPress(tab, null);
+  });
+}
+if (chrome.contextMenus?.onClicked) {
+  chrome.contextMenus.onClicked.addListener((info, tab) => {
+    if (info.menuItemId !== "link-page" || !tab) return;
+    panelHost.openFromGesture(tab.windowId); // before any await: the user gesture
+    handleLinkPress(tab, info);
+  });
+}
+
+// The panel linked a page: remember the tab against the puzzle's sheet, and open the
+// puzzle's URL beside it when the link came from a right-clicked link.
+async function linkedPage(msg) {
+  const { tabId, windowId } = msg;
+  if (typeof tabId !== "number") return;
+  const sheet = typeof msg.sheetUrl === "string" ? parseSheetUrl(msg.sheetUrl) : null;
+  let activeTab = null;
+  if (isWebUrl(msg.openUrl)) {
+    const source = await chrome.tabs.get(tabId).catch(() => null);
+    const created = await chrome.tabs
+      .create({
+        url: msg.openUrl,
+        windowId: source?.windowId ?? windowId,
+        ...(source ? { index: source.index + 1 } : {}),
+        openerTabId: tabId,
+        active: true,
+      })
+      .catch(() => null);
+    if (created) {
+      if (sheet) pageTabs.add(created.id, sheet);
+      activeTab = created;
+    }
+  }
+  if (sheet) pageTabs.add(tabId, sheet);
+  persist();
+  if (!activeTab) activeTab = await chrome.tabs.get(tabId).catch(() => null);
+  if (activeTab) refreshTab(activeTab).catch(() => {});
 }
 
 // Re-ask the server about every registered tab (cached solved flags go stale)

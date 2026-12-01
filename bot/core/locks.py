@@ -25,6 +25,9 @@ who calls it. Adding a caller that already holds the relevant lock deadlocks the
 permanently -- no error, no timeout, just a wedged event loop until restart:
 
   - refresh_meta takes rollup_lock, on the disjoint round-id key space (see below).
+  - share_url_with_teams takes puzzle_lock(sibling.id) one at a time; call only after
+    the caller's puzzle lock is released (web route after the `async with`, in a
+    background task; !link via after_puzzle_unlock).
   - link_informs_for_evidence / unlink_informs_for_evidence take
     puzzle_lock(source_puzzle_id) (M5). Safe ONLY because every caller is a bare
     asyncio.create_task from a lock-free web handler (bot/web/actions.py). Note the

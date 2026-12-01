@@ -21,10 +21,11 @@ from .auth import (
     resolve_membership,
     user_can_manage,
 )
-from bot.core import channel_relay, drive_sharing, role_gate, role_panel, usage
+from bot.core import channel_relay, drive_sharing, page_match, role_gate, role_panel, usage
 from bot.store import MultiTeamDb
 from bot.core.sheet_location import drive_folder_link, puzzle_location, spreadsheet_link
 from bot.utils import config
+from bot.utils.urls import sep_or_default, url_is_guess
 from bot.core.role_gate import organiser_gate_active
 
 logger = logging.getLogger(__name__)
@@ -137,6 +138,69 @@ async def list_hunts():
     return jsonify({"active": active, "archived": archived})
 
 
+@api_bp.route("/page-match")
+@login_required
+async def page_match_route():
+    """Which hunt a browser page is for, and that hunt's puzzles ranked against it."""
+    user = current_user()
+    assert user is not None  # @login_required
+    page_url = request.args.get("url", "")
+    if not page_url.lower().startswith(("http://", "https://")):
+        return jsonify({"error": "bad_url"}), 400
+    title = request.args.get("title", "")
+    explicit_uid = request.args.get("hunt_uid") or None
+    hint_uid = request.args.get("hint_uid") or None
+
+    membership, roles_by_guild = await resolve_membership(user["id"])
+    guilds_map = await data.get_guilds_map()
+    rows = [h for h in await data.get_all_hunts()
+            if not h["archived"] and hunt_visible(h, membership, roles_by_guild, guilds_map)]
+    by_uid = {h["uid"]: h for h in rows}
+    if hint_uid not in by_uid:
+        hint_uid = None
+
+    chosen_row = None
+    tied: list = []
+    if explicit_uid is not None:
+        chosen_row = by_uid.get(explicit_uid)
+        if chosen_row is None:
+            return jsonify({"error": "not_found"}), 404
+    else:
+        hand_set: dict[int, list[str]] = {}
+        rows_by_id = {h["id"]: h for h in rows}
+        for r in await data.get_puzzle_urls_for_hunts([h["id"] for h in rows]):
+            h = rows_by_id[r["hunt_id"]]
+            if not url_is_guess(r["url"], h["url"], h.get("puzzle_prefix"),
+                                sep_or_default(h.get("url_sep")), r["name"]):
+                hand_set.setdefault(h["id"], []).append(r["url"])
+        cands = [page_match.HuntCandidate(
+            h["uid"], h["name"], h["url"] or "",
+            page_match.hunt_sites(h["url"] or "", hand_set.get(h["id"], [])))
+            for h in rows]
+        chosen, tied_c = page_match.detect_hunt(page_url, cands, hint_uid)
+        chosen_row = by_uid[chosen.uid] if chosen else None
+        tied = [by_uid[c.uid] for c in tied_c]
+
+    tied_uids = {h["uid"] for h in tied}
+    rest = sorted((h for h in rows if h["uid"] not in tied_uids),
+                  key=lambda h: h["name"].casefold())
+    candidates = [{"uid": h["uid"], "name": h["name"]} for h in tied + rest]
+
+    puzzles: list = []
+    if chosen_row is not None:
+        snowflake = guilds_map.get(chosen_row["guild_id"], {}).get("guild_snowflake")
+        ranked = page_match.rank_puzzles(
+            await data.get_hunt_puzzles(chosen_row, snowflake), chosen_row, title, page_url)
+        puzzles = [{"id": r.id, "name": r.name, "url": r.url,
+                    "url_is_guess": r.url_is_guess, "solved": r.solved,
+                    "sheet_url": r.sheet_url} for r in ranked]
+    return jsonify({
+        "hunt": {"uid": chosen_row["uid"], "name": chosen_row["name"]} if chosen_row else None,
+        "candidates": candidates,
+        "puzzles": puzzles,
+    })
+
+
 async def _load_visible_hunt(uid):
     """Return (hunt_row, guild_info) if the current user may see it, else (None, status)."""
     user = current_user()
@@ -231,7 +295,7 @@ async def hunt_detail(uid):
             "end_timestamp": hunt.get("end_timestamp"),
             "username": hunt.get("username") or "",
             "password": hunt.get("password") or "",
-            "url_sep": hunt.get("url_sep") or "-",
+            "url_sep": sep_or_default(hunt.get("url_sep")),
             "puzzle_prefix": hunt.get("puzzle_prefix") or "puzzle",
             **data.voice_fields(guild_snowflake, hunt.get("voice_channel_id")),
             "voice_per_puzzle": bool(hunt.get("voice_per_puzzle")),
@@ -623,7 +687,7 @@ async def post_media_to_channel(media_id):
     if len(text) > 2000:
         return jsonify({"error": "too_long"}), 400
 
-    slug = urls.puzzle_url_slug(slug_name or "image", hunt.get("url_sep") or "-") or "image"
+    slug = urls.puzzle_url_slug(slug_name or "image", sep_or_default(hunt.get("url_sep"))) or "image"
     filename = f"{slug}-markup.{_POST_EXT[content_type]}"
     try:
         message_id = await channel_relay.send_as(channel, member, text, raw, filename)

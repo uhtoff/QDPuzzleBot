@@ -74,6 +74,7 @@ def web():
     cog.service.make_minimeta = AsyncMock()
     cog.service.remove_minimeta = AsyncMock()
     cog.service.set_puzzle_url = AsyncMock()
+    cog.service.share_url_with_teams = AsyncMock(return_value=[])
     cog.service.refresh_matching_tab_safe = AsyncMock()
     cog.service.notifier.refresh_info = AsyncMock()
     # C7: both edges now go through one service seam instead of hand-rolling
