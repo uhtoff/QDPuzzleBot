@@ -132,7 +132,7 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
           <List.Item>It loads avatars and custom emoji images from Discord&apos;s CDN.</List.Item>
           <List.Item>
             It does not read other sites&apos; contents, the page contents of Sheets, or your
-            browsing history.
+            browsing history, beyond the addresses of tabs on hunt sites you have allowed.
           </List.Item>
         </List>
 

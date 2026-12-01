@@ -21,7 +21,7 @@ Features:
 - "Work on this puzzle", "Open puzzle as a tab group" and "Open group as a tab group" buttons on the dashboard open and group the right pages for you.
 - Optionally closes puzzle tabs (sheets, and hunt pages opened from the dashboard) once a puzzle is marked solved.
 
-Puzzle Chat does not read the contents of your spreadsheets. It only looks at the address of Google Sheets tabs to work out which puzzle you are on.
+Puzzle Chat does not read the contents of your spreadsheets. It only looks at the address of Google Sheets tabs to work out which puzzle you are on, and, for hunt sites you have allowed, the addresses of tabs on those sites (to show the matching puzzle's chat and to close solved puzzles' pages).
 
 ## Single purpose
 Show and send the team's Discord chat for the puzzle in the open Google Sheet, via the Puzzbot dashboard.
@@ -38,7 +38,7 @@ Show and send the team's Discord chat for the puzzle in the open Google Sheet, v
 - Host permission https://docs.google.com/spreadsheets/*: Chrome grants host permissions at the host level (paths are ignored), so the extension technically has access to docs.google.com. Its code only reads the address (URL) of Google Sheets tabs (paths under /spreadsheets/) to tell which puzzle each tab is, and nothing else on docs.google.com. No sheet content is read or modified.
 - Optional permission "notifications": requested only when the user turns on desktop notifications in the options page.
 - Optional host permission (dashboard origin): requested at runtime for the single dashboard address the user configures (default https://quarantinedecrypters.com), to call its API and open its live connection. Permission for a previously configured address is removed when the address is changed.
-- Optional host permission (hunt sites, `https://*/*`): requested per hunt site (`https://*.<site>/*`) from a button in the panel or Options, never at install, so the chat can follow the user to every page of that site. The extension reads only the addresses of tabs on granted sites, never page content, and matches them in the browser. It sends an address and title to the dashboard only when the user corrects a match or uses the picker, and that is logged. The user can remove a site in Options or the browser's extension settings.
+- Optional host permission (hunt sites, `https://*/*`): requested per hunt site (`https://*.<site>/*`) from a button in the panel or Options, never at install, so the chat can follow the user to every page of that site. The extension reads only the addresses of tabs on granted sites, never page content, and matches them in the browser. It sends an address and title to the dashboard only when the user corrects a match or uses the picker, and that is logged. Close solved also uses these tab addresses to close hand-opened pages of solved puzzles. The user can remove a site in Options or the browser's extension settings.
 
 ## Data use disclosure (Privacy practices tab)
 - Collects: Authentication information -- the extension acts with the user's existing dashboard login session (cookies are sent by the browser to the dashboard; the extension cannot read them and stores no credentials).

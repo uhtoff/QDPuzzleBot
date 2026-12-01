@@ -43,7 +43,8 @@ and is not sold or shared. All code is bundled (no remote code). Privacy policy:
 The optional host permission `https://*/*` is requested per hunt site (`https://*.<site>/*`)
 from an Allow button in the panel or Options, never at install. On granted sites the extension
 reads tab addresses (never page content) and matches them in the browser. Only corrections and
-picker uses send an address and title to the dashboard, and they are logged. The user can remove
+picker uses send an address and title to the dashboard, and they are logged. Close solved also
+uses the tab addresses on allowed sites, to close hand-opened pages of solved puzzles. The user can remove
 a site in Options or `about:addons`.
 
 ## Reviewer notes

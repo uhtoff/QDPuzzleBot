@@ -20,7 +20,7 @@ Puzzle Chat is a companion to a self-hosted web app (the Puzzbot dashboard) used
 5. Click the Puzzle Chat toolbar icon to open the side panel. It shows the puzzle's chat. Type a message and send it; it appears in the panel and in the linked Discord channel.
 6. Optional: on the options page tick a "Desktop notifications" box (Solves, or Chat messages); Chrome asks for the optional notifications permission. Send a message from Discord (with Chat messages ticked) to see a notification.
 7. Optional: on the dashboard, use "Work on this puzzle" on a puzzle: the extension opens or focuses the sheet tab. "Open puzzle as a tab group" instead opens the puzzle's sheet and hunt page in a group named after the puzzle.
-8. Optional: on a hunt site's puzzle page, press the toolbar button and press Allow in the panel banner to grant that site (Chrome shows the permission prompt). Open another page of that site by hand: the panel shows the puzzle's chat. "Not this puzzle?" opens the picker.
+8. Optional: on a hunt site's puzzle page, press the toolbar button and press Allow in the panel banner to grant that site (Chrome shows the permission prompt). The test hunt needs at least 3 puzzles with URLs on the allowed site before its pages match. Open another page of that site by hand: the panel shows the puzzle's chat. "Not this puzzle?" opens the picker.
 
 ## Notes
 - The extension reads only the address (URL) of Google Sheets tabs (via the docs.google.com/spreadsheets host permission); it never reads sheet contents.
