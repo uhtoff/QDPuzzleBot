@@ -190,6 +190,8 @@ let keyFetches = 0;
 // Set to a fn(respond) to hold a /api/page-keys answer: it receives the release callback.
 let keyGate = null;
 let keyStatus = null; // when set, /api/page-keys answers this status with an error body
+// Set to a fn(release, spreadsheet) to hold a by-sheet answer for one of P1SS/P2SS/P3SS.
+let sheetGate = null;
 const solvedIds = new Set();
 const BY_SHEET = { P1SS: 1, P2SS: 2, P3SS: 3 };
 const TABLE = {
@@ -237,7 +239,12 @@ function fakeFetch() {
     }
     if (u.pathname === "/api/puzzles/by-sheet" && BY_SHEET[u.searchParams.get("spreadsheet")]) {
       const id = BY_SHEET[u.searchParams.get("spreadsheet")];
-      return json(200, { puzzle: { id, name: "P" + id, solved: solvedIds.has(id), channel_id: String(20 + id), hunt_uid: "h1" }, bridge_enabled: true });
+      const answer = json(200, { puzzle: { id, name: "P" + id, solved: solvedIds.has(id), channel_id: String(20 + id), hunt_uid: "h1" }, bridge_enabled: true });
+      if (sheetGate) {
+        const gate = sheetGate;
+        return new Promise((resolve) => gate(() => resolve(answer), u.searchParams.get("spreadsheet")));
+      }
+      return answer;
     }
     const byId = /^\/api\/puzzles\/(\d+)\/chat$/.exec(u.pathname);
     if (byId && Object.values(BY_SHEET).includes(Number(byId[1]))) {
@@ -271,6 +278,7 @@ beforeEach(async () => {
   keyFetches = 0;
   keyGate = null;
   keyStatus = null;
+  sheetGate = null;
   solvedIds.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -625,6 +633,40 @@ describe("background: chat on a granted hunt site", () => {
     const { sent } = await openOn(PB("RMPLV"), { permit: [ORIGIN + "/*"], remembered: "P2SS" });
     expect(lastPuzzle(sent).puzzle.id).toBe(2);
     expect(lastPuzzle(sent).pageMatch).toBeNull();
+  });
+
+  it("a lookup superseded by a navigation does not overwrite the newer page's answer", async () => {
+    fake.permit(SITES);
+    keyTableBody = TABLE;
+    await start();
+    const held = [];
+    sheetGate = (release, ss) => held.push({ ss, release });
+    const tabId = (await fake.chrome.tabs.create({ url: PB("RMPLV"), active: true })).id;
+    await settle();
+    const sent = connectPanel();
+    await settle();
+    fake.navigate(tabId, PB("QWERT"));
+    await settle();
+    expect(held.some((h) => h.ss === "P1SS")).toBe(true);
+    expect(held.some((h) => h.ss === "P2SS")).toBe(true);
+    for (const h of held.filter((x) => x.ss === "P2SS")) h.release();
+    await settle();
+    for (const h of held.filter((x) => x.ss === "P1SS")) h.release(); // the stale answers land last
+    await settle();
+    const snap = lastPuzzle(sent);
+    expect(snap.puzzle.id).toBe(2);
+    expect(snap.pageMatch.url).toBe(PB("QWERT"));
+    expect(snap.pageMatch.matched.puzzle_id).toBe(2);
+  });
+
+  it("the dashboard's own origin is never treated as a hunt site", async () => {
+    const onDashboard = structuredClone(TABLE);
+    onDashboard.hunts[0].sites = ["puzzbot.example"];
+    const { sent } = await openOn(`${ORIGIN}/help?id=RMPLV`, { permit: [ORIGIN + "/*", "https://*.puzzbot.example/*"], table: onDashboard });
+    const snap = lastPuzzle(sent);
+    expect(snap.puzzle).toBeNull();
+    expect(snap.state).toBe("not_puzzle");
+    expect(snap.pageMatch).toBeNull();
   });
 
   it("an older dashboard (404) means no key matching and no error", async () => {

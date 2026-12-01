@@ -94,13 +94,17 @@ const ready = (async () => {
     registry = createRegistry(registryEntries);
     const { pageTabEntries } = await chrome.storage.session.get({ pageTabEntries: [] });
     pageTabs = createPageTabs(pageTabEntries);
-    const { pageOverrideEntries } = await chrome.storage.session.get({ pageOverrideEntries: [] });
-    overrides = createPageOverrides(pageOverrideEntries);
     const { pageKeyTable } = await chrome.storage.session.get({ pageKeyTable: null });
     if (pageKeyTable && Array.isArray(pageKeyTable.hunts) && pageKeyTable.origin === (await getOrigin())) keyTable = pageKeyTable;
     else if (pageKeyTable) await chrome.storage.session.set({ pageKeyTable: keyTable }); // another dashboard's table: forget it
   } catch {
     /* start empty */
+  }
+  try {
+    const { pageOverrideEntries } = await chrome.storage.session.get({ pageOverrideEntries: [] });
+    overrides = createPageOverrides(pageOverrideEntries);
+  } catch {
+    /* a malformed stored value: start with no overrides */
   }
   try {
     const all = await chrome.permissions.getAll();
@@ -719,7 +723,7 @@ async function lookupTarget(tabId, { puzzleId, sheetUrl }, windowId) {
 
 // The tab shows no puzzle: invalidate any in-flight lookup for its old URL and forget its entry.
 function forgetTab(tabId) {
-  lookupGen.begin(tabId);
+  lookupGen.begin(tabId); // invalidate any in-flight lookup for the old URL
   registry.delete(tabId);
   failures.delete(tabId);
   failedFor.delete(tabId);
@@ -808,11 +812,7 @@ async function refreshTab(tab, only) {
   } else if (huntUid) {
     if (!(await lookupHunt(tabId, huntUid, tab.windowId))) return; // superseded
   } else if (!sheet && !pageSheet) {
-    lookupGen.begin(tabId); // invalidate any in-flight lookup for the old URL
-    registry.delete(tabId);
-    failures.delete(tabId);
-    failedFor.delete(tabId);
-    persist();
+    forgetTab(tabId);
   } else if (!(await lookup(tabId, sheet ?? pageSheet, tab.windowId, !sheet))) {
     return; // superseded: the newer refresh delivers
   }
