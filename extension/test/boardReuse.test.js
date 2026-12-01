@@ -227,13 +227,13 @@ describe("createArrivals (only a new tab's first page counts)", () => {
     expect(a.arrived(2, b("h1"), 10)).toBe(false);
   });
 
-  it("a new tab that reported a hidden page has no first page left to claim", () => {
+  it("a forfeited new tab has no first page left to claim", () => {
     const a = createArrivals();
     a.created(2, 0);
-    a.hidden(2);
+    a.forfeit(2);
     expect(a.arrived(2, b("h1"), 10)).toBe(false);
     a.created(3, 0);
-    a.hidden(4); // another tab's hidden page leaves this one alone
+    a.forfeit(4); // another tab's forfeit leaves this one alone
     expect(a.arrived(3, b("h1"), 10)).toBe(true);
   });
 
