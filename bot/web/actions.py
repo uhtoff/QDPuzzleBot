@@ -919,6 +919,9 @@ async def set_puzzle_link(puzzle_id):
 
     body = await request.get_json(silent=True) or {}
     url = (body.get("url") or "").strip()
+    # The extension sends the URL its picker listed; only a string counts as present.
+    raw_expected = body.get("expected_url")
+    expected = raw_expected.strip() if isinstance(raw_expected, str) else None
 
     from bot.store import PuzzleJsonDb
 
@@ -926,6 +929,13 @@ async def set_puzzle_link(puzzle_id):
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
         if puzzle is None:
             return jsonify({"error": "puzzle_not_found"}), 404
+
+        if expected is not None:
+            current = puzzle.url or ""
+            if current == url:
+                return jsonify({"ok": True})    # already what the caller wants
+            if current != expected:
+                return jsonify({"error": "url_changed", "current_url": current}), 409
 
         await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, url)
         await _audit("link", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])

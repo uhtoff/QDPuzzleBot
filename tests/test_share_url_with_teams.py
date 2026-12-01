@@ -278,6 +278,62 @@ async def test_web_route_shares_after_lock_released():
                            hunt_uid=sib_hunt.uid, detail="from puzzle 7")
 
 
+async def _post_link(stored, body):
+    """POST the link route with the web_route patch set; returns (resp, json, cog)."""
+    cog = MagicMock()
+    cog.service.set_puzzle_url = AsyncMock()
+    cog.service.share_url_with_teams = AsyncMock(return_value=[])
+    cog.web_refresh_info = AsyncMock()
+    app = make_web_app("actions", cog=cog)
+    ctx = {"hunt": {"id": 10, "uid": "U1", "archived": False}, "guild_snowflake": "123"}
+    pdb = MagicMock()
+    puzzle = make_puzzle(id=7)
+    puzzle.url = stored
+    pdb.get_by_attr.return_value = puzzle
+    patches = [
+        patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+        patch("bot.web.actions._route_ctx",
+              AsyncMock(return_value=(ctx, make_hunt(), cog, MagicMock(), None))),
+        patch("bot.web.actions._visible_hunt_for_puzzle", MagicMock()),
+        patch("bot.web.actions._audit", AsyncMock()),
+        patch("bot.web.actions._audit_as", AsyncMock()),
+        patch("bot.web.actions.current_user", lambda: {"id": 1, "username": "t"}),
+        patch("bot.web.actions.puzzle_lock", _noop_lock),
+        patch("bot.store.PuzzleJsonDb", pdb),
+    ]
+    start_patches(patches)
+    try:
+        resp = await app.test_client().post("/api/puzzles/7/link", json=body)
+        data = await resp.get_json()
+        await asyncio.gather(*actions._SHARE_TASKS)
+    finally:
+        stop_patches(patches)
+    return resp, data, cog
+
+
+async def test_link_expected_url_mismatch_is_409():
+    resp, data, cog = await _post_link(OLD, {"url": REAL, "expected_url": ""})
+    assert resp.status_code == 409
+    assert data == {"error": "url_changed", "current_url": OLD}
+    cog.service.set_puzzle_url.assert_not_awaited()
+    cog.service.share_url_with_teams.assert_not_awaited()
+
+
+async def test_link_expected_url_mismatch_but_same_new_url_succeeds():
+    resp, data, cog = await _post_link(REAL, {"url": REAL, "expected_url": ""})
+    assert resp.status_code == 200
+    assert data == {"ok": True}
+    cog.service.set_puzzle_url.assert_not_awaited()
+    cog.service.share_url_with_teams.assert_not_awaited()
+
+
+async def test_link_expected_url_match_writes():
+    resp, _data, cog = await _post_link(OLD, {"url": REAL, "expected_url": OLD})
+    assert resp.status_code == 200
+    cog.service.set_puzzle_url.assert_awaited_once()
+    assert cog.service.set_puzzle_url.await_args.args[-1] == REAL
+
+
 async def test_bang_link_shares_after_unlock():
     from bot.cogs.puzzles import Puzzles
     cog = Puzzles(MagicMock())
