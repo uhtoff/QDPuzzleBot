@@ -30,7 +30,7 @@ class Env:
 def make_env():
     patches = []
 
-    def build(hunts, puzzles_by_hunt, urls=(), invisible=()):
+    def build(hunts, puzzles_by_hunt, urls=(), invisible=(), guilds=None):
         env = Env(hunts, puzzles_by_hunt, urls, invisible)
         patches.extend([
             patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
@@ -38,7 +38,7 @@ def make_env():
             patch("bot.web.api.hunt_visible",
                   lambda h, m, r, g: h["uid"] not in env.invisible),
             patch("bot.web.api.data.get_guilds_map",
-                  AsyncMock(return_value={5: {"guild_snowflake": "123"}})),
+                  AsyncMock(return_value=guilds or {5: {"guild_snowflake": "123"}})),
             patch("bot.web.api.data.get_all_hunts", AsyncMock(return_value=hunts)),
             patch("bot.web.api.data.get_puzzle_urls_for_hunts",
                   AsyncMock(return_value=env.urls)),
@@ -67,7 +67,7 @@ async def test_route_picks_hunt_and_ranks(make_env):
     env, c = make_env([a, b], pzs)
     code, body = await _get(c, url="https://alpha.ex/hunt/mango-custom", title="Mango")
     assert code == 200
-    assert body["hunt"] == {"uid": "A", "name": "Alpha"}
+    assert body["hunt"] == {"uid": "A", "name": "Alpha", "team": None}
     assert [c["uid"] for c in body["candidates"]] == ["A", "B"]
     assert [p["id"] for p in body["puzzles"]] == [1, 3, 2]
     assert [p["url_is_guess"] for p in body["puzzles"]] == [True, False, False]
@@ -154,3 +154,52 @@ async def test_route_guess_uses_hunt_prefix_and_sep(make_env):
     assert code == 200
     assert [p["id"] for p in body["puzzles"]] == [2, 1]
     assert [p["url_is_guess"] for p in body["puzzles"]] == [True, False]
+
+
+_PARAMS = {"url": "https://alpha.ex/hunt/mango-custom", "title": "Mango", "hint_uid": "B"}
+
+
+@pytest.mark.asyncio
+async def test_route_post_body_matches_get(make_env):
+    a = _hunt("A", "Alpha", "https://alpha.ex/hunt/", 1)
+    b = _hunt("B", "Beta", "https://beta.ex/hunt/", 2)
+    pzs = {"A": [_pz(1, "Mango", "https://alpha.ex/hunt/mango-custom")], "B": []}
+    env, c = make_env([a, b], pzs)
+    code, got = await _get(c, **_PARAMS)
+    resp = await c.post("/api/page-match", json=_PARAMS)
+    assert resp.status_code == code == 200
+    assert await resp.get_json() == got
+    assert got["hunt"]["uid"] == "A"
+    resp = await c.post("/api/page-match", json={"url": "ftp://x", "title": "t"})
+    assert resp.status_code == 400
+    resp = await c.post("/api/page-match", json={**_PARAMS, "hunt_uid": "ZZ"})
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_route_labels_team_by_guild_name(make_env):
+    a = _hunt("A", "Hunt", "https://a.ex/", 1)
+    b = _hunt("B", "Hunt", "https://b.ex/", 2)
+    b["guild_id"] = 6
+    guilds = {5: {"guild_snowflake": "123", "guild_name": "Alpha"},
+              6: {"guild_snowflake": "456", "guild_name": "Beta"}}
+    env, c = make_env([a, b], {"A": [], "B": []}, guilds=guilds)
+    code, body = await _get(c, url="https://a.ex/x", title="t")
+    assert {x["uid"]: x["team"] for x in body["candidates"]} == {"A": "Alpha", "B": "Beta"}
+    assert body["hunt"] == {"uid": "A", "name": "Hunt", "team": "Alpha"}
+
+
+@pytest.mark.asyncio
+async def test_route_labels_team_by_role_on_shared_guild(make_env):
+    a = _hunt("A", "Hunt", "https://a.ex/", 1)
+    b = _hunt("B", "Hunt", "https://b.ex/", 2)
+    a["role_id"], b["role_id"] = 7, 8
+    guilds = {5: {"guild_snowflake": "123", "guild_name": "Server"}}
+    env, c = make_env([a, b], {"A": [], "B": []}, guilds=guilds)
+    role_names = {7: "Red", 8: "Blue"}
+    guild = type("G", (), {"get_role": lambda self, rid: type("R", (), {"name": role_names[rid]})()})()
+    app = type("App", (), {"bot": type("B", (), {"get_guild": lambda self, sid: guild})()})()
+    with patch("bot.web.api.bot_app", lambda: app):
+        code, body = await _get(c, url="https://a.ex/x", title="t")
+    assert {x["uid"]: x["team"] for x in body["candidates"]} == {"A": "Red", "B": "Blue"}
+    assert body["hunt"]["team"] == "Red"

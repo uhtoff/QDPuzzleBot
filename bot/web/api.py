@@ -138,18 +138,25 @@ async def list_hunts():
     return jsonify({"active": active, "archived": archived})
 
 
-@api_bp.route("/page-match")
+@api_bp.route("/page-match", methods=["GET", "POST"])
 @login_required
 async def page_match_route():
     """Which hunt a browser page is for, and that hunt's puzzles ranked against it."""
     user = current_user()
     assert user is not None  # @login_required
-    page_url = request.args.get("url", "")
-    if not page_url.lower().startswith(("http://", "https://")):
+    # POST (JSON body) is the 1.4.1 extension; GET (query) keeps old 1.4.0 copies working.
+    if request.method == "POST":
+        params = await request.get_json(silent=True)
+        if not isinstance(params, dict):
+            params = {}
+    else:
+        params = request.args
+    page_url = params.get("url") or ""
+    if not isinstance(page_url, str) or not page_url.lower().startswith(("http://", "https://")):
         return jsonify({"error": "bad_url"}), 400
-    title = request.args.get("title", "")
-    explicit_uid = request.args.get("hunt_uid") or None
-    hint_uid = request.args.get("hint_uid") or None
+    title = params.get("title") or ""
+    explicit_uid = params.get("hunt_uid") or None
+    hint_uid = params.get("hint_uid") or None
 
     membership, roles_by_guild = await resolve_membership(user["id"])
     guilds_map = await data.get_guilds_map()
@@ -184,7 +191,25 @@ async def page_match_route():
     tied_uids = {h["uid"] for h in tied}
     rest = sorted((h for h in rows if h["uid"] not in tied_uids),
                   key=lambda h: h["name"].casefold())
-    candidates = [{"uid": h["uid"], "name": h["name"]} for h in tied + rest]
+    ordered = tied + rest
+
+    # A team label: the guild name, or the gating role's name where hunts share a guild.
+    guild_counts: dict = {}
+    for h in ordered:
+        guild_counts[h["guild_id"]] = guild_counts.get(h["guild_id"], 0) + 1
+
+    def _team(h) -> str | None:
+        info = guilds_map.get(h["guild_id"], {})
+        name = info.get("guild_name")
+        if guild_counts.get(h["guild_id"], 0) < 2:
+            return name
+        snowflake = info.get("guild_snowflake")
+        bot = getattr(bot_app(), "bot", None)  # absent before the bot is attached
+        guild = bot.get_guild(int(snowflake)) if bot is not None and snowflake else None
+        role = guild.get_role(h["role_id"]) if guild is not None and h.get("role_id") else None
+        return role.name if role is not None else name
+
+    candidates = [{"uid": h["uid"], "name": h["name"], "team": _team(h)} for h in ordered]
 
     puzzles: list = []
     if chosen_row is not None:
@@ -195,7 +220,8 @@ async def page_match_route():
                     "url_is_guess": r.url_is_guess, "solved": r.solved,
                     "sheet_url": r.sheet_url} for r in ranked]
     return jsonify({
-        "hunt": {"uid": chosen_row["uid"], "name": chosen_row["name"]} if chosen_row else None,
+        "hunt": ({"uid": chosen_row["uid"], "name": chosen_row["name"],
+                 "team": _team(chosen_row)} if chosen_row else None),
         "candidates": candidates,
         "puzzles": puzzles,
     })
