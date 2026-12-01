@@ -1435,14 +1435,15 @@ async function closeSolved() {
   // A keyed tab remembered meanwhile (linked while we waited) is judged as a remembered page.
   for (const k of keyed) if (!pageTabs.get(k.tabId) && !solved.some((s) => s.tabId === k.tabId)) solved.push(k);
   persist();
-  const isBoardUrl = (u) => parseHuntBoardUrl(u, origin) !== null;
+  // Any page on the dashboard's own origin (a board or not) is kept, remembered tabs included.
+  const isDashboardUrl = (u) => originOf(u) === origin;
   const itemFor = (tabId) => solved.find((s) => s.tabId === tabId);
   const stillSolved = async (list) =>
     (
       await Promise.all(
         list.map(async (s) => {
           const tab = await chrome.tabs.get(s.tabId).catch(() => null);
-          return canClose(s, tab, isBoardUrl, judge) ? tab : null;
+          return canClose(s, tab, isDashboardUrl, judge) ? tab : null;
         }),
       )
     ).filter(Boolean);
@@ -1456,7 +1457,7 @@ async function closeSolved() {
     // Re-check each tab now, before deciding on a blank tab, so none is left when nothing closes.
     const ready2 = (
       await Promise.all(
-        closing.map(async (id) => (canClose(itemFor(id), await chrome.tabs.get(id).catch(() => null), isBoardUrl, judge) ? id : null)),
+        closing.map(async (id) => (canClose(itemFor(id), await chrome.tabs.get(id).catch(() => null), isDashboardUrl, judge) ? id : null)),
       )
     ).filter((id) => id !== null);
     if (ready2.length !== closing.length) continue; // something changed: leave this window for the next run
@@ -1464,7 +1465,7 @@ async function closeSolved() {
     for (const tabId of closing) {
       // Final check immediately before removal: no other await between get and remove.
       const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (canClose(itemFor(tabId), tab, isBoardUrl, judge)) chrome.tabs.remove(tabId).catch(() => {});
+      if (canClose(itemFor(tabId), tab, isDashboardUrl, judge)) chrome.tabs.remove(tabId).catch(() => {});
     }
   }
   if (keyTableVersion !== versionBefore) await refreshPanelTabs();

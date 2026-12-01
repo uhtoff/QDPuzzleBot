@@ -893,6 +893,20 @@ describe("background: Close solved on granted sites", () => {
     expect(fake.tabs.has(created)).toBe(false);
   });
 
+  it("a remembered tab that moved to a dashboard page stays open", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(1);
+    solvedIds.add(1);
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await openPageFor("P1SS", PB("RMPLV"));
+    fake.navigate(tab, ORIGIN + "/help");
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(tab)).toBe(true);
+    expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
+  });
+
   it("never closes a dashboard page, even when the dashboard is listed and granted as a hunt site", async () => {
     const help = `${ORIGIN}/help/rmplv`;
     const onDashboard = solvedTable(1);
