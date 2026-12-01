@@ -201,6 +201,7 @@ UNGATED_REMAINDER = [
     ("GET", "/media/<int:media_id>/info"),
     ("GET", "/page-match"),
     ("POST", "/page-match"),
+    ("GET", "/page-keys"),
     ("GET", "/media/<int:media_id>/markup"),
     ("GET", "/media/<int:media_id>/tiles/<int:z>/<int:y>/<int:x>"),
     ("GET", "/puzzles/<int:puzzle_id>/chat"),

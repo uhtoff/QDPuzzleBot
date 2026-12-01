@@ -97,7 +97,7 @@ timeout 180 pipenv run python -m pytest tests/ -q > /tmp/test.log 2>&1
 - Always wrap in `timeout` and write to a file (a killed run exits 124; read the log).
 - `bot/store/__init__.py` connects to MySQL on first use, so tests need a reachable DB; a
   gitignored `config.json` (local `puzzlebot_test`) provides creds. **Most** tests patch the
-  DAOs (below) and never touch it — but 35 store-layer files deliberately do run real
+  DAOs (below) and never touch it — but 36 store-layer files deliberately do run real
   queries against `puzzlebot_test`. See "Live-DB tests" below.
 
 ### Test harness
@@ -149,6 +149,7 @@ test_hunt_tab_ids_store.py               test_is_target_derivation.py
 test_media_caption_live_db.py            test_media_gc.py
 test_message_delete_cascade.py           test_missing_row_update_logs.py
 test_multi_team_category_live_db.py      test_multi_team_live_db.py
+test_page_key_rows_live_db.py
 test_puzzle_answers_repair_migration.py  test_puzzle_answers_store.py
 test_puzzle_image_positions.py           test_puzzle_lookup_live_db.py
 test_tag_edges.py                        test_tag_group_target_ids_store.py

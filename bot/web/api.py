@@ -25,7 +25,7 @@ from bot.core import channel_relay, drive_sharing, page_match, role_gate, role_p
 from bot.store import MultiTeamDb
 from bot.core.sheet_location import drive_folder_link, puzzle_location, spreadsheet_link
 from bot.utils import config
-from bot.utils.urls import sep_or_default, url_is_guess
+from bot.utils.urls import sep_or_default
 from bot.core.role_gate import organiser_gate_active
 
 logger = logging.getLogger(__name__)
@@ -138,6 +138,27 @@ async def list_hunts():
     return jsonify({"active": active, "archived": archived})
 
 
+def _team_labeller(rows: list[dict], guilds_map: dict):
+    """A hunt's team label: the guild name, or the gating role's name where
+    two or more of *rows* share a guild."""
+    guild_counts: dict = {}
+    for h in rows:
+        guild_counts[h["guild_id"]] = guild_counts.get(h["guild_id"], 0) + 1
+
+    def _team(h) -> str | None:
+        info = guilds_map.get(h["guild_id"], {})
+        name = info.get("guild_name")
+        if guild_counts.get(h["guild_id"], 0) < 2:
+            return name
+        snowflake = info.get("guild_snowflake")
+        bot = getattr(bot_app(), "bot", None)  # absent before the bot is attached
+        guild = bot.get_guild(int(snowflake)) if bot is not None and snowflake else None
+        role = guild.get_role(h["role_id"]) if guild is not None and h.get("role_id") else None
+        return role.name if role is not None else name
+
+    return _team
+
+
 @api_bp.route("/page-match", methods=["GET", "POST"])
 @login_required
 async def page_match_route():
@@ -176,13 +197,12 @@ async def page_match_route():
         if chosen_row is None:
             return jsonify({"error": "not_found"}), 404
     else:
-        hand_set: dict[int, list[str]] = {}
         rows_by_id = {h["id"]: h for h in rows}
+        url_rows: dict[int, list[dict]] = {}
         for r in await data.get_puzzle_urls_for_hunts([h["id"] for h in rows]):
-            h = rows_by_id[r["hunt_id"]]
-            if not url_is_guess(r["url"], h["url"], h.get("puzzle_prefix"),
-                                sep_or_default(h.get("url_sep")), r["name"]):
-                hand_set.setdefault(h["id"], []).append(r["url"])
+            url_rows.setdefault(r["hunt_id"], []).append(r)
+        hand_set = {hid: page_match.hand_set_urls(rows_by_id[hid], rs)
+                    for hid, rs in url_rows.items()}
         cands = [page_match.HuntCandidate(
             h["uid"], h["name"], h["url"] or "",
             page_match.hunt_sites(h["url"] or "", hand_set.get(h["id"], [])))
@@ -196,21 +216,7 @@ async def page_match_route():
                   key=lambda h: h["name"].casefold())
     ordered = tied + rest
 
-    # A team label: the guild name, or the gating role's name where hunts share a guild.
-    guild_counts: dict = {}
-    for h in ordered:
-        guild_counts[h["guild_id"]] = guild_counts.get(h["guild_id"], 0) + 1
-
-    def _team(h) -> str | None:
-        info = guilds_map.get(h["guild_id"], {})
-        name = info.get("guild_name")
-        if guild_counts.get(h["guild_id"], 0) < 2:
-            return name
-        snowflake = info.get("guild_snowflake")
-        bot = getattr(bot_app(), "bot", None)  # absent before the bot is attached
-        guild = bot.get_guild(int(snowflake)) if bot is not None and snowflake else None
-        role = guild.get_role(h["role_id"]) if guild is not None and h.get("role_id") else None
-        return role.name if role is not None else name
+    _team = _team_labeller(ordered, guilds_map)
 
     candidates = [{"uid": h["uid"], "name": h["name"], "team": _team(h)} for h in ordered]
 
@@ -228,6 +234,55 @@ async def page_match_route():
         "candidates": candidates,
         "puzzles": puzzles,
     })
+
+
+@api_bp.route("/page-keys")
+@login_required
+async def page_keys_route():
+    """Every visible, unarchived hunt's sites and the URL tokens that single out
+    its puzzles and target groups, for the extension's chat on any page."""
+    user = current_user()
+    assert user is not None  # @login_required
+    membership, roles_by_guild = await resolve_membership(user["id"])
+    guilds_map = await data.get_guilds_map()
+    rows = [h for h in await data.get_all_hunts()
+            if not h["archived"] and hunt_visible(h, membership, roles_by_guild, guilds_map)]
+    puzzle_rows, tag_rows = await data.get_page_key_rows(rows)
+    pz_by_hunt: dict[int, list[dict]] = {}
+    for r in puzzle_rows:
+        pz_by_hunt.setdefault(r["hunt_id"], []).append(r)
+    tags_by_hunt: dict[int, list[dict]] = {}
+    for t in tag_rows:
+        tags_by_hunt.setdefault(t["hunt_id"], []).append(t)
+    team = _team_labeller(rows, guilds_map)
+
+    hunts = []
+    for h in rows:
+        pzs = pz_by_hunt.get(h["id"], [])
+        tags = tags_by_hunt.get(h["id"], [])
+        sites = page_match.hunt_sites(h["url"] or "", page_match.hand_set_urls(h, pzs))
+        group_ids: dict[int, set[int]] = {}
+        group_info: dict[int, dict] = {}
+        for t in tags:
+            group_ids.setdefault(t["puzzle_id"], set()).add(t["group_id"])
+            group_info.setdefault(t["group_id"], t)
+        keys = page_match.derive_keys(
+            h["url"] or "", sites,
+            [page_match.KeySource(p["id"], p["url"] or "",
+                                  frozenset(group_ids.get(p["id"], ()))) for p in pzs],
+            {gid: t["target_puzzle_id"] for gid, t in group_info.items()})
+        hunts.append({
+            "uid": h["uid"], "name": h["name"], "team": team(h),
+            "sites": sorted(sites),
+            "puzzles": [{"id": p["id"], "name": p["name"], "sheet_url": p["sheet_url"],
+                         "solved": p["solved"], "keys": keys.puzzles.get(p["id"], [])}
+                        for p in pzs],
+            "groups": [{"id": gid, "name": t["name"],
+                        "target_puzzle_id": t["target_puzzle_id"],
+                        "keys": keys.groups.get(gid, [])}
+                       for gid, t in group_info.items() if t["target_puzzle_id"]],
+        })
+    return jsonify({"hunts": hunts})
 
 
 async def _load_visible_hunt(uid):
