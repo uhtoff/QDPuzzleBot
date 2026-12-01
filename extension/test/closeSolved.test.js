@@ -83,7 +83,7 @@ describe("canClose", () => {
     expect(canClose({ ...item, openedUrl: null }, { ...done, url: "https://h.ex/p1" }, () => false, by({ puzzleId: null }))).toBe(false);
   });
   it("a keyed tab closes only while it still matches its solved puzzle", () => {
-    const item = { kind: "keyed", tabId: 5, puzzleId: 1 };
+    const item = { kind: "keyed", tabId: 5, puzzleId: 1, storedUrl: "https://h.ex/p1" };
     const isBoardUrl = (u) => u.startsWith("https://dash.example/hunts/");
     const done = { id: 5, status: "complete", url: "https://h.ex/p1" };
     const by = (g) => () => g;
@@ -95,6 +95,20 @@ describe("canClose", () => {
     expect(canClose(item, { ...done, url: url("A") }, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
     expect(canClose(item, { ...done, url: "https://dash.example/hunts/x" }, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
     expect(canClose(item, null, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
+  });
+
+  it("a keyed tab closes only on its solved puzzle's exact stored link", () => {
+    // Stored links alpha.html, bravo, charlie; puzzle 1 (alpha.html) solved. "html" keys puzzle 1,
+    // so /rules.html key-matches it, but it is not puzzle 1's page.
+    const item = { kind: "keyed", tabId: 5, puzzleId: 1, storedUrl: "https://h.ex/alpha.html" };
+    const done = { id: 5, status: "complete" };
+    const is1 = () => ({ puzzleId: 1, override: false });
+    expect(canClose(item, { ...done, url: "https://h.ex/rules.html" }, () => false, is1)).toBe(false);
+    expect(canClose(item, { ...done, url: "https://h.ex/alpha.html" }, () => false, is1)).toBe(true);
+    expect(canClose(item, { ...done, url: "https://h.ex/alpha.html/" }, () => false, is1)).toBe(true);
+    expect(canClose(item, { ...done, url: "https://h.ex/alpha.html#frag" }, () => false, is1)).toBe(true);
+    expect(canClose({ ...item, storedUrl: "" }, { ...done, url: "https://h.ex/alpha.html" }, () => false, is1)).toBe(false);
+    expect(canClose({ ...item, storedUrl: undefined }, { ...done, url: "https://h.ex/" }, () => false, is1)).toBe(false);
   });
 
   it("a remembered page on its opened URL stays when Show its chat here names another puzzle there", () => {

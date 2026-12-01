@@ -174,9 +174,11 @@ export function pressContext(table, url, origins, dismissed) {
 }
 
 // What a tab's page is for Close solved: null off a granted hunt site (1.4.1's rule applies),
+// and on the dashboard's own origin (`dashboardOrigin`), which is never a hunt site;
 // else the puzzle it shows, by the tab's override for this page, then its key match. A group,
 // ambiguous or unmatched page names no puzzle. `override` says the solver chose it by hand.
-export function judgeTab(tab, { table, origins, override }) {
+export function judgeTab(tab, { table, origins, override, dashboardOrigin }) {
+  if (dashboardOrigin && parse(tab.url)?.origin === dashboardOrigin) return null;
   if (grantedHuntSite(table, tab.url, origins) === null) return null;
   const m = matchPage(table, tab.url);
   return { puzzleId: override?.puzzleId ?? (m.kind === "puzzle" ? m.puzzle.id : null), override: !!override };

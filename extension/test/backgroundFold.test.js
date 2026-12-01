@@ -205,9 +205,9 @@ const TABLE = {
       team: null,
       sites: ["puzzleboat.com"],
       puzzles: [
-        { id: 1, name: "P1", keys: ["rmplv"], sheet_url: sheet("P1SS", 0), solved: false },
-        { id: 2, name: "P2", keys: ["qwert"], sheet_url: sheet("P2SS", 0), solved: false },
-        { id: 3, name: "P3", keys: [], sheet_url: sheet("P3SS", 0), solved: false },
+        { id: 1, name: "P1", keys: ["rmplv"], url: "https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV", sheet_url: sheet("P1SS", 0), solved: false },
+        { id: 2, name: "P2", keys: ["qwert"], url: "https://puzzleboat.com/index.php?f=showPuzzle&id=QWERT", sheet_url: sheet("P2SS", 0), solved: false },
+        { id: 3, name: "P3", keys: [], url: "", sheet_url: sheet("P3SS", 0), solved: false },
       ],
       groups: [{ id: 10, name: "G10", target_puzzle_id: 3, keys: ["younglink"] }],
     },
@@ -859,17 +859,54 @@ describe("background: Close solved on granted sites", () => {
   };
   const open = async (url) => (await fake.chrome.tabs.create({ url, active: false })).id;
 
-  it("closes a hand-opened page of a solved puzzle", async () => {
+  it("closes a hand-opened page of a solved puzzle only on its stored link", async () => {
     fake.permit(SITES);
     keyTableBody = TABLE;
     const other = fake.existing("https://example.com/");
     await start();
-    const tab = await open(PB("RMPLV"));
+    const tab = await open(PB("RMPLV") + "#top"); // the stored link, with a fragment
+    const rules = await open("https://puzzleboat.com/rmplv/rules.html"); // same key, not the stored link
     await settle();
     keyTableBody = solvedTable(1);
     await closeSolvedClick();
     expect(fake.tabs.has(tab)).toBe(false);
+    expect(fake.tabs.has(rules)).toBe(true);
     expect(fake.tabs.has(other)).toBe(true);
+  });
+
+  it("a right-click link closes only the tab it opened, never the page it was made from", async () => {
+    fake.permit(SITES);
+    keyTableBody = TABLE;
+    fake.existing("https://example.com/");
+    await start();
+    const source = await open(PB("QWERT")); // unsolved puzzle 2's page
+    await settle();
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage() {} };
+    fake.chrome.runtime.onConnect.fire(port);
+    port.onMessage.fire({ type: "linked", windowId: 1, tabId: source, sheetUrl: sheet("P1SS", 0), openUrl: "https://puzzleboat.com/p1/start", pageUrl: PB("QWERT") });
+    await settle();
+    const created = [...fake.tabs.values()].find((t) => t.url === "https://puzzleboat.com/p1/start").id;
+    solvedIds.add(1);
+    keyTableBody = solvedTable(1);
+    await closeSolvedClick();
+    expect(fake.tabs.has(source)).toBe(true);
+    expect(fake.tabs.has(created)).toBe(false);
+  });
+
+  it("never closes a dashboard page, even when the dashboard is listed and granted as a hunt site", async () => {
+    const help = `${ORIGIN}/help/rmplv`;
+    const onDashboard = solvedTable(1);
+    onDashboard.hunts[0].sites = ["puzzleboat.com", "puzzbot.example"];
+    onDashboard.hunts[0].puzzles[0].url = help; // even its exact stored link
+    fake.permit([...SITES, "https://*.puzzbot.example/*"]);
+    keyTableBody = onDashboard;
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await open(help);
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(tab)).toBe(true);
+    expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
   });
 
   it("keeps group, ambiguous and unmatched pages", async () => {

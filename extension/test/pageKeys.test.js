@@ -281,6 +281,12 @@ describe("judgeTab", () => {
     expect(judgeTab(t("https://puzzleboat.com/rmplv/qwert"), { table, origins: SITE, override: null })).toEqual({ puzzleId: null, override: false });
     expect(judgeTab(t("https://puzzleboat.com/zzzzz"), { table, origins: SITE })).toEqual({ puzzleId: null, override: false });
   });
+  it("is null on the dashboard's own origin, even when listed and granted", () => {
+    const dash = { ...table, hunts: table.hunts.map((h) => ({ ...h, sites: [...(h.sites || []), "dash.example"] })) };
+    const origins = [...SITE, "https://*.dash.example/*"];
+    expect(judgeTab(t("https://dash.example/help/rmplv"), { table: dash, origins, override: null, dashboardOrigin: "https://dash.example" })).toBeNull();
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table: dash, origins, override: null, dashboardOrigin: "https://dash.example" })).toEqual({ puzzleId: 1, override: false });
+  });
   it("an override wins over the key", () => {
     expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", puzzleId: 2 } })).toEqual({ puzzleId: 2, override: true });
   });

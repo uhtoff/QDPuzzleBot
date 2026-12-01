@@ -1327,7 +1327,8 @@ if (chrome.contextMenus?.onClicked) {
 }
 
 // The panel linked a page: remember the tab against the puzzle's sheet, and open the
-// puzzle's URL beside it when the link came from a right-clicked link.
+// puzzle's URL beside it when the link came from a right-clicked link. Then only the opened tab
+// is remembered: the page the link was on is another page, never this puzzle's to close.
 async function linkedPage(msg) {
   const { tabId, windowId } = msg;
   if (typeof tabId !== "number") return;
@@ -1350,8 +1351,10 @@ async function linkedPage(msg) {
       activeTab = created;
     }
   }
-  if (sheet) pageTabs.add(tabId, sheet, typeof msg.pageUrl === "string" ? msg.pageUrl : null);
-  else pageTabs.remove(tabId);
+  if (!isWebUrl(msg.openUrl)) {
+    if (sheet) pageTabs.add(tabId, sheet, typeof msg.pageUrl === "string" ? msg.pageUrl : null);
+    else pageTabs.remove(tabId);
+  }
   persist();
   if (!activeTab) activeTab = await chrome.tabs.get(tabId).catch(() => null);
   if (activeTab) refreshTab(activeTab).catch(() => {});
@@ -1375,18 +1378,22 @@ async function closeSolved() {
   const judgeTable = fresh
     ? keyTable
     : { ...keyTable, hunts: keyTable.hunts.map((h) => ({ ...h, groups: [], puzzles: (h.puzzles || []).map((p) => ({ ...p, keys: [] })) })) };
-  const judge = (t) => judgeTab(t, { table: judgeTable, origins: grantedOrigins, override: overrides.get(t.id, t.url ?? "") });
-  const solvedInTable = new Set(table.hunts.flatMap((h) => (h.puzzles || []).filter((p) => p.solved).map((p) => p.id)));
-  const keyed = []; // {kind: "keyed", tabId, puzzleId}: granted-site pages the extension never opened
+  const origin = await getOrigin();
+  // The dashboard's own origin is never a hunt site: its pages never close as hunt pages.
+  const judge = (t) => judgeTab(t, { table: judgeTable, origins: grantedOrigins, override: overrides.get(t.id, t.url ?? ""), dashboardOrigin: origin });
+  // Each solved puzzle's stored link: a page the extension never opened closes only on exactly that.
+  const solvedInTable = new Map(table.hunts.flatMap((h) => (h.puzzles || []).filter((p) => p.solved).map((p) => [p.id, p.url ?? ""])));
+  const keyed = []; // {kind: "keyed", tabId, puzzleId, storedUrl}: granted-site pages the extension never opened
   const sites = new Set(table.hunts.flatMap((h) => h.sites || []));
   const seen = new Set();
   for (const site of sites) {
     if (!isSiteGranted(site, grantedOrigins)) continue;
     for (const t of await chrome.tabs.query({ url: siteOrigin(site) }).catch(() => [])) {
-      if (seen.has(t.id) || pageTabs.get(t.id) || !t.url || parseSheetUrl(t.url)) continue;
+      if (seen.has(t.id) || pageTabs.get(t.id) || !t.url || parseSheetUrl(t.url) || originOf(t.url) === origin) continue;
       seen.add(t.id);
       const puzzleId = judge(t)?.puzzleId ?? null;
-      if (puzzleId !== null && solvedInTable.has(puzzleId)) keyed.push({ kind: "keyed", tabId: t.id, puzzleId });
+      const storedUrl = puzzleId !== null ? solvedInTable.get(puzzleId) : undefined;
+      if (storedUrl && normalisePageUrl(t.url) === normalisePageUrl(storedUrl)) keyed.push({ kind: "keyed", tabId: t.id, puzzleId, storedUrl });
     }
   }
   // Files mode only; page tabs close through the page pass below.
@@ -1428,7 +1435,6 @@ async function closeSolved() {
   // A keyed tab remembered meanwhile (linked while we waited) is judged as a remembered page.
   for (const k of keyed) if (!pageTabs.get(k.tabId) && !solved.some((s) => s.tabId === k.tabId)) solved.push(k);
   persist();
-  const origin = await getOrigin();
   const isBoardUrl = (u) => parseHuntBoardUrl(u, origin) !== null;
   const itemFor = (tabId) => solved.find((s) => s.tabId === tabId);
   const stillSolved = async (list) =>
