@@ -47,7 +47,10 @@ Run against the test instance (`https://puzzbot.com`, staging) before uploading:
 
 1. Load `dist/firefox/manifest.json` via `about:debugging`, set the dashboard origin in Options
    and accept the permission prompt.
-2. The toolbar button toggles the sidebar open and shut (one click opens, the next closes).
+2. The toolbar button opens the sidebar and offers to link the page.
+   Pre-upload check: open a hunt page, press the toolbar button, choose a puzzle and confirm the
+   chat appears; then change the dashboard in Options with the picker open and confirm the
+   picker closes.
 3. The sidebar follows the active tab: a puzzle sheet shows its channel; another tab shows
    "not a puzzle".
 4. History loads in the sidebar (the dashboard cookie is sent on the extension's requests).

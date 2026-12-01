@@ -16,7 +16,7 @@ describe("PrivacyPolicy", () => {
     const html = render({ name: "QD Puzzbot", contact: "ops@example.test", test_instance: false });
     expect(html).toContain("QD Puzzbot");
     expect(html).toContain("ops@example.test");
-    expect(html).toContain("Last updated: 28 November 2026");
+    expect(html).toContain("Last updated: 1 December 2026");
     expect(html).toContain("Google account linking (optional)");
     expect(html).toContain("a Google account is never required to participate");
     expect(html).toContain("do not request access to your Google Drive or store Google access tokens");
@@ -27,7 +27,11 @@ describe("PrivacyPolicy", () => {
     expect(html).toContain("only unread counts are kept in the browser&#x27;s session storage");
     expect(html).toContain("kept with the hunt");
     expect(html).toContain("in the browser&#x27;s local storage");
-    expect(html).toContain("only to open the tab. It has no access to hunt websites");
+    expect(html).toContain("only to open the tab. It can read a linked page&#x27;s address while you stay on it");
+    expect(html).toContain("no ongoing access to hunt websites&#x27; content");
+    expect(html).toContain("only when you press its toolbar button");
+    expect(html).toContain("even if you cancel");
+    expect(html).toContain("they are not in the access logs");
     expect(html).not.toContain("never reads the address");
     expect(html).toContain("only when you click the dashboard&#x27;s buttons");
   });

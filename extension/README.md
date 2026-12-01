@@ -58,7 +58,7 @@ sidebar). `manifest.json` is the Chrome manifest; the Firefox one is generated f
   `moz-extension://<uuid>` origin, so it cannot be listed; the server accepts any well-formed
   one instead (a web page can never send that origin). `web.extension_origins` is for
   Chrome only.
-- **Differences from Chrome:** the toolbar button toggles the sidebar. Firefox only opens a
+- **Differences from Chrome:** the toolbar button opens the sidebar and offers to link the page. Firefox only opens a
   sidebar from a click on the extension's own button, so **Work on this puzzle** and
   notification clicks switch to the tab but cannot open the sidebar; open it yourself.
   Firefox lets you revoke the Google Sheets permission in `about:addons`; the Options page
