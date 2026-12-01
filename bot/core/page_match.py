@@ -215,27 +215,32 @@ def feedback_detail(page_url: str, title: str, matched: dict | None, action: str
             kept["kind"] = matched["kind"][:16]
         for k in ("puzzle_id", "group_id"):
             v = matched.get(k)
-            if isinstance(v, int) and not isinstance(v, bool):
+            if isinstance(v, int) and not isinstance(v, bool) and abs(v) < 2**31:
                 kept[k] = v
         if "key" in matched:
             key = matched["key"]
             kept["key"] = key[:64] if isinstance(key, str) else None
 
-    def dump(t: str, u: str) -> str:
-        return json.dumps({"page_url": u, "title": t, "matched": kept, "action": action},
-                          separators=(",", ":"))
+    def fit(m: dict | None) -> str | None:
+        def dump(t: str, u: str) -> str:
+            return json.dumps({"page_url": u, "title": t, "matched": m, "action": action},
+                              separators=(",", ":"))
 
-    out = dump(title, page_url)
-    if len(out) <= _AUDIT_DETAIL_MAX:
-        return out
-    out = dump("", page_url)
-    if len(out) <= _AUDIT_DETAIL_MAX:
-        return out
-    # Cut the URL by the overshoot, then re-check (JSON escapes can add width).
-    cut = len(page_url) - (len(out) - _AUDIT_DETAIL_MAX)
-    while cut > 0:
-        out = dump("", page_url[:cut])
+        out = dump(title, page_url)
         if len(out) <= _AUDIT_DETAIL_MAX:
             return out
-        cut -= max(1, len(out) - _AUDIT_DETAIL_MAX)
-    return dump("", "")
+        out = dump("", page_url)
+        if len(out) <= _AUDIT_DETAIL_MAX:
+            return out
+        # Cut the URL by the overshoot, then re-check (JSON escapes can add width).
+        cut = len(page_url) - (len(out) - _AUDIT_DETAIL_MAX)
+        while cut > 0:
+            out = dump("", page_url[:cut])
+            if len(out) <= _AUDIT_DETAIL_MAX:
+                return out
+            cut -= max(1, len(out) - _AUDIT_DETAIL_MAX)
+        out = dump("", "")
+        return out if len(out) <= _AUDIT_DETAIL_MAX else None
+
+    # Last resort: drop `matched` entirely (escaped keys can be 6x wider than they look).
+    return fit(kept) or fit(None) or ""

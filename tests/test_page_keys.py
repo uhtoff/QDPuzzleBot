@@ -160,3 +160,15 @@ def test_feedback_detail_drops_or_cuts_bad_matched_fields():
     assert m == {"kind": "k" * 16, "key": "x" * 64}
     assert json.loads(feedback_detail("https://h.example/x", "T", {"kind": 5}, "make_page"))[
         "matched"] == {}
+
+
+@pytest.mark.parametrize("matched,expect", [
+    ({"kind": "puzzle", "puzzle_id": 10**300}, {"kind": "puzzle"}),
+    ({"kind": "puzzle", "key": "\x01" * 64}, None),
+])
+def test_feedback_detail_always_fits_and_is_json(matched, expect):
+    out = feedback_detail("https://h.example/" + "a" * 400, "T" * 400, matched, "show_here")
+    d = json.loads(out)
+    assert len(out) <= 255
+    if expect is not None:
+        assert d["matched"] == expect
