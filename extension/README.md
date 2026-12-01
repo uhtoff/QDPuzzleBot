@@ -177,6 +177,23 @@ Copies up to 1.2.0 publish no version, so the dashboard takes them as 1.2.0.
 they cannot get. `test/versionsFile.test.js` checks the shape, and that `latest` is never
 ahead of `manifest.json`.
 
+## Debugging decisions
+
+The background can log why it folded (or did not fold) a new tab, what Close solved did with each
+tab, and how each page was matched. It is off by default. To switch it on, open the extension's
+service-worker console (Chrome: `chrome://extensions`, **Inspect views: service worker**; Firefox:
+`about:debugging#/runtime/this-firefox`, **Inspect**) and run:
+
+    chrome.storage.local.set({debugDecisions: true})
+
+Each decision is one `console.info` line starting `[pc]`, then its kind and a small object:
+
+- `fold.candidate`, `fold.forfeit`, `fold.queued`, `fold.bail`, `fold.folded`: a new tab's way to a fold, with a `reason` where it stops.
+- `close.table` (whether the key-table refetch succeeded), then `close.item` for each tab Close solved considered: `kind`, `tabId`, `url`, `verdict` (`close` or `keep`) and `reason`.
+- `match`: each page `refreshTab` resolved: `url`, `source`, `kind`, `huntUid`, `puzzleId`.
+
+The setting persists until you run `chrome.storage.local.set({debugDecisions: false})`; it takes effect at once.
+
 ## Tests
 
 `npm install && npm test`.

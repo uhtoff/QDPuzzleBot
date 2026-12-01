@@ -353,6 +353,8 @@ describe("resolvePage", () => {
     ["A + rem elsewhere", { override: null, match: A, remembered: remAt, url: "https://s.ex/other" }, { source: "none", target: null, offerPicker: true }],
     ["N + rem elsewhere", { override: null, match: N, remembered: remAt, url: "https://s.ex/other" }, { source: "none", target: null, offerPicker: false }],
     ["A + 1.4.x rem (url null)", { override: null, match: A, remembered: { ...rem, url: null }, url: "https://s.ex/other" }, { source: "remembered", target: null, offerPicker: false }],
+    // A link made while the tab's address was unreadable stores "": as unknown as null, not a page that never matches.
+    ["A + rem linked unreadable (url \"\")", { override: null, match: A, remembered: { ...rem, url: "" }, url: "https://s.ex/other" }, { source: "remembered", target: null, offerPicker: false }],
   ])("%s", (_name, input, expected) => {
     expect(resolvePage(input)).toEqual(expected);
   });

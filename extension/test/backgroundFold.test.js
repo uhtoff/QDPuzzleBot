@@ -156,6 +156,29 @@ function fakeChrome() {
     }
     return id;
   };
+  // A link opened in a new tab in Firefox without the `tabs` permission (the user's log, 1.5.0):
+  // its initial about:blank load is reported with a status but no url, then a title event that
+  // already carries the page, the page's load, Sheets' rewrite (twice), a favicon, and complete.
+  const firefoxLink = (url, rewrite) => {
+    const id = nextId++;
+    const t = { id, windowId: 1, index: tabs.size, url: "about:blank", active: false, groupId: -1 };
+    tabs.set(id, t);
+    activate(id);
+    ev.onCreated.fire({ ...copy(t), url: undefined });
+    t.status = "loading";
+    ev.onUpdated.fire(id, { status: "loading" }, { ...copy(t), url: undefined });
+    t.url = url;
+    ev.onUpdated.fire(id, { title: url.replace(/^https:\/\//, "") }, copy(t));
+    ev.onUpdated.fire(id, loading(url), copy(t));
+    ev.onUpdated.fire(id, { title: "Reference - Google Sheets" }, copy(t));
+    t.url = rewrite;
+    ev.onUpdated.fire(id, loading(rewrite), copy(t));
+    ev.onUpdated.fire(id, loading(rewrite), copy(t));
+    ev.onUpdated.fire(id, { favIconUrl: "https://ssl.gstatic.com/docs/spreadsheets/favicon.ico" }, copy(t));
+    t.status = "complete";
+    ev.onUpdated.fire(id, { status: "complete" }, copy(t));
+    return id;
+  };
   // An already-open tab navigated (typed URL, in-page link): not a new arrival.
   const navigate = (id, url) => {
     const t = tabs.get(id);
@@ -191,7 +214,7 @@ function fakeChrome() {
   const hideAddress = (pred) => {
     hidden = pred;
   };
-  return { chrome, tabs, log, existing, clickLink, navigate, permit, hideAddress };
+  return { chrome, tabs, log, existing, clickLink, firefoxLink, navigate, permit, hideAddress };
 }
 
 // The key table /api/page-keys serves (unset: an older dashboard, 404), and how often it was asked.
@@ -451,6 +474,18 @@ describe("background: folding never closes a tab the user navigated", () => {
     expect(fake.tabs.has(t)).toBe(true);
     expect(fake.tabs.has(ref)).toBe(true);
     expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
+  });
+
+  // D2: Firefox reports its new tab's about:blank with a status but no url. Only a finished hidden
+  // page forfeits, so a sheet link opened in a new tab folds in Firefox too.
+  it("folds Firefox's new tab (hidden about:blank load first) into the already-open sheet", async () => {
+    const ref = fake.existing(rewritten(HUNT_SS, 5));
+    fake.existing("https://example.com/");
+    await start();
+    const dup = fake.firefoxLink(`https://docs.google.com/spreadsheets/d/${HUNT_SS}/edit`, rewritten(HUNT_SS, 5));
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(false);
+    expect(fake.tabs.get(ref).active).toBe(true);
   });
 
   it("a fold queued for one sheet does not fold the tab once it is on another", async () => {
@@ -1444,5 +1479,73 @@ describe("background: which chat a page shows (exact link, remembered page, shar
     fake.permit(GRANTS);
     await visit(list, CH_HTML);
     expect(shown(sent)).toEqual({ id: 15, source: "key", offerPicker: false });
+  });
+});
+
+// R-F: an optional decision log, switched on by chrome.storage.local `debugDecisions` (default off).
+describe("background: decision log (R-F)", () => {
+  const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];
+  const DASHBOARD = { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } };
+  const solvedTable = (...ids) => ({ hunts: TABLE.hunts.map((h) => ({ ...h, puzzles: h.puzzles.map((p) => ({ ...p, solved: ids.includes(p.id) })) })) });
+  let info;
+  beforeEach(() => {
+    info = vi.spyOn(console, "info").mockImplementation(() => {});
+  });
+  afterEach(() => info.mockRestore());
+  const lines = (kind) => info.mock.calls.filter(([tag, k]) => tag === "[pc]" && k === kind).map(([, , data]) => data);
+  const pcLines = () => info.mock.calls.filter(([tag]) => tag === "[pc]");
+
+  // A fold, then a Close solved that keeps a remembered page moved to another page keyed to its puzzle.
+  const foldAndCloseSolved = async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(1);
+    solvedIds.add(1);
+    const ref = fake.existing(rewritten(HUNT_SS, 5));
+    fake.existing("https://example.com/");
+    await start();
+    const dup = fake.clickLink(sheet(HUNT_SS, 5), rewritten(HUNT_SS, 5));
+    await settle();
+    fake.chrome.runtime.onMessage.fire({ action: "openPage", payload: { sheetUrl: sheet("P1SS", 0), puzzleUrl: "https://puzzleboat.com/p1/start" } }, DASHBOARD);
+    await settle();
+    const page = [...fake.tabs.values()].find((t) => t.url === "https://puzzleboat.com/p1/start").id;
+    fake.navigate(page, "https://puzzleboat.com/rmplv/rules.html");
+    await settle();
+    fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, DASHBOARD);
+    await settle();
+    return { ref, dup, page };
+  };
+
+  it("logs nothing while the flag is off", async () => {
+    const { dup, page } = await foldAndCloseSolved();
+    expect(fake.tabs.has(dup)).toBe(false); // the fold happened
+    expect(fake.tabs.has(page)).toBe(true); // Close solved ran and kept the page
+    expect(pcLines()).toEqual([]);
+  });
+
+  it("with the flag on, a fold and a Close-solved keep each emit one line with a reason", async () => {
+    fake.chrome.storage.local.data.debugDecisions = true;
+    const { ref, dup, page } = await foldAndCloseSolved();
+    expect(lines("fold.folded")).toEqual([{ tabId: dup, into: ref, reason: "duplicate of an already-open sheet" }]);
+    const kept = lines("close.item").filter((d) => d.tabId === page);
+    expect(kept).toEqual([{ kind: "page", tabId: page, url: "https://puzzleboat.com/rmplv/rules.html", verdict: "keep", reason: "not on its opened URL or stored link" }]);
+    expect(lines("close.table")).toEqual([{ fresh: true, hunts: 1 }]);
+    expect(lines("match").some((d) => d.url === "https://puzzleboat.com/rmplv/rules.html" && d.source === "key" && d.kind === "puzzle" && d.huntUid === "h1" && d.puzzleId === 1)).toBe(true);
+  });
+
+  it("follows the flag as it changes (storage.onChanged)", async () => {
+    const ref = fake.existing(rewritten(HUNT_SS, 5));
+    fake.existing("https://example.com/");
+    await start();
+    fake.chrome.storage.local.data.debugDecisions = true;
+    fake.chrome.storage.onChanged.fire({ debugDecisions: { newValue: true, oldValue: undefined } }, "local");
+    const dup = fake.clickLink(sheet(HUNT_SS, 5), rewritten(HUNT_SS, 5));
+    await settle();
+    expect(lines("fold.folded")).toEqual([{ tabId: dup, into: ref, reason: "duplicate of an already-open sheet" }]);
+    fake.chrome.storage.onChanged.fire({ debugDecisions: { newValue: false, oldValue: true } }, "local");
+    info.mockClear();
+    const dup2 = fake.clickLink(sheet(HUNT_SS, 5), rewritten(HUNT_SS, 5));
+    await settle();
+    expect(fake.tabs.has(dup2)).toBe(false);
+    expect(pcLines()).toEqual([]);
   });
 });

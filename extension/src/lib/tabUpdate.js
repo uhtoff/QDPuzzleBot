@@ -11,14 +11,16 @@ import { parseSheetUrl } from "./sheetUrl.js";
 // lands. The candidacy outlives the first page's own lookup because Sheets rewrites the
 // URL as it loads (`#gid=0`), which supersedes that lookup. The candidacy is bound to
 // the first page's spreadsheet: a tab whose first page was not a sheet, or was a
-// different one, never folds into the sheet it later navigates to. A tab that reports a
-// page with no readable address (status but no URL: Chrome hides an ungranted host's) is no
-// longer a candidate, nor can it become one, at once: the user may have navigated it on
-// (ruling R2). That includes a quick redirect hop (Sheets' google.com/url link redirect, a
-// noreferrer about:blank), which therefore never folds: the accepted cost of R2.
+// different one, never folds into the sheet it later navigates to. A tab that finishes loading a
+// page with no readable address ("complete" with no URL: the browser hides an ungranted host's) is
+// no longer a candidate, nor can it become one, at once: the user may have navigated it on
+// (ruling R2). That includes a redirect hop that completes (Sheets' google.com/url link redirect),
+// which therefore never folds: the accepted cost of R2. A hidden "loading" alone does not forfeit
+// (D2): Firefox reports every new tab's initial about:blank that way, before its real page.
 // The queued fold carries the sheet it was queued for, and does nothing once the tab is on
 // another.
 //
+// `log(kind, data)` is the decision log (debugLog.js): candidacy claimed, forfeited, queued or not.
 // Returns the handler; `handler.removed(tabId)` forgets a closed tab. Each call returns
 // the lookup's promise (or undefined when the event needs none), for tests.
 export function createTabUpdateHandler({
@@ -30,26 +32,31 @@ export function createTabUpdateHandler({
   queueReuse,
   now = Date.now,
   windowMs = 30000,
+  log = () => {},
 }) {
   const candidates = new Map(); // tabId -> { at: when its first page was claimed, spreadsheetId: that page's sheet or null }
-  const isCandidate = (tabId, spreadsheetId) => {
+  // Why `tabId` is not a candidate for `spreadsheetId`, or null when it is.
+  const notCandidate = (tabId, spreadsheetId) => {
     const c = candidates.get(tabId);
-    if (c === undefined) return false;
+    if (c === undefined) return "not a new tab's first page";
     if (now() - c.at > windowMs) {
       candidates.delete(tabId);
-      return false;
+      return "first page was over 30 s ago";
     }
-    return c.spreadsheetId !== null && c.spreadsheetId === spreadsheetId;
+    return c.spreadsheetId !== null && c.spreadsheetId === spreadsheetId ? null : "first page was not this sheet";
   };
   const handler = (tabId, info, tab) => {
     // Before any await, so the first page is claimed in event order. The claim covers
     // every first page, board or sheet.
-    if (info.status && !(info.url || tab?.url)) {
+    if (info.status === "complete" && !(info.url || tab?.url)) {
+      log("fold.forfeit", { tabId, reason: "an unreadable page finished loading" });
       arrivals.forfeit(tabId);
       candidates.delete(tabId);
     }
     if (info.url && arrivals.arrived(tabId, info.url, now())) {
-      candidates.set(tabId, { at: now(), spreadsheetId: parseSheetUrl(info.url)?.spreadsheetId ?? null });
+      const spreadsheetId = parseSheetUrl(info.url)?.spreadsheetId ?? null;
+      candidates.set(tabId, { at: now(), spreadsheetId });
+      log("fold.candidate", { tabId, spreadsheetId });
       queueBoardReuse(tabId);
     }
     if (!(info.url || info.status === "complete")) return undefined;
@@ -59,10 +66,16 @@ export function createTabUpdateHandler({
       await refreshTab(tab);
       // Only a new tab arriving at a spreadsheet is a duplicate candidate, not a reload or in-file navigation.
       const after = registry.get(tabId)?.spreadsheetId;
-      if (isNewArrival(before, after) && isCandidate(tabId, after)) {
-        candidates.delete(tabId);
-        queueReuse(tabId, after);
+      if (!isNewArrival(before, after)) return;
+      const had = candidates.has(tabId);
+      const why = notCandidate(tabId, after);
+      if (why) {
+        if (had) log("fold.bail", { tabId, spreadsheetId: after, reason: why });
+        return;
       }
+      candidates.delete(tabId);
+      log("fold.queued", { tabId, spreadsheetId: after });
+      queueReuse(tabId, after);
     })();
   };
   handler.removed = (tabId) => void candidates.delete(tabId);

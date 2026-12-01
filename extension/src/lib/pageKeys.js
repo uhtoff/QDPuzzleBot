@@ -95,8 +95,8 @@ export function huntOfSheet(table, spreadsheetId) {
 //   2. the tab's override for this page (a puzzle, or `general: true` for the hunt's general chat);
 //   3. the page's key match (a group's shows its target puzzle);
 //   4. the tab's remembered sheet (`target` null: the caller looks up that sheet), only while the tab
-//      is on the page it was opened or linked with (`remembered.url`; a 1.4.x entry without one
-//      applies on any page whose match is none or ambiguous);
+//      is on the page it was opened or linked with (`remembered.url`; a 1.4.x entry without one, or a
+//      link made while the address was unreadable (""), applies on any page whose match is none or ambiguous);
 //   5. nothing, offering the picker only when the match was ambiguous.
 export function resolvePage({ override, match, remembered, url = "" }) {
   const puzzleTarget = (m) => ({ huntUid: m.huntUid, puzzleId: m.puzzle.id, sheetUrl: m.puzzle.sheet_url ?? null });
@@ -106,7 +106,7 @@ export function resolvePage({ override, match, remembered, url = "" }) {
     return { source: "override", target, offerPicker: false };
   }
   if ((match?.kind === "puzzle" || match?.kind === "group") && match.puzzle) return { source: "key", target: puzzleTarget(match), offerPicker: false };
-  if (remembered && (remembered.url == null || normalisePageUrl(remembered.url) === normalisePageUrl(url))) {
+  if (remembered && (!remembered.url || normalisePageUrl(remembered.url) === normalisePageUrl(url))) {
     return { source: "remembered", target: null, offerPicker: false };
   }
   return { source: "none", target: null, offerPicker: match?.kind === "ambiguous" };

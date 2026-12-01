@@ -84,7 +84,26 @@ describe("createTabUpdateHandler (sheet-tab folding only for a new tab's first p
   });
 });
 
-describe("createTabUpdateHandler (a hidden page ends the candidacy at once, R2)", () => {
+describe("createTabUpdateHandler (a finished hidden page ends the candidacy at once, R2 + D2)", () => {
+  // Firefox (no `tabs` permission) opens a new tab on about:blank and reports that load with a
+  // status but no url, before the real page. Only a hidden "complete" forfeits (D2), so this folds.
+  it("folds Firefox's new tab onto an open sheet: hidden about:blank loading, then the sheet", async () => {
+    const EDIT = "https://docs.google.com/spreadsheets/d/S1/edit";
+    const GID = "https://docs.google.com/spreadsheets/d/S1/edit?gid=721855754#gid=721855754";
+    const h = harness({ lookupOk: (tab) => !!tab.url });
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { status: "loading" }, { id: 2 }); // about:blank, hidden
+    await h.handler(2, { title: "docs.google.com/spreadsheets/d/S1/edit" }, { id: 2, url: EDIT });
+    await h.handler(2, { status: "loading", url: EDIT }, { id: 2, url: EDIT });
+    await h.handler(2, { title: "1.5 Review Reference - Google Sheets" }, { id: 2, url: EDIT });
+    await h.handler(2, { status: "loading", url: GID }, { id: 2, url: GID });
+    await h.handler(2, { status: "loading", url: GID }, { id: 2, url: GID });
+    await h.handler(2, { favIconUrl: "https://ssl.gstatic.com/x.ico" }, { id: 2, url: GID });
+    await h.handler(2, { status: "complete" }, { id: 2, url: GID });
+    expect(h.queued.reuse).toEqual([2]);
+    expect(h.queued.sheets).toEqual([[2, "S1"]]);
+  });
+
   it("never queues a fold for a new tab that reported a page with no readable address first", async () => {
     const h = harness({ lookupOk: (tab) => !!tab.url });
     h.arrivals.created(2, 1000);
@@ -95,10 +114,11 @@ describe("createTabUpdateHandler (a hidden page ends the candidacy at once, R2)"
     expect(h.queued.board).toEqual([]);
   });
 
-  it("a Sheets cell link through an unreadable redirect is not folded (accepted cost of R2)", async () => {
+  it("a Sheets cell link through an unreadable redirect that completes is not folded (accepted cost of R2)", async () => {
     const h = harness();
     h.arrivals.created(2, 1000);
-    await h.handler(2, { status: "loading" }, { id: 2 }); // google.com/url or about:blank hop
+    await h.handler(2, { status: "loading" }, { id: 2 }); // google.com/url hop
+    await h.handler(2, { status: "complete" }, { id: 2 }); // D2: the finished unreadable page forfeits
     h.tick(500);
     await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET });
     expect(h.queued.reuse).toEqual([]);
@@ -131,6 +151,7 @@ describe("createTabUpdateHandler (a hidden page ends the candidacy at once, R2)"
     h.arrivals.created(2, 1000);
     await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET }); // lookup fails
     await h.handler(2, { status: "loading" }, { id: 2 }); // the user goes to a hidden page...
+    await h.handler(2, { status: "complete" }, { id: 2 }); // ...which finishes loading (D2)
     ok = true;
     await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET }); // ...and back
     expect(h.queued.reuse).toEqual([]);

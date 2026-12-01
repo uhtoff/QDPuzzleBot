@@ -6,7 +6,8 @@ import { bySheetPath, huntChatPath, huntUnreadPath, parseBoardPuzzleId, parseHun
 import { backoffDelay, reconnectVia, resolveAttempt } from "./lib/backoff.js";
 import { invalidateOnNavigate, blankTab, pageEntryValid } from "./lib/tabRefresh.js";
 import { createLookupGen } from "./lib/lookupGen.js";
-import { shouldApplyLookup, canClose, planWindowClose } from "./lib/closeSolved.js";
+import { shouldApplyLookup, canClose, closeVerdict, planWindowClose } from "./lib/closeSolved.js";
+import { DEBUG_FLAG, createDebugLog } from "./lib/debugLog.js";
 import { createPageTabs, pageTabsFor } from "./lib/pageTabs.js";
 import { chatNotificationId, notificationId, notifyKind, notifyPrefs, parseNotificationId, solvedChannel } from "./lib/notify.js";
 import { createNameCache, resolveName } from "./lib/channelNames.js";
@@ -35,6 +36,10 @@ const panelHost = createPanelHost({
   path: PANEL_PATH,
   onAction: (tab) => handleLinkPress(tab, null),
 });
+// The optional decision log (R-F): off unless chrome.storage.local `debugDecisions` is true. Switch it
+// on from the service-worker console: chrome.storage.local.set({debugDecisions: true}).
+const debugLog = createDebugLog();
+chrome.storage.local.get({ [DEBUG_FLAG]: false }).then((got) => debugLog.set(got?.[DEBUG_FLAG]), () => {});
 const linkRequests = createLinkRequests(Date.now); // a press made before its window's panel connected
 let registry = createRegistry();
 let pageTabs = createPageTabs(); // hunt pages opened by Open puzzle: tabId -> its sheet
@@ -828,6 +833,8 @@ async function refreshTab(tab, only) {
   }
   const huntSite = onListedSite ? grantedHuntSite(keyTable, url, grantedOrigins) : null;
   if (!huntSite) pageMatches.delete(tabId);
+  // For the decision log: how this page was resolved (`kind` is the key-table match's, hunt sites only).
+  let how = { source: sheet ? "sheet" : pageSheet ? "page" : "none", kind: null };
   if (huntSite) {
     const remembered = pageTabs.get(tabId);
     // R-C: when hits span several hunts, prefer the tab's remembered puzzle's hunt, then its current
@@ -850,15 +857,20 @@ async function refreshTab(tab, only) {
       if (!(await lookup(tabId, remembered, tab.windowId, true))) return; // superseded
     } else forgetTab(tabId);
     pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? null, matched: matchedForLog(match), offerPicker });
+    how = { source, kind: match.kind };
   } else if (drawerId !== null) {
+    how.source = "drawer";
     if (!(await lookupDrawer(tabId, drawerId, huntUid, tab.windowId))) return; // superseded
   } else if (huntUid) {
+    how.source = "board";
     if (!(await lookupHunt(tabId, huntUid, tab.windowId))) return; // superseded
   } else if (!sheet && !pageSheet) {
     forgetTab(tabId);
   } else if (!(await lookup(tabId, sheet ?? pageSheet, tab.windowId, !sheet))) {
     return; // superseded: the newer refresh delivers
   }
+  const entry = registry.get(tabId);
+  debugLog("match", { url, source: how.source, kind: how.kind, huntUid: entry?.hunt_uid ?? null, puzzleId: entry?.id ?? null });
   const token = lookupGen.current(tabId);
   const snap = await snapshot(tabId, tab);
   // The captured `tab.active` may be stale after the awaits: ask the browser now.
@@ -892,23 +904,24 @@ function broadcast(msg) {
 // `spreadsheetId` is the sheet the fold was queued for: a tab that has since moved to another
 // sheet is the user's, and is left alone.
 async function maybeReuse(tabId, spreadsheetId) {
+  const bail = (reason) => debugLog("fold.bail", { tabId, spreadsheetId, reason });
   const entry = registry.get(tabId);
-  if (!entry || entry.spreadsheetId !== spreadsheetId) return;
-  if (entry.sheet_mode !== "files" && entry.hunt_sheet !== true) return;
+  if (!entry || entry.spreadsheetId !== spreadsheetId) return bail("the tab has moved to another sheet");
+  if (entry.sheet_mode !== "files" && entry.hunt_sheet !== true) return bail("not a files-mode or hunt sheet");
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  if (!tab) return;
+  if (!tab) return bail("the tab is gone");
   const inWindow = await chrome.tabs.query({ windowId: tab.windowId }).catch(() => []);
   const target = registry.reuseTarget(tabId, entry.spreadsheetId, inWindow.length);
-  if (target === null) return;
+  if (target === null) return bail("no other tab to fold into, or the window's only tab");
   const existing = await chrome.tabs.get(target).catch(() => null);
   if (!existing) {
     registry.delete(target);
     persist();
-    return;
+    return bail("the tab to fold into is gone");
   }
   const current = (await moveIntoGroup(tabId, target)) ?? existing;
   const switchTo = entry.hunt_sheet === true ? gidSwitchUrl(tab.url, parseSheetUrl(current.url ?? "")?.gid) : null;
-  await foldDuplicate({
+  const folded = await foldDuplicate({
     newTabId: tabId,
     targetId: target,
     spreadsheetId: entry.spreadsheetId,
@@ -940,6 +953,8 @@ async function maybeReuse(tabId, spreadsheetId) {
       update: (id, props) => chrome.tabs.update(id, props),
     },
   });
+  if (folded) debugLog("fold.folded", { tabId, into: target, reason: "duplicate of an already-open sheet" });
+  else bail("a tab moved or closed during the fold");
 }
 
 // The duplicate may sit in a tab group (e.g. a restored saved group): the
@@ -1012,6 +1027,7 @@ const onTabUpdated = createTabUpdateHandler({
   refreshTab,
   queueBoardReuse,
   queueReuse,
+  log: debugLog,
 });
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   onTabUpdated(tabId, info, tab);
@@ -1406,6 +1422,7 @@ async function closeSolved() {
   // redoes them once the closing is done.
   const versionBefore = keyTableVersion;
   const fresh = await loadKeyTable({ refreshPanels: false });
+  debugLog("close.table", { fresh: !!fresh, hunts: keyTable.hunts.length });
   const table = fresh ? keyTable : { hunts: [] };
   const judgeTable = fresh
     ? keyTable
@@ -1472,16 +1489,19 @@ async function closeSolved() {
   // Any page on the dashboard's own origin (a board or not) is kept, remembered tabs included.
   const isDashboardUrl = (u) => originOf(u) === origin;
   const itemFor = (tabId) => solved.find((s) => s.tabId === tabId);
-  const stillSolved = async (list) =>
+  // `log`: the first pass writes each item's verdict to the decision log; the re-checks do not.
+  const stillSolved = async (list, log = false) =>
     (
       await Promise.all(
         list.map(async (s) => {
           const tab = await chrome.tabs.get(s.tabId).catch(() => null);
-          return canClose(s, tab, isDashboardUrl, judge) ? tab : null;
+          const v = closeVerdict(s, tab, isDashboardUrl, judge);
+          if (log) debugLog("close.item", { kind: s.kind, tabId: s.tabId, url: tab?.url ?? null, verdict: v.close ? "close" : "keep", reason: v.reason });
+          return v.close ? tab : null;
         }),
       )
     ).filter(Boolean);
-  const tabs = await stillSolved(solved);
+  const tabs = await stillSolved(solved, true);
   for (const windowId of new Set(tabs.map((t) => t.windowId))) {
     // Re-check first (navigated away / dragged elsewhere), then size the window against what really closes.
     const candidates = await stillSolved(solved.filter((s) => tabs.some((t) => t.id === s.tabId && t.windowId === windowId)));
@@ -1758,6 +1778,7 @@ async function switchOrigin() {
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[DEBUG_FLAG]) debugLog.set(changes[DEBUG_FLAG].newValue);
   if (area === "sync" && changes.dashboardOrigin) {
     switchOrigin();
   }
