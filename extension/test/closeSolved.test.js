@@ -50,7 +50,7 @@ describe("canClose", () => {
   const sheet = { kind: "sheet", tabId: 5, spreadsheetId: "A" };
   it("closes a page tab wherever it is, unless it is loading or gone", () => {
     expect(canClose(page, { id: 5, status: "complete" })).toBe(true);
-    // A readable URL means a host the extension can see (a sheet, the dashboard): never the hunt page.
+    // A readable URL that is a sheet or a dashboard board page is not closable; any other readable page is (see below).
     expect(canClose(page, { id: 5, status: "complete", url: url("B") })).toBe(false);
     expect(canClose(page, { id: 5, status: "complete", url: "https://quarantinedecrypters.com/hunts/x" }, (u) => u.includes("/hunts/"))).toBe(false);
     expect(canClose(page, { id: 5, status: "complete", pendingUrl: url("B") })).toBe(false);

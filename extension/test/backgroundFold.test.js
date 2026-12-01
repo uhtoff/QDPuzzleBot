@@ -296,3 +296,37 @@ describe("background: relinking a page tab", () => {
     expect(fake.chrome.storage.session.data.pageTabEntries.map(([id]) => id)).not.toContain(tab);
   });
 });
+
+describe("background: a link request queued before the panel connected", () => {
+  const PAGE = "https://hunt.example/p/1";
+  // The shortcut is pressed with no panel connected, so the request is queued; the panel then
+  // connects and asks for its tab. Returns the link messages the panel was sent.
+  async function pressThenConnect(afterPress) {
+    const tab = fake.existing(PAGE, { active: true });
+    fake.chrome.commands = { onCommand: event() }; // the auto() stub makes a new event per access
+    await start();
+    const [pressed] = await fake.chrome.tabs.query({ active: true, windowId: 1 });
+    fake.chrome.commands.onCommand.fire("link-page", pressed);
+    await settle();
+    afterPress(tab);
+    const sent = [];
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage: (m) => sent.push(m) };
+    fake.chrome.runtime.onConnect.fire(port);
+    port.onMessage.fire({ type: "get", windowId: 1 });
+    await settle();
+    return sent.filter((m) => m.type === "link");
+  }
+
+  it("is handed to the panel when the tab is still on the same page", async () => {
+    const links = await pressThenConnect(() => {});
+    expect(links).toHaveLength(1);
+    expect(links[0].url).toBe(PAGE);
+  });
+
+  it("is dropped when the tab moved to another page before the panel connected", async () => {
+    const links = await pressThenConnect((tab) => {
+      fake.tabs.get(tab).url = "https://hunt.example/p/2";
+    });
+    expect(links).toEqual([]);
+  });
+});

@@ -606,7 +606,7 @@ function askConflict(p, currentUrl) {
   const seq = pickerSeq;
   const row = el("div", "p-confirm");
   row.append(
-    el("div", "p-msg", `Someone changed this puzzle's link to ${currentUrl}. Replace it?`),
+    el("div", "p-msg", currentUrl ? `Someone changed this puzzle's link to ${currentUrl}. Replace it?` : "Someone removed this puzzle's link. Link it here?"),
     button("primary", "Replace", () => {
       if (seq === pickerSeq && !busy && linkReq === req) doLink(p, currentUrl);
     }),
