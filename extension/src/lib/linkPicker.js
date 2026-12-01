@@ -94,7 +94,7 @@ export function shouldLogFeedback(req, chosenPuzzleId) {
 export function feedbackBody({ req, huntUid, puzzleId, action }) {
   return {
     page_url: req.linkUrl ?? req.url,
-    title: req.title ?? "",
+    title: req.linkUrl ? "" : (req.title ?? ""), // a link press's title is the source page's, not the link's
     hunt_uid: huntUid ?? null,
     matched: req.matched ?? null,
     chosen_puzzle_id: puzzleId,

@@ -509,9 +509,9 @@ async function loadPicker(huntUid) {
   pickerBox.hidden = false;
   document.body.classList.add("picking");
   pickerMessage("Loading\u2026");
-  pickerOrigin = await getOrigin();
+  const origin = (pickerOrigin = await getOrigin());
   const r = pageMatchRequest({ url: req.linkUrl ?? req.url, title: req.title, huntUid, hintUid: req.hintUid });
-  const res = await apiSend(r.path, "POST", r.body);
+  const res = await apiSend(r.path, "POST", r.body, origin); // pinned: the list belongs to this dashboard
   if (seq !== pickerSeq) return;
   if (res.authRequired) return pickerMessage("Log in to the dashboard", await getOrigin());
   const unsupported = pickerLoadNotice(res, huntUid);
@@ -591,9 +591,10 @@ function showHere(view, p) {
 }
 
 // Fire-and-forget: the log must never slow or fail the correction itself.
-function logFeedback(req, huntUid, puzzleId, action) {
+// It goes to the dashboard that listed the puzzle, like the picker's other writes.
+function logFeedback(req, huntUid, puzzleId, action, origin = pickerOrigin) {
   if (!shouldLogFeedback(req, puzzleId)) return;
-  apiSend(PAGE_FEEDBACK_PATH, "POST", feedbackBody({ req, huntUid, puzzleId, action })).catch(() => {});
+  apiSend(PAGE_FEEDBACK_PATH, "POST", feedbackBody({ req, huntUid, puzzleId, action }), origin).catch(() => {});
 }
 
 async function pickPuzzle(p) {
@@ -651,8 +652,9 @@ async function doLink(p, expectedUrl = p.url ?? "") {
   const req = linkReq;
   if (busy || !req) return;
   const huntUid = pickerHuntUid; // the list's hunt, before any await can move the picker on
-  // The list came from another dashboard than the one the write would reach: start over.
-  if ((await getOrigin()) !== pickerOrigin) return dropLink();
+  const origin = pickerOrigin; // the list's dashboard: the write is pinned to it
+  // The list came from another dashboard than the one now selected: start over.
+  if ((await getOrigin()) !== origin) return dropLink();
   if (busy || linkReq !== req) return;
   // The tab may have moved on since the press: a link for another page is not this one's.
   const tab = await chrome.tabs.get(req.tabId).catch(() => null);
@@ -662,14 +664,14 @@ async function doLink(p, expectedUrl = p.url ?? "") {
   busy = true;
   const seq = pickerSeq;
   pickerBox.querySelectorAll(".p-row, .p-act").forEach((b) => (b.disabled = true));
-  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", { url, expected_url: expectedUrl });
+  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", { url, expected_url: expectedUrl }, origin);
   const current = seq === pickerSeq; // false once the view moved on
   if (current) busy = false;
   const conflict = linkConflict(res);
   if (conflict) return current ? askConflict(p, conflict.currentUrl) : undefined;
   if (res.authRequired) return current ? pickerMessage("Log in to the dashboard", await getOrigin()) : undefined;
   if (res.error) return current ? pickerMessage("Could not link the page (" + res.error + ")") : undefined;
-  logFeedback(req, huntUid, p.id, "make_page");
+  logFeedback(req, huntUid, p.id, "make_page", origin);
   if (current) closePicker();
   post({ type: "linked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null, openUrl: req.linkUrl ?? null, pageUrl: req.url });
   if (current && !p.sheet_url) showNotice("Linked");

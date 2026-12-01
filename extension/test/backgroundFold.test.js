@@ -2,6 +2,7 @@
 // tab events end to end (tabs.onCreated/onUpdated/onActivated/onRemoved) through the
 // lookup, the new-tab gate (tabUpdate.js) and the fold (maybeReuse / foldDuplicate).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { targetChannel } from "../src/lib/panelState.js";
 
 const ORIGIN = "https://puzzbot.example";
 const HUNT_SS = "HUNTSS";
@@ -452,6 +453,14 @@ describe("background: a link request queued before the panel connected", () => {
     });
     expect(links).toEqual([]);
   });
+
+  it("is dropped when the dashboard origin changed before the panel connected", async () => {
+    const links = await pressThenConnect(() => {
+      fake.chrome.storage.sync.data.dashboardOrigin = "https://other.example";
+      fake.chrome.storage.onChanged.fire({ dashboardOrigin: { newValue: "https://other.example" } }, "sync");
+    });
+    expect(links).toEqual([]);
+  });
 });
 
 describe("background: page keys", () => {
@@ -662,6 +671,67 @@ describe("background: chat on a granted hunt site", () => {
     expect(snap.puzzle.id).toBe(2);
     expect(snap.pageMatch.url).toBe(PB("QWERT"));
     expect(snap.pageMatch.matched.puzzle_id).toBe(2);
+  });
+
+  // The panel's composer posts to targetChannel(state, puzzle) of the last snapshot it was sent.
+  const composerTarget = (sent) => {
+    const snap = lastPuzzle(sent);
+    return targetChannel(snap.state, snap.puzzle);
+  };
+
+  it("navigating from A's page to B's blanks the composer before B's lookup returns", async () => {
+    const { tabId, sent } = await openOn(PB("RMPLV"));
+    expect(composerTarget(sent)).toBe("21");
+    const held = [];
+    sheetGate = (release, ss) => held.push({ ss, release });
+    fake.navigate(tabId, PB("QWERT"));
+    await settle();
+    expect(held.some((h) => h.ss === "P2SS")).toBe(true); // B's lookup is still out
+    expect(lastPuzzle(sent).state).toBe("loading");
+    expect(lastPuzzle(sent).puzzle).toBeNull();
+    expect(composerTarget(sent)).toBeNull();
+    for (const h of held) h.release();
+    await settle();
+    expect(lastPuzzle(sent).puzzle.id).toBe(2);
+    expect(composerTarget(sent)).toBe("22");
+  });
+
+  it("navigating from A's page to an unmatched page blanks the composer at once", async () => {
+    const { tabId, sent } = await openOn(PB("RMPLV"));
+    expect(composerTarget(sent)).toBe("21");
+    // Hold the background's tabs.get so the final snapshot cannot land: only an early blank can.
+    const realGet = fake.chrome.tabs.get;
+    const held = [];
+    fake.chrome.tabs.get = (id) => new Promise((resolve) => held.push(() => resolve(realGet(id))));
+    fake.navigate(tabId, PB("ZXCVB"));
+    await settle();
+    expect(composerTarget(sent)).toBeNull();
+    fake.chrome.tabs.get = realGet;
+    for (const r of held) r();
+    await settle();
+    expect(lastPuzzle(sent).state).toBe("not_puzzle");
+    expect(composerTarget(sent)).toBeNull();
+  });
+
+  it("a right-clicked link's press carries the link's match, not the page's", async () => {
+    fake.chrome.contextMenus = { onClicked: event(), create: () => {}, remove: (_id, cb) => cb?.() };
+    const { tabId, sent } = await openOn(PB("RMPLV"));
+    const tab = await fake.chrome.tabs.get(tabId);
+    fake.chrome.contextMenus.onClicked.fire({ menuItemId: "link-page", linkUrl: PB("QWERT") }, tab);
+    await settle();
+    const link = sent.filter((m) => m.type === "link").at(-1);
+    expect(link.linkUrl).toBe(PB("QWERT"));
+    expect(link.granted).toBe(true);
+    expect(link.matched).toEqual({ kind: "puzzle", puzzle_id: 2, key: "qwert" });
+  });
+
+  it("re-reporting the same page does not flash loading", async () => {
+    const { tabId, sent } = await openOn(PB("RMPLV"));
+    const before = sent.length;
+    fake.navigate(tabId, PB("RMPLV"));
+    await settle();
+    expect(sent.slice(before).filter((m) => m.type === "puzzle" && m.state === "loading")).toEqual([]);
+    expect(lastPuzzle(sent).puzzle.id).toBe(1);
   });
 
   it("the dashboard's own origin is never treated as a hunt site", async () => {

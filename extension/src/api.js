@@ -28,8 +28,11 @@ async function csrfToken(origin, refresh) {
   return csrf.token;
 }
 
-async function request(path, method, body, retried = false) {
-  const origin = await getOrigin();
+// An explicit origin pins the request (and its CSRF token fetch and retry) to that
+// dashboard: the stored origin is then never re-read, so a dashboard switch mid-flight
+// cannot misroute the write.
+async function request(path, method, body, retried = false, pinned = null) {
+  const origin = pinned ?? (await getOrigin());
   const headers = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET") {
@@ -56,10 +59,10 @@ async function request(path, method, body, retried = false) {
   }
   const outcome = classifyResponse({ method, status: res.status, error: json && json.error, retried });
   if (outcome === "auth") return { authRequired: true };
-  if (outcome === "retry") return request(path, method, body, true);
+  if (outcome === "retry") return request(path, method, body, true, origin);
   if (!res.ok) return { error: (json && json.error) || String(res.status), status: res.status, current_url: json && json.current_url };
   return json ?? {};
 }
 
-export const apiGet = (path) => request(path, "GET");
-export const apiSend = (path, method, body) => request(path, method, body);
+export const apiGet = (path, origin = null) => request(path, "GET", undefined, false, origin);
+export const apiSend = (path, method, body, origin = null) => request(path, method, body, false, origin);

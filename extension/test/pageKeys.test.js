@@ -264,6 +264,16 @@ describe("pressContext", () => {
   it("on a dismissed ungranted site carries neither", () => {
     expect(pressContext(table, url, [], new Set(["puzzleboat.com"]))).toEqual({ granted: false, matched: null, grantSite: null });
   });
+  it("a right-clicked link's match is the link's, while the grant offer stays the tab's", () => {
+    const other = "https://puzzleboat.com/index.php?f=showPuzzle&id=QWERT";
+    const SITE = ["https://*.puzzleboat.com/*"];
+    // On A's page, a link to B: the logged match is B's.
+    expect(pressContext(table, url, SITE, new Set(), other)).toEqual({ granted: true, matched: { kind: "puzzle", puzzle_id: 2, key: "qwert" }, grantSite: null });
+    // A link off the hunt site, pressed on a granted hunt page: not granted, no match.
+    expect(pressContext(table, url, SITE, new Set(), "https://elsewhere.com/x")).toEqual({ granted: false, matched: null, grantSite: null });
+    // A link to a granted hunt page, pressed on an ungranted page: the link's match, the tab's offer.
+    expect(pressContext(table, "https://elsewhere.com/x", SITE, new Set(), url)).toEqual({ granted: true, matched: { kind: "puzzle", puzzle_id: 1, key: "rmplv" }, grantSite: null });
+  });
 });
 
 describe("judgeTab", () => {

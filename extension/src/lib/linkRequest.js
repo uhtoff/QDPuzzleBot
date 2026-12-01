@@ -69,5 +69,8 @@ export function createLinkRequests(now = Date.now) {
     dropTab(tabId) {
       for (const [w, e] of pending) if (e.req.tabId === tabId) pending.delete(w);
     },
+    clear() {
+      pending.clear();
+    },
   };
 }

@@ -4,7 +4,7 @@ import { foldDuplicate } from "./lib/foldTab.js";
 import { cacheValid, drawerCacheValid, huntCacheValid, stateFor, shouldDeliver } from "./lib/panelState.js";
 import { bySheetPath, huntChatPath, huntUnreadPath, parseBoardPuzzleId, parseHuntBoardUrl, puzzleChatPath, wsUrl, WS_TICKET_PATH, removesOrigin, SHEETS_ORIGINS } from "./lib/origin.js";
 import { backoffDelay, reconnectVia, resolveAttempt } from "./lib/backoff.js";
-import { invalidateOnNavigate } from "./lib/tabRefresh.js";
+import { invalidateOnNavigate, blankTab, pageEntryValid } from "./lib/tabRefresh.js";
 import { createLookupGen } from "./lib/lookupGen.js";
 import { shouldApplyLookup, canClose, planWindowClose } from "./lib/closeSolved.js";
 import { createPageTabs, pageTabsFor } from "./lib/pageTabs.js";
@@ -817,6 +817,12 @@ async function refreshTab(tab, only) {
     const match = matchPage(keyTable, url);
     const remembered = pageTabs.get(tabId);
     const { source, target, offerPicker } = resolvePage({ override: overrides.get(tabId, url), match, remembered });
+    // Another puzzle (or none): blank the panels before the lookup awaits, as a sheet navigation does,
+    // so the composer cannot post to the old page's channel meanwhile.
+    if (registry.get(tabId) && !pageEntryValid(registry.get(tabId), { target, source, remembered })) {
+      blankTab({ tab, registry, failures, failedFor, lookupGen, ports, post: safePost });
+      persist();
+    }
     if (target) {
       if (!(await lookupTarget(tabId, target, tab.windowId))) return; // superseded
     } else if (source === "remembered") {
@@ -1298,7 +1304,7 @@ async function handleLinkPress(tab, info) {
     for (const [p, windowId] of ports) {
       if (windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
     }
-    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites) };
+    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null) };
     let delivered = false;
     for (const [p, windowId] of ports) {
       if (windowId !== tab.windowId) continue;
@@ -1683,6 +1689,7 @@ chrome.permissions.onAdded.addListener(() => {
 async function resetDashboardState() {
   keyGen++; // an in-flight load must not store the old origin's table
   keyTable = { origin: null, hunts: [] }; // before anything awaits: nothing may read the old origin's table
+  linkRequests.clear(); // a queued press would open the new dashboard's picker for the old one's press
   keyRefresher.cancel();
   await ready; // else the pending session hydration overwrites the reset state with the old origin's
   detachSocket();

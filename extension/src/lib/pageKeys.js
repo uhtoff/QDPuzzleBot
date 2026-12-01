@@ -164,11 +164,14 @@ export function grantOfferFor(table, url, origins, dismissed) {
 
 // What a press on `url` adds to its link request: whether the page is on a granted hunt site, its key
 // match there (for the correction log), and the grant to offer when it is not.
-export function pressContext(table, url, origins, dismissed) {
-  const granted = grantedHuntSite(table, url, origins) !== null;
+// A right-clicked link (`linkUrl`) is the page being linked and logged, so the match is the
+// link's; the grant offer stays the tab's (its site is the one the panel is showing).
+export function pressContext(table, url, origins, dismissed, linkUrl = null) {
+  const page = linkUrl ?? url;
+  const granted = grantedHuntSite(table, page, origins) !== null;
   return {
     granted,
-    matched: granted ? matchedForLog(matchPage(table, url)) : null,
+    matched: granted ? matchedForLog(matchPage(table, page)) : null,
     grantSite: grantOfferFor(table, url, origins, dismissed),
   };
 }

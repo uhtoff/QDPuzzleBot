@@ -155,10 +155,16 @@ describe("shouldLogFeedback", () => {
 });
 
 describe("feedbackBody", () => {
-  it("prefers linkUrl and fills missing values", () => {
+  it("prefers linkUrl, with no title (the press's title is the source page's, not the link's)", () => {
     const m = { kind: "none" };
     expect(feedbackBody({ req: { url: "https://x.org/a", linkUrl: "https://x.org/b", title: "T", matched: m }, huntUid: "h1", puzzleId: 5, action: "make_page" })).toEqual({
-      page_url: "https://x.org/b", title: "T", hunt_uid: "h1", matched: m, chosen_puzzle_id: 5, action: "make_page",
+      page_url: "https://x.org/b", title: "", hunt_uid: "h1", matched: m, chosen_puzzle_id: 5, action: "make_page",
+    });
+  });
+  it("without a linkUrl logs the page's own url and title, and fills missing values", () => {
+    const m = { kind: "none" };
+    expect(feedbackBody({ req: { url: "https://x.org/a", linkUrl: null, title: "T", matched: m }, huntUid: "h1", puzzleId: 5, action: "make_page" })).toEqual({
+      page_url: "https://x.org/a", title: "T", hunt_uid: "h1", matched: m, chosen_puzzle_id: 5, action: "make_page",
     });
     expect(feedbackBody({ req: { url: "https://x.org/a" }, puzzleId: 5, action: "show_here" })).toEqual({
       page_url: "https://x.org/a", title: "", hunt_uid: null, matched: null, chosen_puzzle_id: 5, action: "show_here",
