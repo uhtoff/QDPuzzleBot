@@ -32,6 +32,8 @@ describe("PrivacyPolicy", () => {
     expect(html).toContain("only when you press its toolbar button");
     expect(html).toContain("even if you cancel");
     expect(html).toContain("or the address of the link you right-click");
+    expect(html).toContain("(or any text you have selected)");
+    expect(html).toContain("and of this dashboard&#x27;s own pages");
     expect(html).toContain("choose “This is the page for…” from the right-click menu");
     expect(html).toContain("they are not in the access logs");
     expect(html).not.toContain("never reads the address");

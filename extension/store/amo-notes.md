@@ -19,13 +19,14 @@ They mirror the Chrome Store disclosure in `listing.md` ("Data use disclosure"):
   sent to the user's dashboard to find the matching puzzle.
 - **browsingActivity** - when the user presses the toolbar button, uses the right-click item or
   the shortcut on a page (to link it to a puzzle), that page's address and title are sent to the
-  dashboard, only on that action. No other browsing is recorded or sent.
+  dashboard, only on that action. A right-clicked link's address is sent instead of the page's,
+  and any text the user has selected is sent as the title. No other browsing is recorded or sent.
 - **personalCommunications** - the extension shows Discord messages received from the dashboard
   and sends messages the user types to it.
 
 Nothing else is collected (no web history beyond the Sheets IDs above; a page's address and
 title are sent only when the user presses the toolbar button, uses the right-click item or the
-shortcut on that page). Data goes only to the dashboard the user configured,
+shortcut on that page; a right-clicked link's address, and any selected text, replace them). Data goes only to the dashboard the user configured,
 and is not sold or shared. All code is bundled (no remote code). Privacy policy: https://quarantinedecrypters.com/privacy
 
 ## Permissions added for linking a page

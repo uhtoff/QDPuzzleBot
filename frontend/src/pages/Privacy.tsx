@@ -79,8 +79,8 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
         <Title order={3}>Browser extension (Puzzle Chat, for Chrome and Firefox)</Title>
         <List spacing="xs">
           <List.Item>
-            It reads the address of Google Sheets tabs only (docs.google.com) and sends each
-            sheet&apos;s id to this dashboard to find the matching puzzle.
+            It reads the address of Google Sheets tabs and of this dashboard&apos;s own pages,
+            and sends each sheet&apos;s id to this dashboard to find the matching puzzle.
           </List.Item>
           <List.Item>
             It also reads the address and title of the page you are on, or the address of the
@@ -90,7 +90,7 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
           </List.Item>
           <List.Item>
             When the &ldquo;This is the page for&hellip;&rdquo; picker opens, it sends that address
-            and title to this dashboard, to find the hunt and rank its puzzles. This happens
+            and the page&apos;s title (or any text you have selected) to this dashboard, to find the hunt and rank its puzzles. This happens
             before you choose, and even if you cancel. Choosing a puzzle saves the address as
             that puzzle&apos;s link.
           </List.Item>
