@@ -149,3 +149,14 @@ def test_feedback_detail_fits_the_column():
         "https://h.example/x", "T", {"kind": "puzzle", "puzzle_id": 3, "junk": "x" * 300},
         "show_here"))
     assert junk["matched"] == {"kind": "puzzle", "puzzle_id": 3}
+
+
+def test_feedback_detail_drops_or_cuts_bad_matched_fields():
+    out = feedback_detail(
+        "https://h.example/x", "T",
+        {"kind": "k" * 500, "puzzle_id": True, "group_id": "7", "key": "x" * 500}, "show_here")
+    m = json.loads(out)["matched"]
+    assert len(out) <= 255
+    assert m == {"kind": "k" * 16, "key": "x" * 64}
+    assert json.loads(feedback_detail("https://h.example/x", "T", {"kind": 5}, "make_page"))[
+        "matched"] == {}

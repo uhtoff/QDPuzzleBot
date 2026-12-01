@@ -210,10 +210,16 @@ def feedback_detail(page_url: str, title: str, matched: dict | None, action: str
     """Compact JSON for an audit row, fitted to the 255-char ``detail`` column."""
     kept: dict | None = None
     if isinstance(matched, dict):
-        kept = {k: matched[k] for k in ("kind", "puzzle_id", "group_id", "key")
-                if k in matched}
-        if isinstance(kept.get("key"), str):
-            kept["key"] = kept["key"][:64]
+        kept = {}
+        if isinstance(matched.get("kind"), str):
+            kept["kind"] = matched["kind"][:16]
+        for k in ("puzzle_id", "group_id"):
+            v = matched.get(k)
+            if isinstance(v, int) and not isinstance(v, bool):
+                kept[k] = v
+        if "key" in matched:
+            key = matched["key"]
+            kept["key"] = key[:64] if isinstance(key, str) else None
 
     def dump(t: str, u: str) -> str:
         return json.dumps({"page_url": u, "title": t, "matched": kept, "action": action},

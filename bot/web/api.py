@@ -306,7 +306,7 @@ async def page_feedback_route():
     hunt_uid = body.get("hunt_uid")
     await _audit(
         "page_match_feedback", puzzle_id=chosen,
-        hunt_uid=hunt_uid if isinstance(hunt_uid, str) else None,
+        hunt_uid=hunt_uid[:64] if isinstance(hunt_uid, str) else None,
         detail=page_match.feedback_detail(
             page_url, title if isinstance(title, str) else "", body.get("matched"), action))
     return jsonify({"ok": True})

@@ -51,3 +51,14 @@ async def test_feedback_rejects_bad_input(over, error):
         assert resp.status_code == 400
         assert await resp.get_json() == {"error": error}
     audit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_feedback_cuts_hunt_uid_to_column_width():
+    audit = AsyncMock()
+    with patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}), \
+            patch("bot.web.actions._audit", audit):
+        resp = await make_web_app("api").test_client().post(
+            "/api/page-feedback", json=_body(hunt_uid="U" * 100))
+        assert resp.status_code == 200
+    assert audit.await_args.kwargs["hunt_uid"] == "U" * 64
