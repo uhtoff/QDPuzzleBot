@@ -732,6 +732,28 @@ describe("background: asking for a hunt site", () => {
     expect(links[0].matched).toBeNull();
   });
 
+  it("a pressed tab's offer is the background's, and a grant made elsewhere withdraws it", async () => {
+    const tab = fake.existing(PB("RMPLV"), { active: true });
+    fake.chrome.commands = { onCommand: event() };
+    await start();
+    const sent = connectPanel();
+    await settle();
+    expect(lastPuzzle(sent).grantSite).toBeNull(); // not opened by openPage, not pressed yet
+    const [pressed] = await fake.chrome.tabs.query({ active: true, windowId: 1 });
+    fake.chrome.commands.onCommand.fire("link-page", pressed);
+    await settle();
+    expect(sent.filter((m) => m.type === "link").at(-1).grantSite).toBe("puzzleboat.com");
+    postFrom(sent, { type: "get" });
+    await settle();
+    expect(lastPuzzle(sent).tabId).toBe(tab);
+    expect(lastPuzzle(sent).grantSite).toBe("puzzleboat.com");
+    await fake.chrome.permissions.request({ origins: [SITE] }); // as from Options or the browser
+    await settle();
+    expect(lastPuzzle(sent).tabId).toBe(tab);
+    expect(lastPuzzle(sent).grantSite).toBeNull();
+    expect(lastPuzzle(sent).puzzle.id).toBe(1);
+  });
+
   it("granting refreshes the table and the panel", async () => {
     fake.existing(PB("RMPLV"), { active: true });
     await start();
@@ -762,8 +784,14 @@ describe("background: asking for a hunt site", () => {
     expect(lastPuzzle(sent).tabId).toBe(remembered);
     expect(lastPuzzle(sent).puzzle.id).toBe(1); // granted: the page's key wins over the remembered sheet
     expect(lastPuzzle(sent).pageMatch.source).toBe("key");
+    const beforeRevoke = sent.length;
     await fake.chrome.permissions.remove({ origins: [SITE] });
     await settle();
+    // The revoke itself refreshes the tab active at that moment: 1.4.1's answer, the remembered sheet.
+    const onRevoke = sent.slice(beforeRevoke).filter((m) => m.type === "puzzle");
+    expect(onRevoke.at(-1)?.tabId).toBe(remembered);
+    expect(onRevoke.at(-1).puzzle.id).toBe(2);
+    expect(onRevoke.at(-1).pageMatch).toBeNull();
     await fake.chrome.tabs.update(plain, { active: true });
     await settle();
     expect(lastPuzzle(sent).tabId).toBe(plain);

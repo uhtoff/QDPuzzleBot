@@ -90,6 +90,9 @@ let grantedOrigins = [];
 // Hunt sites the solver answered "Not now" for: no grant banner for them this session. Kept in
 // session storage as `dismissedSites`, and kept across a dashboard origin switch (a site is a site).
 let dismissedSites = new Set();
+// tabId -> the page URL a press ("This is the page for...") was made on. While the tab stays on that
+// page its snapshots offer the grant too, decided here from the current grants and dismissals.
+const pressedPages = new Map();
 
 // MV3: the worker is killed when idle; rehydrate the registry before any event.
 const ready = (async () => {
@@ -770,8 +773,9 @@ function warmNames(huntUid) {
   });
 }
 
-// `tab` is the tab being refreshed: a remembered page tab (the moment `openPage` opened it) on an
-// ungranted hunt site offers the grant (`grantSite`).
+// `tab` is the tab being refreshed: a remembered page tab (the moment `openPage` opened it), or a tab
+// still on the page a press was made on, offers the grant (`grantSite`) when its site is an ungranted,
+// undismissed hunt site.
 async function snapshot(tabId, tab) {
   const puzzle = registry.get(tabId) ?? null;
   const channelNames = namesFor(puzzle?.hunt_uid, names.cached(puzzle?.hunt_uid));
@@ -784,7 +788,7 @@ async function snapshot(tabId, tab) {
     state: stateFor(puzzle ?? undefined, failures.get(tabId)),
     peek: null,
     pageMatch: pageMatches.get(tabId) ?? null,
-    grantSite: tab && pageTabs.get(tabId) ? grantOfferFor(keyTable, tab.url ?? "", grantedOrigins, dismissedSites) : null,
+    grantSite: tab && (pageTabs.get(tabId) || pressedPages.get(tabId) === (tab.url ?? "")) ? grantOfferFor(keyTable, tab.url ?? "", grantedOrigins, dismissedSites) : null,
   };
 }
 
@@ -1009,6 +1013,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   pageTabs.remove(tabId);
   overrides.dropTab(tabId);
   pageMatches.delete(tabId);
+  pressedPages.delete(tabId);
   failures.delete(tabId);
   failedFor.delete(tabId);
   persist();
@@ -1279,6 +1284,7 @@ async function handleLinkPress(tab, info) {
       linkIsBoard: !!(info?.linkUrl && parseHuntBoardUrl(info.linkUrl, origin) !== null),
     });
     if (kind === "none") return;
+    pressedPages.set(tab.id, url);
     let hintUid = null;
     for (const [p, windowId] of ports) {
       if (windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
