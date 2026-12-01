@@ -3816,6 +3816,11 @@ class PuzzleService:
         puzzle.url = url
         PuzzleJsonDb.commit(puzzle)
 
+        return await self.push_puzzle_url_to_sheet(hunt, puzzle)
+
+    async def push_puzzle_url_to_sheet(self, hunt, puzzle) -> bool:
+        """Write the puzzle's stored URL to its sheet; log and return False on
+        failure, True otherwise. Lets a retry repair a cell a failed write left stale."""
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             try:

@@ -283,6 +283,7 @@ async def _post_link(stored, body, sheet_ok=True, audit_mock=None):
     cog = MagicMock()
     cog.service.set_puzzle_url = AsyncMock(return_value=sheet_ok)
     cog.service.share_url_with_teams = AsyncMock(return_value=[])
+    cog.service.push_puzzle_url_to_sheet = AsyncMock(return_value=True)
     cog.web_refresh_info = AsyncMock()
     app = make_web_app("actions", cog=cog)
     ctx = {"hunt": {"id": 10, "uid": "U1", "archived": False}, "guild_snowflake": "123"}
@@ -325,6 +326,7 @@ async def test_link_expected_url_mismatch_but_same_new_url_succeeds():
     assert data == {"ok": True}
     cog.service.set_puzzle_url.assert_not_awaited()
     cog.service.share_url_with_teams.assert_not_awaited()
+    cog.service.push_puzzle_url_to_sheet.assert_awaited_once()   # repairs a stale cell
 
 
 async def test_link_expected_url_match_writes():
@@ -448,3 +450,13 @@ async def test_create_survives_shared_lookup_failure():
     env = Env(sibling_urls={2: REAL})
     env.mt.for_hunt.side_effect = RuntimeError("db down")
     assert (await _create(env)).url == _guess(_hunt(1))
+
+
+async def test_link_already_set_repushes_sheet_only():
+    audit = AsyncMock()
+    resp, data, cog = await _post_link(REAL, {"url": REAL, "expected_url": OLD}, audit_mock=audit)
+    assert resp.status_code == 200 and data == {"ok": True}
+    cog.service.push_puzzle_url_to_sheet.assert_awaited_once()
+    audit.assert_not_awaited()
+    cog.service.share_url_with_teams.assert_not_awaited()
+    cog.web_refresh_info.assert_not_awaited()

@@ -933,7 +933,11 @@ async def set_puzzle_link(puzzle_id):
         if expected is not None:
             current = puzzle.url or ""
             if current.strip() == url:
-                return jsonify({"ok": True})    # already what the caller wants
+                # Already stored: no audit/share, but re-push the sheet cell, which
+                # an earlier failed write may have left stale.
+                if await cog.service.push_puzzle_url_to_sheet(hunt_obj, puzzle) is False:
+                    return jsonify({"ok": True, "sheet_updated": False})
+                return jsonify({"ok": True})
             if current.strip() != expected:
                 return jsonify({"error": "url_changed", "current_url": current}), 409
 

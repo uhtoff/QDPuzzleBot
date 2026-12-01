@@ -964,6 +964,17 @@ class TestWebSetPuzzleUrl:
         sheets.update_puzzle.assert_awaited_once()
         assert self.sheet_ok is False
 
+    @pytest.mark.asyncio
+    async def test_push_to_sheet_reports_success_and_failure(self, cog, hunt):
+        sheets = MagicMock()
+        sheets.update_puzzle = AsyncMock()
+        cog.service._gsheet_cog = MagicMock(return_value=sheets)
+        puz = make_puzzle(id=1)
+        assert await cog.service.push_puzzle_url_to_sheet(hunt, puz) is True
+        sheets.update_puzzle.assert_awaited_once_with(puz)
+        sheets.update_puzzle.side_effect = RuntimeError("down")
+        assert await cog.service.push_puzzle_url_to_sheet(hunt, puz) is False
+
 
 # ---------------------------------------------------------------------------
 # convert_to_type(..., "Metapuzzle") (service) — the one seam behind both
