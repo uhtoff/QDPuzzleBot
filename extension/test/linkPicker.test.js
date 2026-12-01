@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropRequestOnActivate, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice } from "../src/lib/linkPicker.js";
+import { dropRequestOnActivate, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, shouldLogFeedback, feedbackBody } from "../src/lib/linkPicker.js";
 
 describe("pageMatchRequest", () => {
   it("pathEncodesAndOmitsEmpty", () => {
@@ -87,5 +87,67 @@ describe("pickerLoadNotice", () => {
   it("otherErrorsAreNotThis", () => {
     expect(pickerLoadNotice({ error: "500", status: 500 }, null)).toBeNull();
     expect(pickerLoadNotice({ hunt: null }, null)).toBeNull();
+  });
+});
+
+const pm = (o = {}) => ({ source: "key", url: "https://x.org/a", title: "A", huntUid: "h1", matched: { kind: "puzzle" }, offerPicker: false, ...o });
+
+describe("pageOffers", () => {
+  it("offers 'not this puzzle' for key/override with a puzzle only", () => {
+    expect(pageOffers({ puzzle: { id: 1 }, pageMatch: pm() })).toEqual({ notThis: true, whichPuzzle: false });
+    expect(pageOffers({ puzzle: { id: 1 }, pageMatch: pm({ source: "override" }) }).notThis).toBe(true);
+    expect(pageOffers({ puzzle: { id: 1 }, pageMatch: pm({ source: "remembered" }) }).notThis).toBe(false);
+    expect(pageOffers({ puzzle: null, pageMatch: pm() }).notThis).toBe(false);
+    expect(pageOffers({ puzzle: { id: 1 }, pageMatch: null })).toEqual({ notThis: false, whichPuzzle: false });
+    expect(pageOffers(null)).toEqual({ notThis: false, whichPuzzle: false });
+  });
+  it("offers 'which puzzle' from offerPicker", () => {
+    expect(pageOffers({ puzzle: null, pageMatch: pm({ source: "none", offerPicker: true }) }).whichPuzzle).toBe(true);
+  });
+});
+
+describe("correctionRequest", () => {
+  it("copies the page match into a granted correct request", () => {
+    const m = { kind: "puzzle", id: 3 };
+    expect(correctionRequest({ tabId: 7, pageMatch: pm({ matched: m }) }, 2)).toEqual({
+      kind: "correct", tabId: 7, windowId: 2, url: "https://x.org/a", title: "A",
+      linkUrl: null, hintUid: "h1", granted: true, matched: m,
+    });
+  });
+  it("is null without a pageMatch", () => {
+    expect(correctionRequest({ tabId: 7, pageMatch: null }, 2)).toBeNull();
+    expect(correctionRequest(null, 2)).toBeNull();
+  });
+});
+
+describe("pickerActions", () => {
+  it("offers both actions only when granted", () => {
+    expect(pickerActions({ granted: true })).toEqual(["show_here", "make_page"]);
+    expect(pickerActions({ granted: false })).toEqual(["make_page"]);
+    expect(pickerActions({})).toEqual(["make_page"]);
+    expect(pickerActions(null)).toEqual(["make_page"]);
+  });
+});
+
+describe("shouldLogFeedback", () => {
+  it("logs corrections and granted unmatched presses only", () => {
+    expect(shouldLogFeedback({ granted: true, kind: "correct", matched: { kind: "puzzle" } })).toBe(true);
+    expect(shouldLogFeedback({ granted: true, kind: "picker", matched: { kind: "none" } })).toBe(true);
+    expect(shouldLogFeedback({ granted: true, kind: "picker", matched: { kind: "ambiguous" } })).toBe(true);
+    expect(shouldLogFeedback({ granted: true, kind: "picker", matched: { kind: "puzzle" } })).toBe(false);
+    expect(shouldLogFeedback({ granted: false, kind: "correct", matched: { kind: "none" } })).toBe(false);
+    expect(shouldLogFeedback(null)).toBe(false);
+  });
+});
+
+describe("feedbackBody", () => {
+  it("prefers linkUrl and fills missing values", () => {
+    const m = { kind: "none" };
+    expect(feedbackBody({ req: { url: "https://x.org/a", linkUrl: "https://x.org/b", title: "T", matched: m }, huntUid: "h1", puzzleId: 5, action: "make_page" })).toEqual({
+      page_url: "https://x.org/b", title: "T", hunt_uid: "h1", matched: m, chosen_puzzle_id: 5, action: "make_page",
+    });
+    expect(feedbackBody({ req: { url: "https://x.org/a" }, puzzleId: 5, action: "show_here" })).toEqual({
+      page_url: "https://x.org/a", title: "", hunt_uid: null, matched: null, chosen_puzzle_id: 5, action: "show_here",
+    });
   });
 });

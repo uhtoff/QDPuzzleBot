@@ -94,7 +94,7 @@ img.emoji { height: 1.2em; width: auto; vertical-align: text-bottom; }
 
 /* Link picker ("This is the page for...") */
 #relink { padding: 6px 10px; border-bottom: 1px solid var(--line); }
-#relink[hidden], #picker[hidden], #grant[hidden] { display: none; }
+#relink[hidden], #correct[hidden], #picker[hidden], #grant[hidden] { display: none; }
 #relink button { font: inherit; }
 #grant { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--line); background: var(--accent-soft); }
 #grant .g-text { flex: 1 1 100%; }
@@ -117,3 +117,7 @@ body.picking > :not(#head):not(#grant):not(#picker) { display: none; }
 .p-msg { padding: 10px; }
 .p-confirm { padding: 0 10px 10px; display: flex; gap: 8px; flex-wrap: wrap; }
 .p-confirm .p-msg { flex-basis: 100%; padding: 10px 0; }
+
+#correct { padding: 4px 10px; font-size: 12px; }
+.p-row { flex-wrap: wrap; }
+.p-act { font: inherit; }

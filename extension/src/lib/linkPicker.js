@@ -57,3 +57,43 @@ export function pickerLoadNotice(res, huntUid) {
   if (!huntUid && res?.status === 404 && res.error !== "not_found") return "This dashboard doesn't support linking pages yet.";
   return null;
 }
+
+// What the panel offers under the head for the current snapshot.
+export function pageOffers(snap) {
+  const src = snap?.pageMatch?.source;
+  return {
+    notThis: (src === "key" || src === "override") && !!snap?.puzzle,
+    whichPuzzle: !!snap?.pageMatch?.offerPicker,
+  };
+}
+
+// "Not this puzzle?" / "Which puzzle is this page?" open the picker as a granted correction.
+export function correctionRequest(snap, windowId) {
+  const pm = snap?.pageMatch;
+  if (!pm) return null;
+  return {
+    kind: "correct", tabId: snap.tabId, windowId, url: pm.url, title: pm.title,
+    linkUrl: null, hintUid: pm.huntUid, granted: true, matched: pm.matched,
+  };
+}
+
+// "Show its chat here" needs the site's grant; "Make this its page" is always available.
+export function pickerActions(req) {
+  return req?.granted ? ["show_here", "make_page"] : ["make_page"];
+}
+
+// Corrections and granted presses the key match could not answer are worth logging.
+export function shouldLogFeedback(req) {
+  return !!req?.granted && (req.kind === "correct" || ["none", "ambiguous"].includes(req.matched?.kind));
+}
+
+export function feedbackBody({ req, huntUid, puzzleId, action }) {
+  return {
+    page_url: req.linkUrl ?? req.url,
+    title: req.title ?? "",
+    hunt_uid: huntUid ?? null,
+    matched: req.matched ?? null,
+    chosen_puzzle_id: puzzleId,
+    action,
+  };
+}

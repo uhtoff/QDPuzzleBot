@@ -7,9 +7,9 @@ import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
 import { linkRequestFits, dropsLinkOnUpdate } from "./lib/linkRequest.js";
-import { dropRequestOnActivate, filterPuzzles, needsConfirmFor, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice } from "./lib/linkPicker.js";
+import { dropRequestOnActivate, filterPuzzles, needsConfirmFor, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, shouldLogFeedback, feedbackBody } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
-import { siteOrigin } from "./lib/pageKeys.js";
+import { siteOrigin, PAGE_FEEDBACK_PATH } from "./lib/pageKeys.js";
 
 const KIND_COMMAND = 3;
 const POLL_MS = 15000;
@@ -471,6 +471,7 @@ let linkReq = null; // the request being worked on
 let pickerSeq = 0;
 let busy = false; // a write is in flight
 let pickerOrigin = null; // the dashboard the picker's list came from
+let pickerHuntUid = null; // the hunt whose puzzle list is showing
 
 function dropLink() {
   linkReq = null;
@@ -540,6 +541,7 @@ function renderChooser(candidates) {
 }
 
 function renderPuzzleList(view) {
+  pickerHuntUid = view.hunt.uid;
   const title = el("span", "p-title", "This is the page for\u2026");
   const hunt = el("span", "p-hunt", huntLabel(view.hunt) + " ");
   hunt.append(button("p-link", "Change", () => renderChooser(view.candidates)));
@@ -558,10 +560,17 @@ function renderPuzzleList(view) {
     }
     for (const p of shown) {
       const li = el("li");
-      const row = button("p-row", null, () => pickPuzzle(p));
+      const row = el("div", "p-row");
       row.append(el("span", "p-name", p.name));
       if (p.solved) row.append(el("span", "p-solved", "\u2713"));
       if (!p.url_is_guess) row.append(el("span", "p-set", "set"));
+      for (const action of pickerActions(linkReq)) {
+        row.append(
+          action === "show_here"
+            ? button("p-act primary", "Show its chat here", () => showHere(view, p))
+            : button("p-act", "Make this its page", () => pickPuzzle(p)),
+        );
+      }
       li.append(row);
       ul.append(li);
     }
@@ -570,6 +579,21 @@ function renderPuzzleList(view) {
   draw();
   pickerBox.replaceChildren(pickerHeader(title), filter, ul);
   filter.focus();
+}
+
+// "Show its chat here": a per-page override in the background, no write to the dashboard.
+function showHere(view, p) {
+  const req = linkReq;
+  if (busy || !req) return;
+  post({ type: "showHere", tabId: req.tabId, url: req.url, target: { huntUid: view.hunt.uid, puzzleId: p.id, sheetUrl: p.sheet_url ?? null } });
+  logFeedback(req, view.hunt.uid, p.id, "show_here");
+  closePicker();
+}
+
+// Fire-and-forget: the log must never slow or fail the correction itself.
+function logFeedback(req, huntUid, puzzleId, action) {
+  if (!shouldLogFeedback(req)) return;
+  apiSend(PAGE_FEEDBACK_PATH, "POST", feedbackBody({ req, huntUid, puzzleId, action })).catch(() => {});
 }
 
 async function pickPuzzle(p) {
@@ -614,7 +638,7 @@ function askConflict(p, currentUrl) {
     button(null, "Cancel", () => {
       if (seq !== pickerSeq || busy) return;
       row.remove();
-      pickerBox.querySelectorAll(".p-row").forEach((b) => (b.disabled = false));
+      pickerBox.querySelectorAll(".p-row, .p-act").forEach((b) => (b.disabled = false));
       pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = false));
     }),
   );
@@ -636,7 +660,7 @@ async function doLink(p, expectedUrl = p.url ?? "") {
   const url = req.linkUrl ?? req.url;
   busy = true;
   const seq = pickerSeq;
-  pickerBox.querySelectorAll(".p-row").forEach((b) => (b.disabled = true));
+  pickerBox.querySelectorAll(".p-row, .p-act").forEach((b) => (b.disabled = true));
   const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", { url, expected_url: expectedUrl });
   const current = seq === pickerSeq; // false once the view moved on
   if (current) busy = false;
@@ -644,6 +668,7 @@ async function doLink(p, expectedUrl = p.url ?? "") {
   if (conflict) return current ? askConflict(p, conflict.currentUrl) : undefined;
   if (res.authRequired) return current ? pickerMessage("Log in to the dashboard", await getOrigin()) : undefined;
   if (res.error) return current ? pickerMessage("Could not link the page (" + res.error + ")") : undefined;
+  logFeedback(req, pickerHuntUid, p.id, "make_page");
   if (current) closePicker();
   post({ type: "linked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null, openUrl: req.linkUrl ?? null });
   if (current && !p.sheet_url) showNotice("Linked");
@@ -673,6 +698,24 @@ function renderGrant(site) {
   );
 }
 
+// ---- "Not this puzzle?" / "Which puzzle is this page?" under the head ----
+// pageOffers decides what shows; this only renders it. Each opens the picker as a correction.
+const correctBar = document.getElementById("correct");
+let lastSnap = null;
+
+function renderCorrect() {
+  correctBar.replaceChildren();
+  const offers = pageOffers(lastSnap);
+  if (offers.whichPuzzle) correctBar.append(el("span", "c-text", "Which puzzle is this page?"), " ");
+  if (offers.notThis || offers.whichPuzzle) {
+    correctBar.append(button("p-link", offers.notThis ? "Not this puzzle?" : "Choose a puzzle", () => {
+      const req = correctionRequest(lastSnap, windowId);
+      if (req) onLink(req);
+    }));
+  }
+  correctBar.hidden = !correctBar.childNodes.length;
+}
+
 function onLink(msg) {
   linkReq = msg;
   if (msg.grantSite) renderGrant(msg.grantSite);
@@ -696,6 +739,8 @@ function connectPort() {
     if (msg.type === "puzzle") {
       peeking = msg.peek && msg.puzzle ? { huntUid: msg.puzzle.hunt_uid, channelId: msg.puzzle.channel_id } : null;
       renderPeek(msg.peek ?? null);
+      lastSnap = msg;
+      renderCorrect();
       renderGrant(msg.grantSite ?? null); // the background decides, for opened and pressed pages alike
       setState(msg);
     } else if (msg.type === "link") {
