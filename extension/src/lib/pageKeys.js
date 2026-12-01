@@ -45,9 +45,26 @@ export function siteOrigin(site) {
   return `https://*.${site}/*`;
 }
 
-export function isSiteGranted(site, origins) {
+const BROAD = ["https://*/*", "*://*/*", "<all_urls>"];
+
+// The granted pattern, other than the site's own, that lets the extension read `site`, or null:
+// a broad grant, then a parent domain's `https://*.D/*` (D is the site or a parent of it), then the
+// exact host's `https://site/*`.
+function otherGrant(site, origins) {
   const have = origins || [];
-  return [siteOrigin(site), "https://*/*", "*://*/*", "<all_urls>"].some((o) => have.includes(o));
+  const broad = BROAD.find((o) => have.includes(o));
+  if (broad) return { kind: "broad", origin: broad };
+  for (const o of have) {
+    if (o === siteOrigin(site)) continue;
+    const m = /^https:\/\/\*\.([^/*]+)\/\*$/.exec(o);
+    if (m && (site === m[1] || site.endsWith("." + m[1]))) return { kind: "parent", origin: o, domain: m[1] };
+  }
+  const exact = `https://${site}/*`;
+  return have.includes(exact) ? { kind: "exact", origin: exact } : null;
+}
+
+export function isSiteGranted(site, origins) {
+  return (origins || []).includes(siteOrigin(site)) || otherGrant(site, origins) !== null;
 }
 
 // The hunt site of `url` when some hunt in the key table lists it and the extension may read it,
@@ -117,11 +134,18 @@ export function huntSiteRows(table, origins) {
       bySite.get(site).push(huntLabel(h));
     }
   }
-  // `viaWildcard`: allowed only by a broad grant (https://*/* and the like), which removing the site's
-  // own pattern cannot take back, so Options offers no Remove for it.
+  // `viaWildcard`: allowed only by a grant other than the site's own pattern (a broad grant like
+  // https://*/*, a parent domain's https://*.D/*, or the exact host), which removing the site's own
+  // pattern cannot take back, so Options offers no Remove for it and shows `allowedVia` instead.
   return [...bySite.keys()].sort().map((site) => {
     const granted = isSiteGranted(site, origins);
-    return { site, hunts: bySite.get(site), granted, viaWildcard: granted && !(origins || []).includes(siteOrigin(site)) };
+    const own = (origins || []).includes(siteOrigin(site));
+    const other = granted && !own ? otherGrant(site, origins) : null;
+    const allowedVia = !other ? null
+      : other.kind === "broad" ? "Allowed (all sites)"
+      : other.kind === "parent" ? `Allowed via *.${other.domain}`
+      : `Allowed via ${other.origin}`;
+    return { site, hunts: bySite.get(site), granted, viaWildcard: other !== null, allowedVia };
   });
 }
 
@@ -133,13 +157,13 @@ export function keyTableUpdate(res, previous) {
   return previous;
 }
 
-// Debounced refresh: a burst of board changes to hunts we hold collapses into one refresh()
-// `delayMs` after the last one.
-export function createKeyRefresher({ delayMs = 5000, has, refresh }) {
+// Debounced refresh: a burst of board changes collapses into one refresh() `delayMs` after the
+// last one. Any hunt's change counts, one the table does not hold yet included: a hunt newly
+// created, or newly visible to the solver, only joins the table through such a refresh.
+export function createKeyRefresher({ delayMs = 5000, refresh }) {
   let timer = null;
   return {
-    changed(uid) {
-      if (!has(uid)) return;
+    changed() {
       clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;

@@ -81,6 +81,12 @@ export function createArrivals(windowMs = 30000) {
       fresh.delete(tabId);
       return now - at <= windowMs;
     },
+    // A page whose address the extension cannot read (no `tabs` permission: Chrome withholds it
+    // for a host without access). The tab may have been anywhere before its first readable page,
+    // so it has no first page left to claim (ruling R2).
+    hidden(tabId) {
+      fresh.delete(tabId);
+    },
     removed(tabId) {
       fresh.delete(tabId);
     },

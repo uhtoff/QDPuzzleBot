@@ -121,8 +121,9 @@ async function renderSites() {
     name.textContent = row.site;
     li.append(name, " (" + row.hunts.join(", ") + ") ");
     if (row.viaWildcard) {
-      // Allowed by a grant for every site: removing this site's own pattern would change nothing.
-      li.append("Allowed (all sites)");
+      // Allowed by another grant (every site, or a parent domain): removing this site's own
+      // pattern would change nothing.
+      li.append(row.allowedVia);
       sitesList.append(li);
       continue;
     }

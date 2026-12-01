@@ -11,7 +11,11 @@ import { parseSheetUrl } from "./sheetUrl.js";
 // lands. The candidacy outlives the first page's own lookup because Sheets rewrites the
 // URL as it loads (`#gid=0`), which supersedes that lookup. The candidacy is bound to
 // the first page's spreadsheet: a tab whose first page was not a sheet, or was a
-// different one, never folds into the sheet it later navigates to.
+// different one, never folds into the sheet it later navigates to. A tab that reports a
+// page with no readable address (status but no URL: Chrome hides an ungranted host's) is no
+// longer a candidate, nor can it become one: the user may have navigated it (ruling R2).
+// The queued fold carries the sheet it was queued for, and does nothing once the tab is on
+// another.
 //
 // Returns the handler; `handler.removed(tabId)` forgets a closed tab. Each call returns
 // the lookup's promise (or undefined when the event needs none), for tests.
@@ -38,6 +42,10 @@ export function createTabUpdateHandler({
   const handler = (tabId, info, tab) => {
     // Before any await, so the first page is claimed in event order. The claim covers
     // every first page, board or sheet.
+    if (info.status && !(info.url || tab?.url)) {
+      arrivals.hidden(tabId);
+      candidates.delete(tabId);
+    }
     if (info.url && arrivals.arrived(tabId, info.url, now())) {
       candidates.set(tabId, { at: now(), spreadsheetId: parseSheetUrl(info.url)?.spreadsheetId ?? null });
       queueBoardReuse(tabId);
@@ -51,7 +59,7 @@ export function createTabUpdateHandler({
       const after = registry.get(tabId)?.spreadsheetId;
       if (isNewArrival(before, after) && isCandidate(tabId, after)) {
         candidates.delete(tabId);
-        queueReuse(tabId);
+        queueReuse(tabId, after);
       }
     })();
   };

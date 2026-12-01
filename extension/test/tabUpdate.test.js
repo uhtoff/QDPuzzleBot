@@ -8,7 +8,7 @@ const OTHER_TAB = "https://docs.google.com/spreadsheets/d/S1/edit#gid=7";
 // A registry the fake lookup fills: `lookupOk` decides whether the lookup registers the tab.
 function harness({ lookupOk = () => true } = {}) {
   const entries = new Map();
-  const queued = { reuse: [], board: [] };
+  const queued = { reuse: [], board: [], sheets: [] };
   let t = 1000;
   const arrivals = createArrivals();
   const handler = createTabUpdateHandler({
@@ -19,7 +19,10 @@ function harness({ lookupOk = () => true } = {}) {
       if (lookupOk(tab)) entries.set(tab.id, { spreadsheetId: "S1" });
     },
     queueBoardReuse: (id) => queued.board.push(id),
-    queueReuse: (id) => queued.reuse.push(id),
+    queueReuse: (id, spreadsheetId) => {
+      queued.reuse.push(id);
+      queued.sheets.push([id, spreadsheetId]);
+    },
     now: () => t,
   });
   return { entries, queued, arrivals, handler, tick: (ms) => (t += ms) };
@@ -78,6 +81,44 @@ describe("createTabUpdateHandler (sheet-tab folding only for a new tab's first p
     await h.handler(3, { url: board, status: "loading" }, { id: 3, url: board });
     expect(h.queued.board).toEqual([3]);
     expect(h.queued.reuse).toEqual([]);
+  });
+});
+
+describe("createTabUpdateHandler (a hidden page ends the candidacy, R2)", () => {
+  it("never queues a fold for a new tab that reported a page with no readable address first", async () => {
+    const h = harness();
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { status: "loading" }, { id: 2 }); // Chrome hides an ungranted host's address
+    await h.handler(2, { status: "complete" }, { id: 2 });
+    await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET });
+    expect(h.queued.reuse).toEqual([]);
+    expect(h.queued.board).toEqual([]);
+  });
+
+  it("a status event whose tab still carries a readable address keeps the candidacy", async () => {
+    const h = harness();
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { status: "loading" }, { id: 2, url: SHEET });
+    await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET });
+    expect(h.queued.reuse).toEqual([2]);
+  });
+
+  it("a hidden page after the first page ends a candidacy that is still waiting for its lookup", async () => {
+    let ok = false;
+    const h = harness({ lookupOk: () => ok });
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET }); // lookup fails
+    await h.handler(2, { status: "loading" }, { id: 2 }); // the user goes to a hidden page...
+    ok = true;
+    await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET }); // ...and back
+    expect(h.queued.reuse).toEqual([]);
+  });
+
+  it("queues the fold with the sheet it was queued for", async () => {
+    const h = harness();
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET });
+    expect(h.queued.sheets).toEqual([[2, "S1"]]);
   });
 });
 

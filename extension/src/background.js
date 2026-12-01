@@ -775,7 +775,8 @@ function warmNames(huntUid) {
 
 // `tab` is the tab being refreshed: a remembered page tab (the moment `openPage` opened it), or a tab
 // still on the page a press was made on, offers the grant (`grantSite`) when its site is an ungranted,
-// undismissed hunt site.
+// undismissed hunt site. Chrome withholds an ungranted page's address (`tab.url` empty), so a
+// remembered tab's site is read from the URL it was opened with.
 async function snapshot(tabId, tab) {
   const puzzle = registry.get(tabId) ?? null;
   const channelNames = namesFor(puzzle?.hunt_uid, names.cached(puzzle?.hunt_uid));
@@ -788,7 +789,9 @@ async function snapshot(tabId, tab) {
     state: stateFor(puzzle ?? undefined, failures.get(tabId)),
     peek: null,
     pageMatch: pageMatches.get(tabId) ?? null,
-    grantSite: tab && (pageTabs.get(tabId) || pressedPages.get(tabId) === (tab.url ?? "")) ? grantOfferFor(keyTable, tab.url ?? "", grantedOrigins, dismissedSites) : null,
+    grantSite: tab && (pageTabs.get(tabId) || pressedPages.get(tabId) === (tab.url ?? ""))
+      ? grantOfferFor(keyTable, tab.url || pageTabs.get(tabId)?.url || "", grantedOrigins, dismissedSites)
+      : null,
   };
 }
 
@@ -868,9 +871,12 @@ function broadcast(msg) {
 // already open in another tab: switch there and drop the duplicate, unless the duplicate
 // is its window's only tab. A hunt-sheet link for another of its sheet tabs takes the kept
 // tab there.
-async function maybeReuse(tabId) {
+// `spreadsheetId` is the sheet the fold was queued for: a tab that has since moved to another
+// sheet is the user's, and is left alone.
+async function maybeReuse(tabId, spreadsheetId) {
   const entry = registry.get(tabId);
-  if (!entry || (entry.sheet_mode !== "files" && entry.hunt_sheet !== true)) return;
+  if (!entry || entry.spreadsheetId !== spreadsheetId) return;
+  if (entry.sheet_mode !== "files" && entry.hunt_sheet !== true) return;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) return;
   const inWindow = await chrome.tabs.query({ windowId: tab.windowId }).catch(() => []);
@@ -937,8 +943,8 @@ async function moveIntoGroup(newId, existingId) {
 
 // Serialised so two duplicates resolving together cannot close each other.
 let reuseChain = Promise.resolve();
-const queueReuse = (tabId) => {
-  reuseChain = reuseChain.then(() => maybeReuse(tabId)).catch(() => {});
+const queueReuse = (tabId, spreadsheetId) => {
+  reuseChain = reuseChain.then(() => maybeReuse(tabId, spreadsheetId)).catch(() => {});
 };
 
 async function focusTab(tab) {
@@ -1566,10 +1572,7 @@ async function loadKeyTable({ refreshPanels = true } = {}) {
   }
   return true;
 }
-const keyRefresher = createKeyRefresher({
-  has: (uid) => keyTable.hunts.some((h) => h.uid === uid),
-  refresh: () => loadKeyTable(),
-});
+const keyRefresher = createKeyRefresher({ refresh: () => loadKeyTable() });
 
 // Single in-flight guard: connect() awaits before assigning `ws`, so concurrent callers
 // (startup, permissions.onAdded, origin change, reconnect timer) must share one attempt.
@@ -1638,7 +1641,7 @@ async function doConnect() {
       broadcast({ type: "event", event: ev });
       if (ev.type === "message") handleMessage(ev);
     } else if (ev && ev.type === "board" && ev.uid) {
-      keyRefresher.changed(ev.uid);
+      keyRefresher.changed();
       boardChanged(ev.uid);
     }
   };

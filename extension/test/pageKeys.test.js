@@ -58,6 +58,21 @@ describe("site grants", () => {
     expect(isSiteGranted("puzzleboat.com", ["https://*.other.ex/*"])).toBe(false);
     expect(isSiteGranted("puzzleboat.com", ["https://quarantinedecrypters.com/*"])).toBe(false);
   });
+  it("a parent-domain grant covers the domain and its subdomains, not a lookalike", () => {
+    const parent = ["https://*.example.org/*"];
+    expect(isSiteGranted("puzzles.example.org", parent)).toBe(true);
+    expect(isSiteGranted("a.b.example.org", parent)).toBe(true);
+    expect(isSiteGranted("example.org", parent)).toBe(true);
+    expect(isSiteGranted("badexample.org", parent)).toBe(false);
+    expect(isSiteGranted("example.org.evil.ex", parent)).toBe(false);
+    expect(isSiteGranted("example.org", ["https://*.puzzles.example.org/*"])).toBe(false);
+    expect(isSiteGranted("puzzles.example.org", ["http://*.example.org/*"])).toBe(false);
+  });
+  it("an exact-host grant covers that site only", () => {
+    expect(isSiteGranted("puzzles.example.org", ["https://puzzles.example.org/*"])).toBe(true);
+    expect(isSiteGranted("example.org", ["https://puzzles.example.org/*"])).toBe(false);
+    expect(isSiteGranted("puzzles.example.org", ["https://example.org/*"])).toBe(false);
+  });
 });
 
 describe("matchPage", () => {
@@ -126,18 +141,31 @@ describe("huntSiteRows", () => {
       { uid: "b", name: "B", team: null, sites: ["puzzleboat.com"] },
     ] };
     expect(huntSiteRows(t, ["https://*.zed.ex/*"])).toEqual([
-      { site: "puzzleboat.com", hunts: ["A — X", "B"], granted: false, viaWildcard: false },
-      { site: "zed.ex", hunts: ["A — X"], granted: true, viaWildcard: false },
+      { site: "puzzleboat.com", hunts: ["A — X", "B"], granted: false, viaWildcard: false, allowedVia: null },
+      { site: "zed.ex", hunts: ["A — X"], granted: true, viaWildcard: false, allowedVia: null },
     ]);
   });
   it("marks a site granted only through a wildcard, which a per-site Remove cannot take back", () => {
     const t = { hunts: [{ uid: "a", name: "A", team: null, sites: ["puzzleboat.com", "zed.ex"] }] };
     for (const wild of ["https://*/*", "*://*/*", "<all_urls>"]) {
       expect(huntSiteRows(t, [wild, "https://*.zed.ex/*"])).toEqual([
-        { site: "puzzleboat.com", hunts: ["A"], granted: true, viaWildcard: true },
-        { site: "zed.ex", hunts: ["A"], granted: true, viaWildcard: false },
+        { site: "puzzleboat.com", hunts: ["A"], granted: true, viaWildcard: true, allowedVia: "Allowed (all sites)" },
+        { site: "zed.ex", hunts: ["A"], granted: true, viaWildcard: false, allowedVia: null },
       ]);
     }
+  });
+  it("shows a site covered by a parent-domain or exact-host grant like a wildcard grant, naming the grant", () => {
+    const t = { hunts: [{ uid: "a", name: "A", team: null, sites: ["example.org", "puzzles.example.org", "x.ex", "badexample.org"] }] };
+    expect(huntSiteRows(t, ["https://*.example.org/*", "https://x.ex/*"])).toEqual([
+      { site: "badexample.org", hunts: ["A"], granted: false, viaWildcard: false, allowedVia: null },
+      { site: "example.org", hunts: ["A"], granted: true, viaWildcard: false, allowedVia: null }, // its own pattern: Remove
+      { site: "puzzles.example.org", hunts: ["A"], granted: true, viaWildcard: true, allowedVia: "Allowed via *.example.org" },
+      { site: "x.ex", hunts: ["A"], granted: true, viaWildcard: true, allowedVia: "Allowed via https://x.ex/*" },
+    ]);
+  });
+  it("names the broad grant first when a site is covered by both a broad and a parent-domain grant", () => {
+    const t = { hunts: [{ uid: "a", name: "A", team: null, sites: ["puzzles.example.org"] }] };
+    expect(huntSiteRows(t, ["https://*.example.org/*", "<all_urls>"])[0].allowedVia).toBe("Allowed (all sites)");
   });
 });
 
@@ -164,7 +192,7 @@ describe("createKeyRefresher", () => {
   it("collapses a burst of changes into one refresh after the last", () => {
     vi.useFakeTimers();
     const refresh = vi.fn();
-    const r = createKeyRefresher({ has: (u) => u === "h1", refresh });
+    const r = createKeyRefresher({ refresh });
     r.changed("h1");
     vi.advanceTimersByTime(4000);
     r.changed("h1");
@@ -173,17 +201,25 @@ describe("createKeyRefresher", () => {
     vi.advanceTimersByTime(1500);
     expect(refresh).toHaveBeenCalledTimes(1);
   });
-  it("ignores a hunt it does not hold", () => {
+  it("refetches once, after the delay, for a hunt it does not hold yet (newly created or visible)", () => {
     vi.useFakeTimers();
     const refresh = vi.fn();
-    createKeyRefresher({ has: () => false, refresh }).changed("zz");
-    vi.advanceTimersByTime(20000);
+    const r = createKeyRefresher({ refresh });
+    r.changed("zz");
+    vi.advanceTimersByTime(4900);
     expect(refresh).not.toHaveBeenCalled();
+    r.changed("zz"); // a burst still collapses into one refresh after the last
+    vi.advanceTimersByTime(4900);
+    expect(refresh).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(200);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(20000);
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
   it("cancel drops a pending refresh", () => {
     vi.useFakeTimers();
     const refresh = vi.fn();
-    const r = createKeyRefresher({ has: () => true, refresh });
+    const r = createKeyRefresher({ refresh });
     r.changed("h1");
     r.cancel();
     vi.advanceTimersByTime(20000);

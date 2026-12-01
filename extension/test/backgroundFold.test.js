@@ -54,7 +54,13 @@ function fakeChrome() {
   const log = [];
   let nextId = 100;
   const ev = { onCreated: event(), onUpdated: event(), onActivated: event(), onRemoved: event(), onAttached: event(), onReplaced: event(), onMoved: event() };
-  const copy = (t) => ({ ...t });
+  // Chrome withholds a tab's address from an extension without access to its host (no `tabs`
+  // permission): `hideAddress(pred)` marks such addresses, which then read as undefined on every
+  // tab the extension sees, and onUpdated reports their loads with a status but no url.
+  let hidden = () => false;
+  const shown = (url) => (url && hidden(url) ? undefined : url);
+  const copy = (t) => ({ ...t, url: shown(t.url), ...("pendingUrl" in t ? { pendingUrl: shown(t.pendingUrl) } : {}) });
+  const loading = (url) => (shown(url) ? { status: "loading", url } : { status: "loading" });
   const activate = (id) => {
     const t = tabs.get(id);
     if (!t || t.active) return;
@@ -81,7 +87,7 @@ function fakeChrome() {
       if (props.active) activate(id);
       if (props.url) {
         t.url = props.url;
-        ev.onUpdated.fire(id, { status: "loading", url: props.url }, copy(t));
+        ev.onUpdated.fire(id, loading(props.url), copy(t));
       }
       return copy(t);
     },
@@ -94,7 +100,7 @@ function fakeChrome() {
       ev.onCreated.fire(copy(t));
       if (t.url) {
         t.status = "loading";
-        ev.onUpdated.fire(id, { status: "loading", url: t.url }, copy(t));
+        ev.onUpdated.fire(id, loading(t.url), copy(t));
         t.status = "complete";
         ev.onUpdated.fire(id, { status: "complete" }, copy(t));
       }
@@ -138,13 +144,13 @@ function fakeChrome() {
     ev.onCreated.fire(copy(t));
     t.url = url;
     t.status = "loading";
-    ev.onUpdated.fire(id, { status: "loading", url }, copy(t));
+    ev.onUpdated.fire(id, loading(url), copy(t));
     t.status = "complete";
     ev.onUpdated.fire(id, { status: "complete" }, copy(t));
     if (rewrite) {
       t.url = rewrite;
       t.status = "loading";
-      ev.onUpdated.fire(id, { status: "loading", url: rewrite }, copy(t));
+      ev.onUpdated.fire(id, loading(rewrite), copy(t));
       t.status = "complete";
       ev.onUpdated.fire(id, { status: "complete" }, copy(t));
     }
@@ -154,7 +160,7 @@ function fakeChrome() {
   const navigate = (id, url) => {
     const t = tabs.get(id);
     t.url = url;
-    ev.onUpdated.fire(id, { status: "loading", url }, copy(t));
+    ev.onUpdated.fire(id, loading(url), copy(t));
     ev.onUpdated.fire(id, { status: "complete" }, copy(t));
   };
   // Install a working chrome.permissions holding `origins`. Call before start(); tests that do
@@ -182,7 +188,10 @@ function fakeChrome() {
       },
     };
   };
-  return { chrome, tabs, log, existing, clickLink, navigate, permit };
+  const hideAddress = (pred) => {
+    hidden = pred;
+  };
+  return { chrome, tabs, log, existing, clickLink, navigate, permit, hideAddress };
 }
 
 // The key table /api/page-keys serves (unset: an older dashboard, 404), and how often it was asked.
@@ -407,6 +416,55 @@ describe("background: folding a new tab into an open one (real background.js)", 
     await settle();
     expect(fake.tabs.has(dup)).toBe(true);
     expect(fake.tabs.get(ref).url).toBe(rewritten(HUNT_SS, 5));
+  });
+});
+
+// R2: without the `tabs` permission, Chrome reports a page on a host the extension cannot read
+// with a status but no url. A new tab that did so may have been somewhere else first (the user
+// clicked through, typed, went back), so its first READABLE page is not its first page.
+describe("background: folding never closes a tab the user navigated", () => {
+  it("never folds a new tab that reported a hidden page before reaching an already-open sheet", async () => {
+    const ref = fake.existing(rewritten(HUNT_SS, 5));
+    fake.existing("https://example.com/");
+    fake.hideAddress((u) => u.startsWith("https://hunt.example/"));
+    await start();
+    const t = fake.clickLink("https://hunt.example/p/1");
+    await settle();
+    fake.navigate(t, sheet(HUNT_SS, 5));
+    await settle();
+    expect(fake.tabs.has(t)).toBe(true);
+    expect(fake.tabs.has(ref)).toBe(true);
+    expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
+  });
+
+  it("a fold queued for one sheet does not fold the tab once it is on another", async () => {
+    const ref = fake.existing(rewritten(HUNT_SS, 5));
+    const kept = fake.existing(rewritten(FILES_SS, 0));
+    fake.existing("https://example.com/");
+    await start();
+    // Hold the reuse chain: the board check queued at the new tab's first page lists every tab first.
+    const origQuery = fake.chrome.tabs.query;
+    let release;
+    const held = new Promise((r) => (release = r));
+    let gated = false;
+    fake.chrome.tabs.query = async (q = {}) => {
+      if (!gated && Object.keys(q).length === 0) {
+        gated = true;
+        await held;
+      }
+      return origQuery(q);
+    };
+    const dup = fake.clickLink(sheet(FILES_SS, 0)); // its fold for FILES_SS queues behind the held check
+    await settle();
+    expect(gated).toBe(true);
+    fake.navigate(dup, sheet(HUNT_SS, 5)); // the user moves on, to a sheet that is also open
+    await settle();
+    release();
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(true);
+    expect(fake.tabs.has(kept)).toBe(true);
+    expect(fake.tabs.has(ref)).toBe(true);
+    expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
   });
 });
 
@@ -863,6 +921,24 @@ describe("background: asking for a hunt site", () => {
     expect(next).toBeTruthy();
     expect(next.grantSite).toBeNull();
     expect(fake.chrome.storage.session.data.dismissedSites).toEqual(["puzzleboat.com"]);
+  });
+
+  it("opening a puzzle page offers the grant even though Chrome hides the ungranted page's address", async () => {
+    fake.hideAddress((u) => u.startsWith("https://puzzleboat.com/"));
+    await start();
+    const sent = connectPanel();
+    await settle();
+    fake.chrome.runtime.onMessage.fire(
+      { action: "openPage", payload: { sheetUrl: sheet("P1SS", 0), puzzleUrl: PB("RMPLV") } },
+      { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } },
+    );
+    await settle();
+    const created = [...fake.tabs.values()].find((t) => t.url === PB("RMPLV"));
+    expect(created).toBeTruthy();
+    expect((await fake.chrome.tabs.get(created.id)).url).toBeUndefined(); // the model holds
+    const forTab = () => [...sent].reverse().find((m) => m.type === "puzzle" && m.tabId === created.id);
+    expect(forTab().grantSite).toBe("puzzleboat.com");
+    expect(forTab().puzzle.id).toBe(1);
   });
 
   it("a press on an ungranted hunt site carries the grant offer", async () => {
