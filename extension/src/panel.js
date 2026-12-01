@@ -594,6 +594,7 @@ function askReplace(p) {
       pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = false));
     }),
   );
+  pickerBox.querySelectorAll(".p-confirm").forEach((n) => n.remove()); // only one confirm row at a time
   pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = true));
   pickerBox.append(row);
 }
@@ -615,6 +616,7 @@ function askConflict(p, currentUrl) {
       pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = false));
     }),
   );
+  pickerBox.querySelectorAll(".p-confirm").forEach((n) => n.remove()); // only one confirm row at a time
   pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = true));
   pickerBox.append(row);
 }
