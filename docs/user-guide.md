@@ -927,6 +927,18 @@ name when theirs has no address or is still the bot's guess. A puzzle another te
 later picks up the link. Once a team's puzzle has a link, another team's change never replaces
 it, so if you correct a link you shared, the other teams keep the earlier one until they fix it.
 
+### Hunt sites
+
+In the extension's Options, **Hunt sites** lists the sites your active hunts use. Allow a site
+and the panel follows the puzzle page you are on.
+
+- Once a hunt has three or more puzzles whose links were set by hand, other pages on the same
+  site match their puzzles automatically.
+- A site such as Puzzle Boat, whose addresses don't name the puzzle, needs each puzzle's page
+  or PDF linked once with **This is the page for…**. After that, other teams get the link too.
+- If the panel shows the wrong puzzle, press **Not this puzzle?** and pick the right one. On a
+  list or index page, pick **General (hunt chat)** to show the hunt's chat there.
+
 ---
 
 ## 11. For organisers and admins

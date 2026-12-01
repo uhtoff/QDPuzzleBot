@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, shouldLogFeedback, feedbackBody, linkResultNotice } from "../src/lib/linkPicker.js";
+import { dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice } from "../src/lib/linkPicker.js";
 
 describe("pageMatchRequest", () => {
   it("pathEncodesAndOmitsEmpty", () => {
@@ -134,6 +134,22 @@ describe("pickerActions", () => {
     // "Show its chat here" would override the tab's own page (req.url), not the link.
     expect(pickerActions({ granted: true, url: "https://h.ex/index", linkUrl: "https://h.ex/p1" })).toEqual(["make_page"]);
     expect(pickerActions({ granted: true, url: "https://h.ex/p1", linkUrl: null })).toEqual(["show_here", "make_page"]);
+  });
+});
+
+describe("exact match and general row", () => {
+  it("on an exact-matched page only Make this its page remains", () => {
+    expect(pickerActions({ granted: true, matched: { kind: "exact" } })).toEqual(["make_page"]);
+    expect(pickerActions({ granted: true, matched: { kind: "puzzle" } })).toEqual(["show_here", "make_page"]);
+  });
+  it("the general row needs a grant, a hunt, no link press and no exact match", () => {
+    expect(showGeneralRow({ granted: true }, "h1")).toBe(true);
+    expect(showGeneralRow({ granted: true }, "")).toBe(false);
+    expect(showGeneralRow({ granted: true }, null)).toBe(false);
+    expect(showGeneralRow({ granted: false }, "h1")).toBe(false);
+    expect(showGeneralRow({ granted: true, linkUrl: "https://h.ex/p1" }, "h1")).toBe(false);
+    expect(showGeneralRow({ granted: true, matched: { kind: "exact" } }, "h1")).toBe(false);
+    expect(showGeneralRow(null, "h1")).toBe(false);
   });
 });
 

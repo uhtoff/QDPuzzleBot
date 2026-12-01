@@ -117,13 +117,22 @@ async function renderSites() {
   sitesNote.hidden = !note;
   for (const row of rows) {
     const li = document.createElement("li");
+    const main = document.createElement("div");
+    main.className = "s-main";
     const name = document.createElement("b");
     name.textContent = row.site;
-    li.append(name, " (" + row.hunts.join(", ") + ") ");
+    main.append(name);
+    const hunts = document.createElement("div");
+    hunts.className = "s-hunts";
+    hunts.textContent = row.hunts.join(", ");
+    li.append(main, hunts);
     if (row.viaWildcard) {
       // Allowed by another grant (every site, or a parent domain): removing this site's own
       // pattern would change nothing.
-      li.append(row.allowedVia);
+      const via = document.createElement("span");
+      via.className = "s-via";
+      via.textContent = row.allowedVia;
+      main.append(via);
       sitesList.append(li);
       continue;
     }
@@ -138,7 +147,7 @@ async function renderSites() {
       if (!ok) status.textContent = row.granted ? "Could not remove " + row.site + "." : row.site + " was not allowed.";
       renderSites();
     });
-    li.append(btn);
+    main.append(btn);
     sitesList.append(li);
   }
 }

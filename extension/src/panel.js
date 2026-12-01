@@ -7,7 +7,7 @@ import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
 import { linkRequestFits, dropsLinkOnUpdate } from "./lib/linkRequest.js";
-import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, needsConfirmFor, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, shouldLogFeedback, feedbackBody, linkResultNotice } from "./lib/linkPicker.js";
+import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, needsConfirmFor, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 import { siteOrigin, PAGE_FEEDBACK_PATH } from "./lib/pageKeys.js";
 
@@ -570,11 +570,17 @@ function renderPuzzleList(view) {
       ul.append(el("li", "p-msg", view.puzzles.length ? "No matches." : "No puzzles in this hunt yet."));
       return;
     }
+    if (showGeneralRow(linkReq, view.hunt.uid) && !filter.value.trim()) {
+      const li = el("li");
+      const row = el("div", "p-row");
+      row.append(el("span", "p-name", "General (hunt chat)"), button("p-act primary", "Show here", () => showGeneral(view)));
+      li.append(row);
+      ul.append(li);
+    }
     for (const p of shown) {
       const li = el("li");
       const row = el("div", "p-row");
       row.append(el("span", "p-name", p.name));
-      if (p.solved) row.append(el("span", "p-solved", "\u2713"));
       if (!p.url_is_guess) row.append(el("span", "p-set", "set"));
       for (const action of pickerActions(linkReq)) {
         row.append(
@@ -599,6 +605,13 @@ function showHere(view, p) {
   if (busy || !req) return;
   post({ type: "showHere", tabId: req.tabId, url: req.url, target: { huntUid: view.hunt.uid, puzzleId: p.id, sheetUrl: p.sheet_url ?? null } });
   logFeedback(req, view.hunt.uid, p.id, "show_here");
+  closePicker();
+}
+
+function showGeneral(view) {
+  const req = linkReq;
+  if (busy || !req) return;
+  post({ type: "showHere", tabId: req.tabId, url: req.url, target: { huntUid: view.hunt.uid, general: true } });
   closePicker();
 }
 

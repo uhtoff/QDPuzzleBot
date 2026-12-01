@@ -93,8 +93,15 @@ export function correctionRequest(snap, windowId) {
 
 // "Show its chat here" needs the site's grant; "Make this its page" is always available. A right-clicked
 // link only links: an override would land on the tab's own page (req.url), not on the link.
+// On an exactly-matched page an override would do nothing (the stored link wins), so only linking remains.
 export function pickerActions(req) {
-  return req?.granted && !req.linkUrl ? ["show_here", "make_page"] : ["make_page"];
+  return req?.granted && !req.linkUrl && req.matched?.kind !== "exact" ? ["show_here", "make_page"] : ["make_page"];
+}
+
+// The top "General (hunt chat)" row is a per-page override like "Show its chat here", so it follows the
+// same rules, and needs a hunt to point at.
+export function showGeneralRow(req, huntUid) {
+  return !!huntUid && pickerActions(req).includes("show_here");
 }
 
 // Every correction on a granted site is worth logging: the panel's "Not this puzzle?", a press the key
