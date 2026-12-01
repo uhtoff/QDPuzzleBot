@@ -60,7 +60,7 @@ async def test_page_keys_shape(make_env):
     assert code == 200
     hunt = body["hunts"][0]
     assert set(hunt) == {"uid", "name", "team", "sites", "puzzles", "groups"}
-    assert all(set(p) == {"id", "name", "sheet_url", "url", "solved", "keys"} for p in hunt["puzzles"])
+    assert all(set(p) == {"id", "name", "sheet_url", "url", "url_is_guess", "solved", "keys"} for p in hunt["puzzles"])
     assert hunt["groups"] and all(
         set(g) == {"id", "name", "target_puzzle_id", "keys"} for g in hunt["groups"])
 
@@ -76,7 +76,9 @@ async def test_page_keys_lists_only_unarchived_visible_hunts(make_env):
 
 
 @pytest.mark.asyncio
-async def test_page_keys_guessed_urls_count(make_env):
+async def test_page_keys_guessed_urls_never_key(make_env):
+    # Contract changed (R-A): guessed URLs used to count towards keys and the
+    # threshold; now they are listed (flagged url_is_guess) but get no keys.
     h = _hunt("G", "Gph", "https://gph.ex/", 1, prefix=None)
     pzs = [_pz(1, 1, "Apple Tart", "https://gph.ex/puzzle/apple-tart"),
            _pz(2, 1, "Banana Split", "https://gph.ex/puzzle/banana-split"),
@@ -85,7 +87,21 @@ async def test_page_keys_guessed_urls_count(make_env):
     _, body = await _get(c)
     hunt = body["hunts"][0]
     assert hunt["sites"] == ["gph.ex"]
-    assert [p["keys"] for p in hunt["puzzles"]] == [["apple", "tart"], ["banana", "split"], ["cherry"]]
+    assert [p["keys"] for p in hunt["puzzles"]] == [[], [], []]
+    assert [p["url_is_guess"] for p in hunt["puzzles"]] == [True, True, True]
+
+
+@pytest.mark.asyncio
+async def test_page_keys_hand_set_pdfs_key_and_guess_does_not(make_env):
+    h = _hunt("G", "Gph", "https://gph.ex/", 1)
+    pzs = [_pz(i, 1, f"Pdf {i}", f"https://gph.ex/files/doc{i}x.pdf") for i in range(1, 6)]
+    pzs.append(_pz(9, 1, "Puzzles", "https://gph.ex/puzzle/puzzles"))
+    c = make_env([h], pzs)
+    _, body = await _get(c)
+    by_id = {p["id"]: p for p in body["hunts"][0]["puzzles"]}
+    assert by_id[9]["keys"] == [] and by_id[9]["url_is_guess"] is True
+    assert all(by_id[i]["keys"] == [f"doc{i}x"] and by_id[i]["url_is_guess"] is False
+               for i in range(1, 6))
 
 
 @pytest.mark.asyncio

@@ -266,16 +266,21 @@ async def page_keys_route():
         for t in tags:
             group_ids.setdefault(t["puzzle_id"], set()).add(t["group_id"])
             group_info.setdefault(t["group_id"], t)
+        guess = {p["id"]: page_match.url_is_guess(
+            p["url"], h["url"], h.get("puzzle_prefix"),
+            page_match.sep_or_default(h.get("url_sep")), p["name"]) for p in pzs}
         keys = page_match.derive_keys(
             h["url"] or "", sites,
             [page_match.KeySource(p["id"], p["url"] or "",
-                                  frozenset(group_ids.get(p["id"], ()))) for p in pzs],
+                                  frozenset(group_ids.get(p["id"], ())), guess[p["id"]])
+             for p in pzs],
             {gid: t["target_puzzle_id"] for gid, t in group_info.items()})
         hunts.append({
             "uid": h["uid"], "name": h["name"], "team": team(h),
             "sites": sorted(sites),
             "puzzles": [{"id": p["id"], "name": p["name"], "sheet_url": p["sheet_url"],
-                         "url": p["url"] or "", "solved": p["solved"], "keys": keys.puzzles.get(p["id"], [])}
+                         "url": p["url"] or "", "url_is_guess": guess[p["id"]],
+                         "solved": p["solved"], "keys": keys.puzzles.get(p["id"], [])}
                         for p in pzs],
             "groups": [{"id": gid, "name": t["name"],
                         "target_puzzle_id": t["target_puzzle_id"],

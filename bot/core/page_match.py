@@ -145,6 +145,7 @@ class KeySource:
     id: int
     url: str
     group_ids: frozenset[int]
+    is_guess: bool = False
 
 
 @dataclass(frozen=True)
@@ -155,10 +156,13 @@ class PageKeys:
 
 def derive_keys(hunt_url: str, sites: frozenset[str], puzzles: list[KeySource],
                 group_targets: dict[int, int | None]) -> PageKeys:
-    """Tokens that single out one puzzle (or one target-bearing group) by URL."""
+    """Tokens that single out one puzzle (or one target-bearing group) by URL.
+
+    Only hand-set URLs yield keys or count towards the threshold; guessed URLs
+    still feed ``all_toks``, so they can block a token but never be one."""
     hunt_path = set(url_tokens(hunt_url, with_query=False))
     usable = {p.id: set(url_tokens(p.url)) for p in puzzles
-              if p.url.strip() and host_of(p.url) in sites}
+              if not p.is_guess and p.url.strip() and host_of(p.url) in sites}
     if len(usable) < MIN_KEYED_PUZZLES:
         return PageKeys({}, {})
     all_toks = {p.id: set(url_tokens(p.url)) for p in puzzles}

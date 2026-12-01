@@ -11,8 +11,8 @@ VECTORS = json.loads((Path(__file__).resolve().parents[1]
                       / "extension/test/fixtures/url-token-vectors.json").read_text())
 
 
-def _ks(id, url, groups=()):
-    return KeySource(id, url, frozenset(groups))
+def _ks(id, url, groups=(), guess=False):
+    return KeySource(id, url, frozenset(groups), guess)
 
 
 @pytest.mark.parametrize("v", VECTORS, ids=lambda v: v["url"])
@@ -122,6 +122,42 @@ def test_group_key_qualifying_for_two_groups_is_dropped():
           _ks(3, "https://oot.ex/oot/younglink/meta", (10, 12))]
     k = derive_keys("https://oot.ex/", OOT_SITES, ps, {10: 3, 12: 2})
     assert k.groups == {}
+
+
+def test_guessed_urls_block_but_never_key():
+    # Five hand-set PDFs plus a guessed "Puzzles" page: the guess gets no key
+    # (it used to get "puzzle"), and each PDF keeps its own id key.
+    pdfs = [_ks(i, f"https://h.ex/files/{t}.pdf") for i, t in
+            enumerate(["alpha1", "bravo2", "charl3", "delta4", "echo55"], 1)]
+    guess = _ks(9, "https://h.ex/island10/puzzle/puzzles", guess=True)
+    k = derive_keys("https://h.ex/", frozenset({"h.ex"}), pdfs + [guess], {})
+    assert 9 not in k.puzzles
+    assert k.puzzles == {1: ["alpha1"], 2: ["bravo2"], 3: ["charl3"], 4: ["delta4"], 5: ["echo55"]}
+
+
+def test_guessed_token_still_blocks_a_hand_set_key():
+    ps = [_ks(1, "https://h.ex/rmplv"), _ks(2, "https://h.ex/qwert"), _ks(3, "https://h.ex/zxcvb"),
+          _ks(4, "https://h.ex/puzzle/rmplv", guess=True)]
+    k = derive_keys("https://h.ex/", frozenset({"h.ex"}), ps, {})
+    assert 1 not in k.puzzles
+    assert k.puzzles[2] == ["qwert"]
+
+
+def test_lone_hand_set_among_guesses_is_below_threshold():
+    ps = [_ks(1, BOAT + "RMPLV")] + [
+        _ks(i, f"https://puzzleboat.com/puzzle/name{i}", guess=True) for i in (2, 3, 4)]
+    k = derive_keys("https://puzzleboat.com/", frozenset({"puzzleboat.com"}), ps, {})
+    assert k == PageKeys({}, {})
+
+
+def test_guessed_group_members_do_not_count():
+    ps = _oot()
+    ps[1] = _ks(2, "https://oot.ex/oot/younglink/water", (10,), guess=True)
+    ps[2] = _ks(3, "https://oot.ex/oot/younglink/meta", (10,), guess=True)
+    ps[0] = _ks(1, "https://oot.ex/oot/younglink/forest", (10,))
+    k = derive_keys("https://oot.ex/", OOT_SITES, ps, {10: 1, 11: 6})
+    assert 10 not in k.groups
+    assert k.groups == {11: ["adultlink"]}
 
 
 def test_hand_set_urls_skips_guesses():
