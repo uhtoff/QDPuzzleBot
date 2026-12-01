@@ -95,3 +95,31 @@ export function huntSiteRows(table, origins) {
   }
   return [...bySite.keys()].sort().map((site) => ({ site, hunts: bySite.get(site), granted: isSiteGranted(site, origins) }));
 }
+
+// The key table after a /api/page-keys answer. Pure: `res` is the api helper's result. An older
+// dashboard (404/405) has no table, so it is an empty one; auth and other failures keep `previous`.
+export function keyTableUpdate(res, previous) {
+  if (Array.isArray(res?.hunts)) return { hunts: res.hunts };
+  if (res?.status === 404 || res?.status === 405) return { hunts: [] };
+  return previous;
+}
+
+// Debounced refresh: a burst of board changes to hunts we hold collapses into one refresh()
+// `delayMs` after the last one.
+export function createKeyRefresher({ delayMs = 5000, has, refresh }) {
+  let timer = null;
+  return {
+    changed(uid) {
+      if (!has(uid)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        refresh();
+      }, delayMs);
+    },
+    cancel() {
+      clearTimeout(timer);
+      timer = null;
+    },
+  };
+}

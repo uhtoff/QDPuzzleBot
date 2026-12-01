@@ -23,6 +23,7 @@ import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/board
 import { createPanelHost } from "./lib/panelHost.js";
 import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet, linkRequestFits } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
+import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher } from "./lib/pageKeys.js";
 
 const PANEL_PATH = "src/panel.html";
 // Chrome side panel or Firefox sidebar (Firefox cannot open it from the handlers below).
@@ -74,6 +75,10 @@ const HUNT_RETRY_MS = 60000;
 const UNDO_MS = 8000;
 let undo = null; // {prev, caches, count, timer} after Mark all read
 
+// The page-key table of the current dashboard (GET /api/page-keys), kept in session storage as
+// `pageKeyTable`. `origin` says which dashboard it came from.
+let keyTable = { origin: null, hunts: [] };
+
 // MV3: the worker is killed when idle; rehydrate the registry before any event.
 const ready = (async () => {
   try {
@@ -81,11 +86,14 @@ const ready = (async () => {
     registry = createRegistry(registryEntries);
     const { pageTabEntries } = await chrome.storage.session.get({ pageTabEntries: [] });
     pageTabs = createPageTabs(pageTabEntries);
+    const { pageKeyTable } = await chrome.storage.session.get({ pageKeyTable: null });
+    if (pageKeyTable && Array.isArray(pageKeyTable.hunts) && pageKeyTable.origin === (await getOrigin())) keyTable = pageKeyTable;
   } catch {
     /* start empty */
   }
   await loadMarkers();
   updateBadge();
+  loadKeyTable(); // not awaited: a network call must not stall every handler waiting on `ready`
   // Not awaited: the scan does network lookups and must not stall every handler waiting on `ready`.
   scanOpenTabs();
 })();
@@ -1318,9 +1326,31 @@ function setSocket(up) {
     socketUp = up;
     broadcast({ type: "socket", connected: up });
     // (Re)connected: anything said while the link was down is missing from the lists.
-    if (up) ready.then(refetchWanted);
+    if (up) {
+      ready.then(refetchWanted);
+      ready.then(loadKeyTable);
+    }
   }
 }
+
+// Fetch the key table when the dashboard origin is granted. True only when this call stored a
+// table derived from a response (a hunts array, or a 404/405 from an older dashboard).
+async function loadKeyTable() {
+  const origin = await getOrigin();
+  const granted = await chrome.permissions.contains({ origins: [origin + "/*"] }).catch(() => false);
+  if (!granted) return false;
+  const res = await apiGet(PAGE_KEYS_PATH);
+  if ((await getOrigin()) !== origin) return false; // switched while we awaited: the new origin loads its own
+  const next = keyTableUpdate(res, null);
+  if (!next) return false;
+  keyTable = { origin, hunts: next.hunts };
+  chrome.storage.session.set({ pageKeyTable: keyTable }).catch(() => {});
+  return true;
+}
+const keyRefresher = createKeyRefresher({
+  has: (uid) => keyTable.hunts.some((h) => h.uid === uid),
+  refresh: () => loadKeyTable(),
+});
 
 // Single in-flight guard: connect() awaits before assigning `ws`, so concurrent callers
 // (startup, permissions.onAdded, origin change, reconnect timer) must share one attempt.
@@ -1388,7 +1418,10 @@ async function doConnect() {
     if (ev && ["message", "message_edit", "message_delete"].includes(ev.type)) {
       broadcast({ type: "event", event: ev });
       if (ev.type === "message") handleMessage(ev);
-    } else if (ev && ev.type === "board" && ev.uid) boardChanged(ev.uid);
+    } else if (ev && ev.type === "board" && ev.uid) {
+      keyRefresher.changed(ev.uid);
+      boardChanged(ev.uid);
+    }
   };
   ws.onclose = () => {
     setSocket(false);
@@ -1435,6 +1468,8 @@ chrome.permissions.onAdded.addListener(() => {
 // Drop everything learned from the old origin and tell open panels to drop their
 // history and composer.
 async function resetDashboardState() {
+  keyTable = { origin: null, hunts: [] }; // before anything awaits: nothing may read the old origin's table
+  keyRefresher.cancel();
   await ready; // else the pending session hydration overwrites the reset state with the old origin's
   detachSocket();
   setSocket(false);
@@ -1460,6 +1495,7 @@ async function resetDashboardState() {
   undo = null;
   await loadMarkers();
   persist();
+  chrome.storage.session.set({ pageKeyTable: keyTable }).catch(() => {});
   updateBadge();
   broadcast({ type: "reset" });
 }
@@ -1471,6 +1507,7 @@ async function switchOrigin() {
   if (connecting) restartConnect = true; // in-flight attempt abandons itself (origin re-check) then restarts
   else connect();
   scanOpenTabs();
+  loadKeyTable();
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {

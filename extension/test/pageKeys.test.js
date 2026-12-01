@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
+import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
 
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
 
@@ -129,5 +129,55 @@ describe("huntSiteRows", () => {
       { site: "puzzleboat.com", hunts: ["A — X", "B"], granted: false },
       { site: "zed.ex", hunts: ["A — X"], granted: true },
     ]);
+  });
+});
+
+describe("keyTableUpdate", () => {
+  const prev = { origin: "o", hunts: [{ uid: "old" }] };
+  it("takes a hunts array", () => {
+    const x = { uid: "h1" };
+    expect(keyTableUpdate({ hunts: [x] }, prev)).toEqual({ hunts: [x] });
+  });
+  it("an older dashboard (404/405) is an empty table", () => {
+    expect(keyTableUpdate({ error: "not_found", status: 404 }, prev)).toEqual({ hunts: [] });
+    expect(keyTableUpdate({ status: 405 }, prev)).toEqual({ hunts: [] });
+  });
+  it("keeps the previous table on auth, other errors and a malformed body", () => {
+    expect(keyTableUpdate({ authRequired: true }, prev)).toBe(prev);
+    expect(keyTableUpdate({ status: 500, error: "x" }, prev)).toBe(prev);
+    expect(keyTableUpdate({}, prev)).toBe(prev);
+    expect(keyTableUpdate({ hunts: "no" }, prev)).toBe(prev);
+  });
+});
+
+describe("createKeyRefresher", () => {
+  afterEach(() => vi.useRealTimers());
+  it("collapses a burst of changes into one refresh after the last", () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn();
+    const r = createKeyRefresher({ has: (u) => u === "h1", refresh });
+    r.changed("h1");
+    vi.advanceTimersByTime(4000);
+    r.changed("h1");
+    vi.advanceTimersByTime(4000);
+    expect(refresh).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1500);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+  it("ignores a hunt it does not hold", () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn();
+    createKeyRefresher({ has: () => false, refresh }).changed("zz");
+    vi.advanceTimersByTime(20000);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+  it("cancel drops a pending refresh", () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn();
+    const r = createKeyRefresher({ has: () => true, refresh });
+    r.changed("h1");
+    r.cancel();
+    vi.advanceTimersByTime(20000);
+    expect(refresh).not.toHaveBeenCalled();
   });
 });

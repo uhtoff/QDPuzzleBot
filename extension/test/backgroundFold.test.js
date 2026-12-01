@@ -37,6 +37,17 @@ function store(initial = {}) {
   };
 }
 
+// tabs.query url filter: "https://*.<site>/*" matches the site and any subdomain of it; any other
+// pattern keeps the prefix rule.
+function urlMatches(pattern, url) {
+  const p = String(pattern);
+  const m = /^(\w+):\/\/\*\.([^/]+)\/\*$/.exec(p);
+  if (!m) return url.startsWith(p.replace(/\*$/, ""));
+  let u;
+  try { u = new URL(url); } catch { return false; }
+  return u.protocol === m[1] + ":" && (u.hostname === m[2] || u.hostname.endsWith("." + m[2]));
+}
+
 function fakeChrome() {
   const tabs = new Map();
   const log = [];
@@ -60,7 +71,7 @@ function fakeChrome() {
     query: async (q = {}) =>
       [...tabs.values()]
         .filter((t) => (q.windowId === undefined || t.windowId === q.windowId) && (q.active === undefined || t.active === q.active))
-        .filter((t) => !q.url || (t.url ?? "").startsWith(String(q.url).replace(/\*$/, "")))
+        .filter((t) => !q.url || urlMatches(q.url, t.url ?? ""))
         .map(copy),
     update: async (id, props) => {
       const t = tabs.get(id);
@@ -70,6 +81,21 @@ function fakeChrome() {
       if (props.url) {
         t.url = props.url;
         ev.onUpdated.fire(id, { status: "loading", url: props.url }, copy(t));
+      }
+      return copy(t);
+    },
+    create: async (props = {}) => {
+      const id = nextId++;
+      const t = { id, windowId: props.windowId ?? 1, index: tabs.size, url: props.url ?? "", active: false, groupId: -1 };
+      tabs.set(id, t);
+      log.push(["create", id, props]);
+      if (props.active) activate(id);
+      ev.onCreated.fire(copy(t));
+      if (t.url) {
+        t.status = "loading";
+        ev.onUpdated.fire(id, { status: "loading", url: t.url }, copy(t));
+        t.status = "complete";
+        ev.onUpdated.fire(id, { status: "complete" }, copy(t));
       }
       return copy(t);
     },
@@ -130,15 +156,80 @@ function fakeChrome() {
     ev.onUpdated.fire(id, { status: "loading", url }, copy(t));
     ev.onUpdated.fire(id, { status: "complete" }, copy(t));
   };
-  return { chrome, tabs, log, existing, clickLink, navigate };
+  // Install a working chrome.permissions holding `origins`. Call before start(); tests that do
+  // not keep the auto() stub (every contains() is falsy).
+  const permit = (origins) => {
+    const current = [...origins];
+    const onAdded = event();
+    const onRemoved = event();
+    chrome.permissions = {
+      onAdded,
+      onRemoved,
+      getAll: async () => ({ origins: [...current], permissions: [] }),
+      contains: async (q = {}) => (q.origins ?? []).every((o) => current.includes(o)) && !(q.permissions ?? []).length,
+      request: async (q = {}) => {
+        const added = (q.origins ?? []).filter((o) => !current.includes(o));
+        current.push(...added);
+        if (added.length) onAdded.fire({ origins: added, permissions: [] });
+        return true;
+      },
+      remove: async (q = {}) => {
+        const gone = (q.origins ?? []).filter((o) => current.includes(o));
+        for (const o of gone) current.splice(current.indexOf(o), 1);
+        if (gone.length) onRemoved.fire({ origins: gone, permissions: [] });
+        return gone.length > 0;
+      },
+    };
+  };
+  return { chrome, tabs, log, existing, clickLink, navigate, permit };
 }
 
 // The dashboard's by-sheet answers: the hunt's own spreadsheet is a `hunt_sheet` (the hunt's
 // general chat, no id or sheet_mode) on any gid; FILES_SS is a files-mode puzzle.
+// The key table /api/page-keys serves (unset: an older dashboard, 404), and how often it was asked.
+let keyTableBody = null;
+let keyFetches = 0;
+const solvedIds = new Set();
+const BY_SHEET = { P1SS: 1, P2SS: 2, P3SS: 3 };
+const TABLE = {
+  hunts: [
+    {
+      uid: "h1",
+      name: "Hunt One",
+      team: null,
+      sites: ["puzzleboat.com"],
+      puzzles: [
+        { id: 1, name: "P1", keys: ["rmplv"], sheet_url: sheet("P1SS", 0), solved: false },
+        { id: 2, name: "P2", keys: ["qwert"], sheet_url: sheet("P2SS", 0), solved: false },
+        { id: 3, name: "P3", keys: [], sheet_url: sheet("P3SS", 0), solved: false },
+      ],
+      groups: [{ id: 10, name: "G10", target_puzzle_id: 3, keys: ["younglink"] }],
+    },
+  ],
+};
+
+// A fake panel port: connects, asks for its window's state, and returns every message posted to it.
+function connectPanel(windowId = 1) {
+  const sent = [];
+  const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage: (m) => sent.push(m) };
+  fake.chrome.runtime.onConnect.fire(port);
+  port.onMessage.fire({ type: "get", windowId });
+  return sent;
+}
+const lastPuzzle = (sent) => [...sent].reverse().find((m) => m.type === "puzzle");
+
 function fakeFetch() {
   return vi.fn(async (url) => {
     const u = new URL(url);
     const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+    if (u.pathname === "/api/page-keys") {
+      keyFetches++;
+      return keyTableBody ? json(200, keyTableBody) : json(404, { error: "not_found" });
+    }
+    if (u.pathname === "/api/puzzles/by-sheet" && BY_SHEET[u.searchParams.get("spreadsheet")]) {
+      const id = BY_SHEET[u.searchParams.get("spreadsheet")];
+      return json(200, { puzzle: { id, name: "P" + id, solved: solvedIds.has(id), channel_id: String(20 + id), hunt_uid: "h1" }, bridge_enabled: true });
+    }
     if (u.pathname === "/api/puzzles/by-sheet") {
       const ss = u.searchParams.get("spreadsheet");
       if (ss === HUNT_SS)
@@ -162,6 +253,9 @@ beforeEach(async () => {
   fake = fakeChrome();
   vi.stubGlobal("chrome", fake.chrome);
   vi.stubGlobal("fetch", fakeFetch());
+  keyTableBody = null;
+  keyFetches = 0;
+  solvedIds.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -328,5 +422,36 @@ describe("background: a link request queued before the panel connected", () => {
       fake.tabs.get(tab).url = "https://hunt.example/p/2";
     });
     expect(links).toEqual([]);
+  });
+});
+
+describe("background: page keys", () => {
+  it("fetches the key table at start when the dashboard is granted", async () => {
+    fake.permit([ORIGIN + "/*"]);
+    keyTableBody = TABLE;
+    await start();
+    const t = fake.chrome.storage.session.data.pageKeyTable;
+    expect(t.origin).toBe(ORIGIN);
+    expect(t.hunts[0].uid).toBe("h1");
+  });
+
+  it("does not fetch without access to the dashboard", async () => {
+    keyTableBody = TABLE;
+    await start();
+    expect(keyFetches).toBe(0);
+  });
+
+  it("an older dashboard (404) leaves an empty table and no error", async () => {
+    fake.permit([ORIGIN + "/*"]);
+    await start();
+    expect(keyFetches).toBe(1);
+    expect(fake.chrome.storage.session.data.pageKeyTable.hunts).toEqual([]);
+  });
+
+  it("a restored table from another dashboard is discarded", async () => {
+    fake.permit([ORIGIN + "/*"]);
+    fake.chrome.storage.session.data.pageKeyTable = { origin: "https://old.example", hunts: TABLE.hunts };
+    await start();
+    expect(fake.chrome.storage.session.data.pageKeyTable.hunts).toEqual([]);
   });
 });
