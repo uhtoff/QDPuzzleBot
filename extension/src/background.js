@@ -780,13 +780,23 @@ async function maybeReuse(tabId) {
       // sheet, and the new tab may no longer reuse it.
       stillTarget: async (id, spreadsheetId) => {
         if (registry.get(id)?.spreadsheetId !== spreadsheetId) return false;
-        if (!(await chrome.tabs.get(id).catch(() => null))) return false;
+        const kept = await chrome.tabs.get(id).catch(() => null);
+        if (!kept) return false;
+        // The registry only learns of a navigation via onUpdated; the live tab may already
+        // be elsewhere (or heading there), and closing the duplicate would then lose the page.
+        if (parseSheetUrl(kept.url ?? "")?.spreadsheetId !== spreadsheetId) return false;
+        if (kept.pendingUrl && parseSheetUrl(kept.pendingUrl)?.spreadsheetId !== spreadsheetId) return false;
         const now = await chrome.tabs.get(tabId).catch(() => null);
         if (!now) return false;
         const count = (await chrome.tabs.query({ windowId: now.windowId }).catch(() => [])).length;
         return registry.reuseTarget(tabId, spreadsheetId, count) === id;
       },
-      currentSheet: (id) => chrome.tabs.get(id).then((t) => parseSheetUrl(t.url ?? "")?.spreadsheetId),
+      currentSheet: (id) =>
+        chrome.tabs.get(id).then((t) => {
+          const ss = parseSheetUrl(t.url ?? "")?.spreadsheetId;
+          if (t.pendingUrl && parseSheetUrl(t.pendingUrl)?.spreadsheetId !== ss) return undefined;
+          return ss;
+        }),
       remove: (id) => chrome.tabs.remove(id),
       update: (id, props) => chrome.tabs.update(id, props),
     },

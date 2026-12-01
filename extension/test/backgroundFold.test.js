@@ -240,4 +240,44 @@ describe("background: folding a new tab into an open one (real background.js)", 
     expect(fake.tabs.has(ref)).toBe(true);
     expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
   });
+
+  it("leaves both tabs alone when the kept tab was navigated away mid-fold", async () => {
+    const ref = fake.existing(rewritten(HUNT_SS, 5), { windowId: 2, active: true });
+    fake.existing("https://example.org/", { windowId: 2 });
+    fake.existing("https://example.com/");
+    await start();
+    const origUpdate = fake.chrome.tabs.update;
+    let moved = false;
+    fake.chrome.tabs.update = async (id, props) => {
+      if (id === ref && props.active && !moved) {
+        moved = true; // the browser reports the new page before onUpdated is processed
+        fake.tabs.get(ref).url = "https://elsewhere.example/";
+      }
+      return origUpdate(id, props);
+    };
+    const dup = fake.clickLink(sheet(HUNT_SS, 7), rewritten(HUNT_SS, 7));
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(true);
+    expect(fake.tabs.get(ref).url).toBe("https://elsewhere.example/");
+  });
+
+  it("leaves both tabs alone when the kept tab has a pending navigation away mid-fold", async () => {
+    const ref = fake.existing(rewritten(HUNT_SS, 5), { windowId: 2, active: true });
+    fake.existing("https://example.org/", { windowId: 2 });
+    fake.existing("https://example.com/");
+    await start();
+    const origUpdate = fake.chrome.tabs.update;
+    let moved = false;
+    fake.chrome.tabs.update = async (id, props) => {
+      if (id === ref && props.active && !moved) {
+        moved = true; // the browser reports the new page before onUpdated is processed
+        fake.tabs.get(ref).pendingUrl = "https://elsewhere.example/";
+      }
+      return origUpdate(id, props);
+    };
+    const dup = fake.clickLink(sheet(HUNT_SS, 7), rewritten(HUNT_SS, 7));
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(true);
+    expect(fake.tabs.get(ref).url).toBe(rewritten(HUNT_SS, 5));
+  });
 });
