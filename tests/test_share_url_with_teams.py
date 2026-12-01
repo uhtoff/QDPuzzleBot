@@ -172,10 +172,36 @@ async def test_share_skips_archived_and_non_members():
 
 async def test_share_one_sibling_failure_does_not_stop_others():
     env = Env()
-    env.gsheet.update_puzzle.side_effect = [RuntimeError("sheets down"), None]
+
+    def lookup(hid, name):
+        if hid == 2:
+            raise RuntimeError("lookup failed before the commit")
+        return env.sib.get(hid)
+
+    env.pdb.find_top_level_by_name.side_effect = lookup
     got = await _share(env)
     assert [p.id for _h, p in got] == [30]
     assert env.sib[3].url == REAL
+    assert env.sib[2].url == ""
+
+
+async def test_share_noop_when_source_is_a_mini():
+    env = Env()
+    env.source.parent_puzzle_id = 99
+    got = await _share(env)
+    assert got == []
+    assert env.sib[2].url == "" and env.sib[3].url == ""
+    env.pdb.find_top_level_by_name.assert_not_called()
+
+
+async def test_share_sheets_failure_still_refreshes_and_reports():
+    env = Env()
+    env.gsheet.update_puzzle.side_effect = [RuntimeError("sheets down"), None]
+    got = await _share(env)
+    assert [p.id for _h, p in got] == [20, 30]
+    assert env.sib[2].url == REAL and env.sib[3].url == REAL
+    assert env.notifier.refresh_info.await_count == 2
+    assert env.notifier.board_changed.await_count == 2
 
 
 async def test_share_skips_refresh_without_guild_but_still_writes():
