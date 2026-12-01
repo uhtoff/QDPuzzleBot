@@ -1,12 +1,23 @@
 // Pure helpers for the "This is the page for…" picker.
 
-export function pageMatchPath({ url, title, huntUid, hintUid }) {
-  const q = new URLSearchParams();
-  q.set("url", url ?? "");
-  if (title) q.set("title", title);
-  if (huntUid) q.set("hunt_uid", huntUid);
-  if (hintUid) q.set("hint_uid", hintUid);
-  return "/api/page-match?" + q.toString();
+// The page address goes in a POST body, not the query string, to keep it out of access logs.
+export function pageMatchRequest({ url, title, huntUid, hintUid }) {
+  const body = { url: url ?? "" };
+  if (title) body.title = title;
+  if (huntUid) body.hunt_uid = huntUid;
+  if (hintUid) body.hint_uid = hintUid;
+  return { path: "/api/page-match", body };
+}
+
+// "Name — Team" when the hunt carries a team; null/empty team is absent.
+export function huntLabel({ name, team }) {
+  return typeof team === "string" && team ? `${name} \u2014 ${team}` : name;
+}
+
+// A 409 url_changed from the link route: someone changed the stored url since the list was loaded.
+export function linkConflict(res) {
+  if (res?.status === 409 && res.error === "url_changed") return { currentUrl: res.current_url ?? "" };
+  return null;
 }
 
 const fold = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -42,6 +53,7 @@ export function needsConfirmFor(puzzle, newUrl) {
 
 // A dashboard without the page-match route answers 404 with no "not_found" body.
 export function pickerLoadNotice(res, huntUid) {
+  if (!huntUid && res?.status === 405) return "This dashboard doesn't support linking pages yet.";
   if (!huntUid && res?.status === 404 && res.error !== "not_found") return "This dashboard doesn't support linking pages yet.";
   return null;
 }

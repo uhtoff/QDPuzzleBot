@@ -1,13 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { dropRequestOnActivate, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchPath, pickerView, pickerLoadNotice } from "../src/lib/linkPicker.js";
+import { dropRequestOnActivate, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice } from "../src/lib/linkPicker.js";
 
-describe("pageMatchPath", () => {
+describe("pageMatchRequest", () => {
   it("pathEncodesAndOmitsEmpty", () => {
-    const p = pageMatchPath({ url: "https://x.org/a?b=1&c=2", title: "A & B", huntUid: "", hintUid: null });
-    expect(p).toBe("/api/page-match?url=https%3A%2F%2Fx.org%2Fa%3Fb%3D1%26c%3D2&title=A+%26+B");
-    expect(pageMatchPath({ url: "https://x.org", title: "", huntUid: "h1", hintUid: "h2" })).toBe(
-      "/api/page-match?url=https%3A%2F%2Fx.org&hunt_uid=h1&hint_uid=h2",
-    );
+    const r = pageMatchRequest({ url: "https://x.org/a?b=1&c=2", title: "A & B", huntUid: "", hintUid: null });
+    expect(r).toEqual({ path: "/api/page-match", body: { url: "https://x.org/a?b=1&c=2", title: "A & B" } });
+    expect(pageMatchRequest({ url: "https://x.org", title: "", huntUid: "h1", hintUid: "h2" })).toEqual({
+      path: "/api/page-match",
+      body: { url: "https://x.org", hunt_uid: "h1", hint_uid: "h2" },
+    });
+    expect(Object.keys(pageMatchRequest({ url: "https://x.org" }).body)).toEqual(["url"]);
+  });
+});
+
+describe("huntLabel", () => {
+  it("appendsTeamOnlyWhenPresent", () => {
+    expect(huntLabel({ name: "Hunt", team: "Alpha" })).toBe("Hunt \u2014 Alpha");
+    expect(huntLabel({ name: "Hunt", team: null })).toBe("Hunt");
+    expect(huntLabel({ name: "Hunt", team: "" })).toBe("Hunt");
+  });
+});
+
+describe("linkConflict", () => {
+  it("onlyForUrlChanged409", () => {
+    expect(linkConflict({ status: 409, error: "url_changed", current_url: "https://x/" })).toEqual({ currentUrl: "https://x/" });
+    expect(linkConflict({ status: 409, error: "other", current_url: "https://x/" })).toBeNull();
+    expect(linkConflict({ status: 404, error: "url_changed" })).toBeNull();
+    expect(linkConflict(null)).toBeNull();
   });
 });
 
@@ -57,6 +76,9 @@ describe("request lifetime and confirm skip", () => {
 describe("pickerLoadNotice", () => {
   it("noRouteIsUnsupported", () => {
     expect(pickerLoadNotice({ error: "404", status: 404 }, null)).toBe("This dashboard doesn't support linking pages yet.");
+  });
+  it("postRouteMissingIs405", () => {
+    expect(pickerLoadNotice({ error: "405", status: 405 }, null)).toBe("This dashboard doesn't support linking pages yet.");
   });
   it("explicitHuntNotFoundKeepsOldPath", () => {
     expect(pickerLoadNotice({ error: "404", status: 404 }, "h1")).toBeNull();

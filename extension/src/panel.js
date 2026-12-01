@@ -6,7 +6,7 @@ import { attachmentView } from "./lib/attachments.js";
 import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
-import { dropRequestOnActivate, filterPuzzles, needsConfirmFor, pageMatchPath, pickerView, pickerLoadNotice } from "./lib/linkPicker.js";
+import { dropRequestOnActivate, filterPuzzles, needsConfirmFor, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 
 const KIND_COMMAND = 3;
@@ -468,9 +468,11 @@ const relinkBar = document.getElementById("relink");
 let linkReq = null; // the request being worked on
 let pickerSeq = 0;
 let busy = false; // a write is in flight
+let pickerOrigin = null; // the dashboard the picker's list came from
 
 function dropLink() {
   linkReq = null;
+  pickerOrigin = null;
   relinkBar.hidden = true;
   closePicker();
 }
@@ -504,7 +506,9 @@ async function loadPicker(huntUid) {
   pickerBox.hidden = false;
   document.body.classList.add("picking");
   pickerMessage("Loading\u2026");
-  const res = await apiGet(pageMatchPath({ url: req.linkUrl ?? req.url, title: req.title, huntUid, hintUid: req.hintUid }));
+  pickerOrigin = await getOrigin();
+  const r = pageMatchRequest({ url: req.linkUrl ?? req.url, title: req.title, huntUid, hintUid: req.hintUid });
+  const res = await apiSend(r.path, "POST", r.body);
   if (seq !== pickerSeq) return;
   if (res.authRequired) return pickerMessage("Log in to the dashboard", await getOrigin());
   const unsupported = pickerLoadNotice(res, huntUid);
@@ -526,7 +530,7 @@ function renderChooser(candidates) {
   for (const h of candidates) {
     const li = el("li");
     const row = button("p-row", null, () => loadPicker(h.uid));
-    row.append(el("span", "p-name", h.name));
+    row.append(el("span", "p-name", huntLabel(h)));
     li.append(row);
     ul.append(li);
   }
@@ -535,7 +539,7 @@ function renderChooser(candidates) {
 
 function renderPuzzleList(view) {
   const title = el("span", "p-title", "This is the page for\u2026");
-  const hunt = el("span", "p-hunt", view.hunt.name + " ");
+  const hunt = el("span", "p-hunt", huntLabel(view.hunt) + " ");
   hunt.append(button("p-link", "Change", () => renderChooser(view.candidates)));
   title.append(hunt);
   const filter = el("input", "p-filter");
@@ -594,16 +598,42 @@ function askReplace(p) {
   pickerBox.append(row);
 }
 
-async function doLink(p) {
+// Someone changed the puzzle's link after the list loaded: confirm before replacing theirs.
+function askConflict(p, currentUrl) {
+  const req = linkReq;
+  const seq = pickerSeq;
+  const row = el("div", "p-confirm");
+  row.append(
+    el("div", "p-msg", `Someone changed this puzzle's link to ${currentUrl}. Replace it?`),
+    button("primary", "Replace", () => {
+      if (seq === pickerSeq && !busy && linkReq === req) doLink(p, currentUrl);
+    }),
+    button(null, "Cancel", () => {
+      if (seq !== pickerSeq || busy) return;
+      row.remove();
+      pickerBox.querySelectorAll(".p-row").forEach((b) => (b.disabled = false));
+      pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = false));
+    }),
+  );
+  pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = true));
+  pickerBox.append(row);
+}
+
+async function doLink(p, expectedUrl = p.url ?? "") {
   const req = linkReq;
   if (busy || !req) return;
+  // The list came from another dashboard than the one the write would reach: start over.
+  if ((await getOrigin()) !== pickerOrigin) return dropLink();
+  if (busy || linkReq !== req) return;
   const url = req.linkUrl ?? req.url;
   busy = true;
   const seq = pickerSeq;
   pickerBox.querySelectorAll(".p-row").forEach((b) => (b.disabled = true));
-  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", { url });
+  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", { url, expected_url: expectedUrl });
   const current = seq === pickerSeq; // false once the view moved on
   if (current) busy = false;
+  const conflict = linkConflict(res);
+  if (conflict) return current ? askConflict(p, conflict.currentUrl) : undefined;
   if (res.authRequired) return current ? pickerMessage("Log in to the dashboard", await getOrigin()) : undefined;
   if (res.error) return current ? pickerMessage("Could not link the page (" + res.error + ")") : undefined;
   if (current) closePicker();
@@ -641,6 +671,7 @@ function connectPort() {
     } else if (msg.type === "reset") {
       // Dashboard origin changed or was revoked: drop history and composer, then ask afresh.
       peeking = null;
+      dropLink();
       onUnread({ huntUid: null, rows: [], undo: 0, peek: null });
       setState({ state: "loading" });
       askState();

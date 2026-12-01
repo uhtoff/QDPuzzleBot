@@ -57,7 +57,7 @@ async function request(path, method, body, retried = false) {
   const outcome = classifyResponse({ method, status: res.status, error: json && json.error, retried });
   if (outcome === "auth") return { authRequired: true };
   if (outcome === "retry") return request(path, method, body, true);
-  if (!res.ok) return { error: (json && json.error) || String(res.status), status: res.status };
+  if (!res.ok) return { error: (json && json.error) || String(res.status), status: res.status, current_url: json && json.current_url };
   return json ?? {};
 }
 
