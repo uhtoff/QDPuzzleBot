@@ -804,3 +804,134 @@ describe("background: asking for a hunt site", () => {
     expect(lastPuzzle(sent).pageMatch).toBeNull();
   });
 });
+
+describe("background: Close solved on granted sites", () => {
+  const PB = (id) => `https://puzzleboat.com/index.php?f=showPuzzle&id=${id}`;
+  const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];
+  const DASHBOARD = { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } };
+  // TABLE with exactly `ids` solved.
+  const solvedTable = (...ids) => ({ hunts: TABLE.hunts.map((h) => ({ ...h, puzzles: h.puzzles.map((p) => ({ ...p, solved: ids.includes(p.id) })) })) });
+  const closeSolvedClick = async () => {
+    fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, DASHBOARD);
+    await settle();
+  };
+  const openPageFor = async (ss, url) => {
+    fake.chrome.runtime.onMessage.fire({ action: "openPage", payload: { sheetUrl: sheet(ss, 0), puzzleUrl: url } }, DASHBOARD);
+    await settle();
+    return [...fake.tabs.values()].find((t) => t.url === url).id;
+  };
+  const open = async (url) => (await fake.chrome.tabs.create({ url, active: false })).id;
+
+  it("closes a hand-opened page of a solved puzzle", async () => {
+    fake.permit(SITES);
+    keyTableBody = TABLE;
+    const other = fake.existing("https://example.com/");
+    await start();
+    const tab = await open(PB("RMPLV"));
+    await settle();
+    keyTableBody = solvedTable(1);
+    await closeSolvedClick();
+    expect(fake.tabs.has(tab)).toBe(false);
+    expect(fake.tabs.has(other)).toBe(true);
+  });
+
+  it("keeps group, ambiguous and unmatched pages", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(1, 3);
+    fake.existing("https://example.com/");
+    await start();
+    const group = await open("https://puzzleboat.com/oot/younglink/hint");
+    const both = await open("https://puzzleboat.com/rmplv/qwert");
+    const none = await open(PB("ZZZZZ"));
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(group)).toBe(true);
+    expect(fake.tabs.has(both)).toBe(true);
+    expect(fake.tabs.has(none)).toBe(true);
+    expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
+  });
+
+  it("refetches first: a stale table never decides (newly solved closes)", async () => {
+    fake.permit(SITES);
+    keyTableBody = TABLE;
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await open(PB("RMPLV"));
+    await settle();
+    keyTableBody = solvedTable(1); // no board event: the cached table still says unsolved
+    const before = keyFetches;
+    await closeSolvedClick();
+    expect(keyFetches).toBe(before + 1);
+    expect(fake.tabs.has(tab)).toBe(false);
+  });
+
+  it("refetches first: a stale table never decides (no longer solved stays)", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(2);
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await open(PB("QWERT"));
+    await settle();
+    keyTableBody = TABLE;
+    const before = keyFetches;
+    await closeSolvedClick();
+    expect(keyFetches).toBe(before + 1);
+    expect(fake.tabs.has(tab)).toBe(true);
+  });
+
+  it("a remembered tab that moved to another puzzle's page stays open", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(1);
+    solvedIds.add(1);
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await openPageFor("P1SS", PB("RMPLV"));
+    fake.navigate(tab, PB("QWERT"));
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(tab)).toBe(true);
+  });
+
+  it("a remembered tab still on its opened URL closes", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(1);
+    solvedIds.add(1);
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await openPageFor("P1SS", PB("RMPLV"));
+    await closeSolvedClick();
+    expect(fake.tabs.has(tab)).toBe(false);
+  });
+
+  it("an ungranted site keeps today's rule", async () => {
+    fake.permit([ORIGIN + "/*"]);
+    keyTableBody = TABLE;
+    solvedIds.add(1);
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await openPageFor("P1SS", PB("RMPLV"));
+    fake.navigate(tab, PB("QWERT"));
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(tab)).toBe(false);
+  });
+
+  it("a failed refetch closes no hand-opened page, and a remembered one only on its opened URL", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(1, 2);
+    solvedIds.add(1);
+    solvedIds.add(2);
+    fake.existing("https://example.com/");
+    await start();
+    const hand = await open(PB("QWERT"));
+    const stayed = await openPageFor("P1SS", PB("RMPLV"));
+    const moved = await openPageFor("P2SS", "https://puzzleboat.com/p2/start");
+    fake.navigate(moved, PB("RMPLV"));
+    await settle();
+    keyStatus = 500;
+    await closeSolvedClick();
+    expect(fake.tabs.has(hand)).toBe(true);
+    expect(fake.tabs.has(moved)).toBe(true);
+    expect(fake.tabs.has(stayed)).toBe(false);
+  });
+});

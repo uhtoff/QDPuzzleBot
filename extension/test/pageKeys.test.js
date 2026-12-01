@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
+import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
 
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
 
@@ -254,5 +254,25 @@ describe("pressContext", () => {
   });
   it("on a dismissed ungranted site carries neither", () => {
     expect(pressContext(table, url, [], new Set(["puzzleboat.com"]))).toEqual({ granted: false, matched: null, grantSite: null });
+  });
+});
+
+describe("judgeTab", () => {
+  const SITE = ["https://*.puzzleboat.com/*"];
+  const t = (url) => ({ id: 5, url });
+  it("is null on a site that is not granted", () => {
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: [], override: null })).toBeNull();
+  });
+  it("names the key-matched puzzle", () => {
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: null })).toEqual({ puzzleId: 1 });
+  });
+  it("names no puzzle for a group, ambiguous or unmatched page", () => {
+    const oot = ["https://*.oot.ex/*"];
+    expect(judgeTab(t("https://oot.ex/oot/younglink/hint.pdf"), { table, origins: oot, override: null })).toEqual({ puzzleId: null });
+    expect(judgeTab(t("https://puzzleboat.com/rmplv/qwert"), { table, origins: SITE, override: null })).toEqual({ puzzleId: null });
+    expect(judgeTab(t("https://puzzleboat.com/zzzzz"), { table, origins: SITE })).toEqual({ puzzleId: null });
+  });
+  it("an override wins over the key", () => {
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", puzzleId: 2 } })).toEqual({ puzzleId: 2 });
   });
 });

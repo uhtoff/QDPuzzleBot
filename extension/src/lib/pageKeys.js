@@ -165,3 +165,12 @@ export function pressContext(table, url, origins, dismissed) {
     grantSite: grantOfferFor(table, url, origins, dismissed),
   };
 }
+
+// What a tab's page is for Close solved: null off a granted hunt site (1.4.1's rule applies),
+// else the puzzle it shows, by the tab's override for this page, then its key match. A group,
+// ambiguous or unmatched page names no puzzle.
+export function judgeTab(tab, { table, origins, override }) {
+  if (grantedHuntSite(table, tab.url, origins) === null) return null;
+  const m = matchPage(table, tab.url);
+  return { puzzleId: override?.puzzleId ?? (m.kind === "puzzle" ? m.puzzle.id : null) };
+}

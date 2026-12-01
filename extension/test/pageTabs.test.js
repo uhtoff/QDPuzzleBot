@@ -12,7 +12,7 @@ describe("pageTabs", () => {
   it("get returns the remembered sheet, or null", () => {
     const p = createPageTabs();
     p.add(7, { spreadsheetId: "A", gid: 3 });
-    expect(p.get(7)).toEqual({ spreadsheetId: "A", gid: 3 });
+    expect(p.get(7)).toEqual({ spreadsheetId: "A", gid: 3, url: null });
     expect(p.get(8)).toBeNull();
   });
 
@@ -41,5 +41,17 @@ describe("pageTabs", () => {
     expect(p.sheets()).toHaveLength(3);
     expect(pageTabsFor(p.entries(), "A", 3)).toEqual([1, 2]);
     expect(pageTabsFor(p.entries(), "B", null)).toEqual([4]);
+  });
+
+  it("keeps the URL the page was opened with through entries, and null for a 1.4.x entry", () => {
+    const p = createPageTabs();
+    p.add(7, { spreadsheetId: "A", gid: 3 }, "https://h.ex/p");
+    p.add(8, { spreadsheetId: "B", gid: null });
+    const rebuilt = createPageTabs(p.entries());
+    expect(rebuilt.get(7)).toEqual({ spreadsheetId: "A", gid: 3, url: "https://h.ex/p" });
+    expect(rebuilt.get(8)).toEqual({ spreadsheetId: "B", gid: null, url: null });
+    const old = createPageTabs([[9, { spreadsheetId: "C", gid: "0" }]]);
+    expect(old.get(9)).toEqual({ spreadsheetId: "C", gid: "0", url: null });
+    expect(old.entries()).toEqual([[9, { spreadsheetId: "C", gid: "0", url: null }]]);
   });
 });

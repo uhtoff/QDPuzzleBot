@@ -23,7 +23,7 @@ import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/board
 import { createPanelHost } from "./lib/panelHost.js";
 import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet, linkRequestFits } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
-import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, matchPage, matchedForLog, normalisePageUrl, pressContext, resolvePage } from "./lib/pageKeys.js";
+import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, isSiteGranted, judgeTab, matchPage, matchedForLog, normalisePageUrl, pressContext, resolvePage, siteOrigin } from "./lib/pageKeys.js";
 import { createPageOverrides } from "./lib/pageOverrides.js";
 
 const PANEL_PATH = "src/panel.html";
@@ -1133,7 +1133,7 @@ const queueOpen = (open) => {
 };
 
 // Open (or reuse) each URL as a background tab in the sender's window.
-// `onPageTab(tabId)` is told about each non-sheet (puzzle page) tab created.
+// `onPageTab(tabId, url)` is told about each non-sheet (puzzle page) tab created.
 async function openTabs(urls, windowId, onPageTab) {
   const open = await chrome.tabs.query({ url: "https://docs.google.com/spreadsheets/*" }).catch(() => []);
   const tabIds = [];
@@ -1145,7 +1145,7 @@ async function openTabs(urls, windowId, onPageTab) {
       const created = await chrome.tabs.create({ url, windowId, active: false }).catch(() => null);
       if (created) {
         tabIds.push(created.id);
-        onPageTab?.(created.id);
+        onPageTab?.(created.id, url);
       }
       continue;
     }
@@ -1232,8 +1232,8 @@ async function openPuzzle(name, urls, senderTab) {
     return;
   }
   // Remember the page against its sheet so its chat shows and Close solved can close it.
-  const tabIds = await openTabs(urls, windowId, (id) => {
-    if (want) pageTabs.add(id, want);
+  const tabIds = await openTabs(urls, windowId, (id, url) => {
+    if (want) pageTabs.add(id, want, url);
     persist();
   });
   await groupTabs(name, tabIds, windowId, false);
@@ -1248,7 +1248,7 @@ async function openPage(sheetUrl, puzzleUrl, senderTab) {
     .create({ url: puzzleUrl, windowId: senderTab.windowId, index: senderTab.index + 1, openerTabId: senderTab.id, active: true })
     .catch(() => null);
   if (!created || !sheet) return;
-  pageTabs.add(created.id, sheet);
+  pageTabs.add(created.id, sheet, puzzleUrl);
   persist();
   refreshTab(created).catch(() => {});
 }
@@ -1336,12 +1336,12 @@ async function linkedPage(msg) {
       })
       .catch(() => null);
     if (created) {
-      if (sheet) pageTabs.add(created.id, sheet);
+      if (sheet) pageTabs.add(created.id, sheet, msg.openUrl);
       else pageTabs.remove(created.id);
       activeTab = created;
     }
   }
-  if (sheet) pageTabs.add(tabId, sheet);
+  if (sheet) pageTabs.add(tabId, sheet, typeof msg.pageUrl === "string" ? msg.pageUrl : null);
   else pageTabs.remove(tabId);
   persist();
   if (!activeTab) activeTab = await chrome.tabs.get(tabId).catch(() => null);
@@ -1351,8 +1351,32 @@ async function linkedPage(msg) {
 // Re-ask the server about every registered tab (cached solved flags go stale)
 // and close those whose puzzle is now solved, plus any hunt page Open puzzle
 // opened for a solved puzzle (looked up even if its sheet tab is gone).
-// A window is never left empty.
+// On a granted hunt site, after a fresh key table, it also closes pages the extension
+// never opened whose key names a solved puzzle, and keeps a remembered page that has
+// moved on to another puzzle's page. A window is never left empty.
 async function closeSolved() {
+  // Refetch the key table first (one request): a stale table never decides. When the refetch
+  // fails or is superseded, no key decides anything: a remembered page on a granted site closes
+  // only on the URL it was opened with, and no page the extension never opened closes.
+  const fresh = await loadKeyTable();
+  const table = fresh ? keyTable : { hunts: [] };
+  const judgeTable = fresh
+    ? keyTable
+    : { ...keyTable, hunts: keyTable.hunts.map((h) => ({ ...h, groups: [], puzzles: (h.puzzles || []).map((p) => ({ ...p, keys: [] })) })) };
+  const judge = (t) => judgeTab(t, { table: judgeTable, origins: grantedOrigins, override: overrides.get(t.id, t.url ?? "") });
+  const solvedInTable = new Set(table.hunts.flatMap((h) => (h.puzzles || []).filter((p) => p.solved).map((p) => p.id)));
+  const keyed = []; // {kind: "keyed", tabId, puzzleId}: granted-site pages the extension never opened
+  const sites = new Set(table.hunts.flatMap((h) => h.sites || []));
+  const seen = new Set();
+  for (const site of sites) {
+    if (!isSiteGranted(site, grantedOrigins)) continue;
+    for (const t of await chrome.tabs.query({ url: siteOrigin(site) }).catch(() => [])) {
+      if (seen.has(t.id) || pageTabs.get(t.id) || !t.url || parseSheetUrl(t.url)) continue;
+      seen.add(t.id);
+      const puzzleId = judge(t)?.puzzleId ?? null;
+      if (puzzleId !== null && solvedInTable.has(puzzleId)) keyed.push({ kind: "keyed", tabId: t.id, puzzleId });
+    }
+  }
   // Files mode only; page tabs close through the page pass below.
   // A board's drawer entry (`drawer`) is a dashboard tab, never a sheet to close.
   const entries = registry.entries().filter(([, e]) => e.sheet_mode === "files" && !e.page && !e.drawer);
@@ -1378,7 +1402,7 @@ async function closeSolved() {
       if (!res.puzzle.solved) continue;
       const { spreadsheetId, gid } = r.value.sheet;
       for (const tabId of pageTabsFor(pageTabs.entries(), spreadsheetId, gid)) {
-        solved.push({ kind, tabId, spreadsheetId });
+        solved.push({ kind, tabId, spreadsheetId, puzzleId: res.puzzle.id, openedUrl: pageTabs.get(tabId)?.url ?? null });
       }
       continue;
     }
@@ -1389,6 +1413,8 @@ async function closeSolved() {
     registry.set(tabId, { ...current, ...res.puzzle, bridge_enabled: res.bridge_enabled });
     if (res.puzzle.solved) solved.push({ kind, tabId, spreadsheetId: entry.spreadsheetId });
   }
+  // A keyed tab remembered meanwhile (linked while we waited) is judged as a remembered page.
+  for (const k of keyed) if (!pageTabs.get(k.tabId) && !solved.some((s) => s.tabId === k.tabId)) solved.push(k);
   persist();
   const origin = await getOrigin();
   const isBoardUrl = (u) => parseHuntBoardUrl(u, origin) !== null;
@@ -1398,7 +1424,7 @@ async function closeSolved() {
       await Promise.all(
         list.map(async (s) => {
           const tab = await chrome.tabs.get(s.tabId).catch(() => null);
-          return canClose(s, tab, isBoardUrl) ? tab : null;
+          return canClose(s, tab, isBoardUrl, judge) ? tab : null;
         }),
       )
     ).filter(Boolean);
@@ -1412,7 +1438,7 @@ async function closeSolved() {
     // Re-check each tab now, before deciding on a blank tab, so none is left when nothing closes.
     const ready2 = (
       await Promise.all(
-        closing.map(async (id) => (canClose(itemFor(id), await chrome.tabs.get(id).catch(() => null), isBoardUrl) ? id : null)),
+        closing.map(async (id) => (canClose(itemFor(id), await chrome.tabs.get(id).catch(() => null), isBoardUrl, judge) ? id : null)),
       )
     ).filter((id) => id !== null);
     if (ready2.length !== closing.length) continue; // something changed: leave this window for the next run
@@ -1420,7 +1446,7 @@ async function closeSolved() {
     for (const tabId of closing) {
       // Final check immediately before removal: no other await between get and remove.
       const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (canClose(itemFor(tabId), tab, isBoardUrl)) chrome.tabs.remove(tabId).catch(() => {});
+      if (canClose(itemFor(tabId), tab, isBoardUrl, judge)) chrome.tabs.remove(tabId).catch(() => {});
     }
   }
 }

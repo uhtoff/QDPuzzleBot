@@ -71,4 +71,29 @@ describe("canClose", () => {
     expect(canClose(sheet, { id: 5, url: url("B") })).toBe(false);
     expect(canClose(sheet, { id: 5, status: "complete" })).toBe(false);
   });
+
+  it("a remembered page on a granted site closes on its opened URL or its own key, and stays elsewhere", () => {
+    const item = { kind: "page", tabId: 5, spreadsheetId: "A", puzzleId: 1, openedUrl: "https://h.ex/p1/" };
+    const done = { id: 5, status: "complete" };
+    const by = (g) => () => g;
+    expect(canClose(item, { ...done, url: "https://h.ex/p1" }, () => false, by({ puzzleId: null }))).toBe(true);
+    expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 1 }))).toBe(true);
+    expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 2 }))).toBe(false);
+    expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: null }))).toBe(false);
+    expect(canClose({ ...item, openedUrl: null }, { ...done, url: "https://h.ex/p1" }, () => false, by({ puzzleId: null }))).toBe(false);
+  });
+  it("a keyed tab closes only while it still matches its solved puzzle", () => {
+    const item = { kind: "keyed", tabId: 5, puzzleId: 1 };
+    const isBoardUrl = (u) => u.startsWith("https://dash.example/hunts/");
+    const done = { id: 5, status: "complete", url: "https://h.ex/p1" };
+    const by = (g) => () => g;
+    expect(canClose(item, done, isBoardUrl, by({ puzzleId: 1 }))).toBe(true);
+    expect(canClose(item, done, isBoardUrl, by({ puzzleId: 2 }))).toBe(false);
+    expect(canClose(item, done, isBoardUrl, by(null))).toBe(false);
+    expect(canClose(item, { ...done, status: "loading" }, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose(item, { ...done, pendingUrl: "https://h.ex/p2" }, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose(item, { ...done, url: url("A") }, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose(item, { ...done, url: "https://dash.example/hunts/x" }, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose(item, null, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
+  });
 });

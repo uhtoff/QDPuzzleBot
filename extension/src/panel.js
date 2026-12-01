@@ -670,7 +670,7 @@ async function doLink(p, expectedUrl = p.url ?? "") {
   if (res.error) return current ? pickerMessage("Could not link the page (" + res.error + ")") : undefined;
   logFeedback(req, pickerHuntUid, p.id, "make_page");
   if (current) closePicker();
-  post({ type: "linked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null, openUrl: req.linkUrl ?? null });
+  post({ type: "linked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null, openUrl: req.linkUrl ?? null, pageUrl: req.url });
   if (current && !p.sheet_url) showNotice("Linked");
 }
 

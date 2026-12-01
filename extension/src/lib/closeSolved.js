@@ -1,4 +1,5 @@
 import { parseSheetUrl } from "./sheetUrl.js";
+import { normalisePageUrl } from "./pageKeys.js";
 
 // May a lookup result for `spreadsheetId` be written back? Only if the tab is
 // still registered for that same spreadsheet (a closed tab must not be resurrected).
@@ -28,10 +29,24 @@ export function planWindowClose(windowTabs, candidates, windowId) {
 // A sheet tab must still show its spreadsheet. A hunt page the extension opened
 // is closed wherever it has navigated since, but not mid-load. A readable URL that is
 // a sheet or a dashboard board is kept; any other (a hunt page) is closed.
-export function canClose(item, tab, isBoardUrl = () => false) {
+// `judge(tab)` is null off a granted hunt site, else `{puzzleId}` for what the page is now
+// (null: a group, ambiguous or unmatched page). On a granted site a remembered page
+// (`puzzleId`, `openedUrl`) closes only while it is still its opened URL or its own puzzle's
+// page, and a `keyed` tab (a page the extension never opened) only while it still matches.
+export function canClose(item, tab, isBoardUrl = () => false, judge = () => null) {
   if (item.kind === "page") {
     if (!tab || tab.status === "loading" || tab.pendingUrl) return false;
+    const g = tab.url ? judge(tab) : null;
+    if (g) {
+      const onOpened = !!item.openedUrl && normalisePageUrl(tab.url) === normalisePageUrl(item.openedUrl);
+      return onOpened || g.puzzleId === item.puzzleId;
+    }
     return !tab.url || (!parseSheetUrl(tab.url) && !isBoardUrl(tab.url));
+  }
+  if (item.kind === "keyed") {
+    if (!tab || tab.status === "loading" || tab.pendingUrl || !tab.url) return false;
+    if (parseSheetUrl(tab.url) || isBoardUrl(tab.url)) return false;
+    return judge(tab)?.puzzleId === item.puzzleId;
   }
   return shouldCloseTab(tab, item.spreadsheetId);
 }
