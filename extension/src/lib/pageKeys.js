@@ -1,0 +1,97 @@
+// Page-key tokeniser and matcher. Pure: no chrome.* and no network. The tokeniser is pinned to the server's
+// bot/core/page_match.py url_tokens by test/fixtures/url-token-vectors.json.
+import { huntLabel } from "./linkPicker.js";
+
+export const PAGE_KEYS_PATH = "/api/page-keys";
+export const PAGE_FEEDBACK_PATH = "/api/page-feedback";
+
+// %XX -> that byte; any other character -> its UTF-8 bytes; then decode non-fatally.
+function pctDecode(s) {
+  const bytes = [];
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "%" && /^[0-9a-fA-F]{2}$/.test(s.slice(i + 1, i + 3))) { bytes.push(parseInt(s.slice(i + 1, i + 3), 16)); i += 2; }
+    else { const cp = s.codePointAt(i); bytes.push(...new TextEncoder().encode(String.fromCodePoint(cp))); if (cp > 0xffff) i++; }
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+function parse(url) {
+  try { return new URL(url); } catch { return null; }
+}
+
+export function urlTokens(url) {
+  const u = parse(url);
+  if (!u) return [];
+  return pctDecode(u.pathname + u.search)
+    .normalize("NFKD").replace(/[^\x00-\x7f]/g, "").toLowerCase()
+    .split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+export function siteOf(url) {
+  const u = parse(url);
+  if (!u || u.protocol !== "https:") return "";
+  return u.hostname.toLowerCase().replace(/^www\./, "");
+}
+
+export function normalisePageUrl(url) {
+  const u = parse(url);
+  if (!u) return "";
+  return u.origin + u.pathname.replace(/\/+$/, "") + u.search;
+}
+
+export function siteOrigin(site) {
+  return `https://*.${site}/*`;
+}
+
+export function isSiteGranted(site, origins) {
+  const have = origins || [];
+  return [siteOrigin(site), "https://*/*", "*://*/*", "<all_urls>"].some((o) => have.includes(o));
+}
+
+const NONE = { kind: "none", huntUid: null, puzzle: null, group: null, key: null };
+
+export function matchPage(table, url) {
+  const site = siteOf(url);
+  if (!site) return { ...NONE };
+  const tokens = urlTokens(url);
+  const hunts = (table?.hunts || []).filter((h) => (h.sites || []).includes(site));
+  const puzzleHits = [];
+  const groupHits = [];
+  for (const h of hunts) {
+    for (const p of h.puzzles || []) {
+      const key = tokens.find((t) => (p.keys || []).includes(t));
+      if (key) puzzleHits.push({ huntUid: h.uid, puzzle: p, key });
+    }
+    for (const g of h.groups || []) {
+      const target = (h.puzzles || []).find((p) => p.id === g.target_puzzle_id);
+      if (!target) continue;
+      const key = tokens.find((t) => (g.keys || []).includes(t));
+      if (key) groupHits.push({ huntUid: h.uid, puzzle: target, group: g, key });
+    }
+  }
+  const ambiguous = (hits) => ({ ...NONE, kind: "ambiguous", huntUid: new Set(hits.map((x) => x.huntUid)).size === 1 ? hits[0].huntUid : null });
+  if (puzzleHits.length > 1) return ambiguous(puzzleHits);
+  if (puzzleHits.length === 1) { const h = puzzleHits[0]; return { kind: "puzzle", huntUid: h.huntUid, puzzle: h.puzzle, group: null, key: h.key }; }
+  if (groupHits.length > 1) return ambiguous(groupHits);
+  if (groupHits.length === 1) { const h = groupHits[0]; return { kind: "group", huntUid: h.huntUid, puzzle: h.puzzle, group: h.group, key: h.key }; }
+  return { ...NONE };
+}
+
+export function matchedForLog(match) {
+  const out = { kind: match.kind };
+  if (match.puzzle) out.puzzle_id = match.puzzle.id;
+  if (match.group) out.group_id = match.group.id;
+  if (match.key) out.key = match.key;
+  return out;
+}
+
+export function huntSiteRows(table, origins) {
+  const bySite = new Map();
+  for (const h of table?.hunts || []) {
+    for (const site of h.sites || []) {
+      if (!bySite.has(site)) bySite.set(site, []);
+      bySite.get(site).push(huntLabel(h));
+    }
+  }
+  return [...bySite.keys()].sort().map((site) => ({ site, hunts: bySite.get(site), granted: isSiteGranted(site, origins) }));
+}
