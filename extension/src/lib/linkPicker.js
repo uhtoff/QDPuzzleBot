@@ -27,6 +27,13 @@ export function linkConflict(res) {
   return null;
 }
 
+// The link route saved the link but could not write the puzzle's sheet cell (a retry with the
+// same URL repairs it). Errors, and an older server that does not say, are not this notice's.
+export function linkResultNotice(res) {
+  if (!res || res.error || res.authRequired || res.sheet_updated !== false) return null;
+  return "Linked. The puzzle's sheet still shows the old link \u2014 choose it again to update the sheet.";
+}
+
 const fold = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 // Case/accent-insensitive substring on name; order preserved.

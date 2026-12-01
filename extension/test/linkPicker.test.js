@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, shouldLogFeedback, feedbackBody } from "../src/lib/linkPicker.js";
+import { dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, shouldLogFeedback, feedbackBody, linkResultNotice } from "../src/lib/linkPicker.js";
 
 describe("pageMatchRequest", () => {
   it("pathEncodesAndOmitsEmpty", () => {
@@ -178,5 +178,25 @@ describe("pickerMatchFields", () => {
   });
   it("a page press sends the page's address and title", () => {
     expect(pickerMatchFields({ url: "https://src.test/p", title: "Source" })).toEqual({ url: "https://src.test/p", title: "Source" });
+  });
+});
+
+describe("linkResultNotice (the link route saved the link but not the sheet cell)", () => {
+  const NOTICE = "Linked. The puzzle's sheet still shows the old link — choose it again to update the sheet.";
+
+  it("tells the solver when the sheet cell write failed", () => {
+    expect(linkResultNotice({ ok: true, sheet_updated: false })).toBe(NOTICE);
+  });
+
+  it("says nothing when the sheet was updated, or an older server does not say", () => {
+    expect(linkResultNotice({ ok: true, sheet_updated: true })).toBeNull();
+    expect(linkResultNotice({ ok: true })).toBeNull();
+  });
+
+  it("leaves error responses to the existing error handling", () => {
+    expect(linkResultNotice({ error: "url_changed", status: 409, sheet_updated: false })).toBeNull();
+    expect(linkResultNotice({ error: "network", sheet_updated: false })).toBeNull();
+    expect(linkResultNotice({ authRequired: true, sheet_updated: false })).toBeNull();
+    expect(linkResultNotice(null)).toBeNull();
   });
 });

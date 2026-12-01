@@ -7,7 +7,7 @@ import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
 import { linkRequestFits, dropsLinkOnUpdate } from "./lib/linkRequest.js";
-import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, needsConfirmFor, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, shouldLogFeedback, feedbackBody } from "./lib/linkPicker.js";
+import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, needsConfirmFor, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, shouldLogFeedback, feedbackBody, linkResultNotice } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 import { siteOrigin, PAGE_FEEDBACK_PATH } from "./lib/pageKeys.js";
 
@@ -467,6 +467,7 @@ setInterval(() => {
 // The background sends {type: "link", kind, tabId, windowId, url, title, linkUrl, hintUid}.
 const pickerBox = document.getElementById("picker");
 const relinkBar = document.getElementById("relink");
+const linkNote = document.getElementById("link-note");
 let linkReq = null; // the request being worked on
 let pickerSeq = 0;
 let busy = false; // a write is in flight
@@ -478,6 +479,16 @@ function dropLink() {
   pickerOrigin = null;
   relinkBar.hidden = true;
   closePicker();
+}
+
+// A link result the solver should know about once the picker has closed (linkResultNotice). Kept
+// apart from #notice, which a chat switch or message poll clears; dismissed by hand, or replaced
+// when the picker opens again.
+function showLinkNote(text) {
+  linkNote.replaceChildren();
+  linkNote.hidden = !text;
+  if (!text) return;
+  linkNote.append(el("span", "u-text", text), button(null, "\u00d7", () => showLinkNote(null), "Dismiss"));
 }
 
 function closePicker() {
@@ -506,6 +517,7 @@ async function loadPicker(huntUid) {
   const req = linkReq;
   const seq = ++pickerSeq;
   relinkBar.hidden = true;
+  showLinkNote(null);
   pickerBox.hidden = false;
   document.body.classList.add("picking");
   pickerMessage("Loading\u2026");
@@ -673,6 +685,7 @@ async function doLink(p, expectedUrl = p.url ?? "") {
   if (res.error) return current ? pickerMessage("Could not link the page (" + res.error + ")") : undefined;
   logFeedback(req, huntUid, p.id, "make_page", origin);
   if (current) closePicker();
+  if (current) showLinkNote(linkResultNotice(res));
   post({ type: "linked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null, openUrl: req.linkUrl ?? null, pageUrl: req.url });
   if (current && !p.sheet_url) showNotice("Linked");
 }
