@@ -86,9 +86,7 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
             It also reads the address and title of the page you are on, or the address of the
             link you right-click, but only when you press its toolbar button, use its shortcut
             (Alt+Shift+L) or choose &ldquo;This is the page for&hellip;&rdquo; from the
-            right-click menu, or, on a hunt site you have allowed, choose &ldquo;Not this
-            puzzle?&rdquo; or &ldquo;Choose a puzzle&rdquo; in the panel, and only until that tab
-            navigates.
+            right-click menu, and only until that tab navigates.
           </List.Item>
           <List.Item>
             When the &ldquo;This is the page for&hellip;&rdquo; picker opens, it sends that address
