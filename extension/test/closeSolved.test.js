@@ -66,6 +66,15 @@ describe("canClose", () => {
     expect(canClose(page, { ...done, url: "https://hunt.example/p/1", status: "loading" }, isBoardUrl)).toBe(false);
     expect(canClose(page, { ...done, url: "https://hunt.example/p/1", pendingUrl: "https://hunt.example/p/2" }, isBoardUrl)).toBe(false);
   });
+  it("a remembered page with an opened URL is kept on a readable other site, closed on the same site or when hidden", () => {
+    const item = { kind: "page", tabId: 5, puzzleId: 1, openedUrl: "https://hunt.example/p/1" };
+    const done = { id: 5, status: "complete" };
+    expect(canClose(item, { ...done, url: "https://elsewhere.example/x" })).toBe(false);
+    expect(canClose(item, { ...done, url: "https://hunt.example/p/9" })).toBe(true);
+    expect(canClose(item, { ...done, url: "https://www.hunt.example/p/9" })).toBe(true);
+    expect(canClose(item, { ...done })).toBe(true);
+    expect(canClose({ ...item, openedUrl: undefined }, { ...done, url: "https://elsewhere.example/x" })).toBe(true);
+  });
   it("checks a sheet tab against its spreadsheet", () => {
     expect(canClose(sheet, { id: 5, url: url("A") })).toBe(true);
     expect(canClose(sheet, { id: 5, url: url("B") })).toBe(false);

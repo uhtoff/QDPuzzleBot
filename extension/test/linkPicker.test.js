@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropRequestOnActivate, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, shouldLogFeedback, feedbackBody } from "../src/lib/linkPicker.js";
+import { dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, shouldLogFeedback, feedbackBody } from "../src/lib/linkPicker.js";
 
 describe("pageMatchRequest", () => {
   it("pathEncodesAndOmitsEmpty", () => {
@@ -169,5 +169,14 @@ describe("feedbackBody", () => {
     expect(feedbackBody({ req: { url: "https://x.org/a" }, puzzleId: 5, action: "show_here" })).toEqual({
       page_url: "https://x.org/a", title: "", hunt_uid: null, matched: null, chosen_puzzle_id: 5, action: "show_here",
     });
+  });
+});
+
+describe("pickerMatchFields", () => {
+  it("a link press sends the link's address and no title (the title is the source page's)", () => {
+    expect(pickerMatchFields({ url: "https://src.test/p", title: "Source", linkUrl: "https://dst.test/q" })).toEqual({ url: "https://dst.test/q", title: "" });
+  });
+  it("a page press sends the page's address and title", () => {
+    expect(pickerMatchFields({ url: "https://src.test/p", title: "Source" })).toEqual({ url: "https://src.test/p", title: "Source" });
   });
 });

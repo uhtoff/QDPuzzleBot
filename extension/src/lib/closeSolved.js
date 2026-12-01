@@ -1,5 +1,5 @@
 import { parseSheetUrl } from "./sheetUrl.js";
-import { normalisePageUrl } from "./pageKeys.js";
+import { normalisePageUrl, siteOf } from "./pageKeys.js";
 
 // May a lookup result for `spreadsheetId` be written back? Only if the tab is
 // still registered for that same spreadsheet (a closed tab must not be resurrected).
@@ -45,6 +45,8 @@ export function canClose(item, tab, isBoardUrl = () => false, judge = () => null
       const on = (u) => !!u && normalisePageUrl(tab.url) === normalisePageUrl(u);
       return on(item.openedUrl) || on(item.storedUrl);
     }
+    // A remembered page that moved to a readable URL on another site is the solver's own navigation: keep it.
+    if (tab.url && item.openedUrl && siteOf(tab.url) !== siteOf(item.openedUrl)) return false;
     return !tab.url || (!parseSheetUrl(tab.url) && !isBoardUrl(tab.url));
   }
   if (item.kind === "keyed") {

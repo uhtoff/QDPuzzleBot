@@ -7,7 +7,7 @@ import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
 import { linkRequestFits, dropsLinkOnUpdate } from "./lib/linkRequest.js";
-import { dropRequestOnActivate, filterPuzzles, needsConfirmFor, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, shouldLogFeedback, feedbackBody } from "./lib/linkPicker.js";
+import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, needsConfirmFor, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, shouldLogFeedback, feedbackBody } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 import { siteOrigin, PAGE_FEEDBACK_PATH } from "./lib/pageKeys.js";
 
@@ -510,7 +510,7 @@ async function loadPicker(huntUid) {
   document.body.classList.add("picking");
   pickerMessage("Loading\u2026");
   const origin = (pickerOrigin = await getOrigin());
-  const r = pageMatchRequest({ url: req.linkUrl ?? req.url, title: req.title, huntUid, hintUid: req.hintUid });
+  const r = pageMatchRequest({ ...pickerMatchFields(req), huntUid, hintUid: req.hintUid });
   const res = await apiSend(r.path, "POST", r.body, origin); // pinned: the list belongs to this dashboard
   if (seq !== pickerSeq) return;
   if (res.authRequired) return pickerMessage("Log in to the dashboard", await getOrigin());

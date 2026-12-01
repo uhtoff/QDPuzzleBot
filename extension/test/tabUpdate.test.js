@@ -86,7 +86,7 @@ describe("createTabUpdateHandler (sheet-tab folding only for a new tab's first p
 
 describe("createTabUpdateHandler (a hidden page the tab stayed on ends the candidacy, R2)", () => {
   it("never queues a fold for a new tab that stayed over 3 s on a page with no readable address first", async () => {
-    const h = harness();
+    const h = harness({ lookupOk: (tab) => !!tab.url });
     h.arrivals.created(2, 1000);
     await h.handler(2, { status: "loading" }, { id: 2 }); // Chrome hides an ungranted host's address
     await h.handler(2, { status: "complete" }, { id: 2 });

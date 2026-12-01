@@ -9,6 +9,13 @@ export function pageMatchRequest({ url, title, huntUid, hintUid }) {
   return { path: "/api/page-match", body };
 }
 
+// The page-match request fields for a picker press. On a right-click link press the title belongs to
+// the SOURCE page, so it is dropped: ranking on it would put the source puzzle at the top of the link's list.
+export function pickerMatchFields(req) {
+  const isLink = !!req.linkUrl;
+  return { url: isLink ? req.linkUrl : req.url, title: isLink ? "" : req.title };
+}
+
 // "Name — Team" when the hunt carries a team; null/empty team is absent.
 export function huntLabel({ name, team }) {
   return typeof team === "string" && team ? `${name} \u2014 ${team}` : name;
