@@ -285,6 +285,33 @@ async def page_keys_route():
     return jsonify({"hunts": hunts})
 
 
+@api_bp.route("/page-feedback", methods=["POST"])
+@login_required
+async def page_feedback_route():
+    """Audit-only log of a page-match correction made in the extension."""
+    from bot.web.actions import _audit
+    body = await request.get_json(silent=True)
+    if not isinstance(body, dict):
+        body = {}
+    page_url = body.get("page_url")
+    if not isinstance(page_url, str) or not page_url.lower().startswith(("http://", "https://")):
+        return jsonify({"error": "bad_url"}), 400
+    action = body.get("action")
+    if not isinstance(action, str) or action not in page_match.FEEDBACK_ACTIONS:
+        return jsonify({"error": "bad_action"}), 400
+    chosen = body.get("chosen_puzzle_id")
+    if not isinstance(chosen, int) or isinstance(chosen, bool):
+        return jsonify({"error": "bad_puzzle"}), 400
+    title = body.get("title")
+    hunt_uid = body.get("hunt_uid")
+    await _audit(
+        "page_match_feedback", puzzle_id=chosen,
+        hunt_uid=hunt_uid if isinstance(hunt_uid, str) else None,
+        detail=page_match.feedback_detail(
+            page_url, title if isinstance(title, str) else "", body.get("matched"), action))
+    return jsonify({"ok": True})
+
+
 async def _load_visible_hunt(uid):
     """Return (hunt_row, guild_info) if the current user may see it, else (None, status)."""
     user = current_user()

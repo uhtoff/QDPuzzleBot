@@ -1,5 +1,6 @@
 """Pure matching for "set a puzzle's URL from its page": which hunt a browser
 page belongs to, and how that hunt's puzzles rank against the page."""
+import json
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -198,3 +199,37 @@ def hand_set_urls(hunt: dict, rows: Iterable[dict]) -> list[str]:
             if (r["url"] or "").strip()
             and not url_is_guess(r["url"], hunt["url"], hunt.get("puzzle_prefix"),
                                  sep_or_default(hunt.get("url_sep")), r["name"])]
+
+
+FEEDBACK_ACTIONS = frozenset({"show_here", "make_page"})
+
+_AUDIT_DETAIL_MAX = 255  # audit_log.detail is VARCHAR(255) (migration 006)
+
+
+def feedback_detail(page_url: str, title: str, matched: dict | None, action: str) -> str:
+    """Compact JSON for an audit row, fitted to the 255-char ``detail`` column."""
+    kept: dict | None = None
+    if isinstance(matched, dict):
+        kept = {k: matched[k] for k in ("kind", "puzzle_id", "group_id", "key")
+                if k in matched}
+        if isinstance(kept.get("key"), str):
+            kept["key"] = kept["key"][:64]
+
+    def dump(t: str, u: str) -> str:
+        return json.dumps({"page_url": u, "title": t, "matched": kept, "action": action},
+                          separators=(",", ":"))
+
+    out = dump(title, page_url)
+    if len(out) <= _AUDIT_DETAIL_MAX:
+        return out
+    out = dump("", page_url)
+    if len(out) <= _AUDIT_DETAIL_MAX:
+        return out
+    # Cut the URL by the overshoot, then re-check (JSON escapes can add width).
+    cut = len(page_url) - (len(out) - _AUDIT_DETAIL_MAX)
+    while cut > 0:
+        out = dump("", page_url[:cut])
+        if len(out) <= _AUDIT_DETAIL_MAX:
+            return out
+        cut -= max(1, len(out) - _AUDIT_DETAIL_MAX)
+    return dump("", "")

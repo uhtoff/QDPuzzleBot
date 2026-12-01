@@ -202,6 +202,9 @@ UNGATED_REMAINDER = [
     ("GET", "/page-match"),
     ("POST", "/page-match"),
     ("GET", "/page-keys"),
+    # Extension correction log: an audit-only write any logged-in user may make, gated like
+    # /page-match. Pinned by tests/test_page_feedback_route.py.
+    ("POST", "/page-feedback"),
     ("GET", "/media/<int:media_id>/markup"),
     ("GET", "/media/<int:media_id>/tiles/<int:z>/<int:y>/<int:x>"),
     ("GET", "/puzzles/<int:puzzle_id>/chat"),

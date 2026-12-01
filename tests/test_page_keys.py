@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from bot.core.page_match import (
-    KeySource, PageKeys, derive_keys, hand_set_urls, url_tokens,
+    KeySource, PageKeys, derive_keys, feedback_detail, hand_set_urls, url_tokens,
 )
 
 VECTORS = json.loads((Path(__file__).resolve().parents[1]
@@ -130,3 +130,22 @@ def test_hand_set_urls_skips_guesses():
             {"name": "B", "url": "https://other.ex/b"},
             {"name": "C", "url": ""}]
     assert hand_set_urls(hunt, rows) == ["https://other.ex/b"]
+
+
+def test_feedback_detail_fits_the_column():
+    long_url = "https://h.example/" + "a" * 1982
+    out = feedback_detail(long_url, "t" * 500, {"kind": "puzzle", "puzzle_id": 3}, "make_page")
+    d = json.loads(out)
+    assert len(out) <= 255
+    assert d["action"] == "make_page"
+    assert d["matched"] == {"kind": "puzzle", "puzzle_id": 3}
+    assert d["title"] == ""
+    assert d["page_url"] and long_url.startswith(d["page_url"])
+
+    short = json.loads(feedback_detail("https://h.example/x", "Title", None, "show_here"))
+    assert short["title"] == "Title" and short["matched"] is None
+
+    junk = json.loads(feedback_detail(
+        "https://h.example/x", "T", {"kind": "puzzle", "puzzle_id": 3, "junk": "x" * 300},
+        "show_here"))
+    assert junk["matched"] == {"kind": "puzzle", "puzzle_id": 3}
