@@ -797,7 +797,7 @@ async function snapshot(tabId, tab) {
 async function refreshTab(tab, only) {
   await ready;
   const tabId = tab.id;
-  if (invalidateOnNavigate({ tab, registry, failures, failedFor, lookupGen, ports, post: safePost })) persist();
+  if (invalidateOnNavigate({ tab, registry, failures, failedFor, lookupGen, ports, peeks, post: safePost })) persist();
   const sheet = parseSheetUrl(tab.url ?? "");
   // A hunt page the extension opened shows its puzzle's chat. Its URL is unreadable while it
   // is on the hunt site. A dashboard hunt board shows the hunt's general channel; any
@@ -820,7 +820,7 @@ async function refreshTab(tab, only) {
     // Another puzzle (or none): blank the panels before the lookup awaits, as a sheet navigation does,
     // so the composer cannot post to the old page's channel meanwhile.
     if (registry.get(tabId) && !pageEntryValid(registry.get(tabId), { target, source, remembered })) {
-      blankTab({ tab, registry, failures, failedFor, lookupGen, ports, post: safePost });
+      blankTab({ tab, registry, failures, failedFor, lookupGen, ports, peeks, post: safePost });
       persist();
     }
     if (target) {

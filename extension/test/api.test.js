@@ -42,6 +42,21 @@ describe("apiSend with an explicit origin", () => {
     ]);
   });
 
+  it("without an explicit origin, the CSRF retry stays on the first attempt's origin when the stored one changes mid-flight", async () => {
+    const { apiSend } = await import("../src/api.js");
+    onFetch = () => {
+      stored = "https://b.example";
+    };
+    const res = await apiSend("/api/x", "POST", { a: 1 });
+    expect(res).toEqual({ ok: true });
+    expect(calls.map((c) => c.url)).toEqual([
+      "https://a.example" + CSRF_PATH,
+      "https://a.example/api/x",
+      "https://a.example" + CSRF_PATH,
+      "https://a.example/api/x",
+    ]);
+  });
+
   it("apiGet with an explicit origin never reads the stored one", async () => {
     const { apiGet } = await import("../src/api.js");
     stored = "https://b.example";

@@ -196,6 +196,8 @@ let sheetGate = null;
 // When true, /api/extension/ws-ticket hands out a ticket so the background opens its socket
 // (the test stubs a WebSocket global to catch it).
 let wsTicket = false;
+// When set, /api/hunts/h1/unread lists these channels (a hunt's unread list, which peeks use).
+let huntChannels = null;
 const solvedIds = new Set();
 const BY_SHEET = { P1SS: 1, P2SS: 2, P3SS: 3 };
 const TABLE = {
@@ -242,6 +244,7 @@ function fakeFetch() {
       return answer;
     }
     if (u.pathname === "/api/extension/ws-ticket" && wsTicket) return json(200, { ticket: "t" });
+    if (u.pathname === "/api/hunts/h1/unread" && huntChannels) return json(200, { channels: huntChannels });
     if (u.pathname === "/api/puzzles/by-sheet" && BY_SHEET[u.searchParams.get("spreadsheet")]) {
       const id = BY_SHEET[u.searchParams.get("spreadsheet")];
       const answer = json(200, { puzzle: { id, name: "P" + id, solved: solvedIds.has(id), channel_id: String(20 + id), hunt_uid: "h1" }, bridge_enabled: true });
@@ -285,6 +288,7 @@ beforeEach(async () => {
   keyStatus = null;
   sheetGate = null;
   wsTicket = false;
+  huntChannels = null;
   solvedIds.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -723,6 +727,45 @@ describe("background: chat on a granted hunt site", () => {
     expect(link.linkUrl).toBe(PB("QWERT"));
     expect(link.granted).toBe(true);
     expect(link.matched).toEqual({ kind: "puzzle", puzzle_id: 2, key: "qwert" });
+  });
+
+  // A panel of window 1 that peeks at another chat (hunt h1's channel "30"); returns what it was sent.
+  async function peekingPanel() {
+    const sent = [];
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage: (m) => sent.push(m) };
+    fake.chrome.runtime.onConnect.fire(port);
+    port.onMessage.fire({ type: "get", windowId: 1 });
+    await settle();
+    port.onMessage.fire({ type: "peek", windowId: 1, huntUid: "h1", channelId: "30" });
+    await settle();
+    expect(lastPuzzle(sent).peek).toBeTruthy();
+    expect(lastPuzzle(sent).puzzle.channel_id).toBe("30");
+    return sent;
+  }
+
+  it("a panel peeking at another chat keeps its peek when the tab moves from A's page to B's", async () => {
+    huntChannels = [{ channel_id: "30", name: "Other", unread: 0 }];
+    const { tabId } = await openOn(PB("RMPLV"));
+    const sent = await peekingPanel();
+    const before = sent.length;
+    fake.navigate(tabId, PB("QWERT"));
+    await settle();
+    expect(sent.slice(before).filter((m) => m.type === "puzzle")).toEqual([]);
+    expect(lastPuzzle(sent).puzzle.channel_id).toBe("30");
+  });
+
+  it("a panel peeking at another chat keeps its peek when the tab moves to another sheet", async () => {
+    huntChannels = [{ channel_id: "30", name: "Other", unread: 0 }];
+    fake.permit([ORIGIN + "/*"]);
+    await start();
+    const tabId = (await fake.chrome.tabs.create({ url: sheet("P1SS", 0), active: true })).id;
+    await settle();
+    const sent = await peekingPanel();
+    const before = sent.length;
+    fake.navigate(tabId, sheet("P2SS", 0));
+    await settle();
+    expect(sent.slice(before).filter((m) => m.type === "puzzle")).toEqual([]);
+    expect(lastPuzzle(sent).puzzle.channel_id).toBe("30");
   });
 
   it("re-reporting the same page does not flash loading", async () => {

@@ -273,6 +273,8 @@ describe("pressContext", () => {
     expect(pressContext(table, url, SITE, new Set(), "https://elsewhere.com/x")).toEqual({ granted: false, matched: null, grantSite: null });
     // A link to a granted hunt page, pressed on an ungranted page: the link's match, the tab's offer.
     expect(pressContext(table, "https://elsewhere.com/x", SITE, new Set(), url)).toEqual({ granted: true, matched: { kind: "puzzle", puzzle_id: 1, key: "rmplv" }, grantSite: null });
+    // The tab on an ungranted listed site, the link to another site: the offer is the tab's site.
+    expect(pressContext(table, url, [], new Set(), "https://elsewhere.com/x")).toEqual({ granted: false, matched: null, grantSite: "puzzleboat.com" });
   });
 });
 
