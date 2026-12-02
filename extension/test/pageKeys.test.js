@@ -167,6 +167,24 @@ describe("matchPage: an exact stored link (D1) and several hunts on one site (R-
     expect(matchPage(t, A1, { hunt: "b" })).toMatchObject({ kind: "exact", huntUid: "a" });
     expect(matchPage(t, A1, { hunt: "b" }).puzzle.id).toBe(1);
   });
+  // One team stored the puzzle's PDF, the other its HTML page: on the HTML page the given hunt's key
+  // match beats the other hunt's exact link, so the chat and Close solved stay in the given hunt.
+  it("the given hunt's key match beats another hunt's exact link", () => {
+    const html = "https://s.ex/index.php?id=K1";
+    const t = { hunts: [
+      { uid: "a", name: "A", team: null, sites: ["s.ex"], groups: [], puzzles: [{ id: 1, name: "Alpha", keys: ["k1"], url: A1 }] },
+      { uid: "b", name: "B", team: null, sites: ["s.ex"], groups: [], puzzles: [{ id: 101, name: "Alpha", keys: [], url: html }] },
+    ] };
+    expect(matchPage(t, html)).toMatchObject({ kind: "exact", huntUid: "b" });
+    expect(matchPage(t, html, { hunt: "b" })).toMatchObject({ kind: "exact", huntUid: "b" });
+    const m = matchPage(t, html, { hunt: "a" });
+    expect(m).toMatchObject({ kind: "puzzle", huntUid: "a", key: "k1" });
+    expect(m.puzzle.id).toBe(1);
+    // Close solved pressed on A's board: the page is A's puzzle's, through its code.
+    expect(judgeTab({ url: html }, { table: t, origins: ["https://*.s.ex/*"], override: null, hunt: "a" })).toEqual({ puzzleId: 1, override: false, key: "k1", idKey: "k1" });
+    // A hunt with no hit for the page changes nothing.
+    expect(matchPage(t, html, { hunt: "zz" })).toMatchObject({ kind: "exact", huntUid: "b" });
+  });
   it("group hits in two hunts follow the given hunt", () => {
     const t = { hunts: [
       { uid: "a", name: "A", team: null, sites: ["s.ex"], puzzles: [{ id: 1, keys: [] }], groups: [{ id: 5, target_puzzle_id: 1, keys: ["gk"] }] },

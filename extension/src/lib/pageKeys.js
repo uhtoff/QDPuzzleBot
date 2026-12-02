@@ -138,18 +138,13 @@ export function resolvePage({ override, match, remembered, url = "" }) {
 
 const NONE = { kind: "none", huntUid: null, puzzle: null, group: null, key: null };
 
-// Hits that span several hunts (several teams' copies of one hunt site, seen by someone holding more
-// than one team's role) narrow to `hunt`'s when it holds any; hits within one hunt are left alone.
-function inHunt(hits, hunt) {
-  if (!hunt || new Set(hits.map((x) => x.huntUid)).size < 2) return hits;
-  const mine = hits.filter((x) => x.huntUid === hunt);
-  return mine.length ? mine : hits;
-}
 
 // What `url` is in the key table: "exact" (normalisePageUrl-equal to a puzzle's stored link), else
 // "puzzle" or "group" by key, "ambiguous" when several hits remain, else "none". `hunt` (the window's
-// current hunt, or the hunt Close solved was pressed for) decides between several hunts' hits;
-// `narrowed: true` when the single hit is only single because it did.
+// current hunt, or the hunt Close solved was pressed for) comes first: when it holds any hit for the
+// page, of any kind, other hunts' hits are ignored (its key match beats another hunt's exact link).
+// That only changes anything for someone seeing several teams' copies of one hunt site.
+// `narrowed: true` when the single hit is only single because other hunts' hits of its kind were dropped.
 export function matchPage(table, url, { hunt = null } = {}) {
   const site = siteOf(url);
   if (!site) return { ...NONE };
@@ -173,9 +168,12 @@ export function matchPage(table, url, { hunt = null } = {}) {
     }
   }
   const ambiguous = (hits) => ({ ...NONE, kind: "ambiguous", huntUid: new Set(hits.map((x) => x.huntUid)).size === 1 ? hits[0].huntUid : null });
+  const mine = (x) => x.huntUid === hunt;
+  const own = !!hunt && [exactHits, puzzleHits, groupHits].some((xs) => xs.some(mine));
   for (const [kind, all] of [["exact", exactHits], ["puzzle", puzzleHits], ["group", groupHits]]) {
     if (!all.length) continue;
-    const hits = inHunt(all, hunt);
+    const hits = own ? all.filter(mine) : all;
+    if (!hits.length) continue;
     if (hits.length > 1) return ambiguous(hits);
     const h = hits[0];
     return { kind, huntUid: h.huntUid, puzzle: h.puzzle, group: h.group ?? null, key: h.key, ...(hits.length < all.length ? { narrowed: true } : {}) };
