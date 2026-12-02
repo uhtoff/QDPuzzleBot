@@ -71,6 +71,10 @@ export function createTabUpdateHandler({
       candidates.set(tabId, { at: now(), spreadsheetId, page: spreadsheetId ? null : normalisePageUrl(info.url) || null });
       log("fold.candidate", { tabId, spreadsheetId });
       queueBoardReuse(tabId);
+    } else if (info.url && candidates.get(tabId)?.page && normalisePageUrl(info.url) !== candidates.get(tabId).page) {
+      // A page candidate moved on from its first page: the user's navigation, never folded, even coming back.
+      candidates.delete(tabId);
+      log("fold.bail", { tabId, ...logUrl(info.url), reason: "moved on from its first page" });
     }
     if (!(info.url || info.status === "complete")) return undefined;
     return (async () => {

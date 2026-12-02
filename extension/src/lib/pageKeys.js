@@ -188,6 +188,7 @@ export function matchedForLog(match) {
   if (match.puzzle) out.puzzle_id = match.puzzle.id;
   if (match.group) out.group_id = match.group.id;
   if (match.key) out.key = match.key;
+  if (match.narrowed) out.narrowed = true; // single only by the hunt preference: the picker treats it as ambiguous
   return out;
 }
 

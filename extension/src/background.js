@@ -821,10 +821,14 @@ function preferHuntsFor(tabId, windowId) {
   return [huntOfSheet(keyTable, pageTabs.get(tabId)?.spreadsheetId), registry.get(tabId)?.hunt_uid, pageMatches.get(tabId)?.huntUid, windowHunts.get(windowId)].filter(Boolean);
 }
 
-// The window's active tab resolved to a hunt: that is the window's current hunt now.
+// The window's active tab resolved to a hunt: that is the window's current hunt now. Not a hunt-site page
+// that matched nothing, nor one shown only through the hunt preference (`narrowed`): it would re-pin the
+// window to the hunt it was preferring.
 function noteWindowHunt(tab, entry) {
   const uid = entry?.hunt_uid;
   if (!tab?.active || typeof tab.windowId !== "number" || !uid || entry.hunt_archived) return;
+  const pm = pageMatches.get(tab.id);
+  if (pm && (pm.source === "none" || pm.narrowed)) return;
   if (windowHunts.get(tab.windowId) === uid) return;
   windowHunts.set(tab.windowId, uid);
   debugLog("hunt.current", { windowId: tab.windowId, huntUid: uid });
@@ -890,7 +894,8 @@ async function refreshTab(tab, only) {
     } else if (source === "remembered") {
       if (!(await lookup(tabId, remembered, tab.windowId, true))) return; // superseded
     } else forgetTab(tabId);
-    pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? null, matched: matchedForLog(match), offerPicker });
+    // `narrowed`: the shown match is single only through the tab's hunt preference (it does not pin the window).
+    pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? null, matched: matchedForLog(match), offerPicker, narrowed: (source === "exact" || source === "key") && match.narrowed === true });
     onTabUpdated.pageResolved(tabId); // a new tab duplicating an open puzzle page folds (finding 19b)
     how = { source, kind: match.kind };
   } else if (drawerId !== null) {
@@ -1400,8 +1405,12 @@ async function openPage(sheetUrl, puzzleUrl, senderTab) {
   const open = inWindow.find((t) => t.id !== senderTab.id && samePage(t.url) && (!t.pendingUrl || samePage(t.pendingUrl)));
   if (open) {
     await chrome.tabs.update(open.id, { active: true }).catch(() => {});
-    if (sheet && !pageTabs.get(open.id)) {
+    // Remember it for the clicked puzzle; one remembered for another (another hunt's copy) is re-pointed,
+    // and an override on this page dropped, so the clicked puzzle shows.
+    const had = pageTabs.get(open.id);
+    if (sheet && (!had || had.spreadsheetId !== sheet.spreadsheetId || (had.gid ?? null) !== (sheet.gid ?? null))) {
       pageTabs.add(open.id, sheet, puzzleUrl);
+      if (had) overrides.delete(open.id, open.url);
       persist();
     }
     debugLog("open.reuse", { tabId: open.id, ...logUrl(puzzleUrl) });

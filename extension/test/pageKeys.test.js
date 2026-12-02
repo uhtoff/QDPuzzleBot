@@ -479,8 +479,8 @@ describe("pressContext follows the panel's hunt preference", () => {
   const SITE = ["https://*.pm.ex/*"];
   it("is ambiguous with no preference, and the preferred hunt's exact puzzle with one", () => {
     expect(pressContext(two, link, SITE, new Set()).matched).toEqual({ kind: "ambiguous" });
-    expect(pressContext(two, link, SITE, new Set(), null, ["h1"]).matched).toEqual({ kind: "exact", puzzle_id: 15 });
-    expect(pressContext(two, link, SITE, new Set(), null, ["h0"]).matched).toEqual({ kind: "exact", puzzle_id: 115 });
+    expect(pressContext(two, link, SITE, new Set(), null, ["h1"]).matched).toEqual({ kind: "exact", puzzle_id: 15, narrowed: true });
+    expect(pressContext(two, link, SITE, new Set(), null, ["h0"]).matched).toEqual({ kind: "exact", puzzle_id: 115, narrowed: true });
   });
 });
 

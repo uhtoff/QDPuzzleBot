@@ -305,6 +305,17 @@ describe("createTabUpdateHandler (puzzle-page folding)", () => {
     expect(h.queued).toEqual([]);
   });
 
+  it("a tab that moved on from its first page loses its page candidacy, even coming back", async () => {
+    let known = false; // the page is not yet known as a puzzle page (e.g. the key table not yet loaded)
+    const h = pageHarness({ key: () => (known ? PAGE : null) });
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { url: PAGE, status: "loading" }, { id: 2, url: PAGE });
+    await h.handler(2, { url: "https://puzzleboat.com/about", status: "loading" }, { id: 2, url: "https://puzzleboat.com/about" });
+    known = true;
+    await h.handler(2, { url: PAGE, status: "loading" }, { id: 2, url: PAGE });
+    expect(h.queued).toEqual([]);
+  });
+
   it("a hidden page that finished loading forfeits", async () => {
     const h = pageHarness();
     h.arrivals.created(2, 1000);

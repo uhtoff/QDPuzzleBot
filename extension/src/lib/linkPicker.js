@@ -95,9 +95,12 @@ export function correctionRequest(snap, windowId) {
 
 // "Show its chat here" needs the site's grant; "Make this its page" is always available. A right-clicked
 // link only links: an override would land on the tab's own page (req.url), not on the link.
-// On an exactly-matched page an override would do nothing (the stored link wins), so only linking remains.
+// On an exactly-matched page an override would do nothing (the stored link wins), so only linking remains,
+// unless the link is several hunts' and only the tab's hunt preference picked one (`narrowed`): an override
+// stands there (resolvePage), so it is offered as on an ambiguous page.
 export function pickerActions(req) {
-  return req?.granted && !req.linkUrl && req.matched?.kind !== "exact" ? ["show_here", "make_page"] : ["make_page"];
+  const exact = req?.matched?.kind === "exact" && req.matched.narrowed !== true;
+  return req?.granted && !req.linkUrl && !exact ? ["show_here", "make_page"] : ["make_page"];
 }
 
 // The top "General (hunt chat)" row is a per-page override like "Show its chat here", so it follows the
@@ -114,12 +117,14 @@ export function shouldLogFeedback(req, chosenPuzzleId) {
   return ["puzzle", "group"].includes(req.matched?.kind) && chosenPuzzleId !== req.matched.puzzle_id;
 }
 
+const withoutNarrowed = ({ narrowed: _narrowed, ...rest }) => rest;
+
 export function feedbackBody({ req, huntUid, puzzleId, action }) {
   return {
     page_url: req.linkUrl ?? req.url,
     title: req.linkUrl ? "" : (req.title ?? ""), // a link press's title is the source page's, not the link's
     hunt_uid: huntUid ?? null,
-    matched: req.matched ?? null,
+    matched: req.matched ? withoutNarrowed(req.matched) : null, // the server's payload is unchanged
     chosen_puzzle_id: puzzleId,
     action,
   };

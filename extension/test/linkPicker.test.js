@@ -310,3 +310,19 @@ describe("moveConflictNotice", () => {
     expect(moveConflictNotice({ ok: true })).toBeNull();
   });
 });
+
+// An exact link several hunts hold, made single only by the tab's hunt preference (`narrowed`): an
+// override works there, so the picker offers it, as on an ambiguous page.
+describe("a narrowed exact match (round 3 review)", () => {
+  const req = (matched) => ({ granted: true, matched });
+  it("offers Show its chat here and General like an ambiguous page", () => {
+    expect(pickerActions(req({ kind: "exact", puzzle_id: 12, narrowed: true }))).toEqual(["show_here", "make_page"]);
+    expect(showGeneralRow(req({ kind: "exact", puzzle_id: 12, narrowed: true }), "h1")).toBe(true);
+    expect(pickerActions(req({ kind: "exact", puzzle_id: 12 }))).toEqual(["make_page"]);
+    expect(showGeneralRow(req({ kind: "exact", puzzle_id: 12 }), "h1")).toBe(false);
+  });
+  it("the page-feedback payload does not carry `narrowed`", () => {
+    const body = feedbackBody({ req: { url: "https://x.example/p", title: "t", matched: { kind: "exact", puzzle_id: 12, narrowed: true } }, huntUid: "h1", puzzleId: 12, action: "show_here" });
+    expect(body.matched).toEqual({ kind: "exact", puzzle_id: 12 });
+  });
+});

@@ -1260,6 +1260,21 @@ describe("background: Puzzle page reuses an open tab on the same page", () => {
     expect(lastPuzzle(sent)).toMatchObject({ tabId: kept, puzzle: { id: 1 } });
   });
 
+  it("an open tab remembered for another puzzle is re-pointed to the clicked one, and its override dropped", async () => {
+    const url = "https://puzzleboat.com/p1/start";
+    fake.chrome.storage.session.data.pageTabEntries = [[100, { spreadsheetId: "P2SS", gid: "0", url }]];
+    fake.chrome.storage.session.data.pageOverrideEntries = [[100, [[url, { huntUid: "h1", puzzleId: 3, sheetUrl: sheet("P3SS", 0) }]]]];
+    const [kept] = await begin([url]);
+    expect(kept).toBe(100);
+    const sent = connectPanel();
+    await settle();
+    await openPage(url);
+    expect(created()).toEqual([]);
+    expect(remembered(kept)).toMatchObject({ spreadsheetId: "P1SS", url });
+    expect((fake.chrome.storage.session.data.pageOverrideEntries ?? []).filter(([id]) => id === kept)).toEqual([]);
+    expect(lastPuzzle(sent)).toMatchObject({ tabId: kept, puzzle: { id: 1 } });
+  });
+
   it("a trailing slash or a #fragment is still the same page", async () => {
     const [kept] = await begin(["https://puzzleboat.com/p1/start/#rules"]);
     await openPage("https://puzzleboat.com/p1/start#top");
@@ -1628,15 +1643,15 @@ describe("background: which chat a page shows (exact link, remembered page, shar
     const t = await linkedOnBadLeads(fire);
     await visit(t, CH_PDF);
     expect(shown(sent)).toEqual({ id: 15, source: "exact", offerPicker: false });
-    expect(lastPuzzle(sent).pageMatch.matched).toEqual({ kind: "exact", puzzle_id: 15 });
+    expect(lastPuzzle(sent).pageMatch.matched).toEqual({ kind: "exact", puzzle_id: 15, narrowed: true });
     await visit(t, CH_HTML);
     expect(shown(sent)).toEqual({ id: 15, source: "key", offerPicker: false });
-    // A fresh tab has no hunt of its own to prefer, but its window's current hunt is this one (finding 17):
-    // it shows this hunt's Cherchez, never the other hunt's. (No current hunt: see "a window's current hunt".)
+    // A fresh tab has no hunt of its own to prefer, and t's pages were all this hunt's only through t's own
+    // preference (`narrowed`), which never pins the window's current hunt: it offers the picker, never
+    // another hunt's puzzle. (A window with a current hunt: see "a window's current hunt".)
     fake.clickLink(CH_PDF);
     await settle();
-    expect(shown(sent)).toEqual({ id: 15, source: "exact", offerPicker: false });
-    expect(lastPuzzle(sent).pageMatch.huntUid).toBe("h1");
+    expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: true });
   });
 
   it("with two hunts on the site, a tab's current puzzle's hunt is preferred when it remembers none", async () => {
@@ -1695,7 +1710,7 @@ describe("background: which chat a page shows (exact link, remembered page, shar
     await settle();
     const link = sent.filter((m) => m.type === "link").at(-1);
     expect(link.granted).toBe(true);
-    expect(link.matched).toEqual({ kind: "exact", puzzle_id: 15 });
+    expect(link.matched).toEqual({ kind: "exact", puzzle_id: 15, narrowed: true });
   });
 
   it("the remembered puzzle shows only on the page the tab was linked on", async () => {
@@ -1795,7 +1810,7 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       // The press sees the match the panel shows, not the bare ambiguous one.
       fake.chrome.contextMenus.onClicked.fire({ menuItemId: "link-page" }, await fake.chrome.tabs.get(t));
       await settle();
-      expect(sent.filter((m) => m.type === "link").at(-1).matched).toEqual({ kind: "exact", puzzle_id: 12 });
+      expect(sent.filter((m) => m.type === "link").at(-1).matched).toEqual({ kind: "exact", puzzle_id: 12, narrowed: true });
     });
 
     it("a background tab loading another hunt's board does not change the window's current hunt", async () => {
@@ -1807,6 +1822,22 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       fake.clickLink(FR().url);
       await settle();
       expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "exact", huntUid: "h1" });
+    });
+
+    it("a page shown only through the preference does not re-pin the window's current hunt", async () => {
+      const { sent } = await setup({ table: twoHunts() });
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      const pdf = fake.clickLink(FR().url); // follows h1, through the preference only
+      await settle();
+      fake.clickLink(`${ORIGIN}/hunts/h0`); // now hunt B
+      await settle();
+      await fake.chrome.tabs.update(pdf, { active: true }); // back to the shared PDF
+      await settle();
+      expect(fake.chrome.storage.session.data.windowHunts).toEqual([[1, "h0"]]);
+      fake.clickLink(T2.hunts[0].puzzles[2].url); // another page both hunts hold
+      await settle();
+      expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "exact", huntUid: "h0" });
     });
 
     it("with no current hunt the page stays ambiguous and Close solved keeps it", async () => {
