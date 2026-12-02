@@ -95,15 +95,6 @@ export function grantedHuntSite(table, url, origins) {
   return huntSiteListed(table, url) && isSiteGranted(siteOf(url), origins) ? siteOf(url) : null;
 }
 
-// The uid of the hunt holding a puzzle whose sheet is on `spreadsheetId`, else null.
-export function huntOfSheet(table, spreadsheetId) {
-  if (!spreadsheetId) return null;
-  for (const h of table?.hunts || []) {
-    if ((h.puzzles || []).some((p) => p.sheet_url && parseSheetUrl(p.sheet_url)?.spreadsheetId === spreadsheetId)) return h.uid;
-  }
-  return null;
-}
-
 // The target as it should be looked up: a sheet link that several puzzles in the table share (no
 // tab of their own yet, or a mini and its minimeta) names no one puzzle, so the by-sheet lookup could
 // answer with another's chat, and a cached entry for that sheet could pass for this puzzle's. Such a
@@ -123,7 +114,7 @@ export function targetForLookup(table, target) {
 // What a page on a granted hunt site shows, in precedence order:
 //   1. the page is exactly a puzzle's stored link (`match.kind` "exact"): that puzzle, even over an
 //      override, since the URL IS that puzzle's link. Not when several hunts hold the link and only the
-//      tab's hunt preference picked one (`match.narrowed`): the URL is no one puzzle's link, and an
+//      window's current hunt picked one (`match.narrowed`): the URL is no one puzzle's link, and an
 //      override the solver set there (finding 20: General, offered on the ambiguous page) stands;
 //   2. the tab's override for this page (a puzzle, or `general: true` for the hunt's general chat);
 //   3. the page's key match (a group's shows its target puzzle);
@@ -147,20 +138,19 @@ export function resolvePage({ override, match, remembered, url = "" }) {
 
 const NONE = { kind: "none", huntUid: null, puzzle: null, group: null, key: null };
 
-// R-C: hits narrow to the first of `preferHunts` (the tab's remembered puzzle's hunt, then its
-// current entry's) that holds any; that only changes anything when they span several hunts.
-function preferred(hits, preferHunts) {
-  for (const uid of preferHunts || []) {
-    const mine = hits.filter((x) => x.huntUid === uid);
-    if (mine.length) return mine;
-  }
-  return hits;
+// Hits that span several hunts (several teams' copies of one hunt site, seen by someone holding more
+// than one team's role) narrow to `hunt`'s when it holds any; hits within one hunt are left alone.
+function inHunt(hits, hunt) {
+  if (!hunt || new Set(hits.map((x) => x.huntUid)).size < 2) return hits;
+  const mine = hits.filter((x) => x.huntUid === hunt);
+  return mine.length ? mine : hits;
 }
 
 // What `url` is in the key table: "exact" (normalisePageUrl-equal to a puzzle's stored link), else
-// "puzzle" or "group" by key, "ambiguous" when several hits remain after `preferHunts`, else "none".
-// `narrowed: true` when the single hit is only single because `preferHunts` dropped others.
-export function matchPage(table, url, { preferHunts = [] } = {}) {
+// "puzzle" or "group" by key, "ambiguous" when several hits remain, else "none". `hunt` (the window's
+// current hunt, or the hunt Close solved was pressed for) decides between several hunts' hits;
+// `narrowed: true` when the single hit is only single because it did.
+export function matchPage(table, url, { hunt = null } = {}) {
   const site = siteOf(url);
   if (!site) return { ...NONE };
   const page = normalisePageUrl(url);
@@ -185,7 +175,7 @@ export function matchPage(table, url, { preferHunts = [] } = {}) {
   const ambiguous = (hits) => ({ ...NONE, kind: "ambiguous", huntUid: new Set(hits.map((x) => x.huntUid)).size === 1 ? hits[0].huntUid : null });
   for (const [kind, all] of [["exact", exactHits], ["puzzle", puzzleHits], ["group", groupHits]]) {
     if (!all.length) continue;
-    const hits = preferred(all, preferHunts);
+    const hits = inHunt(all, hunt);
     if (hits.length > 1) return ambiguous(hits);
     const h = hits[0];
     return { kind, huntUid: h.huntUid, puzzle: h.puzzle, group: h.group ?? null, key: h.key, ...(hits.length < all.length ? { narrowed: true } : {}) };
@@ -198,7 +188,7 @@ export function matchedForLog(match) {
   if (match.puzzle) out.puzzle_id = match.puzzle.id;
   if (match.group) out.group_id = match.group.id;
   if (match.key) out.key = match.key;
-  if (match.narrowed) out.narrowed = true; // single only by the hunt preference: the picker treats it as ambiguous
+  if (match.narrowed) out.narrowed = true; // single only by the hunt: the picker treats it as ambiguous
   return out;
 }
 
@@ -266,13 +256,13 @@ export function grantOfferFor(table, url, origins, dismissed) {
 // match there (for the correction log), and the grant to offer when it is not.
 // A right-clicked link (`linkUrl`) is the page being linked and logged, so the match is the
 // link's; the grant offer stays the tab's (its site is the one the panel is showing).
-export function pressContext(table, url, origins, dismissed, linkUrl = null, preferHunts = []) {
+export function pressContext(table, url, origins, dismissed, linkUrl = null, hunt = null) {
   const page = linkUrl ?? url;
   const granted = grantedHuntSite(table, page, origins) !== null;
   return {
     granted,
-    // `preferHunts`: the tab's, as refreshTab passes them, so the picker sees the panel's match.
-    matched: granted ? matchedForLog(matchPage(table, page, { preferHunts })) : null,
+    // `hunt`: the window's current hunt, as refreshTab passes it, so the picker sees the panel's match.
+    matched: granted ? matchedForLog(matchPage(table, page, { hunt })) : null,
     grantSite: grantOfferFor(table, url, origins, dismissed),
   };
 }
@@ -283,16 +273,16 @@ export function pressContext(table, url, origins, dismissed, linkUrl = null, pre
 // match. A group, ambiguous or unmatched page names no puzzle, nor does a general (hunt chat)
 // override. `override` says the solver chose it by hand: a page the solver said is something else
 // is kept, so a hand override is still weighed first here even where an exact link shows.
-// `preferHunts`: the tab's hunt preference, as refreshTab passes it, so Close solved agrees with the panel.
+// `hunt`: decides between several hunts' hits (matchPage).
 // `key`: the key that matched (null on an exact link). `idKey`: any of the named puzzle's keys that is
 // not a word of the puzzle's own name (a code like "fzghg", not "leads") and sits in an id position
 // (idTokens) of both the page and the puzzle's stored link, else null; such a page is that puzzle's own
 // (its HTML or solution page), so Close solved may close it (finding 16).
-export function judgeTab(tab, { table, origins, override, dashboardOrigin, preferHunts = [] }) {
+export function judgeTab(tab, { table, origins, override, dashboardOrigin, hunt = null }) {
   if (dashboardOrigin && parse(tab.url)?.origin === dashboardOrigin) return null;
   if (grantedHuntSite(table, tab.url, origins) === null) return null;
   if (override) return { puzzleId: override.general ? null : (override.puzzleId ?? null), override: true, key: null, idKey: null };
-  const m = matchPage(table, tab.url, { preferHunts });
+  const m = matchPage(table, tab.url, { hunt });
   if (m.kind !== "puzzle" && m.kind !== "exact") return { puzzleId: null, override: false, key: null, idKey: null };
   const nameWords = new Set(textTokens(m.puzzle.name));
   const keys = m.puzzle.keys || [];

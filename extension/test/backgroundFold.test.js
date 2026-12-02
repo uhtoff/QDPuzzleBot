@@ -1710,21 +1710,31 @@ describe("background: which chat a page shows (exact link, remembered page, shar
     expect(lastPuzzle(sent).pageMatch.matched).toEqual({ kind: "exact", puzzle_id: 15, narrowed: true });
     await visit(t, CH_HTML);
     expect(shown(sent)).toEqual({ id: 15, source: "key", offerPicker: false });
-    // A fresh tab has no hunt of its own to prefer, and t's pages were all this hunt's only through t's own
-    // preference (`narrowed`), which never pins the window's current hunt: it offers the picker, never
-    // another hunt's puzzle. (A window with a current hunt: see "a window's current hunt".)
+    // 2026-12-02: linking a page to this hunt's puzzle made this hunt the window's current hunt, so a
+    // fresh tab in the window follows it too (before, only the linked tab did and a fresh one got the picker).
     fake.clickLink(CH_PDF);
     await settle();
-    expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: true });
+    expect(shown(sent)).toEqual({ id: 15, source: "exact", offerPicker: false });
+    expect(lastPuzzle(sent).pageMatch.huntUid).toBe("h1");
   });
 
-  it("with two hunts on the site, a tab's current puzzle's hunt is preferred when it remembers none", async () => {
-    // Only this hunt has Bad Leads, so its PDF is not ambiguous; the tab then shows an h1 puzzle.
+  // 2026-12-02: was "a tab's current puzzle's hunt is preferred when it remembers none" (the tab then
+  // showed h1's Cherchez). A page matched by its address is the same for every team, so it no longer says
+  // which hunt the tab or the window is working in: only a board, a sheet, a linked page or a hand-chosen chat does.
+  it("with two hunts on the site, a page matched by its address does not choose the hunt for the next page", async () => {
+    // Only this hunt has Bad Leads, so its PDF is not ambiguous.
     const { sent } = await setup({ table: { hunts: [T2.hunts[0], oldHunt([16])] } });
     const t = fake.clickLink(BL_PDF);
     await settle();
     expect(shown(sent)).toEqual({ id: 16, source: "exact", offerPicker: false });
+    expect(fake.chrome.storage.session.data.windowHunts ?? []).toEqual([]);
     await visit(t, CH_PDF);
+    expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: true });
+    // Once the window has a current hunt (its board viewed), the same page is that hunt's.
+    fake.clickLink(`${ORIGIN}/hunts/h1`);
+    await settle();
+    await fake.chrome.tabs.update(t, { active: true });
+    await settle();
     expect(shown(sent)).toEqual({ id: 15, source: "exact", offerPicker: false });
   });
 
@@ -1821,8 +1831,9 @@ describe("background: which chat a page shows (exact link, remembered page, shar
     const FR = () => T2.hunts[0].puzzles[1]; // Flight Risk
     const twoHunts = () => ({ hunts: [T2.hunts[0], oldHunt()] });
     const solvedIn = (uid, id) => ({ hunts: twoHunts().hunts.map((h) => ({ ...h, puzzles: h.puzzles.map((p) => ({ ...p, solved: h.uid === uid && p.id === id })) })) });
-    const closeSolvedClick = async () => {
-      fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } });
+    // Close solved pressed on hunt `uid`'s board.
+    const closeSolvedClick = async (uid = "h1") => {
+      fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, { id: "ext", url: `${ORIGIN}/hunts/${uid}`, tab: { id: 1, windowId: 1, index: 0 } });
       await settle();
     };
 
@@ -1857,11 +1868,16 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       const t1 = fake.clickLink(FR().url);
       await settle();
       expect(shown(sent)).toEqual({ id: 12, source: "exact", offerPicker: false });
-      // h0's copy solved: only window 2's tab closes.
+      // 2026-12-02: was "h0's copy solved: only window 2's tab closes" (each tab judged by its window's
+      // hunt). Close solved now acts for the hunt whose board it was pressed on: the address is the same
+      // page for every team, so both tabs are that hunt's solved puzzle's page.
       keyTableBody = solvedIn("h0", 112);
-      await closeSolvedClick();
-      expect(fake.tabs.has(t2)).toBe(false);
+      await closeSolvedClick("h1"); // h1's copy is unsolved: nothing closes
+      expect(fake.tabs.has(t2)).toBe(true);
       expect(fake.tabs.has(t1)).toBe(true);
+      await closeSolvedClick("h0");
+      expect(fake.tabs.has(t2)).toBe(false);
+      expect(fake.tabs.has(t1)).toBe(false);
     });
 
     it("a press on that tab carries the exact match of the window's current hunt", async () => {
@@ -1904,14 +1920,50 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "exact", huntUid: "h0" });
     });
 
-    it("with no current hunt the page stays ambiguous and Close solved keeps it", async () => {
+    // 2026-12-02: was "... and Close solved keeps it". The panel still cannot say whose chat to show, but
+    // Close solved is pressed on a hunt's board, and the page is that hunt's solved puzzle's link.
+    it("with no current hunt the page stays ambiguous, and Close solved closes it only for the hunt whose copy is solved", async () => {
       const { sent } = await setup({ table: twoHunts() });
       const t = fake.clickLink(FR().url);
       await settle();
       expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: true });
       keyTableBody = solvedIn("h1", 12);
-      await closeSolvedClick();
+      await closeSolvedClick("h0"); // the other team's copy is unsolved
       expect(fake.tabs.has(t)).toBe(true);
+      await closeSolvedClick("h1");
+      expect(fake.tabs.has(t)).toBe(false);
+    });
+
+    // Finding 22: the window follows the other team's hunt, so the panel shows that team's copy on the
+    // puzzle's HTML page; Close solved on this team's board still closes it once this team's copy is solved.
+    it("Close solved on a board closes that hunt's solved puzzle's other page, whichever hunt the window follows", async () => {
+      const { sent } = await setup({ table: twoHunts() });
+      fake.clickLink(`${ORIGIN}/hunts/h0`);
+      await settle();
+      const t = fake.clickLink(CH_HTML);
+      await settle();
+      expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "key", huntUid: "h0", matched: { kind: "puzzle", puzzle_id: 115 } });
+      keyTableBody = solvedIn("h1", 15);
+      await closeSolvedClick("h0"); // h0's copy is unsolved
+      expect(fake.tabs.has(t)).toBe(true);
+      await closeSolvedClick("h1");
+      expect(fake.tabs.has(t)).toBe(false);
+    });
+
+    it("Close solved on a board leaves a page only another hunt holds, even when that hunt's puzzle is solved", async () => {
+      // Only h0 has Bad Leads.
+      const only = (solved) => ({ hunts: [
+        { ...T2.hunts[0], puzzles: T2.hunts[0].puzzles.filter((p) => p.id !== 16) },
+        { ...oldHunt(), puzzles: oldHunt().puzzles.map((p) => ({ ...p, solved: solved && p.id === 116 })) },
+      ] });
+      await setup({ table: only(false) });
+      const t = fake.clickLink(BL_PDF);
+      await settle();
+      keyTableBody = only(true);
+      await closeSolvedClick("h1");
+      expect(fake.tabs.has(t)).toBe(true);
+      await closeSolvedClick("h0");
+      expect(fake.tabs.has(t)).toBe(false);
     });
 
     it("is stored in session storage, and a restarted worker uses the stored one", async () => {

@@ -24,7 +24,7 @@ import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/board
 import { createPanelHost } from "./lib/panelHost.js";
 import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet, linkRequestFits } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
-import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, huntOfSheet, huntSiteListed, isSiteGranted, judgeTab, matchPage, overrideNamesSheet, matchedForLog, normalisePageUrl, pressContext, resolvePage, siteOrigin, targetForLookup } from "./lib/pageKeys.js";
+import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, huntSiteListed, isSiteGranted, judgeTab, matchPage, overrideNamesSheet, matchedForLog, normalisePageUrl, pressContext, resolvePage, siteOrigin, targetForLookup } from "./lib/pageKeys.js";
 import { createPageOverrides } from "./lib/pageOverrides.js";
 
 const PANEL_PATH = "src/panel.html";
@@ -99,10 +99,10 @@ let dismissedSites = new Set();
 // tabId -> the page URL a press ("This is the page for...") was made on. While the tab stays on that
 // page its snapshots offer the grant too, decided here from the current grants and dismissals.
 const pressedPages = new Map();
-// windowId -> the window's current hunt (finding 17): the hunt of the last page its active tab resolved
-// to (a board, a puzzle, a remembered page, an override or General). The last entry of a tab's hunt
-// preference, so a page several hunts hold follows the hunt the solver is working in. Kept in session
-// storage as `windowHunts`.
+// windowId -> the window's current hunt (finding 17): the hunt of the last board, sheet, remembered page
+// or hand-chosen chat (an override or General) its active tab showed. It decides a hunt-site page that
+// several hunts hold (several teams' copies, seen by someone holding more than one team's role). Kept in
+// session storage as `windowHunts`.
 let windowHunts = new Map();
 
 // MV3: the worker is killed when idle; rehydrate the registry before any event.
@@ -812,23 +812,14 @@ async function snapshot(tabId, tab) {
   };
 }
 
-// R-C: when a page's hits span several hunts, prefer the tab's remembered puzzle's hunt, then its
-// current entry's. A navigation blanks the entry while its lookup is out, and a second onUpdated for the
-// same page can refresh meanwhile, so the hunt this tab's page last resolved to stands in for it.
-// A press (handleLinkPress) passes the same, so the picker sees the match the panel shows, and so does
-// Close solved's judge. Last comes the tab's window's current hunt (windowHunts).
-function preferHuntsFor(tabId, windowId) {
-  return [huntOfSheet(keyTable, pageTabs.get(tabId)?.spreadsheetId), registry.get(tabId)?.hunt_uid, pageMatches.get(tabId)?.huntUid, windowHunts.get(windowId)].filter(Boolean);
-}
-
 // The window's active tab resolved to a hunt: that is the window's current hunt now. Not a hunt-site page
-// that matched nothing, nor one shown only through the hunt preference (`narrowed`): it would re-pin the
-// window to the hunt it was preferring.
+// matched by its address (an exact link or a key) or not at all: the address is the same for every team,
+// so it says nothing about which hunt the solver is working in.
 function noteWindowHunt(tab, entry) {
   const uid = entry?.hunt_uid;
   if (!tab?.active || typeof tab.windowId !== "number" || !uid || entry.hunt_archived) return;
   const pm = pageMatches.get(tab.id);
-  if (pm && (pm.source === "none" || pm.narrowed)) return;
+  if (pm && ["none", "exact", "key"].includes(pm.source)) return;
   if (windowHunts.get(tab.windowId) === uid) return;
   windowHunts.set(tab.windowId, uid);
   debugLog("hunt.current", { windowId: tab.windowId, huntUid: uid });
@@ -871,13 +862,13 @@ async function refreshTab(tab, only) {
   let how = { source: sheet ? "sheet" : pageSheet ? "page" : "none", kind: null };
   if (huntSite) {
     const remembered = pageTabs.get(tabId);
-    // R-C: the tab's own hunts are preferred when hits span several (preferHuntsFor).
-    const match = matchPage(keyTable, url, { preferHunts: preferHuntsFor(tabId, tab.windowId) });
+    // Hits in several hunts follow the window's current hunt.
+    const match = matchPage(keyTable, url, { hunt: windowHunts.get(tab.windowId) ?? null });
     const override = overrides.get(tabId, url);
     const { source, target: shown, offerPicker } = resolvePage({ override, match, remembered, url });
     // On a puzzle's exact link an override is dead (the picker offers none there), and left in place it
     // would make Close solved (judgeTab) disagree with the panel: drop it. A link several hunts hold, made
-    // single only by the tab's hunt preference, does not outrank the override (resolvePage), so it stays.
+    // single only by the window's current hunt, does not outrank the override (resolvePage), so it stays.
     if (source === "exact" && override && overrides.delete(tabId, url)) persist();
     // A sheet link several puzzles share is looked up, and its cached entry checked, by the puzzle's id.
     const target = targetForLookup(keyTable, shown);
@@ -894,8 +885,7 @@ async function refreshTab(tab, only) {
     } else if (source === "remembered") {
       if (!(await lookup(tabId, remembered, tab.windowId, true))) return; // superseded
     } else forgetTab(tabId);
-    // `narrowed`: the shown match is single only through the tab's hunt preference (it does not pin the window).
-    pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? null, matched: matchedForLog(match), offerPicker, narrowed: (source === "exact" || source === "key") && match.narrowed === true });
+    pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? null, matched: matchedForLog(match), offerPicker });
     onTabUpdated.pageResolved(tabId); // a new tab duplicating an open puzzle page folds (finding 19b)
     how = { source, kind: match.kind };
   } else if (drawerId !== null) {
@@ -1466,7 +1456,7 @@ async function handleLinkPress(tab, info) {
     for (const [p, windowId] of ports) {
       if (windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
     }
-    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, preferHuntsFor(tab.id, tab.windowId)) };
+    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, windowHunts.get(tab.windowId) ?? null) };
     let delivered = false;
     for (const [p, windowId] of ports) {
       if (windowId !== tab.windowId) continue;
@@ -1534,7 +1524,9 @@ async function linkedPage(msg) {
 // On a granted hunt site, after a fresh key table, it also closes pages the extension
 // never opened that are exactly a solved puzzle's stored link or name it through an id key,
 // and keeps a remembered page that has moved on to another puzzle's page. A window is never left empty.
-async function closeSolved() {
+// `pressedHunt`: the hunt whose board the button was pressed on. A hunt-site page the extension never
+// opened closes only for a solved puzzle of that hunt (another team's copy of the page is not this press's).
+async function closeSolved(pressedHunt = null) {
   // Refetch the key table first (one request): a stale table never decides. When the refetch
   // fails or is superseded, no key decides anything: a remembered page on a granted site closes
   // only on the URL it was opened with (or where "Show its chat here" names its puzzle, the solver's
@@ -1550,11 +1542,17 @@ async function closeSolved() {
     : { ...keyTable, hunts: keyTable.hunts.map((h) => ({ ...h, groups: [], puzzles: (h.puzzles || []).map((p) => ({ ...p, keys: [] })) })) };
   const origin = await getOrigin();
   // The dashboard's own origin is never a hunt site: its pages never close as hunt pages.
-  // With the tab's hunt preference (its window's current hunt included), so it agrees with the panel.
-  const judge = (t) =>
-    judgeTab(t, { table: judgeTable, origins: grantedOrigins, override: overrides.get(t.id, t.url ?? ""), dashboardOrigin: origin, preferHunts: preferHuntsFor(t.id, t.windowId) });
-  // Each solved puzzle's stored link: a page the extension never opened closes on exactly that, or on an id key.
-  const solvedInTable = new Map(table.hunts.flatMap((h) => (h.puzzles || []).filter((p) => p.solved).map((p) => [p.id, p.url ?? ""])));
+  // `hunt` decides a page several hunts hold: the pressed hunt for a page the extension never opened, the
+  // remembered puzzle's own hunt for a page it did.
+  const judgeIn = (hunt) => (t) =>
+    judgeTab(t, { table: judgeTable, origins: grantedOrigins, override: overrides.get(t.id, t.url ?? ""), dashboardOrigin: origin, hunt });
+  const puzzleHunt = new Map(table.hunts.flatMap((h) => (h.puzzles || []).map((p) => [p.id, h.uid])));
+  const judgeFor = (item) => judgeIn(item?.kind === "keyed" ? pressedHunt : (puzzleHunt.get(item?.puzzleId) ?? null));
+  // Each solved puzzle's stored link, in the pressed hunt: a page the extension never opened closes on
+  // exactly that, or on an id key.
+  const solvedInTable = new Map(
+    table.hunts.filter((h) => !pressedHunt || h.uid === pressedHunt).flatMap((h) => (h.puzzles || []).filter((p) => p.solved).map((p) => [p.id, p.url ?? ""])),
+  );
   // Every puzzle's stored link, from the fresh table only (none after a failed refetch).
   const storedUrls = new Map(table.hunts.flatMap((h) => (h.puzzles || []).map((p) => [p.id, p.url ?? ""])));
   const keyed = []; // {kind: "keyed", tabId, puzzleId, storedUrl}: granted-site pages the extension never opened
@@ -1565,7 +1563,7 @@ async function closeSolved() {
     for (const t of await chrome.tabs.query({ url: siteOrigin(site) }).catch(() => [])) {
       if (seen.has(t.id) || pageTabs.get(t.id) || !t.url || parseSheetUrl(t.url) || originOf(t.url) === origin) continue;
       seen.add(t.id);
-      const g = judge(t);
+      const g = judgeIn(pressedHunt)(t);
       const puzzleId = g?.puzzleId ?? null;
       if (puzzleId === null || !solvedInTable.has(puzzleId)) continue;
       const storedUrl = solvedInTable.get(puzzleId);
@@ -1623,7 +1621,7 @@ async function closeSolved() {
       await Promise.all(
         list.map(async (s) => {
           const tab = await chrome.tabs.get(s.tabId).catch(() => null);
-          const v = closeVerdict(s, tab, isDashboardUrl, judge);
+          const v = closeVerdict(s, tab, isDashboardUrl, judgeFor(s));
           if (log) debugLog("close.item", { kind: s.kind, tabId: s.tabId, ...logUrl(tab?.url), verdict: v.close ? "close" : "keep", reason: v.reason });
           return v.close ? tab : null;
         }),
@@ -1640,7 +1638,7 @@ async function closeSolved() {
     // Re-check each tab now, before deciding on a blank tab, so none is left when nothing closes.
     const ready2 = (
       await Promise.all(
-        closing.map(async (id) => (canClose(itemFor(id), await chrome.tabs.get(id).catch(() => null), isDashboardUrl, judge) ? id : null)),
+        closing.map(async (id) => (canClose(itemFor(id), await chrome.tabs.get(id).catch(() => null), isDashboardUrl, judgeFor(itemFor(id))) ? id : null)),
       )
     ).filter((id) => id !== null);
     if (ready2.length !== closing.length) continue; // something changed: leave this window for the next run
@@ -1648,7 +1646,7 @@ async function closeSolved() {
     for (const tabId of closing) {
       // Final check immediately before removal: no other await between get and remove.
       const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (canClose(itemFor(tabId), tab, isDashboardUrl, judge)) {
+      if (canClose(itemFor(tabId), tab, isDashboardUrl, judgeFor(itemFor(tabId)))) {
         await chrome.tabs.remove(tabId).then(() => closed.push(tabId), () => {});
       }
     }
@@ -1673,7 +1671,7 @@ async function handleDashboardAction(msg, sender) {
     await queueOpen(() => openPuzzle(v.payload.name, [v.payload.sheetUrl, v.payload.puzzleUrl], sender.tab));
   } else if (v.action === "openRound") {
     if (v.payload.sheetUrls.length) await queueOpen(() => openRound(v.payload.name, v.payload.sheetUrls, sender.tab));
-  } else if (v.action === "closeSolved") await closeSolved();
+  } else if (v.action === "closeSolved") await closeSolved(parseHuntBoardUrl(sender.url ?? sender.tab?.url ?? "", await getOrigin()));
 }
 
 chrome.runtime.onMessage.addListener((msg, sender) => {

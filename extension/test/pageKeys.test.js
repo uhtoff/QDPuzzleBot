@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { urlTokens, idTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, huntOfSheet, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
+import { urlTokens, idTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
 
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
 
@@ -147,56 +147,51 @@ describe("matchPage: an exact stored link (D1) and several hunts on one site (R-
     expect(matchPage(exactTable, A1 + "/").kind).toBe("exact");
     expect(matchPage(exactTable, A1 + "?v=2").kind).toBe("puzzle");
   });
-  it("exact hits in two hunts prefer the tab's hunts in order, else are ambiguous", () => {
+  it("exact hits in two hunts follow the given hunt, else are ambiguous", () => {
     expect(matchPage(twoHunts, A1)).toMatchObject({ kind: "ambiguous", huntUid: null });
-    expect(matchPage(twoHunts, A1, { preferHunts: ["b"] })).toMatchObject({ kind: "exact", huntUid: "b" });
-    expect(matchPage(twoHunts, A1, { preferHunts: ["b"] }).puzzle.id).toBe(101);
-    expect(matchPage(twoHunts, A1, { preferHunts: ["zz", "a"] }).puzzle.id).toBe(1);
-    expect(matchPage(twoHunts, A1, { preferHunts: ["zz"] }).kind).toBe("ambiguous");
+    expect(matchPage(twoHunts, A1, { hunt: "b" })).toMatchObject({ kind: "exact", huntUid: "b" });
+    expect(matchPage(twoHunts, A1, { hunt: "b" }).puzzle.id).toBe(101);
+    expect(matchPage(twoHunts, A1, { hunt: "a" }).puzzle.id).toBe(1);
+    expect(matchPage(twoHunts, A1, { hunt: "zz" }).kind).toBe("ambiguous");
   });
-  it("key hits in two hunts prefer the tab's hunt", () => {
+  it("key hits in two hunts follow the given hunt", () => {
     const html = "https://s.ex/index.php?id=K2";
     expect(matchPage(twoHunts, html).kind).toBe("ambiguous");
-    const m = matchPage(twoHunts, html, { preferHunts: ["a", "b"] });
+    const m = matchPage(twoHunts, html, { hunt: "a" });
     expect(m).toMatchObject({ kind: "puzzle", huntUid: "a", key: "k2" });
     expect(m.puzzle.id).toBe(2);
-    expect(matchPage(twoHunts, html, { preferHunts: ["b", "a"] }).puzzle.id).toBe(102);
+    expect(matchPage(twoHunts, html, { hunt: "b" }).puzzle.id).toBe(102);
   });
-  it("group hits in two hunts prefer the tab's hunt", () => {
+  it("a page only one hunt holds is that hunt's, whatever hunt is given", () => {
+    const t = { hunts: [twoHunts.hunts[0], { ...twoHunts.hunts[1], puzzles: [{ id: 102, keys: ["k2"], url: B2 }] }] };
+    expect(matchPage(t, A1, { hunt: "b" })).toMatchObject({ kind: "exact", huntUid: "a" });
+    expect(matchPage(t, A1, { hunt: "b" }).puzzle.id).toBe(1);
+  });
+  it("group hits in two hunts follow the given hunt", () => {
     const t = { hunts: [
       { uid: "a", name: "A", team: null, sites: ["s.ex"], puzzles: [{ id: 1, keys: [] }], groups: [{ id: 5, target_puzzle_id: 1, keys: ["gk"] }] },
       { uid: "b", name: "B", team: null, sites: ["s.ex"], puzzles: [{ id: 2, keys: [] }], groups: [{ id: 6, target_puzzle_id: 2, keys: ["gk"] }] },
     ] };
     expect(matchPage(t, "https://s.ex/gk").kind).toBe("ambiguous");
-    expect(matchPage(t, "https://s.ex/gk", { preferHunts: ["b"] })).toMatchObject({ kind: "group", huntUid: "b" });
+    expect(matchPage(t, "https://s.ex/gk", { hunt: "b" })).toMatchObject({ kind: "group", huntUid: "b" });
   });
-  it("the preferred hunt does not settle two hits inside it", () => {
+  it("the given hunt does not settle two hits inside it", () => {
     const t = { hunts: [
       { uid: "a", name: "A", team: null, sites: ["s.ex"], groups: [], puzzles: [{ id: 1, keys: ["k1"] }, { id: 2, keys: ["k2"] }] },
       { uid: "b", name: "B", team: null, sites: ["s.ex"], groups: [], puzzles: [{ id: 3, keys: ["k1"] }] },
     ] };
-    expect(matchPage(t, "https://s.ex/k1/k2", { preferHunts: ["a"] })).toMatchObject({ kind: "ambiguous", huntUid: "a" });
+    expect(matchPage(t, "https://s.ex/k1/k2", { hunt: "a" })).toMatchObject({ kind: "ambiguous", huntUid: "a" });
   });
   it("logs an exact match with its puzzle", () => {
     expect(matchedForLog(matchPage(exactTable, B2))).toEqual({ kind: "exact", puzzle_id: 2 });
   });
 });
 
-describe("huntSiteListed / huntOfSheet", () => {
+describe("huntSiteListed", () => {
   it("is true only for a site some hunt lists", () => {
     expect(huntSiteListed(table, "https://www.puzzleboat.com/x")).toBe(true);
     expect(huntSiteListed(table, "https://other.ex/x")).toBe(false);
     expect(huntSiteListed(table, "nonsense")).toBe(false);
-  });
-  it("names the hunt holding a puzzle on that spreadsheet", () => {
-    const t = { hunts: [
-      { uid: "a", sites: [], puzzles: [{ id: 1, sheet_url: "https://docs.google.com/spreadsheets/d/AAA/edit#gid=0" }] },
-      { uid: "b", sites: [], puzzles: [{ id: 2, sheet_url: "https://docs.google.com/spreadsheets/d/BBB/edit#gid=0" }, { id: 3, sheet_url: null }] },
-    ] };
-    expect(huntOfSheet(t, "BBB")).toBe("b");
-    expect(huntOfSheet(t, "AAA")).toBe("a");
-    expect(huntOfSheet(t, "ZZZ")).toBeNull();
-    expect(huntOfSheet(t, undefined)).toBeNull();
   });
 });
 
@@ -412,14 +407,14 @@ describe("an exact link several hunts hold (finding 20)", () => {
     { ...h, uid: "hA", puzzles: [{ id: 1, keys: [], url: LINK }] },
     { ...h, uid: "hB", puzzles: [{ id: 2, keys: [], url: LINK }] },
   ] };
-  it("matchPage marks an exact match only the hunt preference made single", () => {
-    expect(matchPage(two, LINK, { preferHunts: ["hA"] })).toMatchObject({ kind: "exact", huntUid: "hA", narrowed: true });
-    expect(matchPage({ hunts: [two.hunts[0]] }, LINK, { preferHunts: ["hA"] }).narrowed).toBeUndefined();
+  it("matchPage marks an exact match only the hunt made single", () => {
+    expect(matchPage(two, LINK, { hunt: "hA" })).toMatchObject({ kind: "exact", huntUid: "hA", narrowed: true });
+    expect(matchPage({ hunts: [two.hunts[0]] }, LINK, { hunt: "hA" }).narrowed).toBeUndefined();
   });
   it("resolvePage: an override stands on such a page; a link one hunt holds still outranks it", () => {
     const general = { huntUid: "hA", general: true, puzzleId: null, sheetUrl: null };
-    expect(resolvePage({ override: general, match: matchPage(two, LINK, { preferHunts: ["hA"] }), url: LINK })).toMatchObject({ source: "override", target: { huntUid: "hA", general: true } });
-    expect(resolvePage({ override: null, match: matchPage(two, LINK, { preferHunts: ["hA"] }), url: LINK })).toMatchObject({ source: "exact", target: { puzzleId: 1 } });
+    expect(resolvePage({ override: general, match: matchPage(two, LINK, { hunt: "hA" }), url: LINK })).toMatchObject({ source: "override", target: { huntUid: "hA", general: true } });
+    expect(resolvePage({ override: null, match: matchPage(two, LINK, { hunt: "hA" }), url: LINK })).toMatchObject({ source: "exact", target: { puzzleId: 1 } });
     expect(resolvePage({ override: general, match: matchPage({ hunts: [two.hunts[0]] }, LINK), url: LINK })).toMatchObject({ source: "exact", target: { puzzleId: 1 } });
   });
 });
@@ -455,7 +450,7 @@ describe("judgeTab", () => {
   it("an override wins over the key", () => {
     expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", puzzleId: 2 } })).toEqual({ puzzleId: 2, override: true, key: null, idKey: null });
   });
-  it("an exact link two hunts hold names the preferred hunt's puzzle, and none without a preference", () => {
+  it("an exact link two hunts hold names the given hunt's puzzle, and none without one", () => {
     const h = table.hunts[0];
     const two = { hunts: [
       { ...h, uid: "hA", puzzles: [{ id: 1, keys: [], url: "https://puzzleboat.com/x/rmplv" }] },
@@ -463,24 +458,24 @@ describe("judgeTab", () => {
     ] };
     const url = t("https://puzzleboat.com/x/rmplv");
     expect(judgeTab(url, { table: two, origins: SITE, override: null })).toEqual({ puzzleId: null, override: false, key: null, idKey: null });
-    expect(judgeTab(url, { table: two, origins: SITE, override: null, preferHunts: ["hA"] })).toEqual({ puzzleId: 1, override: false, key: null, idKey: null });
-    expect(judgeTab(url, { table: two, origins: SITE, override: null, preferHunts: ["hB"] })).toEqual({ puzzleId: 2, override: false, key: null, idKey: null });
+    expect(judgeTab(url, { table: two, origins: SITE, override: null, hunt: "hA" })).toEqual({ puzzleId: 1, override: false, key: null, idKey: null });
+    expect(judgeTab(url, { table: two, origins: SITE, override: null, hunt: "hB" })).toEqual({ puzzleId: 2, override: false, key: null, idKey: null });
   });
 });
 
-describe("pressContext follows the panel's hunt preference", () => {
-  // Two hunts on one site with the same stored link: alone it is ambiguous; with the tab's hunt
-  // preferred (as refreshTab resolves it), it is that hunt's exact puzzle.
+describe("pressContext follows the window's current hunt", () => {
+  // Two hunts on one site with the same stored link: alone it is ambiguous; with the window's current
+  // hunt (as refreshTab resolves it), it is that hunt's exact puzzle.
   const link = "https://pm.ex/puzzles/cherchez.pdf";
   const two = { hunts: [
     { uid: "h0", name: "Old", sites: ["pm.ex"], groups: [], puzzles: [{ id: 115, name: "C", keys: [], url: link }] },
     { uid: "h1", name: "New", sites: ["pm.ex"], groups: [], puzzles: [{ id: 15, name: "C", keys: [], url: link }] },
   ] };
   const SITE = ["https://*.pm.ex/*"];
-  it("is ambiguous with no preference, and the preferred hunt's exact puzzle with one", () => {
+  it("is ambiguous with no hunt, and the given hunt's exact puzzle with one", () => {
     expect(pressContext(two, link, SITE, new Set()).matched).toEqual({ kind: "ambiguous" });
-    expect(pressContext(two, link, SITE, new Set(), null, ["h1"]).matched).toEqual({ kind: "exact", puzzle_id: 15, narrowed: true });
-    expect(pressContext(two, link, SITE, new Set(), null, ["h0"]).matched).toEqual({ kind: "exact", puzzle_id: 115, narrowed: true });
+    expect(pressContext(two, link, SITE, new Set(), null, "h1").matched).toEqual({ kind: "exact", puzzle_id: 15, narrowed: true });
+    expect(pressContext(two, link, SITE, new Set(), null, "h0").matched).toEqual({ kind: "exact", puzzle_id: 115, narrowed: true });
   });
 });
 
