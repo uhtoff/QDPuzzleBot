@@ -35,6 +35,29 @@ mods included (decided 2026-06-21), so a non-playing mod cannot see it at all.
 - Rows: hunt, server, board shared/private, [Settings], [Board] (only if shared).
 - Root additionally sees the server list + Load section (built in the monitoring project).
 
+## Constraint: helper access must not widen hunt visibility (2026-12-02)
+
+Found while fixing Puzzle Chat 1.5.0's cross-team page matching.
+
+- Today root (`is_root`, `bot/web/auth.py`) is checked only by `/api/root/load` and `/api/root/servers`
+  (`bot/web/load.py`) and sent to the dashboard as the `is_root` flag for the menu. It does **not** feed
+  `hunt_visible`, so a root user gets no extra hunts, boards, chats or extension data.
+- Keep it that way. Helper standing (root, hub mod, server mod) must never count as "can see this hunt"
+  inside `hunt_visible`. Everything built on that rule assumes "visible = holds the team role":
+  the hunt list, boards, chat, and the extension's key table (`/api/page-keys`).
+- Why it matters: several teams doing the same hunt store the same puzzle links. A user who can see two
+  teams' copies has every hunt-site page match two puzzles, and the extension has to guess whose chat
+  and whose "solved" to use. A real solver holds one team role, so sees one copy; a helper with widened
+  visibility would see all of them, and the extension would show another team's chat on a puzzle page.
+- So helper screens are **separate routes** (like `/api/root/...`) that return only what the screen
+  needs: settings, and the redacted board endpoint above. `/api/page-keys` and the chat routes stay
+  team-role only, which is also what "withholds ... all extension features" requires.
+- What root already reveals: `/api/root/servers` lists every server's name and its active hunts' names
+  and codes. Adding a person to `web.root_user_ids` gives them that view across all teams; hub and
+  server mods should get their own narrower list, not root.
+- The server cannot tell "on the team" from "took the role to help or test": both hold the team role.
+  A helper who takes a team role is a team member for every purpose, spoilers included.
+
 ## Open
 
 - Exact admin-standing test for "team-only" switch on a team server vs a hub.
