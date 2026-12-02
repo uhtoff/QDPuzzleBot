@@ -155,7 +155,20 @@ async def test_compute_insert_index_skips_hidden_sheets():
     sheets = [_sheet_entry(201, 7, hidden=True)]
     with patch.object(cog, "sheet_list", new=AsyncMock(return_value={"sheets": sheets})):
         idx = await cog.compute_insert_index(is_target=False, puzzles=[r1])
-    assert idx == cog.INITIAL_OFFSET  # hidden tab not counted
+    # Hidden tab not counted: anchoring on it would give 8. The fallback is the
+    # end of this one-tab spreadsheet, not INITIAL_OFFSET (Sheets refuses 7 here).
+    assert idx == 1
+
+
+@pytest.mark.parametrize("is_target", [True, False])
+async def test_compute_insert_index_fallback_never_past_the_last_tab(is_target):
+    """A hunt spreadsheet copied from a master with fewer than INITIAL_OFFSET
+    tabs (REFERENCE + Meta Matching, say): the first puzzle is appended."""
+    cog = make_sheets_cog()
+    sheets = [_sheet_entry(1, 0), _sheet_entry(2, 1)]
+    with patch.object(cog, "sheet_list", new=AsyncMock(return_value={"sheets": sheets})):
+        idx = await cog.compute_insert_index(is_target=is_target, puzzles=[])
+    assert idx == 2
 
 
 # ---------------------------------------------------------------------------
@@ -312,3 +325,25 @@ async def test_restore_puzzle_from_solved_sheet_moves_additional_sheets_back_whe
     # Once for the main page, once for the additional sheet.
     assert mock_move.await_count == 2
     assert puzzle.additional_sheets[0].google_page_id == "live-extra"
+
+
+# ---------------------------------------------------------------------------
+# get_puzzle_sheet_index: the not-found fallback leaves room for index + 1
+# ---------------------------------------------------------------------------
+
+async def test_puzzle_sheet_index_found_by_title():
+    cog = make_sheets_cog()
+    sheets = [_sheet_entry(1, 0), _sheet_entry(2, 1), _sheet_entry(3, 2)]
+    p = make_puzzle(name="Sheet 2")
+    with patch.object(cog, "sheet_list", new=AsyncMock(return_value={"sheets": sheets})):
+        assert await cog.get_puzzle_sheet_index(p) == 1
+
+
+@pytest.mark.parametrize("tab_count,expected", [(2, 1), (20, 7)])
+async def test_puzzle_sheet_index_fallback_keeps_index_plus_one_in_range(tab_count, expected):
+    """An extra goes at index + 1, and Sheets refuses one past the end."""
+    cog = make_sheets_cog()
+    sheets = [_sheet_entry(i, i) for i in range(tab_count)]
+    p = make_puzzle(name="Not a tab")
+    with patch.object(cog, "sheet_list", new=AsyncMock(return_value={"sheets": sheets})):
+        assert await cog.get_puzzle_sheet_index(p) == expected

@@ -190,11 +190,15 @@ class GoogleSheets(commands.Cog):
                 return sheet['properties']['title']
 
     async def get_puzzle_sheet_index(self, puzzle:PuzzleData, spreadsheet_id: str | None = None):
+        """The index of the tab titled like `puzzle`. Not found: INITIAL_OFFSET,
+        but never past the last tab, so the caller's index + 1 is still a
+        position Sheets accepts (it refuses one past the end)."""
         name = puzzle.name
-        for sheet in (await self.sheet_list(spreadsheet_id))["sheets"]:
+        sheets = (await self.sheet_list(spreadsheet_id))["sheets"]
+        for sheet in sheets:
             if (sheet['properties']['title']) == name:
                 return sheet['properties']['index']
-        return self.INITIAL_OFFSET
+        return max(0, min(self.INITIAL_OFFSET, len(sheets) - 1))
 
     def get_row(self, ref):
         return int(ref[1]) - 1
@@ -542,7 +546,8 @@ class GoogleSheets(commands.Cog):
         Target puzzles land after the last unsolved-target tab.
         Regular puzzles land after the last unsolved-regular tab (or the last
         target, if no regulars exist). Falls back to INITIAL_OFFSET when
-        no unsolved puzzle tabs exist yet.
+        no unsolved puzzle tabs exist yet, or to the end of a spreadsheet with
+        fewer tabs than that.
         """
         target_ids = {
             str(p.google_page_id) for p in puzzles
@@ -554,7 +559,12 @@ class GoogleSheets(commands.Cog):
         }
         last_target_idx = None
         last_regular_idx = None
-        for sheet in (await self.sheet_list(spreadsheet_id))["sheets"]:
+        sheets = (await self.sheet_list(spreadsheet_id))["sheets"]
+        # Sheets refuses an index past the last tab ("The new sheet index is too
+        # high"), and a spreadsheet copied from today's master has fewer than
+        # INITIAL_OFFSET tabs: with nothing to anchor on, append instead.
+        fallback = min(self.INITIAL_OFFSET, len(sheets))
+        for sheet in sheets:
             props = sheet["properties"]
             if props.get("hidden"):
                 continue
@@ -567,12 +577,12 @@ class GoogleSheets(commands.Cog):
                 if last_regular_idx is None or idx > last_regular_idx:
                     last_regular_idx = idx
         if is_target:
-            return (last_target_idx + 1) if last_target_idx is not None else self.INITIAL_OFFSET
+            return (last_target_idx + 1) if last_target_idx is not None else fallback
         if last_regular_idx is not None:
             return last_regular_idx + 1
         if last_target_idx is not None:
             return last_target_idx + 1
-        return self.INITIAL_OFFSET
+        return fallback
 
     def revert_tab_colour(self, sheet_id):
         return self._sheet_props_request(sheet_id, 'tabColor', None)
