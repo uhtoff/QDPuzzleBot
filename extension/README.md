@@ -27,7 +27,7 @@ is reachable only by that link, not by searching the Store.
 ## Firefox
 
 Team install link (signed by Mozilla, self-updating):
-<https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.3.0.xpi>
+<https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.5.0.xpi>
 
 The same source runs in desktop Firefox 140 or later (not Firefox for Android, which has no
 sidebar). `manifest.json` is the Chrome manifest; the Firefox one is generated from it by
@@ -58,7 +58,7 @@ sidebar). `manifest.json` is the Chrome manifest; the Firefox one is generated f
   `moz-extension://<uuid>` origin, so it cannot be listed; the server accepts any well-formed
   one instead (a web page can never send that origin). `web.extension_origins` is for
   Chrome only.
-- **Differences from Chrome:** the toolbar button toggles the sidebar. Firefox only opens a
+- **Differences from Chrome:** the toolbar button opens the sidebar and offers to link the page. Firefox only opens a
   sidebar from a click on the extension's own button, so **Work on this puzzle** and
   notification clicks switch to the tab but cannot open the sidebar; open it yourself.
   Firefox lets you revoke the Google Sheets permission in `about:addons`; the Options page
@@ -69,6 +69,13 @@ sidebar). `manifest.json` is the Chrome manifest; the Firefox one is generated f
 - **Dashboard origin** - defaults to `https://quarantinedecrypters.com` (live). The test
   instance is `https://puzzbot.com`. Saving asks Chrome for permission to that origin; if you
   refuse, the origin is not saved. https only, no path.
+- **Hunt sites** - the active hunts' sites (from the dashboard), each with an Allow or
+  Remove button (`https://*.<site>/*`). Allowing asks for the optional
+  host permission, only from a click here or on the panel banner, never at install. On allowed
+  sites every page of a puzzle shows that puzzle's chat. Smoke test: allow a site from the
+  panel banner; open a puzzle's PDF by hand and the chat appears; "Not this puzzle?" then
+  "Show its chat here" overrides the page; Close solved closes the hand-opened page of a
+  solved puzzle.
 - **Desktop notifications** - two switches, both off by default (turning either on asks
   for the optional notifications permission; turning both off gives it back):
   - **Solves**: every puzzle solved in a hunt the extension is following (one with a tab
@@ -169,6 +176,25 @@ Copies up to 1.2.0 publish no version, so the dashboard takes them as 1.2.0.
 `latest` to it, then ship to live. Never before: people would be told to update to a version
 they cannot get. `test/versionsFile.test.js` checks the shape, and that `latest` is never
 ahead of `manifest.json`.
+
+## Debugging decisions
+
+The background can log why it folded (or did not fold) a new tab, what Close solved did with each
+tab, and how each page was matched. It is off by default. To switch it on, open the extension's
+service-worker console (Chrome: `chrome://extensions`, **Inspect views: service worker**; Firefox:
+`about:debugging#/runtime/this-firefox`, **Inspect**) and run:
+
+    chrome.storage.local.set({debugDecisions: true})
+
+Each decision is one `console.info` line starting `[pc]`, then its kind and a small object:
+
+- `fold.candidate`, `fold.forfeit`, `fold.queued`, `fold.bail`, `fold.folded`: a new tab's way to a fold, with a `reason` where it stops.
+- `close.table` (whether the key-table refetch succeeded), then `close.item` for each tab Close solved considered: `kind`, `tabId`, `url`, `verdict` (`close` or `keep`) and `reason`, then `close.closed` with the `tabIds` it really removed.
+- `match`: each page `refreshTab` resolved: `url`, `source`, `kind`, `huntUid`, `puzzleId`.
+
+An address is logged as its origin and path only, never its query or fragment; `query: true` says it had a query string.
+
+The setting persists until you run `chrome.storage.local.set({debugDecisions: false})`; it takes effect at once.
 
 ## Tests
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { shouldApplyLookup, shouldCloseTab, planWindowClose, canClose } from "../src/lib/closeSolved.js";
+import { shouldApplyLookup, shouldCloseTab, planWindowClose, canClose, closeVerdict } from "../src/lib/closeSolved.js";
 
 const url = (id) => "https://docs.google.com/spreadsheets/d/" + id + "/edit#gid=0";
 
@@ -50,16 +50,151 @@ describe("canClose", () => {
   const sheet = { kind: "sheet", tabId: 5, spreadsheetId: "A" };
   it("closes a page tab wherever it is, unless it is loading or gone", () => {
     expect(canClose(page, { id: 5, status: "complete" })).toBe(true);
-    // A readable URL means a host the extension can see (a sheet, the dashboard): never the hunt page.
+    // A readable URL that is a sheet or a dashboard board page is not closable; any other readable page is (see below).
     expect(canClose(page, { id: 5, status: "complete", url: url("B") })).toBe(false);
-    expect(canClose(page, { id: 5, status: "complete", url: "https://quarantinedecrypters.com/hunts/x" })).toBe(false);
+    expect(canClose(page, { id: 5, status: "complete", url: "https://quarantinedecrypters.com/hunts/x" }, (u) => u.includes("/hunts/"))).toBe(false);
     expect(canClose(page, { id: 5, status: "complete", pendingUrl: url("B") })).toBe(false);
     expect(canClose(page, { id: 5, status: "loading" })).toBe(false);
     expect(canClose(page, null)).toBe(false);
+  });
+  it("closes a page tab on a readable hunt URL, but not a sheet or board", () => {
+    const isBoardUrl = (u) => u.startsWith("https://dash.example/hunts/");
+    const done = { id: 5, status: "complete" };
+    expect(canClose(page, { ...done, url: "https://hunt.example/p/1" }, isBoardUrl)).toBe(true);
+    expect(canClose(page, { ...done, url: url("B") }, isBoardUrl)).toBe(false);
+    expect(canClose(page, { ...done, url: "https://dash.example/hunts/x" }, isBoardUrl)).toBe(false);
+    expect(canClose(page, { ...done, url: "https://hunt.example/p/1", status: "loading" }, isBoardUrl)).toBe(false);
+    expect(canClose(page, { ...done, url: "https://hunt.example/p/1", pendingUrl: "https://hunt.example/p/2" }, isBoardUrl)).toBe(false);
+  });
+  it("a remembered page with an opened URL is kept on a readable other site, closed on the same site or when hidden", () => {
+    const item = { kind: "page", tabId: 5, puzzleId: 1, openedUrl: "https://hunt.example/p/1" };
+    const done = { id: 5, status: "complete" };
+    expect(canClose(item, { ...done, url: "https://elsewhere.example/x" })).toBe(false);
+    expect(canClose(item, { ...done, url: "https://hunt.example/p/9" })).toBe(true);
+    expect(canClose(item, { ...done, url: "https://www.hunt.example/p/9" })).toBe(true);
+    expect(canClose(item, { ...done })).toBe(true);
+    expect(canClose({ ...item, openedUrl: undefined }, { ...done, url: "https://elsewhere.example/x" })).toBe(true);
   });
   it("checks a sheet tab against its spreadsheet", () => {
     expect(canClose(sheet, { id: 5, url: url("A") })).toBe(true);
     expect(canClose(sheet, { id: 5, url: url("B") })).toBe(false);
     expect(canClose(sheet, { id: 5, status: "complete" })).toBe(false);
+  });
+
+  it("a remembered page on a granted site closes on its opened URL or its puzzle's stored link, and stays elsewhere", () => {
+    const item = { kind: "page", tabId: 5, spreadsheetId: "A", puzzleId: 1, openedUrl: "https://h.ex/p1/", storedUrl: "https://h.ex/alpha.html" };
+    const done = { id: 5, status: "complete" };
+    const by = (g) => () => g;
+    expect(canClose(item, { ...done, url: "https://h.ex/p1" }, () => false, by({ puzzleId: null }))).toBe(true);
+    expect(canClose(item, { ...done, url: "https://h.ex/alpha.html#x" }, () => false, by({ puzzleId: 1 }))).toBe(true);
+    // A key match naming its own puzzle is not enough: /rules.html keys puzzle 1 ("html") but is neither URL.
+    expect(canClose(item, { ...done, url: "https://h.ex/rules.html" }, () => false, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose({ ...item, storedUrl: "" }, { ...done, url: "https://h.ex/alpha.html" }, () => false, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 2 }))).toBe(false);
+    expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: null }))).toBe(false);
+    expect(canClose({ ...item, openedUrl: null }, { ...done, url: "https://h.ex/p1" }, () => false, by({ puzzleId: null }))).toBe(false);
+  });
+  it("a keyed tab closes only while it still matches its solved puzzle", () => {
+    const item = { kind: "keyed", tabId: 5, puzzleId: 1, storedUrl: "https://h.ex/p1" };
+    const isBoardUrl = (u) => u.startsWith("https://dash.example/hunts/");
+    const done = { id: 5, status: "complete", url: "https://h.ex/p1" };
+    const by = (g) => () => g;
+    expect(canClose(item, done, isBoardUrl, by({ puzzleId: 1 }))).toBe(true);
+    expect(canClose(item, done, isBoardUrl, by({ puzzleId: 2 }))).toBe(false);
+    expect(canClose(item, done, isBoardUrl, by(null))).toBe(false);
+    expect(canClose(item, { ...done, status: "loading" }, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose(item, { ...done, pendingUrl: "https://h.ex/p2" }, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose(item, { ...done, url: url("A") }, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose(item, { ...done, url: "https://dash.example/hunts/x" }, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
+    expect(canClose(item, null, isBoardUrl, by({ puzzleId: 1 }))).toBe(false);
+  });
+
+  it("a keyed tab closes only on its solved puzzle's exact stored link", () => {
+    // Stored links alpha.html, bravo, charlie; puzzle 1 (alpha.html) solved. "html" keys puzzle 1,
+    // so /rules.html key-matches it, but it is not puzzle 1's page.
+    const item = { kind: "keyed", tabId: 5, puzzleId: 1, storedUrl: "https://h.ex/alpha.html" };
+    const done = { id: 5, status: "complete" };
+    const is1 = () => ({ puzzleId: 1, override: false });
+    expect(canClose(item, { ...done, url: "https://h.ex/rules.html" }, () => false, is1)).toBe(false);
+    expect(canClose(item, { ...done, url: "https://h.ex/alpha.html" }, () => false, is1)).toBe(true);
+    expect(canClose(item, { ...done, url: "https://h.ex/alpha.html/" }, () => false, is1)).toBe(true);
+    expect(canClose(item, { ...done, url: "https://h.ex/alpha.html#frag" }, () => false, is1)).toBe(true);
+    expect(canClose({ ...item, storedUrl: "" }, { ...done, url: "https://h.ex/alpha.html" }, () => false, is1)).toBe(false);
+    expect(canClose({ ...item, storedUrl: undefined }, { ...done, url: "https://h.ex/" }, () => false, is1)).toBe(false);
+  });
+
+  it("a remembered page on its opened URL stays when Show its chat here names another puzzle there", () => {
+    const item = { kind: "page", tabId: 5, spreadsheetId: "A", puzzleId: 1, openedUrl: "https://h.ex/p1" };
+    const done = { id: 5, status: "complete", url: "https://h.ex/p1" };
+    const by = (g) => () => g;
+    expect(canClose(item, done, () => false, by({ puzzleId: 2, override: true }))).toBe(false);
+    expect(canClose(item, done, () => false, by({ puzzleId: 1, override: true }))).toBe(true);
+    // An override naming its own puzzle on neither URL: the solver chose this page for it, so it closes
+    // (the user reversed R1's cautious keep, 1.5.0). Another puzzle's override there still keeps it.
+    expect(closeVerdict(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 1, override: true }))).toEqual({ close: true, reason: "you chose this page for its puzzle" });
+    expect(closeVerdict(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 2, override: true }))).toEqual({ close: false, reason: "its override names another puzzle" });
+    expect(canClose(item, done, () => false, by({ puzzleId: 2, override: false }))).toBe(true);
+  });
+
+  // "Show its chat here" naming the solved puzzle makes a page that puzzle's page (1.5.0, user ruling).
+  it("a keyed tab closes off its stored link when Show its chat here names its solved puzzle", () => {
+    const item = { kind: "keyed", tabId: 5, puzzleId: 1, storedUrl: "https://h.ex/alpha.html" };
+    const tab = { id: 5, status: "complete", url: "https://h.ex/index.php?f=showPuzzle&id=RMPLV" };
+    const by = (g) => () => g;
+    expect(closeVerdict(item, tab, () => false, by({ puzzleId: 1, override: true, key: null, idKey: null }))).toEqual({ close: true, reason: "you chose this page for its puzzle" });
+    expect(closeVerdict({ ...item, storedUrl: "" }, tab, () => false, by({ puzzleId: 1, override: true, key: null, idKey: null }))).toEqual({ close: true, reason: "you chose this page for its puzzle" });
+    // Another puzzle's override, or General (names no puzzle), keeps it.
+    expect(canClose(item, tab, () => false, by({ puzzleId: 2, override: true, key: null, idKey: null }))).toBe(false);
+    expect(canClose(item, tab, () => false, by({ puzzleId: null, override: true, key: null, idKey: null }))).toBe(false);
+    // Still kept while loading or navigating, or as a sheet or dashboard page.
+    const own = by({ puzzleId: 1, override: true, key: null, idKey: null });
+    expect(canClose(item, { ...tab, status: "loading" }, () => false, own)).toBe(false);
+    expect(canClose(item, { ...tab, pendingUrl: "https://h.ex/x" }, () => false, own)).toBe(false);
+    expect(canClose(item, { ...tab, url: url("A") }, () => false, own)).toBe(false);
+    expect(canClose(item, { ...tab, url: "https://dash.example/x" }, (u) => u.startsWith("https://dash.example/"), own)).toBe(false);
+  });
+
+  it("a remembered page off its URLs closes when Show its chat here names its own puzzle, and General keeps it", () => {
+    const item = { kind: "page", tabId: 5, spreadsheetId: "A", puzzleId: 1, openedUrl: "https://h.ex/p1", storedUrl: "https://h.ex/alpha.html" };
+    const tab = { id: 5, status: "complete", url: "https://h.ex/elsewhere" };
+    const by = (g) => () => g;
+    expect(canClose(item, tab, () => false, by({ puzzleId: 1, override: true, key: null, idKey: null }))).toBe(true);
+    expect(canClose(item, tab, () => false, by({ puzzleId: 2, override: true, key: null, idKey: null }))).toBe(false);
+    expect(closeVerdict(item, tab, () => false, by({ puzzleId: null, override: true, key: null, idKey: null })).close).toBe(false);
+  });
+
+  // Finding 16: Bad Leads (keys fzghg, leads) is stored as its PDF; its HTML and solution pages carry only the code.
+  describe("an id key", () => {
+    const stored = "https://puzzleboat.com/puzzles/pba_bad_leads_fzghg.pdf";
+    const html = "https://puzzleboat.com/index.php?f=showPuzzle&id=FZGHG";
+    const done = { id: 5, status: "complete", url: html };
+    const by = (g) => () => g;
+    const id7 = { puzzleId: 7, override: false, key: "fzghg", idKey: "fzghg" };
+    for (const item of [
+      { kind: "keyed", tabId: 5, puzzleId: 7, storedUrl: stored },
+      { kind: "page", tabId: 5, spreadsheetId: "A", puzzleId: 7, openedUrl: stored, storedUrl: stored },
+    ]) {
+      it(`closes a ${item.kind} tab on its solved puzzle's other page`, () => {
+        expect(closeVerdict(item, done, () => false, by(id7))).toEqual({ close: true, reason: "matches its puzzle's id key fzghg" });
+        expect(canClose({ ...item, storedUrl: "" }, done, () => false, by(id7))).toBe(true);
+      });
+      it(`keeps a ${item.kind} tab matched only by a name word, ambiguous, a group, or for another puzzle`, () => {
+        expect(canClose(item, { ...done, url: "https://puzzleboat.com/leads/rules.html" }, () => false, by({ ...id7, key: "leads", idKey: null }))).toBe(false);
+        expect(canClose(item, done, () => false, by({ puzzleId: null, override: false, key: null, idKey: null }))).toBe(false);
+        expect(canClose(item, done, () => false, by({ ...id7, puzzleId: 8 }))).toBe(false);
+        expect(canClose(item, done, () => false, by({ puzzleId: 8, override: true, key: null, idKey: null }))).toBe(false);
+        // (A page item judged null is off a granted site, where 1.4.1's rule applies.)
+        if (item.kind === "keyed") expect(canClose(item, done, () => false, by(null))).toBe(false);
+      });
+      it(`keeps a ${item.kind} tab still loading or navigating, or now a sheet or dashboard page`, () => {
+        // As judgeTab does: a sheet or the dashboard's origin is no hunt site, so it names nothing.
+        const onSite = (tab) => (tab.url.startsWith("https://puzzleboat.com/") ? id7 : null);
+        expect(canClose(item, { ...done, status: "loading" }, () => false, onSite)).toBe(false);
+        expect(canClose(item, { ...done, pendingUrl: stored }, () => false, onSite)).toBe(false);
+        expect(canClose(item, { ...done, url: url("A") }, () => false, onSite)).toBe(false);
+        expect(canClose(item, { ...done, url: "https://dash.example/hunts/x" }, (u) => u.startsWith("https://dash.example/"), onSite)).toBe(false);
+      });
+    }
   });
 });

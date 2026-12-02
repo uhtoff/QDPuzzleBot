@@ -8,7 +8,7 @@ const GECKO = {
   // Unlisted add-ons get no updates from AMO: Firefox polls this file (served by the live
   // dashboard from frontend/public/extension/) and installs the newest signed .xpi it lists.
   update_url: "https://quarantinedecrypters.com/extension/firefox-updates.json",
-  // Mirrors the Chrome Store disclosure in store/listing.md ("Data use disclosure").
+  // Mirrors the Chrome Store disclosure in store/listing.md ("Data usage" and "Background").
   data_collection_permissions: {
     required: ["authenticationInfo", "websiteContent", "browsingActivity", "personalCommunications"],
   },

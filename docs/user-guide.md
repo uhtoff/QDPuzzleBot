@@ -917,7 +917,10 @@ puzzle's page on the hunt site, then do any one of these:
 The side panel shows a list of the hunt's puzzles. Puzzles with no address yet or still on
 the bot's guessed address come first, best title match first, and solved puzzles last; pick
 the puzzle this page belongs to. If that puzzle already has a hand-set link, the panel asks
-whether to replace it.
+whether to replace it. If the address is already another puzzle's link (or several puzzles'),
+the panel asks whether to move it: the puzzle you picked gets the link and the others' links are
+cleared.
+Cancel leaves both as they were. Clearing it does not reach the other teams.
 
 **Right-click a link** (a PDF, say) and choose the same item to link the address the link
 points to. The link opens beside the page with the chat on both.
@@ -926,6 +929,23 @@ On a hunt that several teams share, the link also reaches the other teams' puzzl
 name when theirs has no address or is still the bot's guess. A puzzle another team creates
 later picks up the link. Once a team's puzzle has a link, another team's change never replaces
 it, so if you correct a link you shared, the other teams keep the earlier one until they fix it.
+
+### Hunt sites
+
+In the extension's Options, **Hunt sites** lists the sites your active hunts use. Allow a site
+and the panel follows the puzzle page you are on.
+
+- A page exactly at a puzzle's link always shows that puzzle. Once three or more puzzles in the
+  hunt have links set by hand on the same site, other pages that share a puzzle's distinctive
+  words or id with its own link (for example its PDF and its HTML page) match too. A puzzle
+  whose link is only guessed matches only at exactly that address.
+- A site such as Puzzle Boat, whose addresses don't name the puzzle, needs each puzzle's page
+  or PDF linked once with **This is the page for…**. After that, other teams get the link too.
+- If the panel shows the wrong puzzle, press **Not this puzzle?** and pick the right one. On a
+  list or index page, pick **General (hunt chat)** to show the hunt's chat there.
+- If a page was linked to the wrong puzzle, press **Not this puzzle?** on it and choose
+  **Remove its link** at the top of the list. That puzzle is left with no link, and the page
+  goes back to matching by its words or id.
 
 ---
 

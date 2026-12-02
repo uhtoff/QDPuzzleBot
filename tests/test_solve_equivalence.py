@@ -926,7 +926,7 @@ class TestWebSetPuzzleUrl:
             mock_hdb.get_by_attr.return_value = hunt
             mock_gsdb.get.return_value = None
 
-            await cog.service.set_puzzle_url(_no_guild(), hunt, puzzle, url)
+            self.sheet_ok = await cog.service.set_puzzle_url(_no_guild(), hunt, puzzle, url)
 
         return commits
 
@@ -948,6 +948,32 @@ class TestWebSetPuzzleUrl:
         await self._run(cog, hunt, puz, "https://x")
         assert puz.solved is False
         assert puz.solve_time is None
+
+    @pytest.mark.asyncio
+    async def test_sheets_failure_is_tolerated_and_reported(self, cog, hunt):
+        """The row is committed before the Sheets write; a Sheets failure must not
+        propagate (the route would 500 before audit/refresh/share, and a retry
+        would early-ok on the already-stored URL)."""
+        sheets = MagicMock()
+        sheets.update_puzzle = AsyncMock(side_effect=RuntimeError("sheets down"))
+        cog.service._gsheet_cog = MagicMock(return_value=sheets)
+        puz = make_puzzle(id=42)
+        commits = await self._run(cog, hunt, puz, "https://x")
+        assert puz.url == "https://x"
+        assert ("puzzle", 42) in commits
+        sheets.update_puzzle.assert_awaited_once()
+        assert self.sheet_ok is False
+
+    @pytest.mark.asyncio
+    async def test_push_to_sheet_reports_success_and_failure(self, cog, hunt):
+        sheets = MagicMock()
+        sheets.update_puzzle = AsyncMock()
+        cog.service._gsheet_cog = MagicMock(return_value=sheets)
+        puz = make_puzzle(id=1)
+        assert await cog.service.push_puzzle_url_to_sheet(hunt, puz) is True
+        sheets.update_puzzle.assert_awaited_once_with(puz)
+        sheets.update_puzzle.side_effect = RuntimeError("down")
+        assert await cog.service.push_puzzle_url_to_sheet(hunt, puz) is False
 
 
 # ---------------------------------------------------------------------------

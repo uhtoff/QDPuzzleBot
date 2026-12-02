@@ -24,7 +24,7 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
       <Stack gap="md">
         <Title order={1}>Privacy policy</Title>
         <Text c="dimmed" size="sm">
-          Last updated: 28 November 2026
+          Last updated: 1 December 2026
         </Text>
 
         <Title order={3}>Who runs this</Title>
@@ -79,8 +79,23 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
         <Title order={3}>Browser extension (Puzzle Chat, for Chrome and Firefox)</Title>
         <List spacing="xs">
           <List.Item>
-            It reads the address of Google Sheets tabs only (docs.google.com) and sends each
-            sheet&apos;s id to this dashboard to find the matching puzzle.
+            It reads the address of Google Sheets tabs and of this dashboard&apos;s own pages,
+            and sends each sheet&apos;s id to this dashboard to find the matching puzzle.
+          </List.Item>
+          <List.Item>
+            It also reads the address and title of the page you are on, or the address of the
+            link you right-click, but only when you press its toolbar button, use its shortcut
+            (Alt+Shift+L) or choose &ldquo;This is the page for&hellip;&rdquo; from the
+            right-click menu, and only until that tab navigates.
+          </List.Item>
+          <List.Item>
+            When the &ldquo;This is the page for&hellip;&rdquo; picker opens, it sends that address
+            and the page&apos;s title (or any text you have selected) to this dashboard, to find the hunt and rank its puzzles. This happens
+            before you choose, and even if you cancel. Choosing &ldquo;Make this its page&rdquo;
+            for a puzzle saves the address as that puzzle&apos;s link. On a hunt site you have
+            allowed, &ldquo;Show its chat here&rdquo; saves nothing on the dashboard: it only sets
+            which puzzle&apos;s chat the panel shows for this page, and the choice may be logged
+            as a correction.
           </List.Item>
           <List.Item>It shows that puzzle&apos;s chat.</List.Item>
           <List.Item>
@@ -104,13 +119,23 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
             It can open a hunt&apos;s sheets and puzzle pages, gather them into named tab
             groups, and close the tabs of solved puzzles, only when you click the
             dashboard&apos;s buttons or links. When you click a puzzle page link, it receives
-            that page&apos;s address from the dashboard only to open the tab. It has no access
-            to hunt websites, so it cannot read hunt pages&apos; addresses or content
-            afterwards.
+            that page&apos;s address from the dashboard only to open the tab. It can read a
+            linked page&apos;s address while you stay on it, but it has no ongoing access to
+            hunt websites&apos; content.
+          </List.Item>
+          <List.Item>
+            After you allow a hunt site, the extension reads the addresses of tabs on that site, to show the matching puzzle&apos;s
+            chat on every page of it and to close solved puzzles&apos; pages. You allow a site from
+            a button in the panel or in Options, never at install. The matching
+            happens in your browser. An address (with the page title) is sent to this dashboard only
+            when you correct a match or use the picker, and is then logged. You can remove a site
+            in the extension&apos;s Options or the browser&apos;s extension settings. The
+            extension never reads page content.
           </List.Item>
           <List.Item>It loads avatars and custom emoji images from Discord&apos;s CDN.</List.Item>
           <List.Item>
-            It does not read other sites, the page contents of Sheets, or your browsing history.
+            It does not read other sites&apos; contents, the page contents of Sheets, or your
+            browsing history, beyond the addresses of tabs on hunt sites you have allowed.
           </List.Item>
         </List>
 
@@ -122,8 +147,9 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
         <Title order={3}>Retention and deletion</Title>
         <Text>
           Chat and archive data are kept for the life of the hunt archive. Server logs record the
-          addresses requested (for the extension, that includes the sheet id it asks about) and
-          may include IP addresses. Server logs are deleted once they are 30 days old, and the hosting
+          addresses requested (for the extension, that includes the sheet id it asks about; the
+          page address and title travel in the request body, so they are not in the access logs)
+          and may include IP addresses. Server logs are deleted once they are 30 days old, and the hosting
           control panel&apos;s web-server logs follow the same 30-day rule (the operator configures
           that).
           To request deletion or a copy of your data, contact{" "}

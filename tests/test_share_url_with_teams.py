@@ -172,10 +172,36 @@ async def test_share_skips_archived_and_non_members():
 
 async def test_share_one_sibling_failure_does_not_stop_others():
     env = Env()
-    env.gsheet.update_puzzle.side_effect = [RuntimeError("sheets down"), None]
+
+    def lookup(hid, name):
+        if hid == 2:
+            raise RuntimeError("lookup failed before the commit")
+        return env.sib.get(hid)
+
+    env.pdb.find_top_level_by_name.side_effect = lookup
     got = await _share(env)
     assert [p.id for _h, p in got] == [30]
     assert env.sib[3].url == REAL
+    assert env.sib[2].url == ""
+
+
+async def test_share_noop_when_source_is_a_mini():
+    env = Env()
+    env.source.parent_puzzle_id = 99
+    got = await _share(env)
+    assert got == []
+    assert env.sib[2].url == "" and env.sib[3].url == ""
+    env.pdb.find_top_level_by_name.assert_not_called()
+
+
+async def test_share_sheets_failure_still_refreshes_and_reports():
+    env = Env()
+    env.gsheet.update_puzzle.side_effect = [RuntimeError("sheets down"), None]
+    got = await _share(env)
+    assert [p.id for _h, p in got] == [20, 30]
+    assert env.sib[2].url == REAL and env.sib[3].url == REAL
+    assert env.notifier.refresh_info.await_count == 2
+    assert env.notifier.board_changed.await_count == 2
 
 
 async def test_share_skips_refresh_without_guild_but_still_writes():
@@ -250,6 +276,75 @@ async def test_web_route_shares_after_lock_released():
     assert order == ["enter", "exit", "share"]
     audit.assert_any_await({"id": 1, "username": "t"}, "link_shared", puzzle_id=20,
                            hunt_uid=sib_hunt.uid, detail="from puzzle 7")
+
+
+async def _post_link(stored, body, sheet_ok=True, audit_mock=None):
+    """POST the link route with the web_route patch set; returns (resp, json, cog)."""
+    cog = MagicMock()
+    cog.service.set_puzzle_url = AsyncMock(return_value=sheet_ok)
+    cog.service.share_url_with_teams = AsyncMock(return_value=[])
+    cog.service.push_puzzle_url_to_sheet = AsyncMock(return_value=True)
+    cog.web_refresh_info = AsyncMock()
+    app = make_web_app("actions", cog=cog)
+    ctx = {"hunt": {"id": 10, "uid": "U1", "archived": False}, "guild_snowflake": "123"}
+    pdb = MagicMock()
+    puzzle = make_puzzle(id=7)
+    puzzle.url = stored
+    pdb.get_by_attr.return_value = puzzle
+    patches = [
+        patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+        patch("bot.web.actions._route_ctx",
+              AsyncMock(return_value=(ctx, make_hunt(), cog, MagicMock(), None))),
+        patch("bot.web.actions._visible_hunt_for_puzzle", MagicMock()),
+        patch("bot.web.actions._audit", audit_mock or AsyncMock()),
+        patch("bot.web.actions._audit_as", AsyncMock()),
+        patch("bot.web.actions.current_user", lambda: {"id": 1, "username": "t"}),
+        patch("bot.web.actions.puzzle_lock", _noop_lock),
+        patch("bot.store.PuzzleJsonDb", pdb),
+    ]
+    start_patches(patches)
+    try:
+        resp = await app.test_client().post("/api/puzzles/7/link", json=body)
+        data = await resp.get_json()
+        await asyncio.gather(*actions._SHARE_TASKS)
+    finally:
+        stop_patches(patches)
+    return resp, data, cog
+
+
+async def test_link_expected_url_mismatch_is_409():
+    resp, data, cog = await _post_link(OLD, {"url": REAL, "expected_url": ""})
+    assert resp.status_code == 409
+    assert data == {"error": "url_changed", "current_url": OLD}
+    cog.service.set_puzzle_url.assert_not_awaited()
+    cog.service.share_url_with_teams.assert_not_awaited()
+
+
+async def test_link_expected_url_mismatch_but_same_new_url_succeeds():
+    resp, data, cog = await _post_link(REAL, {"url": REAL, "expected_url": ""})
+    assert resp.status_code == 200
+    assert data == {"ok": True}
+    cog.service.set_puzzle_url.assert_not_awaited()
+    cog.service.share_url_with_teams.assert_not_awaited()
+    cog.service.push_puzzle_url_to_sheet.assert_awaited_once()   # repairs a stale cell
+
+
+async def test_link_expected_url_match_writes():
+    resp, _data, cog = await _post_link(OLD, {"url": REAL, "expected_url": OLD})
+    assert resp.status_code == 200
+    cog.service.set_puzzle_url.assert_awaited_once()
+    assert cog.service.set_puzzle_url.await_args.args[-1] == REAL
+
+
+async def test_link_sheet_failure_still_audits_refreshes_and_shares():
+    audit = AsyncMock()
+    resp, data, cog = await _post_link(OLD, {"url": REAL, "expected_url": OLD},
+                                       sheet_ok=False, audit_mock=audit)
+    assert resp.status_code == 200
+    assert data == {"ok": True, "sheet_updated": False}
+    audit.assert_awaited_once()
+    cog.web_refresh_info.assert_awaited_once()
+    cog.service.share_url_with_teams.assert_awaited_once()
 
 
 async def test_bang_link_shares_after_unlock():
@@ -355,3 +450,300 @@ async def test_create_survives_shared_lookup_failure():
     env = Env(sibling_urls={2: REAL})
     env.mt.for_hunt.side_effect = RuntimeError("db down")
     assert (await _create(env)).url == _guess(_hunt(1))
+
+
+async def test_link_already_set_repushes_sheet_only():
+    audit = AsyncMock()
+    resp, data, cog = await _post_link(REAL, {"url": REAL, "expected_url": OLD}, audit_mock=audit)
+    assert resp.status_code == 200 and data == {"ok": True}
+    cog.service.push_puzzle_url_to_sheet.assert_awaited_once()
+    audit.assert_not_awaited()
+    cog.service.share_url_with_teams.assert_not_awaited()
+    cog.web_refresh_info.assert_not_awaited()
+
+
+# --- move: "Make this its page" on an address another puzzle holds ------------
+
+async def _post_move(stored, other_url, body, other_hunt=10, other_id=8, audit_mock=None,
+                     extra=None, set_url=None):
+    """POST the link route for puzzle 7 with puzzle *other_id* holding *other_url*;
+    *extra* maps more puzzle ids to (url, hunt_id)."""
+    cog = MagicMock()
+    cog.service.set_puzzle_url = set_url or AsyncMock(return_value=True)
+    cog.service.share_url_with_teams = AsyncMock(return_value=[])
+    cog.service.push_puzzle_url_to_sheet = AsyncMock(return_value=True)
+    cog.web_refresh_info = AsyncMock()
+    app = make_web_app("actions", cog=cog)
+    ctx = {"hunt": {"id": 10, "uid": "U1", "archived": False}, "guild_snowflake": "123"}
+    chosen = make_puzzle(id=7, hunt_id=10)
+    chosen.url = stored
+    other = make_puzzle(id=other_id, name="Flight Risk", hunt_id=other_hunt)
+    other.url = other_url
+    pdb = MagicMock()
+    rows = {7: chosen, other_id: other}
+    for pid, (purl, phunt) in (extra or {}).items():
+        rows[pid] = make_puzzle(id=pid, name=f"P{pid}", hunt_id=phunt)
+        rows[pid].url = purl
+    pdb.get_by_attr.side_effect = lambda **kw: rows.get(kw["id"])
+    locked = []
+
+    @asynccontextmanager
+    async def _many(ids):
+        locked.append(sorted(ids))
+        yield
+
+    patches = [
+        patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+        patch("bot.web.actions._route_ctx",
+              AsyncMock(return_value=(ctx, make_hunt(), cog, MagicMock(), None))),
+        patch("bot.web.actions._visible_hunt_for_puzzle", MagicMock()),
+        patch("bot.web.actions._audit", audit_mock or AsyncMock()),
+        patch("bot.web.actions._audit_as", AsyncMock()),
+        patch("bot.web.actions.current_user", lambda: {"id": 1, "username": "t"}),
+        patch("bot.web.actions.puzzle_lock", _noop_lock),
+        patch("bot.web.actions.puzzles_lock", _many),
+        patch("bot.store.PuzzleJsonDb", pdb),
+    ]
+    start_patches(patches)
+    try:
+        resp = await app.test_client().post("/api/puzzles/7/link", json=body)
+        data = await resp.get_json()
+        await asyncio.gather(*actions._SHARE_TASKS)
+    finally:
+        stop_patches(patches)
+    return resp, data, cog, chosen, other, locked
+
+
+def _move_body(**kw):
+    return {"url": REAL, "expected_url": OLD, "clear_puzzle_ids": [8], "confirm_move": True, **kw}
+
+
+def _set_calls(cog):
+    return [(c.args[2].id, c.args[3]) for c in cog.service.set_puzzle_url.await_args_list]
+
+
+async def test_move_sets_chosen_and_clears_other():
+    audit = AsyncMock()
+    resp, data, cog, chosen, other, locked = await _post_move(
+        OLD, REAL, _move_body(), audit_mock=audit)
+    assert resp.status_code == 200 and data == {"ok": True}
+    assert _set_calls(cog) == [(7, REAL), (8, "")]
+    assert locked == [[7, 8]]
+    audit.assert_any_await("link", puzzle_id=7, hunt_uid="U1")
+    audit.assert_any_await("link_cleared", puzzle_id=8, hunt_uid="U1",
+                           detail="moved to puzzle 7")
+    refreshed = [c.args[2].id for c in cog.web_refresh_info.await_args_list]
+    assert sorted(refreshed) == [7, 8]
+    # Only the moved link shares; the clear never reaches other teams.
+    cog.service.share_url_with_teams.assert_awaited_once_with(chosen)
+
+
+async def test_move_tolerates_surrounding_whitespace_on_stored_url():
+    resp, _data, cog, *_ = await _post_move(OLD, f"  {REAL} ", _move_body())
+    assert resp.status_code == 200
+    assert _set_calls(cog) == [(7, REAL), (8, "")]
+
+
+async def test_move_without_confirmation_is_409_and_changes_nothing():
+    for flag in (None, False, "yes"):
+        body = _move_body()
+        if flag is None:
+            del body["confirm_move"]
+        else:
+            body["confirm_move"] = flag
+        resp, data, cog, *_ = await _post_move(OLD, REAL, body)
+        assert resp.status_code == 409, flag
+        assert data["error"] == "move_not_confirmed"
+        cog.service.set_puzzle_url.assert_not_awaited()
+        cog.service.share_url_with_teams.assert_not_awaited()
+
+
+async def test_move_other_in_another_hunt_is_409_and_reveals_nothing_of_it():
+    # Puzzle ids are global: the reply must not hand back a link from a hunt the caller may not see.
+    resp, data, cog, *_ = await _post_move(OLD, REAL, _move_body(), other_hunt=11)
+    assert resp.status_code == 409
+    assert data == {"error": "move_changed", "puzzle_id": 8}
+    cog.service.set_puzzle_url.assert_not_awaited()
+    cog.service.share_url_with_teams.assert_not_awaited()
+
+
+# 2026-12-02: was "..._with_its_current_url" (the reply carried the other puzzle's link). No client
+# reads it, and the same reply is given for a puzzle in another hunt, so it carries the id only.
+async def test_move_other_link_changed_is_409_without_its_url():
+    resp, data, cog, *_ = await _post_move(OLD, "https://else.example/x", _move_body())
+    assert resp.status_code == 409
+    assert data == {"error": "move_changed", "puzzle_id": 8}
+    cog.service.set_puzzle_url.assert_not_awaited()
+    cog.web_refresh_info.assert_not_awaited()
+
+
+async def test_move_other_missing_is_409():
+    resp, data, cog, *_ = await _post_move(OLD, REAL, _move_body(clear_puzzle_ids=[9]))
+    assert resp.status_code == 409 and data["error"] == "move_changed"
+    cog.service.set_puzzle_url.assert_not_awaited()
+
+
+async def test_move_onto_itself_is_409():
+    # The chosen puzzle holds the page already: "moving" from itself would blank it.
+    resp, data, cog, *_ = await _post_move(REAL, REAL, _move_body(clear_puzzle_ids=[7]))
+    assert resp.status_code == 409 and data["error"] == "move_changed"
+    cog.service.set_puzzle_url.assert_not_awaited()
+
+
+async def test_move_blank_url_is_409():
+    resp, data, cog, *_ = await _post_move("", "", _move_body(url="", expected_url=""))
+    assert resp.status_code == 409 and data["error"] == "move_changed"
+    cog.service.set_puzzle_url.assert_not_awaited()
+
+
+async def test_move_bad_clear_id_is_400():
+    for bad in (8, "8", [], ["8"], [True], [8.0]):
+        resp, data, cog, *_ = await _post_move(OLD, REAL, _move_body(clear_puzzle_ids=bad))
+        assert resp.status_code == 400 and data == {"error": "bad_request"}, bad
+        cog.service.set_puzzle_url.assert_not_awaited()
+
+
+async def test_move_chosen_link_changed_is_409_and_other_kept():
+    resp, data, cog, *_ = await _post_move("https://third.example/", REAL, _move_body())
+    assert resp.status_code == 409 and data["error"] == "url_changed"
+    cog.service.set_puzzle_url.assert_not_awaited()
+
+
+async def test_move_when_chosen_already_holds_it_still_clears_other():
+    audit = AsyncMock()
+    resp, data, cog, *_ = await _post_move(REAL, REAL, _move_body(), audit_mock=audit)
+    assert resp.status_code == 200 and data == {"ok": True}
+    assert _set_calls(cog) == [(8, "")]
+    cog.service.push_puzzle_url_to_sheet.assert_awaited_once()
+    audit.assert_awaited_once_with("link_cleared", puzzle_id=8, hunt_uid="U1",
+                                   detail="moved to puzzle 7")
+    cog.service.share_url_with_teams.assert_not_awaited()
+
+
+async def test_move_matches_like_the_extension_trailing_slash_and_fragment():
+    resp, data, cog, *_ = await _post_move(OLD, REAL + "/", _move_body(url=REAL + "#frag"))
+    assert resp.status_code == 200 and data == {"ok": True}
+    assert _set_calls(cog) == [(7, REAL + "#frag"), (8, "")]
+
+
+async def test_move_different_query_is_409():
+    resp, data, cog, *_ = await _post_move(OLD, REAL + "?part=2", _move_body(url=REAL + "?part=1"))
+    assert resp.status_code == 409 and data["error"] == "move_changed"
+    cog.service.set_puzzle_url.assert_not_awaited()
+
+
+async def test_move_clears_every_other_holder():
+    audit = AsyncMock()
+    resp, _data, cog, _c, _o, locked = await _post_move(
+        OLD, REAL, _move_body(clear_puzzle_ids=[8, 9]), extra={9: (REAL + "/", 10)},
+        audit_mock=audit)
+    assert resp.status_code == 200
+    assert _set_calls(cog) == [(7, REAL), (8, ""), (9, "")]
+    assert locked == [[7, 8, 9]]
+    audit.assert_any_await("link_cleared", puzzle_id=9, hunt_uid="U1",
+                           detail="moved to puzzle 7")
+    assert sorted(c.args[2].id for c in cog.web_refresh_info.await_args_list) == [7, 8, 9]
+
+
+async def test_move_one_bad_holder_refuses_the_whole_move():
+    resp, data, cog, *_ = await _post_move(
+        OLD, REAL, _move_body(clear_puzzle_ids=[8, 9]), extra={9: (REAL, 11)})
+    assert resp.status_code == 409 and data["error"] == "move_changed"
+    cog.service.set_puzzle_url.assert_not_awaited()
+    cog.web_refresh_info.assert_not_awaited()
+
+
+def test_page_url_key_matches_normalise_page_url():
+    from bot.utils.urls import page_url_key
+    k = page_url_key
+    assert k("https://X.org/a/b/#frag") == "https://x.org/a/b"
+    assert k("HTTPS://x.org:443/a?q=1#f") == "https://x.org/a?q=1"
+    assert k("http://x.org:8080/") == "http://x.org:8080"
+    assert k("https://x.org") == k("https://x.org/") == "https://x.org"
+    assert k("https://x.org/a?") == "https://x.org/a"
+    assert k("https://x.org/a?b=1") != k("https://x.org/a?b=2")
+    assert k("  https://x.org/a//  ") == "https://x.org/a"
+    assert k("") == "" and k("not a url") == "" and k(None) == ""
+    assert k("ftp://x.org/a") == ""   # only http(s) pages are linked
+
+
+def test_page_url_key_agrees_with_the_extension_on_shared_vectors():
+    # A link stored as typed (a space, an accent) must compare equal to the encoded
+    # address the browser reports, or a move off that puzzle is refused for ever.
+    import json
+    from pathlib import Path
+    from bot.utils.urls import page_url_key
+    vectors = json.loads((Path(__file__).resolve().parents[1]
+                          / "extension/test/fixtures/page-url-vectors.json").read_text())
+    assert len(vectors) >= 10
+    assert [page_url_key(v["url"]) for v in vectors] == [v["key"] for v in vectors]
+    assert page_url_key("https://h.ex/puzzle/caf\u00e9 society") == page_url_key(
+        "https://h.ex/puzzle/caf%C3%A9%20society")
+
+
+async def test_move_off_a_link_stored_with_a_space_and_an_accent():
+    # The other puzzle's link is stored as typed; the extension sends the page as the browser has it.
+    page = "https://real.example/puzzles/caf%C3%A9%20society"
+    resp, data, cog, *_ = await _post_move(
+        OLD, "https://real.example/puzzles/caf\u00e9 society", _move_body(url=page))
+    assert resp.status_code == 200 and data == {"ok": True}
+    assert _set_calls(cog) == [(7, page), (8, "")]
+
+
+async def test_move_reports_a_failed_sheet_write_on_the_former_holder():
+    # The destination's sheet write succeeds; clearing the former holder's ("" url) does not.
+    set_url = AsyncMock(side_effect=lambda guild, hunt, puzzle, url: url != "")
+    resp, data, cog, *_ = await _post_move(OLD, REAL, _move_body(), set_url=set_url)
+    assert resp.status_code == 200
+    assert data == {"ok": True, "sheet_updated": False}
+    assert _set_calls(cog) == [(7, REAL), (8, "")]   # both links are stored all the same
+
+
+# --- Unlink: remove a puzzle's link from the picker ("This isn't its page") ---------
+
+async def test_unlink_blanks_the_link_audits_refreshes_and_never_shares():
+    audit = AsyncMock()
+    resp, data, cog = await _post_link(OLD, {"unlink": True, "expected_url": OLD},
+                                       audit_mock=audit)
+    assert resp.status_code == 200 and data == {"ok": True}
+    cog.service.set_puzzle_url.assert_awaited_once()
+    assert cog.service.set_puzzle_url.await_args.args[-1] == ""
+    audit.assert_awaited_once()
+    assert audit.await_args.args[0] == "link_cleared"
+    assert audit.await_args.kwargs["detail"] == "unlinked"
+    cog.web_refresh_info.assert_awaited_once()
+    cog.service.share_url_with_teams.assert_not_awaited()   # a removal is never shared
+
+
+async def test_unlink_matches_the_stored_link_as_the_extension_does():
+    # The picker sends the link it listed; a trailing slash or fragment is the same page.
+    resp, data, cog = await _post_link(OLD + "/", {"unlink": True, "expected_url": OLD + "#top"})
+    assert resp.status_code == 200 and data == {"ok": True}
+    assert cog.service.set_puzzle_url.await_args.args[-1] == ""
+
+
+async def test_unlink_refuses_when_the_link_changed_and_removes_nothing():
+    resp, data, cog = await _post_link(REAL, {"unlink": True, "expected_url": OLD})
+    assert resp.status_code == 409
+    assert data == {"error": "url_changed", "current_url": REAL}
+    cog.service.set_puzzle_url.assert_not_awaited()
+    cog.web_refresh_info.assert_not_awaited()
+
+
+async def test_unlink_needs_the_link_it_is_removing():
+    for body in ({"unlink": True}, {"unlink": True, "expected_url": ""},
+                 {"unlink": True, "expected_url": 5}, {"unlink": "yes", "expected_url": OLD}):
+        resp, data, cog = await _post_link(OLD, body)
+        assert (resp.status_code, data) == (400, {"error": "bad_request"}), body
+        cog.service.set_puzzle_url.assert_not_awaited()
+
+
+async def test_unlink_reports_a_failed_sheet_write():
+    resp, data, cog = await _post_link(OLD, {"unlink": True, "expected_url": OLD}, sheet_ok=False)
+    assert resp.status_code == 200 and data == {"ok": True, "sheet_updated": False}
+
+
+async def test_unlink_already_blank_is_a_quiet_success():
+    resp, data, cog = await _post_link("", {"unlink": True, "expected_url": OLD})
+    assert resp.status_code == 200 and data == {"ok": True}
+    cog.service.set_puzzle_url.assert_not_awaited()

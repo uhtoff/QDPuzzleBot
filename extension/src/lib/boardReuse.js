@@ -81,6 +81,14 @@ export function createArrivals(windowMs = 30000) {
       fresh.delete(tabId);
       return now - at <= windowMs;
     },
+    // The tab finished loading a page whose address the extension cannot read (no `tabs`
+    // permission: the browser withholds it for a host without access). The user may move it on
+    // from there, so its next readable page is not its first and it forfeits the claim (R2, D2).
+    forfeit(tabId) {
+      fresh.delete(tabId);
+    },
+    // Is the tab a new arrival whose first page is still unclaimed?
+    has: (tabId) => fresh.has(tabId),
     removed(tabId) {
       fresh.delete(tabId);
     },

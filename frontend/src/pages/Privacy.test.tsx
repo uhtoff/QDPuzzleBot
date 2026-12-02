@@ -16,7 +16,7 @@ describe("PrivacyPolicy", () => {
     const html = render({ name: "QD Puzzbot", contact: "ops@example.test", test_instance: false });
     expect(html).toContain("QD Puzzbot");
     expect(html).toContain("ops@example.test");
-    expect(html).toContain("Last updated: 28 November 2026");
+    expect(html).toContain("Last updated: 1 December 2026");
     expect(html).toContain("Google account linking (optional)");
     expect(html).toContain("a Google account is never required to participate");
     expect(html).toContain("do not request access to your Google Drive or store Google access tokens");
@@ -27,9 +27,28 @@ describe("PrivacyPolicy", () => {
     expect(html).toContain("only unread counts are kept in the browser&#x27;s session storage");
     expect(html).toContain("kept with the hunt");
     expect(html).toContain("in the browser&#x27;s local storage");
-    expect(html).toContain("only to open the tab. It has no access to hunt websites");
+    expect(html).toContain("only to open the tab. It can read a linked page&#x27;s address while you stay on it");
+    expect(html).toContain("no ongoing access to hunt websites&#x27; content");
+    expect(html).toContain("only when you press its toolbar button");
+    expect(html).toContain("even if you cancel");
+    expect(html).toContain("Choosing “Make this its page” for a puzzle saves the address");
+    expect(html).toContain("“Show its chat here” saves nothing on the dashboard");
+    expect(html).toContain("or the address of the link you right-click");
+    expect(html).toContain("(or any text you have selected)");
+    expect(html).toContain("and of this dashboard&#x27;s own pages");
+    expect(html).toContain("choose “This is the page for…” from the right-click menu");
+    expect(html).toContain("they are not in the access logs");
     expect(html).not.toContain("never reads the address");
     expect(html).toContain("only when you click the dashboard&#x27;s buttons");
+  });
+
+  it("describes per-site page matching in the extension section", () => {
+    const html = render({ name: "QD Puzzbot", contact: "ops@example.test", test_instance: false });
+    expect(html).toContain("After you allow a hunt site, the extension reads the addresses of tabs on that site");
+    expect(html).toContain("The matching happens in your browser");
+    expect(html).toContain("only when you correct a match or use the picker, and is then logged");
+    expect(html).toContain("remove a site in the extension&#x27;s Options or the browser&#x27;s extension settings");
+    expect(html).toContain("never reads page content");
   });
 
   it("falls back to a neutral name when the site info is empty", () => {

@@ -1,11 +1,16 @@
 """Pure matching for "set a puzzle's URL from its page": which hunt a browser
 page belongs to, and how that hunt's puzzles rank against the page."""
+import json
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Collection, Iterable
+from urllib.parse import unquote, urlsplit
 
-from bot.utils.urls import comparable_url, sep_or_default, url_is_guess
+from bot.utils.urls import (
+    comparable_url, normalize_external_url, sep_or_default, url_is_guess,
+)
 
 SHARED_HOSTS: frozenset[str] = frozenset({
     "docs.google.com", "drive.google.com", "sheets.google.com",
@@ -17,6 +22,8 @@ SHARED_HOSTS: frozenset[str] = frozenset({
 
 def host_of(url: str) -> str:
     """Host of *url* (lowercase, no ``www.``); ``""`` if blank or unparseable."""
+    # Keeps a non-default port and an IDN host as typed, where the extension's siteOf drops the port and
+    # sees punycode: such a site never matches on both sides, which fails harmlessly (no key match).
     return comparable_url(url).partition("/")[0]
 
 
@@ -49,14 +56,23 @@ def _hunt_directory(hunt_url: str) -> str:
 
 def detect_hunt(page_url: str, hunts: list[HuntCandidate],
                 hint_uid: str | None) -> tuple[HuntCandidate | None, list[HuntCandidate]]:
-    """Return ``(chosen, tied)``. A tie yields ``(None, tied)`` unless the hint
-    is among the tied hunts."""
+    """Return ``(chosen, tied)``. The hinted hunt is chosen when it lists the page's
+    site; otherwise the closest hunt address, then the site, decides, and a tie
+    yields ``(None, tied)``."""
     hint = next((h for h in hunts if hint_uid is not None and h.uid == hint_uid), None)
 
     def resolve(tied: list[HuntCandidate]):
         if hint is not None and hint in tied:
             return hint, tied
         return None, tied
+
+    # The hinted hunt (the one the solver last selected in that window) wins whenever
+    # it lists the page's site, even over a hunt whose own address is a closer fit:
+    # the extension's matcher decides the same way, so the list follows the chat.
+    hinted_host = host_of(page_url)
+    if (hint is not None and hinted_host and hinted_host not in SHARED_HOSTS
+            and hinted_host in hint.sites):
+        return hint, []
 
     page = comparable_url(page_url)
     if page:
@@ -111,3 +127,166 @@ def rank_puzzles(puzzles: list[dict], hunt: dict, title: str,
             score=score))
     out.sort(key=lambda r: (not r.url_is_guess, -r.score, r.solved, r.name.casefold()))
     return out
+
+
+MIN_KEY_LEN = 4
+MIN_KEYED_PUZZLES = 3
+MIN_GROUP_MEMBERS = 2
+# Words that are a hunt site's furniture, not a puzzle: never a key, however unique in the hunt, unless
+# the word is one of that puzzle's own name's (a puzzle called "Index Cards" keeps "index"). One puzzle
+# stored as "index.php?f=showPuzzle&id=RMPLV" among PDFs would otherwise own "index" and "showpuzzle",
+# and every other page of that script would match it. (Shorter ones - php, htm, pdf - fail MIN_KEY_LEN.)
+GENERIC_URL_WORDS = frozenset({
+    "html", "index", "showpuzzle", "puzzle", "puzzles", "solution", "solutions",
+    "hunt", "page", "view", "show", "print",
+})
+
+
+def url_tokens(url: str, *, with_query: bool = True) -> list[str]:
+    """Lowercase ASCII alphanumeric tokens of a URL's path (and query), in
+    order, duplicates kept. The extension's JS tokeniser must agree exactly;
+    both are pinned by ``extension/test/fixtures/url-token-vectors.json``."""
+    try:
+        parts = urlsplit(normalize_external_url(url))
+    except ValueError:
+        return []
+    text = parts.path
+    if with_query and parts.query:
+        text += "?" + parts.query
+    text = unquote(text, errors="replace")
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return [t for t in re.split(r"[^a-z0-9]+", plain) if t]
+
+
+@dataclass(frozen=True)
+class KeySource:
+    id: int
+    url: str
+    group_ids: frozenset[int]
+    is_guess: bool = False
+    name: str = ""
+
+
+@dataclass(frozen=True)
+class PageKeys:
+    puzzles: dict[int, list[str]]
+    groups: dict[int, list[str]]
+
+
+def derive_keys(hunt_url: str, sites: frozenset[str], puzzles: list[KeySource],
+                group_targets: dict[int, int | None]) -> PageKeys:
+    """Tokens that single out one puzzle (or one target-bearing group) by URL.
+
+    Only hand-set URLs yield keys or count towards the threshold; guessed URLs
+    still feed ``all_toks``, so they can block a token but never be one."""
+    hunt_path = set(url_tokens(hunt_url, with_query=False))
+    hand_set = [p for p in puzzles
+                if not p.is_guess and p.url.strip() and host_of(p.url) in sites]
+    if len({p.id for p in hand_set}) < MIN_KEYED_PUZZLES:
+        return PageKeys({}, {})
+    all_toks = {p.id: set(url_tokens(p.url)) for p in puzzles}
+    usable = {p.id: all_toks[p.id] for p in hand_set}
+
+    def ok(t: str, own_words: Collection[str] = ()) -> bool:
+        if t in GENERIC_URL_WORDS and t not in own_words:
+            return False
+        return len(t) >= MIN_KEY_LEN and t not in hunt_path
+
+    names = {p.id: _tokens(p.name) for p in puzzles}
+    # A link is only "unique" against its own site's other links: the lone link on a site would own
+    # every word of its address, folders included ("island10"), and match every page under them.
+    site_of = {p.id: host_of(p.url) for p in puzzles if p.id in usable}
+    on_site = Counter(site_of.values())
+    # How many puzzles hold each token (guessed links included: they block a token, never key it).
+    holders = Counter(t for toks in all_toks.values() for t in toks)
+    puzzle_keys: dict[int, list[str]] = {}
+    for pid, toks in usable.items():
+        if on_site[site_of[pid]] < MIN_KEYED_PUZZLES:
+            continue
+        keys = sorted(t for t in toks if ok(t, names[pid]) and holders[t] == 1)
+        if keys:
+            puzzle_keys[pid] = keys
+
+    # Per group: its hand-set members on a site, and how many of its puzzles hold each token.
+    # A token is the group's own when every such member has it and no puzzle outside the group does.
+    members: dict[int, list[int]] = {}
+    in_group: dict[int, Counter[str]] = {}
+    total: Counter[str] = Counter()
+    for p in puzzles:
+        toks = all_toks[p.id]
+        total.update(toks)
+        for gid in p.group_ids:
+            in_group.setdefault(gid, Counter()).update(toks)
+            if p.id in usable:
+                members.setdefault(gid, []).append(p.id)
+    candidates: dict[int, set[str]] = {}
+    for gid, target in group_targets.items():
+        mine = members.get(gid, [])
+        if not target or len(mine) < MIN_GROUP_MEMBERS:
+            continue
+        held = in_group[gid]
+        cand = {t for t in set.intersection(*(usable[m] for m in mine))
+                if ok(t) and total[t] == held[t]}
+        if cand:
+            candidates[gid] = cand
+
+    claimed = Counter(t for cand in candidates.values() for t in cand)
+    group_keys: dict[int, list[str]] = {}
+    for gid, cand in candidates.items():
+        keys = sorted(t for t in cand if claimed[t] == 1)
+        if keys:
+            group_keys[gid] = keys
+    return PageKeys(puzzle_keys, group_keys)
+
+
+def hand_set_urls(hunt: dict, rows: Iterable[dict]) -> list[str]:
+    """URLs of *rows* (``{name, url}``) that are non-blank and not guessed."""
+    return [r["url"] for r in rows
+            if (r["url"] or "").strip()
+            and not url_is_guess(r["url"], hunt["url"], hunt.get("puzzle_prefix"),
+                                 sep_or_default(hunt.get("url_sep")), r["name"])]
+
+
+FEEDBACK_ACTIONS = frozenset({"show_here", "make_page"})
+
+_AUDIT_DETAIL_MAX = 255  # audit_log.detail is VARCHAR(255) (migration 006)
+
+
+def feedback_detail(page_url: str, title: str, matched: dict | None, action: str) -> str:
+    """Compact JSON for an audit row, fitted to the 255-char ``detail`` column."""
+    kept: dict | None = None
+    if isinstance(matched, dict):
+        kept = {}
+        if isinstance(matched.get("kind"), str):
+            kept["kind"] = matched["kind"][:16]
+        for k in ("puzzle_id", "group_id"):
+            v = matched.get(k)
+            if isinstance(v, int) and not isinstance(v, bool) and abs(v) < 2**31:
+                kept[k] = v
+        if "key" in matched:
+            key = matched["key"]
+            kept["key"] = key[:64] if isinstance(key, str) else None
+
+    def fit(m: dict | None) -> str | None:
+        def dump(t: str, u: str) -> str:
+            return json.dumps({"page_url": u, "title": t, "matched": m, "action": action},
+                              separators=(",", ":"))
+
+        out = dump(title, page_url)
+        if len(out) <= _AUDIT_DETAIL_MAX:
+            return out
+        out = dump("", page_url)
+        if len(out) <= _AUDIT_DETAIL_MAX:
+            return out
+        # Cut the URL by the overshoot, then re-check (JSON escapes can add width).
+        cut = len(page_url) - (len(out) - _AUDIT_DETAIL_MAX)
+        while cut > 0:
+            out = dump("", page_url[:cut])
+            if len(out) <= _AUDIT_DETAIL_MAX:
+                return out
+            cut -= max(1, len(out) - _AUDIT_DETAIL_MAX)
+        out = dump("", "")
+        return out if len(out) <= _AUDIT_DETAIL_MAX else None
+
+    # Last resort: drop `matched` entirely (escaped keys can be 6x wider than they look).
+    return fit(kept) or fit(None) or ""

@@ -64,3 +64,17 @@ def test_rank_guess_first_then_title_match():
     ]
     ids = [p.id for p in rank_puzzles(ps, hunt, "Flight Plan - Puzzle Boat", "https://h.ex/p?id=Q")]
     assert ids[:3] == [3, 2, 4] and ids[3] == 1   # guesses first (title best, then unsolved, then solved), hand-set last
+
+
+def test_hint_wins_when_the_hinted_hunt_lists_the_pages_site():
+    # 2026-12-02 (user): the picker follows the hunt last selected in the window. One team's
+    # hunt sits at the site's directory; another team's hunt has a hand-set link on the site.
+    isl = HuntCandidate("I", "Island", "https://pb.com/island10/", frozenset({"pb.com"}))
+    other = HuntCandidate("M", "Multi", "https://example.com/multi", frozenset({"example.com", "pb.com"}))
+    away = HuntCandidate("Z", "Away", "https://z.ex/", frozenset({"z.ex"}))
+    page = "https://pb.com/island10/index.php?f=showPuzzle&id=RMPLV"
+    assert detect_hunt(page, [isl, other, away], "M") == (other, [])
+    assert detect_hunt(page, [isl, other, away], "I")[0] is isl
+    # A hint that does not list the site, or no hint, leaves it to the closest address.
+    assert detect_hunt(page, [isl, other, away], "Z")[0] is isl
+    assert detect_hunt(page, [isl, other, away], None)[0] is isl

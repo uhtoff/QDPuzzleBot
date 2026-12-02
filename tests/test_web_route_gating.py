@@ -116,6 +116,9 @@ UNGATED_BY_DECISION = [
     # Placement is Tag-area, open like retag (/puzzles/<id>/meta).
     ("POST", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>/placement"),
     ("POST", "/puzzles/<int:puzzle_id>/feeds_nothing"),
+    # Extension correction log: an audit-only write any logged-in user may make, gated like
+    # /page-match. Pinned by tests/test_page_feedback_route.py.
+    ("POST", "/page-feedback"),
     # Team-server setup: gated by _team_setup_ctx (server owner OR Admin tier
     # there), a custom gate this census cannot resolve to a tier. A fresh clone's
     # owner holds no `mod` yet, so require_admin would lock them out. Pinned by
@@ -200,6 +203,8 @@ UNGATED_REMAINDER = [
     ("GET", "/media/<int:media_id>"),
     ("GET", "/media/<int:media_id>/info"),
     ("GET", "/page-match"),
+    ("POST", "/page-match"),
+    ("GET", "/page-keys"),
     ("GET", "/media/<int:media_id>/markup"),
     ("GET", "/media/<int:media_id>/tiles/<int:z>/<int:y>/<int:x>"),
     ("GET", "/puzzles/<int:puzzle_id>/chat"),

@@ -180,6 +180,9 @@ function HuntItem({
             size="xs"
             variant="light"
             mx="sm"
+            // The accordion control beside it takes the row; without this the
+            // label is squeezed to "Mark complet".
+            style={{ flexShrink: 0 }}
             // Marking complete opens spoilers to the team, so it needs a confirm;
             // undoing it does not.
             onClick={() => (mt.completed ? toggle() : setConfirmOpen(true))}

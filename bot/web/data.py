@@ -165,6 +165,39 @@ async def get_puzzle_urls_for_hunts(hunt_ids: list[int]) -> list[dict]:
     )
 
 
+async def get_page_key_rows(hunts: list[dict]) -> tuple[list[dict], list[dict]]:
+    """``(puzzles, tags)`` for the page-key derivation over *hunts* (hunt rows).
+
+    Puzzles: ``{id, hunt_id, name, url, solved, sheet_url}``, top-level only.
+    Tags: ``{puzzle_id, group_id, hunt_id, name, target_puzzle_id}``, one per
+    puzzle-in-group edge. ``([], [])`` for no hunts."""
+    if not hunts:
+        return [], []
+    by_id = {h["id"]: h for h in hunts}
+    ids = tuple(by_id)
+    marks = ", ".join(["%s"] * len(ids))
+    pz_rows = await fetch_all(
+        "SELECT id, hunt_id, name, url, solved, on_solved_sheet, google_sheet_id, "
+        f"google_page_id FROM puzzles WHERE hunt_id IN ({marks}) "
+        "AND parent_puzzle_id IS NULL ORDER BY hunt_id, id", ids)
+    tag_rows = await fetch_all(
+        "SELECT tags.puzzle_id, tag_group.id AS group_id, tag_group.hunt_id, "
+        "tag_group.name, tag_group.target_puzzle_id "
+        "FROM tags JOIN tag_group ON tag_group.id = tags.tag_group_id "
+        f"WHERE tag_group.hunt_id IN ({marks}) ORDER BY tag_group.id, tags.puzzle_id", ids)
+    puzzles = [{
+        "id": r["id"], "hunt_id": r["hunt_id"], "name": r["name"], "url": r["url"],
+        "solved": bool(r["solved"]),
+        "sheet_url": puzzle_location(_hunt_sheets_view(by_id[r["hunt_id"]]), SimpleNamespace(
+            google_sheet_id=r["google_sheet_id"],
+            on_solved_sheet=bool(r["on_solved_sheet"]),
+            google_page_id=r["google_page_id"])).url,
+    } for r in pz_rows]
+    tags = [{"puzzle_id": r["puzzle_id"], "group_id": r["group_id"], "hunt_id": r["hunt_id"],
+             "name": r["name"], "target_puzzle_id": r["target_puzzle_id"]} for r in tag_rows]
+    return puzzles, tags
+
+
 async def get_hunt_by_uid(uid):
     return await fetch_one(
         "SELECT id, uid, name, url, guild_id, role_id, roster_role_id, archived, "

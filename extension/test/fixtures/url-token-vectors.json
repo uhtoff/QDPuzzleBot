@@ -1,0 +1,114 @@
+[
+ {
+  "url": "https://www.puzzleboat.com/index.php?f=showPuzzle&id=RMPLV",
+  "tokens": [
+   "index",
+   "php",
+   "f",
+   "showpuzzle",
+   "id",
+   "rmplv"
+  ]
+ },
+ {
+  "url": "https://puzzleboat.com/puzzles/pba_flight_risks_rmplv.pdf",
+  "tokens": [
+   "puzzles",
+   "pba",
+   "flight",
+   "risks",
+   "rmplv",
+   "pdf"
+  ]
+ },
+ {
+  "url": "https://www.puzzletreks.com/puzzle.uri?code=tvqhjt",
+  "tokens": [
+   "puzzle",
+   "uri",
+   "code",
+   "tvqhjt"
+  ]
+ },
+ {
+  "url": "https://www.puzzletreks.com/pdf/3/tvqhjt.pdf",
+  "tokens": [
+   "pdf",
+   "3",
+   "tvqhjt",
+   "pdf"
+  ]
+ },
+ {
+  "url": "https://puzzlehunt.club.cc.cmu.edu/puzzle/31007/view/",
+  "tokens": [
+   "puzzle",
+   "31007",
+   "view"
+  ]
+ },
+ {
+  "url": "https://hunt.example/files/Flight%20Risks%20(RMPLV).pdf",
+  "tokens": [
+   "files",
+   "flight",
+   "risks",
+   "rmplv",
+   "pdf"
+  ]
+ },
+ {
+  "url": "https://hunt.example/caf%C3%A9-cr%C3%A8me/",
+  "tokens": [
+   "cafe",
+   "creme"
+  ]
+ },
+ {
+  "url": "https://hunt.example/caf\u00e9-cr\u00e8me/",
+  "tokens": [
+   "cafe",
+   "creme"
+  ]
+ },
+ {
+  "url": "https://Hunt.Example/A/B?Q=\u00dc",
+  "tokens": [
+   "a",
+   "b",
+   "q",
+   "u"
+  ]
+ },
+ {
+  "url": "https://hunt.example/\uff50\uff11",
+  "tokens": [
+   "p1"
+  ]
+ },
+ {
+  "url": "https://hunt.example/p/%E2%82/x%zz",
+  "tokens": [
+   "p",
+   "x",
+   "zz"
+  ]
+ },
+ {
+  "url": "https://hunt.example/oot/younglink/puzzle-one#frag",
+  "tokens": [
+   "oot",
+   "younglink",
+   "puzzle",
+   "one"
+  ]
+ },
+ {
+  "url": "https://hunt.example/",
+  "tokens": []
+ },
+ {
+  "url": "http://[bad",
+  "tokens": []
+ }
+]

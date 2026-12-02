@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isWebUrl, rememberedPageSheet, buildRequest, classifyPress, createLinkRequests } from "../src/lib/linkRequest.js";
+import { isWebUrl, rememberedPageSheet, buildRequest, classifyPress, createLinkRequests, linkRequestFits, dropsLinkOnUpdate } from "../src/lib/linkRequest.js";
 
 const sheet = { spreadsheetId: "S", gid: "0" };
 
@@ -9,6 +9,14 @@ describe("classifyPress", () => {
     expect(classifyPress({ ...base, isSheet: true })).toBe("none");
     expect(classifyPress({ ...base, isBoard: true })).toBe("none");
     expect(classifyPress({ ...base, isSheet: true, pageTab: sheet })).toBe("none");
+  });
+  it("a dashboard page that is not a board (the hunt list, settings) does nothing either", () => {
+    expect(classifyPress({ ...base, isDashboard: true })).toBe("none");
+    expect(classifyPress({ ...base, isDashboard: true, pageTab: sheet })).toBe("none");
+    expect(classifyPress({ ...base, isDashboard: false })).toBe("picker");
+    // A right-clicked link to a dashboard page is no puzzle's page; one to a hunt page still is.
+    expect(classifyPress({ ...base, isDashboard: true, linkUrl: "https://dash/hunts", linkIsDashboard: true })).toBe("none");
+    expect(classifyPress({ ...base, isDashboard: true, linkUrl: "https://p/file.pdf", linkIsDashboard: false })).toBe("picker");
   });
   it("rememberedPageWithoutLinkOffersRelink", () => {
     expect(classifyPress({ ...base, pageTab: sheet })).toBe("relink");
@@ -114,5 +122,27 @@ describe("pending expiry", () => {
     q.dropTab(10);
     expect(q.take(1)).toBeNull();
     expect(q.take(2)).toEqual({ tabId: 20 });
+  });
+});
+
+describe("linkRequestFits", () => {
+  const req = { tabId: 4, url: "https://p/1" };
+  it("fits only the same tab at the same readable URL", () => {
+    expect(linkRequestFits(req, { id: 4, url: "https://p/1" })).toBe(true);
+    expect(linkRequestFits(req, { id: 5, url: "https://p/1" })).toBe(false);
+    expect(linkRequestFits(req, { id: 4, url: "https://p/2" })).toBe(false);
+    expect(linkRequestFits(req, { id: 4 })).toBe(false);
+    expect(linkRequestFits(req, null)).toBe(false);
+  });
+});
+
+describe("dropsLinkOnUpdate", () => {
+  const req = { tabId: 4, url: "https://p/1" };
+  it("drops on its own tab loading or changing URL", () => {
+    expect(dropsLinkOnUpdate(req, 4, { status: "loading" })).toBe(true);
+    expect(dropsLinkOnUpdate(req, 4, { url: "https://p/2" })).toBe(true);
+    expect(dropsLinkOnUpdate(req, 4, { status: "complete" })).toBe(false);
+    expect(dropsLinkOnUpdate(req, 5, { status: "loading" })).toBe(false);
+    expect(dropsLinkOnUpdate(null, 4, { status: "loading" })).toBe(false);
   });
 });

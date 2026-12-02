@@ -10,7 +10,7 @@ update from that file, so publish each signed `.xpi` there (see the README's Fir
 ## Data collection declaration
 
 The manifest declares these as **required** (`browser_specific_settings.gecko.data_collection_permissions`).
-They mirror the Chrome Store disclosure in `listing.md` ("Data use disclosure"):
+They mirror the Chrome Store disclosure in `listing.md` ("Data usage" and "Background"):
 
 - **authenticationInfo** - the extension acts with the user's existing dashboard login session.
   The browser sends the cookies to the dashboard; the extension cannot read them and stores
@@ -19,13 +19,17 @@ They mirror the Chrome Store disclosure in `listing.md` ("Data use disclosure"):
   sent to the user's dashboard to find the matching puzzle.
 - **browsingActivity** - when the user presses the toolbar button, uses the right-click item or
   the shortcut on a page (to link it to a puzzle), that page's address and title are sent to the
-  dashboard, only on that action. No other browsing is recorded or sent.
+  dashboard, only on that action. A right-clicked link's address is sent instead of the page's,
+  and any text the user has selected is sent as the title. No other browsing is recorded or sent.
+  On a hunt site the user has allowed, an address and title are sent the same way when the user
+  corrects a page's match or uses the picker, and the dashboard logs it.
 - **personalCommunications** - the extension shows Discord messages received from the dashboard
   and sends messages the user types to it.
 
 Nothing else is collected (no web history beyond the Sheets IDs above; a page's address and
 title are sent only when the user presses the toolbar button, uses the right-click item or the
-shortcut on that page). Data goes only to the dashboard the user configured,
+shortcut on that page, or, on a hunt site the user has allowed, chooses "Not this puzzle?" or
+"Choose a puzzle" in the panel; a right-clicked link's address, and any selected text, replace them). Data goes only to the dashboard the user configured,
 and is not sold or shared. All code is bundled (no remote code). Privacy policy: https://quarantinedecrypters.com/privacy
 
 ## Permissions added for linking a page
@@ -34,6 +38,15 @@ and is not sold or shared. All code is bundled (no remote code). Privacy policy:
   button, the right-click item or the keyboard shortcut, to link that page to a puzzle.
 - **contextMenus** - the "This is the page for..." right-click item.
 - **commands** - the keyboard shortcut (Alt+Shift+L by default).
+
+## Hunt sites (optional host permission)
+
+The optional host permission `https://*/*` is requested per hunt site (`https://*.<site>/*`)
+from an Allow button in the panel or Options, never at install. On granted sites the extension
+reads tab addresses (never page content) and matches them in the browser. Only corrections and
+picker uses send an address and title to the dashboard, and they are logged. Close solved also
+uses the tab addresses on allowed sites, to close hand-opened pages of solved puzzles. The user can remove
+a site in Options or `about:addons`.
 
 ## Reviewer notes
 
@@ -47,7 +60,10 @@ Run against the test instance (`https://puzzbot.com`, staging) before uploading:
 
 1. Load `dist/firefox/manifest.json` via `about:debugging`, set the dashboard origin in Options
    and accept the permission prompt.
-2. The toolbar button toggles the sidebar open and shut (one click opens, the next closes).
+2. The toolbar button opens the sidebar and offers to link the page.
+   Pre-upload check: open a hunt page, press the toolbar button, choose a puzzle and confirm the
+   chat appears; then change the dashboard in Options with the picker open and confirm the
+   picker closes.
 3. The sidebar follows the active tab: a puzzle sheet shows its channel; another tab shows
    "not a puzzle".
 4. History loads in the sidebar (the dashboard cookie is sent on the extension's requests).
@@ -62,3 +78,7 @@ Run against the test instance (`https://puzzbot.com`, staging) before uploading:
    about a minute.
 9. With Chat messages notifications on and the sidebar still closed, repeat step 8: the notification appears,
    and clicking it switches to the puzzle tab.
+10. Hunt sites: allow a hunt site from the panel banner and accept the prompt. Open a puzzle's
+    PDF by hand: the chat appears. Choose "Not this puzzle?" then "Show its chat here" on a
+    different puzzle. From the dashboard, **Close solved** closes the hand-opened page of a
+    solved puzzle.

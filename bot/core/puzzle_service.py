@@ -3807,13 +3807,28 @@ class PuzzleService:
 
     @pushes_board()
     async def set_puzzle_url(self, guild, hunt, puzzle, url):
-        """Set the puzzle URL, commit and push to Google Sheets. Mirrors !link."""
+        """Set the puzzle URL, commit and push to Google Sheets. Mirrors !link.
+
+        The row is committed before the Sheets write, so a Sheets failure is
+        logged and reported (False) instead of raised -- the URL IS set, and
+        raising would skip the caller's audit/refresh/share while a retry
+        early-returned on the already-stored URL. True when the sheet is current."""
         puzzle.url = url
         PuzzleJsonDb.commit(puzzle)
 
+        return await self.push_puzzle_url_to_sheet(hunt, puzzle)
+
+    async def push_puzzle_url_to_sheet(self, hunt, puzzle) -> bool:
+        """Write the puzzle's stored URL to its sheet; log and return False on
+        failure, True otherwise. Lets a retry repair a cell a failed write left stale."""
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
-            await gsheet_cog.update_puzzle(puzzle)
+            try:
+                await gsheet_cog.update_puzzle(puzzle)
+            except Exception:
+                logger.exception("Could not update the sheet for URL on puzzle %s", puzzle.id)
+                return False
+        return True
 
     async def share_url_with_teams(self, puzzle) -> list[tuple[HuntData, PuzzleData]]:
         """Copy a hand-set URL to the same-named puzzle of every other team in
@@ -3835,7 +3850,8 @@ class PuzzleService:
         # Re-read: a second set between the caller's unlock and now must win.
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id)
         own = HuntJsonDb.get_by_attr(id=puzzle.hunt_id) if puzzle is not None else None
-        if puzzle is None or own is None or not puzzle.url or urls.url_is_guess(
+        if puzzle is None or puzzle.parent_puzzle_id is not None or own is None \
+                or not puzzle.url or urls.url_is_guess(
                 puzzle.url, own.url, own.puzzle_prefix, urls.sep_or_default(own.url_sep), puzzle.name):
             return []
         mt = MultiTeamDb.for_hunt(puzzle.hunt_id)
@@ -3863,7 +3879,11 @@ class PuzzleService:
                     PuzzleJsonDb.commit(sibling)
                     gsheet_cog = self._gsheet_cog(hunt)
                     if gsheet_cog is not None:
-                        await gsheet_cog.update_puzzle(sibling)
+                        try:
+                            await gsheet_cog.update_puzzle(sibling)
+                        except Exception:
+                            logger.exception(
+                                "Could not update the sheet for shared URL on puzzle %s", sibling.id)
                     guild = voice._guild_for_hunt(self.bot, hunt)
                     if guild is not None and self.notifier is not None:
                         await self.notifier.refresh_info(guild, hunt, sibling)

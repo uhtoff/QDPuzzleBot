@@ -138,18 +138,49 @@ async def list_hunts():
     return jsonify({"active": active, "archived": archived})
 
 
-@api_bp.route("/page-match")
+def _team_labeller(rows: list[dict], guilds_map: dict):
+    """A hunt's team label: the guild name, or the gating role's name where
+    two or more of *rows* share a guild."""
+    guild_counts: dict = {}
+    for h in rows:
+        guild_counts[h["guild_id"]] = guild_counts.get(h["guild_id"], 0) + 1
+
+    def _team(h) -> str | None:
+        info = guilds_map.get(h["guild_id"], {})
+        name = info.get("guild_name")
+        if guild_counts.get(h["guild_id"], 0) < 2:
+            return name
+        snowflake = info.get("guild_snowflake")
+        bot = getattr(bot_app(), "bot", None)  # absent before the bot is attached
+        guild = bot.get_guild(int(snowflake)) if bot is not None and snowflake else None
+        role = guild.get_role(h["role_id"]) if guild is not None and h.get("role_id") else None
+        return role.name if role is not None else name
+
+    return _team
+
+
+@api_bp.route("/page-match", methods=["GET", "POST"])
 @login_required
 async def page_match_route():
     """Which hunt a browser page is for, and that hunt's puzzles ranked against it."""
     user = current_user()
     assert user is not None  # @login_required
-    page_url = request.args.get("url", "")
-    if not page_url.lower().startswith(("http://", "https://")):
+    # POST (JSON body) is the 1.4.1 extension; GET (query) keeps old 1.4.0 copies working.
+    if request.method == "POST":
+        params = await request.get_json(silent=True)
+        if not isinstance(params, dict):
+            params = {}
+    else:
+        params = request.args
+    page_url = params.get("url") or ""
+    if not isinstance(page_url, str) or not page_url.lower().startswith(("http://", "https://")):
         return jsonify({"error": "bad_url"}), 400
-    title = request.args.get("title", "")
-    explicit_uid = request.args.get("hunt_uid") or None
-    hint_uid = request.args.get("hint_uid") or None
+    raw_title = params.get("title")
+    title = raw_title if isinstance(raw_title, str) else ""
+    raw_explicit = params.get("hunt_uid")
+    explicit_uid = raw_explicit if isinstance(raw_explicit, str) and raw_explicit else None
+    raw_hint = params.get("hint_uid")
+    hint_uid = raw_hint if isinstance(raw_hint, str) and raw_hint else None
 
     membership, roles_by_guild = await resolve_membership(user["id"])
     guilds_map = await data.get_guilds_map()
@@ -166,13 +197,12 @@ async def page_match_route():
         if chosen_row is None:
             return jsonify({"error": "not_found"}), 404
     else:
-        hand_set: dict[int, list[str]] = {}
         rows_by_id = {h["id"]: h for h in rows}
+        url_rows: dict[int, list[dict]] = {}
         for r in await data.get_puzzle_urls_for_hunts([h["id"] for h in rows]):
-            h = rows_by_id[r["hunt_id"]]
-            if not url_is_guess(r["url"], h["url"], h.get("puzzle_prefix"),
-                                sep_or_default(h.get("url_sep")), r["name"]):
-                hand_set.setdefault(h["id"], []).append(r["url"])
+            url_rows.setdefault(r["hunt_id"], []).append(r)
+        hand_set = {hid: page_match.hand_set_urls(rows_by_id[hid], rs)
+                    for hid, rs in url_rows.items()}
         cands = [page_match.HuntCandidate(
             h["uid"], h["name"], h["url"] or "",
             page_match.hunt_sites(h["url"] or "", hand_set.get(h["id"], [])))
@@ -184,7 +214,11 @@ async def page_match_route():
     tied_uids = {h["uid"] for h in tied}
     rest = sorted((h for h in rows if h["uid"] not in tied_uids),
                   key=lambda h: h["name"].casefold())
-    candidates = [{"uid": h["uid"], "name": h["name"]} for h in tied + rest]
+    ordered = tied + rest
+
+    _team = _team_labeller(ordered, guilds_map)
+
+    candidates = [{"uid": h["uid"], "name": h["name"], "team": _team(h)} for h in ordered]
 
     puzzles: list = []
     if chosen_row is not None:
@@ -195,10 +229,95 @@ async def page_match_route():
                     "url_is_guess": r.url_is_guess, "solved": r.solved,
                     "sheet_url": r.sheet_url} for r in ranked]
     return jsonify({
-        "hunt": {"uid": chosen_row["uid"], "name": chosen_row["name"]} if chosen_row else None,
+        "hunt": ({"uid": chosen_row["uid"], "name": chosen_row["name"],
+                 "team": _team(chosen_row)} if chosen_row else None),
         "candidates": candidates,
         "puzzles": puzzles,
     })
+
+
+@api_bp.route("/page-keys")
+@login_required
+async def page_keys_route():
+    """Every visible, unarchived hunt's sites and the URL tokens that single out
+    its puzzles and target groups, for the extension's chat on any page."""
+    user = current_user()
+    assert user is not None  # @login_required
+    membership, roles_by_guild = await resolve_membership(user["id"])
+    guilds_map = await data.get_guilds_map()
+    rows = [h for h in await data.get_all_hunts()
+            if not h["archived"] and hunt_visible(h, membership, roles_by_guild, guilds_map)]
+    puzzle_rows, tag_rows = await data.get_page_key_rows(rows)
+    pz_by_hunt: dict[int, list[dict]] = {}
+    for r in puzzle_rows:
+        pz_by_hunt.setdefault(r["hunt_id"], []).append(r)
+    tags_by_hunt: dict[int, list[dict]] = {}
+    for t in tag_rows:
+        tags_by_hunt.setdefault(t["hunt_id"], []).append(t)
+    team = _team_labeller(rows, guilds_map)
+
+    hunts = []
+    for h in rows:
+        pzs = pz_by_hunt.get(h["id"], [])
+        tags = tags_by_hunt.get(h["id"], [])
+        group_ids: dict[int, set[int]] = {}
+        group_info: dict[int, dict] = {}
+        for t in tags:
+            group_ids.setdefault(t["puzzle_id"], set()).add(t["group_id"])
+            group_info.setdefault(t["group_id"], t)
+        guess = {p["id"]: url_is_guess(
+            p["url"], h["url"], h.get("puzzle_prefix"),
+            sep_or_default(h.get("url_sep")), p["name"]) for p in pzs}
+        # The hand-set links, as page_match.hand_set_urls picks them, from the one guess pass.
+        sites = page_match.hunt_sites(h["url"] or "", [
+            p["url"] for p in pzs if (p["url"] or "").strip() and not guess[p["id"]]])
+        keys = page_match.derive_keys(
+            h["url"] or "", sites,
+            [page_match.KeySource(p["id"], p["url"] or "",
+                                  frozenset(group_ids.get(p["id"], ())), guess[p["id"]],
+                                  p["name"] or "")
+             for p in pzs],
+            {gid: t["target_puzzle_id"] for gid, t in group_info.items()})
+        hunts.append({
+            "uid": h["uid"], "name": h["name"], "team": team(h),
+            "sites": sorted(sites),
+            "puzzles": [{"id": p["id"], "name": p["name"], "sheet_url": p["sheet_url"],
+                         "url": p["url"] or "", "url_is_guess": guess[p["id"]],
+                         "solved": p["solved"], "keys": keys.puzzles.get(p["id"], [])}
+                        for p in pzs],
+            "groups": [{"id": gid, "name": t["name"],
+                        "target_puzzle_id": t["target_puzzle_id"],
+                        "keys": keys.groups.get(gid, [])}
+                       for gid, t in group_info.items() if t["target_puzzle_id"]],
+        })
+    return jsonify({"hunts": hunts})
+
+
+@api_bp.route("/page-feedback", methods=["POST"])
+@login_required
+async def page_feedback_route():
+    """Audit-only log of a page-match correction made in the extension."""
+    from bot.web.actions import _audit
+    body = await request.get_json(silent=True)
+    if not isinstance(body, dict):
+        body = {}
+    page_url = body.get("page_url")
+    if not isinstance(page_url, str) or not page_url.lower().startswith(("http://", "https://")):
+        return jsonify({"error": "bad_url"}), 400
+    action = body.get("action")
+    if not isinstance(action, str) or action not in page_match.FEEDBACK_ACTIONS:
+        return jsonify({"error": "bad_action"}), 400
+    chosen = body.get("chosen_puzzle_id")
+    if not isinstance(chosen, int) or isinstance(chosen, bool):
+        return jsonify({"error": "bad_puzzle"}), 400
+    title = body.get("title")
+    hunt_uid = body.get("hunt_uid")
+    await _audit(
+        "page_match_feedback", puzzle_id=chosen,
+        hunt_uid=hunt_uid[:64] if isinstance(hunt_uid, str) else None,
+        detail=page_match.feedback_detail(
+            page_url, title if isinstance(title, str) else "", body.get("matched"), action))
+    return jsonify({"ok": True})
 
 
 async def _load_visible_hunt(uid):

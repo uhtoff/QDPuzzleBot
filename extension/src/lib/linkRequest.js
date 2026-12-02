@@ -1,12 +1,12 @@
 // A press (toolbar, shortcut, right-click) asks the panel to link a page to a puzzle.
 
 // What a press does. A right-clicked link (linkUrl) always opens the picker for that link,
-// unless it is a sheet, a dashboard board or not http(s). Without one: "none" for a sheet or
-// board tab or a blank/non-web tab (the panel just opens), "relink" for a page the extension
-// already remembers, else "picker".
-export function classifyPress({ url, isSheet, isBoard, pageTab, linkUrl, linkIsSheet, linkIsBoard }) {
-  if (linkUrl) return !isWebUrl(linkUrl) || linkIsSheet || linkIsBoard ? "none" : "picker";
-  if (isSheet || isBoard) return "none";
+// unless it is a sheet, a dashboard page or not http(s). Without one: "none" for a sheet, a
+// dashboard page (a board or any other: the hunt list is no puzzle's page) or a blank/non-web tab
+// (the panel just opens), "relink" for a page the extension already remembers, else "picker".
+export function classifyPress({ url, isSheet, isBoard, isDashboard, pageTab, linkUrl, linkIsSheet, linkIsBoard, linkIsDashboard }) {
+  if (linkUrl) return !isWebUrl(linkUrl) || linkIsSheet || linkIsBoard || linkIsDashboard ? "none" : "picker";
+  if (isSheet || isBoard || isDashboard) return "none";
   if (!isWebUrl(url)) return "none";
   return pageTab ? "relink" : "picker";
 }
@@ -40,6 +40,17 @@ export function rememberedPageSheet({ remembered, isSheet, isBoard }) {
   return remembered && !isSheet && !isBoard ? remembered : null;
 }
 
+// Does a pending request still describe `tab` (the tab it was made for, at the same readable URL)?
+// An unreadable URL cannot be confirmed, so it does not fit.
+export function linkRequestFits(req, tab) {
+  return !!tab && tab.id === req.tabId && (tab.url ?? "") === req.url;
+}
+
+// Does this tabs.onUpdated event make the panel's open picker stale?
+export function dropsLinkOnUpdate(req, tabId, info) {
+  return !!req && tabId === req.tabId && (info.status === "loading" || typeof info.url === "string");
+}
+
 const MAX_AGE_MS = 60000;
 
 // One pending request per window (latest wins), handed over when its panel connects.
@@ -57,6 +68,9 @@ export function createLinkRequests(now = Date.now) {
     },
     dropTab(tabId) {
       for (const [w, e] of pending) if (e.req.tabId === tabId) pending.delete(w);
+    },
+    clear() {
+      pending.clear();
     },
   };
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { invalidateOnNavigate } from "../src/lib/tabRefresh.js";
+import { invalidateOnNavigate, pageEntryValid } from "../src/lib/tabRefresh.js";
 import { createRegistry } from "../src/lib/registry.js";
 import { createLookupGen } from "../src/lib/lookupGen.js";
 
@@ -67,5 +67,40 @@ describe("invalidateOnNavigate", () => {
     expect(t.posted).toHaveLength(0);
     expect(t.nav({ id: 2, windowId: 7, active: true, url: url("G") })).toBe(true);
     expect(t.failures.has(2)).toBe(false);
+  });
+});
+
+describe("pageEntryValid", () => {
+  const p1 = { spreadsheetId: "P1SS", gid: 0 };
+  const p1Page = { spreadsheetId: "P1SS", gid: 0, page: true, channel_id: "21" };
+  it("a sheet target matches a page entry for the same sheet, not another sheet or a sheet-tab entry", () => {
+    const target = { puzzleId: 1, sheetUrl: url("P1SS") };
+    expect(pageEntryValid(p1Page, { target, source: "key" })).toBe(true);
+    expect(pageEntryValid({ ...p1Page, spreadsheetId: "P2SS" }, { target, source: "key" })).toBe(false);
+    expect(pageEntryValid({ ...p1Page, page: false }, { target, source: "key" })).toBe(false);
+  });
+  it("a sheetless target matches only the entry keyed to that puzzle", () => {
+    expect(pageEntryValid({ keyed: 4, page: true }, { target: { puzzleId: 4, sheetUrl: null }, source: "key" })).toBe(true);
+    expect(pageEntryValid({ keyed: 5, page: true }, { target: { puzzleId: 4, sheetUrl: null }, source: "key" })).toBe(false);
+  });
+  it("a general target matches only the hunt-chat entry of that hunt", () => {
+    const huntChat = { id: null, hunt_chat: true, hunt_uid: "h1", channel_id: "9" };
+    const target = { huntUid: "h1", general: true };
+    expect(pageEntryValid(huntChat, { target, source: "override" })).toBe(true);
+    expect(pageEntryValid({ ...huntChat, hunt_uid: "h2" }, { target, source: "override" })).toBe(false);
+    expect(pageEntryValid(p1Page, { target, source: "override" })).toBe(false);
+    // and a puzzle target never takes the hunt-chat entry
+    expect(pageEntryValid(huntChat, { target: { puzzleId: 1, sheetUrl: null }, source: "key" })).toBe(false);
+  });
+  it("an exact target is checked like a key target", () => {
+    const target = { puzzleId: 1, sheetUrl: url("P1SS") };
+    expect(pageEntryValid(p1Page, { target, source: "exact" })).toBe(true);
+    expect(pageEntryValid({ ...p1Page, spreadsheetId: "P2SS" }, { target, source: "exact" })).toBe(false);
+  });
+  it("the remembered sheet matches its own page entry; none matches nothing; no entry is never valid", () => {
+    expect(pageEntryValid(p1Page, { target: null, source: "remembered", remembered: p1 })).toBe(true);
+    expect(pageEntryValid(p1Page, { target: null, source: "remembered", remembered: { spreadsheetId: "P2SS", gid: 0 } })).toBe(false);
+    expect(pageEntryValid(p1Page, { target: null, source: "none" })).toBe(false);
+    expect(pageEntryValid(undefined, { target: { puzzleId: 1, sheetUrl: url("P1SS") }, source: "key" })).toBe(false);
   });
 });

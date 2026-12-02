@@ -39,6 +39,7 @@ from bot.core.sheet_location import (additional_sheet_location, hunt_sheet_locat
                                      spreadsheet_link)
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
 from bot.web import team_access
+from bot.utils.urls import page_url_key
 from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids,
                             group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
@@ -908,6 +909,29 @@ async def _share_link_in_background(cog, puzzle, user):
         logger.exception("background URL share failed for puzzle %s", puzzle.id)
 
 
+async def _unlink_puzzle(puzzle_id, expected, ctx, hunt_obj, cog, guild):
+    """Remove the puzzle's link (the picker's "This isn't its page"): the page then
+    matches by key alone. *expected* is the link the picker listed; a link changed
+    since is left alone. Blank, as an unset link is stored, and never shared: other
+    teams' links are only ever filled."""
+    from bot.store import PuzzleJsonDb
+
+    async with puzzle_lock(puzzle_id):
+        puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+        if puzzle is None:
+            return jsonify({"error": "puzzle_not_found"}), 404
+        current = (puzzle.url or "").strip()
+        if not current:
+            return jsonify({"ok": True})
+        if page_url_key(current) != page_url_key(expected):
+            return jsonify({"error": "url_changed", "current_url": current}), 409
+        sheet_ok = await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, "")
+        await _audit("link_cleared", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
+                     detail="unlinked")
+        await cog.web_refresh_info(guild, hunt_obj, puzzle)
+    return jsonify({"ok": True} if sheet_ok is not False else {"ok": True, "sheet_updated": False})
+
+
 @actions_bp.route("/puzzles/<int:puzzle_id>/link", methods=["POST"])
 @login_required
 async def set_puzzle_link(puzzle_id):
@@ -919,17 +943,74 @@ async def set_puzzle_link(puzzle_id):
 
     body = await request.get_json(silent=True) or {}
     url = (body.get("url") or "").strip()
+    # The extension sends the URL its picker listed; only a string counts as present.
+    raw_expected = body.get("expected_url")
+    expected = raw_expected.strip() if isinstance(raw_expected, str) else None
+    if "unlink" in body:
+        if body["unlink"] is not True or not expected:
+            return jsonify({"error": "bad_request"}), 400
+        return await _unlink_puzzle(puzzle_id, expected, ctx, hunt_obj, cog, guild)
+    # A move: the page is exactly other puzzles' link, and the solver confirmed
+    # clearing it there. Checked against the stored rows inside all the locks.
+    raw_clear = body.get("clear_puzzle_ids")
+    clear_ids: list[int] = []
+    if raw_clear is not None:
+        if (not isinstance(raw_clear, list) or not raw_clear
+                or any(isinstance(i, bool) or not isinstance(i, int) for i in raw_clear)):
+            return jsonify({"error": "bad_request"}), 400
+        if body.get("confirm_move") is not True:
+            return jsonify({"error": "move_not_confirmed"}), 409
+        clear_ids = list(dict.fromkeys(raw_clear))
 
     from bot.store import PuzzleJsonDb
 
-    async with puzzle_lock(puzzle_id):
+    lock = puzzles_lock([puzzle_id, *clear_ids]) if clear_ids else puzzle_lock(puzzle_id)
+    async with lock:
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
         if puzzle is None:
             return jsonify({"error": "puzzle_not_found"}), 404
 
-        await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, url)
-        await _audit("link", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
-        await cog.web_refresh_info(guild, hunt_obj, puzzle)
+        already = False
+        if expected is not None:
+            current = puzzle.url or ""
+            already = current.strip() == url
+            if not already and current.strip() != expected:
+                return jsonify({"error": "url_changed", "current_url": current}), 409
+
+        # Each holder must still hold this page by the extension's own exact match.
+        # The refusal echoes the id it was sent and nothing about that puzzle: ids are
+        # global, so it may be in a hunt (on any server) this caller cannot see.
+        page_key = page_url_key(url)
+        others = []
+        for clear_id in clear_ids:
+            other = PuzzleJsonDb.get_by_attr(id=clear_id)
+            other_url = (other.url or "") if other is not None else ""
+            if (other is None or other.id == puzzle.id or other.hunt_id != puzzle.hunt_id
+                    or not page_key or page_url_key(other_url) != page_key):
+                return jsonify({"error": "move_changed", "puzzle_id": clear_id}), 409
+            others.append(other)
+
+        if already:
+            # Already stored: no audit/share, but re-push the sheet cell, which
+            # an earlier failed write may have left stale.
+            sheet_ok = await cog.service.push_puzzle_url_to_sheet(hunt_obj, puzzle)
+        else:
+            sheet_ok = await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, url)
+            await _audit("link", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
+            await cog.web_refresh_info(guild, hunt_obj, puzzle)
+
+        for other in others:
+            # Blank, as an unset link is stored. Not shared: other teams' links are
+            # only ever filled, never removed. A failed sheet write there is reported
+            # with the destination's: the links are stored, a sheet cell is stale.
+            if await cog.service.set_puzzle_url(guild, hunt_obj, other, "") is False:
+                sheet_ok = False
+            await _audit("link_cleared", puzzle_id=other.id, hunt_uid=ctx["hunt"]["uid"],
+                         detail=f"moved to puzzle {puzzle.id}")
+            await cog.web_refresh_info(guild, hunt_obj, other)
+
+    if already:
+        return jsonify({"ok": True} if sheet_ok is not False else {"ok": True, "sheet_updated": False})
 
     # Outside the lock: sharing takes each sibling's own lock, one at a time.
     # In the background: other teams' Sheets/Discord work must not delay this reply.
@@ -938,7 +1019,8 @@ async def set_puzzle_link(puzzle_id):
     _SHARE_TASKS.add(task)
     task.add_done_callback(_SHARE_TASKS.discard)
 
-    return jsonify({"ok": True})
+    # The link IS stored; only the sheet cell is stale when its write failed.
+    return jsonify({"ok": True} if sheet_ok is not False else {"ok": True, "sheet_updated": False})
 
 
 # --- Voice channels ---------------------------------------------------------

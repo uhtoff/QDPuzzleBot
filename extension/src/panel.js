@@ -6,8 +6,10 @@ import { attachmentView } from "./lib/attachments.js";
 import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
-import { dropRequestOnActivate, filterPuzzles, needsConfirmFor, pageMatchPath, pickerView, pickerLoadNotice } from "./lib/linkPicker.js";
+import { linkRequestFits, dropsLinkOnUpdate } from "./lib/linkRequest.js";
+import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
+import { siteOrigin, PAGE_FEEDBACK_PATH } from "./lib/pageKeys.js";
 
 const KIND_COMMAND = 3;
 const POLL_MS = 15000;
@@ -465,14 +467,28 @@ setInterval(() => {
 // The background sends {type: "link", kind, tabId, windowId, url, title, linkUrl, hintUid}.
 const pickerBox = document.getElementById("picker");
 const relinkBar = document.getElementById("relink");
+const linkNote = document.getElementById("link-note");
 let linkReq = null; // the request being worked on
 let pickerSeq = 0;
 let busy = false; // a write is in flight
+let pickerOrigin = null; // the dashboard the picker's list came from
+let pickerHuntUid = null; // the hunt whose puzzle list is showing
 
 function dropLink() {
   linkReq = null;
+  pickerOrigin = null;
   relinkBar.hidden = true;
   closePicker();
+}
+
+// A link result the solver should know about once the picker has closed (linkResultNotice). Kept
+// apart from #notice, which a chat switch or message poll clears; dismissed by hand, or replaced
+// when the picker opens again.
+function showLinkNote(text) {
+  linkNote.replaceChildren();
+  linkNote.hidden = !text;
+  if (!text) return;
+  linkNote.append(el("span", "u-text", text), button(null, "\u00d7", () => showLinkNote(null), "Dismiss"));
 }
 
 function closePicker() {
@@ -501,10 +517,13 @@ async function loadPicker(huntUid) {
   const req = linkReq;
   const seq = ++pickerSeq;
   relinkBar.hidden = true;
+  showLinkNote(null);
   pickerBox.hidden = false;
   document.body.classList.add("picking");
   pickerMessage("Loading\u2026");
-  const res = await apiGet(pageMatchPath({ url: req.linkUrl ?? req.url, title: req.title, huntUid, hintUid: req.hintUid }));
+  const origin = (pickerOrigin = await getOrigin());
+  const r = pageMatchRequest({ ...pickerMatchFields(req), huntUid, hintUid: req.hintUid });
+  const res = await apiSend(r.path, "POST", r.body, origin); // pinned: the list belongs to this dashboard
   if (seq !== pickerSeq) return;
   if (res.authRequired) return pickerMessage("Log in to the dashboard", await getOrigin());
   const unsupported = pickerLoadNotice(res, huntUid);
@@ -526,7 +545,7 @@ function renderChooser(candidates) {
   for (const h of candidates) {
     const li = el("li");
     const row = button("p-row", null, () => loadPicker(h.uid));
-    row.append(el("span", "p-name", h.name));
+    row.append(el("span", "p-name", huntLabel(h)));
     li.append(row);
     ul.append(li);
   }
@@ -534,8 +553,9 @@ function renderChooser(candidates) {
 }
 
 function renderPuzzleList(view) {
+  pickerHuntUid = view.hunt.uid;
   const title = el("span", "p-title", "This is the page for\u2026");
-  const hunt = el("span", "p-hunt", view.hunt.name + " ");
+  const hunt = el("span", "p-hunt", huntLabel(view.hunt) + " ");
   hunt.append(button("p-link", "Change", () => renderChooser(view.candidates)));
   title.append(hunt);
   const filter = el("input", "p-filter");
@@ -550,12 +570,42 @@ function renderPuzzleList(view) {
       ul.append(el("li", "p-msg", view.puzzles.length ? "No matches." : "No puzzles in this hunt yet."));
       return;
     }
+    if (showGeneralRow(linkReq, view.hunt.uid) && !filter.value.trim()) {
+      const li = el("li");
+      const row = el("div", "p-row p-item");
+      const actions = el("div", "p-actions");
+      actions.append(button("p-act primary", "Show here", () => showGeneral(view)));
+      row.append(el("span", "p-name", "General (hunt chat)"), actions);
+      li.append(row);
+      ul.append(li);
+    }
+    // The page is exactly these puzzles' stored link: offer to remove it, the way out of a wrong link.
+    if (!filter.value.trim() && linkReq) {
+      for (const p of pageHolders(view.puzzles, linkReq.linkUrl ?? linkReq.url)) {
+        const li = el("li");
+        const row = el("div", "p-row p-item");
+        const actions = el("div", "p-actions");
+        actions.append(button("p-act", "Remove its link", () => askUnlink(p)));
+        row.append(el("span", "p-name", `This isn't ${p.name}'s page`), actions);
+        li.append(row);
+        ul.append(li);
+      }
+    }
     for (const p of shown) {
       const li = el("li");
-      const row = button("p-row", null, () => pickPuzzle(p));
+      // Name (and "set") on the first line, the row's buttons together on the second.
+      const row = el("div", "p-row p-item");
       row.append(el("span", "p-name", p.name));
-      if (p.solved) row.append(el("span", "p-solved", "\u2713"));
       if (!p.url_is_guess) row.append(el("span", "p-set", "set"));
+      const actions = el("div", "p-actions");
+      for (const action of pickerActions(linkReq)) {
+        actions.append(
+          action === "show_here"
+            ? button("p-act primary", "Show its chat here", () => showHere(view, p))
+            : button("p-act", "Make this its page", () => pickPuzzle(p, view.puzzles)),
+        );
+      }
+      row.append(actions);
       li.append(row);
       ul.append(li);
     }
@@ -566,23 +616,49 @@ function renderPuzzleList(view) {
   filter.focus();
 }
 
-async function pickPuzzle(p) {
+// "Show its chat here": a per-page override in the background, no write to the dashboard.
+function showHere(view, p) {
+  const req = linkReq;
+  if (busy || !req) return;
+  post({ type: "showHere", tabId: req.tabId, url: req.url, target: { huntUid: view.hunt.uid, puzzleId: p.id, sheetUrl: p.sheet_url ?? null } });
+  logFeedback(req, view.hunt.uid, p.id, "show_here");
+  closePicker();
+}
+
+function showGeneral(view) {
+  const req = linkReq;
+  if (busy || !req) return;
+  post({ type: "showHere", tabId: req.tabId, url: req.url, target: { huntUid: view.hunt.uid, general: true } });
+  closePicker();
+}
+
+// Fire-and-forget: the log must never slow or fail the correction itself.
+// It goes to the dashboard that listed the puzzle, like the picker's other writes.
+function logFeedback(req, huntUid, puzzleId, action, origin = pickerOrigin) {
+  if (!shouldLogFeedback(req, puzzleId)) return;
+  apiSend(PAGE_FEEDBACK_PATH, "POST", feedbackBody({ req, huntUid, puzzleId, action }), origin).catch(() => {});
+}
+
+// *puzzles* is the list the row came from: another puzzle there holding this exact address makes
+// the link a move, confirmed first (one row covers a replace of the chosen puzzle's own link too).
+async function pickPuzzle(p, puzzles) {
   const req = linkReq;
   if (busy || !req) return;
   const url = req.linkUrl ?? req.url;
-  if (needsConfirmFor(p, url)) return askReplace(p);
+  const confirm = linkConfirm(p, puzzles, url);
+  if (confirm) return askReplace(p, confirm);
   return doLink(p);
 }
 
-// Inline confirm in place of the list: Cancel returns to it.
-function askReplace(p) {
+// Inline confirm in place of the list: Cancel returns to it, unchanged.
+function askReplace(p, confirm) {
   const req = linkReq;
   const seq = pickerSeq;
   const row = el("div", "p-confirm");
   row.append(
-    el("div", "p-msg", `Puzzle ${p.name} already links to ${p.url}. Replace it?`),
-    button("primary", "Replace", () => {
-      if (seq === pickerSeq && !busy && linkReq === req) doLink(p);
+    el("div", "p-msg", confirm.text),
+    button("primary", confirm.button, () => {
+      if (seq === pickerSeq && !busy && linkReq === req) doLink(p, p.url ?? "", confirm.move);
     }),
     button(null, "Cancel", () => {
       if (seq !== pickerSeq || busy) return;
@@ -590,29 +666,157 @@ function askReplace(p) {
       pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = false));
     }),
   );
+  pickerBox.querySelectorAll(".p-confirm").forEach((n) => n.remove()); // only one confirm row at a time
   pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = true));
   pickerBox.append(row);
 }
 
-async function doLink(p) {
+// "Remove its link": an inline confirm in place of the list, like a replace.
+function askUnlink(p) {
+  const req = linkReq;
+  const seq = pickerSeq;
+  if (busy || !req) return;
+  const confirm = unlinkConfirm(p);
+  const row = el("div", "p-confirm");
+  row.append(
+    el("div", "p-msg", confirm.text),
+    button("primary", confirm.button, () => {
+      if (seq === pickerSeq && !busy && linkReq === req) doUnlink(p);
+    }),
+    button(null, "Cancel", () => {
+      if (seq !== pickerSeq || busy) return;
+      row.remove();
+      pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = false));
+    }),
+  );
+  pickerBox.querySelectorAll(".p-confirm").forEach((n) => n.remove()); // only one confirm row at a time
+  pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = true));
+  pickerBox.append(row);
+}
+
+// The write goes to the dashboard that listed the puzzle, like the picker's other writes.
+async function doUnlink(p) {
   const req = linkReq;
   if (busy || !req) return;
-  const url = req.linkUrl ?? req.url;
+  const origin = pickerOrigin;
+  if ((await getOrigin()) !== origin) return dropLink();
+  if (busy || linkReq !== req) return;
   busy = true;
   const seq = pickerSeq;
-  pickerBox.querySelectorAll(".p-row").forEach((b) => (b.disabled = true));
-  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", { url });
+  pickerBox.querySelectorAll(".p-row, .p-act, .p-confirm button").forEach((b) => (b.disabled = true));
+  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", unlinkBody(p), origin);
   const current = seq === pickerSeq; // false once the view moved on
   if (current) busy = false;
   if (res.authRequired) return current ? pickerMessage("Log in to the dashboard", await getOrigin()) : undefined;
-  if (res.error) return current ? pickerMessage("Could not link the page (" + res.error + ")") : undefined;
+  if (res.error) return current ? pickerMessage(unlinkNotice(res)) : undefined;
   if (current) closePicker();
-  post({ type: "linked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null, openUrl: req.linkUrl ?? null });
+  if (current) showLinkNote(unlinkNotice(res));
+  // The background forgets this tab as that puzzle's page and re-reads the links, so the page re-matches.
+  post({ type: "unlinked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null });
+}
+
+// Someone changed the puzzle's link after the list loaded: confirm before replacing theirs.
+function askConflict(p, currentUrl, move = null) {
+  const req = linkReq;
+  const seq = pickerSeq;
+  const row = el("div", "p-confirm");
+  row.append(
+    el("div", "p-msg", currentUrl ? `Someone changed this puzzle's link to ${currentUrl}. Replace it?` : "Someone removed this puzzle's link. Link it here?"),
+    button("primary", "Replace", () => {
+      if (seq === pickerSeq && !busy && linkReq === req) doLink(p, currentUrl, move);
+    }),
+    button(null, "Cancel", () => {
+      if (seq !== pickerSeq || busy) return;
+      row.remove();
+      pickerBox.querySelectorAll(".p-row, .p-act").forEach((b) => (b.disabled = false));
+      pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = false));
+    }),
+  );
+  pickerBox.querySelectorAll(".p-confirm").forEach((n) => n.remove()); // only one confirm row at a time
+  pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = true));
+  pickerBox.append(row);
+}
+
+// *move* ({ clearPuzzleIds }) is a confirmed move: the server also clears those puzzles' links, or refuses.
+async function doLink(p, expectedUrl = p.url ?? "", move = null) {
+  const req = linkReq;
+  if (busy || !req) return;
+  const huntUid = pickerHuntUid; // the list's hunt, before any await can move the picker on
+  const origin = pickerOrigin; // the list's dashboard: the write is pinned to it
+  // The list came from another dashboard than the one now selected: start over.
+  if ((await getOrigin()) !== origin) return dropLink();
+  if (busy || linkReq !== req) return;
+  // The tab may have moved on since the press: a link for another page is not this one's.
+  const tab = await chrome.tabs.get(req.tabId).catch(() => null);
+  if (busy || linkReq !== req) return;
+  if (!linkRequestFits(req, tab)) return dropLink();
+  const url = req.linkUrl ?? req.url;
+  busy = true;
+  const seq = pickerSeq;
+  pickerBox.querySelectorAll(".p-row, .p-act").forEach((b) => (b.disabled = true));
+  const body = { url, expected_url: expectedUrl };
+  if (move) Object.assign(body, { clear_puzzle_ids: move.clearPuzzleIds, confirm_move: true });
+  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", body, origin);
+  const current = seq === pickerSeq; // false once the view moved on
+  if (current) busy = false;
+  const conflict = linkConflict(res);
+  if (conflict) return current ? askConflict(p, conflict.currentUrl, move) : undefined;
+  const moved = moveConflictNotice(res);
+  if (moved) return current ? pickerMessage(moved) : undefined;
+  if (res.authRequired) return current ? pickerMessage("Log in to the dashboard", await getOrigin()) : undefined;
+  if (res.error) return current ? pickerMessage("Could not link the page (" + res.error + ")") : undefined;
+  logFeedback(req, huntUid, p.id, "make_page", origin);
+  if (current) closePicker();
+  if (current) showLinkNote(linkResultNotice(res));
+  post({ type: "linked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null, openUrl: req.linkUrl ?? null, pageUrl: req.url, huntUid });
   if (current && !p.sheet_url) showNotice("Linked");
+}
+
+// ---- grant banner ("Show chat on every <site> page?") ----
+// The background decides when to offer (pageKeys.js grantOfferFor / pressContext) and sends the
+// site as `grantSite` on a puzzle or link message; this only renders it.
+const grantBar = document.getElementById("grant");
+
+function renderGrant(site) {
+  grantBar.replaceChildren();
+  grantBar.hidden = !site;
+  if (!site) return;
+  grantBar.append(
+    el("span", "g-text", "Show chat on every " + site + " page?"),
+    button("primary", "Allow", async () => {
+      // First await: the browser only asks from inside the click. The background's
+      // permissions.onAdded refreshes the key table and this panel.
+      await chrome.permissions.request({ origins: [siteOrigin(site)] }).catch(() => false);
+      renderGrant(null);
+    }),
+    button(null, "Not now", () => {
+      post({ type: "grantDismiss", site });
+      renderGrant(null);
+    }),
+  );
+}
+
+// ---- "Not this puzzle?" / "Which puzzle is this page?" under the head ----
+// pageOffers decides what shows; this only renders it. Each opens the picker as a correction.
+const correctBar = document.getElementById("correct");
+let lastSnap = null;
+
+function renderCorrect() {
+  correctBar.replaceChildren();
+  const offers = pageOffers(lastSnap);
+  if (offers.whichPuzzle) correctBar.append(el("span", "c-text", "Which puzzle is this page?"), " ");
+  if (offers.notThis || offers.whichPuzzle) {
+    correctBar.append(button("p-link", offers.notThis ? "Not this puzzle?" : "Choose a puzzle", () => {
+      const req = correctionRequest(lastSnap, windowId);
+      if (req) onLink(req);
+    }));
+  }
+  correctBar.hidden = !correctBar.childNodes.length;
 }
 
 function onLink(msg) {
   linkReq = msg;
+  if (msg.grantSite) renderGrant(msg.grantSite);
   closePicker();
   if (msg.kind === "relink") {
     relinkBar.replaceChildren(button(null, "Link this page to a different puzzle", () => loadPicker(null)));
@@ -633,6 +837,9 @@ function connectPort() {
     if (msg.type === "puzzle") {
       peeking = msg.peek && msg.puzzle ? { huntUid: msg.puzzle.hunt_uid, channelId: msg.puzzle.channel_id } : null;
       renderPeek(msg.peek ?? null);
+      lastSnap = msg;
+      renderCorrect();
+      renderGrant(msg.grantSite ?? null); // the background decides, for opened and pressed pages alike
       setState(msg);
     } else if (msg.type === "link") {
       onLink(msg);
@@ -641,6 +848,9 @@ function connectPort() {
     } else if (msg.type === "reset") {
       // Dashboard origin changed or was revoked: drop history and composer, then ask afresh.
       peeking = null;
+      lastSnap = null; // the old origin's page match: no "Not this puzzle?" for it
+      renderCorrect();
+      dropLink();
       onUnread({ huntUid: null, rows: [], undo: 0, peek: null });
       setState({ state: "loading" });
       askState();
@@ -715,6 +925,10 @@ chrome.windows.getCurrent().then((w) => {
   windowId = w.id;
   connectPort();
   askState();
+});
+// The picker's tab loading or changing URL makes the request stale.
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (dropsLinkOnUpdate(linkReq, tabId, info)) dropLink();
 });
 // Only this window's tab switches: one elsewhere must not end this panel's peek.
 chrome.tabs.onActivated.addListener((info) => {
