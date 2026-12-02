@@ -122,3 +122,36 @@ export function feedbackBody({ req, huntUid, puzzleId, action }) {
     action,
   };
 }
+
+// The other puzzle in the list whose stored link is exactly this address (whitespace-stripped, as the
+// server compares), guessed or hand-set: linking here too would leave the page matching both.
+export function linkMoveFrom(puzzles, chosen, url) {
+  const page = String(url ?? "").trim();
+  if (!page) return null;
+  return (puzzles ?? []).find((p) => p.id !== chosen.id && String(p.url ?? "").trim() === page) ?? null;
+}
+
+// The one confirm before "Make this its page", or null to link straight away. A move (the address is
+// another puzzle's link) also says when the chosen puzzle's own hand-set link goes, in the same row.
+export function linkConfirm(chosen, puzzles, url) {
+  const from = linkMoveFrom(puzzles, chosen, url);
+  const replaces = needsConfirmFor(chosen, url);
+  if (from) {
+    const also = replaces ? `, and ${chosen.name}'s link to ${chosen.url} will be replaced` : "";
+    return {
+      text: `This address is ${from.name}'s link. Move it to ${chosen.name}? ${from.name}'s link will be cleared${also}.`,
+      button: "Move",
+      move: { clearPuzzleId: from.id },
+    };
+  }
+  if (replaces) return { text: `Puzzle ${chosen.name} already links to ${chosen.url}. Replace it?`, button: "Replace", move: null };
+  return null;
+}
+
+// The server refused a move because the other puzzle's link is no longer this address.
+export function moveConflictNotice(res) {
+  if (res?.status === 409 && res.error === "move_changed") {
+    return "The other puzzle's link changed since the list loaded. Nothing was changed — choose again.";
+  }
+  return null;
+}

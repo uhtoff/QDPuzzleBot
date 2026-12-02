@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice } from "../src/lib/linkPicker.js";
+import { dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice, linkMoveFrom, linkConfirm, moveConflictNotice } from "../src/lib/linkPicker.js";
 
 describe("pageMatchRequest", () => {
   it("pathEncodesAndOmitsEmpty", () => {
@@ -217,5 +217,82 @@ describe("linkResultNotice (the link route saved the link but not the sheet cell
     expect(linkResultNotice({ error: "network", sheet_updated: false })).toBeNull();
     expect(linkResultNotice({ authRequired: true, sheet_updated: false })).toBeNull();
     expect(linkResultNotice(null)).toBeNull();
+  });
+});
+
+describe("linkMoveFrom", () => {
+  const page = "https://x.org/puzzles/tide";
+  const chosen = { id: 1, name: "Two Face", url: "", url_is_guess: true };
+  const other = { id: 2, name: "Flight Risk", url: page, url_is_guess: false };
+  const third = { id: 3, name: "Sea Shanty", url: "https://x.org/puzzles/shanty", url_is_guess: false };
+
+  it("findsTheOtherPuzzleHoldingThisExactAddress", () => {
+    expect(linkMoveFrom([third, other, chosen], chosen, page)).toBe(other);
+  });
+  it("matchesAsTheServerDoesWhitespaceStrippedOnly", () => {
+    expect(linkMoveFrom([{ ...other, url: `  ${page} ` }], chosen, page)?.id).toBe(2);
+    expect(linkMoveFrom([{ ...other, url: page + "/" }], chosen, page)).toBeNull();
+  });
+  it("aGuessedLinkCountsToo", () => {
+    expect(linkMoveFrom([{ ...other, url_is_guess: true }], chosen, page)?.id).toBe(2);
+  });
+  it("neverTheChosenPuzzleItself", () => {
+    expect(linkMoveFrom([{ ...chosen, url: page }], { ...chosen, url: page }, page)).toBeNull();
+  });
+  it("noneWhenNobodyHoldsItOrTheAddressIsBlank", () => {
+    expect(linkMoveFrom([third, chosen], chosen, page)).toBeNull();
+    expect(linkMoveFrom([{ ...other, url: "" }], chosen, "")).toBeNull();
+    expect(linkMoveFrom(undefined, chosen, page)).toBeNull();
+  });
+});
+
+describe("linkConfirm", () => {
+  const page = "https://x.org/puzzles/tide";
+  const other = { id: 2, name: "Flight Risk", url: page, url_is_guess: false };
+
+  it("noConfirmForAFreeLink", () => {
+    expect(linkConfirm({ id: 1, name: "Two Face", url: "", url_is_guess: true }, [other], "https://x.org/puzzles/face")).toBeNull();
+  });
+  it("replaceOnlyKeepsTheExistingWording", () => {
+    const p = { id: 1, name: "Two Face", url: "https://x.org/old", url_is_guess: false };
+    expect(linkConfirm(p, [p], page)).toEqual({
+      text: "Puzzle Two Face already links to https://x.org/old. Replace it?",
+      button: "Replace",
+      move: null,
+    });
+  });
+  it("moveWarnsAndNamesBothPuzzles", () => {
+    const p = { id: 1, name: "Two Face", url: "https://x.org/guess", url_is_guess: true };
+    expect(linkConfirm(p, [p, other], page)).toEqual({
+      text: "This address is Flight Risk's link. Move it to Two Face? Flight Risk's link will be cleared.",
+      button: "Move",
+      move: { clearPuzzleId: 2 },
+    });
+  });
+  it("moveOntoAHandSetLinkSaysBothInOneConfirm", () => {
+    const p = { id: 1, name: "Two Face", url: "https://x.org/old", url_is_guess: false };
+    expect(linkConfirm(p, [p, other], page)).toEqual({
+      text: "This address is Flight Risk's link. Move it to Two Face? Flight Risk's link will be cleared, and Two Face's link to https://x.org/old will be replaced.",
+      button: "Move",
+      move: { clearPuzzleId: 2 },
+    });
+  });
+  it("moveWhenTheChosenAlreadyHoldsItToo", () => {
+    const p = { id: 1, name: "Two Face", url: page, url_is_guess: false };
+    expect(linkConfirm(p, [p, other], page)).toEqual({
+      text: "This address is Flight Risk's link. Move it to Two Face? Flight Risk's link will be cleared.",
+      button: "Move",
+      move: { clearPuzzleId: 2 },
+    });
+  });
+});
+
+describe("moveConflictNotice", () => {
+  it("onlyTheMoveRefusal", () => {
+    expect(moveConflictNotice({ status: 409, error: "move_changed", current_url: "x" })).toBe(
+      "The other puzzle's link changed since the list loaded. Nothing was changed \u2014 choose again.",
+    );
+    expect(moveConflictNotice({ status: 409, error: "url_changed" })).toBeNull();
+    expect(moveConflictNotice({ ok: true })).toBeNull();
   });
 });

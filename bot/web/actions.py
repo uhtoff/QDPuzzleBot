@@ -922,28 +922,56 @@ async def set_puzzle_link(puzzle_id):
     # The extension sends the URL its picker listed; only a string counts as present.
     raw_expected = body.get("expected_url")
     expected = raw_expected.strip() if isinstance(raw_expected, str) else None
+    # A move: the page is exactly another puzzle's link, and the solver confirmed
+    # clearing it there. Checked against the stored rows inside both locks.
+    clear_id = body.get("clear_puzzle_id")
+    if clear_id is not None and (isinstance(clear_id, bool) or not isinstance(clear_id, int)):
+        return jsonify({"error": "bad_request"}), 400
+    if clear_id is not None and body.get("confirm_move") is not True:
+        return jsonify({"error": "move_not_confirmed"}), 409
 
     from bot.store import PuzzleJsonDb
 
-    async with puzzle_lock(puzzle_id):
+    lock = puzzle_lock(puzzle_id) if clear_id is None else puzzles_lock([puzzle_id, clear_id])
+    async with lock:
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
         if puzzle is None:
             return jsonify({"error": "puzzle_not_found"}), 404
 
+        already = False
         if expected is not None:
             current = puzzle.url or ""
-            if current.strip() == url:
-                # Already stored: no audit/share, but re-push the sheet cell, which
-                # an earlier failed write may have left stale.
-                if await cog.service.push_puzzle_url_to_sheet(hunt_obj, puzzle) is False:
-                    return jsonify({"ok": True, "sheet_updated": False})
-                return jsonify({"ok": True})
-            if current.strip() != expected:
+            already = current.strip() == url
+            if not already and current.strip() != expected:
                 return jsonify({"error": "url_changed", "current_url": current}), 409
 
-        sheet_ok = await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, url)
-        await _audit("link", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
-        await cog.web_refresh_info(guild, hunt_obj, puzzle)
+        other = None
+        if clear_id is not None:
+            other = PuzzleJsonDb.get_by_attr(id=clear_id)
+            other_url = (other.url or "") if other is not None else ""
+            if (other is None or other.id == puzzle.id or other.hunt_id != puzzle.hunt_id
+                    or not url or other_url.strip() != url):
+                return jsonify({"error": "move_changed", "current_url": other_url}), 409
+
+        if already:
+            # Already stored: no audit/share, but re-push the sheet cell, which
+            # an earlier failed write may have left stale.
+            sheet_ok = await cog.service.push_puzzle_url_to_sheet(hunt_obj, puzzle)
+        else:
+            sheet_ok = await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, url)
+            await _audit("link", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
+            await cog.web_refresh_info(guild, hunt_obj, puzzle)
+
+        if other is not None:
+            # Blank, as an unset link is stored. Not shared: other teams' links are
+            # only ever filled, never removed. A failed sheet write is logged there.
+            await cog.service.set_puzzle_url(guild, hunt_obj, other, "")
+            await _audit("link_cleared", puzzle_id=other.id, hunt_uid=ctx["hunt"]["uid"],
+                         detail=f"moved to puzzle {puzzle.id}")
+            await cog.web_refresh_info(guild, hunt_obj, other)
+
+    if already:
+        return jsonify({"ok": True} if sheet_ok is not False else {"ok": True, "sheet_updated": False})
 
     # Outside the lock: sharing takes each sibling's own lock, one at a time.
     # In the background: other teams' Sheets/Discord work must not delay this reply.

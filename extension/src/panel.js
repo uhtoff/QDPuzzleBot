@@ -7,7 +7,7 @@ import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
 import { linkRequestFits, dropsLinkOnUpdate } from "./lib/linkRequest.js";
-import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, needsConfirmFor, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice } from "./lib/linkPicker.js";
+import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, linkConfirm, moveConflictNotice, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 import { siteOrigin, PAGE_FEEDBACK_PATH } from "./lib/pageKeys.js";
 
@@ -586,7 +586,7 @@ function renderPuzzleList(view) {
         row.append(
           action === "show_here"
             ? button("p-act primary", "Show its chat here", () => showHere(view, p))
-            : button("p-act", "Make this its page", () => pickPuzzle(p)),
+            : button("p-act", "Make this its page", () => pickPuzzle(p, view.puzzles)),
         );
       }
       li.append(row);
@@ -622,23 +622,26 @@ function logFeedback(req, huntUid, puzzleId, action, origin = pickerOrigin) {
   apiSend(PAGE_FEEDBACK_PATH, "POST", feedbackBody({ req, huntUid, puzzleId, action }), origin).catch(() => {});
 }
 
-async function pickPuzzle(p) {
+// *puzzles* is the list the row came from: another puzzle there holding this exact address makes
+// the link a move, confirmed first (one row covers a replace of the chosen puzzle's own link too).
+async function pickPuzzle(p, puzzles) {
   const req = linkReq;
   if (busy || !req) return;
   const url = req.linkUrl ?? req.url;
-  if (needsConfirmFor(p, url)) return askReplace(p);
+  const confirm = linkConfirm(p, puzzles, url);
+  if (confirm) return askReplace(p, confirm);
   return doLink(p);
 }
 
-// Inline confirm in place of the list: Cancel returns to it.
-function askReplace(p) {
+// Inline confirm in place of the list: Cancel returns to it, unchanged.
+function askReplace(p, confirm) {
   const req = linkReq;
   const seq = pickerSeq;
   const row = el("div", "p-confirm");
   row.append(
-    el("div", "p-msg", `Puzzle ${p.name} already links to ${p.url}. Replace it?`),
-    button("primary", "Replace", () => {
-      if (seq === pickerSeq && !busy && linkReq === req) doLink(p);
+    el("div", "p-msg", confirm.text),
+    button("primary", confirm.button, () => {
+      if (seq === pickerSeq && !busy && linkReq === req) doLink(p, p.url ?? "", confirm.move);
     }),
     button(null, "Cancel", () => {
       if (seq !== pickerSeq || busy) return;
@@ -652,14 +655,14 @@ function askReplace(p) {
 }
 
 // Someone changed the puzzle's link after the list loaded: confirm before replacing theirs.
-function askConflict(p, currentUrl) {
+function askConflict(p, currentUrl, move = null) {
   const req = linkReq;
   const seq = pickerSeq;
   const row = el("div", "p-confirm");
   row.append(
     el("div", "p-msg", currentUrl ? `Someone changed this puzzle's link to ${currentUrl}. Replace it?` : "Someone removed this puzzle's link. Link it here?"),
     button("primary", "Replace", () => {
-      if (seq === pickerSeq && !busy && linkReq === req) doLink(p, currentUrl);
+      if (seq === pickerSeq && !busy && linkReq === req) doLink(p, currentUrl, move);
     }),
     button(null, "Cancel", () => {
       if (seq !== pickerSeq || busy) return;
@@ -673,7 +676,8 @@ function askConflict(p, currentUrl) {
   pickerBox.append(row);
 }
 
-async function doLink(p, expectedUrl = p.url ?? "") {
+// *move* ({ clearPuzzleId }) is a confirmed move: the server also clears that puzzle's link, or refuses.
+async function doLink(p, expectedUrl = p.url ?? "", move = null) {
   const req = linkReq;
   if (busy || !req) return;
   const huntUid = pickerHuntUid; // the list's hunt, before any await can move the picker on
@@ -689,11 +693,15 @@ async function doLink(p, expectedUrl = p.url ?? "") {
   busy = true;
   const seq = pickerSeq;
   pickerBox.querySelectorAll(".p-row, .p-act").forEach((b) => (b.disabled = true));
-  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", { url, expected_url: expectedUrl }, origin);
+  const body = { url, expected_url: expectedUrl };
+  if (move) Object.assign(body, { clear_puzzle_id: move.clearPuzzleId, confirm_move: true });
+  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", body, origin);
   const current = seq === pickerSeq; // false once the view moved on
   if (current) busy = false;
   const conflict = linkConflict(res);
-  if (conflict) return current ? askConflict(p, conflict.currentUrl) : undefined;
+  if (conflict) return current ? askConflict(p, conflict.currentUrl, move) : undefined;
+  const moved = moveConflictNotice(res);
+  if (moved) return current ? pickerMessage(moved) : undefined;
   if (res.authRequired) return current ? pickerMessage("Log in to the dashboard", await getOrigin()) : undefined;
   if (res.error) return current ? pickerMessage("Could not link the page (" + res.error + ")") : undefined;
   logFeedback(req, huntUid, p.id, "make_page", origin);

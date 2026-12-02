@@ -917,7 +917,9 @@ puzzle's page on the hunt site, then do any one of these:
 The side panel shows a list of the hunt's puzzles. Puzzles with no address yet or still on
 the bot's guessed address come first, best title match first, and solved puzzles last; pick
 the puzzle this page belongs to. If that puzzle already has a hand-set link, the panel asks
-whether to replace it.
+whether to replace it. If the address is already another puzzle's link, the panel asks whether
+to move it: the puzzle you picked gets the link and the other puzzle's link is cleared.
+Cancel leaves both as they were. Clearing it does not reach the other teams.
 
 **Right-click a link** (a PDF, say) and choose the same item to link the address the link
 points to. The link opens beside the page with the chat on both.
