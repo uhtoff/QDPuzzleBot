@@ -1,5 +1,11 @@
 # Extension 1.5.0 — chat on every page of a puzzle (per-site grant) + Close solved for hand-opened pages
 
+> **Partly superseded (2026-12-02).** The rules here for a page that several hunts hold ("ambiguous"
+> across all candidate hunts, section 2 and what follows from it in sections 3 and 7) were replaced during
+> testing: one current hunt for the whole browser decides the chat, and Close solved acts for the hunt
+> whose board it was pressed on. The settled rules, and the facts behind them, are in `AGENTS.md`:
+> "Hunt sites, teams and page matching: what we deliberately do not guard against".
+
 **Status:** design, awaiting approval (2026-12-01). Builds on 1.4.1 (`2026-12-01-extension-1-4-1-review-fixes-design.md`).
 Background and examples: `docs/PLANS.md`, rows "Extension: set a puzzle's URL from its page" (DECIDED 2026-12-01) and
 "Extension: Close solved closes hand-opened puzzle pages" (Option 2).

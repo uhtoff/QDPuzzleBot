@@ -251,8 +251,8 @@ Read this before "fixing" a cross-hunt or cross-site case in the extension's pag
    but not shown until that hunt is current again.
    The picker's hunt follows the same hunt (the hint the extension sends; `detect_hunt` lets it win
    on a site it lists). Known cost, accepted: two *different* hunts on one host (two events in
-   different folders of the same site) are told apart only by the board or sheet last viewed in
-   the window, not by the folder. Do not add per-tab hunt tracking, hunt
+   different folders of the same site) are told apart only by the current hunt (the board last
+   looked at, or a picker choice), not by the folder. Do not add per-tab hunt tracking, hunt
    preferences or match re-ordering to make it perfect. An odd result there (a page left open, the
    picker shown) is acceptable.
 4. **A puzzle's code identifies it on every site its hunt lists.** A hunt's sites are its own (the
