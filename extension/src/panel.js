@@ -572,23 +572,28 @@ function renderPuzzleList(view) {
     }
     if (showGeneralRow(linkReq, view.hunt.uid) && !filter.value.trim()) {
       const li = el("li");
-      const row = el("div", "p-row");
-      row.append(el("span", "p-name", "General (hunt chat)"), button("p-act primary", "Show here", () => showGeneral(view)));
+      const row = el("div", "p-row p-item");
+      const actions = el("div", "p-actions");
+      actions.append(button("p-act primary", "Show here", () => showGeneral(view)));
+      row.append(el("span", "p-name", "General (hunt chat)"), actions);
       li.append(row);
       ul.append(li);
     }
     for (const p of shown) {
       const li = el("li");
-      const row = el("div", "p-row");
+      // Name (and "set") on the first line, the row's buttons together on the second.
+      const row = el("div", "p-row p-item");
       row.append(el("span", "p-name", p.name));
       if (!p.url_is_guess) row.append(el("span", "p-set", "set"));
+      const actions = el("div", "p-actions");
       for (const action of pickerActions(linkReq)) {
-        row.append(
+        actions.append(
           action === "show_here"
             ? button("p-act primary", "Show its chat here", () => showHere(view, p))
             : button("p-act", "Make this its page", () => pickPuzzle(p, view.puzzles)),
         );
       }
+      row.append(actions);
       li.append(row);
       ul.append(li);
     }
