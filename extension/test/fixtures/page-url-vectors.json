@@ -1,0 +1,74 @@
+[
+  {
+    "url": "https://h.ex/puzzle/café-society",
+    "key": "https://h.ex/puzzle/caf%C3%A9-society"
+  },
+  {
+    "url": "https://h.ex/puzzle/caf%C3%A9-society",
+    "key": "https://h.ex/puzzle/caf%C3%A9-society"
+  },
+  {
+    "url": "https://h.ex/puzzle/a b/c d.pdf",
+    "key": "https://h.ex/puzzle/a%20b/c%20d.pdf"
+  },
+  {
+    "url": "https://h.ex/puzzle/a%20b/c%20d.pdf",
+    "key": "https://h.ex/puzzle/a%20b/c%20d.pdf"
+  },
+  {
+    "url": "https://h.ex/puzzle/fate's-thread?q=it's a café",
+    "key": "https://h.ex/puzzle/fate's-thread?q=it%27s%20a%20caf%C3%A9"
+  },
+  {
+    "url": "https://h.ex/p/shell-corporation-2:-triple-a-accounting,-llc",
+    "key": "https://h.ex/p/shell-corporation-2:-triple-a-accounting,-llc"
+  },
+  {
+    "url": "https://h.ex/p/can-you-really-call-it-a-crossword-if...",
+    "key": "https://h.ex/p/can-you-really-call-it-a-crossword-if..."
+  },
+  {
+    "url": "https://h.ex/index.php?f=showPuzzle&id=RMPLV#top",
+    "key": "https://h.ex/index.php?f=showPuzzle&id=RMPLV"
+  },
+  {
+    "url": "https://H.EX:443/A/B/?x=1&y=a+b",
+    "key": "https://h.ex/A/B?x=1&y=a+b"
+  },
+  {
+    "url": "http://h.ex:8080/a%2fb/",
+    "key": "http://h.ex:8080/a%2fb"
+  },
+  {
+    "url": "https://h.ex/日本/über?n=ñ",
+    "key": "https://h.ex/%E6%97%A5%E6%9C%AC/%C3%BCber?n=%C3%B1"
+  },
+  {
+    "url": "https://h.ex/a|b[c]{d}`f",
+    "key": "https://h.ex/a|b[c]%7Bd%7D%60f"
+  },
+  {
+    "url": "https://h.ex/a?b|c[d]{e}^f`g",
+    "key": "https://h.ex/a?b|c[d]{e}^f`g"
+  },
+  {
+    "url": "https://h.ex/quote\"lt<gt>",
+    "key": "https://h.ex/quote%22lt%3Cgt%3E"
+  },
+  {
+    "url": "https://h.ex/puzzle/🐦 bird nation",
+    "key": "https://h.ex/puzzle/%F0%9F%90%A6%20bird%20nation"
+  },
+  {
+    "url": "https://h.ex/puzzle/%F0%9F%90%A6%20bird%20nation",
+    "key": "https://h.ex/puzzle/%F0%9F%90%A6%20bird%20nation"
+  },
+  {
+    "url": "nonsense",
+    "key": ""
+  },
+  {
+    "url": "",
+    "key": ""
+  }
+]

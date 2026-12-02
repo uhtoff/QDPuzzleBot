@@ -974,8 +974,10 @@ async def set_puzzle_link(puzzle_id):
 
         for other in others:
             # Blank, as an unset link is stored. Not shared: other teams' links are
-            # only ever filled, never removed. A failed sheet write is logged there.
-            await cog.service.set_puzzle_url(guild, hunt_obj, other, "")
+            # only ever filled, never removed. A failed sheet write there is reported
+            # with the destination's: the links are stored, a sheet cell is stale.
+            if await cog.service.set_puzzle_url(guild, hunt_obj, other, "") is False:
+                sheet_ok = False
             await _audit("link_cleared", puzzle_id=other.id, hunt_uid=ctx["hunt"]["uid"],
                          detail=f"moved to puzzle {puzzle.id}")
             await cog.web_refresh_info(guild, hunt_obj, other)

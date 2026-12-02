@@ -465,11 +465,11 @@ async def test_link_already_set_repushes_sheet_only():
 # --- move: "Make this its page" on an address another puzzle holds ------------
 
 async def _post_move(stored, other_url, body, other_hunt=10, other_id=8, audit_mock=None,
-                     extra=None):
+                     extra=None, set_url=None):
     """POST the link route for puzzle 7 with puzzle *other_id* holding *other_url*;
     *extra* maps more puzzle ids to (url, hunt_id)."""
     cog = MagicMock()
-    cog.service.set_puzzle_url = AsyncMock(return_value=True)
+    cog.service.set_puzzle_url = set_url or AsyncMock(return_value=True)
     cog.service.share_url_with_teams = AsyncMock(return_value=[])
     cog.service.push_puzzle_url_to_sheet = AsyncMock(return_value=True)
     cog.web_refresh_info = AsyncMock()
@@ -665,3 +665,35 @@ def test_page_url_key_matches_normalise_page_url():
     assert k("  https://x.org/a//  ") == "https://x.org/a"
     assert k("") == "" and k("not a url") == "" and k(None) == ""
     assert k("ftp://x.org/a") == ""   # only http(s) pages are linked
+
+
+def test_page_url_key_agrees_with_the_extension_on_shared_vectors():
+    # A link stored as typed (a space, an accent) must compare equal to the encoded
+    # address the browser reports, or a move off that puzzle is refused for ever.
+    import json
+    from pathlib import Path
+    from bot.utils.urls import page_url_key
+    vectors = json.loads((Path(__file__).resolve().parents[1]
+                          / "extension/test/fixtures/page-url-vectors.json").read_text())
+    assert len(vectors) >= 10
+    assert [page_url_key(v["url"]) for v in vectors] == [v["key"] for v in vectors]
+    assert page_url_key("https://h.ex/puzzle/caf\u00e9 society") == page_url_key(
+        "https://h.ex/puzzle/caf%C3%A9%20society")
+
+
+async def test_move_off_a_link_stored_with_a_space_and_an_accent():
+    # The other puzzle's link is stored as typed; the extension sends the page as the browser has it.
+    page = "https://real.example/puzzles/caf%C3%A9%20society"
+    resp, data, cog, *_ = await _post_move(
+        OLD, "https://real.example/puzzles/caf\u00e9 society", _move_body(url=page))
+    assert resp.status_code == 200 and data == {"ok": True}
+    assert _set_calls(cog) == [(7, page), (8, "")]
+
+
+async def test_move_reports_a_failed_sheet_write_on_the_former_holder():
+    # The destination's sheet write succeeds; clearing the former holder's ("" url) does not.
+    set_url = AsyncMock(side_effect=lambda guild, hunt, puzzle, url: url != "")
+    resp, data, cog, *_ = await _post_move(OLD, REAL, _move_body(), set_url=set_url)
+    assert resp.status_code == 200
+    assert data == {"ok": True, "sheet_updated": False}
+    assert _set_calls(cog) == [(7, REAL), (8, "")]   # both links are stored all the same

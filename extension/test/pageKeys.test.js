@@ -593,3 +593,13 @@ describe("judgeTab id key needs an id position on the page and the stored link",
     expect(judgeTab(t("https://puzzleboat.com/rmplv/rules.html"), { table: pb("https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV"), origins: P }).idKey).toBeNull();
   });
 });
+
+// The server's page_url_key (bot/utils/urls.py) must agree with normalisePageUrl on these, or a link
+// stored with a space or an accent can never be moved (tests/test_share_url_with_teams.py reads them too).
+describe("normalisePageUrl: vectors shared with the server", () => {
+  const vectors = JSON.parse(readFileSync(new URL("./fixtures/page-url-vectors.json", import.meta.url), "utf8"));
+  it("gives each vector's key", () => {
+    expect(vectors.length).toBeGreaterThanOrEqual(10);
+    expect(vectors.map((v) => normalisePageUrl(v.url))).toEqual(vectors.map((v) => v.key));
+  });
+});

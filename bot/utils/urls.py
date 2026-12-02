@@ -1,5 +1,5 @@
 import re
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from slugify import slugify
 
@@ -70,11 +70,23 @@ def comparable_url(url: str | None) -> str:
     return host + parts.path.rstrip("/")
 
 
+# Characters a browser leaves alone in a path and in a query ("%" so escapes survive).
+# A query also escapes "'"; a path also escapes "`", "{", "}" and "?".
+_BROWSER_PATH_SAFE = "/%:@!$&'()*+,;=~-._|[]^"
+_BROWSER_QUERY_SAFE = "/%:@!$&()*+,;=~-._|[]^?`{}\\"
+
+
 def page_url_key(url: str | None) -> str:
     """Python twin of the extension's normalisePageUrl (pageKeys.js), for checking
     that a page is exactly a puzzle's stored link the way the extension sees it:
     lowercase scheme and host, default port dropped, trailing ``/`` off the path,
-    query kept, fragment dropped. "" for a blank or non-http(s) address."""
+    query kept, fragment dropped. "" for a blank or non-http(s) address.
+
+    The path and query are percent-encoded as a browser's URL parser encodes them
+    (a space, an accented letter), because the browser only ever sees that form: a
+    link stored as typed ("/café society") is the page "/caf%C3%A9%20society".
+    Existing escapes are left as they are. Both sides are pinned by
+    ``extension/test/fixtures/page-url-vectors.json``."""
     s = (url or "").strip()
     try:
         parts = urlsplit(s)
@@ -89,8 +101,9 @@ def page_url_key(url: str | None) -> str:
         host = f"[{host}]"
     if port is not None and port != {"http": 80, "https": 443}[scheme]:
         host = f"{host}:{port}"
-    query = f"?{parts.query}" if parts.query else ""
-    return f"{scheme}://{host}{parts.path.rstrip('/')}{query}"
+    path = quote(parts.path.rstrip("/"), safe=_BROWSER_PATH_SAFE)
+    query = f"?{quote(parts.query, safe=_BROWSER_QUERY_SAFE)}" if parts.query else ""
+    return f"{scheme}://{host}{path}{query}"
 
 
 def url_is_guess(stored_url: str | None, hunt_url: str | None,
