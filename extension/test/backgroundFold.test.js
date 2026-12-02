@@ -1550,6 +1550,54 @@ describe("background: Close solved on granted sites", () => {
     expect(fake.tabs.has(tab)).toBe(true);
   });
 
+  // A tab opened for one puzzle that has moved to another puzzle's page is judged by the page it shows now.
+  it("a remembered tab that moved to another, solved puzzle's page closes, though its own puzzle is unsolved", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(2);
+    solvedIds.add(2);
+    fake.existing("https://example.com/");
+    await start();
+    const moved = await openPageFor("P1SS", PB("RMPLV"));
+    const stayed = await openPageFor("P3SS", "https://puzzleboat.com/p3/start"); // still on its opened page, unsolved
+    fake.navigate(moved, PB("QWERT")); // P2's stored link
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(moved)).toBe(false);
+    expect(fake.tabs.has(stayed)).toBe(true);
+  });
+
+  it("a remembered tab moved to a page where Show its chat here names a solved puzzle closes", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(2);
+    solvedIds.add(2);
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await openPageFor("P1SS", PB("RMPLV"));
+    const page = "https://puzzleboat.com/island/two.html"; // keys nothing
+    fake.navigate(tab, page);
+    await settle();
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage: () => {} };
+    fake.chrome.runtime.onConnect.fire(port);
+    port.onMessage.fire({ type: "showHere", windowId: 1, tabId: tab, url: page, target: { huntUid: "h1", puzzleId: 2, sheetUrl: sheet("P2SS", 0) } });
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(tab)).toBe(false);
+  });
+
+  it("a remembered tab moved to another solved puzzle's page closes when its own puzzle is solved too", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(1, 2);
+    solvedIds.add(1);
+    solvedIds.add(2);
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await openPageFor("P1SS", PB("RMPLV"));
+    fake.navigate(tab, PB("QWERT"));
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(tab)).toBe(false);
+  });
+
   it("a remembered tab still on its opened URL closes", async () => {
     fake.permit(SITES);
     keyTableBody = solvedTable(1);
