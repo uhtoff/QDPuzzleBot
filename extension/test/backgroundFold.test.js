@@ -279,6 +279,8 @@ function fakeFetch() {
     if (u.pathname === "/api/hunts/h1/unread" && huntChannels) return json(200, { channels: huntChannels });
     // Hunt h1's general chat (a hunt board, or a page set to "General").
     if (u.pathname === "/api/hunts/h1/chat") return json(200, { puzzle: { id: null, name: "Hunt (general)", solved: false, channel_id: "9", hunt_uid: "h1", hunt_archived: false, hunt_chat: true }, bridge_enabled: true });
+    // Hunt h0 (another team's copy, or an earlier run): its own general chat.
+    if (u.pathname === "/api/hunts/h0/chat") return json(200, { puzzle: { id: null, name: "Old hunt (general)", solved: false, channel_id: "8", hunt_uid: "h0", hunt_archived: false, hunt_chat: true }, bridge_enabled: true });
     if (u.pathname === "/api/puzzles/by-sheet" && BY_SHEET[u.searchParams.get("spreadsheet")]) {
       const id = BY_SHEET[u.searchParams.get("spreadsheet")];
       const answer = json(200, { puzzle: { id, name: "P" + id, solved: solvedIds.has(id), channel_id: String(20 + id), hunt_uid: "h1" }, bridge_enabled: true });
@@ -1413,10 +1415,12 @@ describe("background: which chat a page shows (exact link, remembered page, shar
     expect(lastPuzzle(sent).pageMatch.matched).toEqual({ kind: "exact", puzzle_id: 15 });
     await visit(t, CH_HTML);
     expect(shown(sent)).toEqual({ id: 15, source: "key", offerPicker: false });
-    // A fresh tab has no hunt of its own to prefer: it offers the picker, never another hunt's puzzle.
+    // A fresh tab has no hunt of its own to prefer, but its window's current hunt is this one (finding 17):
+    // it shows this hunt's Cherchez, never the other hunt's. (No current hunt: see "a window's current hunt".)
     fake.clickLink(CH_PDF);
     await settle();
-    expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: true });
+    expect(shown(sent)).toEqual({ id: 15, source: "exact", offerPicker: false });
+    expect(lastPuzzle(sent).pageMatch.huntUid).toBe("h1");
   });
 
   it("with two hunts on the site, a tab's current puzzle's hunt is preferred when it remembers none", async () => {
@@ -1515,6 +1519,104 @@ describe("background: which chat a page shows (exact link, remembered page, shar
     await settle();
     expect(fake.tabs.has(t)).toBe(true);
     solvedIds.delete(16);
+  });
+
+  // Finding 17: an admin sees two teams' copies of a hunt, both holding the same exact link.
+  describe("a window's current hunt", () => {
+    const FR = () => T2.hunts[0].puzzles[1]; // Flight Risk
+    const twoHunts = () => ({ hunts: [T2.hunts[0], oldHunt()] });
+    const solvedIn = (uid, id) => ({ hunts: twoHunts().hunts.map((h) => ({ ...h, puzzles: h.puzzles.map((p) => ({ ...p, solved: h.uid === uid && p.id === id })) })) });
+    const closeSolvedClick = async () => {
+      fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } });
+      await settle();
+    };
+
+    it("a hand-opened tab on an exact link two hunts hold follows the board viewed in its window, and Close solved closes it", async () => {
+      const { sent } = await setup({ table: twoHunts() });
+      const board = fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      const t = fake.clickLink(FR().url);
+      await settle();
+      expect(shown(sent)).toEqual({ id: 12, source: "exact", offerPicker: false });
+      expect(lastPuzzle(sent).pageMatch.huntUid).toBe("h1");
+      keyTableBody = solvedIn("h1", 12);
+      await closeSolvedClick();
+      expect(fake.tabs.has(t)).toBe(false);
+      expect(fake.tabs.has(board)).toBe(true); // the dashboard origin never closes
+    });
+
+    it("in a window viewing the other hunt, the same link follows that hunt", async () => {
+      const { sent } = await setup({ table: twoHunts() });
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      const port2 = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage: (m) => sent2.push(m) };
+      const sent2 = [];
+      fake.chrome.runtime.onConnect.fire(port2);
+      port2.onMessage.fire({ type: "get", windowId: 2 });
+      await fake.chrome.tabs.create({ url: `${ORIGIN}/hunts/h0`, windowId: 2, active: true });
+      await settle();
+      const t2 = (await fake.chrome.tabs.create({ url: FR().url, windowId: 2, active: true })).id;
+      await settle();
+      expect(lastPuzzle(sent2).pageMatch).toMatchObject({ source: "exact", huntUid: "h0", matched: { kind: "exact", puzzle_id: 112 } });
+      // Window 1 still follows h1.
+      const t1 = fake.clickLink(FR().url);
+      await settle();
+      expect(shown(sent)).toEqual({ id: 12, source: "exact", offerPicker: false });
+      // h0's copy solved: only window 2's tab closes.
+      keyTableBody = solvedIn("h0", 112);
+      await closeSolvedClick();
+      expect(fake.tabs.has(t2)).toBe(false);
+      expect(fake.tabs.has(t1)).toBe(true);
+    });
+
+    it("a press on that tab carries the exact match of the window's current hunt", async () => {
+      fake.chrome.contextMenus = { onClicked: event(), create: () => {}, remove: (_id, cb) => cb?.() };
+      const { sent } = await setup({ table: twoHunts() });
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      const t = fake.clickLink(FR().url);
+      await settle();
+      // The press sees the match the panel shows, not the bare ambiguous one.
+      fake.chrome.contextMenus.onClicked.fire({ menuItemId: "link-page" }, await fake.chrome.tabs.get(t));
+      await settle();
+      expect(sent.filter((m) => m.type === "link").at(-1).matched).toEqual({ kind: "exact", puzzle_id: 12 });
+    });
+
+    it("a background tab loading another hunt's board does not change the window's current hunt", async () => {
+      const { sent } = await setup({ table: twoHunts() });
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      await fake.chrome.tabs.create({ url: `${ORIGIN}/hunts/h0`, active: false });
+      await settle();
+      fake.clickLink(FR().url);
+      await settle();
+      expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "exact", huntUid: "h1" });
+    });
+
+    it("with no current hunt the page stays ambiguous and Close solved keeps it", async () => {
+      const { sent } = await setup({ table: twoHunts() });
+      const t = fake.clickLink(FR().url);
+      await settle();
+      expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: true });
+      keyTableBody = solvedIn("h1", 12);
+      await closeSolvedClick();
+      expect(fake.tabs.has(t)).toBe(true);
+    });
+
+    it("is stored in session storage, and a restarted worker uses the stored one", async () => {
+      await setup({ table: twoHunts() });
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      expect(fake.chrome.storage.session.data.windowHunts).toEqual([[1, "h1"]]);
+    });
+
+    it("a restarted worker follows the window's stored current hunt", async () => {
+      fake.chrome.storage.session.data.windowHunts = [[1, "h0"]];
+      const { sent } = await setup({ table: twoHunts() });
+      fake.clickLink(FR().url);
+      await settle();
+      expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "exact", huntUid: "h0" });
+    });
   });
 
   it("a site granted without an onAdded event is recognised on the next refresh", async () => {

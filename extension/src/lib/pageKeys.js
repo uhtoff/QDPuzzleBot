@@ -264,10 +264,11 @@ export function pressContext(table, url, origins, dismissed, linkUrl = null, pre
 // match. A group, ambiguous or unmatched page names no puzzle, nor does a general (hunt chat)
 // override. `override` says the solver chose it by hand: a page the solver said is something else
 // is kept, so a hand override is still weighed first here even where an exact link shows.
-export function judgeTab(tab, { table, origins, override, dashboardOrigin }) {
+// `preferHunts`: the tab's hunt preference, as refreshTab passes it, so Close solved agrees with the panel.
+export function judgeTab(tab, { table, origins, override, dashboardOrigin, preferHunts = [] }) {
   if (dashboardOrigin && parse(tab.url)?.origin === dashboardOrigin) return null;
   if (grantedHuntSite(table, tab.url, origins) === null) return null;
   if (override) return { puzzleId: override.general ? null : (override.puzzleId ?? null), override: true };
-  const m = matchPage(table, tab.url);
+  const m = matchPage(table, tab.url, { preferHunts });
   return { puzzleId: m.kind === "puzzle" || m.kind === "exact" ? m.puzzle.id : null, override: false };
 }

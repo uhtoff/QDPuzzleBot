@@ -99,6 +99,11 @@ let dismissedSites = new Set();
 // tabId -> the page URL a press ("This is the page for...") was made on. While the tab stays on that
 // page its snapshots offer the grant too, decided here from the current grants and dismissals.
 const pressedPages = new Map();
+// windowId -> the window's current hunt (finding 17): the hunt of the last page its active tab resolved
+// to (a board, a puzzle, a remembered page, an override or General). The last entry of a tab's hunt
+// preference, so a page several hunts hold follows the hunt the solver is working in. Kept in session
+// storage as `windowHunts`.
+let windowHunts = new Map();
 
 // MV3: the worker is killed when idle; rehydrate the registry before any event.
 const ready = (async () => {
@@ -118,6 +123,12 @@ const ready = (async () => {
     overrides = createPageOverrides(pageOverrideEntries);
   } catch {
     /* a malformed stored value: start with no overrides */
+  }
+  try {
+    const { windowHunts: stored } = await chrome.storage.session.get({ windowHunts: [] });
+    if (Array.isArray(stored)) windowHunts = new Map(stored.filter((e) => Array.isArray(e) && typeof e[0] === "number" && typeof e[1] === "string"));
+  } catch {
+    /* no current hunts */
   }
   try {
     const { dismissedSites: stored } = await chrome.storage.session.get({ dismissedSites: [] });
@@ -154,7 +165,7 @@ async function scanOpenTabs() {
 
 const persist = () =>
   chrome.storage.session
-    .set({ registryEntries: registry.entries(), pageTabEntries: pageTabs.entries(), pageOverrideEntries: overrides.entries(), dismissedSites: [...dismissedSites] })
+    .set({ registryEntries: registry.entries(), pageTabEntries: pageTabs.entries(), pageOverrideEntries: overrides.entries(), dismissedSites: [...dismissedSites], windowHunts: [...windowHunts] })
     .catch(() => {});
 
 // The toolbar badge: unread in chats that have a tab open.
@@ -804,9 +815,20 @@ async function snapshot(tabId, tab) {
 // R-C: when a page's hits span several hunts, prefer the tab's remembered puzzle's hunt, then its
 // current entry's. A navigation blanks the entry while its lookup is out, and a second onUpdated for the
 // same page can refresh meanwhile, so the hunt this tab's page last resolved to stands in for it.
-// A press (handleLinkPress) passes the same, so the picker sees the match the panel shows.
-function preferHuntsFor(tabId) {
-  return [huntOfSheet(keyTable, pageTabs.get(tabId)?.spreadsheetId), registry.get(tabId)?.hunt_uid, pageMatches.get(tabId)?.huntUid].filter(Boolean);
+// A press (handleLinkPress) passes the same, so the picker sees the match the panel shows, and so does
+// Close solved's judge. Last comes the tab's window's current hunt (windowHunts).
+function preferHuntsFor(tabId, windowId) {
+  return [huntOfSheet(keyTable, pageTabs.get(tabId)?.spreadsheetId), registry.get(tabId)?.hunt_uid, pageMatches.get(tabId)?.huntUid, windowHunts.get(windowId)].filter(Boolean);
+}
+
+// The window's active tab resolved to a hunt: that is the window's current hunt now.
+function noteWindowHunt(tab, entry) {
+  const uid = entry?.hunt_uid;
+  if (!tab?.active || typeof tab.windowId !== "number" || !uid || entry.hunt_archived) return;
+  if (windowHunts.get(tab.windowId) === uid) return;
+  windowHunts.set(tab.windowId, uid);
+  debugLog("hunt.current", { windowId: tab.windowId, huntUid: uid });
+  persist();
 }
 
 // Refresh a tab's state; deliver the snapshot to panels of that tab's window
@@ -846,7 +868,7 @@ async function refreshTab(tab, only) {
   if (huntSite) {
     const remembered = pageTabs.get(tabId);
     // R-C: the tab's own hunts are preferred when hits span several (preferHuntsFor).
-    const match = matchPage(keyTable, url, { preferHunts: preferHuntsFor(tabId) });
+    const match = matchPage(keyTable, url, { preferHunts: preferHuntsFor(tabId, tab.windowId) });
     const override = overrides.get(tabId, url);
     const { source, target: shown, offerPicker } = resolvePage({ override, match, remembered, url });
     // On a puzzle's exact link an override is dead (the picker offers none there), and left in place it
@@ -887,6 +909,7 @@ async function refreshTab(tab, only) {
   // The captured `tab.active` may be stale after the awaits: ask the browser now.
   const fresh = await chrome.tabs.get(tabId).catch(() => null);
   if (!lookupGen.isCurrent(tabId, token)) return; // a newer lookup began meanwhile
+  noteWindowHunt(fresh, snap.puzzle);
   for (const [p, windowId] of ports) {
     if ((only && p !== only) || !shouldDeliver(windowId, fresh)) continue;
     if (peeks.has(p)) continue; // showing another chat: Back or a tab switch returns to this one
@@ -1042,6 +1065,11 @@ const onTabUpdated = createTabUpdateHandler({
 });
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   onTabUpdated(tabId, info, tab);
+});
+// A closed window's current hunt goes with it (window ids are not reused within a session).
+chrome.windows.onRemoved?.addListener(async (windowId) => {
+  await ready;
+  if (windowHunts.delete(windowId)) persist();
 });
 chrome.tabs.onAttached.addListener(async (tabId, { newWindowId }) => {
   await ready;
@@ -1357,7 +1385,7 @@ async function handleLinkPress(tab, info) {
     for (const [p, windowId] of ports) {
       if (windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
     }
-    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, preferHuntsFor(tab.id)) };
+    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, preferHuntsFor(tab.id, tab.windowId)) };
     let delivered = false;
     for (const [p, windowId] of ports) {
       if (windowId !== tab.windowId) continue;
@@ -1440,7 +1468,9 @@ async function closeSolved() {
     : { ...keyTable, hunts: keyTable.hunts.map((h) => ({ ...h, groups: [], puzzles: (h.puzzles || []).map((p) => ({ ...p, keys: [] })) })) };
   const origin = await getOrigin();
   // The dashboard's own origin is never a hunt site: its pages never close as hunt pages.
-  const judge = (t) => judgeTab(t, { table: judgeTable, origins: grantedOrigins, override: overrides.get(t.id, t.url ?? ""), dashboardOrigin: origin });
+  // With the tab's hunt preference (its window's current hunt included), so it agrees with the panel.
+  const judge = (t) =>
+    judgeTab(t, { table: judgeTable, origins: grantedOrigins, override: overrides.get(t.id, t.url ?? ""), dashboardOrigin: origin, preferHunts: preferHuntsFor(t.id, t.windowId) });
   // Each solved puzzle's stored link: a page the extension never opened closes only on exactly that.
   const solvedInTable = new Map(table.hunts.flatMap((h) => (h.puzzles || []).filter((p) => p.solved).map((p) => [p.id, p.url ?? ""])));
   // Every puzzle's stored link, from the fresh table only (none after a failed refetch).
@@ -1760,6 +1790,7 @@ async function resetDashboardState() {
   pageTabs = createPageTabs(); // the old server's puzzles
   overrides = createPageOverrides();
   pageMatches.clear();
+  windowHunts.clear(); // the old origin's hunts
   pressedPages.clear(); // pressed under the old origin's table
   await saveMarkersNow(); // the old origin's read markers, before switching
   markersVersion++;

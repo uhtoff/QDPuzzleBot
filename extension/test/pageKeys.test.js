@@ -436,6 +436,17 @@ describe("judgeTab", () => {
   it("an override wins over the key", () => {
     expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", puzzleId: 2 } })).toEqual({ puzzleId: 2, override: true });
   });
+  it("an exact link two hunts hold names the preferred hunt's puzzle, and none without a preference", () => {
+    const h = table.hunts[0];
+    const two = { hunts: [
+      { ...h, uid: "hA", puzzles: [{ id: 1, keys: [], url: "https://puzzleboat.com/x/rmplv" }] },
+      { ...h, uid: "hB", puzzles: [{ id: 2, keys: [], url: "https://puzzleboat.com/x/rmplv" }] },
+    ] };
+    const url = t("https://puzzleboat.com/x/rmplv");
+    expect(judgeTab(url, { table: two, origins: SITE, override: null })).toEqual({ puzzleId: null, override: false });
+    expect(judgeTab(url, { table: two, origins: SITE, override: null, preferHunts: ["hA"] })).toEqual({ puzzleId: 1, override: false });
+    expect(judgeTab(url, { table: two, origins: SITE, override: null, preferHunts: ["hB"] })).toEqual({ puzzleId: 2, override: false });
+  });
 });
 
 describe("pressContext follows the panel's hunt preference", () => {
