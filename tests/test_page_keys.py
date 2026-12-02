@@ -249,3 +249,20 @@ def test_generic_url_words_are_never_group_keys():
     k = derive_keys(PM + "/", frozenset({"pm.ex"}), ps, {5: 1, 6: 3})
     # Group 6's shared folder word still singles it out; group 5's only shared words are generic.
     assert k.groups == {6: ["roundtwo"]}
+
+
+# 2026-12-02 (seen on the test server): a hunt whose only link on pandamagazine.com was one PDF gave
+# that puzzle the key "island10", so every page under /island10/ showed its chat.
+PEAK = "https://puzzlepeak.net/pdf/3"
+
+
+def test_a_site_with_too_few_links_keys_nothing_however_many_the_hunt_has():
+    sites = frozenset({"puzzlepeak.net", "pm.ex"})
+    lone = _ks(9, f"{PM}/files/pba_necklaces_id4f2.pdf", name="Necklaces")
+    two = [_ks(1, f"{PEAK}/vuxwke.pdf"), _ks(2, f"{PEAK}/tvqhjt.pdf")]
+    # Three hand-set links in the hunt, but no site has three: no word has anything to be unique against.
+    assert derive_keys("https://example.com/multi", sites, two + [lone], {}).puzzles == {}
+    # A third link on puzzlepeak keys that site's puzzles; the lone pandamagazine link still keys nothing.
+    three = two + [_ks(3, f"{PEAK}/zxcvbn.pdf")]
+    assert derive_keys("https://example.com/multi", sites, three + [lone], {}).puzzles == {
+        1: ["vuxwke"], 2: ["tvqhjt"], 3: ["zxcvbn"]}

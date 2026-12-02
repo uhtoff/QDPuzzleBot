@@ -3,6 +3,7 @@ page belongs to, and how that hunt's puzzles rank against the page."""
 import json
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from typing import Collection, Iterable
 from urllib.parse import unquote, urlsplit
@@ -182,8 +183,14 @@ def derive_keys(hunt_url: str, sites: frozenset[str], puzzles: list[KeySource],
         return len(t) >= MIN_KEY_LEN and t not in hunt_path
 
     names = {p.id: _tokens(p.name) for p in puzzles}
+    # A link is only "unique" against its own site's other links: the lone link on a site would own
+    # every word of its address, folders included ("island10"), and match every page under them.
+    site_of = {p.id: host_of(p.url) for p in puzzles if p.id in usable}
+    on_site = Counter(site_of.values())
     puzzle_keys: dict[int, list[str]] = {}
     for pid, toks in usable.items():
+        if on_site[site_of[pid]] < MIN_KEYED_PUZZLES:
+            continue
         keys = sorted(t for t in toks if ok(t, names[pid])
                       and not any(t in other for oid, other in all_toks.items() if oid != pid))
         if keys:
