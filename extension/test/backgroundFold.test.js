@@ -521,6 +521,130 @@ describe("background: folding never closes a tab the user navigated", () => {
   });
 });
 
+// Finding 19b: a new tab whose first page is exactly a puzzle page already open in its window folds into it.
+describe("background: folding a new tab that duplicates an open puzzle page", () => {
+  const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];
+  const PB1 = "https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV"; // P1's stored link (exact)
+  const PB2 = "https://puzzleboat.com/index.php?f=showPuzzle&id=QWERT"; // P2's
+  const RULES = "https://puzzleboat.com/rmplv/rules.html"; // keyed to P1, not its stored link
+  const removed = () => fake.log.filter(([op]) => op === "remove");
+  async function begin(url, { permit = SITES } = {}) {
+    fake.permit(permit);
+    keyTableBody = TABLE;
+    const kept = fake.existing(url);
+    fake.existing("https://example.com/", { active: true });
+    await start();
+    return kept;
+  }
+
+  it("a new tab opened exactly on an open puzzle page folds into it", async () => {
+    const kept = await begin(PB1);
+    const dup = fake.clickLink(PB1 + "#top");
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(false);
+    expect(fake.tabs.get(kept).active).toBe(true);
+  });
+
+  it("a new tab on an open page keyed to one puzzle folds too", async () => {
+    const kept = await begin(RULES);
+    const dup = fake.clickLink(RULES);
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(false);
+    expect(fake.tabs.get(kept).active).toBe(true);
+  });
+
+  it("a tab on that page in another window is not folded into", async () => {
+    const far = await begin(PB1);
+    fake.tabs.get(far).windowId = 2;
+    const dup = fake.clickLink(PB1);
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(true);
+    expect(fake.tabs.has(far)).toBe(true);
+    expect(removed()).toEqual([]);
+  });
+
+  it("a new tab on a different page does not fold", async () => {
+    const kept = await begin(PB1);
+    const dup = fake.clickLink(PB2);
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(true);
+    expect(fake.tabs.has(kept)).toBe(true);
+    expect(removed()).toEqual([]);
+  });
+
+  it("an ungranted site does not fold (its address is unreadable)", async () => {
+    fake.hideAddress((u) => u.startsWith("https://puzzleboat.com/"));
+    const kept = await begin(PB1, { permit: [ORIGIN + "/*"] });
+    const dup = fake.clickLink(PB1);
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(true);
+    expect(fake.tabs.has(kept)).toBe(true);
+    expect(removed()).toEqual([]);
+  });
+
+  it("a new tab that first showed another readable page does not fold", async () => {
+    const kept = await begin(PB1);
+    const t = fake.clickLink("https://puzzleboat.com/about.html");
+    await settle();
+    fake.navigate(t, PB1);
+    await settle();
+    expect(fake.tabs.has(t)).toBe(true);
+    expect(fake.tabs.has(kept)).toBe(true);
+    expect(removed()).toEqual([]);
+  });
+
+  it("a long-open tab navigated to an open puzzle page does not fold", async () => {
+    const kept = await begin(PB1);
+    const old = [...fake.tabs.values()].find((x) => x.url === "https://example.com/").id;
+    fake.navigate(old, PB1);
+    await settle();
+    expect(fake.tabs.has(old)).toBe(true);
+    expect(fake.tabs.has(kept)).toBe(true);
+    expect(removed()).toEqual([]);
+  });
+
+  it("a tab older than 30 s when it reaches its first page does not fold", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); // before the import: the handler keeps Date.now's reference
+    const kept = await begin(PB1);
+    const t = (await fake.chrome.tabs.create({ active: true })).id; // a blank new tab
+    vi.setSystemTime(Date.now() + 31000);
+    fake.navigate(t, PB1);
+    await settle();
+    vi.useRealTimers();
+    expect(fake.tabs.has(t)).toBe(true);
+    expect(fake.tabs.has(kept)).toBe(true);
+    expect(removed()).toEqual([]);
+  });
+
+  it("a queued fold bails once the tab has moved on, even to another open page", async () => {
+    const kept = await begin(PB1);
+    const other = fake.existing(PB2);
+    // Hold the reuse chain: the board check queued at the new tab's first page lists every tab first.
+    const origQuery = fake.chrome.tabs.query;
+    let release;
+    const held = new Promise((r) => (release = r));
+    let gated = false;
+    fake.chrome.tabs.query = async (q = {}) => {
+      if (!gated && Object.keys(q).length === 0) {
+        gated = true;
+        await held;
+      }
+      return origQuery(q);
+    };
+    const dup = fake.clickLink(PB1); // its fold for PB1 queues behind the held check
+    await settle();
+    expect(gated).toBe(true);
+    fake.navigate(dup, PB2); // the user moves on, to a page that is also open
+    await settle();
+    release();
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(true);
+    expect(fake.tabs.has(kept)).toBe(true);
+    expect(fake.tabs.has(other)).toBe(true);
+    expect(removed()).toEqual([]);
+  });
+});
+
 describe("background: relinking a page tab", () => {
   it("relinking a page to a sheetless puzzle stops showing the old chat", async () => {
     const tab = fake.existing("https://hunt.example/p/1");
@@ -1740,10 +1864,12 @@ describe("background: decision log (R-F)", () => {
     fake.existing("https://example.com/");
     await start();
     const PB1 = "https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV";
-    const tab = (await fake.chrome.tabs.create({ url: PB1 + "#top", active: false })).id;
+    // Both tabs on the stored link are already open (not new tabs), so neither is folded into the other
+    // as a duplicate puzzle page (finding 19b).
+    const tab = fake.existing(PB1 + "#top");
     const kept = (await fake.chrome.tabs.create({ url: "https://puzzleboat.com/rmplv/rules.html?sid=s3cret", active: false })).id;
     // A second page on the stored link whose removal the browser refuses: judged "close", not closed.
-    const stuck = (await fake.chrome.tabs.create({ url: PB1, active: false })).id;
+    const stuck = fake.existing(PB1);
     await settle();
     const remove = fake.chrome.tabs.remove;
     fake.chrome.tabs.remove = async (id) => (id === stuck ? Promise.reject(new Error("tab is being dragged")) : remove(id));

@@ -890,6 +890,7 @@ async function refreshTab(tab, only) {
       if (!(await lookup(tabId, remembered, tab.windowId, true))) return; // superseded
     } else forgetTab(tabId);
     pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? null, matched: matchedForLog(match), offerPicker });
+    onTabUpdated.pageResolved(tabId); // a new tab duplicating an open puzzle page folds (finding 19b)
     how = { source, kind: match.kind };
   } else if (drawerId !== null) {
     how.source = "drawer";
@@ -1051,6 +1052,53 @@ const queueBoardReuse = (tabId) => {
   reuseChain = reuseChain.then(() => maybeReuseBoard(tabId)).catch(() => {});
 };
 
+// A new tab that duplicates a puzzle page already open in its window (finding 19b): switch to the open
+// tab and close the new one. `page` is the normalised URL the fold was queued for: a tab that has since
+// moved on is the user's, and is left alone. Only granted hunt-site pages get here (pageFoldKey), never
+// the dashboard's origin or a sheet, which fold by their own paths.
+async function maybeReusePage(tabId, page) {
+  const bail = (reason) => debugLog("fold.bail", { tabId, ...logUrl(page), reason });
+  const onPage = (t) => !!t?.url && normalisePageUrl(t.url) === page && (!t.pendingUrl || normalisePageUrl(t.pendingUrl) === page);
+  if (originOf(page) === (await getOrigin()) || parseSheetUrl(page)) return bail("not a hunt-site page");
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return bail("the tab is gone");
+  if (!onPage(tab)) return bail("the tab has moved to another page");
+  const inWindow = await chrome.tabs.query({ windowId: tab.windowId }).catch(() => []);
+  const existing = inWindow.find((t) => t.id !== tabId && onPage(t));
+  if (!existing) return bail("no other tab on this page in its window");
+  const folded = await foldDuplicate({
+    newTabId: tabId,
+    targetId: existing.id,
+    spreadsheetId: page, // the fold's binding: here the page's normalised URL
+    switchTo: null,
+    api: {
+      focus: () => focusTab(existing),
+      // Re-check after the awaits: the kept tab must still be on the page, in the new tab's window.
+      stillTarget: async (id) => {
+        const [kept, now] = await Promise.all([chrome.tabs.get(id).catch(() => null), chrome.tabs.get(tabId).catch(() => null)]);
+        return onPage(kept) && !!now && kept.windowId === now.windowId;
+      },
+      currentSheet: (id) => chrome.tabs.get(id).then((t) => (onPage(t) ? page : undefined)),
+      remove: (id) => chrome.tabs.remove(id),
+      update: (id, props) => chrome.tabs.update(id, props),
+    },
+  });
+  if (folded) debugLog("fold.folded", { tabId, into: existing.id, reason: "duplicate of an already-open puzzle page" });
+  else bail("a tab moved or closed during the fold");
+}
+const queuePageReuse = (tabId, page) => {
+  reuseChain = reuseChain.then(() => maybeReusePage(tabId, page)).catch(() => {});
+};
+
+// The normalised URL of the puzzle page the tab shows, for page folding: its exact stored link or a key
+// (or group) match to one puzzle, on a granted hunt site; else null. A remembered tab (opened or linked
+// for a puzzle) is not folded: closing it would lose that record.
+function pageFoldKey(tabId) {
+  const pm = pageMatches.get(tabId);
+  if (!pm || (pm.source !== "exact" && pm.source !== "key") || pageTabs.get(tabId)) return null;
+  return normalisePageUrl(pm.url) || null;
+}
+
 // `registry` is reassigned once `ready` rehydrates it, so hand over a view that reads the
 // binding at call time: the object of this moment would never see a lookup land, and no
 // sheet tab would be folded.
@@ -1061,6 +1109,8 @@ const onTabUpdated = createTabUpdateHandler({
   refreshTab,
   queueBoardReuse,
   queueReuse,
+  pageKey: pageFoldKey,
+  queuePageReuse,
   log: debugLog,
 });
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {

@@ -248,3 +248,68 @@ describe("createTabUpdateHandler decision log: fold.forfeit only for a tab that 
     expect(h.lines).toEqual([["fold.forfeit", { tabId: 2, reason: "an unreadable page finished loading" }]]);
   });
 });
+
+// Finding 19b: a new tab whose first readable page is a puzzle page (`pageKey`) queues a page fold,
+// bound to that page's normalised URL.
+describe("createTabUpdateHandler (puzzle-page folding)", () => {
+  const PAGE = "https://puzzleboat.com/p1/start";
+  function pageHarness({ key = () => PAGE, lookupMs = 0 } = {}) {
+    const queued = [];
+    let t = 1000;
+    const arrivals = createArrivals();
+    const handler = createTabUpdateHandler({
+      arrivals,
+      ready: Promise.resolve(),
+      registry: { get: () => undefined },
+      // As background.js does: the page resolved, then the handler is told.
+      refreshTab: async (tab) => {
+        t += lookupMs;
+        handler.pageResolved(tab.id);
+      },
+      queueBoardReuse: () => {},
+      queueReuse: () => {},
+      pageKey: key,
+      queuePageReuse: (id, page) => queued.push([id, page]),
+      now: () => t,
+    });
+    return { queued, arrivals, handler };
+  }
+
+  it("queues a fold for a new tab's first page when it is a puzzle page", async () => {
+    const h = pageHarness();
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { url: PAGE + "/#top", status: "loading" }, { id: 2, url: PAGE + "/#top" });
+    await h.handler(2, { status: "complete" }, { id: 2, url: PAGE + "/#top" });
+    expect(h.queued).toEqual([[2, PAGE]]);
+  });
+
+  it("does not queue when the tab's first page was another page", async () => {
+    const h = pageHarness();
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { url: "https://puzzleboat.com/about", status: "loading" }, { id: 2, url: "https://puzzleboat.com/about" });
+    await h.handler(2, { url: PAGE, status: "loading" }, { id: 2, url: PAGE });
+    expect(h.queued).toEqual([]);
+  });
+
+  it("does not queue when the page is no puzzle page", async () => {
+    const h = pageHarness({ key: () => null });
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { url: PAGE, status: "loading" }, { id: 2, url: PAGE });
+    expect(h.queued).toEqual([]);
+  });
+
+  it("does not queue once 30 s have passed since the first page", async () => {
+    const h = pageHarness({ lookupMs: 31000 });
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { url: PAGE, status: "loading" }, { id: 2, url: PAGE });
+    expect(h.queued).toEqual([]);
+  });
+
+  it("a hidden page that finished loading forfeits", async () => {
+    const h = pageHarness();
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { status: "complete" }, { id: 2 });
+    await h.handler(2, { url: PAGE, status: "loading" }, { id: 2, url: PAGE });
+    expect(h.queued).toEqual([]);
+  });
+});

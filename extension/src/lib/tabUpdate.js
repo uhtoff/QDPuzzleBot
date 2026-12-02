@@ -1,5 +1,7 @@
 import { isNewArrival } from "./actions.js";
 import { parseSheetUrl } from "./sheetUrl.js";
+import { normalisePageUrl } from "./pageKeys.js";
+import { logUrl } from "./debugLog.js";
 
 // The `chrome.tabs.onUpdated` handler: re-looks up a tab that reports a URL or finishes
 // loading, and queues the duplicate folds for a new tab (see createArrivals).
@@ -20,6 +22,12 @@ import { parseSheetUrl } from "./sheetUrl.js";
 // The queued fold carries the sheet it was queued for, and does nothing once the tab is on
 // another.
 //
+// A puzzle page on a granted hunt site folds the same way (finding 19b): a new tab whose first page,
+// claimed as above, is a puzzle page (`pageKey(tabId)`: the normalised URL of the exact link or
+// single-puzzle key match the tab now shows, else null) queues `queuePageReuse(tabId, url)`, bound
+// to that URL, when the caller reports the page resolved (`handler.pageResolved(tabId)`). The same
+// 30 s window and the same forfeit rule apply.
+//
 // `log(kind, data)` is the decision log (debugLog.js): candidacy claimed, forfeited, queued or not.
 // Returns the handler; `handler.removed(tabId)` forgets a closed tab. Each call returns
 // the lookup's promise (or undefined when the event needs none), for tests.
@@ -30,11 +38,15 @@ export function createTabUpdateHandler({
   refreshTab,
   queueBoardReuse,
   queueReuse,
+  pageKey = () => null,
+  queuePageReuse = () => {},
   now = Date.now,
   windowMs = 30000,
   log = () => {},
 }) {
-  const candidates = new Map(); // tabId -> { at: when its first page was claimed, spreadsheetId: that page's sheet or null }
+  // tabId -> { at: when its first page was claimed, spreadsheetId: that page's sheet or null,
+  //           page: that page's normalised URL when it is no sheet, else null }
+  const candidates = new Map();
   // Why `tabId` is not a candidate for `spreadsheetId`, or null when it is.
   const notCandidate = (tabId, spreadsheetId) => {
     const c = candidates.get(tabId);
@@ -56,7 +68,7 @@ export function createTabUpdateHandler({
     }
     if (info.url && arrivals.arrived(tabId, info.url, now())) {
       const spreadsheetId = parseSheetUrl(info.url)?.spreadsheetId ?? null;
-      candidates.set(tabId, { at: now(), spreadsheetId });
+      candidates.set(tabId, { at: now(), spreadsheetId, page: spreadsheetId ? null : normalisePageUrl(info.url) || null });
       log("fold.candidate", { tabId, spreadsheetId });
       queueBoardReuse(tabId);
     }
@@ -78,6 +90,22 @@ export function createTabUpdateHandler({
       log("fold.queued", { tabId, spreadsheetId: after });
       queueReuse(tabId, after);
     })();
+  };
+  // The tab's hunt-site page has just resolved (whichever refresh got there: the tab's own onUpdated
+  // refresh may be superseded by another, e.g. an activation's). A puzzle page folds only for a new
+  // tab whose first page it is, within the window.
+  handler.pageResolved = (tabId) => {
+    const page = pageKey(tabId);
+    const c = candidates.get(tabId);
+    if (!page || !c || c.page === null) return;
+    candidates.delete(tabId); // bound to the first page: it can never become a candidate again
+    const why = now() - c.at > windowMs ? "first page was over 30 s ago" : c.page !== page ? "first page was not this page" : null;
+    if (why) {
+      log("fold.bail", { tabId, ...logUrl(page), reason: why });
+      return;
+    }
+    log("fold.queued", { tabId, ...logUrl(page) });
+    queuePageReuse(tabId, page);
   };
   handler.removed = (tabId) => void candidates.delete(tabId);
   return handler;
