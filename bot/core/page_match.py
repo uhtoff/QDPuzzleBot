@@ -180,11 +180,12 @@ def derive_keys(hunt_url: str, sites: frozenset[str], puzzles: list[KeySource],
     Only hand-set URLs yield keys or count towards the threshold; guessed URLs
     still feed ``all_toks``, so they can block a token but never be one."""
     hunt_path = set(url_tokens(hunt_url, with_query=False))
-    usable = {p.id: set(url_tokens(p.url)) for p in puzzles
-              if not p.is_guess and p.url.strip() and host_of(p.url) in sites}
-    if len(usable) < MIN_KEYED_PUZZLES:
+    hand_set = [p for p in puzzles
+                if not p.is_guess and p.url.strip() and host_of(p.url) in sites]
+    if len({p.id for p in hand_set}) < MIN_KEYED_PUZZLES:
         return PageKeys({}, {})
     all_toks = {p.id: set(url_tokens(p.url)) for p in puzzles}
+    usable = {p.id: all_toks[p.id] for p in hand_set}
 
     def ok(t: str, own_words: Collection[str] = ()) -> bool:
         if t in GENERIC_URL_WORDS and t not in own_words:
@@ -196,32 +197,43 @@ def derive_keys(hunt_url: str, sites: frozenset[str], puzzles: list[KeySource],
     # every word of its address, folders included ("island10"), and match every page under them.
     site_of = {p.id: host_of(p.url) for p in puzzles if p.id in usable}
     on_site = Counter(site_of.values())
+    # How many puzzles hold each token (guessed links included: they block a token, never key it).
+    holders = Counter(t for toks in all_toks.values() for t in toks)
     puzzle_keys: dict[int, list[str]] = {}
     for pid, toks in usable.items():
         if on_site[site_of[pid]] < MIN_KEYED_PUZZLES:
             continue
-        keys = sorted(t for t in toks if ok(t, names[pid])
-                      and not any(t in other for oid, other in all_toks.items() if oid != pid))
+        keys = sorted(t for t in toks if ok(t, names[pid]) and holders[t] == 1)
         if keys:
             puzzle_keys[pid] = keys
 
+    # Per group: its hand-set members on a site, and how many of its puzzles hold each token.
+    # A token is the group's own when every such member has it and no puzzle outside the group does.
+    members: dict[int, list[int]] = {}
+    in_group: dict[int, Counter[str]] = {}
+    total: Counter[str] = Counter()
+    for p in puzzles:
+        toks = all_toks[p.id]
+        total.update(toks)
+        for gid in p.group_ids:
+            in_group.setdefault(gid, Counter()).update(toks)
+            if p.id in usable:
+                members.setdefault(gid, []).append(p.id)
     candidates: dict[int, set[str]] = {}
     for gid, target in group_targets.items():
-        if not target:
+        mine = members.get(gid, [])
+        if not target or len(mine) < MIN_GROUP_MEMBERS:
             continue
-        members = [p.id for p in puzzles if p.id in usable and gid in p.group_ids]
-        if len(members) < MIN_GROUP_MEMBERS:
-            continue
-        cand = set.intersection(*(usable[m] for m in members))
-        outside = {t for p in puzzles if gid not in p.group_ids for t in all_toks[p.id]}
-        cand = {t for t in cand if ok(t)} - outside
+        held = in_group[gid]
+        cand = {t for t in set.intersection(*(usable[m] for m in mine))
+                if ok(t) and total[t] == held[t]}
         if cand:
             candidates[gid] = cand
 
+    claimed = Counter(t for cand in candidates.values() for t in cand)
     group_keys: dict[int, list[str]] = {}
     for gid, cand in candidates.items():
-        keys = sorted(t for t in cand
-                      if not any(t in c for g, c in candidates.items() if g != gid))
+        keys = sorted(t for t in cand if claimed[t] == 1)
         if keys:
             group_keys[gid] = keys
     return PageKeys(puzzle_keys, group_keys)

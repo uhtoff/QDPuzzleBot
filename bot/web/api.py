@@ -25,7 +25,7 @@ from bot.core import channel_relay, drive_sharing, page_match, role_gate, role_p
 from bot.store import MultiTeamDb
 from bot.core.sheet_location import drive_folder_link, puzzle_location, spreadsheet_link
 from bot.utils import config
-from bot.utils.urls import sep_or_default
+from bot.utils.urls import sep_or_default, url_is_guess
 from bot.core.role_gate import organiser_gate_active
 
 logger = logging.getLogger(__name__)
@@ -260,15 +260,17 @@ async def page_keys_route():
     for h in rows:
         pzs = pz_by_hunt.get(h["id"], [])
         tags = tags_by_hunt.get(h["id"], [])
-        sites = page_match.hunt_sites(h["url"] or "", page_match.hand_set_urls(h, pzs))
         group_ids: dict[int, set[int]] = {}
         group_info: dict[int, dict] = {}
         for t in tags:
             group_ids.setdefault(t["puzzle_id"], set()).add(t["group_id"])
             group_info.setdefault(t["group_id"], t)
-        guess = {p["id"]: page_match.url_is_guess(
+        guess = {p["id"]: url_is_guess(
             p["url"], h["url"], h.get("puzzle_prefix"),
-            page_match.sep_or_default(h.get("url_sep")), p["name"]) for p in pzs}
+            sep_or_default(h.get("url_sep")), p["name"]) for p in pzs}
+        # The hand-set links, as page_match.hand_set_urls picks them, from the one guess pass.
+        sites = page_match.hunt_sites(h["url"] or "", [
+            p["url"] for p in pzs if (p["url"] or "").strip() and not guess[p["id"]]])
         keys = page_match.derive_keys(
             h["url"] or "", sites,
             [page_match.KeySource(p["id"], p["url"] or "",
