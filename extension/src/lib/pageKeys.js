@@ -33,6 +33,16 @@ export function urlTokens(url) {
   return textTokens(pctDecode(u.pathname + u.search));
 }
 
+// The tokens of `url`'s id positions: its last non-empty path segment less any file extension, plus
+// its query values (not their names). A puzzle's code sits there ("…_fzghg.pdf", "?id=FZGHG"); a
+// folder, a year or an extension elsewhere in the path does not.
+export function idTokens(url) {
+  const u = parse(url);
+  if (!u) return [];
+  const last = pctDecode(u.pathname).split("/").filter(Boolean).pop() ?? "";
+  return [...textTokens(last.replace(/\.[^.]*$/, "")), ...[...u.searchParams.values()].flatMap((v) => textTokens(v))];
+}
+
 // Hostname only: a non-default port or an IDN host may not compare equal to the server's host_of,
 // so such a page simply never matches (fails harmlessly, as an ungranted site).
 export function siteOf(url) {
@@ -274,9 +284,10 @@ export function pressContext(table, url, origins, dismissed, linkUrl = null, pre
 // override. `override` says the solver chose it by hand: a page the solver said is something else
 // is kept, so a hand override is still weighed first here even where an exact link shows.
 // `preferHunts`: the tab's hunt preference, as refreshTab passes it, so Close solved agrees with the panel.
-// `key`: the key that matched (null on an exact link). `idKey`: any of the named puzzle's keys the page
-// holds that is not a word of the puzzle's own name (a code like "fzghg", not "leads"), else null; such a
-// page is that puzzle's own (its HTML or solution page), so Close solved may close it (finding 16).
+// `key`: the key that matched (null on an exact link). `idKey`: any of the named puzzle's keys that is
+// not a word of the puzzle's own name (a code like "fzghg", not "leads") and sits in an id position
+// (idTokens) of both the page and the puzzle's stored link, else null; such a page is that puzzle's own
+// (its HTML or solution page), so Close solved may close it (finding 16).
 export function judgeTab(tab, { table, origins, override, dashboardOrigin, preferHunts = [] }) {
   if (dashboardOrigin && parse(tab.url)?.origin === dashboardOrigin) return null;
   if (grantedHuntSite(table, tab.url, origins) === null) return null;
@@ -285,6 +296,19 @@ export function judgeTab(tab, { table, origins, override, dashboardOrigin, prefe
   if (m.kind !== "puzzle" && m.kind !== "exact") return { puzzleId: null, override: false, key: null, idKey: null };
   const nameWords = new Set(textTokens(m.puzzle.name));
   const keys = m.puzzle.keys || [];
-  const idKey = urlTokens(tab.url).find((t) => keys.includes(t) && !nameWords.has(t)) ?? null;
+  const storedIds = new Set(m.puzzle.url ? idTokens(m.puzzle.url) : []);
+  const idKey = idTokens(tab.url).find((t) => keys.includes(t) && !nameWords.has(t) && storedIds.has(t)) ?? null;
   return { puzzleId: m.puzzle.id, override: false, key: m.key ?? null, idKey };
+}
+
+// Does `override` name the puzzle whose sheet is `sheet` ({spreadsheetId, gid})? By its own sheet link,
+// else by its puzzle's sheet in the key table. A general (hunt chat) override names no puzzle.
+export function overrideNamesSheet(table, override, sheet) {
+  if (!override || override.general || !sheet) return false;
+  const same = (u) => {
+    const p = u ? parseSheetUrl(u) : null;
+    return !!p && p.spreadsheetId === sheet.spreadsheetId && (p.gid ?? null) === (sheet.gid ?? null);
+  };
+  if (same(override.sheetUrl)) return true;
+  return (table?.hunts || []).some((h) => (h.puzzles || []).some((p) => p.id === override.puzzleId && same(p.sheet_url)));
 }

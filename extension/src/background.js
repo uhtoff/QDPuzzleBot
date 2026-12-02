@@ -24,7 +24,7 @@ import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/board
 import { createPanelHost } from "./lib/panelHost.js";
 import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet, linkRequestFits } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
-import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, huntOfSheet, huntSiteListed, isSiteGranted, judgeTab, matchPage, matchedForLog, normalisePageUrl, pressContext, resolvePage, siteOrigin, targetForLookup } from "./lib/pageKeys.js";
+import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, huntOfSheet, huntSiteListed, isSiteGranted, judgeTab, matchPage, overrideNamesSheet, matchedForLog, normalisePageUrl, pressContext, resolvePage, siteOrigin, targetForLookup } from "./lib/pageKeys.js";
 import { createPageOverrides } from "./lib/pageOverrides.js";
 
 const PANEL_PATH = "src/panel.html";
@@ -1406,13 +1406,16 @@ async function openPage(sheetUrl, puzzleUrl, senderTab) {
   if (open) {
     await chrome.tabs.update(open.id, { active: true }).catch(() => {});
     // Remember it for the clicked puzzle; one remembered for another (another hunt's copy) is re-pointed,
-    // and an override on this page dropped, so the clicked puzzle shows.
+    // and an override on this page dropped, so the clicked puzzle shows. Any override on this page that
+    // names another puzzle (or General) is dropped too, remembered or not.
     const had = pageTabs.get(open.id);
     if (sheet && (!had || had.spreadsheetId !== sheet.spreadsheetId || (had.gid ?? null) !== (sheet.gid ?? null))) {
       pageTabs.add(open.id, sheet, puzzleUrl);
       if (had) overrides.delete(open.id, open.url);
       persist();
     }
+    const override = overrides.get(open.id, open.url);
+    if (sheet && override && !overrideNamesSheet(keyTable, override, sheet) && overrides.delete(open.id, open.url)) persist();
     debugLog("open.reuse", { tabId: open.id, ...logUrl(puzzleUrl) });
     const fresh = await chrome.tabs.get(open.id).catch(() => null);
     if (fresh) refreshTab(fresh).catch(() => {});

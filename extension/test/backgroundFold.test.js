@@ -1282,6 +1282,42 @@ describe("background: Puzzle page reuses an open tab on the same page", () => {
     expect(fake.tabs.get(kept).active).toBe(true);
   });
 
+  // Review fix: a click on the page's Puzzle page link shows the clicked puzzle, so an override on that
+  // tab and page naming another puzzle is dropped, whether the tab was remembered or not.
+  const overrideOn = (tabId) => (fake.chrome.storage.session.data.pageOverrideEntries ?? []).find(([t]) => t === tabId)?.[1] ?? [];
+  const showHereOn = async (tabId, url, target) => {
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage() {} };
+    fake.chrome.runtime.onConnect.fire(port);
+    port.onMessage.fire({ type: "showHere", windowId: 1, tabId, url, target });
+    await settle();
+  };
+  const P2 = { huntUid: "h1", puzzleId: 2, sheetUrl: sheet("P2SS", 0) };
+  const P1 = { huntUid: "h1", puzzleId: 1, sheetUrl: sheet("P1SS", 0) };
+  it("drops an override naming another puzzle on a tab with no memory", async () => {
+    const [kept] = await begin(["https://puzzleboat.com/p1/start"]);
+    await showHereOn(kept, "https://puzzleboat.com/p1/start", P2);
+    expect(overrideOn(kept).length).toBe(1);
+    const sent = connectPanel();
+    await openPage("https://puzzleboat.com/p1/start");
+    expect(overrideOn(kept)).toEqual([]);
+    expect(lastPuzzle(sent)).toMatchObject({ tabId: kept, puzzle: { id: 1 } });
+  });
+  it("drops an override naming another puzzle on a tab already remembered for the clicked puzzle", async () => {
+    const [kept] = await begin(["https://puzzleboat.com/p1/start"]);
+    await openPage("https://puzzleboat.com/p1/start");
+    expect(remembered(kept)).toMatchObject({ spreadsheetId: "P1SS" });
+    await showHereOn(kept, "https://puzzleboat.com/p1/start", { huntUid: "h1", general: true });
+    expect(overrideOn(kept).length).toBe(1);
+    await openPage("https://puzzleboat.com/p1/start");
+    expect(overrideOn(kept)).toEqual([]);
+  });
+  it("keeps an override naming the clicked puzzle", async () => {
+    const [kept] = await begin(["https://puzzleboat.com/p1/start"]);
+    await showHereOn(kept, "https://puzzleboat.com/p1/start", P1);
+    await openPage("https://puzzleboat.com/p1/start");
+    expect(overrideOn(kept).length).toBe(1);
+  });
+
   it("a different page opens a new tab", async () => {
     const [other] = await begin(["https://puzzleboat.com/p1/other"]);
     await openPage("https://puzzleboat.com/p1/start");

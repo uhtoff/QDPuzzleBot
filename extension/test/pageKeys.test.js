@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, huntOfSheet, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
+import { urlTokens, idTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, huntOfSheet, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
 
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
 
@@ -431,7 +431,7 @@ describe("judgeTab", () => {
     expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: [], override: null })).toBeNull();
   });
   it("names the key-matched puzzle", () => {
-    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: null })).toEqual({ puzzleId: 1, override: false, key: "rmplv", idKey: "rmplv" });
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: null })).toEqual({ puzzleId: 1, override: false, key: "rmplv", idKey: null }); // no stored link: no id key
   });
   it("names no puzzle for a group, ambiguous or unmatched page", () => {
     const oot = ["https://*.oot.ex/*"];
@@ -443,7 +443,7 @@ describe("judgeTab", () => {
     const dash = { ...table, hunts: table.hunts.map((h) => ({ ...h, sites: [...(h.sites || []), "dash.example"] })) };
     const origins = [...SITE, "https://*.dash.example/*"];
     expect(judgeTab(t("https://dash.example/help/rmplv"), { table: dash, origins, override: null, dashboardOrigin: "https://dash.example" })).toBeNull();
-    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table: dash, origins, override: null, dashboardOrigin: "https://dash.example" })).toEqual({ puzzleId: 1, override: false, key: "rmplv", idKey: "rmplv" });
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table: dash, origins, override: null, dashboardOrigin: "https://dash.example" })).toEqual({ puzzleId: 1, override: false, key: "rmplv", idKey: null });
   });
   it("an exact stored link names its puzzle", () => {
     const t2 = { hunts: [{ ...table.hunts[0], puzzles: [{ id: 1, keys: ["rmplv"] }, { id: 2, keys: ["qwert"], url: "https://puzzleboat.com/x/rmplv" }] }] };
@@ -538,5 +538,45 @@ describe("judgeTab id key", () => {
     expect(judge("https://puzzleboat.com/fzghg/gfvzi")).toEqual({ puzzleId: null, override: false, key: null, idKey: null });
     expect(judge("https://puzzleboat.com/flight/hint")).toEqual({ puzzleId: null, override: false, key: null, idKey: null });
     expect(judge("https://puzzleboat.com/index.php?f=showPuzzle&id=FZGHG", { huntUid: "h1", puzzleId: 8 })).toEqual({ puzzleId: 8, override: true, key: null, idKey: null });
+  });
+});
+
+// Review fix: an id key must sit in an id position (the last path segment, less its extension, or a
+// query value) on both the page and the puzzle's stored link, so a folder, year or extension key never
+// closes unrelated pages.
+describe("idTokens", () => {
+  it("is the last path segment without its extension, plus query values (not names)", () => {
+    expect(idTokens("https://puzzleboat.com/index.php?f=showPuzzle&id=FZGHG")).toEqual(["index", "showpuzzle", "fzghg"]);
+    expect(idTokens("https://puzzleboat.com/puzzles/pba_bad_leads_fzghg.pdf")).toEqual(["pba", "bad", "leads", "fzghg"]);
+    expect(idTokens("https://h.ex/puzzles/2026/")).toEqual(["2026"]);
+    expect(idTokens("https://h.ex/a/b.c.html?x=1#y")).toEqual(["b", "c", "1"]);
+    expect(idTokens("https://h.ex/")).toEqual([]);
+    expect(idTokens("nonsense")).toEqual([]);
+  });
+});
+
+describe("judgeTab id key needs an id position on the page and the stored link", () => {
+  const SITE = ["https://*.h.ex/*"];
+  const t = (url) => ({ id: 5, url });
+  const probe = { hunts: [{ uid: "h1", name: "H", sites: ["h.ex"], groups: [], puzzles: [
+    { id: 1, name: "Foo", keys: ["2026", "puzzles", "pdf"], url: "https://h.ex/puzzles/2026/foo.pdf" },
+    { id: 2, name: "Bar", keys: ["bar"], url: "https://h.ex/puzzle/bar" },
+    { id: 3, name: "Bazz", keys: ["bazz"], url: "https://h.ex/puzzle/bazz" },
+  ] }] };
+  it("a folder, year or extension key is no id key", () => {
+    for (const u of ["https://h.ex/puzzles", "https://h.ex/puzzles/2026/", "https://h.ex/rules.pdf", "https://h.ex/news/2026-05-01"]) {
+      const g = judgeTab(t(u), { table: probe, origins: SITE, override: null });
+      expect(g.puzzleId, u).toBe(1);
+      expect(g.idKey, u).toBeNull();
+    }
+  });
+  it("a code in an id position on both still is", () => {
+    const pb = (url) => ({ hunts: [{ uid: "h1", name: "PB", sites: ["puzzleboat.com"], groups: [], puzzles: [
+      { id: 7, name: "Bad Leads", keys: ["rmplv", "fzghg", "leads"], url } ] }] });
+    const P = ["https://*.puzzleboat.com/*"];
+    expect(judgeTab(t("https://puzzleboat.com/index.php?f=showPuzzle&id=FZGHG"), { table: pb("https://puzzleboat.com/puzzles/pba_bad_leads_fzghg.pdf"), origins: P }).idKey).toBe("fzghg");
+    expect(judgeTab(t("https://puzzleboat.com/solutions/leads_rmplv.html"), { table: pb("https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV"), origins: P }).idKey).toBe("rmplv");
+    // The code only in a folder of the page is not an id position.
+    expect(judgeTab(t("https://puzzleboat.com/rmplv/rules.html"), { table: pb("https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV"), origins: P }).idKey).toBeNull();
   });
 });
