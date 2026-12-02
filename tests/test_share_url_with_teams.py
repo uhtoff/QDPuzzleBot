@@ -697,3 +697,53 @@ async def test_move_reports_a_failed_sheet_write_on_the_former_holder():
     assert resp.status_code == 200
     assert data == {"ok": True, "sheet_updated": False}
     assert _set_calls(cog) == [(7, REAL), (8, "")]   # both links are stored all the same
+
+
+# --- Unlink: remove a puzzle's link from the picker ("This isn't its page") ---------
+
+async def test_unlink_blanks_the_link_audits_refreshes_and_never_shares():
+    audit = AsyncMock()
+    resp, data, cog = await _post_link(OLD, {"unlink": True, "expected_url": OLD},
+                                       audit_mock=audit)
+    assert resp.status_code == 200 and data == {"ok": True}
+    cog.service.set_puzzle_url.assert_awaited_once()
+    assert cog.service.set_puzzle_url.await_args.args[-1] == ""
+    audit.assert_awaited_once()
+    assert audit.await_args.args[0] == "link_cleared"
+    assert audit.await_args.kwargs["detail"] == "unlinked"
+    cog.web_refresh_info.assert_awaited_once()
+    cog.service.share_url_with_teams.assert_not_awaited()   # a removal is never shared
+
+
+async def test_unlink_matches_the_stored_link_as_the_extension_does():
+    # The picker sends the link it listed; a trailing slash or fragment is the same page.
+    resp, data, cog = await _post_link(OLD + "/", {"unlink": True, "expected_url": OLD + "#top"})
+    assert resp.status_code == 200 and data == {"ok": True}
+    assert cog.service.set_puzzle_url.await_args.args[-1] == ""
+
+
+async def test_unlink_refuses_when_the_link_changed_and_removes_nothing():
+    resp, data, cog = await _post_link(REAL, {"unlink": True, "expected_url": OLD})
+    assert resp.status_code == 409
+    assert data == {"error": "url_changed", "current_url": REAL}
+    cog.service.set_puzzle_url.assert_not_awaited()
+    cog.web_refresh_info.assert_not_awaited()
+
+
+async def test_unlink_needs_the_link_it_is_removing():
+    for body in ({"unlink": True}, {"unlink": True, "expected_url": ""},
+                 {"unlink": True, "expected_url": 5}, {"unlink": "yes", "expected_url": OLD}):
+        resp, data, cog = await _post_link(OLD, body)
+        assert (resp.status_code, data) == (400, {"error": "bad_request"}), body
+        cog.service.set_puzzle_url.assert_not_awaited()
+
+
+async def test_unlink_reports_a_failed_sheet_write():
+    resp, data, cog = await _post_link(OLD, {"unlink": True, "expected_url": OLD}, sheet_ok=False)
+    assert resp.status_code == 200 and data == {"ok": True, "sheet_updated": False}
+
+
+async def test_unlink_already_blank_is_a_quiet_success():
+    resp, data, cog = await _post_link("", {"unlink": True, "expected_url": OLD})
+    assert resp.status_code == 200 and data == {"ok": True}
+    cog.service.set_puzzle_url.assert_not_awaited()

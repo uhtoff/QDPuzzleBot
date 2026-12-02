@@ -936,13 +936,16 @@ In the extension's Options, **Hunt sites** lists the sites your active hunts use
 and the panel follows the puzzle page you are on.
 
 - A page exactly at a puzzle's link always shows that puzzle. Once three or more puzzles in the
-  hunt have links set by hand, other pages that share a puzzle's distinctive words or id with
-  its own link (for example its PDF and its HTML page) match too. A puzzle whose link is only
-  guessed matches only at exactly that address.
+  hunt have links set by hand on the same site, other pages that share a puzzle's distinctive
+  words or id with its own link (for example its PDF and its HTML page) match too. A puzzle
+  whose link is only guessed matches only at exactly that address.
 - A site such as Puzzle Boat, whose addresses don't name the puzzle, needs each puzzle's page
   or PDF linked once with **This is the page for…**. After that, other teams get the link too.
 - If the panel shows the wrong puzzle, press **Not this puzzle?** and pick the right one. On a
   list or index page, pick **General (hunt chat)** to show the hunt's chat there.
+- If a page was linked to the wrong puzzle, press **Not this puzzle?** on it and choose
+  **Remove its link** at the top of the list. That puzzle is left with no link, and the page
+  goes back to matching by its words or id.
 
 ---
 

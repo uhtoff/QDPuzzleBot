@@ -7,7 +7,7 @@ import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
 import { linkRequestFits, dropsLinkOnUpdate } from "./lib/linkRequest.js";
-import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, linkConfirm, moveConflictNotice, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice } from "./lib/linkPicker.js";
+import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 import { siteOrigin, PAGE_FEEDBACK_PATH } from "./lib/pageKeys.js";
 
@@ -579,6 +579,18 @@ function renderPuzzleList(view) {
       li.append(row);
       ul.append(li);
     }
+    // The page is exactly these puzzles' stored link: offer to remove it, the way out of a wrong link.
+    if (!filter.value.trim() && linkReq) {
+      for (const p of pageHolders(view.puzzles, linkReq.linkUrl ?? linkReq.url)) {
+        const li = el("li");
+        const row = el("div", "p-row p-item");
+        const actions = el("div", "p-actions");
+        actions.append(button("p-act", "Remove its link", () => askUnlink(p)));
+        row.append(el("span", "p-name", `This isn't ${p.name}'s page`), actions);
+        li.append(row);
+        ul.append(li);
+      }
+    }
     for (const p of shown) {
       const li = el("li");
       // Name (and "set") on the first line, the row's buttons together on the second.
@@ -657,6 +669,50 @@ function askReplace(p, confirm) {
   pickerBox.querySelectorAll(".p-confirm").forEach((n) => n.remove()); // only one confirm row at a time
   pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = true));
   pickerBox.append(row);
+}
+
+// "Remove its link": an inline confirm in place of the list, like a replace.
+function askUnlink(p) {
+  const req = linkReq;
+  const seq = pickerSeq;
+  if (busy || !req) return;
+  const confirm = unlinkConfirm(p);
+  const row = el("div", "p-confirm");
+  row.append(
+    el("div", "p-msg", confirm.text),
+    button("primary", confirm.button, () => {
+      if (seq === pickerSeq && !busy && linkReq === req) doUnlink(p);
+    }),
+    button(null, "Cancel", () => {
+      if (seq !== pickerSeq || busy) return;
+      row.remove();
+      pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = false));
+    }),
+  );
+  pickerBox.querySelectorAll(".p-confirm").forEach((n) => n.remove()); // only one confirm row at a time
+  pickerBox.querySelectorAll(".p-list, .p-filter").forEach((n) => (n.hidden = true));
+  pickerBox.append(row);
+}
+
+// The write goes to the dashboard that listed the puzzle, like the picker's other writes.
+async function doUnlink(p) {
+  const req = linkReq;
+  if (busy || !req) return;
+  const origin = pickerOrigin;
+  if ((await getOrigin()) !== origin) return dropLink();
+  if (busy || linkReq !== req) return;
+  busy = true;
+  const seq = pickerSeq;
+  pickerBox.querySelectorAll(".p-row, .p-act, .p-confirm button").forEach((b) => (b.disabled = true));
+  const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", unlinkBody(p), origin);
+  const current = seq === pickerSeq; // false once the view moved on
+  if (current) busy = false;
+  if (res.authRequired) return current ? pickerMessage("Log in to the dashboard", await getOrigin()) : undefined;
+  if (res.error) return current ? pickerMessage(unlinkNotice(res)) : undefined;
+  if (current) closePicker();
+  if (current) showLinkNote(unlinkNotice(res));
+  // The background forgets this tab as that puzzle's page and re-reads the links, so the page re-matches.
+  post({ type: "unlinked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null });
 }
 
 // Someone changed the puzzle's link after the list loaded: confirm before replacing theirs.

@@ -1230,6 +1230,48 @@ describe("background: asking for a hunt site", () => {
   });
 });
 
+// The panel's "Remove its link": the page stops showing that puzzle at once.
+describe("background: a puzzle's link removed from the picker", () => {
+  const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];
+  const P1 = "https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV"; // P1's stored link
+  const unlinkedTable = () => ({ hunts: TABLE.hunts.map((h) => ({ ...h, puzzles: h.puzzles.map((p) => (p.id === 1 ? { ...p, url: "", keys: [] } : p)) })) });
+  const remembered = (id) => (fake.chrome.storage.session.data.pageTabEntries ?? []).find(([t]) => t === id)?.[1] ?? null;
+  const say = async (msg) => {
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage() {} };
+    fake.chrome.runtime.onConnect.fire(port);
+    port.onMessage.fire({ windowId: 1, ...msg });
+    await settle();
+  };
+
+  it("the page shows no puzzle once its puzzle's link is gone, and the tab is forgotten as that puzzle's page", async () => {
+    fake.permit(SITES);
+    keyTableBody = TABLE;
+    const tab = fake.existing(P1, { active: true });
+    fake.chrome.storage.session.data.pageTabEntries = [[tab, { spreadsheetId: "P1SS", gid: 0, url: P1 }]];
+    await start();
+    const sent = connectPanel();
+    await settle();
+    expect(lastPuzzle(sent)).toMatchObject({ tabId: tab, puzzle: { id: 1 } });
+    keyTableBody = unlinkedTable(); // the server's table after the removal
+    await say({ type: "unlinked", tabId: tab, sheetUrl: sheet("P1SS", 0) });
+    expect(lastPuzzle(sent).puzzle).toBeNull();
+    expect(remembered(tab)).toBeNull();
+  });
+
+  it("a tab remembered for another puzzle stays remembered", async () => {
+    fake.permit(SITES);
+    keyTableBody = TABLE;
+    const tab = fake.existing(P1, { active: true });
+    fake.chrome.storage.session.data.pageTabEntries = [[tab, { spreadsheetId: "P2SS", gid: 0, url: P1 }]];
+    await start();
+    connectPanel();
+    await settle();
+    keyTableBody = unlinkedTable();
+    await say({ type: "unlinked", tabId: tab, sheetUrl: sheet("P1SS", 0) });
+    expect(remembered(tab)).toMatchObject({ spreadsheetId: "P2SS" });
+  });
+});
+
 // Finding 19a: the dashboard's "Puzzle page" link switches to a tab already on that page.
 describe("background: Puzzle page reuses an open tab on the same page", () => {
   const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];

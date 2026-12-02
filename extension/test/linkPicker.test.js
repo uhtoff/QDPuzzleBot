@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice, linkHolders, linkConfirm, moveConflictNotice } from "../src/lib/linkPicker.js";
+import { dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice, linkHolders, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice } from "../src/lib/linkPicker.js";
 
 describe("pageMatchRequest", () => {
   it("pathEncodesAndOmitsEmpty", () => {
@@ -324,5 +324,39 @@ describe("a narrowed exact match (round 3 review)", () => {
   it("the page-feedback payload does not carry `narrowed`", () => {
     const body = feedbackBody({ req: { url: "https://x.example/p", title: "t", matched: { kind: "exact", puzzle_id: 12, narrowed: true } }, huntUid: "h1", puzzleId: 12, action: "show_here" });
     expect(body.matched).toEqual({ kind: "exact", puzzle_id: 12 });
+  });
+});
+
+// "Remove its link": the way out when a page is a puzzle's stored link by mistake.
+describe("removing a puzzle's link from the picker", () => {
+  const page = "https://pm.ex/island10/index.php?f=showPuzzle&id=DUYOQ";
+  const puzzles = [
+    { id: 1, name: "Puzzles", url: page },
+    { id: 2, name: "Rules Lawyering", url: "https://pm.ex/island10/puzzles/pba_rules_lawyering_duyoq.pdf" },
+    { id: 3, name: "Also", url: page + "#top" }, // the same page, as the extension compares links
+    { id: 4, name: "Blank", url: "" },
+    { id: 5, name: "Other query", url: page.replace("DUYOQ", "RMPLV") },
+  ];
+  it("lists exactly the puzzles whose stored link is this page", () => {
+    expect(pageHolders(puzzles, page).map((p) => p.id)).toEqual([1, 3]);
+    expect(pageHolders(puzzles, page + "/").map((p) => p.id)).toEqual([]); // "?..." then "/" is another query
+    expect(pageHolders(puzzles, puzzles[1].url).map((p) => p.id)).toEqual([2]);
+    expect(pageHolders(puzzles, "")).toEqual([]);
+    expect(pageHolders(null, page)).toEqual([]);
+  });
+  it("asks the server to remove the link it listed", () => {
+    expect(unlinkBody(puzzles[0])).toEqual({ unlink: true, expected_url: page });
+    expect(unlinkBody(puzzles[1])).toEqual({ unlink: true, expected_url: puzzles[1].url });
+  });
+  it("names the puzzle in the confirm", () => {
+    expect(unlinkConfirm(puzzles[0]).text).toContain("Puzzles's link");
+    expect(unlinkConfirm(puzzles[1]).text).toContain("Rules Lawyering's link");
+    expect(unlinkConfirm(puzzles[0]).button).toBe("Remove link");
+  });
+  it("says what happened", () => {
+    expect(unlinkNotice({ ok: true })).toBe("Link removed");
+    expect(unlinkNotice({ ok: true, sheet_updated: false })).toBe("Link removed. The puzzle's sheet still shows the old link.");
+    expect(unlinkNotice({ status: 409, error: "url_changed" })).toBe("That puzzle's link changed since the list loaded. Nothing was removed.");
+    expect(unlinkNotice({ status: 500, error: "500" })).toBe("Could not remove the link (500)");
   });
 });

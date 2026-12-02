@@ -139,6 +139,31 @@ export function linkHolders(puzzles, chosen, url) {
   return (puzzles ?? []).filter((p) => p.id !== chosen.id && normalisePageUrl(p.url) === page);
 }
 
+// The puzzles in the list whose stored link is exactly this address. Such a page shows that puzzle
+// whatever else is chosen (the stored link wins), so when the link is wrong the way out is to remove it.
+export function pageHolders(puzzles, url) {
+  const page = normalisePageUrl(url);
+  if (!page) return [];
+  return (puzzles ?? []).filter((p) => normalisePageUrl(p.url) === page);
+}
+
+// "Remove its link": the request, the confirm, and what to say afterwards. The server checks the link
+// is still the one listed (`expected_url`), and leaves the puzzle with no link.
+export function unlinkBody(p) {
+  return { unlink: true, expected_url: p.url ?? "" };
+}
+
+export function unlinkConfirm(p) {
+  return { text: `Remove this page as ${p.name}'s link? ${p.name} will have no link until one is set.`, button: "Remove link" };
+}
+
+export function unlinkNotice(res) {
+  if (res?.status === 409 && res.error === "url_changed") return "That puzzle's link changed since the list loaded. Nothing was removed.";
+  if (res?.error) return `Could not remove the link (${res.error})`;
+  if (res?.sheet_updated === false) return "Link removed. The puzzle's sheet still shows the old link.";
+  return "Link removed";
+}
+
 const names = (list) => (list.length < 2 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
 
 // The one confirm before "Make this its page", or null to link straight away. A move (the address is

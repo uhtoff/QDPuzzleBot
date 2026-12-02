@@ -1192,6 +1192,7 @@ chrome.runtime.onConnect.addListener((port) => {
       if (typeof msg.huntUid === "string" && !portHunt.has(port)) portHunt.set(port, msg.huntUid);
     }
     else if (msg.type === "linked") await linkedPage(msg).catch((e) => console.warn("linked failed", e));
+    else if (msg.type === "unlinked") await unlinkedPage(msg).catch((e) => console.warn("unlinked failed", e));
     else if (msg.type === "showHere") await showHere(msg).catch((e) => console.warn("showHere failed", e));
     else if (msg.type === "grantDismiss") await grantDismiss(msg.windowId, msg.site);
     else if (msg.type === "markAllRead") markAllRead();
@@ -1527,6 +1528,22 @@ async function linkedPage(msg) {
 // and keeps a remembered page that has moved on to another puzzle's page. A window is never left empty.
 // `pressedHunt`: the hunt whose board the button was pressed on. A hunt-site page the extension never
 // opened closes only for a solved puzzle of that hunt (another team's copy of the page is not this press's).
+// The panel removed a puzzle's link ("This isn't its page"): the tab is no longer remembered as that
+// puzzle's page, and the links are read afresh so the page re-matches at once (loadKeyTable redoes the panels).
+async function unlinkedPage(msg) {
+  const { tabId } = msg;
+  const sheet = typeof msg.sheetUrl === "string" ? parseSheetUrl(msg.sheetUrl) : null;
+  const had = typeof tabId === "number" ? pageTabs.get(tabId) : null;
+  if (had && sheet && sameSheet(had, sheet)) {
+    pageTabs.remove(tabId);
+    persist();
+  }
+  await loadKeyTable();
+  // An unchanged table redoes no panel: redo this tab's all the same (it may only have been forgotten).
+  const tab = typeof tabId === "number" ? await chrome.tabs.get(tabId).catch(() => null) : null;
+  if (tab) await refreshTab(tab).catch(() => {});
+}
+
 async function closeSolved(pressedHunt = null) {
   // Refetch the key table first (one request): a stale table never decides. When the refetch
   // fails or is superseded, no key decides anything: a remembered page on a granted site closes

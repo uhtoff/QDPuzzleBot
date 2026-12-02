@@ -909,6 +909,29 @@ async def _share_link_in_background(cog, puzzle, user):
         logger.exception("background URL share failed for puzzle %s", puzzle.id)
 
 
+async def _unlink_puzzle(puzzle_id, expected, ctx, hunt_obj, cog, guild):
+    """Remove the puzzle's link (the picker's "This isn't its page"): the page then
+    matches by key alone. *expected* is the link the picker listed; a link changed
+    since is left alone. Blank, as an unset link is stored, and never shared: other
+    teams' links are only ever filled."""
+    from bot.store import PuzzleJsonDb
+
+    async with puzzle_lock(puzzle_id):
+        puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+        if puzzle is None:
+            return jsonify({"error": "puzzle_not_found"}), 404
+        current = (puzzle.url or "").strip()
+        if not current:
+            return jsonify({"ok": True})
+        if page_url_key(current) != page_url_key(expected):
+            return jsonify({"error": "url_changed", "current_url": current}), 409
+        sheet_ok = await cog.service.set_puzzle_url(guild, hunt_obj, puzzle, "")
+        await _audit("link_cleared", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
+                     detail="unlinked")
+        await cog.web_refresh_info(guild, hunt_obj, puzzle)
+    return jsonify({"ok": True} if sheet_ok is not False else {"ok": True, "sheet_updated": False})
+
+
 @actions_bp.route("/puzzles/<int:puzzle_id>/link", methods=["POST"])
 @login_required
 async def set_puzzle_link(puzzle_id):
@@ -923,6 +946,10 @@ async def set_puzzle_link(puzzle_id):
     # The extension sends the URL its picker listed; only a string counts as present.
     raw_expected = body.get("expected_url")
     expected = raw_expected.strip() if isinstance(raw_expected, str) else None
+    if "unlink" in body:
+        if body["unlink"] is not True or not expected:
+            return jsonify({"error": "bad_request"}), 400
+        return await _unlink_puzzle(puzzle_id, expected, ctx, hunt_obj, cog, guild)
     # A move: the page is exactly other puzzles' link, and the solver confirmed
     # clearing it there. Checked against the stored rows inside all the locks.
     raw_clear = body.get("clear_puzzle_ids")
