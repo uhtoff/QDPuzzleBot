@@ -228,6 +228,36 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
 - `bot/cogs/puzzles.py` is a ~2,700-line god-cog and a contention magnet; keep edits
   focused and prefer moving logic into `bot/core/`.
 
+## Hunt sites, teams and page matching: what we deliberately do not guard against
+
+Read this before "fixing" a cross-hunt or cross-site case in the extension's page matching
+(`extension/src/lib/pageKeys.js`, Close solved in `extension/src/background.js`, key derivation in
+`bot/core/page_match.py`). These are settled decisions (user, 2026-12-02), not gaps.
+
+1. **One person works on one team's copy of a hunt at a time.** Someone may be in two hunts at once,
+   but then they are two different websites. Two hunts that share a site are two teams' copies of the
+   same hunt.
+2. **A hunt-site address is the same page for every team.** So folding or closing a puzzle page never
+   needs to know whose copy matched; it is the same page whoever stored the link. Only the *chat*
+   belongs to a team, and chat must never show another hunt's.
+3. **Seeing two teams' copies at once is a tester's situation.** Hunt visibility is "holds the team
+   role" (`hunt_visible`), with no admin widening, so it only happens to someone holding both teams'
+   roles. Support it as far as it is cheap: the window's current hunt decides the chat, and Close
+   solved acts for the hunt whose board it was pressed on. Do not add per-tab hunt tracking, hunt
+   preferences or match re-ordering to make it perfect. An odd result there (a page left open, the
+   picker shown) is acceptable.
+4. **A puzzle's code identifies it on every site its hunt lists.** A hunt's sites are its own (the
+   hunt address and its hand-set links' hosts: often a hunt site plus the host serving its PDFs), and
+   a puzzle's page on one and its PDF on the other carry the same code. Do not tie a key to the site it
+   was derived from. The three-links-per-site threshold only decides whether a word is trustworthy as a
+   code.
+5. **The cost of a wrong close is one tab**, which the browser reopens. Weigh a guard against that, not
+   against data loss.
+
+What does matter across hunts: nothing a route returns may reveal another hunt's data (ids are
+global, so check the hunt before echoing anything about a row), and chat, sheets and links must stay
+inside the hunt they belong to.
+
 ## Command reference & help text
 
 - **`docs/commands.md` is the canonical command reference** — every chat command (in
