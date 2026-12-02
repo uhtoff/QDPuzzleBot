@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { shouldApplyLookup, shouldCloseTab, planWindowClose, canClose } from "../src/lib/closeSolved.js";
+import { shouldApplyLookup, shouldCloseTab, planWindowClose, canClose, closeVerdict } from "../src/lib/closeSolved.js";
 
 const url = (id) => "https://docs.google.com/spreadsheets/d/" + id + "/edit#gid=0";
 
@@ -133,5 +133,39 @@ describe("canClose", () => {
     // An override naming its own puzzle on neither URL is not enough either (R1): keep.
     expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 1, override: true }))).toBe(false);
     expect(canClose(item, done, () => false, by({ puzzleId: 2, override: false }))).toBe(true);
+  });
+
+  // Finding 16: Bad Leads (keys fzghg, leads) is stored as its PDF; its HTML and solution pages carry only the code.
+  describe("an id key", () => {
+    const stored = "https://puzzleboat.com/puzzles/pba_bad_leads_fzghg.pdf";
+    const html = "https://puzzleboat.com/index.php?f=showPuzzle&id=FZGHG";
+    const done = { id: 5, status: "complete", url: html };
+    const by = (g) => () => g;
+    const id7 = { puzzleId: 7, override: false, key: "fzghg", idKey: "fzghg" };
+    for (const item of [
+      { kind: "keyed", tabId: 5, puzzleId: 7, storedUrl: stored },
+      { kind: "page", tabId: 5, spreadsheetId: "A", puzzleId: 7, openedUrl: stored, storedUrl: stored },
+    ]) {
+      it(`closes a ${item.kind} tab on its solved puzzle's other page`, () => {
+        expect(closeVerdict(item, done, () => false, by(id7))).toEqual({ close: true, reason: "matches its puzzle's id key fzghg" });
+        expect(canClose({ ...item, storedUrl: "" }, done, () => false, by(id7))).toBe(true);
+      });
+      it(`keeps a ${item.kind} tab matched only by a name word, ambiguous, a group, or for another puzzle`, () => {
+        expect(canClose(item, { ...done, url: "https://puzzleboat.com/leads/rules.html" }, () => false, by({ ...id7, key: "leads", idKey: null }))).toBe(false);
+        expect(canClose(item, done, () => false, by({ puzzleId: null, override: false, key: null, idKey: null }))).toBe(false);
+        expect(canClose(item, done, () => false, by({ ...id7, puzzleId: 8 }))).toBe(false);
+        expect(canClose(item, done, () => false, by({ puzzleId: 8, override: true, key: null, idKey: null }))).toBe(false);
+        // (A page item judged null is off a granted site, where 1.4.1's rule applies.)
+        if (item.kind === "keyed") expect(canClose(item, done, () => false, by(null))).toBe(false);
+      });
+      it(`keeps a ${item.kind} tab still loading or navigating, or now a sheet or dashboard page`, () => {
+        // As judgeTab does: a sheet or the dashboard's origin is no hunt site, so it names nothing.
+        const onSite = (tab) => (tab.url.startsWith("https://puzzleboat.com/") ? id7 : null);
+        expect(canClose(item, { ...done, status: "loading" }, () => false, onSite)).toBe(false);
+        expect(canClose(item, { ...done, pendingUrl: stored }, () => false, onSite)).toBe(false);
+        expect(canClose(item, { ...done, url: url("A") }, () => false, onSite)).toBe(false);
+        expect(canClose(item, { ...done, url: "https://dash.example/hunts/x" }, (u) => u.startsWith("https://dash.example/"), onSite)).toBe(false);
+      });
+    }
   });
 });

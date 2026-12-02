@@ -431,29 +431,29 @@ describe("judgeTab", () => {
     expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: [], override: null })).toBeNull();
   });
   it("names the key-matched puzzle", () => {
-    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: null })).toEqual({ puzzleId: 1, override: false });
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: null })).toEqual({ puzzleId: 1, override: false, key: "rmplv", idKey: "rmplv" });
   });
   it("names no puzzle for a group, ambiguous or unmatched page", () => {
     const oot = ["https://*.oot.ex/*"];
-    expect(judgeTab(t("https://oot.ex/oot/younglink/hint.pdf"), { table, origins: oot, override: null })).toEqual({ puzzleId: null, override: false });
-    expect(judgeTab(t("https://puzzleboat.com/rmplv/qwert"), { table, origins: SITE, override: null })).toEqual({ puzzleId: null, override: false });
-    expect(judgeTab(t("https://puzzleboat.com/zzzzz"), { table, origins: SITE })).toEqual({ puzzleId: null, override: false });
+    expect(judgeTab(t("https://oot.ex/oot/younglink/hint.pdf"), { table, origins: oot, override: null })).toEqual({ puzzleId: null, override: false, key: null, idKey: null });
+    expect(judgeTab(t("https://puzzleboat.com/rmplv/qwert"), { table, origins: SITE, override: null })).toEqual({ puzzleId: null, override: false, key: null, idKey: null });
+    expect(judgeTab(t("https://puzzleboat.com/zzzzz"), { table, origins: SITE })).toEqual({ puzzleId: null, override: false, key: null, idKey: null });
   });
   it("is null on the dashboard's own origin, even when listed and granted", () => {
     const dash = { ...table, hunts: table.hunts.map((h) => ({ ...h, sites: [...(h.sites || []), "dash.example"] })) };
     const origins = [...SITE, "https://*.dash.example/*"];
     expect(judgeTab(t("https://dash.example/help/rmplv"), { table: dash, origins, override: null, dashboardOrigin: "https://dash.example" })).toBeNull();
-    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table: dash, origins, override: null, dashboardOrigin: "https://dash.example" })).toEqual({ puzzleId: 1, override: false });
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table: dash, origins, override: null, dashboardOrigin: "https://dash.example" })).toEqual({ puzzleId: 1, override: false, key: "rmplv", idKey: "rmplv" });
   });
   it("an exact stored link names its puzzle", () => {
     const t2 = { hunts: [{ ...table.hunts[0], puzzles: [{ id: 1, keys: ["rmplv"] }, { id: 2, keys: ["qwert"], url: "https://puzzleboat.com/x/rmplv" }] }] };
-    expect(judgeTab(t("https://puzzleboat.com/x/rmplv"), { table: t2, origins: SITE, override: null })).toEqual({ puzzleId: 2, override: false });
+    expect(judgeTab(t("https://puzzleboat.com/x/rmplv"), { table: t2, origins: SITE, override: null })).toEqual({ puzzleId: 2, override: false, key: null, idKey: null });
   });
   it("a general override names no puzzle and is kept as the solver's choice", () => {
-    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", general: true, puzzleId: null } })).toEqual({ puzzleId: null, override: true });
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", general: true, puzzleId: null } })).toEqual({ puzzleId: null, override: true, key: null, idKey: null });
   });
   it("an override wins over the key", () => {
-    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", puzzleId: 2 } })).toEqual({ puzzleId: 2, override: true });
+    expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", puzzleId: 2 } })).toEqual({ puzzleId: 2, override: true, key: null, idKey: null });
   });
   it("an exact link two hunts hold names the preferred hunt's puzzle, and none without a preference", () => {
     const h = table.hunts[0];
@@ -462,9 +462,9 @@ describe("judgeTab", () => {
       { ...h, uid: "hB", puzzles: [{ id: 2, keys: [], url: "https://puzzleboat.com/x/rmplv" }] },
     ] };
     const url = t("https://puzzleboat.com/x/rmplv");
-    expect(judgeTab(url, { table: two, origins: SITE, override: null })).toEqual({ puzzleId: null, override: false });
-    expect(judgeTab(url, { table: two, origins: SITE, override: null, preferHunts: ["hA"] })).toEqual({ puzzleId: 1, override: false });
-    expect(judgeTab(url, { table: two, origins: SITE, override: null, preferHunts: ["hB"] })).toEqual({ puzzleId: 2, override: false });
+    expect(judgeTab(url, { table: two, origins: SITE, override: null })).toEqual({ puzzleId: null, override: false, key: null, idKey: null });
+    expect(judgeTab(url, { table: two, origins: SITE, override: null, preferHunts: ["hA"] })).toEqual({ puzzleId: 1, override: false, key: null, idKey: null });
+    expect(judgeTab(url, { table: two, origins: SITE, override: null, preferHunts: ["hB"] })).toEqual({ puzzleId: 2, override: false, key: null, idKey: null });
   });
 });
 
@@ -507,5 +507,36 @@ describe("targetForLookup", () => {
     // A link no puzzle in the table has (an override from an older table) keeps its sheet.
     const stray = { huntUid: "h1", puzzleId: 9, sheetUrl: "https://docs.google.com/spreadsheets/d/ZZ/edit#gid=1" };
     expect(targetForLookup(t, stray)).toBe(stray);
+  });
+});
+
+// Finding 16: a solved puzzle's other pages close on an "id key", a matched key that is not one of
+// the puzzle name's own words. Bad Leads' stored link is its PDF; its HTML and solution pages carry
+// only the code.
+describe("judgeTab id key", () => {
+  const SITE = ["https://*.puzzleboat.com/*"];
+  const t = (url) => ({ id: 5, url });
+  const pb = { hunts: [{ uid: "h1", name: "PB", sites: ["puzzleboat.com"],
+    puzzles: [
+      { id: 7, name: "Bad Leads", keys: ["fzghg", "leads"], url: "https://puzzleboat.com/puzzles/pba_bad_leads_fzghg.pdf" },
+      { id: 8, name: "Twins", keys: ["gfvzi", "twins"], url: "https://puzzleboat.com/puzzles/pba_twins_gfvzi.pdf" },
+      { id: 9, name: "Café Night", keys: ["cafe", "rmplv"], url: "" },
+    ],
+    groups: [{ id: 20, name: "Flight", target_puzzle_id: 8, keys: ["flight"] }] }] };
+  const judge = (url, override = null) => judgeTab(t(url), { table: pb, origins: SITE, override });
+  it("reports a code that is not a word of the puzzle's name as its id key", () => {
+    expect(judge("https://puzzleboat.com/index.php?f=showPuzzle&id=FZGHG")).toEqual({ puzzleId: 7, override: false, key: "fzghg", idKey: "fzghg" });
+  });
+  it("a key that is a word of the name (tokenised as URLs are: accents folded) is not an id key", () => {
+    expect(judge("https://puzzleboat.com/leads/rules.html")).toEqual({ puzzleId: 7, override: false, key: "leads", idKey: null });
+    expect(judge("https://puzzleboat.com/x/cafe")).toEqual({ puzzleId: 9, override: false, key: "cafe", idKey: null });
+  });
+  it("looks at every key the page holds, not only the first that matched", () => {
+    expect(judge("https://puzzleboat.com/leads/solution/fzghg.html")).toEqual({ puzzleId: 7, override: false, key: "leads", idKey: "fzghg" });
+  });
+  it("an ambiguous, group or overridden page has no id key", () => {
+    expect(judge("https://puzzleboat.com/fzghg/gfvzi")).toEqual({ puzzleId: null, override: false, key: null, idKey: null });
+    expect(judge("https://puzzleboat.com/flight/hint")).toEqual({ puzzleId: null, override: false, key: null, idKey: null });
+    expect(judge("https://puzzleboat.com/index.php?f=showPuzzle&id=FZGHG", { huntUid: "h1", puzzleId: 8 })).toEqual({ puzzleId: 8, override: true, key: null, idKey: null });
   });
 });

@@ -249,6 +249,10 @@ const TABLE = {
   ],
 };
 
+// `table` with puzzle 1 named "Bad Leads" and a second key "leads", a word of its name: a page keyed
+// only by "leads" is not an id key match (finding 16), so Close solved keeps it off the stored link.
+const named = (table) => ({ hunts: table.hunts.map((h) => ({ ...h, puzzles: h.puzzles.map((p) => (p.id === 1 ? { ...p, name: "Bad Leads", keys: ["rmplv", "leads"] } : p)) })) });
+
 // A fake panel port: connects, asks for its window's state, and returns every message posted to it.
 function connectPanel(windowId = 1) {
   const sent = [];
@@ -1298,13 +1302,13 @@ describe("background: Close solved on granted sites", () => {
 
   it("closes a hand-opened page of a solved puzzle only on its stored link", async () => {
     fake.permit(SITES);
-    keyTableBody = TABLE;
+    keyTableBody = named(TABLE);
     const other = fake.existing("https://example.com/");
     await start();
     const tab = await open(PB("RMPLV") + "#top"); // the stored link, with a fragment
-    const rules = await open("https://puzzleboat.com/rmplv/rules.html"); // same key, not the stored link
+    const rules = await open("https://puzzleboat.com/leads/rules.html"); // its key "leads" (a name word), not the stored link
     await settle();
-    keyTableBody = solvedTable(1);
+    keyTableBody = named(solvedTable(1));
     await closeSolvedClick();
     expect(fake.tabs.has(tab)).toBe(false);
     expect(fake.tabs.has(rules)).toBe(true);
@@ -1330,14 +1334,14 @@ describe("background: Close solved on granted sites", () => {
     expect(fake.tabs.has(created)).toBe(false);
   });
 
-  it("a remembered tab that moved to another page keyed to its own puzzle stays open", async () => {
+  it("a remembered tab that moved to another page keyed to its own puzzle by a name word stays open", async () => {
     fake.permit(SITES);
-    keyTableBody = solvedTable(1);
+    keyTableBody = named(solvedTable(1));
     solvedIds.add(1);
     fake.existing("https://example.com/");
     await start();
     const tab = await openPageFor("P1SS", "https://puzzleboat.com/p1/start");
-    fake.navigate(tab, "https://puzzleboat.com/rmplv/rules.html"); // keys puzzle 1; neither its opened nor stored link
+    fake.navigate(tab, "https://puzzleboat.com/leads/rules.html"); // keys puzzle 1 by "leads"; neither its opened nor stored link
     await settle();
     await closeSolvedClick();
     expect(fake.tabs.has(tab)).toBe(true);
@@ -1352,6 +1356,41 @@ describe("background: Close solved on granted sites", () => {
     await start();
     const tab = await openPageFor("P1SS", "https://puzzleboat.com/p1/start");
     fake.navigate(tab, PB("RMPLV"));
+    await settle();
+    await closeSolvedClick();
+    expect(fake.tabs.has(tab)).toBe(false);
+  });
+
+  // Finding 16: a solved puzzle's other pages (HTML, solution) carry its code, an id key.
+  it("a hand-opened solution page of a solved puzzle closes by its id key; a name-word page stays", async () => {
+    fake.permit(SITES);
+    keyTableBody = named(TABLE);
+    fake.existing("https://example.com/");
+    fake.chrome.storage.local.data.debugDecisions = true;
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    await start();
+    const solution = await open("https://puzzleboat.com/solutions/leads_rmplv.html"); // "leads" first, then the code
+    const rules = await open("https://puzzleboat.com/leads/rules.html");
+    const unsolved = await open("https://puzzleboat.com/solutions/qwert.html");
+    await settle();
+    keyTableBody = named(solvedTable(1));
+    await closeSolvedClick();
+    const logged = info.mock.calls.filter(([tag, k]) => tag === "[pc]" && k === "close.item").map(([, , d]) => d);
+    info.mockRestore();
+    expect(fake.tabs.has(solution)).toBe(false);
+    expect(fake.tabs.has(rules)).toBe(true);
+    expect(fake.tabs.has(unsolved)).toBe(true);
+    expect(logged.find((d) => d.tabId === solution)).toMatchObject({ kind: "keyed", verdict: "close", reason: "matches its puzzle's id key rmplv" });
+  });
+
+  it("a remembered tab that moved to its own puzzle's solution page closes", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(1);
+    solvedIds.add(1);
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await openPageFor("P1SS", "https://puzzleboat.com/p1/start");
+    fake.navigate(tab, "https://puzzleboat.com/solutions/rmplv.html");
     await settle();
     await closeSolvedClick();
     expect(fake.tabs.has(tab)).toBe(false);
@@ -1856,7 +1895,7 @@ describe("background: decision log (R-F)", () => {
   // A fold, then a Close solved that keeps a remembered page moved to another page keyed to its puzzle.
   const foldAndCloseSolved = async () => {
     fake.permit(SITES);
-    keyTableBody = solvedTable(1);
+    keyTableBody = named(solvedTable(1));
     solvedIds.add(1);
     const ref = fake.existing(rewritten(HUNT_SS, 5));
     fake.existing("https://example.com/");
@@ -1866,7 +1905,7 @@ describe("background: decision log (R-F)", () => {
     fake.chrome.runtime.onMessage.fire({ action: "openPage", payload: { sheetUrl: sheet("P1SS", 0), puzzleUrl: "https://puzzleboat.com/p1/start" } }, DASHBOARD);
     await settle();
     const page = [...fake.tabs.values()].find((t) => t.url === "https://puzzleboat.com/p1/start").id;
-    fake.navigate(page, "https://puzzleboat.com/rmplv/rules.html");
+    fake.navigate(page, "https://puzzleboat.com/leads/rules.html");
     await settle();
     fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, DASHBOARD);
     await settle();
@@ -1885,28 +1924,28 @@ describe("background: decision log (R-F)", () => {
     const { ref, dup, page } = await foldAndCloseSolved();
     expect(lines("fold.folded")).toEqual([{ tabId: dup, into: ref, reason: "duplicate of an already-open sheet" }]);
     const kept = lines("close.item").filter((d) => d.tabId === page);
-    expect(kept).toEqual([{ kind: "page", tabId: page, url: "https://puzzleboat.com/rmplv/rules.html", verdict: "keep", reason: "not on its opened URL or stored link" }]);
+    expect(kept).toEqual([{ kind: "page", tabId: page, url: "https://puzzleboat.com/leads/rules.html", verdict: "keep", reason: "not on its opened URL, stored link or id key" }]);
     expect(lines("close.table")).toEqual([{ fresh: true, hunts: 1 }]);
-    expect(lines("match").some((d) => d.url === "https://puzzleboat.com/rmplv/rules.html" && d.source === "key" && d.kind === "puzzle" && d.huntUid === "h1" && d.puzzleId === 1)).toBe(true);
+    expect(lines("match").some((d) => d.url === "https://puzzleboat.com/leads/rules.html" && d.source === "key" && d.kind === "puzzle" && d.huntUid === "h1" && d.puzzleId === 1)).toBe(true);
   });
 
   it("logs what Close solved really closed, and no address carries its query or fragment", async () => {
     fake.chrome.storage.local.data.debugDecisions = true;
     fake.permit(SITES);
-    keyTableBody = TABLE;
+    keyTableBody = named(TABLE);
     fake.existing("https://example.com/");
     await start();
     const PB1 = "https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV";
     // Both tabs on the stored link are already open (not new tabs), so neither is folded into the other
     // as a duplicate puzzle page (finding 19b).
     const tab = fake.existing(PB1 + "#top");
-    const kept = (await fake.chrome.tabs.create({ url: "https://puzzleboat.com/rmplv/rules.html?sid=s3cret", active: false })).id;
+    const kept = (await fake.chrome.tabs.create({ url: "https://puzzleboat.com/leads/rules.html?sid=s3cret", active: false })).id;
     // A second page on the stored link whose removal the browser refuses: judged "close", not closed.
     const stuck = fake.existing(PB1);
     await settle();
     const remove = fake.chrome.tabs.remove;
     fake.chrome.tabs.remove = async (id) => (id === stuck ? Promise.reject(new Error("tab is being dragged")) : remove(id));
-    keyTableBody = solvedTable(1);
+    keyTableBody = named(solvedTable(1));
     fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, DASHBOARD);
     await settle();
     expect(fake.tabs.has(tab)).toBe(false);
@@ -1915,7 +1954,7 @@ describe("background: decision log (R-F)", () => {
     expect(lines("close.item").find((d) => d.tabId === stuck)?.verdict).toBe("close");
     expect(lines("close.closed")).toEqual([{ tabIds: [tab] }]);
     expect(lines("close.item").filter((d) => d.tabId === tab)).toEqual([{ kind: "keyed", tabId: tab, url: "https://puzzleboat.com/index.php", query: true, verdict: "close", reason: expect.any(String) }]);
-    expect(lines("match").some((d) => d.url === "https://puzzleboat.com/rmplv/rules.html" && d.query === true)).toBe(true);
+    expect(lines("match").some((d) => d.url === "https://puzzleboat.com/leads/rules.html" && d.query === true)).toBe(true);
     for (const [, , data] of pcLines()) {
       if (typeof data?.url === "string") expect(data.url).not.toMatch(/[?#]/);
     }

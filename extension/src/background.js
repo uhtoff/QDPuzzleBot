@@ -1520,8 +1520,8 @@ async function linkedPage(msg) {
 // and close those whose puzzle is now solved, plus any hunt page Open puzzle
 // opened for a solved puzzle (looked up even if its sheet tab is gone).
 // On a granted hunt site, after a fresh key table, it also closes pages the extension
-// never opened whose key names a solved puzzle, and keeps a remembered page that has
-// moved on to another puzzle's page. A window is never left empty.
+// never opened that are exactly a solved puzzle's stored link or name it through an id key,
+// and keeps a remembered page that has moved on to another puzzle's page. A window is never left empty.
 async function closeSolved() {
   // Refetch the key table first (one request): a stale table never decides. When the refetch
   // fails or is superseded, no key decides anything: a remembered page on a granted site closes
@@ -1540,7 +1540,7 @@ async function closeSolved() {
   // With the tab's hunt preference (its window's current hunt included), so it agrees with the panel.
   const judge = (t) =>
     judgeTab(t, { table: judgeTable, origins: grantedOrigins, override: overrides.get(t.id, t.url ?? ""), dashboardOrigin: origin, preferHunts: preferHuntsFor(t.id, t.windowId) });
-  // Each solved puzzle's stored link: a page the extension never opened closes only on exactly that.
+  // Each solved puzzle's stored link: a page the extension never opened closes on exactly that, or on an id key.
   const solvedInTable = new Map(table.hunts.flatMap((h) => (h.puzzles || []).filter((p) => p.solved).map((p) => [p.id, p.url ?? ""])));
   // Every puzzle's stored link, from the fresh table only (none after a failed refetch).
   const storedUrls = new Map(table.hunts.flatMap((h) => (h.puzzles || []).map((p) => [p.id, p.url ?? ""])));
@@ -1552,9 +1552,13 @@ async function closeSolved() {
     for (const t of await chrome.tabs.query({ url: siteOrigin(site) }).catch(() => [])) {
       if (seen.has(t.id) || pageTabs.get(t.id) || !t.url || parseSheetUrl(t.url) || originOf(t.url) === origin) continue;
       seen.add(t.id);
-      const puzzleId = judge(t)?.puzzleId ?? null;
-      const storedUrl = puzzleId !== null ? solvedInTable.get(puzzleId) : undefined;
-      if (storedUrl && normalisePageUrl(t.url) === normalisePageUrl(storedUrl)) keyed.push({ kind: "keyed", tabId: t.id, puzzleId, storedUrl });
+      const g = judge(t);
+      const puzzleId = g?.puzzleId ?? null;
+      if (puzzleId === null || !solvedInTable.has(puzzleId)) continue;
+      const storedUrl = solvedInTable.get(puzzleId);
+      // Exactly on its stored link, or (no override) on another page of it through an id key (finding 16).
+      const onStored = !!storedUrl && normalisePageUrl(t.url) === normalisePageUrl(storedUrl);
+      if (onStored || (!g.override && g.idKey)) keyed.push({ kind: "keyed", tabId: t.id, puzzleId, storedUrl });
     }
   }
   // Files mode only; page tabs close through the page pass below.

@@ -20,12 +20,17 @@ function parse(url) {
   try { return new URL(url); } catch { return null; }
 }
 
+// Lowercase, NFKD, ascii only, split on non-alphanumerics: how URLs (and puzzle names) are tokenised.
+function textTokens(text) {
+  return String(text ?? "")
+    .normalize("NFKD").replace(/[^\x00-\x7f]/g, "").toLowerCase()
+    .split(/[^a-z0-9]+/).filter(Boolean);
+}
+
 export function urlTokens(url) {
   const u = parse(url);
   if (!u) return [];
-  return pctDecode(u.pathname + u.search)
-    .normalize("NFKD").replace(/[^\x00-\x7f]/g, "").toLowerCase()
-    .split(/[^a-z0-9]+/).filter(Boolean);
+  return textTokens(pctDecode(u.pathname + u.search));
 }
 
 // Hostname only: a non-default port or an IDN host may not compare equal to the server's host_of,
@@ -268,10 +273,17 @@ export function pressContext(table, url, origins, dismissed, linkUrl = null, pre
 // override. `override` says the solver chose it by hand: a page the solver said is something else
 // is kept, so a hand override is still weighed first here even where an exact link shows.
 // `preferHunts`: the tab's hunt preference, as refreshTab passes it, so Close solved agrees with the panel.
+// `key`: the key that matched (null on an exact link). `idKey`: any of the named puzzle's keys the page
+// holds that is not a word of the puzzle's own name (a code like "fzghg", not "leads"), else null; such a
+// page is that puzzle's own (its HTML or solution page), so Close solved may close it (finding 16).
 export function judgeTab(tab, { table, origins, override, dashboardOrigin, preferHunts = [] }) {
   if (dashboardOrigin && parse(tab.url)?.origin === dashboardOrigin) return null;
   if (grantedHuntSite(table, tab.url, origins) === null) return null;
-  if (override) return { puzzleId: override.general ? null : (override.puzzleId ?? null), override: true };
+  if (override) return { puzzleId: override.general ? null : (override.puzzleId ?? null), override: true, key: null, idKey: null };
   const m = matchPage(table, tab.url, { preferHunts });
-  return { puzzleId: m.kind === "puzzle" || m.kind === "exact" ? m.puzzle.id : null, override: false };
+  if (m.kind !== "puzzle" && m.kind !== "exact") return { puzzleId: null, override: false, key: null, idKey: null };
+  const nameWords = new Set(textTokens(m.puzzle.name));
+  const keys = m.puzzle.keys || [];
+  const idKey = urlTokens(tab.url).find((t) => keys.includes(t) && !nameWords.has(t)) ?? null;
+  return { puzzleId: m.puzzle.id, override: false, key: m.key ?? null, idKey };
 }
