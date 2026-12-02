@@ -859,7 +859,7 @@ async function refreshTab(tab, only, { redraw = false } = {}) {
   // other readable non-sheet URL is "not a puzzle".
   const origin = await getOrigin();
   const board = parseHuntBoardUrl(tab.url ?? "", origin);
-  // On the window's current hunt's own site, a page remembered for another hunt's puzzle shows nothing
+  // On the current hunt's own site, a page remembered for another hunt's puzzle shows nothing
   // (it is not forgotten: it shows again once its own hunt is current).
   const hunt = currentHunt();
   const rememberedTab = pageTabs.get(tabId);
@@ -888,7 +888,7 @@ async function refreshTab(tab, only, { redraw = false } = {}) {
   let how = { source: sheet ? "sheet" : pageSheet ? "page" : "none", kind: null };
   if (huntSite) {
     const remembered = rememberedHidden ? undefined : rememberedTab;
-    // Hits in several hunts follow the window's current hunt.
+    // Hits in several hunts follow the current hunt.
     const match = matchPage(keyTable, url, { hunt });
     // "Show its chat here" for another hunt's puzzle is kept but not shown, like a remembered page.
     const chosen = overrides.get(tabId, url);
@@ -896,7 +896,7 @@ async function refreshTab(tab, only, { redraw = false } = {}) {
     const { source, target: shown, offerPicker } = resolvePage({ override, match, remembered, url });
     // On a puzzle's exact link an override is dead (the picker offers none there), and left in place it
     // would make Close solved (judgeTab) disagree with the panel: drop it. A link several hunts hold, made
-    // single only by the window's current hunt, does not outrank the override (resolvePage), so it stays.
+    // single only by the current hunt, does not outrank the override (resolvePage), so it stays.
     if (source === "exact" && override && overrides.delete(tabId, url)) persist();
     // A sheet link several puzzles share is looked up, and its cached entry checked, by the puzzle's id.
     const target = targetForLookup(keyTable, shown);
@@ -1481,7 +1481,7 @@ async function handleLinkPress(tab, info) {
     });
     if (kind === "none") return;
     pressedPages.set(tab.id, url);
-    // The picker's hunt hint: the window's current hunt (the last board, sheet or chosen chat), else the
+    // The picker's hunt hint: the current hunt (the board last looked at, or a chat chosen in the picker), else the
     // hunt its panel last showed.
     let hintUid = currentHunt();
     for (const [p, windowId] of ports) {
@@ -1541,7 +1541,6 @@ async function linkedPage(msg) {
       .catch(() => null);
     if (created) {
       if (sheet) pageTabs.add(created.id, sheet, msg.openUrl);
-      else pageTabs.remove(created.id);
       activeTab = created;
     }
   }
@@ -1554,15 +1553,6 @@ async function linkedPage(msg) {
   if (activeTab) refreshTab(activeTab).catch(() => {});
 }
 
-// Re-ask the server about every registered tab (cached solved flags go stale)
-// and close those whose puzzle is now solved, plus any hunt page Open puzzle
-// opened for a solved puzzle (looked up even if its sheet tab is gone).
-// On a granted hunt site, after a fresh key table, it also closes pages the extension
-// never opened that are exactly a solved puzzle's stored link or name it through an id key,
-// and keeps a remembered page that has moved on to another puzzle's page. A window is never left empty.
-// `pressedHunt`: the hunt whose board the button was pressed on. Only that hunt's solved puzzles close
-// anything: their sheets, the pages opened or linked for them, and any hunt-site page that is theirs by
-// its address (another team's copy of a puzzle is not this press's, solved or not).
 // The panel removed a puzzle's link ("This isn't its page"): the tab is no longer remembered as that
 // puzzle's page, and the links are read afresh so the page re-matches at once (loadKeyTable redoes the panels).
 async function unlinkedPage(msg) {
@@ -1579,6 +1569,15 @@ async function unlinkedPage(msg) {
   if (tab) await refreshTab(tab).catch(() => {});
 }
 
+// Re-ask the server about every registered tab (cached solved flags go stale)
+// and close those whose puzzle is now solved, plus any hunt page Open puzzle
+// opened for a solved puzzle (looked up even if its sheet tab is gone).
+// On a granted hunt site, after a fresh key table, it also closes pages the extension
+// never opened that are exactly a solved puzzle's stored link or name it through an id key,
+// and keeps a remembered page that has moved on to another puzzle's page. A window is never left empty.
+// `pressedHunt`: the hunt whose board the button was pressed on. Only that hunt's solved puzzles close
+// anything: their sheets, the pages opened or linked for them, and any hunt-site page that is theirs by
+// its address (another team's copy of a puzzle is not this press's, solved or not).
 async function closeSolved(pressedHunt = null) {
   // Refetch the key table first (one request): a stale table never decides. When the refetch
   // fails or is superseded, no key decides anything: a remembered page on a granted site closes

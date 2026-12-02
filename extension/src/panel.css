@@ -109,7 +109,7 @@ body.picking > :not(#head):not(#grant):not(#picker) { display: none; }
 .p-close { background: none; border: 0; font-size: 16px; line-height: 1; }
 .p-filter { margin: 6px 10px; font: inherit; }
 .p-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; }
-.p-row { box-sizing: border-box; max-width: 100%; display: flex; gap: 6px; align-items: baseline; padding: 4px 10px; text-align: left; background: none; border: 0; }
+.p-row { box-sizing: border-box; max-width: 100%; display: flex; gap: 6px; align-items: baseline; padding: 4px 10px; text-align: left; background: none; border: 0; flex-wrap: wrap; }
 .p-row:hover, .p-row:focus-visible { background: var(--hover); }
 .p-name { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; }
 .p-set { color: var(--dim); font-size: 11px; }
@@ -118,7 +118,6 @@ body.picking > :not(#head):not(#grant):not(#picker) { display: none; }
 .p-confirm .p-msg { flex-basis: 100%; padding: 10px 0; }
 
 #correct { padding: 4px 10px; font-size: 12px; }
-.p-row { flex-wrap: wrap; }
 .p-act { font: inherit; max-width: 100%; }
 /* Puzzle/General rows: name (+ "set") on line one, the row's buttons together on line two. */
 .p-list > li + li > .p-item { border-top: 1px solid var(--line); }

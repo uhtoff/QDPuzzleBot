@@ -96,7 +96,7 @@ export function correctionRequest(snap, windowId) {
 // "Show its chat here" needs the site's grant; "Make this its page" is always available. A right-clicked
 // link only links: an override would land on the tab's own page (req.url), not on the link.
 // On an exactly-matched page an override would do nothing (the stored link wins), so only linking remains,
-// unless the link is several hunts' and only the window's current hunt picked one (`narrowed`): an override
+// unless the link is several hunts' and only the current hunt picked one (`narrowed`): an override
 // stands there (resolvePage), so it is offered as on an ambiguous page.
 export function pickerActions(req) {
   const exact = req?.matched?.kind === "exact" && req.matched.narrowed !== true;

@@ -104,7 +104,7 @@ export function huntOfSheet(table, spreadsheetId) {
   return null;
 }
 
-// Is a chat of `otherHunt` kept off the page at `url` by the window's current hunt `hunt`? On the
+// Is a chat of `otherHunt` kept off the page at `url` by the current hunt `hunt`? On the
 // current hunt's own site only that hunt's chat shows: not a page remembered for another hunt's puzzle,
 // nor "Show its chat here" naming one. Nothing is forgotten; it shows again once its hunt is current.
 // An unknown hunt (`otherHunt` null), no current hunt, or a site the current hunt does not list hides nothing.
@@ -133,7 +133,7 @@ export function targetForLookup(table, target) {
 // What a page on a granted hunt site shows, in precedence order:
 //   1. the page is exactly a puzzle's stored link (`match.kind` "exact"): that puzzle, even over an
 //      override, since the URL IS that puzzle's link. Not when several hunts hold the link and only the
-//      window's current hunt picked one (`match.narrowed`): the URL is no one puzzle's link, and an
+//      current hunt picked one (`match.narrowed`): the URL is no one puzzle's link, and an
 //      override the solver set there (finding 20: General, offered on the ambiguous page) stands;
 //   2. the tab's override for this page (a puzzle, or `general: true` for the hunt's general chat);
 //   3. the page's key match (a group's shows its target puzzle);
@@ -159,7 +159,7 @@ const NONE = { kind: "none", huntUid: null, puzzle: null, group: null, key: null
 
 
 // What `url` is in the key table: "exact" (normalisePageUrl-equal to a puzzle's stored link), else
-// "puzzle" or "group" by key, "ambiguous" when several hits remain, else "none". `hunt` (the window's
+// "puzzle" or "group" by key, "ambiguous" when several hits remain, else "none". `hunt` (the
 // current hunt, or the hunt Close solved was pressed for) comes first: when it lists the page's site,
 // only its hits count, so its key match beats another hunt's exact link, and a page it does not know
 // shows nothing sooner than another team's chat. A hunt on some other site leaves the page to the
@@ -279,7 +279,7 @@ export function pressContext(table, url, origins, dismissed, linkUrl = null, hun
   const granted = grantedHuntSite(table, page, origins) !== null;
   return {
     granted,
-    // `hunt`: the window's current hunt, as refreshTab passes it, so the picker sees the panel's match.
+    // `hunt`: the current hunt, as refreshTab passes it, so the picker sees the panel's match.
     matched: granted ? matchedForLog(matchPage(table, page, { hunt })) : null,
     grantSite: grantOfferFor(table, url, origins, dismissed),
   };
