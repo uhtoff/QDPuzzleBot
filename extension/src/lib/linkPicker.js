@@ -1,5 +1,7 @@
 // Pure helpers for the "This is the page for…" picker.
 
+import { normalisePageUrl } from "./pageKeys.js";
+
 // The page address goes in a POST body, not the query string, to keep it out of access logs.
 export function pageMatchRequest({ url, title, huntUid, hintUid }) {
   const body = { url: url ?? "" };
@@ -123,25 +125,31 @@ export function feedbackBody({ req, huntUid, puzzleId, action }) {
   };
 }
 
-// The other puzzle in the list whose stored link is exactly this address (whitespace-stripped, as the
-// server compares), guessed or hand-set: linking here too would leave the page matching both.
-export function linkMoveFrom(puzzles, chosen, url) {
-  const page = String(url ?? "").trim();
-  if (!page) return null;
-  return (puzzles ?? []).find((p) => p.id !== chosen.id && String(p.url ?? "").trim() === page) ?? null;
+// The other puzzles in the list whose stored link, guessed or hand-set, is exactly this address as the
+// key table matches it (normalisePageUrl, as the server checks): linking here too would leave the page
+// matching several puzzles.
+export function linkHolders(puzzles, chosen, url) {
+  const page = normalisePageUrl(url);
+  if (!page) return [];
+  return (puzzles ?? []).filter((p) => p.id !== chosen.id && normalisePageUrl(p.url) === page);
 }
 
+const names = (list) => (list.length < 2 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
+
 // The one confirm before "Make this its page", or null to link straight away. A move (the address is
-// another puzzle's link) also says when the chosen puzzle's own hand-set link goes, in the same row.
+// other puzzles' link) also says when the chosen puzzle's own hand-set link goes, in the same row.
 export function linkConfirm(chosen, puzzles, url) {
-  const from = linkMoveFrom(puzzles, chosen, url);
+  const from = linkHolders(puzzles, chosen, url);
   const replaces = needsConfirmFor(chosen, url);
-  if (from) {
+  if (from.length) {
+    const who = names(from.map((p) => p.name));
+    const head = from.length === 1 ? `This address is ${who}'s link.` : `This address is the link of ${who}.`;
+    const cleared = from.length === 1 ? `${who}'s link will be cleared` : "Their links will be cleared";
     const also = replaces ? `, and ${chosen.name}'s link to ${chosen.url} will be replaced` : "";
     return {
-      text: `This address is ${from.name}'s link. Move it to ${chosen.name}? ${from.name}'s link will be cleared${also}.`,
+      text: `${head} Move it to ${chosen.name}? ${cleared}${also}.`,
       button: "Move",
-      move: { clearPuzzleId: from.id },
+      move: { clearPuzzleIds: from.map((p) => p.id) },
     };
   }
   if (replaces) return { text: `Puzzle ${chosen.name} already links to ${chosen.url}. Replace it?`, button: "Replace", move: null };

@@ -676,7 +676,7 @@ function askConflict(p, currentUrl, move = null) {
   pickerBox.append(row);
 }
 
-// *move* ({ clearPuzzleId }) is a confirmed move: the server also clears that puzzle's link, or refuses.
+// *move* ({ clearPuzzleIds }) is a confirmed move: the server also clears those puzzles' links, or refuses.
 async function doLink(p, expectedUrl = p.url ?? "", move = null) {
   const req = linkReq;
   if (busy || !req) return;
@@ -694,7 +694,7 @@ async function doLink(p, expectedUrl = p.url ?? "", move = null) {
   const seq = pickerSeq;
   pickerBox.querySelectorAll(".p-row, .p-act").forEach((b) => (b.disabled = true));
   const body = { url, expected_url: expectedUrl };
-  if (move) Object.assign(body, { clear_puzzle_id: move.clearPuzzleId, confirm_move: true });
+  if (move) Object.assign(body, { clear_puzzle_ids: move.clearPuzzleIds, confirm_move: true });
   const res = await apiSend("/api/puzzles/" + encodeURIComponent(p.id) + "/link", "POST", body, origin);
   const current = seq === pickerSeq; // false once the view moved on
   if (current) busy = false;

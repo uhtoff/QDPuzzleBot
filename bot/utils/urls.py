@@ -70,6 +70,29 @@ def comparable_url(url: str | None) -> str:
     return host + parts.path.rstrip("/")
 
 
+def page_url_key(url: str | None) -> str:
+    """Python twin of the extension's normalisePageUrl (pageKeys.js), for checking
+    that a page is exactly a puzzle's stored link the way the extension sees it:
+    lowercase scheme and host, default port dropped, trailing ``/`` off the path,
+    query kept, fragment dropped. "" for a blank or non-http(s) address."""
+    s = (url or "").strip()
+    try:
+        parts = urlsplit(s)
+        port = parts.port
+    except ValueError:
+        return ""
+    scheme = parts.scheme   # urlsplit lowercases it
+    host = parts.hostname or ""
+    if scheme not in ("http", "https") or not host:
+        return ""
+    if ":" in host:
+        host = f"[{host}]"
+    if port is not None and port != {"http": 80, "https": 443}[scheme]:
+        host = f"{host}:{port}"
+    query = f"?{parts.query}" if parts.query else ""
+    return f"{scheme}://{host}{parts.path.rstrip('/')}{query}"
+
+
 def url_is_guess(stored_url: str | None, hunt_url: str | None,
                  puzzle_prefix: str | None, url_sep: str, name: str) -> bool:
     """True when *stored_url* is blank or just the auto-guessed URL (not hand-set)."""

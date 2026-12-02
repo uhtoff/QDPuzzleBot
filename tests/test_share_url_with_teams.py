@@ -464,8 +464,10 @@ async def test_link_already_set_repushes_sheet_only():
 
 # --- move: "Make this its page" on an address another puzzle holds ------------
 
-async def _post_move(stored, other_url, body, other_hunt=10, other_id=8, audit_mock=None):
-    """POST the link route for puzzle 7 with puzzle *other_id* holding *other_url*."""
+async def _post_move(stored, other_url, body, other_hunt=10, other_id=8, audit_mock=None,
+                     extra=None):
+    """POST the link route for puzzle 7 with puzzle *other_id* holding *other_url*;
+    *extra* maps more puzzle ids to (url, hunt_id)."""
     cog = MagicMock()
     cog.service.set_puzzle_url = AsyncMock(return_value=True)
     cog.service.share_url_with_teams = AsyncMock(return_value=[])
@@ -478,7 +480,11 @@ async def _post_move(stored, other_url, body, other_hunt=10, other_id=8, audit_m
     other = make_puzzle(id=other_id, name="Flight Risk", hunt_id=other_hunt)
     other.url = other_url
     pdb = MagicMock()
-    pdb.get_by_attr.side_effect = lambda **kw: {7: chosen, other_id: other}.get(kw["id"])
+    rows = {7: chosen, other_id: other}
+    for pid, (purl, phunt) in (extra or {}).items():
+        rows[pid] = make_puzzle(id=pid, name=f"P{pid}", hunt_id=phunt)
+        rows[pid].url = purl
+    pdb.get_by_attr.side_effect = lambda **kw: rows.get(kw["id"])
     locked = []
 
     @asynccontextmanager
@@ -509,7 +515,7 @@ async def _post_move(stored, other_url, body, other_hunt=10, other_id=8, audit_m
 
 
 def _move_body(**kw):
-    return {"url": REAL, "expected_url": OLD, "clear_puzzle_id": 8, "confirm_move": True, **kw}
+    return {"url": REAL, "expected_url": OLD, "clear_puzzle_ids": [8], "confirm_move": True, **kw}
 
 
 def _set_calls(cog):
@@ -562,20 +568,21 @@ async def test_move_other_in_another_hunt_is_409():
 async def test_move_other_link_changed_is_409_with_its_current_url():
     resp, data, cog, *_ = await _post_move(OLD, "https://else.example/x", _move_body())
     assert resp.status_code == 409
-    assert data == {"error": "move_changed", "current_url": "https://else.example/x"}
+    assert data == {"error": "move_changed", "puzzle_id": 8,
+                    "current_url": "https://else.example/x"}
     cog.service.set_puzzle_url.assert_not_awaited()
     cog.web_refresh_info.assert_not_awaited()
 
 
 async def test_move_other_missing_is_409():
-    resp, data, cog, *_ = await _post_move(OLD, REAL, _move_body(clear_puzzle_id=9))
+    resp, data, cog, *_ = await _post_move(OLD, REAL, _move_body(clear_puzzle_ids=[9]))
     assert resp.status_code == 409 and data["error"] == "move_changed"
     cog.service.set_puzzle_url.assert_not_awaited()
 
 
 async def test_move_onto_itself_is_409():
     # The chosen puzzle holds the page already: "moving" from itself would blank it.
-    resp, data, cog, *_ = await _post_move(REAL, REAL, _move_body(clear_puzzle_id=7))
+    resp, data, cog, *_ = await _post_move(REAL, REAL, _move_body(clear_puzzle_ids=[7]))
     assert resp.status_code == 409 and data["error"] == "move_changed"
     cog.service.set_puzzle_url.assert_not_awaited()
 
@@ -587,8 +594,8 @@ async def test_move_blank_url_is_409():
 
 
 async def test_move_bad_clear_id_is_400():
-    for bad in ("8", True, 8.0):
-        resp, data, cog, *_ = await _post_move(OLD, REAL, _move_body(clear_puzzle_id=bad))
+    for bad in (8, "8", [], ["8"], [True], [8.0]):
+        resp, data, cog, *_ = await _post_move(OLD, REAL, _move_body(clear_puzzle_ids=bad))
         assert resp.status_code == 400 and data == {"error": "bad_request"}, bad
         cog.service.set_puzzle_url.assert_not_awaited()
 
@@ -609,3 +616,49 @@ async def test_move_when_chosen_already_holds_it_still_clears_other():
                                    detail="moved to puzzle 7")
     cog.service.share_url_with_teams.assert_not_awaited()
 
+
+async def test_move_matches_like_the_extension_trailing_slash_and_fragment():
+    resp, data, cog, *_ = await _post_move(OLD, REAL + "/", _move_body(url=REAL + "#frag"))
+    assert resp.status_code == 200 and data == {"ok": True}
+    assert _set_calls(cog) == [(7, REAL + "#frag"), (8, "")]
+
+
+async def test_move_different_query_is_409():
+    resp, data, cog, *_ = await _post_move(OLD, REAL + "?part=2", _move_body(url=REAL + "?part=1"))
+    assert resp.status_code == 409 and data["error"] == "move_changed"
+    cog.service.set_puzzle_url.assert_not_awaited()
+
+
+async def test_move_clears_every_other_holder():
+    audit = AsyncMock()
+    resp, _data, cog, _c, _o, locked = await _post_move(
+        OLD, REAL, _move_body(clear_puzzle_ids=[8, 9]), extra={9: (REAL + "/", 10)},
+        audit_mock=audit)
+    assert resp.status_code == 200
+    assert _set_calls(cog) == [(7, REAL), (8, ""), (9, "")]
+    assert locked == [[7, 8, 9]]
+    audit.assert_any_await("link_cleared", puzzle_id=9, hunt_uid="U1",
+                           detail="moved to puzzle 7")
+    assert sorted(c.args[2].id for c in cog.web_refresh_info.await_args_list) == [7, 8, 9]
+
+
+async def test_move_one_bad_holder_refuses_the_whole_move():
+    resp, data, cog, *_ = await _post_move(
+        OLD, REAL, _move_body(clear_puzzle_ids=[8, 9]), extra={9: (REAL, 11)})
+    assert resp.status_code == 409 and data["error"] == "move_changed"
+    cog.service.set_puzzle_url.assert_not_awaited()
+    cog.web_refresh_info.assert_not_awaited()
+
+
+def test_page_url_key_matches_normalise_page_url():
+    from bot.utils.urls import page_url_key
+    k = page_url_key
+    assert k("https://X.org/a/b/#frag") == "https://x.org/a/b"
+    assert k("HTTPS://x.org:443/a?q=1#f") == "https://x.org/a?q=1"
+    assert k("http://x.org:8080/") == "http://x.org:8080"
+    assert k("https://x.org") == k("https://x.org/") == "https://x.org"
+    assert k("https://x.org/a?") == "https://x.org/a"
+    assert k("https://x.org/a?b=1") != k("https://x.org/a?b=2")
+    assert k("  https://x.org/a//  ") == "https://x.org/a"
+    assert k("") == "" and k("not a url") == "" and k(None) == ""
+    assert k("ftp://x.org/a") == ""   # only http(s) pages are linked
