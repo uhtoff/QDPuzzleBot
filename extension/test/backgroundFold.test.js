@@ -733,6 +733,20 @@ describe("background: chat on a granted hunt site", () => {
     expect(lastPuzzle(sent).puzzle.id).toBe(1);
   });
 
+  it("two puzzles sharing one sheet link (no tab of their own yet): navigating from A's page to B's shows B", async () => {
+    const shared = structuredClone(TABLE);
+    shared.hunts[0].puzzles[1].sheet_url = shared.hunts[0].puzzles[0].sheet_url;
+    const { tabId, sent } = await openOn(PBK("RMPLV"), { table: shared });
+    expect(lastPuzzle(sent).puzzle.id).toBe(1);
+    fake.navigate(tabId, PBK("QWERT"));
+    await settle();
+    expect(lastPuzzle(sent).puzzle.id).toBe(2);
+    expect(lastPuzzle(sent).pageMatch.source).toBe("key");
+    fake.navigate(tabId, PBK("RMPLV"));
+    await settle();
+    expect(lastPuzzle(sent).puzzle.id).toBe(1);
+  });
+
   it("a puzzle with no sheet is shown by its id", async () => {
     const noSheet = structuredClone(TABLE);
     noSheet.hunts[0].puzzles[1].sheet_url = null;
@@ -743,8 +757,8 @@ describe("background: chat on a granted hunt site", () => {
   });
 
   it("overrides are dropped when the tab closes", async () => {
-    const { tabId, sent } = await openOn(PB("RMPLV"));
-    showHere(sent, { tabId, url: PB("RMPLV"), target: { huntUid: "h1", puzzleId: 3, sheetUrl: sheet("P3SS", 0) } });
+    const { tabId, sent } = await openOn(PBK("RMPLV"));
+    showHere(sent, { tabId, url: PBK("RMPLV"), target: { huntUid: "h1", puzzleId: 3, sheetUrl: sheet("P3SS", 0) } });
     await settle();
     expect(fake.chrome.storage.session.data.pageOverrideEntries.map(([id]) => id)).toContain(tabId);
     await fake.chrome.tabs.remove(tabId);
@@ -1278,16 +1292,19 @@ describe("background: Close solved on granted sites", () => {
     expect(fake.tabs.has(tab)).toBe(false);
   });
 
-  it("a page whose key names a solved puzzle stays open when Show its chat here names an unsolved one", async () => {
+  // An override on a puzzle's exact stored link is dropped (the exact link wins, D1), so the rule is
+  // checked on a remembered page still on the URL it was opened with, which would otherwise close.
+  it("a solved puzzle's remembered page stays open when Show its chat here names an unsolved one", async () => {
     fake.permit(SITES);
     keyTableBody = solvedTable(1);
+    solvedIds.add(1);
     fake.existing("https://example.com/");
     await start();
-    const tab = await open(PB("RMPLV"));
-    await settle();
+    const opened = "https://puzzleboat.com/p1/start";
+    const tab = await openPageFor("P1SS", opened);
     const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage() {} };
     fake.chrome.runtime.onConnect.fire(port);
-    port.onMessage.fire({ type: "showHere", windowId: 1, tabId: tab, url: PB("RMPLV"), target: { huntUid: "h1", puzzleId: 2, sheetUrl: sheet("P2SS", 0) } });
+    port.onMessage.fire({ type: "showHere", windowId: 1, tabId: tab, url: opened, target: { huntUid: "h1", puzzleId: 2, sheetUrl: sheet("P2SS", 0) } });
     await settle();
     await closeSolvedClick();
     expect(fake.tabs.has(tab)).toBe(true);
@@ -1432,6 +1449,35 @@ describe("background: which chat a page shows (exact link, remembered page, shar
     expect(shown(sent)).toEqual({ id: 15, source: "exact", offerPicker: false });
   });
 
+  it("an override left on a page that is now a puzzle's exact link is dropped, so Close solved closes it", async () => {
+    const MT = T2.hunts[0].puzzles[2]; // Missing Twins
+    const FR = T2.hunts[0].puzzles[1]; // Flight Risk
+    const { sent, fire } = await setup();
+    const t = fake.clickLink(MT.url);
+    await settle();
+    await fire({ type: "showHere", tabId: t, url: MT.url, target: { huntUid: "h1", puzzleId: FR.id, sheetUrl: FR.sheet_url } });
+    await visit(t, MT.url + "#p2");
+    expect(shown(sent)).toEqual({ id: 13, source: "exact", offerPicker: false });
+    expect((fake.chrome.storage.session.data.pageOverrideEntries ?? []).filter(([id]) => id === t)).toEqual([]);
+    keyTableBody = { hunts: [{ ...T2.hunts[0], puzzles: T2.hunts[0].puzzles.map((p) => ({ ...p, solved: p.id === 13 })) }] };
+    fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } });
+    await settle();
+    expect(fake.tabs.has(t)).toBe(false);
+  });
+
+  it("with two hunts on the site, a press on a page the panel shows as exact carries that exact match", async () => {
+    fake.chrome.contextMenus = { onClicked: event(), create: () => {}, remove: (_id, cb) => cb?.() };
+    const { sent, fire } = await setup({ table: { hunts: [T2.hunts[0], oldHunt()] } });
+    const t = await linkedOnBadLeads(fire);
+    await visit(t, CH_PDF);
+    expect(shown(sent)).toEqual({ id: 15, source: "exact", offerPicker: false });
+    fake.chrome.contextMenus.onClicked.fire({ menuItemId: "link-page" }, await fake.chrome.tabs.get(t));
+    await settle();
+    const link = sent.filter((m) => m.type === "link").at(-1);
+    expect(link.granted).toBe(true);
+    expect(link.matched).toEqual({ kind: "exact", puzzle_id: 15 });
+  });
+
   it("the remembered puzzle shows only on the page the tab was linked on", async () => {
     const { sent, fire } = await setup();
     const about = `${PM}/about.html`; // keys nothing, and is no puzzle's stored link
@@ -1530,6 +1576,35 @@ describe("background: decision log (R-F)", () => {
     expect(kept).toEqual([{ kind: "page", tabId: page, url: "https://puzzleboat.com/rmplv/rules.html", verdict: "keep", reason: "not on its opened URL or stored link" }]);
     expect(lines("close.table")).toEqual([{ fresh: true, hunts: 1 }]);
     expect(lines("match").some((d) => d.url === "https://puzzleboat.com/rmplv/rules.html" && d.source === "key" && d.kind === "puzzle" && d.huntUid === "h1" && d.puzzleId === 1)).toBe(true);
+  });
+
+  it("logs what Close solved really closed, and no address carries its query or fragment", async () => {
+    fake.chrome.storage.local.data.debugDecisions = true;
+    fake.permit(SITES);
+    keyTableBody = TABLE;
+    fake.existing("https://example.com/");
+    await start();
+    const PB1 = "https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV";
+    const tab = (await fake.chrome.tabs.create({ url: PB1 + "#top", active: false })).id;
+    const kept = (await fake.chrome.tabs.create({ url: "https://puzzleboat.com/rmplv/rules.html?sid=s3cret", active: false })).id;
+    // A second page on the stored link whose removal the browser refuses: judged "close", not closed.
+    const stuck = (await fake.chrome.tabs.create({ url: PB1, active: false })).id;
+    await settle();
+    const remove = fake.chrome.tabs.remove;
+    fake.chrome.tabs.remove = async (id) => (id === stuck ? Promise.reject(new Error("tab is being dragged")) : remove(id));
+    keyTableBody = solvedTable(1);
+    fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, DASHBOARD);
+    await settle();
+    expect(fake.tabs.has(tab)).toBe(false);
+    expect(fake.tabs.has(kept)).toBe(true);
+    expect(fake.tabs.has(stuck)).toBe(true);
+    expect(lines("close.item").find((d) => d.tabId === stuck)?.verdict).toBe("close");
+    expect(lines("close.closed")).toEqual([{ tabIds: [tab] }]);
+    expect(lines("close.item").filter((d) => d.tabId === tab)).toEqual([{ kind: "keyed", tabId: tab, url: "https://puzzleboat.com/index.php", query: true, verdict: "close", reason: expect.any(String) }]);
+    expect(lines("match").some((d) => d.url === "https://puzzleboat.com/rmplv/rules.html" && d.query === true)).toBe(true);
+    for (const [, , data] of pcLines()) {
+      if (typeof data?.url === "string") expect(data.url).not.toMatch(/[?#]/);
+    }
   });
 
   it("follows the flag as it changes (storage.onChanged)", async () => {

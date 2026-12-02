@@ -89,6 +89,22 @@ export function huntOfSheet(table, spreadsheetId) {
   return null;
 }
 
+// The target as it should be looked up: a sheet link that several puzzles in the table share (no
+// tab of their own yet, or a mini and its minimeta) names no one puzzle, so the by-sheet lookup could
+// answer with another's chat, and a cached entry for that sheet could pass for this puzzle's. Such a
+// target drops its sheet and is looked up (and its cached entry checked) by the puzzle's id.
+export function targetForLookup(table, target) {
+  if (!target || target.general || !target.sheetUrl || typeof target.puzzleId !== "number") return target;
+  const mine = parseSheetUrl(target.sheetUrl);
+  if (!mine) return target;
+  const same = (u) => {
+    const p = u ? parseSheetUrl(u) : null;
+    return !!p && p.spreadsheetId === mine.spreadsheetId && p.gid === mine.gid;
+  };
+  const holders = (table?.hunts || []).flatMap((h) => h.puzzles || []).filter((p) => same(p.sheet_url));
+  return holders.length > 1 ? { ...target, sheetUrl: null } : target;
+}
+
 // What a page on a granted hunt site shows, in precedence order:
 //   1. the page is exactly a puzzle's stored link (`match.kind` "exact"): that puzzle, even over an
 //      override, since the URL IS that puzzle's link;
@@ -231,12 +247,13 @@ export function grantOfferFor(table, url, origins, dismissed) {
 // match there (for the correction log), and the grant to offer when it is not.
 // A right-clicked link (`linkUrl`) is the page being linked and logged, so the match is the
 // link's; the grant offer stays the tab's (its site is the one the panel is showing).
-export function pressContext(table, url, origins, dismissed, linkUrl = null) {
+export function pressContext(table, url, origins, dismissed, linkUrl = null, preferHunts = []) {
   const page = linkUrl ?? url;
   const granted = grantedHuntSite(table, page, origins) !== null;
   return {
     granted,
-    matched: granted ? matchedForLog(matchPage(table, page)) : null,
+    // `preferHunts`: the tab's, as refreshTab passes them, so the picker sees the panel's match.
+    matched: granted ? matchedForLog(matchPage(table, page, { preferHunts })) : null,
     grantSite: grantOfferFor(table, url, origins, dismissed),
   };
 }

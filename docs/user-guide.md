@@ -932,8 +932,10 @@ it, so if you correct a link you shared, the other teams keep the earlier one un
 In the extension's Options, **Hunt sites** lists the sites your active hunts use. Allow a site
 and the panel follows the puzzle page you are on.
 
-- Once a hunt has three or more puzzles whose links were set by hand, other pages on the same
-  site match their puzzles automatically.
+- A page exactly at a puzzle's link always shows that puzzle. Once three or more puzzles in the
+  hunt have links set by hand, other pages that share a puzzle's distinctive words or id with
+  its own link (for example its PDF and its HTML page) match too. A puzzle whose link is only
+  guessed matches only at exactly that address.
 - A site such as Puzzle Boat, whose addresses don't name the puzzle, needs each puzzle's page
   or PDF linked once with **This is the page for…**. After that, other teams get the link too.
 - If the panel shows the wrong puzzle, press **Not this puzzle?** and pick the right one. On a

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, huntOfSheet, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
+import { urlTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, huntOfSheet, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
 
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
 
@@ -435,5 +435,47 @@ describe("judgeTab", () => {
   });
   it("an override wins over the key", () => {
     expect(judgeTab(t("https://puzzleboat.com/index.php?id=RMPLV"), { table, origins: SITE, override: { huntUid: "h1", puzzleId: 2 } })).toEqual({ puzzleId: 2, override: true });
+  });
+});
+
+describe("pressContext follows the panel's hunt preference", () => {
+  // Two hunts on one site with the same stored link: alone it is ambiguous; with the tab's hunt
+  // preferred (as refreshTab resolves it), it is that hunt's exact puzzle.
+  const link = "https://pm.ex/puzzles/cherchez.pdf";
+  const two = { hunts: [
+    { uid: "h0", name: "Old", sites: ["pm.ex"], groups: [], puzzles: [{ id: 115, name: "C", keys: [], url: link }] },
+    { uid: "h1", name: "New", sites: ["pm.ex"], groups: [], puzzles: [{ id: 15, name: "C", keys: [], url: link }] },
+  ] };
+  const SITE = ["https://*.pm.ex/*"];
+  it("is ambiguous with no preference, and the preferred hunt's exact puzzle with one", () => {
+    expect(pressContext(two, link, SITE, new Set()).matched).toEqual({ kind: "ambiguous" });
+    expect(pressContext(two, link, SITE, new Set(), null, ["h1"]).matched).toEqual({ kind: "exact", puzzle_id: 15 });
+    expect(pressContext(two, link, SITE, new Set(), null, ["h0"]).matched).toEqual({ kind: "exact", puzzle_id: 115 });
+  });
+});
+
+describe("targetForLookup", () => {
+  const sheetA = "https://docs.google.com/spreadsheets/d/HSS/edit";
+  const t = { hunts: [{ uid: "h1", sites: [], groups: [], puzzles: [
+    { id: 1, keys: [], sheet_url: sheetA },
+    { id: 2, keys: [], sheet_url: sheetA },
+    { id: 3, keys: [], sheet_url: "https://docs.google.com/spreadsheets/d/HSS/edit#gid=33" },
+    { id: 4, keys: [], sheet_url: null },
+  ] }] };
+  it("a sheet link two puzzles share is looked up by the puzzle's id", () => {
+    expect(targetForLookup(t, { huntUid: "h1", puzzleId: 2, sheetUrl: sheetA })).toEqual({ huntUid: "h1", puzzleId: 2, sheetUrl: null });
+    expect(targetForLookup(t, { huntUid: "h1", puzzleId: 1, sheetUrl: sheetA + "?usp=x" })).toEqual({ huntUid: "h1", puzzleId: 1, sheetUrl: null });
+  });
+  it("a sheet link only one puzzle has keeps its sheet; general and sheetless targets are unchanged", () => {
+    const own = { huntUid: "h1", puzzleId: 3, sheetUrl: "https://docs.google.com/spreadsheets/d/HSS/edit#gid=33" };
+    expect(targetForLookup(t, own)).toBe(own);
+    const general = { huntUid: "h1", general: true };
+    expect(targetForLookup(t, general)).toBe(general);
+    const none = { huntUid: "h1", puzzleId: 4, sheetUrl: null };
+    expect(targetForLookup(t, none)).toBe(none);
+    expect(targetForLookup(t, null)).toBeNull();
+    // A link no puzzle in the table has (an override from an older table) keeps its sheet.
+    const stray = { huntUid: "h1", puzzleId: 9, sheetUrl: "https://docs.google.com/spreadsheets/d/ZZ/edit#gid=1" };
+    expect(targetForLookup(t, stray)).toBe(stray);
   });
 });

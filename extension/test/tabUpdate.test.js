@@ -208,3 +208,43 @@ describe("createTabUpdateHandler (the new tab's candidacy)", () => {
     expect(h.queued.reuse).toEqual([]);
   });
 });
+
+describe("createTabUpdateHandler decision log: fold.forfeit only for a tab that could fold", () => {
+  const withLog = () => {
+    const lines = [];
+    const arrivals = createArrivals();
+    let t = 1000;
+    const handler = createTabUpdateHandler({
+      arrivals,
+      ready: Promise.resolve(),
+      registry: { get: () => undefined },
+      refreshTab: async () => {},
+      queueBoardReuse: () => {},
+      queueReuse: () => {},
+      now: () => t,
+      log: (kind, data) => lines.push([kind, data]),
+    });
+    return { lines, arrivals, handler };
+  };
+  it("a long-open tab finishing an unreadable page logs nothing", async () => {
+    const h = withLog();
+    await h.handler(9, { status: "complete" }, { id: 9 });
+    expect(h.lines).toEqual([]);
+  });
+  it("a fresh arrival finishing an unreadable page logs one forfeit", async () => {
+    const h = withLog();
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { status: "complete" }, { id: 2 });
+    expect(h.lines).toEqual([["fold.forfeit", { tabId: 2, reason: "an unreadable page finished loading" }]]);
+    await h.handler(2, { status: "complete" }, { id: 2 }); // already forfeited: quiet
+    expect(h.lines).toHaveLength(1);
+  });
+  it("a candidate finishing an unreadable page logs its forfeit", async () => {
+    const h = withLog();
+    h.arrivals.created(2, 1000);
+    await h.handler(2, { url: SHEET, status: "loading" }, { id: 2, url: SHEET });
+    h.lines.length = 0;
+    await h.handler(2, { status: "complete" }, { id: 2 });
+    expect(h.lines).toEqual([["fold.forfeit", { tabId: 2, reason: "an unreadable page finished loading" }]]);
+  });
+});

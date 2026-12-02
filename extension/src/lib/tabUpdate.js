@@ -49,7 +49,8 @@ export function createTabUpdateHandler({
     // Before any await, so the first page is claimed in event order. The claim covers
     // every first page, board or sheet.
     if (info.status === "complete" && !(info.url || tab?.url)) {
-      log("fold.forfeit", { tabId, reason: "an unreadable page finished loading" });
+      // Logged only for a tab that could have folded (a candidate, or a new tab's unclaimed first page).
+      if (candidates.has(tabId) || arrivals.has(tabId)) log("fold.forfeit", { tabId, reason: "an unreadable page finished loading" });
       arrivals.forfeit(tabId);
       candidates.delete(tabId);
     }

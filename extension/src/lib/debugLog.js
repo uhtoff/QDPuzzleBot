@@ -14,3 +14,17 @@ export function createDebugLog(out = console) {
   };
   return log;
 }
+
+// An address as the log may carry it: origin and path only, never the query or the fragment (they
+// can hold tokens or session ids), with `query: true` when there was a query string. Spread it into
+// the line's data: `{ ...logUrl(tab.url), ... }`. No address, or none parsable, is `{ url: null }`.
+export function logUrl(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return { url: null };
+  }
+  const base = u.origin === "null" ? u.protocol + u.pathname : u.origin + u.pathname;
+  return u.search ? { url: base, query: true } : { url: base };
+}

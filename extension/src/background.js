@@ -7,7 +7,7 @@ import { backoffDelay, reconnectVia, resolveAttempt } from "./lib/backoff.js";
 import { invalidateOnNavigate, blankTab, pageEntryValid } from "./lib/tabRefresh.js";
 import { createLookupGen } from "./lib/lookupGen.js";
 import { shouldApplyLookup, canClose, closeVerdict, planWindowClose } from "./lib/closeSolved.js";
-import { DEBUG_FLAG, createDebugLog } from "./lib/debugLog.js";
+import { DEBUG_FLAG, createDebugLog, logUrl } from "./lib/debugLog.js";
 import { createPageTabs, pageTabsFor } from "./lib/pageTabs.js";
 import { chatNotificationId, notificationId, notifyKind, notifyPrefs, parseNotificationId, solvedChannel } from "./lib/notify.js";
 import { createNameCache, resolveName } from "./lib/channelNames.js";
@@ -24,7 +24,7 @@ import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/board
 import { createPanelHost } from "./lib/panelHost.js";
 import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet, linkRequestFits } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
-import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, huntOfSheet, huntSiteListed, isSiteGranted, judgeTab, matchPage, matchedForLog, normalisePageUrl, pressContext, resolvePage, siteOrigin } from "./lib/pageKeys.js";
+import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, huntOfSheet, huntSiteListed, isSiteGranted, judgeTab, matchPage, matchedForLog, normalisePageUrl, pressContext, resolvePage, siteOrigin, targetForLookup } from "./lib/pageKeys.js";
 import { createPageOverrides } from "./lib/pageOverrides.js";
 
 const PANEL_PATH = "src/panel.html";
@@ -801,6 +801,14 @@ async function snapshot(tabId, tab) {
   };
 }
 
+// R-C: when a page's hits span several hunts, prefer the tab's remembered puzzle's hunt, then its
+// current entry's. A navigation blanks the entry while its lookup is out, and a second onUpdated for the
+// same page can refresh meanwhile, so the hunt this tab's page last resolved to stands in for it.
+// A press (handleLinkPress) passes the same, so the picker sees the match the panel shows.
+function preferHuntsFor(tabId) {
+  return [huntOfSheet(keyTable, pageTabs.get(tabId)?.spreadsheetId), registry.get(tabId)?.hunt_uid, pageMatches.get(tabId)?.huntUid].filter(Boolean);
+}
+
 // Refresh a tab's state; deliver the snapshot to panels of that tab's window
 // when it is the active tab. `only` restricts delivery to one port.
 async function refreshTab(tab, only) {
@@ -837,12 +845,15 @@ async function refreshTab(tab, only) {
   let how = { source: sheet ? "sheet" : pageSheet ? "page" : "none", kind: null };
   if (huntSite) {
     const remembered = pageTabs.get(tabId);
-    // R-C: when hits span several hunts, prefer the tab's remembered puzzle's hunt, then its current
-    // entry's. A navigation blanks the entry while its lookup is out, and a second onUpdated for the
-    // same page can refresh meanwhile, so the hunt this tab's page last resolved to stands in for it.
-    const preferHunts = [huntOfSheet(keyTable, remembered?.spreadsheetId), registry.get(tabId)?.hunt_uid, pageMatches.get(tabId)?.huntUid].filter(Boolean);
-    const match = matchPage(keyTable, url, { preferHunts });
-    const { source, target, offerPicker } = resolvePage({ override: overrides.get(tabId, url), match, remembered, url });
+    // R-C: the tab's own hunts are preferred when hits span several (preferHuntsFor).
+    const match = matchPage(keyTable, url, { preferHunts: preferHuntsFor(tabId) });
+    const override = overrides.get(tabId, url);
+    const { source, target: shown, offerPicker } = resolvePage({ override, match, remembered, url });
+    // On a puzzle's exact link an override is dead (the picker offers none there), and left in place it
+    // would make Close solved (judgeTab) disagree with the panel: drop it.
+    if (source === "exact" && override && overrides.delete(tabId, url)) persist();
+    // A sheet link several puzzles share is looked up, and its cached entry checked, by the puzzle's id.
+    const target = targetForLookup(keyTable, shown);
     // Another puzzle (or none): blank the panels before the lookup awaits, as a sheet navigation does,
     // so the composer cannot post to the old page's channel meanwhile.
     if (registry.get(tabId) && !pageEntryValid(registry.get(tabId), { target, source, remembered })) {
@@ -870,7 +881,7 @@ async function refreshTab(tab, only) {
     return; // superseded: the newer refresh delivers
   }
   const entry = registry.get(tabId);
-  debugLog("match", { url, source: how.source, kind: how.kind, huntUid: entry?.hunt_uid ?? null, puzzleId: entry?.id ?? null });
+  debugLog("match", { ...logUrl(url), source: how.source, kind: how.kind, huntUid: entry?.hunt_uid ?? null, puzzleId: entry?.id ?? null });
   const token = lookupGen.current(tabId);
   const snap = await snapshot(tabId, tab);
   // The captured `tab.active` may be stale after the awaits: ask the browser now.
@@ -1346,7 +1357,7 @@ async function handleLinkPress(tab, info) {
     for (const [p, windowId] of ports) {
       if (windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
     }
-    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null) };
+    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, preferHuntsFor(tab.id)) };
     let delivered = false;
     for (const [p, windowId] of ports) {
       if (windowId !== tab.windowId) continue;
@@ -1496,12 +1507,13 @@ async function closeSolved() {
         list.map(async (s) => {
           const tab = await chrome.tabs.get(s.tabId).catch(() => null);
           const v = closeVerdict(s, tab, isDashboardUrl, judge);
-          if (log) debugLog("close.item", { kind: s.kind, tabId: s.tabId, url: tab?.url ?? null, verdict: v.close ? "close" : "keep", reason: v.reason });
+          if (log) debugLog("close.item", { kind: s.kind, tabId: s.tabId, ...logUrl(tab?.url), verdict: v.close ? "close" : "keep", reason: v.reason });
           return v.close ? tab : null;
         }),
       )
     ).filter(Boolean);
   const tabs = await stillSolved(solved, true);
+  const closed = []; // what really closed, for the decision log
   for (const windowId of new Set(tabs.map((t) => t.windowId))) {
     // Re-check first (navigated away / dragged elsewhere), then size the window against what really closes.
     const candidates = await stillSolved(solved.filter((s) => tabs.some((t) => t.id === s.tabId && t.windowId === windowId)));
@@ -1519,9 +1531,12 @@ async function closeSolved() {
     for (const tabId of closing) {
       // Final check immediately before removal: no other await between get and remove.
       const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (canClose(itemFor(tabId), tab, isDashboardUrl, judge)) chrome.tabs.remove(tabId).catch(() => {});
+      if (canClose(itemFor(tabId), tab, isDashboardUrl, judge)) {
+        await chrome.tabs.remove(tabId).then(() => closed.push(tabId), () => {});
+      }
     }
   }
+  debugLog("close.closed", { tabIds: closed });
   if (keyTableVersion !== versionBefore) await refreshPanelTabs();
 }
 

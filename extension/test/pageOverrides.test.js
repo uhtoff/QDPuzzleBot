@@ -94,3 +94,18 @@ describe("pageOverrides", () => {
     expect(o.entries()).toEqual([]);
   });
 });
+
+describe("pageOverrides.delete", () => {
+  it("drops one page's override (any form of its URL) and leaves the tab's others", () => {
+    const o = createPageOverrides();
+    o.set(7, X, T3);
+    o.set(7, Y, T4);
+    o.set(8, X, T4);
+    expect(o.delete(7, X + "#top")).toBe(true);
+    expect(o.get(7, X)).toBeNull();
+    expect(o.get(7, Y)).toEqual(T4);
+    expect(o.get(8, X)).toEqual(T4);
+    expect(o.delete(7, X)).toBe(false); // already gone
+    expect(o.entries()).toEqual([[7, [[expect.any(String), T4]]], [8, [[expect.any(String), T4]]]]);
+  });
+});

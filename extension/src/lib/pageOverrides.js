@@ -20,6 +20,13 @@ export function createPageOverrides(initial = []) {
       const t = tabs.get(tabId)?.get(normalisePageUrl(url));
       return t ? copy(t) : null;
     },
+    // Drop one page's override (any form of its URL); true when there was one.
+    delete(tabId, url) {
+      const pages = tabs.get(tabId);
+      if (!pages || !pages.delete(normalisePageUrl(url))) return false;
+      if (!pages.size) tabs.delete(tabId);
+      return true;
+    },
     dropTab: (tabId) => tabs.delete(tabId),
     replace(oldId, newId) {
       const pages = tabs.get(oldId);

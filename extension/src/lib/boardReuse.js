@@ -87,6 +87,8 @@ export function createArrivals(windowMs = 30000) {
     forfeit(tabId) {
       fresh.delete(tabId);
     },
+    // Is the tab a new arrival whose first page is still unclaimed?
+    has: (tabId) => fresh.has(tabId),
     removed(tabId) {
       fresh.delete(tabId);
     },

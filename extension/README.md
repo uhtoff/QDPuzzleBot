@@ -189,8 +189,10 @@ service-worker console (Chrome: `chrome://extensions`, **Inspect views: service 
 Each decision is one `console.info` line starting `[pc]`, then its kind and a small object:
 
 - `fold.candidate`, `fold.forfeit`, `fold.queued`, `fold.bail`, `fold.folded`: a new tab's way to a fold, with a `reason` where it stops.
-- `close.table` (whether the key-table refetch succeeded), then `close.item` for each tab Close solved considered: `kind`, `tabId`, `url`, `verdict` (`close` or `keep`) and `reason`.
+- `close.table` (whether the key-table refetch succeeded), then `close.item` for each tab Close solved considered: `kind`, `tabId`, `url`, `verdict` (`close` or `keep`) and `reason`, then `close.closed` with the `tabIds` it really removed.
 - `match`: each page `refreshTab` resolved: `url`, `source`, `kind`, `huntUid`, `puzzleId`.
+
+An address is logged as its origin and path only, never its query or fragment; `query: true` says it had a query string.
 
 The setting persists until you run `chrome.storage.local.set({debugDecisions: false})`; it takes effect at once.
 
