@@ -242,10 +242,10 @@ Read this before "fixing" a cross-hunt or cross-site case in the extension's pag
    belongs to a team, and chat must never show another hunt's.
 3. **Seeing two teams' copies at once is a tester's situation.** Hunt visibility is "holds the team
    role" (`hunt_visible`), with no admin widening, so it only happens to someone holding both teams'
-   roles. Support it as far as it is cheap: the window's current hunt (the hunt whose board was last
-   looked at there, or one chosen in the picker; a sheet or an opened page selects nothing, and a
-   window with none follows the last one selected anywhere) decides the chat, and Close
-   solved acts for the hunt whose board it was pressed on. When that hunt lists the page's site, only
+   roles. Support it as far as it is cheap: the current hunt (ONE for the whole browser: the hunt
+   whose board was last looked at in any window, or one chosen in the picker at the moment of
+   choosing; a sheet, an opened page or a page shown again selects nothing) decides the chat, and Close
+   solved acts for the hunt whose board it was pressed on. When the current hunt lists the page's site, only
    its matches count: a page it does not know shows nothing, never another team's chat. The same
    holds for a tab remembered for another hunt's puzzle and for "Show its chat here" naming one: kept,
    but not shown until that hunt is current again.

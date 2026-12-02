@@ -1917,7 +1917,7 @@ describe("background: which chat a page shows (exact link, remembered page, shar
     const t = fake.clickLink(BL_PDF);
     await settle();
     expect(shown(sent)).toEqual({ id: 16, source: "exact", offerPicker: false });
-    expect(fake.chrome.storage.session.data.windowHunts ?? []).toEqual([]);
+    expect(fake.chrome.storage.local.data.lastHunt).toBeUndefined();
     await visit(t, CH_PDF);
     expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: true });
     // Once the window has a current hunt (its board viewed), the same page is that hunt's.
@@ -2041,7 +2041,10 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       expect(fake.tabs.has(board)).toBe(true); // the dashboard origin never closes
     });
 
-    it("in a window viewing the other hunt, the same link follows that hunt", async () => {
+    // 2026-12-02: was "in a window viewing the other hunt, the same link follows that hunt" (each window
+    // had its own hunt). There is one current hunt for the whole browser, the last board looked at: the
+    // dashboard is often in one window and the puzzle pages in others.
+    it("the board last looked at, in any window, is the hunt every window follows", async () => {
       const { sent } = await setup({ table: twoHunts() });
       fake.clickLink(`${ORIGIN}/hunts/h1`);
       await settle();
@@ -2054,10 +2057,10 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       const t2 = (await fake.chrome.tabs.create({ url: FR().url, windowId: 2, active: true })).id;
       await settle();
       expect(lastPuzzle(sent2).pageMatch).toMatchObject({ source: "exact", huntUid: "h0", matched: { kind: "exact", puzzle_id: 112 } });
-      // Window 1 still follows h1.
+      // Window 1 follows h0 too now: its board there was looked at first.
       const t1 = fake.clickLink(FR().url);
       await settle();
-      expect(shown(sent)).toEqual({ id: 12, source: "exact", offerPicker: false });
+      expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "exact", huntUid: "h0", matched: { kind: "exact", puzzle_id: 112 } });
       // 2026-12-02: was "h0's copy solved: only window 2's tab closes" (each tab judged by its window's
       // hunt). Close solved now acts for the hunt whose board it was pressed on: the address is the same
       // page for every team, so both tabs are that hunt's solved puzzle's page.
@@ -2104,7 +2107,7 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       await settle();
       await fake.chrome.tabs.update(pdf, { active: true }); // back to the shared PDF
       await settle();
-      expect(fake.chrome.storage.session.data.windowHunts).toEqual([[1, "h0"]]);
+      expect(fake.chrome.storage.local.data.lastHunt).toBe("h0");
       fake.clickLink(T2.hunts[0].puzzles[2].url); // another page both hunts hold
       await settle();
       expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "exact", huntUid: "h0" });
@@ -2215,7 +2218,7 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       const sent2 = await inWindow2(FR().url);
       expect(lastPuzzle(sent2).pageMatch).toMatchObject({ source: "exact", huntUid: "h0", matched: { kind: "exact", puzzle_id: 112 } });
       // The new window has no current hunt of its own: only the fallback chose.
-      expect(fake.chrome.storage.session.data.windowHunts).toEqual([[1, "h0"]]);
+      expect(fake.chrome.storage.local.data.lastHunt).toBe("h0");
     });
     it("a restarted browser's first window follows the stored last hunt", async () => {
       fake.chrome.storage.local.data.lastHunt = "h1";
@@ -2253,12 +2256,12 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       await fake.chrome.tabs.update(opened, { active: true }); // the page opened for h1's puzzle
       await settle();
       expect(lastPuzzle(sent)).toMatchObject({ tabId: opened, puzzle: null });
-      expect(fake.chrome.storage.session.data.windowHunts).toEqual([[1, "h0"]]);
+      expect(fake.chrome.storage.local.data.lastHunt).toBe("h0");
       expect((fake.chrome.storage.session.data.pageTabEntries ?? []).some(([id]) => id === opened)).toBe(true); // not forgotten
       fake.clickLink(BL.sheet_url); // h1's puzzle's sheet
       await settle();
       expect(lastPuzzle(sent).puzzle).toMatchObject({ id: 16, hunt_uid: "h1" });
-      expect(fake.chrome.storage.session.data.windowHunts).toEqual([[1, "h0"]]);
+      expect(fake.chrome.storage.local.data.lastHunt).toBe("h0");
       fake.clickLink(FR().url); // a page both hunts hold still follows h0
       await settle();
       expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "exact", huntUid: "h0", matched: { kind: "exact", puzzle_id: 112 } });
@@ -2293,6 +2296,57 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       expect(fake.tabs.has(boardH0)).toBe(true);
     });
 
+    // The user's report: a page with "Show its chat here" for h1's puzzle, shown again (a reload) while
+    // h0 is the hunt, pulled every window back to h1. The choice selects its hunt once, when it is made.
+    it("showing a chosen chat again does not select its hunt", async () => {
+      const { sent, fire } = await setup({ table: twoHunts() });
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      const about = `${PM}/about.html`;
+      const t = fake.clickLink(about);
+      await settle();
+      await fire({ type: "showHere", tabId: t, url: about, target: { huntUid: "h1", puzzleId: 15, sheetUrl: CH.sheet_url } });
+      fake.clickLink(`${ORIGIN}/hunts/h0`); // the hunt now
+      await settle();
+      await fake.chrome.tabs.update(t, { active: true });
+      await settle();
+      await visit(t, about + "#again"); // reloaded
+      expect(fake.chrome.storage.local.data.lastHunt).toBe("h0");
+      expect(lastPuzzle(sent)).toMatchObject({ tabId: t, puzzle: null });
+    });
+
+    // On a site only the other hunt lists, its chosen chat is shown while this hunt is current (nothing of
+    // this hunt's to protect there), and showing it still selects nothing.
+    it("a chosen chat on a site only its own hunt lists shows without selecting its hunt", async () => {
+      const table = { hunts: [{ ...T2.hunts[0], sites: ["pandamagazine.com", "extra.example"] }, oldHunt()] };
+      const { sent, fire } = await setup({ table, permit: [...GRANTS, "https://*.extra.example/*"] });
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      const page = "https://extra.example/notes";
+      const t = fake.clickLink(page);
+      await settle();
+      await fire({ type: "showHere", tabId: t, url: page, target: { huntUid: "h1", puzzleId: 15, sheetUrl: CH.sheet_url } });
+      fake.clickLink(`${ORIGIN}/hunts/h0`); // the hunt now
+      await settle();
+      await fake.chrome.tabs.update(t, { active: true });
+      await settle();
+      await visit(t, page + "#again"); // reloaded
+      expect(lastPuzzle(sent)).toMatchObject({ tabId: t, puzzle: { id: 15 } });
+      expect(fake.chrome.storage.local.data.lastHunt).toBe("h0");
+    });
+
+    it("choosing a chat in the picker selects its hunt, there and then", async () => {
+      const { sent, fire } = await setup({ table: twoHunts() });
+      fake.clickLink(`${ORIGIN}/hunts/h0`);
+      await settle();
+      const about = `${PM}/about.html`;
+      const t = fake.clickLink(about);
+      await settle();
+      await fire({ type: "showHere", tabId: t, url: about, target: { huntUid: "h1", puzzleId: 15, sheetUrl: CH.sheet_url } });
+      expect(fake.chrome.storage.local.data.lastHunt).toBe("h1");
+      expect(lastPuzzle(sent)).toMatchObject({ tabId: t, puzzle: { id: 15 } });
+    });
+
     it("selecting a hunt in one window redraws a window that follows it, at once", async () => {
       await setup({ table: twoHunts() });
       fake.clickLink(`${ORIGIN}/hunts/h1`);
@@ -2308,11 +2362,11 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       await setup({ table: twoHunts() });
       fake.clickLink(`${ORIGIN}/hunts/h1`);
       await settle();
-      expect(fake.chrome.storage.session.data.windowHunts).toEqual([[1, "h1"]]);
+      expect(fake.chrome.storage.local.data.lastHunt).toBe("h1");
     });
 
     it("a restarted worker follows the window's stored current hunt", async () => {
-      fake.chrome.storage.session.data.windowHunts = [[1, "h0"]];
+      fake.chrome.storage.local.data.lastHunt = "h0";
       const { sent } = await setup({ table: twoHunts() });
       fake.clickLink(FR().url);
       await settle();

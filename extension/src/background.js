@@ -99,20 +99,16 @@ let dismissedSites = new Set();
 // tabId -> the page URL a press ("This is the page for...") was made on. While the tab stays on that
 // page its snapshots offer the grant too, decided here from the current grants and dismissals.
 const pressedPages = new Map();
-// windowId -> the window's current hunt (finding 17): the hunt the solver last selected there, by viewing
-// its board (or a puzzle's drawer on it) or by choosing a chat in the picker (an override or General). It
-// decides a hunt-site page that several hunts hold (several teams' copies, seen by someone holding more
-// than one team's role). A sheet or a page opened for a puzzle shows its own chat but selects nothing:
-// the hunt is the one whose board was last looked at, which the solver can see. Kept in session storage
-// as `windowHunts`.
-let windowHunts = new Map();
-// The hunt last made any window's current hunt: a window with none of its own yet (a new window, a
-// restarted browser) follows it, while the key table still lists it (the solver can still see it; a hunt
-// they have lost is not followed, and nothing else stands in for it). Kept in local storage as `lastHunt`.
+// The current hunt (finding 17): the hunt the solver last selected, in any window, by viewing its board
+// (or a puzzle's drawer on it) or by choosing in the picker ("Show its chat here", General, "Make this its
+// page"). One for the whole browser: the dashboard is often in one window and the puzzle pages in others.
+// It decides a hunt-site page that several hunts hold (several teams' copies, seen by someone holding more
+// than one team's role). A sheet or a page opened for a puzzle shows its own chat but selects nothing: the
+// hunt is the one whose board was last looked at, which the solver can see. Followed only while the key
+// table still lists it (a hunt the solver has lost is not followed, and nothing else stands in for it).
+// Kept in local storage as `lastHunt`, so a new window and a restarted browser follow it too.
 let lastHunt = null;
-function currentHunt(windowId) {
-  const own = windowHunts.get(windowId);
-  if (own) return own;
+function currentHunt() {
   return lastHunt && keyTable.hunts.some((h) => h.uid === lastHunt) ? lastHunt : null;
 }
 
@@ -136,8 +132,6 @@ const ready = (async () => {
     /* a malformed stored value: start with no overrides */
   }
   try {
-    const { windowHunts: stored } = await chrome.storage.session.get({ windowHunts: [] });
-    if (Array.isArray(stored)) windowHunts = new Map(stored.filter((e) => Array.isArray(e) && typeof e[0] === "number" && typeof e[1] === "string"));
     const { lastHunt: last } = await chrome.storage.local.get({ lastHunt: null });
     if (typeof last === "string") lastHunt = last;
   } catch {
@@ -178,7 +172,7 @@ async function scanOpenTabs() {
 
 const persist = () =>
   chrome.storage.session
-    .set({ registryEntries: registry.entries(), pageTabEntries: pageTabs.entries(), pageOverrideEntries: overrides.entries(), dismissedSites: [...dismissedSites], windowHunts: [...windowHunts] })
+    .set({ registryEntries: registry.entries(), pageTabEntries: pageTabs.entries(), pageOverrideEntries: overrides.entries(), dismissedSites: [...dismissedSites] })
     .catch(() => {});
 
 // The toolbar badge: unread in chats that have a tab open.
@@ -825,30 +819,26 @@ async function snapshot(tabId, tab) {
   };
 }
 
-// The window's active tab is a hunt's board, or shows a chat the solver chose in the picker: that hunt
-// is the window's current hunt now (`source`: how refreshTab resolved the tab). Nothing else selects one:
-// not a sheet or a page opened for a puzzle, and not a hunt-site page matched by its address, which is
-// the same for every team.
-const SELECTS_HUNT = new Set(["board", "drawer", "override"]);
+// A window's active tab is a hunt's board (`source`: how refreshTab resolved the tab): that hunt is the
+// current hunt now. Showing a page selects nothing: not a sheet or a page opened for a puzzle, not a page
+// matched by its address (the same for every team), and not a page with a chat chosen earlier (the choice
+// selected its hunt when it was made, in showHere; showing it again must not pull the browser back to it).
+const SELECTS_HUNT = new Set(["board", "drawer"]);
 function noteWindowHunt(tab, entry, source) {
   const uid = entry?.hunt_uid;
   if (!tab?.active || typeof tab.windowId !== "number" || !uid || entry.hunt_archived) return;
   if (!SELECTS_HUNT.has(source)) return;
-  selectHunt(tab.windowId, uid);
+  selectHunt(uid, tab.windowId);
 }
 
-// Make `uid` the window's current hunt, and the one a window with none of its own follows.
-function selectHunt(windowId, uid) {
-  if (lastHunt !== uid) {
-    lastHunt = uid;
-    chrome.storage.local.set({ lastHunt }).catch(() => {});
-    // Other windows with no hunt of their own follow this one: redraw their panels now.
-    refreshPanelTabs(windowId).catch(() => {});
-  }
-  if (windowHunts.get(windowId) === uid) return;
-  windowHunts.set(windowId, uid);
-  debugLog("hunt.current", { windowId, huntUid: uid });
-  persist();
+// Make `uid` the current hunt, and redraw the other windows' panels, which follow it (`fromWindowId`'s own
+// tab is being drawn by the caller).
+function selectHunt(uid, fromWindowId = null) {
+  if (lastHunt === uid) return;
+  lastHunt = uid;
+  chrome.storage.local.set({ lastHunt }).catch(() => {});
+  debugLog("hunt.current", { huntUid: uid });
+  refreshPanelTabs(fromWindowId).catch(() => {});
 }
 
 // Refresh a tab's state; deliver the snapshot to panels of that tab's window
@@ -868,7 +858,7 @@ async function refreshTab(tab, only, { redraw = false } = {}) {
   const board = parseHuntBoardUrl(tab.url ?? "", origin);
   // On the window's current hunt's own site, a page remembered for another hunt's puzzle shows nothing
   // (it is not forgotten: it shows again once its own hunt is current).
-  const hunt = currentHunt(tab.windowId);
+  const hunt = currentHunt();
   const rememberedTab = pageTabs.get(tabId);
   const rememberedHidden = !!rememberedTab && hiddenByHunt(keyTable, hunt, huntOfSheet(keyTable, rememberedTab.spreadsheetId), rememberedTab.url || tab.url || "");
   const pageSheet = rememberedPageSheet({ remembered: rememberedHidden ? undefined : rememberedTab, isSheet: !!sheet, isBoard: board !== null });
@@ -920,7 +910,7 @@ async function refreshTab(tab, only, { redraw = false } = {}) {
     } else if (source === "remembered") {
       if (!(await lookup(tabId, remembered, tab.windowId, true))) return; // superseded
     } else forgetTab(tabId);
-    pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? currentHunt(tab.windowId), matched: matchedForLog(match), offerPicker });
+    pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? currentHunt(), matched: matchedForLog(match), offerPicker });
     onTabUpdated.pageResolved(tabId); // a new tab duplicating an open puzzle page folds (finding 19b)
     how = { source, kind: match.kind };
   } else if (drawerId !== null) {
@@ -1147,11 +1137,6 @@ const onTabUpdated = createTabUpdateHandler({
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   onTabUpdated(tabId, info, tab);
 });
-// A closed window's current hunt goes with it (window ids are not reused within a session).
-chrome.windows.onRemoved?.addListener(async (windowId) => {
-  await ready;
-  if (windowHunts.delete(windowId)) persist();
-});
 chrome.tabs.onAttached.addListener(async (tabId, { newWindowId }) => {
   await ready;
   if (registry.setWindow(tabId, newWindowId)) persist();
@@ -1248,6 +1233,8 @@ async function showHere({ tabId, url, target }) {
   if (!tab || !page || normalisePageUrl(tab.url ?? "") !== page) return; // the tab has moved on
   overrides.set(tabId, url, target);
   persist();
+  // Choosing in the picker selects the chosen chat's hunt, once, here.
+  if (typeof target.huntUid === "string" && target.huntUid) selectHunt(target.huntUid, tab.windowId);
   await refreshTab(tab);
 }
 
@@ -1493,11 +1480,11 @@ async function handleLinkPress(tab, info) {
     pressedPages.set(tab.id, url);
     // The picker's hunt hint: the window's current hunt (the last board, sheet or chosen chat), else the
     // hunt its panel last showed.
-    let hintUid = currentHunt(tab.windowId);
+    let hintUid = currentHunt();
     for (const [p, windowId] of ports) {
       if (hintUid === null && windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
     }
-    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, currentHunt(tab.windowId)) };
+    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, currentHunt()) };
     let delivered = false;
     for (const [p, windowId] of ports) {
       if (windowId !== tab.windowId) continue;
@@ -1534,8 +1521,7 @@ async function linkedPage(msg) {
   // Linking is a choice made in the picker: its hunt is the one the solver is working in.
   if (typeof msg.huntUid === "string" && msg.huntUid) {
     const linkedTab = await chrome.tabs.get(tabId).catch(() => null);
-    const win = linkedTab?.windowId ?? windowId;
-    if (typeof win === "number") selectHunt(win, msg.huntUid);
+    selectHunt(msg.huntUid, linkedTab?.windowId ?? windowId ?? null);
   }
   const sheet = typeof msg.sheetUrl === "string" ? parseSheetUrl(msg.sheetUrl) : null;
   let activeTab = null;
@@ -1968,8 +1954,7 @@ async function resetDashboardState() {
   pageTabs = createPageTabs(); // the old server's puzzles
   overrides = createPageOverrides();
   pageMatches.clear();
-  windowHunts.clear(); // the old origin's hunts
-  lastHunt = null;
+  lastHunt = null; // the old origin's hunt
   chrome.storage.local.remove("lastHunt").catch(() => {});
   pressedPages.clear(); // pressed under the old origin's table
   await saveMarkersNow(); // the old origin's read markers, before switching
