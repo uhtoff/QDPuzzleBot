@@ -1102,6 +1102,59 @@ describe("background: asking for a hunt site", () => {
   });
 });
 
+// Finding 19a: the dashboard's "Puzzle page" link switches to a tab already on that page.
+describe("background: Puzzle page reuses an open tab on the same page", () => {
+  const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];
+  const DASHBOARD = { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } };
+  const openPage = async (puzzleUrl) => {
+    fake.chrome.runtime.onMessage.fire({ action: "openPage", payload: { sheetUrl: sheet("P1SS", 0), puzzleUrl } }, DASHBOARD);
+    await settle();
+  };
+  const created = () => fake.log.filter(([op]) => op === "create");
+  const remembered = (id) => (fake.chrome.storage.session.data.pageTabEntries ?? []).find(([t]) => t === id)?.[1] ?? null;
+  async function begin(...tabs) {
+    fake.permit(SITES);
+    keyTableBody = TABLE;
+    const ids = tabs.map(([url, extra]) => fake.existing(url, extra));
+    fake.existing("https://example.com/", { active: true });
+    await start();
+    return ids;
+  }
+
+  it("switches to an open tab on the same page, remembers it, and opens no new tab", async () => {
+    const [kept] = await begin(["https://puzzleboat.com/p1/start"]);
+    const sent = connectPanel();
+    await settle();
+    await openPage("https://puzzleboat.com/p1/start");
+    expect(created()).toEqual([]);
+    expect(fake.tabs.get(kept).active).toBe(true);
+    expect(remembered(kept)).toMatchObject({ spreadsheetId: "P1SS", url: "https://puzzleboat.com/p1/start" });
+    expect(lastPuzzle(sent)).toMatchObject({ tabId: kept, puzzle: { id: 1 } });
+  });
+
+  it("a trailing slash or a #fragment is still the same page", async () => {
+    const [kept] = await begin(["https://puzzleboat.com/p1/start/#rules"]);
+    await openPage("https://puzzleboat.com/p1/start#top");
+    expect(created()).toEqual([]);
+    expect(fake.tabs.get(kept).active).toBe(true);
+  });
+
+  it("a different page opens a new tab", async () => {
+    const [other] = await begin(["https://puzzleboat.com/p1/other"]);
+    await openPage("https://puzzleboat.com/p1/start");
+    expect(created().length).toBe(1);
+    expect(fake.tabs.get(other).active).toBe(false);
+  });
+
+  it("a tab on that page in another window is not reused", async () => {
+    const [far] = await begin(["https://puzzleboat.com/p1/start", { windowId: 2 }]);
+    await openPage("https://puzzleboat.com/p1/start");
+    expect(created().length).toBe(1);
+    expect(created()[0][2].windowId).toBe(1);
+    expect(remembered(far)).toBeNull();
+  });
+});
+
 describe("background: Close solved on granted sites", () => {
   const PB = (id) => `https://puzzleboat.com/index.php?f=showPuzzle&id=${id}`;
   const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];

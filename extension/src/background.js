@@ -1338,8 +1338,26 @@ async function openPuzzle(name, urls, senderTab) {
 // The dashboard's "Puzzle page" link, routed through the extension: open the page as a
 // normal click would (active, beside the dashboard tab) and remember it against its sheet,
 // so its chat shows in the panel and Close solved can close it.
+// A tab in the sender's window already on that page (same normalised URL) is switched to instead,
+// remembered if it is not yet, and refreshed. Only a readable address can match: on an ungranted
+// site the browser hides it, so a new tab opens as before.
 async function openPage(sheetUrl, puzzleUrl, senderTab) {
   const sheet = parseSheetUrl(sheetUrl);
+  const page = normalisePageUrl(puzzleUrl);
+  const samePage = (u) => !!u && normalisePageUrl(u) === page;
+  const inWindow = page ? await chrome.tabs.query({ windowId: senderTab.windowId }).catch(() => []) : [];
+  const open = inWindow.find((t) => t.id !== senderTab.id && samePage(t.url) && (!t.pendingUrl || samePage(t.pendingUrl)));
+  if (open) {
+    await chrome.tabs.update(open.id, { active: true }).catch(() => {});
+    if (sheet && !pageTabs.get(open.id)) {
+      pageTabs.add(open.id, sheet, puzzleUrl);
+      persist();
+    }
+    debugLog("open.reuse", { tabId: open.id, ...logUrl(puzzleUrl) });
+    const fresh = await chrome.tabs.get(open.id).catch(() => null);
+    if (fresh) refreshTab(fresh).catch(() => {});
+    return;
+  }
   const created = await chrome.tabs
     .create({ url: puzzleUrl, windowId: senderTab.windowId, index: senderTab.index + 1, openerTabId: senderTab.id, active: true })
     .catch(() => null);
