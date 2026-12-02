@@ -872,7 +872,8 @@ async function refreshTab(tab, only) {
     const override = overrides.get(tabId, url);
     const { source, target: shown, offerPicker } = resolvePage({ override, match, remembered, url });
     // On a puzzle's exact link an override is dead (the picker offers none there), and left in place it
-    // would make Close solved (judgeTab) disagree with the panel: drop it.
+    // would make Close solved (judgeTab) disagree with the panel: drop it. A link several hunts hold, made
+    // single only by the tab's hunt preference, does not outrank the override (resolvePage), so it stays.
     if (source === "exact" && override && overrides.delete(tabId, url)) persist();
     // A sheet link several puzzles share is looked up, and its cached entry checked, by the puzzle's id.
     const target = targetForLookup(keyTable, shown);

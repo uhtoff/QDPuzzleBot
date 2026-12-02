@@ -1796,6 +1796,39 @@ describe("background: which chat a page shows (exact link, remembered page, shar
     });
   });
 
+  // Finding 20: General (hunt chat) chosen on a page that is an exact link in two hunts (so ambiguous, and
+  // the picker offers General) reverted on the next refresh: the General entry's hunt then preferred one
+  // holder, the page became "exact", which outranks an override, and the exact-shadow cleanup deleted it.
+  it("General on a page two hunts hold as an exact link sticks through a re-ask, a tab switch and a reload", async () => {
+    const LIST = `${PM}/puzzle/puzzles`; // Puzzles' stored link in both hunts
+    const { list, sent, fire } = await setup({ table: { hunts: [T2.hunts[0], oldHunt()] } });
+    expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: true });
+    await fire({ type: "showHere", tabId: list, url: LIST, target: { huntUid: "h1", general: true } });
+    const general = () => {
+      const snap = lastPuzzle(sent);
+      expect(snap.tabId).toBe(list);
+      expect(snap.puzzle).toMatchObject({ hunt_chat: true, hunt_uid: "h1", channel_id: "9" });
+      expect(snap.pageMatch.source).toBe("override");
+    };
+    general();
+    await fire({ type: "get" }); // the panel asks again
+    general();
+    const other = fake.clickLink("https://example.com/");
+    await settle();
+    await fake.chrome.tabs.update(list, { active: true }); // switch back
+    await settle();
+    general();
+    await visit(list, LIST + "#top"); // a reload (same page)
+    general();
+    expect((fake.chrome.storage.session.data.pageOverrideEntries ?? []).filter(([id]) => id === list).length).toBe(1);
+    // Close solved agrees: the page shows General, so Puzzles being solved does not close it.
+    keyTableBody = { hunts: [{ ...T2.hunts[0], puzzles: T2.hunts[0].puzzles.map((p) => ({ ...p, solved: p.id === 11 })) }, oldHunt()] };
+    fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } });
+    await settle();
+    expect(fake.tabs.has(list)).toBe(true);
+    expect(fake.tabs.has(other)).toBe(true);
+  });
+
   it("a site granted without an onAdded event is recognised on the next refresh", async () => {
     const { list, sent } = await setup({ permit: [ORIGIN + "/*", "https://docs.google.com/*"] });
     await visit(list, CH_PDF);

@@ -107,7 +107,9 @@ export function targetForLookup(table, target) {
 
 // What a page on a granted hunt site shows, in precedence order:
 //   1. the page is exactly a puzzle's stored link (`match.kind` "exact"): that puzzle, even over an
-//      override, since the URL IS that puzzle's link;
+//      override, since the URL IS that puzzle's link. Not when several hunts hold the link and only the
+//      tab's hunt preference picked one (`match.narrowed`): the URL is no one puzzle's link, and an
+//      override the solver set there (finding 20: General, offered on the ambiguous page) stands;
 //   2. the tab's override for this page (a puzzle, or `general: true` for the hunt's general chat);
 //   3. the page's key match (a group's shows its target puzzle);
 //   4. the tab's remembered sheet (`target` null: the caller looks up that sheet), only while the tab
@@ -116,7 +118,7 @@ export function targetForLookup(table, target) {
 //   5. nothing, offering the picker only when the match was ambiguous.
 export function resolvePage({ override, match, remembered, url = "" }) {
   const puzzleTarget = (m) => ({ huntUid: m.huntUid, puzzleId: m.puzzle.id, sheetUrl: m.puzzle.sheet_url ?? null });
-  if (match?.kind === "exact" && match.puzzle) return { source: "exact", target: puzzleTarget(match), offerPicker: false };
+  if (match?.kind === "exact" && match.puzzle && !(override && match.narrowed)) return { source: "exact", target: puzzleTarget(match), offerPicker: false };
   if (override) {
     const target = override.general ? { huntUid: override.huntUid, general: true } : { huntUid: override.huntUid, puzzleId: override.puzzleId, sheetUrl: override.sheetUrl };
     return { source: "override", target, offerPicker: false };
@@ -142,6 +144,7 @@ function preferred(hits, preferHunts) {
 
 // What `url` is in the key table: "exact" (normalisePageUrl-equal to a puzzle's stored link), else
 // "puzzle" or "group" by key, "ambiguous" when several hits remain after `preferHunts`, else "none".
+// `narrowed: true` when the single hit is only single because `preferHunts` dropped others.
 export function matchPage(table, url, { preferHunts = [] } = {}) {
   const site = siteOf(url);
   if (!site) return { ...NONE };
@@ -170,7 +173,7 @@ export function matchPage(table, url, { preferHunts = [] } = {}) {
     const hits = preferred(all, preferHunts);
     if (hits.length > 1) return ambiguous(hits);
     const h = hits[0];
-    return { kind, huntUid: h.huntUid, puzzle: h.puzzle, group: h.group ?? null, key: h.key };
+    return { kind, huntUid: h.huntUid, puzzle: h.puzzle, group: h.group ?? null, key: h.key, ...(hits.length < all.length ? { narrowed: true } : {}) };
   }
   return { ...NONE };
 }

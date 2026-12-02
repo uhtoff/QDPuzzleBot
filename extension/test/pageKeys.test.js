@@ -405,6 +405,25 @@ describe("pressContext", () => {
   });
 });
 
+describe("an exact link several hunts hold (finding 20)", () => {
+  const h = table.hunts[0];
+  const LINK = "https://puzzleboat.com/x/rmplv";
+  const two = { hunts: [
+    { ...h, uid: "hA", puzzles: [{ id: 1, keys: [], url: LINK }] },
+    { ...h, uid: "hB", puzzles: [{ id: 2, keys: [], url: LINK }] },
+  ] };
+  it("matchPage marks an exact match only the hunt preference made single", () => {
+    expect(matchPage(two, LINK, { preferHunts: ["hA"] })).toMatchObject({ kind: "exact", huntUid: "hA", narrowed: true });
+    expect(matchPage({ hunts: [two.hunts[0]] }, LINK, { preferHunts: ["hA"] }).narrowed).toBeUndefined();
+  });
+  it("resolvePage: an override stands on such a page; a link one hunt holds still outranks it", () => {
+    const general = { huntUid: "hA", general: true, puzzleId: null, sheetUrl: null };
+    expect(resolvePage({ override: general, match: matchPage(two, LINK, { preferHunts: ["hA"] }), url: LINK })).toMatchObject({ source: "override", target: { huntUid: "hA", general: true } });
+    expect(resolvePage({ override: null, match: matchPage(two, LINK, { preferHunts: ["hA"] }), url: LINK })).toMatchObject({ source: "exact", target: { puzzleId: 1 } });
+    expect(resolvePage({ override: general, match: matchPage({ hunts: [two.hunts[0]] }, LINK), url: LINK })).toMatchObject({ source: "exact", target: { puzzleId: 1 } });
+  });
+});
+
 describe("judgeTab", () => {
   const SITE = ["https://*.puzzleboat.com/*"];
   const t = (url) => ({ id: 5, url });
