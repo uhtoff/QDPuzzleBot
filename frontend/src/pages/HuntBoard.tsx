@@ -615,7 +615,16 @@ export default function HuntBoard() {
         onMediaOpened={() => setDeepMediaId(null)}
       />
       <MarkupModal mediaId={boardMediaId} alt={data.hunt.name} onClose={() => setBoardMediaId(null)} />
-      <SolveModal puzzle={solvePuzzle} uid={data.hunt.uid} onClose={() => setSolvePuzzleId(null)} />
+      <SolveModal
+        puzzle={solvePuzzle}
+        uid={data.hunt.uid}
+        onClose={() => setSolvePuzzleId(null)}
+        onReopen={(id) => {
+          if (!allPuzzles.some((p) => p.id === id)) return false;
+          setSolvePuzzleId(id);
+          return true;
+        }}
+      />
       {chat.value && (
         <ChatViewer
           opened={chat.opened}

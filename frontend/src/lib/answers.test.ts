@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, ordinal, wouldReopenOnRemove } from "./answers";
+import { COMPLETE_MARK, SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, ordinal, solveShortfall, wouldReopenOnRemove } from "./answers";
 
 const row = (n: number) => ({ id: n, answer: `A${n}`, position: n, feeds_nothing: false, placements: [] });
 const p = (answers: number, expected: number, confirmed: boolean) => ({
@@ -93,5 +93,27 @@ describe("SOLVE_BUTTON_TOOLTIPS", () => {
       partial: "Add this answer — more to come (raises a guessed answer count by one if needed)",
       add: "Add this answer — the puzzle solves once the expected count is reached",
     });
+  });
+});
+
+describe("solveShortfall", () => {
+  it("counts the typed answer against a declared count", () => {
+    expect(solveShortfall(p(0, 3, true), "CAT")).toEqual({ have: 1, expected: 3 });
+    expect(solveShortfall(p(1, 3, true), "CAT")).toEqual({ have: 2, expected: 3 });
+  });
+  it("is null when this answer reaches the count", () => {
+    expect(solveShortfall(p(2, 3, true), "CAT")).toBeNull();
+  });
+  it("does not count an empty answer", () => {
+    expect(solveShortfall(p(2, 3, true), "  ")).toEqual({ have: 2, expected: 3 });
+  });
+  it("is null for a guessed count", () => {
+    expect(solveShortfall(p(0, 3, false), "CAT")).toBeNull();
+  });
+  it("is null for the ordinary one-answer puzzle", () => {
+    expect(solveShortfall(p(0, 1, true), "CAT")).toBeNull();
+  });
+  it("is null for the completion mark", () => {
+    expect(solveShortfall(p(0, 3, true), COMPLETE_MARK)).toBeNull();
   });
 });

@@ -194,6 +194,10 @@ The solve window shows each recorded answer as a chip, one **Answer** box with *
 **Advanced**, an **Expected answers** box with a **guess** toggle (not shown for a mini,
 which always has one answer).
 
+When you record an answer the window closes at once and the board shows it straight away,
+while a notice in the corner follows it: "Solving…", then "Marked … solved". If the answer
+is refused, the window reopens with what you typed still in the box.
+
 | You want to… | On the dashboard (solve window) | In Discord |
 |---|---|---|
 | Record the answer | type it under **Answer**, then **Solve** | `!s ANSWER` (alias of `!solve`) |

@@ -503,7 +503,16 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
             confirmColor="red"
           />
 
-          <SolveModal puzzle={solveOpen ? puzzle : null} uid={uid} onClose={() => setSolveOpen(false)} />
+          <SolveModal
+            puzzle={solveOpen ? puzzle : null}
+            uid={uid}
+            onClose={() => setSolveOpen(false)}
+            onReopen={(id) => {
+              if (id !== puzzle.id) return false; // the drawer has moved to another puzzle
+              setSolveOpen(true);
+              return true;
+            }}
+          />
 
           <TypedConfirmModal
             opened={deleteOpen}
