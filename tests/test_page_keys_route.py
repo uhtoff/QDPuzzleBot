@@ -158,3 +158,19 @@ async def test_page_keys_puzzle_carries_stored_url_as_is(make_env):
     _, body = await _get(c)
     assert {p["id"]: p["url"] for p in body["hunts"][0]["puzzles"]} == {
         1: "https://a.ex/custom/zz1", 2: "", 3: ""}
+
+
+@pytest.mark.asyncio
+async def test_page_keys_generic_word_keys_only_the_puzzle_named_with_it(make_env):
+    # Finding 23: "view" and "page" are a site's furniture. The route hands each puzzle's name to
+    # derive_keys, so the puzzle called "View Finder" keeps "view" while "page" keys nothing.
+    h = _hunt("P", "Pm", "https://pm.ex/island10/", 1)
+    pzs = [
+        _pz(1, 1, "Flight Risks", "https://pm.ex/island10/files/pba_flight_risks_rmplv.pdf"),
+        _pz(2, 1, "View Finder", "https://pm.ex/island10/files/pba_view_finder_abcde.pdf"),
+        _pz(3, 1, "Two Face", "https://pm.ex/island10/files/pba_two_face_page_wkgnk.pdf"),
+    ]
+    _, body = await _get(make_env([h], pzs))
+    keys = {p["id"]: p["keys"] for p in body["hunts"][0]["puzzles"]}
+    assert keys == {1: ["flight", "risks", "rmplv"], 2: ["abcde", "finder", "view"],
+                    3: ["face", "wkgnk"]}

@@ -11,8 +11,8 @@ VECTORS = json.loads((Path(__file__).resolve().parents[1]
                       / "extension/test/fixtures/url-token-vectors.json").read_text())
 
 
-def _ks(id, url, groups=(), guess=False):
-    return KeySource(id, url, frozenset(groups), guess)
+def _ks(id, url, groups=(), guess=False, name=""):
+    return KeySource(id, url, frozenset(groups), guess, name)
 
 
 @pytest.mark.parametrize("v", VECTORS, ids=lambda v: v["url"])
@@ -208,3 +208,44 @@ def test_feedback_detail_always_fits_and_is_json(matched, expect):
     assert len(out) <= 255
     if expect is not None:
         assert d["matched"] == expect
+
+
+# Finding 23 (2026-12-02): one puzzle stored as the site's HTML page while the rest are PDFs. Nothing
+# else in the hunt holds "index" or "showpuzzle", so uniqueness alone made them that puzzle's keys and
+# every other index.php page matched it.
+PM = "https://pm.ex/island10"
+
+
+def _mixed():
+    return [
+        _ks(1, f"{PM}/index.php?f=showPuzzle&id=RMPLV", name="Flight Risks"),
+        _ks(2, f"{PM}/files/pba_two_face_wkgnk.pdf", name="Two Face"),
+        _ks(3, f"{PM}/files/pba_cherchez_la_vache_gfvzi.pdf", name="Cherchez La Vache"),
+    ]
+
+
+def test_generic_url_words_are_never_keys():
+    k = derive_keys(PM + "/", frozenset({"pm.ex"}), _mixed(), {})
+    assert k.puzzles == {1: ["rmplv"], 2: ["face", "wkgnk"],
+                         3: ["cherchez", "gfvzi", "vache"]}
+
+
+def test_generic_word_is_a_key_when_it_is_a_word_of_the_puzzles_name():
+    sites = frozenset({"pm.ex"})
+    link = f"{PM}/files/pba_index_cards_abcde.pdf"
+    named = _mixed()[1:] + [_ks(4, link, name="Index Cards")]
+    other = _mixed()[1:] + [_ks(4, link, name="Something Else")]
+    assert derive_keys(PM + "/", sites, named, {}).puzzles[4] == ["abcde", "cards", "index"]
+    assert derive_keys(PM + "/", sites, other, {}).puzzles[4] == ["abcde", "cards"]
+
+
+def test_generic_url_words_are_never_group_keys():
+    ps = [
+        _ks(1, f"{PM}/index.php?f=showPuzzle&id=RMPLV", groups=(5,)),
+        _ks(2, f"{PM}/index.php?f=showPuzzle&id=QWERT", groups=(5,)),
+        _ks(3, f"{PM}/roundtwo/two_face_wkgnk.pdf", groups=(6,)),
+        _ks(4, f"{PM}/roundtwo/bad_leads_fzghg.pdf", groups=(6,)),
+    ]
+    k = derive_keys(PM + "/", frozenset({"pm.ex"}), ps, {5: 1, 6: 3})
+    # Group 6's shared folder word still singles it out; group 5's only shared words are generic.
+    assert k.groups == {6: ["roundtwo"]}

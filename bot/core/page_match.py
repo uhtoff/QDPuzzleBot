@@ -4,7 +4,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Collection, Iterable
 from urllib.parse import unquote, urlsplit
 
 from bot.utils.urls import (
@@ -122,6 +122,14 @@ def rank_puzzles(puzzles: list[dict], hunt: dict, title: str,
 MIN_KEY_LEN = 4
 MIN_KEYED_PUZZLES = 3
 MIN_GROUP_MEMBERS = 2
+# Words that are a hunt site's furniture, not a puzzle: never a key, however unique in the hunt, unless
+# the word is one of that puzzle's own name's (a puzzle called "Index Cards" keeps "index"). One puzzle
+# stored as "index.php?f=showPuzzle&id=RMPLV" among PDFs would otherwise own "index" and "showpuzzle",
+# and every other page of that script would match it. (Shorter ones - php, htm, pdf - fail MIN_KEY_LEN.)
+GENERIC_URL_WORDS = frozenset({
+    "html", "index", "showpuzzle", "puzzle", "puzzles", "solution", "solutions",
+    "hunt", "page", "view", "show", "print",
+})
 
 
 def url_tokens(url: str, *, with_query: bool = True) -> list[str]:
@@ -146,6 +154,7 @@ class KeySource:
     url: str
     group_ids: frozenset[int]
     is_guess: bool = False
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -167,12 +176,15 @@ def derive_keys(hunt_url: str, sites: frozenset[str], puzzles: list[KeySource],
         return PageKeys({}, {})
     all_toks = {p.id: set(url_tokens(p.url)) for p in puzzles}
 
-    def ok(t: str) -> bool:
+    def ok(t: str, own_words: Collection[str] = ()) -> bool:
+        if t in GENERIC_URL_WORDS and t not in own_words:
+            return False
         return len(t) >= MIN_KEY_LEN and t not in hunt_path
 
+    names = {p.id: _tokens(p.name) for p in puzzles}
     puzzle_keys: dict[int, list[str]] = {}
     for pid, toks in usable.items():
-        keys = sorted(t for t in toks if ok(t)
+        keys = sorted(t for t in toks if ok(t, names[pid])
                       and not any(t in other for oid, other in all_toks.items() if oid != pid))
         if keys:
             puzzle_keys[pid] = keys

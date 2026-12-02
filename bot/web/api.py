@@ -272,7 +272,8 @@ async def page_keys_route():
         keys = page_match.derive_keys(
             h["url"] or "", sites,
             [page_match.KeySource(p["id"], p["url"] or "",
-                                  frozenset(group_ids.get(p["id"], ())), guess[p["id"]])
+                                  frozenset(group_ids.get(p["id"], ())), guess[p["id"]],
+                                  p["name"] or "")
              for p in pzs],
             {gid: t["target_puzzle_id"] for gid, t in group_info.items()})
         hunts.append({
