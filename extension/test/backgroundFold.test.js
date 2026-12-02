@@ -2140,6 +2140,26 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       expect(fake.tabs.has(t)).toBe(false);
     });
 
+    // The dashboard is a single-page app: the message's own address can still be the page it was first
+    // loaded on (the hunt list, another hunt's board). The board the tab shows now is the one pressed.
+    it("Close solved acts for the board its tab shows now, not the address the dashboard was loaded on", async () => {
+      await setup({ table: twoHunts() });
+      const board = fake.clickLink(`${ORIGIN}/`); // loaded on the hunt list ...
+      await settle();
+      const t = fake.clickLink(FR().url);
+      await settle();
+      keyTableBody = solvedIn("h1", 12);
+      const pressFrom = async (now, loadedOn) => {
+        fake.tabs.get(board).url = now; // ... then moved inside the app to a board
+        fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, { id: "ext", url: loadedOn, tab: { id: board, windowId: 1, index: 0 } });
+        await settle();
+      };
+      await pressFrom(`${ORIGIN}/hunts/h0`, `${ORIGIN}/hunts/h1`); // h0's board, though loaded on h1's
+      expect(fake.tabs.has(t)).toBe(true); // h0's copy is unsolved
+      await pressFrom(`${ORIGIN}/hunts/h1`, `${ORIGIN}/`); // h1's board, though loaded on the hunt list
+      expect(fake.tabs.has(t)).toBe(false);
+    });
+
     it("Close solved on a board leaves a page only another hunt holds, even when that hunt's puzzle is solved", async () => {
       // Only h0 has Bad Leads.
       const only = (solved) => ({ hunts: [

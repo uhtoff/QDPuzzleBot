@@ -1709,6 +1709,19 @@ async function closeSolved(pressedHunt = null) {
   if (keyTableVersion !== versionBefore) await refreshPanelTabs();
 }
 
+// The hunt whose board a dashboard message came from. Read from the tab as it is now: the dashboard is a
+// single-page app, and `sender.url` can still be the address the page was first loaded on (the hunt list,
+// or another hunt's board), which made Close solved act for the wrong hunt or for none.
+async function pressedBoardHunt(sender) {
+  const origin = await getOrigin();
+  const tab = typeof sender.tab?.id === "number" ? await chrome.tabs.get(sender.tab.id).catch(() => null) : null;
+  for (const url of [tab?.url, sender.tab?.url, sender.url]) {
+    const uid = url ? parseHuntBoardUrl(url, origin) : null;
+    if (uid) return uid;
+  }
+  return null;
+}
+
 async function handleDashboardAction(msg, sender) {
   await ready;
   const v = validateAction(msg, {
@@ -1725,7 +1738,7 @@ async function handleDashboardAction(msg, sender) {
     await queueOpen(() => openPuzzle(v.payload.name, [v.payload.sheetUrl, v.payload.puzzleUrl], sender.tab));
   } else if (v.action === "openRound") {
     if (v.payload.sheetUrls.length) await queueOpen(() => openRound(v.payload.name, v.payload.sheetUrls, sender.tab));
-  } else if (v.action === "closeSolved") await closeSolved(parseHuntBoardUrl(sender.url ?? sender.tab?.url ?? "", await getOrigin()));
+  } else if (v.action === "closeSolved") await closeSolved(await pressedBoardHunt(sender));
 }
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
