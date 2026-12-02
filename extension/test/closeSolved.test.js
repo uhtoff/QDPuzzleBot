@@ -130,9 +130,38 @@ describe("canClose", () => {
     const by = (g) => () => g;
     expect(canClose(item, done, () => false, by({ puzzleId: 2, override: true }))).toBe(false);
     expect(canClose(item, done, () => false, by({ puzzleId: 1, override: true }))).toBe(true);
-    // An override naming its own puzzle on neither URL is not enough either (R1): keep.
-    expect(canClose(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 1, override: true }))).toBe(false);
+    // An override naming its own puzzle on neither URL: the solver chose this page for it, so it closes
+    // (the user reversed R1's cautious keep, 1.5.0). Another puzzle's override there still keeps it.
+    expect(closeVerdict(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 1, override: true }))).toEqual({ close: true, reason: "you chose this page for its puzzle" });
+    expect(closeVerdict(item, { ...done, url: "https://h.ex/other" }, () => false, by({ puzzleId: 2, override: true }))).toEqual({ close: false, reason: "its override names another puzzle" });
     expect(canClose(item, done, () => false, by({ puzzleId: 2, override: false }))).toBe(true);
+  });
+
+  // "Show its chat here" naming the solved puzzle makes a page that puzzle's page (1.5.0, user ruling).
+  it("a keyed tab closes off its stored link when Show its chat here names its solved puzzle", () => {
+    const item = { kind: "keyed", tabId: 5, puzzleId: 1, storedUrl: "https://h.ex/alpha.html" };
+    const tab = { id: 5, status: "complete", url: "https://h.ex/index.php?f=showPuzzle&id=RMPLV" };
+    const by = (g) => () => g;
+    expect(closeVerdict(item, tab, () => false, by({ puzzleId: 1, override: true, key: null, idKey: null }))).toEqual({ close: true, reason: "you chose this page for its puzzle" });
+    expect(closeVerdict({ ...item, storedUrl: "" }, tab, () => false, by({ puzzleId: 1, override: true, key: null, idKey: null }))).toEqual({ close: true, reason: "you chose this page for its puzzle" });
+    // Another puzzle's override, or General (names no puzzle), keeps it.
+    expect(canClose(item, tab, () => false, by({ puzzleId: 2, override: true, key: null, idKey: null }))).toBe(false);
+    expect(canClose(item, tab, () => false, by({ puzzleId: null, override: true, key: null, idKey: null }))).toBe(false);
+    // Still kept while loading or navigating, or as a sheet or dashboard page.
+    const own = by({ puzzleId: 1, override: true, key: null, idKey: null });
+    expect(canClose(item, { ...tab, status: "loading" }, () => false, own)).toBe(false);
+    expect(canClose(item, { ...tab, pendingUrl: "https://h.ex/x" }, () => false, own)).toBe(false);
+    expect(canClose(item, { ...tab, url: url("A") }, () => false, own)).toBe(false);
+    expect(canClose(item, { ...tab, url: "https://dash.example/x" }, (u) => u.startsWith("https://dash.example/"), own)).toBe(false);
+  });
+
+  it("a remembered page off its URLs closes when Show its chat here names its own puzzle, and General keeps it", () => {
+    const item = { kind: "page", tabId: 5, spreadsheetId: "A", puzzleId: 1, openedUrl: "https://h.ex/p1", storedUrl: "https://h.ex/alpha.html" };
+    const tab = { id: 5, status: "complete", url: "https://h.ex/elsewhere" };
+    const by = (g) => () => g;
+    expect(canClose(item, tab, () => false, by({ puzzleId: 1, override: true, key: null, idKey: null }))).toBe(true);
+    expect(canClose(item, tab, () => false, by({ puzzleId: 2, override: true, key: null, idKey: null }))).toBe(false);
+    expect(closeVerdict(item, tab, () => false, by({ puzzleId: null, override: true, key: null, idKey: null })).close).toBe(false);
   });
 
   // Finding 16: Bad Leads (keys fzghg, leads) is stored as its PDF; its HTML and solution pages carry only the code.

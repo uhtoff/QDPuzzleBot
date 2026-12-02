@@ -35,7 +35,9 @@ export function planWindowClose(windowTabs, candidates, windowId) {
 // puzzle's non-blank stored link (unless "Show its chat here" named another puzzle there). A `keyed` tab (a page the extension never opened; `storedUrl`, its solved puzzle's stored
 // link) closes only while it still matches that puzzle and is exactly on that non-blank link.
 // Either also closes while its key match names that puzzle through an id key (`idKey`: a key that is
-// not a word of the puzzle's name), with no override: the puzzle's HTML or solution page (finding 16).
+// not a word of the puzzle's name), with no override: the puzzle's HTML or solution page (finding 16);
+// or while "Show its chat here" names that puzzle there: the solver chose it as that puzzle's page.
+// An override naming another puzzle, or General, keeps it.
 export function canClose(item, tab, isBoardUrl = () => false, judge = () => null) {
   return closeVerdict(item, tab, isBoardUrl, judge).close;
 }
@@ -46,6 +48,9 @@ export function closeVerdict(item, tab, isBoardUrl = () => false, judge = () => 
   const close = (reason) => ({ close: true, reason });
   // The page names this puzzle, unambiguously and by key (no override), through an id key.
   const byIdKey = (g) => !!g && !g.override && g.puzzleId === item.puzzleId && !!g.idKey;
+  // "Show its chat here" named this puzzle on the page: the solver chose it as this puzzle's page.
+  const chosen = (g) => !!g && g.override && g.puzzleId != null && g.puzzleId === item.puzzleId;
+  const CHOSEN = "you chose this page for its puzzle";
   const unsettled = () => (!tab ? "tab is gone" : tab.status === "loading" ? "still loading" : tab.pendingUrl ? "navigating" : null);
   if (item.kind === "page") {
     if (unsettled()) return keep(unsettled());
@@ -58,6 +63,7 @@ export function closeVerdict(item, tab, isBoardUrl = () => false, judge = () => 
       if (on(item.openedUrl)) return close("on the URL it was opened with");
       if (on(item.storedUrl)) return close("on its puzzle's stored link");
       if (byIdKey(g)) return close(`matches its puzzle's id key ${g.idKey}`);
+      if (chosen(g)) return close(CHOSEN);
       return keep("not on its opened URL, stored link or id key");
     }
     // A remembered page that moved to a readable URL on another site is the solver's own navigation: keep it.
@@ -74,7 +80,8 @@ export function closeVerdict(item, tab, isBoardUrl = () => false, judge = () => 
     if (isBoardUrl(tab.url)) return keep("now a dashboard page");
     const g = judge(tab);
     if (!item.storedUrl || normalisePageUrl(tab.url) !== normalisePageUrl(item.storedUrl)) {
-      return byIdKey(g) ? close(`matches its puzzle's id key ${g.idKey}`) : keep("not on its puzzle's stored link or id key");
+      if (byIdKey(g)) return close(`matches its puzzle's id key ${g.idKey}`);
+      return chosen(g) ? close(CHOSEN) : keep("not on its puzzle's stored link or id key");
     }
     return g?.puzzleId === item.puzzleId ? close("on its puzzle's stored link") : keep("matches another puzzle");
   }

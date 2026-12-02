@@ -1537,7 +1537,8 @@ async function linkedPage(msg) {
 async function closeSolved() {
   // Refetch the key table first (one request): a stale table never decides. When the refetch
   // fails or is superseded, no key decides anything: a remembered page on a granted site closes
-  // only on the URL it was opened with, and no page the extension never opened closes.
+  // only on the URL it was opened with (or where "Show its chat here" names its puzzle, the solver's
+  // own choice, not a key), and no page the extension never opened closes.
   // Its own refetch redoes no panel mid-flow (no lookups racing the closing); a changed table
   // redoes them once the closing is done.
   const versionBefore = keyTableVersion;
@@ -1568,9 +1569,10 @@ async function closeSolved() {
       const puzzleId = g?.puzzleId ?? null;
       if (puzzleId === null || !solvedInTable.has(puzzleId)) continue;
       const storedUrl = solvedInTable.get(puzzleId);
-      // Exactly on its stored link, or (no override) on another page of it through an id key (finding 16).
+      // Exactly on its stored link, or on another page of it through an id key (finding 16, no override),
+      // or one whose "Show its chat here" names it (General names no puzzle, so never gets here).
       const onStored = !!storedUrl && normalisePageUrl(t.url) === normalisePageUrl(storedUrl);
-      if (onStored || (!g.override && g.idKey)) keyed.push({ kind: "keyed", tabId: t.id, puzzleId, storedUrl });
+      if (onStored || g.override || g.idKey) keyed.push({ kind: "keyed", tabId: t.id, puzzleId, storedUrl });
     }
   }
   // Files mode only; page tabs close through the page pass below.

@@ -1580,6 +1580,34 @@ describe("background: Close solved on granted sites", () => {
     expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
   });
 
+  // 1.5.0 (user ruling): "Show its chat here" naming the solved puzzle makes a hand-opened page its page.
+  it("a hand-opened page whose Show its chat here names the solved puzzle closes; another puzzle's or General stays", async () => {
+    fake.permit(SITES);
+    keyTableBody = TABLE;
+    fake.existing("https://example.com/");
+    fake.chrome.storage.local.data.debugDecisions = true;
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    await start();
+    const mine = await open("https://puzzleboat.com/island/one.html"); // no stored link, no key
+    const theirs = await open("https://puzzleboat.com/island/two.html");
+    const general = await open("https://puzzleboat.com/island/three.html");
+    await settle();
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage() {} };
+    fake.chrome.runtime.onConnect.fire(port);
+    port.onMessage.fire({ type: "showHere", windowId: 1, tabId: mine, url: "https://puzzleboat.com/island/one.html", target: { huntUid: "h1", puzzleId: 1, sheetUrl: sheet("P1SS", 0) } });
+    port.onMessage.fire({ type: "showHere", windowId: 1, tabId: theirs, url: "https://puzzleboat.com/island/two.html", target: { huntUid: "h1", puzzleId: 2, sheetUrl: sheet("P2SS", 0) } });
+    port.onMessage.fire({ type: "showHere", windowId: 1, tabId: general, url: "https://puzzleboat.com/island/three.html", target: { huntUid: "h1", general: true } });
+    await settle();
+    keyTableBody = solvedTable(1);
+    await closeSolvedClick();
+    const logged = info.mock.calls.filter(([tag, k]) => tag === "[pc]" && k === "close.item").map(([, , d]) => d);
+    info.mockRestore();
+    expect(fake.tabs.has(mine)).toBe(false);
+    expect(fake.tabs.has(theirs)).toBe(true);
+    expect(fake.tabs.has(general)).toBe(true);
+    expect(logged.find((d) => d.tabId === mine)).toMatchObject({ kind: "keyed", verdict: "close", reason: "you chose this page for its puzzle" });
+  });
+
   it("an ungranted site keeps today's rule", async () => {
     fake.permit([ORIGIN + "/*"]);
     keyTableBody = TABLE;
