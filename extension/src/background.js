@@ -965,7 +965,7 @@ async function maybeReuse(tabId, spreadsheetId) {
   const folded = await foldDuplicate({
     newTabId: tabId,
     targetId: target,
-    spreadsheetId: entry.spreadsheetId,
+    key: entry.spreadsheetId,
     switchTo,
     api: {
       focus: () => focusTab(current),
@@ -1075,7 +1075,7 @@ async function maybeReusePage(tabId, page) {
   const folded = await foldDuplicate({
     newTabId: tabId,
     targetId: existing.id,
-    spreadsheetId: page, // the fold's binding: here the page's normalised URL
+    key: page, // the fold's binding: here the page's normalised URL
     switchTo: null,
     api: {
       focus: () => focusTab(existing),

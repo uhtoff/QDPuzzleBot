@@ -26,40 +26,40 @@ function fakeApi({ open = true, targetSheet = "S1", newSheet = "S1" } = {}) {
 describe("foldDuplicate", () => {
   it("closes the duplicate, then switches the kept tab to the link's sheet tab", async () => {
     const { api, calls } = fakeApi();
-    expect(await foldDuplicate({ newTabId: 2, targetId: 1, spreadsheetId: "S1", switchTo: "U#gid=5", api })).toBe(true);
+    expect(await foldDuplicate({ newTabId: 2, targetId: 1, key: "S1", switchTo: "U#gid=5", api })).toBe(true);
     expect(calls).toEqual([["focus", 1], ["check", 1, "S1"], ["reread", 2], ["remove", 2], ["update", 1, "U#gid=5"]]);
   });
   it("without a switch only focuses and closes", async () => {
     const { api, calls } = fakeApi();
-    expect(await foldDuplicate({ newTabId: 2, targetId: 1, spreadsheetId: "S1", switchTo: null, api })).toBe(true);
+    expect(await foldDuplicate({ newTabId: 2, targetId: 1, key: "S1", switchTo: null, api })).toBe(true);
     expect(calls).toEqual([["focus", 1], ["check", 1, "S1"], ["reread", 2], ["remove", 2]]);
   });
   it("keeps the duplicate, and leaves the target alone, when the target is gone", async () => {
     const { api, calls } = fakeApi({ open: false });
-    expect(await foldDuplicate({ newTabId: 2, targetId: 1, spreadsheetId: "S1", switchTo: "U#gid=5", api })).toBe(false);
+    expect(await foldDuplicate({ newTabId: 2, targetId: 1, key: "S1", switchTo: "U#gid=5", api })).toBe(false);
     expect(calls).toEqual([["focus", 1], ["check", 1, "S1"]]);
   });
   it("checks both tabs against the sheet being folded", async () => {
     const { api, calls } = fakeApi({ targetSheet: "S9", newSheet: "S9" });
-    expect(await foldDuplicate({ newTabId: 2, targetId: 1, spreadsheetId: "S9", switchTo: null, api })).toBe(true);
+    expect(await foldDuplicate({ newTabId: 2, targetId: 1, key: "S9", switchTo: null, api })).toBe(true);
     expect(calls).toEqual([["focus", 1], ["check", 1, "S9"], ["reread", 2], ["remove", 2]]);
   });
   it("keeps both tabs as they are when the target now holds another sheet", async () => {
     const { api, calls } = fakeApi({ targetSheet: "S2" });
-    expect(await foldDuplicate({ newTabId: 2, targetId: 1, spreadsheetId: "S1", switchTo: "U#gid=5", api })).toBe(false);
+    expect(await foldDuplicate({ newTabId: 2, targetId: 1, key: "S1", switchTo: "U#gid=5", api })).toBe(false);
     expect(calls.some(([c]) => c === "remove" || c === "update")).toBe(false);
   });
   it("keeps the new tab when the user has navigated it elsewhere", async () => {
     for (const newSheet of ["S2", null]) {
       const { api, calls } = fakeApi({ newSheet });
-      expect(await foldDuplicate({ newTabId: 2, targetId: 1, spreadsheetId: "S1", switchTo: "U#gid=5", api })).toBe(false);
+      expect(await foldDuplicate({ newTabId: 2, targetId: 1, key: "S1", switchTo: "U#gid=5", api })).toBe(false);
       expect(calls.some(([c]) => c === "remove" || c === "update")).toBe(false);
     }
   });
   it("keeps the new tab when it can no longer be read (closed)", async () => {
     const { api, calls } = fakeApi();
     api.currentSheet = () => Promise.reject(new Error("No tab with id"));
-    expect(await foldDuplicate({ newTabId: 2, targetId: 1, spreadsheetId: "S1", switchTo: null, api })).toBe(false);
+    expect(await foldDuplicate({ newTabId: 2, targetId: 1, key: "S1", switchTo: null, api })).toBe(false);
     expect(calls.some(([c]) => c === "remove")).toBe(false);
   });
   it("a failing focus or remove does not stop the fold", async () => {
@@ -71,7 +71,7 @@ describe("foldDuplicate", () => {
       remove: () => Promise.reject(new Error("y")),
       update: (id, p) => void calls.push(["update", id, p.url]),
     };
-    expect(await foldDuplicate({ newTabId: 2, targetId: 1, spreadsheetId: "S1", switchTo: "U", api })).toBe(true);
+    expect(await foldDuplicate({ newTabId: 2, targetId: 1, key: "S1", switchTo: "U", api })).toBe(true);
     expect(calls).toEqual([["update", 1, "U"]]);
   });
 });
