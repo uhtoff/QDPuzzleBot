@@ -138,7 +138,8 @@ def test_files_puzzle_header_batch_trims_template_and_allows_import_functions():
 
     header = rec.batches[1][2]["requests"]
     deleted = {r["deleteSheet"]["sheetId"] for r in header if "deleteSheet" in r}
-    assert deleted == {t["sheetId"] for t in TEMPLATE_TABS} - {TAB_TEMPLATE_ID}
+    # Every template tab, "Tab template" included: extras are built in code.
+    assert deleted == {t["sheetId"] for t in TEMPLATE_TABS}
     props = [r for r in header if "updateSpreadsheetProperties" in r]
     assert props == [{"updateSpreadsheetProperties": {
         "properties": {"importFunctionsExternalUrlAccessAllowed": True},
@@ -355,7 +356,10 @@ def test_delete_tab_puzzle_is_unchanged(on_solved, expected):
 
 # ------------------------------------------------------------------ extras
 
-def test_extra_in_a_files_puzzle_duplicates_that_files_own_template():
+def test_extra_in_a_files_puzzle_is_a_blank_tab_in_that_file():
+    """A file made before the trim dropped "Tab template" still carries it, and
+    the extra still goes in the puzzle's own file, beside its tab -- built in
+    code, never a copy of that hidden tab."""
     cog = _cog()
     pfile = [_sheet(NEW_PAGE, "Clueless", 0),
              _sheet(TAB_TEMPLATE_ID, "Tab template", 1, hidden=True)]
@@ -366,12 +370,12 @@ def test_extra_in_a_files_puzzle_duplicates_that_files_own_template():
     p.google_page_id = NEW_PAGE
     page = rec.run(cog.create_additional_spreadsheet(p, "Grid"))
 
-    assert page == 777
+    assert page == NEW_PAGE
     assert {c[1] for c in rec.calls} == {"PFILE"}
-    dup = next(r["duplicateSheet"] for c in rec.batches for r in c[2]["requests"]
-               if "duplicateSheet" in r)
-    assert dup["sourceSheetId"] == TAB_TEMPLATE_ID
-    assert dup["insertSheetIndex"] == 1
+    reqs = [r for c in rec.batches for r in c[2]["requests"]]
+    assert not any("duplicateSheet" in r for r in reqs)
+    add = [r["addSheet"]["properties"] for r in reqs if "addSheet" in r]
+    assert add == [{"title": "Grid (Clueless)", "index": 1}]
 
 
 # ----------------------------------------------------------- service sanity
@@ -602,7 +606,7 @@ def test_stale_template_cache_is_reread_and_the_header_batch_retried_once(monkey
     assert len(headers) == 2                                   # exactly one retry
     retried = {r["deleteSheet"]["sheetId"] for r in headers[1][2]["requests"]
                if "deleteSheet" in r}
-    assert retried == {t["sheetId"] for t in now} - {TAB_TEMPLATE_ID}
+    assert retried == {t["sheetId"] for t in now}
     assert [c for c in rec.batches if any("addSheet" in r for r in c[2]["requests"])] \
         == [rec.batches[0]]                                    # no second tab
     assert all(c[1] == "NEWFILE" for c in rec.batches)

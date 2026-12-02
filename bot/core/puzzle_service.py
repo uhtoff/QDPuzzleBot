@@ -4575,9 +4575,9 @@ class PuzzleService:
         hunt site, before anyone knows which puzzle it belongs to. Returns the
         AdditionalSheetData.
 
-        A plain blank tab, not the PUZZLE_SHEET template: create_additional_
-        spreadsheet derives its insert index from the puzzle's own tab and writes
-        a header hyperlink from the puzzle's url/name, none of which means
+        A plain blank tab, not a puzzle's extra: create_additional_spreadsheet
+        derives its insert index from the puzzle's own tab and writes a header
+        hyperlink from the puzzle's url/name, none of which means
         anything here. Always on the hunt's MAIN spreadsheet -- a hunt sheet is
         never solved, so the solved spreadsheet is never the target.
         """
@@ -4587,7 +4587,7 @@ class PuzzleService:
             puzzle_name=name or f"Sheet for {hunt.name}",
         )
         if gsheet_cog is not None:
-            # create_blank_tab does NOT dedupe the way add_new_sheet does, and the
+            # create_blank_tab does NOT dedupe the tab name, and the
             # Sheets API rejects a duplicate tab title, so uniquify first and keep
             # the name we actually used.
             unique = await gsheet_cog.get_unique_tab_name(

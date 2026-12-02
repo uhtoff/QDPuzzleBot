@@ -121,7 +121,7 @@ async def test_create_solved_sheet_refused_on_files_hunt():
 
 
 @pytest.mark.asyncio
-async def test_reference_spreadsheet_trims_visible_non_reference_tabs_once():
+async def test_reference_spreadsheet_trims_every_non_reference_tab_once():
     cog = GoogleSheets.__new__(GoogleSheets)
     cog.copy_template = AsyncMock(return_value="NEW")
     cog.template_tabs = AsyncMock(return_value=[
@@ -134,7 +134,9 @@ async def test_reference_spreadsheet_trims_visible_non_reference_tabs_once():
     assert await cog.create_reference_spreadsheet("H", "F") == "NEW"
     cog.copy_template.assert_awaited_once_with("H Reference", "F")
     cog.batch_update.assert_awaited_once_with(
-        {"requests": [{"deleteSheet": {"sheetId": 2}}, {"deleteSheet": {"sheetId": 3}}]},
+        # Hidden tabs too: nothing the bot makes needs "Tab template" now.
+        {"requests": [{"deleteSheet": {"sheetId": 2}}, {"deleteSheet": {"sheetId": 3}},
+                      {"deleteSheet": {"sheetId": 4}}]},
         spreadsheet_id="NEW")
 
 
@@ -143,8 +145,7 @@ async def test_reference_spreadsheet_sends_no_empty_batch():
     cog = GoogleSheets.__new__(GoogleSheets)
     cog.copy_template = AsyncMock(return_value="NEW")
     cog.template_tabs = AsyncMock(return_value=[
-        {"sheetId": 1, "title": "REFERENCE", "hidden": False},
-        {"sheetId": 4, "title": "Tab template", "hidden": True}])
+        {"sheetId": 1, "title": "REFERENCE", "hidden": False}])
     cog.batch_update = AsyncMock()
     await cog.create_reference_spreadsheet("H", "F")
     cog.batch_update.assert_not_awaited()

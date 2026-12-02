@@ -53,7 +53,6 @@ def _formula_string(value: str) -> str:
 class GoogleSheets(commands.Cog):
     STRING_INPUT = "stringValue"
     FORMULA_INPUT = "formulaValue"
-    PUZZLE_SHEET = "Tab template"   # still used by create_additional_spreadsheet (Extra Sheets)
     INITIAL_OFFSET = 7
     sheets_service = None
 
@@ -590,46 +589,6 @@ class GoogleSheets(commands.Cog):
     def change_tab_colour(self, colour, sheet_id):
         return self._sheet_props_request(sheet_id, 'tabColor', {colour: 1})
 
-    async def add_new_sheet(self, name, index=INITIAL_OFFSET, sheet_type=PUZZLE_SHEET,
-                            spreadsheet_id: str | None = None):
-        sheet_id = await self.get_page_id_by_name(sheet_type, spreadsheet_id)
-        name = await self.get_unique_tab_name(name, spreadsheet_id)
-        body = {
-            'requests': [
-                {
-                    'updateSheetProperties': {
-                        'properties': {
-                            'sheetId': sheet_id,
-                            'hidden': False
-                        },
-                        'fields': 'hidden'
-
-                    }
-                },
-                {
-                    "duplicateSheet": {
-                        "sourceSheetId": sheet_id,
-                        "insertSheetIndex": index,
-                        "newSheetName": name
-                    }
-                },
-                {
-                    'updateSheetProperties': {
-                        'properties': {
-                            'sheetId': sheet_id,
-                            'hidden': True
-                        },
-                        'fields': 'hidden'
-
-                    }
-                }
-
-            ]
-        }
-        new_sheet = await self.batch_update(body, spreadsheet_id=spreadsheet_id)
-        new_sheet_id = new_sheet['replies'][1]['duplicateSheet']['properties']['sheetId']
-        return new_sheet_id
-
     async def add_new_puzzle_sheet(self, puzzle: PuzzleData, index = INITIAL_OFFSET,
                                    header_links=None):
         await self.generate_puzzle_tab(puzzle, is_target=puzzle.is_target, index=index,
@@ -1161,12 +1120,13 @@ class GoogleSheets(commands.Cog):
 
     async def create_reference_spreadsheet(self, hunt_name: str, folder_id: str) -> str:
         """A files-mode hunt's reference spreadsheet: a template copy named
-        "<hunt> Reference" inside `folder_id`, trimmed to REFERENCE plus the hidden
-        tabs (the hidden ones stay -- extras and a later switch back to tabs need
-        them). One batchUpdate, skipped when the template has nothing to drop."""
+        "<hunt> Reference" inside `folder_id`, trimmed to REFERENCE: every tab
+        the bot makes is built in code, so nothing else is needed (the copy is
+        for REFERENCE and the template's named functions). One batchUpdate,
+        skipped when the template has nothing to drop."""
         new_id = await self.copy_template(f"{hunt_name} Reference", folder_id)
         doomed = [t["sheetId"] for t in await self.template_tabs()
-                  if not t["hidden"] and t["title"] != "REFERENCE"]
+                  if t["title"] != "REFERENCE"]
         if doomed:
             await self.batch_update(
                 {"requests": [{"deleteSheet": {"sheetId": sid}} for sid in doomed]},
@@ -1217,8 +1177,9 @@ class GoogleSheets(commands.Cog):
 
         Budget: 1 Drive copy + 1 permission (copy_template) and 2 Sheets
         batchUpdates -- the tab's addSheet, then ONE header batch that also
-        deletes every template tab but the hidden "Tab template" (extras
-        duplicate it) and allows IMAGE()/IMPORT* external URL access. No read of
+        deletes every template tab (the copy is for the template's named
+        functions, which live in the file, not a tab) and allows IMAGE()/IMPORT*
+        external URL access. No read of
         the new file: a copy keeps the template's sheet ids, which
         template_tabs() supplies (a target's contribution Table is one more
         best-effort batch, as in a tab hunt). A failed header batch is retried
@@ -1267,11 +1228,10 @@ class GoogleSheets(commands.Cog):
             raise
 
     def _template_trim_requests(self, tabs) -> list:
-        """A puzzle file's trim: delete every template tab but the hidden
-        "Tab template" (extras duplicate it), and allow IMAGE()/IMPORT*
-        external URL access."""
-        trim: list = [{"deleteSheet": {"sheetId": t["sheetId"]}}
-                      for t in tabs if t["title"] != self.PUZZLE_SHEET]
+        """A puzzle file's trim: delete every template tab (the puzzle's own
+        tab, already added, keeps the file non-empty; extras are built in
+        code), and allow IMAGE()/IMPORT* external URL access."""
+        trim: list = [{"deleteSheet": {"sheetId": t["sheetId"]}} for t in tabs]
         trim.append({"updateSpreadsheetProperties": {
             "properties": {"importFunctionsExternalUrlAccessAllowed": True},
             "fields": "importFunctionsExternalUrlAccessAllowed"}})
@@ -1310,20 +1270,16 @@ class GoogleSheets(commands.Cog):
             sheet_name = f"{name} ({puzzle_data.name})"
         else:
             sheet_name = f"Extra Sheet for {puzzle_data.name}"
-        if getattr(puzzle_data, "header_layout", None) == HEADER_COMPACT:
-            # A blank tab, not the template duplicate: the template carries the
-            # full labelled header. Title + status only, in one batch.
-            tab_name = await self.get_unique_tab_name(sheet_name, spreadsheet_id)
-            sheet_id = await self.create_blank_tab(spreadsheet_id, tab_name, index + 1)
-            await self.batch_update(
-                {"requests": self._compact_header_requests(
-                    puzzle_data, sheet_id, 0, COMPACT_EXTRA_GEOMETRY,
-                    title=name or puzzle_data.name)},
-                spreadsheet_id=spreadsheet_id)
-            return sheet_id
-        sheet_id = await self.add_new_sheet(sheet_name, index+1, spreadsheet_id=spreadsheet_id)
-        await self.update_puzzle_info(puzzle_data, False, name, sheet_id,
-                                      spreadsheet_id=spreadsheet_id)
+        # A blank tab with its header written in code, in one batch, like every
+        # other tab: nothing is copied from a template tab. Compact: title +
+        # status. Full: the labelled header (no Feeds label), titled the extra.
+        tab_name = await self.get_unique_tab_name(sheet_name, spreadsheet_id)
+        sheet_id = await self.create_blank_tab(spreadsheet_id, tab_name, index + 1)
+        await self.batch_update(
+            {"requests": self._puzzle_tab_header_requests(
+                puzzle_data, sheet_id, 0, False,
+                extra_title=name or puzzle_data.name)},
+            spreadsheet_id=spreadsheet_id)
         return sheet_id
 
     async def promote_tab_to_group(self, puzzle_data: PuzzleData, header_links=None):
@@ -2114,7 +2070,7 @@ class GoogleSheets(commands.Cog):
     # --- Task 8: code-generated puzzle tab ---------------------------------
 
     def _puzzle_tab_header_requests(self, puzzle, page_id, offset, is_target,
-                                    header_links=None):
+                                    header_links=None, *, extra_title=None):
         """batchUpdate requests for a puzzle/target tab's header, shifted right by
         `offset`: the captured static cells + merges, the dynamic name/url
         hyperlink (always bot-written, not from the artifact), tab styling
@@ -2123,13 +2079,20 @@ class GoogleSheets(commands.Cog):
         tab) and promote_tab_to_target (stamped over an inserted column band) so
         the two paths produce an identical header geometry.
 
-        `header_links` (list[Link]) fills the Feeds line; None leaves it empty."""
+        `header_links` (list[Link]) fills the Feeds line; None leaves it empty.
+
+        `extra_title` makes it an additional sheet's header instead, titled
+        that: no Feeds label (nothing writes an extra's Feeds line), so a full
+        extra matches a compact one, which has no feeds line either."""
         from bot.cogs import sheet_layout
         geom = self._header_geometry(puzzle, page_id)
         if geom.layout == HEADER_COMPACT:
             return self._compact_header_requests(
-                puzzle, page_id, offset, geom, header_links=header_links)
+                puzzle, page_id, offset, geom, header_links=header_links,
+                title=extra_title)
         cells, merges = sheet_layout.puzzle_tab_layout(is_target)
+        if extra_title is not None:
+            cells = [c for c in cells if c["a1"] != sheet_layout.FEEDS_LABEL_A1]
         requests = []
         for c in cells:
             requests.append(self.update_cell(
@@ -2144,7 +2107,7 @@ class GoogleSheets(commands.Cog):
                               "endColumnIndex": end_c + offset},
                     "mergeType": "MERGE_ALL",
                 }})
-        requests.append(self._title_request(puzzle, page_id, offset, geom))
+        requests.append(self._title_request(puzzle, page_id, offset, geom, name=extra_title))
         requests += self._tab_format_requests(page_id, label_col=offset, geom=geom)
         requests += self._label_bold_requests(page_id, cells, offset)
         requests += self._dynamic_bold_requests(page_id, offset, geom)
