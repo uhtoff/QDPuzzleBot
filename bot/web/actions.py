@@ -951,6 +951,8 @@ async def set_puzzle_link(puzzle_id):
                 return jsonify({"error": "url_changed", "current_url": current}), 409
 
         # Each holder must still hold this page by the extension's own exact match.
+        # The refusal echoes the id it was sent and nothing about that puzzle: ids are
+        # global, so it may be in a hunt (on any server) this caller cannot see.
         page_key = page_url_key(url)
         others = []
         for clear_id in clear_ids:
@@ -958,8 +960,7 @@ async def set_puzzle_link(puzzle_id):
             other_url = (other.url or "") if other is not None else ""
             if (other is None or other.id == puzzle.id or other.hunt_id != puzzle.hunt_id
                     or not page_key or page_url_key(other_url) != page_key):
-                return jsonify({"error": "move_changed", "puzzle_id": clear_id,
-                                "current_url": other_url}), 409
+                return jsonify({"error": "move_changed", "puzzle_id": clear_id}), 409
             others.append(other)
 
         if already:

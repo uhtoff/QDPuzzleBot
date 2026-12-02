@@ -558,18 +558,21 @@ async def test_move_without_confirmation_is_409_and_changes_nothing():
         cog.service.share_url_with_teams.assert_not_awaited()
 
 
-async def test_move_other_in_another_hunt_is_409():
+async def test_move_other_in_another_hunt_is_409_and_reveals_nothing_of_it():
+    # Puzzle ids are global: the reply must not hand back a link from a hunt the caller may not see.
     resp, data, cog, *_ = await _post_move(OLD, REAL, _move_body(), other_hunt=11)
-    assert resp.status_code == 409 and data["error"] == "move_changed"
+    assert resp.status_code == 409
+    assert data == {"error": "move_changed", "puzzle_id": 8}
     cog.service.set_puzzle_url.assert_not_awaited()
     cog.service.share_url_with_teams.assert_not_awaited()
 
 
-async def test_move_other_link_changed_is_409_with_its_current_url():
+# 2026-12-02: was "..._with_its_current_url" (the reply carried the other puzzle's link). No client
+# reads it, and the same reply is given for a puzzle in another hunt, so it carries the id only.
+async def test_move_other_link_changed_is_409_without_its_url():
     resp, data, cog, *_ = await _post_move(OLD, "https://else.example/x", _move_body())
     assert resp.status_code == 409
-    assert data == {"error": "move_changed", "puzzle_id": 8,
-                    "current_url": "https://else.example/x"}
+    assert data == {"error": "move_changed", "puzzle_id": 8}
     cog.service.set_puzzle_url.assert_not_awaited()
     cog.web_refresh_info.assert_not_awaited()
 
