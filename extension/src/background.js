@@ -1393,8 +1393,9 @@ async function openPage(sheetUrl, puzzleUrl, senderTab) {
   const samePage = (u) => !!u && normalisePageUrl(u) === page;
   const inWindow = page ? await chrome.tabs.query({ windowId: senderTab.windowId }).catch(() => []) : [];
   const open = inWindow.find((t) => t.id !== senderTab.id && samePage(t.url) && (!t.pendingUrl || samePage(t.pendingUrl)));
-  if (open) {
-    await chrome.tabs.update(open.id, { active: true }).catch(() => {});
+  // Switch to it; if it closed or moved on meanwhile, open the page in a new tab as usual.
+  const now = open ? await chrome.tabs.update(open.id, { active: true }).catch(() => null) : null;
+  if (now && (now.url === undefined || samePage(now.url)) && (!now.pendingUrl || samePage(now.pendingUrl))) {
     // Remember it for the clicked puzzle; one remembered for another (another hunt's copy) is re-pointed,
     // and an override on this page dropped, so the clicked puzzle shows. Any override on this page that
     // names another puzzle (or General) is dropped too, remembered or not.

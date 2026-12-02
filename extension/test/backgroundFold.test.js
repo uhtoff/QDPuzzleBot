@@ -1260,6 +1260,37 @@ describe("background: Puzzle page reuses an open tab on the same page", () => {
     expect(lastPuzzle(sent)).toMatchObject({ tabId: kept, puzzle: { id: 1 } });
   });
 
+  // The open tab can go, or move on, between finding it and switching to it: the click then opens the
+  // page in a new tab as usual, and the old tab is not remembered for the clicked puzzle.
+  it("opens a new tab when the open tab closed before the switch", async () => {
+    const [gone] = await begin(["https://puzzleboat.com/p1/start"]);
+    const update = fake.chrome.tabs.update;
+    fake.chrome.tabs.update = async (id, props) => {
+      if (id === gone) fake.tabs.delete(id); // closed in the gap
+      return update(id, props);
+    };
+    await openPage("https://puzzleboat.com/p1/start");
+    fake.chrome.tabs.update = update;
+    expect(created().length).toBe(1);
+    expect(created()[0][2]).toMatchObject({ url: "https://puzzleboat.com/p1/start", active: true });
+    expect(remembered(gone)).toBeNull();
+  });
+
+  it("opens a new tab when the open tab moved to another page before the switch", async () => {
+    const [moved] = await begin(["https://puzzleboat.com/p1/start"]);
+    const update = fake.chrome.tabs.update;
+    fake.chrome.tabs.update = async (id, props) => {
+      if (id === moved) fake.tabs.get(id).url = "https://puzzleboat.com/somewhere/else"; // navigated in the gap
+      return update(id, props);
+    };
+    await openPage("https://puzzleboat.com/p1/start");
+    fake.chrome.tabs.update = update;
+    expect(created().length).toBe(1);
+    expect(remembered(moved)).toBeNull();
+    const fresh = [...fake.tabs.values()].find((t) => t.id !== moved && t.url === "https://puzzleboat.com/p1/start");
+    expect(remembered(fresh.id)).toMatchObject({ spreadsheetId: "P1SS" });
+  });
+
   it("an open tab remembered for another puzzle is re-pointed to the clicked one, and its override dropped", async () => {
     const url = "https://puzzleboat.com/p1/start";
     fake.chrome.storage.session.data.pageTabEntries = [[100, { spreadsheetId: "P2SS", gid: "0", url }]];
