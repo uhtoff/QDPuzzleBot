@@ -768,7 +768,7 @@ async function doLink(p, expectedUrl = p.url ?? "", move = null) {
   logFeedback(req, huntUid, p.id, "make_page", origin);
   if (current) closePicker();
   if (current) showLinkNote(linkResultNotice(res));
-  post({ type: "linked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null, openUrl: req.linkUrl ?? null, pageUrl: req.url });
+  post({ type: "linked", tabId: req.tabId, sheetUrl: p.sheet_url ?? null, openUrl: req.linkUrl ?? null, pageUrl: req.url, huntUid });
   if (current && !p.sheet_url) showNotice("Linked");
 }
 

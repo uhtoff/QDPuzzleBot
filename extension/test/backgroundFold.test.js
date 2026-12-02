@@ -1885,7 +1885,7 @@ describe("background: which chat a page shows (exact link, remembered page, shar
   const linkedOnBadLeads = async (fire) => {
     const t = fake.clickLink(BL_PDF);
     await settle();
-    await fire({ type: "linked", tabId: t, sheetUrl: BL.sheet_url, openUrl: null, pageUrl: BL_PDF });
+    await fire({ type: "linked", tabId: t, sheetUrl: BL.sheet_url, openUrl: null, pageUrl: BL_PDF, huntUid: "h1" }); // as the panel sends it
     return t;
   };
   afterEach(() => {
@@ -2231,6 +2231,34 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       await settle();
       expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: true });
       expect(lastPuzzle(sent).pageMatch.huntUid).toBeNull();
+    });
+
+    // The user's rule (2026-12-02): the hunt is the one whose board was last looked at. A page opened for
+    // a puzzle, or a puzzle's sheet, shows its own chat but does not move the window to its hunt.
+    it("a page opened for another hunt's puzzle, and its sheet, show their chat without selecting that hunt", async () => {
+      const only = { hunts: [T2.hunts[0], oldHunt([16])] }; // only h1 has Bad Leads
+      const { sent } = await setup({ table: only });
+      const boardH1 = fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      fake.chrome.runtime.onMessage.fire(
+        { action: "openPage", payload: { sheetUrl: BL.sheet_url, puzzleUrl: BL_PDF } },
+        { id: "ext", url: `${ORIGIN}/hunts/h1`, tab: { id: boardH1, windowId: 1, index: 0 } },
+      );
+      await settle();
+      const opened = [...fake.tabs.values()].find((x) => x.url === BL_PDF).id;
+      fake.clickLink(`${ORIGIN}/hunts/h0`); // the hunt now selected
+      await settle();
+      await fake.chrome.tabs.update(opened, { active: true }); // the page opened for h1's puzzle
+      await settle();
+      expect(lastPuzzle(sent)).toMatchObject({ tabId: opened, puzzle: { id: 16 } });
+      expect(fake.chrome.storage.session.data.windowHunts).toEqual([[1, "h0"]]);
+      fake.clickLink(BL.sheet_url); // h1's puzzle's sheet
+      await settle();
+      expect(lastPuzzle(sent).puzzle).toMatchObject({ id: 16, hunt_uid: "h1" });
+      expect(fake.chrome.storage.session.data.windowHunts).toEqual([[1, "h0"]]);
+      fake.clickLink(FR().url); // a page both hunts hold still follows h0
+      await settle();
+      expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "exact", huntUid: "h0", matched: { kind: "exact", puzzle_id: 112 } });
     });
 
     it("is stored in session storage, and a restarted worker uses the stored one", async () => {

@@ -99,10 +99,12 @@ let dismissedSites = new Set();
 // tabId -> the page URL a press ("This is the page for...") was made on. While the tab stays on that
 // page its snapshots offer the grant too, decided here from the current grants and dismissals.
 const pressedPages = new Map();
-// windowId -> the window's current hunt (finding 17): the hunt of the last board, sheet, remembered page
-// or hand-chosen chat (an override or General) its active tab showed. It decides a hunt-site page that
-// several hunts hold (several teams' copies, seen by someone holding more than one team's role). Kept in
-// session storage as `windowHunts`.
+// windowId -> the window's current hunt (finding 17): the hunt the solver last selected there, by viewing
+// its board (or a puzzle's drawer on it) or by choosing a chat in the picker (an override or General). It
+// decides a hunt-site page that several hunts hold (several teams' copies, seen by someone holding more
+// than one team's role). A sheet or a page opened for a puzzle shows its own chat but selects nothing:
+// the hunt is the one whose board was last looked at, which the solver can see. Kept in session storage
+// as `windowHunts`.
 let windowHunts = new Map();
 // The hunt last made any window's current hunt: a window with none of its own yet (a new window, a
 // restarted browser) follows it, while the key table still lists it (the solver can still see it; a hunt
@@ -823,21 +825,27 @@ async function snapshot(tabId, tab) {
   };
 }
 
-// The window's active tab resolved to a hunt: that is the window's current hunt now. Not a hunt-site page
-// matched by its address (an exact link or a key) or not at all: the address is the same for every team,
-// so it says nothing about which hunt the solver is working in.
-function noteWindowHunt(tab, entry) {
+// The window's active tab is a hunt's board, or shows a chat the solver chose in the picker: that hunt
+// is the window's current hunt now (`source`: how refreshTab resolved the tab). Nothing else selects one:
+// not a sheet or a page opened for a puzzle, and not a hunt-site page matched by its address, which is
+// the same for every team.
+const SELECTS_HUNT = new Set(["board", "drawer", "override"]);
+function noteWindowHunt(tab, entry, source) {
   const uid = entry?.hunt_uid;
   if (!tab?.active || typeof tab.windowId !== "number" || !uid || entry.hunt_archived) return;
-  const pm = pageMatches.get(tab.id);
-  if (pm && ["none", "exact", "key"].includes(pm.source)) return;
+  if (!SELECTS_HUNT.has(source)) return;
+  selectHunt(tab.windowId, uid);
+}
+
+// Make `uid` the window's current hunt, and the one a window with none of its own follows.
+function selectHunt(windowId, uid) {
   if (lastHunt !== uid) {
     lastHunt = uid;
     chrome.storage.local.set({ lastHunt }).catch(() => {});
   }
-  if (windowHunts.get(tab.windowId) === uid) return;
-  windowHunts.set(tab.windowId, uid);
-  debugLog("hunt.current", { windowId: tab.windowId, huntUid: uid });
+  if (windowHunts.get(windowId) === uid) return;
+  windowHunts.set(windowId, uid);
+  debugLog("hunt.current", { windowId, huntUid: uid });
   persist();
 }
 
@@ -921,7 +929,7 @@ async function refreshTab(tab, only) {
   // The captured `tab.active` may be stale after the awaits: ask the browser now.
   const fresh = await chrome.tabs.get(tabId).catch(() => null);
   if (!lookupGen.isCurrent(tabId, token)) return; // a newer lookup began meanwhile
-  noteWindowHunt(fresh, snap.puzzle);
+  noteWindowHunt(fresh, snap.puzzle, how.source);
   for (const [p, windowId] of ports) {
     if ((only && p !== only) || !shouldDeliver(windowId, fresh)) continue;
     if (peeks.has(p)) continue; // showing another chat: Back or a tab switch returns to this one
@@ -1511,6 +1519,12 @@ if (chrome.contextMenus?.onClicked) {
 async function linkedPage(msg) {
   const { tabId, windowId } = msg;
   if (typeof tabId !== "number") return;
+  // Linking is a choice made in the picker: its hunt is the one the solver is working in.
+  if (typeof msg.huntUid === "string" && msg.huntUid) {
+    const linkedTab = await chrome.tabs.get(tabId).catch(() => null);
+    const win = linkedTab?.windowId ?? windowId;
+    if (typeof win === "number") selectHunt(win, msg.huntUid);
+  }
   const sheet = typeof msg.sheetUrl === "string" ? parseSheetUrl(msg.sheetUrl) : null;
   let activeTab = null;
   if (isWebUrl(msg.openUrl)) {
