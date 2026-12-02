@@ -2128,6 +2128,45 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       expect(sent.filter((m) => m.type === "link").at(-1).hintUid).toBe("h0");
     });
 
+    // A window with no current hunt of its own (a new window, a restarted browser) follows the hunt last
+    // selected anywhere, while the solver can still see that hunt; one they have lost is not followed.
+    const inWindow2 = async (url) => {
+      const sent2 = [];
+      const port2 = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage: (m) => sent2.push(m) };
+      fake.chrome.runtime.onConnect.fire(port2);
+      port2.onMessage.fire({ type: "get", windowId: 2 });
+      await fake.chrome.tabs.create({ url, windowId: 2, active: true });
+      await settle();
+      return sent2;
+    };
+    it("a new window follows the hunt last selected in another window", async () => {
+      await setup({ table: twoHunts() });
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      fake.clickLink(`${ORIGIN}/hunts/h0`); // the last hunt selected
+      await settle();
+      expect(fake.chrome.storage.local.data.lastHunt).toBe("h0");
+      const sent2 = await inWindow2(FR().url);
+      expect(lastPuzzle(sent2).pageMatch).toMatchObject({ source: "exact", huntUid: "h0", matched: { kind: "exact", puzzle_id: 112 } });
+      // The new window has no current hunt of its own: only the fallback chose.
+      expect(fake.chrome.storage.session.data.windowHunts).toEqual([[1, "h0"]]);
+    });
+    it("a restarted browser's first window follows the stored last hunt", async () => {
+      fake.chrome.storage.local.data.lastHunt = "h1";
+      const { sent } = await setup({ table: twoHunts() });
+      fake.clickLink(FR().url);
+      await settle();
+      expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "exact", huntUid: "h1", matched: { kind: "exact", puzzle_id: 12 } });
+    });
+    it("a last hunt the solver can no longer see is not followed, and nothing stands in for it", async () => {
+      fake.chrome.storage.local.data.lastHunt = "gone"; // not in the key table any more
+      const { sent } = await setup({ table: twoHunts() });
+      fake.clickLink(FR().url);
+      await settle();
+      expect(shown(sent)).toEqual({ id: null, source: "none", offerPicker: true });
+      expect(lastPuzzle(sent).pageMatch.huntUid).toBeNull();
+    });
+
     it("is stored in session storage, and a restarted worker uses the stored one", async () => {
       await setup({ table: twoHunts() });
       fake.clickLink(`${ORIGIN}/hunts/h1`);

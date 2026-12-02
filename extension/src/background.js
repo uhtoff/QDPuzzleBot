@@ -104,6 +104,15 @@ const pressedPages = new Map();
 // several hunts hold (several teams' copies, seen by someone holding more than one team's role). Kept in
 // session storage as `windowHunts`.
 let windowHunts = new Map();
+// The hunt last made any window's current hunt: a window with none of its own yet (a new window, a
+// restarted browser) follows it, while the key table still lists it (the solver can still see it; a hunt
+// they have lost is not followed, and nothing else stands in for it). Kept in local storage as `lastHunt`.
+let lastHunt = null;
+function currentHunt(windowId) {
+  const own = windowHunts.get(windowId);
+  if (own) return own;
+  return lastHunt && keyTable.hunts.some((h) => h.uid === lastHunt) ? lastHunt : null;
+}
 
 // MV3: the worker is killed when idle; rehydrate the registry before any event.
 const ready = (async () => {
@@ -127,6 +136,8 @@ const ready = (async () => {
   try {
     const { windowHunts: stored } = await chrome.storage.session.get({ windowHunts: [] });
     if (Array.isArray(stored)) windowHunts = new Map(stored.filter((e) => Array.isArray(e) && typeof e[0] === "number" && typeof e[1] === "string"));
+    const { lastHunt: last } = await chrome.storage.local.get({ lastHunt: null });
+    if (typeof last === "string") lastHunt = last;
   } catch {
     /* no current hunts */
   }
@@ -820,6 +831,10 @@ function noteWindowHunt(tab, entry) {
   if (!tab?.active || typeof tab.windowId !== "number" || !uid || entry.hunt_archived) return;
   const pm = pageMatches.get(tab.id);
   if (pm && ["none", "exact", "key"].includes(pm.source)) return;
+  if (lastHunt !== uid) {
+    lastHunt = uid;
+    chrome.storage.local.set({ lastHunt }).catch(() => {});
+  }
   if (windowHunts.get(tab.windowId) === uid) return;
   windowHunts.set(tab.windowId, uid);
   debugLog("hunt.current", { windowId: tab.windowId, huntUid: uid });
@@ -863,7 +878,7 @@ async function refreshTab(tab, only) {
   if (huntSite) {
     const remembered = pageTabs.get(tabId);
     // Hits in several hunts follow the window's current hunt.
-    const match = matchPage(keyTable, url, { hunt: windowHunts.get(tab.windowId) ?? null });
+    const match = matchPage(keyTable, url, { hunt: currentHunt(tab.windowId) });
     const override = overrides.get(tabId, url);
     const { source, target: shown, offerPicker } = resolvePage({ override, match, remembered, url });
     // On a puzzle's exact link an override is dead (the picker offers none there), and left in place it
@@ -885,7 +900,7 @@ async function refreshTab(tab, only) {
     } else if (source === "remembered") {
       if (!(await lookup(tabId, remembered, tab.windowId, true))) return; // superseded
     } else forgetTab(tabId);
-    pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? windowHunts.get(tab.windowId) ?? null, matched: matchedForLog(match), offerPicker });
+    pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? currentHunt(tab.windowId), matched: matchedForLog(match), offerPicker });
     onTabUpdated.pageResolved(tabId); // a new tab duplicating an open puzzle page folds (finding 19b)
     how = { source, kind: match.kind };
   } else if (drawerId !== null) {
@@ -1458,11 +1473,11 @@ async function handleLinkPress(tab, info) {
     pressedPages.set(tab.id, url);
     // The picker's hunt hint: the window's current hunt (the last board, sheet or chosen chat), else the
     // hunt its panel last showed.
-    let hintUid = windowHunts.get(tab.windowId) ?? null;
+    let hintUid = currentHunt(tab.windowId);
     for (const [p, windowId] of ports) {
       if (hintUid === null && windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
     }
-    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, windowHunts.get(tab.windowId) ?? null) };
+    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, currentHunt(tab.windowId)) };
     let delivered = false;
     for (const [p, windowId] of ports) {
       if (windowId !== tab.windowId) continue;
@@ -1911,6 +1926,8 @@ async function resetDashboardState() {
   overrides = createPageOverrides();
   pageMatches.clear();
   windowHunts.clear(); // the old origin's hunts
+  lastHunt = null;
+  chrome.storage.local.remove("lastHunt").catch(() => {});
   pressedPages.clear(); // pressed under the old origin's table
   await saveMarkersNow(); // the old origin's read markers, before switching
   markersVersion++;
