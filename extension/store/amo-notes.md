@@ -10,7 +10,7 @@ update from that file, so publish each signed `.xpi` there (see the README's Fir
 ## Data collection declaration
 
 The manifest declares these as **required** (`browser_specific_settings.gecko.data_collection_permissions`).
-They mirror the Chrome Store disclosure in `listing.md` ("Data use disclosure"):
+They mirror the Chrome Store disclosure in `listing.md` ("Data usage" and "Background"):
 
 - **authenticationInfo** - the extension acts with the user's existing dashboard login session.
   The browser sends the cookies to the dashboard; the extension cannot read them and stores
