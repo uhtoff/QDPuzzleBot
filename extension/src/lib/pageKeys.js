@@ -141,9 +141,10 @@ const NONE = { kind: "none", huntUid: null, puzzle: null, group: null, key: null
 
 // What `url` is in the key table: "exact" (normalisePageUrl-equal to a puzzle's stored link), else
 // "puzzle" or "group" by key, "ambiguous" when several hits remain, else "none". `hunt` (the window's
-// current hunt, or the hunt Close solved was pressed for) comes first: when it holds any hit for the
-// page, of any kind, other hunts' hits are ignored (its key match beats another hunt's exact link).
-// That only changes anything for someone seeing several teams' copies of one hunt site.
+// current hunt, or the hunt Close solved was pressed for) comes first: when it lists the page's site,
+// only its hits count, so its key match beats another hunt's exact link, and a page it does not know
+// shows nothing sooner than another team's chat. A hunt on some other site leaves the page to the
+// hunts that do list it. That only changes anything for someone seeing several teams' copies of a site.
 // `narrowed: true` when the single hit is only single because other hunts' hits of its kind were dropped.
 export function matchPage(table, url, { hunt = null } = {}) {
   const site = siteOf(url);
@@ -169,7 +170,7 @@ export function matchPage(table, url, { hunt = null } = {}) {
   }
   const ambiguous = (hits) => ({ ...NONE, kind: "ambiguous", huntUid: new Set(hits.map((x) => x.huntUid)).size === 1 ? hits[0].huntUid : null });
   const mine = (x) => x.huntUid === hunt;
-  const own = !!hunt && [exactHits, puzzleHits, groupHits].some((xs) => xs.some(mine));
+  const own = !!hunt && hunts.some((h) => h.uid === hunt);
   for (const [kind, all] of [["exact", exactHits], ["puzzle", puzzleHits], ["group", groupHits]]) {
     if (!all.length) continue;
     const hits = own ? all.filter(mine) : all;

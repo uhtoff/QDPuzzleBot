@@ -162,10 +162,20 @@ describe("matchPage: an exact stored link (D1) and several hunts on one site (R-
     expect(m.puzzle.id).toBe(2);
     expect(matchPage(twoHunts, html, { hunt: "b" }).puzzle.id).toBe(102);
   });
-  it("a page only one hunt holds is that hunt's, whatever hunt is given", () => {
+  // 2026-12-02: was "a page only one hunt holds is that hunt's, whatever hunt is given". The user's rule:
+  // working in one team's hunt, a page on that hunt's own site never shows another team's chat.
+  it("a page only another hunt holds matches nothing while the given hunt lists the site", () => {
     const t = { hunts: [twoHunts.hunts[0], { ...twoHunts.hunts[1], puzzles: [{ id: 102, keys: ["k2"], url: B2 }] }] };
-    expect(matchPage(t, A1, { hunt: "b" })).toMatchObject({ kind: "exact", huntUid: "a" });
-    expect(matchPage(t, A1, { hunt: "b" }).puzzle.id).toBe(1);
+    expect(matchPage(t, A1, { hunt: "b" })).toMatchObject({ kind: "none", huntUid: null, puzzle: null });
+    expect(matchPage(t, "https://s.ex/index.php?id=K1", { hunt: "b" }).kind).toBe("none");
+    // The given hunt's own page still matches, and with no hunt the page is the holder's.
+    expect(matchPage(t, B2, { hunt: "b" }).puzzle.id).toBe(102);
+    expect(matchPage(t, A1).puzzle.id).toBe(1);
+  });
+  it("a given hunt on another site leaves the page to the hunt that holds it", () => {
+    const t = { hunts: [twoHunts.hunts[0], { uid: "c", name: "C", team: null, sites: ["other.ex"], groups: [], puzzles: [{ id: 201, keys: ["zz99"], url: "https://other.ex/p/zz99" }] }] };
+    expect(matchPage(t, A1, { hunt: "c" })).toMatchObject({ kind: "exact", huntUid: "a" });
+    expect(matchPage(t, A1, { hunt: "c" }).puzzle.id).toBe(1);
   });
   // One team stored the puzzle's PDF, the other its HTML page: on the HTML page the given hunt's key
   // match beats the other hunt's exact link, so the chat and Close solved stay in the given hunt.

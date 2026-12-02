@@ -243,7 +243,8 @@ Read this before "fixing" a cross-hunt or cross-site case in the extension's pag
 3. **Seeing two teams' copies at once is a tester's situation.** Hunt visibility is "holds the team
    role" (`hunt_visible`), with no admin widening, so it only happens to someone holding both teams'
    roles. Support it as far as it is cheap: the window's current hunt decides the chat, and Close
-   solved acts for the hunt whose board it was pressed on. Do not add per-tab hunt tracking, hunt
+   solved acts for the hunt whose board it was pressed on. When that hunt lists the page's site, only
+   its matches count: a page it does not know shows nothing, never another team's chat. Do not add per-tab hunt tracking, hunt
    preferences or match re-ordering to make it perfect. An odd result there (a page left open, the
    picker shown) is acceptable.
 4. **A puzzle's code identifies it on every site its hunt lists.** A hunt's sites are its own (the
