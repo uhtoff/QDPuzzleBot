@@ -230,6 +230,7 @@ let sheetGate = null;
 let wsTicket = false;
 // When set, /api/hunts/h1/unread lists these channels (a hunt's unread list, which peeks use).
 let huntChannels = null;
+let huntChannelsH0 = null; // hunt h0's unread list, when a test serves one
 const solvedIds = new Set();
 const BY_SHEET = { P1SS: 1, P2SS: 2, P3SS: 3 };
 const TABLE = {
@@ -281,6 +282,7 @@ function fakeFetch() {
     }
     if (u.pathname === "/api/extension/ws-ticket" && wsTicket) return json(200, { ticket: "t" });
     if (u.pathname === "/api/hunts/h1/unread" && huntChannels) return json(200, { channels: huntChannels });
+    if (u.pathname === "/api/hunts/h0/unread" && huntChannelsH0) return json(200, { channels: huntChannelsH0 });
     // Hunt h1's general chat (a hunt board, or a page set to "General").
     if (u.pathname === "/api/hunts/h1/chat") return json(200, { puzzle: { id: null, name: "Hunt (general)", solved: false, channel_id: "9", hunt_uid: "h1", hunt_archived: false, hunt_chat: true }, bridge_enabled: true });
     // Hunt h0 (another team's copy, or an earlier run): its own general chat.
@@ -329,6 +331,7 @@ beforeEach(async () => {
   sheetGate = null;
   wsTicket = false;
   huntChannels = null;
+  huntChannelsH0 = null;
   solvedIds.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -2345,6 +2348,24 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       await fire({ type: "showHere", tabId: t, url: about, target: { huntUid: "h1", puzzleId: 15, sheetUrl: CH.sheet_url } });
       expect(fake.chrome.storage.local.data.lastHunt).toBe("h1");
       expect(lastPuzzle(sent)).toMatchObject({ tabId: t, puzzle: { id: 15 } });
+    });
+
+    // The user's report (Firefox, dashboard in one window, a page in another): the page showed no chat,
+    // rightly, but the unread list above it was still the other hunt's.
+    it("a tab that shows no chat lists the current hunt's unread, not the hunt its panel last showed", async () => {
+      huntChannels = [{ channel_id: "31", name: "In h1", unread: 2, last: { id: "5" } }];
+      huntChannelsH0 = [{ channel_id: "41", name: "In h0", unread: 1, last: { id: "6" } }];
+      await setup({ table: twoHunts() });
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      const about = `${PM}/about.html`; // a page neither hunt knows: no chat
+      const sent2 = await inWindow2(about);
+      const unread = () => [...sent2].reverse().find((m) => m.type === "unread");
+      expect(unread().huntUid).toBe("h1");
+      fake.clickLink(`${ORIGIN}/hunts/h0`); // window 1 moves to h0
+      await settle();
+      expect(unread().huntUid).toBe("h0");
+      expect(unread().rows.map((r) => r.channel_id ?? r.channelId)).toEqual(["41"]);
     });
 
     it("selecting a hunt in one window redraws a window that follows it, at once", async () => {

@@ -190,7 +190,9 @@ async function portView(port) {
   const tabEntry = tab ? registry.get(tab.id) : undefined;
   const peek = peeks.get(port);
   if (peek) return { huntUid: peek.huntUid, channelId: peek.channelId, tabEntry };
-  const huntUid = tabEntry ? (tabEntry.hunt_archived ? null : (tabEntry.hunt_uid ?? null)) : (portHunt.get(port) ?? null);
+  // A tab that shows no chat lists the current hunt's unread (the board last looked at), else the hunt
+  // this panel last showed: not a hunt the solver has since moved on from in another window.
+  const huntUid = tabEntry ? (tabEntry.hunt_archived ? null : (tabEntry.hunt_uid ?? null)) : (currentHunt() ?? portHunt.get(port) ?? null);
   return { huntUid, channelId: tabEntry?.channel_id ?? null, tabEntry };
 }
 
@@ -239,6 +241,7 @@ function saveMarkers() {
 // Hunts worth keeping a list for: those panels show, and those of open puzzle tabs (badge).
 function wantedHunts() {
   const out = new Set(portHunt.values());
+  if (currentHunt()) out.add(currentHunt());
   for (const { huntUid } of peeks.values()) out.add(huntUid);
   for (const [, p] of registry.entries()) if (p.hunt_uid && !p.hunt_archived) out.add(p.hunt_uid);
   return out;
