@@ -1230,6 +1230,29 @@ describe("background: asking for a hunt site", () => {
   });
 });
 
+// A press on the dashboard's own pages (the hunt list) asks nothing: they are no puzzle's page.
+describe("background: a press on a dashboard page", () => {
+  const press = async (url) => {
+    fake.chrome.contextMenus = { onClicked: event(), create: () => {}, remove: (_id, cb) => cb?.() };
+    keyTableBody = TABLE;
+    const tab = fake.existing(url, { active: true });
+    await start();
+    const sent = connectPanel();
+    await settle();
+    fake.chrome.contextMenus.onClicked.fire({ menuItemId: "link-page" }, await fake.chrome.tabs.get(tab));
+    await settle();
+    return sent.filter((m) => m.type === "link");
+  };
+  it("opens no picker on the hunt list", async () => {
+    expect(await press(ORIGIN + "/")).toEqual([]);
+  });
+  it("opens the picker on a page elsewhere", async () => {
+    const links = await press("https://somewhere.example/page");
+    expect(links.length).toBe(1);
+    expect(links[0]).toMatchObject({ kind: "picker", url: "https://somewhere.example/page" });
+  });
+});
+
 // The panel's "Remove its link": the page stops showing that puzzle at once.
 describe("background: a puzzle's link removed from the picker", () => {
   const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];
@@ -2085,6 +2108,24 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       expect(fake.tabs.has(t)).toBe(true);
       await closeSolvedClick("h0");
       expect(fake.tabs.has(t)).toBe(false);
+    });
+
+    // The picker's hunt follows the window's current hunt: on a press, and on "Not this puzzle?" for a
+    // page that hunt does not know (its match is none, so the hint is all the picker has to go on).
+    it("a press, and a page the current hunt does not know, carry the window's current hunt as the picker's hint", async () => {
+      fake.chrome.contextMenus = { onClicked: event(), create: () => {}, remove: (_id, cb) => cb?.() };
+      const only = { hunts: [T2.hunts[0], { ...oldHunt(), puzzles: oldHunt().puzzles.filter((p) => p.id === 112) }] }; // h0 knows Flight Risk only
+      const { sent } = await setup({ table: only });
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      fake.clickLink(`${ORIGIN}/hunts/h0`); // the last hunt selected
+      await settle();
+      const t = fake.clickLink(CH_PDF); // h1's Cherchez; h0 does not know it
+      await settle();
+      expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "none", huntUid: "h0" });
+      fake.chrome.contextMenus.onClicked.fire({ menuItemId: "link-page" }, await fake.chrome.tabs.get(t));
+      await settle();
+      expect(sent.filter((m) => m.type === "link").at(-1).hintUid).toBe("h0");
     });
 
     it("is stored in session storage, and a restarted worker uses the stored one", async () => {

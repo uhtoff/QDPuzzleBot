@@ -244,7 +244,11 @@ Read this before "fixing" a cross-hunt or cross-site case in the extension's pag
    role" (`hunt_visible`), with no admin widening, so it only happens to someone holding both teams'
    roles. Support it as far as it is cheap: the window's current hunt decides the chat, and Close
    solved acts for the hunt whose board it was pressed on. When that hunt lists the page's site, only
-   its matches count: a page it does not know shows nothing, never another team's chat. Do not add per-tab hunt tracking, hunt
+   its matches count: a page it does not know shows nothing, never another team's chat.
+   The picker's hunt follows the same hunt (the hint the extension sends; `detect_hunt` lets it win
+   on a site it lists). Known cost, accepted: two *different* hunts on one host (two events in
+   different folders of the same site) are told apart only by the board or sheet last viewed in
+   the window, not by the folder. Do not add per-tab hunt tracking, hunt
    preferences or match re-ordering to make it perfect. An odd result there (a page left open, the
    picker shown) is acceptable.
 4. **A puzzle's code identifies it on every site its hunt lists.** A hunt's sites are its own (the

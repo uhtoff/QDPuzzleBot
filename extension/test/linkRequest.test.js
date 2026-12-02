@@ -10,6 +10,14 @@ describe("classifyPress", () => {
     expect(classifyPress({ ...base, isBoard: true })).toBe("none");
     expect(classifyPress({ ...base, isSheet: true, pageTab: sheet })).toBe("none");
   });
+  it("a dashboard page that is not a board (the hunt list, settings) does nothing either", () => {
+    expect(classifyPress({ ...base, isDashboard: true })).toBe("none");
+    expect(classifyPress({ ...base, isDashboard: true, pageTab: sheet })).toBe("none");
+    expect(classifyPress({ ...base, isDashboard: false })).toBe("picker");
+    // A right-clicked link to a dashboard page is no puzzle's page; one to a hunt page still is.
+    expect(classifyPress({ ...base, isDashboard: true, linkUrl: "https://dash/hunts", linkIsDashboard: true })).toBe("none");
+    expect(classifyPress({ ...base, isDashboard: true, linkUrl: "https://p/file.pdf", linkIsDashboard: false })).toBe("picker");
+  });
   it("rememberedPageWithoutLinkOffersRelink", () => {
     expect(classifyPress({ ...base, pageTab: sheet })).toBe("relink");
   });

@@ -56,14 +56,23 @@ def _hunt_directory(hunt_url: str) -> str:
 
 def detect_hunt(page_url: str, hunts: list[HuntCandidate],
                 hint_uid: str | None) -> tuple[HuntCandidate | None, list[HuntCandidate]]:
-    """Return ``(chosen, tied)``. A tie yields ``(None, tied)`` unless the hint
-    is among the tied hunts."""
+    """Return ``(chosen, tied)``. The hinted hunt is chosen when it lists the page's
+    site; otherwise the closest hunt address, then the site, decides, and a tie
+    yields ``(None, tied)``."""
     hint = next((h for h in hunts if hint_uid is not None and h.uid == hint_uid), None)
 
     def resolve(tied: list[HuntCandidate]):
         if hint is not None and hint in tied:
             return hint, tied
         return None, tied
+
+    # The hinted hunt (the one the solver last selected in that window) wins whenever
+    # it lists the page's site, even over a hunt whose own address is a closer fit:
+    # the extension's matcher decides the same way, so the list follows the chat.
+    hinted_host = host_of(page_url)
+    if (hint is not None and hinted_host and hinted_host not in SHARED_HOSTS
+            and hinted_host in hint.sites):
+        return hint, []
 
     page = comparable_url(page_url)
     if page:

@@ -885,7 +885,7 @@ async function refreshTab(tab, only) {
     } else if (source === "remembered") {
       if (!(await lookup(tabId, remembered, tab.windowId, true))) return; // superseded
     } else forgetTab(tabId);
-    pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? null, matched: matchedForLog(match), offerPicker });
+    pageMatches.set(tabId, { source, url, title: tab.title ?? "", huntUid: target?.huntUid ?? match.huntUid ?? windowHunts.get(tab.windowId) ?? null, matched: matchedForLog(match), offerPicker });
     onTabUpdated.pageResolved(tabId); // a new tab duplicating an open puzzle page folds (finding 19b)
     how = { source, kind: match.kind };
   } else if (drawerId !== null) {
@@ -1447,16 +1447,20 @@ async function handleLinkPress(tab, info) {
       url,
       isSheet: !!parseSheetUrl(url),
       isBoard: parseHuntBoardUrl(url, origin) !== null,
+      isDashboard: originOf(url) === origin,
       pageTab: pageTabs.get(tab.id),
       linkUrl: info?.linkUrl ?? null,
       linkIsSheet: !!(info?.linkUrl && parseSheetUrl(info.linkUrl)),
       linkIsBoard: !!(info?.linkUrl && parseHuntBoardUrl(info.linkUrl, origin) !== null),
+      linkIsDashboard: !!(info?.linkUrl && originOf(info.linkUrl) === origin),
     });
     if (kind === "none") return;
     pressedPages.set(tab.id, url);
-    let hintUid = null;
+    // The picker's hunt hint: the window's current hunt (the last board, sheet or chosen chat), else the
+    // hunt its panel last showed.
+    let hintUid = windowHunts.get(tab.windowId) ?? null;
     for (const [p, windowId] of ports) {
-      if (windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
+      if (hintUid === null && windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
     }
     const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, windowHunts.get(tab.windowId) ?? null) };
     let delivered = false;
