@@ -304,7 +304,7 @@ function fakeFetch() {
       if (ss === HUNT_SS)
         return json(200, { puzzle: { id: null, name: "Hunt (general)", solved: false, channel_id: "9", hunt_uid: "h1", hunt_archived: false, hunt_chat: true, hunt_sheet: true }, bridge_enabled: true });
       if (ss === FILES_SS)
-        return json(200, { puzzle: { id: 5, name: "P", solved: false, channel_id: "10", hunt_uid: "h1", sheet_mode: "files" }, bridge_enabled: true });
+        return json(200, { puzzle: { id: 5, name: "P", solved: solvedIds.has(5), channel_id: "10", hunt_uid: "h1", sheet_mode: "files" }, bridge_enabled: true });
       return json(404, { error: "not_found_or_forbidden" });
     }
     return json(404, { error: "not_found" });
@@ -1644,6 +1644,52 @@ describe("background: Close solved on granted sites", () => {
     await settle();
     await closeSolvedClick();
     expect(fake.tabs.has(tab)).toBe(true);
+  });
+
+  // Close solved acts only for the hunt whose board it was pressed on (the fake server's puzzles are h1's).
+  const pressOn = async (uid) => {
+    fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, { ...DASHBOARD, url: `${ORIGIN}/hunts/${uid}` });
+    await settle();
+  };
+  it("a solved puzzle's sheet closes only from its own hunt's board", async () => {
+    fake.permit(SITES);
+    keyTableBody = TABLE;
+    fake.existing("https://example.com/");
+    const tab = fake.existing(sheet(FILES_SS, 0));
+    await start();
+    solvedIds.add(5);
+    await pressOn("h0");
+    expect(fake.tabs.has(tab)).toBe(true);
+    await pressOn("h1");
+    expect(fake.tabs.has(tab)).toBe(false);
+  });
+
+  it("a page opened for a solved puzzle closes only from its own hunt's board", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(1);
+    solvedIds.add(1);
+    fake.existing("https://example.com/");
+    await start();
+    const tab = await openPageFor("P1SS", PB("RMPLV"));
+    await pressOn("h0");
+    expect(fake.tabs.has(tab)).toBe(true);
+    await pressOn("h1");
+    expect(fake.tabs.has(tab)).toBe(false);
+  });
+
+  // The tab is remembered for one puzzle (unsolved) and still on that page, but the page is exactly the
+  // stored link of a solved puzzle of the pressed hunt: the address decides.
+  it("a tab remembered for an unsolved puzzle closes when its page is a solved puzzle's own link", async () => {
+    fake.permit(SITES);
+    keyTableBody = solvedTable(2);
+    solvedIds.add(2);
+    fake.existing("https://example.com/");
+    await start();
+    const onSolved = await openPageFor("P1SS", PB("QWERT")); // remembered for P1, on P2's stored link
+    const onOwn = await openPageFor("P3SS", "https://puzzleboat.com/p3/start"); // remembered for P3, unsolved, no other's page
+    await pressOn("h1");
+    expect(fake.tabs.has(onSolved)).toBe(false);
+    expect(fake.tabs.has(onOwn)).toBe(true);
   });
 
   // A tab opened for one puzzle that has moved to another puzzle's page is judged by the page it shows now.

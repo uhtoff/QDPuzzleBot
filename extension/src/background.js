@@ -1545,8 +1545,9 @@ async function linkedPage(msg) {
 // On a granted hunt site, after a fresh key table, it also closes pages the extension
 // never opened that are exactly a solved puzzle's stored link or name it through an id key,
 // and keeps a remembered page that has moved on to another puzzle's page. A window is never left empty.
-// `pressedHunt`: the hunt whose board the button was pressed on. A hunt-site page the extension never
-// opened closes only for a solved puzzle of that hunt (another team's copy of the page is not this press's).
+// `pressedHunt`: the hunt whose board the button was pressed on. Only that hunt's solved puzzles close
+// anything: their sheets, the pages opened or linked for them, and any hunt-site page that is theirs by
+// its address (another team's copy of a puzzle is not this press's, solved or not).
 // The panel removed a puzzle's link ("This isn't its page"): the tab is no longer remembered as that
 // puzzle's page, and the links are read afresh so the page re-matches at once (loadKeyTable redoes the panels).
 async function unlinkedPage(msg) {
@@ -1592,10 +1593,10 @@ async function closeSolved(pressedHunt = null) {
   );
   // Every puzzle's stored link, from the fresh table only (none after a failed refetch).
   const storedUrls = new Map(table.hunts.flatMap((h) => (h.puzzles || []).map((p) => [p.id, p.url ?? ""])));
-  // {kind: "keyed", tabId, puzzleId, storedUrl, remembered, rememberedUrl}: granted-site pages the
-  // extension never opened, and remembered tabs (`remembered`) that have left the page they were opened or
-  // linked with (`rememberedUrl`): such a tab is judged by the page it shows now, not by the puzzle it
-  // was opened for.
+  // {kind: "keyed", tabId, puzzleId, storedUrl, remembered, rememberedUrl, moved}: every granted-site
+  // page judged by the address it shows now, remembered tabs (`remembered`) included: a tab opened or
+  // linked for one puzzle may be showing a page that is another's (it `moved` off `rememberedUrl`, or the
+  // page is also the pressed hunt's puzzle's link).
   const keyed = [];
   const movedOn = (rem, url) => !!rem?.url && normalisePageUrl(rem.url) !== normalisePageUrl(url);
   const sites = new Set(table.hunts.flatMap((h) => h.sites || []));
@@ -1604,7 +1605,7 @@ async function closeSolved(pressedHunt = null) {
     if (!isSiteGranted(site, grantedOrigins)) continue;
     for (const t of await chrome.tabs.query({ url: siteOrigin(site) }).catch(() => [])) {
       const rem = pageTabs.get(t.id);
-      if (seen.has(t.id) || !t.url || (rem && !movedOn(rem, t.url)) || parseSheetUrl(t.url) || originOf(t.url) === origin) continue;
+      if (seen.has(t.id) || !t.url || parseSheetUrl(t.url) || originOf(t.url) === origin) continue;
       seen.add(t.id);
       const g = judgeIn(pressedHunt)(t);
       const puzzleId = g?.puzzleId ?? null;
@@ -1613,12 +1614,13 @@ async function closeSolved(pressedHunt = null) {
       // Exactly on its stored link, or on another page of it through an id key (finding 16, no override),
       // or one whose "Show its chat here" names it (General names no puzzle, so never gets here).
       const onStored = !!storedUrl && normalisePageUrl(t.url) === normalisePageUrl(storedUrl);
-      if (onStored || g.override || g.idKey) keyed.push({ kind: "keyed", tabId: t.id, puzzleId, storedUrl, remembered: !!rem, rememberedUrl: rem?.url ?? null });
+      if (onStored || g.override || g.idKey) keyed.push({ kind: "keyed", tabId: t.id, puzzleId, storedUrl, remembered: !!rem, rememberedUrl: rem?.url ?? null, moved: movedOn(rem, t.url) });
     }
   }
   // Files mode only; page tabs close through the page pass below.
   // A board's drawer entry (`drawer`) is a dashboard tab, never a sheet to close.
-  const entries = registry.entries().filter(([, e]) => e.sheet_mode === "files" && !e.page && !e.drawer);
+  const otherHunt = (uid) => !!pressedHunt && !!uid && uid !== pressedHunt;
+  const entries = registry.entries().filter(([, e]) => e.sheet_mode === "files" && !e.page && !e.drawer && !otherHunt(e.hunt_uid));
   const sheetLookups = entries.map(async ([tabId, entry]) => ({
     kind: "sheet",
     tabId,
@@ -1636,6 +1638,7 @@ async function closeSolved(pressedHunt = null) {
     if (r.status !== "fulfilled") continue;
     const { kind, res } = r.value;
     if (res.authRequired || res.error || !res.puzzle) continue;
+    if (otherHunt(res.puzzle.hunt_uid)) continue; // another hunt's puzzle: not this press's
     if (kind === "page") {
       // Page lookups never touch the registry: the page is not a sheet tab.
       if (!res.puzzle.solved) continue;
@@ -1653,13 +1656,14 @@ async function closeSolved(pressedHunt = null) {
     if (res.puzzle.solved) solved.push({ kind, tabId, spreadsheetId: entry.spreadsheetId });
   }
   // A keyed tab remembered or re-linked meanwhile (while we waited) is judged as a remembered page.
-  // Otherwise it stands for its tab: a moved-on tab's own puzzle cannot close it on another puzzle's page.
+  // Otherwise it stands for its tab where the tab has no item of its own, or has moved on: a moved-on
+  // tab's own puzzle cannot close it on another puzzle's page.
   for (const k of keyed) {
     const now = pageTabs.get(k.tabId);
     if (!!now !== k.remembered || (now && (now.url ?? null) !== k.rememberedUrl)) continue;
     const at = solved.findIndex((s) => s.tabId === k.tabId);
     if (at === -1) solved.push(k);
-    else if (k.remembered) solved[at] = k;
+    else if (k.moved) solved[at] = k;
   }
   persist();
   // Any page on the dashboard's own origin (a board or not) is kept, remembered tabs included.
