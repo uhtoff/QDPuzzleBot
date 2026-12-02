@@ -95,6 +95,25 @@ export function grantedHuntSite(table, url, origins) {
   return huntSiteListed(table, url) && isSiteGranted(siteOf(url), origins) ? siteOf(url) : null;
 }
 
+// The uid of the hunt holding a puzzle whose sheet is on `spreadsheetId`, else null.
+export function huntOfSheet(table, spreadsheetId) {
+  if (!spreadsheetId) return null;
+  for (const h of table?.hunts || []) {
+    if ((h.puzzles || []).some((p) => p.sheet_url && parseSheetUrl(p.sheet_url)?.spreadsheetId === spreadsheetId)) return h.uid;
+  }
+  return null;
+}
+
+// Is a chat of `otherHunt` kept off the page at `url` by the window's current hunt `hunt`? On the
+// current hunt's own site only that hunt's chat shows: not a page remembered for another hunt's puzzle,
+// nor "Show its chat here" naming one. Nothing is forgotten; it shows again once its hunt is current.
+// An unknown hunt (`otherHunt` null), no current hunt, or a site the current hunt does not list hides nothing.
+export function hiddenByHunt(table, hunt, otherHunt, url) {
+  if (!hunt || !otherHunt || otherHunt === hunt) return false;
+  const site = siteOf(url);
+  return !!site && (table?.hunts || []).some((h) => h.uid === hunt && (h.sites || []).includes(site));
+}
+
 // The target as it should be looked up: a sheet link that several puzzles in the table share (no
 // tab of their own yet, or a mini and its minimeta) names no one puzzle, so the by-sheet lookup could
 // answer with another's chat, and a cached entry for that sheet could pass for this puzzle's. Such a

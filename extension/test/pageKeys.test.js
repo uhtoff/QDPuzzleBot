@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { urlTokens, idTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH } from "../src/lib/pageKeys.js";
+import { urlTokens, idTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH, huntOfSheet, hiddenByHunt } from "../src/lib/pageKeys.js";
 
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
 
@@ -611,5 +611,28 @@ describe("normalisePageUrl: vectors shared with the server", () => {
   it("gives each vector's key", () => {
     expect(vectors.length).toBeGreaterThanOrEqual(10);
     expect(vectors.map((v) => normalisePageUrl(v.url))).toEqual(vectors.map((v) => v.key));
+  });
+});
+
+describe("huntOfSheet / hiddenByHunt: on the current hunt's own site only its chat shows", () => {
+  const t = { hunts: [
+    { uid: "a", sites: ["s.ex"], puzzles: [{ id: 1, sheet_url: "https://docs.google.com/spreadsheets/d/AAA/edit#gid=0" }] },
+    { uid: "b", sites: ["s.ex", "t.ex"], puzzles: [{ id: 2, sheet_url: "https://docs.google.com/spreadsheets/d/BBB/edit#gid=0" }, { id: 3, sheet_url: null }] },
+  ] };
+  it("names the hunt holding a puzzle on that spreadsheet", () => {
+    expect(huntOfSheet(t, "BBB")).toBe("b");
+    expect(huntOfSheet(t, "AAA")).toBe("a");
+    expect(huntOfSheet(t, "ZZZ")).toBeNull();
+    expect(huntOfSheet(t, undefined)).toBeNull();
+  });
+  it("hides another hunt's chat only on a site the current hunt lists", () => {
+    expect(hiddenByHunt(t, "a", "b", "https://s.ex/p")).toBe(true);
+    expect(hiddenByHunt(t, "b", "a", "https://s.ex/p")).toBe(true);
+    expect(hiddenByHunt(t, "a", "b", "https://t.ex/p")).toBe(false); // a does not list t.ex
+    expect(hiddenByHunt(t, "a", "a", "https://s.ex/p")).toBe(false); // its own
+    expect(hiddenByHunt(t, null, "b", "https://s.ex/p")).toBe(false); // no current hunt
+    expect(hiddenByHunt(t, "a", null, "https://s.ex/p")).toBe(false); // hunt unknown: cannot tell
+    expect(hiddenByHunt(t, "gone", "b", "https://s.ex/p")).toBe(false); // a hunt no longer listed
+    expect(hiddenByHunt(t, "a", "b", "")).toBe(false);
   });
 });

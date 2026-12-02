@@ -246,7 +246,9 @@ Read this before "fixing" a cross-hunt or cross-site case in the extension's pag
    looked at there, or one chosen in the picker; a sheet or an opened page selects nothing, and a
    window with none follows the last one selected anywhere) decides the chat, and Close
    solved acts for the hunt whose board it was pressed on. When that hunt lists the page's site, only
-   its matches count: a page it does not know shows nothing, never another team's chat.
+   its matches count: a page it does not know shows nothing, never another team's chat. The same
+   holds for a tab remembered for another hunt's puzzle and for "Show its chat here" naming one: kept,
+   but not shown until that hunt is current again.
    The picker's hunt follows the same hunt (the hint the extension sends; `detect_hunt` lets it win
    on a site it lists). Known cost, accepted: two *different* hunts on one host (two events in
    different folders of the same site) are told apart only by the board or sheet last viewed in

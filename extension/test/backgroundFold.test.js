@@ -2233,9 +2233,10 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       expect(lastPuzzle(sent).pageMatch.huntUid).toBeNull();
     });
 
-    // The user's rule (2026-12-02): the hunt is the one whose board was last looked at. A page opened for
-    // a puzzle, or a puzzle's sheet, shows its own chat but does not move the window to its hunt.
-    it("a page opened for another hunt's puzzle, and its sheet, show their chat without selecting that hunt", async () => {
+    // The user's rules (2026-12-02): the hunt is the one whose board was last looked at, and on that hunt's
+    // own site only its chat shows. A page opened for another hunt's puzzle shows nothing while the window
+    // follows this one (and is not forgotten); a puzzle's sheet always shows its own chat; neither selects a hunt.
+    it("a page opened for another hunt's puzzle shows nothing until its hunt is current again; its sheet shows its chat; neither selects a hunt", async () => {
       const only = { hunts: [T2.hunts[0], oldHunt([16])] }; // only h1 has Bad Leads
       const { sent } = await setup({ table: only });
       const boardH1 = fake.clickLink(`${ORIGIN}/hunts/h1`);
@@ -2246,12 +2247,14 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       );
       await settle();
       const opened = [...fake.tabs.values()].find((x) => x.url === BL_PDF).id;
-      fake.clickLink(`${ORIGIN}/hunts/h0`); // the hunt now selected
+      expect(lastPuzzle(sent)).toMatchObject({ tabId: opened, puzzle: { id: 16 } });
+      const boardH0 = fake.clickLink(`${ORIGIN}/hunts/h0`); // the hunt now selected
       await settle();
       await fake.chrome.tabs.update(opened, { active: true }); // the page opened for h1's puzzle
       await settle();
-      expect(lastPuzzle(sent)).toMatchObject({ tabId: opened, puzzle: { id: 16 } });
+      expect(lastPuzzle(sent)).toMatchObject({ tabId: opened, puzzle: null });
       expect(fake.chrome.storage.session.data.windowHunts).toEqual([[1, "h0"]]);
+      expect((fake.chrome.storage.session.data.pageTabEntries ?? []).some(([id]) => id === opened)).toBe(true); // not forgotten
       fake.clickLink(BL.sheet_url); // h1's puzzle's sheet
       await settle();
       expect(lastPuzzle(sent).puzzle).toMatchObject({ id: 16, hunt_uid: "h1" });
@@ -2259,6 +2262,46 @@ describe("background: which chat a page shows (exact link, remembered page, shar
       fake.clickLink(FR().url); // a page both hunts hold still follows h0
       await settle();
       expect(lastPuzzle(sent).pageMatch).toMatchObject({ source: "exact", huntUid: "h0", matched: { kind: "exact", puzzle_id: 112 } });
+      expect(fake.tabs.has(boardH0)).toBe(true);
+      await fake.chrome.tabs.update(boardH1, { active: true }); // back to h1's board
+      await settle();
+      await fake.chrome.tabs.update(opened, { active: true });
+      await settle();
+      expect(lastPuzzle(sent)).toMatchObject({ tabId: opened, puzzle: { id: 16 } });
+    });
+
+    it("Show its chat here for another hunt's puzzle shows nothing until its hunt is current again", async () => {
+      const { sent, fire } = await setup({ table: twoHunts() });
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      const about = `${PM}/about.html`; // a page neither hunt knows
+      const t = fake.clickLink(about);
+      await settle();
+      await fire({ type: "showHere", tabId: t, url: about, target: { huntUid: "h1", puzzleId: 15, sheetUrl: CH.sheet_url } });
+      expect(lastPuzzle(sent)).toMatchObject({ tabId: t, puzzle: { id: 15 } });
+      const boardH0 = fake.clickLink(`${ORIGIN}/hunts/h0`);
+      await settle();
+      await fake.chrome.tabs.update(t, { active: true });
+      await settle();
+      expect(lastPuzzle(sent)).toMatchObject({ tabId: t, puzzle: null });
+      expect((fake.chrome.storage.session.data.pageOverrideEntries ?? []).some(([id]) => id === t)).toBe(true); // kept
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      await fake.chrome.tabs.update(t, { active: true });
+      await settle();
+      expect(lastPuzzle(sent)).toMatchObject({ tabId: t, puzzle: { id: 15 } });
+      expect(fake.tabs.has(boardH0)).toBe(true);
+    });
+
+    it("selecting a hunt in one window redraws a window that follows it, at once", async () => {
+      await setup({ table: twoHunts() });
+      fake.clickLink(`${ORIGIN}/hunts/h1`);
+      await settle();
+      const sent2 = await inWindow2(FR().url); // no hunt of its own: follows h1
+      expect(lastPuzzle(sent2).pageMatch).toMatchObject({ source: "exact", huntUid: "h1" });
+      fake.clickLink(`${ORIGIN}/hunts/h0`); // window 1 selects h0; nothing happens in window 2
+      await settle();
+      expect(lastPuzzle(sent2).pageMatch).toMatchObject({ source: "exact", huntUid: "h0", matched: { kind: "exact", puzzle_id: 112 } });
     });
 
     it("is stored in session storage, and a restarted worker uses the stored one", async () => {
