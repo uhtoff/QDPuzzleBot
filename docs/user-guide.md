@@ -31,6 +31,37 @@ Discord if you prefer: those are collected on one page,
 
 That is a whole hunt for most people. The rest of this guide is for when you want more.
 
+### How a hunt goes
+
+The whole thing, start to finish, for whoever is keeping the hunt in order:
+
+1. **An admin starts the hunt** with **New hunt** on the front page.
+2. **A round opens.** An organiser clicks **New Group** and names it after the round.
+   Unless you already know how the round works, choose the type **Group** (see below).
+3. **Puzzles unlock.** Anyone clicks **New puzzle** for each one and picks its group under
+   **Meta**. Each gets a sheet and a Discord channel straight away.
+4. **People solve.** Status, notes and chat keep everyone in step; answers go in through
+   the green **✓**.
+5. **The round's shape becomes clear.** The meta appears, or one of the puzzles turns out
+   to *be* the meta. An organiser changes the group to match: its type, or which puzzle is
+   its meta. Nothing is lost, and the answers already in are gathered onto the meta's
+   sheet.
+6. **Answers that could belong to more than one meta** are placed in the **Matching**
+   view.
+7. **The hunt ends.** An admin archives it; the board and the chat stay readable.
+
+> **If in doubt, file it as a plain Group.** When a round opens you rarely know whether
+> it has one meta, several, a capstone, or which puzzle the meta will be. A plain
+> **Group** commits you to nothing: it is a category and a chat channel to put the round's
+> puzzles in. Guessing *Metapuzzle* too early makes a meta puzzle, with a channel and a
+> sheet, that may turn out not to exist.
+>
+> Switching later is quick and safe. In **Arrange**, the group's `⋮` menu has **Change
+> type** (Metapuzzle, Capstone, Runaround), and a puzzle's `⋮` menu has **Make this the
+> meta…** for when the meta was among the puzzles all along. The puzzles, their channels,
+> sheets and chat all stay, and the answers already recorded are placed on the new meta
+> for you. See [Changing what a puzzle or a group is](#changing-what-a-puzzle-or-a-group-is).
+
 ### Find it fast
 
 | I want to… | Go to |
@@ -750,6 +781,10 @@ none.
 A puzzle can feed more than one meta, and a puzzle with several answers can send each one
 to a different meta.
 
+None of this has to be right first time. A round can start life as a plain group and
+become a metapuzzle, a capstone or a runaround once you know what it is, and any puzzle
+in it can be made its meta: see [How a hunt goes](#how-a-hunt-goes).
+
 ### Putting a puzzle in a group
 
 - **When you create it:** pick the group under **Meta** in the **New puzzle** dialog.
@@ -1316,8 +1351,15 @@ Click **New Group** at the top right of the hunt board, name it and pick its **T
 
 <img src="img/userguide/16-new-group-modal.png" alt="New group" width="500">
 
+> **Not sure which? Choose Group.** A plain group is the safe way to file a new round:
+> it makes no meta puzzle, and you can turn it into any of the other types later (or make
+> one of its puzzles the meta) without losing anything. The dialog starts on
+> *Metapuzzle*, so this is a choice you have to make.
+
 - **Metapuzzle** (the default): a group with a meta puzzle of the same name.
-- **Group**: a category with no meta puzzle.
+- **Group**: a category and a chat channel, with no meta puzzle. Until it gets a meta,
+  its puzzles' answers also show under **Unassigned Feeders**, since no meta has them
+  yet; that is expected.
 - **Capstone**: fed by *information* rather than answers.
 - **Runaround**: an end-of-hunt group.
 - **Round (Metapuzzle, meta named "X - meta")**: a metapuzzle group whose meta puzzle is
@@ -1387,7 +1429,10 @@ to runaround** and **Make minimeta**, and, in a group's column, **Make this the 
 
 - **Change type**: Metapuzzle, Group, Capstone or Runaround. The group's puzzles stay in
   it: converting to a capstone turns their tags into *informs*, and converting to a plain
-  group leaves them as members that feed nothing.
+  group leaves them as members that feed nothing. Turning a plain **Group** into one of
+  the others makes a meta puzzle for it (the group's chat channel becomes the meta's
+  channel). Its puzzles then feed that meta, with the answers already in placed on it
+  (for a capstone they *inform* it instead).
 - **Convert to feeder (keep puzzle)…**: the meta goes back to being an ordinary puzzle.
 - **Discord category**: **Extract to own category…** or **Fold into another category…**
   (see [Discord categories](#discord-categories)).
@@ -1410,7 +1455,9 @@ its puzzles, use **Make this the meta** in that puzzle's card menu (it reads *ca
 *runaround* in a group of that kind).
 
 - **In a plain group,** the group becomes a meta group with that puzzle as its meta. The
-  dialog's **Type** makes it a capstone or runaround instead.
+  other puzzles now feed it, with the answers already in placed on it. The dialog's
+  **Type** makes it a capstone or runaround instead. The group keeps its chat channel
+  beside the new meta's.
 - **In a group that already has a meta,** you choose what happens to the old one: **Keep**
   it in the group as an ordinary puzzle, **Remove** it from the group, or **Delete** it.
   Delete suits the placeholder meta made before the real one turned up: it deletes the
