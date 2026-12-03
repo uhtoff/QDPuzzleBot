@@ -51,6 +51,7 @@ import {
   ApiError,
 } from "../api";
 import { formatStatus, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
+import { trackInToast } from "../lib/progressToast";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
 import { answerTargetCodes, chipDropAction, chipsFor, isRealGroup, type BoardBucket } from "../lib/placements";
@@ -818,6 +819,8 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   // Arrange-menu Discord category actions (null = dialog closed).
   const [extractTarget, setExtractTarget] = useState<BoardGroup | null>(null);
   const [foldTarget, setFoldTarget] = useState<BoardGroup | null>(null);
+  // A fold the server refused as overflowing: its dialog reopens asking "Fold anyway".
+  const [foldOverflow, setFoldOverflow] = useState<{ groupId: number; destination: string } | null>(null);
   const [deleteAllPuzzles, setDeleteAllPuzzles] = useState(false);
   const deleteGroupShown = useLingering(deleteGroupTarget);
   // Group type change awaiting a confirm (null = modal closed).
@@ -962,50 +965,51 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     [groupsById, runPlace, runFeedsNothing],
   );
 
+  // These take seconds (Discord channels, sheets) and nothing needs to wait
+  // for them (user, 2026-12-02): each dialog closes on confirm and a toast of
+  // its own follows the work (lib/progressToast), as creating a puzzle does.
   function runConvertToFeeder() {
     if (!convertTarget) return;
-    const name = convertTarget.name;
-    convert.mutate(convertTarget.id, {
-      onSuccess: (data) => {
-        showSheetWarning(data);
+    const { id, name } = convertTarget;
+    setConvertTarget(null);
+    void trackInToast({
+      pending: `Converting "${name}" to a feeder…`,
+      run: () => convert.mutateAsync(id),
+      done: (data) => {
         const orphans = data.orphaned ?? 0;
-        notifications.show({
+        return {
           message:
             orphans > 0
               ? `Converted "${name}" to a feeder — ${orphans} feeder${orphans === 1 ? "" : "s"} orphaned.`
               : `Converted "${name}" to a feeder.`,
-          color: "green",
-        });
-        setConvertTarget(null);
+        };
       },
-      onError: notifyError,
-    });
+      failed: (reason) => `Couldn't convert "${name}" to a feeder: ${reason}`,
+    }).then(showSheetWarning);
   }
 
   function runDeletePuzzle() {
     if (!deleteTarget) return;
-    const name = deleteTarget.name;
-    deletePuzzleMut.mutate(deleteTarget.id, {
-      onSuccess: (data) => {
-        showSheetWarning(data);
-        notifications.show({ message: `"${name}" permanently deleted.`, color: "green" });
-        setDeleteTarget(null);
-      },
-      onError: notifyError,
-    });
+    const { id, name } = deleteTarget;
+    setDeleteTarget(null);
+    void trackInToast({
+      pending: `Deleting "${name}"…`,
+      run: () => deletePuzzleMut.mutateAsync(id),
+      done: () => ({ message: `"${name}" permanently deleted.` }),
+      failed: (reason) => `Couldn't delete "${name}": ${reason}`,
+    }).then(showSheetWarning);
   }
 
   function runRemoveMinimeta() {
     if (!removeMinimetaTarget) return;
-    const name = removeMinimetaTarget.name;
-    removeMinimeta.mutate(removeMinimetaTarget.id, {
-      onSuccess: (data) => {
-        showSheetWarning(data);
-        notifications.show({ message: `"${name}" is no longer a minimeta.`, color: "green" });
-        setRemoveMinimetaTarget(null);
-      },
-      onError: notifyError,
-    });
+    const { id, name } = removeMinimetaTarget;
+    setRemoveMinimetaTarget(null);
+    void trackInToast({
+      pending: `Removing minimeta "${name}"…`,
+      run: () => removeMinimeta.mutateAsync(id),
+      done: () => ({ message: `"${name}" is no longer a minimeta.` }),
+      failed: (reason) => `Couldn't remove minimeta "${name}": ${reason}`,
+    }).then(showSheetWarning);
   }
 
   const { mutate: makeMinimetaMutate } = makeMinimeta;
@@ -1131,36 +1135,34 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     (group: BoardGroup, puzzle: Puzzle) => setMakeTarget({ group, puzzle }),
     [],
   );
-  const { mutate: makeTargetMutate } = makeGroupTarget;
+  const { mutateAsync: makeTargetMutate } = makeGroupTarget;
   const runMakeTarget = useCallback(
     (group: BoardGroup, puzzle: Puzzle, choice: { type: string | null; oldTarget: OldTarget }) => {
-      makeTargetMutate(
-        {
-          tagGroupId: group.tag_group_id, puzzleId: puzzle.id, type: choice.type,
-          oldTarget: choice.oldTarget,
-          // The target the modal showed, for the server's stale-choice check.
-          expectedTargetId: (group.target_puzzle_id ?? 0) > 0 ? group.target_puzzle_id : null,
+      setMakeTarget(null);
+      const kind = targetKind(choice.type ?? group.group_type) ?? "target";
+      void trackInToast({
+        pending: `Making "${puzzle.name}" the ${kind} of "${group.name}"…`,
+        run: () =>
+          makeTargetMutate({
+            tagGroupId: group.tag_group_id, puzzleId: puzzle.id, type: choice.type,
+            oldTarget: choice.oldTarget,
+            // The target the modal showed, for the server's stale-choice check.
+            expectedTargetId: (group.target_puzzle_id ?? 0) > 0 ? group.target_puzzle_id : null,
+          }),
+        done: (data) => ({ message: makeTargetToast(puzzle.name, group.name, kind, data).message }),
+        failed: (reason, err) => {
+          const outcome = makeTargetErrorOutcome(err instanceof ApiError ? err.slug : undefined, reason, group.name);
+          // A changed target has its own wording; anything else needs saying what failed.
+          return outcome.close
+            ? outcome.message
+            : `Couldn't make "${puzzle.name}" the ${kind} of "${group.name}": ${reason}`;
         },
-        {
-          onSuccess: (data) => {
-            setMakeTarget(null);
-            showSheetWarning(data);
-            const kind = targetKind(choice.type ?? group.group_type) ?? "target";
-            const { message, deleteWarning } = makeTargetToast(puzzle.name, group.name, kind, data);
-            notifications.show({ message, color: "green" });
-            if (deleteWarning) notifications.show({ message: deleteWarning, color: "yellow" });
-          },
-          onError: (err) => {
-            const outcome = makeTargetErrorOutcome(
-              err instanceof ApiError ? err.slug : undefined,
-              err instanceof Error ? err.message : String(err),
-              group.name,
-            );
-            if (outcome.close) setMakeTarget(null);
-            notifications.show({ message: outcome.message, color: "red" });
-          },
-        },
-      );
+      }).then((data) => {
+        if (!data) return;
+        showSheetWarning(data);
+        const { deleteWarning } = makeTargetToast(puzzle.name, group.name, kind, data);
+        if (deleteWarning) notifications.show({ message: deleteWarning, color: "yellow" });
+      });
     },
     [makeTargetMutate],
   );
@@ -1179,21 +1181,22 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
 
   function runDeleteRound() {
     if (!deleteGroupTarget) return;
-    const name = deleteGroupTarget.name;
-    deleteRoundMut.mutate(
-      { group: deleteGroupTarget, keepPuzzles: !deleteAllPuzzles },
-      {
-        onSuccess: (data) => {
-          if (data.failed_channels?.length) {
-            notifications.show({ message: `Group "${name}" deleted; some channels couldn't be removed: ${data.failed_channels.join(", ")}`, color: "yellow" });
-          } else {
-            notifications.show({ message: `Group "${name}" deleted.`, color: "green" });
-          }
-          setDeleteGroupTarget(null);
-        },
-        onError: notifyError,
-      },
-    );
+    const group = deleteGroupTarget;
+    const keepPuzzles = !deleteAllPuzzles; // read now: closing the dialog resets the choice
+    setDeleteGroupTarget(null);
+    void trackInToast({
+      pending: `Deleting group "${group.name}"…`,
+      run: () => deleteRoundMut.mutateAsync({ group, keepPuzzles }),
+      done: (data) =>
+        data.failed_channels?.length
+          ? {
+              message: `Group "${group.name}" deleted; some channels couldn't be removed: ${data.failed_channels.join(", ")}`,
+              color: "yellow",
+              autoClose: 10000,
+            }
+          : { message: `Group "${group.name}" deleted.` },
+      failed: (reason) => `Couldn't delete group "${group.name}": ${reason}`,
+    });
   }
 
   function onDragStart(e: DragStartEvent) {
@@ -1474,7 +1477,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
           title={`Convert "${convertShown.value.name}" to a feeder`}
           confirmPhrase={convertShown.value.name}
           confirmLabel="Convert to feeder"
-          loading={convert.isPending}
         >
           <Text size="sm">
             This deletes the metapuzzle&rsquo;s group and demotes it to an ordinary feeder.
@@ -1511,7 +1513,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
             title={`Delete "${target.name}"`}
             confirmPhrase={target.name}
             confirmLabel="Delete puzzle"
-            loading={deletePuzzleMut.isPending}
           >
             <Text size="sm" c="red">
               ⚠️ This permanently deletes the puzzle&rsquo;s Discord channel and Google sheet tab.
@@ -1530,7 +1531,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
             title={`Remove minimeta "${target.name}"`}
             confirmPhrase={target.name}
             confirmLabel="Remove minimeta"
-            loading={removeMinimeta.isPending}
           >
             <Text size="sm" c="red">
               ⚠️ This deletes every mini-puzzle under &ldquo;{target.name}&rdquo; —
@@ -1598,7 +1598,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
             group={mt.group}
             puzzle={mt.puzzle}
             opened={opened}
-            loading={makeGroupTarget.isPending}
             onClose={() => setMakeTarget(null)}
             onConfirm={(choice) => runMakeTarget(mt.group, mt.puzzle, choice)}
           />
@@ -1611,7 +1610,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
           onClose={() => setDeleteGroupTarget(null)}
           onConfirm={runDeleteRound}
           group={deleteGroupShown.value}
-          loading={deleteRoundMut.isPending}
           deleteAllPuzzles={deleteAllPuzzles}
           onDeleteAllPuzzlesChange={setDeleteAllPuzzles}
         />
@@ -1625,11 +1623,24 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
       <Lingering value={foldTarget}>
         {(group, opened) => (
           <FoldCategoryModal
+            // Remount on a refusal, so the dialog starts on the refused destination.
+            key={`${group.tag_group_id}:${foldOverflow?.destination ?? ""}`}
             group={group}
             opened={opened}
             groups={detail.board}
             uid={uid}
-            onClose={() => setFoldTarget(null)}
+            onClose={() => {
+              setFoldTarget(null);
+              setFoldOverflow(null);
+            }}
+            overflowDestination={
+              foldOverflow?.groupId === group.tag_group_id ? foldOverflow.destination : null
+            }
+            onOverflow={(destination) => {
+              setFoldOverflow({ groupId: group.tag_group_id, destination });
+              // Leaves another fold dialog alone if one has been opened since.
+              setFoldTarget((open) => open ?? group);
+            }}
           />
         )}
       </Lingering>
