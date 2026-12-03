@@ -30,19 +30,26 @@ interface PuzzleRowActionsProps {
  *
  * Place this inside the puzzle's <Table.Tr>.
  */
-export const PuzzleRowActions = memo(function PuzzleRowActions({
+export const PuzzleRowActions = memo(function PuzzleRowActions({ tdWidth, ...rest }: PuzzleRowActionsProps) {
+  return (
+    <Table.Td w={tdWidth}>
+      <PuzzleRowActionButtons {...rest} />
+    </Table.Td>
+  );
+});
+
+/** The same buttons without the cell, for a layout that places them itself. */
+export const PuzzleRowActionButtons = memo(function PuzzleRowActionButtons({
   puzzle: p,
   editable,
   onSolve,
   onUnsolve,
   onOpenNotes,
   huntUid,
-  tdWidth,
-}: PuzzleRowActionsProps) {
+}: Omit<PuzzleRowActionsProps, "tdWidth">) {
   const sheetUrl = p.sheet_url;
   const puzzleUrl = p.url;
   return (
-    <Table.Td w={tdWidth}>
       <Group gap={4} wrap="nowrap">
         {editable && !p.solved && (
           <ActionIcon
@@ -115,6 +122,5 @@ export const PuzzleRowActions = memo(function PuzzleRowActions({
           </Tooltip>
         )}
       </Group>
-    </Table.Td>
   );
 });

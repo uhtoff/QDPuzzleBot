@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useStackedRows } from "../hooks/useStackedRows";
 import { ActionIcon, Badge, Box, Button, Group, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconCheck, IconTrash, IconX } from "@tabler/icons-react";
 import type { MiniPuzzle } from "../types";
@@ -15,6 +16,7 @@ interface Props {
 }
 
 export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Props) {
+  const stacked = useStackedRows();
   const [newName, setNewName] = useState("");
   const [solveInputs, setSolveInputs] = useState<Record<number, string>>({});
   const createMini = useCreateMini(uid);
@@ -47,13 +49,35 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
         {minis.length === 0 && (
           <Text size="sm" c="dimmed">No mini-puzzles yet.</Text>
         )}
-        {minis.map((mini, i) => (
-          <Group key={mini.id} gap="xs" wrap="nowrap">
-            <Text size="sm" fw={500} style={{ minWidth: 24 }}>{i + 1}.</Text>
-            <Text size="sm" style={{ flex: 1 }}>{mini.name}</Text>
-            {mini.solved ? (
-              <>
-                <Badge color="green" variant="light">{mini.solution}</Badge>
+        {minis.map((mini, i) => {
+          const solve = () =>
+            solvePuzzle.mutate(
+              { puzzleId: mini.id, solution: solveInputs[mini.id] },
+              { onSuccess: () => setSolveInput(mini.id, ""), onError: notifyError }
+            );
+          const label = (
+            <>
+              <Text size="sm" fw={500} style={{ minWidth: 24 }}>{i + 1}.</Text>
+              <Text size="sm" style={{ flex: 1 }}>{mini.name}</Text>
+            </>
+          );
+          const answer = mini.solved ? (
+            <Badge color="green" variant="light">{mini.solution}</Badge>
+          ) : (
+            <TextInput
+              size="xs"
+              placeholder="Answer…"
+              value={solveInputs[mini.id] ?? ""}
+              onChange={(e) => setSolveInput(mini.id, e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && solveInputs[mini.id]) solve();
+              }}
+              style={stacked ? { flex: 1 } : { width: 160 }}
+            />
+          );
+          const buttons = (
+            <>
+              {mini.solved ? (
                 <Tooltip label="Unsolve">
                   <ActionIcon
                     size="sm"
@@ -64,56 +88,52 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
                     <IconX size={14} />
                   </ActionIcon>
                 </Tooltip>
-              </>
-            ) : (
-              <>
-                <TextInput
-                  size="xs"
-                  placeholder="Answer…"
-                  value={solveInputs[mini.id] ?? ""}
-                  onChange={(e) => setSolveInput(mini.id, e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && solveInputs[mini.id]) {
-                      solvePuzzle.mutate(
-                        { puzzleId: mini.id, solution: solveInputs[mini.id] },
-                        { onSuccess: () => setSolveInput(mini.id, ""), onError: notifyError }
-                      );
-                    }
-                  }}
-                  style={{ width: 160 }}
-                />
+              ) : (
                 <Tooltip label="Mark solved">
                   <ActionIcon
                     size="sm"
                     variant="subtle"
                     color="green"
                     disabled={!solveInputs[mini.id]}
-                    onClick={() => {
-                      solvePuzzle.mutate(
-                        { puzzleId: mini.id, solution: solveInputs[mini.id] },
-                        { onSuccess: () => setSolveInput(mini.id, ""), onError: notifyError }
-                      );
-                    }}
+                    onClick={solve}
                   >
                     <IconCheck size={14} />
                   </ActionIcon>
                 </Tooltip>
-              </>
-            )}
-            {canManage && (
-              <Tooltip label="Delete mini-puzzle">
-                <ActionIcon
-                  size="sm"
-                  variant="subtle"
-                  color="red"
-                  onClick={() => setDeleteTarget(mini)}
-                >
-                  <IconTrash size={14} />
-                </ActionIcon>
-              </Tooltip>
-            )}
-          </Group>
-        ))}
+              )}
+              {canManage && (
+                <Tooltip label="Delete mini-puzzle">
+                  <ActionIcon
+                    size="sm"
+                    variant="subtle"
+                    color="red"
+                    onClick={() => setDeleteTarget(mini)}
+                  >
+                    <IconTrash size={14} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
+            </>
+          );
+          // Phone width: the name keeps the whole line and the answer drops to the
+          // next one (beside it, the name wrapped a few letters at a time).
+          return stacked ? (
+            <Box key={mini.id}>
+              <Group gap="xs" wrap="nowrap">{label}</Group>
+              <Group gap="xs" wrap="nowrap" mt={4} pl={32}>
+                {answer}
+                {mini.solved && <Box style={{ flex: 1 }} />}
+                {buttons}
+              </Group>
+            </Box>
+          ) : (
+            <Group key={mini.id} gap="xs" wrap="nowrap">
+              {label}
+              {answer}
+              {buttons}
+            </Group>
+          );
+        })}
 
         <Group gap="xs">
           <TextInput

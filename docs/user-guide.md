@@ -92,9 +92,9 @@ If a button this guide mentions isn't on your screen, it is probably for one of 
 two.
 
 > **Getting help:** this guide is a click away on the dashboard (**User guide**, at the top
-> of the page on a computer; on a phone, bookmark it). Use the search box in the guide's
-> side menu to find a word. In Discord, `!help` lists every command you can use and
-> `!help solve` (or any command name) shows how to use it.
+> of the page on a computer; on a phone, under the menu icon). Use the search box in the
+> guide's side menu to find a word. In Discord, `!help` lists every command you can use
+> and `!help solve` (or any command name) shows how to use it.
 
 ---
 
@@ -138,9 +138,10 @@ an item was shared" when a hunt is shared with you. Neither needs any action.
 
 ### On a phone
 
-The dashboard works on a phone: the row of views becomes a dropdown, puzzle rows show the
-name, answer and buttons only, and the wider tables scroll sideways. Puzzle Chat needs a
-desktop browser (Chrome, or Firefox 140 or later), as does the image
+The dashboard works on a phone: the row of views becomes a dropdown, each puzzle's name
+and answer sit above its icons and buttons, and the wider tables scroll sideways. The
+menu icon at the top left has the **User guide** and **Privacy** links. Puzzle Chat needs
+a desktop browser (Chrome, or Firefox 140 or later), as does the image
 [Overlay](#overlaying-images) tool.
 
 <img src="img/userguide/15-board-phone.png" alt="The board on a phone" width="320">
