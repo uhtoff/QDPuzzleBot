@@ -31,6 +31,7 @@ import { TeamArchiveModal } from "./TeamArchiveModal";
 import { useArchiveHunt, useCompleteHunt, useCreateSolvedSheet, useDeleteHunt, useSetSheetMode, useUpdateHuntSettings, useVoiceCleanup, type HuntSettingsPatch } from "../api";
 import { UTC_OFFSET_OPTIONS, browserOffsetMinutes, localToTs, tsToLocal } from "../util";
 import { EndTimeInput, endTimeError } from "./EndTimeInput";
+import { canSwitchSheetMode } from "../lib/sheetMode";
 
 interface AdminSettingsPanelProps {
   uid: string;
@@ -48,6 +49,8 @@ interface AdminSettingsPanelProps {
   hasSolvedSheet: boolean;
   sheetMode: "tabs" | "files";
   puzzleCount: number;
+  /** The hunt's real groups (not the Unassigned / Feeds Nothing buckets). */
+  groupCount: number;
   voicePerPuzzle: boolean;
   headerStyle: "full" | "compact";
   /** Organiser-level controls placed inside this panel's sections. */
@@ -109,6 +112,7 @@ export function AdminSettingsPanel({
   hasSolvedSheet,
   sheetMode,
   puzzleCount,
+  groupCount,
   voicePerPuzzle,
   headerStyle,
   canvasControl,
@@ -116,6 +120,7 @@ export function AdminSettingsPanel({
   teamRole,
 }: AdminSettingsPanelProps) {
   const navigate = useNavigate();
+  const sheetModeSwitchable = canSwitchSheetMode(puzzleCount, groupCount);
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
   const [completeConfirmOpen, setCompleteConfirmOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -447,16 +452,16 @@ export function AdminSettingsPanel({
         <ManageItem
           title="Sheets"
           description={
-            puzzleCount === 0
-              ? "Can be changed until the first puzzle is added."
-              : "Fixed once the hunt has puzzles."
+            sheetModeSwitchable
+              ? "Can be changed until the first puzzle or group is added."
+              : "Fixed once the hunt has puzzles or groups."
           }
         >
           <Group>
             <Badge color={sheetMode === "files" ? "blue" : "gray"} size="sm">
               {sheetMode === "files" ? "One spreadsheet per puzzle" : "Tabs in one spreadsheet"}
             </Badge>
-            {puzzleCount === 0 && (
+            {sheetModeSwitchable && (
               <Button
                 size="xs"
                 variant="light"
