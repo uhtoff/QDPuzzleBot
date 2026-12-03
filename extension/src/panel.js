@@ -253,6 +253,7 @@ async function setState({ state, puzzle, channelNames: names }) {
   log.replaceChildren();
   if (state === "loading") showNotice("Loading\u2026");
   else if (state === "not_puzzle") showNotice("This page isn't linked to a puzzle. Press the toolbar button to link it.");
+  else if (state === "dashboard") showNotice("Open a hunt's board to see its chat here.");
   else if (state === "no_channel") showNotice("This puzzle has no Discord channel.");
   else if (state === "error") {
     const origin = await getOrigin();

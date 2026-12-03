@@ -1041,7 +1041,9 @@ describe("background: chat on a granted hunt site", () => {
     const { sent } = await openOn(`${ORIGIN}/help?id=RMPLV`, { permit: [ORIGIN + "/*", "https://*.puzzbot.example/*"], table: onDashboard });
     const snap = lastPuzzle(sent);
     expect(snap.puzzle).toBeNull();
-    expect(snap.state).toBe("not_puzzle");
+    // A dashboard page that is not a board: its own notice, not "not_puzzle" (whose notice invites a
+    // toolbar press that does nothing on the dashboard).
+    expect(snap.state).toBe("dashboard");
     expect(snap.pageMatch).toBeNull();
   });
 

@@ -804,7 +804,7 @@ function warmNames(huntUid) {
 // still on the page a press was made on, offers the grant (`grantSite`) when its site is an ungranted,
 // undismissed hunt site. Chrome withholds an ungranted page's address (`tab.url` empty), so a
 // remembered tab's site is read from the URL it was opened with.
-async function snapshot(tabId, tab) {
+async function snapshot(tabId, tab, dashboardPage = false) {
   const puzzle = registry.get(tabId) ?? null;
   const channelNames = namesFor(puzzle?.hunt_uid, names.cached(puzzle?.hunt_uid));
   if (puzzle?.hunt_uid) warmNames(puzzle.hunt_uid);
@@ -813,7 +813,7 @@ async function snapshot(tabId, tab) {
     tabId,
     puzzle,
     channelNames,
-    state: stateFor(puzzle ?? undefined, failures.get(tabId)),
+    state: stateFor(puzzle ?? undefined, failures.get(tabId), dashboardPage),
     peek: null,
     pageMatch: pageMatches.get(tabId) ?? null,
     grantSite: tab && (pageTabs.get(tabId) || pressedPages.get(tabId) === (tab.url ?? ""))
@@ -930,7 +930,7 @@ async function refreshTab(tab, only, { redraw = false } = {}) {
   const entry = registry.get(tabId);
   debugLog("match", { ...logUrl(url), source: how.source, kind: how.kind, huntUid: entry?.hunt_uid ?? null, puzzleId: entry?.id ?? null });
   const token = lookupGen.current(tabId);
-  const snap = await snapshot(tabId, tab);
+  const snap = await snapshot(tabId, tab, board === null && !!url && originOf(url) === origin);
   // The captured `tab.active` may be stale after the awaits: ask the browser now.
   const fresh = await chrome.tabs.get(tabId).catch(() => null);
   if (!lookupGen.isCurrent(tabId, token)) return; // a newer lookup began meanwhile

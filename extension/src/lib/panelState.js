@@ -52,7 +52,10 @@ const cap = (list) => (list.length > MAX_MESSAGES ? list.slice(-MAX_MESSAGES) : 
 
 // Panel state name for a tab. `entry` is the stored puzzle (or undefined);
 // `status` is the outcome of a failed lookup: "auth" | "error" | "notfound" | undefined.
-export function stateFor(entry, status) {
+// `dashboardPage`: the tab is a dashboard page that is not a hunt board (the hunt list, Manage...).
+// The toolbar press does nothing there (classifyPress), so it is not "not_puzzle", whose notice
+// invites one.
+export function stateFor(entry, status, dashboardPage = false) {
   if (entry) {
     if (entry.bridge_enabled === false) return "unavailable";
     if (!entry.channel_id) return "no_channel";
@@ -60,7 +63,7 @@ export function stateFor(entry, status) {
   }
   if (status === "auth") return "auth";
   if (status === "error") return "error";
-  return "not_puzzle";
+  return dashboardPage ? "dashboard" : "not_puzzle";
 }
 
 export function isPuzzleUrl(url) {
