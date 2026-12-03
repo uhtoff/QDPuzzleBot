@@ -37,7 +37,7 @@ The whole thing, start to finish, for whoever is keeping the hunt in order:
 
 1. **An admin starts the hunt** with **New hunt** on the front page.
 2. **A round opens.** An organiser clicks **New Group** and names it after the round.
-   Unless you already know how the round works, choose the type **Group** (see below).
+   Leave the type as **Group** unless you already know how the round works (see below).
 3. **Puzzles unlock.** Anyone clicks **New puzzle** for each one and picks its group under
    **Meta**. Each gets a sheet and a Discord channel straight away.
 4. **People solve.** Status, notes and chat keep everyone in step; answers go in through
@@ -1351,15 +1351,16 @@ Click **New Group** at the top right of the hunt board, name it and pick its **T
 
 <img src="img/userguide/16-new-group-modal.png" alt="New group" width="500">
 
-> **Not sure which? Choose Group.** A plain group is the safe way to file a new round:
-> it makes no meta puzzle, and you can turn it into any of the other types later (or make
-> one of its puzzles the meta) without losing anything. The dialog starts on
-> *Metapuzzle*, so this is a choice you have to make.
+> **Not sure which? Leave it on Group.** A plain group is the safe way to file a new
+> round, which is why the dialog starts there: it makes no meta puzzle, and you can turn
+> it into any of the other types later (or make one of its puzzles the meta) without
+> losing anything. Once you pick another type, the dialog keeps it for the next group you
+> make on that visit to the board.
 
-- **Metapuzzle** (the default): a group with a meta puzzle of the same name.
-- **Group**: a category and a chat channel, with no meta puzzle. Until it gets a meta,
-  its puzzles' answers also show under **Unassigned Feeders**, since no meta has them
-  yet; that is expected.
+- **Metapuzzle**: a group with a meta puzzle of the same name.
+- **Group** (the default): a category and a chat channel, with no meta puzzle. Until it
+  gets a meta, its puzzles' answers also show under **Unassigned Feeders**, since no meta
+  has them yet; that is expected.
 - **Capstone**: fed by *information* rather than answers.
 - **Runaround**: an end-of-hunt group.
 - **Round (Metapuzzle, meta named "X - meta")**: a metapuzzle group whose meta puzzle is
