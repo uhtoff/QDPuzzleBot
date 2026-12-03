@@ -227,6 +227,12 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   them, don't redefine.
 - `bot/cogs/puzzles.py` is a ~2,700-line god-cog and a contention magnet; keep edits
   focused and prefer moving logic into `bot/core/`.
+- **The master sheet template** (`config.master_spreadsheet`) holds only the REFERENCE tab
+  and the spreadsheet's named functions. Every tab the bot makes (puzzle, meta, extra,
+  Meta Matching, Evidence) is built in code, and new spreadsheets are Drive copies of the
+  master only so they carry the named functions, which the Sheets API cannot create.
+  Don't reintroduce a dependency on a template tab. A record of the master lives in
+  `ops/sheet-template/`; re-run its `export_master.py` after editing the master.
 
 ## Hunt sites, teams and page matching: what we deliberately do not guard against
 
