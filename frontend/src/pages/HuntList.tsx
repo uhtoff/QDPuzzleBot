@@ -322,7 +322,7 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
 
         <Checkbox
           label="Voice channel for every puzzle"
-          description="Each new puzzle gets its own voice channel. Can be changed later in Admin settings."
+          description="Each new puzzle gets its own voice channel. Can be changed later in the hunt's Manage view."
           checked={voicePerPuzzle}
           onChange={(e) => setVoicePerPuzzle(e.currentTarget.checked)}
         />
