@@ -36,8 +36,8 @@ That is a whole hunt for most people. The rest of this guide is for when you wan
 The whole thing, start to finish, for whoever is keeping the hunt in order:
 
 1. **An admin starts the hunt** with **New hunt** on the front page.
-2. **Puzzles open.** An organiser clicks **New Group** and names it after the round.
-   Leave the type as **Group** unless you already know how the round works (see below).
+2. **Puzzles open.** An organiser clicks **New Group** and names it.
+   Leave the type as **Group** unless you already know how the group works (see below).
 3. Anyone clicks **New puzzle** for each one and picks its group under
    **Meta**. Each gets a sheet and a Discord channel straight away.
 4. **People solve.** Status, notes and chat keep everyone in step; answers go in through
@@ -50,9 +50,9 @@ The whole thing, start to finish, for whoever is keeping the hunt in order:
    view.
 7. **The hunt ends.** An admin archives it; the board and the chat stay readable.
 
-> **If in doubt, file it as a plain Group.** When a round opens you rarely know whether
+> **If in doubt, file it as a plain Group.** When a group opens you rarely know whether
 > it has one meta, several, a capstone, or which puzzle the meta will be. A plain
-> **Group** commits you to nothing: it is a category and a chat channel to put the round's
+> **Group** commits you to nothing: it is a category and a chat channel to put the group's
 > puzzles in. Guessing *Metapuzzle* too early makes a meta puzzle, with a channel and a
 > sheet, that may turn out not to exist.
 >
