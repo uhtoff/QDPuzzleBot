@@ -13,8 +13,15 @@ Writes, beside this script:
 
 Limits: the Sheets API cannot read or write named functions, so the Excel export
 is the only way to see them from code; it drops their descriptions and argument
-help. Re-importing master.xlsx into Sheets has not been checked to turn them back
-into named functions -- treat this as a record, not a restore path.
+help.
+
+Re-importing (tested 2026-12-03: master.xlsx uploaded to Drive as a Google Sheet):
+  * named functions come back as real, working named functions -- except any whose
+    formula contains a line break, which are silently dropped (5 of 104 then:
+    BFG_BRACKET_SPLIT, BFG_COMMON_LETTERS, BFG_LETTER_AND, BFG_PERIODIC,
+    BFG_SCRABBLE_ITER). Keep named functions on one line in the master.
+  * REFERENCE's array formulas come back wrapped in ARRAY_CONSTRAIN(ARRAYFORMULA(..))
+    (34 rows then); rewrite them from reference.tsv to get the exact text back.
 
 Read-only against Google. Run from anywhere with the repo's environment, against
 the checkout that holds the real config.json and google_secrets.json:
