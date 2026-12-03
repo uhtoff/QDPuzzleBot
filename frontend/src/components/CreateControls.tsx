@@ -14,11 +14,12 @@ const UNASSIGNED = "__unassigned__";
 /**
  * The New group dialog's label for a create type. The value sent stays the
  * server's (CREATE_META_TYPES): "Round" is the !r-style input alias, stored as
- * a Metapuzzle whose meta is named "<group> - meta" (CREATE_META_NAME_SUFFIX),
- * so it is labelled in group terms rather than as a separate kind.
+ * a Metapuzzle whose meta is named "<group> - meta" (CREATE_META_NAME_SUFFIX).
+ * It keeps the word "Round" on purpose (user, 2026-12-03), the one exception
+ * to "group, not round" in dashboard wording, with the stored result spelt out.
  */
 export function metaTypeLabel(type: string): string {
-  return type === "Round" ? "Metapuzzle (meta named \"X - meta\")" : type;
+  return type === "Round" ? "Round (Metapuzzle, meta named \"X - meta\")" : type;
 }
 
 export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: string }) {

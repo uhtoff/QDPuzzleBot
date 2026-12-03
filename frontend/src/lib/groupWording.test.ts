@@ -42,6 +42,6 @@ describe("dashboard group wording never says round", () => {
   it("the New group type list (the value sent stays the server's)", () => {
     const types = ["Metapuzzle", "Group", "Capstone", "Runaround", "Round"];
     expect(types.map(metaTypeLabel)).toEqual(
-      ["Metapuzzle", "Group", "Capstone", "Runaround", "Metapuzzle (meta named \"X - meta\")"]);
+      ["Metapuzzle", "Group", "Capstone", "Runaround", "Round (Metapuzzle, meta named \"X - meta\")"]);
   });
 });
