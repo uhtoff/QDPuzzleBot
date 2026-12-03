@@ -56,6 +56,13 @@ ACTIVITY_EVENTS = Counter(
     "Hunt activity events.",
     ["guild", "hunt", "kind"],
 )
+DB_SIZE_BYTES = Gauge(
+    "puzzbot_db_size_bytes",
+    "Size of the bot's own database, by component (data/index).",
+    ["component"],
+)
+MEDIA_BYTES = Gauge("puzzbot_media_bytes", "Total size of the bot's file store (web.archive_media_dir)")
+MEDIA_FILES = Gauge("puzzbot_media_files", "Number of files in the bot's file store")
 
 
 def labels() -> dict[str, str]:

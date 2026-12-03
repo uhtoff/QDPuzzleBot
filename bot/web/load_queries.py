@@ -104,6 +104,21 @@ def _global(instance: str) -> list[PanelSpec]:
                         "sum(node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes)",
                         "host used"),
             "instance", limit_promql="max(node_memory_MemTotal_bytes)"),
+        PanelSpec(
+            "disk", "Disk space", "bytes",
+            'sum by (mountpoint) (node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs"}'
+            ' - node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"})',
+            "mountpoint", limit_promql='max(node_filesystem_size_bytes{mountpoint="/"})'),
+        PanelSpec(
+            "db_size", "Database size", "bytes",
+            _with_total('sum by (instance) (puzzbot_db_size_bytes{job="puzzbot"})',
+                        'sum(puzzbot_db_size_bytes{job="puzzbot"})', "total"),
+            "instance"),
+        PanelSpec(
+            "file_store", "File store", "bytes",
+            _with_total('sum by (instance) (puzzbot_media_bytes{job="puzzbot"})',
+                        'sum(puzzbot_media_bytes{job="puzzbot"})', "total"),
+            "instance"),
     ]
 
 

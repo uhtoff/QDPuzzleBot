@@ -103,7 +103,7 @@ async def test_root_global_returns_panels(app, fake_prometheus):
     data = await resp.get_json()
     keys = [p["key"] for p in data["panels"]]
     assert keys == ["google_per_min", "google_429", "db_connections", "db_qps",
-                    "discord_rps", "process_memory", "host_memory"]
+                    "discord_rps", "process_memory", "host_memory", "disk", "db_size", "file_store"]
     google = next(p for p in data["panels"] if p["key"] == "google_per_min")
     assert google["limit"] == 300
     # Series labels come from the instance label; NaN becomes null, strings become floats.
@@ -318,6 +318,18 @@ def test_shared_global_panels_split_by_instance_with_total():
     assert "mysql_global_status_threads_connected" in panels["db_connections"].promql
     assert "puzzbot_db_connections_open" in panels["db_connections"].promql
     assert "node_memory_MemAvailable_bytes" in panels["host_memory"].promql
+    disk = panels["disk"]
+    assert disk.unit == "bytes" and disk.label_by == "mountpoint"
+    assert "node_filesystem_avail_bytes" in disk.promql and "instance" not in disk.promql
+    assert disk.limit_promql == 'max(node_filesystem_size_bytes{mountpoint="/"})'
+    for key, metric in (("db_size", "puzzbot_db_size_bytes"), ("file_store", "puzzbot_media_bytes")):
+        p = panels[key]
+        assert p.unit == "bytes" and p.label_by == "instance" and p.limit is None
+        assert p.limit_promql is None
+        assert f'sum by (instance) ({metric}{{job="puzzbot"}})' in p.promql
+        assert '"total"' in p.promql and 'instance="live"' not in p.promql
+    assert [p.title for p in (panels["disk"], panels["db_size"], panels["file_store"])] == [
+        "Disk space", "Database size", "File store"]
     # Per-bot panels are filtered to this instance.
     for key in ("google_429", "db_qps", "discord_rps", "process_memory"):
         assert 'instance="live"' in panels[key].promql, key
