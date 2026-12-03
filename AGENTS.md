@@ -233,6 +233,11 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   master only so they carry the named functions, which the Sheets API cannot create.
   Don't reintroduce a dependency on a template tab. A record of the master lives in
   `ops/sheet-template/`; re-run its `export_master.py` after editing the master.
+  Keep COPYING the live master rather than importing that record (decided 2026-12-03):
+  a copy keeps the named functions' descriptions and argument help, which solvers use,
+  and an Excel export/import loses them (`restore_master.py` is disaster recovery only).
+  Others edit a shared copy; export it with `--id`/`--out`, diff against the record,
+  and put a reviewed copy live by pointing `master_spreadsheet` at it.
 
 ## Hunt sites, teams and page matching: what we deliberately do not guard against
 

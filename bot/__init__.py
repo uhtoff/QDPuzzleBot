@@ -35,6 +35,7 @@ class PuzzleBot(commands.AutoShardedBot):
     invite: str
     web_task: "asyncio.Task | None"
     metrics_task: "asyncio.Task | None"
+    storage_task: "asyncio.Task | None"
     _web_shutdown: asyncio.Event
 
 
@@ -117,6 +118,8 @@ async def setup_hook():
         metrics.install_guild_count_collector(bot)
         if config.metrics_enabled:
             bot.metrics_task = asyncio.create_task(metrics.start_metrics_server(config.metrics_port))
+            from bot.core import storage_usage
+            bot.storage_task = asyncio.create_task(storage_usage.run_storage_loop())
     except Exception:
         logging.getLogger(__name__).exception("Metrics setup failed; continuing without metrics")
     if config.development:
