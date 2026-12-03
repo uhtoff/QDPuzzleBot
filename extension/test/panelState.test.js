@@ -14,6 +14,13 @@ describe("stateFor", () => {
     expect(stateFor(undefined, "notfound")).toBe("not_puzzle");
     expect(stateFor(undefined)).toBe("not_puzzle");
   });
+  it("a dashboard page that is not a board says so, without inviting a toolbar press", () => {
+    expect(stateFor(undefined, undefined, true)).toBe("dashboard");
+    expect(stateFor(undefined, "notfound", true)).toBe("dashboard");
+    expect(stateFor(undefined, "auth", true)).toBe("auth");
+    expect(stateFor(undefined, "error", true)).toBe("error");
+    expect(stateFor(e(), undefined, true)).toBe("chat");
+  });
 });
 
 describe("cacheValid", () => {

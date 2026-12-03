@@ -23,6 +23,9 @@ interface HuntInfoPanelProps {
   hunt_sheets: HuntSheet[];
   /** False for an archived hunt — read-only, exactly as the puzzle drawer is. */
   editable: boolean;
+  /** Organiser tier: removing a hunt sheet deletes its Google tab, and the
+   *  server refuses anyone below it, so the bin is not offered to them. */
+  canManage: boolean;
   username: string;
   password: string;
 }
@@ -37,6 +40,7 @@ export function HuntInfoPanel({
   drive_folder_url,
   hunt_sheets,
   editable,
+  canManage,
   username,
   password,
 }: HuntInfoPanelProps) {
@@ -155,7 +159,7 @@ export function HuntInfoPanel({
                     <Text size="sm" lineClamp={1} title={s.name}>{s.name}</Text>
                   )}
                 </Box>
-                {editable && (
+                {editable && canManage && (
                   <ActionIcon
                     variant="subtle"
                     color="red"

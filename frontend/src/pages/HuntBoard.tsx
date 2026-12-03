@@ -467,6 +467,7 @@ export default function HuntBoard() {
       <HuntInfoPanel
         uid={uid!}
         editable={!data.hunt.archived}
+        canManage={data.hunt.can_manage}
         url={data.hunt.url}
         start_timestamp={data.hunt.start_timestamp}
         end_timestamp={data.hunt.end_timestamp}
@@ -587,6 +588,7 @@ export default function HuntBoard() {
                   hasSolvedSheet={!!data.hunt.solved_sheet_url}
                   sheetMode={data.hunt.sheet_mode}
                   puzzleCount={data.summary.total}
+                  groupCount={data.board.filter(isRealGroup).length}
                   voicePerPuzzle={data.hunt.voice_per_puzzle}
                   headerStyle={data.hunt.header_style}
                   canvasControl={canvasControl}

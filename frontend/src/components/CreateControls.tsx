@@ -14,12 +14,20 @@ const UNASSIGNED = "__unassigned__";
 /**
  * The New group dialog's label for a create type. The value sent stays the
  * server's (CREATE_META_TYPES): "Round" is the !r-style input alias, stored as
- * a Metapuzzle whose meta is named "<group> - meta" (CREATE_META_NAME_SUFFIX),
- * so it is labelled in group terms rather than as a separate kind.
+ * a Metapuzzle whose meta is named "<group> - meta" (CREATE_META_NAME_SUFFIX).
+ * It keeps the word "Round" on purpose (user, 2026-12-03), the one exception
+ * to "group, not round" in dashboard wording, with the stored result spelt out.
  */
 export function metaTypeLabel(type: string): string {
-  return type === "Round" ? "Metapuzzle (meta named \"X - meta\")" : type;
+  return type === "Round" ? "Round (Metapuzzle, meta named \"X - meta\")" : type;
 }
+
+/**
+ * The type the New group dialog starts on. A plain Group (user, 2026-12-03): a
+ * round's shape is rarely known when it opens, a Group makes no meta puzzle,
+ * and it can be given a type or a target later without losing anything.
+ */
+export const DEFAULT_CREATE_TYPE: MetaType = "Group";
 
 export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: string }) {
   const [puzzleOpen, puzzle] = useDisclosure(false);
@@ -49,7 +57,7 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
   const [puzzleName, setPuzzleName] = useState("");
   const [metaCode, setMetaCode] = useState<string | null>(metaOptions[0]?.value ?? UNASSIGNED);
   const [metaName, setMetaName] = useState("");
-  const [metaType, setMetaType] = useState<MetaType>("Metapuzzle");
+  const [metaType, setMetaType] = useState<MetaType>(DEFAULT_CREATE_TYPE);
 
   const createPuzzle = useCreatePuzzle(uid);
   const createMeta = useCreateMeta(uid);
@@ -162,7 +170,7 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
             label="Type"
             data={metaTypeOptions}
             value={metaType}
-            onChange={(v) => setMetaType((v as MetaType) ?? "Metapuzzle")}
+            onChange={(v) => setMetaType((v as MetaType) ?? DEFAULT_CREATE_TYPE)}
             allowDeselect={false}
           />
           <Button color="grape" onClick={submitMeta} disabled={!metaName.trim()}>

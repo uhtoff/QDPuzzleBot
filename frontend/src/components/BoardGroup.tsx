@@ -1,6 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useMiniExpansion } from "../hooks/useMiniExpansion";
 import { useLingering } from "../hooks/useLingering";
+import { useStackedRows } from "../hooks/useStackedRows";
 import "./PuzzleTable.css";
 import { useClipboard, useDisclosure } from "@mantine/hooks";
 import {
@@ -38,7 +39,7 @@ import { MetaBadge, getKind, kindAccentVar } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { StatusCell } from "./PuzzleEditCells";
-import { PuzzleRowActions } from "./PuzzleRowActions";
+import { PuzzleRowActionButtons, PuzzleRowActions } from "./PuzzleRowActions";
 import { formatStatus, notifyError, relativeTime, sortPuzzles, statusColor } from "../util";
 import { trackInToast } from "../lib/progressToast";
 import { extensionSupports, openRound } from "../lib/extension";
@@ -70,6 +71,9 @@ interface RowProps {
   /** Alternates per puzzle (see PuzzleTable.css). */
   striped: boolean;
   isNarrow: boolean;
+  /** Phone width: the name takes the row's whole width, with the links and
+   *  actions on a line beneath (beside them it wrapped a few letters a line). */
+  stacked: boolean;
   editable: boolean;
   huntUid: string;
   canManage: boolean;
@@ -110,6 +114,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
   bucket,
   striped,
   isNarrow,
+  stacked,
   editable,
   huntUid,
   canManage,
@@ -142,7 +147,32 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
       >
         {/* Kind strip — both layouts */}
         <Table.Td w={4} p={0} style={{ backgroundColor: rowKind ? kindAccentVar(rowKind) : undefined }} />
-        {isNarrow ? (
+        {stacked ? (
+          <Table.Td>
+            {/* Phone layout: title (+solution) over links ... actions */}
+            <Group gap={6} wrap="wrap" {...bandProps}>
+              <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
+              <MiniCountBadge puzzle={p} />
+              <VoiceBadge count={voiceCount} />
+            </Group>
+            {(p.answers.length > 0 || !!p.solution) && (
+              <Text ff="monospace" size="xs" c={p.solved ? "green" : "dimmed"} mt={2}>
+                <AnswerText puzzle={p} groupId={groupId} bucket={bucket} fallback="" />
+              </Text>
+            )}
+            <Group justify="space-between" wrap="nowrap" mt={4}>
+              <PuzzleLinks puzzle={p} onOpenChat={onOpenChat} />
+              <PuzzleRowActionButtons
+                puzzle={p}
+                editable={editable}
+                onSolve={onSolve}
+                onUnsolve={onSolve}
+                onOpenNotes={onOpenNotes}
+                huntUid={huntUid}
+              />
+            </Group>
+          </Table.Td>
+        ) : isNarrow ? (
           <>
             {/* Compact layout: links | title+solution | actions */}
             <Table.Td w={92}>
@@ -251,6 +281,7 @@ export const BoardGroup = memo(function BoardGroup({
   rows,
 }: Props) {
   const solvedAll = group.target_solved;
+  const stacked = useStackedRows();
   const editable = !detail.hunt.archived;
   const isOrganiser = detail.hunt.can_manage;
   const { expandedMinis, toggleMinis } = useMiniExpansion();
@@ -458,6 +489,7 @@ export const BoardGroup = memo(function BoardGroup({
                     groupId={group.tag_group_id}
                     bucket={group.bucket}
                     isNarrow={isNarrow}
+                    stacked={stacked}
                     editable={editable}
                     huntUid={detail.hunt.uid}
                     canManage={detail.hunt.can_manage}

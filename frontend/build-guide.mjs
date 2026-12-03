@@ -263,22 +263,48 @@ writeFileSync(
   JSON.stringify(searchEntries(pages).map((e) => ({ ...e, title: plainTitle(e.title), section: plainTitle(e.section) }))),
 );
 
-// Headings that became numbered sections when the guide was regrouped: old #links to
-// them still land in the right place.
+// Old heading ids -> the heading that covers the same ground now, so old #links (in
+// Discord messages, bookmarks, other docs) still land in the right place. Each time the
+// guide is regrouped, point every older id straight at its current home (no chains).
 const RENAMED_IDS = {
-  "the-puzzle-drawer": "7-the-puzzle-drawer",
-  evidence: "8-evidence",
-  "browser-extension-optional": "10-browser-extension",
-  "7-for-organisers-and-admins": "11-for-organisers-and-admins",
-  // The web dashboard moved to section 1; the sections before it moved down one.
-  "6-the-web-dashboard": "1-the-web-dashboard",
-  "1-the-basics--a-puzzles-life": "2-the-basics--a-puzzles-life",
-  "2-keeping-the-team-informed": "3-keeping-the-team-informed",
-  "3-rounds-metas-and-groups": "4-groups-metas-capstones-and-runarounds",
-  // Section 4 was retitled "Groups, Metas, Capstones and Runarounds".
-  "4-rounds-metas-and-groups": "4-groups-metas-capstones-and-runarounds",
-  "4-minimetas": "5-minimetas",
-  "5-extra-sheets": "6-extra-sheets",
+  // Sections as numbered before the December 2026 regroup, and the numberings before that.
+  "1-the-web-dashboard": "the-hunt-board",
+  "6-the-web-dashboard": "the-hunt-board",
+  "1-the-basics--a-puzzles-life": "working-on-a-puzzle",
+  "2-the-basics--a-puzzles-life": "working-on-a-puzzle",
+  "2-keeping-the-team-informed": "status-priority-and-type",
+  "3-keeping-the-team-informed": "status-priority-and-type",
+  "3-rounds-metas-and-groups": "metas-and-groups",
+  "4-rounds-metas-and-groups": "metas-and-groups",
+  "4-groups-metas-capstones-and-runarounds": "metas-and-groups",
+  "4-minimetas": "minimetas",
+  "5-minimetas": "minimetas",
+  "5-extra-sheets": "extra-sheets",
+  "6-extra-sheets": "extra-sheets",
+  "7-the-puzzle-drawer": "the-puzzle-drawer",
+  "8-evidence": "evidence",
+  "9-images": "images",
+  "browser-extension-optional": "puzzle-chat--the-browser-extension",
+  "10-browser-extension": "puzzle-chat--the-browser-extension",
+  "7-for-organisers-and-admins": "organisers--arranging-a-hunt",
+  "11-for-organisers-and-admins": "organisers--arranging-a-hunt",
+  // Sub-headings renamed or merged in that regroup.
+  "the-hunt-board--by-group": "by-group",
+  "reading-a-puzzles-chat": "chatting-about-a-puzzle",
+  "creating-from-the-web": "adding-a-puzzle",
+  "creating-a-puzzle": "adding-a-puzzle",
+  "where-things-live": "how-a-hunt-looks-in-discord",
+  "telling-the-bot-where-the-puzzle-is": "the-puzzles-link",
+  "creating-them": "creating-a-group",
+  "tagging-puzzles-into-groups": "the-arrange-board",
+  "the-matching-panel": "the-matching-view",
+  "changing-your-mind-about-what-a-puzzle-is": "changing-what-a-puzzle-or-a-group-is",
+  installing: "installing-puzzle-chat",
+  "using-it": "what-the-panel-shows",
+  "hunt-sites": "chat-on-the-puzzles-own-pages",
+  "arrange-organisers": "the-arrange-board",
+  "manage-organisersadmins": "manage",
+  "setting-up-and-running-hunts": "admins--running-a-hunt",
 };
 // Only an id no heading still uses is forwarded (a later heading may reuse the old name).
 const renamedIds = Object.fromEntries(
@@ -288,10 +314,21 @@ const renamedIds = Object.fromEntries(
   }),
 );
 
-// /guide.html: old links (and bookmarks) forward to the page holding their #anchor.
-writeFileSync(
-  join(outDir, "guide.html"),
-  `<!doctype html>
+// Page files that no longer exist -> the heading a visitor without an #anchor should land on.
+const RENAMED_PAGES = {
+  "the-web-dashboard": "the-hunt-board",
+  "the-basics": "working-on-a-puzzle",
+  "keeping-the-team-informed": "status-priority-and-type",
+  "groups-metas-capstones-and-runarounds": "metas-and-groups",
+  "extra-sheets": "extra-sheets",
+  "the-puzzle-drawer": "the-puzzle-drawer",
+  "browser-extension": "puzzle-chat--the-browser-extension",
+  "for-organisers-and-admins": "organisers--arranging-a-hunt",
+};
+
+// A stub that forwards to the page now holding the link's #anchor (or `fallbackId`'s page,
+// or the overview). `prefix` is the path from the stub to the guide's pages.
+const forwardPage = (prefix, fallbackId) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -301,16 +338,25 @@ writeFileSync(
   const pageOf = ${JSON.stringify(Object.fromEntries(pageOf))};
   const id = decodeURIComponent(location.hash.slice(1));
   const renamed = ${JSON.stringify(renamedIds)};
-  const target = renamed[id] ?? id;
-  location.replace("guide/" + (pageOf[target] ? pageOf[target] + ".html#" + encodeURIComponent(target) : "index.html"));
+  const wanted = renamed[id] ?? id;
+  const target = pageOf[wanted] ? wanted : ${JSON.stringify(fallbackId)};
+  location.replace(${JSON.stringify(prefix)} + (target ? pageOf[target] + ".html#" + encodeURIComponent(target) : "index.html"));
 })();
 </script>
-<noscript><meta http-equiv="refresh" content="0; url=guide/index.html"></noscript>
+<noscript><meta http-equiv="refresh" content="0; url=${prefix}index.html"></noscript>
 </head>
-<body><p>The guide has moved: <a href="guide/index.html">open the user guide</a>.</p></body>
+<body><p>The guide has moved: <a href="${prefix}index.html">open the user guide</a>.</p></body>
 </html>
-`,
-);
+`;
+
+// /guide.html: old links (and bookmarks) forward to the page holding their #anchor.
+writeFileSync(join(outDir, "guide.html"), forwardPage("guide/", null));
+// /guide/<old page>.html: the same, for pages renamed or merged away.
+const pageSlugs = new Set(pages.map((p) => p.slug));
+for (const [oldSlug, newId] of Object.entries(RENAMED_PAGES)) {
+  if (!pageOf.has(newId)) throw new Error(`build-guide: RENAMED_PAGES target #${newId} no longer exists`);
+  if (!pageSlugs.has(oldSlug)) writeFileSync(join(guideDir, `${oldSlug}.html`), forwardPage("", newId));
+}
 
 // ---- the command reference (one page) ----
 const commandsMd = rewriteLinks(readFileSync(join(repoRoot, "docs", "commands.md"), "utf8"), (target, anchor) =>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoardGroup, Puzzle } from "../types";
-import { metaTypeLabel } from "../components/CreateControls";
+import { DEFAULT_CREATE_TYPE, metaTypeLabel } from "../components/CreateControls";
 import {
   deleteGroupAllLabel, deleteGroupConsequence, deleteGroupHeading, deleteGroupKeepLabel,
 } from "./deleteRound";
@@ -42,6 +42,12 @@ describe("dashboard group wording never says round", () => {
   it("the New group type list (the value sent stays the server's)", () => {
     const types = ["Metapuzzle", "Group", "Capstone", "Runaround", "Round"];
     expect(types.map(metaTypeLabel)).toEqual(
-      ["Metapuzzle", "Group", "Capstone", "Runaround", "Metapuzzle (meta named \"X - meta\")"]);
+      ["Metapuzzle", "Group", "Capstone", "Runaround", "Round (Metapuzzle, meta named \"X - meta\")"]);
+  });
+
+  // Guard (user, 2026-12-03): the dialog starts on a plain Group, the safe way
+  // to file a round whose shape is not known yet (the user guide says so).
+  it("the New group dialog starts on Group", () => {
+    expect(DEFAULT_CREATE_TYPE).toBe("Group");
   });
 });

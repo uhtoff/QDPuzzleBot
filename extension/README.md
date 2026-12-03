@@ -4,7 +4,7 @@ A Chrome (Manifest V3) extension that puts the Discord channel of the puzzle you
 looking at in a side panel next to the Google Sheet, and adds a few dashboard buttons for
 opening puzzles. It talks to the puzzbot dashboard using your existing dashboard login; it
 holds no Discord credentials of its own. Design: `docs/superpowers/specs/2026-11-07-puzzle-chat-extension-design.md`.
-For the user-facing description see the "Chrome extension" section of `docs/user-guide.md`.
+For the user-facing description see the "Puzzle Chat — the browser extension" chapter of `docs/user-guide.md`.
 It also runs in Firefox; see "Firefox" below.
 
 Requires Chrome 116 or later.

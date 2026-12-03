@@ -193,7 +193,9 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
       position="right"
       size="md"
       title={
-        puzzle && editable ? (
+        // Renaming is organiser-tier on the server (the rename route), so the
+        // control is not offered to anyone it would refuse.
+        puzzle && editable && canManage ? (
           <Group gap={4} justify="center" wrap="nowrap">
             {renameEditing ? (
               <>
@@ -391,7 +393,8 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
                       {s.name}
                     </Text>
                   )}
-                  {editable && (
+                  {/* Organiser-tier on the server: it deletes the Google tab. */}
+                  {editable && canManage && (
                     <ActionIcon
                       variant="subtle"
                       color="red"

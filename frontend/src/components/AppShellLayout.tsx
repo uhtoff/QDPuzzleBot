@@ -15,11 +15,13 @@ import {
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import {
+  IconBook,
   IconBrandGoogle,
   IconCheck,
   IconEye,
   IconChartLine,
   IconLogout,
+  IconShieldLock,
   IconSettings,
   IconUsersGroup,
 } from "@tabler/icons-react";
@@ -35,7 +37,7 @@ function avatarUrl(user: User) {
 }
 
 export function AppShellLayout({ user, children }: { user: User; children: ReactNode }) {
-  const [opened, { toggle }] = useDisclosure();
+  const [opened, { open: openNav, close: closeNav }] = useDisclosure();
   const [googleModalOpen, { open: openGoogleModal, close: closeGoogleModal }] = useDisclosure();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -100,7 +102,24 @@ export function AppShellLayout({ user, children }: { user: User; children: React
       <AppShell.Header>
         <Group h="100%" px="md" justify="space-between">
           <Group gap="sm">
-            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
+            {/* Narrow screens: the header has no room for the links below, so
+                the burger holds them. */}
+            <Menu shadow="md" width={200} position="bottom-start" opened={opened}
+                  onChange={(o) => (o ? openNav() : closeNav())}>
+              <Menu.Target>
+                <Burger opened={opened} hiddenFrom="sm" size="sm" aria-label="Menu" />
+              </Menu.Target>
+              <Menu.Dropdown hiddenFrom="sm">
+                <Menu.Item component="a" href="/guide/index.html" target="_blank" rel="noopener"
+                           leftSection={<IconBook size={16} />}>
+                  User guide
+                </Menu.Item>
+                <Menu.Item component="a" href="/privacy" target="_blank" rel="noopener"
+                           leftSection={<IconShieldLock size={16} />}>
+                  Privacy
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
             <UnstyledButton component={Link} to="/">
               <Title order={4}>🧩 Puzzle Dashboard</Title>
             </UnstyledButton>

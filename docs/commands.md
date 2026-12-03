@@ -7,15 +7,16 @@ disagree, **the code is the source of truth** — fix both.
 
 - **Prefix:** `!` (configurable via `config.json` → `prefix`). `!help` lists everything;
   `!help <command>` shows usage and examples for one command.
-- **Definitions:** commands live in two cogs —
+- **Definitions:** commands live in three cogs —
   - `bot/cogs/puzzles.py` — hunts, groups, puzzles, solving, grouping, archiving.
+  - `bot/cogs/voice.py` — voice channels.
   - `bot/cogs/utility.py` — bot info/utility.
 - **Hybrid commands** (marked *slash* below) also work as Discord slash commands.
 - **Permissions** — a guild either *pins* each tier to specific role **ids**
   (`!set_admin_roles` / `!set_organiser_roles`, resolved by `bot/core/role_gate.py`) or,
   until it does, falls back to matching role **names** from `bot/core/constants.py`:
   - *Admins/mods* = roles named `Moderator`, `mod`, `admin`.
-  - *Organisers/admins* = the above plus `Organisers`.
+  - *Organisers/admins* = the above plus `Organiser`, `Organisers`, `Organizer`, `Organizers`.
   - While a tier is matched by name, anyone who can create a Discord role can grant
     themselves that tier — `!show_auth_roles` says which state you are in.
   - Commands with no role note are open to everyone.
@@ -44,8 +45,8 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_group` · `!delete_mini` · `!remove_minimeta` · `!remove_sheet` |
 | | Restructure | `!convert_to_meta` · `!convert_to_capstone` · `!convert_to_runaround` · `!convert_to_metapuzzle` · `!convert_to_group` · `!convert_to_puzzle` · `!make_target` · `!sync` |
 | | Category layout | `!extract_target_to_category` · `!consolidate_to` · `!backfill_glyphs` · `!absorb_category` · `!move_to_top` · `!move_to_bottom` · `!move_to_solved` · `!tidy_category` |
-| | Maintenance | `!reconcile` · `!rebuild` · `!rebuild_matching` · `!list_tags` · `!media_stats` · `!media_sweep` · `!start_reminders` · `!stop_reminders` |
-| **Admins/mods** | Hunt lifecycle | `!hunt` (`!h`) · `!delete_hunt` · `!use_solved_sheet` · `!sheet_mode` · `!set_hunt_role` · `!hunt_complete` · `!hunt_not_complete` · `!setup_server` · `!post_role_panel` · `!send_invites` · `!invite_player` · `!mod_invite` |
+| | Maintenance | `!reconcile` · `!rebuild` · `!rebuild_matching` · `!list_tags` · `!media_stats` · `!media_sweep` · `!refresh_pins` · `!start_reminders` · `!stop_reminders` |
+| **Admins/mods** | Hunt lifecycle | `!hunt` (`!h`) · `!delete_hunt` · `!use_solved_sheet` · `!sheet_mode` · `!set_hunt_role` · `!hunt_complete` · `!hunt_not_complete` · `!setup_server` · `!post_role_panel` · `!send_invites` · `!invite_player` · `!mod_invite` · `!set_template_link` · `!show_template_link` |
 | | Settings | `!set_login` · `!set_start` · `!set_end` · `!update_settings` · `!show_settings` · `!show_puzzle_settings` |
 | | Voice | `!voice_cleanup` · `!voice_per_puzzle` |
 | | Roles | `!set_admin_roles` · `!set_organiser_roles` · `!show_auth_roles` |
@@ -67,7 +68,7 @@ Two things the table can't show:
 |---|---|---|---|---|---|
 | `!hunt` | `!h` | `name:url[, role][, tabs][, voice][, full]` | bot channel | admins/mods | Create a hunt: category, general channel, sheets. Optional role gates visibility. New hunts get one spreadsheet per puzzle in a Drive folder (see [Files mode](user-guide.md#files-mode-one-spreadsheet-per-puzzle)); append `, tabs` for a single spreadsheet with a tab per puzzle. New hunts get the compact sheet header; append `, full` for the original labelled sheet header. |
 | `!setup_server` | | `hub-id hub-role-id hunt-url hunt name[, tabs][, multi-team]` | a fresh team server | server owner + hub admin | Set up a server just made from the team-server template (the hunt gets one spreadsheet per puzzle unless a trailing `, tabs` on the hunt name asks for a single tabbed spreadsheet; a trailing `, multi-team` — the setup page's "Are we fielding more than one team?" — joins or starts the hub's multi-team hunt of that name, with its no-spoiler and finishers channels; the clauses go in either order): checks it matches the template, copies the hub's settings, pins `mod` as the admin role, creates the hunt gated to a team role named after the hub role, records the hub role as the hunt's roster, and posts the `#lobby` welcome with its Join/Leave panel. Re-run to finish a run that stopped partway; once complete it refuses for good on that server. The dashboard setup page (linked from the bot's greeting) does the same, with optional Send invites. See the [new server playbook](new-server-playbook.md#team-servers-one-per-team-per-hunt). |
-| `!hunt_complete` | | | hunt channel on a team server | admins/mods | Mark this team finished in its multi-team hunt: its hub role gains the hub's finishers channel and `🏁 **{team}** has finished!` is posted there. Archives nothing. No-op if already marked. Also the **Finished the hunt** switch in the hunt's Admin settings and a button on the Team servers page. |
+| `!hunt_complete` | | | hunt channel on a team server | admins/mods | Mark this team finished in its multi-team hunt: its hub role gains the hub's finishers channel and `🏁 **{team}** has finished!` is posted there. Archives nothing. No-op if already marked. Also the **Finished the hunt** switch in the hunt's **Manage** view and a button on the Team servers page. |
 | `!hunt_not_complete` | | | hunt channel on a team server | admins/mods | Undo `!hunt_complete`: the team's hub role loses the finishers channel. No-op if not marked. |
 | `!post_role_panel` | | `hunt name` | bot channel | admins/mods | Post the `#lobby` Join/Leave panel for a hunt made by `!setup_server` — `!setup_server` already posts one; use this if it was deleted or the server predates the panel. Join is for people holding the hunt's hub role (hub admins also get `mod`); Leave removes both. Old panels keep working. |
 | `!send_invites` | | `hunt name` | bot channel | admins/mods | DM a private, single-use invite to this team server to everyone holding the hunt's hub role; they get the team role on arrival. Skips anyone already here or already invited, so re-running is safe. After the first run, anyone given the hub role is DM'd automatically. Names (never links) anyone whose DMs are closed. |
@@ -76,7 +77,7 @@ Two things the table can't show:
 | `!set_template_link` *(slash)* | | `[link]` | bot channel | admins | Store the hub's team-server template link (accepted forms: `https://discord.new/<code>`, `discord.new/<code>`, `https://discord.com/template/<code>`; stored as the canonical `https://discord.new/<code>`). With no argument it clears the link. Also editable on the dashboard's Server settings. Guild-only. |
 | `!show_template_link` *(slash)* | | — | any channel | admins | Post the stored template link, plus a browser fallback (`https://discord.com/template/<code>`) for when the desktop app ignores `discord.new` links, in the hub's admin channel (the hub's `discord_bot_channel`) and nowhere else. Refuses if `@everyone` can see that channel. The reply never contains the link. Guild-only. |
 | `!use_solved_sheet` *(slash)* | `!set_to_archive` | — | Hunt channel | admins/mods | Use a separate "solved puzzles sheet": solved feeders move there, metas stay on the main sheet. Refused on a files-mode hunt, which has no solved spreadsheet. |
-| `!sheet_mode` | | `[tabs\|files]` | Hunt channel | admins/mods | Show the hunt's sheet mode, or switch it. Switching works only while the hunt has no puzzles or groups (of any type); the dashboard's Admin settings has the same switch. |
+| `!sheet_mode` | | `[tabs\|files]` | Hunt channel | admins/mods | Show the hunt's sheet mode, or switch it. Switching works only while the hunt has no puzzles or groups (of any type); the dashboard's **Manage** view (Advanced) has the same switch. |
 | `!set_login` | | `username:password` | hunt channel | admins/mods | Store the hunt login shown on hunt info. |
 | `!set_start` | | `timestamp` (UNIX seconds) | hunt channel | admins/mods | Set the hunt start time. |
 | `!set_end` | | `timestamp` (UNIX seconds) or `none` | hunt channel | admins/mods | Set the hunt end time; `none` = no end date (the default). |
@@ -164,8 +165,8 @@ deleting a puzzle or a group removes the deleted puzzles' voice channels at once
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
 | `!voice` | `!vc` | — | puzzle channel | anyone | Make (or link to) this puzzle's voice channel. Refused for a solved puzzle, an archived hunt, or a mini (minis share their minimeta's). Renaming the puzzle renames its voice channel. |
-| `!voice_per_puzzle` | | `[on\|off]` | any hunt channel | admins/mods | Show or set whether every NEW puzzle gets a voice channel automatically. Turning it on doesn't add channels to existing puzzles; turning it off doesn't remove any. Set it at creation with `!hunt …, voice` or the dashboard's "Voice channel for every puzzle" box; otherwise the server setting "New hunts get a voice channel for every puzzle by default" decides. Also on the dashboard's Admin settings. |
-| `!voice_cleanup` | | — | any hunt channel | admins/mods | Remove every puzzle voice channel in the hunt (occupied ones after the 15-second warning and move). Also turns `!voice_per_puzzle` off, so new puzzles stop getting one. Never removes the hunt's own voice channel. Also on the dashboard's Admin settings. |
+| `!voice_per_puzzle` | | `[on\|off]` | any hunt channel | admins/mods | Show or set whether every NEW puzzle gets a voice channel automatically. Turning it on doesn't add channels to existing puzzles; turning it off doesn't remove any. Set it at creation with `!hunt …, voice` or the dashboard's "Voice channel for every puzzle" box; otherwise the server setting "New hunts get a voice channel for every puzzle by default" decides. Also in the dashboard's **Manage** view (Advanced). |
+| `!voice_cleanup` | | — | any hunt channel | admins/mods | Remove every puzzle voice channel in the hunt (occupied ones after the 15-second warning and move). Also turns `!voice_per_puzzle` off, so new puzzles stop getting one. Never removes the hunt's own voice channel. Also in the dashboard's **Manage** view (Maintenance). |
 
 ## Solving
 

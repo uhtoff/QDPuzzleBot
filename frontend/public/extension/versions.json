@@ -1,6 +1,7 @@
 {
-  "latest": "1.3.0",
+  "latest": "1.5.0",
   "versions": [
+    { "version": "1.5.0", "adds": "chat on every page of a puzzle on hunt sites you allow, setting a puzzle's link from its page (toolbar button, keyboard shortcut or right-click), and \"Not this puzzle?\" to fix a page shown with the wrong chat" },
     { "version": "1.3.0", "adds": "chat for the puzzle open in the dashboard's drawer, Reference and Meta Matching links reuse the hunt spreadsheet tab you already have open, and [text](<url>) links in chat" },
     { "version": "1.2.2", "adds": "board links reuse the hunt board you already have open instead of opening another tab" },
     { "version": "1.2.1", "adds": "clickable links in chat, a notice when a newer version is out, and fixes for a missed live message, unread timing and peeking after a restart" },
