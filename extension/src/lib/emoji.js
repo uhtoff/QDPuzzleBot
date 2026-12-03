@@ -6,7 +6,7 @@ const TABLE = {
   wave: "👋", pencil: "📝", no_entry_sign: "🚫", mag_right: "🔎", free: "🆓", door: "🚪",
   biohazard: "☣️", sparkles: "✨", key: "🔑", jigsaw: "🧩", hammer_and_wrench: "🛠️",
   frame_photo: "🖼️", file_folder: "📁", dog: "🐶", broom: "🧹", tada: "🎉", thumbsup: "👍",
-  heart: "❤️", eyes: "👀",
+  heart: "❤️", eyes: "👀", arrows_counterclockwise: "🔄", loud_sound: "🔊", wrench: "🔧",
 };
 
 export const replaceShortcodes = (text) =>
