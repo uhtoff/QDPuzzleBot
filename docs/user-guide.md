@@ -38,7 +38,7 @@ The whole thing, start to finish, for whoever is keeping the hunt in order:
 1. **An admin starts the hunt** with **New hunt** on the front page.
 2. **Puzzles open.** An organiser clicks **New Group** and names it after the round.
    Leave the type as **Group** unless you already know how the round works (see below).
-3. **Puzzles unlock.** Anyone clicks **New puzzle** for each one and picks its group under
+3. Anyone clicks **New puzzle** for each one and picks its group under
    **Meta**. Each gets a sheet and a Discord channel straight away.
 4. **People solve.** Status, notes and chat keep everyone in step; answers go in through
    the green **✓**.
