@@ -24,14 +24,12 @@ export function MakeTargetModal({
   group,
   puzzle,
   opened,
-  loading,
   onClose,
   onConfirm,
 }: {
   group: BoardGroup;
   puzzle: Puzzle;
   opened: boolean;
-  loading: boolean;
   onClose: () => void;
   onConfirm: (choice: { type: string | null; oldTarget: OldTarget }) => void;
 }) {
@@ -77,7 +75,6 @@ export function MakeTargetModal({
         )}
         <Button
           color={swap && oldTarget === "delete" ? "red" : "grape"}
-          loading={loading}
           onClick={() => onConfirm({ type: swap ? null : type, oldTarget })}
         >
           {swap ? makeTargetConfirmLabel(oldTarget, oldName, kind) : "Confirm"}

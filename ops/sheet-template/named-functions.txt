@@ -1,0 +1,331 @@
+# 104 named functions in the master template, from its Excel export. Regenerate with export_master.py.
+
+A1Z26
+    =LAMBDA(cell, if(CODE(cell)<64,CONCATENATE(ARRAYFORMULA(IFERROR(CHAR(IF(MOD(SPLIT(cell," "),26)=0,26,MOD(SPLIT(cell," "),26))+64),""))),concatenate(arrayformula(code(upper(INDEX_INTO(cell,SEQUENCE(LEN(ANSWERIZE(cell))))))-64&" "))))
+
+ALPHABET
+    =LAMBDA({"A"; "B"; "C"; "D"; "E"; "F"; "G"; "H"; "I"; "J"; "K"; "L"; "M"; "N"; "O"; "P"; "Q"; "R"; "S"; "T"; "U"; "V"; "W"; "X"; "Y"; "Z"})
+
+ALPHABETIZE
+    =LAMBDA(cell, ARRAYFORMULA(CONCATENATE(SORT(MID(UPPER(CELL),SEQUENCE(LEN(CELL)),1)))))
+
+ANSWERIZE
+    =LAMBDA(cell, REGEXREPLACE(UPPER(cell),"[^A-Z0-9_]+",""))
+
+ATOMIC
+    =LAMBDA(cell, TEXTJOIN(" ",TRUE,ARRAYFORMULA(IFERROR(VLOOKUP(split(CELL," "),{ "H", 1; "He", 2; "Li", 3; "Be", 4; "B", 5; "C", 6; "N", 7; "O", 8; "F", 9; "Ne", 10; "Na", 11; "Mg", 12; "Al", 13; "Si", 14; "P", 15; "S", 16; "Cl", 17; "Ar", 18; "K", 19; "Ca", 20; "Sc", 21; "Ti", 22; "V", 23; "Cr", 24; "Mn", 25; "Fe", 26; "Co", 27; "Ni", 28; "Cu", 29; "Zn", 30; "Ga", 31; "Ge", 32; "As", 33; "Se", 34; "Br", 35; "Kr", 36; "Rb", 37; "Sr", 38; "Y", 39; "Zr", 40; "Nb", 41; "Mo", 42; "Tc", 43; "Ru", 44; "Rh", 45; "Pd", 46; "Ag", 47; "Cd", 48; "In", 49; "Sn", 50; "Sb", 51; "Te", 52; "I", 53; "Xe", 54; "Cs", 55; "Ba", 56; "La", 57; "Ce", 58; "Pr", 59; "Nd", 60; "Pm", 61; "Sm", 62; "Eu", 63; "Gd", 64; "Tb", 65; "Dy", 66; "Ho", 67; "Er", 68; "Tm", 69; "Yb", 70; "Lu", 71; "Hf", 72; "Ta", 73; "W", 74; "Re", 75; "Os", 76; "Ir", 77; "Pt", 78; "Au", 79; "Hg", 80; "Tl", 81; "Pb", 82; "Bi", 83; "Po", 84; "At", 85; "Rn", 86; "Fr", 87; "Ra", 88; "Ac", 89; "Th", 90; "Pa", 91; "U", 92; "Np", 93; "Pu", 94; "Am", 95; "Cm", 96; "Bk", 97; "Cf", 98; "Es", 99; "Fm", 100; "Md", 101; "No", 102; "Lr", 103; "Rf", 104; "Db", 105; "Sg", 106; "Bh", 107; "Hs", 108; "Mt", 109; "Ds", 110; "Rg", 111; "Cn", 112; "Nh", 113; "Fl", 114; "Mc", 115; "Lv", 116; "Ts", 117; "Og", 118 },2,FALSE),"?"))))
+
+BFG_ACROSTIC_NUMBER
+    =LAMBDA(grid, MAP(grid,SCAN(0,grid,lambda(acc,curr,if(curr="#",acc+0,acc+1))),LAMBDA(CELL1,CELL2, IF(CELL1="#", CELL1,CELL2))))
+
+BFG_ALPHABET
+    =LAMBDA({"A";"B";"C";"D";"E";"F";"G";"H";"I";"J";"K";"L";"M";"N";"O";"P";"Q";"R";"S";"T";"U";"V";"W";"X";"Y";"Z"})
+
+BFG_AS_ELEMENTS
+    =LAMBDA(string, IFERROR(FILTER(BFG_PERIODIC(upper(string)),LEN(SUBSTITUTE(BFG_PERIODIC(string)," ",""))=LEN(string)), "No Way Found"))
+
+BFG_BASE_10
+    =LAMBDA(string, base, REDUCE(0,SPLIT_INTO_CELLS(string),LAMBDA(acc,current,(acc*base)+FIND(current,BFG_BASE_SYMBOLS())-1)))
+
+BFG_BASE_ALPHA_FROM
+    =LAMBDA(str, IF(LEN(str)=0,0,BFG_BASE_ALPHA_FROM(LEFT(str,LEN(str)-1))*26+FIND(RIGHT(str),"ABCDEFGHIJKLMNOPQRSTUVWXYZ")))
+
+BFG_BASE_ALPHA_TO
+    =LAMBDA(val, IF(val=0,"",BFG_BASE_ALPHA_TO(if(mod(val,26)=0,val-26,val-mod(val,26))/26)&MID("ZABCDEFGHIJKLMNOPQRSTUVWXYZ",mod(val,26)+1,1)))
+
+BFG_BASE_N
+    =LAMBDA(number, base, IF(((number-MOD(number, ABS(base)))/base)=0,"",BFG_BASE_N(((number-MOD(number, ABS(base)))/base), base))&MID(BFG_BASE_SYMBOLS(),MOD(number,ABS(base))+1,1))
+
+BFG_BASE_SYMBOLS
+    =LAMBDA("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+BFG_BRACKET_SPLIT
+    =LAMBDA(cell, IF(LEN(CELL)=0,"",
+IF(LEFT(CELL,1)="[",
+{MID(CELL,2,FIND("]",CELL,1)-2),BFG_BRACKET_SPLIT(MID(CELL,FIND("]",CELL,1)+1,LEN(CELL)))},
+IF(LEFT(CELL,1)="{",
+{BFG_BRACKET_SPLIT(MID(CELL,FIND("}",CELL,1)+1,LEN(CELL)))},IF(LEFT(CELL,1)="?",
+{"",BFG_BRACKET_SPLIT(MID(CELL,2,LEN(CELL)-1))},
+{LEFT(CELL,1),BFG_BRACKET_SPLIT(MID(CELL,2,LEN(CELL)-1))}
+)))))
+
+BFG_BRAILLE
+    =LAMBDA(string, concatenate(arrayformula(xlookup(to_text(SPLIT(string," ")),{"0";"1";"2";"3";"12";"13";"14";"15";"16";"23";"24";"25";"26";"34";"35";"36";"56";"123";"124";"125";"126";"134";"135";"136";"145";"146";"156";"234";"235";"236";"245";"246";"256";"345";"346";"1234";"1235";"1236";"1245";"1246";"1256";"1345";"1346";"1356";"1456";"2345";"2346";"2356";"2456";"3456";"12345";"12346";"12356";"12456";"13456";"23456";"123456"},{" ";"A";",";"'";"B";"K";"C";"E";"CH";";";"I";":";"EN";"/";"IN";"_";"(letter)";"L";"F";"H";"GH";"M";"O";"U";"D";"SH";"WH";"S";"!";"?";"J";"OW";".";"AR";"ING";"P";"R";"V";"G";"ED";"OU";"N";"X";"Z";"TH";"T";"THE";"(";"W";"(num)";"Q";"AND";"OF";"ER";"Y";"WITH";"FOR"}))))
+
+BFG_CIPHER_DECRYPT
+    =LAMBDA(ciphertext, cipheralphabet, CONCATENATE(ARRAYFORMULA(IFERROR(CHAR(64+FIND(SPLIT_INTO_CELLS(ciphertext),cipheralphabet)),SPLIT_INTO_CELLS(ciphertext)))))
+
+BFG_CIPHER_KEY
+    =LAMBDA(ciphertext, plaintext, TRANSPOSE({BFG_ALPHABET(),ARRAYFORMULA(IFERROR(MID(REGEXREPLACE(UPPER(ciphertext),"[^A-Z]",""),FIND(BFG_ALPHABET(),REGEXREPLACE(UPPER(plaintext),"[^A-Z]","")),1),"-"))}))
+
+BFG_COMMON_LETTERS
+    =LAMBDA(stringone, stringtwo, norepeats, LET(FREQA,ARRAYFORMULA(COUNTIF(SPLIT_INTO_CELLS(STRINGONE),"="&BFG_ALPHABET())),FREQB,ARRAYFORMULA(COUNTIF(SPLIT_INTO_CELLS(STRINGTWO),"="&BFG_ALPHABET())),CONCATENATE(ARRAYFORMULA(REPT(BFG_ALPHABET(),IF(NOREPEATS,IF(IF(FREQA<FREQB,FREQA,FREQB)=0,0,1),IF(FREQA<FREQB,FREQA,FREQB)
+))))))
+
+BFG_CONSTRUCT
+    =LAMBDA(range, "{"""&JOIN(""";""",range)&"""}")
+
+BFG_CROSSWORD_ANSWERIZE
+    =LAMBDA(cell, REGEXREPLACE(UPPER(cell),"[^A-Z\[\]\{\}\?]+",""))
+
+BFG_CROSSWORD_LETTER
+    =LAMBDA(grid, numbers, words, r, c, ind, dr, dc, IF(OR(R<1,C<1),"",IFERROR(INDEX(BFG_BRACKET_SPLIT(BFG_CROSSWORD_ANSWERIZE(XLOOKUP(INDEX(GRID,R,C),NUMBERS,WORDS))),IND),BFG_CROSSWORD_LETTER(GRID,NUMBERS,WORDS,R+DR,C+DC,IND+1,DR,DC))))
+
+BFG_CROSSWORD_NUMBER
+    =LAMBDA(grid, let(spots,MAKEARRAY(rows(grid),columns(grid),LAMBDA(r,c,switch(TRUE,INDEX(grid,r,c)="#","#",(r-1)*(c-1)=0,"*",INDEX(grid,r-1,c)="#","*",INDEX(grid,r,c-1)="#","*",""))),MAP(spots,SCAN(0,spots,LAMBDA(acc, curr, if(curr="*",acc+1,acc))),LAMBDA(cell1,cell2,IF(cell1="*",cell2,cell1)))))
+
+BFG_DIGITAL_ROOT
+    =LAMBDA(n, if(n<10, n,BFG_DIGITAL_ROOT(SUM(SPLIT(REGEXREPLACE(TO_TEXT(n),""," ")," ")))))
+
+BFG_DOUBLE_ACROSTIC
+    =LAMBDA(grid, clues, MAKEARRAY(ROWS(grid),COLUMNS(grid),LAMBDA(R,C,IFERROR(VLOOKUP(value(INDEX(grid,R,C)),UNIQUE({FLATTEN(FILTER(value(clues), MOD(ROW(clues),2)=MOD(CELL("row",clues)+1,2))),FLATTEN(FILTER(clues, MOD(ROW(clues),2)=MOD(CELL("row",clues),2)))}),2,FALSE),INDEX(grid,R,C)))))
+
+BFG_FACTORIAL
+    =LAMBDA(int, if(int=0,1, int*BFG_FACTORIAL(int-1)))
+
+BFG_FREQUENCY
+    =LAMBDA(range, {SORT(UNIQUE(ARRAYFORMULA(MID(UPPER(CONCATENATE(range)),SEQUENCE(LEN(CONCATENATE(range))),1))),1,TRUE),ARRAYFORMULA(COUNTIF(MID(CONCATENATE(range),SEQUENCE(LEN(CONCATENATE(range))),1), "="&if(SORT(UNIQUE(MID(UPPER(CONCATENATE(range)),SEQUENCE(LEN(CONCATENATE(range))),1)),1,TRUE)="*","~","")&if(SORT(UNIQUE(MID(UPPER(CONCATENATE(range)),SEQUENCE(LEN(CONCATENATE(range))),1)),1,TRUE)="?","~","")&SORT(UNIQUE(MID(UPPER(CONCATENATE(range)),SEQUENCE(LEN(CONCATENATE(range))),1)),1,TRUE)))})
+
+BFG_IS_PERIODIC
+    =LAMBDA(symbol, COUNTIF({"H", "HE", "LI", "BE", "B", "C", "N", "O", "F", "NE", "NA", "MG", "AL", "SI", "P", "S", "CL", "AR", "K", "CA", "SC", "TI", "V", "CR", "MN", "FE", "CO", "NI", "CU", "ZN", "GA", "GE", "AS", "SE", "BR", "KR", "RB", "SR", "Y", "ZR", "NB", "MO", "TC", "RU", "RH", "PD", "AG", "CD", "IN", "SN", "SB", "TE", "I", "XE", "CS", "BA", "LA", "CE", "PR", "ND", "PM", "SM", "EU", "GD", "TB", "DY", "HO", "ER", "TM", "YB", "LU", "HF", "TA", "W", "RE", "OS", "IR", "PT", "AU", "HG", "TL", "PB", "BI", "PO", "AT", "RN", "FR", "RA", "AC", "TH", "PA", "U", "NP", "PU", "AM", "CM", "BK", "CF", "ES", "FM", "MD", "NO", "LR", "RF", "DB", "SG", "BH", "HS", "MT", "DS", "RG", "CN", "NH", "FL", "MC", "LV", "TS", "OG"}, UPPER(symbol)))
+
+BFG_ITERATE
+    =LAMBDA(func, arg, iter, if(iter=1,func(arg),BFG_ITERATE(func,func(arg),iter-1)))
+
+BFG_LEGO_SET
+    =LAMBDA(set, LET(str,IMPORTXML("https://brickset.com/sets/"&set,"//title"),MID(str,FIND(set,str)+len(set)+1,FIND("|",str)-(FIND(set,str)+len(set)+1))))
+
+BFG_LETTER_AND
+    =LAMBDA(stringone, stringtwo, norepeats, LET(FREQA,ARRAYFORMULA(COUNTIF(SPLIT_INTO_CELLS(STRINGONE),"="&BFG_ALPHABET())),FREQB,ARRAYFORMULA(COUNTIF(SPLIT_INTO_CELLS(STRINGTWO),"="&BFG_ALPHABET())),CONCATENATE(ARRAYFORMULA(REPT(BFG_ALPHABET(),IF(NOREPEATS,IF(IF(FREQA<FREQB,FREQA,FREQB)=0,0,1),IF(FREQA<FREQB,FREQA,FREQB)
+))))))
+
+BFG_LETTER_BANK
+    =LAMBDA(str, norepeats, CONCATENATE(SORT(if(norepeats,UNIQUE(TRANSPOSE(SPLIT_INTO_CELLS(str))),TRANSPOSE(SPLIT_INTO_CELLS(str)) ),1,true)))
+
+BFG_LETTER_NOT
+    =LAMBDA(string, BFG_LETTER_SUBTRACT("ABCDEFGHIJKLMNOPQRSTUVWXYZ",string))
+
+BFG_LETTER_SUBTRACT
+    =LAMBDA(cell1, cell2, LET(FREQ,ARRAYFORMULA(COUNTIF(SPLIT_INTO_CELLS(cell1),"="&BFG_ALPHABET())-COUNTIF(SPLIT_INTO_CELLS(cell2),"="&BFG_ALPHABET())),CONCATENATE(ARRAYFORMULA(REPT(BFG_ALPHABET(),if(FREQ>0,FREQ,0))))))
+
+BFG_LETTER_XOR
+    =LAMBDA(cell1, cell2, LET(FREQA,ARRAYFORMULA(COUNTIF(SPLIT_INTO_CELLS(cell1),"="&BFG_ALPHABET())),FREQB,ARRAYFORMULA(COUNTIF(SPLIT_INTO_CELLS(cell2),"="&BFG_ALPHABET())),CONCATENATE(ARRAYFORMULA(REPT(BFG_ALPHABET(),if(FREQA+FREQB>0,if(FREQA*FREQB=0,1,0),0))))))
+
+BFG_LIFE
+    =LAMBDA(arr, MAKEARRAY(ROWS(arr),COLUMNS(arr),lambda(r,c,LET(ng,SUM(OFFSET(INDEX(arr,r,c),1,1),OFFSET(INDEX(arr,r,c),1,0),OFFSET(INDEX(arr,r,c),1,-1),OFFSET(INDEX(arr,r,c),0,-1),OFFSET(INDEX(arr,r,c),-1,-1),OFFSET(INDEX(arr,r,c),-1,0), OFFSET(INDEX(arr,r,c),-1,1),OFFSET(INDEX(arr,r,c),0,1)), SWITCH(TRUE,ng=3,1,ng*INDEX(arr,r,c)=2,1,0)))))
+
+BFG_LOOP_INDEX
+    =LAMBDA(string, index, IF(MOD(index,LEN(string)) = 0, RIGHT(string),MID(string,MOD(index,LEN(string)),1)))
+
+BFG_MAKE_CROSSWORD
+    =LAMBDA(grid, across_numbers, across_words, down_numbers, down_words, MAKEARRAY(ROWS(GRID),COLUMNS(GRID),LAMBDA(R,C,TEXTJOIN("/",TRUE,UNIQUE({BFG_CROSSWORD_LETTER(GRID,ACROSS_NUMBERS,ACROSS_WORDS,R,C,1,0,-1);BFG_CROSSWORD_LETTER(GRID,DOWN_NUMBERS,DOWN_WORDS,R,C,1,-1,0)})))))
+
+BFG_MORSE
+    =LAMBDA(str, LET(chars,{"A";"B";"C";"D";"E";"F";"G";"H";"I";"J";"K";"L";"M";"N";"O";"P";"Q";"R";"S";"T";"U";"V";"W";"X";"Y";"Z";"0";"1";"2";"3";"4";"5";"6";"7";"8";"9";".";",";"?";"'";"/";"(";")";":";"=";"+";"-";"""";"@";" ";"!";"&";";";"_";"$";"�"},morse,{".-";"-...";"-.-.";"-..";".";"..-.";"--.";"....";"..";".---";"-.-";".-..";"--";"-.";"---";".--.";"--.-";".-.";"...";"-";"..-";"...-";".--";"-..-";"-.--";"--..";"-----";".----";"..---";"...--";"....-";".....";"-....";"--...";"---..";"----.";".-.-.-";"--..--";"..--..";".----.";"-..-.";"-.--.";"-.--.-";"---...";"-...-";".-.-.";"-....-";".-..-.";".--.-.";"/";"-.-.--";".-...";"-.-.-.";"..--.-";"...-..-";"�"}, IF(REGEXMATCH(str,"^[ �\/.-]*$"),JOIN("",ARRAYFORMULA(IFERROR(VLOOKUP(SPLIT(str," "),{morse,chars},2,FALSE),"�"))),JOIN(" ",ARRAYFORMULA(IFERROR(VLOOKUP(SPLIT_INTO_CELLS(str),{chars,morse},2,FALSE),"�"))))))
+
+BFG_PERIODIC
+    =LAMBDA(string, IF(AND(BFG_IS_PERIODIC(LEFT(string)),BFG_IS_PERIODIC(LEFT(string,2))),{ARRAYFORMULA(CONCAT(LEFT(string)&" ", BFG_PERIODIC(RIGHT(string, LEN(string)-1)))),ARRAYFORMULA(CONCAT(LEFT(string)&LOWER(MID(string,2,1))&" ", BFG_PERIODIC(RIGHT(string,LEN(string)-2))))},IF(BFG_IS_PERIODIC(LEFT(string)),ARRAYFORMULA(CONCAT(LEFT(string)&" ", BFG_PERIODIC(RIGHT(string, LEN(string)-1)))),IF(BFG_IS_PERIODIC(LEFT(string,2)),ARRAYFORMULA(CONCAT(LEFT(string)&LOWER(MID(string,2,1))&" ", BFG_PERIODIC(RIGHT(string,LEN(string)-2)))),IF(LEN(string)=0,{""},""
+)))))
+
+BFG_PERMUTE
+    =LAMBDA(string, perm, CONCATENATE(ARRAYFORMULA(MID(string,SPLIT(perm," "),1))))
+
+BFG_PROGRESS
+    =LAMBDA(boxes, let(mark,ROUND(20*COUNTIF(boxes,"=TRUE")/COUNTA(boxes),0),REPT("▰",mark)&rept("▱",20-mark)&"🏁"))
+
+BFG_REPUNCT
+    =LAMBDA(text, pattern, IF(LEN(pattern)=0,"",IF(OR(REGEXMATCH(LEFT(pattern),"[A-Z]"),LEFT(text)=LEFT(PATTERN)),LEFT(text)&BFG_REPUNCT(MID(text,2,len(text)),MID(pattern,2,len(pattern))),LEFT(pattern)&BFG_REPUNCT(text,MID(pattern,2,len(pattern))))))
+
+BFG_RESPACE
+    =LAMBDA(range, gap_size, group_size, MAKEARRAY(ROWS(FILTER(range,ARRAY_CONSTRAIN(range,ROWS(range),1)<>""))*(1+gap_size/group_size),1,LAMBDA(R,C,IF(MOD(R-1,gap_size+group_size)<group_size,INDEX(FILTER(range,ARRAY_CONSTRAIN(range,ROWS(range),1)<>""), R-QUOTIENT(R-1,gap_size+group_size)*gap_size),""))))
+
+BFG_ROTATE
+    =LAMBDA(arr, MAKEARRAY(columns(arr),ROWS(arr),LAMBDA(r,c,INDEX(arr,ROWS(arr)+1-c,r))))
+
+BFG_SCRABBLE
+    =LAMBDA(str, SUM(BFG_SCRABBLE_ITER(str)))
+
+BFG_SCRABBLE_ITER
+    =LAMBDA(cell, IF(LEN(CELL)=0,
+"",
+IF(LEFT(CELL)="[",
+{2*BFG_SCRABBLE(MID(CELL,2,FIND("]",CELL,1)-2)),BFG_SCRABBLE_ITER(MID(CELL,FIND("]",CELL,1)+1,LEN(CELL)))},
+IF(LEFT(CELL)="{",
+{3*BFG_SCRABBLE(MID(CELL,2,FIND("}",CELL,1)-2)),BFG_SCRABBLE_ITER(MID(CELL,FIND("}",CELL,1)+1,LEN(CELL)))},
+IF(LEFT(CELL)="(",{0*BFG_SCRABBLE(MID(CELL,2,FIND(")",CELL,1)-2)),BFG_SCRABBLE_ITER(MID(CELL,FIND(")",CELL,1)+1,LEN(CELL)))},
+{BFG_SCRABBLE_TILE(LEFT(CELL,1)),BFG_SCRABBLE_ITER(MID(CELL,2,LEN(CELL)-1))}
+)))))
+
+BFG_SCRABBLE_TILE
+    =LAMBDA(str, IFERROR(VLOOKUP(str,{"A",1;"B",3;"C",3;"D",2;"E",1;"F",4;"G",2;"H",4;"I",1;"J",8;"K",5;"L",1;"M",3;"N",1;"O",1;"P",3;"Q",10;"R",1;"S",1;"T",1;"U",1;"V",4;"W",4;"X",8;"Y",4;"Z",10;"?",0;"",0},2,FALSE),0))
+
+BFG_SELF_PAD
+    =LAMBDA(string, target, IF(len(string)>target,LEFT(string,target),BFG_SELF_PAD(string&string,target)))
+
+BFG_SEMAPHORE
+    =LAMBDA(string,  CONCATENATE(ARRAYFORMULA(XLOOKUP(REGEXREPLACE(REGEXEXTRACT(string,REGEXREPLACE(string,"([NESWnesw]+ [NWSEnesw]+)","($1)"))," ",""),{"EN";"ENE";"ENW";"ES";"ESE";"ESW";"EW";"NE";"NEE";"NEN";"NENW";"NES";"NESE";"NESW";"NEW";"NNE";"NNW";"NS";"NSE";"NSW";"NW";"NWE";"NWN";"NWNE";"NWS";"NWSW";"NWW";"SE";"SEE";"SEN";"SENE";"SES";"SESW";"SEW";"SN";"SNE";"SNW";"SS";"SSE";"SSW";"SW";"SWE";"SWN";"SWNE";"SWNW";"SWS";"SWSE";"SWW";"WE";"WN";"WNE";"WNW";"WS";"WSE";"WSW"},{"J";"W";"Y";"F";"Z";"M";"R";"J";"W";"Num";"U";"E";"X";"L";"Q";"Num";"T";"D";"V";"K";"P";"Y";"T";"U";"C";"I";"O";"F";"Z";"V";"X";"G";"N";"S";"D";"E";"C";" ";"G";"A";"B";"M";"K";"L";"I";"A";"N";"H";"R";"P";"Q";"O";"B";"S";"H"}))))
+
+BFG_SPIRAL
+    =LAMBDA(row, col, IF(row=1,MAKEARRAY(1,col,LAMBDA(R,C,"*")),IF(row=2,MAKEARRAY(2,col,LAMBDA(r,c,if(or(r=1,c=col),"*",""))),{MAKEARRAY(2,col,LAMBDA(r,c,if(or(r=1,c=col),"*","")));BFG_ROTATE(BFG_SPIRAL(col,row-2))})))
+
+BFG_VIGENERE_DECRYPT
+    =LAMBDA(cipher, key, BFG_REPUNCT(LET(ncipher,regexreplace(upper(cipher),"[^A-Z]",""),nkey,BFG_SELF_PAD(regexreplace(upper(key),"[^A-Z]",""),len(ncipher)),concatenate(map(SPLIT_INTO_CELLS(ncipher),SPLIT_INTO_CELLS(nkey),lambda(c_letter,k_letter,char(65+mod(code(c_letter)-code(k_letter),26)))))),cipher))
+
+BFG_VIGENERE_ENCRYPT
+    =LAMBDA(message, key, BFG_REPUNCT(LET(ncipher,regexreplace(upper(message),"[^A-Z]",""),nkey,BFG_SELF_PAD(regexreplace(upper(key),"[^A-Z]",""),len(ncipher)),concatenate(map(SPLIT_INTO_CELLS(ncipher),SPLIT_INTO_CELLS(nkey),lambda(c_letter,k_letter,char(65+mod(code(c_letter)+code(k_letter),26)))))),message))
+
+BFG_WORD_VALUE
+    =LAMBDA(string, SUM(ARRAYFORMULA(CODE(SPLIT_INTO_CELLS(string))-64)))
+
+BFG_XOR
+    =LAMBDA(cell1, cell2, BFG_XOR_ITER(cell1,cell2,""))
+
+BFG_XOR_ITER
+    =LAMBDA(cell1, cell2, string, if(len(cell1)*len(cell2)>0,BFG_XOR_ITER(LEFT(cell1,len(cell1)-1),LEFT(cell2,len(cell2)-1),BITXOR(RIGHT(cell1),RIGHT(cell2))&string),cell1&cell2&string))
+
+BRACKET_SPLIT
+    =LAMBDA(cell, IF(LEN(CELL)=0,"",IF(LEFT(CELL,1)<>"[",{LEFT(CELL,1),BRACKET_SPLIT(MID(CELL,2,LEN(CELL)-1))},{MID(CELL,2,FIND("]",CELL,1)-2),BRACKET_SPLIT(MID(CELL,FIND("]",CELL,1)+1,LEN(CELL)))})))
+
+BRAILLE
+    =LAMBDA(cell, CONCATENATE(ARRAYFORMULA(IF(MID(upper(CELL),SEQUENCE(LEN(CELL)),1)=" ","/",IFERROR(CHAR(10240 + FIND(MID(upper(CELL),SEQUENCE(LEN(CELL)),1), "A B K L CIF MSP E H O R DJG NTQ     U V     X       Z    W  Y")),"")))))
+
+CAESAR
+    =LAMBDA(cell, shift, IF(CELL="","",IFS(REGEXMATCH(LEFT(CELL,1),"[A-Z]"),CHAR(65+MOD(CODE(LEFT(CELL,1))-65+SHIFT,26)),REGEXMATCH(LEFT(CELL,1),"[a-z]"),CHAR(97+MOD(CODE(LEFT(CELL,1))-97+SHIFT,26)),TRUE,LEFT(CELL,1))&CAESAR(MID(CELL,2,LEN(CELL)-1),SHIFT)))
+
+COMPONENT_COUNT
+    =LAMBDA(grid, letter, IF(COUNTIF(GRID,LETTER)=0,0,COMPONENT_COUNT_FROM_LIST(FILTER(SEQUENCE(ROWS(GRID)*COLUMNS(GRID))+COLUMNS(GRID),FLATTEN(GRID)=LETTER),COLUMNS(GRID),0)))
+
+COMPONENT_COUNT_FROM_LIST
+    =LAMBDA(targets, width, sofar, IF(COUNTA(TARGETS)=0,SOFAR,COMPONENT_COUNT_FROM_LIST(IFERROR(FILTER(TARGETS,COUNTIF(GROW_COMPONENT(TARGETS,MIN(TARGETS),WIDTH),TARGETS)=0)),WIDTH,SOFAR+1)))
+
+CONTAINS_LETTERS
+    =LAMBDA(cell, CONCATENATE(SORT(UNIQUE(TRANSPOSE(SPLIT_INTO_CELLS(ANSWERIZE(CELL)))))))
+
+COUNTRY_FLAG
+    =LAMBDA(country_code, image("https://raw.githubusercontent.com/hampusborgos/country-flags/main/png1000px/"&LOWER(country_code)&".png"))
+
+COUNTRY_MAP
+    =LAMBDA(country_code, image("https://raw.githubusercontent.com/djaiss/mapsicon/master/all/"&LOWER(country_code)&"/512.png"))
+
+COUNT_IN
+    =LAMBDA(cell, search_for, (LEN(cell)-LEN(SUBSTITUTE(cell,search_for,"")))/LEN(search_for))
+
+CROSSWORD_LETTER
+    =LAMBDA(grid, numbers, words, r, c, ind, dr, dc, IF(OR(R<1,C<1),"",IFERROR(INDEX(BRACKET_SPLIT(VLOOKUP(INDEX(GRID,R,C),{NUMBERS,WORDS},2,FALSE)),IND),CROSSWORD_LETTER(GRID,NUMBERS,WORDS,R+DR,C+DC,IND+1,DR,DC))))
+
+CROSSWORD_LIST
+    =LAMBDA(range, TRANSPOSE(SPLIT(REGEXREPLACE(REGEXREPLACE(UPPER(CONCATENATE("_",ARRAYFORMULA(IF(FLATTEN({RANGE,REPT("_",SEQUENCE(ROWS(RANGE)))})="","_",FLATTEN({RANGE,REPT("_",SEQUENCE(ROWS(RANGE)))}))),ARRAYFORMULA(IF(FLATTEN({TRANSPOSE(RANGE),REPT("_",SEQUENCE(COLUMNS(RANGE)))})="","_",FLATTEN({TRANSPOSE(RANGE),REPT("_",SEQUENCE(COLUMNS(RANGE)))}))))),"[^A-Z0-9]","_"),"_(._)*","_"),"_")))
+
+CYCLE_EXTRACT
+    =LAMBDA(range, from, to, IF(ISERROR(FILTER(FILTER(FROM,FROM<>""),COUNTIF(FILTER(TO,FROM<>""),FILTER(FROM,FROM<>""))=0)),PIECES(FILTER(RANGE,FROM<>""),FILTER(FROM,FROM<>""),FILTER(TO,FROM<>""),INDEX(FILTER(FROM,FROM<>""),1),ROWS(FILTER(FROM,FROM<>""))),PIECES(FILTER(RANGE,FROM<>""),FILTER(FROM,FROM<>""),FILTER(TO,FROM<>""),FILTER(FILTER(FROM,FROM<>""),COUNTIF(FILTER(TO,FROM<>""),FILTER(FROM,FROM<>""))=0),ROWS(FILTER(FROM,FROM<>"")))))
+
+CYCLE_STRING
+    =LAMBDA(cell, number, MID(CELL&CELL,MOD(NUMBER,LEN(CELL))+1,LEN(CELL)))
+
+CYCLIC_ORDER
+    =LAMBDA(range, from, to, IF(ISERROR(FILTER(FILTER(FROM,FROM<>""),COUNTIF(FILTER(TO,FROM<>""),FILTER(FROM,FROM<>""))=0)),PIECES(FILTER(RANGE,FROM<>""),FILTER(FROM,FROM<>""),FILTER(TO,FROM<>""),INDEX(FILTER(FROM,FROM<>""),1),ROWS(FILTER(FROM,FROM<>""))),PIECES(FILTER(RANGE,FROM<>""),FILTER(FROM,FROM<>""),FILTER(TO,FROM<>""),FILTER(FILTER(FROM,FROM<>""),COUNTIF(FILTER(TO,FROM<>""),FILTER(FROM,FROM<>""))=0),ROWS(FILTER(FROM,FROM<>"")))))
+
+DIAGONAL_LETTERS
+    =LAMBDA(cell_range, TEXTJOIN("",TRUE,ARRAYFORMULA(INDEX_INTO(CELL_RANGE,SEQUENCE(ROWs(CELL_RANGE))))))
+
+EIGENLETTER
+    =LAMBDA(cell, cell2, IF(MIN(LEN(CELL),LEN(CELL2))=0,"",CONCATENATE(ARRAYFORMULA(IF(MID(CELL,SEQUENCE(MIN(LEN(CELL),LEN(CELL2))),1)=MID(CELL2,SEQUENCE(MIN(LEN(CELL),LEN(CELL2))),1),MID(CELL,SEQUENCE(MIN(LEN(CELL),LEN(CELL2))),1),"")))))
+
+ENUMERATE
+    =LAMBDA(cell, IF(CELL="","",IF(REGEXMATCH(LEFT(UPPER(CELL),1),"[^A-Z0-9_]"),LEFT(UPPER(CELL),1)&ENUMERATE(MID(CELL,2,LEN(CELL)-1)),LEN(REGEXREPLACE(UPPER(CELL),"[^A-Z0-9_].*",""))&ENUMERATE(MID(CELL,LEN(REGEXREPLACE(UPPER(CELL),"[^A-Z0-9_].*",""))+1,LEN(CELL))))))
+
+EXTRACT_FROM_GRID
+    =LAMBDA(grid1, grid2, SORT(FILTER({FLATTEN(grid1),FLATTEN(grid2)},FLATTEN(grid2)<>""),2,TRUE))
+
+FACTORIZE
+    =LAMBDA(cell, IFS(CELL<=0,CELL,CELL=1,"",True,INDEX(FILTER(SEQUENCE(CELL),MOD(CELL,SEQUENCE(CELL))=0),2)&" "&FACTORIZE(CELL/INDEX(FILTER(SEQUENCE(CELL),MOD(CELL,SEQUENCE(CELL))=0),2))))
+
+FIRST_LETTERS
+    =LAMBDA(cell_range, textjoin("",true,ARRAYFORMULA(LEFT(ANSWERIZE(cell_range),1))))
+
+GROW_COMPONENT
+    =LAMBDA(targets, reached, width, IF(COUNTA(SORT(UNIQUE({REACHED;IFERROR(FILTER({REACHED+WIDTH;REACHED-WIDTH},COUNTIF(TARGETS,{REACHED+WIDTH;REACHED-WIDTH})));IFERROR(FILTER(REACHED+1,COUNTIF(TARGETS,REACHED+1),MOD(REACHED+1,WIDTH)<>1));IFERROR(FILTER(REACHED-1,COUNTIF(TARGETS,REACHED-1),MOD(REACHED-1,WIDTH)<>0))})))>COUNTA(REACHED),GROW_COMPONENT(TARGETS,SORT(UNIQUE({REACHED;IFERROR(FILTER({REACHED+WIDTH;REACHED-WIDTH},COUNTIF(TARGETS,{REACHED+WIDTH;REACHED-WIDTH})));IFERROR(FILTER(REACHED+1,COUNTIF(TARGETS,REACHED+1),MOD(REACHED+1,WIDTH)<>1));IFERROR(FILTER(REACHED-1,COUNTIF(TARGETS,REACHED-1),MOD(REACHED-1,WIDTH)<>0))})),WIDTH),REACHED))
+
+INDEX_INTO
+    =LAMBDA(cell, number, if(len(CELL)<NUMBER,"_",mid(ANSWERIZE(CELL),NUMBER,1)))
+
+INDEX_INTO_SENTENCE
+    =LAMBDA(cell, number, IFERROR(index(split(cell," "),number),""))
+
+INDEX_INTO_WORD
+    =LAMBDA(cell, number, IFERROR(index(split(cell," "),number),""))
+
+LAST_LETTERS
+    =LAMBDA(cell_range, textjoin("",true,ARRAYFORMULA(right(ANSWERIZE(cell_range),1))))
+
+MAKE_CROSSWORD
+    =LAMBDA(grid, across_numbers, across_words, down_numbers, down_words, MAKEARRAY(ROWS(GRID),COLUMNS(GRID),LAMBDA(R,C,TEXTJOIN("/",TRUE,UNIQUE({CROSSWORD_LETTER(GRID,ACROSS_NUMBERS,ACROSS_WORDS,R,C,1,0,-1);CROSSWORD_LETTER(GRID,DOWN_NUMBERS,DOWN_WORDS,R,C,1,-1,0)})))))
+
+MIDDLE_LETTERS
+    =LAMBDA(cell_range, TEXTJOIN(" ",TRUE,ARRAYFORMULA(IFS(LEN(ANSWERIZE(CELL_RANGE))=0,"",MOD(LEN(ANSWERIZE(CELL_RANGE)),2)=1,MID(ANSWERIZE(CELL_RANGE),(len(ANSWERIZE(CELL_RANGE))+1)/2,1),True,MID(ANSWERIZE(CELL_RANGE),len(ANSWERIZE(CELL_RANGE))/2,2)))))
+
+MISSING_LETTERS
+    =LAMBDA(cell, regexreplace("ABCDEFGHIJKLMNOPQRSTUVWXYZ","["&upper(cell)&"]",""))
+
+MORSE_FROM
+    =LAMBDA(cell, CONCATENATE(ARRAYFORMULA(IFERROR(VLOOKUP(SPLIT(CELL," "),{".-","A";"-...","B";"-.-.","C";"-..","D";".","E";"..-.","F";"--.","G";"....","H";"..","I";".---","J";"-.-","K";".-..","L";"--","M";"-.","N";"---","O";".--.","P";"--.-","Q";".-.","R";"...","S";"-","T";"..-","U";"...-","V";".--","W";"-..-","X";"-.--","Y";"--..","Z";"/"," ";".----","1";"..---","2";"...--","3";"....-","4";".....","5";"-....","6";"--...","7";"---..","8";"----.","9";"-----","0";".-.-.-",".";"--..--",",";"..--..","?";".----.","'";"-.-.--","!";"-..-.","/";"-.--.","(";"-.--.-",")";".-...","&";"---...",":";"-.-.-.",";";"-...-","=";".-.-.-","+";"-....-","-";"..--.-","_";".-..-.","""";"...-..-","$";".--.-.","@"},2,FALSE)))))
+
+MORSE_TO
+    =LAMBDA(cell, JOIN(" ",ARRAYFORMULA(IFERROR(VLOOKUP(SUBSTITUTE(MID(UPPER(CELL),SEQUENCE(LEN(UPPER(CELL))),1),"?","~?"),{"A",".-";"B","-...";"C","-.-.";"D","-..";"E",".";"F","..-.";"G","--.";"H","....";"I","..";"J",".---";"K","-.-";"L",".-..";"M","--";"N","-.";"O","---";"P",".--.";"Q","--.-";"R",".-.";"S","...";"T","-";"U","..-";"V","...-";"W",".--";"X","-..-";"Y","-.--";"Z","--..";" ","/";"1",".----";"2","..---";"3","...--";"4","....-";"5",".....";"6","-....";"7","--...";"8","---..";"9","----.";"0","-----";".",".-.-.-";",","--..--";"?","..--..";"'",".----.";"!","-.-.--";"/","-..-.";"(","-.--.";")","-.--.-";"&",".-...";":","---...";";","-.-.-.";"=","-...-";"+",".-.-.-";"-","-....-";"_","..--.-";"""",".-..-.";"$","...-..-";"@",".--.-."},2,FALSE)))))
+
+NGRAMS
+    =LAMBDA(cell, number, JOIN(" ",ARRAYFORMULA(MID(ANSWERIZE(CELL),1+NUMBER*(sequence(CEILING(Len(ANSWERIZE(CELL))/NUMBER))-1),NUMBER))))
+
+NGRAMS_ALL
+    =LAMBDA(cell, number, JOIN(" ",TRANSPOSE(ARRAYFORMULA(MID(ANSWERIZE(CELL),SEQUENCE(len(ANSWERIZE(CELL))-NUMBER+1),NUMBER)))))
+
+NUMBERED_GRID
+    =LAMBDA(grid1, grid2, SORT(FILTER({FLATTEN(grid2),FLATTEN(grid1)},ISNUMBER(FLATTEN(grid2)))))
+
+NUTRIMATIC_LINK
+    =LAMBDA(cell, HYPERLINK("https://nutrimatic.org/?q="&CELL&"&comp=2000000","Nutri"))
+
+PERIODIC
+    =LAMBDA(cell, TEXTJOIN(" ",TRUE,ARRAYFORMULA(IFNA(VLOOKUP(split(CELL," "),{1, "H"; 2, "He"; 3, "Li"; 4, "Be"; 5, "B"; 6, "C"; 7, "N"; 8, "O"; 9, "F"; 10, "Ne"; 11, "Na"; 12, "Mg"; 13, "Al"; 14, "Si"; 15, "P"; 16, "S"; 17, "Cl"; 18, "Ar"; 19, "K"; 20, "Ca"; 21, "Sc"; 22, "Ti"; 23, "V"; 24, "Cr"; 25, "Mn"; 26, "Fe"; 27, "Co"; 28, "Ni"; 29, "Cu"; 30, "Zn"; 31, "Ga"; 32, "Ge"; 33, "As"; 34, "Se"; 35, "Br"; 36, "Kr"; 37, "Rb"; 38, "Sr"; 39, "Y"; 40, "Zr"; 41, "Nb"; 42, "Mo"; 43, "Tc"; 44, "Ru"; 45, "Rh"; 46, "Pd"; 47, "Ag"; 48, "Cd"; 49, "In"; 50, "Sn"; 51, "Sb"; 52, "Te"; 53, "I"; 54, "Xe"; 55, "Cs"; 56, "Ba"; 57, "La"; 58, "Ce"; 59, "Pr"; 60, "Nd"; 61, "Pm"; 62, "Sm"; 63, "Eu"; 64, "Gd"; 65, "Tb"; 66, "Dy"; 67, "Ho"; 68, "Er"; 69, "Tm"; 70, "Yb"; 71, "Lu"; 72, "Hf"; 73, "Ta"; 74, "W"; 75, "Re"; 76, "Os"; 77, "Ir"; 78, "Pt"; 79, "Au"; 80, "Hg"; 81, "Tl"; 82, "Pb"; 83, "Bi"; 84, "Po"; 85, "At"; 86, "Rn"; 87, "Fr"; 88, "Ra"; 89, "Ac"; 90, "Th"; 91, "Pa"; 92, "U"; 93, "Np"; 94, "Pu"; 95, "Am"; 96, "Cm"; 97, "Bk"; 98, "Cf"; 99, "Es"; 100, "Fm"; 101, "Md"; 102, "No"; 103, "Lr"; 104, "Rf"; 105, "Db"; 106, "Sg"; 107, "Bh"; 108, "Hs"; 109, "Mt"; 110, "Ds"; 111, "Rg"; 112, "Cn"; 113, "Nh"; 114, "Fl"; 115, "Mc"; 116, "Lv"; 117, "Ts"; 118, "Og"},2,FALSE),"?"))))
+
+PERIODIC_FROM
+    =LAMBDA(cell, TEXTJOIN(" ",TRUE,ARRAYFORMULA(IFERROR(VLOOKUP(split(CELL," "),{ "H", 1; "He", 2; "Li", 3; "Be", 4; "B", 5; "C", 6; "N", 7; "O", 8; "F", 9; "Ne", 10; "Na", 11; "Mg", 12; "Al", 13; "Si", 14; "P", 15; "S", 16; "Cl", 17; "Ar", 18; "K", 19; "Ca", 20; "Sc", 21; "Ti", 22; "V", 23; "Cr", 24; "Mn", 25; "Fe", 26; "Co", 27; "Ni", 28; "Cu", 29; "Zn", 30; "Ga", 31; "Ge", 32; "As", 33; "Se", 34; "Br", 35; "Kr", 36; "Rb", 37; "Sr", 38; "Y", 39; "Zr", 40; "Nb", 41; "Mo", 42; "Tc", 43; "Ru", 44; "Rh", 45; "Pd", 46; "Ag", 47; "Cd", 48; "In", 49; "Sn", 50; "Sb", 51; "Te", 52; "I", 53; "Xe", 54; "Cs", 55; "Ba", 56; "La", 57; "Ce", 58; "Pr", 59; "Nd", 60; "Pm", 61; "Sm", 62; "Eu", 63; "Gd", 64; "Tb", 65; "Dy", 66; "Ho", 67; "Er", 68; "Tm", 69; "Yb", 70; "Lu", 71; "Hf", 72; "Ta", 73; "W", 74; "Re", 75; "Os", 76; "Ir", 77; "Pt", 78; "Au", 79; "Hg", 80; "Tl", 81; "Pb", 82; "Bi", 83; "Po", 84; "At", 85; "Rn", 86; "Fr", 87; "Ra", 88; "Ac", 89; "Th", 90; "Pa", 91; "U", 92; "Np", 93; "Pu", 94; "Am", 95; "Cm", 96; "Bk", 97; "Cf", 98; "Es", 99; "Fm", 100; "Md", 101; "No", 102; "Lr", 103; "Rf", 104; "Db", 105; "Sg", 106; "Bh", 107; "Hs", 108; "Mt", 109; "Ds", 110; "Rg", 111; "Cn", 112; "Nh", 113; "Fl", 114; "Mc", 115; "Lv", 116; "Ts", 117; "Og", 118 },2,FALSE),"?"))))
+
+PERIODIC_TO
+    =LAMBDA(cell, TEXTJOIN(" ",TRUE,ARRAYFORMULA(IFNA(VLOOKUP(split(CELL," "),{1, "H"; 2, "He"; 3, "Li"; 4, "Be"; 5, "B"; 6, "C"; 7, "N"; 8, "O"; 9, "F"; 10, "Ne"; 11, "Na"; 12, "Mg"; 13, "Al"; 14, "Si"; 15, "P"; 16, "S"; 17, "Cl"; 18, "Ar"; 19, "K"; 20, "Ca"; 21, "Sc"; 22, "Ti"; 23, "V"; 24, "Cr"; 25, "Mn"; 26, "Fe"; 27, "Co"; 28, "Ni"; 29, "Cu"; 30, "Zn"; 31, "Ga"; 32, "Ge"; 33, "As"; 34, "Se"; 35, "Br"; 36, "Kr"; 37, "Rb"; 38, "Sr"; 39, "Y"; 40, "Zr"; 41, "Nb"; 42, "Mo"; 43, "Tc"; 44, "Ru"; 45, "Rh"; 46, "Pd"; 47, "Ag"; 48, "Cd"; 49, "In"; 50, "Sn"; 51, "Sb"; 52, "Te"; 53, "I"; 54, "Xe"; 55, "Cs"; 56, "Ba"; 57, "La"; 58, "Ce"; 59, "Pr"; 60, "Nd"; 61, "Pm"; 62, "Sm"; 63, "Eu"; 64, "Gd"; 65, "Tb"; 66, "Dy"; 67, "Ho"; 68, "Er"; 69, "Tm"; 70, "Yb"; 71, "Lu"; 72, "Hf"; 73, "Ta"; 74, "W"; 75, "Re"; 76, "Os"; 77, "Ir"; 78, "Pt"; 79, "Au"; 80, "Hg"; 81, "Tl"; 82, "Pb"; 83, "Bi"; 84, "Po"; 85, "At"; 86, "Rn"; 87, "Fr"; 88, "Ra"; 89, "Ac"; 90, "Th"; 91, "Pa"; 92, "U"; 93, "Np"; 94, "Pu"; 95, "Am"; 96, "Cm"; 97, "Bk"; 98, "Cf"; 99, "Es"; 100, "Fm"; 101, "Md"; 102, "No"; 103, "Lr"; 104, "Rf"; 105, "Db"; 106, "Sg"; 107, "Bh"; 108, "Hs"; 109, "Mt"; 110, "Ds"; 111, "Rg"; 112, "Cn"; 113, "Nh"; 114, "Fl"; 115, "Mc"; 116, "Lv"; 117, "Ts"; 118, "Og"},2,FALSE),""))))
+
+PIECES
+    =LAMBDA(range, from, to, start, iters, IF(ITERS=0,MAP(SEQUENCE(1,COLUMNS(RANGE)),LAMBDA(x,"")),IF(ISERROR(INDEX(STARTS,1)),MAP(SEQUENCE(1,COLUMNS(RANGE)),LAMBDA(x,"")),IF(ISERROR(FILTER(RANGE,FROM=INDEX(STARTS,1))),{MAP(SEQUENCE(1,COLUMNS(RANGE)),LAMBDA(x,""));IFERROR(PIECES(RANGE,FROM,TO,FILTER(STARTS,STARTS<>INDEX(STARTS,1)),ITERS))},{FILTER(RANGE,FROM=INDEX(STARTS,1));IFERROR(PIECES(RANGE,FROM,TO,{VLOOKUP(INDEX(STARTS,1),{FROM,TO},2,FALSE);FILTER(STARTS,STARTS<>INDEX(STARTS,1))},ITERS-1))}))))
+
+REVERSE
+    =LAMBDA(cell, CONCATENATE(ARRAYFORMULA(MID(CELL,LEN(CELL)+1-SEQUENCE(LEN(CELL)),1))))
+
+ROTATE
+    =LAMBDA(cell, number, MID(CELL&CELL,MOD(NUMBER,LEN(CELL))+1,LEN(CELL)))
+
+SCRABBLE
+    =LAMBDA(cell, SUM(ARRAYFORMULA(IFNA(VLOOKUP(MID(UPPER(CELL),SEQUENCE(LEN(CELL)),1),{"A", 1; "B", 3; "C", 3; "D", 2; "E", 1; "F", 4; "G", 2; "H", 4; "I", 1; "J", 8; "K", 5; "L", 1; "M", 3; "N", 1; "O", 1; "P", 3; "Q", 10; "R", 1; "S", 1; "T", 1; "U", 1; "V", 4; "W", 4; "X", 8; "Y", 4; "Z", 10},2,FALSE),0))))
+
+SHARPEN
+    =LAMBDA(range, columns, MAKEARRAY(CEILING(ROWS(FLATTEN(RANGE))/COLUMNS),COLUMNS,LAMBDA(R,C,IFERROR(INDEX(FLATTEN(RANGE),(R-1)*COLUMNS+C),""))))
+
+SORT_BY_LENGTH
+    =LAMBDA(range, SORT(RANGE,LEN(REGEXREPLACE(UPPER(RANGE),"[^A-Z0-9]","")),TRUE,1,TRUE))
+
+SORT_BY_LENGTHS
+    =LAMBDA(range, sort(ANSWERIZE(RANGE),len(ANSWERIZE(RANGE)),true,1,true))
+
+SPLIT_INTO_CELLS
+    =LAMBDA(cell, if(len(CELL)=0,"",TRANSPOSE(ARRAYFORMULA(MID(cell,SEQUENCE(LEN(cell)),1)))))
+
+SUBTRACT
+    =LAMBDA(cell, cell2, if(CELL2="",CELL,SUBTRACT(ifs(CELL2="",CELL,iferror(find(left(CELL2,1),CELL),-1)=-1,CELL,true,LEFT(CELL,find(left(CELL2,1),CELL)-1)&RIGHT(CELL,LEN(CELL)-find(left(CELL2,1),CELL))),MID(CELL2,2,LEN(CELL2)-1))))
+
+SUBTRACT_RANGE
+    =LAMBDA(range, range2, filter(RANGE,ARRAYFORMULA(COUNTIF(RANGE2,RANGE)=0),RANGE<>""))
+
+TURN
+    =LAMBDA(cell_range, ARRAYFORMULA(SORT(TRANSPOSE(CELL_RANGE),TRANSPOSE(COLUMN(CELL_RANGE)),FALSE)))
+
+WOF
+    =LAMBDA(range, CONCATENATE(ARRAYFORMULA(IF(RANGE="","_",IF(LEN(RANGE)=1,LOWER(RANGE),"["&LOWER(RANGE)&"]")))))

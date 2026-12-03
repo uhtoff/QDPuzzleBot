@@ -322,7 +322,6 @@ def _extra_cog(sheet_id=555):
     cog = _cog()
     cog.get_puzzle_sheet_index = AsyncMock(return_value=4)
     cog.create_blank_tab = AsyncMock(return_value=sheet_id)
-    cog.add_new_sheet = AsyncMock(return_value=sheet_id)
     cog.update_puzzle_info = AsyncMock()
     cog.get_unique_tab_name = AsyncMock(side_effect=lambda n, s=None: n)
     return cog
@@ -336,7 +335,6 @@ def test_compact_extra_sheet_is_a_blank_tab_with_title_and_status():
     sid = asyncio.run(cog.create_additional_spreadsheet(puzzle, "Grid"))
     assert sid == 555
     cog.create_blank_tab.assert_awaited_once_with("SS", "Grid (Alpha)", 5)
-    cog.add_new_sheet.assert_not_awaited()
     cog.update_puzzle_info.assert_not_awaited()
     assert len(calls) == 1
     reqs = _reqs(calls)
@@ -358,15 +356,66 @@ def test_compact_extra_sheet_is_a_blank_tab_with_title_and_status():
     assert borders == [_rng(0, 2, 0, 1, sid=555)]
 
 
-def test_full_extra_sheet_still_duplicates_the_template():
+def _values_by_cell(reqs, sid):
+    """{(row, col): userEnteredValue} for single-cell updateCells on `sid`."""
+    out = {}
+    for r in reqs:
+        uc = r.get("updateCells")
+        if not uc or uc["range"]["sheetId"] != sid:
+            continue
+        values = uc["rows"][0]["values"]
+        cell = values[0] if isinstance(values, list) else values
+        out[(uc["range"]["startRowIndex"], uc["range"]["startColumnIndex"])] = \
+            cell["userEnteredValue"]
+    return out
+
+
+def test_full_extra_sheet_is_a_blank_tab_with_the_labelled_header():
+    """No template tab: a full extra is a blank tab whose labelled header is
+    written in code, in one batch, titled the extra -- without the Feeds label,
+    since nothing ever writes an extra's Feeds line."""
+    from bot.cogs import sheet_layout
+    from bot.utils import config
     cog = _extra_cog()
     calls = _capture_batch(cog)
     puzzle = make_puzzle(name="Alpha")
-    asyncio.run(cog.create_additional_spreadsheet(puzzle, "Grid"))
-    cog.add_new_sheet.assert_awaited_once()
-    cog.update_puzzle_info.assert_awaited_once()
-    cog.create_blank_tab.assert_not_awaited()
-    assert calls == []
+    puzzle.header_layout = "full"
+    puzzle.url = "https://h/alpha"
+    puzzle.google_page_id = 100
+    sid = asyncio.run(cog.create_additional_spreadsheet(puzzle, "Grid"))
+    assert sid == 555
+    cog.create_blank_tab.assert_awaited_once_with("SS", "Grid (Alpha)", 5)
+    cog.update_puzzle_info.assert_not_awaited()
+    assert len(calls) == 1
+    reqs = _reqs(calls)
+    assert not any("duplicateSheet" in r for r in reqs)
+    cells = _values_by_cell(reqs, 555)
+    for c in sheet_layout.PUZZLE_TAB_CELLS:
+        at = (cog.get_row(c["a1"]), cog.get_column(c["a1"]))
+        if c["a1"] == sheet_layout.FEEDS_LABEL_A1:
+            assert at not in cells
+        else:
+            assert cells[at] == {"stringValue": c["value"]}
+    title = (cog.get_row(config.puzzle_cell_name), cog.get_column(config.puzzle_cell_name))
+    assert cells[title] == {"formulaValue": '=HYPERLINK("https://h/alpha","Grid")'}
+    merges = [r["mergeCells"]["range"] for r in reqs if "mergeCells" in r]
+    assert len(merges) == len(sheet_layout.PUZZLE_TAB_MERGES)
+    assert all(m["sheetId"] == 555 for m in merges)
+
+
+def test_full_extra_without_a_name_is_titled_the_puzzle():
+    cog = _extra_cog()
+    calls = _capture_batch(cog)
+    puzzle = make_puzzle(name="Alpha")
+    puzzle.header_layout = "full"
+    puzzle.url = "https://h/alpha"
+    puzzle.google_page_id = 100
+    asyncio.run(cog.create_additional_spreadsheet(puzzle))
+    cog.create_blank_tab.assert_awaited_once_with("SS", "Extra Sheet for Alpha", 5)
+    from bot.utils import config
+    title = (cog.get_row(config.puzzle_cell_name), cog.get_column(config.puzzle_cell_name))
+    assert _values_by_cell(_reqs(calls), 555)[title] == \
+        {"formulaValue": '=HYPERLINK("https://h/alpha","Alpha")'}
 
 
 # ---- Task 5: solve / unsolve / change answer / rename ----------------------

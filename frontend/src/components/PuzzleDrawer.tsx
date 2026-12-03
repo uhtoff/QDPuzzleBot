@@ -51,6 +51,7 @@ import { PuzzleVoiceControl } from "./PuzzleVoiceControl";
 import { puzzleVoiceCount, voiceCreateNotices, type LiveVoice } from "../lib/voice";
 import { TypedConfirmModal } from "./TypedConfirmModal";
 import { formatPriority, formatStatus, notifyError, showSheetWarning } from "../util";
+import { trackInToast } from "../lib/progressToast";
 
 interface Props {
   puzzle: Puzzle | null;
@@ -151,16 +152,16 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
 
   function runDeletePuzzle() {
     if (!puzzle) return;
-    const name = puzzle.name;
-    deletePuzzleMut.mutate(puzzle.id, {
-      onSuccess: (data) => {
-        showSheetWarning(data);
-        notifications.show({ message: `"${name}" permanently deleted.`, color: "green" });
-        setDeleteOpen(false);
-        onClose();
-      },
-      onError: notifyError,
-    });
+    const { id, name } = puzzle;
+    // Close the dialog and the drawer on confirm; a toast follows the delete.
+    setDeleteOpen(false);
+    onClose();
+    void trackInToast({
+      pending: `Deleting "${name}"…`,
+      run: () => deletePuzzleMut.mutateAsync(id),
+      done: () => ({ message: `"${name}" permanently deleted.` }),
+      failed: (reason) => `Couldn't delete "${name}": ${reason}`,
+    }).then(showSheetWarning);
   }
 
   // Enter or the tick button saves; Escape or the cross abandons. An unchanged
@@ -503,7 +504,16 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
             confirmColor="red"
           />
 
-          <SolveModal puzzle={solveOpen ? puzzle : null} uid={uid} onClose={() => setSolveOpen(false)} />
+          <SolveModal
+            puzzle={solveOpen ? puzzle : null}
+            uid={uid}
+            onClose={() => setSolveOpen(false)}
+            onReopen={(id) => {
+              if (id !== puzzle.id) return false; // the drawer has moved to another puzzle
+              setSolveOpen(true);
+              return true;
+            }}
+          />
 
           <TypedConfirmModal
             opened={deleteOpen}
@@ -512,7 +522,6 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
             title={`Delete "${puzzle.name}"`}
             confirmPhrase={puzzle.name}
             confirmLabel="Delete puzzle"
-            loading={deletePuzzleMut.isPending}
           >
             <Text size="sm" c="red">
               ⚠️ This permanently deletes the puzzle&rsquo;s Discord channel and Google sheet tab.

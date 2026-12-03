@@ -157,7 +157,7 @@ class TestAddHuntSheet:
         sdb.commit.assert_called_once_with(sheet)
 
     async def test_dedupes_the_tab_name(self):
-        """create_blank_tab does not dedupe (add_new_sheet does), and Sheets
+        """create_blank_tab does not dedupe tab names, and Sheets
         rejects a duplicate tab title, so a second 'scratch' would blow up."""
         from tests.conftest import make_hunt
         gsheet = self._gsheet()

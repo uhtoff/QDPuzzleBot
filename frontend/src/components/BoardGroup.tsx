@@ -40,6 +40,7 @@ import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { StatusCell } from "./PuzzleEditCells";
 import { PuzzleRowActions } from "./PuzzleRowActions";
 import { formatStatus, notifyError, relativeTime, sortPuzzles, statusColor } from "../util";
+import { trackInToast } from "../lib/progressToast";
 import { extensionSupports, openRound } from "../lib/extension";
 import { groupTarget } from "../lib/groupTarget";
 import { greyedAnswerIds, isRealGroup } from "../lib/placements";
@@ -305,25 +306,23 @@ export const BoardGroup = memo(function BoardGroup({
     });
   }
 
+  // Closes on confirm; a toast follows the delete (lib/progressToast).
   function runDeleteRound() {
-    deleteRoundMut.mutate(
-      { group, keepPuzzles: !deleteAllPuzzles },
-      {
-        onSuccess: (data) => {
-          if (data.failed_channels && data.failed_channels.length > 0) {
-            notifications.show({
+    const keepPuzzles = !deleteAllPuzzles; // read now: closing the dialog resets the choice
+    setDeleteRoundOpen(false);
+    void trackInToast({
+      pending: `Deleting group "${group.name}"…`,
+      run: () => deleteRoundMut.mutateAsync({ group, keepPuzzles }),
+      done: (data) =>
+        data.failed_channels && data.failed_channels.length > 0
+          ? {
               message: `Group "${group.name}" deleted. Could not delete/relocate channels for: ${data.failed_channels.join(", ")}.`,
               color: "yellow",
               autoClose: 10000,
-            });
-          } else {
-            notifications.show({ message: `Group "${group.name}" permanently deleted.`, color: "green" });
-          }
-          setDeleteRoundOpen(false);
-        },
-        onError: notifyError,
-      },
-    );
+            }
+          : { message: `Group "${group.name}" permanently deleted.` },
+      failed: (reason) => `Couldn't delete group "${group.name}": ${reason}`,
+    });
   }
 
   function copyAnswers() {
@@ -522,7 +521,6 @@ export const BoardGroup = memo(function BoardGroup({
           onClose={() => setDeleteRoundOpen(false)}
           onConfirm={runDeleteRound}
           group={group}
-          loading={deleteRoundMut.isPending}
           deleteAllPuzzles={deleteAllPuzzles}
           onDeleteAllPuzzlesChange={setDeleteAllPuzzles}
         />

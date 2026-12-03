@@ -150,6 +150,11 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
         puzzle={minis.find((m) => m.id === solveMini) ?? null}
         uid={uid}
         onClose={() => setSolveMini(null)}
+        onReopen={(id) => {
+          if (!minis.some((m) => m.id === id)) return false;
+          setSolveMini(id);
+          return true;
+        }}
         mini
       />
       <ConfirmModal

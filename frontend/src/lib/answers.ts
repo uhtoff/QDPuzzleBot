@@ -38,6 +38,25 @@ export function wouldReopenOnRemove(p: Pick<Puzzle, "solved" | "answers" | "expe
   return p.solved && have > 0 && have - 1 < p.expected_answers;
 }
 
+/** The mark a no-text solve records. Mirrors bot/core/constants.py `COMPLETE_MARK`. */
+export const COMPLETE_MARK = "✅";
+
+/**
+ * {have, expected} when a full solve with `text` would fall short of a declared
+ * count (confirmed and above one), `have` counting this answer; else null.
+ * Mirrors bot/core/answers.py `solve_shortfall`, so the solve window can ask
+ * before sending. The server still refuses when this board was stale.
+ */
+export function solveShortfall(
+  p: Pick<Puzzle, "answers" | "expected_answers" | "expected_answers_confirmed">,
+  text: string,
+): { have: number; expected: number } | null {
+  const typed = text.trim();
+  if (!p.expected_answers_confirmed || p.expected_answers <= 1 || typed === COMPLETE_MARK) return null;
+  const have = p.answers.length + (typed ? 1 : 0);
+  return have < p.expected_answers ? { have, expected: p.expected_answers } : null;
+}
+
 /** English ordinal: 1st 2nd 3rd 4th … 11th 12th 13th … 21st. Mirrors bot/core/answers.py `ordinal`. */
 export function ordinal(n: number): string {
   const tens = n % 100;

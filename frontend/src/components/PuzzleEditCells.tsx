@@ -1,4 +1,4 @@
-import { memo, useState, useEffect } from "react";
+import { memo, useState, useEffect, useRef } from "react";
 import {
   ActionIcon,
   Badge,
@@ -22,7 +22,8 @@ import { notifications } from "@mantine/notifications";
 import { IconChevronDown, IconChevronUp, IconPencil, IconX } from "@tabler/icons-react";
 import type { Puzzle } from "../types";
 import { ApiError, useEditAnswer, useRemoveAnswer, useSetExpectedAnswers, useSolvePuzzle, useUnsolvePuzzle, type SolveMode } from "../api";
-import { SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, wouldReopenOnRemove } from "../lib/answers";
+import { COMPLETE_MARK, SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, solveShortfall, wouldReopenOnRemove } from "../lib/answers";
+import { sendSolve, type ShortPrompt, type SolveDraft } from "../lib/solveSend";
 import { notifyError, showSheetWarning, priorityColor, statusColor, formatStatus, formatPriority } from "../util";
 
 // Stored (lowercase) values -- these go to the API verbatim. The Title Case a
@@ -191,20 +192,29 @@ export const TypeCell = memo(function TypeCell({
  *
  * Shows each recorded answer as a chip (edit inline, or take it back), one
  * Answer box with **Solve** / **Partial** / **Add answer** (each with a
- * tooltip). Solving short of a declared count returns a 409; the modal then
- * offers the three-way choice (solve short / just add / cancel). Solved
- * puzzles keep **Mark unsolved**. Under Advanced: the "Expected answers"
- * editor (not for a mini) and, while unsolved, **Mark complete**.
+ * tooltip). Solving short of a declared count first offers the three-way
+ * choice (solve short / just add / cancel). Solved puzzles keep **Mark
+ * unsolved**. Under Advanced: the "Expected answers" editor (not for a mini)
+ * and, while unsolved, **Mark complete**.
+ *
+ * Recording an answer takes a few seconds (Discord, the sheet) and nothing
+ * needs to wait for it (user, 2026-12-02): the modal closes at once and a toast
+ * tracks the solve (lib/solveSend). A refusal reopens it through `onReopen`
+ * with the typed answer back in the box. Edits to the answers already listed
+ * stay in the modal, since the list is what you are looking at.
  */
 export function SolveModal({
   puzzle,
   uid,
   onClose,
+  onReopen,
   mini = false,
 }: {
   puzzle: SolveTarget | null;
   uid: string;
   onClose: () => void;
+  /** Open this modal on that puzzle again (a refused solve); false when it can't. */
+  onReopen: (puzzleId: number) => boolean;
   /** A mini puzzle has one answer: no Expected answers editor (the server refuses a count). */
   mini?: boolean;
 }) {
@@ -213,8 +223,9 @@ export function SolveModal({
   const setExpected = useSetExpectedAnswers(uid);
   const editAnswer = useEditAnswer(uid);
   const removeAnswer = useRemoveAnswer(uid);
-  const busy =
-    solve.isPending || unsolve.isPending || setExpected.isPending || editAnswer.isPending || removeAnswer.isPending;
+  // Not solve.isPending: a solve runs after the modal has closed, and must not
+  // block the modal when it opens on the next puzzle.
+  const busy = unsolve.isPending || setExpected.isPending || editAnswer.isPending || removeAnswer.isPending;
   const [answerText, setAnswerText] = useState("");
   // Chip being edited (answer id) and its draft text.
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -222,8 +233,8 @@ export function SolveModal({
   // Expected-count editor drafts.
   const [expectedDraft, setExpectedDraft] = useState<number | string>(1);
   const [guessDraft, setGuessDraft] = useState(true);
-  // Set when the server refused a solve that would fall short of the count.
-  const [short, setShort] = useState<{ have: number; expected: number; mode: SolveMode; text: string } | null>(null);
+  // Set when a solve would fall short of the declared count: choose first.
+  const [short, setShort] = useState<ShortPrompt | null>(null);
   // Set when taking back a chip would reopen the solved puzzle: confirm first.
   const [reopen, setReopen] = useState<{ answerId: number; answer: string; have: number; expected: number } | null>(
     null,
@@ -231,29 +242,43 @@ export function SolveModal({
   // Secondary actions live behind an "Advanced" collapse (mirrors NewHuntModal).
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
+  // A refused solve comes back after the modal closed, maybe after it unmounted
+  // or opened on another puzzle: these say whether, and how, it can reopen.
+  const mounted = useRef(false);
+  const openId = useRef<number | null>(null);
+  const reopenHost = useRef(onReopen);
+  const restore = useRef<SolveDraft | null>(null);
+  openId.current = puzzle?.id ?? null;
+  reopenHost.current = onReopen;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   function send(mode: SolveMode, text: string, allowShort = false) {
     if (!puzzle || busy) return;
-    solve.mutate(
-      { puzzleId: puzzle.id, solution: text, mode, allowShort: allowShort || undefined },
+    onClose();
+    void sendSolve(
+      { puzzleId: puzzle.id, name: puzzle.name, text, mode, allowShort },
       {
-        onSuccess: (data) => {
-          const msg = data.solved
-            ? `Marked \"${puzzle.name}\" solved`
-            : mode === "add"
-              ? `Added answer to \"${puzzle.name}\"`
-              : `Marked \"${puzzle.name}\" partially solved`;
-          notifications.show({ message: msg, color: data.solved ? "green" : "blue" });
-          showSheetWarning(data);
-          setAnswerText("");
-          setShort(null);
-          onClose();
-        },
-        onError: (e) => {
-          if (e instanceof ApiError && e.slug === "answers_short") {
-            setShort({ have: Number(e.detail.have), expected: Number(e.detail.expected), mode, text });
-            return;
-          }
-          notifyError(e);
+        // mutateAsync, not mutate: mutate's per-call callbacks only fire for the
+        // latest call when several overlap.
+        solve: solve.mutateAsync,
+        progress: (id, message) =>
+          notifications.show({ id, loading: true, message, autoClose: false, withCloseButton: false }),
+        done: (id, message, color) =>
+          notifications.update({ id, loading: false, color, message, autoClose: 4000, withCloseButton: true }),
+        hide: (id) => notifications.hide(id),
+        sheetWarning: showSheetWarning,
+        error: notifyError,
+        reopen: (draft) => {
+          if (!mounted.current || openId.current !== null) return false;
+          restore.current = draft;
+          if (reopenHost.current(draft.puzzleId)) return true;
+          restore.current = null;
+          return false;
         },
       },
     );
@@ -263,24 +288,20 @@ export function SolveModal({
     if (!puzzle || busy) return;
     const value = answerText.trim();
     if (!canSubmitAnswer(mode, value, puzzle.solved)) return;
+    // Ask before sending; the server's own refusal covers a stale board.
+    const shortfall = mode === "full" ? solveShortfall(puzzle, value) : null;
+    if (shortfall) {
+      setShort({ ...shortfall, mode, text: value });
+      return;
+    }
     send(mode, value);
   }
 
   // Solve a puzzle that has no text answer (interactions, etc.): record a tick as
   // the solution. Mirrors the bot's !mark_as_complete (full solve with "✅").
   function markComplete() {
-    if (!puzzle || puzzle.solved || busy) return;
-    solve.mutate(
-      { puzzleId: puzzle.id, solution: "✅", mode: "full" },
-      {
-        onSuccess: (data) => {
-          notifications.show({ message: `Marked \"${puzzle.name}\" solved`, color: "green" });
-          showSheetWarning(data);
-          onClose();
-        },
-        onError: notifyError,
-      },
-    );
+    if (!puzzle || puzzle.solved) return;
+    send("full", COMPLETE_MARK);
   }
 
   // Clear the solution and move the channel back to unsolved. Opening this modal
@@ -358,11 +379,15 @@ export function SolveModal({
   //
   // The reset also runs when `puzzle` goes null (the modal closing), which is
   // what makes an abandoned draft not survive to the next puzzle at all.
+  //
+  // The one draft that does come back is a refused solve's, for its own puzzle.
   useEffect(() => {
-    setAnswerText("");
+    if (!puzzle) restore.current = null;
+    const draft = restore.current?.puzzleId === puzzle?.id ? restore.current : null;
+    setAnswerText(draft?.text ?? "");
     setEditingId(null);
     setEditText("");
-    setShort(null);
+    setShort(draft?.short ?? null);
     setReopen(null);
     setExpectedDraft(Math.max(1, puzzle?.expected_answers ?? 1));
     setGuessDraft(!(puzzle?.expected_answers_confirmed ?? false));
@@ -514,10 +539,10 @@ export function SolveModal({
               <Text size="sm">
                 {cutShortPrompt(short.have, short.expected)}
               </Text>
-              <Button color="green" onClick={() => send(short.mode, short.text, true)} loading={solve.isPending}>
+              <Button color="green" onClick={() => send(short.mode, short.text, true)}>
                 Solve with {short.have} answers
               </Button>
-              <Button variant="light" onClick={() => send("add", short.text)} loading={solve.isPending}>
+              <Button variant="light" onClick={() => send("add", short.text)}>
                 Just add the answer
               </Button>
               <Button variant="subtle" color="gray" onClick={() => setShort(null)}>
@@ -534,7 +559,6 @@ export function SolveModal({
                   <Button
                     color="green"
                     onClick={() => submit("full")}
-                    loading={solve.isPending}
                     data-disabled={!answerText.trim() || undefined}
                   >
                     Solve
@@ -547,7 +571,6 @@ export function SolveModal({
                     color="blue"
                     variant="light"
                     onClick={() => submit("partial")}
-                    loading={solve.isPending}
                     data-disabled={!answerText.trim() || undefined}
                   >
                     Partial
@@ -559,7 +582,6 @@ export function SolveModal({
                   color="teal"
                   variant="light"
                   onClick={() => submit("add")}
-                  loading={solve.isPending}
                   data-disabled={!answerText.trim() || undefined}
                 >
                   Add answer
@@ -609,7 +631,7 @@ export function SolveModal({
                     </Group>
                   )}
                   {!isSolved && (
-                    <Button color="green" variant="outline" onClick={markComplete} loading={solve.isPending}>
+                    <Button color="green" variant="outline" onClick={markComplete}>
                       Mark complete (no answer)
                     </Button>
                   )}
