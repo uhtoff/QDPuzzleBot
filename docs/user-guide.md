@@ -36,13 +36,13 @@ That is a whole hunt for most people. The rest of this guide is for when you wan
 The whole thing, start to finish, for whoever is keeping the hunt in order:
 
 1. **An admin starts the hunt** with **New hunt** on the front page.
-2. **A round opens.** An organiser clicks **New Group** and names it after the round.
+2. **Puzzles open.** An organiser clicks **New Group** and names it after the round.
    Leave the type as **Group** unless you already know how the round works (see below).
 3. **Puzzles unlock.** Anyone clicks **New puzzle** for each one and picks its group under
    **Meta**. Each gets a sheet and a Discord channel straight away.
 4. **People solve.** Status, notes and chat keep everyone in step; answers go in through
    the green **✓**.
-5. **The round's shape becomes clear.** The meta appears, or one of the puzzles turns out
+5. **The group's shape becomes clear.** The meta appears, or one of the puzzles turns out
    to *be* the meta. An organiser changes the group to match: its type, or which puzzle is
    its meta. Nothing is lost, and the answers already in are gathered onto the meta's
    sheet.
