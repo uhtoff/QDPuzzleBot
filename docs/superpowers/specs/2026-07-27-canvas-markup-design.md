@@ -216,6 +216,22 @@ check: a shared hunt is a shared workspace. No `created_by` column.
 **Live sync**: each mutation calls the existing `_push_board()`, the same WS push region
 mutations use, so two people marking up one image see each other without a reload.
 
+> **Superseded 2026-12-04:** mark mutations now publish their own `"markup"` event
+> (`{uid, guild_id, media_id}`, same hunt gate as `"board"`), and only that image's mark list
+> refetches — a board push per stroke made every dashboard in the hunt reload everything. Saves
+> are also optimistic (`frontend/src/lib/markupCache.ts`): a mark is on screen before the server
+> answers, because US solvers were waiting two transatlantic round trips per stroke.
+> The event carries the change (`op: "upsert"` + `mark`, or `op: "delete"` + `mark_id`, plus
+> the creating tab's `client_token`) and dashboards apply it to their cache with no refetch:
+> refetching per event starved viewers when four people drew at once, because each new event
+> cancelled the refetch in flight. A socket (re)connect (`"ready"`) refetches.
+> Changes are numbered per image (`seq`, in memory, one more per change; the list's
+> `X-Markup-Seq` header says which change it is current to). A dashboard skips a change its
+> list already includes, refetches that image when a number is skipped, and keeps the
+> higher-numbered copy of a mark when a save's answer and a live change disagree. A client
+> whose event queue overflowed is sent `"resync"` and refetches, since the dropped events are
+> usually the last ones and no later number would reveal them.
+
 **Concurrency**: one row per mark means simultaneous drawing touches disjoint rows. (This is
 why a single JSON document column was rejected — every save would be a whole-document replace.)
 

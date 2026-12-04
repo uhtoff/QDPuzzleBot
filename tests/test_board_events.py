@@ -33,3 +33,23 @@ def test_notify_board_never_raises_when_publish_fails():
     with patch("bot.web.events.publish", side_effect=RuntimeError("boom")):
         # best-effort: a publish failure must NOT propagate
         actions._notify_board("HUNTX", "123456789")
+
+
+def test_a_subscriber_that_had_an_event_dropped_is_told_once():
+    """A full queue drops the event for that client. It is gone for good, so
+    the socket loop is told (once) and sends the client a "resync"."""
+    from bot.web import events
+    slow, fine = events.subscribe(), events.subscribe()
+    try:
+        for i in range(slow.maxsize):
+            events.publish({"n": i})
+        while not fine.empty():
+            fine.get_nowait()
+        assert events.take_overflow(slow) is False
+        events.publish({"n": "dropped"})
+        assert events.take_overflow(fine) is False
+        assert events.take_overflow(slow) is True
+        assert events.take_overflow(slow) is False
+    finally:
+        events.unsubscribe(slow)
+        events.unsubscribe(fine)

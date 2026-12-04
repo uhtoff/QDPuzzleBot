@@ -69,16 +69,33 @@ def web():
         # straight to events.publish rather than through cog.service.notifier
         # -- the board-push assertions below patch this instead of the cog.
         patch("bot.web.actions.events.publish"),
+        # Change numbers start from the process's start time; pin them, and
+        # start every test from none issued.
+        patch("bot.web.events._MARKUP_SEQ_BASE", 1000),
+        patch.dict("bot.web.events._markup_seq", clear=True),
     ]
     mocks = start_patches(patches)
-    pub = mocks[-1]
+    pub = mocks[-3]
     try:
         yield app, service, ctx, mdb, cog, pub
     finally:
         stop_patches(patches)
 
 
-async def test_creating_a_mark_returns_it_and_pushes_the_board(web):
+#: The one event a mark change publishes. Not a "board" event: the board,
+#: evidence and image lists carry nothing about ink, and a board event makes
+#: every dashboard in the hunt refetch all of them on every stroke. It carries
+#: the change itself, so watching dashboards apply it without any refetch —
+#: refetching the whole list per stroke starved viewers when several people
+#: drew at once.
+#: Each change is numbered per image (`seq`, one more each time, also set on
+#: the saved mark): a dashboard that sees a number skipped refetches, and one
+#: holding a later copy of a mark keeps it. 1001 is the first after the base.
+MARKUP_EVENT = {"type": "markup", "uid": "U1", "guild_id": 123, "media_id": 7, "seq": 1001}
+SAVED_MARK = {**web_data.mark_to_json(_mark()), "seq": 1001}
+
+
+async def test_creating_a_mark_returns_it_and_announces_that_images_markup(web):
     app, service, _ctx, _mdb, _cog, pub = web
     client = app.test_client()
     resp = await client.post("/api/media/7/markup", json={
@@ -88,7 +105,33 @@ async def test_creating_a_mark_returns_it_and_pushes_the_board(web):
     assert resp.status_code == 201
     assert (await resp.get_json())["kind"] == "pen"
     assert service.create_mark.call_args.kwargs["media_id"] == 7
-    pub.assert_called_once()
+    pub.assert_called_once_with({**MARKUP_EVENT, "op": "upsert", "mark": SAVED_MARK})
+
+
+async def test_a_new_mark_echoes_the_creating_tabs_token(web):
+    """The tab that drew the mark is showing it under a pending id; the token
+    lets it swap that for the saved mark instead of drawing it twice."""
+    app, _service, _ctx, _mdb, _cog, pub = web
+    resp = await app.test_client().post("/api/media/7/markup", json={
+        "mark": {"kind": "pen", "points": [[0.1, 0.2], [0.3, 0.4]]},
+        "style": {"colour": "#e03131"}, "client_token": "tab9:-3",
+    })
+    assert resp.status_code == 201
+    pub.assert_called_once_with(
+        {**MARKUP_EVENT, "op": "upsert", "mark": SAVED_MARK, "client_token": "tab9:-3"})
+
+
+@pytest.mark.parametrize("token", [123, "x" * 65, ["a"], ""])
+async def test_a_token_that_is_not_a_short_string_is_dropped(web, token):
+    """It is echoed to every member watching the hunt, so only a short string
+    passes; anything else is left out rather than refusing the mark."""
+    app, _service, _ctx, _mdb, _cog, pub = web
+    resp = await app.test_client().post("/api/media/7/markup", json={
+        "mark": {"kind": "pen", "points": [[0.1, 0.2], [0.3, 0.4]]},
+        "style": {"colour": "#e03131"}, "client_token": token,
+    })
+    assert resp.status_code == 201
+    assert "client_token" not in pub.call_args.args[0]
 
 
 async def test_a_malformed_mark_is_a_400_not_a_500(web):
@@ -130,13 +173,13 @@ async def test_markup_on_an_archived_hunts_image_is_refused(web):
     service.create_mark.assert_not_called()
 
 
-async def test_erasing_a_mark_deletes_it_and_pushes_the_board(web):
+async def test_erasing_a_mark_deletes_it_and_announces_that_images_markup(web):
     app, service, _ctx, _mdb, _cog, pub = web
     client = app.test_client()
     resp = await client.delete("/api/media/7/markup/9")
     assert resp.status_code == 200
     service.delete_mark.assert_called_once_with(mark_id=9, media_id=7)
-    pub.assert_called_once()
+    pub.assert_called_once_with({**MARKUP_EVENT, "op": "delete", "mark_id": 9})
 
 
 async def test_erasing_a_missing_mark_is_a_404(web):
@@ -208,4 +251,62 @@ async def test_moving_a_mark_passes_its_new_points_through(web):
     assert resp.status_code == 200
     kw = service.update_mark.call_args.kwargs
     assert (kw["points"], kw["style"], kw["text"]) == ([[0.2, 0.3], [0.4, 0.5]], None, None)
-    pub.assert_called_once()
+    pub.assert_called_once_with({**MARKUP_EVENT, "op": "upsert", "mark": SAVED_MARK})
+
+
+async def test_changes_to_one_image_are_numbered_in_order_and_the_answer_says_which(web):
+    """The answer carries the same number as the event, so the tab that made
+    the change can tell its answer from a later change by someone else."""
+    app, _service, _ctx, _mdb, _cog, pub = web
+    client = app.test_client()
+    body = {"mark": {"kind": "pen", "points": [[0.1, 0.2], [0.3, 0.4]]},
+            "style": {"colour": "#e03131"}}
+    first = await (await client.post("/api/media/7/markup", json=body)).get_json()
+    moved = await (await client.patch(
+        "/api/media/7/markup/9", json={"points": [[0.5, 0.5], [0.6, 0.6]]})).get_json()
+    await client.delete("/api/media/7/markup/9")
+    assert [first["seq"], moved["seq"]] == [1001, 1002]
+    assert [c.args[0]["seq"] for c in pub.call_args_list] == [1001, 1002, 1003]
+    assert pub.call_args_list[1].args[0]["mark"]["seq"] == 1002
+
+
+async def test_each_image_is_numbered_separately(web):
+    """A gap must mean a missed change to THIS image, so another image's
+    changes cannot use up numbers."""
+    from bot.web import events
+    assert events.next_markup_seq(7) == 1001
+    assert events.next_markup_seq(8) == 1001
+    assert events.next_markup_seq(7) == 1002
+    assert events.markup_seq(7) == 1002
+    assert events.markup_seq(99) == 1000
+
+
+async def test_a_refused_change_uses_no_number(web):
+    app, service, _ctx, _mdb, _cog, _pub = web
+    from bot.core.markup_shape import MarkupRejected
+    from bot.web import events
+    service.create_mark.side_effect = MarkupRejected("no")
+    resp = await app.test_client().post("/api/media/7/markup", json={"mark": {}, "style": {}})
+    assert resp.status_code == 400
+    assert events.markup_seq(7) == 1000
+
+
+async def test_the_mark_list_says_which_change_it_is_current_to():
+    """The dashboard skips live changes numbered at or below this, and
+    refetches if a later one goes missing. A header, so the body stays a list
+    for tabs still running older code."""
+    from bot.web import events
+    app = make_web_app("api")
+    with patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}), \
+         patch("bot.web.api._visible_media", AsyncMock(return_value=(_media(), None))), \
+         patch("bot.core.markup.list_marks", return_value=[_mark()]), \
+         patch("bot.web.events._MARKUP_SEQ_BASE", 1000), \
+         patch.dict("bot.web.events._markup_seq", clear=True):
+        client = app.test_client()
+        before = await client.get("/api/media/7/markup")
+        events.next_markup_seq(7)
+        events.next_markup_seq(7)
+        after = await client.get("/api/media/7/markup")
+    assert before.headers["X-Markup-Seq"] == "1000"
+    assert after.headers["X-Markup-Seq"] == "1002"
+    assert await after.get_json() == [web_data.mark_to_json(_mark())]

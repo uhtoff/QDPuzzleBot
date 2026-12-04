@@ -153,3 +153,28 @@ class TestBoardEventVisible:
             result = await _board_event_visible({"uid": "GONE"}, membership={42}, roles_by_guild={})
 
         assert result is False
+
+
+class TestWsEventVisible:
+    """The ws loop's per-type gate. Default-deny: a type it does not name is
+    never sent, so a new event type is invisible until it is added here."""
+
+    async def test_markup_event_uses_the_hunt_gate(self):
+        from bot.web import api
+        ev = {"type": "markup", "uid": "HUNT1", "guild_id": 42, "media_id": 7}
+        with patch("bot.web.api._board_event_visible", AsyncMock(return_value=True)) as gate:
+            assert await api._ws_event_visible(ev, 1, {42}, {}) is True
+        gate.assert_awaited_once_with(ev, {42}, {})
+
+    async def test_markup_event_hidden_when_the_hunt_gate_refuses(self):
+        from bot.web import api
+        ev = {"type": "markup", "uid": "HUNT1", "guild_id": 42, "media_id": 7}
+        with patch("bot.web.api._board_event_visible", AsyncMock(return_value=False)):
+            assert await api._ws_event_visible(ev, 1, {42}, {}) is False
+
+    async def test_an_unknown_type_is_never_sent(self):
+        from bot.web import api
+        with patch("bot.web.api._board_event_visible", AsyncMock(return_value=True)), \
+             patch("bot.web.api._activity_event_visible", AsyncMock(return_value=True)):
+            assert await api._ws_event_visible(
+                {"type": "something_new", "uid": "HUNT1", "guild_id": 42}, 1, {42}, {}) is False

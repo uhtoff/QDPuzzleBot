@@ -216,14 +216,13 @@ export default function HuntBoard() {
       qc.invalidateQueries({ queryKey: ["hunt", uid] });
       qc.invalidateQueries({ queryKey: ["evidence", uid] });
       qc.invalidateQueries({ queryKey: ["canvases", uid] });
-      // Markup and puzzle images are keyed by media/puzzle id, not by hunt, so
-      // they need a PREFIX invalidation — react-query matches partial keys.
-      // Without these two the server's push arrives and every client ignores
-      // it: two people marking up the same image would not see each other's
-      // ink until a reload, even though the mutation pushed correctly.
-      // At most a couple of these queries are ever mounted (one open modal,
-      // one open drawer), so invalidating the whole prefix is cheap.
-      qc.invalidateQueries({ queryKey: ["markup"] });
+      // Puzzle images are keyed by puzzle id, not by hunt, so they need a
+      // PREFIX invalidation — react-query matches partial keys. Without it the
+      // server's push arrives and every client ignores it. At most one of these
+      // queries is mounted (the open drawer), so the whole prefix is cheap.
+      // Mark-up is NOT refreshed here: mark changes send their own "markup"
+      // event naming the image, which useMarkup listens for, and a board event
+      // from unrelated activity must not refetch a list mid-stroke.
       qc.invalidateQueries({ queryKey: ["puzzle-images"] });
     }
   });
