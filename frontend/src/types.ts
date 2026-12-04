@@ -317,6 +317,10 @@ export interface ActivityEvent {
   voice_count?: number; // for type === "voice"; channel_id is the TEXT channel
   hunt_uid?: string; // for type === "voice" on a hunt's general channel
   media_id?: number; // for type === "markup": the image whose marks changed
+  op?: "upsert" | "delete"; // for type === "markup"
+  mark?: MediaMark; // for type === "markup", op "upsert": the mark as saved
+  mark_id?: number; // for type === "markup", op "delete"
+  client_token?: string; // for type === "markup": echoes the creating tab's token
 }
 
 export interface RollupAnswer {

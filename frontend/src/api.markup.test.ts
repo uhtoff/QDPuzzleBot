@@ -4,8 +4,9 @@
  *  at the cache while a save is still in flight — which is the whole point. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
-import { createMarkOptions, deleteMarkOptions, markupKey, updateMarkOptions } from "./api";
-import type { MediaMark } from "./types";
+import { createMarkOptions, deleteMarkOptions, fetchMarkup, handleMarkupEvent, markupKey, updateMarkOptions } from "./api";
+import { pendingToken } from "./lib/markupCache";
+import type { ActivityEvent, MediaMark } from "./types";
 
 const mark = (id: number, x = 0.1): MediaMark => ({
   id, media_id: 7, kind: "pen",
@@ -14,7 +15,7 @@ const mark = (id: number, x = 0.1): MediaMark => ({
   text: null,
 });
 
-type Pending = { url: string; method: string; resolve: (status: number, body: unknown) => void };
+type Pending = { url: string; method: string; body?: BodyInit | null; resolve: (status: number, body: unknown) => void };
 let requests: Pending[];
 
 beforeEach(() => {
@@ -22,7 +23,7 @@ beforeEach(() => {
   vi.stubGlobal("document", { cookie: "" });
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => new Promise((done) => {
     requests.push({
-      url, method: init?.method ?? "GET",
+      url, method: init?.method ?? "GET", body: init?.body,
       resolve: (status, body) => done(new Response(JSON.stringify(body), { status })),
     });
   }));
@@ -39,7 +40,7 @@ function client(marks: MediaMark[]) {
   qc.setQueryData(markupKey(7), marks);
   new QueryObserver(qc, {
     queryKey: markupKey(7), staleTime: Infinity,
-    queryFn: () => fetch("/api/media/7/markup").then((r) => r.json()),
+    queryFn: () => fetchMarkup(qc, 7),
   }).subscribe(() => undefined);
   return qc;
 }
@@ -75,7 +76,7 @@ describe("creating a mark", () => {
     expect(ids(qc)).toEqual([1]);
   });
 
-  it("does not refetch while a later save is still pending, so that mark cannot blink out", async () => {
+  it("sends its pending id as a token, and never refetches the list afterwards", async () => {
     const qc = client([mark(1)]);
     const obs1 = new MutationObserver(qc, createMarkOptions(qc, 7));
     const obs2 = new MutationObserver(qc, createMarkOptions(qc, 7));
@@ -83,20 +84,66 @@ describe("creating a mark", () => {
     const b = obs2.mutate({ mark: { kind: "pen", points: [[0.3, 0.3], [0.4, 0.4]] }, style: { colour: "#e03131" }, pendingId: -8 });
     await flush();
     expect(ids(qc)).toEqual([1, -7, -8]);
+    expect(JSON.parse(String(requests[0].body)).client_token).toBe(pendingToken(-7));
 
-    // The first save lands while the second is still in flight: no GET yet.
     requests[0].resolve(201, mark(31, 0.1));
-    await a;
-    await flush();
-    expect(requests.filter((r) => r.method === "GET")).toHaveLength(0);
-    expect(ids(qc)).toEqual([1, 31, -8]);
-
-    // The last one to land is what refetches.
     requests[1].resolve(201, mark(32, 0.3));
-    await b;
+    await Promise.all([a, b]);
     await flush();
     expect(ids(qc)).toEqual([1, 31, 32]);
-    expect(requests.filter((r) => r.method === "GET").map((r) => r.url)).toEqual(["/api/media/7/markup"]);
+    expect(requests.filter((r) => r.method === "GET")).toHaveLength(0);
+  });
+
+  it("draws once when its own live echo arrives before the POST answers", async () => {
+    const qc = client([mark(1)]);
+    const obs = new MutationObserver(qc, createMarkOptions(qc, 7));
+    const done = obs.mutate({ mark: { kind: "pen", points: [[0.5, 0.5], [0.6, 0.6]] }, style: { colour: "#e03131" }, pendingId: -9 });
+    await flush();
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(33, 0.5), client_token: pendingToken(-9) }));
+    expect(ids(qc)).toEqual([1, 33]);
+    requests[0].resolve(201, mark(33, 0.5));
+    await done;
+    expect(ids(qc)).toEqual([1, 33]);
+  });
+});
+
+/** A "markup" event as the activity stream delivers it: a fresh object each
+ *  time, like a parsed socket message. */
+const markupEvent = (change: Record<string, unknown>): ActivityEvent =>
+  ({ type: "markup", uid: "U1", guild_id: 123, media_id: 7, ...change }) as ActivityEvent;
+
+describe("live changes from other solvers", () => {
+  it("go straight into the list, with no fetch", async () => {
+    const qc = client([mark(1), mark(2)]);
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(3) }));
+    handleMarkupEvent(qc, markupEvent({ op: "delete", mark_id: 1 }));
+    expect(ids(qc)).toEqual([2, 3]);
+    await flush();
+    expect(requests).toHaveLength(0);
+  });
+
+  it("for another image leave this one alone", () => {
+    const qc = client([mark(1)]);
+    handleMarkupEvent(qc, { ...markupEvent({ op: "upsert", mark: mark(3) }), media_id: 8 });
+    expect(ids(qc)).toEqual([1]);
+  });
+
+  it("that arrive while a fetch is in flight survive the fetch's older answer", async () => {
+    const qc = client([mark(1)]);
+    const fetched = fetchMarkup(qc, 7);
+    await flush();
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(3) }));
+    handleMarkupEvent(qc, markupEvent({ op: "delete", mark_id: 1 }));
+    // The server read the list before either change.
+    requests[0].resolve(200, [mark(1), mark(2)]);
+    expect((await fetched).map((m) => m.id)).toEqual([2, 3]);
+  });
+
+  it("a reconnect refetches, since changes may have been missed while it was down", async () => {
+    const qc = client([mark(1)]);
+    handleMarkupEvent(qc, { type: "ready" } as ActivityEvent);
+    await flush();
+    expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual(["GET /api/media/7/markup"]);
   });
 });
 

@@ -71,10 +71,13 @@ export function withMark(list: MediaMark[] | undefined, mark: MediaMark): MediaM
 }
 
 /** Swap the saved mark in for its pending stand-in, in the same place so it
- *  keeps its stacking order. A pending mark already gone (a refetch landed
- *  first) is not re-added: the refetch is the newer truth. */
+ *  keeps its stacking order. If the saved mark is already there (its live
+ *  echo arrived before the POST answered), the stand-in is just dropped. A
+ *  stand-in already gone is not re-added. */
 export function replaceMark(list: MediaMark[] | undefined, pendingId: number, saved: MediaMark): MediaMark[] {
-  return (list ?? []).map((m) => (m.id === pendingId ? saved : m));
+  const all = list ?? [];
+  if (all.some((m) => m.id === saved.id)) return withoutMark(all, pendingId);
+  return all.map((m) => (m.id === pendingId ? saved : m));
 }
 
 export function withoutMark(list: MediaMark[] | undefined, id: number): MediaMark[] {
@@ -91,4 +94,52 @@ export function patchMark(list: MediaMark[] | undefined, id: number, patch: Mark
       text: patch.text !== undefined ? patch.text.trim() : m.text,
     };
   });
+}
+
+/** One change to an image's marks, as a "markup" live event carries it. */
+export type MarkupChange =
+  | { op: "upsert"; mark: MediaMark; client_token?: string }
+  | { op: "delete"; mark_id: number };
+
+/** This page's id, so a tab can recognise the live echo of its own new mark.
+ *  Pending ids alone are not enough: every tab counts them from -1. */
+export const TAB_ID = Math.random().toString(36).slice(2, 10);
+
+/** The token a new mark's POST carries; the server echoes it in the event. */
+export function pendingToken(pendingId: number): string {
+  return `${TAB_ID}:${pendingId}`;
+}
+
+/** The pending id a token names, if this tab made it. */
+function ownPendingId(token: string | undefined): number | null {
+  if (!token || !token.startsWith(`${TAB_ID}:`)) return null;
+  const id = Number(token.slice(TAB_ID.length + 1));
+  return Number.isInteger(id) && id < 0 ? id : null;
+}
+
+/** Apply one live change. Idempotent, so a change seen twice (two editors on
+ *  the same image, or replayed over a refetch) does no harm. A new mark that
+ *  this tab drew replaces its pending stand-in rather than drawing twice. */
+export function applyMarkupChange(list: MediaMark[] | undefined, change: MarkupChange): MediaMark[] {
+  let all = list ?? [];
+  if (change.op === "delete") return withoutMark(all, change.mark_id);
+  const { mark } = change;
+  const pendingId = ownPendingId(change.client_token);
+  if (pendingId != null && all.some((m) => m.id === pendingId)) {
+    if (!all.some((m) => m.id === mark.id)) return all.map((m) => (m.id === pendingId ? mark : m));
+    all = withoutMark(all, pendingId);
+  }
+  if (all.some((m) => m.id === mark.id)) return all.map((m) => (m.id === mark.id ? mark : m));
+  return [...all, mark];
+}
+
+/** A fetched list made current: this tab's marks still saving are kept on top
+ *  (the server has not got them yet), then every change that arrived while the
+ *  fetch was in flight is applied again, since the fetch may predate them. */
+export function mergeFetched(
+  fresh: MediaMark[], current: MediaMark[] | undefined, during: MarkupChange[],
+): MediaMark[] {
+  let out = [...fresh, ...(current ?? []).filter(isPendingMark)];
+  for (const change of during) out = applyMarkupChange(out, change);
+  return out;
 }

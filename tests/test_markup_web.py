@@ -80,9 +80,12 @@ def web():
 
 #: The one event a mark change publishes. Not a "board" event: the board,
 #: evidence and image lists carry nothing about ink, and a board event makes
-#: every dashboard in the hunt refetch all of them on every stroke. Only the
-#: image's own mark list needs reloading, so the event names the image.
+#: every dashboard in the hunt refetch all of them on every stroke. It carries
+#: the change itself, so watching dashboards apply it without any refetch —
+#: refetching the whole list per stroke starved viewers when several people
+#: drew at once.
 MARKUP_EVENT = {"type": "markup", "uid": "U1", "guild_id": 123, "media_id": 7}
+SAVED_MARK = web_data.mark_to_json(_mark())
 
 
 async def test_creating_a_mark_returns_it_and_announces_that_images_markup(web):
@@ -95,7 +98,33 @@ async def test_creating_a_mark_returns_it_and_announces_that_images_markup(web):
     assert resp.status_code == 201
     assert (await resp.get_json())["kind"] == "pen"
     assert service.create_mark.call_args.kwargs["media_id"] == 7
-    pub.assert_called_once_with(MARKUP_EVENT)
+    pub.assert_called_once_with({**MARKUP_EVENT, "op": "upsert", "mark": SAVED_MARK})
+
+
+async def test_a_new_mark_echoes_the_creating_tabs_token(web):
+    """The tab that drew the mark is showing it under a pending id; the token
+    lets it swap that for the saved mark instead of drawing it twice."""
+    app, _service, _ctx, _mdb, _cog, pub = web
+    resp = await app.test_client().post("/api/media/7/markup", json={
+        "mark": {"kind": "pen", "points": [[0.1, 0.2], [0.3, 0.4]]},
+        "style": {"colour": "#e03131"}, "client_token": "tab9:-3",
+    })
+    assert resp.status_code == 201
+    pub.assert_called_once_with(
+        {**MARKUP_EVENT, "op": "upsert", "mark": SAVED_MARK, "client_token": "tab9:-3"})
+
+
+@pytest.mark.parametrize("token", [123, "x" * 65, ["a"], ""])
+async def test_a_token_that_is_not_a_short_string_is_dropped(web, token):
+    """It is echoed to every member watching the hunt, so only a short string
+    passes; anything else is left out rather than refusing the mark."""
+    app, _service, _ctx, _mdb, _cog, pub = web
+    resp = await app.test_client().post("/api/media/7/markup", json={
+        "mark": {"kind": "pen", "points": [[0.1, 0.2], [0.3, 0.4]]},
+        "style": {"colour": "#e03131"}, "client_token": token,
+    })
+    assert resp.status_code == 201
+    assert "client_token" not in pub.call_args.args[0]
 
 
 async def test_a_malformed_mark_is_a_400_not_a_500(web):
@@ -143,7 +172,7 @@ async def test_erasing_a_mark_deletes_it_and_announces_that_images_markup(web):
     resp = await client.delete("/api/media/7/markup/9")
     assert resp.status_code == 200
     service.delete_mark.assert_called_once_with(mark_id=9, media_id=7)
-    pub.assert_called_once_with(MARKUP_EVENT)
+    pub.assert_called_once_with({**MARKUP_EVENT, "op": "delete", "mark_id": 9})
 
 
 async def test_erasing_a_missing_mark_is_a_404(web):
@@ -215,4 +244,4 @@ async def test_moving_a_mark_passes_its_new_points_through(web):
     assert resp.status_code == 200
     kw = service.update_mark.call_args.kwargs
     assert (kw["points"], kw["style"], kw["text"]) == ([[0.2, 0.3], [0.4, 0.5]], None, None)
-    pub.assert_called_once_with(MARKUP_EVENT)
+    pub.assert_called_once_with({**MARKUP_EVENT, "op": "upsert", "mark": SAVED_MARK})

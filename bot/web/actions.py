@@ -173,20 +173,36 @@ def _notify_board(uid, guild_snowflake):
         logger.exception("board push failed")
 
 
-def _notify_markup(uid, guild_snowflake, media_id):
-    """Best-effort push that one image's marks changed — never raises.
+#: Longest client_token echoed back. The dashboard's are "<tab id>:<pending id>".
+_CLIENT_TOKEN_MAX = 64
+
+
+def _notify_markup(uid, guild_snowflake, media_id, change):
+    """Best-effort push of one change to one image's marks — never raises.
 
     Deliberately not a board event: nothing on the board, evidence or image
     lists depends on ink, and a board event makes every dashboard in the hunt
-    refetch all of them. Drawing sends one of these per stroke, so only the
-    image's own mark list is reloaded. Same hunt gate as "board" in ws_activity.
+    refetch all of them. It carries the change itself — `{"op": "upsert",
+    "mark": ...}` or `{"op": "delete", "mark_id": ...}` — so a watching
+    dashboard applies it with no refetch: one per stroke, with several people
+    drawing, kept cancelling each viewer's refetch before it could land. Same
+    hunt gate as "board" in ws_activity.
     """
     try:
         event = _board_event(uid, guild_snowflake)
-        event.update(type="markup", media_id=media_id)
+        event.update(type="markup", media_id=media_id, **change)
         events.publish(event)
     except Exception:
         logger.exception("markup push failed")
+
+
+def _client_token(body):
+    """The creating tab's token from a request body, if it is a short string.
+    It is echoed to every member watching the hunt, so nothing else passes."""
+    token = body.get("client_token")
+    if isinstance(token, str) and 0 < len(token) <= _CLIENT_TOKEN_MAX:
+        return token
+    return None
 
 
 async def _notify_board_soon(uid, guild_snowflake):
@@ -4223,9 +4239,14 @@ async def create_mark(media_id):
             media_id=media_id, mark=body.get("mark"), style=body.get("style"))
     except MarkupRejected as exc:
         return jsonify({"error": str(exc)}), 400
-    _notify_markup(ctx["hunt"]["uid"], ctx["guild_snowflake"], media_id)
+    saved = web_data.mark_to_json(mark)
+    change = {"op": "upsert", "mark": saved}
+    token = _client_token(body)
+    if token is not None:
+        change["client_token"] = token
+    _notify_markup(ctx["hunt"]["uid"], ctx["guild_snowflake"], media_id, change)
     await _audit("create_mark", hunt_uid=ctx["hunt"]["uid"])
-    return jsonify(web_data.mark_to_json(mark)), 201
+    return jsonify(saved), 201
 
 
 CAPTION_LIMIT = 1000
@@ -4275,11 +4296,13 @@ async def update_mark(media_id, mark_id):
         return jsonify({"error": str(exc)}), 404
     except MarkupRejected as exc:
         return jsonify({"error": str(exc)}), 400
-    _notify_markup(ctx["hunt"]["uid"], ctx["guild_snowflake"], media_id)
+    saved = web_data.mark_to_json(mark)
+    _notify_markup(ctx["hunt"]["uid"], ctx["guild_snowflake"], media_id,
+                   {"op": "upsert", "mark": saved})
     # Markup is open to any member who can see the hunt, and this edits ink that
     # may be someone else's -- audited for the same reason create_mark is.
     await _audit("update_mark", hunt_uid=ctx["hunt"]["uid"])
-    return jsonify(web_data.mark_to_json(mark))
+    return jsonify(saved)
 
 
 @actions_bp.route("/media/<int:media_id>/markup/<int:mark_id>", methods=["DELETE"])
@@ -4294,7 +4317,8 @@ async def delete_mark(media_id, mark_id):
         markup_service.delete_mark(mark_id=mark_id, media_id=media_id)
     except markup_service.MarkNotFound as exc:
         return jsonify({"error": str(exc)}), 404
-    _notify_markup(ctx["hunt"]["uid"], ctx["guild_snowflake"], media_id)
+    _notify_markup(ctx["hunt"]["uid"], ctx["guild_snowflake"], media_id,
+                   {"op": "delete", "mark_id": mark_id})
     # Erasing another member's ink was the one markup action that left no trail.
     await _audit("delete_mark", hunt_uid=ctx["hunt"]["uid"])
     return jsonify({"ok": True})

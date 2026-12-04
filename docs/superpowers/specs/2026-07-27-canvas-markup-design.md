@@ -221,6 +221,10 @@ mutations use, so two people marking up one image see each other without a reloa
 > refetches — a board push per stroke made every dashboard in the hunt reload everything. Saves
 > are also optimistic (`frontend/src/lib/markupCache.ts`): a mark is on screen before the server
 > answers, because US solvers were waiting two transatlantic round trips per stroke.
+> The event carries the change (`op: "upsert"` + `mark`, or `op: "delete"` + `mark_id`, plus
+> the creating tab's `client_token`) and dashboards apply it to their cache with no refetch:
+> refetching per event starved viewers when four people drew at once, because each new event
+> cancelled the refetch in flight. A socket (re)connect (`"ready"`) refetches.
 
 **Concurrency**: one row per mark means simultaneous drawing touches disjoint rows. (This is
 why a single JSON document column was rejected — every save would be a whole-document replace.)

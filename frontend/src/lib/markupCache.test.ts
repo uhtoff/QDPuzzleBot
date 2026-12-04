@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MediaMark } from "../types";
-import { isPendingMark, nextPendingId, patchMark, pendingMark, replaceMark, withMark, withoutMark } from "./markupCache";
+import { applyMarkupChange, isPendingMark, mergeFetched, nextPendingId, patchMark, pendingMark, pendingToken, replaceMark, withMark, withoutMark } from "./markupCache";
 
 const mark = (id: number, x = 0.1): MediaMark => ({
   id, media_id: 7, kind: "pen",
@@ -67,6 +67,10 @@ describe("list edits", () => {
     expect(out[1]).toBe(saved);
   });
 
+  it("replaceMark drops the stand-in when the saved mark's live echo got there first", () => {
+    expect(replaceMark([mark(1), mark(-1), mark(30)], -1, mark(30)).map((m) => m.id)).toEqual([1, 30]);
+  });
+
   it("replaceMark leaves the list alone when the pending mark is already gone", () => {
     const list = [mark(1), mark(2)];
     expect(replaceMark(list, -1, mark(30)).map((m) => m.id)).toEqual([1, 2]);
@@ -94,5 +98,67 @@ describe("list edits", () => {
   it("patchMark merges a partial style over the existing one", () => {
     const [out] = patchMark([mark(1)], 1, { style: { colour: "#2F9E44" } });
     expect(out.style).toEqual({ colour: "#2f9e44", width: 0.004, opacity: 1, arrow: false });
+  });
+});
+
+describe("applyMarkupChange", () => {
+  it("adds another solver's new mark on top", () => {
+    expect(applyMarkupChange([mark(1)], { op: "upsert", mark: mark(2) }).map((m) => m.id)).toEqual([1, 2]);
+  });
+
+  it("replaces a mark it already has, in place (a move or a restyle)", () => {
+    const moved = { ...mark(1), shape: { points: [[0.9, 0.9], [0.8, 0.8]] as [number, number][] } };
+    const out = applyMarkupChange([mark(1), mark(2)], { op: "upsert", mark: moved });
+    expect(out.map((m) => m.id)).toEqual([1, 2]);
+    expect(out[0]).toBe(moved);
+  });
+
+  it("removes a deleted mark, and ignores a delete for one already gone", () => {
+    expect(applyMarkupChange([mark(1), mark(2)], { op: "delete", mark_id: 1 }).map((m) => m.id)).toEqual([2]);
+    expect(applyMarkupChange([mark(2)], { op: "delete", mark_id: 1 }).map((m) => m.id)).toEqual([2]);
+  });
+
+  it("swaps this tab's own new mark in for its stand-in, in its place, rather than drawing it twice", () => {
+    const out = applyMarkupChange([mark(1), mark(-4), mark(2)],
+      { op: "upsert", mark: mark(30), client_token: pendingToken(-4) });
+    expect(out.map((m) => m.id)).toEqual([1, 30, 2]);
+  });
+
+  it("drops the stand-in when the saved mark is already there too", () => {
+    const out = applyMarkupChange([mark(1), mark(-4), mark(30)],
+      { op: "upsert", mark: mark(30), client_token: pendingToken(-4) });
+    expect(out.map((m) => m.id)).toEqual([1, 30]);
+  });
+
+  it("leaves another tab's pending ids alone: their token names a different tab", () => {
+    const out = applyMarkupChange([mark(1), mark(-4)],
+      { op: "upsert", mark: mark(30), client_token: "othertab:-4" });
+    expect(out.map((m) => m.id)).toEqual([1, -4, 30]);
+  });
+
+  it("is idempotent", () => {
+    const change = { op: "upsert" as const, mark: mark(30), client_token: pendingToken(-4) };
+    const once = applyMarkupChange([mark(1), mark(-4)], change);
+    expect(applyMarkupChange(once, change)).toEqual(once);
+  });
+});
+
+describe("mergeFetched", () => {
+  it("keeps this tab's marks still saving, on top of the fetched list", () => {
+    const out = mergeFetched([mark(1), mark(2)], [mark(1), mark(-5)], []);
+    expect(out.map((m) => m.id)).toEqual([1, 2, -5]);
+  });
+
+  it("re-applies changes that arrived while the fetch was in flight, in order", () => {
+    const out = mergeFetched([mark(1), mark(2)], [mark(1), mark(2)], [
+      { op: "upsert", mark: mark(3) },
+      { op: "delete", mark_id: 1 },
+    ]);
+    expect(out.map((m) => m.id)).toEqual([2, 3]);
+  });
+
+  it("does not double a mark the fetch already had", () => {
+    const out = mergeFetched([mark(1), mark(3)], [mark(1)], [{ op: "upsert", mark: mark(3) }]);
+    expect(out.map((m) => m.id)).toEqual([1, 3]);
   });
 });

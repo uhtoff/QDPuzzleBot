@@ -1,9 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { subscribeActivity } from "./hooks/activityStream";
-import { patchMark, pendingMark, replaceMark, withMark, withoutMark, type MarkPatch, type MarkPayload } from "./lib/markupCache";
+import { applyMarkupChange, mergeFetched, patchMark, pendingMark, pendingToken, replaceMark, withMark, withoutMark, type MarkPatch, type MarkPayload, type MarkupChange } from "./lib/markupCache";
 import { onAuthLost } from "./queryClient";
-import type { BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
+import type { ActivityEvent, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
 import type { LoadPanel, LoadServer } from "./lib/loadChart";
 import type { SiteInfo } from "./lib/siteInfo";
 import { cutShortPrompt } from "./lib/answers";
@@ -1443,23 +1443,57 @@ export function useDeleteRegion(uid: string) {
  *  "is anything still saving on this image" is one isMutating call. */
 export const markupKey = (mediaId: number | null) => ["markup", mediaId] as const;
 
+/** Live mark changes this tab has seen, so a fetch that was in flight when one
+ *  arrived can apply it again on top of its (possibly older) result. Numbered
+ *  in arrival order; only the recent tail is kept. */
+const markupLog: { seq: number; mediaId: number; change: MarkupChange }[] = [];
+let markupSeq = 0;
+/** Every mounted useMarkup subscribes, and the stream hands each of them the
+ *  same event object — handle each one once. */
+const handledEvents = new WeakSet<object>();
+
+/** Apply one live event to the cached mark lists. Mark changes go straight
+ *  into the cache: no refetch, which is what kept viewers starved when several
+ *  people drew at once (each new event cancelled the refetch in flight). A
+ *  (re)connect refetches instead, since events may have been missed meanwhile. */
+export function handleMarkupEvent(qc: QueryClient, ev: ActivityEvent) {
+  if (handledEvents.has(ev)) return;
+  handledEvents.add(ev);
+  if (ev.type === "ready") {
+    void qc.invalidateQueries({ queryKey: ["markup"] });
+    return;
+  }
+  if (ev.type !== "markup" || ev.media_id == null) return;
+  const change: MarkupChange | null =
+    ev.op === "upsert" && ev.mark ? { op: "upsert", mark: ev.mark, client_token: ev.client_token }
+      : ev.op === "delete" && ev.mark_id != null ? { op: "delete", mark_id: ev.mark_id }
+      : null;
+  if (!change) return;
+  markupSeq += 1;
+  markupLog.push({ seq: markupSeq, mediaId: ev.media_id, change });
+  if (markupLog.length > 500) markupLog.splice(0, markupLog.length - 500);
+  const key = markupKey(ev.media_id);
+  if (qc.getQueryData(key) !== undefined) {
+    qc.setQueryData<MarkCache>(key, (old) => applyMarkupChange(old, change));
+  }
+}
+
+/** Fetch an image's marks and make the result current: this tab's marks still
+ *  saving stay, and changes that arrived during the fetch are re-applied. */
+export async function fetchMarkup(qc: QueryClient, mediaId: number): Promise<MediaMark[]> {
+  const since = markupSeq;
+  const fresh = await apiGet<MediaMark[]>(`/api/media/${mediaId}/markup`);
+  const during = markupLog.filter((e) => e.mediaId === mediaId && e.seq > since).map((e) => e.change);
+  return mergeFetched(fresh, qc.getQueryData<MarkCache>(markupKey(mediaId)), during);
+}
+
 export function useMarkup(mediaId: number | null) {
   const qc = useQueryClient();
-  // Live ink: another solver's mark change arrives as a "markup" event naming
-  // the image. While this tab's own saves are still in flight the refetch is
-  // skipped — it could land before them and wipe their marks off screen until
-  // they settle — and the last of those saves refetches instead (onSettled).
-  useEffect(() => {
-    if (mediaId == null) return;
-    return subscribeActivity((ev) => {
-      if (ev.type !== "markup" || ev.media_id !== mediaId) return;
-      if (qc.isMutating({ mutationKey: markupKey(mediaId) }) > 0) return;
-      void qc.invalidateQueries({ queryKey: markupKey(mediaId) });
-    });
-  }, [qc, mediaId]);
+  useEffect(() => (mediaId == null ? undefined : subscribeActivity((ev) => handleMarkupEvent(qc, ev))),
+    [qc, mediaId]);
   return useQuery({
     queryKey: markupKey(mediaId),
-    queryFn: () => apiGet<MediaMark[]>(`/api/media/${mediaId}/markup`),
+    queryFn: () => fetchMarkup(qc, mediaId!),
     enabled: mediaId != null,
   });
 }
@@ -1467,17 +1501,10 @@ export function useMarkup(mediaId: number | null) {
 /** Saves are optimistic: each hook edits the cached list before the request
  *  goes, and the server's answer (or a failure) settles it. Without this every
  *  stroke vanished on pointer-up and came back a POST plus a refetch later —
- *  a few hundred ms for solvers across the Atlantic from the server. */
+ *  a few hundred ms for solvers across the Atlantic from the server. Nothing
+ *  refetches afterwards: the answer, and every other tab's live event, carry
+ *  the saved mark. */
 type MarkCache = MediaMark[] | undefined;
-
-/** Refetch once this is the last save still running on the image. An earlier
- *  save refetching while a later one is pending would replace the list with
- *  one that lacks the later mark, so it blinks out until that save settles. */
-function settleMarks(qc: QueryClient, mediaId: number) {
-  if (qc.isMutating({ mutationKey: markupKey(mediaId) }) === 1) {
-    void qc.invalidateQueries({ queryKey: markupKey(mediaId) });
-  }
-}
 
 export type CreateMarkVars = {
   mark: MarkPayload;
@@ -1491,10 +1518,10 @@ export function createMarkOptions(qc: QueryClient, mediaId: number) {
   const key = markupKey(mediaId);
   return {
     mutationKey: key,
-    mutationFn: ({ mark, style }: CreateMarkVars) =>
-      apiSend<MediaMark>(`/api/media/${mediaId}/markup`, "POST", { mark, style }),
+    mutationFn: ({ mark, style, pendingId }: CreateMarkVars) =>
+      apiSend<MediaMark>(`/api/media/${mediaId}/markup`, "POST",
+        { mark, style, client_token: pendingToken(pendingId) }),
     onMutate: async ({ mark, style, pendingId }: CreateMarkVars) => {
-      await qc.cancelQueries({ queryKey: key });
       qc.setQueryData<MarkCache>(key, (old) => withMark(old, pendingMark(mediaId, pendingId, mark, style)));
     },
     onSuccess: (saved: MediaMark, { pendingId }: CreateMarkVars) => {
@@ -1503,7 +1530,6 @@ export function createMarkOptions(qc: QueryClient, mediaId: number) {
     onError: (_e: unknown, { pendingId }: CreateMarkVars) => {
       qc.setQueryData<MarkCache>(key, (old) => withoutMark(old, pendingId));
     },
-    onSettled: () => settleMarks(qc, mediaId),
   };
 }
 
@@ -1529,7 +1555,6 @@ export function updateMarkOptions(qc: QueryClient, mediaId: number) {
     mutationFn: ({ markId, style, text, points }: UpdateMarkVars) =>
       apiSend<MediaMark>(`/api/media/${mediaId}/markup/${markId}`, "PATCH", { style, text, points }),
     onMutate: async ({ markId, ...patch }: UpdateMarkVars) => {
-      await qc.cancelQueries({ queryKey: key });
       const before = qc.getQueryData<MarkCache>(key)?.find((m) => m.id === markId);
       qc.setQueryData<MarkCache>(key, (old) => patchMark(old, markId, patch));
       return { before };
@@ -1543,7 +1568,6 @@ export function updateMarkOptions(qc: QueryClient, mediaId: number) {
       const before = ctx?.before;
       if (before) qc.setQueryData<MarkCache>(key, (old) => (old ?? []).map((m) => (m.id === markId ? before : m)));
     },
-    onSettled: () => settleMarks(qc, mediaId),
   };
 }
 
@@ -1559,7 +1583,6 @@ export function deleteMarkOptions(qc: QueryClient, mediaId: number) {
     mutationFn: (markId: number) =>
       apiSend<{ ok: boolean }>(`/api/media/${mediaId}/markup/${markId}`, "DELETE"),
     onMutate: async (markId: number) => {
-      await qc.cancelQueries({ queryKey: key });
       const list = qc.getQueryData<MarkCache>(key) ?? [];
       const at = list.findIndex((m) => m.id === markId);
       qc.setQueryData<MarkCache>(key, (old) => withoutMark(old, markId));
@@ -1576,7 +1599,6 @@ export function deleteMarkOptions(qc: QueryClient, mediaId: number) {
         return list;
       });
     },
-    onSettled: () => settleMarks(qc, mediaId),
   };
 }
 
