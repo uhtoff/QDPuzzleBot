@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useStackedRows } from "../hooks/useStackedRows";
 import { ActionIcon, Badge, Box, Button, Group, Stack, Text, TextInput, Tooltip } from "@mantine/core";
-import { IconCheck, IconTrash, IconX } from "@tabler/icons-react";
+import { IconCheck, IconPencil, IconTrash, IconX } from "@tabler/icons-react";
 import type { MiniPuzzle } from "../types";
-import { useCreateMini, useDeleteMini, useSolvePuzzle } from "../api";
+import { useCreateMini, useDeleteMini, useRenamePuzzle, useSolvePuzzle } from "../api";
 import { notifyError, showSheetWarning } from "../util";
 import { ConfirmModal } from "./ConfirmModal";
 import { SolveModal } from "./PuzzleEditCells";
@@ -24,6 +24,42 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
   const solvePuzzle = useSolvePuzzle(uid);
   const [solveMini, setSolveMini] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MiniPuzzle | null>(null);
+  const renamePuzzle = useRenamePuzzle(uid);
+  // The mini being renamed and the text in its box.
+  const [renaming, setRenaming] = useState<{ id: number; text: string } | null>(null);
+  // Names saved but not yet back from the server: shown at once, dropped when the
+  // board carries them (or the save fails, which puts the old name back).
+  const [pendingNames, setPendingNames] = useState<Record<number, string>>({});
+
+  useEffect(() => {
+    setPendingNames((prev) => {
+      const left = Object.fromEntries(Object.entries(prev).filter(
+        ([id, name]) => minis.some((m) => m.id === Number(id) && m.name !== name)));
+      return Object.keys(left).length === Object.keys(prev).length ? prev : left;
+    });
+  }, [minis]);
+
+  function dropPending(id: number) {
+    setPendingNames(({ [id]: _gone, ...rest }) => rest);
+  }
+
+  // Enter or the tick saves; Escape or the cross abandons. A blank or unchanged
+  // name just closes the box. A mini's thread never clashes with a channel, so
+  // there is no channel-suffix prompt here (unlike the drawer's rename).
+  function commitRename(mini: MiniPuzzle) {
+    if (!renaming) return;
+    const name = renaming.text.trim();
+    setRenaming(null);
+    if (!name || name === (pendingNames[mini.id] ?? mini.name)) return;
+    setPendingNames((prev) => ({ ...prev, [mini.id]: name }));
+    renamePuzzle.mutate(
+      { puzzleId: mini.id, name },
+      {
+        onSuccess: showSheetWarning,
+        onError: (err) => { dropPending(mini.id); notifyError(err); },
+      }
+    );
+  }
 
   function setSolveInput(id: number, val: string) {
     setSolveInputs((prev) => ({ ...prev, [id]: val }));
@@ -55,10 +91,49 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
               { puzzleId: mini.id, solution: solveInputs[mini.id] },
               { onSuccess: () => setSolveInput(mini.id, ""), onError: notifyError }
             );
+          const editing = renaming?.id === mini.id;
           const label = (
             <>
               <Text size="sm" fw={500} style={{ minWidth: 24 }}>{i + 1}.</Text>
-              <Text size="sm" style={{ flex: 1 }}>{mini.name}</Text>
+              {editing ? (
+                <>
+                  <TextInput
+                    size="xs"
+                    aria-label="Mini-puzzle name"
+                    value={renaming.text}
+                    onChange={(e) => setRenaming({ id: mini.id, text: e.currentTarget.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") commitRename(mini);
+                      if (e.key === "Escape") setRenaming(null);
+                    }}
+                    autoFocus
+                    style={{ flex: 1 }}
+                  />
+                  <ActionIcon size="sm" variant="light" color="green" aria-label="Save name"
+                    onClick={() => commitRename(mini)}>
+                    <IconCheck size={14} />
+                  </ActionIcon>
+                  <ActionIcon size="sm" variant="subtle" color="gray" aria-label="Cancel rename"
+                    onClick={() => setRenaming(null)}>
+                    <IconX size={14} />
+                  </ActionIcon>
+                </>
+              ) : (
+                <>
+                  <Text size="sm" style={{ flex: 1 }}>{pendingNames[mini.id] ?? mini.name}</Text>
+                  {/* Renaming is organiser-tier on the server, like delete. */}
+                  {canManage && (
+                    <Tooltip label="Rename mini-puzzle">
+                      <ActionIcon size="sm" variant="subtle" color="gray"
+                        aria-label="Rename mini-puzzle"
+                        onClick={() => setRenaming({
+                          id: mini.id, text: pendingNames[mini.id] ?? mini.name })}>
+                        <IconPencil size={14} />
+                      </ActionIcon>
+                    </Tooltip>
+                  )}
+                </>
+              )}
             </>
           );
           const answer = mini.solved ? (

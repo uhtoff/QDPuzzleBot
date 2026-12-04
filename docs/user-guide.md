@@ -877,6 +877,7 @@ Click the minimeta's row to show its minis. There you can:
 
 - **add a mini:** type in *New mini-puzzle name…* and press Enter (or **Add Mini**);
 - **solve a mini:** type its answer and click **Mark solved**;
+- **rename a mini** (organisers): click the pencil beside its name, type, and press Enter;
 - **Unsolve** one.
 
 Each mini gets its own sheet and a thread in the minimeta's Discord channel, and its
@@ -894,6 +895,7 @@ mini is for organisers too.
 !list_minis             (numbered list with solve state)
 !solve_mini 2 ANSWER
 !unsolve_mini 2
+!rename_puzzle New Name (organisers; in the mini's thread)
 !delete_mini 2          (organisers; or with no number in the mini's thread)
 !remove_minimeta        (organisers; back to an ordinary puzzle, deleting the minis)
 ```

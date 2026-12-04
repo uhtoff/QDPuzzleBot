@@ -4288,9 +4288,15 @@ class PuzzleService:
             # "level" + a kept clash suffix and never rename the channel.
             puzzle.channel_name = None
         want = self.desired_channel_name(guild, hunt, puzzle)
-        channel = (guild.get_channel(puzzle.channel_id)
+        # get_channel_or_thread: a mini's channel_id is a thread in its minimeta's
+        # channel, which get_channel never returns. An archived thread (a solved
+        # mini) is not cached either; it keeps its old name.
+        channel = (guild.get_channel_or_thread(puzzle.channel_id)
                    if guild is not None and puzzle.channel_id else None)
-        category = getattr(channel, "category", None)
+        # A thread reports its parent's category, but thread names don't clash
+        # with the category's channels, so a mini skips the clash check.
+        category = (None if puzzle.parent_puzzle_id is not None
+                    else getattr(channel, "category", None))
         if category is not None and text_channel_named(
                 category, want, exclude_id=getattr(channel, "id", None)) is not None:
             if on_channel_clash == "ask":
@@ -4304,10 +4310,8 @@ class PuzzleService:
         # Only edit when the normalised name actually changes: adding punctuation
         # Discord strips (e.g. "Monster Mash" -> "Monster Mash!") leaves
         # channel_name unchanged, and a no-op edit would waste a rename-bucket token.
-        if guild is not None and puzzle.channel_id:
-            channel = guild.get_channel(puzzle.channel_id)
-            if channel is not None and self.needs_rename(channel, puzzle.channel_name):
-                await self.safe_rename(channel, puzzle.channel_name)
+        if channel is not None and self.needs_rename(channel, puzzle.channel_name):
+            await self.safe_rename(channel, puzzle.channel_name)
         if guild is not None:
             # The voice channel follows the puzzle's name (best-effort).
             try:
@@ -4341,6 +4345,17 @@ class PuzzleService:
                     await self.refresh_target(hunt, target_group)
                 except Exception:
                     failed.append(tag)
+
+        # A mini's row is on its minimeta's own roll-up table, which no tag-group
+        # refresh above reaches. Best-effort, as on solve: the badge records staleness.
+        if puzzle.parent_puzzle_id is not None:
+            parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
+            if parent is not None:
+                try:
+                    await self.refresh_minimeta(hunt, parent)
+                except Exception:
+                    logger.exception("rename: minimeta rollup refresh failed for parent %s",
+                                     puzzle.parent_puzzle_id)
 
         # Puzzles feeding this one show its name in their Feeds line.
         if gsheet_cog is not None:

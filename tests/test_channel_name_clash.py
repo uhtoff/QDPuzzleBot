@@ -96,6 +96,7 @@ def _guild(*cats):
     g.categories = list(cats)
     g.channels = [ch for c in cats for ch in c.channels]
     g.get_channel.side_effect = lambda cid: next((c for c in g.channels if c.id == cid), None)
+    g.get_channel_or_thread.side_effect = g.get_channel.side_effect
     return g
 
 
@@ -225,6 +226,7 @@ def _rename_env(*names_ids, own_id=50):
     cat = _cat(900, *names_ids)
     own = next(ch for ch in cat.text_channels if ch.id == own_id)
     guild = MagicMock(); guild.get_channel.side_effect = lambda cid: own if cid == own_id else None
+    guild.get_channel_or_thread.side_effect = guild.get_channel.side_effect
     bot = MagicMock(); bot.get_cog.return_value = None
     return PuzzleService(bot, notifier=AsyncMock()), guild, own
 

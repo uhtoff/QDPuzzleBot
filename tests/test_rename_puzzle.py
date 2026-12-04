@@ -64,6 +64,8 @@ class _FakeGuild:
     def get_channel(self, _cid):
         return self._channel
 
+    get_channel_or_thread = get_channel  # real Guild: channels as well as threads
+
 
 def _svc_no_sheets():
     from bot.core.puzzle_service import PuzzleService
