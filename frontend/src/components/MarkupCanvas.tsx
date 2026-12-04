@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ActionIcon, Box, Button, ColorSwatch, Group, Slider, Stack, Textarea, Tooltip } from "@mantine/core";
 import { useElementSize, useMergedRef } from "@mantine/hooks";
 import {
@@ -17,6 +17,7 @@ import { cycleIndex } from "../lib/cycleIndex";
 import { useWheelZoom } from "../hooks/useZoomPan";
 import { encodeSnapshot, flattenMarkup, snapshotScale } from "../lib/markupSnapshot";
 import { buildPostForm } from "../lib/postToDiscord";
+import { isPendingMark, nextPendingId, type MarkPayload } from "../lib/markupCache";
 import { notifyError, notifySuccess } from "../util";
 import { PostToDiscordModal } from "./PostToDiscordModal";
 
@@ -169,16 +170,25 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   /** The existing text mark the open editor is changing, if any. Null means the
    *  editor is creating a new mark. */
   const [editingId, setEditingId] = useState<number | null>(null);
-  /** A mark mid-drag: its id and the clamped offset it is previewed at. Held
-   *  until the PATCH settles so the mark does not flash back before the refetch. */
-  const [moving, setMoving] = useState<null | { id: number; dx: number; dy: number }>(null);
+  /** A mark mid-drag: its id, its points when the drag began, and the clamped
+   *  offset it is previewed at. The preview is drawn from `from`, not from the
+   *  cached points: once released, the cache already holds the moved points
+   *  (the save is optimistic), and offsetting those again would draw the mark
+   *  twice as far until the PATCH settles and the preview is cleared. */
+  const [moving, setMoving] =
+    useState<null | { id: number; from: [number, number][]; dx: number; dy: number }>(null);
   /** The live drag. A ref because pointer-up must read the latest offset, and
    *  the start point never needs to trigger a render. */
   const moveDrag = useRef<null | {
     id: number; start: [number, number]; points: [number, number][]; dx: number; dy: number;
   }>(null);
-  /** Ids created in this session, newest last — undo pops from here. */
-  const mine = useRef<number[]>([]);
+  /** Marks created in this session, newest last — undo pops from here. `id` is
+   *  the pending id until the save returns, then the real one; `saved` settles
+   *  to the real id, or null if the save failed. */
+  const mine = useRef<{ id: number; saved: Promise<number | null> }[]>([]);
+  /** The pending id of the stroke just released. Its live line stays drawn
+   *  until that mark is in the cache, so there is no frame with neither. */
+  const [strokeAwaits, setStrokeAwaits] = useState<number | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   /** The clipping viewport. Task 10 anchors zoom on it; declared here because
    *  the frame Box below already needs the ref. */
@@ -277,19 +287,40 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     return normPoint(e.clientX, e.clientY, rect, MARKUP_MARGIN);
   }, []);
 
-  const commitStroke = useCallback(async (points: [number, number][]) => {
-    if (points.length < 2) return;
+  /** Save a new mark. It is on screen at once (under a pending id) and saved
+   *  in the background; a failed save takes it off again and says why. */
+  const create = useCallback((mark: MarkPayload, style: Partial<MarkStyle>) => {
+    const pendingId = nextPendingId();
+    const entry = { id: pendingId, saved: Promise.resolve<number | null>(null) };
+    entry.saved = createMark.mutateAsync({ mark, style, pendingId }).then(
+      (saved) => { entry.id = saved.id; return saved.id; },
+      (err) => {
+        notifyError(err);
+        mine.current = mine.current.filter((e) => e !== entry);
+        return null;
+      },
+    );
+    mine.current.push(entry);
+    return { pendingId, saved: entry.saved };
+  }, [createMark]);
+
+  /** Returns the pending id the stroke is drawn under, or null if it was too
+   *  short to be a mark. */
+  const commitStroke = useCallback((points: [number, number][]) => {
+    if (points.length < 2) return null;
     const rounded = points.map(([x, y]) => [round4(x), round4(y)]) as [number, number][];
-    try {
-      const mark = await createMark.mutateAsync({
-        mark: { kind: kindFor(tool), points: rounded },
-        style: styleFor(tool, colour, width_),
-      });
-      mine.current.push(mark.id);
-    } catch (e) {
-      notifyError(e);
+    return create({ kind: kindFor(tool), points: rounded }, styleFor(tool, colour, width_)).pendingId;
+  }, [create, tool, colour, width_]);
+
+  // Before paint, so the released line and its cached copy never both vanish
+  // for a frame (the cache is filled a few microtasks after pointer-up).
+  useLayoutEffect(() => {
+    if (strokeAwaits == null) return;
+    if ((marks.data ?? []).some((m) => m.id === strokeAwaits)) {
+      setStroke([]);
+      setStrokeAwaits(null);
     }
-  }, [createMark, tool, colour, width_]);
+  }, [marks.data, strokeAwaits]);
 
   /** Delete every mark the eraser circle currently covers. Called on pointer
    *  down and on every move while dragging, so the eraser sweeps rather than
@@ -301,14 +332,16 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     const cx = at[0] * imgBox.w;
     const cy = at[1] * imgBox.h;
     for (const m of marks.data ?? []) {
-      if (erased.current.has(m.id)) continue;
+      // A mark still saving has no id the server knows; the sweep takes it on
+      // a later move, once the save lands.
+      if (isPendingMark(m) || erased.current.has(m.id)) continue;
       if (!markHit(m, imgBox.w, imgBox.h, cx, cy, r)) continue;
       erased.current.add(m.id);
       // Erasing one of my own marks must also drop it from the undo stack.
       // Without this, Ctrl+Z later pops an id the server has already deleted:
       // the request 404s, the user gets an error toast, and the undo is spent
       // without undoing anything.
-      mine.current = mine.current.filter((id) => id !== m.id);
+      mine.current = mine.current.filter((e) => e.id !== m.id);
       deleteMark.mutate(m.id, { onError: (err) => notifyError(err) });
     }
   }, [toNorm, imgBox.w, imgBox.h, width_, marks.data, deleteMark]);
@@ -339,24 +372,21 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     }
     if (tool === "move") {
       // Empty space does nothing: Move never creates a mark.
-      const m = topMarkAt(marks.data ?? [], imgBox.w, imgBox.h,
+      const m = topMarkAt((marks.data ?? []).filter((x) => !isPendingMark(x)), imgBox.w, imgBox.h,
         at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom);
       if (!m) return;
       moveDrag.current = { id: m.id, start: at, points: m.shape.points, dx: 0, dy: 0 };
-      setMoving({ id: m.id, dx: 0, dy: 0 });
+      setMoving({ id: m.id, from: m.shape.points, dx: 0, dy: 0 });
       (e.target as Element).setPointerCapture?.(e.pointerId);
       return;
     }
     if (tool === "stamp") {
       // Same focus reasoning as the text tool below.
       e.preventDefault();
-      createMark.mutateAsync({
-        mark: {
-          kind: "stamp", points: [[round4(at[0]), round4(at[1])]],
-          size: round4(textSizeFor(width_) * STAMP_SIZE_FACTOR), symbol: stampSymbol,
-        },
-        style: styleFor(tool, colour, width_),
-      }).then((mark) => { mine.current.push(mark.id); }, (err) => notifyError(err));
+      create({
+        kind: "stamp", points: [[round4(at[0]), round4(at[1])]],
+        size: round4(textSizeFor(width_) * STAMP_SIZE_FACTOR), symbol: stampSymbol,
+      }, styleFor(tool, colour, width_));
       return;
     }
     if (tool === "text") {
@@ -375,6 +405,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     }
     drawing.current = true;
     (e.target as Element).setPointerCapture?.(e.pointerId);
+    setStrokeAwaits(null);
     setStroke([at]);
   };
 
@@ -389,7 +420,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       if (!at) return;
       const d = moveDrag.current;
       [d.dx, d.dy] = clampMove(d.points, at[0] - d.start[0], at[1] - d.start[1], MARKUP_MARGIN);
-      setMoving({ id: d.id, dx: d.dx, dy: d.dy });
+      setMoving({ id: d.id, from: d.points, dx: d.dx, dy: d.dy });
       return;
     }
     if (panning.current) {
@@ -424,8 +455,9 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       if (d.dx === 0 && d.dy === 0) { setMoving(null); return; }
       const points = translatePoints(d.points, d.dx, d.dy)
         .map(([x, y]) => [round4(x), round4(y)] as [number, number]);
-      // Cleared on settle, not on release: the mutation resolves after the
-      // refetch, so the mark stays where it was dropped rather than snapping back.
+      // Cleared on settle, not on release. The cache takes the new points
+      // optimistically, but a few microtasks later; clearing now could paint
+      // one frame of the mark back where it started.
       updateMark.mutate({ markId: d.id, points }, {
         onError: (err) => notifyError(err),
         onSettled: () => setMoving(null),
@@ -434,9 +466,9 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     }
     if (!drawing.current) return;
     drawing.current = false;
-    const points = stroke;
-    setStroke([]);
-    void commitStroke(points);
+    const pendingId = commitStroke(stroke);
+    if (pendingId == null) setStroke([]);
+    else setStrokeAwaits(pendingId);
   };
 
   // The browser reclaiming the pointer (alt-tab, a system gesture, the modal
@@ -465,7 +497,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       if (!body) {
         // Clearing the text is how you delete a text mark from its editor; the
         // server refuses an empty text, so it goes through the delete path.
-        mine.current = mine.current.filter((id) => id !== editing);
+        mine.current = mine.current.filter((e) => e.id !== editing);
         deleteMark.mutate(editing, { onError: (err) => notifyError(err) });
       } else if (body !== (existing?.text ?? "").trim()) {
         updateMark.mutate({ markId: editing, text: body }, { onError: (err) => notifyError(err) });
@@ -473,18 +505,11 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       return;
     }
     if (!body) return;
-    try {
-      const mark = await createMark.mutateAsync({
-        mark: {
-          kind: "text", points: [[round4(at.x), round4(at.y)]], text: body,
-          size: round4(textSize),
-        },
-        style: styleFor("text", colour, width_),
-      });
-      mine.current.push(mark.id);
-    } catch (e) {
-      notifyError(e);
-    }
+    // Awaited so openPost's dialog opens on a saved mark, not a pending one.
+    await create({
+      kind: "text", points: [[round4(at.x), round4(at.y)]], text: body,
+      size: round4(textSize),
+    }, styleFor("text", colour, width_)).saved;
   };
 
   /** Font size as a fraction of the image's height, from the size slider. */
@@ -494,7 +519,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
 
   /** A mark's points, shifted by the drag preview if it is the one being moved. */
   const pointsOf = (m: MediaMark): [number, number][] =>
-    moving && moving.id === m.id ? translatePoints(m.shape.points, moving.dx, moving.dy) : m.shape.points;
+    moving && moving.id === m.id ? translatePoints(moving.from, moving.dx, moving.dy) : m.shape.points;
 
   /** Double-clicking a text mark (Move tool) opens its editor where a new one
    *  would open for a click on the mark's anchor, so the text does not jump. */
@@ -505,7 +530,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     if (!img || !frame || !imgBox.w || !imgBox.h) return;
     const at = normPoint(e.clientX, e.clientY, img, MARKUP_MARGIN);
     if (!at) return;
-    const texts = (marks.data ?? []).filter((m) => m.kind === "text");
+    const texts = (marks.data ?? []).filter((m) => m.kind === "text" && !isPendingMark(m));
     const m = topMarkAt(texts, imgBox.w, imgBox.h, at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom);
     if (!m) return;
     e.preventDefault();
@@ -520,7 +545,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   };
 
   /** Opens the post dialog. Any half-typed text mark is committed first, so it
-   *  is in the query data (the mutation awaits the refetch) before rendering. */
+   *  is saved (commitText awaits the save) before rendering. */
   const openPost = async () => {
     await commitText();
     setPostOpen(true);
@@ -545,8 +570,13 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   };
 
   const undo = useCallback(() => {
+    // A mark still saving is undone once its save lands (it has no server id
+    // to delete before then); one whose save failed is already gone.
     const last = mine.current.pop();
-    if (last != null) deleteMark.mutate(last, { onError: (e) => notifyError(e) });
+    if (!last) return;
+    void last.saved.then((id) => {
+      if (id != null) deleteMark.mutate(id, { onError: (e) => notifyError(e) });
+    });
   }, [deleteMark]);
 
   // Keyboard: 1-8 pick a tool (in toolbar order), Ctrl/⌘+Z undoes the last mark

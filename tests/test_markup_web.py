@@ -78,7 +78,14 @@ def web():
         stop_patches(patches)
 
 
-async def test_creating_a_mark_returns_it_and_pushes_the_board(web):
+#: The one event a mark change publishes. Not a "board" event: the board,
+#: evidence and image lists carry nothing about ink, and a board event makes
+#: every dashboard in the hunt refetch all of them on every stroke. Only the
+#: image's own mark list needs reloading, so the event names the image.
+MARKUP_EVENT = {"type": "markup", "uid": "U1", "guild_id": 123, "media_id": 7}
+
+
+async def test_creating_a_mark_returns_it_and_announces_that_images_markup(web):
     app, service, _ctx, _mdb, _cog, pub = web
     client = app.test_client()
     resp = await client.post("/api/media/7/markup", json={
@@ -88,7 +95,7 @@ async def test_creating_a_mark_returns_it_and_pushes_the_board(web):
     assert resp.status_code == 201
     assert (await resp.get_json())["kind"] == "pen"
     assert service.create_mark.call_args.kwargs["media_id"] == 7
-    pub.assert_called_once()
+    pub.assert_called_once_with(MARKUP_EVENT)
 
 
 async def test_a_malformed_mark_is_a_400_not_a_500(web):
@@ -130,13 +137,13 @@ async def test_markup_on_an_archived_hunts_image_is_refused(web):
     service.create_mark.assert_not_called()
 
 
-async def test_erasing_a_mark_deletes_it_and_pushes_the_board(web):
+async def test_erasing_a_mark_deletes_it_and_announces_that_images_markup(web):
     app, service, _ctx, _mdb, _cog, pub = web
     client = app.test_client()
     resp = await client.delete("/api/media/7/markup/9")
     assert resp.status_code == 200
     service.delete_mark.assert_called_once_with(mark_id=9, media_id=7)
-    pub.assert_called_once()
+    pub.assert_called_once_with(MARKUP_EVENT)
 
 
 async def test_erasing_a_missing_mark_is_a_404(web):
@@ -208,4 +215,4 @@ async def test_moving_a_mark_passes_its_new_points_through(web):
     assert resp.status_code == 200
     kw = service.update_mark.call_args.kwargs
     assert (kw["points"], kw["style"], kw["text"]) == ([[0.2, 0.3], [0.4, 0.5]], None, None)
-    pub.assert_called_once()
+    pub.assert_called_once_with(MARKUP_EVENT)

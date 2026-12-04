@@ -173,6 +173,22 @@ def _notify_board(uid, guild_snowflake):
         logger.exception("board push failed")
 
 
+def _notify_markup(uid, guild_snowflake, media_id):
+    """Best-effort push that one image's marks changed — never raises.
+
+    Deliberately not a board event: nothing on the board, evidence or image
+    lists depends on ink, and a board event makes every dashboard in the hunt
+    refetch all of them. Drawing sends one of these per stroke, so only the
+    image's own mark list is reloaded. Same hunt gate as "board" in ws_activity.
+    """
+    try:
+        event = _board_event(uid, guild_snowflake)
+        event.update(type="markup", media_id=media_id)
+        events.publish(event)
+    except Exception:
+        logger.exception("markup push failed")
+
+
 async def _notify_board_soon(uid, guild_snowflake):
     """Async adapter around `_notify_board` for use as `schedule_tiling`'s
     `after` callback, which awaits whatever it's given. `_notify_board` itself
@@ -4207,7 +4223,7 @@ async def create_mark(media_id):
             media_id=media_id, mark=body.get("mark"), style=body.get("style"))
     except MarkupRejected as exc:
         return jsonify({"error": str(exc)}), 400
-    _notify_board(ctx["hunt"]["uid"], ctx["guild_snowflake"])
+    _notify_markup(ctx["hunt"]["uid"], ctx["guild_snowflake"], media_id)
     await _audit("create_mark", hunt_uid=ctx["hunt"]["uid"])
     return jsonify(web_data.mark_to_json(mark)), 201
 
@@ -4259,7 +4275,7 @@ async def update_mark(media_id, mark_id):
         return jsonify({"error": str(exc)}), 404
     except MarkupRejected as exc:
         return jsonify({"error": str(exc)}), 400
-    _notify_board(ctx["hunt"]["uid"], ctx["guild_snowflake"])
+    _notify_markup(ctx["hunt"]["uid"], ctx["guild_snowflake"], media_id)
     # Markup is open to any member who can see the hunt, and this edits ink that
     # may be someone else's -- audited for the same reason create_mark is.
     await _audit("update_mark", hunt_uid=ctx["hunt"]["uid"])
@@ -4278,7 +4294,7 @@ async def delete_mark(media_id, mark_id):
         markup_service.delete_mark(mark_id=mark_id, media_id=media_id)
     except markup_service.MarkNotFound as exc:
         return jsonify({"error": str(exc)}), 404
-    _notify_board(ctx["hunt"]["uid"], ctx["guild_snowflake"])
+    _notify_markup(ctx["hunt"]["uid"], ctx["guild_snowflake"], media_id)
     # Erasing another member's ink was the one markup action that left no trail.
     await _audit("delete_mark", hunt_uid=ctx["hunt"]["uid"])
     return jsonify({"ok": True})

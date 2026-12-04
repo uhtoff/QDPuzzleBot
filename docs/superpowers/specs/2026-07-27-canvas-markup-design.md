@@ -216,6 +216,12 @@ check: a shared hunt is a shared workspace. No `created_by` column.
 **Live sync**: each mutation calls the existing `_push_board()`, the same WS push region
 mutations use, so two people marking up one image see each other without a reload.
 
+> **Superseded 2026-12-04:** mark mutations now publish their own `"markup"` event
+> (`{uid, guild_id, media_id}`, same hunt gate as `"board"`), and only that image's mark list
+> refetches — a board push per stroke made every dashboard in the hunt reload everything. Saves
+> are also optimistic (`frontend/src/lib/markupCache.ts`): a mark is on screen before the server
+> answers, because US solvers were waiting two transatlantic round trips per stroke.
+
 **Concurrency**: one row per mark means simultaneous drawing touches disjoint rows. (This is
 why a single JSON document column was rejected — every save would be a whole-document replace.)
 

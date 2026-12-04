@@ -1324,6 +1324,32 @@ async def _board_event_visible(event, membership, roles_by_guild):
     return hunt_visible(hunt, membership, roles_by_guild, guilds_map)
 
 
+async def _ws_event_visible(event, user_id, membership, roles_by_guild):
+    """Whether the activity socket may send `event` to this user.
+
+    Guild membership (checked by the caller) only proves the user belongs to the
+    guild; per-hunt team-role visibility (hunt_visible) is a finer-grained gate
+    that membership alone does not enforce — check it per event type.
+    Default-deny: an unrecognised event type (e.g. a future type that may carry
+    hidden-hunt data) is dropped rather than sent on guild membership alone. The
+    directly-sent "ready" event bypasses this.
+    """
+    kind = event.get("type")
+    if kind == "activity":
+        return await _activity_event_visible(event, user_id, event["guild_id"])
+    if kind in ("board", "markup"):
+        # "markup" names a hunt the same way "board" does, plus the media id
+        # whose marks changed; whoever may see the hunt may see its ink.
+        return await _board_event_visible(event, membership, roles_by_guild)
+    if kind in ("message", "message_edit", "message_delete", "voice"):
+        # Live channels only (archived channels emit no events); the live
+        # channel-permission check matches the same per-hunt role gate.
+        # "voice" carries the puzzle's (or hunt general) TEXT channel id, so
+        # the same check applies.
+        return await _activity_event_visible(event, user_id, event["guild_id"])
+    return False
+
+
 async def _channel_messages_visible(channel_id, membership, roles_by_guild):
     """Authorize a transcript request via the owning hunt (works for archived,
     channel-deleted hunts, unlike the live channel-permission check)."""
@@ -1462,25 +1488,7 @@ async def ws_activity():
             if event.get("guild_id") not in membership:
                 continue
 
-            # Guild membership only proves the user belongs to the guild; per-hunt
-            # team-role visibility (hunt_visible) is a finer-grained gate that
-            # membership alone does not enforce — check it per event type.
-            # Default-deny: an unrecognised event type (e.g. a future type that may
-            # carry hidden-hunt data) is dropped rather than sent on guild
-            # membership alone. The directly-sent "ready" event bypasses this loop.
-            visible = False
-            if event.get("type") == "activity":
-                visible = await _activity_event_visible(event, user["id"], event["guild_id"])
-            elif event.get("type") == "board":
-                visible = await _board_event_visible(event, membership, roles_by_guild)
-            elif event.get("type") in ("message", "message_edit", "message_delete", "voice"):
-                # Live channels only (archived channels emit no events); the live
-                # channel-permission check matches the same per-hunt role gate.
-                # "voice" carries the puzzle's (or hunt general) TEXT channel id, so
-                # the same check applies.
-                visible = await _activity_event_visible(event, user["id"], event["guild_id"])
-
-            if visible:
+            if await _ws_event_visible(event, user["id"], membership, roles_by_guild):
                 await websocket.send_json(event)
                 last_sent = time.monotonic()
     except asyncio.CancelledError:

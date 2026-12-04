@@ -316,6 +316,7 @@ export interface ActivityEvent {
   message_id?: string; // for type === "message_delete"
   voice_count?: number; // for type === "voice"; channel_id is the TEXT channel
   hunt_uid?: string; // for type === "voice" on a hunt's general channel
+  media_id?: number; // for type === "markup": the image whose marks changed
 }
 
 export interface RollupAnswer {
