@@ -1589,12 +1589,17 @@ export function deleteMarkOptions(qc: QueryClient, mediaId: number) {
       return { removed: at < 0 ? undefined : { mark: list[at], at } };
     },
     // A refused erase puts the mark back where it was in the stacking order.
-    onError: (_e: unknown, _markId: number,
+    // Not on a 404: the mark is already gone (someone else erased it first),
+    // and putting it back would leave ink here that nobody can remove. Nor if
+    // it is already back, from a refetch that landed while the erase was out.
+    onError: (e: unknown, markId: number,
               ctx: { removed?: { mark: MediaMark; at: number } } | undefined) => {
       const removed = ctx?.removed;
       if (!removed) return;
+      if (e instanceof ApiError && e.status === 404) return;
       qc.setQueryData<MarkCache>(key, (old) => {
         const list = [...(old ?? [])];
+        if (list.some((m) => m.id === markId)) return list;
         list.splice(Math.min(removed.at, list.length), 0, removed.mark);
         return list;
       });

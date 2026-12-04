@@ -164,7 +164,30 @@ describe("erasing a mark", () => {
     const obs = new MutationObserver(qc, deleteMarkOptions(qc, 7));
     const done = obs.mutate(2).catch(() => undefined);
     await flush();
+    requests[0].resolve(500, { error: "Something went wrong." });
+    await done;
+    expect(ids(qc)).toEqual([1, 2, 3]);
+  });
+
+  it("stays gone if the server says it no longer exists", async () => {
+    // Someone else erased it first. Their delete event may already have been
+    // applied, so nothing later would take a restored copy off again.
+    const qc = client([mark(1), mark(2), mark(3)]);
+    const obs = new MutationObserver(qc, deleteMarkOptions(qc, 7));
+    const done = obs.mutate(2).catch(() => undefined);
+    await flush();
     requests[0].resolve(404, { error: "That mark no longer exists." });
+    await done;
+    expect(ids(qc)).toEqual([1, 3]);
+  });
+
+  it("is not put back twice if a refetch already brought it back", async () => {
+    const qc = client([mark(1), mark(2), mark(3)]);
+    const obs = new MutationObserver(qc, deleteMarkOptions(qc, 7));
+    const done = obs.mutate(2).catch(() => undefined);
+    await flush();
+    qc.setQueryData(markupKey(7), [mark(1), mark(2), mark(3)]);
+    requests[0].resolve(500, { error: "Something went wrong." });
     await done;
     expect(ids(qc)).toEqual([1, 2, 3]);
   });
