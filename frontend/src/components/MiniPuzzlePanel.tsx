@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useStackedRows } from "../hooks/useStackedRows";
 import { ActionIcon, Badge, Box, Button, Group, Stack, Text, TextInput, Tooltip } from "@mantine/core";
-import { IconCheck, IconPencil, IconTrash, IconX } from "@tabler/icons-react";
+import { IconCheck, IconEdit, IconPencil, IconTrash, IconX } from "@tabler/icons-react";
 import type { MiniPuzzle } from "../types";
 import { useCreateMini, useDeleteMini, useRenamePuzzle, useSolvePuzzle } from "../api";
 import { notifyError, showSheetWarning } from "../util";
@@ -153,14 +153,17 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
           const buttons = (
             <>
               {mini.solved ? (
-                <Tooltip label="Unsolve">
+                // Opens the answer window: the answer's pencil changes it, and
+                // Mark unsolved is there too.
+                <Tooltip label="Change answer or unsolve">
                   <ActionIcon
                     size="sm"
                     variant="subtle"
-                    color="red"
+                    color="gray"
+                    aria-label="Change answer or unsolve"
                     onClick={() => setSolveMini(mini.id)}
                   >
-                    <IconX size={14} />
+                    <IconEdit size={14} />
                   </ActionIcon>
                 </Tooltip>
               ) : (

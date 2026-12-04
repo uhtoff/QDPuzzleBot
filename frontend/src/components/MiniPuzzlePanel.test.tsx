@@ -28,3 +28,10 @@ describe("MiniPuzzlePanel rename", () => {
     expect(html).toContain("First Mini");
   });
 });
+
+describe("MiniPuzzlePanel answers", () => {
+  it("offers to change the answer of a solved mini only, to anyone", () => {
+    const html = wrap(<MiniPuzzlePanel parentId={9} minis={minis} uid="h" />);
+    expect(html.match(/aria-label="Change answer or unsolve"/g)).toHaveLength(1);
+  });
+});

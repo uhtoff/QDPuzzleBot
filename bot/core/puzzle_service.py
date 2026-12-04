@@ -3602,6 +3602,16 @@ class PuzzleService:
             failed_group_ids = (await self._untag_unused_feeds(puzzle, guild, hunt))[1]
             tag_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
             failed_group_ids.extend(await self.refresh_targets(hunt, tag_groups))
+            # A mini's answer is on its minimeta's own roll-up table, which only
+            # the solve/unsolve transitions re-render. Best-effort, as there.
+            if puzzle.parent_puzzle_id is not None:
+                parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
+                if parent is not None:
+                    try:
+                        await self.refresh_minimeta(hunt, parent)
+                    except Exception:
+                        logger.exception("answer write: minimeta rollup refresh failed for parent %s",
+                                         puzzle.parent_puzzle_id)
             failed_puzzle_ids = []
             gsheet_cog = self._gsheet_cog(hunt)
             # Partials show in the header too (user, 2026-11-26). update_solution

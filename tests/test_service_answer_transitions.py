@@ -308,3 +308,50 @@ async def test_reopen_with_no_answers_left_skips_the_header_write():
     gsheet.restore_puzzle_from_solved_sheet.assert_awaited_once()
     # The restore already put the empty/"Unsolved" header back.
     gsheet.update_solution.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write", ["change_solution", "edit_answer"])
+async def test_changing_a_solved_minis_answer_refreshes_its_minimetas_rollup(write):
+    """No solved/unsolved transition, so only this branch can carry the new
+    answer onto the minimeta's own roll-up table (no tag-group refresh reaches it)."""
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    svc.refresh_minimeta = AsyncMock()
+    minimeta = make_puzzle(id=50, name="The Minimeta")
+    mini = _with_answers(["OLD"], solved=True, expected=1, id=71, parent_puzzle_id=50)
+    hunt = make_hunt()
+    with _db() as pdb:
+        pdb.get_by_attr.side_effect = lambda **kw: minimeta if kw == {"id": 50} else None
+        if write == "change_solution":
+            await svc.change_solution(None, hunt, mini, "NEW")
+        else:
+            await svc.edit_answer(None, hunt, mini, 1, "NEW")
+    assert [a.answer for a in mini.answers] == ["NEW"]
+    assert mini.solved is True
+    svc.refresh_minimeta.assert_awaited_once_with(hunt, minimeta)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_minimeta_refresh_does_not_fail_the_answer_change():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    svc.refresh_minimeta = AsyncMock(side_effect=RuntimeError("sheets down"))
+    minimeta = make_puzzle(id=50, name="The Minimeta")
+    mini = _with_answers(["OLD"], solved=True, expected=1, id=71, parent_puzzle_id=50)
+    with _db() as pdb:
+        pdb.get_by_attr.side_effect = lambda **kw: minimeta if kw == {"id": 50} else None
+        await svc.change_solution(None, make_hunt(), mini, "NEW")
+        pdb.commit.assert_called_with(mini)
+    gsheet.update_solution.assert_awaited_once_with(mini)
+
+
+@pytest.mark.asyncio
+async def test_changing_an_ordinary_puzzles_answer_touches_no_minimeta():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    svc.refresh_minimeta = AsyncMock()
+    p = _with_answers(["OLD"], solved=True, expected=1)
+    with _db():
+        await svc.change_solution(None, make_hunt(), p, "NEW")
+    svc.refresh_minimeta.assert_not_awaited()
