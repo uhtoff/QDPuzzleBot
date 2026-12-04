@@ -187,13 +187,23 @@ def _notify_markup(uid, guild_snowflake, media_id, change):
     dashboard applies it with no refetch: one per stroke, with several people
     drawing, kept cancelling each viewer's refetch before it could land. Same
     hunt gate as "board" in ws_activity.
+
+    Each change is numbered per image (`seq`, also set on an upserted mark), and
+    the number is returned: a dashboard that sees one skipped refetches that
+    image, and one holding a mark with a higher number keeps it. Call this
+    straight after the write, with no await between, so the numbers follow the
+    order the writes happened in.
     """
+    seq = events.next_markup_seq(media_id)
+    if "mark" in change:
+        change["mark"]["seq"] = seq
     try:
         event = _board_event(uid, guild_snowflake)
-        event.update(type="markup", media_id=media_id, **change)
+        event.update(type="markup", media_id=media_id, seq=seq, **change)
         events.publish(event)
     except Exception:
         logger.exception("markup push failed")
+    return seq
 
 
 def _client_token(body):

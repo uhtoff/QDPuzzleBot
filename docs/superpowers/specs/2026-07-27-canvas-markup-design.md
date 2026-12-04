@@ -225,6 +225,12 @@ mutations use, so two people marking up one image see each other without a reloa
 > the creating tab's `client_token`) and dashboards apply it to their cache with no refetch:
 > refetching per event starved viewers when four people drew at once, because each new event
 > cancelled the refetch in flight. A socket (re)connect (`"ready"`) refetches.
+> Changes are numbered per image (`seq`, in memory, one more per change; the list's
+> `X-Markup-Seq` header says which change it is current to). A dashboard skips a change its
+> list already includes, refetches that image when a number is skipped, and keeps the
+> higher-numbered copy of a mark when a save's answer and a live change disagree. A client
+> whose event queue overflowed is sent `"resync"` and refetches, since the dropped events are
+> usually the last ones and no later number would reveal them.
 
 **Concurrency**: one row per mark means simultaneous drawing touches disjoint rows. (This is
 why a single JSON document column was rejected — every save would be a whole-document replace.)

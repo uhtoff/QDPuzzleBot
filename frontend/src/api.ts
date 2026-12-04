@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { subscribeActivity } from "./hooks/activityStream";
-import { applyMarkupChange, mergeFetched, patchMark, pendingMark, pendingToken, replaceMark, withMark, withoutMark, type MarkPatch, type MarkPayload, type MarkupChange } from "./lib/markupCache";
+import { applyMarkupChange, mergeFetched, patchMark, pendingMark, pendingToken, replaceMark, settleMark, withMark, withoutMark, type MarkPatch, type MarkPayload, type MarkupChange } from "./lib/markupCache";
 import { onAuthLost } from "./queryClient";
 import type { ActivityEvent, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
 import type { LoadPanel, LoadServer } from "./lib/loadChart";
@@ -13,11 +13,16 @@ function csrfToken(): string {
 }
 
 /** Wrap fetch with credentials so the session cookie is always sent. */
-async function apiGet<T>(path: string): Promise<T> {
+/** A successful GET's Response, for the few callers that read a header too. */
+async function apiGetResponse(path: string): Promise<Response> {
   const res = await fetch(path, { credentials: "include" });
   if (res.status === 401) throw authLost();
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return res.json() as Promise<T>;
+  return res;
+}
+
+async function apiGet<T>(path: string): Promise<T> {
+  return (await apiGetResponse(path)).json() as Promise<T>;
 }
 
 /** An API failure: the friendly message, plus the server's error slug and
@@ -1443,11 +1448,33 @@ export function useDeleteRegion(uid: string) {
  *  "is anything still saving on this image" is one isMutating call. */
 export const markupKey = (mediaId: number | null) => ["markup", mediaId] as const;
 
-/** Live mark changes this tab has seen, so a fetch that was in flight when one
- *  arrived can apply it again on top of its (possibly older) result. Numbered
- *  in arrival order; only the recent tail is kept. */
-const markupLog: { seq: number; mediaId: number; change: MarkupChange }[] = [];
-let markupSeq = 0;
+/** What a client knows about the live mark stream.
+ *
+ *  The server numbers every change to an image's marks (`seq`, one more each
+ *  time), and a fetched list says which number it is current to. So:
+ *  - a change numbered at or below what the list already reflects is skipped;
+ *  - a number skipped means a change was missed, and that image refetches;
+ *  - a mark keeps the number of the change that last set it, and an older copy
+ *    (a save's answer arriving after someone else's later change) loses.
+ *
+ *  `log` is the changes seen, so a fetch that was in flight when one arrived
+ *  can apply it again on top of its (possibly older) result; `n` counts them
+ *  in arrival order, for a server that sends no numbers. Only the recent tail
+ *  is kept. `last` is the newest change number reflected, per image. */
+type MarkupSync = {
+  log: { n: number; seq?: number; mediaId: number; change: MarkupChange }[];
+  n: number;
+  last: Map<number, number>;
+};
+const markupSyncs = new WeakMap<QueryClient, MarkupSync>();
+function markupSync(qc: QueryClient): MarkupSync {
+  let sync = markupSyncs.get(qc);
+  if (!sync) {
+    sync = { log: [], n: 0, last: new Map() };
+    markupSyncs.set(qc, sync);
+  }
+  return sync;
+}
 /** Every mounted useMarkup subscribes, and the stream hands each of them the
  *  same event object — handle each one once. */
 const handledEvents = new WeakSet<object>();
@@ -1455,36 +1482,68 @@ const handledEvents = new WeakSet<object>();
 /** Apply one live event to the cached mark lists. Mark changes go straight
  *  into the cache: no refetch, which is what kept viewers starved when several
  *  people drew at once (each new event cancelled the refetch in flight). A
- *  (re)connect refetches instead, since events may have been missed meanwhile. */
+ *  refetch happens only when changes may have been missed: on a (re)connect,
+ *  when the server says it dropped some ("resync"), or when a change number
+ *  was skipped — and then only for that image. */
 export function handleMarkupEvent(qc: QueryClient, ev: ActivityEvent) {
   if (handledEvents.has(ev)) return;
   handledEvents.add(ev);
-  if (ev.type === "ready") {
+  if (ev.type === "ready" || ev.type === "resync") {
     void qc.invalidateQueries({ queryKey: ["markup"] });
     return;
   }
   if (ev.type !== "markup" || ev.media_id == null) return;
+  const { seq } = ev;
   const change: MarkupChange | null =
-    ev.op === "upsert" && ev.mark ? { op: "upsert", mark: ev.mark, client_token: ev.client_token }
+    ev.op === "upsert" && ev.mark
+      ? { op: "upsert", mark: seq == null ? ev.mark : { ...ev.mark, seq }, client_token: ev.client_token }
       : ev.op === "delete" && ev.mark_id != null ? { op: "delete", mark_id: ev.mark_id }
       : null;
   if (!change) return;
-  markupSeq += 1;
-  markupLog.push({ seq: markupSeq, mediaId: ev.media_id, change });
-  if (markupLog.length > 500) markupLog.splice(0, markupLog.length - 500);
+  const sync = markupSync(qc);
+  const last = sync.last.get(ev.media_id);
+  // Already in the list: the fetch that set `last` was current to at least here.
+  if (seq != null && last != null && seq <= last) return;
+  sync.n += 1;
+  sync.log.push({ n: sync.n, seq, mediaId: ev.media_id, change });
+  if (sync.log.length > 500) sync.log.splice(0, sync.log.length - 500);
+  const missed = seq != null && last != null && seq > last + 1;
+  if (seq != null && last != null) sync.last.set(ev.media_id, seq);
   const key = markupKey(ev.media_id);
   if (qc.getQueryData(key) !== undefined) {
     qc.setQueryData<MarkCache>(key, (old) => applyMarkupChange(old, change));
   }
+  if (missed) void qc.invalidateQueries({ queryKey: key });
 }
 
 /** Fetch an image's marks and make the result current: this tab's marks still
- *  saving stay, and changes that arrived during the fetch are re-applied. */
+ *  saving stay, and changes newer than the fetched list are re-applied. */
 export async function fetchMarkup(qc: QueryClient, mediaId: number): Promise<MediaMark[]> {
-  const since = markupSeq;
-  const fresh = await apiGet<MediaMark[]>(`/api/media/${mediaId}/markup`);
-  const during = markupLog.filter((e) => e.mediaId === mediaId && e.seq > since).map((e) => e.change);
-  return mergeFetched(fresh, qc.getQueryData<MarkCache>(markupKey(mediaId)), during);
+  const sync = markupSync(qc);
+  const since = sync.n;
+  const res = await apiGetResponse(`/api/media/${mediaId}/markup`);
+  const header = res.headers.get("X-Markup-Seq");
+  // The change number this list is current to; absent from an older server.
+  const upTo = header != null && /^\d+$/.test(header) ? Number(header) : undefined;
+  let fresh = (await res.json()) as MediaMark[];
+  if (upTo != null) fresh = fresh.map((m) => ({ ...m, seq: upTo }));
+  // Changes the list may not include: numbered after it, or (with no numbers
+  // to go by) any that arrived while the fetch was in flight.
+  const during = sync.log.filter((e) => e.mediaId === mediaId
+    && (upTo != null && e.seq != null ? e.seq > upTo : e.n > since));
+  if (upTo != null) {
+    let last = upTo;
+    let missed = false;
+    for (const e of during) {
+      if (e.seq == null) continue;
+      if (e.seq > last + 1) missed = true;
+      if (e.seq > last) last = e.seq;
+    }
+    sync.last.set(mediaId, Math.max(last, sync.last.get(mediaId) ?? 0));
+    // One went missing between the list and the changes seen since: again.
+    if (missed) setTimeout(() => void qc.invalidateQueries({ queryKey: markupKey(mediaId) }), 0);
+  }
+  return mergeFetched(fresh, qc.getQueryData<MarkCache>(markupKey(mediaId)), during.map((e) => e.change));
 }
 
 export function useMarkup(mediaId: number | null) {
@@ -1559,14 +1618,19 @@ export function updateMarkOptions(qc: QueryClient, mediaId: number) {
       qc.setQueryData<MarkCache>(key, (old) => patchMark(old, markId, patch));
       return { before };
     },
+    // Not if the list already holds a later change to this mark (someone
+    // else's, whose live event overtook this answer): the newer one stays.
     onSuccess: (saved: MediaMark) => {
-      qc.setQueryData<MarkCache>(key, (old) => (old ?? []).map((m) => (m.id === saved.id ? saved : m)));
+      qc.setQueryData<MarkCache>(key, (old) => settleMark(old, saved));
     },
     // Put back only this mark as it was, not a snapshot of the whole list: a
     // snapshot would also undo any other save that landed in the meantime.
+    // And not over a change that arrived since, which is newer than `before`.
     onError: (_e: unknown, { markId }: UpdateMarkVars, ctx: { before?: MediaMark } | undefined) => {
       const before = ctx?.before;
-      if (before) qc.setQueryData<MarkCache>(key, (old) => (old ?? []).map((m) => (m.id === markId ? before : m)));
+      if (!before) return;
+      qc.setQueryData<MarkCache>(key, (old) =>
+        (old ?? []).map((m) => (m.id === markId && m.seq === before.seq ? before : m)));
     },
   };
 }

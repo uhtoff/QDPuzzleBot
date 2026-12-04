@@ -992,8 +992,15 @@ async def media_markup(media_id):
     _media, err = await _visible_media(media_id)
     if err:
         return err
-    return jsonify([web_data.mark_to_json(m)
+    # Read together, with no await between, so the number is exactly the last
+    # change these marks include. The dashboard ignores live changes numbered
+    # at or below it and refetches if a later one goes missing. A header, not
+    # a new body shape, so a tab still running older code keeps working.
+    seq = events.markup_seq(media_id)
+    resp = jsonify([web_data.mark_to_json(m)
                     for m in markup_service.list_marks(media_id)])
+    resp.headers["X-Markup-Seq"] = str(seq)
+    return resp
 
 
 @api_bp.route("/hunts/<uid>/media", methods=["POST"])
@@ -1483,6 +1490,11 @@ async def ws_activity():
             if (now - last_sent) >= _WS_PING_SECONDS:
                 await websocket.send_json({"type": "ping"})
                 last_sent = now
+            if events.take_overflow(queue):
+                # This client fell far enough behind that events were dropped.
+                # They are gone, so say so: it refetches what it applies live.
+                await websocket.send_json({"type": "resync"})
+                last_sent = time.monotonic()
             if event is None:
                 continue
             if event.get("guild_id") not in membership:

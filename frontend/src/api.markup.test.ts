@@ -15,7 +15,10 @@ const mark = (id: number, x = 0.1): MediaMark => ({
   text: null,
 });
 
-type Pending = { url: string; method: string; body?: BodyInit | null; resolve: (status: number, body: unknown) => void };
+type Pending = {
+  url: string; method: string; body?: BodyInit | null;
+  resolve: (status: number, body: unknown, headers?: Record<string, string>) => void;
+};
 let requests: Pending[];
 
 beforeEach(() => {
@@ -24,7 +27,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => new Promise((done) => {
     requests.push({
       url, method: init?.method ?? "GET", body: init?.body,
-      resolve: (status, body) => done(new Response(JSON.stringify(body), { status })),
+      resolve: (status, body, headers) => done(new Response(JSON.stringify(body), { status, headers })),
     });
   }));
 });
@@ -214,5 +217,112 @@ describe("moving a mark", () => {
     requests[0].resolve(404, { error: "no such mark" });
     await done;
     expect(qc.getQueryData<MediaMark[]>(markupKey(7))![1]).toEqual(mark(2));
+  });
+});
+
+/** A client whose list came from a fetch the server marked current to change
+ *  number `seq` — which is what switches the numbered rules on. */
+async function synced(marks: MediaMark[], seq: number) {
+  const qc = client([]);
+  const fetched = fetchMarkup(qc, 7);
+  await flush();
+  requests[0].resolve(200, marks, { "X-Markup-Seq": String(seq) });
+  qc.setQueryData(markupKey(7), await fetched);
+  requests.length = 0;
+  return qc;
+}
+const xs = (qc: QueryClient) => (qc.getQueryData<MediaMark[]>(markupKey(7)) ?? []).map((m) => m.shape.points[0][0]);
+const gets = () => requests.filter((r) => r.method === "GET").length;
+
+describe("numbered changes", () => {
+  it("the next number is applied with no fetch", async () => {
+    const qc = await synced([mark(1)], 50);
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(2), seq: 51 }));
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(3), seq: 52 }));
+    await flush();
+    expect(ids(qc)).toEqual([1, 2, 3]);
+    expect(gets()).toBe(0);
+  });
+
+  it("a skipped number means a change was missed: the change is applied and the image refetches", async () => {
+    const qc = await synced([mark(1)], 50);
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(3), seq: 52 }));
+    expect(ids(qc)).toEqual([1, 3]);
+    await flush();
+    expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual(["GET /api/media/7/markup"]);
+    // The refetch brings the missed mark; later numbers follow on from it.
+    requests[0].resolve(200, [mark(1), mark(2), mark(3)], { "X-Markup-Seq": "52" });
+    await flush();
+    expect(ids(qc)).toEqual([1, 2, 3]);
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(4), seq: 53 }));
+    await flush();
+    expect(gets()).toBe(1);
+  });
+
+  it("a change the fetched list already includes is not applied again", async () => {
+    // Queued behind the fetch: an older position for mark 1, and a mark the
+    // list no longer has. Neither may undo what the list says.
+    const qc = await synced([mark(1, 0.9)], 50);
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(1, 0.1), seq: 49 }));
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(2), seq: 50 }));
+    await flush();
+    expect(ids(qc)).toEqual([1]);
+    expect(xs(qc)).toEqual([0.9]);
+    expect(gets()).toBe(0);
+  });
+
+  it("only changes numbered after the fetched list are replayed over it", async () => {
+    const qc = client([mark(1)]);
+    const fetched = fetchMarkup(qc, 7);
+    await flush();
+    // Both arrive while the fetch is in flight. The list is current to 51, so
+    // it already has the erase of mark 2 that change 51 was; 52 is newer.
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(2), seq: 50 }));
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(3), seq: 52 }));
+    requests[0].resolve(200, [mark(1)], { "X-Markup-Seq": "51" });
+    expect((await fetched).map((m) => m.id)).toEqual([1, 3]);
+  });
+
+  it("a save's answer does not undo a later change by someone else", async () => {
+    const qc = await synced([mark(1), mark(2)], 50);
+    const obs = new MutationObserver(qc, updateMarkOptions(qc, 7));
+    const done = obs.mutate({ markId: 2, points: [[0.7, 0.7], [0.8, 0.8]] });
+    await flush();
+    expect(xs(qc)).toEqual([0.1, 0.7]);
+    // Mine was change 51; theirs, 52, arrives before my answer does.
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(2, 0.7), seq: 51 }));
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(2, 0.5), seq: 52 }));
+    requests[0].resolve(200, { ...mark(2, 0.7), seq: 51 });
+    await done;
+    expect(xs(qc)).toEqual([0.1, 0.5]);
+  });
+
+  it("a save's answer is applied when nothing later has arrived", async () => {
+    const qc = await synced([mark(1), mark(2)], 50);
+    const obs = new MutationObserver(qc, updateMarkOptions(qc, 7));
+    const done = obs.mutate({ markId: 2, points: [[0.7, 0.7], [0.8, 0.8]] });
+    await flush();
+    // The server rounds; its answer, not the guess, is what stays.
+    requests[0].resolve(200, { ...mark(2, 0.75), seq: 51 });
+    await done;
+    expect(xs(qc)).toEqual([0.1, 0.75]);
+  });
+
+  it("a refused move does not put the old position back over a later change", async () => {
+    const qc = await synced([mark(1), mark(2)], 50);
+    const obs = new MutationObserver(qc, updateMarkOptions(qc, 7));
+    const done = obs.mutate({ markId: 2, points: [[0.7, 0.7], [0.8, 0.8]] }).catch(() => undefined);
+    await flush();
+    handleMarkupEvent(qc, markupEvent({ op: "upsert", mark: mark(2, 0.5), seq: 51 }));
+    requests[0].resolve(500, { error: "Something went wrong." });
+    await done;
+    expect(xs(qc)).toEqual([0.1, 0.5]);
+  });
+
+  it("the server saying it dropped events refetches", async () => {
+    const qc = await synced([mark(1)], 50);
+    handleMarkupEvent(qc, { type: "resync" } as ActivityEvent);
+    await flush();
+    expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual(["GET /api/media/7/markup"]);
   });
 });

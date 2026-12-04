@@ -317,6 +317,7 @@ export interface ActivityEvent {
   voice_count?: number; // for type === "voice"; channel_id is the TEXT channel
   hunt_uid?: string; // for type === "voice" on a hunt's general channel
   media_id?: number; // for type === "markup": the image whose marks changed
+  seq?: number; // for type === "markup": this change's number, one more per change to the image
   op?: "upsert" | "delete"; // for type === "markup"
   mark?: MediaMark; // for type === "markup", op "upsert": the mark as saved
   mark_id?: number; // for type === "markup", op "delete"
@@ -377,6 +378,9 @@ export interface MediaMark {
   shape: { points: [number, number][]; size?: number; symbol?: string };
   style: MarkStyle;
   text: string | null;
+  /** The number of the change that last set this mark, per image and rising;
+   *  of two copies, the higher is newer. Absent on a mark not yet saved. */
+  seq?: number;
 }
 
 export interface PuzzleImage {

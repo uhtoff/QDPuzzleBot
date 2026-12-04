@@ -80,6 +80,19 @@ export function replaceMark(list: MediaMark[] | undefined, pendingId: number, sa
   return all.map((m) => (m.id === pendingId ? saved : m));
 }
 
+/** True if `incoming` should replace `held`: it is the later change, or there
+ *  are no change numbers to tell (a mark not yet saved, or an older server). */
+function isNewer(incoming: MediaMark, held: MediaMark): boolean {
+  return incoming.seq == null || held.seq == null || incoming.seq > held.seq;
+}
+
+/** Put a save's answer in place of the mark it changed, unless the list
+ *  already holds a later change to that mark. A mark no longer in the list
+ *  (erased meanwhile) is not re-added. */
+export function settleMark(list: MediaMark[] | undefined, saved: MediaMark): MediaMark[] {
+  return (list ?? []).map((m) => (m.id === saved.id && isNewer(saved, m) ? saved : m));
+}
+
 export function withoutMark(list: MediaMark[] | undefined, id: number): MediaMark[] {
   return (list ?? []).filter((m) => m.id !== id);
 }
@@ -119,7 +132,8 @@ function ownPendingId(token: string | undefined): number | null {
 
 /** Apply one live change. Idempotent, so a change seen twice (two editors on
  *  the same image, or replayed over a refetch) does no harm. A new mark that
- *  this tab drew replaces its pending stand-in rather than drawing twice. */
+ *  this tab drew replaces its pending stand-in rather than drawing twice. A
+ *  change older than the copy already held (by `seq`) leaves that copy alone. */
 export function applyMarkupChange(list: MediaMark[] | undefined, change: MarkupChange): MediaMark[] {
   let all = list ?? [];
   if (change.op === "delete") return withoutMark(all, change.mark_id);
@@ -129,7 +143,7 @@ export function applyMarkupChange(list: MediaMark[] | undefined, change: MarkupC
     if (!all.some((m) => m.id === mark.id)) return all.map((m) => (m.id === pendingId ? mark : m));
     all = withoutMark(all, pendingId);
   }
-  if (all.some((m) => m.id === mark.id)) return all.map((m) => (m.id === mark.id ? mark : m));
+  if (all.some((m) => m.id === mark.id)) return settleMark(all, mark);
   return [...all, mark];
 }
 
