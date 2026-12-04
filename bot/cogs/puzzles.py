@@ -4757,7 +4757,8 @@ class Puzzles(commands.Cog):
 
         Usage: `!rename_puzzle new name`
         Example: `!rename_puzzle the actual clueless crossword`
-        Run in the puzzle's channel. Organisers/admins only. Alias: `!rename_meta`."""
+        Run in the puzzle's channel (or a mini-puzzle's thread). Organisers/admins only.
+        Alias: `!rename_meta`."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
