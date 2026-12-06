@@ -4331,6 +4331,19 @@ class PuzzleService:
 
         PuzzleJsonDb.commit(puzzle)
 
+        # The pins carry the name: the puzzle's own title, and a mini's line in
+        # its minimeta's mini list. Done before the slower sheet work so the
+        # channel catches up at once. Best-effort: the rename is committed.
+        parent = (PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
+                  if puzzle.parent_puzzle_id is not None else None)
+        for pinned in (puzzle, parent):
+            if pinned is None:
+                continue
+            try:
+                await self.notifier.refresh_info(guild, hunt, pinned)
+            except Exception:
+                logger.exception("rename_puzzle: pin refresh failed for puzzle %s", pinned.id)
+
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             await gsheet_cog.update_puzzle(puzzle, True)
@@ -4358,13 +4371,11 @@ class PuzzleService:
 
         # A mini's row is on its minimeta's own roll-up table, which no tag-group
         # refresh above reaches. Best-effort, as on solve: the badge records staleness.
-        if puzzle.parent_puzzle_id is not None:
-            parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
-            if parent is not None:
-                try:
-                    await self.refresh_minimeta(hunt, parent)
-                except Exception:
-                    logger.exception("rename: minimeta rollup refresh failed for parent %s",
+        if parent is not None:
+            try:
+                await self.refresh_minimeta(hunt, parent)
+            except Exception:
+                logger.exception("rename: minimeta rollup refresh failed for parent %s",
                                      puzzle.parent_puzzle_id)
 
         # Puzzles feeding this one show its name in their Feeds line.
@@ -4391,6 +4402,19 @@ class PuzzleService:
 
         tag_group.name = name
         TagGroupJsonDb.commit(tag_group)
+
+        # The pins carry the group's name: the group chat's title, and the
+        # target's ("The meta channel for <group>"). Best-effort: it's committed.
+        refreshes = [lambda: self.notifier.refresh_group_info(guild, hunt, tag_group)]
+        target = (PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+                  if tag_group.target_puzzle_id else None)
+        if target is not None:
+            refreshes.append(lambda: self.notifier.refresh_info(guild, hunt, target))
+        for refresh in refreshes:
+            try:
+                await refresh()
+            except Exception:
+                logger.exception("rename_group: pin refresh failed for group %s", tag_group.id)
 
     def get_minis(self, minimeta_id):
         """Return ordered list of mini-puzzle PuzzleData for a minimeta."""
