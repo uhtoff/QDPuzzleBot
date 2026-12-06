@@ -26,8 +26,8 @@ from bot.core.answers import (
 )
 from bot.core import category_layout, drive_sharing, hunt_archive, media_gc, mod_invite, voice
 from bot.core.placements import (
-    answer_state, auto_place, effective_placements, eligible_targets, place, place_all, set_answer_feeds_nothing,
-    set_puzzle_feeds_nothing, unplace, unplace_all,
+    answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
+    place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
 )
 from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
@@ -1470,9 +1470,9 @@ class PuzzleService:
         skips the Feeds-line write, for a caller looping over many puzzles that
         writes them all once afterwards (refresh_header_links).
 
-        A bare ``feeds`` tag to a group with a target places every answer there
-        (in addition to wherever it already is) and clears "feeds nothing" on
-        the puzzle and its answers (never on a mini: minis get no placements).
+        A bare ``feeds`` tag to a group with a target places answers there
+        (placements.place_on_join: a multi-answer puzzle's answers already on
+        another meta stay put; never on a mini: minis get no placements).
         ``place_answers=False`` (place_answer adding the tag for one answer)
         places nothing.
 
@@ -1501,8 +1501,9 @@ class PuzzleService:
         puzzle.add_edge(group.id, edge)
         if (edge == "feeds" and place_answers and (group.target_puzzle_id or 0) > 0
                 and not puzzle.parent_puzzle_id):
-            place_all(puzzle, group.id, only=False)
-            set_puzzle_feeds_nothing(puzzle, False)
+            # Only a multi-answer puzzle needs to know where its answers are.
+            place_on_join(puzzle, group.id,
+                          self._eligible(puzzle) if is_multi_answer(puzzle) else ())
         PuzzleJsonDb.commit(puzzle)
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         failed = await self.refresh_targets(hunt, [group])

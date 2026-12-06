@@ -160,6 +160,27 @@ async def test_bare_feeds_places_all_answers_and_clears_flags(patched):
 
 
 @pytest.mark.asyncio
+async def test_adding_a_multi_answer_puzzle_leaves_answers_already_on_a_meta(patched):
+    # Dashboard "Add to group" / !feeds (user, 2026-12-06): only the answers not
+    # already on another meta join the new one.
+    svc, _ = _service()
+    on_g1, loose = _ans(1, "A", placements=[G1]), _ans(2, "B")
+    p = _feeding(G1, answers=[on_g1, loose], solved=True)
+    await svc.tag_with_edge(p, GROUPS[G2], "feeds")
+    assert on_g1.placements == [G1] and loose.placements == [G2]
+
+
+@pytest.mark.asyncio
+async def test_moving_a_multi_answer_puzzle_still_moves_every_answer(patched):
+    # "Move to" is unchanged: the puzzle and all its answers go.
+    svc, _ = _service()
+    on_g1, loose = _ans(1, "A", placements=[G1]), _ans(2, "B")
+    p = _feeding(G1, answers=[on_g1, loose], solved=True)
+    await svc.tag_edge_only(p, GROUPS[G2], "feeds")
+    assert on_g1.placements == [G2] and loose.placements == [G2]
+
+
+@pytest.mark.asyncio
 async def test_bare_feeds_with_no_answers_clears_the_puzzle_flag(patched):
     svc, _ = _service()
     p = _feeding()

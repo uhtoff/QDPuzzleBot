@@ -190,13 +190,23 @@ function dropFeeds(p: Puzzle, keep?: number, only?: number) {
     .filter((r) => r.edges.length > 0);
 }
 
-/** tag_with_edge(..., "feeds"): for a group with a target, place_all(only=False) and
- *  set_puzzle_feeds_nothing(False) (clears every answer's feeds_nothing too). */
+/** tag_with_edge(..., "feeds") for a group with a target: placements.place_on_join.
+ *  A single-answer puzzle: place_all(only=False) and set_puzzle_feeds_nothing(False).
+ *  A multi-answer one: a puzzle-level feeds_nothing is cleared (every answer's too),
+ *  then only answers neither on another group nor flagged feeds_nothing join.
+ *  Board placements are already effective, so any other group counts. */
 function placeAll(p: Puzzle, board: BoardGroup[], groupId: number) {
   if (!hasTarget(board, groupId)) return;
-  for (const a of p.answers) if (!a.placements.includes(groupId)) a.placements = [...a.placements, groupId];
-  p.feeds_nothing = false;
-  for (const a of p.answers) a.feeds_nothing = false;
+  const multi = Math.max(p.answers.length, p.expected_answers) >= 2;
+  if (!multi || p.feeds_nothing) {
+    p.feeds_nothing = false;
+    for (const a of p.answers) a.feeds_nothing = false;
+  }
+  for (const a of p.answers) {
+    if (a.placements.includes(groupId)) continue;
+    if (multi && (a.feeds_nothing || a.placements.length > 0)) continue;
+    a.placements = [...a.placements, groupId];
+  }
 }
 
 /** Server data with the pending operations applied on top. Pure: inputs are not mutated.

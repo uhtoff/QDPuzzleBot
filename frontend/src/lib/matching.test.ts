@@ -395,7 +395,20 @@ describe("applyPending", () => {
     expect(mv.answers.map((a) => a.placements)).toEqual([[EARTH], [EARTH]]);
     const add = applyPending(puzzles, board, [{ kind: "retag", puzzleId: 4, groupId: EARTH, groupCode: "earth", mode: "add" }])
       .find((p) => p.id === 4)!;
-    expect(add.answers.map((a) => a.placements)).toEqual([[FIRE, EARTH], [EARTH]]);
+    // P4 is multi-answer: LEMON is already on Fire, so only LIME joins Earth
+    // (place_on_join; user, 2026-12-06 -- previously every answer joined).
+    expect(add.answers.map((a) => a.placements)).toEqual([[FIRE], [EARTH]]);
+  });
+  it("retag add of a multi-answer puzzle keeps a feeds-nothing answer out; single-answer joins both", () => {
+    const { board, puzzles } = setup();
+    const multi = structuredClone(puzzles);
+    multi.find((p) => p.id === 4)!.answers[1].feeds_nothing = true;
+    const four = applyPending(multi, board, [{ kind: "retag", puzzleId: 4, groupId: EARTH, groupCode: "earth", mode: "add" }])
+      .find((p) => p.id === 4)!;
+    expect(four.answers.map((a) => [a.placements, a.feeds_nothing])).toEqual([[[FIRE], false], [[], true]]);
+    const one = applyPending(puzzles, board, [{ kind: "retag", puzzleId: 1, groupId: EARTH, groupCode: "earth", mode: "add" }])
+      .find((p) => p.id === 1)!;
+    expect(one.answers[0].placements).toEqual([FIRE, EARTH]);
   });
   it("retag remove unplaces the answers from that group", () => {
     const { board, puzzles } = setup();
