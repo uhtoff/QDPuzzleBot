@@ -1135,6 +1135,10 @@ New hunts give every puzzle its own Google spreadsheet. What goes where:
   minimeta's roll-up table lives in that puzzle's own file.
 - Each puzzle is its own file in the folder, named after the puzzle. Minis are tabs in
   their minimeta's file, and extra sheets are tabs in their puzzle's file.
+- A tab you add to a puzzle's file by hand in Google Sheets becomes one of its extra
+  sheets within about five minutes, listed in the drawer and the pinned message (in a
+  minimeta's file, it belongs to the minimeta). Renaming or deleting an extra sheet's tab
+  in Google Sheets is followed the same way.
 - Solving a puzzle moves its file into the **Solved** folder; unsolving moves it back. The
   file keeps its link either way.
 - If a file ends up in the wrong folder, is misnamed, or goes missing, an organiser's

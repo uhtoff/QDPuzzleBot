@@ -998,6 +998,19 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         )
         return PuzzleData.sort_by_puzzle_start(self.construct_puzzles(rows))
 
+    def get_file_owner(self, google_sheet_id: str):
+        """The puzzle whose own spreadsheet (files mode) this is, or None. A
+        minimeta's file also holds its minis' tabs, so the minis are skipped."""
+        if not google_sheet_id:
+            return None
+        rows = self._fetch_all(
+            "SELECT * FROM puzzles WHERE google_sheet_id = %s AND parent_puzzle_id IS NULL "
+            "ORDER BY id ASC LIMIT 1",
+            (google_sheet_id,),
+        )
+        puzzles = self.construct_puzzles(rows)
+        return puzzles[0] if puzzles else None
+
     def get_children(self, parent_puzzle_id: int):
         """Return all mini-puzzles whose parent_puzzle_id matches."""
         rows = self._fetch_all(

@@ -33,6 +33,9 @@ class AdditionalSheetData:
     on_solved_sheet: bool = False
     # Own spreadsheet (files mode, migration 051); "" = a tab on the hunt's.
     google_sheet_id: str = ""
+    # The tab's title as last seen by the files-mode tab poller (migration 073);
+    # None until first seen. A different title on the next look is a rename.
+    tab_title: Optional[str] = None
 
 @dataclass_json
 @dataclass

@@ -23,7 +23,8 @@ class _FakeSheets:
 
 def _poll(folders, sheets):
     bot = MagicMock()
-    bot.get_cog.return_value = sheets
+    # No Puzzles cog: these tests cover the activity marks, not the tab sync.
+    bot.get_cog.side_effect = lambda name: sheets if name == "GoogleSheets" else None
     db = MagicMock()
     db.files_hunt_folders.return_value = folders
     cog = SheetActivity(bot)

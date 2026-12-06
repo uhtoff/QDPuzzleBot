@@ -24,7 +24,7 @@ from bot.core.answers import (
     AnswerCountShort, record_add, record_change, record_edit, record_partial, record_remove,
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
 )
-from bot.core import category_layout, drive_sharing, hunt_archive, media_gc, mod_invite, voice
+from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, voice
 from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
     place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
@@ -3794,6 +3794,40 @@ class PuzzleService:
         PuzzleJsonDb.commit(puzzle)
         return True
 
+    @pushes_board(when=lambda changed: changed)
+    async def sync_file_tabs(self, guild, hunt, owner, file_id, tabs):
+        """Files mode: bring the extra sheets of *owner* (and its minis) in step
+        with the tabs in its own file *file_id* (bot.core.file_tabs). *tabs*: the
+        file's (sheetId, title) pairs. Caller holds owner's puzzle lock. Returns
+        the puzzles whose pinned Extra sheets list changed, after refreshing
+        those pins (best-effort)."""
+        minis = PuzzleJsonDb.get_children(owner.id) if owner.is_minimeta else []
+        plan = file_tabs.plan_tab_sync(file_id, tabs, owner, minis)
+        changed = {}
+        for page_id, title in plan.add:
+            sheet = AdditionalSheetData(puzzle_id=owner.id, puzzle_name=title,
+                                        google_page_id=page_id, google_sheet_id=file_id,
+                                        tab_title=title)
+            SheetsJsonDb.commit(sheet)
+            owner.additional_sheets.append(sheet)
+            changed[owner.id] = owner
+        for puzzle, sheet in plan.drop:
+            SheetsJsonDb.delete(sheet.id)
+            puzzle.additional_sheets = [s for s in puzzle.additional_sheets if s.id != sheet.id]
+            changed[puzzle.id] = puzzle
+        for puzzle, sheet, title, renamed in plan.retitle:
+            sheet.tab_title = title
+            if renamed:
+                sheet.puzzle_name = title
+                changed[puzzle.id] = puzzle
+            SheetsJsonDb.commit(sheet)
+        for puzzle in changed.values():
+            try:
+                await self.notifier.refresh_info(guild, hunt, puzzle)
+            except Exception:
+                logger.exception("sync_file_tabs: pin refresh failed for puzzle %s", puzzle.id)
+        return list(changed.values())
+
     async def _delete_additional_sheet(self, hunt, puzzle, sheet):
         """Delete an additional sheet's Google tab (best-effort) and its DB row,
         and drop it from the in-memory puzzle. Shared by the web + Discord removal
@@ -4563,7 +4597,8 @@ class PuzzleService:
         )
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
-            sheet.google_page_id = await gsheet_cog.create_additional_spreadsheet(puzzle, name)
+            sheet.google_page_id = await gsheet_cog.create_additional_spreadsheet(
+                puzzle, name, sheet=sheet)
         puzzle.additional_sheets.append(sheet)
         SheetsJsonDb.commit(sheet)
         return sheet
