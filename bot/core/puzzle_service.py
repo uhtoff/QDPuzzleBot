@@ -1661,13 +1661,14 @@ class PuzzleService:
 
     async def _untag_emptied(self, puzzle, group_ids, already, guild=None
                              ) -> tuple[list[int], list[int]]:
-        """Moving an answer to another meta takes the puzzle off the metas it
-        left once none of its answers is there (user, 2026-12-06: a move leaves
-        no trace). A tag with no answer on it is a promise of answers to come,
-        which the roll-up shows as a pending row, and a solver who moved the
-        answer away made none. Supersedes 2026-11-29's "an unfinished puzzle
-        keeps every tag" for a move only: Remove and back-to-unassigned still
-        keep the tag. *group_ids*: the metas the answer just left;
+        """Moving an answer to another meta, or removing it from one, takes the
+        puzzle off the metas it left once none of its answers is there (user,
+        2026-12-06/07: a move or a remove leaves no trace). A tag with no answer
+        on it is a promise of answers to come, which the roll-up shows as a
+        pending row, and a solver who took the answer away made none.
+        Supersedes 2026-11-29's "an unfinished puzzle keeps every tag" for a move
+        and a remove: back-to-unassigned still keeps every tag (the answer may go
+        to any of them). *group_ids*: the metas the answer just left;
         *already*: ones untagged by _untag_unused_feeds. Returns (untagged
         group ids, group ids whose sheet refresh failed); never raises a sheet
         error. A metapuzzle's last tag stays (untag_from refuses it). Given a
@@ -1825,10 +1826,10 @@ class PuzzleService:
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def unplace_answer(self, puzzle, group, answer_id: int, *, guild=None,
                              untag_unused: bool = True) -> None:
-        """Take one answer off `group`; the tag stays unless the puzzle is then
-        complete with every answer still resolved and `group` holds none of
-        them (_untag_unused_feeds, which also takes the channel out of a dropped
-        group's category given a `guild`). `untag_unused=False` skips that, for
+        """Take one answer off `group`; the puzzle leaves `group` once none of
+        its answers is there (_untag_emptied), or, complete with every answer
+        resolved, any group holding none (_untag_unused_feeds); either takes the
+        channel out of a dropped group's category given a `guild`. `untag_unused=False` skips that, for
         a caller taking the answer off several groups in turn ("back to
         unassigned"), where only the end state counts. LookupError for an
         unknown answer id, ValueError("not placed") if `group` is not one of its
@@ -1844,6 +1845,10 @@ class PuzzleService:
         if untag_unused:
             # untag_from re-renders each group it drops.
             untagged, failed = await self._untag_unused_feeds(puzzle, guild, hunt)
+            # Remove leaves no trace, like a move (user, 2026-12-07).
+            emptied, emptied_failed = await self._untag_emptied(puzzle, [group.id], untagged, guild)
+            untagged += emptied
+            failed += emptied_failed
         if group.id not in untagged:
             failed.extend(await self.refresh_targets(hunt, [group]))
         if failed:

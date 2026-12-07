@@ -366,16 +366,25 @@ async def test_unplace_answer_not_placed_raises(patched):
 
 
 @pytest.mark.asyncio
-async def test_unplace_answer_keeps_the_tag(patched):
-    # Unfinished puzzle: the tag stays. (On a COMPLETE puzzle the emptied
-    # group's tag now goes -- A2, see the test further down.)
+async def test_unplace_answer_takes_the_puzzle_off_the_emptied_meta(patched):
+    # Was "keeps the tag" for an unfinished puzzle (2026-11-29). Remove leaves no
+    # trace, like a move (user, 2026-12-07): G1 now holds none of its answers.
     svc, _ = _service()
     a1 = _ans(1, "A", [G1, G2])
     p = _feeding(G1, G2, answers=[a1], solved=False)
     await svc.unplace_answer(p, GROUPS[G1], 1)
     assert a1.placements == [G2]
-    assert p.has_edge(G1, "feeds")
+    assert not p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
     assert p.answers_dirty is True
+
+
+@pytest.mark.asyncio
+async def test_unplace_answer_keeps_a_meta_still_holding_another_answer(patched):
+    svc, _ = _service()
+    a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G1])
+    p = _feeding(G1, answers=[a1, a2], solved=False)
+    await svc.unplace_answer(p, GROUPS[G1], 1)
+    assert a1.placements == [] and p.has_edge(G1, "feeds")
 
 
 @pytest.mark.asyncio
@@ -571,14 +580,14 @@ async def test_place_answer_add_keeps_groups_still_holding_an_answer(patched):
 
 
 @pytest.mark.asyncio
-async def test_unplace_keeps_the_tag_until_the_answer_lands_elsewhere(patched):
+async def test_unplace_of_a_metas_last_answer_drops_the_tag_at_once(patched):
+    # Was "keeps the tag until the answer lands elsewhere" (2026-11-29): Remove now
+    # leaves no trace (user, 2026-12-07), so G1 goes on the remove itself.
     svc, _ = _service()
     a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
     p = _feeding(G1, G2, answers=[a1, a2], solved=True)
     _spy_refresh(svc)
     await svc.unplace_answer(p, GROUPS[G1], 1)
-    assert p.has_edge(G1, "feeds")                      # a1 is unplaced: wait
-    await svc.place_answer(p, GROUPS[G2], 1, only=True)
     assert not p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
 
 
@@ -597,13 +606,24 @@ async def test_an_unfinished_puzzle_leaves_the_meta_its_answer_moved_off(patched
 
 
 @pytest.mark.asyncio
-async def test_removing_an_unfinished_puzzles_last_answer_keeps_the_tag(patched):
-    # Remove is not a move: the tag stays, so the meta shows a pending row.
+async def test_removing_an_unfinished_puzzles_last_answer_drops_the_tag(patched):
+    # Remove leaves no trace, like a move (user, 2026-12-07): no pending row is left.
     svc, _ = _service()
     a1 = _ans(1, "A", [G1])
     p = _feeding(G1, answers=[a1], solved=False)
     _spy_refresh(svc)
     await svc.unplace_answer(p, GROUPS[G1], 1)
+    assert a1.placements == [] and not p.has_edge(G1, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_back_to_unassigned_keeps_every_tag(patched):
+    # untag_unused=False: the answer may still go to any of them.
+    svc, _ = _service()
+    a1 = _ans(1, "A", [G1])
+    p = _feeding(G1, answers=[a1], solved=False)
+    _spy_refresh(svc)
+    await svc.unplace_answer(p, GROUPS[G1], 1, untag_unused=False)
     assert a1.placements == [] and p.has_edge(G1, "feeds")
 
 
