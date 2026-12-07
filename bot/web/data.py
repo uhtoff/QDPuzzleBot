@@ -438,7 +438,7 @@ async def find_puzzle_by_sheet(spreadsheet_id, gid):
 
 
 # The puzzle columns the extension's chat lookups need (by sheet, by id).
-_CHAT_LOOKUP_COLS = ("p.id, p.name, p.channel_id, p.solved, p.parent_puzzle_id, p.hunt_id, "
+_CHAT_LOOKUP_COLS = ("p.id, p.name, p.url, p.channel_id, p.solved, p.parent_puzzle_id, p.hunt_id, "
                      "p.google_sheet_id, p.google_page_id, p.on_solved_sheet")
 
 

@@ -1,1 +1,3 @@
 Puzzle Chat is part of Puzzbot, licensed under the GNU General Public License v3.0. Source: https://github.com/uhtoff/QDPuzzleBot
+
+Icons in the panel header are from Tabler Icons (https://tabler.io/icons), MIT License, Copyright (c) 2020-2024 Paweł Kuna.

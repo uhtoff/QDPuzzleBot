@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { ActionIcon, Group, Indicator } from "@mantine/core";
-import { IconBrandDiscord, IconExternalLink, IconFileSpreadsheet } from "@tabler/icons-react";
+import { IconBrandDiscord, IconFileSpreadsheet, IconPuzzle } from "@tabler/icons-react";
 import type { Puzzle } from "../types";
 import { openPageViaExtension } from "../lib/extension";
 
@@ -52,7 +52,7 @@ export const PuzzleLinks = memo(function PuzzleLinks({ puzzle, onOpenChat }: Pro
           aria-label="Puzzle page"
           onClick={(e) => openPageViaExtension(e, sheetUrl, pageUrl)}
         >
-          <IconExternalLink size={16} />
+          <IconPuzzle size={16} />
         </ActionIcon>
       )}
     </Group>

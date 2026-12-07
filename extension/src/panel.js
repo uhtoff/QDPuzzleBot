@@ -10,6 +10,7 @@ import { linkRequestFits, dropsLinkOnUpdate } from "./lib/linkRequest.js";
 import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 import { siteOrigin, PAGE_FEEDBACK_PATH } from "./lib/pageKeys.js";
+import { headLinks } from "./lib/headLinks.js";
 
 const KIND_COMMAND = 3;
 const POLL_MS = 15000;
@@ -271,16 +272,33 @@ async function setState({ state, puzzle, channelNames: names }) {
 }
 
 function renderHead(puzzle, state) {
-  head.textContent = puzzle ? puzzle.name + (puzzle.solved && !puzzle.solution ? " (solved)" : "") : "";
-  if (puzzle?.solved && puzzle.solution) head.append(el("span", "chip-ok", "✓ Solved · " + puzzle.solution));
-  if (puzzle?.discord_url && state === "chat") {
+  const title = el("span", "h-title", puzzle ? puzzle.name + (puzzle.solved && !puzzle.solution ? " (solved)" : "") : "");
+  if (puzzle?.solved && puzzle.solution) title.append(el("span", "chip-ok", "✓ Solved · " + puzzle.solution));
+  const box = el("span", "h-links");
+  head.replaceChildren(title, box);
+  for (const l of headLinks(state === "loading" ? null : puzzle)) {
     const a = document.createElement("a");
-    a.href = puzzle.discord_url;
+    a.href = l.url;
     a.target = "_blank";
     a.rel = "noopener";
-    a.textContent = "(Discord)";
-    head.append(" ", a);
+    a.className = "h-link h-" + l.kind;
+    a.title = l.label;
+    a.setAttribute("aria-label", l.label);
+    a.append(icon(l.paths));
+    box.append(a);
   }
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+function icon(paths) {
+  const svg = document.createElementNS(SVG, "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: "16", height: "16", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  for (const d of paths) {
+    const p = document.createElementNS(SVG, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
 }
 
 let port = null;

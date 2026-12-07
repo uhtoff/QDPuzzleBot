@@ -14,7 +14,14 @@
   }
 }
 body { margin: 0; font: 13px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
-#head { padding: 8px 10px; font-weight: 600; border-bottom: 1px solid var(--line); }
+#head { display: flex; align-items: flex-start; gap: 6px; padding: 8px 10px; font-weight: 600; border-bottom: 1px solid var(--line); }
+#head .h-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#head .h-links { flex: none; display: flex; gap: 2px; margin: -3px 0; }
+#head .h-link { display: inline-flex; padding: 3px; border-radius: 4px; color: var(--dim); }
+#head .h-link:hover, #head .h-link:focus-visible { background: var(--hover); }
+#head .h-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#head .h-sheet { color: #2f9e44; }
+#head .h-discord { color: #5865f2; }
 #notice { padding: 10px; border-bottom: 1px solid var(--line); }
 #update[hidden], #link-note[hidden] { display: none; }
 #update, #link-note { display: flex; gap: 6px; align-items: flex-start; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, Highlight 12%, transparent); }
