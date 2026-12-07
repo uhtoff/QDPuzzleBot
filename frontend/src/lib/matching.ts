@@ -222,11 +222,17 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
       case "place": {
         const a = answer(op.answerId);
         if (!a) break;
+        const left = op.mode === "only" ? a.placements.filter((g) => g !== op.groupId) : [];
         if (op.mode === "only") a.placements = [op.groupId];
         else if (!a.placements.includes(op.groupId)) a.placements = [...a.placements, op.groupId];
         a.feeds_nothing = false;
         p.feeds_nothing = false;
         ensureFeeds(p, board, op.groupId);
+        // _untag_emptied: a move leaves no trace, so a meta the answer left holding none of the
+        // puzzle's answers loses the puzzle (a metapuzzle's last tag stays, server-side).
+        for (const g of left) {
+          if (!p.is_meta && !p.answers.some((x) => x.placements.includes(g))) dropFeeds(p, undefined, g);
+        }
         break;
       }
       case "clearAnswer": {

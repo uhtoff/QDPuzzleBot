@@ -1659,6 +1659,42 @@ class PuzzleService:
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
+    async def _untag_emptied(self, puzzle, group_ids, already, guild=None
+                             ) -> tuple[list[int], list[int]]:
+        """Moving an answer to another meta takes the puzzle off the metas it
+        left once none of its answers is there (user, 2026-12-06: a move leaves
+        no trace). A tag with no answer on it is a promise of answers to come,
+        which the roll-up shows as a pending row, and a solver who moved the
+        answer away made none. Supersedes 2026-11-29's "an unfinished puzzle
+        keeps every tag" for a move only: Remove and back-to-unassigned still
+        keep the tag. *group_ids*: the metas the answer just left;
+        *already*: ones untagged by _untag_unused_feeds. Returns (untagged
+        group ids, group ids whose sheet refresh failed); never raises a sheet
+        error. A metapuzzle's last tag stays (untag_from refuses it). Given a
+        `guild`, the channel leaves a dropped meta's category, as in
+        _untag_unused_feeds."""
+        eligible = self._eligible(puzzle)
+        held = {g for a in puzzle.answers or [] for g in effective_placements(a, eligible)}
+        untagged, failed = [], []
+        for gid in dict.fromkeys(group_ids):
+            if gid in already or gid in held or not puzzle.has_edge(gid, "feeds"):
+                continue
+            group = TagGroupJsonDb.get_by_attr(id=gid)
+            if group is None:
+                continue
+            try:
+                await self.untag_from(puzzle, group, edge="feeds", guild=guild)
+            except SheetRefreshError as exc:
+                failed.extend(exc.failed_group_ids)
+            except ValueError:
+                continue  # a metapuzzle's last tag
+            untagged.append(gid)
+        if untagged and guild is not None:
+            await self._move_out_of_dropped_groups(
+                guild, HuntJsonDb.get_by_attr(id=puzzle.hunt_id), puzzle,
+                [TagGroupJsonDb.get_by_attr(id=g) for g in untagged])
+        return untagged, failed
+
     async def _untag_unused_feeds(self, puzzle, guild=None, hunt=None
                                   ) -> tuple[list[int], list[int]]:
         """Keep the invariant (user, 2026-11-29): a COMPLETE puzzle whose answers
@@ -1773,6 +1809,9 @@ class PuzzleService:
         # untag_from re-renders each group it drops, so those leave `affected`.
         untagged, untag_failed = await self._untag_unused_feeds(puzzle, guild, hunt)
         failed.extend(untag_failed)
+        emptied, emptied_failed = await self._untag_emptied(puzzle, left, untagged, guild)
+        untagged += emptied
+        failed.extend(emptied_failed)
         affected += [TagGroupJsonDb.get_by_attr(id=g) for g in left if g not in untagged]
         failed.extend(await self.refresh_targets(hunt, affected))
         if group.id not in was_effective and group.id in self._eligible(puzzle):

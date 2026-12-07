@@ -350,6 +350,15 @@ describe("applyPending", () => {
     const only = applyPending(puzzles, board, [{ ...placeAdd(1, 1, WATER), mode: "only" }]);
     expect(only.find((p) => p.id === 1)!.answers[0].placements).toEqual([WATER]);
   });
+  it("place only: a meta the moved answer left empty loses the puzzle; one still holding an answer keeps it", () => {
+    const { board, puzzles } = setup();
+    // P4: LEMON on Fire, LIME unplaced, tagged Fire + Water. Moving LEMON to Water empties Fire.
+    const moved = applyPending(puzzles, board, [{ ...placeAdd(4, 3, WATER), mode: "only" }]).find((p) => p.id === 4)!;
+    expect(moved.rounds.map((r) => r.id)).toEqual([WATER]);
+    // Add (not a move) keeps Fire.
+    const added = applyPending(puzzles, board, [placeAdd(4, 3, WATER)]).find((p) => p.id === 4)!;
+    expect(added.rounds.map((r) => r.id)).toEqual([FIRE, WATER]);
+  });
   it("place clears feeds_nothing on answer and puzzle", () => {
     const { board, puzzles } = setup();
     const out = applyPending(puzzles, board, [placeAdd(8, 7, FIRE)]);

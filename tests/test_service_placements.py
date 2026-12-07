@@ -275,9 +275,10 @@ async def test_place_answer_adds_tag_without_placing_others(patched):
 
 
 @pytest.mark.asyncio
-async def test_place_answer_only_removes_other_placements_keeps_tags(patched):
-    # Unfinished puzzle: an emptied group keeps its tag (its next answer may go
-    # there). A complete puzzle loses it -- see the *_complete_* tests below.
+async def test_place_answer_only_removes_other_placements_and_the_emptied_tag(patched):
+    # A move leaves no trace (user, 2026-12-06; until then an unfinished puzzle
+    # kept the emptied tag): G3 held only the moved answer, so the puzzle leaves
+    # it; G1 still holds B, so it stays. Every touched group is re-rendered.
     svc, _ = _service()
     a1, a2 = _ans(1, "A", [G1, G3]), _ans(2, "B", [G1])
     p = _feeding(G1, G2, G3, answers=[a1, a2], solved=False)
@@ -290,7 +291,8 @@ async def test_place_answer_only_removes_other_placements_keeps_tags(patched):
     svc.refresh_targets = _refresh
     await svc.place_answer(p, GROUPS[G2], 1, only=True)
     assert a1.placements == [G2] and a2.placements == [G1]
-    assert all(p.has_edge(g, "feeds") for g in (G1, G2, G3))
+    assert p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
+    assert not p.has_edge(G3, "feeds")
     assert sorted(refreshed) == [G1, G2, G3]
 
 
@@ -581,13 +583,28 @@ async def test_unplace_keeps_the_tag_until_the_answer_lands_elsewhere(patched):
 
 
 @pytest.mark.asyncio
-async def test_an_unfinished_puzzle_keeps_its_emptied_tags(patched):
+async def test_an_unfinished_puzzle_leaves_the_meta_its_answer_moved_off(patched):
+    # Was "keeps its emptied tags" (2026-11-29). A move leaves no trace (user,
+    # 2026-12-06): G1 loses the puzzle. G3, which never held one of its answers,
+    # keeps it -- a tag made for answers still to come (its pending roll-up row).
     svc, _ = _service()
     a1, a2 = _ans(1, "A", [G1]), _ans(2, "B", [G2])
     p = _feeding(G1, G2, G3, answers=[a1, a2], solved=False)
     _spy_refresh(svc)
     await svc.place_answer(p, GROUPS[G2], 1, only=True)
-    assert all(p.has_edge(g, "feeds") for g in (G1, G2, G3))
+    assert not p.has_edge(G1, "feeds")
+    assert p.has_edge(G2, "feeds") and p.has_edge(G3, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_removing_an_unfinished_puzzles_last_answer_keeps_the_tag(patched):
+    # Remove is not a move: the tag stays, so the meta shows a pending row.
+    svc, _ = _service()
+    a1 = _ans(1, "A", [G1])
+    p = _feeding(G1, answers=[a1], solved=False)
+    _spy_refresh(svc)
+    await svc.unplace_answer(p, GROUPS[G1], 1)
+    assert a1.placements == [] and p.has_edge(G1, "feeds")
 
 
 @pytest.mark.asyncio
