@@ -2,6 +2,8 @@ import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { urlTokens, idTokens, lastSegment, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH, huntOfSheet, hiddenByHunt } from "../src/lib/pageKeys.js";
 
+import { closeVerdict } from "../src/lib/closeSolved.js";
+
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
 
 const table = {
@@ -176,11 +178,22 @@ describe("matchPage: last path segment (GPH /solve/<slug>)", () => {
     expect(matchPage(t, "https://gph.ex/solve/big-fish")).toMatchObject({ kind: "ambiguous", huntUid: null });
     expect(matchPage(t, "https://gph.ex/solve/big-fish", { hunt: "o" }).puzzle.id).toBe(9);
   });
-  it("Close solved does not take a segment match as its puzzle's page", () => {
+  it("Close solved takes a segment match as its puzzle's own page", () => {
     const t = gph([P(1, "https://gph.ex/puzzles/big-fish")]);
     const judged = judgeTab({ url: "https://gph.ex/solve/big-fish" },
       { table: t, origins: ["https://*.gph.ex/*"], override: null });
-    expect(judged).toMatchObject({ puzzleId: null });
+    expect(judged).toEqual({ puzzleId: 1, override: false, key: null, idKey: "big-fish" });
+    // A solved puzzle's tab, left on its solve page: Close solved closes it.
+    const judge = (tab) => judgeTab(tab, { table: t, origins: ["https://*.gph.ex/*"], override: null });
+    const stored = "https://gph.ex/puzzles/big-fish";
+    const tab = { url: "https://gph.ex/solve/big-fish", status: "complete" };
+    expect(closeVerdict({ kind: "keyed", puzzleId: 1, storedUrl: stored }, tab, () => false, judge).close).toBe(true);
+    expect(closeVerdict({ kind: "page", puzzleId: 1, openedUrl: stored, storedUrl: stored }, tab, () => false, judge).close).toBe(true);
+    // Another puzzle's solve page is not this one's.
+    const t2 = gph([P(1, stored), P(2, "https://gph.ex/puzzles/small-fry")]);
+    const judge2 = (x) => judgeTab(x, { table: t2, origins: ["https://*.gph.ex/*"], override: null });
+    expect(closeVerdict({ kind: "keyed", puzzleId: 1, storedUrl: stored },
+      { url: "https://gph.ex/solve/small-fry", status: "complete" }, () => false, judge2).close).toBe(false);
   });
 });
 

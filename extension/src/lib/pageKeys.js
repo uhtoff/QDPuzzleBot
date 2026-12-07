@@ -184,7 +184,8 @@ const NONE = { kind: "none", huntUid: null, puzzle: null, group: null, key: null
 // What `url` is in the key table: "exact" (normalisePageUrl-equal to a puzzle's stored link), else
 // "puzzle" or "group" by key, else "segment": the page's last path segment is the last segment of
 // exactly one of the hunt's stored links on this site (a GPH /solve/<slug> page for /puzzles/<slug>;
-// see slugOf for the segments that never count, and a segment several links share names none). "ambiguous" when several hits
+// see slugOf for the segments that never count, and a segment several links share names none; Close
+// solved takes it as the puzzle's own page, judgeTab). "ambiguous" when several hits
 // remain, else "none". Keys come only from hand-set links; the segment also works for guessed ones. `hunt` (the
 // current hunt, or the hunt Close solved was pressed for) comes first: when it lists the page's site,
 // only its hits count, so its key match beats another hunt's exact link, and a page it does not know
@@ -333,6 +334,9 @@ export function judgeTab(tab, { table, origins, override, dashboardOrigin, hunt 
   if (grantedHuntSite(table, tab.url, origins) === null) return null;
   if (override) return { puzzleId: override.general ? null : (override.puzzleId ?? null), override: true, key: null, idKey: null };
   const m = matchPage(table, tab.url, { hunt });
+  // A segment match is its puzzle's own page by construction: the shared segment is the id position of
+  // both the page and the stored link (a GPH /solve/<slug>), so Close solved closes it (user, 2026-12-07).
+  if (m.kind === "segment") return { puzzleId: m.puzzle.id, override: false, key: null, idKey: lastSegment(tab.url) };
   if (m.kind !== "puzzle" && m.kind !== "exact") return { puzzleId: null, override: false, key: null, idKey: null };
   const nameWords = new Set(textTokens(m.puzzle.name));
   const keys = m.puzzle.keys || [];
