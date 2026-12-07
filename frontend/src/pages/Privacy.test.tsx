@@ -42,6 +42,14 @@ describe("PrivacyPolicy", () => {
     expect(html).toContain("only when you click the dashboard&#x27;s buttons");
   });
 
+  it("describes the optional Discord tab access in the extension section", () => {
+    const html = render({ name: "QD Puzzbot", contact: "ops@example.test", test_instance: false });
+    expect(html).toContain("on your first click on the panel&#x27;s Discord link, the extension");
+    expect(html).toContain("reads the addresses of your discord.com tabs");
+    expect(html).toContain("It never reads their content and sends");
+    expect(html).toContain("If you decline, each click opens a new tab.");
+  });
+
   it("describes per-site page matching in the extension section", () => {
     const html = render({ name: "QD Puzzbot", contact: "ops@example.test", test_instance: false });
     expect(html).toContain("After you allow a hunt site, the extension reads the addresses of tabs on that site");

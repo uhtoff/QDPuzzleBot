@@ -48,6 +48,10 @@ picker uses send an address and title to the dashboard, and they are logged. Clo
 uses the tab addresses on allowed sites, to close hand-opened pages of solved puzzles. The user can remove
 a site in Options or `about:addons`.
 
+## Discord tabs (optional host permission, 1.6.0)
+
+The same optional `https://*/*` permission is requested for `https://discord.com/*` only from the user's first click on the panel header's Discord link, never at install (on Firefox, the sidebar's header). With it the extension reads the addresses of discord.com tabs, never their content, to switch to a tab already on that channel (or move an open Discord tab to it) instead of opening another tab. Nothing is sent anywhere. Declined, each click opens a new tab and it is not asked again. It can be removed in the `about:addons`.
+
 ## Reviewer notes
 
 Reuse `reviewer-notes.md` and `reviewer-setup-playbook.md`. On Firefox, the reviewer opens the
@@ -82,3 +86,8 @@ Run against the test instance (`https://puzzbot.com`, staging) before uploading:
     PDF by hand: the chat appears. Choose "Not this puzzle?" then "Show its chat here" on a
     different puzzle. From the dashboard, **Close solved** closes the hand-opened page of a
     solved puzzle.
+11. Header links (1.6.0): with a puzzle's chat in the sidebar, its header shows Spreadsheet,
+    Discord and Puzzle page icons. Each switches to a tab already on it (the Puzzle page
+    icon on the puzzle's own page does nothing); with none open it opens a new tab.
+    Ctrl/middle-click opens a new tab. The first Discord click asks for discord.com: allow it,
+    and a second click switches to that Discord tab.

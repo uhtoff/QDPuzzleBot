@@ -132,6 +132,13 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
             in the extension&apos;s Options or the browser&apos;s extension settings. The
             extension never reads page content.
           </List.Item>
+          <List.Item>
+            If you allow it, on your first click on the panel&apos;s Discord link, the extension
+            reads the addresses of your discord.com tabs, so that link switches to a tab already on
+            that channel instead of opening another. It never reads their content and sends
+            nothing anywhere. If you decline, each click opens a new tab. You can remove it in the
+            browser&apos;s extension settings.
+          </List.Item>
           <List.Item>It loads avatars and custom emoji images from Discord&apos;s CDN.</List.Item>
           <List.Item>
             It does not read other sites&apos; contents, the page contents of Sheets, or your

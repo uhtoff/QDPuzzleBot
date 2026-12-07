@@ -117,6 +117,11 @@ origin, so it must be listed explicitly in the `web` block of `config.json`:
   dashboard's "Puzzle page" link), which shows its puzzle's chat. With this copy installed
   a plain click on the dashboard's "Puzzle page" link (`openPage`) goes through the
   extension; ctrl/cmd/shift/middle clicks stay ordinary links.
+- The panel header's Spreadsheet, Discord and Puzzle page icons (1.6.0) reuse a tab already on
+  them (`openLink` in the background; `lib/linkTabs.js` picks the tab, the puzzle page goes
+  through `openPage`). Discord tabs are readable only once `https://discord.com/*` is granted:
+  the panel asks on the first Discord click (remembered as `discordTabsAsked`, so a decline is
+  not asked again). Smoke test: click each icon twice; the second click switches, not opens.
 - Tabs-mode hunts: only the chat panel applies (it follows the `#gid` of the sheet tab).
 - The hunt's own spreadsheet on a tab that is no puzzle's (Reference, Meta Matching) shows
   the hunt's general chat, as the dashboard's hunt board does. The lookup asks for this with
