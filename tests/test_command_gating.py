@@ -183,6 +183,7 @@ EXPECTED = [
     ("groups_with", "anyone"),
     ("info", "anyone"),
     ("info_bot", "anyone"),            # Utility cog
+    ("ipn", "anyone"),                 # Utility cog
     ("informs", "anyone"),
     ("informs_only", "anyone"),
     ("invite", "anyone"),              # Utility cog

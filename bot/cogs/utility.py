@@ -1,3 +1,4 @@
+import random
 import sys
 from datetime import datetime
 
@@ -7,6 +8,16 @@ from discord.ext import commands
 from bot import utils
 
 PY_VERSION = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+
+# !ipn: the Important Puzzle Number has been spotted. One line is picked at random.
+IPN_LINES = (
+    "The Important Puzzle Number has been sighted. Remain calm.",
+    "26 has entered the chat.",
+    "Letters of the alphabet: 26. Coincidence? Never.",
+    "Everybody take a shot of 26.",
+    "Somewhere, a puzzle constructor is smiling.",
+    "Two. Six. Twenty-six. Write it down.",
+)
 
 
 class Utility(commands.Cog):
@@ -42,6 +53,14 @@ class Utility(commands.Cog):
             description=f"Time since I went online: {current_time - self.start_time}."
         )
         await ctx.send(embed=embed)
+
+    @commands.command()
+    async def ipn(self, ctx):
+        """*Sound the alarm: the Important Puzzle Number (26) has been spotted.*
+
+        Usage: `!ipn`
+        Example: `!ipn`"""
+        await ctx.send(f"🔊🚨 **IPN ALERT** 🚨🔊\n{random.choice(IPN_LINES)}")
 
     @commands.command()
     async def starttime(self, ctx):
