@@ -11,6 +11,7 @@ import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, linkConfirm, m
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 import { siteOrigin, PAGE_FEEDBACK_PATH } from "./lib/pageKeys.js";
 import { headLinks } from "./lib/headLinks.js";
+import { DISCORD_ORIGINS } from "./lib/linkTabs.js";
 
 const KIND_COMMAND = 3;
 const POLL_MS = 15000;
@@ -285,8 +286,28 @@ function renderHead(puzzle, state) {
     a.title = l.label;
     a.setAttribute("aria-label", l.label);
     a.append(icon(l.paths));
+    a.addEventListener("click", (e) => openHeadLink(e, l, puzzle));
     box.append(a);
   }
+}
+
+// A plain click reuses a tab already on the link (the background picks it); a modified or
+// middle click keeps the browser's own new-tab behaviour. Discord tabs can only be found once
+// discord.com is granted: asked on the first Discord click (inside the click, which the
+// browser requires), and not asked again here once declined.
+let discordAsked = false;
+chrome.storage.local.get({ discordTabsAsked: false }).then((r) => (discordAsked = r.discordTabsAsked === true)).catch(() => {});
+function openHeadLink(e, link, puzzle) {
+  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  const open = () => {
+    if (!port || windowId === null) return void window.open(link.url, "_blank", "noopener"); // between reconnects
+    post({ type: "openLink", kind: link.kind, url: link.url, sheetUrl: puzzle?.sheet_url ?? null });
+  };
+  if (link.kind !== "discord" || discordAsked) return open();
+  discordAsked = true;
+  chrome.storage.local.set({ discordTabsAsked: true }).catch(() => {});
+  chrome.permissions.request({ origins: DISCORD_ORIGINS }).catch(() => false).then(open);
 }
 
 const SVG = "http://www.w3.org/2000/svg";

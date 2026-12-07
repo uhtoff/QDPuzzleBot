@@ -1,4 +1,5 @@
 import { gidSwitchUrl, parseSheetUrl } from "./lib/sheetUrl.js";
+import { pickLinkTab } from "./lib/linkTabs.js";
 import { createRegistry } from "./lib/registry.js";
 import { foldDuplicate } from "./lib/foldTab.js";
 import { cacheValid, drawerCacheValid, huntCacheValid, stateFor, shouldDeliver } from "./lib/panelState.js";
@@ -1209,6 +1210,7 @@ chrome.runtime.onConnect.addListener((port) => {
       if (pendingLink && linkRequestFits(pendingLink, tab)) safePost(port, { type: "link", ...pendingLink });
     } else if (msg.type === "peek") await peekChat(port, msg.huntUid, msg.channelId ?? null);
     else if (msg.type === "goto") await gotoChat(port, msg.huntUid, msg.channelId);
+    else if (msg.type === "openLink") await openLink(msg).catch((e) => console.warn("openLink failed", e));
     else if (msg.type === "hunt") {
       // A reconnecting panel's list: an unloaded background forgot it, and a tab
       // outside any hunt cannot say which hunt that was.
@@ -1445,6 +1447,31 @@ async function openPage(sheetUrl, puzzleUrl, senderTab) {
   pageTabs.add(created.id, sheet, puzzleUrl);
   persist();
   refreshTab(created).catch(() => {});
+}
+
+// A panel header link (sheet, Discord, puzzle page): reuse a tab already on it, as the
+// dashboard's page link does, else open it next to the panel window's tab.
+async function openLink({ windowId, kind, url, sheetUrl }) {
+  if (typeof url !== "string" || !/^https?:\/\//i.test(url) || !["sheet", "discord", "page"].includes(kind)) return;
+  const [active] = await chrome.tabs.query({ active: true, windowId });
+  if (!active) return;
+  if (kind === "page") {
+    const page = normalisePageUrl(url);
+    if (page && active.url && normalisePageUrl(active.url) === page) return;
+    await openPage(typeof sheetUrl === "string" ? sheetUrl : null, url, active);
+    return;
+  }
+  // Discord tabs' urls are readable only once the panel has been granted discord.com.
+  const tabs = await chrome.tabs.query(kind === "discord" ? { url: "https://discord.com/*" } : { url: "https://docs.google.com/spreadsheets/*" }).catch(() => []);
+  const pick = pickLinkTab(kind, url, tabs, active);
+  debugLog("link.open", { kind, action: pick.action });
+  if (pick.action === "stay") return;
+  if (pick.action === "focus") return focusTab(pick.tab);
+  if (pick.action === "navigate") {
+    await chrome.tabs.update(pick.tab.id, { url }).catch(() => {});
+    return focusTab(pick.tab);
+  }
+  await chrome.tabs.create({ url, windowId, index: active.index + 1, openerTabId: active.id, active: true }).catch(() => {});
 }
 
 // ---- "This is the page for..." (toolbar press, shortcut, right-click) ----

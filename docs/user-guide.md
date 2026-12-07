@@ -535,6 +535,13 @@ A page on the hunt site is known to be a puzzle's when you opened it from the da
 [allowed the hunt's site](#chat-on-the-puzzles-own-pages), which covers every page however
 you got there.
 
+The panel's header has the same three icons wherever you are: **Spreadsheet**, **Discord**
+and **Puzzle page** (the puzzle piece). Each switches to a tab already showing it and only
+opens a new tab when there is none (Ctrl+click or middle-click always opens a new one).
+The first time you click **Discord**, the browser asks to let Puzzle Chat see your
+discord.com tabs; allow it to have a Discord tab reused (moved to the puzzle's channel), or
+decline and each click opens a new tab.
+
 **Firefox:** only you can open the sidebar, with the toolbar button (or the shortcut or
 right-click item below); Firefox never lets an extension open it for you. It opens on the
 left; to move it, use the sidebar's own menu (**Move Sidebar to Right**) or Firefox's
