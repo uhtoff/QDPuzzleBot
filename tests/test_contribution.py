@@ -212,11 +212,27 @@ def test_feeds_only_answers_placed_here_get_rows():
     assert contribution_rows(5, [p], []) == [["feeds:2:a10", "Alpha (1 of 2)", "Feeder", "HERE"]]
 
 
-def test_feeds_no_row_when_answers_elsewhere():
-    # Changed from "blank placeholder": the user reversed plan Decision 5
-    # (2026-11-29) - a puzzle whose answers all sit elsewhere must not linger here.
+def test_feeds_no_row_when_solved_with_answers_elsewhere():
+    # A solved puzzle has nothing to come here (user, 2026-12-06; 2026-11-29 had
+    # dropped the row for every puzzle).
     p = _pa(2, [_a(10, "X", 0, [9]), _a(11, "Y", 1, [])], solution="X/Y")
+    p.solved = True
     assert contribution_rows(5, [p], []) == []
+
+
+def test_feeds_pending_row_when_unsolved_with_no_answer_here():
+    # Tagged here with answers still to come: a blank pending row, like any
+    # unsolved feeder (user, 2026-12-06, reversing 2026-11-29's "no row").
+    p = _pa(2, [_a(10, "X", 0, [9])], solution="X")
+    p.expected_answers = 3
+    assert contribution_rows(5, [p], []) == [["feeds:2", "Alpha", "Feeder", ""]]
+
+
+def test_feeds_pending_row_rekeys_in_place_when_an_answer_lands():
+    plan = plan_rows([(5, ["feeds:2", "Alpha", "Feeder", ""])],
+                     [["feeds:2:a11", "Alpha (2 of 3)", "Feeder", "TWO"]], header_row=4)
+    assert plan.updates == [(5, ["feeds:2:a11", "Alpha (2 of 3)", "Feeder", "TWO"])]
+    assert plan.deletes == [] and plan.appends == []
 
 
 def test_k_of_n_only_second_placed_here():

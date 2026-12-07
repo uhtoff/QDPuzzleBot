@@ -3,8 +3,8 @@
 One table per target group. Each row is [key, source_name, type, content]:
   feeds:<pid>            member name   Feeder       placeholder: blank if unsolved, the
                                                     completion mark for a complete no-answer
-                                                    puzzle; no row when its answers
-                                                    all sit on other tables
+                                                    puzzle; blank for an unsolved puzzle with
+                                                    no answer placed here; no row for a solved one
   feeds:<pid>:a<aid>     member name   Feeder       that answer's text ("name (k of n)"; one row per answer
                                                     placed on this table; subtree members
                                                     get one per answer, placement-agnostic)
@@ -36,8 +36,13 @@ def _feeder_rows(puzzle, name, tag_group_id, subtree):
     if subtree:
         shown = answers
     else:
-        # A puzzle with answers but none placed here gets no row on this table.
         shown = [a for a in answers if tag_group_id in a.placements]
+        if not shown:
+            # Tagged here with none of its answers placed: an unsolved puzzle has
+            # answers still to come, so it shows a pending (blank) row, as an
+            # unsolved feeder does; a solved one has nothing to show (user,
+            # 2026-12-06, superseding 2026-11-29's "never a row").
+            return [] if puzzle.solved else [[f"feeds:{puzzle.id}", name, "Feeder", ""]]
     total = max(len(answers), puzzle.expected_answers)
     unsure = (not puzzle.expected_answers_confirmed
               and puzzle.expected_answers > len(answers))
