@@ -1671,7 +1671,8 @@ class PuzzleService:
         to any of them). *group_ids*: the metas the answer just left;
         *already*: ones untagged by _untag_unused_feeds. Returns (untagged
         group ids, group ids whose sheet refresh failed); never raises a sheet
-        error. A metapuzzle's last tag stays (untag_from refuses it). Given a
+        error. A metapuzzle's last tag stays (untag_from refuses it), and a meta
+        keeps the group it is the meta of (its self-feed). Given a
         `guild`, the channel leaves a dropped meta's category, as in
         _untag_unused_feeds."""
         eligible = self._eligible(puzzle)
@@ -1681,8 +1682,8 @@ class PuzzleService:
             if gid in already or gid in held or not puzzle.has_edge(gid, "feeds"):
                 continue
             group = TagGroupJsonDb.get_by_attr(id=gid)
-            if group is None:
-                continue
+            if group is None or group.target_puzzle_id == puzzle.id:
+                continue  # a meta never leaves its own group (self-feed, review 2026-12-08)
             try:
                 await self.untag_from(puzzle, group, edge="feeds", guild=guild)
             except SheetRefreshError as exc:

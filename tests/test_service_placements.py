@@ -859,3 +859,36 @@ async def test_unplace_answer_untag_unused_false_keeps_every_tag(patched):
     await svc.unplace_answer(p, GROUPS[G2], 1, untag_unused=False)
     assert x.placements == []
     assert p.has_edge(G1, "feeds") and p.has_edge(G2, "feeds")
+
+
+def _self_feeding_meta(answers):
+    """Meta One (the target of G1) with its self-feed on G1, also feeding G2."""
+    m = make_puzzle(id=T1.id, name="Meta One", solved=True, status="solved", is_target=True)
+    m.add_edge(G1, "feeds")
+    m.add_edge(G2, "feeds")
+    m.answers = answers
+    m.solution = "/".join(a.answer for a in answers)
+    m.expected_answers, m.expected_answers_confirmed = len(answers), True
+    return m
+
+
+@pytest.mark.asyncio
+async def test_moving_a_self_feeding_metas_answer_keeps_it_in_its_own_group(patched):
+    # Review 2026-12-08: the move's cleanup took the meta off its own group, so
+    # its group showed unsolved. A meta never leaves the group it is the meta of.
+    svc, _ = _service()
+    a = _ans(1, "WHALE", [G1])
+    m = _self_feeding_meta([a])
+    await svc.place_answer(m, GROUPS[G2], 1, only=True)
+    assert a.placements == [G2]
+    assert m.has_edge(G1, "feeds") and m.has_edge(G2, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_removing_a_self_feeding_metas_answer_keeps_it_in_its_own_group(patched):
+    svc, _ = _service()
+    a = _ans(1, "WHALE", [G1, G2])
+    m = _self_feeding_meta([a])
+    await svc.unplace_answer(m, GROUPS[G1], 1)
+    assert a.placements == [G2]
+    assert m.has_edge(G1, "feeds")
