@@ -1146,6 +1146,9 @@ New hunts give every puzzle its own Google spreadsheet. What goes where:
   sheets within about five minutes, listed in the drawer and the pinned message (in a
   minimeta's file, it belongs to the minimeta). Renaming or deleting an extra sheet's tab
   in Google Sheets is followed the same way.
+- A tab added by hand stays yours: the bot never writes in it. It only turns the tab green
+  when the puzzle is solved (and back when unsolved). Removing it from the list leaves the
+  tab in the file, and the bot doesn't list it again.
 - Solving a puzzle moves its file into the **Solved** folder; unsolving moves it back. The
   file keeps its link either way.
 - If a file ends up in the wrong folder, is misnamed, or goes missing, an organiser's
@@ -1165,7 +1168,7 @@ The bot keeps a small header at the top of every puzzle sheet up to date:
 - **Compact header** (the default): cell A1 is the puzzle's name, linked to its page; A2
   its status, or its answer once solved; A3 a **Feeds:** line linking to the sheets of the
   metas it feeds. A meta's sheet has its header in column B, and extra sheets carry A1 and
-  A2 only.
+  A2 only (not tabs added by hand, which the bot never writes in).
 - **Full header:** the original labelled layout, with the **Feeds:** line under
   **Solution**.
 

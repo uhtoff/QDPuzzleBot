@@ -3846,12 +3846,13 @@ class PuzzleService:
         the puzzles whose pinned Extra sheets list changed, after refreshing
         those pins (best-effort)."""
         minis = PuzzleJsonDb.get_children(owner.id) if owner.is_minimeta else []
-        plan = file_tabs.plan_tab_sync(file_id, tabs, owner, minis)
+        plan = file_tabs.plan_tab_sync(file_id, tabs, owner, minis,
+                                       ignored=SheetsJsonDb.ignored_file_tabs(file_id))
         changed = {}
         for page_id, title in plan.add:
             sheet = AdditionalSheetData(puzzle_id=owner.id, puzzle_name=title,
                                         google_page_id=page_id, google_sheet_id=file_id,
-                                        tab_title=title)
+                                        tab_title=title, solver_tab=True)
             SheetsJsonDb.commit(sheet)
             owner.additional_sheets.append(sheet)
             changed[owner.id] = owner
@@ -3875,9 +3876,12 @@ class PuzzleService:
     async def _delete_additional_sheet(self, hunt, puzzle, sheet):
         """Delete an additional sheet's Google tab (best-effort) and its DB row,
         and drop it from the in-memory puzzle. Shared by the web + Discord removal
-        edges."""
+        edges. A solver tab keeps its Google tab: it is only unlisted, and
+        remembered so the tab poller does not list it again."""
         gsheet_cog = self._gsheet_cog(hunt)
-        if gsheet_cog is not None:
+        if sheet.solver_tab:
+            SheetsJsonDb.ignore_file_tab(sheet.google_sheet_id, sheet.google_page_id)
+        elif gsheet_cog is not None:
             try:
                 # The extra's OWN location, not its puzzle's solved state.
                 await gsheet_cog.delete_sheet(sheet.google_page_id,

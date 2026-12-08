@@ -36,6 +36,9 @@ class AdditionalSheetData:
     # The tab's title as last seen by the files-mode tab poller (migration 073);
     # None until first seen. A different title on the next look is a rename.
     tab_title: Optional[str] = None
+    # A tab a solver made in the puzzle's own file, registered by the tab poller
+    # (migration 074): the bot never writes its cells, only its colour and place.
+    solver_tab: bool = False
 
 @dataclass_json
 @dataclass

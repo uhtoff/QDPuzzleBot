@@ -7,6 +7,7 @@ import pytest
 
 from bot.cogs.puzzles_gsheet import GoogleSheets
 from bot.core.sheet_location import Link
+from bot.store.puzzle_data import AdditionalSheetData
 from tests.conftest import make_puzzle
 from tests.test_files_mode_create import (
     Recorder, _cog as _files_cog, _files_hunt,
@@ -862,3 +863,38 @@ def test_compact_update_solution_with_no_answers_writes_unsolved():
     assert all(r["updateCells"]["rows"][0]["values"]["userEnteredValue"]
                == {"stringValue": "Unsolved"} for r in reqs)
     assert all(r["updateCells"]["fields"] == "userEnteredValue" for r in reqs)
+
+
+# ---- solver tabs: the bot never writes their cells (user, 2026-12-08) -------
+
+def _with_solver_tab(p):
+    """p with a bot-made extra (page 12) and a solver's tab (page 13)."""
+    p.additional_sheets = [_extra(7, 12, "FILE1"),
+                           AdditionalSheetData(id=8, google_page_id="13", puzzle_id=1,
+                                               google_sheet_id="FILE1", solver_tab=True)]
+    return p
+
+
+def _tab_colours(reqs):
+    return {int(r["updateSheetProperties"]["properties"]["sheetId"]):
+            r["updateSheetProperties"]["properties"].get("tabColor")
+            for r in reqs if "tabColor" in r.get("updateSheetProperties", {}).get("fields", "")}
+
+
+def test_solve_greens_a_solver_tab_but_writes_none_of_its_cells():
+    reqs = _run_solve(_with_solver_tab(_compact_own()))
+    assert _cells(reqs) == {(11, 1, 0), (12, 1, 0)}
+    assert _tab_colours(reqs)[13] == {"green": 1}
+
+
+def test_unsolve_reverts_a_solver_tabs_colour_but_writes_none_of_its_cells():
+    reqs = _run_unsolve(_with_solver_tab(_compact_own(solved=False)))
+    assert _cells(reqs) == {(11, 1, 0), (12, 1, 0)}
+    assert 13 in _tab_colours(reqs) and _tab_colours(reqs)[13] is None
+
+
+def test_an_answer_change_writes_no_solver_tab_cell():
+    rec = Recorder()
+    rec.run(_logged_cog(rec).update_solution(_with_solver_tab(_compact_own(solution="NEW"))))
+    reqs = [r for b in rec.batches for r in b[2]["requests"]]
+    assert _cells(reqs) == {(11, 1, 0), (12, 1, 0)}

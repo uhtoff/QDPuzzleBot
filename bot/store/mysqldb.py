@@ -841,6 +841,22 @@ class MySQLAdditionalSheetsDb(_MySQLBaseDb):
         )
         return {r["id"]: r["puzzle_name"] for r in rows}
 
+    def ignore_file_tab(self, spreadsheet_id, page_id):
+        """Remember a solver tab someone removed from the list, so the files-mode
+        tab poller does not register it again (migration 074)."""
+        self._exec(
+            "INSERT IGNORE INTO ignored_file_tabs (google_sheet_id, google_page_id) VALUES (%s, %s)",
+            (str(spreadsheet_id), str(page_id)),
+        )
+
+    def ignored_file_tabs(self, spreadsheet_id):
+        """The page ids of *spreadsheet_id*'s solver tabs removed from the list."""
+        rows = self._fetch_all(
+            "SELECT google_page_id FROM ignored_file_tabs WHERE google_sheet_id = %s",
+            (str(spreadsheet_id),),
+        )
+        return {str(r["google_page_id"]) for r in rows}
+
 
 class MySQLRollupJsonDb(_MySQLBaseDb):
     TABLE_NAME = 'rollups'

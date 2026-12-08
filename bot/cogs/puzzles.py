@@ -1910,7 +1910,8 @@ class Puzzles(commands.Cog):
         Get the number from `!list_sheets`. Run in a puzzle channel to remove one
         of that puzzle's sheets, or anywhere else in the hunt to remove one of the
         hunt's own. Organisers/admins only — it deletes the Google tab, so it is
-        gated like the other deletes; `!add_sheet` stays open. Alias:
+        gated like the other deletes; `!add_sheet` stays open. A tab solvers made
+        in the puzzle's own file is only taken off the list: the tab stays. Alias:
         `!delete_sheet`."""
         puzzle = self.get_puzzle(ctx)
         hunt = self.get_hunt(ctx)
@@ -1931,10 +1932,11 @@ class Puzzles(commands.Cog):
 
         if number < 1 or number > len(puzzle.additional_sheets):
             return await ctx.send(f":x: No additional sheet #{number}. Use !list_sheets to see them.")
-        name = puzzle.additional_sheets[number - 1].puzzle_name
+        sheet = puzzle.additional_sheets[number - 1]
         await self.service.remove_sheet_by_index(hunt, puzzle, number)
         await self.info(ctx, update=True)
-        return await ctx.send(f":white_check_mark: Removed sheet {name} from puzzle.")
+        kept = " (its tab stays in the sheet)" if sheet.solver_tab else ""
+        return await ctx.send(f":white_check_mark: Removed sheet {sheet.puzzle_name} from puzzle{kept}.")
 
     @commands.command(aliases=['canvases'])
     async def canvas(self, ctx, arg: Optional[str] = None):

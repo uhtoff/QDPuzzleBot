@@ -36,6 +36,13 @@ def test_an_unknown_tab_is_added_and_known_ones_are_not():
     assert plan.pins_change
 
 
+def test_a_solver_tab_removed_from_the_list_is_not_added_again():
+    owner = _owner()
+    plan = plan_tab_sync(FILE, [("100", "Owner"), ("300", "scratch"), ("301", "notes")],
+                         owner, [], ignored={"300"})
+    assert plan.add == [("301", "notes")]
+
+
 def test_a_minis_tab_and_its_extras_in_the_minimeta_file_are_known():
     mini = make_puzzle(id=2, name="Mini")
     mini.google_sheet_id, mini.google_page_id = FILE, "110"
@@ -101,6 +108,8 @@ async def test_sync_registers_drops_and_renames_then_refreshes_the_pin():
     assert names == [("200", "anagrams v2", "anagrams v2"), ("300", "scratch", "scratch")]
     added = owner.additional_sheets[1]
     assert (added.puzzle_id, added.google_sheet_id) == (1, FILE)
+    assert added.solver_tab is True and keep.solver_tab is False
+    sdb.ignored_file_tabs.assert_called_once_with(FILE)
     sdb.delete.assert_called_once_with(6)
     assert [c.args[0] for c in sdb.commit.call_args_list] == [added, keep]
     svc.notifier.refresh_info.assert_awaited_once_with(None, hunt, owner)
@@ -175,3 +184,36 @@ def test_poller_skips_a_file_still_being_created():
 def test_poller_skips_another_hunts_file():
     sync, _ = _poller_run(_owner(), [("100", "Owner")], hunt_id=99)
     sync.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_sync_skips_tabs_removed_from_the_list():
+    svc = _svc()
+    owner = _owner()
+    with patch("bot.core.puzzle_service.SheetsJsonDb") as sdb, \
+         patch("bot.core.puzzle_service.PuzzleJsonDb"):
+        sdb.ignored_file_tabs.return_value = {"300"}
+        changed = await svc.sync_file_tabs(None, make_hunt(), owner, FILE,
+                                           [("100", "Owner"), ("300", "scratch")])
+    assert changed == [] and owner.additional_sheets == []
+
+
+@pytest.mark.asyncio
+async def test_removing_a_solver_tab_unlists_it_and_keeps_the_google_tab():
+    svc = _svc()
+    solver = _extra(5, "300", "scratch", name="scratch", solver_tab=True)
+    bot_made = _extra(6, "200", "anagrams (Owner)", name="anagrams")
+    owner = _owner(extras=[solver, bot_made])
+    cog = MagicMock()
+    cog.delete_sheet = AsyncMock()
+    cog.spreadsheet_of.return_value = FILE
+    with patch("bot.core.puzzle_service.SheetsJsonDb") as sdb, \
+         patch.object(svc, "_gsheet_cog", return_value=cog):
+        await svc._delete_additional_sheet(make_hunt(), owner, solver)
+        cog.delete_sheet.assert_not_awaited()
+        sdb.ignore_file_tab.assert_called_once_with(FILE, "300")
+        sdb.delete.assert_called_once_with(5)
+        await svc._delete_additional_sheet(make_hunt(), owner, bot_made)
+    cog.delete_sheet.assert_awaited_once_with("200", FILE)
+    sdb.ignore_file_tab.assert_called_once()   # not again for the bot-made one
+    assert owner.additional_sheets == []

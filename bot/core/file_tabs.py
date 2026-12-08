@@ -6,7 +6,8 @@ this module works out what to change (user, 2026-12-06):
 
   * a tab the bot does not know becomes an extra sheet of the file's owner -- the
     puzzle whose file it is (for a minimeta's file, which also holds its minis'
-    tabs, the minimeta);
+    tabs, the minimeta). It is a solver tab: the bot never writes its cells
+    (user, 2026-12-08). One removed from the list (*ignored*) stays unlisted;
   * an extra sheet whose tab is gone is dropped (the row only: the tab is gone);
   * an extra whose tab title changed takes the new title as its name. A title
     never seen before (tab_title None) is only recorded: a bot-made tab's title
@@ -32,9 +33,10 @@ class TabSyncPlan:
 
 
 def plan_tab_sync(file_id: str, tabs: list[tuple[str, str]], owner: PuzzleData,
-                  minis: list[PuzzleData]) -> TabSyncPlan:
+                  minis: list[PuzzleData], ignored: frozenset[str] | set[str] = frozenset()) -> TabSyncPlan:
     """*tabs*: the file's (sheetId, title) pairs. *owner*: the puzzle whose file it
-    is; *minis*: its minis (their tabs and extras may live in it)."""
+    is; *minis*: its minis (their tabs and extras may live in it). *ignored*: page
+    ids of solver tabs someone removed from the list, never added again."""
     plan = TabSyncPlan()
     title_of = {str(sid): title for sid, title in tabs}
     puzzles = [owner, *minis]
@@ -49,5 +51,6 @@ def plan_tab_sync(file_id: str, tabs: list[tuple[str, str]], owner: PuzzleData,
                 plan.drop.append((p, sheet))
             elif sheet.tab_title != title_of[page]:
                 plan.retitle.append((p, sheet, title_of[page], sheet.tab_title is not None))
-    plan.add = [(sid, title) for sid, title in title_of.items() if sid not in known]
+    plan.add = [(sid, title) for sid, title in title_of.items()
+                if sid not in known and sid not in ignored]
     return plan
