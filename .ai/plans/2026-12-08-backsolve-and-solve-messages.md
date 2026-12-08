@@ -1,7 +1,7 @@
 # Plan: `!backsolve` and varied solve messages
 
-Status: rough plan, not started (user idea, 2026-12-08). Needs a brainstorm/design pass before
-building: several facts below are still open questions.
+Status: rough plan, not started (user idea, 2026-12-08). The user answered most of the open
+questions the same day (see "Decisions"); still not for now. Remaining questions are marked open.
 
 ## The idea (user's words, paraphrased)
 
@@ -30,7 +30,30 @@ building: several facts below are still open questions.
   "Solving …") and `frontend/src/lib/progressToast.ts` (`trackInToast`).
 - Who solved it: `puzzles.solved_by` (migration 063) is already recorded and shown in the embed.
 
-## Open questions (facts to settle first)
+## Decisions (user, 2026-12-08)
+
+- **Recorded as a status.** A backsolve sets the existing `backsolved` status instead of `solved`
+  (`STATUSES` in `bot/core/constants.py` already has it, and `puzzle_service` treats
+  "solved"/"backsolved" as the same solved state, ≈ line 3799). Everything else is a normal solve:
+  answers, counts, roll-ups, the sheet going green, the channel moving.
+- **The dashboard gets it too** (bang/web parity): a backsolve option in the solve window.
+- **The emoji goes to team servers through the template.** Fresh team servers are made from the
+  server template, so put the backsolve emoji there. Open: whether a Discord server template
+  carries custom emoji at all (it may not; then copy it at `!setup_server`, the pending
+  custom-emoji-copy idea). Keep a standard-emoji fallback for a server without it.
+- **Gizmo by Discord user id**, not display name.
+- **Lines live in the code for now** (like `IPN_LINES`), not in settings.
+- **Toasts for everyone.** The user asked whether a toast pushed to everyone's dashboard would be
+  better than the extension's solve notification. Recommendation: both, not either, as they reach
+  different people. The extension's notification is a desktop (OS) notification, opt-in in its
+  Options ("Solves"), and it reaches people with no dashboard open. A dashboard toast reaches only
+  those looking at a dashboard tab, and needs no extension. Send the same chosen line to both:
+  carry it on the solve's board event (already pushed to every open dashboard, so no new requests),
+  toast it there, and let the extension use it as its notification text. To avoid doubles, the
+  extension could skip its desktop notification when a dashboard tab of that hunt is the active
+  tab. Confirm with the user when this starts.
+
+## Open questions (some answered above, see Decisions)
 
 - **Backsolve: just a message, or recorded?** Is a backsolve a different kind of solve (stored
   flag, shown on the board/roll-up, counted in stats), or the same solve with different wording?
