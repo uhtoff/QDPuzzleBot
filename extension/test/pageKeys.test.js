@@ -2,7 +2,7 @@ import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { urlTokens, idTokens, lastSegment, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH, huntOfSheet, hiddenByHunt } from "../src/lib/pageKeys.js";
 
-import { closeVerdict } from "../src/lib/closeSolved.js";
+import { closeVerdict, keylessTable } from "../src/lib/closeSolved.js";
 
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
 
@@ -194,7 +194,16 @@ describe("matchPage: last path segment (GPH /solve/<slug>)", () => {
     const judge2 = (x) => judgeTab(x, { table: t2, origins: ["https://*.gph.ex/*"], override: null });
     expect(closeVerdict({ kind: "keyed", puzzleId: 1, storedUrl: stored },
       { url: "https://gph.ex/solve/small-fry", status: "complete" }, () => false, judge2).close).toBe(false);
-  });  it("Close solved closes the solve page when the slug's words are also its puzzle's keys", () => {
+  });  it("after a failed refetch, a remembered tab closes only on its opened URL, not a stale slug", () => {
+    // Review 2026-12-08: the stale table kept stored links, so a tab moved on to /solve/foo closed as
+    // puzzle 1's own page although puzzle 1's link had since been corrected.
+    const t = keylessTable(gph([P(1, "https://gph.ex/puzzles/foo"), P(2, "https://gph.ex/puzzles/zzz")]));
+    const judge = (tab) => judgeTab(tab, { table: t, origins: ["https://*.gph.ex/*"], override: null });
+    const item = { kind: "page", puzzleId: 1, openedUrl: "https://gph.ex/puzzles/bar", storedUrl: "" };
+    expect(closeVerdict(item, { url: "https://gph.ex/solve/foo", status: "complete" }, () => false, judge).close).toBe(false);
+    expect(closeVerdict(item, { url: "https://gph.ex/puzzles/bar", status: "complete" }, () => false, judge).close).toBe(true);
+  });
+  it("Close solved closes the solve page when the slug's words are also its puzzle's keys", () => {
     // Review 2026-12-08: hand-set links give "Big Fish" the key "fish", so /solve/big-fish matched by
     // key, which beat the segment match, and "fish" (a name word) was no id key: the tab stayed open.
     const stored = "https://gph.ex/puzzles/big-fish";

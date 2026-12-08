@@ -7,7 +7,7 @@ import { bySheetPath, huntChatPath, huntUnreadPath, parseBoardPuzzleId, parseHun
 import { backoffDelay, reconnectVia, resolveAttempt } from "./lib/backoff.js";
 import { invalidateOnNavigate, blankTab, pageEntryValid } from "./lib/tabRefresh.js";
 import { createLookupGen } from "./lib/lookupGen.js";
-import { shouldApplyLookup, canClose, closeVerdict, planWindowClose } from "./lib/closeSolved.js";
+import { shouldApplyLookup, canClose, closeVerdict, keylessTable, planWindowClose } from "./lib/closeSolved.js";
 import { DEBUG_FLAG, createDebugLog, logUrl } from "./lib/debugLog.js";
 import { createPageTabs, pageTabsFor } from "./lib/pageTabs.js";
 import { chatNotificationId, notificationId, notifyKind, notifyPrefs, parseNotificationId, solvedChannel } from "./lib/notify.js";
@@ -1616,9 +1616,7 @@ async function closeSolved(pressedHunt = null) {
   const fresh = await loadKeyTable({ refreshPanels: false });
   debugLog("close.table", { fresh: !!fresh, hunts: keyTable.hunts.length });
   const table = fresh ? keyTable : { hunts: [] };
-  const judgeTable = fresh
-    ? keyTable
-    : { ...keyTable, hunts: keyTable.hunts.map((h) => ({ ...h, groups: [], puzzles: (h.puzzles || []).map((p) => ({ ...p, keys: [] })) })) };
+  const judgeTable = fresh ? keyTable : keylessTable(keyTable);
   const origin = await getOrigin();
   // The dashboard's own origin is never a hunt site: its pages never close as hunt pages.
   // `hunt` decides a page several hunts hold: the pressed hunt for a page the extension never opened, the

@@ -87,3 +87,12 @@ export function closeVerdict(item, tab, isBoardUrl = () => false, judge = () => 
   }
   return shouldCloseTab(tab, item.spreadsheetId) ? close("its solved puzzle's sheet") : keep(unsettled() ?? "no longer on its puzzle's sheet");
 }
+
+// The key table Close solved judges pages with after its refetch failed: nothing in it can name a
+// page's puzzle (no keys, no groups, no stored links), so a remembered page closes only on the URL
+// it was opened with or a hand override. Keeping the stale links let the last-segment rule close a
+// tab that had moved on to another page (review 2026-12-08).
+export function keylessTable(table) {
+  return { ...table, hunts: (table?.hunts || []).map((h) => ({
+    ...h, groups: [], puzzles: (h.puzzles || []).map((p) => ({ ...p, keys: [], url: "" })) })) };
+}
