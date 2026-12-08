@@ -466,7 +466,10 @@ meta or marked as feeding nothing, the bot drops its tag to any meta that holds 
 its answers, so the puzzle stops showing under that meta. If its channel was in that meta's
 category, it moves to the first meta it still feeds (or the hunt's general area), unless
 another meta it feeds shares that category. While a puzzle is unfinished, or one of its
-answers isn't placed yet, its tags stay, since an answer may still go there.
+answers isn't placed yet, its tags stay, since an answer may still go there. Moving an
+answer to another meta, or removing it from one, is different: the puzzle leaves a meta
+that now holds none of its answers straight away, finished or not. (A meta never leaves its
+own group.)
 
 ---
 
@@ -810,7 +813,9 @@ Each of a puzzle's answers is **placed** on the metas it feeds. A meta's roll-up
 one row for each answer placed on it. Most of the time you never think about it:
 
 - A puzzle that feeds **one** meta: every answer is placed there as it comes in.
-- Tagging a puzzle that already has answers places **all** its answers on that meta.
+- Tagging a puzzle that already has answers places them on that meta: all of them for a
+  puzzle with one answer; for a puzzle with several, the ones not already on another meta
+  and not marked as feeding nothing. **Move to** (or `!feeds_only`) brings every answer.
 - A puzzle that feeds **several** metas (or none): a new answer is left unassigned until
   someone places it. This goes for a puzzle with a single answer too.
 
@@ -1317,7 +1322,7 @@ just its name (or a unique part of it; the bot lists candidates if it's ambiguou
 | Take it out of a group | `!remove_from CODE` |
 | Place one answer on a meta, as well as wherever it already is | `!feeds CODE ANSWER` (tags the puzzle to the meta if it wasn't) |
 | Make one answer feed this meta only | `!feeds_only CODE ANSWER` (the channel doesn't move and no tags are removed) |
-| Take one answer off a meta | `!remove_from CODE ANSWER` (the puzzle stays tagged) |
+| Take one answer off a meta | `!remove_from CODE ANSWER` (the puzzle leaves the meta once none of its answers is there) |
 | Say an answer feeds no meta at all | `!feeds_nothing ANSWER` |
 | Say the whole puzzle feeds no meta | `!feeds_nothing` |
 | Undo either of those | `!feeds_something ANSWER` or `!feeds_something` |

@@ -2584,8 +2584,8 @@ class Puzzles(commands.Cog):
         Example: `!remove_from AB12CD` or `!remove_from AB12CD GREY WHALE`
         Run in the puzzle's channel; `meta_code` is the group's 6-char code.
         A group name works too, unquoted (quote it only if the bot asks).
-        With an answer (its text or number), only that answer leaves the group; the tag stays,
-        unless the puzzle is complete and every answer is placed elsewhere or feeds nothing.
+        With an answer (its text or number), only that answer leaves the group; the puzzle
+        leaves it too once none of its answers is there.
         Alias: `!remove_from_meta`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
