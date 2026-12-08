@@ -181,6 +181,27 @@ async def test_moving_a_multi_answer_puzzle_still_moves_every_answer(patched):
 
 
 @pytest.mark.asyncio
+async def test_moving_a_multi_answer_puzzle_brings_a_feeds_nothing_answer_too(patched):
+    # Review 2026-12-08: the move shared Add's rule, so an answer flagged feeds
+    # nothing stayed behind. A whole-puzzle move puts every answer on the meta.
+    svc, _ = _service()
+    on_g1, nothing = _ans(1, "A", placements=[G1]), _ans(2, "B", feeds_nothing=True)
+    p = _feeding(G1, answers=[on_g1, nothing], solved=True)
+    await svc.tag_edge_only(p, GROUPS[G2], "feeds")
+    assert on_g1.placements == [G2] and nothing.placements == [G2]
+    assert nothing.feeds_nothing is False
+
+
+@pytest.mark.asyncio
+async def test_adding_a_multi_answer_puzzle_still_leaves_a_feeds_nothing_answer_out(patched):
+    svc, _ = _service()
+    on_g1, nothing = _ans(1, "A", placements=[G1]), _ans(2, "B", feeds_nothing=True)
+    p = _feeding(G1, answers=[on_g1, nothing], solved=True)
+    await svc.tag_with_edge(p, GROUPS[G2], "feeds")
+    assert nothing.placements == [] and nothing.feeds_nothing is True
+
+
+@pytest.mark.asyncio
 async def test_bare_feeds_with_no_answers_clears_the_puzzle_flag(patched):
     svc, _ = _service()
     p = _feeding()

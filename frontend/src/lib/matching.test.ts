@@ -408,6 +408,15 @@ describe("applyPending", () => {
     // (place_on_join; user, 2026-12-06 -- previously every answer joined).
     expect(add.answers.map((a) => a.placements)).toEqual([[FIRE], [EARTH]]);
   });
+  it("retag move of a multi-answer puzzle brings a feeds-nothing answer too (review 2026-12-08)", () => {
+    const { board, puzzles } = setup();
+    const multi = structuredClone(puzzles);
+    multi.find((p) => p.id === 4)!.answers[1].feeds_nothing = true;
+    const four = applyPending(multi, board, [{ kind: "retag", puzzleId: 4, groupId: EARTH, groupCode: "earth", mode: "move" }])
+      .find((p) => p.id === 4)!;
+    expect(four.answers.map((a) => a.placements)).toEqual([[EARTH], [EARTH]]);
+    expect(four.answers[1].feeds_nothing).toBe(false);
+  });
   it("retag add of a multi-answer puzzle keeps a feeds-nothing answer out; single-answer joins both", () => {
     const { board, puzzles } = setup();
     const multi = structuredClone(puzzles);

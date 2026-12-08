@@ -191,13 +191,14 @@ function dropFeeds(p: Puzzle, keep?: number, only?: number) {
 }
 
 /** tag_with_edge(..., "feeds") for a group with a target: placements.place_on_join.
+ *  `every` (a whole-puzzle move, tag_edge_only): every answer joins and every flag clears.
  *  A single-answer puzzle: place_all(only=False) and set_puzzle_feeds_nothing(False).
  *  A multi-answer one: a puzzle-level feeds_nothing is cleared (every answer's too),
  *  then only answers neither on another group nor flagged feeds_nothing join.
  *  Board placements are already effective, so any other group counts. */
-function placeAll(p: Puzzle, board: BoardGroup[], groupId: number) {
+function placeAll(p: Puzzle, board: BoardGroup[], groupId: number, every = false) {
   if (!hasTarget(board, groupId)) return;
-  const multi = Math.max(p.answers.length, p.expected_answers) >= 2;
+  const multi = !every && Math.max(p.answers.length, p.expected_answers) >= 2;
   if (!multi || p.feeds_nothing) {
     p.feeds_nothing = false;
     for (const a of p.answers) a.feeds_nothing = false;
@@ -269,7 +270,7 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
           // move = tag_edge_only (sweep the other feeds groups, then tag); add = tag_with_edge.
           if (op.mode === "move") dropFeeds(p, op.groupId);
           ensureFeeds(p, board, op.groupId);
-          placeAll(p, board, op.groupId);
+          placeAll(p, board, op.groupId, op.mode === "move");
         }
         break;
       }

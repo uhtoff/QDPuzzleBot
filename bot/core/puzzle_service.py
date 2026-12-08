@@ -1462,7 +1462,7 @@ class PuzzleService:
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def tag_with_edge(self, puzzle, group, edge, *, refresh_headers=True,
-                            place_answers: bool = True, guild=None):
+                            place_answers: bool = True, every_answer: bool = False, guild=None):
         """Upsert an edge for (puzzle, group) in the DB, then keep in-memory
         ``puzzle.tags`` + ``puzzle.tag_edges`` in sync.
 
@@ -1501,9 +1501,15 @@ class PuzzleService:
         puzzle.add_edge(group.id, edge)
         if (edge == "feeds" and place_answers and (group.target_puzzle_id or 0) > 0
                 and not puzzle.parent_puzzle_id):
-            # Only a multi-answer puzzle needs to know where its answers are.
-            place_on_join(puzzle, group.id,
-                          self._eligible(puzzle) if is_multi_answer(puzzle) else ())
+            if every_answer:
+                # A whole-puzzle move: every answer goes, feeds nothing or not
+                # (!feeds_only's contract; review 2026-12-08).
+                set_puzzle_feeds_nothing(puzzle, False)
+                place_all(puzzle, group.id, only=False)
+            else:
+                # Only a multi-answer puzzle needs to know where its answers are.
+                place_on_join(puzzle, group.id,
+                              self._eligible(puzzle) if is_multi_answer(puzzle) else ())
         PuzzleJsonDb.commit(puzzle)
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         failed = await self.refresh_targets(hunt, [group])
@@ -1621,7 +1627,8 @@ class PuzzleService:
                     guild, group, TagGroupCategoryDb, channel, puzzle.solved,
                 )
 
-        await self.tag_with_edge(puzzle, group, edge, refresh_headers=False, guild=glyph_guild)
+        await self.tag_with_edge(puzzle, group, edge, refresh_headers=False, guild=glyph_guild,
+                                 every_answer=edge == "feeds")
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def untag_from(self, puzzle, group, edge=None, *, refresh_headers=True, guild=None):
