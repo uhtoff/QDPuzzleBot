@@ -99,9 +99,11 @@ class SheetActivity(commands.Cog):
             listing = await sheets.sheet_list(file_id)
             tabs = [(str(t["properties"]["sheetId"]), t["properties"]["title"])
                     for t in listing.get("sheets", [])]
+            hidden = {str(t["properties"]["sheetId"]) for t in listing.get("sheets", [])
+                      if t["properties"].get("hidden")}
             hunt = await asyncio.to_thread(HuntJsonDb.get_by_attr, id=hunt_id)
             guild = self.bot.get_guild(int(guild_snowflake)) if guild_snowflake else None
-            await cog.service.sync_file_tabs(guild, hunt, owner, file_id, tabs)
+            await cog.service.sync_file_tabs(guild, hunt, owner, file_id, tabs, hidden=hidden)
 
 
 async def setup(bot):

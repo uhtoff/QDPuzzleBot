@@ -32,3 +32,9 @@ CREATE TABLE IF NOT EXISTS `ignored_file_tabs` (
   `google_page_id` VARCHAR(50) NOT NULL,
   PRIMARY KEY (`google_sheet_id`, `google_page_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- The poller also listed older files' hidden "Tab template" (files made 1 Nov - 2 Dec
+-- kept it). It no longer lists template tabs; drop the rows it made for them (test
+-- only). Poller rows only: a bot-made extra's tab title is "name (Puzzle)".
+DELETE FROM `additional_sheets`
+  WHERE `tab_title` = `puzzle_name` AND `puzzle_name` IN ('Tab template', 'Meta Tab template');

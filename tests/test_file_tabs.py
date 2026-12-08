@@ -39,7 +39,7 @@ def test_an_unknown_tab_is_added_and_known_ones_are_not():
 def test_a_solver_tab_removed_from_the_list_is_not_added_again():
     owner = _owner()
     plan = plan_tab_sync(FILE, [("100", "Owner"), ("300", "scratch"), ("301", "notes")],
-                         owner, [], ignored={"300"})
+                         owner, [], never_add={"300"})
     assert plan.add == [("301", "notes")]
 
 
@@ -147,13 +147,14 @@ async def test_a_dropped_minis_extra_refreshes_the_minis_pin():
 
 # ------------------------------------------------------------------ the poller
 
-def _poller_run(owner, tabs, *, hunt_id=10):
+def _poller_run(owner, tabs, *, hunt_id=10, hidden=()):
     from bot.cogs.sheet_activity import SheetActivity
     puzzles = MagicMock()
     puzzles.service.sync_file_tabs = AsyncMock()
     sheets = MagicMock()
     sheets.sheet_list = AsyncMock(return_value={"sheets": [
-        {"properties": {"sheetId": int(sid), "title": t}} for sid, t in tabs]})
+        {"properties": {"sheetId": int(sid), "title": t, **({"hidden": True} if sid in hidden else {})}}
+        for sid, t in tabs]})
     cog = SheetActivity(MagicMock())
     with patch("bot.store.PuzzleJsonDb") as pdb, patch("bot.store.HuntJsonDb"):
         pdb.get_file_owner.return_value = owner
@@ -167,6 +168,13 @@ def test_poller_hands_the_files_tabs_to_the_service():
     sync, listed = _poller_run(owner, [("100", "Owner"), ("300", "scratch")])
     listed.assert_awaited_once_with(FILE)
     assert sync.await_args.args[2:] == (owner, FILE, [("100", "Owner"), ("300", "scratch")])
+    assert sync.await_args.kwargs == {"hidden": set()}
+
+
+def test_poller_says_which_tabs_are_hidden():
+    sync, _ = _poller_run(_owner(), [("100", "Owner"), ("300", "scratch"), ("301", "x")],
+                          hidden={"301"})
+    assert sync.await_args.kwargs == {"hidden": {"301"}}
 
 
 def test_poller_skips_a_file_no_puzzle_owns():
@@ -217,3 +225,18 @@ async def test_removing_a_solver_tab_unlists_it_and_keeps_the_google_tab():
     cog.delete_sheet.assert_awaited_once_with("200", FILE)
     sdb.ignore_file_tab.assert_called_once()   # not again for the bot-made one
     assert owner.additional_sheets == []
+
+
+@pytest.mark.asyncio
+async def test_sync_never_lists_hidden_or_template_tabs():
+    svc = _svc()
+    owner = _owner()
+    with patch("bot.core.puzzle_service.SheetsJsonDb") as sdb, \
+         patch("bot.core.puzzle_service.PuzzleJsonDb"):
+        sdb.ignored_file_tabs.return_value = set()
+        await svc.sync_file_tabs(
+            None, make_hunt(), owner, FILE,
+            [("100", "Owner"), ("400", "Tab template"), ("401", "secret"), ("402", "scratch")],
+            hidden={"401"})
+    assert [s.google_page_id for s in owner.additional_sheets] == ["402"]
+

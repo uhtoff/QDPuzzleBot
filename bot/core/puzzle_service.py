@@ -3839,15 +3839,19 @@ class PuzzleService:
         return True
 
     @pushes_board(when=lambda changed: changed)
-    async def sync_file_tabs(self, guild, hunt, owner, file_id, tabs):
+    async def sync_file_tabs(self, guild, hunt, owner, file_id, tabs, *, hidden=frozenset()):
         """Files mode: bring the extra sheets of *owner* (and its minis) in step
         with the tabs in its own file *file_id* (bot.core.file_tabs). *tabs*: the
         file's (sheetId, title) pairs. Caller holds owner's puzzle lock. Returns
         the puzzles whose pinned Extra sheets list changed, after refreshing
-        those pins (best-effort)."""
+        those pins (best-effort). Never lists a tab in *hidden* (page ids), a
+        template tab (RESERVED_TAB_TITLES: older files kept the hidden "Tab
+        template") or one someone removed from the list."""
         minis = PuzzleJsonDb.get_children(owner.id) if owner.is_minimeta else []
-        plan = file_tabs.plan_tab_sync(file_id, tabs, owner, minis,
-                                       ignored=SheetsJsonDb.ignored_file_tabs(file_id))
+        never_add = {str(s) for s in hidden} | SheetsJsonDb.ignored_file_tabs(file_id) | {
+            sid for sid, title in tabs
+            if title in self.RESERVED_TAB_TITLES or self.OLD_MATCHING_TITLE.match(title)}
+        plan = file_tabs.plan_tab_sync(file_id, tabs, owner, minis, never_add=never_add)
         changed = {}
         for page_id, title in plan.add:
             sheet = AdditionalSheetData(puzzle_id=owner.id, puzzle_name=title,
