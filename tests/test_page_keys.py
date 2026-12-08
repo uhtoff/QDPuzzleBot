@@ -239,6 +239,17 @@ def test_generic_word_is_a_key_when_it_is_a_word_of_the_puzzles_name():
     assert derive_keys(PM + "/", sites, other, {}).puzzles[4] == ["abcde", "cards"]
 
 
+def test_solve_is_never_a_key_even_in_the_puzzles_name():
+    # GPH answers at /solve/<slug>: a "solve" key made every solve page that puzzle's.
+    sites = frozenset({"gph.ex"})
+    ps = [_ks(1, "https://gph.ex/puzzles/big-fish", name="Big Fish"),
+          _ks(2, "https://gph.ex/puzzles/small-fry", name="Small Fry"),
+          _ks(3, "https://gph.ex/puzzles/solve-these", name="Solve These")]
+    k = derive_keys("https://gph.ex/", sites, ps, {})
+    assert k.puzzles[1] == ["fish"]
+    assert "solve" not in k.puzzles.get(3, [])
+
+
 def test_generic_url_words_are_never_group_keys():
     ps = [
         _ks(1, f"{PM}/index.php?f=showPuzzle&id=RMPLV", groups=(5,)),

@@ -194,6 +194,19 @@ describe("matchPage: last path segment (GPH /solve/<slug>)", () => {
     const judge2 = (x) => judgeTab(x, { table: t2, origins: ["https://*.gph.ex/*"], override: null });
     expect(closeVerdict({ kind: "keyed", puzzleId: 1, storedUrl: stored },
       { url: "https://gph.ex/solve/small-fry", status: "complete" }, () => false, judge2).close).toBe(false);
+  });  it("Close solved closes the solve page when the slug's words are also its puzzle's keys", () => {
+    // Review 2026-12-08: hand-set links give "Big Fish" the key "fish", so /solve/big-fish matched by
+    // key, which beat the segment match, and "fish" (a name word) was no id key: the tab stayed open.
+    const stored = "https://gph.ex/puzzles/big-fish";
+    const t = gph([{ id: 1, name: "Big Fish", url: stored, keys: ["fish"] },
+      { id: 2, name: "Small Fry", url: "https://gph.ex/puzzles/small-fry", keys: ["small"] }]);
+    const judge = (tab) => judgeTab(tab, { table: t, origins: ["https://*.gph.ex/*"], override: null });
+    expect(judge({ url: "https://gph.ex/solve/big-fish" })).toEqual(
+      { puzzleId: 1, override: false, key: "fish", idKey: "big-fish" });
+    const tab = { url: "https://gph.ex/solve/big-fish", status: "complete" };
+    expect(closeVerdict({ kind: "keyed", puzzleId: 1, storedUrl: stored }, tab, () => false, judge).close).toBe(true);
+    // A key match whose page slug is not the puzzle's own gets no id key from it.
+    expect(judge({ url: "https://gph.ex/solve/fish-tank" }).idKey).toBe(null);
   });
 });
 

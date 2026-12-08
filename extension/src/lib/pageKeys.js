@@ -341,8 +341,21 @@ export function judgeTab(tab, { table, origins, override, dashboardOrigin, hunt 
   const nameWords = new Set(textTokens(m.puzzle.name));
   const keys = m.puzzle.keys || [];
   const storedIds = new Set(m.puzzle.url ? idTokens(m.puzzle.url) : []);
-  const idKey = idTokens(tab.url).find((t) => keys.includes(t) && !nameWords.has(t) && storedIds.has(t)) ?? null;
+  const idKey = idTokens(tab.url).find((t) => keys.includes(t) && !nameWords.has(t) && storedIds.has(t))
+    ?? (m.kind === "puzzle" ? ownSlug(table, m, tab.url) : null);
   return { puzzleId: m.puzzle.id, override: false, key: m.key ?? null, idKey };
+}
+
+// The page's last segment when it is the matched puzzle's own slug (its stored link's, and no other
+// link's in that hunt), else null. A key match beats a segment match, so without this a GPH
+// /solve/<slug> whose slug words are also the puzzle's keys (hand-set links key name words) got no
+// id key, and Close solved kept it open (review 2026-12-08).
+function ownSlug(table, m, url) {
+  const seg = slugOf(url);
+  if (!seg || !m.puzzle.url || siteOf(m.puzzle.url) !== siteOf(url) || slugOf(m.puzzle.url) !== seg) return null;
+  const hunt = (table?.hunts || []).find((h) => h.uid === m.huntUid);
+  const holders = (hunt?.puzzles || []).filter((p) => p.url && siteOf(p.url) === siteOf(url) && slugOf(p.url) === seg);
+  return holders.length === 1 ? lastSegment(url) : null;
 }
 
 // Does `override` name the puzzle whose sheet is `sheet` ({spreadsheetId, gid})? By its own sheet link,
