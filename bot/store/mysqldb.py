@@ -907,6 +907,21 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         self._hydrate_answers(puzzles)
         return puzzles
 
+    def claim_ipn_alert(self, channel_id) -> bool:
+        """True once, ever, for a puzzle's channel (a mini's thread included): records
+        that 26 has had its alert there (migration 075). False for a channel no puzzle
+        owns, or one already alerted. One statement, so two 26s at once fire once
+        (INSERT IGNORE: rowcount is 1 for a new row, 0 when it was already there)."""
+        cursor = self.mydb.cursor()
+        try:
+            cursor.execute(
+                "INSERT IGNORE INTO ipn_alerts (channel_id) "
+                "SELECT channel_id FROM puzzles WHERE channel_id = %s LIMIT 1",
+                (int(channel_id),))
+            return cursor.rowcount == 1
+        finally:
+            cursor.close()
+
     def get(self, guild_id, puzzle_id, round_id, hunt_id) -> PuzzleData:
         """Retrieve single puzzle from database"""
         row = self._fetch_one(
