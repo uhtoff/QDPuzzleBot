@@ -4,7 +4,8 @@ One table per target group. Each row is [key, source_name, type, content]:
   feeds:<pid>            member name   Feeder       placeholder: blank if unsolved, the
                                                     completion mark for a complete no-answer
                                                     puzzle; blank for an unsolved puzzle with
-                                                    no answer placed here; no row for a solved one
+                                                    no answer placed here, named "(? of n)" if
+                                                    multi-answer; no row for a solved one
   feeds:<pid>:a<aid>     member name   Feeder       that answer's text ("name (k of n)"; one row per answer
                                                     placed on this table; subtree members
                                                     get one per answer, placement-agnostic)
@@ -26,12 +27,32 @@ def _answers_in_order(puzzle):
     return sorted(puzzle.answers or [], key=lambda a: (a.position, a.id))
 
 
+def _with_suffix(name, suffix):
+    return Link(name.text + suffix, name.uri) if isinstance(name, Link) else name + suffix
+
+
+def _pending_row(puzzle, name):
+    """The blank row of an unsolved puzzle with no answer here. A multi-answer one is
+    named "? of n" (user, 2026-12-09): n is the confirmed count, or, unconfirmed, one
+    more than its answers so far (or the guess, if higher), marked "?"."""
+    found = len(puzzle.answers or [])
+    if puzzle.expected_answers_confirmed:
+        total, unsure = max(puzzle.expected_answers, found), False
+    else:
+        total, unsure = max(puzzle.expected_answers, found + 1 if found else 0), True
+    if total >= 2:
+        name = _with_suffix(name, f" (? of {total}{'?' if unsure else ''})")
+    return [f"feeds:{puzzle.id}", name, "Feeder", ""]
+
+
 def _feeder_rows(puzzle, name, tag_group_id, subtree):
     """Feeder rows for one member: one per answer placed on this table (every answer
     for a subtree member, which has no edge to this group), else one placeholder."""
     answers = _answers_in_order(puzzle)
     if not answers:
         # No answers at all: the legacy placeholder (solution text or completion mark).
+        if not puzzle.solved and not puzzle.solution:   # blank: still to come
+            return [_pending_row(puzzle, name)]
         return [[f"feeds:{puzzle.id}", name, "Feeder", _feeder_answer(puzzle)]]
     if subtree:
         shown = answers
@@ -42,7 +63,7 @@ def _feeder_rows(puzzle, name, tag_group_id, subtree):
             # answers still to come, so it shows a pending (blank) row, as an
             # unsolved feeder does; a solved one has nothing to show (user,
             # 2026-12-06, superseding 2026-11-29's "never a row").
-            return [] if puzzle.solved else [[f"feeds:{puzzle.id}", name, "Feeder", ""]]
+            return [] if puzzle.solved else [_pending_row(puzzle, name)]
     total = max(len(answers), puzzle.expected_answers)
     unsure = (not puzzle.expected_answers_confirmed
               and puzzle.expected_answers > len(answers))
@@ -50,9 +71,7 @@ def _feeder_rows(puzzle, name, tag_group_id, subtree):
     for a in shown:
         row_name = name
         if total >= 2:
-            suffix = f" ({answers.index(a) + 1} of {total}{'?' if unsure else ''})"
-            row_name = (Link(name.text + suffix, name.uri) if isinstance(name, Link)
-                        else name + suffix)
+            row_name = _with_suffix(name, f" ({answers.index(a) + 1} of {total}{'?' if unsure else ''})")
         rows.append([f"feeds:{puzzle.id}:a{a.id}", row_name, "Feeder", a.answer])
     return rows
 
