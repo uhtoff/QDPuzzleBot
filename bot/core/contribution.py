@@ -31,15 +31,23 @@ def _with_suffix(name, suffix):
     return Link(name.text + suffix, name.uri) if isinstance(name, Link) else name + suffix
 
 
-def _pending_row(puzzle, name):
-    """The blank row of an unsolved puzzle with no answer here. A multi-answer one is
-    named "? of n" (user, 2026-12-09): n is the confirmed count, or, unconfirmed, one
-    more than its answers so far (or the guess, if higher), marked "?"."""
+def _answer_total(puzzle):
+    """(n, unsure) for a puzzle's "k of n" names. Confirmed: the count. Unconfirmed and
+    unsolved with answers: one more than its answers so far, or the guess if higher, marked
+    "?" -- so its answer rows and its pending row on another meta agree (user, 2026-12-09).
+    Unconfirmed and solved: the answers it has, "?" only while the guess is higher."""
     found = len(puzzle.answers or [])
     if puzzle.expected_answers_confirmed:
-        total, unsure = max(puzzle.expected_answers, found), False
-    else:
-        total, unsure = max(puzzle.expected_answers, found + 1 if found else 0), True
+        return max(puzzle.expected_answers, found), False
+    if not puzzle.solved:
+        return max(puzzle.expected_answers, found + 1 if found else 0), True
+    return max(puzzle.expected_answers, found), puzzle.expected_answers > found
+
+
+def _pending_row(puzzle, name):
+    """The blank row of an unsolved puzzle with no answer here. A multi-answer one is
+    named "? of n" (user, 2026-12-09)."""
+    total, unsure = _answer_total(puzzle)
     if total >= 2:
         name = _with_suffix(name, f" (? of {total}{'?' if unsure else ''})")
     return [f"feeds:{puzzle.id}", name, "Feeder", ""]
@@ -64,9 +72,7 @@ def _feeder_rows(puzzle, name, tag_group_id, subtree):
             # unsolved feeder does; a solved one has nothing to show (user,
             # 2026-12-06, superseding 2026-11-29's "never a row").
             return [] if puzzle.solved else [_pending_row(puzzle, name)]
-    total = max(len(answers), puzzle.expected_answers)
-    unsure = (not puzzle.expected_answers_confirmed
-              and puzzle.expected_answers > len(answers))
+    total, unsure = _answer_total(puzzle)
     rows = []
     for a in shown:
         row_name = name

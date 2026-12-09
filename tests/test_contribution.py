@@ -238,6 +238,24 @@ def test_pending_row_unconfirmed_count_is_one_more_than_the_answers_so_far():
     assert contribution_rows(5, [p], []) == [["feeds:2", "Alpha (? of 3?)", "Feeder", ""]]
 
 
+def test_answer_rows_of_an_unsolved_unconfirmed_puzzle_agree_with_its_pending_row():
+    # The Tailor: FIRST and SECOND on Puzzles (9), tagged to Test (5), no count set. Both
+    # sheets tell the same story: "1 of 3?", "2 of 3?" there and "? of 3?" here.
+    p = _pa(2, [_a(10, "FIRST", 0, [9]), _a(11, "SECOND", 1, [9])], solution="FIRST/SECOND")
+    p.expected_answers, p.expected_answers_confirmed = 2, False
+    p.tag_edges = {5: {"feeds"}, 9: {"feeds"}}
+    assert [r[1] for r in contribution_rows(9, [p], [])] == ["Alpha (1 of 3?)", "Alpha (2 of 3?)"]
+    assert [r[1] for r in contribution_rows(5, [p], [])] == ["Alpha (? of 3?)"]
+
+
+def test_answer_rows_once_solved_count_only_the_answers_it_has():
+    p = _pa(2, [_a(10, "FIRST", 0, [9]), _a(11, "SECOND", 1, [9])], solution="FIRST/SECOND",
+            edges={9: {"feeds"}})
+    p.expected_answers, p.expected_answers_confirmed = 2, False
+    p.solved = True
+    assert [r[1] for r in contribution_rows(9, [p], [])] == ["Alpha (1 of 2)", "Alpha (2 of 2)"]
+
+
 def test_pending_row_unconfirmed_count_above_the_answers_wins():
     p = _pa(2, [_a(10, "ONE", 0, [9])], solution="ONE")
     p.expected_answers, p.expected_answers_confirmed = 4, False
