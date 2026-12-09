@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Puzzle } from "../types";
 import {
   applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOverfill, listedMetas, metaKind, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection, retagParams,
-  tapResult,
+  isOnMeta, isOverfill, listedMetas, metaKind, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection,
+  removeOps, retagParams, tapResult,
   type Selection,
   type MatchRow, type MetaCount, type PendingOp,
 } from "./matching";
@@ -611,5 +611,46 @@ describe("removes take only the feeds edge (review M1)", () => {
     const ops = opFor(row, { kind: "unassign" }, puzzles);
     expect(ops).toEqual([{ kind: "retag", puzzleId: 22, groupId: FIRE, groupCode: "fire", mode: "remove" }]);
     expect(roundsOf(applyPending(puzzles, board, ops), 22)).toEqual([{ id: FIRE, edges: ["informs"] }]);
+  });
+});
+
+
+describe("removing a row from a meta it is on (red, asked first; user 2026-12-09)", () => {
+  it("an answer is unplaced from that meta, and its puzzle leaves once none of its answers is there", () => {
+    const { board, puzzles } = setup();
+    const row = rowOf(puzzles, "a:1:1");
+    const meta = row.metaIds[0];
+    expect(isOnMeta(row, meta)).toBe(true);
+    const ops = removeOps(row, meta, NAMES[meta].toLowerCase());
+    expect(ops).toEqual([{ kind: "place", puzzleId: 1, answerId: 1, groupId: meta, groupCode: NAMES[meta].toLowerCase(), mode: "remove" }]);
+    const after = applyPending(puzzles, board, ops);
+    expect(rowOf(after, "a:1:1").metaIds).not.toContain(meta);
+    const p1 = after.find((p) => p.id === 1)!;
+    expect(p1.answers.some((a) => a.placements.includes(meta))).toBe(false);
+    expect(p1.rounds.some((r) => r.id === meta && r.edges.includes("feeds"))).toBe(false);
+  });
+  it("another answer of the puzzle still on that meta keeps the puzzle there", () => {
+    const { board, puzzles } = setup();
+    const both = structuredClone(puzzles);
+    const p4 = both.find((p) => p.id === 4)!;
+    for (const a of p4.answers) a.placements = [FIRE];
+    const ops = removeOps(rowOf(both, `a:4:${p4.answers[0].id}`), FIRE, "fire");
+    const after = applyPending(both, board, ops).find((p) => p.id === 4)!;
+    expect(after.answers[0].placements).toEqual([]);
+    expect(after.answers[1].placements).toEqual([FIRE]);
+    expect(after.rounds.some((r) => r.id === FIRE && r.edges.includes("feeds"))).toBe(true);
+  });
+  it("an unsolved puzzle loses its feeds tag on that meta", () => {
+    const { board, puzzles } = setup();
+    const row = rowOf(puzzles, "p:2");
+    const ops = removeOps(row, FIRE, "fire");
+    expect(ops).toEqual([{ kind: "retag", puzzleId: 2, groupId: FIRE, groupCode: "fire", mode: "remove" }]);
+    expect(rowOf(applyPending(puzzles, board, ops), "p:2").metaIds).toEqual([]);
+  });
+  it("a meta the row is not on: nothing to remove", () => {
+    const { puzzles } = setup();
+    const row = rowOf(puzzles, "p:2");
+    expect(isOnMeta(row, WATER)).toBe(false);
+    expect(removeOps(row, WATER, "water")).toEqual([]);
   });
 });

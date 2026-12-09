@@ -149,7 +149,7 @@ export function formatNeed(c: MetaCount): string {
 // ---- pending operations ----
 
 export type PendingOp =
-  | { kind: "place"; puzzleId: number; answerId: number; groupId: number; groupCode: string; mode: "add" | "only" }
+  | { kind: "place"; puzzleId: number; answerId: number; groupId: number; groupCode: string; mode: "add" | "only" | "remove" }
   | { kind: "clearAnswer"; puzzleId: number; answerId: number }
   | { kind: "feedsNothing"; puzzleId: number; answerId: number | null; on: boolean }
   | { kind: "retag"; puzzleId: number; groupId: number; groupCode: string; mode: "add" | "move" | "remove" };
@@ -223,6 +223,13 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
       case "place": {
         const a = answer(op.answerId);
         if (!a) break;
+        if (op.mode === "remove") {
+          // unplace_answer: the answer leaves that meta, and the puzzle too once none of its
+          // answers is there (_untag_emptied; a meta keeps its own group, server-side).
+          a.placements = a.placements.filter((g) => g !== op.groupId);
+          if (!p.is_meta && !p.answers.some((x) => x.placements.includes(op.groupId))) dropFeeds(p, undefined, op.groupId);
+          break;
+        }
         const left = op.mode === "only" ? a.placements.filter((g) => g !== op.groupId) : [];
         if (op.mode === "only") a.placements = [op.groupId];
         else if (!a.placements.includes(op.groupId)) a.placements = [...a.placements, op.groupId];
@@ -417,6 +424,18 @@ export function opFor(row: MatchRow, target: OpTarget, puzzles: Puzzle[]): Pendi
     const code = p?.rounds.find((r) => r.id === groupId)?.group_code;
     return code ? [{ kind: "retag", puzzleId, groupId, groupCode: code, mode: "remove" }] : [];
   });
+}
+
+/** Is `row` already on meta `groupId`? A tap there removes it (shown red, asked first). */
+export const isOnMeta = (row: MatchRow, groupId: number): boolean => row.metaIds.includes(groupId);
+
+/** The ops that take `row` off meta `groupId` (user, 2026-12-09): an answer is unplaced from
+ *  it (unplace_answer), an unsolved puzzle loses its feeds tag there (untag_from, feeds). */
+export function removeOps(row: MatchRow, groupId: number, groupCode: string): PendingOp[] {
+  if (!isOnMeta(row, groupId)) return [];
+  return row.answerId !== null
+    ? [{ kind: "place", puzzleId: row.puzzleId, answerId: row.answerId, groupId, groupCode, mode: "remove" }]
+    : [{ kind: "retag", puzzleId: row.puzzleId, groupId, groupCode, mode: "remove" }];
 }
 
 /** The ops that undo a tap. `row` is the row as it was BEFORE the tap; `before` is the data

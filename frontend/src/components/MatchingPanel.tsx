@@ -8,7 +8,7 @@ import {
 import { PendingQueue, refetchFresh, watchFreshData } from "../lib/pendingQueue";
 import {
   allMatchRows, applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOverfill, listedMetas, opFor, overfillPrompt, panelPuzzles, reconcileSelection, retagParams,
+  isOnMeta, isOverfill, listedMetas, opFor, overfillPrompt, panelPuzzles, reconcileSelection, removeOps, retagParams,
   tapResult,
   type MatchRow, type OpTarget, type PendingOp, type RowFilter, type Selection, type Tap,
 } from "../lib/matching";
@@ -25,6 +25,8 @@ interface PendingConfirm {
   title: string;
   message: string;
   run: () => void;
+  confirmLabel?: string;
+  confirmColor?: string;
 }
 
 const NONE: Selection = { kind: "none" };
@@ -63,8 +65,12 @@ function parseExpected(text: string): { count: number | null; guess: boolean } |
 const PANE_H = "max(360px, calc(100vh - 300px))";
 const LONG_PRESS_MS = 500;
 
-const rowBg = (kind: "sel" | "target" | null) =>
-  kind === "sel" ? "var(--mantine-color-blue-1)" : kind === "target" ? "var(--mantine-color-green-0)" : undefined;
+// "remove": a meta the selected row is already on (or, meta first, a row already on the meta):
+// a tap there takes it off, after asking (user, 2026-12-09).
+const rowBg = (kind: "sel" | "target" | "remove" | null) =>
+  kind === "sel" ? "var(--mantine-color-blue-1)"
+    : kind === "target" ? "var(--mantine-color-green-0)"
+      : kind === "remove" ? "var(--mantine-color-red-1)" : undefined;
 
 /** One queue per hunt, outliving the panel: closing the slide-out or switching views mid-burst
  *  must not orphan a queue that is still sending (a second one would break "the server never
@@ -249,9 +255,31 @@ function MatchingPanelInner({ detail, uid, layout }: {
 
   const metaById = (id: number) => metas.find((g) => g.tag_group_id === id) ?? null;
 
+  /** A tap on a meta the row is already on: ask, then take it off (an answer is unplaced, an
+   *  unsolved puzzle untagged; the puzzle leaves once none of its answers is there). */
+  function askRemove(row: MatchRow, g: BoardGroup) {
+    const newOps = removeOps(row, g.tag_group_id, g.group_code ?? "");
+    if (newOps.length === 0) return;
+    const label = labelOf(row);
+    setConfirm({
+      title: "Remove from meta?",
+      message: `Remove ${label} from ${g.name}?`,
+      confirmLabel: "Remove",
+      confirmColor: "red",
+      run: () => {
+        newOps.forEach((o) => queue.enqueue(o));
+        notifications.show({ message: `${shorten(label, 40)} removed from ${g.name}`, autoClose: 6000 });
+      },
+    });
+  }
+
   function tapRow(row: MatchRow) {
     if (longPressed.current) {
       longPressed.current = false;
+      return;
+    }
+    if (fillMeta && isOnMeta(row, fillMeta.tag_group_id)) {
+      askRemove(row, fillMeta); // meta first: the meta stays selected for the next row
       return;
     }
     const { ops: newOps, sel: next } = apply({ kind: "row", row });
@@ -261,6 +289,12 @@ function MatchingPanelInner({ detail, uid, layout }: {
 
   function tapMeta(g: BoardGroup) {
     const row = selectedRow;
+    if (row && isOnMeta(row, g.tag_group_id)) {
+      setSel(NONE);
+      setSheetOpen(false);
+      askRemove(row, g);
+      return;
+    }
     const { ops: newOps, sel: next } = apply({ kind: "meta", groupId: g.tag_group_id, groupCode: g.group_code ?? "" });
     if (row) commit(row, newOps, g, g.name);
     setSheetOpen(false);
@@ -325,7 +359,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
       <Table.Tr
         key={r.key}
         data-testid={`row-${r.key}`}
-        style={{ cursor: "pointer", background: rowBg(isSel ? "sel" : sel.kind === "fill" ? "target" : null) }}
+        style={{ cursor: "pointer", background: rowBg(isSel ? "sel" : fillMeta ? (isOnMeta(r, fillMeta.tag_group_id) ? "remove" : "target") : null) }}
         onClick={() => tapRow(r)}
         {...rowActivate(() => tapRow(r))}
         aria-pressed={isSel}
@@ -366,7 +400,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
 
   const targeting = selectedRow !== null;
   const hint = selectedRow
-    ? `Now tap a meta for ${labelOf(selectedRow)}`
+    ? `Now tap a meta to move ${labelOf(selectedRow)} there`
     : fillMeta ? "" : "Tap an answer, then a meta";
 
   const filterChips = (
@@ -418,8 +452,10 @@ function MatchingPanelInner({ detail, uid, layout }: {
     </Stack>
   );
 
-  const metaTone = (g: BoardGroup): "sel" | "target" | null =>
-    sel.kind === "fill" && sel.groupId === g.tag_group_id ? "sel" : targeting ? "target" : null;
+  const metaTone = (g: BoardGroup): "sel" | "target" | "remove" | null =>
+    sel.kind === "fill" && sel.groupId === g.tag_group_id ? "sel"
+      : selectedRow && isOnMeta(selectedRow, g.tag_group_id) ? "remove"
+        : targeting ? "target" : null;
 
   const metasPane = (
     <Stack gap="xs" style={{ flex: 1, minWidth: 0 }}>
@@ -596,7 +632,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
         onConfirm={() => { confirm?.run(); setConfirm(null); }}
         title={confirm?.title ?? ""}
         message={confirm?.message ?? ""}
-        confirmLabel="Place anyway"
+        confirmLabel={confirm?.confirmLabel ?? "Place anyway"}
+        confirmColor={confirm?.confirmColor}
       />
       {pick && (
         <AddToGroupPicker
