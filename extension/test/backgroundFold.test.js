@@ -1669,6 +1669,22 @@ describe("background: Close solved on granted sites", () => {
     expect(fake.tabs.has(tab)).toBe(false);
   });
 
+  it("never closes a tabs hunt's spreadsheet, though its puzzle is solved (user, 2026-12-09)", async () => {
+    // The dashboard now shows Close solved on tabs hunts too: there it closes pages, never the
+    // shared sheet. P1SS is a puzzle with no sheet_mode "files"; FILES_SS shows the press worked.
+    fake.permit(SITES);
+    keyTableBody = TABLE;
+    fake.existing("https://example.com/");
+    const shared = fake.existing(sheet("P1SS", 0));
+    const own = fake.existing(sheet(FILES_SS, 0));
+    await start();
+    solvedIds.add(1);
+    solvedIds.add(5);
+    await pressOn("h1");
+    expect(fake.tabs.has(shared)).toBe(true);
+    expect(fake.tabs.has(own)).toBe(false);
+  });
+
   it("a page opened for a solved puzzle closes only from its own hunt's board", async () => {
     fake.permit(SITES);
     keyTableBody = solvedTable(1);
