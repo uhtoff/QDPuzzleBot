@@ -857,7 +857,9 @@ answer yet) beside a table of metas showing how many answers each has
 - **Other targets.** Under the metas, **Feeds nothing** marks an answer as used by no
   meta, and **Back to unassigned** takes a placement away.
 - **Finding things.** The list starts on what is still **Unassigned**; the **All** and
-  **Feeds nothing** chips show the rest. **Find a puzzle or answer** searches the rows;
+  **Feeds nothing** chips show the rest. **Metas** lists the metas' own answers, to place
+  on a metameta or to make a meta feed itself; they appear under **All** too, but never in
+  **Unassigned**. **Find a puzzle or answer** searches the rows;
   click a column heading to sort, and a meta's **Assigned** count to see just its
   answers.
 - **Expected counts.** Type the number of answers a meta takes in its **Expect** cell (a

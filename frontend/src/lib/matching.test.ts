@@ -185,9 +185,45 @@ describe("buildRows", () => {
     const { puzzles } = setup();
     const all = [...buildRows(puzzles, opts({ kind: "all" })).answers, ...buildRows(puzzles, opts({ kind: "all" })).unsolved];
     expect(keys(all)).not.toContain("p:10");
-    expect(keys(all)).not.toContain("a:100:12");
+    // A meta's answer is listed under All since 2026-12-09 (was: never in the panel).
+    expect(keys(all)).toContain("a:100:12");
     expect(rowOf(puzzles, "p:2")).toMatchObject({ state: "assigned", metaIds: [FIRE], solved: false });
     expect(rowOf(puzzles, "p:9").state).toBe("excluded");
+  });
+  it("Metas filter: a meta's answers only, placed or not (user, 2026-12-09)", () => {
+    const { puzzles } = setup();
+    const p = structuredClone(puzzles);
+    // M1 (the meta of Fire) gets a second answer, unplaced; P101 is a meta with no answer yet.
+    p.find((x) => x.id === 100)!.answers.push(ans(13, "ASH"));
+    const metas = buildRows(p, opts({ kind: "metas" }));
+    expect(keys(metas.answers).sort()).toEqual(["a:100:12", "a:100:13"]);
+    expect(metas.unsolved).toEqual([]);
+    expect(rowOf(p, "a:100:13")).toMatchObject({ state: "unassigned", isMeta: true });
+    expect(rowOf(p, "a:1:1").isMeta).toBe(false);
+  });
+  it("a meta's unplaced or feeds-nothing answer stays out of Unassigned, Feeds nothing and the count", () => {
+    const { board, puzzles } = setup();
+    const p = structuredClone(puzzles);
+    const m1 = p.find((x) => x.id === 100)!;
+    m1.answers.push(ans(13, "ASH"), ans(14, "SOOT", [], true));
+    expect(keys(buildRows(p, opts({ kind: "unassigned" })).answers)).not.toContain("a:100:13");
+    expect(keys(buildRows(p, opts({ kind: "feedsNothing" })).answers)).not.toContain("a:100:14");
+    expect(huntTotals(board, p).unassigned).toBe(huntTotals(board, puzzles).unassigned);
+    // ...but All lists both.
+    expect(keys(buildRows(p, opts({ kind: "all" })).answers)).toEqual(expect.arrayContaining(["a:100:13", "a:100:14"]));
+  });
+  it("a meta answer placed on a metameta shows under that meta's filter", () => {
+    const { puzzles } = setup();
+    expect(keys(buildRows(puzzles, opts({ kind: "meta", groupId: SUN })).answers)).toEqual(["a:100:12"]);
+  });
+  it("tapping a meta's answer then a meta places it there, like a feeder's", () => {
+    const { puzzles } = setup();
+    const p = structuredClone(puzzles);
+    p.find((x) => x.id === 100)!.answers.push(ans(13, "ASH"));
+    const row = rowOf(p, "a:100:13");
+    expect(opFor(row, { kind: "meta", groupId: FIRE, groupCode: "fire" }, p)).toEqual([
+      { kind: "place", puzzleId: 100, answerId: 13, groupId: FIRE, groupCode: "fire", mode: "add" },
+    ]);
   });
   it("feedsNothing and meta filters", () => {
     const { puzzles } = setup();
