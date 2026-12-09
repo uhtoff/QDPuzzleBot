@@ -71,7 +71,8 @@ export function AnswerChip({
               metas an answer also feeds (user, 2026-11-29). */}
           {others.length > 0 && (
             <Text size="10px" c="dimmed" lineClamp={1}>
-              also {others.map((x) => x.group.name).join(", ")}
+              {/* "on", not "also", when it isn't placed here (a meta's own card shows every answer) */}
+              {answer.placements.includes(columnId) ? "also" : "on"} {others.map((x) => x.group.name).join(", ")}
             </Text>
           )}
         </Box>

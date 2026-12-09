@@ -16,10 +16,13 @@ export function answerState(a: Pick<PuzzleAnswer, "placements" | "feeds_nothing"
  *  partial "1 of 2" shows its one answer). May be empty when its answers sit in
  *  other columns. */
 export function chipsFor(
-  p: { answers: PuzzleAnswer[]; expected_answers?: number },
+  p: { answers: PuzzleAnswer[]; expected_answers?: number; rounds?: { id: number; is_target_of: boolean }[] },
   g: { tag_group_id: number; bucket?: BoardBucket },
 ): PuzzleAnswer[] {
   if (p.answers.length < 2 && (p.expected_answers ?? 1) < 2) return [];
+  // A meta's card in its own group shows all its answers wherever they are placed: a meta
+  // is never in Unassigned, so an unplaced answer would show nowhere (user, 2026-12-09).
+  if (p.rounds?.some((r) => r.id === g.tag_group_id && r.is_target_of)) return p.answers;
   if (g.bucket === "feeds_nothing" || g.tag_group_id === -1) return p.answers.filter((a) => answerState(a) === "excluded");
   return p.answers.filter((a) => answerIsHome(a, g));
 }
