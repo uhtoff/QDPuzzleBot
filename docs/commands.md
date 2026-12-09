@@ -331,7 +331,7 @@ Defined in `bot/cogs/utility.py`. Open to everyone.
 | `!starttime` | | Show when the bot last started. |
 | `!info_bot` | | Show bot stats, prefix and software versions. |
 | `!invite` | `!socials`, `!links`, `!support` | Show the invite and social/support links. |
-| `!ipn` | | Sound the alarm: the Important Puzzle Number (26) has been spotted. |
+| `!ipn` | | Sound the alarm: the Important Puzzle Number (26) has been spotted. Saying 26 in chat (a number on its own, not 2026 or 26th) does it too, at most once per server per half hour. |
 
 ---
 
