@@ -665,6 +665,8 @@ function ExpectInput({ initial, onSave, onCancel }: {
     <TextInput
       size="xs"
       w={56}
+      ml="auto" // the cell is right-aligned, but a block input ignores text-align
+      styles={{ input: { textAlign: "right" } }}
       autoFocus
       defaultValue={initial}
       aria-label="Expected answers"
