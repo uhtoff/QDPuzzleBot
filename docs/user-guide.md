@@ -195,7 +195,7 @@ Each row shows the puzzle's status, answer and recent activity, and a set of ico
 
 | Icon | What it does |
 |---|---|
-| **Spreadsheet** | Opens the puzzle's sheet. A small number counts its extra sheets. |
+| **Spreadsheet** | Opens the puzzle's sheet. Once it has extra sheets, a small number shows how many sheets it has in all. |
 | **Chat** | Opens the puzzle's chat in a window on the dashboard. |
 | **Puzzle page** | Opens the puzzle on the hunt site. |
 | **Work on this puzzle** | With Puzzle Chat: goes to the puzzle's sheet (opening it if needed) with its chat beside it. |

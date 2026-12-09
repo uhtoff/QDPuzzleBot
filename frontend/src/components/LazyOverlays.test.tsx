@@ -100,4 +100,13 @@ describe("lazy row/card overlays", () => {
     expect(html).toContain('data-tip="Puzzle page"');
     expect(html).not.toContain("mantine-Modal");
   });
+
+  it("the sheet badge counts every sheet, the main one included, and hides with none extra", () => {
+    // user, 2026-12-09: a "1" over the icon read as one sheet when the puzzle had two.
+    const extra = (id: number) => ({ id, name: `Extra ${id}`, url: `https://docs.google.com/x${id}` }) as Puzzle["sheets"][number];
+    const badge = (html: string) => html.match(/mantine-Indicator-indicator[^>]*>([^<]*)</)?.[1];
+    expect(badge(wrap(<PuzzleLinks puzzle={{ ...SAMPLE_PUZZLE, sheets: [extra(1)] }} onOpenChat={() => {}} />))).toBe("2");
+    expect(badge(wrap(<PuzzleLinks puzzle={{ ...SAMPLE_PUZZLE, sheets: [extra(1), extra(2)] }} onOpenChat={() => {}} />))).toBe("3");
+    expect(badge(wrap(<PuzzleLinks puzzle={SAMPLE_PUZZLE} onOpenChat={() => {}} />))).toBeUndefined();
+  });
 });
