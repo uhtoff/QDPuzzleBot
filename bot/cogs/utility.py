@@ -21,7 +21,8 @@ IPN_LINES = (
     "Two. Six. Twenty-six. Write it down.",
 )
 
-# 26 said in a puzzle's channel sounds the alert too, once per channel ever (user, 2026-12-09;
+# 26 said in a puzzle's channel sounds the alert too, once per channel ever, and not after an
+# !ipn there (user, 2026-12-09;
 # replayed on five months of live chat: 43 alerts, at most 5 a day on one server). 26 on its own
 # counts ("26", "26!", "#26", "row 26."); 26 inside something else doesn't ("2026", "26th",
 # "26.5", "26%", a link, a mention).
@@ -93,6 +94,11 @@ class Utility(commands.Cog):
         Usage: `!ipn`
         Example: `!ipn`"""
         await ctx.send(_ipn_text())
+        # In a puzzle's channel it also counts as that channel's alert, so a later 26 there
+        # stays quiet (user, 2026-12-09). Sent first: the record never stops the alert.
+        if ctx.guild is not None:
+            from bot.store import PuzzleJsonDb
+            await asyncio.to_thread(PuzzleJsonDb.claim_ipn_alert, ctx.channel.id)
 
     @commands.command()
     async def starttime(self, ctx):

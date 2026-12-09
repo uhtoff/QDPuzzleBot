@@ -11,14 +11,15 @@ async def test_ipn_sounds_the_alert_with_one_of_its_lines():
     cog = Utility.__new__(Utility)
     ctx = MagicMock()
     ctx.send = AsyncMock()
-    await Utility.ipn.callback(cog, ctx)
+    with patch("bot.store.PuzzleJsonDb"):
+        await Utility.ipn.callback(cog, ctx)
     text = ctx.send.await_args.args[0]
     head, line = text.split("\n")
     assert "IPN ALERT" in head
     assert line in IPN_LINES
 
 
-# ---- 26 in chat sounds the alert, at most once a half hour per server (user, 2026-12-09) ----
+# ---- 26 in a puzzle channel sounds the alert, once per channel ever (user, 2026-12-09) ----
 
 from bot.cogs.utility import mentions_ipn  # noqa: E402
 
@@ -119,3 +120,50 @@ def test_claim_is_true_only_when_a_row_went_in():
     assert params == (555,)
     cursor.rowcount = 0
     assert db.claim_ipn_alert(555) is False
+
+
+# ---- !ipn in a puzzle channel counts as its alert: a later 26 there stays quiet (user, 2026-12-09) ----
+
+def _ctx(channel_id=555, *, guild=True):
+    ctx = MagicMock()
+    ctx.send = AsyncMock()
+    ctx.channel.id = channel_id
+    if not guild:
+        ctx.guild = None
+    return ctx
+
+
+@pytest.mark.asyncio
+async def test_ipn_by_hand_claims_the_channel_so_a_later_26_stays_quiet():
+    cog = Utility.__new__(Utility)
+    claimed = set()
+
+    def claim(channel_id):
+        if channel_id != 555 or channel_id in claimed:
+            return False
+        claimed.add(channel_id)
+        return True
+
+    later, elsewhere = _message("26 again"), _message("26", channel_id=556)
+    with patch("bot.store.PuzzleJsonDb") as pdb:
+        pdb.claim_ipn_alert.side_effect = claim
+        first, second = _ctx(), _ctx()
+        await Utility.ipn.callback(cog, first)
+        await Utility.ipn.callback(cog, second)       # already claimed: still fires
+        await cog.on_message(later)
+        await cog.on_message(elsewhere)               # not a puzzle channel here
+    first.send.assert_awaited_once()
+    second.send.assert_awaited_once()
+    later.reply.assert_not_awaited()
+    elsewhere.reply.assert_not_awaited()
+    assert [c.args[0] for c in pdb.claim_ipn_alert.call_args_list] == [555, 555, 555, 556]
+
+
+@pytest.mark.asyncio
+async def test_ipn_in_a_dm_fires_without_touching_the_store():
+    cog = Utility.__new__(Utility)
+    ctx = _ctx(guild=False)
+    with patch("bot.store.PuzzleJsonDb") as pdb:
+        await Utility.ipn.callback(cog, ctx)
+    ctx.send.assert_awaited_once()
+    pdb.claim_ipn_alert.assert_not_called()
