@@ -624,9 +624,10 @@ These appear on the dashboard only while the extension is installed.
   that puzzle's chat there. Ctrl/⌘/Shift-click or middle-click opens it as an ordinary
   link instead.
 
-**Open group as a tab group** and **Close solved tabs** need a hunt with one spreadsheet
-per puzzle (the usual kind). On a hunt that keeps every puzzle as a tab of one
-spreadsheet they are absent, and the chat panel follows the sheet tab you are on.
+**Open group as a tab group** needs a hunt with one spreadsheet per puzzle (the usual
+kind). On a hunt that keeps every puzzle as a tab of one spreadsheet it is absent, and the
+chat panel follows the sheet tab you are on. **Close solved tabs** still works there, but
+closes only solved puzzles' pages, never the shared spreadsheet.
 
 **Chrome:** Chrome hides saved, closed tab groups from extensions, so reopen a closed
 group's tabs from Chrome's saved-groups bar rather than the dashboard, or you'll get a
@@ -743,7 +744,7 @@ that is a tab of a shared spreadsheet is never taken over this way.
 
 **Close solved tabs** closes, for the hunt whose board you pressed it on:
 
-- the sheets of solved puzzles;
+- the sheets of solved puzzles, in a hunt with one spreadsheet per puzzle;
 - the hunt pages of solved puzzles that you opened from the dashboard (with **Open puzzle
   as a tab group** or the **Puzzle page** icon), even if you moved them to another window;
 - on a hunt site you have allowed, solved puzzles' pages that you opened by hand as well.

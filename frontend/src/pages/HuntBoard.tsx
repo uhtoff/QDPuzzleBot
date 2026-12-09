@@ -500,7 +500,9 @@ export default function HuntBoard() {
           w={180}
         />
         <Group gap="sm">
-          {extensionSupports("closeSolved") && data.hunt.sheet_mode === "files" && (
+          {/* Every hunt: in a tabs hunt it closes solved puzzles' pages, and the extension
+              never closes a shared spreadsheet (user, 2026-12-09). */}
+          {extensionSupports("closeSolved") && (
             <Button variant="light" color="gray" leftSection={<IconBrowserX size={16} />} onClick={() => closeSolved()}>
               Close solved tabs
             </Button>
