@@ -162,12 +162,27 @@ async def test_additional_sheets_attach_to_their_own_puzzle():
     out, _ = await _run(
         main=[_row(id=1, name="Alpha"), _row(id=2, name="Beta")],
         sheets=[{"id": 7, "puzzle_id": 2, "puzzle_name": "grid", "google_page_id": "P9",
-                "google_sheet_id": "", "on_solved_sheet": 0}],
+                "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0}],
     )
 
     by_id = {p["id"]: p for p in out}
     assert by_id[1]["sheets"] == []
     assert [s["name"] for s in by_id[2]["sheets"]] == ["grid"]
+
+
+@pytest.mark.asyncio
+async def test_a_tab_a_solver_made_is_marked_manual():
+    """The drawer hides Remove for a hand-made tab (user, 2026-12-09): one of each,
+    so a flag read off the wrong row, or always set, disagrees."""
+    out, fake = await _run(
+        main=[_row(id=1, name="Alpha")],
+        sheets=[{"id": 7, "puzzle_id": 1, "puzzle_name": "grid", "google_page_id": "P9",
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0},
+                {"id": 8, "puzzle_id": 1, "puzzle_name": "Scratch", "google_page_id": "P10",
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 1}],
+    )
+    assert [(s["name"], s["manual"]) for s in out[0]["sheets"]] == [("grid", False), ("Scratch", True)]
+    assert any("s.solver_tab" in q for q in fake.queries)
 
 
 @pytest.mark.asyncio
@@ -195,7 +210,7 @@ async def test_a_row_referencing_an_absent_puzzle_is_ignored():
         minis=[{"id": 2, "name": "Orphan", "solved": 0, "solution": None,
                 "channel_id": None, "parent_puzzle_id": 999}],
         sheets=[{"id": 7, "puzzle_id": 999, "puzzle_name": "x", "google_page_id": "P",
-                "google_sheet_id": "", "on_solved_sheet": 0}],
+                "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0}],
         rollups=[{"target_puzzle_id": 999, "last_ok": 0, "last_error": "e"}],
     )
 
@@ -258,9 +273,9 @@ async def test_an_extra_sheet_uses_its_own_solved_flag_not_its_puzzles():
         main=[_row(id=1), _row(id=2, on_solved_sheet=1)],
         sheets=[
             {"id": 7, "puzzle_id": 1, "puzzle_name": "a", "google_page_id": "X1",
-             "google_sheet_id": "", "on_solved_sheet": 1},
+             "google_sheet_id": "", "on_solved_sheet": 1, "solver_tab": 0},
             {"id": 8, "puzzle_id": 2, "puzzle_name": "b", "google_page_id": "X2",
-             "google_sheet_id": "", "on_solved_sheet": 0},
+             "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0},
         ],
     )
     by_id = {p["id"]: p for p in out}

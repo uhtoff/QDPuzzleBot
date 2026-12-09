@@ -376,6 +376,10 @@ Need a scratch sheet, a grid copy, a second workspace? In the puzzle's drawer, u
 a link. Extra sheets can be added while the puzzle is unsolved. Removing one deletes it
 from Google Sheets, so that is left to organisers.
 
+A tab you add yourself inside a puzzle's spreadsheet shows up in the list too, within about
+five minutes, marked *manually added*. Those have no remove button: rename or delete the tab
+in Google Sheets and the list follows.
+
 Sheets that belong to no puzzle (something found in the hunt's alt text before you know
 which puzzle it is for) go under **Hunt working sheets** in the hunt info panel at the top
 of the board.

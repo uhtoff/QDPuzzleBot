@@ -124,6 +124,8 @@ export interface AdditionalSheet {
   page_id: string | null;
   /** Full link, built by the server from the sheet's own location. */
   url: string | null;
+  /** A tab a solver made by hand in the puzzle's file: listed, never removed from here. */
+  manual: boolean;
 }
 
 /** A working sheet belonging to the hunt rather than to any one puzzle. */
