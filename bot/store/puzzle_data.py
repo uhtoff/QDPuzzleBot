@@ -39,6 +39,9 @@ class AdditionalSheetData:
     # A tab a solver made in the puzzle's own file, registered by the tab poller
     # (migration 074): the bot never writes its cells, only its colour and place.
     solver_tab: bool = False
+    # A hunt-level sheet's discussion thread off the hunt's general channel
+    # (migration 076); None for puzzle extras and hunt sheets made before it.
+    thread_id: Optional[int] = None
 
 @dataclass_json
 @dataclass

@@ -32,6 +32,24 @@ class TestAdditionalSheetData:
         assert dict(zip(fields, params))["puzzle_id"] is None
         assert dict(zip(fields, params))["hunt_id"] == 10
 
+    def test_thread_id_defaults_to_none(self):
+        from bot.store.puzzle_data import AdditionalSheetData
+        assert AdditionalSheetData().thread_id is None
+
+    def test_a_hunt_sheet_commits_its_thread_id(self):
+        """The discussion thread's id (migration 076) reaches the INSERT."""
+        from bot.store.mysqldb import MySQLAdditionalSheetsDb
+        from bot.store.puzzle_data import AdditionalSheetData
+        mydb = MagicMock()
+        cursor = MagicMock()
+        cursor.lastrowid = 7
+        mydb.cursor.return_value = cursor
+        db = MySQLAdditionalSheetsDb(mydb=mydb)
+        db.commit(AdditionalSheetData(hunt_id=10, puzzle_name="scratch", thread_id=999))
+        sql, params = cursor.execute.call_args[0]
+        fields = [f.strip(" `") for f in sql.split("(", 1)[1].split(")", 1)[0].split(",")]
+        assert dict(zip(fields, params))["thread_id"] == 999
+
 
 class TestGetByHunt:
     def _db(self):
