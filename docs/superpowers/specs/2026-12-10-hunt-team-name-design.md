@@ -48,7 +48,10 @@ Examples:
 
 ## Setting it
 
-On the new-hunt form, the team server setup, hunt settings (`update_hunt_settings`) and a bang
+On the new-hunt form and the team server setup. Admins can change it afterwards from the board's
+**Manage tab**: a field in `AdminSettingsPanel`, next to the login, saved through
+`update_hunt_settings`. It's admin-only (`can_administer`) like the rest of that panel, and it stays
+editable on an archived hunt, though that doesn't rename the archived channel. There's also a bang
 command, which keeps the dashboard and Discord in step. A blank or whitespace-only entry clears it to NULL.
 
 ## Non-goals
