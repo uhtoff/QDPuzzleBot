@@ -179,6 +179,11 @@ async def every_message():
     out.append(("hunt", await _sent("send_initial_hunt_channel_messages", hunt=_hunt(), guild_data=gd)))
     out.append(("bare hunt", await _sent("send_initial_hunt_channel_messages",
                                          hunt=_bare_hunt(), guild_data=bare_gd)))
+    out.append(("hunt with sheets", await _sent(
+        "send_initial_hunt_channel_messages",
+        cog=_cog_with_hunt_sheets([_hunt_sheet(i, f"{LONG} {i}", 100 + i, thread_id=10**18 + i)
+                                   for i in range(12)]),
+        hunt=_hunt(), guild_data=gd)))
     for gtype, target in (("Group", 0), ("Metapuzzle", 70)):
         out.append((f"group {gtype}", [await group_embed(gtype, target)]))
     for which in ("meta", "capstone", "puzzle"):
@@ -637,3 +642,37 @@ async def test_list_sheets_counts_what_cannot_fit_one_message():
     assert all(ln.endswith(")") for ln in listed)
     assert 10 < len(listed) < 80
     assert embed.fields[-1].value == f"…and {80 - len(listed)} more."
+
+
+def _hunt_sheet(id, name, page_id, thread_id=None):
+    from bot.store.puzzle_data import AdditionalSheetData
+    return AdditionalSheetData(id=id, hunt_id=10, puzzle_name=name,
+                               google_page_id=page_id, thread_id=thread_id)
+
+
+def _cog_with_hunt_sheets(sheets):
+    cog = _cog()
+    cog.service.get_hunt_sheets.return_value = sheets
+    return cog
+
+
+async def test_hunt_pin_lists_working_sheets_with_threads():
+    """Two sheets, ids out of order, so the numbering must come from the list
+    order (as !list_sheets numbers them), not from the ids."""
+    cog = _cog_with_hunt_sheets([_hunt_sheet(7, "alt text", 111, thread_id=9001),
+                                 _hunt_sheet(2, "loose grid", 222)])
+    embeds = await _sent("send_initial_hunt_channel_messages", cog=cog,
+                         hunt=_hunt(), guild_data=_guild_data())
+    assert len(embeds) == 2
+    assert embeds[1].fields[0].name == "Working sheets"
+    lines = embeds[1].fields[0].value.splitlines()
+    assert lines[0].startswith("1: [alt text](") and "<#9001>" in lines[0]
+    assert lines[1].startswith("2: [loose grid](") and "<#" not in lines[1]
+    assert embeds[1].colour == embeds[0].colour
+
+
+async def test_hunt_pin_without_sheets_is_one_embed():
+    embeds = await _sent("send_initial_hunt_channel_messages",
+                         cog=_cog_with_hunt_sheets([]), hunt=_hunt(), guild_data=_guild_data())
+    assert len(embeds) == 1
+    assert "Working sheets" not in [f.name for f in embeds[0].fields]

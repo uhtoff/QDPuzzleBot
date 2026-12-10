@@ -2396,7 +2396,8 @@ class Puzzles(commands.Cog):
             spreadsheet_url = urls.spreadsheet_url(
                 hunt_sheet_location(hunt, sheet.google_page_id).spreadsheet_id,
                 sheet.google_page_id)
-            sheet_links += f"{count}: [{sheet.puzzle_name}]({spreadsheet_url})\n"
+            thread = f" · <#{sheet.thread_id}>" if sheet.thread_id else ""
+            sheet_links += f"{count}: [{sheet.puzzle_name}]({spreadsheet_url}){thread}\n"
         return sheet_links
 
     @commands.command(
@@ -4349,6 +4350,20 @@ class Puzzles(commands.Cog):
             value="`!p name` add a puzzle · `!info` re-post this · `!set_login user:password`",
             inline=False,
         )
+        # The hunt's own working sheets, as a puzzle pin lists its extra sheets.
+        sheets = list(self.service.get_hunt_sheets(hunt))
+        if sheets:
+            sheets_embed = discord.Embed(colour=embed.colour)
+            sheets_embed.add_field(
+                name="Working sheets",
+                value=cap_lines_for_field(self.create_hunt_sheet_list(hunt, sheets),
+                                          "use `!list_sheets`"),
+                inline=False,
+            )
+            embeds = [embed, sheets_embed]
+            if kwargs.get("update", False):
+                return await self._refresh_pinned_info(channel, embeds=embeds)
+            return await channel.send(embeds=embeds)
         if kwargs.get("update", False):
             return await self._refresh_pinned_info(channel, embed=embed)
         else:
