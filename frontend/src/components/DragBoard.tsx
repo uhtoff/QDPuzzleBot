@@ -266,14 +266,25 @@ const PuzzleCard = memo(function PuzzleCard({
                   Move to group…
                 </Menu.Item>
               )}
-              {!puzzle.is_meta && (
+              {/* Any puzzle may feed nothing, a meta included (user, 2026-12-10). */}
+              <Menu.Item
+                onClick={() => {
+                  setMenuOpen(false);
+                  answerOps.onFeedsNothing(puzzle.id, !puzzle.feeds_nothing, null);
+                }}
+              >
+                {puzzle.feeds_nothing ? "Feeds something" : "Feeds nothing"}
+              </Menu.Item>
+              {/* A meta feeding its own group: the way back to a plain meta, its answers
+                  off the group (user, 2026-12-10). */}
+              {here?.is_target_of && here.edges.includes("feeds") && (
                 <Menu.Item
                   onClick={() => {
                     setMenuOpen(false);
-                    answerOps.onFeedsNothing(puzzle.id, !puzzle.feeds_nothing, null);
+                    onRetag(puzzle.id, columnGroupCode!, "add", "target");
                   }}
                 >
-                  {puzzle.feeds_nothing ? "Feeds something" : "Feeds nothing"}
+                  Stop feeding itself
                 </Menu.Item>
               )}
               {canRemove && (

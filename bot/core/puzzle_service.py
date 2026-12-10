@@ -1678,10 +1678,11 @@ class PuzzleService:
         to any of them). *group_ids*: the metas the answer just left;
         *already*: ones untagged by _untag_unused_feeds. Returns (untagged
         group ids, group ids whose sheet refresh failed); never raises a sheet
-        error. A metapuzzle's last tag stays (untag_from refuses it), and a meta
-        keeps the group it is the meta of (its self-feed). Given a
-        `guild`, the channel leaves a dropped meta's category, as in
-        _untag_unused_feeds."""
+        error. A metapuzzle's last tag stays (untag_from refuses it). A meta never
+        leaves the group it is the meta of: once none of its answers is there its
+        self-feed ends (back to a plain 'target' edge; user, 2026-12-10, superseding
+        2026-12-08's "keeps its self-feed"). Given a `guild`, the channel leaves a
+        dropped meta's category, as in _untag_unused_feeds."""
         eligible = self._eligible(puzzle)
         held = {g for a in puzzle.answers or [] for g in effective_placements(a, eligible)}
         untagged, failed = [], []
@@ -1689,8 +1690,11 @@ class PuzzleService:
             if gid in already or gid in held or not puzzle.has_edge(gid, "feeds"):
                 continue
             group = TagGroupJsonDb.get_by_attr(id=gid)
-            if group is None or group.target_puzzle_id == puzzle.id:
-                continue  # a meta never leaves its own group (self-feed, review 2026-12-08)
+            if group is None:
+                continue
+            if group.target_puzzle_id == puzzle.id:
+                failed.extend(await self._end_self_feed(puzzle, group, guild))
+                continue
             try:
                 await self.untag_from(puzzle, group, edge="feeds", guild=guild)
             except SheetRefreshError as exc:
@@ -1703,6 +1707,16 @@ class PuzzleService:
                 guild, HuntJsonDb.get_by_attr(id=puzzle.hunt_id), puzzle,
                 [TagGroupJsonDb.get_by_attr(id=g) for g in untagged])
         return untagged, failed
+
+    async def _end_self_feed(self, puzzle, group, guild=None) -> list[int]:
+        """A meta stops feeding its own *group* and stays its meta: the 'target'
+        edge replaces 'feeds' (tag_with_edge's #40 exclusivity). Its channel stays
+        where it is. Returns the group ids whose sheet refresh failed."""
+        try:
+            await self.tag_with_edge(puzzle, group, "target", guild=guild)
+        except SheetRefreshError as exc:
+            return list(exc.failed_group_ids)
+        return []
 
     async def _untag_unused_feeds(self, puzzle, guild=None, hunt=None
                                   ) -> tuple[list[int], list[int]]:
@@ -1870,11 +1884,10 @@ class PuzzleService:
         sets the puzzle flag, so later answers arrive excluded too, and (given a
         `guild`, best-effort) moves its channel to the hunt's general area; the answer
         form, on, takes that answer off every meta. Off clears the flag(s) and
-        places nothing. ValueError("target") on a metapuzzle and LookupError for
-        an unknown answer id, both before any write. Raises SheetRefreshError
-        last."""
-        if puzzle.is_target:
-            raise ValueError("target")
+        places nothing. A metapuzzle may feed nothing too (user, 2026-12-10): it
+        stays its own group's meta (a self-feed there ends) and its channel never
+        moves. LookupError for an unknown answer id, before any write. Raises
+        SheetRefreshError last."""
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         failed = []
         if answer_id is None:
@@ -1885,6 +1898,9 @@ class PuzzleService:
                 for g in fed:
                     if g is None:
                         continue
+                    if g.target_puzzle_id == puzzle.id:
+                        failed.extend(await self._end_self_feed(puzzle, g, guild))
+                        continue
                     try:
                         await self.untag_from(puzzle, g, edge="feeds", refresh_headers=False,
                                               guild=guild)
@@ -1894,7 +1910,7 @@ class PuzzleService:
             if set_puzzle_feeds_nothing(puzzle, on):
                 PuzzleJsonDb.commit(puzzle)
             if (on and guild is not None and puzzle.channel_id
-                    and puzzle.parent_puzzle_id is None):
+                    and puzzle.parent_puzzle_id is None and not puzzle.is_target):
                 await self._move_to_hunt_general(guild, hunt, puzzle)
             if untagged:
                 await self.refresh_header_links(hunt, [puzzle])
@@ -1903,7 +1919,13 @@ class PuzzleService:
             was_effective = effective_placements(row, self._eligible(puzzle)) if on else []
             if set_answer_feeds_nothing(puzzle, row, on):
                 PuzzleJsonDb.commit(puzzle)
-                untagged, untag_failed = await self._untag_unused_feeds(puzzle, guild, hunt)
+                if puzzle.is_target:
+                    # A meta's answer leaves no trace, as a move does (_untag_emptied:
+                    # emptied metas drop it, its own group's self-feed ends).
+                    untagged, untag_failed = await self._untag_emptied(
+                        puzzle, was_effective, [], guild)
+                else:
+                    untagged, untag_failed = await self._untag_unused_feeds(puzzle, guild, hunt)
                 failed.extend(untag_failed)
                 failed.extend(await self.refresh_targets(
                     hunt, [TagGroupJsonDb.get_by_attr(id=g) for g in was_effective

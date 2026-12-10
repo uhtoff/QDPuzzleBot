@@ -482,20 +482,8 @@ async def test_feeds_nothing_unknown_answer_raises(patched):
         await svc.set_feeds_nothing(p, 99, True)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("answer_id", [None, 1])
-@pytest.mark.parametrize("on", [True, False])
-async def test_feeds_nothing_puzzle_on_target_refused(patched, answer_id, on):
-    svc, _ = _service()
-    a1 = _ans(1, "A", [G1])
-    p = _feeding(G1, answers=[a1], solved=True)
-    p.is_target = True
-    with pytest.raises(ValueError, match="target"):
-        await svc.set_feeds_nothing(p, answer_id, on)
-    patched["PuzzleJsonDb"].commit.assert_not_called()
-    patched["PuzzleJsonDb"].delete_tag_edge.assert_not_called()
-    assert a1.placements == [G1] and p.has_edge(G1, "feeds")
-    assert (a1.feeds_nothing, p.feeds_nothing) == (False, False)
+# (test_feeds_nothing_puzzle_on_target_refused removed 2026-12-10: a meta may feed
+# nothing now; see the "feeds nothing on a metapuzzle" tests below.)
 
 
 # ------------------------------------------------------------------ wording
@@ -893,23 +881,88 @@ def _self_feeding_meta(answers):
     return m
 
 
+def _plain_meta_of_g1(m):
+    """Still G1's meta, no longer feeding it: the 'target' edge alone (user, 2026-12-10)."""
+    return m.edges_for(G1) == {"target"}
+
+
 @pytest.mark.asyncio
-async def test_moving_a_self_feeding_metas_answer_keeps_it_in_its_own_group(patched):
-    # Review 2026-12-08: the move's cleanup took the meta off its own group, so
-    # its group showed unsolved. A meta never leaves the group it is the meta of.
+async def test_moving_a_self_feeding_metas_last_answer_off_ends_its_self_feed(patched):
+    # User, 2026-12-10 (superseding review 2026-12-08's "keeps its self-feed"): a meta
+    # feeds itself only while an answer of its is on its own group. It never leaves
+    # the group it is the meta of: the self-feed becomes the plain target edge.
     svc, _ = _service()
     a = _ans(1, "WHALE", [G1])
     m = _self_feeding_meta([a])
     await svc.place_answer(m, GROUPS[G2], 1, only=True)
     assert a.placements == [G2]
-    assert m.has_edge(G1, "feeds") and m.has_edge(G2, "feeds")
+    assert _plain_meta_of_g1(m) and m.has_edge(G2, "feeds")
+    patched["PuzzleJsonDb"].tag_puzzle_with_edge.assert_any_call(m.id, G1, "target")
 
 
 @pytest.mark.asyncio
-async def test_removing_a_self_feeding_metas_answer_keeps_it_in_its_own_group(patched):
+async def test_removing_a_self_feeding_metas_last_answer_from_its_group_ends_its_self_feed(patched):
     svc, _ = _service()
     a = _ans(1, "WHALE", [G1, G2])
     m = _self_feeding_meta([a])
     await svc.unplace_answer(m, GROUPS[G1], 1)
     assert a.placements == [G2]
-    assert m.has_edge(G1, "feeds")
+    assert _plain_meta_of_g1(m) and m.has_edge(G2, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_a_self_feeding_meta_with_another_answer_still_there_keeps_feeding_itself(patched):
+    svc, _ = _service()
+    a, b = _ans(1, "WHALE", [G1]), _ans(2, "SHARK", [G1])
+    m = _self_feeding_meta([a, b])
+    await svc.unplace_answer(m, GROUPS[G1], 1)
+    assert a.placements == [] and b.placements == [G1]
+    assert m.has_edge(G1, "feeds") and not m.has_edge(G1, "target")
+
+
+# ---- feeds nothing on a metapuzzle (user, 2026-12-10: any puzzle may feed nothing) ----
+
+@pytest.mark.asyncio
+async def test_a_metas_answer_feeds_nothing_ends_its_self_feed_and_leaves_no_trace(patched):
+    svc, _ = _service()
+    a = _ans(1, "WHALE", [G1, G2])
+    m = _self_feeding_meta([a])
+    await svc.set_feeds_nothing(m, 1, True)
+    assert a.feeds_nothing is True and a.placements == []
+    assert _plain_meta_of_g1(m)
+    assert not m.has_edge(G2, "feeds")      # emptied, as a move leaves it
+
+
+@pytest.mark.asyncio
+async def test_one_of_a_metas_answers_feeds_nothing_leaves_the_other_alone(patched):
+    svc, _ = _service()
+    a, b = _ans(1, "WHALE", [G2]), _ans(2, "SHARK", [G2])
+    m = _self_feeding_meta([a, b])
+    a.placements, b.placements = [G2], [G2]
+    await svc.set_feeds_nothing(m, 1, True)
+    assert (a.feeds_nothing, a.placements) == (True, [])
+    assert (b.feeds_nothing, b.placements) == (False, [G2])
+    assert m.has_edge(G2, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_a_whole_meta_feeds_nothing_stays_its_groups_meta_and_its_channel_stays(patched):
+    svc, _ = _service()
+    a = _ans(1, "WHALE", [G1, G2])
+    m = _self_feeding_meta([a])
+    svc._move_to_hunt_general = AsyncMock()
+    svc._move_out_of_dropped_groups = AsyncMock()
+    await svc.set_feeds_nothing(m, None, True, guild=MagicMock())
+    assert m.feeds_nothing is True and a.feeds_nothing is True and a.placements == []
+    assert _plain_meta_of_g1(m) and not m.has_edge(G2, "feeds")
+    svc._move_to_hunt_general.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_meta_feeds_something_again_clears_the_flag_and_places_nothing(patched):
+    svc, _ = _service()
+    a = _ans(1, "WHALE", [], feeds_nothing=True)
+    m = _self_feeding_meta([a])
+    m.feeds_nothing = True
+    await svc.set_feeds_nothing(m, None, False)
+    assert (m.feeds_nothing, a.feeds_nothing, a.placements) == (False, False, [])

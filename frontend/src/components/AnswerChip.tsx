@@ -109,19 +109,16 @@ export function AnswerChip({
               </Menu.Item>
             ),
         )}
-        {!puzzle.is_meta && (
-          <>
-            <Menu.Divider />
-            <Menu.Item
-              onClick={() => {
-                setMenuOpen(false);
-                ops.onFeedsNothing(puzzle.id, !answer.feeds_nothing, answer.id);
-              }}
-            >
-              {answer.feeds_nothing ? "Feeds something" : "Feeds nothing"}
-            </Menu.Item>
-          </>
-        )}
+        {/* Any puzzle's answer may feed nothing, a meta's included (user, 2026-12-10). */}
+        <Menu.Divider />
+        <Menu.Item
+          onClick={() => {
+            setMenuOpen(false);
+            ops.onFeedsNothing(puzzle.id, !answer.feeds_nothing, answer.id);
+          }}
+        >
+          {answer.feeds_nothing ? "Feeds something" : "Feeds nothing"}
+        </Menu.Item>
       </Menu.Dropdown>
     </Menu>
   );

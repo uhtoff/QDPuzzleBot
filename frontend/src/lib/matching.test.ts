@@ -201,13 +201,15 @@ describe("buildRows", () => {
     expect(rowOf(p, "a:100:13")).toMatchObject({ state: "unassigned", isMeta: true });
     expect(rowOf(p, "a:1:1").isMeta).toBe(false);
   });
-  it("a meta's unplaced or feeds-nothing answer stays out of Unassigned, Feeds nothing and the count", () => {
+  it("a meta's unplaced answer stays out of Unassigned and its count; a feeds-nothing one is under Feeds nothing", () => {
+    // Any puzzle may feed nothing, a meta included (user, 2026-12-10).
     const { board, puzzles } = setup();
     const p = structuredClone(puzzles);
     const m1 = p.find((x) => x.id === 100)!;
     m1.answers.push(ans(13, "ASH"), ans(14, "SOOT", [], true));
     expect(keys(buildRows(p, opts({ kind: "unassigned" })).answers)).not.toContain("a:100:13");
-    expect(keys(buildRows(p, opts({ kind: "feedsNothing" })).answers)).not.toContain("a:100:14");
+    expect(keys(buildRows(p, opts({ kind: "feedsNothing" })).answers)).toContain("a:100:14");
+    expect(keys(buildRows(p, opts({ kind: "feedsNothing" })).answers)).not.toContain("a:100:13");
     expect(huntTotals(board, p).unassigned).toBe(huntTotals(board, puzzles).unassigned);
     // ...but All lists both.
     expect(keys(buildRows(p, opts({ kind: "all" })).answers)).toEqual(expect.arrayContaining(["a:100:13", "a:100:14"]));
@@ -223,6 +225,12 @@ describe("buildRows", () => {
     const row = rowOf(p, "a:100:13");
     expect(opFor(row, { kind: "meta", groupId: FIRE, groupCode: "fire" }, p)).toEqual([
       { kind: "place", puzzleId: 100, answerId: 13, groupId: FIRE, groupCode: "fire", mode: "add" },
+    ]);
+  });
+  it("a meta's answer can be marked feeds nothing from the panel (user, 2026-12-10)", () => {
+    const { puzzles } = setup();
+    expect(opFor(rowOf(puzzles, "a:100:12"), { kind: "feedsNothing" }, puzzles)).toEqual([
+      { kind: "feedsNothing", puzzleId: 100, answerId: 12, on: true },
     ]);
   });
   it("feedsNothing and meta filters", () => {

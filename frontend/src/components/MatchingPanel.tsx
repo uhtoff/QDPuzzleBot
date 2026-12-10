@@ -160,7 +160,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
     () => buildRows(display, { filter, find, sort, board }),
     [display, filter, find, sort, board],
   );
-  const feedsNothingCount = allRows.filter((r) => !r.isMeta && r.state === "excluded").length;
+  const feedsNothingCount = allRows.filter((r) => r.state === "excluded").length;
 
   // Another user's change arrived and the selected row / filled meta is gone.
   useEffect(() => {

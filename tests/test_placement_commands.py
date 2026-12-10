@@ -206,22 +206,12 @@ async def test_feeds_something_forms():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cmd", ["feeds_nothing", "feeds_something"])
-@pytest.mark.parametrize("answer", ["", "GREY WHALE"])
-async def test_metapuzzle_refused(cmd, answer):
+async def test_metapuzzle_feeds_nothing_reaches_the_service():
+    # User, 2026-12-10: any puzzle may feed nothing, a meta included (was refused).
     cog, p, g, ctx = _setup("GREY WHALE", is_target=True)
-    await _run(getattr(cog, cmd).callback(cog, ctx, answer=answer))
-    assert _last(ctx) == (":x: Metapuzzles never appear in the Meta Matching tab's unassigned list, "
-                          "so this doesn't apply to them.")
-    cog.service.set_feeds_nothing.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_metapuzzle_service_valueerror_mapped():
-    cog, p, g, ctx = _setup("GREY WHALE")
-    cog.service.set_feeds_nothing.side_effect = ValueError("target")
-    await _run(cog.feeds_nothing.callback(cog, ctx))
-    assert "Metapuzzles never appear" in _last(ctx)
+    await _run(cog.feeds_nothing.callback(cog, ctx, answer=""))
+    cog.service.set_feeds_nothing.assert_awaited_with(p, None, True, guild="GUILD")
+    assert "Metapuzzles never appear" not in _last(ctx)
 
 
 # --- over-fill warning line (stage 4a) -------------------------------------

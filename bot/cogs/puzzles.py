@@ -2698,10 +2698,6 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return await self.send_not_puzzle_channel(ctx)
-        if puzzle.is_target:
-            await ctx.send(":x: Metapuzzles never appear in the Meta Matching tab's unassigned list, "
-                           "so this doesn't apply to them.")
-            return
         row = None
         if answer.strip():
             row = await self._resolve_answer(ctx, puzzle, answer)
@@ -2713,10 +2709,6 @@ class Puzzles(commands.Cog):
                                                  guild=self.get_guild(ctx))
         except SheetRefreshError as exc:
             warning = exc
-        except ValueError:
-            await ctx.send(":x: Metapuzzles never appear in the Meta Matching tab's unassigned list, "
-                           "so this doesn't apply to them.")
-            return
         if warning is not None:
             await self._warn_stale_sheets(ctx, warning)
         if on:

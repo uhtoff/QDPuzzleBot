@@ -472,8 +472,10 @@ category, it moves to the first meta it still feeds (or the hunt's general area)
 another meta it feeds shares that category. While a puzzle is unfinished, or one of its
 answers isn't placed yet, its tags stay, since an answer may still go there. Moving an
 answer to another meta, or removing it from one, is different: the puzzle leaves a meta
-that now holds none of its answers straight away, finished or not. (A meta never leaves its
-own group.)
+that now holds none of its answers straight away, finished or not. A meta never leaves its
+own group: if it was feeding itself, it stops once none of its answers is there, and is just
+that group's meta again. To stop a meta feeding itself before it has an answer, use **Stop
+feeding itself** in its card's ⋮ menu in Arrange.
 
 ---
 
@@ -832,7 +834,8 @@ one row for each answer placed on it. Most of the time you never think about it:
 **Feeds nothing** is for answers that no meta uses. The answer (or the whole puzzle) stops
 counting as unassigned but is not deleted. On a whole puzzle it also drops the puzzle's
 tags to metas, moves its channel to the hunt's general area, and covers answers that arrive
-later. A meta can't be marked this way.
+later. A meta can be marked this way too: it stays its own group's meta (it stops feeding
+itself, if it was) and its channel stays where it is.
 
 When an answer is placed on a meta by hand, the meta's channel gets a line saying so
 (`📌 #feeder's answer APPLE now feeds this meta.`).
@@ -863,8 +866,8 @@ answer yet) beside a table of metas showing how many answers each has
   meta, and **Back to unassigned** takes a placement away.
 - **Finding things.** The list starts on what is still **Unassigned**; the **All** and
   **Feeds nothing** chips show the rest. **Metas** lists the metas' own answers, to place
-  on a metameta or to make a meta feed itself; they appear under **All** too, but never in
-  **Unassigned**. **Find a puzzle or answer** searches the rows;
+  on a metameta or to make a meta feed itself; they appear under **All** too (and under
+  **Feeds nothing** once marked so), but never in **Unassigned**. **Find a puzzle or answer** searches the rows;
   click a column heading to sort, and a meta's **Assigned** count to see just its
   answers.
 - **Expected counts.** Type the number of answers a meta takes in its **Expect** cell (a

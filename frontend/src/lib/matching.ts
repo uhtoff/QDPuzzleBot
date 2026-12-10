@@ -317,8 +317,8 @@ export interface MatchRow {
   state: "assigned" | "excluded" | "unassigned";
   metaIds: number[];
   solved: boolean;
-  /** A meta's own answer: listed under Metas and All only, never Unassigned or Feeds nothing,
-   *  and not counted there (user, 2026-12-09). */
+  /** A meta's own answer: listed under Metas and All, and under Feeds nothing once marked so
+   *  (any puzzle may feed nothing, user 2026-12-10), never under Unassigned or in its count. */
   isMeta: boolean;
 }
 
@@ -358,7 +358,7 @@ function matchesFilter(r: MatchRow, f: RowFilter): boolean {
   switch (f.kind) {
     case "all": return true;
     case "unassigned": return !r.isMeta && r.state === "unassigned";
-    case "feedsNothing": return !r.isMeta && r.state === "excluded";
+    case "feedsNothing": return r.state === "excluded";
     case "metas": return r.isMeta;
     case "meta": return r.metaIds.includes(f.groupId) && (r.answerId !== null || !r.solved);
   }
