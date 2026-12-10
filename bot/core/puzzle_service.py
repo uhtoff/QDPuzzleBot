@@ -48,7 +48,7 @@ from bot.core.discord_channels import (
     SOLVE_CATEGORY, SOLVE_DIVIDER,
 )
 from bot.core.reconcile import ReconcileReport, ReconcileAction  # noqa: F401
-from bot.core.sheet_location import Link, puzzle_location
+from bot.core.sheet_location import Link, hunt_sheet_location, puzzle_location
 from bot.core.target_glyph import GLYPHS, PRIMARY_MARKER, marked_name
 from bot.core.target_extract import select_extract_puzzles
 from bot.core import matching
@@ -4763,7 +4763,56 @@ class PuzzleService:
             sheet.google_page_id = await gsheet_cog.create_blank_tab(
                 hunt.google_sheet_id, unique)
         SheetsJsonDb.commit(sheet)
+        await self._open_hunt_sheet_thread(hunt, sheet)
+        await self._refresh_hunt_pin(hunt)
         return sheet
+
+    async def _open_hunt_sheet_thread(self, hunt, sheet) -> None:
+        """Best-effort: a public thread off the hunt's general channel to discuss
+        *sheet* in, opened with the sheet's link; its id is saved on the row. A
+        Discord failure leaves the sheet without a thread, never fails the add."""
+        channel = self.bot.get_channel(hunt.channel_id) if hunt.channel_id else None
+        if channel is None:
+            return
+        try:
+            thread = await channel.create_thread(
+                name=clean_channel_name(sheet.puzzle_name),
+                type=discord.ChannelType.public_thread,
+            )
+        except Exception:
+            logger.exception("add_hunt_sheet: could not open a thread for sheet %s", sheet.id)
+            return
+        sheet.thread_id = thread.id
+        SheetsJsonDb.commit(sheet)
+        try:
+            url = hunt_sheet_location(hunt, sheet.google_page_id).url or "?"
+            await thread.send(
+                f"This thread is for the hunt working sheet **{sheet.puzzle_name}**.\n{url}")
+        except Exception:
+            logger.exception("add_hunt_sheet: could not post in the thread for sheet %s", sheet.id)
+
+    async def _archive_hunt_sheet_thread(self, sheet) -> None:
+        """Best-effort: archive a removed hunt sheet's thread (kept, not deleted:
+        a later post reopens it). Nothing to do for a sheet that has none."""
+        if not sheet.thread_id:
+            return
+        try:
+            thread = self.bot.get_channel(sheet.thread_id)
+            if thread is None:
+                thread = await self.bot.fetch_channel(sheet.thread_id)
+            await thread.edit(archived=True)
+        except Exception:
+            logger.exception("remove_hunt_sheet: could not archive thread %s", sheet.thread_id)
+
+    async def _refresh_hunt_pin(self, hunt) -> None:
+        """Best-effort refresh of the hunt channel's pin, which lists its sheets."""
+        channel = self.bot.get_channel(hunt.channel_id) if hunt.channel_id else None
+        if channel is None:
+            return
+        try:
+            await self.notifier.refresh_info(channel.guild, hunt)
+        except Exception:
+            logger.exception("Could not refresh the pin of hunt %s", hunt.id)
 
     def get_hunt_sheets(self, hunt):
         """The hunt's own working sheets, ordered as !list_sheets numbers them."""
@@ -4792,7 +4841,9 @@ class PuzzleService:
                 # already removed by hand must not leave an undeletable row.
                 logger.exception(
                     "Failed to delete Google tab for hunt sheet %s", sheet.id)
+        await self._archive_hunt_sheet_thread(sheet)
         SheetsJsonDb.delete(sheet.id)
+        await self._refresh_hunt_pin(hunt)
 
     async def remove_hunt_sheet_by_index(self, hunt, index):
         """Remove one of the hunt's own sheets by its 1-based !list_sheets number.
