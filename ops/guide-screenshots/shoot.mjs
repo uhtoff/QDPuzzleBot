@@ -327,6 +327,21 @@ shots["14"] = async () => {
   await ctx.close();
 };
 
+// A row selected: the metas it is already on show red (tap to take it off), the others green.
+shots["14b"] = async () => {
+  const { page, ctx } = await openPage(`/hunts/${HUNT_UID}`, { h: 1000, storage: { "puzzbot.matchingOpen": "1" } });
+  await waitBoard(page);
+  await tab(page, "Arrange");
+  await page.waitForTimeout(900);
+  await page.getByText("All", { exact: true }).first().click();
+  await page.waitForTimeout(500);
+  await page.getByTestId("matching-panel").locator("tr", { hasText: "TAILS" }).first().click();
+  await page.waitForTimeout(500);
+  await scrollToTabs(page);
+  await save(page, "14b-matching-selected.png");
+  await ctx.close();
+};
+
 shots["08"] = async () => {
   const { page, ctx } = await openPage(`/hunts/${HUNT_UID}`, { h: 1000 });
   await waitBoard(page);
