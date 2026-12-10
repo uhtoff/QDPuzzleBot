@@ -495,7 +495,7 @@ group and close tabs for you. It works in **Chrome**, as a side panel, and in **
   [Chrome Web Store](https://chromewebstore.google.com/detail/jadkkcgfeaadaobdmcgcafikblnkiand).
   It is unlisted, so use this link: it won't turn up in a Store search.
 - **Firefox:** open
-  [puzzle-chat-firefox-1.5.0.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.5.0.xpi)
+  [puzzle-chat-firefox-1.6.0.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.6.0.xpi)
   in Firefox and click **Add**. Firefox for Android isn't supported (it has no sidebar).
 
 Then, in either browser:
@@ -508,12 +508,12 @@ Then, in either browser:
    to the toolbar first (the jigsaw-piece menu → pin), so it is always one click away.
 
 Both browsers keep the extension up to date by themselves. When your copy is behind, the
-panel and the hunt board say so ("Update available: 1.5.0" in the panel), with what the
+panel and the hunt board say so ("Update available: 1.6.0" in the panel), with what the
 new version adds and how to update straight away.
 
 <img src="img/userguide/26-panel-update.png" alt="The update notice in the panel" width="400">
 
-This guide describes version **1.5.0**. A few things are worth setting once in the
+This guide describes version **1.6.0**. A few things are worth setting once in the
 extension's **Options** (right-click the toolbar button → Options, or your browser's
 extensions page):
 
@@ -545,7 +545,9 @@ A page on the hunt site is known to be a puzzle's when you opened it from the da
 you got there.
 
 The panel's header has the same three icons wherever you are: **Spreadsheet**, **Discord**
-and **Puzzle page** (the puzzle piece). Each switches to a tab already showing it and only
+and **Puzzle page** (the puzzle piece), each shown when the puzzle has one. They belong to
+the chat the panel is showing: while you [read another puzzle's chat](#the-unread-list),
+they go to that puzzle, not the one in your tab. Each switches to a tab already showing it and only
 opens a new tab when there is none (Ctrl+click or middle-click always opens a new one).
 The first time you click **Discord**, the browser asks to let Puzzle Chat see your
 discord.com tabs; allow it to have a Discord tab reused (moved to the puzzle's channel), or
@@ -583,7 +585,8 @@ message and how long ago. Click the bar again to fold it away.
   solve show on a third line.
 - **Click a row** to read that chat in the panel without leaving your tab. A bar says
   you're looking at a different chat: **← Back to** returns to your tab's puzzle, **Go to
-  puzzle ↗** goes to the one you're reading.
+  puzzle ↗** goes to the one you're reading. The header's icons are that puzzle's too, so
+  **Spreadsheet**, **Discord** and **Puzzle page** open the chat you're reading.
 
   <img src="img/userguide/25-panel-peek.png" alt="Reading another puzzle's chat" width="400">
 - **Ctrl/⌘-click, middle-click or ↗** on a row goes straight to the puzzle's tab, opening
@@ -656,6 +659,8 @@ question. **Not now** hides the offer until you restart the browser.
   pages that share a puzzle's distinctive words or id with its own link match too (its PDF
   and its HTML page, for example). A puzzle whose link is only the bot's guess matches
   only at exactly that address.
+- A page whose address ends the same way as exactly one puzzle's link (a hunt that answers
+  `/puzzles/duck-pond` at `/solve/duck-pond`, say) shows that puzzle.
 - A site such as Puzzle Boat, whose addresses don't name the puzzle, needs each puzzle's
   page or PDF linked once (see [Link a page to its puzzle](#link-a-page-to-its-puzzle)).
   After that, other teams get the link too.
@@ -749,7 +754,8 @@ that is a tab of a shared spreadsheet is never taken over this way.
 - the sheets of solved puzzles, in a hunt with one spreadsheet per puzzle;
 - the hunt pages of solved puzzles that you opened from the dashboard (with **Open puzzle
   as a tab group** or the **Puzzle page** icon), even if you moved them to another window;
-- on a hunt site you have allowed, solved puzzles' pages that you opened by hand as well.
+- on a hunt site you have allowed, solved puzzles' pages that you opened by hand as well,
+  their answer-submission (solve) pages included.
 
 Pages on sites you haven't allowed that you opened from Discord or the sheet stay open. A
 window is never left empty, and a page you told the panel belongs to a different puzzle is
@@ -856,12 +862,16 @@ answer yet) beside a table of metas showing how many answers each has
   small **Undo** appears for a few seconds.
 - **Fill mode.** Tap a meta first, then tap rows one after another to put each of them
   there. Press **Done** or Escape to leave fill mode.
+
+  ![Filling The Midway: red rows are already on it, green ones can be added](img/userguide/14c-matching-fill.png)
 - **More than one meta.** A row's **⋯** menu (or right-click, or a long press) has **Also
   feeds…** for an answer that two metas use.
 - **Taking it off a meta.** With a row selected, the metas it is already on show red. Tap a
   red one and confirm to take it off that meta; tapping a green one moves it there instead.
   In fill mode, rows already on the meta show red the same way. Once none of a puzzle's
   answers is on a meta, the puzzle leaves it.
+
+  ![A selected answer: red is the meta it is on, green the places it can go](img/userguide/14b-matching-selected.png)
 - **Other targets.** Under the metas, **Feeds nothing** marks an answer as used by no
   meta, and **Back to unassigned** takes a placement away.
 - **Finding things.** The list starts on what is still **Unassigned**; the **All** and
@@ -1200,6 +1210,15 @@ A meta's sheet (and a minimeta's) has a table that gathers whatever feeds it: an
 feeders, facts from puzzles that inform it. There is one row per placed answer, and each
 puzzle's name links to its own sheet. The bot rewrites this table as answers arrive.
 
+**Puzzles with several answers.** Each answer row is named with its place in the puzzle's
+answers: "Hall of Mirrors (1 of 2)". While a puzzle is unsolved and nobody has confirmed how
+many answers it has, the count allows for one more to come and is marked as a guess:
+"(1 of 3?)", "(2 of 3?)".
+
+**Answers still to come.** An unsolved puzzle tagged to a meta, with none of its answers
+there yet, has a blank row waiting for one, named "(? of 3)" for a puzzle with several
+answers. A solved puzzle with none of its answers on the meta has no row there.
+
 **Working notes on a roll-up:** add your own columns *inside* the table, to the right of
 **Content** (right-click the Content column → *Insert 1 column right*), rather than typing
 in loose cells beside it. A column inside the table belongs to its row, so your note stays
@@ -1436,7 +1455,9 @@ Click a group's name to rename it.
 
 A card with two or more answers (or expecting two or more) shows a green chip for each
 answer that belongs in that column, so a puzzle feeding two metas shows each answer under
-its own meta. A chip that also feeds another meta says *also* and its name. Answers not
+its own meta. A chip that also feeds another meta says *also* and its name. A meta's own
+card, in its own group, shows every one of its answers as a chip, including ones placed on
+another meta (those say *on* and that meta's name) or on none. Answers not
 yet placed are under **Unassigned Feeders**, and answers marked as feeding nothing are
 under **Feeds Nothing**.
 
@@ -1886,6 +1907,6 @@ rebuild it from the **sheet stale** badge on the board.
 
 ---
 
-*This guide covers Puzzbot as of December 2026: the web dashboard, Puzzle Chat 1.5.0,
+*This guide covers Puzzbot as of December 2026: the web dashboard, Puzzle Chat 1.6.0,
 answers placed per meta, voice channels and team servers. The old pre-upgrade guide
 remains available as a Google Doc for historical reference.*

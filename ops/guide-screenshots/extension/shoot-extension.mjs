@@ -44,7 +44,7 @@ const puzzles = [
 const P = (name) => puzzles.find((p) => p[0] === name);
 const puzzleObj = (name, extra = {}) => {
   const p = P(name);
-  return { id: Number(p[1]), name, solved: p[3], solution: p[4], channel_id: "9" + p[1], discord_url: "https://discord.com/channels/1/9" + p[1], sheet_url: null, hunt_uid: HUNT, hunt_archived: false, sheet_mode: null, hunt_chat: false, bridge_enabled: true, ...extra };
+  return { id: Number(p[1]), name, solved: p[3], solution: p[4], channel_id: "9" + p[1], discord_url: "https://discord.com/channels/1/9" + p[1], sheet_url: "https://docs.google.com/spreadsheets/d/carnival" + p[1] + "/edit", page_url: `https://${SITE}/puzzles/${name.toLowerCase().replace(/[^a-z]+/g, "-")}`, hunt_uid: HUNT, hunt_archived: false, sheet_mode: null, hunt_chat: false, bridge_enabled: true, ...extra };
 };
 
 const msg = (author, content, minAgo, extra = {}) => ({ id: id(), kind: 0, author_name: author, author_avatar: `https://avatars.example/${author}.svg`, content, created_at: iso(minAgo), embeds: [], attachments: [], ...extra });

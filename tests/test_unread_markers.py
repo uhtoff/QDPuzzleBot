@@ -89,7 +89,7 @@ def test_effective_markers_takes_the_largest_per_channel():
 HUNT = {"name": "Saltmarsh", "channel_id": 800}
 GUILD = 777
 PUZZLE_KEYS = {"channel_id", "kind", "puzzle_id", "name", "rounds", "solved", "solution",
-               "newly_solved", "solved_at", "solved_by", "sheet_url", "discord_url", "unread",
+               "newly_solved", "solved_at", "solved_by", "sheet_url", "discord_url", "page_url", "unread",
                "last"}
 
 
@@ -98,7 +98,8 @@ def _bc_puz(**kw):
     base = {"id": 1, "name": "Alpha", "channel_id": "900", "rounds": [{"name": "R1"}],
             "solved": False, "solution": None, "solve_time": None, "solved_by": None,
             "sheet_url": "https://docs.google.com/spreadsheets/d/x/edit#gid=1",
-            "discord_url": "https://discord.com/channels/777/900", "parent_puzzle_id": None}
+            "discord_url": "https://discord.com/channels/777/900", "url": None,
+            "parent_puzzle_id": None}
     return {**base, **kw}
 
 
@@ -126,9 +127,21 @@ def test_build_channels_puts_general_first_then_puzzles_in_input_order():
     assert general["rounds"] == []
     assert general["solved"] is False
     assert general["sheet_url"] is None
+    assert general["page_url"] is None
     assert general["discord_url"] == "https://discord.com/channels/777/800"
     assert [(e["kind"], e["puzzle_id"], e["name"]) for e in out[1:]] == [
         ("puzzle", 2, "Bravo"), ("puzzle", 1, "Alpha")]
+
+
+def test_build_channels_gives_each_puzzle_its_own_page_link():
+    out = _bc_by_channel(_bc_build([
+        _bc_puz(id=1, channel_id="901", url="https://hunt.example/puzzle/alpha"),
+        _bc_puz(id=2, channel_id="902", url="https://hunt.example/puzzle/bravo"),
+        _bc_puz(id=3, channel_id="903", url=""),
+    ]))
+    assert out["901"]["page_url"] == "https://hunt.example/puzzle/alpha"
+    assert out["902"]["page_url"] == "https://hunt.example/puzzle/bravo"
+    assert out["903"]["page_url"] is None
 
 
 def test_build_channels_without_a_general_channel():

@@ -96,7 +96,7 @@ def build_channels(hunt, puzzles, guild_snowflake, markers, counts, lasts, *, so
         out.append(_entry(
             gid, counts, lasts, kind="general", puzzle_id=None, name=f"{hunt['name']} (general)",
             rounds=[], solved=False, solution=None, newly_solved=False, solved_at=None,
-            solved_by=None, sheet_url=None,
+            solved_by=None, sheet_url=None, page_url=None,
             discord_url=(f"https://discord.com/channels/{guild_snowflake}/{gid}"
                          if guild_snowflake else None)))
     for p in puzzles:
@@ -115,5 +115,6 @@ def build_channels(hunt, puzzles, guild_snowflake, markers, counts, lasts, *, so
             solved_at=p.get("solve_time") if solved else None,
             solved_by=(p.get("solved_by") or None) if solved else None,
             sheet_url=p.get("sheet_url"),
-            discord_url=p.get("discord_url")))
+            discord_url=p.get("discord_url"),
+            page_url=p.get("url") or None))
     return out

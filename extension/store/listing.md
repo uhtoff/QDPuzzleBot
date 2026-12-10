@@ -67,10 +67,10 @@ One box per permission the manifest declares (each up to 1,000 characters). Ther
 
 ### Host permission justification
 
-ONE box for every host pattern, required and optional (820 of 1,000 characters):
+ONE box for every host pattern, required and optional (964 of 1,000 characters):
 
 ```text
-docs.google.com/spreadsheets: reads only the address of Google Sheets tabs to tell which puzzle each tab is; no sheet content is read or changed. Optional https://*/* is never granted at install. It is requested at runtime only for (1) the one dashboard address the user sets in Options (default https://quarantinedecrypters.com), to call its API and open its live connection, and (2) individual puzzle-hunt sites, one at a time (https://*.<site>/*), when the user presses Allow in the panel or Options. On an allowed hunt site only tab addresses are read, never page content; they are matched to puzzles inside the browser, to show that puzzle's chat and to close solved puzzles' pages. An address and title are sent to the dashboard only when the user links a page or corrects a match. Sites can be removed in Options. (3) https://discord.com/*, requested only on the user's first click on the panel's Discord link: the addresses of discord.com tabs are read, never their content, to switch to a tab already on that channel instead of opening another; nothing is sent anywhere.
+docs.google.com/spreadsheets: reads only the address of Google Sheets tabs to tell which puzzle each tab is; no sheet content is read or changed. Optional https://*/* is never granted at install. It is requested at runtime only for (1) the dashboard address the user sets in Options (default https://quarantinedecrypters.com), to call its API and live connection; (2) puzzle-hunt sites, one at a time (https://*.<site>/*), when the user presses Allow in the panel or Options; (3) https://discord.com/*, on the user's first click on the panel's Discord link. On hunt sites and Discord only tab addresses are read, never page content: hunt pages are matched to puzzles in the browser, to show that puzzle's chat and close solved puzzles' pages; Discord tabs are reused instead of opening another. An address and title are sent to the dashboard only when the user links a page or corrects a match. Access can be removed in Options or the browser's extension settings.
 ```
 
 ### Data usage (tick-boxes only; the form takes no prose)
