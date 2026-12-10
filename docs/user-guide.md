@@ -495,7 +495,7 @@ group and close tabs for you. It works in **Chrome**, as a side panel, and in **
   [Chrome Web Store](https://chromewebstore.google.com/detail/jadkkcgfeaadaobdmcgcafikblnkiand).
   It is unlisted, so use this link: it won't turn up in a Store search.
 - **Firefox:** open
-  [puzzle-chat-firefox-1.6.0.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.6.0.xpi)
+  [puzzle-chat-firefox-1.6.1.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.6.1.xpi)
   in Firefox and click **Add**. Firefox for Android isn't supported (it has no sidebar).
 
 Then, in either browser:
