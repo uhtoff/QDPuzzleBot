@@ -150,6 +150,8 @@ def _hunt_welcome_info(hunt):
 
     cog = object.__new__(Puzzles)
     cog._overview_url = MagicMock(return_value="https://example.com/overview")
+    # No hunt working sheets: the pin is the one hunt embed these tests read.
+    cog.service = MagicMock(get_hunt_sheets=MagicMock(return_value=[]))
     channel = MagicMock()
     sent = {}
 

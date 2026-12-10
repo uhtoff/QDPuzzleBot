@@ -152,8 +152,8 @@ class TestListSheetsCommand:
         cog = make_cog(puzzle=None, hunt=hunt)
         cog.environment = {}
         cog.service.get_hunt_sheets = MagicMock(return_value=[
-            SimpleNamespace(id=7, puzzle_name="alt text", google_page_id="P7"),
-            SimpleNamespace(id=2, puzzle_name="site source", google_page_id="P2"),
+            SimpleNamespace(id=7, puzzle_name="alt text", google_page_id="P7", thread_id=None),
+            SimpleNamespace(id=2, puzzle_name="site source", google_page_id="P2", thread_id=None),
         ])
         ctx = make_ctx()
         await Puzzles.list_additional_sheets(cog, ctx)
@@ -184,7 +184,7 @@ class TestListSheetsCommand:
         cog = make_cog(puzzle=None, hunt=make_hunt(id=10, google_sheet_id="SHEET1"))
         cog.environment = {}
         cog.service.get_hunt_sheets = MagicMock(return_value=[
-            SimpleNamespace(id=7, puzzle_name="alt text", google_page_id="P7"),
+            SimpleNamespace(id=7, puzzle_name="alt text", google_page_id="P7", thread_id=None),
         ])
         ctx = make_ctx()
         await Puzzles.list_additional_sheets(cog, ctx)
