@@ -2,7 +2,7 @@ import { maxId } from "./readMarkers.js";
 
 // The unread list: channel entries as POST /api/hunts/<uid>/unread returns them
 // ({channel_id, kind, puzzle_id, name, rounds, solved, solution, newly_solved,
-// solved_at, solved_by, sheet_url, discord_url, unread, last}), plus `solved_seq`, the snowflake of when
+// solved_at, solved_by, sheet_url, discord_url, page_url, unread, last}), plus `solved_seq`, the snowflake of when
 // the background first saw a channel as newly solved (the server sends no solve time).
 
 export const PER_PAGE = 5;
@@ -166,6 +166,7 @@ export function peekPuzzle(ch, huntUid) {
     channel_id: ch.channel_id,
     discord_url: ch.discord_url ?? null,
     sheet_url: ch.sheet_url ?? null,
+    page_url: ch.page_url ?? null,
     hunt_uid: huntUid,
     hunt_archived: false,
     sheet_mode: null,

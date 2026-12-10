@@ -35,6 +35,7 @@ function ch(over = {}) {
     newly_solved: false,
     sheet_url: "https://docs.google.com/spreadsheets/d/x/edit#gid=1",
     discord_url: "https://discord.com/channels/777/900",
+    page_url: "https://hunt.example/puzzle/tidal-lock",
     unread: 0,
     last: null,
     ...over,
@@ -304,6 +305,7 @@ describe("peekPuzzle", () => {
       channel_id: "900",
       discord_url: "https://discord.com/channels/777/900",
       sheet_url: "https://docs.google.com/spreadsheets/d/x/edit#gid=1",
+      page_url: "https://hunt.example/puzzle/tidal-lock",
       hunt_uid: "H1",
       hunt_archived: false,
       sheet_mode: null,
@@ -314,6 +316,10 @@ describe("peekPuzzle", () => {
   it("the general chat is a hunt chat with no puzzle id", () => {
     const p = peekPuzzle(ch({ kind: "general", puzzle_id: null, channel_id: "800", sheet_url: null }), "H1");
     expect(p).toMatchObject({ id: null, hunt_chat: true, channel_id: "800", hunt_uid: "H1" });
+  });
+  it("no page link when the server sends none (an older server, or the general chat)", () => {
+    const { page_url, ...older } = ch();
+    expect(peekPuzzle(older, "H1").page_url).toBeNull();
   });
 });
 
