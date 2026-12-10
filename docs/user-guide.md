@@ -862,6 +862,8 @@ answer yet) beside a table of metas showing how many answers each has
   small **Undo** appears for a few seconds.
 - **Fill mode.** Tap a meta first, then tap rows one after another to put each of them
   there. Press **Done** or Escape to leave fill mode.
+
+  ![Filling The Midway: red rows are already on it, green ones can be added](img/userguide/14c-matching-fill.png)
 - **More than one meta.** A row's **⋯** menu (or right-click, or a long press) has **Also
   feeds…** for an answer that two metas use.
 - **Taking it off a meta.** With a row selected, the metas it is already on show red. Tap a
