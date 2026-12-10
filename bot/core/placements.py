@@ -86,6 +86,31 @@ def auto_place(puzzle: PuzzleData, answer: AnswerData, eligible: Sequence[int]) 
     return False
 
 
+def is_multi_answer(puzzle: PuzzleData) -> bool:
+    """Two or more answers, given or expected (the roll-up's "k of n" total)."""
+    return max(len(puzzle.answers or []), puzzle.expected_answers or 0) >= 2
+
+
+def place_on_join(puzzle: PuzzleData, gid: int, eligible: Collection[int]) -> bool:
+    """A feeds tag to a group with a target: which answers join it.
+
+    A single-answer puzzle's answer joins it as well as wherever it already is,
+    and every "feeds nothing" flag is cleared. A multi-answer puzzle keeps the
+    answers already on another meta where they are, and an answer flagged
+    "feeds nothing" stays out (user, 2026-12-06): only its unplaced answers join.
+    A puzzle-level "feeds nothing" is still cleared, as tagging it is a choice.
+    *eligible*: the puzzle's eligible groups (see effective_placements)."""
+    if not is_multi_answer(puzzle):
+        changed = place_all(puzzle, gid, only=False)
+        return set_puzzle_feeds_nothing(puzzle, False) or changed
+    changed = puzzle.feeds_nothing and set_puzzle_feeds_nothing(puzzle, False)
+    for a in puzzle.answers or []:
+        if a.feeds_nothing or any(g != gid for g in effective_placements(a, eligible)):
+            continue
+        changed = place(puzzle, a, gid, only=False) or changed
+    return bool(changed)
+
+
 def place(puzzle: PuzzleData, answer: AnswerData, gid: int, *, only: bool) -> bool:
     changed = False
     if only:

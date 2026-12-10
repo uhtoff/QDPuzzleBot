@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
+import { MiniPuzzlePanel, withoutFailedName } from "./MiniPuzzlePanel";
 import type { MiniPuzzle } from "../types";
 
 const wrap = (el: React.ReactElement) =>
@@ -33,5 +33,15 @@ describe("MiniPuzzlePanel answers", () => {
   it("offers to change the answer of a solved mini only, to anyone", () => {
     const html = wrap(<MiniPuzzlePanel parentId={9} minis={minis} uid="h" />);
     expect(html.match(/aria-label="Change answer or unsolve"/g)).toHaveLength(1);
+  });
+});
+
+describe("withoutFailedName", () => {
+  it("drops the failed mini's pending name and keeps the others", () => {
+    expect(withoutFailedName({ 1: "A2", 2: "B2" }, 1, "A2")).toEqual({ 2: "B2" });
+  });
+  it("keeps a newer rename of the same mini", () => {
+    const pending = { 1: "A3" };
+    expect(withoutFailedName(pending, 1, "A2")).toBe(pending);
   });
 });

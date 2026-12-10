@@ -43,6 +43,29 @@ export function idTokens(url) {
   return [...textTokens(last.replace(/\.[^.]*$/, "")), ...[...u.searchParams.values()].flatMap((v) => textTokens(v))];
 }
 
+// The last non-empty path segment, decoded and lowercased ("" when there is none). GPH serves a
+// puzzle at /puzzles/<slug> and its answer page at /solve/<slug>: the segment is what they share.
+export function lastSegment(url) {
+  const u = parse(url);
+  if (!u) return "";
+  return (pctDecode(u.pathname).split("/").filter(Boolean).pop() ?? "").toLowerCase();
+}
+
+// Segments that name a site's furniture or a counter, not a puzzle (bot/core/page_match.py's
+// GENERIC_URL_WORDS, by stem): "index.php" serves every puzzle of a query-string site, and
+// "/rounds/3" is not "/puzzles/3".
+const GENERIC_SEGMENTS = new Set(["html", "index", "showpuzzle", "puzzle", "puzzles", "solution",
+  "solutions", "hunt", "page", "view", "show", "print", "solve"]);
+
+// lastSegment when it can identify a puzzle: no query string (the query is then what identifies
+// the page), not all digits, and not a generic stem. Else "".
+function slugOf(url) {
+  const u = parse(url);
+  const seg = u && !u.search ? lastSegment(url) : "";
+  const stem = seg.replace(/\.[^.]*$/, "");
+  return seg && !/^[0-9]+$/.test(stem) && !GENERIC_SEGMENTS.has(stem) ? seg : "";
+}
+
 // Hostname only: a non-default port or an IDN host may not compare equal to the server's host_of,
 // so such a page simply never matches (fails harmlessly, as an ungranted site).
 export function siteOf(url) {
@@ -136,7 +159,7 @@ export function targetForLookup(table, target) {
 //      current hunt picked one (`match.narrowed`): the URL is no one puzzle's link, and an
 //      override the solver set there (finding 20: General, offered on the ambiguous page) stands;
 //   2. the tab's override for this page (a puzzle, or `general: true` for the hunt's general chat);
-//   3. the page's key match (a group's shows its target puzzle);
+//   3. the page's key match (a group's shows its target puzzle), or its last-segment match;
 //   4. the tab's remembered sheet (`target` null: the caller looks up that sheet), only while the tab
 //      is on the page it was opened or linked with (`remembered.url`; a 1.4.x entry without one, or a
 //      link made while the address was unreadable (""), applies on any page whose match is none or ambiguous);
@@ -148,7 +171,7 @@ export function resolvePage({ override, match, remembered, url = "" }) {
     const target = override.general ? { huntUid: override.huntUid, general: true } : { huntUid: override.huntUid, puzzleId: override.puzzleId, sheetUrl: override.sheetUrl };
     return { source: "override", target, offerPicker: false };
   }
-  if ((match?.kind === "puzzle" || match?.kind === "group") && match.puzzle) return { source: "key", target: puzzleTarget(match), offerPicker: false };
+  if (["puzzle", "group", "segment"].includes(match?.kind) && match.puzzle) return { source: "key", target: puzzleTarget(match), offerPicker: false };
   if (remembered && (!remembered.url || normalisePageUrl(remembered.url) === normalisePageUrl(url))) {
     return { source: "remembered", target: null, offerPicker: false };
   }
@@ -159,7 +182,11 @@ const NONE = { kind: "none", huntUid: null, puzzle: null, group: null, key: null
 
 
 // What `url` is in the key table: "exact" (normalisePageUrl-equal to a puzzle's stored link), else
-// "puzzle" or "group" by key, "ambiguous" when several hits remain, else "none". `hunt` (the
+// "puzzle" or "group" by key, else "segment": the page's last path segment is the last segment of
+// exactly one of the hunt's stored links on this site (a GPH /solve/<slug> page for /puzzles/<slug>;
+// see slugOf for the segments that never count, and a segment several links share names none; Close
+// solved takes it as the puzzle's own page, judgeTab). "ambiguous" when several hits
+// remain, else "none". Keys come only from hand-set links; the segment also works for guessed ones. `hunt` (the
 // current hunt, or the hunt Close solved was pressed for) comes first: when it lists the page's site,
 // only its hits count, so its key match beats another hunt's exact link, and a page it does not know
 // shows nothing sooner than another team's chat. A hunt on some other site leaves the page to the
@@ -170,11 +197,17 @@ export function matchPage(table, url, { hunt = null } = {}) {
   if (!site) return { ...NONE };
   const page = normalisePageUrl(url);
   const tokens = urlTokens(url);
+  const segment = slugOf(url);
   const hunts = (table?.hunts || []).filter((h) => (h.sites || []).includes(site));
   const exactHits = [];
   const puzzleHits = [];
   const groupHits = [];
+  const segmentHits = [];
   for (const h of hunts) {
+    if (segment) {
+      const holders = (h.puzzles || []).filter((p) => p.url && siteOf(p.url) === site && slugOf(p.url) === segment);
+      if (holders.length === 1) segmentHits.push({ huntUid: h.uid, puzzle: holders[0], key: null });
+    }
     for (const p of h.puzzles || []) {
       if (normalisePageUrl(p.url) === page) exactHits.push({ huntUid: h.uid, puzzle: p, key: null });
       const key = tokens.find((t) => (p.keys || []).includes(t));
@@ -190,7 +223,7 @@ export function matchPage(table, url, { hunt = null } = {}) {
   const ambiguous = (hits) => ({ ...NONE, kind: "ambiguous", huntUid: new Set(hits.map((x) => x.huntUid)).size === 1 ? hits[0].huntUid : null });
   const mine = (x) => x.huntUid === hunt;
   const own = !!hunt && hunts.some((h) => h.uid === hunt);
-  for (const [kind, all] of [["exact", exactHits], ["puzzle", puzzleHits], ["group", groupHits]]) {
+  for (const [kind, all] of [["exact", exactHits], ["puzzle", puzzleHits], ["group", groupHits], ["segment", segmentHits]]) {
     if (!all.length) continue;
     const hits = own ? all.filter(mine) : all;
     if (!hits.length) continue;
@@ -301,12 +334,28 @@ export function judgeTab(tab, { table, origins, override, dashboardOrigin, hunt 
   if (grantedHuntSite(table, tab.url, origins) === null) return null;
   if (override) return { puzzleId: override.general ? null : (override.puzzleId ?? null), override: true, key: null, idKey: null };
   const m = matchPage(table, tab.url, { hunt });
+  // A segment match is its puzzle's own page by construction: the shared segment is the id position of
+  // both the page and the stored link (a GPH /solve/<slug>), so Close solved closes it (user, 2026-12-07).
+  if (m.kind === "segment") return { puzzleId: m.puzzle.id, override: false, key: null, idKey: lastSegment(tab.url) };
   if (m.kind !== "puzzle" && m.kind !== "exact") return { puzzleId: null, override: false, key: null, idKey: null };
   const nameWords = new Set(textTokens(m.puzzle.name));
   const keys = m.puzzle.keys || [];
   const storedIds = new Set(m.puzzle.url ? idTokens(m.puzzle.url) : []);
-  const idKey = idTokens(tab.url).find((t) => keys.includes(t) && !nameWords.has(t) && storedIds.has(t)) ?? null;
+  const idKey = idTokens(tab.url).find((t) => keys.includes(t) && !nameWords.has(t) && storedIds.has(t))
+    ?? (m.kind === "puzzle" ? ownSlug(table, m, tab.url) : null);
   return { puzzleId: m.puzzle.id, override: false, key: m.key ?? null, idKey };
+}
+
+// The page's last segment when it is the matched puzzle's own slug (its stored link's, and no other
+// link's in that hunt), else null. A key match beats a segment match, so without this a GPH
+// /solve/<slug> whose slug words are also the puzzle's keys (hand-set links key name words) got no
+// id key, and Close solved kept it open (review 2026-12-08).
+function ownSlug(table, m, url) {
+  const seg = slugOf(url);
+  if (!seg || !m.puzzle.url || siteOf(m.puzzle.url) !== siteOf(url) || slugOf(m.puzzle.url) !== seg) return null;
+  const hunt = (table?.hunts || []).find((h) => h.uid === m.huntUid);
+  const holders = (hunt?.puzzles || []).filter((p) => p.url && siteOf(p.url) === siteOf(url) && slugOf(p.url) === seg);
+  return holders.length === 1 ? lastSegment(url) : null;
 }
 
 // Does `override` name the puzzle whose sheet is `sheet` ({spreadsheetId, gid})? By its own sheet link,

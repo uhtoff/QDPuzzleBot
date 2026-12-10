@@ -19,6 +19,12 @@ export interface QueueDeps {
 export async function refetchFresh(qc: QueryClient, queryKey: QueryKey): Promise<boolean> {
   const before = qc.getQueryState(queryKey)?.dataUpdatedAt ?? 0;
   await qc.refetchQueries({ queryKey });
+  // A board push cancels the running fetch and starts a newer one, which ours then waits on;
+  // but if a second push cancels that one too, ours settles with nothing fetched. So while a
+  // fetch is still running, join it (cancelRefetch: false) rather than call the reload failed.
+  for (let i = 0; i < 10 && qc.getQueryState(queryKey)?.fetchStatus === "fetching"; i++) {
+    await qc.refetchQueries({ queryKey }, { cancelRefetch: false });
+  }
   const after = qc.getQueryState(queryKey);
   return !!after && after.status === "success" && after.dataUpdatedAt > before;
 }

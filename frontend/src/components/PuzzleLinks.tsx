@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { ActionIcon, Group, Indicator } from "@mantine/core";
-import { IconBrandDiscord, IconExternalLink, IconFileSpreadsheet } from "@tabler/icons-react";
+import { IconBrandDiscord, IconFileSpreadsheet, IconPuzzle } from "@tabler/icons-react";
 import type { Puzzle } from "../types";
 import { openPageViaExtension } from "../lib/extension";
 
@@ -12,11 +12,13 @@ interface Props {
 export const PuzzleLinks = memo(function PuzzleLinks({ puzzle, onOpenChat }: Props) {
   const sheetUrl = puzzle.sheet_url;
   const pageUrl = puzzle.url;
+  // The sheet badge counts every sheet, the main one included, once there is more than one
+  // (user, 2026-12-09: "1" over the icon read as one sheet when there were two).
 
   return (
     <Group gap={4} wrap="nowrap">
       {sheetUrl && (
-        <Indicator label={puzzle.sheets.length} size={16} disabled={puzzle.sheets.length === 0} color="green" zIndex={1}>
+        <Indicator label={puzzle.sheets.length + 1} size={16} disabled={puzzle.sheets.length === 0} color="green" zIndex={1}>
           <ActionIcon
             component="a"
             href={sheetUrl}
@@ -52,7 +54,7 @@ export const PuzzleLinks = memo(function PuzzleLinks({ puzzle, onOpenChat }: Pro
           aria-label="Puzzle page"
           onClick={(e) => openPageViaExtension(e, sheetUrl, pageUrl)}
         >
-          <IconExternalLink size={16} />
+          <IconPuzzle size={16} />
         </ActionIcon>
       )}
     </Group>

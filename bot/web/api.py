@@ -496,6 +496,7 @@ async def _puzzle_chat_reply(user, found):
                 google_sheet_id=puzzle["google_sheet_id"],
                 on_solved_sheet=bool(puzzle["on_solved_sheet"]),
                 google_page_id=puzzle["google_page_id"])).url,
+            "page_url": puzzle.get("url") or None,
             "hunt_uid": hunt["uid"],
             "hunt_archived": bool(hunt["archived"]),
             "sheet_mode": hunt.get("sheet_mode") or "tabs",
@@ -531,6 +532,7 @@ def _hunt_chat_reply(hunt, guild_snowflake, **extra):
             "discord_url": (f"https://discord.com/channels/{guild_snowflake}/{channel_id}"
                             if guild_snowflake and channel_id else None),
             "sheet_url": None,
+            "page_url": None,
             "hunt_uid": hunt["uid"],
             "hunt_archived": bool(hunt["archived"]),
             "sheet_mode": None,

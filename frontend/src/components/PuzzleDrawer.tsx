@@ -393,8 +393,14 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
                       {s.name}
                     </Text>
                   )}
+                  {/* A solver's own tab has no remove, just a note (user, 2026-12-09). */}
+                  {s.manual && (
+                    <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
+                      manually added
+                    </Text>
+                  )}
                   {/* Organiser-tier on the server: it deletes the Google tab. */}
-                  {editable && canManage && (
+                  {editable && canManage && !s.manual && (
                     <ActionIcon
                       variant="subtle"
                       color="red"

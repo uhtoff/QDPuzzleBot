@@ -10,6 +10,8 @@ import { linkRequestFits, dropsLinkOnUpdate } from "./lib/linkRequest.js";
 import { dropRequestOnActivate, pickerMatchFields, filterPuzzles, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 import { siteOrigin, PAGE_FEEDBACK_PATH } from "./lib/pageKeys.js";
+import { headLinks } from "./lib/headLinks.js";
+import { DISCORD_ORIGINS } from "./lib/linkTabs.js";
 
 const KIND_COMMAND = 3;
 const POLL_MS = 15000;
@@ -271,16 +273,53 @@ async function setState({ state, puzzle, channelNames: names }) {
 }
 
 function renderHead(puzzle, state) {
-  head.textContent = puzzle ? puzzle.name + (puzzle.solved && !puzzle.solution ? " (solved)" : "") : "";
-  if (puzzle?.solved && puzzle.solution) head.append(el("span", "chip-ok", "✓ Solved · " + puzzle.solution));
-  if (puzzle?.discord_url && state === "chat") {
+  const title = el("span", "h-title", puzzle ? puzzle.name + (puzzle.solved && !puzzle.solution ? " (solved)" : "") : "");
+  if (puzzle?.solved && puzzle.solution) title.append(el("span", "chip-ok", "✓ Solved · " + puzzle.solution));
+  const box = el("span", "h-links");
+  head.replaceChildren(title, box);
+  for (const l of headLinks(state === "loading" ? null : puzzle)) {
     const a = document.createElement("a");
-    a.href = puzzle.discord_url;
+    a.href = l.url;
     a.target = "_blank";
     a.rel = "noopener";
-    a.textContent = "(Discord)";
-    head.append(" ", a);
+    a.className = "h-link h-" + l.kind;
+    a.title = l.label;
+    a.setAttribute("aria-label", l.label);
+    a.append(icon(l.paths));
+    a.addEventListener("click", (e) => openHeadLink(e, l, puzzle));
+    box.append(a);
   }
+}
+
+// A plain click reuses a tab already on the link (the background picks it); a modified or
+// middle click keeps the browser's own new-tab behaviour. Discord tabs can only be found once
+// discord.com is granted: asked on the first Discord click (inside the click, which the
+// browser requires), and not asked again here once declined.
+let discordAsked = false;
+chrome.storage.local.get({ discordTabsAsked: false }).then((r) => (discordAsked = r.discordTabsAsked === true)).catch(() => {});
+function openHeadLink(e, link, puzzle) {
+  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  const open = () => {
+    if (!port || windowId === null) return void window.open(link.url, "_blank", "noopener"); // between reconnects
+    post({ type: "openLink", kind: link.kind, url: link.url, sheetUrl: puzzle?.sheet_url ?? null });
+  };
+  if (link.kind !== "discord" || discordAsked) return open();
+  discordAsked = true;
+  chrome.storage.local.set({ discordTabsAsked: true }).catch(() => {});
+  chrome.permissions.request({ origins: DISCORD_ORIGINS }).catch(() => false).then(open);
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+function icon(paths) {
+  const svg = document.createElementNS(SVG, "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: "16", height: "16", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  for (const d of paths) {
+    const p = document.createElementNS(SVG, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
 }
 
 let port = null;

@@ -8,7 +8,7 @@ from tests.conftest import make_web_app, start_patches, stop_patches
 
 HUNT = {"id": 4, "uid": "huntuid1", "guild_id": 7, "archived": 0, "sheet_mode": "files",
         "google_sheet_id": "LIVE", "solved_sheet_id": "SOLVED"}
-PUZZLE = {"id": 9, "name": "Cube", "channel_id": 555, "solved": 0, "parent_puzzle_id": None,
+PUZZLE = {"id": 9, "name": "Cube", "url": "https://hunt.example/puzzles/cube", "channel_id": 555, "solved": 0, "parent_puzzle_id": None,
           "hunt_id": 4, "google_sheet_id": "", "google_page_id": "123", "on_solved_sheet": 0}
 
 
@@ -44,10 +44,18 @@ async def test_lookup_returns_visible_puzzle_and_bridge_flag():
         assert body["puzzle"] == {
             "id": 9, "name": "Cube", "solved": False, "channel_id": "555",
             "discord_url": "https://discord.com/channels/777/555",
-            "sheet_url": body["puzzle"]["sheet_url"], "hunt_uid": "huntuid1",
+            "sheet_url": body["puzzle"]["sheet_url"],
+            "page_url": "https://hunt.example/puzzles/cube", "hunt_uid": "huntuid1",
             "hunt_archived": False, "sheet_mode": "files"}
         assert "LIVE" in body["puzzle"]["sheet_url"] and "gid=123" in body["puzzle"]["sheet_url"]
         c.lookup.assert_awaited_once_with("LIVE", 123)
+
+
+@pytest.mark.asyncio
+async def test_lookup_puzzle_without_a_page_has_null_page_url():
+    async with _client(found=({**PUZZLE, "url": ""}, HUNT)) as c:
+        resp = await c.get("/api/puzzles/by-sheet?spreadsheet=LIVE&gid=123")
+        assert (await resp.get_json())["puzzle"]["page_url"] is None
 
 
 @pytest.mark.asyncio
@@ -184,7 +192,7 @@ async def test_hunt_sheet_flag_non_puzzle_gid_answers_with_hunt_chat():
         c.hunt_lookup.assert_awaited_once_with("LIVE")
     assert body == {"bridge_enabled": True, "puzzle": {
         "id": None, "name": "Big Hunt (general)", "solved": False, "channel_id": "321",
-        "discord_url": "https://discord.com/channels/777/321", "sheet_url": None,
+        "discord_url": "https://discord.com/channels/777/321", "sheet_url": None, "page_url": None,
         "hunt_uid": "huntuid1", "hunt_archived": False, "sheet_mode": None,
         "hunt_chat": True, "hunt_sheet": True}}
 

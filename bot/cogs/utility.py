@@ -1,4 +1,6 @@
+import asyncio
 import random
+import re
 import sys
 from datetime import datetime
 
@@ -19,6 +21,23 @@ IPN_LINES = (
     "Two. Six. Twenty-six. Write it down.",
 )
 
+# 26 said in a puzzle's channel sounds the alert too, once per channel ever, and not after an
+# !ipn there (user, 2026-12-09;
+# replayed on five months of live chat: 43 alerts, at most 5 a day on one server). 26 on its own
+# counts ("26", "26!", "#26", "row 26."); 26 inside something else doesn't ("2026", "26th",
+# "26.5", "26%", a link, a mention).
+_IPN_RE = re.compile(r"(?<![\w.,])26(?![\w%]|[.,]\d)")
+_URL_OR_MENTION_RE = re.compile(r"https?://\S+|<[^>\s]*>")
+
+
+def mentions_ipn(text: str) -> bool:
+    """Does *text* mention the Important Puzzle Number, 26, as a number on its own?"""
+    return bool(_IPN_RE.search(_URL_OR_MENTION_RE.sub(" ", text or "")))
+
+
+def _ipn_text() -> str:
+    return f"🔊🚨 **IPN ALERT** 🚨🔊\n{random.choice(IPN_LINES)}"
+
 
 class Utility(commands.Cog):
     def __init__(self, bot):
@@ -28,6 +47,20 @@ class Utility(commands.Cog):
     @commands.Cog.listener()
     async def on_ready(self):
         print(f"{type(self).__name__} Cog ready.")
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        """26 in a puzzle's channel: the IPN alert, once per channel ever. Other bots are
+        ignored, but not the dashboard/extension relay (a webhook posting for a person).
+        Commands are left to their own handlers."""
+        if message.guild is None or (message.author.bot and not message.webhook_id):
+            return
+        text = message.content or ""
+        if text.startswith(utils.config.prefix) or not mentions_ipn(text):
+            return
+        from bot.store import PuzzleJsonDb
+        if await asyncio.to_thread(PuzzleJsonDb.claim_ipn_alert, message.channel.id):
+            await message.reply(_ipn_text(), mention_author=False)
 
 #    @commands.command()
 #    async def ping(self, ctx):
@@ -60,7 +93,12 @@ class Utility(commands.Cog):
 
         Usage: `!ipn`
         Example: `!ipn`"""
-        await ctx.send(f"🔊🚨 **IPN ALERT** 🚨🔊\n{random.choice(IPN_LINES)}")
+        await ctx.send(_ipn_text())
+        # In a puzzle's channel it also counts as that channel's alert, so a later 26 there
+        # stays quiet (user, 2026-12-09). Sent first: the record never stops the alert.
+        if ctx.guild is not None:
+            from bot.store import PuzzleJsonDb
+            await asyncio.to_thread(PuzzleJsonDb.claim_ipn_alert, ctx.channel.id)
 
     @commands.command()
     async def starttime(self, ctx):

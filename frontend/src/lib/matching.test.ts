@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Puzzle } from "../types";
 import {
   applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOverfill, listedMetas, metaKind, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection, retagParams,
-  tapResult,
+  isOnMeta, isOverfill, listedMetas, metaKind, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection,
+  removeOps, retagParams, tapResult,
   type Selection,
   type MatchRow, type MetaCount, type PendingOp,
 } from "./matching";
@@ -185,9 +185,53 @@ describe("buildRows", () => {
     const { puzzles } = setup();
     const all = [...buildRows(puzzles, opts({ kind: "all" })).answers, ...buildRows(puzzles, opts({ kind: "all" })).unsolved];
     expect(keys(all)).not.toContain("p:10");
-    expect(keys(all)).not.toContain("a:100:12");
+    // A meta's answer is listed under All since 2026-12-09 (was: never in the panel).
+    expect(keys(all)).toContain("a:100:12");
     expect(rowOf(puzzles, "p:2")).toMatchObject({ state: "assigned", metaIds: [FIRE], solved: false });
     expect(rowOf(puzzles, "p:9").state).toBe("excluded");
+  });
+  it("Metas filter: a meta's answers only, placed or not (user, 2026-12-09)", () => {
+    const { puzzles } = setup();
+    const p = structuredClone(puzzles);
+    // M1 (the meta of Fire) gets a second answer, unplaced; P101 is a meta with no answer yet.
+    p.find((x) => x.id === 100)!.answers.push(ans(13, "ASH"));
+    const metas = buildRows(p, opts({ kind: "metas" }));
+    expect(keys(metas.answers).sort()).toEqual(["a:100:12", "a:100:13"]);
+    expect(metas.unsolved).toEqual([]);
+    expect(rowOf(p, "a:100:13")).toMatchObject({ state: "unassigned", isMeta: true });
+    expect(rowOf(p, "a:1:1").isMeta).toBe(false);
+  });
+  it("a meta's unplaced answer stays out of Unassigned and its count; a feeds-nothing one is under Feeds nothing", () => {
+    // Any puzzle may feed nothing, a meta included (user, 2026-12-10).
+    const { board, puzzles } = setup();
+    const p = structuredClone(puzzles);
+    const m1 = p.find((x) => x.id === 100)!;
+    m1.answers.push(ans(13, "ASH"), ans(14, "SOOT", [], true));
+    expect(keys(buildRows(p, opts({ kind: "unassigned" })).answers)).not.toContain("a:100:13");
+    expect(keys(buildRows(p, opts({ kind: "feedsNothing" })).answers)).toContain("a:100:14");
+    expect(keys(buildRows(p, opts({ kind: "feedsNothing" })).answers)).not.toContain("a:100:13");
+    expect(huntTotals(board, p).unassigned).toBe(huntTotals(board, puzzles).unassigned);
+    // ...but All lists both.
+    expect(keys(buildRows(p, opts({ kind: "all" })).answers)).toEqual(expect.arrayContaining(["a:100:13", "a:100:14"]));
+  });
+  it("a meta answer placed on a metameta shows under that meta's filter", () => {
+    const { puzzles } = setup();
+    expect(keys(buildRows(puzzles, opts({ kind: "meta", groupId: SUN })).answers)).toEqual(["a:100:12"]);
+  });
+  it("tapping a meta's answer then a meta places it there, like a feeder's", () => {
+    const { puzzles } = setup();
+    const p = structuredClone(puzzles);
+    p.find((x) => x.id === 100)!.answers.push(ans(13, "ASH"));
+    const row = rowOf(p, "a:100:13");
+    expect(opFor(row, { kind: "meta", groupId: FIRE, groupCode: "fire" }, p)).toEqual([
+      { kind: "place", puzzleId: 100, answerId: 13, groupId: FIRE, groupCode: "fire", mode: "add" },
+    ]);
+  });
+  it("a meta's answer can be marked feeds nothing from the panel (user, 2026-12-10)", () => {
+    const { puzzles } = setup();
+    expect(opFor(rowOf(puzzles, "a:100:12"), { kind: "feedsNothing" }, puzzles)).toEqual([
+      { kind: "feedsNothing", puzzleId: 100, answerId: 12, on: true },
+    ]);
   });
   it("feedsNothing and meta filters", () => {
     const { puzzles } = setup();
@@ -350,6 +394,15 @@ describe("applyPending", () => {
     const only = applyPending(puzzles, board, [{ ...placeAdd(1, 1, WATER), mode: "only" }]);
     expect(only.find((p) => p.id === 1)!.answers[0].placements).toEqual([WATER]);
   });
+  it("place only: a meta the moved answer left empty loses the puzzle; one still holding an answer keeps it", () => {
+    const { board, puzzles } = setup();
+    // P4: LEMON on Fire, LIME unplaced, tagged Fire + Water. Moving LEMON to Water empties Fire.
+    const moved = applyPending(puzzles, board, [{ ...placeAdd(4, 3, WATER), mode: "only" }]).find((p) => p.id === 4)!;
+    expect(moved.rounds.map((r) => r.id)).toEqual([WATER]);
+    // Add (not a move) keeps Fire.
+    const added = applyPending(puzzles, board, [placeAdd(4, 3, WATER)]).find((p) => p.id === 4)!;
+    expect(added.rounds.map((r) => r.id)).toEqual([FIRE, WATER]);
+  });
   it("place clears feeds_nothing on answer and puzzle", () => {
     const { board, puzzles } = setup();
     const out = applyPending(puzzles, board, [placeAdd(8, 7, FIRE)]);
@@ -395,7 +448,29 @@ describe("applyPending", () => {
     expect(mv.answers.map((a) => a.placements)).toEqual([[EARTH], [EARTH]]);
     const add = applyPending(puzzles, board, [{ kind: "retag", puzzleId: 4, groupId: EARTH, groupCode: "earth", mode: "add" }])
       .find((p) => p.id === 4)!;
-    expect(add.answers.map((a) => a.placements)).toEqual([[FIRE, EARTH], [EARTH]]);
+    // P4 is multi-answer: LEMON is already on Fire, so only LIME joins Earth
+    // (place_on_join; user, 2026-12-06 -- previously every answer joined).
+    expect(add.answers.map((a) => a.placements)).toEqual([[FIRE], [EARTH]]);
+  });
+  it("retag move of a multi-answer puzzle brings a feeds-nothing answer too (review 2026-12-08)", () => {
+    const { board, puzzles } = setup();
+    const multi = structuredClone(puzzles);
+    multi.find((p) => p.id === 4)!.answers[1].feeds_nothing = true;
+    const four = applyPending(multi, board, [{ kind: "retag", puzzleId: 4, groupId: EARTH, groupCode: "earth", mode: "move" }])
+      .find((p) => p.id === 4)!;
+    expect(four.answers.map((a) => a.placements)).toEqual([[EARTH], [EARTH]]);
+    expect(four.answers[1].feeds_nothing).toBe(false);
+  });
+  it("retag add of a multi-answer puzzle keeps a feeds-nothing answer out; single-answer joins both", () => {
+    const { board, puzzles } = setup();
+    const multi = structuredClone(puzzles);
+    multi.find((p) => p.id === 4)!.answers[1].feeds_nothing = true;
+    const four = applyPending(multi, board, [{ kind: "retag", puzzleId: 4, groupId: EARTH, groupCode: "earth", mode: "add" }])
+      .find((p) => p.id === 4)!;
+    expect(four.answers.map((a) => [a.placements, a.feeds_nothing])).toEqual([[[FIRE], false], [[], true]]);
+    const one = applyPending(puzzles, board, [{ kind: "retag", puzzleId: 1, groupId: EARTH, groupCode: "earth", mode: "add" }])
+      .find((p) => p.id === 1)!;
+    expect(one.answers[0].placements).toEqual([FIRE, EARTH]);
   });
   it("retag remove unplaces the answers from that group", () => {
     const { board, puzzles } = setup();
@@ -580,5 +655,46 @@ describe("removes take only the feeds edge (review M1)", () => {
     const ops = opFor(row, { kind: "unassign" }, puzzles);
     expect(ops).toEqual([{ kind: "retag", puzzleId: 22, groupId: FIRE, groupCode: "fire", mode: "remove" }]);
     expect(roundsOf(applyPending(puzzles, board, ops), 22)).toEqual([{ id: FIRE, edges: ["informs"] }]);
+  });
+});
+
+
+describe("removing a row from a meta it is on (red, asked first; user 2026-12-09)", () => {
+  it("an answer is unplaced from that meta, and its puzzle leaves once none of its answers is there", () => {
+    const { board, puzzles } = setup();
+    const row = rowOf(puzzles, "a:1:1");
+    const meta = row.metaIds[0];
+    expect(isOnMeta(row, meta)).toBe(true);
+    const ops = removeOps(row, meta, NAMES[meta].toLowerCase());
+    expect(ops).toEqual([{ kind: "place", puzzleId: 1, answerId: 1, groupId: meta, groupCode: NAMES[meta].toLowerCase(), mode: "remove" }]);
+    const after = applyPending(puzzles, board, ops);
+    expect(rowOf(after, "a:1:1").metaIds).not.toContain(meta);
+    const p1 = after.find((p) => p.id === 1)!;
+    expect(p1.answers.some((a) => a.placements.includes(meta))).toBe(false);
+    expect(p1.rounds.some((r) => r.id === meta && r.edges.includes("feeds"))).toBe(false);
+  });
+  it("another answer of the puzzle still on that meta keeps the puzzle there", () => {
+    const { board, puzzles } = setup();
+    const both = structuredClone(puzzles);
+    const p4 = both.find((p) => p.id === 4)!;
+    for (const a of p4.answers) a.placements = [FIRE];
+    const ops = removeOps(rowOf(both, `a:4:${p4.answers[0].id}`), FIRE, "fire");
+    const after = applyPending(both, board, ops).find((p) => p.id === 4)!;
+    expect(after.answers[0].placements).toEqual([]);
+    expect(after.answers[1].placements).toEqual([FIRE]);
+    expect(after.rounds.some((r) => r.id === FIRE && r.edges.includes("feeds"))).toBe(true);
+  });
+  it("an unsolved puzzle loses its feeds tag on that meta", () => {
+    const { board, puzzles } = setup();
+    const row = rowOf(puzzles, "p:2");
+    const ops = removeOps(row, FIRE, "fire");
+    expect(ops).toEqual([{ kind: "retag", puzzleId: 2, groupId: FIRE, groupCode: "fire", mode: "remove" }]);
+    expect(rowOf(applyPending(puzzles, board, ops), "p:2").metaIds).toEqual([]);
+  });
+  it("a meta the row is not on: nothing to remove", () => {
+    const { puzzles } = setup();
+    const row = rowOf(puzzles, "p:2");
+    expect(isOnMeta(row, WATER)).toBe(false);
+    expect(removeOps(row, WATER, "water")).toEqual([]);
   });
 });

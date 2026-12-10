@@ -438,7 +438,7 @@ async def find_puzzle_by_sheet(spreadsheet_id, gid):
 
 
 # The puzzle columns the extension's chat lookups need (by sheet, by id).
-_CHAT_LOOKUP_COLS = ("p.id, p.name, p.channel_id, p.solved, p.parent_puzzle_id, p.hunt_id, "
+_CHAT_LOOKUP_COLS = ("p.id, p.name, p.url, p.channel_id, p.solved, p.parent_puzzle_id, p.hunt_id, "
                      "p.google_sheet_id, p.google_page_id, p.on_solved_sheet")
 
 
@@ -598,7 +598,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
 
     sheet_rows = await fetch_all(
         "SELECT s.id, s.puzzle_id, s.puzzle_name, s.google_page_id, "
-        "s.google_sheet_id, s.on_solved_sheet "
+        "s.google_sheet_id, s.on_solved_sheet, s.solver_tab "
         "FROM additional_sheets s JOIN puzzles ON puzzles.id = s.puzzle_id "
         "WHERE puzzles.hunt_id = %s",
         (hunt_id,),
@@ -612,6 +612,9 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                     google_sheet_id=s["google_sheet_id"],
                     on_solved_sheet=bool(s["on_solved_sheet"]),
                     google_page_id=s["google_page_id"])).url,
+                # A tab a solver made in the puzzle's file (migration 074): the drawer
+                # offers no remove for it (user, 2026-12-09).
+                "manual": bool(s["solver_tab"]),
             })
 
     mini_rows = await fetch_all(

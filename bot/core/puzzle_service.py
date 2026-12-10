@@ -24,10 +24,10 @@ from bot.core.answers import (
     AnswerCountShort, record_add, record_change, record_edit, record_partial, record_remove,
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
 )
-from bot.core import category_layout, drive_sharing, hunt_archive, media_gc, mod_invite, voice
+from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, voice
 from bot.core.placements import (
-    answer_state, auto_place, effective_placements, eligible_targets, place, place_all, set_answer_feeds_nothing,
-    set_puzzle_feeds_nothing, unplace, unplace_all,
+    answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
+    place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
 )
 from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
@@ -1462,7 +1462,7 @@ class PuzzleService:
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def tag_with_edge(self, puzzle, group, edge, *, refresh_headers=True,
-                            place_answers: bool = True, guild=None):
+                            place_answers: bool = True, every_answer: bool = False, guild=None):
         """Upsert an edge for (puzzle, group) in the DB, then keep in-memory
         ``puzzle.tags`` + ``puzzle.tag_edges`` in sync.
 
@@ -1470,9 +1470,9 @@ class PuzzleService:
         skips the Feeds-line write, for a caller looping over many puzzles that
         writes them all once afterwards (refresh_header_links).
 
-        A bare ``feeds`` tag to a group with a target places every answer there
-        (in addition to wherever it already is) and clears "feeds nothing" on
-        the puzzle and its answers (never on a mini: minis get no placements).
+        A bare ``feeds`` tag to a group with a target places answers there
+        (placements.place_on_join: a multi-answer puzzle's answers already on
+        another meta stay put; never on a mini: minis get no placements).
         ``place_answers=False`` (place_answer adding the tag for one answer)
         places nothing.
 
@@ -1501,8 +1501,15 @@ class PuzzleService:
         puzzle.add_edge(group.id, edge)
         if (edge == "feeds" and place_answers and (group.target_puzzle_id or 0) > 0
                 and not puzzle.parent_puzzle_id):
-            place_all(puzzle, group.id, only=False)
-            set_puzzle_feeds_nothing(puzzle, False)
+            if every_answer:
+                # A whole-puzzle move: every answer goes, feeds nothing or not
+                # (!feeds_only's contract; review 2026-12-08).
+                set_puzzle_feeds_nothing(puzzle, False)
+                place_all(puzzle, group.id, only=False)
+            else:
+                # Only a multi-answer puzzle needs to know where its answers are.
+                place_on_join(puzzle, group.id,
+                              self._eligible(puzzle) if is_multi_answer(puzzle) else ())
         PuzzleJsonDb.commit(puzzle)
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         failed = await self.refresh_targets(hunt, [group])
@@ -1620,7 +1627,8 @@ class PuzzleService:
                     guild, group, TagGroupCategoryDb, channel, puzzle.solved,
                 )
 
-        await self.tag_with_edge(puzzle, group, edge, refresh_headers=False, guild=glyph_guild)
+        await self.tag_with_edge(puzzle, group, edge, refresh_headers=False, guild=glyph_guild,
+                                 every_answer=edge == "feeds")
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def untag_from(self, puzzle, group, edge=None, *, refresh_headers=True, guild=None):
@@ -1657,6 +1665,58 @@ class PuzzleService:
             await self._refresh_host_target_glyphs(guild, hunt, [group.id])
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
+
+    async def _untag_emptied(self, puzzle, group_ids, already, guild=None
+                             ) -> tuple[list[int], list[int]]:
+        """Moving an answer to another meta, or removing it from one, takes the
+        puzzle off the metas it left once none of its answers is there (user,
+        2026-12-06/07: a move or a remove leaves no trace). A tag with no answer
+        on it is a promise of answers to come, which the roll-up shows as a
+        pending row, and a solver who took the answer away made none.
+        Supersedes 2026-11-29's "an unfinished puzzle keeps every tag" for a move
+        and a remove: back-to-unassigned still keeps every tag (the answer may go
+        to any of them). *group_ids*: the metas the answer just left;
+        *already*: ones untagged by _untag_unused_feeds. Returns (untagged
+        group ids, group ids whose sheet refresh failed); never raises a sheet
+        error. A metapuzzle's last tag stays (untag_from refuses it). A meta never
+        leaves the group it is the meta of: once none of its answers is there its
+        self-feed ends (back to a plain 'target' edge; user, 2026-12-10, superseding
+        2026-12-08's "keeps its self-feed"). Given a `guild`, the channel leaves a
+        dropped meta's category, as in _untag_unused_feeds."""
+        eligible = self._eligible(puzzle)
+        held = {g for a in puzzle.answers or [] for g in effective_placements(a, eligible)}
+        untagged, failed = [], []
+        for gid in dict.fromkeys(group_ids):
+            if gid in already or gid in held or not puzzle.has_edge(gid, "feeds"):
+                continue
+            group = TagGroupJsonDb.get_by_attr(id=gid)
+            if group is None:
+                continue
+            if group.target_puzzle_id == puzzle.id:
+                failed.extend(await self._end_self_feed(puzzle, group, guild))
+                continue
+            try:
+                await self.untag_from(puzzle, group, edge="feeds", guild=guild)
+            except SheetRefreshError as exc:
+                failed.extend(exc.failed_group_ids)
+            except ValueError:
+                continue  # a metapuzzle's last tag
+            untagged.append(gid)
+        if untagged and guild is not None:
+            await self._move_out_of_dropped_groups(
+                guild, HuntJsonDb.get_by_attr(id=puzzle.hunt_id), puzzle,
+                [TagGroupJsonDb.get_by_attr(id=g) for g in untagged])
+        return untagged, failed
+
+    async def _end_self_feed(self, puzzle, group, guild=None) -> list[int]:
+        """A meta stops feeding its own *group* and stays its meta: the 'target'
+        edge replaces 'feeds' (tag_with_edge's #40 exclusivity). Its channel stays
+        where it is. Returns the group ids whose sheet refresh failed."""
+        try:
+            await self.tag_with_edge(puzzle, group, "target", guild=guild)
+        except SheetRefreshError as exc:
+            return list(exc.failed_group_ids)
+        return []
 
     async def _untag_unused_feeds(self, puzzle, guild=None, hunt=None
                                   ) -> tuple[list[int], list[int]]:
@@ -1772,6 +1832,9 @@ class PuzzleService:
         # untag_from re-renders each group it drops, so those leave `affected`.
         untagged, untag_failed = await self._untag_unused_feeds(puzzle, guild, hunt)
         failed.extend(untag_failed)
+        emptied, emptied_failed = await self._untag_emptied(puzzle, left, untagged, guild)
+        untagged += emptied
+        failed.extend(emptied_failed)
         affected += [TagGroupJsonDb.get_by_attr(id=g) for g in left if g not in untagged]
         failed.extend(await self.refresh_targets(hunt, affected))
         if group.id not in was_effective and group.id in self._eligible(puzzle):
@@ -1785,10 +1848,10 @@ class PuzzleService:
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def unplace_answer(self, puzzle, group, answer_id: int, *, guild=None,
                              untag_unused: bool = True) -> None:
-        """Take one answer off `group`; the tag stays unless the puzzle is then
-        complete with every answer still resolved and `group` holds none of
-        them (_untag_unused_feeds, which also takes the channel out of a dropped
-        group's category given a `guild`). `untag_unused=False` skips that, for
+        """Take one answer off `group`; the puzzle leaves `group` once none of
+        its answers is there (_untag_emptied), or, complete with every answer
+        resolved, any group holding none (_untag_unused_feeds); either takes the
+        channel out of a dropped group's category given a `guild`. `untag_unused=False` skips that, for
         a caller taking the answer off several groups in turn ("back to
         unassigned"), where only the end state counts. LookupError for an
         unknown answer id, ValueError("not placed") if `group` is not one of its
@@ -1804,6 +1867,10 @@ class PuzzleService:
         if untag_unused:
             # untag_from re-renders each group it drops.
             untagged, failed = await self._untag_unused_feeds(puzzle, guild, hunt)
+            # Remove leaves no trace, like a move (user, 2026-12-07).
+            emptied, emptied_failed = await self._untag_emptied(puzzle, [group.id], untagged, guild)
+            untagged += emptied
+            failed += emptied_failed
         if group.id not in untagged:
             failed.extend(await self.refresh_targets(hunt, [group]))
         if failed:
@@ -1817,11 +1884,10 @@ class PuzzleService:
         sets the puzzle flag, so later answers arrive excluded too, and (given a
         `guild`, best-effort) moves its channel to the hunt's general area; the answer
         form, on, takes that answer off every meta. Off clears the flag(s) and
-        places nothing. ValueError("target") on a metapuzzle and LookupError for
-        an unknown answer id, both before any write. Raises SheetRefreshError
-        last."""
-        if puzzle.is_target:
-            raise ValueError("target")
+        places nothing. A metapuzzle may feed nothing too (user, 2026-12-10): it
+        stays its own group's meta (a self-feed there ends) and its channel never
+        moves. LookupError for an unknown answer id, before any write. Raises
+        SheetRefreshError last."""
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         failed = []
         if answer_id is None:
@@ -1832,6 +1898,9 @@ class PuzzleService:
                 for g in fed:
                     if g is None:
                         continue
+                    if g.target_puzzle_id == puzzle.id:
+                        failed.extend(await self._end_self_feed(puzzle, g, guild))
+                        continue
                     try:
                         await self.untag_from(puzzle, g, edge="feeds", refresh_headers=False,
                                               guild=guild)
@@ -1841,7 +1910,7 @@ class PuzzleService:
             if set_puzzle_feeds_nothing(puzzle, on):
                 PuzzleJsonDb.commit(puzzle)
             if (on and guild is not None and puzzle.channel_id
-                    and puzzle.parent_puzzle_id is None):
+                    and puzzle.parent_puzzle_id is None and not puzzle.is_target):
                 await self._move_to_hunt_general(guild, hunt, puzzle)
             if untagged:
                 await self.refresh_header_links(hunt, [puzzle])
@@ -1850,7 +1919,13 @@ class PuzzleService:
             was_effective = effective_placements(row, self._eligible(puzzle)) if on else []
             if set_answer_feeds_nothing(puzzle, row, on):
                 PuzzleJsonDb.commit(puzzle)
-                untagged, untag_failed = await self._untag_unused_feeds(puzzle, guild, hunt)
+                if puzzle.is_target:
+                    # A meta's answer leaves no trace, as a move does (_untag_emptied:
+                    # emptied metas drop it, its own group's self-feed ends).
+                    untagged, untag_failed = await self._untag_emptied(
+                        puzzle, was_effective, [], guild)
+                else:
+                    untagged, untag_failed = await self._untag_unused_feeds(puzzle, guild, hunt)
                 failed.extend(untag_failed)
                 failed.extend(await self.refresh_targets(
                     hunt, [TagGroupJsonDb.get_by_attr(id=g) for g in was_effective
@@ -3793,12 +3868,54 @@ class PuzzleService:
         PuzzleJsonDb.commit(puzzle)
         return True
 
+    @pushes_board(when=lambda changed: changed)
+    async def sync_file_tabs(self, guild, hunt, owner, file_id, tabs, *, hidden=frozenset()):
+        """Files mode: bring the extra sheets of *owner* (and its minis) in step
+        with the tabs in its own file *file_id* (bot.core.file_tabs). *tabs*: the
+        file's (sheetId, title) pairs. Caller holds owner's puzzle lock. Returns
+        the puzzles whose pinned Extra sheets list changed, after refreshing
+        those pins (best-effort). Never lists a tab in *hidden* (page ids), a
+        template tab (RESERVED_TAB_TITLES: older files kept the hidden "Tab
+        template") or one someone removed from the list."""
+        minis = PuzzleJsonDb.get_children(owner.id) if owner.is_minimeta else []
+        never_add = {str(s) for s in hidden} | SheetsJsonDb.ignored_file_tabs(file_id) | {
+            sid for sid, title in tabs
+            if title in self.RESERVED_TAB_TITLES or self.OLD_MATCHING_TITLE.match(title)}
+        plan = file_tabs.plan_tab_sync(file_id, tabs, owner, minis, never_add=never_add)
+        changed = {}
+        for page_id, title in plan.add:
+            sheet = AdditionalSheetData(puzzle_id=owner.id, puzzle_name=title,
+                                        google_page_id=page_id, google_sheet_id=file_id,
+                                        tab_title=title, solver_tab=True)
+            SheetsJsonDb.commit(sheet)
+            owner.additional_sheets.append(sheet)
+            changed[owner.id] = owner
+        for puzzle, sheet in plan.drop:
+            SheetsJsonDb.delete(sheet.id)
+            puzzle.additional_sheets = [s for s in puzzle.additional_sheets if s.id != sheet.id]
+            changed[puzzle.id] = puzzle
+        for puzzle, sheet, title, renamed in plan.retitle:
+            sheet.tab_title = title
+            if renamed:
+                sheet.puzzle_name = title
+                changed[puzzle.id] = puzzle
+            SheetsJsonDb.commit(sheet)
+        for puzzle in changed.values():
+            try:
+                await self.notifier.refresh_info(guild, hunt, puzzle)
+            except Exception:
+                logger.exception("sync_file_tabs: pin refresh failed for puzzle %s", puzzle.id)
+        return list(changed.values())
+
     async def _delete_additional_sheet(self, hunt, puzzle, sheet):
         """Delete an additional sheet's Google tab (best-effort) and its DB row,
         and drop it from the in-memory puzzle. Shared by the web + Discord removal
-        edges."""
+        edges. A solver tab keeps its Google tab: it is only unlisted, and
+        remembered so the tab poller does not list it again."""
         gsheet_cog = self._gsheet_cog(hunt)
-        if gsheet_cog is not None:
+        if sheet.solver_tab:
+            SheetsJsonDb.ignore_file_tab(sheet.google_sheet_id, sheet.google_page_id)
+        elif gsheet_cog is not None:
             try:
                 # The extra's OWN location, not its puzzle's solved state.
                 await gsheet_cog.delete_sheet(sheet.google_page_id,
@@ -4331,6 +4448,19 @@ class PuzzleService:
 
         PuzzleJsonDb.commit(puzzle)
 
+        # The pins carry the name: the puzzle's own title, and a mini's line in
+        # its minimeta's mini list. Done before the slower sheet work so the
+        # channel catches up at once. Best-effort: the rename is committed.
+        parent = (PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
+                  if puzzle.parent_puzzle_id is not None else None)
+        for pinned in (puzzle, parent):
+            if pinned is None:
+                continue
+            try:
+                await self.notifier.refresh_info(guild, hunt, pinned)
+            except Exception:
+                logger.exception("rename_puzzle: pin refresh failed for puzzle %s", pinned.id)
+
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             await gsheet_cog.update_puzzle(puzzle, True)
@@ -4358,13 +4488,11 @@ class PuzzleService:
 
         # A mini's row is on its minimeta's own roll-up table, which no tag-group
         # refresh above reaches. Best-effort, as on solve: the badge records staleness.
-        if puzzle.parent_puzzle_id is not None:
-            parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
-            if parent is not None:
-                try:
-                    await self.refresh_minimeta(hunt, parent)
-                except Exception:
-                    logger.exception("rename: minimeta rollup refresh failed for parent %s",
+        if parent is not None:
+            try:
+                await self.refresh_minimeta(hunt, parent)
+            except Exception:
+                logger.exception("rename: minimeta rollup refresh failed for parent %s",
                                      puzzle.parent_puzzle_id)
 
         # Puzzles feeding this one show its name in their Feeds line.
@@ -4391,6 +4519,19 @@ class PuzzleService:
 
         tag_group.name = name
         TagGroupJsonDb.commit(tag_group)
+
+        # The pins carry the group's name: the group chat's title, and the
+        # target's ("The meta channel for <group>"). Best-effort: it's committed.
+        refreshes = [lambda: self.notifier.refresh_group_info(guild, hunt, tag_group)]
+        target = (PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+                  if tag_group.target_puzzle_id else None)
+        if target is not None:
+            refreshes.append(lambda: self.notifier.refresh_info(guild, hunt, target))
+        for refresh in refreshes:
+            try:
+                await refresh()
+            except Exception:
+                logger.exception("rename_group: pin refresh failed for group %s", tag_group.id)
 
     def get_minis(self, minimeta_id):
         """Return ordered list of mini-puzzle PuzzleData for a minimeta."""
@@ -4538,7 +4679,8 @@ class PuzzleService:
         )
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
-            sheet.google_page_id = await gsheet_cog.create_additional_spreadsheet(puzzle, name)
+            sheet.google_page_id = await gsheet_cog.create_additional_spreadsheet(
+                puzzle, name, sheet=sheet)
         puzzle.additional_sheets.append(sheet)
         SheetsJsonDb.commit(sheet)
         return sheet

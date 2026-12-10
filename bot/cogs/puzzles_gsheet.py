@@ -767,9 +767,9 @@ class GoogleSheets(commands.Cog):
                     current_name = await self.get_page_name_by_id(sheet.google_page_id, self.get_solved_sheet_id())
                     sheet.google_page_id = await self.move_puzzle_sheet(False, sheet.google_page_id, current_name)
                     sheet.on_solved_sheet = False
-                extra_geom = self._header_geometry(puzzle_data, sheet.google_page_id)
-                requests.extend([*self._unsolve_header_requests(
-                                puzzle_data, sheet.google_page_id, 0, extra_geom, own_tab=False),
+                # A solver tab's cells are theirs: colour and place only.
+                requests.extend([*self._extra_header_requests(
+                                puzzle_data, sheet, self._unsolve_header_requests),
                             *move(sheet.google_page_id),
                             self.revert_tab_colour(sheet.google_page_id)])
 
@@ -789,6 +789,14 @@ class GoogleSheets(commands.Cog):
         if own_file and hunt is not None:
             await self._move_puzzle_file(puzzle_data, hunt.drive_folder_id, hunt.solved_folder_id)
 
+
+    def _extra_header_requests(self, puzzle_data, sheet, header_requests):
+        """*header_requests* (the solve or unsolve header) for an extra sheet; none
+        for a solver tab, whose cells the bot never writes (user, 2026-12-08)."""
+        if sheet.solver_tab:
+            return []
+        geom = self._header_geometry(puzzle_data, sheet.google_page_id)
+        return header_requests(puzzle_data, sheet.google_page_id, 0, geom, own_tab=False)
 
     async def update_solution(self, puzzle_data: PuzzleData):
         """Write the answers into the header's solution cell, value only: the
@@ -812,7 +820,7 @@ class GoogleSheets(commands.Cog):
         # tab is in, which can differ from the main tab's.
         by_sheet = {self.spreadsheet_of(puzzle_data): requests}
         for sheet in puzzle_data.additional_sheets:
-            if len(sheet.google_page_id) > 0:
+            if len(sheet.google_page_id) > 0 and not sheet.solver_tab:
                 extra_geom = self._header_geometry(puzzle_data, sheet.google_page_id)
                 by_sheet.setdefault(self.spreadsheet_of(sheet), []).append(
                     self.update_cell(text, self.get_row(extra_geom.status_a1),
@@ -853,9 +861,8 @@ class GoogleSheets(commands.Cog):
         for sheet in puzzle_data.additional_sheets:
             if len(sheet.google_page_id) > 0:
                 sheet_move_req = await move_to_end(sheet.google_page_id)
-                extra_geom = self._header_geometry(puzzle_data, sheet.google_page_id)
-                requests.extend([*self._solve_header_requests(
-                                puzzle_data, sheet.google_page_id, 0, extra_geom, own_tab=False),
+                requests.extend([*self._extra_header_requests(
+                                puzzle_data, sheet, self._solve_header_requests),
                             *sheet_move_req,
                             self.change_tab_colour('green', sheet.google_page_id)])
         updates = {
@@ -1262,7 +1269,8 @@ class GoogleSheets(commands.Cog):
             return last_open + 1
         return len(sheets)
 
-    async def create_additional_spreadsheet(self, puzzle_data: PuzzleData, name = None, puzzle = False):
+    async def create_additional_spreadsheet(self, puzzle_data: PuzzleData, name = None, puzzle = False,
+                                            sheet=None):
         # The extra is made beside its puzzle's tab, in the puzzle's spreadsheet.
         spreadsheet_id = self.spreadsheet_of(puzzle_data)
         index = await self.get_puzzle_sheet_index(puzzle_data, spreadsheet_id)
@@ -1275,6 +1283,9 @@ class GoogleSheets(commands.Cog):
         # status. Full: the labelled header (no Feeds label), titled the extra.
         tab_name = await self.get_unique_tab_name(sheet_name, spreadsheet_id)
         sheet_id = await self.create_blank_tab(spreadsheet_id, tab_name, index + 1)
+        if sheet is not None:
+            # The files-mode tab poller reads a later title change as a rename.
+            sheet.tab_title = tab_name
         await self.batch_update(
             {"requests": self._puzzle_tab_header_requests(
                 puzzle_data, sheet_id, 0, False,

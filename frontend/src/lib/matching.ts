@@ -101,7 +101,7 @@ export function huntTotals(board: BoardGroup[], puzzles: Puzzle[]): { stillNeede
     const need = groupCount(g, puzzles).need;
     if (need != null && need > 0) stillNeeded += need;
   }
-  const unassigned = allRows(puzzles, targetedIds(board)).filter((r) => r.state === "unassigned").length;
+  const unassigned = allRows(puzzles, targetedIds(board)).filter((r) => !r.isMeta && r.state === "unassigned").length;
   return { stillNeeded, unassigned };
 }
 
@@ -149,7 +149,7 @@ export function formatNeed(c: MetaCount): string {
 // ---- pending operations ----
 
 export type PendingOp =
-  | { kind: "place"; puzzleId: number; answerId: number; groupId: number; groupCode: string; mode: "add" | "only" }
+  | { kind: "place"; puzzleId: number; answerId: number; groupId: number; groupCode: string; mode: "add" | "only" | "remove" }
   | { kind: "clearAnswer"; puzzleId: number; answerId: number }
   | { kind: "feedsNothing"; puzzleId: number; answerId: number | null; on: boolean }
   | { kind: "retag"; puzzleId: number; groupId: number; groupCode: string; mode: "add" | "move" | "remove" };
@@ -190,13 +190,24 @@ function dropFeeds(p: Puzzle, keep?: number, only?: number) {
     .filter((r) => r.edges.length > 0);
 }
 
-/** tag_with_edge(..., "feeds"): for a group with a target, place_all(only=False) and
- *  set_puzzle_feeds_nothing(False) (clears every answer's feeds_nothing too). */
-function placeAll(p: Puzzle, board: BoardGroup[], groupId: number) {
+/** tag_with_edge(..., "feeds") for a group with a target: placements.place_on_join.
+ *  `every` (a whole-puzzle move, tag_edge_only): every answer joins and every flag clears.
+ *  A single-answer puzzle: place_all(only=False) and set_puzzle_feeds_nothing(False).
+ *  A multi-answer one: a puzzle-level feeds_nothing is cleared (every answer's too),
+ *  then only answers neither on another group nor flagged feeds_nothing join.
+ *  Board placements are already effective, so any other group counts. */
+function placeAll(p: Puzzle, board: BoardGroup[], groupId: number, every = false) {
   if (!hasTarget(board, groupId)) return;
-  for (const a of p.answers) if (!a.placements.includes(groupId)) a.placements = [...a.placements, groupId];
-  p.feeds_nothing = false;
-  for (const a of p.answers) a.feeds_nothing = false;
+  const multi = !every && Math.max(p.answers.length, p.expected_answers) >= 2;
+  if (!multi || p.feeds_nothing) {
+    p.feeds_nothing = false;
+    for (const a of p.answers) a.feeds_nothing = false;
+  }
+  for (const a of p.answers) {
+    if (a.placements.includes(groupId)) continue;
+    if (multi && (a.feeds_nothing || a.placements.length > 0)) continue;
+    a.placements = [...a.placements, groupId];
+  }
 }
 
 /** Server data with the pending operations applied on top. Pure: inputs are not mutated.
@@ -212,11 +223,24 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
       case "place": {
         const a = answer(op.answerId);
         if (!a) break;
+        if (op.mode === "remove") {
+          // unplace_answer: the answer leaves that meta, and the puzzle too once none of its
+          // answers is there (_untag_emptied; a meta keeps its own group, server-side).
+          a.placements = a.placements.filter((g) => g !== op.groupId);
+          if (!p.is_meta && !p.answers.some((x) => x.placements.includes(op.groupId))) dropFeeds(p, undefined, op.groupId);
+          break;
+        }
+        const left = op.mode === "only" ? a.placements.filter((g) => g !== op.groupId) : [];
         if (op.mode === "only") a.placements = [op.groupId];
         else if (!a.placements.includes(op.groupId)) a.placements = [...a.placements, op.groupId];
         a.feeds_nothing = false;
         p.feeds_nothing = false;
         ensureFeeds(p, board, op.groupId);
+        // _untag_emptied: a move leaves no trace, so a meta the answer left holding none of the
+        // puzzle's answers loses the puzzle (a metapuzzle's last tag stays, server-side).
+        for (const g of left) {
+          if (!p.is_meta && !p.answers.some((x) => x.placements.includes(g))) dropFeeds(p, undefined, g);
+        }
         break;
       }
       case "clearAnswer": {
@@ -253,7 +277,7 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
           // move = tag_edge_only (sweep the other feeds groups, then tag); add = tag_with_edge.
           if (op.mode === "move") dropFeeds(p, op.groupId);
           ensureFeeds(p, board, op.groupId);
-          placeAll(p, board, op.groupId);
+          placeAll(p, board, op.groupId, op.mode === "move");
         }
         break;
       }
@@ -280,6 +304,7 @@ export type RowFilter =
   | { kind: "unassigned" }
   | { kind: "all" }
   | { kind: "feedsNothing" }
+  | { kind: "metas" }
   | { kind: "meta"; groupId: number };
 
 export interface MatchRow {
@@ -292,9 +317,13 @@ export interface MatchRow {
   state: "assigned" | "excluded" | "unassigned";
   metaIds: number[];
   solved: boolean;
+  /** A meta's own answer: listed under Metas and All, and under Feeds nothing once marked so
+   *  (any puzzle may feed nothing, user 2026-12-10), never under Unassigned or in its count. */
+  isMeta: boolean;
 }
 
 function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
+  const isMeta = isTarget(p);
   if (p.answers.length > 0) {
     return [...p.answers]
       .sort((a, b) => a.position - b.position)
@@ -308,26 +337,29 @@ function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
         state: answerState(a),
         metaIds: [...a.placements],
         solved: p.solved,
+        isMeta,
       }));
   }
-  if (p.expected_answers === 0) return [];
+  // A meta with no answer yet has nothing to place.
+  if (isMeta || p.expected_answers === 0) return [];
   const metaIds = metaFeedIds(p, targeted);
   const state = p.feeds_nothing ? "excluded" : metaIds.length > 0 ? "assigned" : "unassigned";
   return [{
     key: `p:${p.id}`, puzzleId: p.id, answerId: null, puzzleName: p.name, answer: null, length: null,
-    state, metaIds, solved: p.solved,
+    state, metaIds, solved: p.solved, isMeta: false,
   }];
 }
 
 function allRows(puzzles: Puzzle[], targeted?: ReadonlySet<number>): MatchRow[] {
-  return puzzles.filter(isFeeder).flatMap((p) => rowsFor(p, targeted));
+  return puzzles.flatMap((p) => rowsFor(p, targeted));
 }
 
 function matchesFilter(r: MatchRow, f: RowFilter): boolean {
   switch (f.kind) {
     case "all": return true;
-    case "unassigned": return r.state === "unassigned";
+    case "unassigned": return !r.isMeta && r.state === "unassigned";
     case "feedsNothing": return r.state === "excluded";
+    case "metas": return r.isMeta;
     case "meta": return r.metaIds.includes(f.groupId) && (r.answerId !== null || !r.solved);
   }
 }
@@ -400,6 +432,18 @@ export function opFor(row: MatchRow, target: OpTarget, puzzles: Puzzle[]): Pendi
     const code = p?.rounds.find((r) => r.id === groupId)?.group_code;
     return code ? [{ kind: "retag", puzzleId, groupId, groupCode: code, mode: "remove" }] : [];
   });
+}
+
+/** Is `row` already on meta `groupId`? A tap there removes it (shown red, asked first). */
+export const isOnMeta = (row: MatchRow, groupId: number): boolean => row.metaIds.includes(groupId);
+
+/** The ops that take `row` off meta `groupId` (user, 2026-12-09): an answer is unplaced from
+ *  it (unplace_answer), an unsolved puzzle loses its feeds tag there (untag_from, feeds). */
+export function removeOps(row: MatchRow, groupId: number, groupCode: string): PendingOp[] {
+  if (!isOnMeta(row, groupId)) return [];
+  return row.answerId !== null
+    ? [{ kind: "place", puzzleId: row.puzzleId, answerId: row.answerId, groupId, groupCode, mode: "remove" }]
+    : [{ kind: "retag", puzzleId: row.puzzleId, groupId, groupCode, mode: "remove" }];
 }
 
 /** The ops that undo a tap. `row` is the row as it was BEFORE the tap; `before` is the data

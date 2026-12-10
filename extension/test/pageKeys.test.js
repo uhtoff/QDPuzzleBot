@@ -1,6 +1,8 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { urlTokens, idTokens, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH, huntOfSheet, hiddenByHunt } from "../src/lib/pageKeys.js";
+import { urlTokens, idTokens, lastSegment, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH, huntOfSheet, hiddenByHunt } from "../src/lib/pageKeys.js";
+
+import { closeVerdict, keylessTable } from "../src/lib/closeSolved.js";
 
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
 
@@ -123,6 +125,97 @@ describe("matchPage", () => {
       { uid: "b", name: "B", team: null, sites: ["s.ex"], puzzles: [{ id: 2, keys: ["k2"] }], groups: [] },
     ] };
     expect(matchPage(t, "https://s.ex/k1/k2")).toMatchObject({ kind: "ambiguous", huntUid: null });
+  });
+});
+
+describe("matchPage: last path segment (GPH /solve/<slug>)", () => {
+  // Guessed links: no keys, so before this only the exact /puzzles/<slug> page matched.
+  const gph = (puzzles, extra = []) => ({ hunts: [
+    { uid: "g", name: "GPH", team: null, sites: ["gph.ex"], groups: [], puzzles }, ...extra] });
+  const P = (id, url) => ({ id, name: `P${id}`, url, keys: [] });
+
+  it("lastSegment decodes and lowercases the last non-empty segment", () => {
+    expect(lastSegment("https://gph.ex/solve/Big%20Fish/")).toBe("big fish");
+    expect(lastSegment("https://gph.ex/")).toBe("");
+  });
+  it("the solve page shows its puzzle, and resolves like a key match", () => {
+    const t = gph([P(1, "https://gph.ex/puzzles/big-fish"), P(2, "https://gph.ex/puzzles/small-fry")]);
+    const m = matchPage(t, "https://gph.ex/solve/big-fish");
+    expect(m).toMatchObject({ kind: "segment", huntUid: "g", key: null });
+    expect(m.puzzle.id).toBe(1);
+    expect(resolvePage({ match: m })).toMatchObject({ source: "key", target: { puzzleId: 1 } });
+  });
+  it("the stored link itself is still an exact match", () => {
+    const t = gph([P(1, "https://gph.ex/puzzles/big-fish"), P(2, "https://gph.ex/puzzles/small-fry")]);
+    expect(matchPage(t, "https://gph.ex/puzzles/big-fish").kind).toBe("exact");
+  });
+  it("a key match beats a segment match", () => {
+    const t = gph([{ ...P(1, "https://gph.ex/puzzles/big-fish"), keys: [] }, { ...P(2, "https://gph.ex/x/y"), keys: ["zebra"] }]);
+    expect(matchPage(t, "https://gph.ex/zebra/big-fish")).toMatchObject({ kind: "puzzle", key: "zebra" });
+  });
+  it("a segment several of the hunt's links share names no puzzle", () => {
+    const t = gph([P(1, "https://gph.ex/round1/cover"), P(2, "https://gph.ex/round2/cover")]);
+    expect(matchPage(t, "https://gph.ex/solve/cover").kind).toBe("none");
+  });
+  it("a query-string page is identified by its query, not its path", () => {
+    // index.php?id=… serves every puzzle: one remaining such link must not claim them all.
+    const t = gph([P(2, "https://gph.ex/index.php?id=QWERT")]);
+    expect(matchPage(t, "https://gph.ex/index.php?id=RMPLV").kind).toBe("none");
+    expect(matchPage(gph([P(1, "https://gph.ex/puzzles/big-fish")]), "https://gph.ex/solve/big-fish?x=1").kind).toBe("none");
+  });
+  it("a bare number or a generic name is never a slug", () => {
+    expect(matchPage(gph([P(1, "https://gph.ex/puzzles/3")]), "https://gph.ex/rounds/3").kind).toBe("none");
+    expect(matchPage(gph([P(1, "https://gph.ex/a/index.html")]), "https://gph.ex/b/index.html").kind).toBe("none");
+  });
+  it("a stored link on another site does not count", () => {
+    const t = gph([P(1, "https://docs.google.com/d/big-fish")]);
+    expect(matchPage(t, "https://gph.ex/solve/big-fish").kind).toBe("none");
+  });
+  it("two hunts on one site follow the current hunt", () => {
+    const other = { uid: "o", name: "Other", team: null, sites: ["gph.ex"], groups: [],
+      puzzles: [P(9, "https://gph.ex/puzzles/big-fish")] };
+    const t = gph([P(1, "https://gph.ex/puzzles/big-fish")], [other]);
+    expect(matchPage(t, "https://gph.ex/solve/big-fish")).toMatchObject({ kind: "ambiguous", huntUid: null });
+    expect(matchPage(t, "https://gph.ex/solve/big-fish", { hunt: "o" }).puzzle.id).toBe(9);
+  });
+  it("Close solved takes a segment match as its puzzle's own page", () => {
+    const t = gph([P(1, "https://gph.ex/puzzles/big-fish")]);
+    const judged = judgeTab({ url: "https://gph.ex/solve/big-fish" },
+      { table: t, origins: ["https://*.gph.ex/*"], override: null });
+    expect(judged).toEqual({ puzzleId: 1, override: false, key: null, idKey: "big-fish" });
+    // A solved puzzle's tab, left on its solve page: Close solved closes it.
+    const judge = (tab) => judgeTab(tab, { table: t, origins: ["https://*.gph.ex/*"], override: null });
+    const stored = "https://gph.ex/puzzles/big-fish";
+    const tab = { url: "https://gph.ex/solve/big-fish", status: "complete" };
+    expect(closeVerdict({ kind: "keyed", puzzleId: 1, storedUrl: stored }, tab, () => false, judge).close).toBe(true);
+    expect(closeVerdict({ kind: "page", puzzleId: 1, openedUrl: stored, storedUrl: stored }, tab, () => false, judge).close).toBe(true);
+    // Another puzzle's solve page is not this one's.
+    const t2 = gph([P(1, stored), P(2, "https://gph.ex/puzzles/small-fry")]);
+    const judge2 = (x) => judgeTab(x, { table: t2, origins: ["https://*.gph.ex/*"], override: null });
+    expect(closeVerdict({ kind: "keyed", puzzleId: 1, storedUrl: stored },
+      { url: "https://gph.ex/solve/small-fry", status: "complete" }, () => false, judge2).close).toBe(false);
+  });  it("after a failed refetch, a remembered tab closes only on its opened URL, not a stale slug", () => {
+    // Review 2026-12-08: the stale table kept stored links, so a tab moved on to /solve/foo closed as
+    // puzzle 1's own page although puzzle 1's link had since been corrected.
+    const t = keylessTable(gph([P(1, "https://gph.ex/puzzles/foo"), P(2, "https://gph.ex/puzzles/zzz")]));
+    const judge = (tab) => judgeTab(tab, { table: t, origins: ["https://*.gph.ex/*"], override: null });
+    const item = { kind: "page", puzzleId: 1, openedUrl: "https://gph.ex/puzzles/bar", storedUrl: "" };
+    expect(closeVerdict(item, { url: "https://gph.ex/solve/foo", status: "complete" }, () => false, judge).close).toBe(false);
+    expect(closeVerdict(item, { url: "https://gph.ex/puzzles/bar", status: "complete" }, () => false, judge).close).toBe(true);
+  });
+  it("Close solved closes the solve page when the slug's words are also its puzzle's keys", () => {
+    // Review 2026-12-08: hand-set links give "Big Fish" the key "fish", so /solve/big-fish matched by
+    // key, which beat the segment match, and "fish" (a name word) was no id key: the tab stayed open.
+    const stored = "https://gph.ex/puzzles/big-fish";
+    const t = gph([{ id: 1, name: "Big Fish", url: stored, keys: ["fish"] },
+      { id: 2, name: "Small Fry", url: "https://gph.ex/puzzles/small-fry", keys: ["small"] }]);
+    const judge = (tab) => judgeTab(tab, { table: t, origins: ["https://*.gph.ex/*"], override: null });
+    expect(judge({ url: "https://gph.ex/solve/big-fish" })).toEqual(
+      { puzzleId: 1, override: false, key: "fish", idKey: "big-fish" });
+    const tab = { url: "https://gph.ex/solve/big-fish", status: "complete" };
+    expect(closeVerdict({ kind: "keyed", puzzleId: 1, storedUrl: stored }, tab, () => false, judge).close).toBe(true);
+    // A key match whose page slug is not the puzzle's own gets no id key from it.
+    expect(judge({ url: "https://gph.ex/solve/fish-tank" }).idKey).toBe(null);
   });
 });
 

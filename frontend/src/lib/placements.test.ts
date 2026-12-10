@@ -44,6 +44,17 @@ describe("chipsFor", () => {
     expect(chipsFor(p, grp(5)).map((a) => a.id)).toEqual([1, 3]);
     expect(chipsFor(p, grp(6)).map((a) => a.id)).toEqual([2, 3]);
   });
+  it("a meta's card in its own group shows every answer, placed or not (user, 2026-12-09)", () => {
+    // Tests, the meta of group 5: answer 1 unplaced, 2 on group 6, 3 feeds nothing.
+    const meta = { answers: [ans(1), ans(2, [6]), ans(3, [], true)], expected_answers: 3,
+                   rounds: [{ id: 5, is_target_of: true }, { id: 6, is_target_of: false }] };
+    expect(chipsFor(meta, grp(5)).map((a) => a.id)).toEqual([1, 2, 3]);
+    // Elsewhere it follows the feeder rule: only what is placed there.
+    expect(chipsFor(meta, grp(6)).map((a) => a.id)).toEqual([2]);
+    // A partial meta with one answer in, nowhere yet.
+    const partial = { answers: [ans(1)], expected_answers: 2, rounds: [{ id: 5, is_target_of: true }] };
+    expect(chipsFor(partial, grp(5)).map((a) => a.id)).toEqual([1]);
+  });
   it("real group column: zero chips when the answers are placed elsewhere", () => {
     expect(chipsFor({ answers: [ans(1, [6]), ans(2)] }, grp(5))).toEqual([]);
   });

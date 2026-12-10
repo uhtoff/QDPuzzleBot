@@ -140,6 +140,10 @@ GENERIC_URL_WORDS = frozenset({
     "html", "index", "showpuzzle", "puzzle", "puzzles", "solution", "solutions",
     "hunt", "page", "view", "show", "print",
 })
+# Site paths shared by every puzzle's pages: never a key, even for a puzzle whose name holds the word.
+# GPH answers at /solve/<slug>, so a puzzle keyed "solve" (its link /puzzles/solve-for-x) matched every
+# solve page of the hunt (review 2026-12-08). The extension's GENERIC_SEGMENTS lists it too.
+SITE_PATH_WORDS = frozenset({"solve"})
 
 
 def url_tokens(url: str, *, with_query: bool = True) -> list[str]:
@@ -188,7 +192,7 @@ def derive_keys(hunt_url: str, sites: frozenset[str], puzzles: list[KeySource],
     usable = {p.id: all_toks[p.id] for p in hand_set}
 
     def ok(t: str, own_words: Collection[str] = ()) -> bool:
-        if t in GENERIC_URL_WORDS and t not in own_words:
+        if t in SITE_PATH_WORDS or (t in GENERIC_URL_WORDS and t not in own_words):
             return False
         return len(t) >= MIN_KEY_LEN and t not in hunt_path
 

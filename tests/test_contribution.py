@@ -212,11 +212,96 @@ def test_feeds_only_answers_placed_here_get_rows():
     assert contribution_rows(5, [p], []) == [["feeds:2:a10", "Alpha (1 of 2)", "Feeder", "HERE"]]
 
 
-def test_feeds_no_row_when_answers_elsewhere():
-    # Changed from "blank placeholder": the user reversed plan Decision 5
-    # (2026-11-29) - a puzzle whose answers all sit elsewhere must not linger here.
+def test_feeds_no_row_when_solved_with_answers_elsewhere():
+    # A solved puzzle has nothing to come here (user, 2026-12-06; 2026-11-29 had
+    # dropped the row for every puzzle).
     p = _pa(2, [_a(10, "X", 0, [9]), _a(11, "Y", 1, [])], solution="X/Y")
+    p.solved = True
     assert contribution_rows(5, [p], []) == []
+
+
+def test_feeds_pending_row_when_unsolved_with_no_answer_here():
+    # Tagged here with answers still to come: a blank pending row, like any
+    # unsolved feeder (user, 2026-12-06, reversing 2026-11-29's "no row"), named
+    # "? of n" for a multi-answer puzzle (user, 2026-12-09).
+    p = _pa(2, [_a(10, "X", 0, [9])], solution="X")
+    p.expected_answers = 3
+    assert contribution_rows(5, [p], []) == [["feeds:2", "Alpha (? of 3)", "Feeder", ""]]
+
+
+# --- the pending row's "? of n" (user, 2026-12-09) ---------------------------
+
+def test_pending_row_unconfirmed_count_is_one_more_than_the_answers_so_far():
+    # Case 1: two answers on another meta, count never set: the one to come is the third.
+    p = _pa(2, [_a(10, "ONE", 0, [9]), _a(11, "TWO", 1, [9])], solution="ONE/TWO")
+    p.expected_answers, p.expected_answers_confirmed = 2, False
+    assert contribution_rows(5, [p], []) == [["feeds:2", "Alpha (? of 3?)", "Feeder", ""]]
+
+
+def test_answer_rows_of_an_unsolved_unconfirmed_puzzle_agree_with_its_pending_row():
+    # The Tailor: FIRST and SECOND on Puzzles (9), tagged to Test (5), no count set. Both
+    # sheets tell the same story: "1 of 3?", "2 of 3?" there and "? of 3?" here.
+    p = _pa(2, [_a(10, "FIRST", 0, [9]), _a(11, "SECOND", 1, [9])], solution="FIRST/SECOND")
+    p.expected_answers, p.expected_answers_confirmed = 2, False
+    p.tag_edges = {5: {"feeds"}, 9: {"feeds"}}
+    assert [r[1] for r in contribution_rows(9, [p], [])] == ["Alpha (1 of 3?)", "Alpha (2 of 3?)"]
+    assert [r[1] for r in contribution_rows(5, [p], [])] == ["Alpha (? of 3?)"]
+
+
+def test_answer_rows_once_solved_count_only_the_answers_it_has():
+    p = _pa(2, [_a(10, "FIRST", 0, [9]), _a(11, "SECOND", 1, [9])], solution="FIRST/SECOND",
+            edges={9: {"feeds"}})
+    p.expected_answers, p.expected_answers_confirmed = 2, False
+    p.solved = True
+    assert [r[1] for r in contribution_rows(9, [p], [])] == ["Alpha (1 of 2)", "Alpha (2 of 2)"]
+
+
+def test_pending_row_unconfirmed_count_above_the_answers_wins():
+    p = _pa(2, [_a(10, "ONE", 0, [9])], solution="ONE")
+    p.expected_answers, p.expected_answers_confirmed = 4, False
+    assert contribution_rows(5, [p], []) == [["feeds:2", "Alpha (? of 4?)", "Feeder", ""]]
+
+
+def test_pending_row_with_no_answers_yet_uses_the_confirmed_count():
+    # Case 2: unsolved, no answers anywhere, expects 3.
+    p = _pa(2, [])
+    p.expected_answers = 3
+    assert contribution_rows(5, [p], []) == [["feeds:2", "Alpha (? of 3)", "Feeder", ""]]
+
+
+def test_pending_row_with_no_answers_yet_and_an_unconfirmed_count():
+    p = _pa(2, [])
+    p.expected_answers, p.expected_answers_confirmed = 3, False
+    assert contribution_rows(5, [p], []) == [["feeds:2", "Alpha (? of 3?)", "Feeder", ""]]
+
+
+def test_pending_row_of_a_single_answer_puzzle_is_the_plain_name():
+    # Case 3: an ordinary unsolved feeder, confirmed or not.
+    for confirmed in (True, False):
+        p = _pa(2, [])
+        p.expected_answers_confirmed = confirmed
+        assert contribution_rows(5, [p], []) == [["feeds:2", "Alpha", "Feeder", ""]]
+
+
+def test_pending_row_suffix_rides_inside_the_link():
+    p = _pa(2, [])
+    p.expected_answers = 3
+    rows = contribution_rows(5, [p], [], link_for=lambda q: "u")
+    assert rows[0][1] == Link("Alpha (? of 3)", "u")
+
+
+def test_solved_puzzle_with_no_answers_keeps_its_plain_placeholder():
+    p = _pa(2, [], solution="DONE")
+    p.solved = True
+    p.expected_answers = 3
+    assert contribution_rows(5, [p], []) == [["feeds:2", "Alpha", "Feeder", "DONE"]]
+
+
+def test_feeds_pending_row_rekeys_in_place_when_an_answer_lands():
+    plan = plan_rows([(5, ["feeds:2", "Alpha", "Feeder", ""])],
+                     [["feeds:2:a11", "Alpha (2 of 3)", "Feeder", "TWO"]], header_row=4)
+    assert plan.updates == [(5, ["feeds:2:a11", "Alpha (2 of 3)", "Feeder", "TWO"])]
+    assert plan.deletes == [] and plan.appends == []
 
 
 def test_k_of_n_only_second_placed_here():

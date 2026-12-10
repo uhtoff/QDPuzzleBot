@@ -841,6 +841,22 @@ class MySQLAdditionalSheetsDb(_MySQLBaseDb):
         )
         return {r["id"]: r["puzzle_name"] for r in rows}
 
+    def ignore_file_tab(self, spreadsheet_id, page_id):
+        """Remember a solver tab someone removed from the list, so the files-mode
+        tab poller does not register it again (migration 074)."""
+        self._exec(
+            "INSERT IGNORE INTO ignored_file_tabs (google_sheet_id, google_page_id) VALUES (%s, %s)",
+            (str(spreadsheet_id), str(page_id)),
+        )
+
+    def ignored_file_tabs(self, spreadsheet_id):
+        """The page ids of *spreadsheet_id*'s solver tabs removed from the list."""
+        rows = self._fetch_all(
+            "SELECT google_page_id FROM ignored_file_tabs WHERE google_sheet_id = %s",
+            (str(spreadsheet_id),),
+        )
+        return {str(r["google_page_id"]) for r in rows}
+
 
 class MySQLRollupJsonDb(_MySQLBaseDb):
     TABLE_NAME = 'rollups'
@@ -890,6 +906,21 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         self._hydrate_is_minimeta(puzzles)
         self._hydrate_answers(puzzles)
         return puzzles
+
+    def claim_ipn_alert(self, channel_id) -> bool:
+        """True once, ever, for a puzzle's channel (a mini's thread included): records
+        that 26 has had its alert there (migration 075). False for a channel no puzzle
+        owns, or one already alerted. One statement, so two 26s at once fire once
+        (INSERT IGNORE: rowcount is 1 for a new row, 0 when it was already there)."""
+        cursor = self.mydb.cursor()
+        try:
+            cursor.execute(
+                "INSERT IGNORE INTO ipn_alerts (channel_id) "
+                "SELECT channel_id FROM puzzles WHERE channel_id = %s LIMIT 1",
+                (int(channel_id),))
+            return cursor.rowcount == 1
+        finally:
+            cursor.close()
 
     def get(self, guild_id, puzzle_id, round_id, hunt_id) -> PuzzleData:
         """Retrieve single puzzle from database"""
@@ -997,6 +1028,19 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             (tag_group_id,),
         )
         return PuzzleData.sort_by_puzzle_start(self.construct_puzzles(rows))
+
+    def get_file_owner(self, google_sheet_id: str):
+        """The puzzle whose own spreadsheet (files mode) this is, or None. A
+        minimeta's file also holds its minis' tabs, so the minis are skipped."""
+        if not google_sheet_id:
+            return None
+        rows = self._fetch_all(
+            "SELECT * FROM puzzles WHERE google_sheet_id = %s AND parent_puzzle_id IS NULL "
+            "ORDER BY id ASC LIMIT 1",
+            (google_sheet_id,),
+        )
+        puzzles = self.construct_puzzles(rows)
+        return puzzles[0] if puzzles else None
 
     def get_children(self, parent_puzzle_id: int):
         """Return all mini-puzzles whose parent_puzzle_id matches."""

@@ -224,6 +224,21 @@ describe("refetchFresh / watchFreshData (against a real QueryClient)", () => {
     expect(await refetchFresh(qc, KEY)).toBe(false);
   });
 
+  it("true when two board pushes in a row take over the reload before data lands", async () => {
+    // Each server "board" event invalidates the query, cancelling the running fetch. A reload
+    // taken over once waits for the newer fetch; taken over twice, it used to settle early with
+    // nothing fresh, and the panel warned "Couldn't reload the board" (user, 2026-12-09).
+    let n = 0;
+    const { qc } = client();
+    await qc.fetchQuery({ queryKey: KEY, queryFn: () => slow(++n) });
+    qc.getQueryCache().find({ queryKey: KEY })!.setOptions({ queryKey: KEY, queryFn: () => slow(++n) });
+    const fresh = refetchFresh(qc, KEY);
+    void qc.refetchQueries({ queryKey: KEY });   // first push
+    await flush();                                // ...the reload now waits on that fetch
+    void qc.refetchQueries({ queryKey: KEY });   // second push, a moment later
+    expect(await fresh).toBe(true);
+  });
+
   it("watchFreshData fires on a fetched success for that key only, not on setQueryData", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const seen = vi.fn();

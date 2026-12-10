@@ -7,8 +7,10 @@ def ans(placements=(), feeds_nothing=False, id=0):
     return AnswerData(id=id, answer="X", placements=list(placements), feeds_nothing=feeds_nothing)
 
 
-def pz(answers=None, edges=None, **kw):
+def pz(answers=None, edges=None, expected_answers=None, **kw):
     p = make_puzzle(**kw)
+    if expected_answers is not None:
+        p.expected_answers = expected_answers
     edges = edges or {}
     p.tag_edges = {g: set(e) for g, e in edges.items()}
     p.tags = list(edges)
@@ -141,3 +143,51 @@ def test_is_unassigned_puzzle():
     assert pl.is_unassigned_puzzle(done, []) is False
     assert pl.is_unassigned_puzzle(pz([ans()], is_target=True), []) is False
     assert pl.is_unassigned_puzzle(pz([ans()], parent_puzzle_id=5), []) is False
+
+
+# --- place_on_join: which answers join a group the puzzle is tagged into ---------
+
+def test_join_single_answer_feeds_both_metas():
+    a = ans([1], id=1)
+    p = pz([a], expected_answers=1)
+    assert pl.place_on_join(p, 2, ()) is True
+    assert a.placements == [1, 2]
+
+
+def test_join_multi_answer_brings_only_unplaced_answers():
+    on_m1, on_m2, loose = ans([1], id=1), ans([2], id=2), ans(id=3)
+    p = pz([on_m1, on_m2, loose], expected_answers=3)
+    pl.place_on_join(p, 9, [1, 2, 9])
+    assert (on_m1.placements, on_m2.placements, loose.placements) == ([1], [2], [9])
+
+
+def test_join_multi_answer_ignores_stale_placements():
+    # A placement on a group the puzzle no longer feeds is not "on another meta".
+    a, b = ans([5], id=1), ans(id=2)
+    pl.place_on_join(pz([a, b]), 9, [9])
+    assert a.placements == [5, 9] and b.placements == [9]
+
+
+def test_join_multi_answer_keeps_feeds_nothing_answers_out():
+    out, loose = ans(feeds_nothing=True, id=1), ans(id=2)
+    p = pz([out, loose])
+    pl.place_on_join(p, 9, [9])
+    assert out.placements == [] and out.feeds_nothing
+    assert loose.placements == [9]
+
+
+def test_join_multi_answer_clears_a_puzzle_level_feeds_nothing():
+    a, b = ans(feeds_nothing=True, id=1), ans(feeds_nothing=True, id=2)
+    p = pz([a, b])
+    p.feeds_nothing = True
+    pl.place_on_join(p, 9, [9])
+    assert not p.feeds_nothing
+    assert a.placements == [9] and b.placements == [9]
+
+
+def test_join_counts_expected_answers_as_multi():
+    # One answer in so far, three expected: already a multi-answer puzzle.
+    a = ans([1], id=1)
+    p = pz([a], expected_answers=3)
+    assert pl.place_on_join(p, 2, [1, 2]) is False
+    assert a.placements == [1]

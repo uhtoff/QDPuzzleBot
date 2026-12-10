@@ -86,6 +86,14 @@ verbs **feeds / informs** for the edges so the noun doesn't collide.
   `can-we-plan-m7-sparkling-newell.md`). They are *background only* — the in-repo
   `docs/PLANS.md` and `.ai/active/` files win when they conflict.
 
+## Verification for Codex
+
+Codex must not run tests or `basedpyright` unless the user explicitly asks for
+that check in the current task. The user runs these checks with other tools.
+This overrides test and `basedpyright` requirements in the sections below and
+in other agent guidance for this repository. Use code inspection and existing
+results to verify work, and report the coverage those results provide.
+
 ## Running tests
 
 ```bash

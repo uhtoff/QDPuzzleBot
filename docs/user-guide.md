@@ -195,7 +195,7 @@ Each row shows the puzzle's status, answer and recent activity, and a set of ico
 
 | Icon | What it does |
 |---|---|
-| **Spreadsheet** | Opens the puzzle's sheet. A small number counts its extra sheets. |
+| **Spreadsheet** | Opens the puzzle's sheet. Once it has extra sheets, a small number shows how many sheets it has in all. |
 | **Chat** | Opens the puzzle's chat in a window on the dashboard. |
 | **Puzzle page** | Opens the puzzle on the hunt site. |
 | **Work on this puzzle** | With Puzzle Chat: goes to the puzzle's sheet (opening it if needed) with its chat beside it. |
@@ -376,6 +376,10 @@ Need a scratch sheet, a grid copy, a second workspace? In the puzzle's drawer, u
 a link. Extra sheets can be added while the puzzle is unsolved. Removing one deletes it
 from Google Sheets, so that is left to organisers.
 
+A tab you add yourself inside a puzzle's spreadsheet shows up in the list too, within about
+five minutes, marked *manually added*. Those have no remove button: rename or delete the tab
+in Google Sheets and the list follows.
+
 Sheets that belong to no puzzle (something found in the hunt's alt text before you know
 which puzzle it is for) go under **Hunt working sheets** in the hunt info panel at the top
 of the board.
@@ -466,7 +470,12 @@ meta or marked as feeding nothing, the bot drops its tag to any meta that holds 
 its answers, so the puzzle stops showing under that meta. If its channel was in that meta's
 category, it moves to the first meta it still feeds (or the hunt's general area), unless
 another meta it feeds shares that category. While a puzzle is unfinished, or one of its
-answers isn't placed yet, its tags stay, since an answer may still go there.
+answers isn't placed yet, its tags stay, since an answer may still go there. Moving an
+answer to another meta, or removing it from one, is different: the puzzle leaves a meta
+that now holds none of its answers straight away, finished or not. A meta never leaves its
+own group: if it was feeding itself, it stops once none of its answers is there, and is just
+that group's meta again. To stop a meta feeding itself before it has an answer, use **Stop
+feeding itself** in its card's ⋮ menu in Arrange.
 
 ---
 
@@ -534,6 +543,13 @@ A page on the hunt site is known to be a puzzle's when you opened it from the da
 [linked it yourself](#link-a-page-to-its-puzzle), or when you have
 [allowed the hunt's site](#chat-on-the-puzzles-own-pages), which covers every page however
 you got there.
+
+The panel's header has the same three icons wherever you are: **Spreadsheet**, **Discord**
+and **Puzzle page** (the puzzle piece). Each switches to a tab already showing it and only
+opens a new tab when there is none (Ctrl+click or middle-click always opens a new one).
+The first time you click **Discord**, the browser asks to let Puzzle Chat see your
+discord.com tabs; allow it to have a Discord tab reused (moved to the puzzle's channel), or
+decline and each click opens a new tab.
 
 **Firefox:** only you can open the sidebar, with the toolbar button (or the shortcut or
 right-click item below); Firefox never lets an extension open it for you. It opens on the
@@ -610,9 +626,10 @@ These appear on the dashboard only while the extension is installed.
   that puzzle's chat there. Ctrl/⌘/Shift-click or middle-click opens it as an ordinary
   link instead.
 
-**Open group as a tab group** and **Close solved tabs** need a hunt with one spreadsheet
-per puzzle (the usual kind). On a hunt that keeps every puzzle as a tab of one
-spreadsheet they are absent, and the chat panel follows the sheet tab you are on.
+**Open group as a tab group** needs a hunt with one spreadsheet per puzzle (the usual
+kind). On a hunt that keeps every puzzle as a tab of one spreadsheet it is absent, and the
+chat panel follows the sheet tab you are on. **Close solved tabs** still works there, but
+closes only solved puzzles' pages, never the shared spreadsheet.
 
 **Chrome:** Chrome hides saved, closed tab groups from extensions, so reopen a closed
 group's tabs from Chrome's saved-groups bar rather than the dashboard, or you'll get a
@@ -729,7 +746,7 @@ that is a tab of a shared spreadsheet is never taken over this way.
 
 **Close solved tabs** closes, for the hunt whose board you pressed it on:
 
-- the sheets of solved puzzles;
+- the sheets of solved puzzles, in a hunt with one spreadsheet per puzzle;
 - the hunt pages of solved puzzles that you opened from the dashboard (with **Open puzzle
   as a tab group** or the **Puzzle page** icon), even if you moved them to another window;
 - on a hunt site you have allowed, solved puzzles' pages that you opened by hand as well.
@@ -803,7 +820,9 @@ Each of a puzzle's answers is **placed** on the metas it feeds. A meta's roll-up
 one row for each answer placed on it. Most of the time you never think about it:
 
 - A puzzle that feeds **one** meta: every answer is placed there as it comes in.
-- Tagging a puzzle that already has answers places **all** its answers on that meta.
+- Tagging a puzzle that already has answers places them on that meta: all of them for a
+  puzzle with one answer; for a puzzle with several, the ones not already on another meta
+  and not marked as feeding nothing. **Move to** (or `!feeds_only`) brings every answer.
 - A puzzle that feeds **several** metas (or none): a new answer is left unassigned until
   someone places it. This goes for a puzzle with a single answer too.
 
@@ -815,7 +834,8 @@ one row for each answer placed on it. Most of the time you never think about it:
 **Feeds nothing** is for answers that no meta uses. The answer (or the whole puzzle) stops
 counting as unassigned but is not deleted. On a whole puzzle it also drops the puzzle's
 tags to metas, moves its channel to the hunt's general area, and covers answers that arrive
-later. A meta can't be marked this way.
+later. A meta can be marked this way too: it stays its own group's meta (it stops feeding
+itself, if it was) and its channel stays where it is.
 
 When an answer is placed on a meta by hand, the meta's channel gets a line saying so
 (`📌 #feeder's answer APPLE now feeds this meta.`).
@@ -838,10 +858,16 @@ answer yet) beside a table of metas showing how many answers each has
   there. Press **Done** or Escape to leave fill mode.
 - **More than one meta.** A row's **⋯** menu (or right-click, or a long press) has **Also
   feeds…** for an answer that two metas use.
+- **Taking it off a meta.** With a row selected, the metas it is already on show red. Tap a
+  red one and confirm to take it off that meta; tapping a green one moves it there instead.
+  In fill mode, rows already on the meta show red the same way. Once none of a puzzle's
+  answers is on a meta, the puzzle leaves it.
 - **Other targets.** Under the metas, **Feeds nothing** marks an answer as used by no
   meta, and **Back to unassigned** takes a placement away.
 - **Finding things.** The list starts on what is still **Unassigned**; the **All** and
-  **Feeds nothing** chips show the rest. **Find a puzzle or answer** searches the rows;
+  **Feeds nothing** chips show the rest. **Metas** lists the metas' own answers, to place
+  on a metameta or to make a meta feed itself; they appear under **All** too (and under
+  **Feeds nothing** once marked so), but never in **Unassigned**. **Find a puzzle or answer** searches the rows;
   click a column heading to sort, and a meta's **Assigned** count to see just its
   answers.
 - **Expected counts.** Type the number of answers a meta takes in its **Expect** cell (a
@@ -1135,6 +1161,13 @@ New hunts give every puzzle its own Google spreadsheet. What goes where:
   minimeta's roll-up table lives in that puzzle's own file.
 - Each puzzle is its own file in the folder, named after the puzzle. Minis are tabs in
   their minimeta's file, and extra sheets are tabs in their puzzle's file.
+- A tab you add to a puzzle's file by hand in Google Sheets becomes one of its extra
+  sheets within about five minutes, listed in the drawer and the pinned message (in a
+  minimeta's file, it belongs to the minimeta). Renaming or deleting an extra sheet's tab
+  in Google Sheets is followed the same way.
+- A tab added by hand stays yours: the bot never writes in it. It only turns the tab green
+  when the puzzle is solved (and back when unsolved). Removing it from the list leaves the
+  tab in the file, and the bot doesn't list it again.
 - Solving a puzzle moves its file into the **Solved** folder; unsolving moves it back. The
   file keeps its link either way.
 - If a file ends up in the wrong folder, is misnamed, or goes missing, an organiser's
@@ -1154,7 +1187,7 @@ The bot keeps a small header at the top of every puzzle sheet up to date:
 - **Compact header** (the default): cell A1 is the puzzle's name, linked to its page; A2
   its status, or its answer once solved; A3 a **Feeds:** line linking to the sheets of the
   metas it feeds. A meta's sheet has its header in column B, and extra sheets carry A1 and
-  A2 only.
+  A2 only (not tabs added by hand, which the bot never writes in).
 - **Full header:** the original labelled layout, with the **Feeds:** line under
   **Solution**.
 
@@ -1303,7 +1336,7 @@ just its name (or a unique part of it; the bot lists candidates if it's ambiguou
 | Take it out of a group | `!remove_from CODE` |
 | Place one answer on a meta, as well as wherever it already is | `!feeds CODE ANSWER` (tags the puzzle to the meta if it wasn't) |
 | Make one answer feed this meta only | `!feeds_only CODE ANSWER` (the channel doesn't move and no tags are removed) |
-| Take one answer off a meta | `!remove_from CODE ANSWER` (the puzzle stays tagged) |
+| Take one answer off a meta | `!remove_from CODE ANSWER` (the puzzle leaves the meta once none of its answers is there) |
 | Say an answer feeds no meta at all | `!feeds_nothing ANSWER` |
 | Say the whole puzzle feeds no meta | `!feeds_nothing` |
 | Undo either of those | `!feeds_something ANSWER` or `!feeds_something` |

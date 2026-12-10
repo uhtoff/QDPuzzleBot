@@ -39,9 +39,6 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
     });
   }, [minis]);
 
-  function dropPending(id: number) {
-    setPendingNames(({ [id]: _gone, ...rest }) => rest);
-  }
 
   // Enter or the tick saves; Escape or the cross abandons. A blank or unchanged
   // name just closes the box. A mini's thread never clashes with a channel, so
@@ -52,13 +49,13 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
     setRenaming(null);
     if (!name || name === (pendingNames[mini.id] ?? mini.name)) return;
     setPendingNames((prev) => ({ ...prev, [mini.id]: name }));
-    renamePuzzle.mutate(
-      { puzzleId: mini.id, name },
-      {
-        onSuccess: showSheetWarning,
-        onError: (err) => { dropPending(mini.id); notifyError(err); },
-      }
-    );
+    // mutateAsync, not mutate's per-call callbacks: those fire only for the latest
+    // call, so renaming a second mini before the first returned lost the first's
+    // failure (review 2026-12-08). Each promise settles for its own rename.
+    renamePuzzle.mutateAsync({ puzzleId: mini.id, name }).then(showSheetWarning, (err) => {
+      setPendingNames((prev) => withoutFailedName(prev, mini.id, name));
+      notifyError(err);
+    });
   }
 
   function setSolveInput(id: number, val: string) {
@@ -266,4 +263,12 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
       />
     </Box>
   );
+}
+
+/** The pending names once the save of *name* for mini *id* failed: that name is
+ *  dropped (the board's name shows again), unless a newer rename has replaced it. */
+export function withoutFailedName(pending: Record<number, string>, id: number, name: string) {
+  if (pending[id] !== name) return pending;
+  const { [id]: _gone, ...rest } = pending;
+  return rest;
 }
