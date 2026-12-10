@@ -73,10 +73,30 @@ class TestAddSheetCommand:
         cog.environment = {}
         cog.service.add_hunt_sheet = AsyncMock(
             return_value=SimpleNamespace(id=1, puzzle_name="alt text"))
-        ctx = make_ctx()
+        hunt.channel_id = 3030
+        ctx = make_ctx(channel_id=111)
+        ctx.author.display_name = "Russ"
         await Puzzles.add_sheet(cog, ctx, "alt", "text")
-        cog.service.add_hunt_sheet.assert_awaited_once_with(hunt, "alt text")
-        assert ":white_check_mark:" in ctx.send.await_args[0][0]
+        cog.service.add_hunt_sheet.assert_awaited_once_with(hunt, "alt text", added_by="Russ")
+        # Run outside the hunt channel, where the shared announcement went: a
+        # pointer, so the command is not silent here.
+        reply = ctx.send.await_args[0][0]
+        assert ":white_check_mark:" in reply and "<#3030>" in reply
+
+    async def test_hunt_channel_itself_gets_only_the_announcement(self):
+        """In the hunt channel the service's announcement is the reply; a second
+        "Added sheet" message would be the double post the user ruled out."""
+        from bot.cogs.puzzles import Puzzles
+        hunt = make_hunt(id=10)
+        hunt.channel_id = 3030
+        cog = make_cog(puzzle=None, hunt=hunt)
+        cog.environment = {}
+        cog.service.add_hunt_sheet = AsyncMock(
+            return_value=SimpleNamespace(id=1, puzzle_name="alt text"))
+        ctx = make_ctx(channel_id=3030)
+        await Puzzles.add_sheet(cog, ctx, "alt", "text")
+        cog.service.add_hunt_sheet.assert_awaited_once()
+        ctx.send.assert_not_awaited()
 
     async def test_puzzle_channel_is_unchanged(self):
         from bot.cogs.puzzles import Puzzles
@@ -87,9 +107,13 @@ class TestAddSheetCommand:
         cog.service.add_sheet = AsyncMock()
         cog.service.add_hunt_sheet = AsyncMock()
         cog.info = AsyncMock()
-        await Puzzles.add_sheet(cog, make_ctx(), "grid", "2")
-        cog.service.add_sheet.assert_awaited_once_with(hunt, puzzle, "grid 2")
+        ctx = make_ctx()
+        ctx.author.display_name = "Russ"
+        await Puzzles.add_sheet(cog, ctx, "grid", "2")
+        cog.service.add_sheet.assert_awaited_once_with(hunt, puzzle, "grid 2", added_by="Russ")
         cog.service.add_hunt_sheet.assert_not_awaited()
+        # The service announces it in this channel; no second "Added sheet" reply.
+        ctx.send.assert_not_awaited()
 
     async def test_no_hunt_at_all_refuses(self):
         """Outside any hunt category there is nothing to attach a sheet to."""

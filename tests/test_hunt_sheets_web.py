@@ -62,6 +62,8 @@ class TestAddHuntSheetRoute:
             "url": "https://docs.google.com/spreadsheets/d/SHEET1/edit#gid=P7"}
         web.cog.service.add_hunt_sheet.assert_awaited_once()
         assert web.cog.service.add_hunt_sheet.await_args.args[1] == "alt text"
+        # Who added it rides along for the shared announcement (session user "t").
+        assert web.cog.service.add_hunt_sheet.await_args.kwargs["added_by"] == "t"
 
     async def test_returns_the_uniquified_name_not_the_requested_one(self, web):
         """Two people adding 'scratch' get 'scratch' and 'scratch (2)'. A route
@@ -91,7 +93,7 @@ class TestAddHuntSheetRoute:
         from bot.core.locks import _HUNT_SHEET_LOCKS
         seen = []
 
-        async def observe(hunt, name):
+        async def observe(hunt, name, *, added_by=""):
             seen.append(_HUNT_SHEET_LOCKS[10].locked())
             return _sheet(4, "alt text", "P7")
 

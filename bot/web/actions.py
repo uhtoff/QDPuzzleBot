@@ -464,7 +464,8 @@ async def add_sheet(puzzle_id):
             return jsonify({"error": "puzzle_not_found"}), 404
 
         try:
-            sheet = await cog.service.add_sheet(hunt_obj, puzzle, name)
+            sheet = await cog.service.add_sheet(
+                hunt_obj, puzzle, name, added_by=_display_name(current_user() or {}))
             await _audit("add_sheet", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             await cog.web_refresh_info(guild, hunt_obj, puzzle)
         except RuntimeError as exc:
@@ -528,7 +529,8 @@ async def add_hunt_sheet(uid):
     # which holds this same lock.
     async with hunt_sheet_lock(ctx["hunt"]["id"]):
         try:
-            sheet = await cog.service.add_hunt_sheet(hunt_obj, name)
+            sheet = await cog.service.add_hunt_sheet(
+                hunt_obj, name, added_by=_display_name(current_user() or {}))
             await _audit("add_hunt_sheet", hunt_uid=ctx["hunt"]["uid"])
         except RuntimeError as exc:
             return jsonify({"error": _error_slug(exc)}), 400

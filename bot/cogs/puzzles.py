@@ -1887,16 +1887,25 @@ class Puzzles(commands.Cog):
                 return await ctx.send(
                     ":x: This channel isn't part of a hunt, so there's nothing to "
                     "add a sheet to.")
-            sheet = await self.service.add_hunt_sheet(hunt, name)
-            return await ctx.send(
-                f":white_check_mark: Added sheet {sheet.puzzle_name} to the hunt.")
+            sheet = await self.service.add_hunt_sheet(
+                hunt, name, added_by=ctx.author.display_name)
+            # The service announced it in the hunt channel; from anywhere else,
+            # point there so the command is not silent.
+            if hunt.channel_id and ctx.channel.id != hunt.channel_id:
+                return await ctx.send(
+                    f":white_check_mark: Added sheet {sheet.puzzle_name} — see <#{hunt.channel_id}>.")
+            if not hunt.channel_id:
+                return await ctx.send(
+                    f":white_check_mark: Added sheet {sheet.puzzle_name} to the hunt.")
+            return None
 
         if puzzle.solved:
             return await ctx.send(":x: You can't add additional sheets to solved puzzles!")
 
-        await self.service.add_sheet(hunt, puzzle, name)
+        # The service announces it in this channel, so no reply of our own.
+        await self.service.add_sheet(hunt, puzzle, name, added_by=ctx.author.display_name)
         await self.info(ctx, update=True)
-        return await ctx.send(f":white_check_mark: Added sheet {name} to puzzle.")
+        return None
 
     @commands.command(aliases=['delete_sheet'])
     @is_organiser()

@@ -48,7 +48,7 @@ from bot.core.discord_channels import (
     SOLVE_CATEGORY, SOLVE_DIVIDER,
 )
 from bot.core.reconcile import ReconcileReport, ReconcileAction  # noqa: F401
-from bot.core.sheet_location import Link, hunt_sheet_location, puzzle_location
+from bot.core.sheet_location import Link, additional_sheet_location, hunt_sheet_location, puzzle_location
 from bot.core.target_glyph import GLYPHS, PRIMARY_MARKER, marked_name
 from bot.core.target_extract import select_extract_puzzles
 from bot.core import matching
@@ -4664,10 +4664,11 @@ class PuzzleService:
         return mini
 
     @pushes_board()
-    async def add_sheet(self, hunt, puzzle, name):
+    async def add_sheet(self, hunt, puzzle, name, *, added_by=""):
         """Create an extra working sheet (name optional). Raises
         RuntimeError("solved_no_sheets") if the puzzle is solved. Returns the
-        AdditionalSheetData. Does NOT refresh the pinned info — the edge does."""
+        AdditionalSheetData. Announces it in the puzzle's channel (*added_by*
+        names who). Does NOT refresh the pinned info — the edge does."""
         if puzzle.solved:
             raise RuntimeError("solved_no_sheets")
         sheet = AdditionalSheetData(
@@ -4683,6 +4684,8 @@ class PuzzleService:
                 puzzle, name, sheet=sheet)
         puzzle.additional_sheets.append(sheet)
         SheetsJsonDb.commit(sheet)
+        await self._announce_sheet(puzzle.channel_id, sheet.puzzle_name,
+                                   additional_sheet_location(hunt, sheet).url, added_by)
         return sheet
 
     @pushes_board()
@@ -4735,7 +4738,7 @@ class PuzzleService:
         return hunt.solved_sheet_id
 
     @pushes_board()
-    async def add_hunt_sheet(self, hunt, name):
+    async def add_hunt_sheet(self, hunt, name, *, added_by=""):
         """Create a working sheet that belongs to the HUNT, not to a puzzle.
 
         Somewhere to pick at something found in a page's alt text, or loose on the
@@ -4764,8 +4767,29 @@ class PuzzleService:
                 hunt.google_sheet_id, unique)
         SheetsJsonDb.commit(sheet)
         await self._open_hunt_sheet_thread(hunt, sheet)
+        await self._announce_sheet(hunt.channel_id, sheet.puzzle_name,
+                                   hunt_sheet_location(hunt, sheet.google_page_id).url,
+                                   added_by, thread_id=sheet.thread_id)
         await self._refresh_hunt_pin(hunt)
         return sheet
+
+    async def _announce_sheet(self, channel_id, name, url, added_by, *, thread_id=None) -> None:
+        """Best-effort: tell *channel_id* a bot-made sheet exists, with its link
+        and who added it. Shared by the bang and web paths of both puzzle extras
+        and hunt sheets (solver tabs the poller registers are not announced)."""
+        channel = self.bot.get_channel(channel_id) if channel_id else None
+        if channel is None:
+            return
+        who = f"**{added_by}** added" if added_by else "Added"
+        text = f"📄 {who} sheet **{name}**"
+        if url:
+            text += f": {url}"
+        if thread_id:
+            text += f" · discuss in <#{thread_id}>"
+        try:
+            await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
+        except Exception:
+            logger.exception("Could not announce sheet %r in channel %s", name, channel_id)
 
     async def _open_hunt_sheet_thread(self, hunt, sheet) -> None:
         """Best-effort: a public thread off the hunt's general channel to discuss
