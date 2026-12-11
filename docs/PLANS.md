@@ -797,11 +797,23 @@ Examples:
   group with its answer placed: the matching table shows one row (Y's), X reads Assigned 4, and
   X's roll-up table shows four answers and two pending children. Y keeps its channel, Arrange
   card and matching row and can be moved; the children cannot.
-- **Expect.** A target puzzle's Expect follows its number of subpuzzles automatically as they
-  are added and removed (five subpuzzles, two solved: Assigned 2 +3, Expect 5, Need 0). Open:
-  how that combines with a hand-set Expect when `feeds` members share the group.
+- **Expect.** Counts answers, like Assigned and Need. For a target puzzle with subpuzzles it
+  defaults to the total of the expected answers of its subpuzzles plus those of any other
+  puzzle tagged `feeds` onto it, and follows as they are added. It can be set by hand above the
+  subpuzzle total ("we know it has two more feeders") but never below it: it always expects its
+  own subpuzzles. Five subpuzzles, one expecting two answers: floor 6; with Y tagged on,
+  default 7; set to 8, accepted; set to 5, refused.
 - **Badge.** Solved members over all members tagged onto the target puzzle, `subpuzzle` and
   `feeds` alike: 4/6 in example C, and 3/5 with children only, as today.
+
+Subpuzzle edges (user, 2026-12-11, "fine for starters"): a subpuzzle's answer cannot be marked
+feeds nothing; a subpuzzle cannot carry an informs tag; a parent cannot stop being a target
+puzzle while it has subpuzzles.
+
+Accepted as they are (user, 2026-12-11): the badge counts puzzles while Assigned / Need count
+answers; the panel's Unassigned number includes target puzzles while the board's Unassigned
+card group does not; each target puzzle that feeds nothing needs one "feeds nothing" to leave
+Unassigned.
 
 **5. A child gets the same drawer and solve dialog**
 
@@ -814,6 +826,10 @@ server sends each child in the full puzzle shape (today a cut-down `MiniPuzzle`,
 **Open for the design pass**
 
 - In example A the new group must exist with no Discord category and no board section of its own.
+- Example A makes an ordinary puzzle a target puzzle, which switches on everything else that
+  follows from `is_target`: own category, target tab layout, tab order, staying on the live
+  spreadsheet when solved (tabs mode only; a files hunt already moves every file), and the
+  refusal to delete. Each needs a decision.
 - Whether `parent_puzzle_id` is dropped or kept as a derived convenience (the tag is the truth).
 - The kind label when X has both `subpuzzle` and `feeds` members.
 - Migration for existing hunts (groups, tags and placements for every parent and child).
