@@ -22,7 +22,7 @@ from .auth import (
     user_can_manage,
 )
 from bot.core import channel_relay, drive_sharing, page_match, role_gate, role_panel, usage
-from bot.store import MultiTeamDb
+from bot.store import HuntJsonDb, MultiTeamDb
 from bot.core.sheet_location import drive_folder_link, puzzle_location, spreadsheet_link
 from bot.utils import config
 from bot.utils.urls import sep_or_default, url_is_guess
@@ -111,6 +111,8 @@ async def list_guilds():
             # The server's "voice channel for every puzzle" default, which the
             # New hunt form starts its checkbox from (as !hunt and setup use it).
             "voice_per_puzzle_default": bool(info.get("use_voice_channels")),
+            # The New hunt form's suggested team name: this server's last one.
+            "team_name_suggestion": HuntJsonDb.latest_team_name(guild_id),
             "admin_tier_pinned": (
                 role_gate.tier_is_pinned(guild, ADMIN_ROLES) if guild is not None
                 else True   # unresolvable guild: stay quiet rather than cry wolf
@@ -139,13 +141,15 @@ async def list_hunts():
 
 
 def _team_labeller(rows: list[dict], guilds_map: dict):
-    """A hunt's team label: the guild name, or the gating role's name where
-    two or more of *rows* share a guild."""
+    """A hunt's team label: its team name when set; otherwise the guild name, or
+    the gating role's name where two or more of *rows* share a guild."""
     guild_counts: dict = {}
     for h in rows:
         guild_counts[h["guild_id"]] = guild_counts.get(h["guild_id"], 0) + 1
 
     def _team(h) -> str | None:
+        if h.get("team_name"):
+            return h["team_name"]
         info = guilds_map.get(h["guild_id"], {})
         name = info.get("guild_name")
         if guild_counts.get(h["guild_id"], 0) < 2:
@@ -386,6 +390,7 @@ async def hunt_detail(uid):
         "hunt": {
             "uid": hunt["uid"],
             "name": hunt["name"],
+            "team_name": hunt.get("team_name"),
             "url": hunt["url"],
             "archived": bool(hunt["archived"]),
             "is_gated": bool(gating_role_id),
@@ -394,7 +399,8 @@ async def hunt_detail(uid):
             # Set when the hunt is one team of a multi-team hunt on a hub.
             "multi_team": ({"name": mt["name"], "completed": mt["completed_time"] is not None,
                             "archived": mt["archived_time"] is not None,
-                            "team": roster.name if roster is not None else None,
+                            "team": hunt.get("team_name") or (
+                                roster.name if roster is not None else None),
                             "place": place, "team_count": team_count}
                            if mt is not None else None),
             "role_name": gating_role_name,

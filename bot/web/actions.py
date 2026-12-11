@@ -35,6 +35,7 @@ from .auth import (
 )
 from bot.core import multi_team, role_gate, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
+from bot.core.team_name import TeamNameTooLong, clean_team_name
 from bot.core.sheet_location import (additional_sheet_location, hunt_sheet_location,
                                      spreadsheet_link)
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
@@ -1323,7 +1324,23 @@ async def require_admin(guild_snowflake):
 _CREATE_HUNT_REQUIRED = {"guild_id", "name", "url", "start_timestamp"}
 _CREATE_HUNT_OPTIONAL = {"end_timestamp", "username", "password", "role_name", "create_solved_sheet",
                          "confirm_existing_role", "sheet_mode", "voice_per_puzzle",
-                         "header_style"}
+                         "header_style", "team_name"}
+
+
+def _bad_team_name(value) -> bool:
+    """True unless *value* is null or a string clean_team_name accepts."""
+    if value is None:
+        return False
+    if not isinstance(value, str):
+        return True
+    try:
+        clean_team_name(value)
+    except TeamNameTooLong:
+        return True
+    return False
+
+
+_BAD_TEAM_NAME = {"error": "bad_value", "field": "team_name"}
 
 
 def _valid_timestamp(ts) -> bool:
@@ -1367,6 +1384,8 @@ async def create_hunt():
         return jsonify({"error": "bad_value", "field": "voice_per_puzzle"}), 400
     if "header_style" in body and body["header_style"] not in HEADER_STYLES:
         return jsonify({"error": "bad_header_style"}), 400
+    if _bad_team_name(body.get("team_name")):
+        return jsonify(_BAD_TEAM_NAME), 400
     start_timestamp = body["start_timestamp"]
     if not _valid_timestamp(start_timestamp):
         return jsonify({"error": "bad_start_timestamp"}), 400
@@ -1452,7 +1471,7 @@ async def create_hunt():
 # --- Hunt settings (admin only) --------------------------------------------
 
 _SETTINGS_KEYS = {"url", "start_timestamp", "end_timestamp", "username", "password", "url_sep", "puzzle_prefix",
-                  "voice_per_puzzle", "header_style"}
+                  "voice_per_puzzle", "header_style", "team_name"}
 
 
 @actions_bp.route("/hunts/<uid>/settings", methods=["PATCH"])
@@ -1473,6 +1492,8 @@ async def patch_hunt_settings(uid):
     if extra:
         return jsonify({"error": "bad_keys", "unknown": sorted(extra)}), 400
     request_keys = set(body.keys())
+    if _bad_team_name(body.get("team_name")):
+        return jsonify(_BAD_TEAM_NAME), 400
 
     from bot.store import HuntJsonDb
 
@@ -3017,7 +3038,7 @@ def _team_hunt_out(hub, hunt, snowflake, bot, *, count=False):
     out = {
         "uid": hunt.uid,
         "name": hunt.name,
-        "team": roster.name if roster else None,
+        "team": hunt.team_name or (roster.name if roster else None),
         "archived": bool(hunt.archived),
         "team_server": team_guild.name if team_guild is not None else None,
         "on_server_count": here,

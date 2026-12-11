@@ -123,3 +123,20 @@ class TestCreateHuntRejectsBadStartTimestamp:
         resp = await client.post("/api/hunts", json=_body(start_timestamp=1720000000))
         assert resp.status_code == 200
         cog.service.create_hunt.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_create_hunt_passes_team_name(web):
+    app, cog = web
+    resp = await app.test_client().post("/api/hunts", json=_body(team_name="QD"))
+    assert resp.status_code == 200
+    assert cog.service.create_hunt.await_args.kwargs["team_name"] == "QD"
+
+
+@pytest.mark.asyncio
+async def test_create_hunt_rejects_long_team_name(web):
+    app, cog = web
+    resp = await app.test_client().post("/api/hunts", json=_body(team_name="x" * 151))
+    assert resp.status_code == 400
+    assert await resp.get_json() == {"error": "bad_value", "field": "team_name"}
+    cog.service.create_hunt.assert_not_awaited()

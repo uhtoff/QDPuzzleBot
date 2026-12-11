@@ -13,10 +13,11 @@ ROSTER, TEAM_ROLE, MOD = 100, 60, 50
 SECRET = "SECRETCODE"
 
 
-def _hunt(id_, uid, name, archived=False, roster=ROSTER, role_id=TEAM_ROLE):
+def _hunt(id_, uid, name, archived=False, roster=ROSTER, role_id=TEAM_ROLE, team_name=None):
+    # Mirrors HuntData's fields, team_name (migration 077) included.
     return SimpleNamespace(id=id_, uid=uid, name=name, archived=archived,
                            roster_role_id=roster, role_id=role_id,
-                           mod_invite_code=SECRET)
+                           mod_invite_code=SECRET, team_name=team_name)
 
 
 def _member(i, name, roles=(), bot=False):
@@ -182,3 +183,10 @@ async def test_no_invite_codes_in_any_response(web):
         resp = await web.client.get(path)
         texts.append(json.dumps(await resp.get_json()))
     assert all(SECRET not in t for t in texts)
+
+
+async def test_team_name_wins_over_hub_role_name(web):
+    web.running.team_name = "Blue Herons"
+    resp = await web.client.get(URL)
+    hunts = (await resp.get_json())["hunts"]
+    assert hunts[0]["team"] == "Blue Herons"

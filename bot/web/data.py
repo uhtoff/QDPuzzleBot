@@ -386,6 +386,7 @@ def hunt_to_json(hunt, guilds_map):
         "archived": bool(hunt["archived"]),
         "guild_snowflake": guild.get("guild_snowflake"),
         "guild_name": guild.get("guild_name"),
+        "team_name": hunt.get("team_name"),
         "start_time": _iso(hunt.get("start_time")),
         "solve_time": _iso(hunt.get("solve_time")),
     }
