@@ -146,7 +146,7 @@ async def get_all_hunts():
     return await fetch_all(
         "SELECT id, uid, name, url, guild_id, role_id, archived, "
         "google_sheet_id, solved_sheet_id, start_time, solve_time, "
-        "url_sep, puzzle_prefix "
+        "url_sep, puzzle_prefix, team_name "
         "FROM hunts"
     )
 
@@ -203,7 +203,8 @@ async def get_hunt_by_uid(uid):
         "SELECT id, uid, name, url, guild_id, role_id, roster_role_id, archived, "
         "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, start_time, solve_time, "
         "start_timestamp, end_timestamp, username, password, url_sep, puzzle_prefix, "
-        "voice_channel_id, voice_per_puzzle, header_style, canvas_enabled, channel_id "
+        "voice_channel_id, voice_per_puzzle, header_style, canvas_enabled, channel_id, "
+        "team_name "
         "FROM hunts WHERE uid = %s",
         (uid,),
     )

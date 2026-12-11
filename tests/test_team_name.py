@@ -73,3 +73,27 @@ def test_latest_team_name_picks_newest_non_team_hunt():
             _delete("hunts", h)
         _delete("guilds", g)
         _delete("guilds", empty)
+
+
+def test_dashboard_hunt_queries_return_team_name():
+    """LOAD-BEARING (final review, Critical 1): the dashboard reads hunts through
+    bot.web.data's own column lists, not HuntData. A query that leaves team_name
+    out makes the hunt list, board header, Manage field and picker all blank."""
+    import asyncio
+
+    from bot.web import data
+    g = _insert_guild(920003)
+    cur = mydb.cursor()
+    cur.execute("INSERT INTO hunts (name, uid, guild_id, team_name) VALUES (%s, %s, %s, %s)",
+                ("TN", "tnq077", g, "QD"))
+    hunt_id = cur.lastrowid
+    cur.close()
+    mydb.commit()
+    try:
+        rows = asyncio.run(data.get_all_hunts())
+        assert next(r for r in rows if r["id"] == hunt_id)["team_name"] == "QD"
+        assert asyncio.run(data.get_hunt_by_uid("tnq077"))["team_name"] == "QD"
+    finally:
+        _delete("hunts", hunt_id)
+        _delete("guilds", g)
+        mydb.commit()
