@@ -763,9 +763,39 @@ Example: group G has target puzzle P; P is tagged (feeds) into group H; P is sol
 
 **Point 1: to check on test (not yet done, 2026-12-11)**
 
-Pushed to staging 2026-12-11 (644e96a6); nothing below has been tried. Setup: test site, a
-tabs hunt with a solved spreadsheet; group G with target puzzle P; P tagged feeds into group
-H; solve P as PLUM. Do 16–20 first: they rest on live Sheets behaviour the suite only mocks.
+Pushed to staging 2026-12-11 (644e96a6); nothing below has been tried. The setup was written
+from `docs/commands.md` and has not been run: if a step does not behave as written, note it.
+Do 16–20 first: they rest on live Sheets behaviour the suite only mocks.
+
+*Setup (test site, puzzbot.com; one sitting, about 15 minutes).* Group codes are on each
+group's pinned message.
+
+1. Bot channel: `!hunt Point One:https://example.com, tabs`. In the new hunt's channel:
+   `!use_solved_sheet`. Open the hunt's Meta Matching tab now for item 6.
+2. Hunt channel: `!metapuzzle Plum Meta` (group G, target puzzle P), `!metapuzzle Hub Meta`
+   (group H), `!metapuzzle Jar Meta` (group J), `!metapuzzle Lone Meta` (never tagged anywhere).
+3. Hunt channel: `!puzzle Feeder One`, `!puzzle Feeder Two`; in each one's channel
+   `!feeds <G code>`. In Feeder One's channel: `!solve ONE`. Leave Feeder Two unsolved.
+4. In Plum Meta's channel: `!feeds <H code>` then `!feeds <J code>`. H is now a group fed only
+   by a target puzzle (item 5).
+5. Must-stay-out groups for item 5: `!capstone Cap Stone`, `!puzzle Informer` and in its
+   channel `!informs <Cap Stone code>`; `!runaround Run Around`.
+6. Parent with children for item 20: `!puzzle Parent`; in its channel `!make_minimeta`,
+   `!add_mini Child One`, `!add_mini Child Two`.
+7. Before solving anything else, do items 3, 4, 5, 6, 8, 9, 10 and 12 (Lone Meta is the
+   unsolved target puzzle with no feeds tag; its placeholder row is the one for item 12).
+8. In Plum Meta's channel: `!solve PLUM`. Do items 16, 1, 2, 11. Then in the Matching panel
+   leave PLUM on Hub Meta only (remove it from Jar Meta if it was placed on both) and do
+   items 13 and 14.
+9. In Feeder Two's channel: `!solve TWO`; do item 17, then 18 from Feeder Two's tab. In Plum
+   Meta's channel: `!unsolve`; do item 19 (then `!solve ONEMORE` in a new `!puzzle Feeder
+   Three` tagged `!feeds <G code>` to see the roll-up update on the returned tab).
+10. In Lone Meta's channel: `!feeds_nothing`; do item 15.
+11. In Parent's channel: `!solve PARENT`, then `!solve_mini 1 KID`; do item 20.
+12. Item 7: open any hunt on test created before 2026-12-11, change one placement in its
+    Matching panel, and check its Meta Matching tab.
+
+*Checks.*
 
 - [ ] 1. (1a) PLUM placed on H counts in H's Assigned and Need, on the panel and the sheet tab.
 - [ ] 2. (1b) The Meta Matching sheet tab has a row for P's answer in the answers table.
