@@ -333,7 +333,9 @@ export default function HuntBoard() {
     if (isOwnAddress(searchParams.toString(), boardAddress.current)) return;
     const link = parseBoardLink(searchParams.toString());
     const archived = rawData.hunt.archived;
-    const r = link.puzzleId != null ? resolveDeepLink(link, allPuzzles, []) : null;
+    // Children included: ?puzzle=<child id> opens the child's drawer.
+    const r = link.puzzleId != null
+      ? resolveDeepLink(link, allPuzzles.flatMap((p) => [p, ...p.mini_puzzles]), []) : null;
     const imageOnly = r == null ? link.mediaId : r.puzzleId == null ? r.mediaId : null;
     // An image-only link is checked against the hunt's evidence: wait for it.
     // If the evidence query failed, open the image anyway rather than block.
@@ -421,7 +423,14 @@ export default function HuntBoard() {
   // A view that is no longer offered (Canvas just switched off, say) falls back to By group.
   const activeControlView: BoardView = views.some((v) => v.value === selectedView) ? selectedView : "board";
   const shown: BoardView = views.some((v) => v.value === renderedView) ? renderedView : "board";
-  const notesPuzzle = notesPuzzleId != null ? allPuzzles.find((p) => p.id === notesPuzzleId) ?? null : null;
+  // A child is not in allPuzzles (it has no board row): it is found under its parent.
+  const notesParent = notesPuzzleId != null
+    ? allPuzzles.find((p) => p.mini_puzzles.some((m) => m.id === notesPuzzleId)) ?? null : null;
+  const notesPuzzle: Puzzle | null = notesPuzzleId != null
+    ? allPuzzles.find((p) => p.id === notesPuzzleId)
+      ?? notesParent?.mini_puzzles.find((m) => m.id === notesPuzzleId)
+      ?? null
+    : null;
   const solvePuzzle = solvePuzzleId != null ? allPuzzles.find((p) => p.id === solvePuzzleId) ?? null : null;
   const pct = data.summary.total ? Math.round((data.summary.solved / data.summary.total) * 100) : 0;
 
@@ -615,7 +624,7 @@ export default function HuntBoard() {
         })()}
       </Box>
 
-      <PuzzleDrawer puzzle={notesPuzzle} detail={data} voice={voice} onClose={() => { setNotesPuzzleId(null); setDeepMediaId(null); }}
+      <PuzzleDrawer puzzle={notesPuzzle} parent={notesParent} onOpenPuzzle={setNotesPuzzleId} detail={data} voice={voice} onClose={() => { setNotesPuzzleId(null); setDeepMediaId(null); }}
         openMediaId={deepMediaId}
         onMediaOpened={() => setDeepMediaId(null)}
       />

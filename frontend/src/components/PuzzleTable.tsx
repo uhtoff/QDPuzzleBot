@@ -348,7 +348,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
               parentId={p.id}
               minis={p.mini_puzzles}
               uid={huntUid}
-              canManage={canManage}
+              onOpen={onOpenNotes}
             />
           </Table.Td>
         </Table.Tr>

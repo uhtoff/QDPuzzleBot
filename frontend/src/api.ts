@@ -614,6 +614,26 @@ export function useUpdatePuzzle(uid: string) {
   });
 }
 
+type SolvablePuzzle = { id: number; solved?: boolean; solution?: string | null; status?: string | null;
+  mini_puzzles?: SolvablePuzzle[] } & Record<string, unknown>;
+type SolvableGroup = { tag_group_id: number; puzzles: SolvablePuzzle[] } & Record<string, unknown>;
+
+/** The board with a solve of *puzzleId* shown at once, before the server answers:
+ *  the puzzle itself, or a child nested under a puzzle's `mini_puzzles`. */
+export function withSolveApplied<G extends SolvableGroup>(
+  board: G[], puzzleId: number, solution: string, mode?: SolveMode,
+): G[] {
+  const apply = (p: SolvablePuzzle): SolvablePuzzle => {
+    const hit = p.id === puzzleId
+      ? { ...p, solved: mode === "full" || p.solved, solution, status: mode === "full" ? "solved" : p.status }
+      : p;
+    return p.mini_puzzles?.some((m) => m.id === puzzleId)
+      ? { ...hit, mini_puzzles: p.mini_puzzles.map(apply) }
+      : hit;
+  };
+  return board.map((g) => ({ ...g, puzzles: g.puzzles.map(apply) }));
+}
+
 export function useSolvePuzzle(uid: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -625,18 +645,11 @@ export function useSolvePuzzle(uid: string) {
       ),
     onMutate: async ({ puzzleId, solution, mode }) => {
       await qc.cancelQueries({ queryKey: ["hunt", uid] });
-      const previous = qc.getQueryData(["hunt", uid]) as
-        | { board?: { tag_group_id: number; puzzles: Array<{ id: number; solved?: boolean; solution?: string | null; status?: string } & Record<string, unknown>> }[] }
-        | undefined;
+      const previous = qc.getQueryData(["hunt", uid]) as { board?: SolvableGroup[] } | undefined;
       if (previous?.board) {
         qc.setQueryData(["hunt", uid], {
           ...previous,
-          board: previous.board.map((g) => ({
-            ...g,
-            puzzles: g.puzzles.map(
-              (p) => p.id === puzzleId ? { ...p, solved: mode === "full" || p.solved, solution, status: mode === "full" ? "solved" : p.status } : p
-            ),
-          })),
+          board: withSolveApplied(previous.board, puzzleId, solution, mode),
         });
       }
       return { previous };

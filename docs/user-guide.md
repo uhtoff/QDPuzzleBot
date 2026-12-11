@@ -917,20 +917,26 @@ board.
 
 ![A minimeta and its minis](img/userguide/10-minimeta-board.png)
 
-Click the minimeta's row to show its minis. There you can:
+Click the minimeta's row to show its minis: a numbered list with each mini's answer once
+it is solved. There you can:
 
 - **add a mini:** type in *New mini-puzzle name…* and press Enter (or **Add Mini**);
-- **solve a mini:** type its answer and click **Mark solved**;
-- **rename a mini** (organisers): click the pencil beside its name, type, and press Enter;
-- **change a solved mini's answer, or unsolve it:** click the edit icon beside its answer,
-  then the pencil on the answer (or **Mark unsolved**).
+- **solve a mini:** click its green tick and enter the answer in the
+  [solve window](#the-solve-window);
+- **change a solved mini's answer, or unsolve it:** click its red cross, then the pencil on
+  the answer (or **Mark unsolved**);
+- **open a mini's drawer:** click its name or its **Notes** icon. It is the ordinary
+  [puzzle drawer](#the-puzzle-drawer), headed with the minimeta's name and then the mini's:
+  status, priority, link, images, extra sheets and notes. A mini has no voice channel or
+  type of its own, and the Puzzle Chat buttons are on its minimeta.
+- **rename a mini** (organisers): open its drawer and click its name at the top;
+- **delete a mini** (organisers): **Delete puzzle…** at the bottom of its drawer.
 
 Each mini gets its own sheet and a thread in the minimeta's Discord channel, and its
 answer goes on the minimeta's roll-up table as it is solved.
 
 An organiser makes a puzzle a minimeta from its card's `⋮` menu in **Arrange** (**Make
-minimeta**; **Remove minimeta status…** reverts it, deleting the minis). Deleting a single
-mini is for organisers too.
+minimeta**; **Remove minimeta status…** reverts it, deleting the minis).
 
 *From Discord,* in the minimeta's channel:
 

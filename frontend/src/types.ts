@@ -150,19 +150,6 @@ export interface PuzzleAnswer {
   placements: number[];
 }
 
-export interface MiniPuzzle {
-  id: number;
-  name: string;
-  solved: boolean;
-  solution: string | null;
-  answers: PuzzleAnswer[];
-  expected_answers: number;
-  expected_answers_confirmed: boolean;
-  channel_id: string | null;
-  /** Media ids of the mini's own images (it has no board row to carry them). */
-  image_media_ids: number[];
-}
-
 export interface Puzzle {
   id: number;
   name: string;
@@ -199,6 +186,13 @@ export interface Puzzle {
   voice_channel_id: string | null;
   voice_url: string | null;
   voice_count: number;
+}
+
+/** A child puzzle (a "mini"): the full puzzle shape, nested under its parent's
+ *  `mini_puzzles` instead of listed on the board. */
+export interface MiniPuzzle extends Puzzle {
+  /** Media ids of the mini's own images (it has no board row to carry them). */
+  image_media_ids: number[];
 }
 
 export interface BoardGroup {
