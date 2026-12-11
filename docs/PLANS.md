@@ -761,6 +761,43 @@ Example: group G has target puzzle P; P is tagged (feeds) into group H; P is sol
 | 1g. Solved spreadsheet (tabs hunts) | A solved target puzzle's tab moves to the solved spreadsheet like any other puzzle's; the exemption goes. A files hunt already moves every file, target puzzles included. **Check when building:** the move gives the tab a new page id, and that tab holds the group's roll-up Table and is linked from other roll-ups (the bug class behind H3, M19 and migrations 045/046) **Built 2026-12-11.** Probed live: `copyTo` keeps the native Table and its name (`Contributions <old page id>`, `_2` added on a clash), so `move_puzzle_sheet` renames it for the new page id in the tab-rename batch; this also fixes the same miss for a solved puzzle with children. Every roll-up, the solved puzzle's own included, renders after the move; the Feeds line of each puzzle that feeds a moved target puzzle is rewritten. Already-solved target puzzles stay on the live spreadsheet until unsolved and solved again | `move_puzzle_to_solved_sheet` in `bot/cogs/puzzles_gsheet.py` (`is_target is False`), the solve ordering comment in `PuzzleService._enter_solved` |
 | 1d. Channel | A target puzzle marked feeds nothing stays in its own group's category (presentation) | unchanged |
 
+**Point 1: to check on test (not yet done, 2026-12-11)**
+
+Pushed to staging 2026-12-11 (644e96a6); nothing below has been tried. Setup: test site, a
+tabs hunt with a solved spreadsheet; group G with target puzzle P; P tagged feeds into group
+H; solve P as PLUM. Do 16–20 first: they rest on live Sheets behaviour the suite only mocks.
+
+- [ ] 1. (1a) PLUM placed on H counts in H's Assigned and Need, on the panel and the sheet tab.
+- [ ] 2. (1b) The Meta Matching sheet tab has a row for P's answer in the answers table.
+- [ ] 3. (1c) An unsolved target puzzle with no feeds tag shows as Unassigned on panel and
+  sheet and counts in the Unassigned number; it leaves when placed or marked feeds nothing.
+- [ ] 4. (1c) That target puzzle gets no second card under the board's Unassigned or Feeds
+  Nothing card groups.
+- [ ] 5. (1e) A group fed only by target puzzles is listed with Assigned / Need / Expected and
+  can be picked as a destination; `!feeders` and setting the expected count work on it.
+  Groups with informs-only members and runaround groups stay out.
+- [ ] 6. A new hunt's Meta Matching tab has "Target of" before Notes: the group's name for a
+  target puzzle, blank otherwise.
+- [ ] 7. An existing hunt's tab keeps its five columns and still refreshes without error.
+- [ ] 8. (1f) The "Metas" chip is gone; Show filters All puzzles / Target puzzles / Other puzzles.
+- [ ] 9. (1f) A target puzzle's rows carry the small "target" tag.
+- [ ] 10. (1f) Each row on the right has its kind's side bar colour; a metameta and a minimeta
+  say so under the name.
+- [ ] 11. (1f) A solved meta is still tappable; answers can be added to and removed from it.
+- [ ] 12. Tap an unsolved target puzzle's placeholder row, then a meta (never hand-tested).
+- [ ] 13. (1d) P tagged into H and J, complete, with PLUM on H: P loses the J tag.
+- [ ] 14. (1d) P never loses the target tag on its own group G.
+- [ ] 15. (1d) A target puzzle marked feeds nothing stays in its own group's category.
+- [ ] 16. (1g) Solving P moves its tab to the solved spreadsheet.
+- [ ] 17. (1g) Solving one of P's feeders afterwards still updates the roll-up on the moved tab.
+- [ ] 18. (1g) A feeder's Feeds link opens the moved tab.
+- [ ] 19. (1g) Unsolving P brings the tab back, and the roll-up still updates.
+- [ ] 20. (1g) A solved puzzle with children: solve or unsolve a child afterwards and its
+  roll-up still updates (the same Table rename covers it).
+
+Also open: target puzzles solved before 1g stay on the live spreadsheet (no backfill built;
+user has not said whether one is wanted). Point 1 is on test only, not live.
+
 **2–4, 6. A child puzzle is a puzzle with a `subpuzzle` tag onto its parent's group**
 
 Replaces the parked "minis as full puzzles" note. A new tag type, `subpuzzle`, beside
