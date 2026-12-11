@@ -830,6 +830,18 @@ user has not said whether one is wanted). Point 1 is on test only, not live.
 
 **2–4, 6. A child puzzle is a puzzle with a `subpuzzle` tag onto its parent's group**
 
+**Designed 2026-12-11, approved:** `docs/superpowers/specs/2026-12-11-subpuzzle-tag-design.md`.
+That document is later than this section and wins where they differ. Superseded here:
+- a group with only `subpuzzle` members is a hidden group of stored type `Minimeta`; it
+  gets its board section and Discord tag **when its target puzzle is promoted**, not when
+  another puzzle is tagged onto it (nothing can be tagged onto it before then);
+- "not labelled a meta" is decided by that stored type, not by the absence of `feeds` members;
+- the migration makes groups and tags, **no placements**;
+- the roll-up's Type column reads "Subpuzzle" / "Feeder";
+- `!make_minimeta` goes (a puzzle becomes a parent with its first mini), `!remove_minimeta`
+  becomes `!delete_minis`, and minis follow their parent through promote and target swaps.
+The extension showing a mini's thread is a separate, later design.
+
 Replaces the parked "minis as full puzzles" note. A new tag type, `subpuzzle`, beside
 `feeds` / `informs` / `none` / `target` (the original design's unbuilt `part-of`). The parent
 X is the target puzzle of a group; each child is created with a `subpuzzle` tag into that

@@ -1,6 +1,6 @@
 # A mini is a puzzle with a `subpuzzle` tag — design
 
-Date: 2026-12-11. Status: design, awaiting the user's approval. Nothing here is built.
+Date: 2026-12-11. Status: design approved by the user 2026-12-11. Nothing here is built.
 
 Source: `docs/PLANS.md`, "Puzzle kinds", section "2–4, 6" and "Open for the design pass".
 Where this document and that section disagree, this document is later and wins; the
