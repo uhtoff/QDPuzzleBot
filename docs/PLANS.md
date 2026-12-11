@@ -758,6 +758,7 @@ Example: group G has target puzzle P; P is tagged (feeds) into group H; P is sol
 | 1e. Which groups matching lists | Every group that has a target puzzle and takes feeds tags, whatever its members are: a group fed only by target puzzles ("metameta") gets Assigned / Need / Expected and is a destination like any other. Groups with informs-only members and runaround groups stay out (they differ by tag type and group type). Found while starting 1a: without it, 1a shows nothing for such a group and 1c leaves a target puzzle's answer Unassigned with nowhere to go. The "metameta" board badge stays as a label | `listed_metas` in `bot/core/matching.py`, `listedMetas` in `frontend/src/lib/matching.ts`, `set_expected_feeding_answers` and `!feeders` (both refuse other kinds today) |
 | 1f. Matching panel layout | Approved from a mock-up (user, 2026-12-11). The "Metas" chip goes; a Show control (All puzzles / Target puzzles / Other puzzles) filters the answers list, and a target puzzle's rows carry a small "target" tag. The right-hand heading stays "Meta" (capstones and runarounds assign differently and are not listed). Each row there has a side bar in the board's colour for its kind (`KINDS` in `MetaBadge.tsx`); a metameta and a minimeta also say so under the name, with nothing more. Solved metas stay tappable, so answers can still be added to and removed from them | `frontend/src/components/MatchingPanel.tsx`, `frontend/src/lib/matching.ts` |
 | 1d. Auto-untag | Same rule for all: a complete puzzle with every answer resolved loses a feeds tag to a group holding none of its answers. P tagged into H and J with PLUM on H loses J. Never touches the target tag on its own group | `_untag_unused_feeds` in `bot/core/puzzle_service.py` |
+| 1g. Solved spreadsheet (tabs hunts) | A solved target puzzle's tab moves to the solved spreadsheet like any other puzzle's; the exemption goes. A files hunt already moves every file, target puzzles included. **Check when building:** the move gives the tab a new page id, and that tab holds the group's roll-up Table and is linked from other roll-ups (the bug class behind H3, M19 and migrations 045/046) | `move_puzzle_to_solved_sheet` in `bot/cogs/puzzles_gsheet.py` (`is_target is False`), the solve ordering comment in `PuzzleService._enter_solved` |
 | 1d. Channel | A target puzzle marked feeds nothing stays in its own group's category (presentation) | unchanged |
 
 **2–4, 6. A child puzzle is a puzzle with a `subpuzzle` tag onto its parent's group**
@@ -802,7 +803,10 @@ Examples:
   puzzle tagged `feeds` onto it, and follows as they are added. It can be set by hand above the
   subpuzzle total ("we know it has two more feeders") but never below it: it always expects its
   own subpuzzles. Five subpuzzles, one expecting two answers: floor 6; with Y tagged on,
-  default 7; set to 8, accepted; set to 5, refused.
+  default 7; set to 8, accepted; set to 5, refused. A hand-set value keeps its margin: at 8,
+  adding a sixth subpuzzle (one answer) makes it 9. So Expect is the subpuzzle total plus an
+  extra that defaults to the other members' expected answers and can be set by hand, never
+  below zero.
 - **Badge.** Solved members over all members tagged onto the target puzzle, `subpuzzle` and
   `feeds` alike: 4/6 in example C, and 3/5 with children only, as today.
 
@@ -825,11 +829,13 @@ server sends each child in the full puzzle shape (today a cut-down `MiniPuzzle`,
 
 **Open for the design pass**
 
-- In example A the new group must exist with no Discord category and no board section of its own.
-- Example A makes an ordinary puzzle a target puzzle, which switches on everything else that
-  follows from `is_target`: own category, target tab layout, tab order, staying on the live
-  spreadsheet when solved (tabs mode only; a files hunt already moves every file), and the
-  refusal to delete. Each needs a decision.
+- Example A makes an ordinary puzzle a target puzzle, which switches on what follows from
+  `is_target`. Already fine: a group can have a target and no category of its own (a target
+  converted in place; `has_own_category` in `bot/web/data.py`), the target tab layout is what a
+  parent uses today, and 1g removes the solved-spreadsheet exemption. Still to decide: whether
+  a group with only `subpuzzle` members gets a board section; deleting a parent (today its
+  children go with it, while deleting a target puzzle is refused); tab order in a tabs hunt
+  (target puzzles sort first).
 - Whether `parent_puzzle_id` is dropped or kept as a derived convenience (the tag is the truth).
 - The kind label when X has both `subpuzzle` and `feeds` members.
 - Migration for existing hunts (groups, tags and placements for every parent and child).
