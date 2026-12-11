@@ -207,16 +207,25 @@ describe("buildRows", () => {
     expect(rowOf(puzzles, "p:2")).toMatchObject({ state: "assigned", metaIds: [FIRE], solved: false });
     expect(rowOf(puzzles, "p:9").state).toBe("excluded");
   });
-  it("Metas filter: a meta's answers only, placed or not (user, 2026-12-09)", () => {
+  // The Show control (ruling 1f, 2026-12-11) replaces the Metas filter (user, 2026-12-09):
+  // the same rows, but as a scope that combines with any filter.
+  it("scope targets: a target puzzle's rows only, placed or not; scope others: the rest", () => {
     const { puzzles } = setup();
     const p = structuredClone(puzzles);
-    // M1 (the meta of Fire) gets a second answer, unplaced; P101 is a meta with no answer yet.
+    // M1 (the meta of Fire) gets a second answer, unplaced.
     p.find((x) => x.id === 100)!.answers.push(ans(13, "ASH"));
-    const metas = buildRows(p, opts({ kind: "metas" }));
-    expect(keys(metas.answers).sort()).toEqual(["a:100:12", "a:100:13"]);
-    expect(metas.unsolved).toEqual([]);
-    expect(rowOf(p, "a:100:13")).toMatchObject({ state: "unassigned", isMeta: true });
-    expect(rowOf(p, "a:1:1").isMeta).toBe(false);
+    const targets = buildRows(p, { ...opts({ kind: "all" }), scope: "targets" });
+    expect(keys(targets.answers).sort()).toEqual(["a:100:12", "a:100:13"]);
+    expect(targets.unsolved).toEqual([]);
+    expect(rowOf(p, "a:100:13")).toMatchObject({ state: "unassigned", isMeta: true, targetOf: "Fire" });
+    expect(rowOf(p, "a:1:1")).toMatchObject({ isMeta: false, targetOf: null });
+    // It combines with a filter: only the unplaced one is Unassigned.
+    expect(keys(buildRows(p, { ...opts({ kind: "unassigned" }), scope: "targets" }).answers)).toEqual(["a:100:13"]);
+    const others = buildRows(p, { ...opts({ kind: "all" }), scope: "others" });
+    expect(keys([...others.answers, ...others.unsolved]).some((k) => k.startsWith("a:100:"))).toBe(false);
+    expect(keys(others.answers)).toContain("a:1:1");
+    // No scope and scope "all" are the same list.
+    expect(keys(buildRows(p, { ...opts({ kind: "all" }), scope: "all" }).answers)).toEqual(keys(buildRows(p, opts({ kind: "all" })).answers));
   });
   it("a meta's unplaced answer is Unassigned and counted; a feeds-nothing one is under Feeds nothing", () => {
     // Fully the same as any puzzle (ruling 1c, 2026-12-11; was: never Unassigned).

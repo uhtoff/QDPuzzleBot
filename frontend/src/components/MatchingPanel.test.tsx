@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { HuntDetail } from "../types";
-import { fixtureBoard } from "../lib/matchingFixture";
+import { ans, fixtureBoard, fixturePuzzles } from "../lib/matchingFixture";
 import { MatchingPanel } from "./MatchingPanel";
 
 /** Visible text: tags and React's text-node separators removed, whitespace collapsed. */
@@ -48,6 +48,32 @@ describe("MatchingPanel (static markup on the spec fixture)", () => {
     expect(text).toContain("LIME");
     expect(text).toContain("Unsolved puzzles (1)");
     expect(text).not.toContain("KIWI");
+  });
+
+  // The layout approved from a mock-up (ruling 1f, 2026-12-11).
+  it("the Metas chip is replaced by a Show control over the answers list", () => {
+    expect(text).toContain("Unassigned All Feeds nothing Show All puzzles Target puzzles Other puzzles");
+  });
+  it("a target puzzle's row carries a target tag naming its group", () => {
+    const puzzles = fixturePuzzles().map((p) => (p.id === 100 ? { ...p, answers: [...p.answers, ans(13, "ASH")] } : p));
+    const withAsh = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <MantineProvider>
+          <MatchingPanel detail={{ hunt: { uid: "h1" }, board: fixtureBoard(puzzles) } as unknown as HuntDetail} uid="h1" layout="desktop" />
+        </MantineProvider>
+      </QueryClientProvider>,
+    );
+    expect(textOf(withAsh)).toContain("M1 target ASH");
+    expect(withAsh).toContain('title="Target of Fire"');
+    // An ordinary puzzle's row has none.
+    expect(textOf(withAsh)).toContain("P4 LIME");
+  });
+  it("each meta row has a side bar in its kind's board colour, and a metameta says so", () => {
+    const cell = (name: string) => html.match(new RegExp(`<td[^>]*border-left:[^>]*>(?:(?!</td>).)*${name}(?:(?!</td>).)*</td>`))?.[0] ?? "";
+    expect(cell("Fire")).toContain("border-left:5px solid var(--mantine-color-grape-6)");
+    expect(cell("Sun")).toContain("border-left:5px solid var(--mantine-color-violet-6)");
+    expect(textOf(cell("Sun"))).toContain("Sun metameta");
+    expect(textOf(cell("Fire"))).not.toContain("meta");
   });
 
   it("phone layout shows the two tabs", () => {

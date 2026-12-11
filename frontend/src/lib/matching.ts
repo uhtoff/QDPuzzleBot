@@ -309,7 +309,6 @@ export type RowFilter =
   | { kind: "unassigned" }
   | { kind: "all" }
   | { kind: "feedsNothing" }
-  | { kind: "metas" }
   | { kind: "meta"; groupId: number };
 
 export interface MatchRow {
@@ -323,12 +322,18 @@ export interface MatchRow {
   metaIds: number[];
   solved: boolean;
   /** A target puzzle's row. It is listed and counted by the same rules as any puzzle's
-   *  (user, 2026-12-11); the flag only feeds the Metas filter. */
+   *  (user, 2026-12-11); the flag only drives the Show control and the row's tag. */
   isMeta: boolean;
+  /** The name of the group this puzzle is the target of, or null. */
+  targetOf: string | null;
 }
+
+/** The Show control: every row, a target puzzle's rows only, or the others only. */
+export type RowScope = "all" | "targets" | "others";
 
 function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
   const isMeta = isTarget(p);
+  const targetOf = p.rounds.find((r) => r.is_target_of)?.name ?? null;
   if (p.answers.length > 0) {
     return [...p.answers]
       .sort((a, b) => a.position - b.position)
@@ -343,6 +348,7 @@ function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
         metaIds: [...a.placements],
         solved: p.solved,
         isMeta,
+        targetOf,
       }));
   }
   if (p.expected_answers === 0) return [];
@@ -350,7 +356,7 @@ function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
   const state = p.feeds_nothing ? "excluded" : metaIds.length > 0 ? "assigned" : "unassigned";
   return [{
     key: `p:${p.id}`, puzzleId: p.id, answerId: null, puzzleName: p.name, answer: null, length: null,
-    state, metaIds, solved: p.solved, isMeta,
+    state, metaIds, solved: p.solved, isMeta, targetOf,
   }];
 }
 
@@ -363,7 +369,6 @@ function matchesFilter(r: MatchRow, f: RowFilter): boolean {
     case "all": return true;
     case "unassigned": return r.state === "unassigned";
     case "feedsNothing": return r.state === "excluded";
-    case "metas": return r.isMeta;
     case "meta": return r.metaIds.includes(f.groupId) && (r.answerId !== null || !r.solved);
   }
 }
@@ -374,12 +379,15 @@ export function buildRows(
     filter: RowFilter; find: string; sort: { col: "puzzle" | "answer" | "len"; dir: "asc" | "desc" };
     /** When given, a feeds tag to a group with no target does not count as a meta. */
     board?: BoardGroup[];
+    /** The Show control; absent means every row. */
+    scope?: RowScope;
   },
 ): { answers: MatchRow[]; unsolved: MatchRow[] } {
   const needle = opts.find.trim().toLowerCase();
   const rows = allRows(puzzles, targetedIds(opts.board)).filter(
     (r) =>
       matchesFilter(r, opts.filter) &&
+      (opts.scope === undefined || opts.scope === "all" || (opts.scope === "targets") === r.isMeta) &&
       (!needle || r.puzzleName.toLowerCase().includes(needle) || (r.answer ?? "").toLowerCase().includes(needle)),
   );
   const sign = opts.sort.dir === "asc" ? 1 : -1;
