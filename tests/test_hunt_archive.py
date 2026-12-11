@@ -8,9 +8,10 @@ import pytest
 from bot.core import hunt_archive
 
 
-def _hunt(role_id=0, name="Mystery", start=None):
+def _hunt(role_id=0, name="Mystery", start=None, team_name=None):
     h = MagicMock()
     h.role_id = role_id
+    h.team_name = team_name   # a bare MagicMock attribute would be truthy
     h.name = name
     h.start_time = start
     return h
@@ -32,6 +33,26 @@ def test_resolve_team_name_falls_back_to_username():
     invoker = MagicMock()
     invoker.display_name = "russ"
     assert hunt_archive.resolve_team_name(guild, _hunt(role_id=0), invoker) == "russ"
+
+
+def test_resolve_team_name_prefers_team_name():
+    guild = MagicMock()
+    role = MagicMock()
+    role.name = "Team A"
+    guild.get_role.return_value = role
+    invoker = MagicMock()
+    invoker.display_name = "russ"
+    assert hunt_archive.resolve_team_name(guild, _hunt(role_id=5, team_name="QD"), invoker) == "QD"
+
+
+def test_resolve_team_name_blank_falls_back_to_role():
+    guild = MagicMock()
+    role = MagicMock()
+    role.name = "Team A"
+    guild.get_role.return_value = role
+    invoker = MagicMock()
+    invoker.display_name = "russ"
+    assert hunt_archive.resolve_team_name(guild, _hunt(role_id=5, team_name=None), invoker) == "Team A"
 
 
 def test_archived_channel_name_with_start_time():
