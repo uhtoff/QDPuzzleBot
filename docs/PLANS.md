@@ -813,8 +813,8 @@ server sends each child in the full puzzle shape (today a cut-down `MiniPuzzle`,
 - The kind label when X has both `subpuzzle` and `feeds` members.
 - Migration for existing hunts (groups, tags and placements for every parent and child).
 - Not traced: why hunt 187 has children solved with 2–7 answers while expected reads "1?".
-- Timing: 2–4 and 6 are a redesign; not before Mystery Hunt (January 2027) without a decision to.
-  Section 1 and point 5 are independent of it.
+- Order and timing (user, 2026-12-11): section 1, then point 5, then the `subpuzzle` tag
+  (2–4, 6); all three locked in before Mystery Hunt (January 2027).
 
 ### Security hardening (lower priority — internal, role-gated site)
 
