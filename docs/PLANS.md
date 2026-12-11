@@ -730,6 +730,84 @@ versus model), then a decision on scope with the user.
 |---|---|---|---|
 | Count a meta's own answers in Assigned / Need | **User, 2026-12-10: "an answer is an answer."** A meta's answer placed on a metameta, or on its own group when it feeds itself, should count in that meta's Assigned and Need like any feeder's. Today both counts skip metas entirely | S | `groupCount` in `frontend/src/lib/matching.ts` (`if (!isFeeder(p)) continue`) and its Python mirror in `bot/core/matching.py` (board badge, Metas table, `!feeders`, Discord counts) — change both together and keep the mirrored tests in step |
 
+#### Rulings (user, 2026-12-11) — inventory done, nothing built yet
+
+An inventory of the per-kind branches (about 300 back-end and 150 front-end lines, tests
+excluded) found that most are presentation and stay. Everything hangs off three things:
+`parent_puzzle_id` (a child puzzle), `is_target` (some group's target puzzle) and the group
+type / `meta_kind`. `bot/core/answers.py` has no per-kind branch. The rulings below are in
+structural terms: puzzle, group, target puzzle, tag, answer, placement.
+
+**Facts the rulings rest on**
+
+- A sub-puzzle's answer is only ever used in its parent. Do not plan for anything else.
+- An answer is an answer, whoever's it is. An unwanted one is dismissed with "feeds nothing".
+- A list that exists to assign or move things shows only what can be assigned or moved.
+
+**1. A target puzzle's answers are treated like any puzzle's**
+
+Example: group G has target puzzle P; P is tagged (feeds) into group H; P is solved as PLUM.
+
+| Rule | Ruling | Where |
+|---|---|---|
+| 1a. Assigned / Need | PLUM placed on H counts in H's Assigned and Need | `group_count` in `bot/core/matching.py`, `groupCount` in `frontend/src/lib/matching.ts` (change together) |
+| 1b. Matching sheet tab | A target puzzle's answers are rows in the answers table, like the dashboard panel | `feeders_rows` in `bot/core/matching.py` |
+| 1c. Unassigned | Fully the same as any puzzle: an unplaced answer is Unassigned, and so is an unsolved target puzzle with no feeds tag, until placed or marked feeds nothing. **Supersedes the 2026-12-10 "never under Unassigned" ruling.** Sheet and panel list them and they count in the Unassigned number | `is_unassigned_puzzle` in `bot/core/placements.py`, `_is_unassigned_payload` in `bot/web/data.py`, `rowsFor` in `frontend/src/lib/matching.ts` |
+| 1c. Board card groups | No second card: a target puzzle is not added to the Unassigned or Feeds Nothing card groups (it has a card under its own group) | `bot/web/data.py` |
+| 1c. "Target of" column | New column in the Unassigned answers table: the group's name, blank when the puzzle is no group's target, so the table filters on it; the panel gets the same split as a filter | `MATCHING_FEEDERS_HEADER` in `bot/cogs/puzzles_gsheet.py` (solvers add note columns inside the Table — keep them) |
+| 1d. Auto-untag | Same rule for all: a complete puzzle with every answer resolved loses a feeds tag to a group holding none of its answers. P tagged into H and J with PLUM on H loses J. Never touches the target tag on its own group | `_untag_unused_feeds` in `bot/core/puzzle_service.py` |
+| 1d. Channel | A target puzzle marked feeds nothing stays in its own group's category (presentation) | unchanged |
+
+**2–4, 6. A child puzzle is an ordinary puzzle tagged onto its parent**
+
+Replaces the parked "minis as full puzzles" note. The parent X is the target puzzle of a
+group; each child is created tagged (feeds) into that group and its answers are placed there
+by the ordinary rule. The roll-up on X's tab is the main roll-up code and table, so another
+puzzle tagged into the group shows in the same table. The puzzle-keyed second roll-up
+(`refresh_minimeta`, `_find_or_create_rollup_for_puzzle`, `render_minimeta_contribution`),
+the `'Mini'` / `'Minimeta'` values in `puzzle_type`, and most "a child has no placements"
+checks go.
+
+A child stays special only where its fixed tag makes an action meaningless:
+
+- one fixed tag: created with it, cannot be removed, no other can be added (auto-untag skips it)
+- no card in Arrange and no row in the matching table or panel (nothing to reassign); it stays
+  in the nested list under its parent
+- presentation: a thread, and a tab in the parent's file
+- a child cannot be a group's target puzzle (3a) and cannot have children
+
+Everything else is the same: several answers, partials, expected count, placement storage, and
+counting in the parent's Assigned and Need.
+
+Examples:
+
+- **A.** X is an ordinary puzzle tagged into group R and gets children: a new group is created
+  with X as its target puzzle, the children tag into it, X stays tagged into R.
+- **B.** X is already the target puzzle of group G and gets children: they tag into G; no second
+  group. (So "a parent cannot be a target puzzle", 3b, is gone: a parent is a target puzzle.)
+- **C.** X has five children, three solved, and an ordinary puzzle Y is tagged into X's group
+  with its answer placed: the matching table shows one row (Y's), X reads Assigned 4, and X's
+  roll-up table shows four answers and two pending children. A and B treat children the same way.
+
+**5. A child gets the same drawer and solve dialog**
+
+Clicking a child in the nested list opens the ordinary drawer, headed "X › c1": status,
+priority, link, images, extra sheets, notes, and Solve opening the main dialog. Hidden for a
+child: tagging, make-target, voice. The inline list and its one-line answer box stay. The
+server sends each child in the full puzzle shape (today a cut-down `MiniPuzzle`,
+`bot/web/data.py`). Mock up before building.
+
+**Open for the design pass**
+
+- In example A the new group must exist with no Discord category and no board section of its own.
+- What marks a child for presentation once the tag carries the relationship (keep
+  `parent_puzzle_id`, or derive it).
+- The kind label: X must not read as a full "meta" because its children feed it.
+- Migration for existing hunts (groups, tags and placements for every parent and child).
+- Not traced: why hunt 187 has children solved with 2–7 answers while expected reads "1?".
+- Timing: 2–4 and 6 are a redesign; not before Mystery Hunt (January 2027) without a decision to.
+  Section 1 and point 5 are independent of it.
+
 ### Security hardening (lower priority — internal, role-gated site)
 
 - ✅ **DONE** (`d45a74e`) Sanitize raw `str(exc)` in error responses (`actions.py`); reject the
