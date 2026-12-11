@@ -889,10 +889,29 @@ Unassigned.
 **5. A child gets the same drawer and solve dialog**
 
 Clicking a child in the nested list opens the ordinary drawer, headed "X › c1": status,
-priority, link, images, extra sheets, notes, and Solve opening the main dialog. Hidden for a
-child: tagging, make-target, voice. The inline list and its one-line answer box stay. The
-server sends each child in the full puzzle shape (today a cut-down `MiniPuzzle`,
-`bot/web/data.py`). Mock up before building.
+priority, link, images, extra sheets, notes, and Solve opening the main dialog. The server
+sends each child in the full puzzle shape (today a cut-down `MiniPuzzle`, `bot/web/data.py`).
+
+Rulings from the mock-up (user, 2026-12-11; mock-up not yet approved as a whole):
+
+- **The row.** Number, name, the answer once solved, a Solve button and the Notes (drawer)
+  button, the ordinary row's two icons. The one-line answer box, the rename pencil and the bin
+  go: the Solve button opens the main dialog for an unsolved child (solve, partial, add
+  answer) and for a solved one (change answer, mark unsolved); rename is the drawer heading's
+  pencil; delete is the drawer's "Delete puzzle…". Numbers stay (`!solve_mini 2 ANSWER`
+  relies on them). "Add Mini" stays at the foot of the list. **Supersedes "the inline list and
+  its one-line answer box stay".**
+- **The drawer leaves out, for a child:** the voice control (a child shares its parent's
+  voice channel); the Type row, until the `subpuzzle` work removes the internal `'Mini'`
+  value; and the extension's two buttons, "Work on this puzzle" and "Open puzzle as a tab
+  group", because both act on the parent's spreadsheet and chat (the server resolves a child
+  to its parent for the extension, `_with_parent_and_hunt` in `bot/web/data.py`).
+- Tagging and make-target are not in the ordinary drawer, so there was nothing to hide.
+
+To do when building (found while mocking up): `?puzzle=<child id>` says "That puzzle no
+longer exists" (the board's lookup knows top-level puzzles only); the list's own rename and
+delete calls go, so the ordinary rename and delete routes must accept a child's id, as must
+status, priority, link, images, extra sheets and notes (not yet traced route by route).
 
 **Open for the design pass**
 
@@ -913,6 +932,10 @@ server sends each child in the full puzzle shape (today a cut-down `MiniPuzzle`,
   just "meta", as any target puzzle with `feeds` members is. (With only `subpuzzle` members it is
   not labelled a meta, as above.)
 - Migration for existing hunts (groups, tags and placements for every parent and child).
+- A child's thread as a chat in the extension (user, 2026-12-11: look at it with this work).
+  Today the extension treats a child as its parent: the chat lookup by sheet and by id returns
+  the parent's channel, and a child's thread is in no unread list. The extension has its own
+  store release cycle.
 - Not traced: why hunt 187 has children solved with 2–7 answers while expected reads "1?".
 - Order and timing (user, 2026-12-11): section 1, then point 5, then the `subpuzzle` tag
   (2–4, 6); all three locked in before Mystery Hunt (January 2027).
