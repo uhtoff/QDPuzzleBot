@@ -5,10 +5,9 @@ Roll-up tables link each member's name to its sheet. The move gives the tab a
 new id in a different spreadsheet and deletes the live one, so a target rendered
 before the move links to a tab that no longer exists.
 
-The exception is the solved puzzle's OWN roll-up (the group whose target it is).
-A target keeps its spreadsheet and page id through the solve, so links to it stay
-valid whichever side of the move the table renders on; it keeps its original
-position.
+The solved puzzle's OWN roll-up (the group whose target it is) waits for the
+move too (1g): a target puzzle's tab moves like any other, and the roll-up lives
+on that tab, so it must render -- and record its tab -- where the tab now is.
 """
 import asyncio
 from types import SimpleNamespace
@@ -112,7 +111,7 @@ def test_a_failed_refresh_still_moves_and_refreshes_the_rest(PuzzleDb, TagGroupD
 @patch("bot.core.puzzle_service.SheetsJsonDb")
 @patch("bot.core.puzzle_service.TagGroupJsonDb")
 @patch("bot.core.puzzle_service.PuzzleJsonDb")
-def test_a_meta_renders_its_own_table_before_its_tab_moves_and_its_metameta_after(PuzzleDb, TagGroupDb, SheetsDb):
+def test_a_meta_renders_its_own_table_and_its_metameta_after_its_tab_moves(PuzzleDb, TagGroupDb, SheetsDb):
     # Puzzle 100 is the meta of group 5 and feeds metameta group 6 (target 200).
     meta = make_puzzle(id=100, tags=[5, 6])
     own, metameta = _group(5, 100), _group(6, 200)
@@ -120,12 +119,29 @@ def test_a_meta_renders_its_own_table_before_its_tab_moves_and_its_metameta_afte
 
     asyncio.run(svc.solve(None, make_hunt(), meta, "ANSWER"))
 
-    # Own table keeps its pre-move position (one commit so far); a target keeps
-    # its spreadsheet and page id, so its link stays valid either way. The
-    # metameta, like every target a solved puzzle feeds, renders after the move.
-    assert log == [("target", 5, 1), ("move", 100), ("target", 6, 2)]
+    # Was [("target", 5, 1), ("move", 100), ("target", 6, 2)]: the own table
+    # rendered first because a target puzzle's tab used to stay put. 1g moves it,
+    # so the own table renders after the move is committed (both commits seen),
+    # like the metameta's.
+    assert log == [("move", 100), ("target", 5, 2), ("target", 6, 2)]
     assert own.status == "solved" and own.solve_time is not None
     assert metameta.status == "" and metameta.solve_time is None
+
+
+@patch("bot.core.puzzle_service.SheetsJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+def test_a_metas_group_is_stamped_solved_even_when_its_own_table_fails(PuzzleDb, TagGroupDb, SheetsDb):
+    meta = make_puzzle(id=100, tags=[5, 6])
+    own, metameta = _group(5, 100), _group(6, 200)
+    svc, log, _ = _setup(PuzzleDb, TagGroupDb, [own, metameta], failing_group_ids={5})
+
+    with pytest.raises(SheetRefreshError) as exc:
+        asyncio.run(svc.solve(None, make_hunt(), meta, "ANSWER"))
+
+    assert exc.value.failed_group_ids == [5]
+    assert own.status == "solved" and own.solve_time is not None
+    assert log == [("move", 100), ("target", 5, 2), ("target", 6, 2)]
 
 
 @patch("bot.core.puzzle_service.SheetsJsonDb")

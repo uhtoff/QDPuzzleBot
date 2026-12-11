@@ -693,18 +693,47 @@ class GoogleSheets(commands.Cog):
         )
         copied = await execute_with_retry(copy_req, on_retry=self._notify_retry)
         new_sheet_id = copied['sheetId']
-        unique_title = await self.get_unique_tab_name(tab_name, spreadsheet_to)
+        # One read of the destination serves both the free tab name and the
+        # copied tab's Tables.
+        dest_sheets = (await self.sheet_list(spreadsheet_to))["sheets"]
+        unique_title = self._unique_name(
+            tab_name, [s["properties"]["title"] for s in dest_sheets])
         bu_req = get_sheet().batchUpdate(
             spreadsheetId=spreadsheet_to,
             body={
                 "requests": [
                     self.set_sheet_name(unique_title, new_sheet_id),
+                    *self._moved_table_renames(dest_sheets, page, new_sheet_id),
                 ]
             },
         )
         await execute_with_retry(bu_req, on_retry=self._notify_retry)
         await self.delete_sheet(page, spreadsheet_from)
         return new_sheet_id
+
+    @staticmethod
+    def _moved_table_renames(dest_sheets, old_page, new_page) -> list:
+        """The updateTable that renames a moved tab's contribution Table for its
+        new page id; [] when the tab has none.
+
+        copyTo keeps a native Table and its NAME -- "Contributions <old page id>",
+        or that plus "_2" when the destination already holds the name (probed
+        live 2026-12-11). The bot finds its Table by contribution_table_name of
+        the tab's CURRENT page id, so without this the next roll-up render misses
+        it, tries to add a second Table over it and fails with a 400. Only the
+        bot's own Table is touched: a solver's Table keeps its name."""
+        old_name = contribution_table_name(old_page)
+        for s in dest_sheets:
+            if str(s["properties"]["sheetId"]) != str(new_page):
+                continue
+            for t in s.get("tables") or []:
+                name = t.get("name") or ""
+                if name == old_name or name.startswith(old_name + "_"):
+                    return [{"updateTable": {
+                        "table": {"tableId": t["tableId"],
+                                  "name": contribution_table_name(new_page)},
+                        "fields": "name"}}]
+        return []
 
     @staticmethod
     def _files_placement(puzzle_data, hunt) -> tuple[bool, bool]:
@@ -760,8 +789,8 @@ class GoogleSheets(commands.Cog):
         for sheet in puzzle_data.additional_sheets:
             if len(sheet.google_page_id) > 0:
                 # Each extra returns on ITS OWN flag, not the puzzle's. Keying
-                # this on puzzle_data.on_solved_sheet left a target's archived
-                # extras behind, then addressed their archive-side page ids to
+                # this on puzzle_data.on_solved_sheet left extras behind when the
+                # two disagreed, then addressed their archive-side page ids to
                 # the main spreadsheet -- a non-retryable 400 (H3).
                 if self.get_solved_sheet_id() and sheet.on_solved_sheet:
                     current_name = await self.get_page_name_by_id(sheet.google_page_id, self.get_solved_sheet_id())
@@ -881,15 +910,13 @@ class GoogleSheets(commands.Cog):
             if self.get_solved_sheet_id() and len(sheet.google_page_id) > 0:
                 current_name = await self.get_page_name_by_id(sheet.google_page_id, live)
                 sheet.google_page_id = await self.move_puzzle_sheet(True, sheet.google_page_id, current_name)
-                # Record it PER SHEET. A target's own tab stays live, so
+                # Record it PER SHEET: each extra moves by its own call, so
                 # puzzle_data.on_solved_sheet cannot speak for its extras.
                 sheet.on_solved_sheet = True
-        if puzzle_data.is_target is False and self.get_solved_sheet_id():
+        # Every puzzle's own tab moves, a target puzzle's included (1g).
+        if self.get_solved_sheet_id():
             puzzle_data.google_page_id = await self.move_puzzle_sheet(True, puzzle_data.google_page_id, puzzle_data.name)
             puzzle_data.on_solved_sheet = True
-            return
-        else:
-            return
 
     async def create_hunt_spreadsheet(self, hunt_name):
         permission = {

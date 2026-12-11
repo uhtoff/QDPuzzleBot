@@ -44,12 +44,12 @@ def _cfg(mock_cfg):
 
 @pytest.mark.asyncio
 async def test_a_targets_extras_are_flagged_when_they_are_archived():
-    """A target's own tab stays on the live sheet, but its extras still move.
-    Before 045 nothing recorded that, which is the whole of H3."""
+    """Each extra is flagged by its own move (H3), and since 1g the target
+    puzzle's own tab moves too, like any puzzle's: new page id, flagged."""
     cog = make_sheets_cog()
     puzzle = make_puzzle()
     puzzle.google_page_id = 99
-    puzzle.is_target = True          # target: its OWN tab is not archived
+    puzzle.is_target = True
     puzzle.additional_sheets = [AdditionalSheetData(google_page_id="extra-1")]
 
     with (
@@ -62,7 +62,8 @@ async def test_a_targets_extras_are_flagged_when_they_are_archived():
         patch.object(cog, "change_tab_colour", return_value={}),
         patch.object(cog, "update_cell", return_value={}),
         patch.object(cog, "get_page_name_by_id", new=AsyncMock(return_value="Extra")),
-        patch.object(cog, "move_puzzle_sheet", new=AsyncMock(return_value="archived-1")),
+        patch.object(cog, "move_puzzle_sheet", new=AsyncMock(
+            side_effect=lambda to_solved, page, name: f"archived-{page}")),
         patch.object(cog, "get_solved_sheet_id", return_value="archive-id"),
         patch("bot.cogs.puzzles_gsheet.config") as mock_cfg,
     ):
@@ -70,9 +71,11 @@ async def test_a_targets_extras_are_flagged_when_they_are_archived():
         await cog.move_puzzle_to_solved_sheet(puzzle)
 
     assert puzzle.additional_sheets[0].on_solved_sheet is True
-    assert puzzle.additional_sheets[0].google_page_id == "archived-1"
-    # The target's own tab is deliberately NOT archived.
-    assert puzzle.on_solved_sheet is not True
+    assert puzzle.additional_sheets[0].google_page_id == "archived-extra-1"
+    # Was "the target's own tab is deliberately NOT archived" (on_solved_sheet
+    # not True, page id 99 kept). 1g removes that exemption.
+    assert puzzle.on_solved_sheet is True
+    assert puzzle.google_page_id == "archived-99"
 
 
 @pytest.mark.asyncio
@@ -103,7 +106,9 @@ async def test_an_extra_with_no_page_id_is_never_archived():
         _cfg(mock_cfg)
         await cog.move_puzzle_to_solved_sheet(puzzle)
 
-    move.assert_not_awaited()
+    # Was assert_not_awaited(): this is a target puzzle, whose own tab used to
+    # stay put. Since 1g the own tab (99) moves; the page-less extra still must not.
+    move.assert_awaited_once_with(True, 99, puzzle.name)
     assert puzzle.additional_sheets[0].on_solved_sheet is False
 
 

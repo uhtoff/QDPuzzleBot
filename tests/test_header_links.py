@@ -634,6 +634,62 @@ async def test_a_minimetas_move_rewrites_its_minis_links_to_the_new_tab(action):
     assert _written(gsheet) == {410: [Link("Mini Meta", expected)]}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["solve", "unsolve"])
+async def test_a_target_puzzles_move_rewrites_its_feeders_links_to_the_new_tab(action):
+    """1g: a target puzzle's tab moves on solve/unsolve like any other, under a
+    new page id; the Feeds line of each puzzle that feeds it must follow. A
+    'none' member has no Feeds line to it and is not written."""
+    hunt = make_hunt()
+    meta, f1, pooled, group = _feeder_world()
+    meta.solved, meta.solution = action == "unsolve", "X"
+    meta.on_solved_sheet = action == "unsolve"
+    svc, gsheet = _service_with_cog()
+    svc.notifier = MagicMock()
+    svc.notifier.board_changed = AsyncMock()
+    svc.refresh_target = AsyncMock()
+
+    async def move(p):
+        p.google_page_id, p.on_solved_sheet = 999, True
+
+    async def restore(p, restore_index=None):
+        p.google_page_id, p.on_solved_sheet = 888, False
+    gsheet.move_puzzle_to_solved_sheet = AsyncMock(side_effect=move)
+    gsheet.restore_puzzle_from_solved_sheet = AsyncMock(side_effect=restore)
+    gsheet.compute_insert_index = AsyncMock(return_value=0)
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
+        _wire(mpdb, mtdb, {21: meta, 7: f1, 9: pooled}, {1: group},
+              members_by_group={1: [meta, f1, pooled]})
+        mpdb.get_all_from_hunt.return_value = [meta, f1, pooled]
+        if action == "solve":
+            await svc.solve(None, hunt, meta, "ANSWER")
+            expected = _url("ARCHIVE1", 999)
+        else:
+            await svc.unsolve(None, hunt, meta)
+            expected = _url("SHEET1", 888)
+    assert _written(gsheet) == {701: [Link("Round Meta", expected)]}
+
+
+@pytest.mark.asyncio
+async def test_a_solve_that_moves_no_tab_rewrites_no_feeds_lines():
+    """A files hunt's own file, or a failed move: the tab is where it was, so
+    the links to it are still right and nothing is written."""
+    hunt = make_hunt()
+    meta, f1, pooled, group = _feeder_world()
+    svc, gsheet = _service_with_cog()
+    svc.notifier = MagicMock()
+    svc.notifier.board_changed = AsyncMock()
+    svc.refresh_target = AsyncMock()
+    gsheet.move_puzzle_to_solved_sheet = AsyncMock()
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
+        _wire(mpdb, mtdb, {21: meta, 7: f1, 9: pooled}, {1: group},
+              members_by_group={1: [meta, f1, pooled]})
+        await svc.solve(None, hunt, meta, "ANSWER")
+    assert _written(gsheet) == {}
+
+
 def _meta_feeding_metameta():
     """Meta 21 (own tab 600, a target -> header offset 1) and metameta 30 whose
     group 3 it can feed; also a second metameta 31 (group 4) it already feeds."""

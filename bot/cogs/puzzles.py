@@ -1044,7 +1044,7 @@ class Puzzles(commands.Cog):
     @is_admin()
     @with_hunt_sheet_mutex()
     async def use_solved_sheet(self, ctx):
-        """*Use a separate 'solved puzzles sheet' to hold solved feeders (metas stay on the main sheet).*
+        """*Use a separate 'solved puzzles sheet' to hold solved puzzles, metapuzzles included.*
 
         Usage: `!use_solved_sheet`
         Example: `!use_solved_sheet`

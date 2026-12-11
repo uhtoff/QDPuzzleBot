@@ -29,10 +29,14 @@ def make_sheets_cog():
     return cog
 
 
-def _harness(cog, calls, fail_on=None):
+def _harness(cog, calls, fail_on=None, dest_sheets=()):
     """Patch the cog so every API step records itself in `calls`.
 
     `fail_on` is "rename" or "delete" -- that step raises instead.
+    `dest_sheets` is the destination spreadsheet's tab list as read after the
+    copy (one read now gives both the free tab name and the copied tab's
+    Tables, so the harness patches sheet_list where it patched
+    get_unique_tab_name).
     """
     sheet_api = MagicMock()
     sheet_api.sheets.return_value.copyTo.return_value = {"kind": "copy"}
@@ -54,10 +58,10 @@ def _harness(cog, calls, fail_on=None):
         patch("bot.cogs.puzzles_gsheet.get_sheet", return_value=sheet_api),
         patch("bot.cogs.puzzles_gsheet.execute_with_retry", side_effect=fake_execute),
         patch.object(cog, "delete_sheet", side_effect=fake_delete),
-        patch.object(cog, "get_unique_tab_name", new=AsyncMock(return_value="Alpha")),
+        patch.object(cog, "sheet_list", new=AsyncMock(return_value={"sheets": list(dest_sheets)})),
         patch.object(cog, "get_spreadsheet_id", return_value="LIVE"),
         patch.object(cog, "get_solved_sheet_id", return_value="ARCHIVE"),
-        patch.object(cog, "set_sheet_name", return_value={}),
+        patch.object(cog, "set_sheet_name", side_effect=lambda title, page: {"title": title, "page": page}),
     )
 
 
@@ -105,3 +109,52 @@ async def test_a_delete_failure_also_leaves_a_tab_the_db_can_point_at():
             await cog.move_puzzle_sheet(True, "old-page", "Alpha")
 
     assert calls == ["copy", "rename", "delete"], calls
+
+
+def _tab(sheet_id, title, *tables):
+    return {"properties": {"sheetId": sheet_id, "title": title},
+            "tables": [{"tableId": tid, "name": name} for tid, name in tables]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("copied_name", ["Contributions 41", "Contributions 41_2"])
+async def test_the_copied_tabs_contribution_table_is_renamed_for_its_new_page_id(copied_name):
+    """copyTo keeps a native Table and its name (suffixed _2 on a clash) --
+    probed live 2026-12-11. The bot finds its Table by "Contributions <page
+    id>", so the copy's must be renamed for the new id, in the same batch as the
+    tab rename (before the delete). A solver's Table on the tab, another tab's
+    contribution Table, and a Table of a different page id sharing the prefix
+    are all left alone. The tab name still avoids the destination's titles."""
+    cog = make_sheets_cog()
+    calls = []
+    dest = [
+        _tab(5, "Alpha", ("T5", "Contributions 5")),
+        _tab(6, "Other", ("T6", "Contributions 41")),
+        _tab(777, "Copy of Alpha", ("S1", "Solver notes"), ("T9", "Contributions 410"),
+             ("T1", copied_name)),
+    ]
+    p1, p2, p3, p4, p5, p6, p7 = _harness(cog, calls, dest_sheets=dest)
+    with p1 as get_sheet, p2, p3, p4, p5, p6, p7:
+        new_id = await cog.move_puzzle_sheet(True, "41", "Alpha")
+        body = get_sheet.return_value.batchUpdate.call_args.kwargs["body"]
+
+    assert new_id == 777
+    assert calls == ["copy", "rename", "delete"], calls
+    assert body["requests"] == [
+        {"title": "Alpha (2)", "page": 777},
+        {"updateTable": {"table": {"tableId": "T1", "name": "Contributions 777"},
+                         "fields": "name"}},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_tab_with_no_contribution_table_gets_only_the_tab_rename():
+    cog = make_sheets_cog()
+    calls = []
+    dest = [{"properties": {"sheetId": 777, "title": "Copy of Alpha"}}]
+    p1, p2, p3, p4, p5, p6, p7 = _harness(cog, calls, dest_sheets=dest)
+    with p1 as get_sheet, p2, p3, p4, p5, p6, p7:
+        await cog.move_puzzle_sheet(True, "41", "Alpha")
+        body = get_sheet.return_value.batchUpdate.call_args.kwargs["body"]
+
+    assert body["requests"] == [{"title": "Alpha", "page": 777}]

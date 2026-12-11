@@ -2896,34 +2896,25 @@ class PuzzleService:
                 except Exception:
                     logger.exception("Failed to archive mini-puzzle thread %s on solve", puzzle.channel_id)
 
-        # Failure isolation: attempt every meta this puzzle feeds, badge any that
-        # fail, and keep going (one stale sheet must not skip the others, the group
-        # solve_time stamp, or the archive below).
-        #
         # Order matters because roll-ups link each name to its sheet, and the
-        # archive below moves a non-target puzzle's tab to the solved spreadsheet
-        # under a new id. Its OWN roll-up (the group it is the target of) renders
-        # here. A target keeps its spreadsheet and page id through the solve (the
-        # cross-spreadsheet move skips is_target; its main tab is only reordered),
-        # so a link to it stays valid on either side of the move. Only the metas
-        # it feeds (and a mini's parent, below) need the post-move location, so
-        # they are deferred until it is committed.
+        # archive below moves the puzzle's tab to the solved spreadsheet under a
+        # new id -- any puzzle's, a target puzzle's included (1g). So every
+        # roll-up is rendered after the move is committed: the ones this puzzle
+        # feeds need its new link, and its OWN (the group it is the target of)
+        # lives on the moved tab and records that tab. Only the group's solved
+        # stamp happens here, whatever the render does later.
         failed_group_ids = []
         failed_puzzle_ids = []
         deferred_targets = []
         for tag in puzzle.tags:
             target_group = TagGroupJsonDb.get_by_attr(id=tag)
-            if not (target_group and target_group.target_puzzle_id == puzzle.id):
-                deferred_targets.append((tag, target_group))
-                continue
-            try:
-                await self.refresh_target(hunt, target_group)
-            except Exception:
-                failed_group_ids.append(tag)
-            target_group.solve_time = datetime.datetime.now(tz=pytz.UTC)
-            target_group.status = "solved"   # M6: a group is solved when its meta is
-            TagGroupJsonDb.commit(target_group)
+            deferred_targets.append((tag, target_group))
+            if target_group and target_group.target_puzzle_id == puzzle.id:
+                target_group.solve_time = datetime.datetime.now(tz=pytz.UTC)
+                target_group.status = "solved"   # M6: a group is solved when its meta is
+                TagGroupJsonDb.commit(target_group)
 
+        moved_from = (puzzle.google_page_id, puzzle.on_solved_sheet)
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             # Failure isolation (matches the meta-refresh loop above): a Sheets
@@ -2943,8 +2934,9 @@ class PuzzleService:
         for sheet in puzzle.additional_sheets:
             SheetsJsonDb.commit(sheet)
 
-        # The metas this puzzle feeds, now that its tab's post-move location is
-        # committed (a failed move leaves the live tab in place, still linkable).
+        # Every roll-up, now that the tab's post-move location is committed (a
+        # failed move leaves the live tab in place, still linkable). Failure
+        # isolation: attempt each, badge any that fail, and keep going.
         for tag, target_group in deferred_targets:
             try:
                 await self.refresh_target(hunt, target_group)
@@ -2964,7 +2956,7 @@ class PuzzleService:
                     logger.exception("solve: minimeta rollup refresh failed for parent %s",
                                      puzzle.parent_puzzle_id)
 
-        await self._refresh_minis_header_links(hunt, puzzle)
+        await self._refresh_links_to_moved(hunt, puzzle, moved_from)
         return failed_group_ids, failed_puzzle_ids
 
     async def _leave_solved(self, guild, hunt, puzzle, after_commit=None):
@@ -2974,6 +2966,7 @@ class PuzzleService:
         where unsolve announces. Returns (failed_group_ids, failed_puzzle_ids).
         """
         failed_puzzle_ids = []
+        moved_from = (puzzle.google_page_id, puzzle.on_solved_sheet)
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None and self._files_hunt_kw(hunt):
             # Files hunt: an own file keeps its tabs in place (the file moves
@@ -3020,7 +3013,7 @@ class PuzzleService:
         if after_commit is not None:
             await after_commit()
 
-        await self._refresh_minis_header_links(hunt, puzzle)
+        await self._refresh_links_to_moved(hunt, puzzle, moved_from)
 
         # Refresh metas so the unsolved answer disappears from the meta sheet.
         # Collected and reported at the end, exactly as solve does (M27): these
@@ -5478,18 +5471,20 @@ class PuzzleService:
                              getattr(target, "id", "?"))
             return []
 
-    async def _refresh_minis_header_links(self, hunt, puzzle):
-        """A minimeta is not a target, so solve/unsolve moves its tab to the other
-        spreadsheet under a new page id; its minis' Feeds lines link to it."""
-        if puzzle.is_target or self._gsheet_cog(hunt) is None:
+    async def _refresh_links_to_moved(self, hunt, puzzle, moved_from):
+        """Solve/unsolve moves a puzzle's tab to the other spreadsheet under a
+        new page id; the Feeds line of every puzzle that links to it (its
+        group's feeds members, its minis) must follow. `moved_from` is the
+        puzzle's (google_page_id, on_solved_sheet) from before the move: nothing
+        is written when the tab did not move (a files hunt's own file, a failed
+        move)."""
+        if (puzzle.google_page_id, puzzle.on_solved_sheet) == moved_from:
             return
-        try:
-            minis = list(self.get_minis(puzzle.id))
-        except Exception:  # noqa: BLE001
-            logger.exception("header links: could not list minis of puzzle %s", puzzle.id)
+        if self._gsheet_cog(hunt) is None:
             return
-        if minis:
-            await self.refresh_header_links(hunt, minis)
+        feeders = self._feeders_of(puzzle)
+        if feeders:
+            await self.refresh_header_links(hunt, feeders)
 
     @staticmethod
     def _reloaded(puzzles) -> list[PuzzleData]:

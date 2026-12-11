@@ -28,8 +28,8 @@ class AdditionalSheetData:
     solution: str = ""
     solved: bool = False
     # Where this sheet's tab actually lives (migration 045). Mirrors
-    # puzzles.on_solved_sheet. A TARGET is never archived itself, but its extras
-    # are, so the puzzle's flag cannot answer this question for them (H3).
+    # puzzles.on_solved_sheet. Each tab moves by its own call, so the puzzle's
+    # flag cannot answer this question for its extras (H3).
     on_solved_sheet: bool = False
     # Own spreadsheet (files mode, migration 051); "" = a tab on the hunt's.
     google_sheet_id: str = ""
