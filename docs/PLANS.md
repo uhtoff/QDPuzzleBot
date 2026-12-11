@@ -832,10 +832,13 @@ server sends each child in the full puzzle shape (today a cut-down `MiniPuzzle`,
 - Example A makes an ordinary puzzle a target puzzle, which switches on what follows from
   `is_target`. Already fine: a group can have a target and no category of its own (a target
   converted in place; `has_own_category` in `bot/web/data.py`), the target tab layout is what a
-  parent uses today, and 1g removes the solved-spreadsheet exemption. Still to decide: whether
-  a group with only `subpuzzle` members gets a board section; deleting a parent (today its
-  children go with it, while deleting a target puzzle is refused); tab order in a tabs hunt
-  (target puzzles sort first).
+  parent uses today, and 1g removes the solved-spreadsheet exemption. Ruled (user, 2026-12-11): a group
+  with only `subpuzzle` members gets no board section and no Discord tag of its own (the
+  puzzle-piece tag); it gets both once a puzzle is tagged onto it with any other tag type.
+  Deleting a parent whose group has only `subpuzzle` members deletes the parent, its
+  subpuzzles and the group together; once other puzzles are tagged onto it, deleting it is
+  refused as for any target puzzle. Not ruled, cosmetic: in a tabs hunt target puzzles sort
+  first, so a minimeta would move to the front.
 - Whether `parent_puzzle_id` is dropped or kept as a derived convenience (the tag is the truth).
 - The kind label when X has both `subpuzzle` and `feeds` members.
 - Migration for existing hunts (groups, tags and placements for every parent and child).
