@@ -680,3 +680,28 @@ async def test_create_hunt_divider_goes_below_general():
                if c.args[0] == SOLVE_DIVIDER]
     assert len(divider) == 1
     assert divider[0].kwargs["position"] == 732
+
+
+@pytest.mark.asyncio
+async def test_create_hunt_stores_team_name():
+    svc, guild = _create_service(), _create_guild()
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb:
+        hdb.check_duplicates.return_value = False
+        hdb.generate_uid.return_value = "abc123"
+        await svc.create_hunt(guild, name="H", url="https://h/", start_timestamp=0,
+                              team_name="  QD ")
+    assert _committed_hunt(hdb.commit).team_name == "QD"
+
+
+@pytest.mark.asyncio
+async def test_create_hunt_too_long_team_name_creates_nothing():
+    from bot.core.team_name import TeamNameTooLong
+    svc, guild = _create_service(), _create_guild()
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb:
+        hdb.check_duplicates.return_value = False
+        hdb.generate_uid.return_value = "abc123"
+        with pytest.raises(TeamNameTooLong):
+            await svc.create_hunt(guild, name="H", url="https://h/", start_timestamp=0,
+                                  team_name="x" * 151)
+    guild.create_category.assert_not_awaited()
+    hdb.commit.assert_not_called()

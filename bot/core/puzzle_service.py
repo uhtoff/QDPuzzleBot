@@ -35,6 +35,7 @@ from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import TagGroupData
 from bot.store.hunt_data import HuntData
 from bot.core.locks import rollup_lock, puzzle_lock
+from bot.core.team_name import clean_team_name
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
@@ -6381,8 +6382,11 @@ class PuzzleService:
                           create_solved_sheet=False,
                           guild_id=0, creator=None, confirm_existing_role=False,
                           sheet_mode="files", voice_per_puzzle=None,
-                          header_style=DEFAULT_HEADER_STYLE):
+                          header_style=DEFAULT_HEADER_STYLE, team_name=None):
         """Create a hunt: Discord category/channels + Google Sheet + DB row.
+
+        ``team_name`` is stored cleaned (bot.core.team_name); one too long raises
+        TeamNameTooLong before anything is made.
 
         ``voice_per_puzzle`` True/False sets the hunt's "voice channel for every
         new puzzle" setting; None (default) takes the server's default
@@ -6407,6 +6411,7 @@ class PuzzleService:
             raise RuntimeError("bad_header_style")
         if sheet_mode == "files" and create_solved_sheet:
             raise RuntimeError("files_mode_no_solved_sheet")
+        team_name = clean_team_name(team_name)
         # Scoped to the INVOKING guild (M6). guild.id is the Discord snowflake --
         # deliberately not this method's own guild_id kwarg, which carries the
         # guilds table's row id. Unscoped, this refused a name already used in a
@@ -6495,6 +6500,7 @@ class PuzzleService:
             new_hunt.username = username
         if password:
             new_hunt.password = password
+        new_hunt.team_name = team_name
         if team_role is not None:
             new_hunt.role_id = team_role.id
         if google_sheet_id:
@@ -6942,7 +6948,7 @@ class PuzzleService:
     async def update_hunt_settings(self, hunt, *, url: Any = _UNSET, start_timestamp: Any = _UNSET,
                              end_timestamp: Any = _UNSET, username: Any = _UNSET,
                              password: Any = _UNSET, url_sep: Any = _UNSET,
-                             puzzle_prefix: Any = _UNSET):
+                             puzzle_prefix: Any = _UNSET, team_name: Any = _UNSET):
         """Apply whitelisted per-hunt settings and commit. Only provided keys change."""
         if url is not self._UNSET:
             hunt.url = urls.normalize_external_url(url)
@@ -6955,6 +6961,8 @@ class PuzzleService:
             hunt.username = username
         if password is not self._UNSET:
             hunt.password = password
+        if team_name is not self._UNSET:
+            hunt.team_name = clean_team_name(team_name)
         if url_sep is not self._UNSET:
             hunt.url_sep = url_sep
         if puzzle_prefix is not self._UNSET:
