@@ -840,8 +840,11 @@ server sends each child in the full puzzle shape (today a cut-down `MiniPuzzle`,
   refused as for any target puzzle. In a tabs hunt a target puzzle
   whose group has only `subpuzzle` members is not moved to the front of the spreadsheet; it
   sorts with the ordinary puzzles.
-- Whether `parent_puzzle_id` is dropped or kept as a derived convenience (the tag is the truth).
-- The kind label when X has both `subpuzzle` and `feeds` members.
+- Ruled (user, 2026-12-11): `parent_puzzle_id` is dropped, not kept as a derived convenience. The
+  `subpuzzle` tag is the only record of a child's parent; the column goes in the migration.
+- Ruled (user, 2026-12-11): a target puzzle with both `subpuzzle` and `feeds` members is labelled
+  just "meta", as any target puzzle with `feeds` members is. (With only `subpuzzle` members it is
+  not labelled a meta, as above.)
 - Migration for existing hunts (groups, tags and placements for every parent and child).
 - Not traced: why hunt 187 has children solved with 2–7 answers while expected reads "1?".
 - Order and timing (user, 2026-12-11): section 1, then point 5, then the `subpuzzle` tag
