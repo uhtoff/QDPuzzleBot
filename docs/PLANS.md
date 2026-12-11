@@ -795,8 +795,8 @@ Examples:
   group with its answer placed: the matching table shows one row (Y's), X reads Assigned 4, and
   X's roll-up table shows four answers and two pending children. Y keeps its channel, Arrange
   card and matching row and can be moved; the children cannot.
-- **Badge.** Kept as now, solved over assigned ("3/5" for the children). Open: whether Y counts
-  in it (4/6) or it stays children only.
+- **Badge.** Solved members over all members tagged onto the target puzzle, `subpuzzle` and
+  `feeds` alike: 4/6 in example C, and 3/5 with children only, as today.
 
 **5. A child gets the same drawer and solve dialog**
 
