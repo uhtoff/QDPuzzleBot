@@ -756,6 +756,7 @@ Example: group G has target puzzle P; P is tagged (feeds) into group H; P is sol
 | 1c. Board card groups | No second card: a target puzzle is not added to the Unassigned or Feeds Nothing card groups (it has a card under its own group) | `bot/web/data.py` |
 | 1c. "Target of" column | New column in the Unassigned answers table: the group's name, blank when the puzzle is no group's target, so the table filters on it; the panel gets the same split as a filter | `MATCHING_FEEDERS_HEADER` in `bot/cogs/puzzles_gsheet.py` (solvers add note columns inside the Table — keep them) |
 | 1e. Which groups matching lists | Every group that has a target puzzle and takes feeds tags, whatever its members are: a group fed only by target puzzles ("metameta") gets Assigned / Need / Expected and is a destination like any other. Groups with informs-only members and runaround groups stay out (they differ by tag type and group type). Found while starting 1a: without it, 1a shows nothing for such a group and 1c leaves a target puzzle's answer Unassigned with nowhere to go. The "metameta" board badge stays as a label | `listed_metas` in `bot/core/matching.py`, `listedMetas` in `frontend/src/lib/matching.ts`, `set_expected_feeding_answers` and `!feeders` (both refuse other kinds today) |
+| 1f. Matching panel layout | Approved from a mock-up (user, 2026-12-11). The "Metas" chip goes; a Show control (All puzzles / Target puzzles / Other puzzles) filters the answers list, and a target puzzle's rows carry a small "target" tag. The right-hand heading stays "Meta" (capstones and runarounds assign differently and are not listed). Each row there has a side bar in the board's colour for its kind (`KINDS` in `MetaBadge.tsx`); a metameta and a minimeta also say so under the name, with nothing more. Solved metas stay tappable, so answers can still be added to and removed from them | `frontend/src/components/MatchingPanel.tsx`, `frontend/src/lib/matching.ts` |
 | 1d. Auto-untag | Same rule for all: a complete puzzle with every answer resolved loses a feeds tag to a group holding none of its answers. P tagged into H and J with PLUM on H loses J. Never touches the target tag on its own group | `_untag_unused_feeds` in `bot/core/puzzle_service.py` |
 | 1d. Channel | A target puzzle marked feeds nothing stays in its own group's category (presentation) | unchanged |
 
@@ -796,6 +797,9 @@ Examples:
   group with its answer placed: the matching table shows one row (Y's), X reads Assigned 4, and
   X's roll-up table shows four answers and two pending children. Y keeps its channel, Arrange
   card and matching row and can be moved; the children cannot.
+- **Expect.** A target puzzle's Expect follows its number of subpuzzles automatically as they
+  are added and removed (five subpuzzles, two solved: Assigned 2 +3, Expect 5, Need 0). Open:
+  how that combines with a hand-set Expect when `feeds` members share the group.
 - **Badge.** Solved members over all members tagged onto the target puzzle, `subpuzzle` and
   `feeds` alike: 4/6 in example C, and 3/5 with children only, as today.
 
