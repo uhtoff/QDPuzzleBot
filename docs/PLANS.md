@@ -758,36 +758,45 @@ Example: group G has target puzzle P; P is tagged (feeds) into group H; P is sol
 | 1d. Auto-untag | Same rule for all: a complete puzzle with every answer resolved loses a feeds tag to a group holding none of its answers. P tagged into H and J with PLUM on H loses J. Never touches the target tag on its own group | `_untag_unused_feeds` in `bot/core/puzzle_service.py` |
 | 1d. Channel | A target puzzle marked feeds nothing stays in its own group's category (presentation) | unchanged |
 
-**2–4, 6. A child puzzle is an ordinary puzzle tagged onto its parent**
+**2–4, 6. A child puzzle is a puzzle with a `subpuzzle` tag onto its parent's group**
 
-Replaces the parked "minis as full puzzles" note. The parent X is the target puzzle of a
-group; each child is created tagged (feeds) into that group and its answers are placed there
-by the ordinary rule. The roll-up on X's tab is the main roll-up code and table, so another
-puzzle tagged into the group shows in the same table. The puzzle-keyed second roll-up
-(`refresh_minimeta`, `_find_or_create_rollup_for_puzzle`, `render_minimeta_contribution`),
-the `'Mini'` / `'Minimeta'` values in `puzzle_type`, and most "a child has no placements"
-checks go.
+Replaces the parked "minis as full puzzles" note. A new tag type, `subpuzzle`, beside
+`feeds` / `informs` / `none` / `target` (the original design's unbuilt `part-of`). The parent
+X is the target puzzle of a group; each child is created with a `subpuzzle` tag into that
+group. **The tag is what makes a puzzle a child, and every child rule follows from it:**
 
-A child stays special only where its fixed tag makes an action meaningless:
+- exactly one tag: created with it, cannot be removed or changed, no other can be added
+- its answers count as placed on that group because of the tag; nothing to choose
+- presentation: a thread, a tab in the target puzzle's file, the "mini" format on the sheet,
+  the nested list under its parent on the board; no card in Arrange
+- a puzzle with a `subpuzzle` tag cannot be a group's target puzzle (3a) or have children
 
-- one fixed tag: created with it, cannot be removed, no other can be added (auto-untag skips it)
-- no card in Arrange and no row in the matching table or panel (nothing to reassign); it stays
-  in the nested list under its parent
-- presentation: a thread, and a tab in the parent's file
-- a child cannot be a group's target puzzle (3a) and cannot have children
+Much follows with no new rule, because the existing code acts on `feeds` tags only: matching
+and Unassigned never offer a subpuzzle answer; auto-untag never removes the tag; runaround
+traversal does not descend into subpuzzles (the explicit skip in `_runaround_subtree` goes);
+a target puzzle with only subpuzzle members is not labelled a meta.
 
-Everything else is the same: several answers, partials, expected count, placement storage, and
-counting in the parent's Assigned and Need.
+The roll-up on X's tab is the main roll-up code and table. Another puzzle tagged `feeds` into
+the group shows in the same table; the existing Type column tells the rows apart ("subpuzzle"
+/ "feeds"), no new column. The puzzle-keyed second roll-up (`refresh_minimeta`,
+`_find_or_create_rollup_for_puzzle`, `render_minimeta_contribution`), the `'Mini'` /
+`'Minimeta'` values in `puzzle_type`, and the `parent_puzzle_id` checks go.
+
+Same as any puzzle: several answers, partials, expected count, the solve seam, and counting in
+the target puzzle's Assigned and Need.
 
 Examples:
 
 - **A.** X is an ordinary puzzle tagged into group R and gets children: a new group is created
-  with X as its target puzzle, the children tag into it, X stays tagged into R.
+  with X as its target puzzle, the children get `subpuzzle` tags into it, X stays tagged into R.
 - **B.** X is already the target puzzle of group G and gets children: they tag into G; no second
   group. (So "a parent cannot be a target puzzle", 3b, is gone: a parent is a target puzzle.)
-- **C.** X has five children, three solved, and an ordinary puzzle Y is tagged into X's group
-  with its answer placed: the matching table shows one row (Y's), X reads Assigned 4, and X's
-  roll-up table shows four answers and two pending children. A and B treat children the same way.
+- **C.** X has five children, three solved, and an ordinary puzzle Y is tagged `feeds` into X's
+  group with its answer placed: the matching table shows one row (Y's), X reads Assigned 4, and
+  X's roll-up table shows four answers and two pending children. Y keeps its channel, Arrange
+  card and matching row and can be moved; the children cannot.
+- **Badge.** Kept as now, solved over assigned ("3/5" for the children). Open: whether Y counts
+  in it (4/6) or it stays children only.
 
 **5. A child gets the same drawer and solve dialog**
 
@@ -800,9 +809,8 @@ server sends each child in the full puzzle shape (today a cut-down `MiniPuzzle`,
 **Open for the design pass**
 
 - In example A the new group must exist with no Discord category and no board section of its own.
-- What marks a child for presentation once the tag carries the relationship (keep
-  `parent_puzzle_id`, or derive it).
-- The kind label: X must not read as a full "meta" because its children feed it.
+- Whether `parent_puzzle_id` is dropped or kept as a derived convenience (the tag is the truth).
+- The kind label when X has both `subpuzzle` and `feeds` members.
 - Migration for existing hunts (groups, tags and placements for every parent and child).
 - Not traced: why hunt 187 has children solved with 2–7 answers while expected reads "1?".
 - Timing: 2–4 and 6 are a redesign; not before Mystery Hunt (January 2027) without a decision to.
