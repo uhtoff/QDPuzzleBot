@@ -158,7 +158,7 @@ def _schedule_matching_refreshes(pending: list) -> None:
 
 
 def _not_a_mini(args) -> bool:
-    """Minis are never on the Meta Matching tab (matching.is_feeder)."""
+    """Minis are never on the Meta Matching tab (matching.feeders_rows)."""
     return args["puzzle"].parent_puzzle_id is None
 
 

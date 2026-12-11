@@ -133,13 +133,6 @@ def test_listed_metas_includes_a_group_fed_only_by_target_puzzles():
     assert m.meta_kind(_by_id(groups, FIRE), puzzles) == "meta"
 
 
-def test_is_feeder():
-    groups, puzzles = _fixture()
-    assert m.is_feeder(_pid(puzzles, "P1")) is True
-    assert m.is_feeder(_pid(puzzles, "M1")) is False
-    assert m.is_feeder(_pid(puzzles, "P15")) is False
-
-
 def _place(puzzles, pname, text, gid):
     p = _pid(puzzles, pname)
     a = next(a for a in p.answers if a.answer == text)

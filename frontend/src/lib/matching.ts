@@ -106,7 +106,7 @@ export function huntTotals(board: BoardGroup[], puzzles: Puzzle[]): { stillNeede
     const need = groupCount(g, puzzles).need;
     if (need != null && need > 0) stillNeeded += need;
   }
-  const unassigned = allRows(puzzles, targetedIds(board)).filter((r) => !r.isMeta && r.state === "unassigned").length;
+  const unassigned = allRows(puzzles, targetedIds(board)).filter((r) => r.state === "unassigned").length;
   return { stillNeeded, unassigned };
 }
 
@@ -322,8 +322,8 @@ export interface MatchRow {
   state: "assigned" | "excluded" | "unassigned";
   metaIds: number[];
   solved: boolean;
-  /** A meta's own answer: listed under Metas and All, and under Feeds nothing once marked so
-   *  (any puzzle may feed nothing, user 2026-12-10), never under Unassigned or in its count. */
+  /** A target puzzle's row. It is listed and counted by the same rules as any puzzle's
+   *  (user, 2026-12-11); the flag only feeds the Metas filter. */
   isMeta: boolean;
 }
 
@@ -345,13 +345,12 @@ function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
         isMeta,
       }));
   }
-  // A meta with no answer yet has nothing to place.
-  if (isMeta || p.expected_answers === 0) return [];
+  if (p.expected_answers === 0) return [];
   const metaIds = metaFeedIds(p, targeted);
   const state = p.feeds_nothing ? "excluded" : metaIds.length > 0 ? "assigned" : "unassigned";
   return [{
     key: `p:${p.id}`, puzzleId: p.id, answerId: null, puzzleName: p.name, answer: null, length: null,
-    state, metaIds, solved: p.solved, isMeta: false,
+    state, metaIds, solved: p.solved, isMeta,
   }];
 }
 
@@ -362,7 +361,7 @@ function allRows(puzzles: Puzzle[], targeted?: ReadonlySet<number>): MatchRow[] 
 function matchesFilter(r: MatchRow, f: RowFilter): boolean {
   switch (f.kind) {
     case "all": return true;
-    case "unassigned": return !r.isMeta && r.state === "unassigned";
+    case "unassigned": return r.state === "unassigned";
     case "feedsNothing": return r.state === "excluded";
     case "metas": return r.isMeta;
     case "meta": return r.metaIds.includes(f.groupId) && (r.answerId !== null || !r.solved);

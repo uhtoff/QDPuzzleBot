@@ -951,8 +951,11 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         # neither placed on a feeds-target meta nor marked no-meta (see
         # _is_unassigned_payload). It still appears under any group it informs or
         # is a grab-bag ('none') member of, but also surfaces here.
-        # Target puzzles are excluded; mini-meta feeders are already absent
-        # (get_hunt_puzzles drops puzzles with a parent_puzzle_id).
+        # Target puzzles are excluded from these two card groups only: one is
+        # unassigned by the same rule as any puzzle (the Matching panel and sheet
+        # list it), but it keeps the single card under its own group (user,
+        # 2026-12-11). Mini-meta feeders are already absent (get_hunt_puzzles
+        # drops puzzles with a parent_puzzle_id).
         # Feeds Nothing bucket: a non-meta puzzle with an excluded answer, or one
         # flagged feeds-nothing as a whole. Answer-level, like Unassigned: placing
         # one answer clears the puzzle flag, but its other excluded answers still

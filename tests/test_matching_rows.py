@@ -1,6 +1,8 @@
 from bot.core import matching as m
 from bot.core.sheet_location import Link
+from bot.store.answer_data import AnswerData
 from bot.core.table_reconcile import plan_rows
+from tests.conftest import make_puzzle
 from tests.test_matching import EARTH, FIRE, M1_ID, SKY, SUN, WATER, _fixture, _pid
 
 
@@ -43,6 +45,8 @@ def test_feeders_rows_assigned_to():
         _key(puzzles, "P12", "OLIVE"): "Earth",
         _key(puzzles, "P13", "MELON"): "Earth",
         _key(puzzles, "P14", "PEACH"): "",
+        # A target puzzle's answer is a row like any other (ruling 1b, 2026-12-11).
+        _key(puzzles, "M1", "EMBER"): "Sun",
     }
     by_key = {r[0]: r for r in rows}
     assert by_key["p:10"][2] == "✅"
@@ -64,6 +68,23 @@ def test_feeders_rows_answers_in_position_order_and_length():
     assert [r[2] for r in rows] == ["LIME", "TWO WORDS"]
     assert rows[1][3] == 8
     assert rows[0][1] == Link("P4", None)
+
+
+def test_feeders_rows_list_a_target_puzzle_like_any_puzzle():
+    """Ruling 1c (user, 2026-12-11), fully the same: an unsolved target puzzle is a
+    placeholder row (tagged feeds: the group it feeds; untagged: blank, so it reads
+    as unassigned), and its unplaced answer has a blank Assigned to. A child puzzle
+    (P15) is still no row."""
+    groups, puzzles = _fx()
+    tagged = make_puzzle(id=102, name="M2", is_target=True)
+    tagged.add_edge(SUN, "feeds")
+    loose = make_puzzle(id=103, name="M3", is_target=True)
+    _pid(puzzles, "M1").answers.append(AnswerData(id=77, answer="ASH", placements=[]))
+    rows = {r[0]: r for r in m.feeders_rows(groups, puzzles + [tagged, loose], _link)}
+    assert rows["p:102"][4] == "Sun"
+    assert rows["p:103"][4] == ""
+    assert rows[f"a:{M1_ID}:77"][2:5] == ["ASH", 3, ""]
+    assert not any(k.split(":")[1] == "15" for k in rows)
 
 
 def test_blank_assigned_to_count_equals_unassigned():

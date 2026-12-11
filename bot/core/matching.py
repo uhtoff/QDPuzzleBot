@@ -25,10 +25,6 @@ class MetaCount:
     need: int | None  # None when expected is None; negative = over
 
 
-def is_feeder(puzzle: PuzzleData) -> bool:
-    return not puzzle.is_target and not puzzle.parent_puzzle_id
-
-
 MetaKind = Literal["meta", "metameta", "capstone", "runaround"]
 
 
@@ -171,12 +167,14 @@ def assigned_to_text(puzzle, answer, name_of: Mapping[int, str], target_of) -> s
 
 
 def feeders_rows(groups, puzzles, link_for) -> list[list]:
-    """Rows for the Feeders table: one per answer, or a placeholder for an answerless puzzle."""
+    """Rows for the Feeders table: one per answer, or a placeholder for an answerless
+    puzzle. Every puzzle is listed, a target puzzle included (user, 2026-12-11); a
+    child puzzle is not, as its answers belong to its parent."""
     target_of = {g.id: g.target_puzzle_id or 0 for g in groups}
     name_of = {g.id: g.name for g in groups}
     rows = []
     for p in sorted(puzzles, key=lambda p: p.id):
-        if not is_feeder(p):
+        if p.parent_puzzle_id:
             continue
         link = Link(p.name, link_for(p) if link_for is not None else None)
         answers = sorted(p.answers or [], key=lambda a: a.position)

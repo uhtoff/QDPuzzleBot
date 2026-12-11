@@ -218,18 +218,31 @@ describe("buildRows", () => {
     expect(rowOf(p, "a:100:13")).toMatchObject({ state: "unassigned", isMeta: true });
     expect(rowOf(p, "a:1:1").isMeta).toBe(false);
   });
-  it("a meta's unplaced answer stays out of Unassigned and its count; a feeds-nothing one is under Feeds nothing", () => {
-    // Any puzzle may feed nothing, a meta included (user, 2026-12-10).
+  it("a meta's unplaced answer is Unassigned and counted; a feeds-nothing one is under Feeds nothing", () => {
+    // Fully the same as any puzzle (ruling 1c, 2026-12-11; was: never Unassigned).
     const { board, puzzles } = setup();
     const p = structuredClone(puzzles);
     const m1 = p.find((x) => x.id === 100)!;
     m1.answers.push(ans(13, "ASH"), ans(14, "SOOT", [], true));
-    expect(keys(buildRows(p, opts({ kind: "unassigned" })).answers)).not.toContain("a:100:13");
+    expect(keys(buildRows(p, opts({ kind: "unassigned" })).answers)).toContain("a:100:13");
+    expect(keys(buildRows(p, opts({ kind: "unassigned" })).answers)).not.toContain("a:100:14");
     expect(keys(buildRows(p, opts({ kind: "feedsNothing" })).answers)).toContain("a:100:14");
     expect(keys(buildRows(p, opts({ kind: "feedsNothing" })).answers)).not.toContain("a:100:13");
-    expect(huntTotals(board, p).unassigned).toBe(huntTotals(board, puzzles).unassigned);
-    // ...but All lists both.
+    expect(huntTotals(board, p).unassigned).toBe(huntTotals(board, puzzles).unassigned + 1);
+    // All lists both.
     expect(keys(buildRows(p, opts({ kind: "all" })).answers)).toEqual(expect.arrayContaining(["a:100:13", "a:100:14"]));
+  });
+  it("an unsolved meta is a placeholder row: unassigned with no feeds tag, assigned with one", () => {
+    const puzzles = [
+      ...fixturePuzzles(),
+      mk(102, "M2", { is_meta: true, rounds: [rd(WATER, ["target"], true), rd(SUN, ["feeds"])] }),
+      mk(103, "M3", { is_meta: true, rounds: [rd(SKY, ["target"], true)] }),
+    ];
+    const board = fixtureBoard(puzzles);
+    expect(rowOf(puzzles, "p:102")).toMatchObject({ state: "assigned", metaIds: [SUN], isMeta: true });
+    expect(rowOf(puzzles, "p:103")).toMatchObject({ state: "unassigned", metaIds: [], isMeta: true });
+    expect(keys(buildRows(puzzles, opts({ kind: "unassigned" })).unsolved)).toContain("p:103");
+    expect(huntTotals(board, puzzles).unassigned).toBe(huntTotals(fixtureBoard(), fixturePuzzles()).unassigned + 1);
   });
   it("a meta answer placed on a metameta shows under that meta's filter", () => {
     const { puzzles } = setup();

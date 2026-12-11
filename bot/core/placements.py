@@ -45,7 +45,9 @@ def is_unassigned(
     expected_answers: int, feeds_nothing: bool, eligible: Collection[int],
 ) -> bool:
     """THE "unassigned" rule (the Unassigned Feeders bucket and count), on plain
-    values. *excluded*: a target or a mini, never unassigned. *answers*: one
+    values. *excluded*: never unassigned -- a child puzzle (its answers belong to
+    its parent); the board's card groups also pass a target puzzle, which keeps
+    the one card under its own group (user, 2026-12-11). *answers*: one
     (stored placements, feeds_nothing) per answer. No answers yet: unassigned unless
     it expects none, is flagged feeds-nothing, or has an eligible group to feed.
     Otherwise: any answer neither placed on an eligible group nor excluded.
@@ -64,7 +66,7 @@ def is_unassigned(
 
 def is_unassigned_puzzle(puzzle: PuzzleData, eligible: Collection[int]) -> bool:
     return is_unassigned(
-        excluded=bool(puzzle.is_target or puzzle.parent_puzzle_id),
+        excluded=bool(puzzle.parent_puzzle_id),
         answers=[(a.placements, a.feeds_nothing) for a in puzzle.answers or []],
         expected_answers=puzzle.expected_answers,
         feeds_nothing=puzzle.feeds_nothing,
