@@ -1584,7 +1584,10 @@ class GoogleSheets(commands.Cog):
     # Meta Matching tab layout (0-based rows, column A = hidden key). Metas above Feeders.
     MATCHING_METAS_HEADER = ["key", "Meta", "Answer", "Assigned", "Unsolved", "Expected",
                              "Need", "Notes"]
-    MATCHING_FEEDERS_HEADER = ["key", "Puzzle", "Answer", "Length", "Assigned to", "Notes"]
+    # "Target of" is on tabs made from 2026-12 on; an older tab keeps five bot
+    # columns and Notes at F (matching.feeders_has_target_of tells them apart).
+    MATCHING_FEEDERS_HEADER = ["key", "Puzzle", "Answer", "Length", "Assigned to", "Target of",
+                               "Notes"]
     MATCHING_METAS_ROW = 3
     MATCHING_FEEDERS_ROW = 6
     MATCHING_FILTER_TIP = ('To hide assigned rows: filter "Assigned to" by condition '
@@ -1765,7 +1768,8 @@ class GoogleSheets(commands.Cog):
                               grey_below=False, table_name=None, sheet_snapshot=None,
                               spreadsheet_id: str | None = None,
                               whole_rows: bool = False,
-                              skip_unchanged: bool = False) -> bool:
+                              skip_unchanged: bool = False,
+                              rows_for_header=None) -> bool:
         """Incrementally reconcile the native Table on `page_id` against the FULL
         `desired_rows` (the single source of truth — callers pass the whole desired
         set, not a pre-diff).
@@ -1783,6 +1787,12 @@ class GoogleSheets(commands.Cog):
         Matching tables at rows 3 and 6. Keys are matched as strings (sheet cells
         read back as text) so int ids (Evidence) and string keys ("feeds:2") both
         work.
+
+        `rows_for_header`, when given, is called with the Table's header row (the
+        cell texts, read here anyway) and may return (rows, data_col_count) to use
+        in place of `desired_rows` / `data_col_count`, or None to keep them: how a
+        Table whose layout differs between tabs (the Meta Matching answers table's
+        "Target of" column) is written to the layout it actually has.
 
         `numeric_cols` lists 0-based column indices (relative to the table's first
         column) written as numbers — blank cell when the value isn't numeric. The
@@ -1884,6 +1894,11 @@ class GoogleSheets(commands.Cog):
             read_range = f"'{safe_name}'!{key_letter}:{end_letter}"
         resp = await self._values_get(spreadsheet_id, read_range)
         vals = resp.get("values", []) or []
+        if rows_for_header is not None:
+            header = [str(c) for c in (vals[header_row] if header_row < len(vals) else [])]
+            chosen = rows_for_header(header)
+            if chosen is not None:
+                desired_rows, data_col_count = chosen
         # The rows the plan may touch: the Table's own extent, stretched over any
         # keyed row below it (never into unkeyed cells under the Table).
         keyed = [i for i in range(header_row + 1, len(vals)) if vals[i] and str(vals[i][0])]

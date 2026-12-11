@@ -5669,8 +5669,10 @@ class PuzzleService:
     async def _cutover_write_notes(self, gsheet_cog, hunt, notes, *,
                                    table_name=MATCHING_FEEDERS_TABLE_NAME, notes_col=5,
                                    first_rows=matching.first_row_by_puzzle) -> bool:
-        """Copy each note to column F of its puzzle's first Feeders row, where
-        that cell is still empty. The cut-over retries until the old tab's
+        """Copy each note to the Notes cell of its puzzle's first Feeders row,
+        where that cell is still empty. Notes is column F (*notes_col*), or one
+        to the right on a tab with the "Target of" column: the Table's own
+        header row says which (matching.notes_index). The cut-over retries until the old tab's
         rename lands, so the copy may already be there, or a solver may have
         typed over it since; neither is overwritten (M7).
         The Meta Matching repair also passes the Metas Table, its Notes column
@@ -5689,9 +5691,10 @@ class PuzzleService:
             rng = table["range"]
             start, end = rng.get("startRowIndex", 0), rng["endRowIndex"]
             safe = sheet["properties"]["title"].replace("'", "''")
-            last_col = chr(ord("A") + notes_col)
+            last_col = chr(ord("A") + notes_col + 1)
             resp = await gsheet_cog._values_get(ss, f"'{safe}'!A{start + 1}:{last_col}{end}")
             values = resp.get("values", [])
+            notes_col = matching.notes_index(values[0] if values else [], notes_col)
             keys = [row[0] if row else "" for row in values]
             first = first_rows(keys)
 
@@ -6037,13 +6040,21 @@ class PuzzleService:
             if needs_create:
                 snapshot = (await gsheet_cog.sheet_list(ss))["sheets"]
 
+            def feeders_layout(header):
+                # A tab made with the "Target of" column gets it filled; an
+                # older tab keeps its five bot columns (user, 2026-12-11).
+                if not matching.feeders_has_target_of(header):
+                    return None
+                return matching.feeders_rows(groups, puzzles, link_for, target_of=True), 6
+
             if not await gsheet_cog.reconcile_table(
                     page_id=hunt.matching_sheet_page_id,
                     desired_rows=matching.feeders_rows(groups, puzzles, link_for),
                     data_col_count=5, numeric_cols=(3,),
                     table_name=MATCHING_FEEDERS_TABLE_NAME,
                     whole_rows=True, sheet_snapshot=snapshot,
-                    skip_unchanged=not rewrite_header_rows):
+                    skip_unchanged=not rewrite_header_rows,
+                    rows_for_header=feeders_layout):
                 problems.setdefault(MATCHING_FEEDERS_TABLE_NAME,
                                     f"the {MATCHING_FEEDERS_TABLE_NAME} table was not found, "
                                     "so it was not updated")

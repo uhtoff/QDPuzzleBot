@@ -184,5 +184,6 @@ async def test_a_retried_cutover_never_overwrites_a_note_typed_on_the_new_tab():
     written = {c["range"]["startRowIndex"]: c["rows"][0]["values"][0]["userEnteredValue"]
                for c in cells}
     assert written == {13: {"stringValue": "placeholder note"}}
-    # Still the read of the bot's key column, now out to Notes (column F).
-    assert g._values_get.await_args_list[1].args[1] == "'Meta Matching'!A11:F15"
+    # Still the read of the bot's key column, out to Notes: column F here, and one
+    # further is read because Notes is G on a tab with "Target of" (2026-12-11).
+    assert g._values_get.await_args_list[1].args[1] == "'Meta Matching'!A11:G15"

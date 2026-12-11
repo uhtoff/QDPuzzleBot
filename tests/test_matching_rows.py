@@ -140,3 +140,29 @@ def test_rekey_via_plan_rows():
     assert plan.updates == [(5, ["a:7:31"])]
     assert plan.deletes == [6]
     assert plan.appends == []
+
+
+# --- the "Target of" column (ruling 1c, 2026-12-11): new tabs only -----------------
+
+WIDE = ["key", "Puzzle", "Answer", "Length", "Assigned to", "Target of", "Notes"]
+NARROW = ["key", "Puzzle", "Answer", "Length", "Assigned to", "Notes"]
+
+
+def test_feeders_has_target_of_reads_the_tables_own_header():
+    assert m.feeders_has_target_of(WIDE) is True
+    assert m.feeders_has_target_of(NARROW) is False       # a tab made before the column
+    assert m.feeders_has_target_of(NARROW + ["Target of"]) is False  # a solver's own column
+    assert m.feeders_has_target_of([]) is False
+
+
+def test_feeders_rows_target_of_names_the_group_a_puzzle_is_the_target_of():
+    groups, puzzles = _fx()
+    narrow = {r[0]: r for r in m.feeders_rows(groups, puzzles, _link)}
+    wide = {r[0]: r for r in m.feeders_rows(groups, puzzles, _link, target_of=True)}
+    assert all(len(r) == 5 for r in narrow.values())
+    assert all(len(r) == 6 for r in wide.values())
+    assert wide[_key(puzzles, "M1", "EMBER")][5] == "Fire"   # M1 is Fire's target puzzle
+    assert wide[_key(puzzles, "P1", "KIWI")][5] == ""
+    assert wide["p:2"][5] == ""
+    # The first five columns are the same either way.
+    assert {k: r[:5] for k, r in wide.items()} == narrow

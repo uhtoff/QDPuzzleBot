@@ -144,3 +144,40 @@ def test_whole_rows_empty_header_only_table_with_no_desired_rows_sends_no_row_op
                                     table_name="Meta Matching 900", whole_rows=True))
     kinds = [next(iter(r)) for r in _flat(sent)]
     assert not {"updateCells", "deleteDimension", "insertDimension"} & set(kinds)
+
+
+def test_rows_for_header_picks_the_layout_from_the_tables_own_header():
+    """The Meta Matching answers table has a "Target of" column only on tabs made
+    with it (ruling 1c, 2026-12-11): the caller is handed the header row this
+    reconcile already read, and its answer replaces the rows and the column count."""
+    cog = _cog()
+    values = [[], [], [], ["key", "A", "B", "Extra", "Notes"], ["m:1", "P1", "", "", "keep"]]
+    sent, _ = _setup(cog, values, {"startRowIndex": 3, "endRowIndex": 5,
+                                   "startColumnIndex": 0, "endColumnIndex": 5})
+    seen = []
+
+    def rows_for_header(header):
+        seen.append(header)
+        return [["m:1", "P1", "x", "wide"]], 4
+
+    asyncio.run(cog.reconcile_table(
+        page_id=900, data_col_count=3, desired_rows=[["m:1", "P1", "x"]],
+        table_name="Meta Matching 900", whole_rows=True, rows_for_header=rows_for_header))
+    assert seen == [["key", "A", "B", "Extra", "Notes"]]
+    update = _flat(sent)[0]["updateCells"]
+    assert update["range"]["endColumnIndex"] == 4          # four bot columns, Notes untouched
+    assert [v["userEnteredValue"]["stringValue"] for v in update["rows"][0]["values"]] == [
+        "m:1", "P1", "x", "wide"]
+
+
+def test_rows_for_header_returning_none_keeps_the_given_rows():
+    cog = _cog()
+    values = [[], [], [], ["key", "A", "B", "Notes"], ["m:1", "P1", "", "keep"]]
+    sent, _ = _setup(cog, values, {"startRowIndex": 3, "endRowIndex": 5,
+                                   "startColumnIndex": 0, "endColumnIndex": 4})
+    asyncio.run(cog.reconcile_table(
+        page_id=900, data_col_count=3, desired_rows=[["m:1", "P1", "x"]],
+        table_name="Meta Matching 900", whole_rows=True, rows_for_header=lambda header: None))
+    update = _flat(sent)[0]["updateCells"]
+    assert update["range"]["endColumnIndex"] == 3
+    assert len(update["rows"][0]["values"]) == 3
