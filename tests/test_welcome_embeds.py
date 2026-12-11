@@ -37,6 +37,7 @@ def _hunt(**kw):
     h.end_timestamp = 1765123200
     h.username = "quarantined-decrypters-team-login"
     h.password = "correct-horse-battery-staple-extra-long"
+    h.team_name = "Q" * 150   # the longest a team name can be
     h.voice_channel_id = 1234567890123456789
     return h
 
@@ -345,6 +346,19 @@ async def test_hunt_login_shows_only_the_parts_that_are_set():
     assert _field(await hunt_embed(h), "Hunt").splitlines()[-1] == "Login: team"
     h.username, h.password = "", "pw"
     assert _field(await hunt_embed(h), "Hunt").splitlines()[-1] == "Password: pw"
+
+
+async def test_hunt_team_line_shown_before_login():
+    h = _hunt()
+    h.team_name = "QD"
+    h.username, h.password = "team", "pw"
+    assert "Team: QD\nLogin: team / pw" in _field(await hunt_embed(h), "Hunt")
+
+
+async def test_hunt_team_line_omitted_when_unset():
+    h = _hunt()
+    h.team_name = None
+    assert "Team:" not in _field(await hunt_embed(h), "Hunt")
 
 
 async def test_hunt_shows_the_voice_channel():

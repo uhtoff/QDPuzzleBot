@@ -4360,6 +4360,8 @@ class Puzzles(commands.Cog):
             links.append(f"🔊 <#{hunt.voice_channel_id}>")
         lines.append(" · ".join(links))
 
+        if hunt.team_name:
+            lines.append(f"Team: {hunt.team_name}")
         if hunt.username and hunt.password:
             lines.append(f"Login: {hunt.username} / {hunt.password}")
         elif hunt.username:
