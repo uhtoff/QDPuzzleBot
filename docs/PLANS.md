@@ -892,7 +892,7 @@ Clicking a child in the nested list opens the ordinary drawer, headed "X › c1"
 priority, link, images, extra sheets, notes, and Solve opening the main dialog. The server
 sends each child in the full puzzle shape (today a cut-down `MiniPuzzle`, `bot/web/data.py`).
 
-Rulings from the mock-up (user, 2026-12-11; mock-up not yet approved as a whole):
+Rulings from the mock-up (user, 2026-12-11; approved for building):
 
 - **The row.** Number, name, the answer once solved, a Solve button and the Notes (drawer)
   button, the ordinary row's two icons. The one-line answer box, the rename pencil and the bin
@@ -906,6 +906,9 @@ Rulings from the mock-up (user, 2026-12-11; mock-up not yet approved as a whole)
   value; and the extension's two buttons, "Work on this puzzle" and "Open puzzle as a tab
   group", because both act on the parent's spreadsheet and chat (the server resolves a child
   to its parent for the extension, `_with_parent_and_hunt` in `bot/web/data.py`).
+- **Solve button on the row matches an ordinary row:** green tick while unsolved, red cross
+  once solved; both open the main dialog (as `onUnsolve={onSolve}` does for any row). The
+  child's name stays a link to the drawer as well as the Notes icon.
 - Tagging and make-target are not in the ordinary drawer, so there was nothing to hide.
 
 To do when building (found while mocking up): `?puzzle=<child id>` says "That puzzle no
