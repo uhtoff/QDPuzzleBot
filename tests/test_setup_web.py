@@ -278,7 +278,7 @@ async def test_post_runs_perform_setup_with_fields(web):
     assert kwargs == {"start_timestamp": 1700000000, "username": "u", "password": "p",
                       "create_solved_sheet": True, "sheet_mode": "tabs",
                       "multi_team": False, "invites_by_dashboard": False,
-                      "via_dashboard": True, "requester": None}
+                      "via_dashboard": True, "requester": None, "team_name": None}
 
 
 async def test_retry_finishes_a_partial_setup(web):
@@ -440,4 +440,17 @@ async def test_post_rejects_a_non_bool_multi_team(web, bad):
     resp = await web.client.post(URL, json={**BODY, "multi_team": bad})
     assert resp.status_code == 400
     assert await resp.get_json() == {"error": "bad_value", "field": "multi_team"}
+    web.perform.assert_not_awaited()
+
+
+async def test_post_passes_team_name_through(web):
+    assert (await web.client.post(URL, json={**BODY, "team_name": "Blue Herons"})).status_code == 200
+    assert web.perform.await_args.kwargs["team_name"] == "Blue Herons"
+
+
+@pytest.mark.parametrize("bad", ["x" * 151, 5])
+async def test_post_rejects_a_bad_team_name(web, bad):
+    resp = await web.client.post(URL, json={**BODY, "team_name": bad})
+    assert resp.status_code == 400
+    assert await resp.get_json() == {"error": "bad_value", "field": "team_name"}
     web.perform.assert_not_awaited()

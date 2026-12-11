@@ -174,3 +174,20 @@ async def test_a_rerun_does_not_repeat_the_organiser_reminder():
                return_value=":warning: organisers only"):
         report, _, _ = await _run(_targets(hunt=_hunt(roster_role_id=ROSTER)))
     assert ":warning: organisers only" not in report.steps
+
+
+async def test_run_setup_defaults_team_name_to_roster_role():
+    service = MagicMock(); service.create_hunt = AsyncMock(return_value=_hunt())
+    await _run(_targets(), service)
+    assert service.create_hunt.await_args.kwargs["team_name"] == "Team Rocket"
+
+
+async def test_run_setup_uses_given_team_name():
+    service = MagicMock(); service.create_hunt = AsyncMock(return_value=_hunt())
+    with patch("bot.core.server_setup.GuildSettingsDb"), \
+         patch("bot.core.server_setup.HuntJsonDb"), \
+         patch("bot.core.server_setup.MultiTeamDb") as mdb:
+        mdb.for_hunt.return_value = None
+        await run_setup(service, _guild(), MagicMock(), _targets(), _settings(), _hub_row(),
+                        "Big Hunt", "https://hunt.example", team_name="  Blue Herons ")
+    assert service.create_hunt.await_args.kwargs["team_name"] == "Blue Herons"

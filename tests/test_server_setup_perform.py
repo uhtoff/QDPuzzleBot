@@ -93,8 +93,10 @@ async def test_perform_setup_passes_hunt_fields_to_create_hunt():
         notifier.return_value.welcome = AsyncMock()
         out = await server_setup.perform_setup(
             bot, service, guild, _invoker(), 1000, 70, "Big Hunt", "https://h.example",
-            start_timestamp=1234, username="u", password="p", create_solved_sheet=True)
+            start_timestamp=1234, username="u", password="p", create_solved_sheet=True,
+            team_name="Blue Herons")
     kw = service.create_hunt.await_args.kwargs
+    assert kw["team_name"] == "Blue Herons"
     assert (kw["start_timestamp"], kw["username"], kw["password"], kw["create_solved_sheet"]) == \
         (1234, "u", "p", True)
     assert out.ok and out.hunt is hunt and out.error == ""

@@ -2929,7 +2929,7 @@ async def get_guild_setup(guild_id):
 
 _SETUP_REQUIRED = {"hub_id", "roster_role_id", "hunt_name", "hunt_url"}
 _SETUP_OPTIONAL = {"start_timestamp", "username", "password", "create_solved_sheet",
-                   "send_invites", "sheet_mode", "multi_team"}
+                   "send_invites", "sheet_mode", "multi_team", "team_name"}
 
 
 def _snowflake_field(value):
@@ -2982,6 +2982,8 @@ async def post_guild_setup(guild_id):
         return jsonify({"error": "bad_sheet_mode"}), 400
     if sheet_mode == "files" and body.get("create_solved_sheet", False):
         return jsonify({"error": "files_mode_no_solved_sheet"}), 409
+    if _bad_team_name(body.get("team_name")):
+        return jsonify(_BAD_TEAM_NAME), 400
 
     resolved, err = await _team_setup_ctx(guild_id)
     if err:
@@ -3005,6 +3007,7 @@ async def post_guild_setup(guild_id):
         password=body.get("password", ""),
         create_solved_sheet=body.get("create_solved_sheet", False),
         sheet_mode=sheet_mode, multi_team=body.get("multi_team", False),
+        team_name=body.get("team_name"),
         invites_by_dashboard=bool(body.get("send_invites")), via_dashboard=True,
         requester=requester)
 

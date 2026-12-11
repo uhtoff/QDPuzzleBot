@@ -17,6 +17,7 @@ import discord
 
 from bot.core.constants import ADMIN_ROLES, ORGANISER_ROLE_NAMES
 from bot.core.discord_channels import clean_category_name
+from bot.core.team_name import clean_team_name
 from bot.core import hunt_archive, multi_team as multi_team_core, role_gate, role_panel
 from bot.store import GuildSettingsDb, HuntJsonDb, MultiTeamDb
 from bot.store.hunt_data import HuntData
@@ -175,9 +176,10 @@ def parse_setup_tail(text: str) -> tuple[str, str, bool]:
 
 async def run_setup(service, guild, invoker, targets, settings, hub_row, hunt_name, hunt_url,
                     *, start_timestamp=0, username="", password="", create_solved_sheet=False,
-                    sheet_mode="files", hub=None, multi_team=False):
+                    sheet_mode="files", hub=None, multi_team=False, team_name=None):
     """Do the setup steps, then stamp the run-once lock. Never raises: a failure
-    lands in report.error, with the lock unwritten so a re-run finishes the job."""
+    lands in report.error, with the lock unwritten so a re-run finishes the job.
+    *team_name* blank means the hub role's name (the team is named after it)."""
     report = SetupReport()
     try:
         settings.guild_name = guild.name
@@ -198,7 +200,8 @@ async def run_setup(service, guild, invoker, targets, settings, hub_row, hunt_na
                 username=username, password=password,
                 create_solved_sheet=create_solved_sheet, sheet_mode=sheet_mode,
                 role_name=team, guild_id=settings.id, creator=invoker,
-                confirm_existing_role=True)
+                confirm_existing_role=True,
+                team_name=clean_team_name(team_name) or team)
             report.hunt_created = True
             report.steps.append(f"Created hunt **{hunt.name}**, gated to **{team}**.")
             reminder = role_gate.organiser_reminder(guild)
@@ -270,7 +273,7 @@ def _refused(text):
 async def perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, hunt_name, hunt_url,
                         *, start_timestamp=0, username="", password="", create_solved_sheet=False,
                         sheet_mode="files", on_start=None, invites_by_dashboard=False, via_dashboard=False,
-                        multi_team=False, requester=None):
+                        multi_team=False, requester=None, team_name=None):
     """The whole !setup_server flow after argument parsing, shared with the
     dashboard. *invoker* is a Member of *guild*: it acts there (seeds the team
     role, creates the hunt). *requester*, if given, is the person asking when
@@ -291,7 +294,7 @@ async def perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, hu
             create_solved_sheet=create_solved_sheet, sheet_mode=sheet_mode,
             on_start=on_start,
             invites_by_dashboard=invites_by_dashboard, via_dashboard=via_dashboard,
-            multi_team=multi_team, requester=requester)
+            multi_team=multi_team, requester=requester, team_name=team_name)
     finally:
         _RUNNING.discard(guild.id)
 
@@ -299,7 +302,7 @@ async def perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, hu
 async def _perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, hunt_name, hunt_url,
                          *, start_timestamp, username, password, create_solved_sheet,
                          sheet_mode, on_start, invites_by_dashboard, via_dashboard, multi_team,
-                         requester=None):
+                         requester=None, team_name=None):
     from bot.core import mod_invite       # mod_invite imports this module
     from bot.core.notifier import DiscordNotifier
 
@@ -328,7 +331,7 @@ async def _perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, h
         service, guild, invoker, targets, settings, hub_row, hunt_name, hunt_url,
         start_timestamp=start_timestamp, username=username, password=password,
         create_solved_sheet=create_solved_sheet, sheet_mode=sheet_mode,
-        hub=hub, multi_team=multi_team)
+        hub=hub, multi_team=multi_team, team_name=team_name)
     if report.hunt_created and report.hunt is not None:
         try:
             await DiscordNotifier(bot).welcome(
