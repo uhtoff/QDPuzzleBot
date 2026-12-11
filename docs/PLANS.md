@@ -911,10 +911,48 @@ Rulings from the mock-up (user, 2026-12-11; approved for building):
   child's name stays a link to the drawer as well as the Notes icon.
 - Tagging and make-target are not in the ordinary drawer, so there was nothing to hide.
 
-To do when building (found while mocking up): `?puzzle=<child id>` says "That puzzle no
-longer exists" (the board's lookup knows top-level puzzles only); the list's own rename and
-delete calls go, so the ordinary rename and delete routes must accept a child's id, as must
-status, priority, link, images, extra sheets and notes (not yet traced route by route).
+**Built 2026-12-11** (4f9e5a78 server payload, f29e0dd6 dashboard and guide), on branch
+`one-kind-matching`; not yet on staging or tried on the test site. `?puzzle=<child id>` now
+opens the child's drawer. Delete in a child's drawer calls the child's own nested route.
+Left as it was: an image posted to Discord from a child still links image-only
+(`_post_target` in `bot/web/api.py` sends no `puzzle` id for a child; it could now).
+
+Read from the code, not run: no ordinary route refuses a child's id, and notes, status,
+priority, link, extra sheets and images have no child branch in the service. What the bot
+then does in Discord and Sheets for a child (the pinned info refresh, an extra sheet's tab)
+is unverified, hence checks 6–9 below.
+
+*Point 5: to check on test (not yet done).* The setup has not been run. Any hunt will do; a
+files hunt and a tabs hunt differ only in where a child's tab is, so one of each is best.
+
+Setup: in a hunt on the test site, `!puzzle Parent`; in its channel `!make_minimeta`,
+`!add_mini Child One`, `!add_mini Child Two`. Open the hunt on the dashboard as an organiser
+and click Parent's row to show the list.
+
+- [ ] 1. Each row reads number, name, then a green tick and a Notes icon; no answer box,
+  pencil or bin.
+- [ ] 2. Click Child One's green tick, enter ONE, Solve: the row shows ONE and a red cross at
+  once, Parent's count reads 1/2, and Parent's roll-up table on its sheet shows ONE.
+- [ ] 3. Click the red cross: the dialog offers the pencil on ONE and Mark unsolved. Mark
+  unsolved: the row goes back to a green tick and no answer.
+- [ ] 4. Click Child Two's name: the drawer is headed "Parent › Child Two", with no voice
+  control, no Type row and no "Work on this puzzle" / "Open puzzle as a tab group" buttons.
+  Click "Parent" in the heading: Parent's drawer opens, with those buttons and rows present.
+- [ ] 5. With Child Two's drawer open, copy the page address, open it in a new tab: the same
+  drawer opens (no "That puzzle no longer exists").
+- [ ] 6. In Child Two's drawer set Status to In progress and Priority to High: both show in
+  the drawer after a moment, and nothing odd is posted in Parent's channel or the child's thread.
+- [ ] 7. Set a Link, add a note, add an image: each appears in the drawer; the row's Notes
+  icon shows a 1.
+- [ ] 8. Under Sheets, Add (name "scratch"): a link appears and opens a new tab in the
+  spreadsheet that holds Child Two's own tab. Remove it again.
+- [ ] 9. Rename: click the child's name in the heading, type "Child Deux", Enter: the row,
+  the thread and the sheet tab all take the new name.
+- [ ] 10. Delete: "Delete puzzle…" at the bottom, type the name, confirm: the row goes, the
+  thread and tab are deleted, Parent's count reads 0/1 and its roll-up table loses the row.
+- [ ] 11. As a solver (not an organiser): the drawer heading has no rename pencil and there
+  is no "Delete puzzle…".
+- [ ] 12. Phone width: each child is one line; the drawer fills the screen.
 
 **Open for the design pass**
 
