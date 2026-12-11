@@ -103,6 +103,9 @@ async def list_guilds():
         # state (the small-team convenience, M9), and nagging about it would train
         # people to ignore the banner that matters.
         guild = bot_app().bot.get_guild(int(snowflake)) if snowflake else None
+        # The New hunt form's suggested team name: this server's last one. A sync
+        # DB read, so on a worker thread rather than holding up the event loop.
+        suggestion = await asyncio.to_thread(HuntJsonDb.latest_team_name, guild_id)
         result.append({
             "id": guild_id,
             "guild_snowflake": str(snowflake) if snowflake else None,
@@ -111,8 +114,7 @@ async def list_guilds():
             # The server's "voice channel for every puzzle" default, which the
             # New hunt form starts its checkbox from (as !hunt and setup use it).
             "voice_per_puzzle_default": bool(info.get("use_voice_channels")),
-            # The New hunt form's suggested team name: this server's last one.
-            "team_name_suggestion": HuntJsonDb.latest_team_name(guild_id),
+            "team_name_suggestion": suggestion,
             "admin_tier_pinned": (
                 role_gate.tier_is_pinned(guild, ADMIN_ROLES) if guild is not None
                 else True   # unresolvable guild: stay quiet rather than cry wolf

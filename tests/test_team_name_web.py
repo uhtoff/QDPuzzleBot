@@ -117,3 +117,34 @@ async def test_guilds_carry_team_name_suggestion():
         stop_patches(patches)
     assert body["guilds"][0]["team_name_suggestion"] == "QD"
     mocks[4].latest_team_name.assert_called_once_with(5)
+
+
+@pytest.mark.asyncio
+async def test_guilds_team_name_lookup_runs_off_the_event_loop():
+    """The suggestion is a sync DB read; on the loop it would hold up every
+    other dashboard request while it ran, so it goes to a worker thread."""
+    app = make_web_app("api", cog=MagicMock())
+    threaded = []
+
+    async def fake_to_thread(fn, *args):
+        threaded.append((fn, args))
+        return fn(*args)
+
+    patches = [
+        patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+        patch("bot.web.api.resolve_membership", AsyncMock(return_value=({"123": {}}, {}))),
+        patch("bot.web.api.user_can_manage", AsyncMock(return_value=True)),
+        patch("bot.web.api.data.get_guilds_map",
+              AsyncMock(return_value={5: {"guild_snowflake": "123", "guild_name": "Main"}})),
+        patch("bot.web.api.HuntJsonDb"),
+        patch("bot.web.api.role_gate.tier_is_pinned", return_value=True),
+        patch("bot.web.api.asyncio.to_thread", fake_to_thread),
+    ]
+    mocks = start_patches(patches)
+    mocks[4].latest_team_name.return_value = "QD"
+    try:
+        body = await (await app.test_client().get("/api/guilds?admin=1")).get_json()
+    finally:
+        stop_patches(patches)
+    assert body["guilds"][0]["team_name_suggestion"] == "QD"
+    assert threaded == [(mocks[4].latest_team_name, (5,))]
