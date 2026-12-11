@@ -442,6 +442,7 @@ export default function HuntBoard() {
                 {data.hunt.name}
               </Anchor>
             </Title>
+            {data.hunt.team_name && <Text c="dimmed">{data.hunt.team_name}</Text>}
             {data.hunt.archived && <Badge color="gray">Archived</Badge>}
             {completeLabel(data.hunt.multi_team) && (
               // Not upper-cased like other badges: "1ST OF 5" reads oddly.
@@ -581,6 +582,7 @@ export default function HuntBoard() {
                   end_timestamp={data.hunt.end_timestamp}
                   username={data.hunt.username}
                   password={data.hunt.password}
+                  teamName={data.hunt.team_name}
                   url_sep={data.hunt.url_sep}
                   puzzle_prefix={data.hunt.puzzle_prefix}
                   archived={data.hunt.archived}

@@ -1635,6 +1635,11 @@ A few tidy-ups exist only as Discord commands, because they are about Discord it
 Click **New hunt** on the dashboard's front page and fill in the **Discord server**,
 **Hunt name**, **Website URL** and **Start time**. The other choices:
 
+- **Team name**: the team playing this hunt. It starts filled in with the name from this
+  server's last hunt, so check it and correct it if this time you're playing as someone
+  else. It shows under the hunt's name on the hunt list and the board, and in the hunt's
+  pinned info, and it names the hunt's channel when it's archived. Leave it blank if you
+  don't want one.
 - **Voice channel for every puzzle**: each new puzzle gets its own voice channel
   automatically (see [Voice for the whole hunt](#voice-for-the-whole-hunt)).
 - **Header style**: compact (the default) or the original labelled header on each
@@ -1652,7 +1657,9 @@ Reference spreadsheet.
 `, voice` (a voice channel per puzzle) and `, full` (the labelled sheet header); the role
 name comes first, the keywords after it. Then, in the new hunt's channel, `!set_start
 TIMESTAMP` (and `!set_end TIMESTAMP` if the hunt has an end; hunts default to none) and
-`!set_login user:pass`.
+`!set_login user:pass`. The team name is copied from the server's last hunt; check it in
+the hunt's pinned info and change it with `!set_team Team Name` (`!set_team` alone clears
+it).
 
 ### Manage
 
@@ -1660,8 +1667,9 @@ The hunt board's **Manage** view is one column of sections, top to bottom:
 
 ![Manage](img/userguide/08-manage.png)
 
-- **Hunt details**: website, start time and timezone, end time (or **No end date**) and
-  the shared login. Press **Save settings**.
+- **Hunt details**: website, start time and timezone, end time (or **No end date**), the
+  **Team name** and the shared login. Press **Save settings**. Changing the team name of
+  an archived hunt doesn't rename its archived channel.
 - **Advanced** (folded away): **Header style** and **Voice channel for every new
   puzzle**, and the **URL separator** and **Puzzle prefix** the bot uses to guess puzzle
   addresses (all saved with **Save settings**). Below those, under **Change straight
@@ -1748,6 +1756,8 @@ one-off preparation.
    ![The team-server setup page](img/userguide/18-server-setup.png)
 
    - **Hub** and **Hub role**: your main server, and the team's role from step 2.
+   - **Team name**: leave it blank to use the hub role's name, or type the team's name if
+     it's different.
    - **Are we fielding more than one team?** Answer **Yes** for a multi-team hunt and use the
      same hunt name on every team's server. The first team starts the multi-team hunt; for
      the rest, click its button under **Running on this hub** to join it. See

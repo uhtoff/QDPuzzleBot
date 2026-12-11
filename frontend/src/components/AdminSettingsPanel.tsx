@@ -41,6 +41,7 @@ interface AdminSettingsPanelProps {
   end_timestamp: number | null;
   username: string;
   password: string;
+  teamName: string | null;
   url_sep: string;
   puzzle_prefix: string;
   archived: boolean;
@@ -68,6 +69,7 @@ interface FormValues {
   end_offset_minutes: number;
   username: string;
   password: string;
+  team_name: string;
   url_sep: string;
   puzzle_prefix: string;
   voice_per_puzzle: boolean;
@@ -86,6 +88,7 @@ const SETTING_LABELS: Record<string, string> = {
   end_timestamp: "end time",
   username: "shared username",
   password: "shared password",
+  team_name: "team name",
   url_sep: "URL separator",
   puzzle_prefix: "puzzle prefix",
   voice_per_puzzle: "voice channel for every new puzzle",
@@ -104,6 +107,7 @@ export function AdminSettingsPanel({
   end_timestamp,
   username,
   password,
+  teamName,
   url_sep,
   puzzle_prefix,
   archived,
@@ -145,6 +149,7 @@ export function AdminSettingsPanel({
       end_offset_minutes: offset,
       username,
       password,
+      team_name: teamName ?? "",
       url_sep,
       puzzle_prefix,
       voice_per_puzzle: voicePerPuzzle,
@@ -170,12 +175,13 @@ export function AdminSettingsPanel({
       end_offset_minutes: offset,
       username,
       password,
+      team_name: teamName ?? "",
       url_sep,
       puzzle_prefix,
       voice_per_puzzle: voicePerPuzzle,
       header_style: headerStyle,
     });
-  }, [uid, url, start_timestamp, end_timestamp, username, password, url_sep, puzzle_prefix, voicePerPuzzle, headerStyle]);
+  }, [uid, url, start_timestamp, end_timestamp, username, password, teamName, url_sep, puzzle_prefix, voicePerPuzzle, headerStyle]);
 
   const formStartTs = values.start_local
     ? localToTs(values.start_local, values.start_offset_minutes)
@@ -215,6 +221,11 @@ export function AdminSettingsPanel({
     if (values.password !== password) {
       patch.password = values.password;
     }
+    // Blank clears it (null); compared trimmed so stray spaces aren't a change.
+    const teamNameValue = values.team_name.trim() || null;
+    if (teamNameValue !== (teamName ?? null)) {
+      patch.team_name = teamNameValue;
+    }
     if (values.url_sep !== url_sep) {
       patch.url_sep = values.url_sep;
     }
@@ -245,7 +256,7 @@ export function AdminSettingsPanel({
         notifications.show({ message: (e as Error).message, color: "red" });
       },
     });
-  }, [values, endTs, endError, url, start_timestamp, end_timestamp, username, password, url_sep, puzzle_prefix, voicePerPuzzle, headerStyle, settingsMut]);
+  }, [values, endTs, endError, url, start_timestamp, end_timestamp, username, password, teamName, url_sep, puzzle_prefix, voicePerPuzzle, headerStyle, settingsMut]);
 
   const handleToggleComplete = (complete: boolean) => {
     completeMut.mutate(complete, {
@@ -385,6 +396,14 @@ export function AdminSettingsPanel({
           onOffsetChange={(o) => setValues((s) => ({ ...s, end_offset_minutes: o }))}
           error={values.end_local ? endError : null}
           selectWidth={130}
+        />
+
+        <TextInput
+          label="Team name"
+          description="Shown on the dashboard and the hunt pin, and used for the archived channel's name."
+          maxLength={150}
+          value={values.team_name}
+          onChange={(e) => setValues((v) => ({ ...v, team_name: e.target.value }))}
         />
 
         <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">

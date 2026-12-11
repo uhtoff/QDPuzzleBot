@@ -18,6 +18,11 @@ const filled = (over: Partial<SetupForm> = {}): SetupForm => ({
 });
 
 describe("buildPayload", () => {
+  it("sends a trimmed team name, and leaves a blank one out (hub role name)", () => {
+    expect(buildPayload(filled({ teamName: "  Blue Herons " })).team_name).toBe("Blue Herons");
+    expect("team_name" in buildPayload(filled({ teamName: "  " }))).toBe(false);
+  });
+
   it("omits blank optionals and defaults send_invites to false", () => {
     expect(buildPayload(filled({ username: "  ", password: "" }))).toEqual({
       hub_id: "11",

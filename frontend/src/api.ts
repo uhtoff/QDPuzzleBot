@@ -1070,6 +1070,8 @@ export interface HuntSettingsPatch {
   end_timestamp?: number | null;
   username?: string;
   password?: string;
+  /** null clears it. */
+  team_name?: string | null;
   url_sep?: string;
   puzzle_prefix?: string;
   header_style?: "full" | "compact";
@@ -1275,6 +1277,7 @@ export interface CreateHuntPayload {
   /** Omitted = no end date. */
   end_timestamp?: number;
   role_name?: string;
+  team_name?: string;
   username?: string;
   password?: string;
   create_solved_sheet?: boolean;

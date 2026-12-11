@@ -145,6 +145,15 @@ export function SetupFormView({
         searchable
         required
       />
+      <TextInput
+        label="Team name"
+        description="Blank uses the hub role's name."
+        placeholder={hub?.roles.find((r) => r.id === form.roleId)?.name ?? ""}
+        maxLength={150}
+        value={form.teamName}
+        onChange={(e) => set("teamName", e.currentTarget.value)}
+        disabled={reusing}
+      />
       <Stack gap={4}>
         <Text size="sm" fw={500}>
           Are we fielding more than one team?

@@ -7,6 +7,8 @@ export interface Guild {
   /** The server's "voice channel for every puzzle" setting: the default the
    *  New hunt form starts from, as !hunt and setup do. */
   voice_per_puzzle_default: boolean;
+  /** The New hunt form's suggested team name: this server's last one, or null. */
+  team_name_suggestion: string | null;
   /** False while the guild still matches the ADMIN tier by role name — the one
    *  state worth a banner. The organiser tier's state deliberately isn't here:
    *  leaving it unpinned is legitimate, and nagging about it would train people
@@ -82,6 +84,8 @@ export interface HuntSummary {
   archived: boolean;
   guild_snowflake: number | null;
   guild_name: string | null;
+  /** The confirmed team name; null = not set (nothing shown). */
+  team_name: string | null;
   start_time: string | null;
   solve_time: string | null;
 }
@@ -229,6 +233,8 @@ export interface HuntDetail {
   hunt: {
     uid: string;
     name: string;
+    /** The confirmed team name; null = not set (nothing shown). */
+    team_name: string | null;
     url: string;
     archived: boolean;
     is_gated: boolean;
