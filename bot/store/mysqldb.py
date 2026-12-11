@@ -332,6 +332,20 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
         )
         return HuntData.import_dict(row) if row else None
 
+    def latest_team_name(self, guild_row_id):
+        """The team name of the most recent named hunt on the guild whose ROW id is
+        *guild_row_id* (newest start_time, then id), or None: the setup suggestion.
+        Team-server hunts (a hub roster role) are left out -- archived ones are
+        re-homed onto the hub carrying another team's name."""
+        row = self._fetch_one(
+            "SELECT team_name FROM `hunts` WHERE guild_id = %s "
+            "AND team_name IS NOT NULL AND team_name <> '' "
+            "AND (roster_role_id IS NULL OR roster_role_id = 0) "
+            "ORDER BY start_time IS NULL, start_time DESC, id DESC LIMIT 1",
+            (guild_row_id,),
+        )
+        return row["team_name"] if row else None
+
     def live_invited_hunts_for_roster(self, roster_role_id):
         """[(hunt, team guild snowflake)] for live hunts whose hub roster role is
         *roster_role_id* and whose invites have gone out (invites_sent_time set):
