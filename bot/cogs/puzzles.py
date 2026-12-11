@@ -31,6 +31,7 @@ from bot.utils.components import (
     build_plain_messages, build_sectioned_views, send_plain, send_views,
 )
 from bot.core.pin_images import images_field_value, pin_images_for
+from bot.core.team_name import TEAM_NAME_MAX, TeamNameTooLong
 from bot.core.constants import (DEFAULT_HEADER_STYLE, HEADER_FULL, HEADER_STYLES,
                                 HEADER_STYLE_LABELS, ADMIN_ROLES, ORGANISER_ROLES, ORGANISER_ROLE_NAMES, STATUSES, PRIORITIES, format_status, format_priority)
 from bot.core import hub_channel, role_gate, template_link, usage
@@ -948,6 +949,9 @@ class Puzzles(commands.Cog):
             return None
 
         settings = self.get_guild_data(ctx)
+        # No dialog here, so the server's last team name is saved as it is; the
+        # hunt pin shows it, and !set_team fixes a wrong one.
+        team_name = HuntJsonDb.latest_team_name(settings.id) if settings else None
         confirm_existing = False
         while True:
             try:
@@ -963,6 +967,7 @@ class Puzzles(commands.Cog):
                     guild_id=settings.id if settings else 0,
                     creator=ctx.author,
                     confirm_existing_role=confirm_existing,
+                    team_name=team_name,
                 )
                 break
             except RuntimeError as exc:
@@ -3946,6 +3951,30 @@ class Puzzles(commands.Cog):
             )
 
         await ctx.send(f"Unable to parse details {arg}, try using `!set_login username:password`")
+
+    @commands.command()
+    @is_admin()
+    async def set_team(self, ctx, *, arg: str = ""):
+        """*Set the name of the team playing this hunt (shown on the dashboard and hunt info).*
+
+        Usage: `!set_team team name` -- or `!set_team` alone to clear it.
+        Example: `!set_team Quarantined Decrypters`
+        Run in any channel belonging to the hunt. Admins/mods only."""
+        if self.get_channel_type(ctx) == "Guild":
+            await ctx.send(":x: This must be sent in a channel related to a hunt")
+            return
+        hunt = self.get_hunt(ctx)
+        assert hunt is not None  # non-Guild channels always resolve their hunt
+        name = arg.strip() or None
+        try:
+            await self.service.update_hunt_settings(hunt, team_name=name)
+        except TeamNameTooLong:
+            return await ctx.send(f":x: Team names can be at most {TEAM_NAME_MAX} characters.")
+        await self.service.notifier.refresh_info(ctx.guild, hunt)
+        if name:
+            return await ctx.send(
+                f":white_check_mark: Team name for hunt {hunt.name} is now **{name}**")
+        await ctx.send(f":white_check_mark: Cleared the team name for hunt {hunt.name}")
 
     @commands.command()
     @is_admin()

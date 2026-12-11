@@ -140,3 +140,67 @@ async def test_create_hunt_rejects_long_team_name(web):
     assert resp.status_code == 400
     assert await resp.get_json() == {"error": "bad_value", "field": "team_name"}
     cog.service.create_hunt.assert_not_awaited()
+
+
+# ------------------------------------------------------- team name (Discord)
+@pytest.mark.asyncio
+async def test_hunt_command_saves_suggested_team_name():
+    """!hunt has no dialog: it saves the server's last team name as it is."""
+    from bot.cogs.puzzles import Puzzles
+    cog = make_cog()
+    cog.check_available_space = AsyncMock(return_value=True)
+    cog.get_guild_data = lambda ctx: MagicMock(id=7)
+    cog.service.create_hunt = AsyncMock(return_value=MagicMock(role_id=1, channel_id=0))
+    cog.bot = MagicMock()
+    with patch("bot.cogs.puzzles.HuntJsonDb") as hdb, \
+         patch("bot.core.notifier.DiscordNotifier") as notifier:
+        hdb.latest_team_name.return_value = "QD"
+        notifier.return_value.welcome = AsyncMock()
+        await Puzzles.create_hunt(cog, make_ctx(), "H", "https://h/")
+    hdb.latest_team_name.assert_called_once_with(7)
+    assert cog.service.create_hunt.await_args.kwargs["team_name"] == "QD"
+
+
+def _team_cog():
+    hunt = MagicMock()
+    hunt.name = "H"
+    cog = make_cog(hunt=hunt)
+    cog.get_channel_type = lambda ctx: "Hunt"
+    cog.service.update_hunt_settings = AsyncMock()
+    cog.service.notifier.refresh_info = AsyncMock()
+    return cog, hunt
+
+
+@pytest.mark.asyncio
+async def test_set_team_sets_and_refreshes_pin():
+    from bot.cogs.puzzles import Puzzles
+    cog, hunt = _team_cog()
+    ctx = make_ctx()
+    await Puzzles.set_team.callback(cog, ctx, arg="Quarantined Decrypters")
+    cog.service.update_hunt_settings.assert_awaited_once_with(
+        hunt, team_name="Quarantined Decrypters")
+    cog.service.notifier.refresh_info.assert_awaited_once_with(ctx.guild, hunt)
+    ctx.send.assert_awaited_once_with(
+        ":white_check_mark: Team name for hunt H is now **Quarantined Decrypters**")
+
+
+@pytest.mark.asyncio
+async def test_set_team_no_arg_clears():
+    from bot.cogs.puzzles import Puzzles
+    cog, hunt = _team_cog()
+    ctx = make_ctx()
+    await Puzzles.set_team.callback(cog, ctx)
+    cog.service.update_hunt_settings.assert_awaited_once_with(hunt, team_name=None)
+    ctx.send.assert_awaited_once_with(":white_check_mark: Cleared the team name for hunt H")
+
+
+@pytest.mark.asyncio
+async def test_set_team_too_long_refuses():
+    from bot.cogs.puzzles import Puzzles
+    from bot.core.team_name import TeamNameTooLong
+    cog, hunt = _team_cog()
+    cog.service.update_hunt_settings = AsyncMock(side_effect=TeamNameTooLong("too long"))
+    ctx = make_ctx()
+    await Puzzles.set_team.callback(cog, ctx, arg="x" * 151)
+    cog.service.notifier.refresh_info.assert_not_awaited()
+    ctx.send.assert_awaited_once_with(":x: Team names can be at most 150 characters.")
