@@ -124,10 +124,11 @@ def test_group_count_still_skips_a_child_puzzle():
     assert (c.assigned, c.pending) == (3, 1)
 
 
-def test_listed_metas_excludes_metameta():
+def test_listed_metas_includes_a_group_fed_only_by_target_puzzles():
+    """Ruling 1e (user, 2026-12-11): Sun, fed only by a target puzzle, is listed
+    like any group that takes feeds tags. "metameta" is still its label."""
     groups, puzzles = _fixture()
-    assert [g.name for g in m.listed_metas(groups, puzzles)] == ["Fire", "Water", "Sky", "Earth"]
-    # Was matching.is_metameta (test-only, removed in S2): same facts via meta_kind.
+    assert [g.name for g in m.listed_metas(groups, puzzles)] == ["Fire", "Water", "Sky", "Earth", "Sun"]
     assert m.meta_kind(_by_id(groups, SUN), puzzles) == "metameta"
     assert m.meta_kind(_by_id(groups, FIRE), puzzles) == "meta"
 
@@ -245,4 +246,12 @@ def test_meta_kind_self_feed_and_mixed(gid, kind):
 
 def test_listed_metas_with_self_feed_and_mixed():
     groups, puzzles = _kind_fixture()
-    assert [g.id for g in m.listed_metas(groups, puzzles)] == [K_FIRE, K_WATER, K_SKY]
+    # Every kind that takes feeds tags; the Capstone-typed K_HOLD stays out.
+    assert [g.id for g in m.listed_metas(groups, puzzles)] == [K_FIRE, K_WATER, K_SKY, K_SUN, K_EARTH]
+
+
+@pytest.mark.parametrize("kind,takes", [
+    ("meta", True), ("metameta", True), ("capstone", False), ("runaround", False), (None, False),
+])
+def test_takes_feeding_answers(kind, takes):
+    assert m.takes_feeding_answers(kind) is takes

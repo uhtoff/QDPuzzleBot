@@ -31,9 +31,9 @@ describe("panelPuzzles / listedMetas", () => {
     const { puzzles } = setup();
     expect(puzzles.map((p) => p.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 100]);
   });
-  it("excludes the metameta SUN", () => {
+  it("lists SUN, fed only by a target puzzle (ruling 1e, 2026-12-11)", () => {
     const { board, puzzles } = setup();
-    expect(listedMetas(board, puzzles).map((g) => g.name)).toEqual(["Fire", "Water", "Sky", "Earth"]);
+    expect(listedMetas(board, puzzles).map((g) => g.name)).toEqual(["Fire", "Water", "Sky", "Earth", "Sun"]);
   });
   it("follows the board's kind, not only the stored type", () => {
     const { board, puzzles } = setup();
@@ -64,7 +64,7 @@ describe("metaKind: self-feed and mixed feeders (S2/M6, mirrors tests/test_match
   it("a Capstone-typed self-feed alone falls back to the stored type", () => expect(kindOf(HOLD)).toBe("capstone"));
   it("listedMetas takes the self-feed and the mixed meta", () => {
     const { board, puzzles } = metaKindFixture();
-    expect(listedMetas(board, puzzles).map((g) => g.tag_group_id)).toEqual([FIRE, WATER, SKY]);
+    expect(listedMetas(board, puzzles).map((g) => g.tag_group_id)).toEqual([FIRE, WATER, SKY, SUN, EARTH]);
   });
 });
 
@@ -99,7 +99,8 @@ describe("groupCount", () => {
   });
   it("hunt totals", () => {
     const { board, puzzles } = setup();
-    expect(huntTotals(board, puzzles)).toEqual({ stillNeeded: 6, unassigned: 4 });
+    // Fire 1 + Water 5 + Sun 2 (Sun is listed since ruling 1e).
+    expect(huntTotals(board, puzzles)).toEqual({ stillNeeded: 8, unassigned: 4 });
   });
 });
 

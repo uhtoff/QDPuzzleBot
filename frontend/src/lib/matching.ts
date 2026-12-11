@@ -69,9 +69,14 @@ export function metaKind(g: BoardGroup, puzzles: Puzzle[]): MetaKind | null {
   return g.group_type === "Capstone" ? "capstone" : "meta";
 }
 
-/** The metas that take an expected count and get matched (kind "meta"), in board order. */
+/** The groups that take an expected count and get matched, in board order: any group whose
+ *  target is fed through feeds tags, whoever feeds it, so "meta" and "metameta" alike (user,
+ *  2026-12-11). Mirrors bot/core/matching.py takes_feeding_answers. */
 export function listedMetas(board: BoardGroup[], puzzles: Puzzle[]): BoardGroup[] {
-  return board.filter((g) => metaKind(g, puzzles) === "meta");
+  return board.filter((g) => {
+    const kind = metaKind(g, puzzles);
+    return kind === "meta" || kind === "metameta";
+  });
 }
 
 export function groupCount(g: BoardGroup, puzzles: Puzzle[]): MetaCount {

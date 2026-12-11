@@ -98,16 +98,16 @@ async def test_stored_capstone_with_feeds_members_is_a_meta(dbs):
     gdb.set_expected_feeding_answers.assert_called_once_with(GID, 3, True)
 
 
-async def test_refuses_metameta(dbs):
+async def test_accepts_a_group_fed_only_by_target_puzzles(dbs):
+    """Ruling 1e (user, 2026-12-11): the "metameta" kind takes a count like a meta."""
     pdb, gdb = dbs
     g = _group()
     sub = make_puzzle(id=200, name="sub", is_target=True)
     sub.add_edge(GID, "feeds")
     pdb.get_all_from_hunt.return_value = [sub]
-    with pytest.raises(ValueError, match="metameta"):
-        await PuzzleService(None).set_expected_feeding_answers(
-            make_hunt(), g, 3, confirmed=True)
-    gdb.set_expected_feeding_answers.assert_not_called()
+    await PuzzleService(None).set_expected_feeding_answers(
+        make_hunt(), g, 3, confirmed=True)
+    gdb.set_expected_feeding_answers.assert_called_once_with(GID, 3, True)
 
 
 def test_method_pushes_board():

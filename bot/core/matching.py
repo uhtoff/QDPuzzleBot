@@ -75,11 +75,22 @@ def meta_kind(group: TagGroupData, puzzles: Sequence[PuzzleData]) -> MetaKind | 
     return group_kind(group, puzzles)
 
 
+def takes_feeding_answers(kind: "str | None") -> bool:
+    """THE rule for which targets take an expected feeding count and get matched
+    (the Metas table, `!feeders`, the over-fill warning, the panel's list): any
+    group whose target is fed through `feeds` tags, whoever feeds it, so "meta"
+    and "metameta" alike (user, 2026-12-11). A capstone's members are tagged
+    `informs` and a runaround collects from below, so neither takes a count.
+    frontend/src/lib/matching.ts `listedMetas` mirrors it."""
+    return kind in ("meta", "metameta")
+
+
 def listed_metas(
     groups: Sequence[TagGroupData], puzzles: Sequence[PuzzleData]
 ) -> list[TagGroupData]:
-    """The metas that take an expected feeding count and get matched: kind "meta"."""
-    return [g for g in groups if meta_kind(g, puzzles) == "meta"]
+    """The groups that take an expected feeding count and get matched
+    (`takes_feeding_answers`)."""
+    return [g for g in groups if takes_feeding_answers(meta_kind(g, puzzles))]
 
 
 def _eligible(puzzle: PuzzleData, target_of: Mapping[int, int]) -> list[int]:

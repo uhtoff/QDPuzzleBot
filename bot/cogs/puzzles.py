@@ -2644,7 +2644,8 @@ class Puzzles(commands.Cog):
         the count is unconfirmed or unknown: that can never warn, and a tag
         doesn't change it, so the second whole-hunt read is skipped. Both
         reads run off the event loop."""
-        if await asyncio.to_thread(self.service.group_meta_kind, group) != "meta":
+        if not matching.takes_feeding_answers(
+                await asyncio.to_thread(self.service.group_meta_kind, group)):
             return None
         before = await asyncio.to_thread(self.service.feeding_counts,
                                          self.get_hunt(ctx), group)
@@ -5378,7 +5379,7 @@ class Puzzles(commands.Cog):
             return
         hunt = self.get_hunt(ctx)
         group, kind = self.service.target_group_kind(hunt, puzzle)
-        if group is None or kind != "meta":
+        if group is None or not matching.takes_feeding_answers(kind):
             await ctx.send(self._feeders_refusal(kind))
             return
         text = count.strip()
@@ -5426,7 +5427,6 @@ class Puzzles(commands.Cog):
         return {
             "capstone": ":x: Capstones don't accept feeder counts.",
             "runaround": ":x: Runarounds don't accept feeder counts.",
-            "metameta": ":x: Metametas don't accept feeder counts \u2014 their feeders are other metas.",
         }.get(kind or "", ":x: `!feeders` runs in a metapuzzle's own channel.")
 
     def _list_answers(self, puzzle):

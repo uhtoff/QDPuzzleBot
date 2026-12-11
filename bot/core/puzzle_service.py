@@ -3766,8 +3766,8 @@ class PuzzleService:
 
     def target_group_kind(self, hunt, puzzle) -> "tuple[TagGroupData | None, str | None]":
         """(group whose target is *puzzle*, its matching.meta_kind), or (None, None)
-        when *puzzle* is no group's target. `!feeders` works only for kind "meta"
-        and names the kind when it refuses."""
+        when *puzzle* is no group's target. `!feeders` works only for a kind
+        matching.takes_feeding_answers and names the kind when it refuses."""
         puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
         for g in TagGroupJsonDb.get_all(hunt.id):
             if (g.target_puzzle_id or 0) > 0 and g.target_puzzle_id == puzzle.id:
@@ -3778,11 +3778,11 @@ class PuzzleService:
     async def set_expected_feeding_answers(self, hunt, group, count: "int | None",
                                            *, confirmed: bool, by=None) -> None:
         """Set a meta's expected feeding-answer count (None = unknown, stored
-        confirmed). Only for matching.meta_kind "meta"; otherwise ValueError
-        naming the kind ("capstone", "runaround", "metameta", or "no target"),
+        confirmed). Only for a kind matching.takes_feeding_answers; otherwise
+        ValueError naming the kind ("capstone", "runaround", or "no target"),
         before any write."""
         kind = matching.meta_kind(group, PuzzleJsonDb.get_all_from_hunt(hunt.id))
-        if kind != "meta":
+        if not matching.takes_feeding_answers(kind):
             raise ValueError(kind or "no target")
         if count is None:
             confirmed = True

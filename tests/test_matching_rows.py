@@ -1,7 +1,7 @@
 from bot.core import matching as m
 from bot.core.sheet_location import Link
 from bot.core.table_reconcile import plan_rows
-from tests.test_matching import EARTH, FIRE, M1_ID, SKY, WATER, _fixture, _pid
+from tests.test_matching import EARTH, FIRE, M1_ID, SKY, SUN, WATER, _fixture, _pid
 
 
 def _fx():
@@ -78,9 +78,11 @@ def test_metas_rows():
     _pid(puzzles, "M1").solved = True
     _pid(puzzles, "M1").solution = "ember"
     rows = m.metas_rows(groups, puzzles, _link)
-    assert [r[0] for r in rows] == [f"m:{g}" for g in (FIRE, WATER, SKY, EARTH)]
+    # Sun, fed only by the target puzzle M1, is a row too (ruling 1e, 2026-12-11),
+    # with M1's EMBER counted on it (ruling 1a).
+    assert [r[0] for r in rows] == [f"m:{g}" for g in (FIRE, WATER, SKY, EARTH, SUN)]
     assert [r[3:] for r in rows] == [
-        [3, 1, "5", 1], [1, "", "6?", 5], [0, 1, "", ""], [3, "", "2", -1]]
+        [3, 1, "5", 1], [1, "", "6?", 5], [0, 1, "", ""], [3, "", "2", -1], [1, "", "3", 2]]
     assert rows[0][1] == Link("Fire", f"http://x/{M1_ID}")
     assert rows[0][2] == "EMBER"
     assert rows[1][1] == Link("Water", None)  # target not among puzzles

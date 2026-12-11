@@ -36,7 +36,7 @@ describe("MatchingPanel (static markup on the spec fixture)", () => {
   });
 
   it("header shows the hunt totals", () => {
-    expect(text).toContain("Still needed 6");
+    expect(text).toContain("Still needed 8"); // Fire 1, Water 5, Sun 2 (listed since ruling 1e)
     expect(text).toContain("Unassigned 4");
   });
   it("metas list shows assigned+pending, expected guess, and over", () => {
@@ -61,6 +61,6 @@ describe("MatchingPanel (static markup on the spec fixture)", () => {
       ),
     );
     expect(t).toMatch(/Answers · \d+/);
-    expect(t).toContain("Metas · need 6");
+    expect(t).toContain("Metas · need 8");
   });
 });
