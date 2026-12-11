@@ -1726,11 +1726,14 @@ class PuzzleService:
         holding none of its answers. An unfinished puzzle, or one with an answer
         still unplaced, keeps every tag -- that answer may yet go there. Only
         feeds tags to groups with a target are touched (informs and grab-bag
-        tags, targetless groups, minis and metas never). Given a `guild`, a
+        tags, targetless groups and minis never). The same rule for every
+        puzzle, a target puzzle included (user, 2026-12-11): it never leaves the
+        group it is the target of, so an unused self-feed there ends instead
+        (_end_self_feed) and is not counted as untagged. Given a `guild`, a
         channel left in a dropped group's category is moved out
         (_move_out_of_dropped_groups). Returns (untagged group ids, group ids
         whose sheet refresh failed); never raises a sheet error."""
-        if not puzzle.solved or puzzle.is_target or puzzle.parent_puzzle_id:
+        if not puzzle.solved or puzzle.parent_puzzle_id:
             return [], []
         answers = puzzle.answers or []
         if not answers:
@@ -1745,6 +1748,9 @@ class PuzzleService:
                 continue
             group = TagGroupJsonDb.get_by_attr(id=gid)
             if group is None:
+                continue
+            if group.target_puzzle_id == puzzle.id:
+                failed.extend(await self._end_self_feed(puzzle, group, guild))
                 continue
             try:
                 await self.untag_from(puzzle, group, edge="feeds", guild=guild)
