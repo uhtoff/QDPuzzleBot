@@ -875,11 +875,19 @@ answer yet) beside a table of metas showing how many answers each has
 - **Other targets.** Under the metas, **Feeds nothing** marks an answer as used by no
   meta, and **Back to unassigned** takes a placement away.
 - **Finding things.** The list starts on what is still **Unassigned**; the **All** and
-  **Feeds nothing** chips show the rest. **Metas** lists the metas' own answers, to place
-  on a metameta or to make a meta feed itself; they appear under **All** too (and under
-  **Feeds nothing** once marked so), but never in **Unassigned**. **Find a puzzle or answer** searches the rows;
+  **Feeds nothing** chips show the rest. **Find a puzzle or answer** searches the rows;
   click a column heading to sort, and a meta's **Assigned** count to see just its
   answers.
+- **Metas' own answers.** A meta's answer is an answer like any other: it is
+  **Unassigned** until you place it (on a metameta, or on its own meta to make it feed
+  itself) or mark it **Feeds nothing**, and an unsolved meta that feeds nothing yet is
+  listed under *Unsolved puzzles* the same way. These rows carry a small **target** tag.
+  **Show** narrows the list to **Target puzzles** or **Other puzzles**, with whichever
+  chip is selected.
+- **Which metas are listed.** Every meta that takes feeding answers, metametas included.
+  The coloured bar at the left of each row is the same colour as its card on the board,
+  and a metameta says so under its name. Capstones and runarounds are not listed: they
+  are tagged differently and take no count.
 - **Expected counts.** Type the number of answers a meta takes in its **Expect** cell (a
   trailing `?` marks it as a guess). **Need** then counts down as answers arrive.
 - **The over-fill question.** If a meta's count is definite and a placement would take it
@@ -1241,7 +1249,13 @@ which meta. It shows the same thing as the dashboard's
 **Metas** on top (one row per meta, with how many answers it has, needs and is still
 missing) and **Feeders** below it (one row per answer, or one row for a puzzle with no
 answer yet). A feeder's **Assigned to** cell names the meta or metas it feeds; rows that
-are already assigned are greyed rather than removed.
+are already assigned are greyed rather than removed. Metas' own answers are rows too, and
+a metameta has a row in the Metas table.
+
+On a tab made from December 2026 on, a **Target of** column sits before Notes: it names
+the group a puzzle is the meta of, and is blank for every other puzzle. Filter it by
+condition **Is empty** (or **Is not empty**) to see only ordinary puzzles, or only metas.
+A tab made before then does not have the column.
 
 Row 1 shows the counts, and a warning if a filter is hiding rows (so you know the counts
 are not the whole picture). To see only the feeders still to place, filter the Feeders
