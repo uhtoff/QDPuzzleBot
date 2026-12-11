@@ -92,7 +92,10 @@ def group_count(
     assigned = 0
     pending = 0
     for p in puzzles:
-        if not is_feeder(p):
+        # Every puzzle counts, a target puzzle included (an answer is an answer;
+        # user, 2026-12-10). A child puzzle is in no group's count until children
+        # are tagged onto their parent (docs/PLANS.md, "Puzzle kinds").
+        if p.parent_puzzle_id:
             continue
         eligible = _eligible(p, target_of)
         placed_here = sum(

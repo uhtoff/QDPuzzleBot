@@ -86,11 +86,42 @@ def _count(groups, puzzles, gid):
     (WATER, 1, 0, 6, False, 5),
     (SKY, 0, 1, None, True, None),
     (EARTH, 3, 0, 2, True, -1),
+    # A target puzzle's answer counts like any puzzle's (user, 2026-12-10/11): M1 is
+    # Fire's target, and its EMBER is placed on Sun.
+    (SUN, 1, 0, 3, True, 2),
 ])
 def test_group_counts_match_worked_examples(gid, assigned, pending, expected, confirmed, need):
     groups, puzzles = _fixture()
     c = _count(groups, puzzles, gid)
     assert c == m.MetaCount(gid, assigned, pending, expected, confirmed, need)
+
+
+def test_group_count_counts_an_unsolved_target_puzzle_as_pending():
+    """A target puzzle tagged feeds into another group, with nothing placed there
+    yet, is one more answer to come -- exactly as for any other puzzle."""
+    groups, puzzles = _fixture()
+    puzzles.append(_pz(102, "M2", is_target=True, feeds=[SUN]))
+    c = _count(groups, puzzles, SUN)
+    assert (c.assigned, c.pending, c.need) == (1, 1, 1)
+
+
+def test_group_count_counts_a_target_puzzle_feeding_its_own_group():
+    """Fire's target also feeds Fire: its answer placed there is one of Fire's."""
+    groups, puzzles = _fixture()
+    m1 = _pid(puzzles, "M1")
+    m1.add_edge(FIRE, "feeds")
+    m1.answers.append(_a("ASH", [FIRE]))
+    c = _count(groups, puzzles, FIRE)
+    assert (c.assigned, c.pending, c.need) == (4, 1, 0)
+
+
+def test_group_count_still_skips_a_child_puzzle():
+    """P15 is a child of P3 carrying a feeds tag to Fire; until children are tagged
+    onto their parent (the subpuzzle tag) they are in no group's count."""
+    groups, puzzles = _fixture()
+    _pid(puzzles, "P15").answers = [_a("SEED", [FIRE])]
+    c = _count(groups, puzzles, FIRE)
+    assert (c.assigned, c.pending) == (3, 1)
 
 
 def test_listed_metas_excludes_metameta():

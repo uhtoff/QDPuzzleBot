@@ -16,7 +16,6 @@ export interface MetaCount {
 }
 
 const isTarget = (p: Puzzle) => p.rounds.some((r) => r.is_target_of);
-const isFeeder = (p: Puzzle) => !isTarget(p);
 const feedsRound = (p: Puzzle, groupId: number) => p.rounds.some((r) => r.id === groupId && r.edges.includes("feeds"));
 /** Feeds rounds that are metas: a group code and, when the board is known, a target
  *  (mirrors placements.eligible_targets, which needs target_of(gid) > 0). */
@@ -78,8 +77,9 @@ export function listedMetas(board: BoardGroup[], puzzles: Puzzle[]): BoardGroup[
 export function groupCount(g: BoardGroup, puzzles: Puzzle[]): MetaCount {
   let assigned = 0;
   let pending = 0;
+  // Every puzzle on the board counts, a target puzzle included (user, 2026-12-10).
+  // Child puzzles are not board rows, so they are not here to count.
   for (const p of puzzles) {
-    if (!isFeeder(p)) continue;
     const placedHere = p.answers.filter((a) => a.placements.includes(g.tag_group_id)).length;
     assigned += placedHere;
     if (feedsRound(p, g.tag_group_id) && !p.solved && placedHere === 0) pending += 1;

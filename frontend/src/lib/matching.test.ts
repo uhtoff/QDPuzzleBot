@@ -8,7 +8,7 @@ import {
   type MatchRow, type MetaCount, type PendingOp,
 } from "./matching";
 
-import { EARTH, FIRE, HOLD, NAMES, SKY, SUN, WATER, ans, edgeShapesFixture, fixtureBoard, metaKindFixture } from "./matchingFixture";
+import { EARTH, FIRE, HOLD, NAMES, SKY, SUN, WATER, ans, edgeShapesFixture, fixtureBoard, fixturePuzzles, metaKindFixture, mk, rd } from "./matchingFixture";
 
 
 const setup = () => {
@@ -80,6 +80,22 @@ describe("groupCount", () => {
   });
   it("EARTH: over by one; P10 complete", () => {
     expect(countOf(EARTH)).toMatchObject({ assigned: 3, pending: 0, expected: 2, confirmed: true, need: -1 });
+  });
+  // A target puzzle's answer counts like any puzzle's (user, 2026-12-10/11); mirrors
+  // tests/test_matching.py.
+  it("SUN: M1, Fire's target, has EMBER placed there", () => {
+    expect(countOf(SUN)).toMatchObject({ assigned: 1, pending: 0, expected: 3, confirmed: true, need: 2 });
+  });
+  it("an unsolved target puzzle tagged feeds is pending", () => {
+    const puzzles = [...fixturePuzzles(), mk(102, "M2", { is_meta: true, rounds: [rd(WATER, ["target"], true), rd(SUN, ["feeds"])] })];
+    expect(countOf(SUN, fixtureBoard(puzzles))).toMatchObject({ assigned: 1, pending: 1, need: 1 });
+  });
+  it("a target puzzle feeding its own group counts there", () => {
+    const puzzles = fixturePuzzles().map((p) => (p.id !== 100 ? p : {
+      ...p, answers: [...p.answers, ans(13, "ASH", [FIRE])],
+      rounds: [rd(FIRE, ["target", "feeds"], true), rd(SUN, ["feeds"])],
+    }));
+    expect(countOf(FIRE, fixtureBoard(puzzles))).toMatchObject({ assigned: 4, pending: 1, need: 0 });
   });
   it("hunt totals", () => {
     const { board, puzzles } = setup();
