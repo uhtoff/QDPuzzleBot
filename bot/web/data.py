@@ -498,6 +498,59 @@ def _is_unassigned_payload(puz, group_info):
     )
 
 
+def _puzzle_payload(row, guild_snowflake, hunt_view):
+    """The puzzle dict the SPA gets, from one row of puzzle columns: a top-level
+    puzzle's and a child's alike (point 5). Tags, answers, sheets, activity and
+    the derived kinds are filled in by get_hunt_puzzles."""
+    channel_id = row.get("channel_id")
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "url": row.get("url"),
+        "channel_id": str(channel_id) if channel_id else None,
+        "discord_url": (
+            f"https://discord.com/channels/{guild_snowflake}/{channel_id}"
+            if guild_snowflake and channel_id else None
+        ),
+        "discord_deep_url": (
+            f"discord://-/channels/{guild_snowflake}/{channel_id}"
+            if guild_snowflake and channel_id else None
+        ),
+        "sheet_page": row.get("google_page_id"),
+        "sheet_url": puzzle_location(hunt_view, SimpleNamespace(
+            google_sheet_id=row.get("google_sheet_id"),
+            on_solved_sheet=bool(row.get("on_solved_sheet")),
+            google_page_id=row.get("google_page_id"))).url,
+        "is_meta": bool(row.get("is_target")),
+        "feeds_nothing": bool(row.get("feeds_nothing", 0)),
+        "status": row.get("status"),
+        "solved": bool(row["solved"]),
+        "on_solved_sheet": bool(row.get("on_solved_sheet")),
+        "solution": row.get("solution"),
+        "answers": [],
+        "expected_answers": row.get("expected_answers", 1),
+        "expected_answers_confirmed": bool(row.get("expected_answers_confirmed", 1)),
+        "priority": row.get("priority"),
+        "puzzle_type": row.get("puzzle_type"),
+        "notes": _load_notes(row.get("notes")),
+        "start_time": _iso(row.get("start_time")),
+        "solve_time": _iso(row.get("solve_time")),
+        "solved_by": row.get("solved_by"),
+        "last_activity": (
+            {
+                "at": _iso(row["last_human_message_at"]),
+                "author": row.get("last_author_name"),
+            }
+            if row.get("last_human_message_at") else None
+        ),
+        "parent_puzzle_id": row.get("parent_puzzle_id"),
+        **voice_fields(guild_snowflake, row.get("voice_channel_id")),
+        "mini_puzzles": [],
+        "rounds": [],
+        "sheets": [],
+    }
+
+
 async def get_hunt_puzzles(hunt, guild_snowflake):
     """Flat list of every puzzle in the hunt, each with its rounds and last activity.
 
@@ -533,52 +586,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         pid = row["id"]
         puz = puzzles.get(pid)
         if puz is None:
-            puz = {
-                "id": pid,
-                "name": row["name"],
-                "url": row["url"],
-                "channel_id": str(row["channel_id"]) if row["channel_id"] else None,
-                "discord_url": (
-                    f"https://discord.com/channels/{guild_snowflake}/{row['channel_id']}"
-                    if guild_snowflake and row["channel_id"] else None
-                ),
-                "discord_deep_url": (
-                    f"discord://-/channels/{guild_snowflake}/{row['channel_id']}"
-                    if guild_snowflake and row["channel_id"] else None
-                ),
-                "sheet_page": row["google_page_id"],
-                "sheet_url": puzzle_location(hunt_view, SimpleNamespace(
-                    google_sheet_id=row["google_sheet_id"],
-                    on_solved_sheet=bool(row["on_solved_sheet"]),
-                    google_page_id=row["google_page_id"])).url,
-                "is_meta": bool(row["is_target"]),
-                "feeds_nothing": bool(row.get("feeds_nothing", 0)),
-                "status": row["status"],
-                "solved": bool(row["solved"]),
-                "on_solved_sheet": bool(row["on_solved_sheet"]),
-                "solution": row["solution"],
-                "answers": [],
-                "expected_answers": row.get("expected_answers", 1),
-                "expected_answers_confirmed": bool(row.get("expected_answers_confirmed", 1)),
-                "priority": row["priority"],
-                "puzzle_type": row["puzzle_type"],
-                "notes": _load_notes(row["notes"]),
-                "start_time": _iso(row.get("start_time")),
-                "solve_time": _iso(row.get("solve_time")),
-                "solved_by": row.get("solved_by"),
-                "last_activity": (
-                    {
-                        "at": _iso(row["last_human_message_at"]),
-                        "author": row["last_author_name"],
-                    }
-                    if row["last_human_message_at"] else None
-                ),
-                "parent_puzzle_id": row.get("parent_puzzle_id"),
-                **voice_fields(guild_snowflake, row.get("voice_channel_id")),
-                "mini_puzzles": [],
-                "rounds": [],
-                "sheets": [],
-            }
+            puz = _puzzle_payload(row, guild_snowflake, hunt_view)
             puzzles[pid] = puz
             start_times[pid] = row.get("start_time")
         if row["tag_group_id"] is not None:
@@ -598,32 +606,18 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
             if row["tag_edge_type"] and row["tag_edge_type"] not in existing["edges"]:
                 existing["edges"].append(row["tag_edge_type"])
 
-    sheet_rows = await fetch_all(
-        "SELECT s.id, s.puzzle_id, s.puzzle_name, s.google_page_id, "
-        "s.google_sheet_id, s.on_solved_sheet, s.solver_tab "
-        "FROM additional_sheets s JOIN puzzles ON puzzles.id = s.puzzle_id "
-        "WHERE puzzles.hunt_id = %s",
-        (hunt_id,),
-    )
-    for s in sheet_rows:
-        puz = puzzles.get(s["puzzle_id"])
-        if puz is not None:
-            puz["sheets"].append({
-                "id": s["id"], "name": s["puzzle_name"], "page_id": s["google_page_id"],
-                "url": additional_sheet_location(hunt_view, SimpleNamespace(
-                    google_sheet_id=s["google_sheet_id"],
-                    on_solved_sheet=bool(s["on_solved_sheet"]),
-                    google_page_id=s["google_page_id"])).url,
-                # A tab a solver made in the puzzle's file (migration 074): the drawer
-                # offers no remove for it (user, 2026-12-09).
-                "manual": bool(s["solver_tab"]),
-            })
-
+    # Children come in the same shape as any puzzle (point 5): the ordinary
+    # drawer opens on one.
     mini_rows = await fetch_all(
-        "SELECT id, name, solved, solution, channel_id, parent_puzzle_id, "
-        "expected_answers, expected_answers_confirmed "
-        "FROM puzzles WHERE hunt_id = %s AND parent_puzzle_id IS NOT NULL "
-        "ORDER BY id ASC",
+        "SELECT p.id, p.name, p.url, p.channel_id, p.google_page_id, p.google_sheet_id, "
+        "p.status, p.solved, p.on_solved_sheet, p.solution, p.priority, p.puzzle_type, "
+        "p.notes, p.expected_answers, p.expected_answers_confirmed, "
+        "p.start_time, p.solve_time, p.solved_by, p.parent_puzzle_id, "
+        "act.last_human_message_at, act.last_author_name "
+        "FROM puzzles p "
+        "LEFT JOIN channel_activity act ON act.channel_id = p.channel_id "
+        "WHERE p.hunt_id = %s AND p.parent_puzzle_id IS NOT NULL "
+        "ORDER BY p.id ASC",
         (hunt_id,),
     )
     # The minis' own image ids, as rows grouped here: GROUP_CONCAT truncates
@@ -641,22 +635,40 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
     for m in mini_rows:
         parent = puzzles.get(m["parent_puzzle_id"])
         if parent is not None:
-            mini = {
-                "id": m["id"],
-                "name": m["name"],
-                "solved": bool(m["solved"]),
-                "solution": m["solution"],
-                "answers": [],
-                "feeds_nothing": False,
-                "expected_answers": m.get("expected_answers", 1),
-                "expected_answers_confirmed": bool(m.get("expected_answers_confirmed", 1)),
-                "channel_id": str(m["channel_id"]) if m["channel_id"] else None,
+            mini = _puzzle_payload(m, guild_snowflake, hunt_view)
+            # What a child never is: derive_meta_kind / derive_is_minimeta and
+            # the sparkline run over top-level puzzles only.
+            mini.update({
+                "is_meta": False, "meta_kind": None, "is_minimeta": False,
+                "feeds_nothing": False, "voice_channel_id": None, "voice_url": None,
+                "voice_count": 0, "activity": None,
                 # A mini isn't on the board, so its own images reach it only
                 # here: the board checks an image-only link against them.
                 "image_media_ids": mini_image_ids.get(m["id"], []),
-            }
+            })
             parent["mini_puzzles"].append(mini)
             minis_by_id[m["id"]] = mini
+
+    sheet_rows = await fetch_all(
+        "SELECT s.id, s.puzzle_id, s.puzzle_name, s.google_page_id, "
+        "s.google_sheet_id, s.on_solved_sheet, s.solver_tab "
+        "FROM additional_sheets s JOIN puzzles ON puzzles.id = s.puzzle_id "
+        "WHERE puzzles.hunt_id = %s",
+        (hunt_id,),
+    )
+    for s in sheet_rows:
+        puz = puzzles.get(s["puzzle_id"]) or minis_by_id.get(s["puzzle_id"])
+        if puz is not None:
+            puz["sheets"].append({
+                "id": s["id"], "name": s["puzzle_name"], "page_id": s["google_page_id"],
+                "url": additional_sheet_location(hunt_view, SimpleNamespace(
+                    google_sheet_id=s["google_sheet_id"],
+                    on_solved_sheet=bool(s["on_solved_sheet"]),
+                    google_page_id=s["google_page_id"])).url,
+                # A tab a solver made in the puzzle's file (migration 074): the drawer
+                # offers no remove for it (user, 2026-12-09).
+                "manual": bool(s["solver_tab"]),
+            })
 
     # Every answer of the hunt, in position order, for top-level puzzles and minis.
     answer_rows = await fetch_all(

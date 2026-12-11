@@ -389,3 +389,85 @@ async def test_payload_answers_carry_effective_placements():
     mini_ans = puz["mini_puzzles"][0]["answers"][0]
     assert mini_ans["placements"] == [] and mini_ans["feeds_nothing"] is False
     assert puz["mini_puzzles"][0]["feeds_nothing"] is False
+
+
+# --- point 5: a child comes in the full puzzle shape -------------------------
+
+def _child(**kw):
+    """A child row as the child query returns it: the puzzle columns of the main
+    query (no tag columns) plus parent_puzzle_id."""
+    base = {
+        "id": 2, "name": "Child", "url": None, "channel_id": 901,
+        "google_page_id": "C1", "google_sheet_id": "", "status": "Unstarted",
+        "solved": 0, "on_solved_sheet": 0, "solution": None, "priority": None,
+        "puzzle_type": "Mini", "notes": None, "start_time": None, "solve_time": None,
+        "last_human_message_at": None, "last_author_name": None, "parent_puzzle_id": 1,
+    }
+    base.update(kw)
+    return base
+
+
+@pytest.mark.asyncio
+async def test_a_child_carries_what_the_ordinary_drawer_shows():
+    """Two children with different values in every field, so a fold that reads
+    the parent's row, or the other child's, disagrees."""
+    import datetime
+    spoke = datetime.datetime(2026, 12, 11, 9, 30, 0)
+    out, _ = await _run(
+        main=[_row(id=1, name="Parent", status="In progress", priority="low",
+                   url="https://hunt.example/parent", notes='["parent note"]')],
+        minis=[_child(id=2, name="One", status="Stuck", priority="high",
+                      url="https://hunt.example/one", notes='["first", "second"]',
+                      google_page_id="C1", channel_id=901,
+                      last_human_message_at=spoke, last_author_name="Juno"),
+               _child(id=3, name="Two", status="Unstarted", priority=None,
+                      google_page_id="C2", channel_id=902)],
+    )
+
+    one, two = out[0]["mini_puzzles"]
+    assert (one["status"], one["priority"], one["url"]) == ("Stuck", "high", "https://hunt.example/one")
+    assert (two["status"], two["priority"], two["url"]) == ("Unstarted", None, None)
+    assert one["notes"] == ["first", "second"] and two["notes"] == []
+    assert one["last_activity"]["author"] == "Juno" and two["last_activity"] is None
+    # Each child's own tab and thread, not the parent's.
+    assert one["sheet_url"].endswith("#gid=C1") and "/LIVE/" in one["sheet_url"]
+    assert two["sheet_url"].endswith("#gid=C2")
+    assert one["discord_url"] == "https://discord.com/channels/123/901"
+    assert two["discord_url"] == "https://discord.com/channels/123/902"
+    assert one["parent_puzzle_id"] == 1
+    # What a child never is or has.
+    for child in (one, two):
+        assert child["is_meta"] is False and child["is_minimeta"] is False
+        assert child["meta_kind"] is None and child["activity"] is None
+        assert child["mini_puzzles"] == [] and child["rounds"] == []
+        assert child["voice_url"] is None and child["feeds_nothing"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_files_hunt_childs_sheet_is_its_tab_in_the_parents_file():
+    hunt = {"id": 10, "google_sheet_id": "REF", "solved_sheet_id": "", "sheet_mode": "files"}
+    out, _ = await _run(
+        hunt=hunt,
+        main=[_row(id=1, name="Parent", google_sheet_id="PARENTFILE", google_page_id="0")],
+        minis=[_child(id=2, google_sheet_id="PARENTFILE", google_page_id="C7")],
+    )
+    url = out[0]["mini_puzzles"][0]["sheet_url"]
+    assert "/PARENTFILE/" in url and url.endswith("#gid=C7")
+
+
+@pytest.mark.asyncio
+async def test_an_extra_sheet_attaches_to_the_child_it_belongs_to():
+    """One sheet on the parent and one on the second child: attaching by the
+    wrong id, or to top-level puzzles only, disagrees."""
+    out, _ = await _run(
+        main=[_row(id=1, name="Parent")],
+        minis=[_child(id=2, name="One"), _child(id=3, name="Two")],
+        sheets=[{"id": 7, "puzzle_id": 1, "puzzle_name": "parent scratch", "google_page_id": "P9",
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0},
+                {"id": 8, "puzzle_id": 3, "puzzle_name": "child scratch", "google_page_id": "P10",
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0}],
+    )
+    one, two = out[0]["mini_puzzles"]
+    assert [s["name"] for s in out[0]["sheets"]] == ["parent scratch"]
+    assert one["sheets"] == []
+    assert [(s["name"], s["id"]) for s in two["sheets"]] == [("child scratch", 8)]
