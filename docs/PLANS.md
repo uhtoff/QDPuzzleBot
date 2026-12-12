@@ -1045,9 +1045,13 @@ rows.
   tag only when no clue from Parent or from any of its minis is still assigned to Lone. The one
   exception: a clue from Mini Two assigned to Parent itself gives no tag (a puzzle does not
   inform itself) and shows on Parent's table as a row named Mini Two. That exception is the
-  agent's call; you may prefer to refuse assigning a mini's clue to its own parent.
+  agent's call; you may prefer to refuse assigning a mini's clue to its own parent. The rule
+  behind it (reviewer, 2026-12-12): a mini's clue shows under its parent when the parent holds
+  an `informs` tag onto the group being shown; otherwise it shows as a row named after the
+  mini, never hidden. So a mini that still holds its own `informs` tag from before 2a keeps its
+  clues on the table, as rows named after the mini, until its parent is tagged.
 
-**Stage 2a: built 2026-12-12 on branch `subpuzzle-stage-2a` (24 commits after 66a08f41, not
+**Stage 2a: built 2026-12-12 on branch `subpuzzle-stage-2a` (26 commits after 66a08f41, not
 pushed, not merged).** The code now finds a mini's parent from the mini's hidden `subpuzzle`
 tag (`PuzzleData.mini_of`) and no longer reads the column `puzzles.parent_puzzle_id`, which
 `create_mini` still writes until stage 3. A parent's roll-up table now comes from the same
@@ -1069,6 +1073,8 @@ Gates, run on the branch before this entry was written: full suite 5543 passed, 
 ruff clean; basedpyright 0 errors (no frontend change, so the frontend gates were not re-run).
 After the two rulings above: full suite 5565 passed, 0 skipped; ruff clean; basedpyright 0
 errors (no frontend change: the panel's answers keep the same `{name, solution}` shape).
+After the review's fix round (a mini's clue is never hidden): full suite 5568 passed, 0
+skipped; ruff clean; basedpyright 0 errors.
 
 What `grep -rn parent_puzzle_id bot/ --include=*.py` still finds, all allowed:
 - the dataclass field: `bot/store/puzzle_data.py:78`;
@@ -1105,7 +1111,10 @@ user to check):
    Unassigning removes the parent's tag only when no clue from the parent or any of its minis
    is still assigned to that target. Exception: a mini's clue assigned to its own parent gives
    no tag and shows on the parent's table as a row named after the mini (key
-   `informs:free:<evidence id>`); you may prefer to refuse that case. A clue logged in a mini's
+   `informs:free:<evidence id>`); you may prefer to refuse that case. The same row named after
+   the mini is used whenever the parent holds no `informs` tag onto the group being shown (a
+   mini with its own tag from before 2a, a parent untagged by hand), so a clue is never hidden.
+   The answers panel also leaves out a mini of another group that holds an old tag here. A clue logged in a mini's
    thread is not auto-assigned from its parent's `informs` tag (`!clue` auto-assigns only from
    the source puzzle's own single `informs` tag, and a mini has none); it is assigned in the
    Evidence panel.
@@ -1139,9 +1148,11 @@ user to check):
   routed from a mini under the new code tags the parent, not the mini, so the old code (which
   looks for the mini's own tag) drops its row from the table (the evidence stays stored).
 - A mini that already holds an `informs` tag from before 2a (pre-flight (a) of check 1 lists
-  them; nothing changes them): its clues now show under its parent, and only if the parent
-  has an `informs` tag onto that target's group; the mini's own row no longer shows on that
-  table. Reassigning the clue (unassign, assign again) gives the parent the tag.
+  them; nothing changes them): its own tag stays, and its member row no longer shows on that
+  table, but its clues keep showing there, as rows named after the mini, until its parent is
+  tagged. Reassigning a clue (unassign, assign again) gives the parent the tag, and the clue
+  then shows under the parent. Unassigning does not remove the mini's old tag (the parent is
+  the source counted); it shows nowhere, and removing it is for you to rule on.
 
 **For the user: renames to rule on.** Nothing has been renamed. Counts are lines found by
 `grep -rn` in `bot/` (production), `tests/` and `frontend/src/` on this branch. The user
@@ -1272,11 +1283,14 @@ ordinary puzzles.
    (b) is the first two queries of the block under check 2 (the 078 CHECK and GROUP CHECK); run
    them now too.
 
-   Expected: (a) no rows. If it lists rows, they are minis that already hold a second tag: the
-   migration leaves those rows alone, and they are for you to rule on before the push. (b) no
-   rows from either query. (c) a number: note it. (d) rows are allowed; each is an empty hidden
-   group (for example left by a full round delete that kept the parent); note them. If (a) or
-   (b) returns rows, stop and report them before pushing.
+   Expected: (a) no rows, but rows are allowed. Each is a mini that already holds a second tag
+   (for example an `informs` tag from a clue assigned before 2a). The migration leaves it alone;
+   the mini keeps its old tag, its clues still show on the target's table as rows named after
+   the mini, and nothing needs doing before the push. Note the rows for the owner to know
+   about; they are not a reason to stop (the header of `079_subpuzzle_rollups.sql` still says
+   "stop and ask" for them; this check supersedes it). (b) no rows from either query. (c) a number: note it.
+   (d) rows are allowed; each is an empty hidden group (for example left by a full round delete
+   that kept the parent); note them. If (b) returns rows, stop and report them before pushing.
 2. **Do first, after each push (test, then live). The three checks return no rows.** Run these
    on the database after the push:
 
