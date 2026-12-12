@@ -3452,10 +3452,10 @@ class PuzzleService:
             to_delete = full_delete_puzzles(tag_group, all_puzzles)
             to_keep = [p for p in all_puzzles if p not in to_delete]
 
-        # Minis are deliberately untagged (see create_mini), so
-        # get_all_from_tag_group never returns them and neither branch could
-        # ever have swept them -- they were orphaned instead (M1). Extend AFTER
-        # to_keep is computed, and only over what is actually being deleted:
+        # A mini has no visible tag, only its hidden `subpuzzle` tag (see
+        # create_mini), so get_all_from_tag_group never returns it and neither
+        # branch could ever have swept them -- they were orphaned instead (M1).
+        # Extend AFTER to_keep is computed, and only over what is actually being deleted:
         # the narrow branch RELOCATES its members, and a relocated puzzle's
         # minis must move with it, not die with the round.
         for parent in list(to_delete):
@@ -3495,6 +3495,11 @@ class PuzzleService:
                     await voice.delete_puzzle_voice_now(guild, puzzle)
                 except Exception:
                     logger.exception("delete_round: voice channel delete failed for %s", puzzle.id)
+        # Puzzles were deleted directly, not through delete_puzzle: a deleted
+        # parent's hidden Minimeta group has no subpuzzles left, so drop it here.
+        for puzzle in to_delete:
+            if not puzzle.parent_puzzle_id:
+                self._drop_empty_minimeta_group(puzzle.id)
 
         # A deleted puzzle may also feed an UNRELATED tag group's target (this
         # round's own tag_group is excluded above); refresh those so their
@@ -4622,7 +4627,8 @@ class PuzzleService:
 
         A separate seam from delete_puzzle because the parent's roll-up is
         puzzle-keyed, not a tag_group target: delete_puzzle's refresh_targets never
-        touches it (a mini is deliberately untagged — see create_mini). Kept OFF
+        touches it (a mini has no visible tag, only its hidden `subpuzzle` tag — see
+        create_mini). Kept OFF
         delete_puzzle itself so remove_minimeta's teardown doesn't re-render the
         Table once per mini before stripping it.
 
@@ -4689,9 +4695,9 @@ class PuzzleService:
         """Create a mini-puzzle: thread in minimeta's channel + Google tab + PuzzleData row.
 
         The mini is a child (parent_puzzle_id) of the minimeta — NOT a round feeder, so
-        it is deliberately left untagged: it rolls up onto the minimeta's own sheet via
-        the puzzle-keyed refresh_minimeta path (solve/unsolve/create), never onto the
-        minimeta's round meta. Auto-sets puzzle_type='Minimeta' on the parent.
+        it has no visible tag, only its hidden `subpuzzle` tag: it rolls up onto the
+        minimeta's own sheet via the puzzle-keyed refresh_minimeta path
+        (solve/unsolve/create), never onto the minimeta's round meta. Auto-sets puzzle_type='Minimeta' on the parent.
 
         Files hunt: the mini's tab goes in the minimeta's file (the mini carries
         that file id). A minimeta with no file (its copy failed) is refused with

@@ -228,3 +228,44 @@ async def test_delete_puzzle_on_a_mini_drops_the_parents_group():
 async def test_group_is_dropped_even_when_the_refresh_after_the_delete_raises():
     gdb, _ = await _delete_mini_directly(0, refresh_raises=True)
     gdb.delete.assert_called_once_with(70)
+
+
+async def test_full_round_delete_drops_a_deleted_parents_hidden_group():
+    """delete_round deletes puzzles directly, not through delete_puzzle (F2). Member 2
+    is a parent with mini 3 and hidden group 70; the target 1 has no hidden group.
+    Only 70 is dropped (and the round's own group 5 is deleted as before); the mini
+    is never looked up as a parent."""
+    from bot.core.puzzle_service import PuzzleService
+    bot = MagicMock()
+    bot.get_cog.return_value = None
+    svc = PuzzleService(bot)
+    tag_group = make_round(id=5, category_id=100, target_puzzle_id=1)
+    target = make_puzzle(id=1, is_target=True, channel_id=None, tags=[5])
+    member = make_puzzle(id=2, channel_id=None, tags=[5])
+    mini = make_puzzle(id=3, channel_id=None, tags=[], parent_puzzle_id=2)
+    round_cat = MagicMock(id=100)
+    round_cat.channels = []
+    round_cat.delete = AsyncMock()
+    guild = MagicMock()
+    guild.categories = [round_cat]
+    guild.get_channel = MagicMock(return_value=None)
+    guild.get_channel_or_thread = guild.get_channel
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb, \
+         patch("bot.core.puzzle_service.TagGroupCategoryDb") as tgcdb, \
+         patch("bot.core.puzzle_service.HuntCategoryDb") as hcdb, \
+         patch.object(svc, "_gsheet_cog", return_value=None), \
+         patch("bot.core.puzzle_service.category_layout.delete_group_categories",
+               AsyncMock(return_value=False)):
+        pdb.get_all_from_tag_group.return_value = [target, member]
+        pdb.get_by_attr.return_value = None
+        pdb.get_children.side_effect = lambda pid: [mini] if pid == 2 else []
+        pdb.count_subpuzzles.return_value = 0
+        gdb.get_minimeta_group.side_effect = lambda pid: make_round(id=70) if pid == 2 else None
+        tgcdb.get_for_group.return_value = []
+        hcdb.get_for_group.return_value = []
+        await svc.delete_round(guild, make_hunt(category_id=500), tag_group, keep_puzzles=False)
+
+    assert sorted(c.args[0] for c in pdb.delete.call_args_list) == [1, 2, 3]
+    assert sorted(c.args[0] for c in gdb.get_minimeta_group.call_args_list) == [1, 2]
+    assert [c.args for c in gdb.delete.call_args_list] == [(70,), (5,)]

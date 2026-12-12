@@ -201,3 +201,92 @@ def test_create_minimeta_group_has_no_home():
         assert _group_row(g1.id)[1] is None
     finally:
         _cleanup(ids)
+
+
+def _named_group(name, target, type_):
+    return _exec(
+        "INSERT INTO tag_group (name, hunt_id, target_puzzle_id, type, category_id, status)"
+        " VALUES (%s, %s, %s, %s, %s, 'active')",
+        (name, live_hunt_id(), target, type_, next(_channels)),
+    )
+
+
+def test_duplicate_group_name_check_ignores_hidden_groups():
+    """F1: a parent's hidden group carries the parent's name; naming a visible group
+    the same must stay allowed. Visible groups (typed and untyped) still clash."""
+    from types import SimpleNamespace
+    ids = []
+    stamp = f"{int(time.time() * 1000)}"
+    hidden_name, visible_name, untyped_name = (
+        f"DupHidden{stamp}", f"DupVisible{stamp}", f"DupUntyped{stamp}")
+    try:
+        p = _puzzle("DupP"); ids.append(p)
+        x = _puzzle("DupX"); ids.append(x)
+        y = _puzzle("DupY"); ids.append(y)
+        _named_group(hidden_name, p, MINIMETA_GROUP_TYPE)
+        _named_group(visible_name, x, "Metapuzzle")
+        _named_group(untyped_name, y, None)
+        hunt = SimpleNamespace(id=live_hunt_id())
+        assert TagGroupJsonDb.check_duplicates_in_hunt(hidden_name, hunt) is False
+        assert TagGroupJsonDb.check_duplicates_in_hunt(visible_name, hunt) is True
+        assert TagGroupJsonDb.check_duplicates_in_hunt(untyped_name, hunt) is True
+    finally:
+        _cleanup(ids)
+
+
+def test_delete_tag_keeps_a_minis_subpuzzle_row():
+    """F3: a mini holding a visible edge into its parent's group keeps its hidden
+    `subpuzzle` row when that membership is removed."""
+    ids = []
+    try:
+        x = _puzzle("DelTagX"); ids.append(x)
+        c = _puzzle("DelTagC", parent=x); ids.append(c)
+        g = _group(x, "Metapuzzle")
+        _tag(g, x, "target")
+        _tag(g, c, "feeds")
+        _tag(g, c, SUBPUZZLE_EDGE)
+        PuzzleJsonDb.delete_tag(c, g)
+        assert _tag_rows(c) == {(g, SUBPUZZLE_EDGE)}
+        assert _tag_rows(x) == {(g, "target")}
+    finally:
+        _cleanup(ids)
+
+
+def test_promoting_a_hidden_group_in_place():
+    """F8: a hidden group made visible (type, home, code) is read as an ordinary
+    group, keeps its subpuzzle rows, and its minis still show no tags."""
+    ids = []
+    try:
+        p = _puzzle("PromoteP"); ids.append(p)
+        c1 = _puzzle("PromoteC1", parent=p); ids.append(c1)
+        c2 = _puzzle("PromoteC2", parent=p); ids.append(c2)
+        created = TagGroupJsonDb.create_minimeta_group("PromoteP", live_hunt_id(), p)
+        _tag(created.id, p, "target")
+        _tag(created.id, c1, SUBPUZZLE_EDGE)
+        _tag(created.id, c2, SUBPUZZLE_EDGE)
+
+        group = TagGroupJsonDb.get_minimeta_group(p)
+        assert group.id == created.id
+        group.type = "Metapuzzle"
+        group.category_id = next(_channels)
+        group.group_code = TagGroupJsonDb.generate_uid("group_code")
+        TagGroupJsonDb.commit(group)
+
+        assert TagGroupJsonDb.get_by_attr(target_puzzle_id=p).id == created.id
+        assert TagGroupJsonDb.get_minimeta_group(p) is None
+        assert _tag_rows(c1) == {(created.id, SUBPUZZLE_EDGE)}
+        assert _tag_rows(c2) == {(created.id, SUBPUZZLE_EDGE)}
+        parent = PuzzleJsonDb.get_by_attr(id=p)
+        assert parent.is_target is True
+        assert parent.tag_edges == {created.id: {"target"}}
+        mini = PuzzleJsonDb.get_by_attr(id=c1)
+        assert mini.tags == [] and mini.tag_edges == {}
+        assert PuzzleJsonDb.get_by_attr(id=c2).tag_edges == {}
+
+        PuzzleJsonDb.commit(parent)
+        PuzzleJsonDb.commit(mini)
+        assert _tag_rows(p) == {(created.id, "target")}
+        assert _tag_rows(c1) == {(created.id, SUBPUZZLE_EDGE)}
+        assert _tag_rows(c2) == {(created.id, SUBPUZZLE_EDGE)}
+    finally:
+        _cleanup(ids)

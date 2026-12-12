@@ -721,6 +721,19 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
             "ORDER BY `id` ASC LIMIT 1", (target_puzzle_id,))
         return TagGroupData.import_dict(row) if row else None
 
+    def check_duplicates_in_hunt(self, name, hunt_data: HuntData, exclude_group_id=None) -> bool:
+        """The base check, blind to hidden Minimeta groups: a parent's hidden group
+        carries the parent's name and must not block a visible group of that name."""
+        query = (f"SELECT 1 FROM `{self.TABLE_NAME}` WHERE `name` = %s AND `hunt_id` = %s"
+                 " AND COALESCE(`type`, '') <> 'Minimeta'")
+        params = [name, hunt_data.id]
+        if exclude_group_id is not None:
+            query += " AND `id` != %s"
+            params.append(exclude_group_id)
+        query += " LIMIT 1"
+        row = self._fetch_one(query, tuple(params))
+        return row is not None
+
     def create_minimeta_group(self, name: str, hunt_id: int, target_puzzle_id: int) -> TagGroupData:
         """Insert *target_puzzle_id*'s hidden Minimeta group and return the stored row.
         It has no home: category_id is NULL (UNIQUE, and many NULLs are allowed), and
@@ -1255,9 +1268,11 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         )
 
     def delete_tag(self, puzzle_id, tag_group_id):
-        """Delete all membership edges for the pair (remove whole membership)."""
+        """Delete all membership edges for the pair (remove whole membership), except
+        a hidden `subpuzzle` row: a mini keeps its parent link while it also holds a
+        visible edge into the same group."""
         self._exec(
-            "DELETE FROM tags WHERE puzzle_id = %s AND tag_group_id = %s",
+            "DELETE FROM tags WHERE puzzle_id = %s AND tag_group_id = %s AND edge_type <> 'subpuzzle'",
             (puzzle_id, tag_group_id),
         )
 
