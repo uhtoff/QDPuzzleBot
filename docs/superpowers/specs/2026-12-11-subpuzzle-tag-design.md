@@ -1,6 +1,7 @@
 # A mini is a puzzle with a `subpuzzle` tag — design
 
 Date: 2026-12-11. Status: design approved by the user 2026-12-11. Nothing here is built.
+Stage 1 as built differs in two places: a hidden group's `category_id` is NULL, and promote / convert-back / target-swap of a puzzle with minis are handled in stage 1 (plan Task 6).
 
 Source: `docs/PLANS.md`, "Puzzle kinds", section "2–4, 6" and "Open for the design pass".
 Where this document and that section disagree, this document is later and wins; the

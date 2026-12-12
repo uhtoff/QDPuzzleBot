@@ -1003,6 +1003,143 @@ and click Parent's row to show the list.
   is no "Delete puzzle…".
 - [x] 12. Phone width: each child is one line; the drawer fills the screen.
 
+**Stage 1: built 2026-12-12 on branch `subpuzzle-stage-1` (not pushed, not merged).** To check
+on test (not yet done). Every mini now has a `subpuzzle` tag into its parent's group, and
+every parent has a hidden group of type `Minimeta`. Nothing should look different on
+screen; the checks are mostly in the database. Where this build differs from the design:
+a hidden group has no home (`category_id` is NULL), and promote, convert back and target
+swap of a puzzle with minis are handled in stage 1.
+
+For the stage 2 plan:
+- `_promote_group_to_target` can reuse an existing member as a group's new target. If that
+  member has minis, it then has both a hidden group (holding its minis' tags) and the
+  visible one. The CHECK query still passes.
+- A puzzle whose channel id is still held as the home of an earlier in-place group, one
+  that outlived it as target, cannot be promoted again (unique key on `category_id`). True
+  before this work too.
+
+The setup below has not been run. It was written from the code and the migration header, so
+if a step does not behave as written, note it. "Do first" marks the checks that rest on
+behaviour the automated tests only mock (the service tests for e, f and g use mocked
+database objects). "The CHECK query" is the one in the header of
+`migrations/078_subpuzzle_tags.sql`; it should return no rows every time it is run.
+
+*Database checks run as root on the server (`sudo -i`, then the `mysql` client on the test
+database). Ids are the numbers in the `id` column of `puzzles` / `tag_group`.*
+
+*Do first (in this order):* 1, then 12 to 14 (e, f, g), then 3.
+
+1. **Do first. Repeat the trial run of the migration on a copy of each database.** The
+   first statement of `078_subpuzzle_tags.sql` changed after the earlier trial run: it now
+   writes NULL for the hidden group's `category_id` where it wrote the parent's channel id.
+   On a copy of the live database and a copy of the test database, run the three
+   PRE-FLIGHT queries, then the migration, then the CHECK query, then the migration again.
+   A clean result is:
+   - pre-flight 1 (a mini that has minis) returns no rows;
+   - pre-flight 2 (a mini that already has a tag) returns no rows;
+   - pre-flight 3 (a parent that is already a target) returns rows only for parents you
+     expect; note the count;
+   - after the migration, the CHECK query returns no rows;
+   - the second run of the migration changes nothing (same row counts in `tag_group` and
+     `tags` before and after it).
+
+   Copy these from the migration header and run them as written:
+
+   ```sql
+   -- pre-flight 1: expect no rows
+   SELECT c.id FROM puzzles c JOIN puzzles gc ON gc.parent_puzzle_id = c.id WHERE c.parent_puzzle_id IS NOT NULL;
+   -- pre-flight 2: expect no rows
+   SELECT c.id, t.tag_group_id, t.edge_type FROM puzzles c JOIN tags t ON t.puzzle_id = c.id WHERE c.parent_puzzle_id IS NOT NULL;
+   -- pre-flight 3: allowed, note the count
+   SELECT DISTINCT p.id FROM puzzles p JOIN puzzles c ON c.parent_puzzle_id = p.id JOIN tag_group g ON g.target_puzzle_id = p.id;
+   -- CHECK: expect no rows after the migration, and at any later time
+   SELECT c.id FROM puzzles c
+   LEFT JOIN tags t ON t.puzzle_id = c.id AND t.edge_type = 'subpuzzle'
+   LEFT JOIN tag_group g ON g.id = t.tag_group_id
+   GROUP BY c.id, c.parent_puzzle_id
+   HAVING (c.parent_puzzle_id IS NOT NULL AND (COUNT(t.puzzle_id) <> 1 OR MAX(g.target_puzzle_id) <> c.parent_puzzle_id))
+       OR (c.parent_puzzle_id IS NULL AND COUNT(t.puzzle_id) > 0);
+   ```
+
+   Also on the copy, `SELECT type, category_id FROM tag_group WHERE type = 'Minimeta'
+   LIMIT 5`: every row should show `Minimeta` and NULL.
+
+*Before the push to test:* take a screenshot of a hunt that has minis (on live, hunt 187's
+parent with 26 minis is the one to use): the board, Arrange, the Matching panel and the
+parent's sheet tab, for check 3. Run the three pre-flight queries on the real test
+database, and the same three on the real live database before the live push.
+
+*After the push to test:*
+
+2. The CHECK query on the test database returns no rows. Run it again after every step
+   below that changes puzzles; it should stay empty.
+3. **Do first. A hunt that had minis before the push looks the same.** Open the same hunt
+   as in the screenshots: the board, Arrange, the Matching panel and the parent's sheet tab
+   look as they did. No mini appears as a member or feeder of its parent anywhere, and no
+   mini has a card in Arrange.
+
+*Setup for 4 to 15 (a scratch hunt on the test site):* in the bot channel
+`!hunt Stage One:https://example.com, tabs`. In the new hunt's channel `!use_solved_sheet`,
+then `!puzzle Parent`, `!puzzle Other`, `!puzzle Lone`. Find each id with
+`SELECT id, name FROM puzzles WHERE name IN ('Parent','Other','Lone')`.
+
+4. In Parent's channel: `!make_minimeta`, then `!add_mini Child One`. The nested list under
+   Parent on the dashboard shows Child One. Run
+   `SELECT type, category_id FROM tag_group WHERE target_puzzle_id = <Parent id>`: one row,
+   `Minimeta` and NULL. The CHECK query returns no rows.
+5. Solve and unsolve Child One from the dashboard: Parent's roll-up on its sheet updates
+   each time. The CHECK query returns no rows.
+6. In Parent's channel: `!delete_mini 1`.
+   `SELECT COUNT(*) FROM tag_group WHERE target_puzzle_id = <Parent id>` returns 0.
+7. `!add_mini Child One` and `!add_mini Child Two`, then `!remove_minimeta`. The same count
+   returns 0. The CHECK query returns no rows.
+8. `!make_minimeta`, `!add_mini Child One`, `!add_mini Child Two` again. In Child Two's own
+   thread type `!delete_puzzle` and confirm (not `!delete_mini`). Parent still has one
+   mini and the count of rows targeting Parent is 1. Then do the same in Child One's thread
+   (it is now the last mini): the count is 0. No `tag_group` row targets Parent.
+9. Add a mini to Parent again (`!make_minimeta`, `!add_mini Child One`), then delete Parent
+   from the dashboard (Delete puzzle…). No `tag_group` row targets its id; the CHECK query
+   returns no rows. Make Parent again with `!puzzle Parent` and a fresh id for the checks below
+   (look it up again).
+10. A puzzle that is already a target gets a mini. In Other's channel: `!convert_to_meta`.
+    Then `!make_minimeta` and `!add_mini Other Child` in the same channel.
+    `SELECT COUNT(*) FROM tag_group WHERE target_puzzle_id = <Other id> AND type = 'Minimeta'`
+    returns 0. The CHECK query returns no rows. "Other Child" shows nested under Other but
+    does not appear as a member or feeder of Other's meta group on the board, or as a card
+    in Arrange.
+11. A scratch hunt with a parent that has minis, then delete the whole hunt. Make a second
+    hunt, `!hunt Stage One Scratch:https://example.com, tabs`, in it `!puzzle Scratch Parent`,
+    `!make_minimeta`, `!add_mini Scratch Child`. Note the hunt's id
+    (`SELECT id FROM hunts WHERE name = 'Stage One Scratch'`). In that hunt's channel
+    `!delete_hunt` and confirm. `SELECT COUNT(*) FROM tag_group WHERE hunt_id = <that id>`
+    returns 0. The CHECK query returns no rows.
+12. **Do first. Convert a parent with minis to a meta.** In Parent's channel
+    `!make_minimeta`, `!add_mini Child One`, `!add_mini Child Two`. Then convert it, in
+    either way: the dashboard's "Convert to meta" on its card, or `!convert_to_meta` in its
+    channel. No error. Run
+    `SELECT id, type, category_id FROM tag_group WHERE target_puzzle_id = <Parent id>`: ONE
+    row, type `Metapuzzle`, `category_id` equal to Parent's channel id (see
+    `SELECT channel_id FROM puzzles WHERE id = <Parent id>`). The CHECK query returns no
+    rows. Both minis still show under Parent as before.
+13. **Do first. Convert it back.** In Parent's channel `!convert_to_puzzle` (the dashboard's
+    "Convert to feeder (keep puzzle)…" does the same). Run the query from check 12 again:
+    ONE row, type `Minimeta`, `category_id` NULL. Its id is a new one. The CHECK query
+    returns no rows. Both minis still show under Parent.
+14. **Do first. Change a group's target and keep the old one.** Convert Parent to a meta
+    again (check 12). In Lone's channel, tag Lone into Parent's group (`!feeds <Parent's
+    group code>`; the code is on the group's pinned message). Then in Lone's channel
+    `!make_target`; Lone becomes the group's target, and when asked, choose that the old
+    target (Parent) stays in the group. Run
+    `SELECT id, type, category_id FROM tag_group WHERE target_puzzle_id = <Parent id>`: ONE
+    row of its own, type `Minimeta`, `category_id` NULL. The CHECK query returns no rows.
+    Both minis still show under Parent, not under Lone.
+15. Delete the scratch hunts when done: `!delete_hunt` in each.
+
+Names to confirm: `!make_target`'s prompt wording for "keep the old target in the group"
+was not read from the code (it is the choice offered when a group already has a target).
+The dashboard buttons are quoted from the source: "Convert to meta" and "Convert to
+feeder (keep puzzle)…".
+
 **Open for the design pass**
 
 - Example A makes an ordinary puzzle a target puzzle, which switches on what follows from
