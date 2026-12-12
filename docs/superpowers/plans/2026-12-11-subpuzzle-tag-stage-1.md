@@ -327,7 +327,12 @@ Found by Task 4's review: `convert_to_type`'s promote-in-place branch looks for 
 2. **Convert back.** In `convert_to_puzzle`, after the visible group is deleted and its id is cleared from the puzzle in memory, call `self._rehome_minis(hunt, puzzle)`. (The group delete took the minis' tags with it; this gives them a fresh hidden group. Deleting and re-making, not retyping, so every cascade a group delete runs today still runs.)
 3. **Demoted but kept.** In `_demote_group_target`, when `deleting` is False, after the group's `target_puzzle_id` is cleared and committed, call `self._rehome_minis(hunt, target)`: its minis leave the surviving group for a hidden group of their own.
 4. `make_group_target` still refuses a puzzle with minis (`is_minimeta`) and a mini (`is_mini`); unchanged.
-5. **Stop and report** if, at a call site, the surviving visible group can still hold `category_id == <the puzzle's channel id>` at the moment `_rehome_minis` runs (the new hidden group wants that value and the column is unique). Do not invent another home.
+5. **A hidden group has no home: its `category_id` is NULL** (ruling 2026-12-12, replacing "the parent's channel id" in Task 1, Task 4 and the spec). The column is `bigint unsigned DEFAULT NULL` with a unique key, and a unique key allows any number of NULLs. The parent's channel id is not safe: a visible group promoted in place holds that same value and can outlive the puzzle as its target (a target swap moves `category_id` only at its step 6, after the demote; a convert to Group with a kept chat never moves it), and a member of such a group could not be given a first mini at all. Changes, done first in this task:
+   - `migrations/078_subpuzzle_tags.sql`, statement 1: `NULL` in place of `p.channel_id`; header comment to match. `tests/test_subpuzzle_tags_migration.py`: the group's `category_id` IS NULL (was: equals the parent's channel id); the two-parents case stays (two NULLs must both insert).
+   - `bot/store/mysqldb.py`, `MySQLTagGroupJsonDb`: `create_minimeta_group(self, name: str, hunt_id: int, target_puzzle_id: int) -> TagGroupData` — one INSERT with `type = 'Minimeta'`, `category_id` NULL, `status = 'active'`, no `group_code`; returns the stored row (as `get_minimeta_group` reads it). Add it wherever Task 2 added `get_minimeta_group`. One live-DB test in `tests/test_subpuzzle_hidden_live_db.py`: two calls for two puzzles both succeed, each row has `category_id` NULL and type `Minimeta`.
+   - `_subpuzzle_group_for` makes the group with `TagGroupJsonDb.create_minimeta_group(parent.name, hunt.id, parent.id)` instead of committing a `TagGroupData`. `tests/test_subpuzzle_dual_write.py` test 1 asserts that call (exact arguments) in place of the `TagGroupJsonDb.commit` assertion; state the change in the commit message.
+   - On promote (rule 1) the retyped group also gets `category_id = puzzle.channel_id`, as a group made in that branch has today.
+   - Spec: the two sentences saying the hidden group's home is the puzzle's own channel now say it has none (NULL) until it is promoted.
 
 - [ ] **Step 1: Write the failing tests** (mocked DAOs at the service import site, as `tests/test_subpuzzle_dual_write.py`).
 
@@ -336,7 +341,8 @@ async def test_promoting_a_parent_retypes_its_hidden_group():
     # get_by_attr(target_puzzle_id) -> None; get_minimeta_group -> group id 70, type 'Minimeta', name 'Old Name'
     # await service.convert_to_type(guild, hunt, parent, "Metapuzzle")
     # every TagGroupJsonDb.commit call was given the SAME object, id 70; its type == 'Metapuzzle',
-    #   name == parent.name, group_code is the generate_uid value; no commit of any other group
+    #   name == parent.name, category_id == parent.channel_id, group_code is the generate_uid value;
+    #   no commit of any other group; create_minimeta_group not called
     # the returned group is that object; tag_puzzle_with_edge was never called with 'subpuzzle'
 
 async def test_promoting_a_puzzle_without_minis_still_makes_a_new_group():
@@ -344,11 +350,11 @@ async def test_promoting_a_puzzle_without_minis_still_makes_a_new_group():
 
 async def test_convert_back_gives_the_minis_a_new_hidden_group():
     # parent is target of Metapuzzle group 5; get_children -> [mini 9, mini 10]
-    # after the delete: get_by_attr(target_puzzle_id) -> None, get_minimeta_group -> None, group commit sets id 71,
+    # after the delete: get_by_attr(target_puzzle_id) -> None, get_minimeta_group -> None,
     #   get_subpuzzle_group_id -> None for both
     # await service.convert_to_puzzle(guild, hunt, parent)
-    # TagGroupJsonDb.delete called once with 5, BEFORE the commit of the new group (call order pinned)
-    # new group: type 'Minimeta', target_puzzle_id parent.id, category_id parent.channel_id
+    # TagGroupJsonDb.delete called once with 5, BEFORE create_minimeta_group (call order pinned)
+    # create_minimeta_group called once with (parent.name, hunt.id, parent.id), returning group id 71
     # tag_puzzle_with_edge calls include (parent.id, 71, 'target'), (9, 71, 'subpuzzle'), (10, 71, 'subpuzzle')
 
 async def test_convert_back_without_minis_makes_no_group():
