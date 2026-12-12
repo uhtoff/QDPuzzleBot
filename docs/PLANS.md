@@ -1287,8 +1287,8 @@ ordinary puzzles.
    (for example an `informs` tag from a clue assigned before 2a). The migration leaves it alone;
    the mini keeps its old tag, its clues still show on the target's table as rows named after
    the mini, and nothing needs doing before the push. Note the rows for the owner to know
-   about; they are not a reason to stop (the header of `079_subpuzzle_rollups.sql` still says
-   "stop and ask" for them; this check supersedes it). (b) no rows from either query. (c) a number: note it.
+   about; they are not a reason to stop (the header of `079_subpuzzle_rollups.sql`
+   says the same). (b) no rows from either query. (c) a number: note it.
    (d) rows are allowed; each is an empty hidden group (for example left by a full round delete
    that kept the parent); note them. If (b) returns rows, stop and report them before pushing.
 2. **Do first, after each push (test, then live). The three checks return no rows.** Run these

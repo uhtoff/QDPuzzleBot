@@ -28,8 +28,9 @@
 -- that mini's tag and hide the fault). Stop and report such a row.
 --
 -- PRE-FLIGHT (information only; run on test and live before the push, read every row):
---   a mini holding any tag other than `subpuzzle` (the migration does not touch these rows;
---   stop and ask) -- expect no rows:
+--   a mini holding any tag other than `subpuzzle` (the migration does not touch these rows.
+--   Rows here are not a reason to stop: such a mini keeps its old tag, and its clues keep
+--   showing on the target's table under the mini's name) -- note any rows:
 --     SELECT c.id, t.tag_group_id, t.edge_type FROM puzzles c JOIN tags t ON t.puzzle_id = c.id WHERE c.parent_puzzle_id IS NOT NULL AND t.edge_type <> 'subpuzzle';
 --   both 078 CHECK queries (see 078_subpuzzle_tags.sql) -- expect no rows.
 --   puzzle-keyed rollups rows (note the count; each moves, or is dropped if its group has a row):
