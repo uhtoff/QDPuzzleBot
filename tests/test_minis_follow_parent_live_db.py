@@ -4,8 +4,8 @@ Convert back (convert_to_puzzle), a target swap that keeps or deletes the old
 target (make_group_target), and a convert to a targetless Group that demotes the
 target (convert_to_type -> _teardown_group_target -> _demote_group_target). Each
 of these breaks the link from the minis' group to the parent, so the minis must
-be read BEFORE it is broken: get_children reads that link, and a mocked
-get_children cannot show the order fault.
+be read BEFORE it is broken: get_minis reads that link, and a mocked
+get_minis cannot show the order fault.
 
 LIVE MySQL (puzzlebot_test), the REAL store. Discord is absent (guild None) and
 so are Sheets (the bot has no GoogleSheets cog, so _gsheet_cog returns None);
@@ -130,7 +130,7 @@ def _assert_minis_in_one_hidden_group_of(s):
     for key in ("c1", "c2"):
         assert _tag_rows(s[key]) == [(hidden[0], SUBPUZZLE_EDGE)]
         assert PuzzleJsonDb.get_by_attr(id=s[key]).mini_of == s["p"]
-    assert [c.id for c in PuzzleJsonDb.get_children(s["p"])] == [s["c1"], s["c2"]]
+    assert [c.id for c in PuzzleJsonDb.get_minis(s["p"])] == [s["c1"], s["c2"]]
     assert _subpuzzles_into(s["g"]) == []
 
 
@@ -159,7 +159,7 @@ async def test_a_swap_that_keeps_the_old_target_keeps_its_minis():
 
         assert TagGroupJsonDb.get_by_attr(id=s["g"]).target_puzzle_id == s["z"]
         assert PuzzleJsonDb.get_by_attr(id=s["c1"]).mini_of == s["p"]
-        assert PuzzleJsonDb.get_children(s["z"]) == []
+        assert PuzzleJsonDb.get_minis(s["z"]) == []
         _assert_minis_in_one_hidden_group_of(s)
     finally:
         _cleanup(ids, groups)
@@ -181,7 +181,7 @@ async def test_a_swap_that_deletes_the_old_target_deletes_its_minis():
         assert not _rows("SELECT id FROM tag_group WHERE target_puzzle_id = %s", (s["p"],))
         assert not _rows("SELECT id FROM tag_group WHERE hunt_id = %s AND type = %s"
                          " AND name = 'FollowP'", (live_hunt_id(), MINIMETA_GROUP_TYPE))
-        assert PuzzleJsonDb.get_children(s["z"]) == []
+        assert PuzzleJsonDb.get_minis(s["z"]) == []
         assert _subpuzzles_into(s["g"]) == []
         assert TagGroupJsonDb.get_by_attr(id=s["g"]).target_puzzle_id == s["z"]
     finally:

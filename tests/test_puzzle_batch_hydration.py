@@ -130,7 +130,7 @@ def test_t5_is_minimeta_is_per_puzzle():
 
 
 def test_t5_row_order_is_preserved():
-    """get_children relies on the SQL's ORDER BY surviving hydration."""
+    """get_minis relies on the SQL's ORDER BY surviving hydration."""
     db, _ = _batch_db()
     rows = [_batch_row(3, "c"), _batch_row(1, "a"), _batch_row(2, "b")]
     assert [p.id for p in db.construct_puzzles(rows)] == [3, 1, 2]

@@ -54,7 +54,7 @@ async def test_deleting_a_minimeta_parent_deletes_its_minis():
          patch.object(svc, "_gsheet_cog", return_value=None), \
          patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
          patch.object(svc, "_safe_delete_channel", new=AsyncMock(return_value=True)):
-        pdb.get_children.side_effect = lambda pid: [mini_a, mini_b] if pid == 1 else []
+        pdb.get_minis.side_effect = lambda pid: [mini_a, mini_b] if pid == 1 else []
         await svc.delete_puzzle(None, hunt, parent)
 
     deleted = [c.args[0] for c in pdb.delete.call_args_list]
@@ -73,7 +73,7 @@ async def test_deleting_an_ordinary_puzzle_deletes_only_itself():
          patch.object(svc, "_gsheet_cog", return_value=None), \
          patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
          patch.object(svc, "_safe_delete_channel", new=AsyncMock(return_value=True)):
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         await svc.delete_puzzle(None, hunt, puzzle)
 
     assert [c.args[0] for c in pdb.delete.call_args_list] == [1]
@@ -122,7 +122,7 @@ async def test_a_full_round_delete_sweeps_the_minis_of_deleted_members():
                AsyncMock(return_value=False)):
         pdb.get_all_from_tag_group.return_value = [target, member]
         pdb.get_by_attr.return_value = None
-        pdb.get_children.side_effect = lambda pid: [mini] if pid == 2 else []
+        pdb.get_minis.side_effect = lambda pid: [mini] if pid == 2 else []
         tgcdb.get_for_group.return_value = []
         hcdb.get_for_group.return_value = []
         await svc.delete_round(_round_guild(), hunt, tag_group, keep_puzzles=False)
@@ -159,7 +159,7 @@ async def test_a_narrow_round_delete_leaves_a_relocated_members_minis_alone():
                AsyncMock(return_value=False)):
         pdb.get_all_from_tag_group.return_value = [target, member]
         pdb.get_by_attr.return_value = None
-        pdb.get_children.side_effect = lambda pid: [mini] if pid == 2 else []
+        pdb.get_minis.side_effect = lambda pid: [mini] if pid == 2 else []
         tgcdb.get_for_group.return_value = []
         hcdb.get_for_group.return_value = []
         await svc.delete_round(_round_guild(), hunt, tag_group)

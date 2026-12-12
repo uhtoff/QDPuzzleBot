@@ -90,7 +90,7 @@ class SheetActivity(commands.Cog):
             return  # e.g. the hunt's reference spreadsheet
         # A mini's !add_sheet holds only the mini's lock but makes its tab in
         # this file, so the minis' locks are held too.
-        minis = await asyncio.to_thread(PuzzleJsonDb.get_children, owner.id)
+        minis = await asyncio.to_thread(PuzzleJsonDb.get_minis, owner.id)
         async with puzzles_lock([owner.id, *(m.id for m in minis)]):
             # Re-read under the lock: an !add_sheet may have just committed.
             owner = await asyncio.to_thread(PuzzleJsonDb.get_file_owner, file_id)

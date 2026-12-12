@@ -1118,7 +1118,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         puzzles = self.construct_puzzles(rows)
         return puzzles[0] if puzzles else None
 
-    def get_children(self, parent_id: int):
+    def get_minis(self, parent_id: int):
         """The minis of *parent_id*: puzzles `subpuzzle`-tagged into any group that
         targets it."""
         rows = self._fetch_all(

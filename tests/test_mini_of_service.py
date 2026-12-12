@@ -34,7 +34,7 @@ async def test_create_mini_returns_a_puzzle_that_knows_its_parent():
             if not p.id:
                 p.id = 9
         pdb.commit.side_effect = commit
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         gdb.get_by_attr.return_value = None
         gdb.get_minimeta_group.return_value = make_round(id=77)
         mini = await svc.create_mini(guild, make_hunt(id=10), parent, "Child")

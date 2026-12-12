@@ -99,8 +99,8 @@ def test_is_minimeta_and_get_children_come_from_tags():
         _tag(gp, c2, SUBPUZZLE_EDGE)
         assert _load(p).is_minimeta is True
         assert _load(q).is_minimeta is False
-        assert [c.id for c in PuzzleJsonDb.get_children(p)] == [c1, c2]
-        assert PuzzleJsonDb.get_children(q) == []
+        assert [c.id for c in PuzzleJsonDb.get_minis(p)] == [c1, c2]
+        assert PuzzleJsonDb.get_minis(q) == []
         assert [c.id for c in PuzzleJsonDb.get_subpuzzle_members(gp)] == [c1, c2]
     finally:
         _cleanup(ids)

@@ -30,7 +30,7 @@ async def _delete(svc, hunt, puzzle, children=None):
          patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
          patch.object(svc, "_safe_delete_channel", new=AsyncMock(return_value=True)), \
          patch.object(svc, "refresh_matching_tab_safe", new=AsyncMock()) as refresh:
-        pdb.get_children.side_effect = lambda pid: children.get(pid, [])
+        pdb.get_minis.side_effect = lambda pid: children.get(pid, [])
         await svc.delete_puzzle(None, hunt, puzzle)
         # Let the fire-and-forget task run while the mock is still installed.
         import asyncio
@@ -112,7 +112,7 @@ async def test_deleting_a_round_refreshes_the_matching_tab_after_the_group_goes(
                       new=AsyncMock(side_effect=refresh)) as refresh_m:
         pdb.get_all_from_tag_group.return_value = [target, member]
         pdb.get_by_attr.return_value = None
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         tgcdb.get_for_group.return_value = []
         hcdb.get_for_group.return_value = []
         tgdb.delete.side_effect = lambda gid: order.append("group_deleted")

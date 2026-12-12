@@ -32,7 +32,7 @@ async def _delete(puzzle):
          patch.object(svc, "_delete_additional_sheet", new=removed), \
          patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
          patch.object(svc, "_safe_delete_channel", new=AsyncMock(return_value=True)):
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         await svc.delete_puzzle(None, make_hunt(), puzzle)
     return [c.args[2].id for c in removed.await_args_list]
 

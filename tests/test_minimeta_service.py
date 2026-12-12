@@ -141,16 +141,16 @@ class TestGetMinis:
         from bot.core.puzzle_service import PuzzleService
         svc = PuzzleService(MagicMock())
         children = [make_puzzle(id=2), make_puzzle(id=3)]
-        PuzzleDb.get_children.return_value = children
+        PuzzleDb.get_minis.return_value = children
         result = svc.get_minis(1)
-        PuzzleDb.get_children.assert_called_once_with(1)
+        PuzzleDb.get_minis.assert_called_once_with(1)
         assert result == children
 
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
     def test_empty(self, PuzzleDb):
         from bot.core.puzzle_service import PuzzleService
         svc = PuzzleService(MagicMock())
-        PuzzleDb.get_children.return_value = []
+        PuzzleDb.get_minis.return_value = []
         assert svc.get_minis(1) == []
 
 
@@ -430,7 +430,7 @@ class TestSolveMiniByNumber:
 
         mini1 = make_puzzle(id=10, mini_of=3, tags=[])
         mini2 = make_puzzle(id=11, mini_of=3, tags=[])
-        PuzzleDb.get_children.return_value = [mini1, mini2]
+        PuzzleDb.get_minis.return_value = [mini1, mini2]
         RoundDb.get_by_attr.return_value = None
 
         bot = MagicMock()
@@ -451,7 +451,7 @@ class TestSolveMiniByNumber:
         import asyncio
         from bot.core.puzzle_service import PuzzleService
 
-        PuzzleDb.get_children.return_value = [make_puzzle(id=10, mini_of=3)]
+        PuzzleDb.get_minis.return_value = [make_puzzle(id=10, mini_of=3)]
         bot = MagicMock()
         bot.get_cog.return_value = None
         svc = PuzzleService(bot)
@@ -471,7 +471,7 @@ class TestUnsolveMiniByNumber:
         from unittest.mock import AsyncMock
 
         mini = make_puzzle(id=10, mini_of=3, solved=True, solution="ANS", tags=[])
-        PuzzleDb.get_children.return_value = [mini]
+        PuzzleDb.get_minis.return_value = [mini]
         RoundDb.get_by_attr.return_value = None
 
         bot = MagicMock()
@@ -701,7 +701,7 @@ class TestDeleteMini:
         svc.refresh_parent_rollup = AsyncMock()
         hunt = make_hunt(id=10)
         guild = MagicMock()
-        PuzzleDb.get_children.return_value = [make_puzzle(id=3, mini_of=1)]
+        PuzzleDb.get_minis.return_value = [make_puzzle(id=3, mini_of=1)]
 
         returned = await svc.delete_mini(guild, hunt, mini)
 
@@ -720,7 +720,7 @@ class TestDeleteMini:
 
         minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
         PuzzleDb.get_by_attr.return_value = minimeta
-        PuzzleDb.get_children.return_value = []
+        PuzzleDb.get_minis.return_value = []
         TagDb.get_by_attr.return_value = None
         svc = PuzzleService(MagicMock())
         svc.delete_puzzle = AsyncMock()
@@ -749,7 +749,7 @@ class TestDeleteMini:
         svc = PuzzleService(MagicMock())
         svc.delete_puzzle = AsyncMock(side_effect=lambda *a: calls.append("delete"))
         svc.refresh_parent_rollup = AsyncMock(side_effect=lambda *a: calls.append("refresh"))
-        PuzzleDb.get_children.return_value = [make_puzzle(id=3, mini_of=1)]
+        PuzzleDb.get_minis.return_value = [make_puzzle(id=3, mini_of=1)]
 
         await svc.delete_mini(None, make_hunt(), make_puzzle(id=2, mini_of=1))
 
@@ -802,7 +802,7 @@ async def test_files_mini_goes_into_the_minimetas_file_at_the_mini_index():
     siblings = [make_puzzle(id=7, mini_of=3)]
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb"):
-        pdb.get_children.return_value = siblings
+        pdb.get_minis.return_value = siblings
         mini = await svc.create_mini(guild, hunt, minimeta, "Tiny")
 
     assert mini.google_sheet_id == "MMFILE"

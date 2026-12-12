@@ -2739,7 +2739,7 @@ class PuzzleService:
         # DELETE SET NULL, so deleting the target alone left them as parentless
         # rows the Meta Matching tab and board pick up.
         # Isolated per mini, like remove_minimeta.
-        for mini in PuzzleJsonDb.get_children(target.id):
+        for mini in PuzzleJsonDb.get_minis(target.id):
             try:
                 await self.delete_puzzle(guild, hunt, mini)
             except Exception:
@@ -2850,9 +2850,9 @@ class PuzzleService:
         and committed, and its minis are still moved to its hidden group (so
         delete_puzzle finds and deletes them)."""
         host_group_ids = [gid for gid in getattr(target, "tags", []) if gid != tag_group.id]
-        # Read before the target is cleared: get_children finds the minis through
+        # Read before the target is cleared: get_minis finds the minis through
         # this group's target_puzzle_id, and after a swap that is the NEW target.
-        minis = PuzzleJsonDb.get_children(target.id)
+        minis = PuzzleJsonDb.get_minis(target.id)
         tag_group.target_puzzle_id = 0
         TagGroupJsonDb.commit(tag_group)
         # Its minis leave the surviving group for a hidden group of their own,
@@ -3250,7 +3250,7 @@ class PuzzleService:
                     guild, hunt, target_group)
             # Read before the delete: the minis are found through this
             # group's target, and the delete takes their subpuzzle tags with it.
-            minis = PuzzleJsonDb.get_children(puzzle.id)
+            minis = PuzzleJsonDb.get_minis(puzzle.id)
             TagGroupJsonDb.delete(target_group.id)
             # Drop every edge to the deleted group (normally just the 'target'
             # self-edge), not just puzzle.tags — leaving one in tag_edges makes the
@@ -3432,7 +3432,7 @@ class PuzzleService:
         # the parent's rollup after every removal, and the parent is about to be
         # deleted -- its own docstring warns against exactly that. Recursion is
         # bounded because a mini has no children of its own.
-        for mini in PuzzleJsonDb.get_children(puzzle.id):
+        for mini in PuzzleJsonDb.get_minis(puzzle.id):
             await self.delete_puzzle(guild, hunt, mini)
         # Its minis are gone: a Minimeta group it owned has no subpuzzles left.
         if not puzzle.mini_of:
@@ -3534,7 +3534,7 @@ class PuzzleService:
         # the narrow branch RELOCATES its members, and a relocated puzzle's
         # minis must move with it, not die with the round.
         for parent in list(to_delete):
-            to_delete.extend(PuzzleJsonDb.get_children(parent.id))
+            to_delete.extend(PuzzleJsonDb.get_minis(parent.id))
 
         # Kept puzzles feeding this round's target lose it from their Feeds line.
         deleted_ids = {p.id for p in to_delete}
@@ -4014,7 +4014,7 @@ class PuzzleService:
         those pins (best-effort). Never lists a tab in *hidden* (page ids), a
         template tab (RESERVED_TAB_TITLES: older files kept the hidden "Tab
         template") or one someone removed from the list."""
-        minis = PuzzleJsonDb.get_children(owner.id) if owner.is_minimeta else []
+        minis = PuzzleJsonDb.get_minis(owner.id) if owner.is_minimeta else []
         never_add = {str(s) for s in hidden} | SheetsJsonDb.ignored_file_tabs(file_id) | {
             sid for sid, title in tabs
             if title in self.RESERVED_TAB_TITLES or self.OLD_MATCHING_TITLE.match(title)}
@@ -4695,7 +4695,7 @@ class PuzzleService:
 
     def get_minis(self, minimeta_id):
         """Return ordered list of mini-puzzle PuzzleData for a minimeta."""
-        return PuzzleJsonDb.get_children(minimeta_id)
+        return PuzzleJsonDb.get_minis(minimeta_id)
 
     async def solve_mini_by_number(self, guild, hunt, minimeta_id, number, solution, *, solved_by=None):
         """Solve the Nth mini-puzzle (1-indexed) under the given minimeta puzzle id."""
@@ -4733,7 +4733,7 @@ class PuzzleService:
         await self.delete_puzzle(guild, hunt, mini)
         if minimeta is None:
             return minimeta
-        if (not PuzzleJsonDb.get_children(minimeta.id)
+        if (not PuzzleJsonDb.get_minis(minimeta.id)
                 and TagGroupJsonDb.get_by_attr(target_puzzle_id=minimeta.id) is None):
             # The last mini of a parent that is no visible group's target: its
             # hidden group (and that group's rollups row) went with it, so there
@@ -4772,13 +4772,13 @@ class PuzzleService:
         any other group; a mini with no subpuzzle tag left (its group was
         deleted) just gets the new one. No minis: does nothing.
 
-        *minis*: the list to rehome, read by the caller with get_children BEFORE
-        it deleted the minis' group or changed its target_puzzle_id. get_children
+        *minis*: the list to rehome, read by the caller with get_minis BEFORE
+        it deleted the minis' group or changed its target_puzzle_id. get_minis
         finds minis through that group's target, so once the link is broken it
         finds none (or, after a swap, the NEW target's). Omitted: read here, for
         a caller that has only just made the link (a promote)."""
         if minis is None:
-            minis = PuzzleJsonDb.get_children(parent.id)
+            minis = PuzzleJsonDb.get_minis(parent.id)
         if not minis:
             return
         group = self._subpuzzle_group_for(hunt, parent)
@@ -4793,7 +4793,7 @@ class PuzzleService:
     async def _refresh_parent_rollup_safe(self, hunt, parent, what) -> None:
         """refresh_parent_rollup when *parent* has minis, best-effort: a failure
         is logged (the badge records it) and never fails *what*."""
-        if not PuzzleJsonDb.get_children(parent.id):
+        if not PuzzleJsonDb.get_minis(parent.id):
             return
         try:
             await self.refresh_parent_rollup(hunt, parent)
@@ -5707,7 +5707,7 @@ class PuzzleService:
             if group is not None:
                 feeders = [p for p in PuzzleJsonDb.get_all_from_tag_group(group.id)
                            if p.id != target.id and p.has_edge(group.id, "feeds")]
-            feeders += list(PuzzleJsonDb.get_children(target.id))
+            feeders += list(PuzzleJsonDb.get_minis(target.id))
             return feeders
         except Exception:  # noqa: BLE001
             logger.exception("header links: could not collect feeders of puzzle %s",
@@ -5850,7 +5850,7 @@ class PuzzleService:
                                  and source_id == target_puzzle_id):
             return      # a mini whose parent is gone, or a mini's clue on its parent
         async with puzzle_lock(source_id):
-            counted = [source_id] + [c.id for c in PuzzleJsonDb.get_children(source_id)]
+            counted = [source_id] + [c.id for c in PuzzleJsonDb.get_minis(source_id)]
             if any(EvidenceJsonDb.get_all(hunt.id, source_puzzle_id=sid,
                                           target_puzzle_id=target_puzzle_id)
                    for sid in counted):

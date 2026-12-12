@@ -57,7 +57,7 @@ def _fake_puzzle_db(mpdb, puzzles):
     duplicate-name check (case-insensitive, like the puzzles.name collation)."""
     mpdb.commit.side_effect = lambda p: None
     mpdb.get_by_attr.side_effect = lambda **kw: puzzles.get(kw.get("id"))
-    mpdb.get_children.return_value = []
+    mpdb.get_minis.return_value = []
     mpdb.get_all_from_tag_group.return_value = list(puzzles.values())
     mpdb.get_solved_by_channel_ids.side_effect = lambda ids: {
         cid: False for cid in ids if any(p.channel_id == cid for p in puzzles.values())}
@@ -264,7 +264,7 @@ async def test_bot_made_delete_sweeps_the_targets_minis():
 
     async def to_group(svc, guild, hunt):
         svc.bot.get_cog.return_value.delete_puzzle_spreadsheet.reset_mock()
-        with patch("bot.core.puzzle_service.PuzzleJsonDb.get_children",
+        with patch("bot.core.puzzle_service.PuzzleJsonDb.get_minis",
                    side_effect=lambda pid: [mini] if pid == 7 else []), \
              patch("bot.core.puzzle_service.voice.delete_puzzle_voice_now", AsyncMock()):
             await svc.convert_to_type(guild, hunt, meta, "Group")

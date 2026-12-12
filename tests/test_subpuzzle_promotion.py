@@ -36,10 +36,10 @@ def _subpuzzle_calls(mock):
 
 
 def _children_as_the_store(pdb, minis, linked):
-    """get_children as the store answers it: parent 3's minis are found while
+    """get_minis as the store answers it: parent 3's minis are found while
     *linked()* (their visible group 5 still exists and targets 3) or once they
     are tagged `subpuzzle` into hidden group 71 (which targets 3); otherwise
-    not. A mocked get_children that ignored this hid F1 (minis read after the
+    not. A mocked get_minis that ignored this hid F1 (minis read after the
     link was broken)."""
     def children(pid):
         if pid != 3:
@@ -47,7 +47,7 @@ def _children_as_the_store(pdb, minis, linked):
         rehomed = {c.args[0] for c in pdb.tag_puzzle_with_edge.call_args_list
                    if c.args[1:] == (71, "subpuzzle")}
         return [m for m in minis if linked() or m.id in rehomed]
-    pdb.get_children.side_effect = children
+    pdb.get_minis.side_effect = children
 
 
 async def test_promoting_a_parent_retypes_its_hidden_group():

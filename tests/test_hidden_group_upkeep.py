@@ -485,7 +485,7 @@ async def _unlink(source_id, target_id, puzzles, assigned):
          patch("bot.core.puzzle_service.TagGroupJsonDb") as tdb, \
          patch("bot.core.puzzle_service.EvidenceJsonDb") as edb:
         pdb.get_by_attr.side_effect = lambda **kw: puzzles.get(kw["id"])
-        pdb.get_children.side_effect = lambda pid: [
+        pdb.get_minis.side_effect = lambda pid: [
             p for p in puzzles.values() if p.mini_of == pid]
         tdb.get_by_attr.return_value = group
         edb.get_all.side_effect = lambda hunt_id, source_puzzle_id, target_puzzle_id: [
