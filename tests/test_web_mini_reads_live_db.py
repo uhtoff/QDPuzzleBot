@@ -37,6 +37,8 @@ def _cleanup(ids):
     if not ids:
         return
     id_list = ", ".join(str(int(i)) for i in ids)
+    _exec(f"DELETE FROM puzzle_images WHERE puzzle_id IN ({id_list})")
+    _exec("DELETE FROM media WHERE path = 'wm-fixture.png'")
     _exec(f"DELETE FROM tags WHERE puzzle_id IN ({id_list})"
           f" OR tag_group_id IN (SELECT id FROM tag_group WHERE target_puzzle_id IN ({id_list}))")
     _exec(f"DELETE FROM tag_group WHERE target_puzzle_id IN ({id_list})")
@@ -44,8 +46,12 @@ def _cleanup(ids):
     _exec(f"DELETE FROM puzzles WHERE id IN ({id_list})")
 
 
-def _build(ids, *, with_column=False, shared_sheet=""):
-    """C1 is inserted BEFORE P, so a missing 'minis last' ordering picks C1 first."""
+def _build(ids, *, with_column=False, shared_sheet="", rich=False):
+    """P (parent, hidden group GP), minis C1 and C2 (tag into GP), ordinary puzzle L.
+
+    C1 is inserted before P so the minis' ids are lower than their parent's. `rich` adds
+    urls on C1, P and L, a visible round R (target L, P feeding it) and one image on C1,
+    so the url, group, page-key and mini-image reads all have something to return."""
     s = {}
     s["c1"] = _puzzle("WmC1", sheet=shared_sheet); ids.append(s["c1"])
     s["p"] = _puzzle("WmP", sheet=shared_sheet); ids.append(s["p"])
@@ -60,6 +66,22 @@ def _build(ids, *, with_column=False, shared_sheet=""):
               (s["gp"], c, SUBPUZZLE_EDGE))
         if with_column:
             _exec("UPDATE puzzles SET parent_puzzle_id = %s WHERE id = %s", (s["p"], c))
+    if rich:
+        for key in ("c1", "p", "l"):
+            _exec("UPDATE puzzles SET url = %s WHERE id = %s",
+                  (f"https://wm.example/{key}", s[key]))
+        s["r"] = _exec(
+            "INSERT INTO tag_group (name, hunt_id, target_puzzle_id, type, category_id, status)"
+            " VALUES ('WmRound', %s, %s, NULL, %s, 'active')",
+            (live_hunt_id(), s["l"], next(_channels)))
+        _exec("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s, %s, 'target')",
+              (s["r"], s["l"]))
+        _exec("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s, %s, 'feeds')",
+              (s["r"], s["p"]))
+        s["media"] = _exec("INSERT INTO media (hunt_id, path, created_at) VALUES (%s, 'wm-fixture.png', NOW())",
+                           (live_hunt_id(),))
+        _exec("INSERT INTO puzzle_images (puzzle_id, media_id, position, created_at)"
+              " VALUES (%s, %s, 0, NOW())", (s["c1"], s["media"]))
     return s
 
 
@@ -127,25 +149,266 @@ def test_unread_and_voice_lists_leave_minis_out_by_tag():
         _cleanup(ids)
 
 
+def _norm(value, names):
+    """The payload with every fixture id (puzzle, group, media, channel) replaced by its key,
+    so literals are stable across runs. Drops nothing: the fixture has no activity,
+    timestamps or last messages, so no field is volatile."""
+    if isinstance(value, dict):
+        return {k: _norm(v, names) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_norm(v, names) for v in value]
+    if isinstance(value, (int, str)) and not isinstance(value, bool) and value in names:
+        return names[value]
+    return value
+
+
+def _mine(rows, key, ids):
+    return [r for r in rows if r[key] in ids]
+
+
+def _names(s):
+    names = {s[k]: k.upper() for k in ("c1", "p", "c2", "l", "gp", "r", "media")}
+    names[live_hunt_id()] = "HUNT"
+    for row in asyncio.run(data.fetch_all(
+            "SELECT id, channel_id FROM puzzles WHERE id IN (%s, %s, %s, %s)",
+            (s["c1"], s["p"], s["c2"], s["l"]))):
+        names[str(row["channel_id"])] = "CH_" + names[row["id"]]
+    return names
+
+
+# Captured by running the pre-task bot/web/data.py (git show 7f3f0e19:bot/web/data.py) over
+# the rich fixture with the column AND the tags set, normalised with _norm. The board holds
+# the fixture's top-level puzzles only (minis nest under P); groups, page-key rows and urls
+# are restricted to the fixture's rows.
+_EXPECTED = {'board': [{'activity': None,
+            'answers': [],
+            'channel_id': 'CH_L',
+            'discord_deep_url': None,
+            'discord_url': None,
+            'expected_answers': 1,
+            'expected_answers_confirmed': True,
+            'feeds_nothing': False,
+            'id': 'L',
+            'is_meta': True,
+            'is_minimeta': False,
+            'last_activity': None,
+            'meta_kind': 'meta',
+            'mini_puzzles': [],
+            'name': 'WmL',
+            'notes': [],
+            'on_solved_sheet': False,
+            'parent_puzzle_id': None,
+            'priority': None,
+            'puzzle_type': None,
+            'rounds': [{'edges': ['target'],
+                        'group_code': None,
+                        'group_type': None,
+                        'id': 'R',
+                        'is_target_of': True,
+                        'name': 'WmRound',
+                        'target_puzzle_id': 'L'}],
+            'sheet_page': None,
+            'sheet_url': None,
+            'sheets': [],
+            'solution': None,
+            'solve_time': None,
+            'solved': False,
+            'solved_by': None,
+            'start_time': None,
+            'status': None,
+            'url': 'https://wm.example/l',
+            'voice_channel_id': None,
+            'voice_count': 0,
+            'voice_url': None},
+           {'activity': None,
+            'answers': [],
+            'channel_id': 'CH_P',
+            'discord_deep_url': None,
+            'discord_url': None,
+            'expected_answers': 1,
+            'expected_answers_confirmed': True,
+            'feeds_nothing': False,
+            'id': 'P',
+            'is_meta': False,
+            'is_minimeta': True,
+            'last_activity': None,
+            'meta_kind': None,
+            'mini_puzzles': [{'activity': None,
+                              'answers': [],
+                              'channel_id': 'CH_C1',
+                              'discord_deep_url': None,
+                              'discord_url': None,
+                              'expected_answers': 1,
+                              'expected_answers_confirmed': True,
+                              'feeds_nothing': False,
+                              'id': 'C1',
+                              'image_media_ids': ['MEDIA'],
+                              'is_meta': False,
+                              'is_minimeta': False,
+                              'last_activity': None,
+                              'meta_kind': None,
+                              'mini_puzzles': [],
+                              'name': 'WmC1',
+                              'notes': [],
+                              'on_solved_sheet': False,
+                              'parent_puzzle_id': 'P',
+                              'priority': None,
+                              'puzzle_type': None,
+                              'rounds': [],
+                              'sheet_page': None,
+                              'sheet_url': None,
+                              'sheets': [],
+                              'solution': None,
+                              'solve_time': None,
+                              'solved': False,
+                              'solved_by': None,
+                              'start_time': None,
+                              'status': None,
+                              'url': 'https://wm.example/c1',
+                              'voice_channel_id': None,
+                              'voice_count': 0,
+                              'voice_url': None},
+                             {'activity': None,
+                              'answers': [],
+                              'channel_id': 'CH_C2',
+                              'discord_deep_url': None,
+                              'discord_url': None,
+                              'expected_answers': 1,
+                              'expected_answers_confirmed': True,
+                              'feeds_nothing': False,
+                              'id': 'C2',
+                              'image_media_ids': [],
+                              'is_meta': False,
+                              'is_minimeta': False,
+                              'last_activity': None,
+                              'meta_kind': None,
+                              'mini_puzzles': [],
+                              'name': 'WmC2',
+                              'notes': [],
+                              'on_solved_sheet': False,
+                              'parent_puzzle_id': 'P',
+                              'priority': None,
+                              'puzzle_type': None,
+                              'rounds': [],
+                              'sheet_page': None,
+                              'sheet_url': None,
+                              'sheets': [],
+                              'solution': None,
+                              'solve_time': None,
+                              'solved': False,
+                              'solved_by': None,
+                              'start_time': None,
+                              'status': None,
+                              'url': None,
+                              'voice_channel_id': None,
+                              'voice_count': 0,
+                              'voice_url': None}],
+            'name': 'WmP',
+            'notes': [],
+            'on_solved_sheet': False,
+            'parent_puzzle_id': None,
+            'priority': None,
+            'puzzle_type': None,
+            'rounds': [{'edges': ['feeds'],
+                        'group_code': None,
+                        'group_type': None,
+                        'id': 'R',
+                        'is_target_of': False,
+                        'name': 'WmRound',
+                        'target_puzzle_id': 'L'}],
+            'sheet_page': None,
+            'sheet_url': None,
+            'sheets': [],
+            'solution': None,
+            'solve_time': None,
+            'solved': False,
+            'solved_by': None,
+            'start_time': None,
+            'status': None,
+            'url': 'https://wm.example/p',
+            'voice_channel_id': None,
+            'voice_count': 0,
+            'voice_url': None}],
+ 'groups': [{'expected_feeding_answers': None,
+             'expected_feeding_answers_confirmed': True,
+             'group_code': None,
+             'has_category': True,
+             'id': 'R',
+             'name': 'WmRound',
+             'own_category': True,
+             'target_puzzle_id': 'L',
+             'type': None}],
+ 'page_key': [[{'hunt_id': 'HUNT',
+                'id': 'P',
+                'name': 'WmP',
+                'sheet_url': None,
+                'solved': False,
+                'url': 'https://wm.example/p'},
+               {'hunt_id': 'HUNT',
+                'id': 'L',
+                'name': 'WmL',
+                'sheet_url': None,
+                'solved': False,
+                'url': 'https://wm.example/l'}],
+              [{'group_id': 'R',
+                'hunt_id': 'HUNT',
+                'name': 'WmRound',
+                'puzzle_id': 'P',
+                'target_puzzle_id': 'L'},
+               {'group_id': 'R',
+                'hunt_id': 'HUNT',
+                'name': 'WmRound',
+                'puzzle_id': 'L',
+                'target_puzzle_id': 'L'}]],
+ 'urls': [{'hunt_id': 'HUNT', 'name': 'WmP', 'url': 'https://wm.example/p'},
+          {'hunt_id': 'HUNT', 'name': 'WmL', 'url': 'https://wm.example/l'}]}
+
+
+def _everything(s, hunt):
+    names = _names(s)
+    ids = [s[k] for k in ("c1", "p", "c2", "l")]
+    board = [p for p in asyncio.run(data.get_hunt_puzzles(hunt, None)) if p["id"] in ids]
+    groups = [g for g in asyncio.run(data.get_all_tag_groups(live_hunt_id()))
+              if g["target_puzzle_id"] in ids]
+    pk = asyncio.run(data.get_page_key_rows([hunt]))
+    urls = [u for u in asyncio.run(data.get_puzzle_urls_for_hunts([live_hunt_id()]))
+            if u["name"].startswith("Wm")]
+    return _norm({"board": board, "groups": groups,
+                  "page_key": [_mine(pk[0], "id", ids), _mine(pk[1], "puzzle_id", ids)],
+                  "urls": urls}, names)
+
+
 def test_converted_data_payloads_are_unchanged():
-    """Column set as well as tags (as on live). Expected values captured before the SQL moved."""
+    """Column set as well as tags (as on live): the board, groups list, page-key rows and url
+    list equal, as whole structures, what the pre-task code returned (pasted above)."""
     ids = []
     try:
-        s = _build(ids, with_column=True)
-        board, by_id = _board(s)
-        assert s["c1"] not in by_id and s["c2"] not in by_id
-        assert [m["id"] for m in by_id[s["p"]]["mini_puzzles"]] == [s["c1"], s["c2"]]
-        assert [m["parent_puzzle_id"] for m in by_id[s["p"]]["mini_puzzles"]] == [s["p"], s["p"]]
-        assert by_id[s["p"]]["parent_puzzle_id"] is None
-        assert sorted(set(by_id[s["p"]]) ) == sorted(set(by_id[s["l"]]))
-        hunt = _hunt()
-        puzzles, tags = asyncio.run(data.get_page_key_rows([hunt]))
-        mine = {p["id"] for p in puzzles} & set(ids)
-        assert mine == {s["p"], s["l"]}
-        assert [t for t in tags if t["puzzle_id"] in ids] == []
-        urls = asyncio.run(data.get_puzzle_urls_for_hunts([live_hunt_id()]))
-        assert isinstance(urls, list)
-        groups = asyncio.run(data.get_all_tag_groups(live_hunt_id()))
-        assert [g["id"] for g in groups if g["id"] == s["gp"]] == []
+        s = _build(ids, with_column=True, rich=True)
+        assert _everything(s, _hunt()) == _EXPECTED
+    finally:
+        _cleanup(ids)
+
+
+def test_tag_only_data_gives_the_same_payloads_as_column_and_tag_data():
+    ids = []
+    try:
+        s = _build(ids, rich=True)
+        assert _everything(s, _hunt()) == _EXPECTED
+    finally:
+        _cleanup(ids)
+
+
+def test_urls_and_mini_images_leave_minis_out_by_tag():
+    """Tag only (column NULL). C1 and P both have a url; C1 has an image. A read that goes
+    back to the column lists C1's url and drops C1's image."""
+    ids = []
+    try:
+        s = _build(ids, rich=True)
+        urls = {u["url"] for u in asyncio.run(data.get_puzzle_urls_for_hunts([live_hunt_id()]))}
+        assert "https://wm.example/p" in urls and "https://wm.example/l" in urls
+        assert "https://wm.example/c1" not in urls
+        by_id = _board(s)[1]
+        c1 = next(m for m in by_id[s["p"]]["mini_puzzles"] if m["id"] == s["c1"])
+        assert c1["image_media_ids"] == [s["media"]]
     finally:
         _cleanup(ids)
