@@ -2820,13 +2820,18 @@ class PuzzleService:
         ``deleting=True``, for a caller about to delete *target*
         (make_group_target's "delete"), skips the target's own channel glyph,
         pin and tab demote (all about to go); its is_target is still cleared
-        and committed."""
+        and committed, and its minis are still moved to its hidden group (so
+        delete_puzzle finds and deletes them)."""
         host_group_ids = [gid for gid in getattr(target, "tags", []) if gid != tag_group.id]
+        # Read before the target is cleared: get_children finds the minis through
+        # this group's target_puzzle_id, and after a swap that is the NEW target.
+        minis = PuzzleJsonDb.get_children(target.id)
         tag_group.target_puzzle_id = 0
         TagGroupJsonDb.commit(tag_group)
-        if not deleting:
-            # Its minis leave the surviving group for a hidden group of their own.
-            self._rehome_minis(hunt, target)
+        # Its minis leave the surviving group for a hidden group of their own,
+        # also when *target* is about to be deleted: delete_puzzle then finds
+        # them through that hidden group, deletes them and drops the group.
+        self._rehome_minis(hunt, target, minis)
         sheet_error = None
         if edge is None:
             # untag_from refuses to drop a target's last tag; it is no longer one.
@@ -3214,6 +3219,9 @@ class PuzzleService:
                     target_group, TagGroupCategoryDb):
                 await self._teardown_converted_group_categories(
                     guild, hunt, target_group)
+            # Read before the delete: the minis are found through this
+            # group's target, and the delete takes their subpuzzle tags with it.
+            minis = PuzzleJsonDb.get_children(puzzle.id)
             TagGroupJsonDb.delete(target_group.id)
             # Drop every edge to the deleted group (normally just the 'target'
             # self-edge), not just puzzle.tags — leaving one in tag_edges makes the
@@ -3224,7 +3232,7 @@ class PuzzleService:
                 puzzle.tags.remove(target_group.id)
             # The delete took the minis' subpuzzle tags with it: a fresh hidden
             # group for them.
-            self._rehome_minis(hunt, puzzle)
+            self._rehome_minis(hunt, puzzle, minis)
         # Back to a plain puzzle: re-render the pinned welcome for the new kind,
         # and re-glyph the hosts that just stopped having a sub-target.
         await self._clear_target_status(
@@ -4721,12 +4729,20 @@ class PuzzleService:
             TagGroupJsonDb.commit(group)
         return group
 
-    def _rehome_minis(self, hunt, parent) -> None:
-        """For *parent*, which has just stopped being a visible group's target:
-        tag each of its minis (if any) into the group _subpuzzle_group_for now
-        gives it (its hidden Minimeta group, found or made), moving the subpuzzle
-        tag from any other group. No minis: does nothing."""
-        minis = PuzzleJsonDb.get_children(parent.id)
+    def _rehome_minis(self, hunt, parent, minis=None) -> None:
+        """Tag each of *parent*'s minis (if any) into the group
+        _subpuzzle_group_for now gives it (the visible group targeting it, else
+        its hidden Minimeta group, found or made), moving the subpuzzle tag from
+        any other group; a mini with no subpuzzle tag left (its group was
+        deleted) just gets the new one. No minis: does nothing.
+
+        *minis*: the list to rehome, read by the caller with get_children BEFORE
+        it deleted the minis' group or changed its target_puzzle_id. get_children
+        finds minis through that group's target, so once the link is broken it
+        finds none (or, after a swap, the NEW target's). Omitted: read here, for
+        a caller that has only just made the link (a promote)."""
+        if minis is None:
+            minis = PuzzleJsonDb.get_children(parent.id)
         if not minis:
             return
         group = self._subpuzzle_group_for(hunt, parent)
