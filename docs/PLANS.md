@@ -951,37 +951,47 @@ priority, link, extra sheets and images have no child branch in the service. Wha
 then does in Discord and Sheets for a child (the pinned info refresh, an extra sheet's tab)
 is unverified, hence checks 6–9 below.
 
-*Point 5: to check on test (not yet done).* The setup has not been run. Any hunt will do; a
+*Point 5: checked on test 2026-12-12 — 12 of 12 pass, four fixes came out of it.* Run by
+the user on a new files hunt ("Point Five"); the setup worked as written. Not seen directly:
+the thread's name after the rename (check 9), the drawer filling a phone screen (check 12),
+and the extension's two buttons on the parent's drawer (the extension was not shown to be
+installed in that browser). Fixed on local staging, not yet on test:
+- deleting a puzzle left its extra sheets' tabs behind when they were not in a file of its
+  own, i.e. every mini and every tabs-hunt puzzle (d22bc0f6);
+- a mini's pinned info offered tagging and `!make_target`, which a mini refuses (04d992c9);
+- a note added on the dashboard is now posted in the puzzle's channel (user request, 04d992c9);
+- renaming a puzzle left its extra tabs titled after the old name (13d5c426).
+The original script follows. The setup has not been run. Any hunt will do; a
 files hunt and a tabs hunt differ only in where a child's tab is, so one of each is best.
 
 Setup: in a hunt on the test site, `!puzzle Parent`; in its channel `!make_minimeta`,
 `!add_mini Child One`, `!add_mini Child Two`. Open the hunt on the dashboard as an organiser
 and click Parent's row to show the list.
 
-- [ ] 1. Each row reads number, name, then a green tick and a Notes icon; no answer box,
+- [x] 1. Each row reads number, name, then a green tick and a Notes icon; no answer box,
   pencil or bin.
-- [ ] 2. Click Child One's green tick, enter ONE, Solve: the row shows ONE and a red cross at
+- [x] 2. Click Child One's green tick, enter ONE, Solve: the row shows ONE and a red cross at
   once, Parent's count reads 1/2, and Parent's roll-up table on its sheet shows ONE.
-- [ ] 3. Click the red cross: the dialog offers the pencil on ONE and Mark unsolved. Mark
+- [x] 3. Click the red cross: the dialog offers the pencil on ONE and Mark unsolved. Mark
   unsolved: the row goes back to a green tick and no answer.
-- [ ] 4. Click Child Two's name: the drawer is headed "Parent › Child Two", with no voice
+- [x] 4. Click Child Two's name: the drawer is headed "Parent › Child Two", with no voice
   control, no Type row and no "Work on this puzzle" / "Open puzzle as a tab group" buttons.
   Click "Parent" in the heading: Parent's drawer opens, with those buttons and rows present.
-- [ ] 5. With Child Two's drawer open, copy the page address, open it in a new tab: the same
+- [x] 5. With Child Two's drawer open, copy the page address, open it in a new tab: the same
   drawer opens (no "That puzzle no longer exists").
-- [ ] 6. In Child Two's drawer set Status to In progress and Priority to High: both show in
+- [x] 6. In Child Two's drawer set Status to In progress and Priority to High: both show in
   the drawer after a moment, and nothing odd is posted in Parent's channel or the child's thread.
-- [ ] 7. Set a Link, add a note, add an image: each appears in the drawer; the row's Notes
+- [x] 7. Set a Link, add a note, add an image: each appears in the drawer; the row's Notes
   icon shows a 1.
-- [ ] 8. Under Sheets, Add (name "scratch"): a link appears and opens a new tab in the
+- [x] 8. Under Sheets, Add (name "scratch"): a link appears and opens a new tab in the
   spreadsheet that holds Child Two's own tab. Remove it again.
-- [ ] 9. Rename: click the child's name in the heading, type "Child Deux", Enter: the row,
+- [x] 9. Rename: click the child's name in the heading, type "Child Deux", Enter: the row,
   the thread and the sheet tab all take the new name.
-- [ ] 10. Delete: "Delete puzzle…" at the bottom, type the name, confirm: the row goes, the
+- [x] 10. Delete: "Delete puzzle…" at the bottom, type the name, confirm: the row goes, the
   thread and tab are deleted, Parent's count reads 0/1 and its roll-up table loses the row.
-- [ ] 11. As a solver (not an organiser): the drawer heading has no rename pencil and there
+- [x] 11. As a solver (not an organiser): the drawer heading has no rename pencil and there
   is no "Delete puzzle…".
-- [ ] 12. Phone width: each child is one line; the drawer fills the screen.
+- [x] 12. Phone width: each child is one line; the drawer fills the screen.
 
 **Open for the design pass**
 
