@@ -1154,7 +1154,7 @@ user to check):
   then shows under the parent. Unassigning does not remove the mini's old tag (the parent is
   the source counted); it shows nowhere, and removing it is for you to rule on.
 
-**For the user: renames to rule on.** Nothing has been renamed. Counts are lines found by
+**Renames: ruled (user, 2026-12-12).** Done as their own commits on staging: `get_children` is now `get_minis` on the puzzles store, and `make_puzzle` in `tests/conftest.py` takes `mini_of` only. The rest of this list stands as written: settled by the design for stage 2b or 3, or still true. The list as it was put to the user: Counts are lines found by
 `grep -rn` in `bot/` (production), `tests/` and `frontend/src/` on this branch. The user
 decides; each is evidence, not a verdict.
 - `parent_puzzle_id` (the column, the `PuzzleData` field, the web payload key). Denotes: the
