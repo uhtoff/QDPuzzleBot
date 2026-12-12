@@ -305,7 +305,7 @@ until it finishes.
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!rebuild` *(slash)* | | — | group or hunt | organisers/admins | Rebuild meta roll-up sheets (targeted in a group, else hunt-wide); puzzle names in the tables link to each puzzle's sheet. |
+| `!rebuild` *(slash)* | | — | group or hunt | organisers/admins | Rebuild meta roll-up sheets (targeted in a group, else hunt-wide, where it also rebuilds the table of every puzzle with minis that is not a meta); puzzle names in the tables link to each puzzle's sheet. |
 | `!rebuild_matching` *(slash)* | `!rebuild_unassigned` | — | hunt channel | organisers/admins | Reconcile the Meta Matching sheet tab. A table renamed by a solver is renamed back. If a table was deleted, it renames the tab `Meta Matching (old)` (or `(old 2)`…), builds a fresh one, carries the Notes across and says so; delete the old tab yourself once checked. Safe to re-run after a failure. `!reconcile apply` does the same. |
 | `!refresh_pins` | | — | Hunt channel | organisers/admins | Re-post every pinned info message in the hunt with the current layout: the hunt channel's, every group chat's, every meta/capstone/runaround's and every puzzle's, solved ones included (not mini-puzzle threads). Runs one channel at a time in the background and posts a summary naming any that couldn't be refreshed. Refused on an archived hunt or while a run is already going. |
 | `!backfill_glyphs` *(slash)* | | — | any hunt channel | organisers/admins | Prefix every target channel with its emoji glyph (🧩 meta, 🧩🧩 metameta, 👑 capstone, 🏃 runaround). Idempotent one-off; newly created or converted targets get their glyph automatically. |

@@ -1246,7 +1246,8 @@ class Puzzles(commands.Cog):
         """*Rebuild meta roll-up sheets from the current puzzle data.*
 
         In a group's channel rebuilds just that group's meta; run anywhere else
-        in the hunt it rebuilds every meta.
+        in the hunt it rebuilds every meta, and the table of every puzzle with
+        minis that is not a meta.
         Usage: `!rebuild`
         Example: `!rebuild`
         Organisers/admins only."""
@@ -1262,9 +1263,6 @@ class Puzzles(commands.Cog):
         rounds = [target] if target is not None else [
             r for r in TagGroupJsonDb.get_all(hunt.id) if r.target_puzzle_id
         ]
-        if not rounds:
-            await ctx.send(":information_source: No meta sheets to rebuild in this hunt.")
-            return
 
         ok = 0
         failed = []
@@ -1275,6 +1273,17 @@ class Puzzles(commands.Cog):
             except Exception:
                 logger.exception("!rebuild: refresh failed for group %s", target_group.id)
                 failed.append(target_group.group_code or target_group.name or str(target_group.id))
+        parents = []
+        if target is None:
+            # Hunt-wide: a puzzle with minis that is no visible group's target
+            # has its table on its hidden group, which get_all never lists.
+            parents, parent_failures = await self.service.refresh_parent_rollups(
+                hunt, what="!rebuild")
+            ok += len(parents) - len(parent_failures)
+            failed += [parent.name or str(parent.id) for parent, _ in parent_failures]
+        if not rounds and not parents:
+            await ctx.send(":information_source: No meta sheets to rebuild in this hunt.")
+            return
 
         msg = f":white_check_mark: Rebuilt {ok} meta sheet{'s' if ok != 1 else ''}."
         if failed:

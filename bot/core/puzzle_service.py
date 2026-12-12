@@ -1079,13 +1079,10 @@ class PuzzleService:
                                    RuntimeError("roll-up refresh failed"))
             # A parent that is no visible group's target has its table on its
             # hidden group, which `rounds` (visible groups) never lists.
-            for minimeta in (p for p in puzzles if p.is_minimeta and not p.is_target):
-                try:
-                    await self.refresh_parent_rollup(hunt, minimeta)
-                except Exception as error:  # noqa: BLE001
-                    logger.exception("reconcile: minimeta roll-up failed for %s",
-                                     minimeta.name)
-                    report.add_failure(f"minimeta roll-up ({minimeta.name})", error)
+            _, parent_failures = await self.refresh_parent_rollups(
+                hunt, puzzles, what="reconcile")
+            for minimeta, error in parent_failures:
+                report.add_failure(f"minimeta roll-up ({minimeta.name})", error)
             # The hunt-wide Meta Matching tab. Awaited (not the _safe
             # fire-and-forget) so a failure lands in the report; this is also
             # the dashboard's only route to the !rebuild_matching rebuild, so
@@ -1332,6 +1329,26 @@ class PuzzleService:
         if group is None:
             return
         await self.refresh_target(hunt, group)
+
+    async def refresh_parent_rollups(self, hunt, puzzles=None, *, what: str
+                                     ) -> "tuple[list, list[tuple[Any, Exception]]]":
+        """refresh_parent_rollup for every puzzle in *puzzles* (default: the
+        hunt's) that has minis and is no visible group's target: its table is on
+        its hidden group, which no list of visible groups reaches. Each on its
+        own: a failure is logged (with *what*, the caller) and collected, and the
+        rest still run. Returns ``(parents, failures)``: the parents tried, and
+        each failed one with its error. Shared by !rebuild and !reconcile apply."""
+        if puzzles is None:
+            puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
+        parents = [p for p in puzzles if p.is_minimeta and not p.is_target]
+        failures = []
+        for parent in parents:
+            try:
+                await self.refresh_parent_rollup(hunt, parent)
+            except Exception as error:  # noqa: BLE001
+                logger.exception("%s: minimeta roll-up failed for %s", what, parent.name)
+                failures.append((parent, error))
+        return parents, failures
 
     async def select_rollup_members(self, tag_group, rollup) -> list:
         """The members of the group's roll-up TABLE (the sheet render,
