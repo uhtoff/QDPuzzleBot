@@ -81,11 +81,18 @@ def auto_place(puzzle: PuzzleData, answer: AnswerData, eligible: Sequence[int]) 
         answer.feeds_nothing = True
         puzzle.answers_dirty = True
         return True
-    if len(eligible) == 1 and answer.placements != [eligible[0]]:
-        answer.placements = [eligible[0]]
-        puzzle.answers_dirty = True
-        return True
-    return False
+    # One eligible group: the answer goes there. Several: a single-answer puzzle's
+    # answer goes to all of them, as place_on_join does when a solved puzzle is
+    # tagged into a second group (user, 2026-12-12); a multi-answer puzzle's
+    # answers wait for someone to choose.
+    if not eligible or (len(eligible) > 1 and is_multi_answer(puzzle)):
+        return False
+    wanted = list(eligible)
+    if answer.placements == wanted:
+        return False
+    answer.placements = wanted
+    puzzle.answers_dirty = True
+    return True
 
 
 def is_multi_answer(puzzle: PuzzleData) -> bool:

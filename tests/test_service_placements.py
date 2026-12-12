@@ -95,12 +95,15 @@ async def test_solve_auto_places_before_the_first_commit(patched):
 
 
 @pytest.mark.asyncio
-async def test_solve_two_targets_lands_unplaced_and_announces_nowhere(patched):
+async def test_solve_single_answer_two_targets_lands_on_both_and_announces_to_both(patched):
+    # Was "lands unplaced and announces nowhere"; user, 2026-12-12: a single
+    # answer goes to every group its puzzle feeds.
     svc, announce = _service()
     p = _feeding(G1, G2)
     await svc.solve(None, make_hunt(), p, "x")
-    assert p.answers is not None and p.answers[0].placements == []
-    announce.assert_not_awaited()
+    assert p.answers is not None and p.answers[0].placements == [G1, G2]
+    announce.assert_awaited_once()
+    assert announce.await_args.args[2] == [T1, T2]
 
 
 @pytest.mark.asyncio
