@@ -55,8 +55,11 @@ existing filters keep working.
 
 ## Left to the builder
 
-- Exact Type ranking (meta kind rank vs. `puzzle_type` text): use the existing
-  `metaKindRank` then `puzzle_type` A–Z — builder's call, marked here.
+- Status order (planner's call): workflow order, case-insensitive — unstarted,
+  unsolved, in progress, partially solved, stuck, needs extraction, needs submission,
+  solved, backsolved; any other value after those, A–Z; blank last.
+- Type order (planner's call): the Type column shows `puzzle_type` free text, so it
+  sorts A–Z on that text; blank last.
 - Narrow screens: the By group control wraps with the filter bar.
 - Before committing the UI, show the user a before/after mock-up from the mocked
   dashboard on the LAN.
