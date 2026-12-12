@@ -1106,6 +1106,13 @@ return no rows.
 
 *After the push to test:*
 
+   **Done 2026-12-12** on dumps of live and test taken that morning (three tables each,
+   loaded as scratch tables, since dropped; the dumps are deleted). Live: 9 parents, 72
+   minis; all five pre-flight queries empty; 9 groups (all with an empty home), 9 `target`
+   and 72 `subpuzzle` tags made; both checks empty; a second run changed nothing. Test: 4
+   parents, 9 minis; the same clean result (4 groups, 4 + 9 tags). Repeat it only if the
+   migration file changes again or the push is days away.
+
 2. Both CHECK queries on the test database return no rows. Run them again after every step
    below that changes puzzles; they should stay empty.
 3. **Do first. A hunt that had minis before the push looks the same.** Open the same hunt
