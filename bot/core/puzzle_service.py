@@ -19,7 +19,7 @@ import discord
 import pytz
 from googleapiclient.errors import HttpError
 
-from bot.store import PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
+from bot.store import SUBPUZZLE_EDGE, MINIMETA_GROUP_TYPE, PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
 from bot.core.answers import (
     AnswerCountShort, record_add, record_change, record_edit, record_partial, record_remove,
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
@@ -3341,6 +3341,8 @@ class PuzzleService:
         # bounded because a mini has no children of its own.
         for mini in PuzzleJsonDb.get_children(puzzle.id):
             await self.delete_puzzle(guild, hunt, mini)
+        # Its minis are gone: a Minimeta group it owned has no subpuzzles left.
+        self._drop_empty_minimeta_group(puzzle.id)
         # Extra sheets first. A puzzle with its own file (files mode, not a mini)
         # loses the whole file below, tabs and all; any extra that is not in that
         # file -- every extra of a mini (its tabs are in its parent's file) and of
@@ -4105,6 +4107,7 @@ class PuzzleService:
                 await self.delete_puzzle(guild, hunt, mini)
             except Exception:
                 logger.exception("remove_minimeta: failed to delete mini %s", mini.id)
+        self._drop_empty_minimeta_group(puzzle.id)
 
         # Revert the minimeta's own tab. render_minimeta_contribution promotes the tab
         # to target layout, so demote_tab_to_puzzle (the inverse) strips the Table.
@@ -4610,7 +4613,37 @@ class PuzzleService:
         minimeta = PuzzleJsonDb.get_by_attr(id=mini.parent_puzzle_id)
         await self.delete_puzzle(guild, hunt, mini)
         await self.refresh_minimeta(hunt, minimeta)
+        self._drop_empty_minimeta_group(mini.parent_puzzle_id)
         return minimeta
+
+    def _subpuzzle_group_for(self, hunt, parent) -> TagGroupData:
+        """The group a new mini of *parent* is tagged into: the visible group
+        targeting *parent* if there is one, else its hidden Minimeta group, created
+        on first use (named for the parent; category_id is the parent's own channel,
+        which is UNIQUE per parent) and given the parent's ``target`` tag."""
+        group = TagGroupJsonDb.get_by_attr(target_puzzle_id=parent.id)
+        if group is not None:
+            return group
+        group = TagGroupJsonDb.get_minimeta_group(parent.id)
+        if group is not None:
+            return group
+        group = TagGroupData(
+            name=parent.name,
+            hunt_id=hunt.id,
+            target_puzzle_id=parent.id,
+            type=MINIMETA_GROUP_TYPE,
+            category_id=parent.channel_id,
+        )
+        TagGroupJsonDb.commit(group)
+        PuzzleJsonDb.tag_puzzle_with_edge(parent.id, group.id, "target")
+        return group
+
+    def _drop_empty_minimeta_group(self, parent_id: int) -> None:
+        """Delete *parent_id*'s hidden Minimeta group once no subpuzzle is tagged
+        into it. A visible group is never touched (only get_minimeta_group is read)."""
+        group = TagGroupJsonDb.get_minimeta_group(parent_id)
+        if group is not None and PuzzleJsonDb.count_subpuzzles(group.id) == 0:
+            TagGroupJsonDb.delete(group.id)
 
 
     @staticmethod
@@ -4665,6 +4698,8 @@ class PuzzleService:
                 **self._header_links_kw(self._links_to_safe(hunt, [minimeta])))
 
         PuzzleJsonDb.commit(mini)
+        group = self._subpuzzle_group_for(hunt, minimeta)
+        PuzzleJsonDb.tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)
 
         channel = guild.get_channel(minimeta.channel_id)
         thread = await channel.create_thread(
@@ -6618,6 +6653,14 @@ class PuzzleService:
                     await voice.delete_puzzle_voice_now(guild, puzzle)
                 except Exception:
                     logger.exception("delete_hunt: voice channel delete failed for %s", puzzle.id)
+
+        # A parent's hidden Minimeta group owns no Discord object (its category_id is
+        # the parent's own channel, gone with the puzzle above) and get_all never
+        # returns it, so drop it by parent here.
+        for parent_id in {p.parent_puzzle_id for p in puzzles if p.parent_puzzle_id}:
+            minimeta_group = TagGroupJsonDb.get_minimeta_group(parent_id)
+            if minimeta_group is not None:
+                TagGroupJsonDb.delete(minimeta_group.id)
 
         # Delete each group's category + DB row
         tag_groups = TagGroupJsonDb.get_all(hunt.id)

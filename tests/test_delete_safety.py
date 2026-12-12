@@ -77,8 +77,8 @@ async def test_delete_hunt_continues_past_missing_channel(monkeypatch):
 
     cog = _cog()
     # Two puzzles; channel for the first is missing, second present.
-    p1 = SimpleNamespace(id=1, name="P1", channel_id=101)
-    p2 = SimpleNamespace(id=2, name="P2", channel_id=102)
+    p1 = SimpleNamespace(id=1, name="P1", channel_id=101, parent_puzzle_id=None)
+    p2 = SimpleNamespace(id=2, name="P2", channel_id=102, parent_puzzle_id=None)
     present = SimpleNamespace(id=102, delete=AsyncMock())
 
     hunt_obj = SimpleNamespace(
