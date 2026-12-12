@@ -2955,10 +2955,12 @@ class PuzzleService:
                 target_group.solve_time = datetime.datetime.now(tz=pytz.UTC)
                 target_group.status = "solved"   # M6: a group is solved when its meta is
                 TagGroupJsonDb.commit(target_group)
-        # The parent's hidden group (never in puzzle.tags) is solved with it.
+        # The parent's hidden group (never in puzzle.tags) is solved with it, at
+        # the puzzle's own solve_time (set by the caller before this runs): the
+        # two are compared exactly by migration 079's CHECK.
         hidden = TagGroupJsonDb.get_minimeta_group(puzzle.id)
         if hidden is not None:
-            hidden.solve_time = datetime.datetime.now(tz=pytz.UTC)
+            hidden.solve_time = puzzle.solve_time
             hidden.status = "solved"
             TagGroupJsonDb.commit(hidden)
 
@@ -3745,9 +3747,16 @@ class PuzzleService:
                                      puzzle.id)
                     failed_puzzle_ids.append(puzzle.id)
         else:
-            if puzzle.solved and kind in ("added", "changed"):
+            restamped = puzzle.solved and kind in ("added", "changed")
+            if restamped:
                 puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
             PuzzleJsonDb.commit(puzzle)
+            if restamped:
+                # The parent's hidden group keeps its puzzle's solve_time (079's CHECK).
+                hidden = TagGroupJsonDb.get_minimeta_group(puzzle.id)
+                if hidden is not None:
+                    hidden.solve_time = puzzle.solve_time
+                    TagGroupJsonDb.commit(hidden)
             if puzzle.solution == old_solution:
                 # Nothing a sheet shows changed (e.g. a count change on the
                 # same side of the line): spare the Sheets quota.

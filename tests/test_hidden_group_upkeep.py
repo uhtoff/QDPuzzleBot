@@ -95,6 +95,8 @@ async def test_solve_and_unsolve_carry_the_hidden_group():
     hunt = make_hunt()
     parent = make_puzzle(id=5, name="Parent")
     parent.additional_sheets = []
+    # As every caller does: the puzzle's solve_time is set before _enter_solved.
+    parent.solve_time = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
     hidden = _hidden()
     with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
          patch("bot.core.puzzle_service.SheetsJsonDb"), \
@@ -104,6 +106,7 @@ async def test_solve_and_unsolve_carry_the_hidden_group():
         gdb.get_minimeta_group.assert_called_with(5)
         assert hidden.status == "solved"
         assert isinstance(hidden.solve_time, datetime.datetime)
+        assert hidden.solve_time == parent.solve_time
         gdb.commit.assert_called_with(hidden)
         gdb.commit.reset_mock()
 
@@ -111,6 +114,52 @@ async def test_solve_and_unsolve_carry_the_hidden_group():
         assert hidden.status == "active"
         assert hidden.solve_time is None
         gdb.commit.assert_called_with(hidden)
+
+
+@pytest.mark.asyncio
+async def test_a_parent_solve_stamps_its_hidden_group_with_the_puzzles_solve_time():
+    """F2: 079's CHECK compares a hidden group's solve_time with its puzzle's
+    exactly, so the group takes the puzzle's, not a later now()."""
+    svc = _service()
+    svc._refresh_links_to_moved = AsyncMock()
+    svc._untag_unused_feeds = AsyncMock(return_value=([], []))
+    parent = make_puzzle(id=5, name="Parent")
+    parent.additional_sheets = []
+    hidden = _hidden()
+    with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
+         patch("bot.core.puzzle_service.SheetsJsonDb"), \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
+        gdb.get_minimeta_group.return_value = hidden
+        committed = []
+        gdb.commit.side_effect = lambda g: committed.append((g, g.status, g.solve_time))
+        await svc.solve(None, make_hunt(), parent, "ANSWER")
+
+    assert isinstance(parent.solve_time, datetime.datetime)
+    assert (hidden, "solved", parent.solve_time) in committed
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_restamps_a_solved_parent_restamps_its_hidden_group():
+    """F2: a later answer on a solved parent restamps the puzzle's solve_time;
+    the hidden group's follows, committed."""
+    svc = _service()
+    svc._untag_unused_feeds = AsyncMock(return_value=([], []))
+    svc.refresh_targets = AsyncMock(return_value=[])
+    t0 = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+    hidden = _hidden(status="solved")
+    for write in ("add_solution", "change_solution"):
+        parent = make_puzzle(id=5, name="Parent", solved=True, status="solved")
+        parent.solution = "FIRST"
+        parent.solve_time = hidden.solve_time = t0
+        with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
+             patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
+            gdb.get_minimeta_group.return_value = hidden
+            committed = []
+            gdb.commit.side_effect = lambda g: committed.append((g, g.solve_time))
+            await getattr(svc, write)(None, make_hunt(), parent, write.upper())
+
+        assert parent.solve_time != t0, write
+        assert committed == [(hidden, parent.solve_time)], write
 
 
 @pytest.mark.asyncio
