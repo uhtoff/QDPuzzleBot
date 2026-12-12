@@ -52,7 +52,8 @@ def test_parent_gets_minimeta_group_and_minis_get_subpuzzle_tags():
     # parent P with minis C1, C2; lone puzzle L with puzzle_type 'Minimeta' and no minis
     # run migration
     # exactly one tag_group with target_puzzle_id == P: type 'Minimeta', name == P's name,
-    #   hunt_id == P's hunt, status 'active', solve_time NULL
+    #   hunt_id == P's hunt, category_id == P's channel_id, status 'active', solve_time NULL
+    # a second parent P2 with one mini in the same run also gets its group (the unique key on category_id)
     # tags rows for that group == {(P, 'target'), (C1, 'subpuzzle'), (C2, 'subpuzzle')}
     # no tag_group targets L; L, C1, C2 have no other tags rows
     # checking query (scoped to the hunt) returns no rows
@@ -87,7 +88,7 @@ Run: `timeout 180 pipenv run python -m pytest tests/test_subpuzzle_tags_migratio
 
 ```sql
 INSERT INTO `tag_group` (`name`, `hunt_id`, `target_puzzle_id`, `type`, `category_id`, `status`, `solve_time`)
-SELECT p.`name`, p.`hunt_id`, p.`id`, 'Minimeta', 0,
+SELECT p.`name`, p.`hunt_id`, p.`id`, 'Minimeta', p.`channel_id`,
        CASE WHEN p.`solve_time` IS NULL THEN 'active' ELSE 'solved' END, p.`solve_time`
 FROM `puzzles` p
 WHERE EXISTS (SELECT 1 FROM `puzzles` c WHERE c.`parent_puzzle_id` = p.`id`)
@@ -102,7 +103,9 @@ SELECT (SELECT MIN(g.`id`) FROM `tag_group` g WHERE g.`target_puzzle_id` = c.`pa
 FROM `puzzles` c WHERE c.`parent_puzzle_id` IS NOT NULL;
 ```
 
-Check `000_base_schema.sql` and later migrations for any other `tag_group` column that is NOT NULL without a default and supply it. `group_code` stays NULL (many NULLs are allowed under its unique index; a code is minted at promotion, stage 2).
+`tag_group.category_id` has a UNIQUE key (`round_id`), so it cannot be 0 for more than one row: the group's home is its parent's own channel id, the convention `TagGroupData` documents for a puzzle converted in place.
+
+**Dry run, 2026-12-12**, against copies of the live and test databases (four tables each, loaded into scratch tables and dropped afterwards). Live: 9 parents, 72 minis, all three pre-flight queries empty, 9 groups and 9 + 72 tags made, check query empty, re-run changed nothing. Test: 4 parents, 9 minis, one puzzle typed `Minimeta` with no minis (correctly given no group), same clean result. The first attempt used `category_id = 0` and failed on the unique key; that is why the statement reads as it does. `group_code` stays NULL (many NULLs are allowed under its unique index; a code is minted at promotion, stage 2).
 
 Header comment, in the style of `070` and `076`: what it does; that it is safe to re-run; the PRE-FLIGHT queries below with "expect no rows" and what a row means; the CHECK query.
 
@@ -240,7 +243,7 @@ async def test_groups_list_and_tab_group_rows_are_unchanged():
 **Interfaces:**
 - Consumes: `SUBPUZZLE_EDGE`, `MINIMETA_GROUP_TYPE`, `TagGroupJsonDb.get_minimeta_group`, `TagGroupJsonDb.get_by_attr`, `PuzzleJsonDb.count_subpuzzles`, `PuzzleJsonDb.tag_puzzle_with_edge`, `TagGroupJsonDb.delete` (which also deletes the group's `tags` rows).
 - Produces, on the service:
-  - `_subpuzzle_group_for(self, hunt, parent) -> TagGroupData` — the group a new mini of *parent* is tagged into: the visible group targeting *parent* if there is one, else its `Minimeta` group, created (name = parent's name, `hunt_id`, `target_puzzle_id`, `type = MINIMETA_GROUP_TYPE`, `category_id = 0`, no code) and given the parent's `target` tag if missing.
+  - `_subpuzzle_group_for(self, hunt, parent) -> TagGroupData` — the group a new mini of *parent* is tagged into: the visible group targeting *parent* if there is one, else its `Minimeta` group, created (name = parent's name, `hunt_id`, `target_puzzle_id`, `type = MINIMETA_GROUP_TYPE`, `category_id = parent.channel_id`, no code) and given the parent's `target` tag if missing.
   - `_drop_empty_minimeta_group(self, parent_id: int) -> None` — deletes *parent*'s `Minimeta` group when `count_subpuzzles` is 0; does nothing for a visible group or when minis remain.
 
 Tags are written with `PuzzleJsonDb.tag_puzzle_with_edge` only. Do **not** call `puzzle.add_edge`, set `is_target`, or touch the sheet: in-memory puzzles stay as the store hydrates them.
@@ -251,7 +254,8 @@ Tags are written with `PuzzleJsonDb.tag_puzzle_with_edge` only. Do **not** call 
 async def test_first_mini_creates_group_target_tag_and_subpuzzle_tag():
     # get_by_attr(target_puzzle_id) -> None, get_minimeta_group -> None; group commit sets id 70; mini commit sets id 9
     # await service.create_mini(guild, hunt, parent, "Child One")
-    # TagGroupJsonDb.commit called once with type 'Minimeta', name parent.name, target_puzzle_id parent.id
+    # TagGroupJsonDb.commit called once with type 'Minimeta', name parent.name, target_puzzle_id parent.id,
+    #   category_id == parent.channel_id (tag_group.category_id is UNIQUE: 0 would clash on the second parent)
     # tag_puzzle_with_edge calls == [(parent.id, 70, 'target'), (9, 70, 'subpuzzle')]
     # the committed mini still has parent_puzzle_id == parent.id
 
