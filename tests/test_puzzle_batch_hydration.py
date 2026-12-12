@@ -10,6 +10,7 @@ dumped every row onto every puzzle would still pass.
 
 Locally-named helpers -- the parallel runner shards by file.
 """
+import re
 from unittest.mock import MagicMock
 
 from bot.store.mysqldb import MySQLPuzzleJsonDb
@@ -25,12 +26,17 @@ class _BatchCursor:
 
     def execute(self, sql, params=()):
         self._log.append((sql, params))
-        for table, rows in self._tables.items():
-            # Match the FROM clause, not the bare name: "tags.tag_group_id"
-            # contains "tag_group" and would route the tags query to tag_group.
-            if f"FROM {table}" in sql:
-                self._rows = rows(params) if callable(rows) else rows
-                return
+        # Route by the statement's MAIN FROM clause: the first "FROM <table>" in
+        # the text, whether or not rows are canned for it. Matching the FROM
+        # clause, not the bare name, matters because "tags.tag_group_id"
+        # contains "tag_group"; taking the first matters because a subquery
+        # (e.g. the tags visibility filter's "SELECT id FROM tag_group ...") has
+        # its own FROM later, and must not steal the routing.
+        match = re.search(r"FROM (\w+)", sql)
+        rows = self._tables.get(match.group(1)) if match else None
+        if rows is not None:
+            self._rows = rows(params) if callable(rows) else rows
+            return
         self._rows = []
 
     def fetchall(self):

@@ -1,0 +1,168 @@
+"""The store hides `subpuzzle` tags and `Minimeta` groups from every existing read.
+
+LIVE MySQL (puzzlebot_test). Each test inserts its own hunt-scoped rows (as
+migration 078 leaves them) and deletes them in `finally`.
+"""
+
+import itertools
+import time
+
+from bot.store import PuzzleJsonDb, TagGroupJsonDb, mydb
+from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, SUBPUZZLE_EDGE
+from tests.conftest import live_hunt_id
+
+# Unique channel ids: tag_group.category_id is UNIQUE.
+_channels = itertools.count(9_100_000_000_000 + int(time.time()) % 1_000_000 * 1000)
+
+
+def _exec(sql, params=()):
+    cur = mydb.cursor()
+    cur.execute(sql, params)
+    last = cur.lastrowid
+    cur.close()
+    mydb.commit()
+    return last
+
+
+def _puzzle(name, parent=None):
+    return _exec(
+        "INSERT INTO puzzles (hunt_id, name, channel_id, parent_puzzle_id) VALUES (%s, %s, %s, %s)",
+        (live_hunt_id(), name, next(_channels), parent),
+    )
+
+
+def _group(target, type_):
+    return _exec(
+        "INSERT INTO tag_group (name, hunt_id, target_puzzle_id, type, category_id, status)"
+        " VALUES (%s, %s, %s, %s, %s, 'active')",
+        ("HiddenTestGroup", live_hunt_id(), target, type_, next(_channels)),
+    )
+
+
+def _tag(gid, pid, edge):
+    _exec("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s, %s, %s)", (gid, pid, edge))
+
+
+def _cleanup(ids):
+    if not ids:
+        return
+    id_list = ", ".join(str(int(i)) for i in ids)
+    _exec(
+        f"DELETE FROM tags WHERE puzzle_id IN ({id_list})"
+        f" OR tag_group_id IN (SELECT id FROM tag_group WHERE target_puzzle_id IN ({id_list}))"
+    )
+    _exec(f"DELETE FROM tag_group WHERE target_puzzle_id IN ({id_list})")
+    _exec(f"UPDATE puzzles SET parent_puzzle_id = NULL WHERE id IN ({id_list})")
+    _exec(f"DELETE FROM puzzles WHERE id IN ({id_list})")
+
+
+def _build(ids):
+    """P (parent of C1, C2), Minimeta group MG; X a Metapuzzle target with feeder F
+    and mini M tagged `subpuzzle` into G. Returns a dict of ids."""
+    p = _puzzle("HiddenP"); ids.append(p)
+    c1 = _puzzle("HiddenC1", parent=p); ids.append(c1)
+    c2 = _puzzle("HiddenC2", parent=p); ids.append(c2)
+    mg = _group(p, MINIMETA_GROUP_TYPE)
+    _tag(mg, p, "target")
+    _tag(mg, c1, SUBPUZZLE_EDGE)
+    _tag(mg, c2, SUBPUZZLE_EDGE)
+    x = _puzzle("HiddenX"); ids.append(x)
+    f = _puzzle("HiddenF"); ids.append(f)
+    m = _puzzle("HiddenM", parent=x); ids.append(m)
+    g = _group(x, "Metapuzzle")
+    _tag(g, x, "target")
+    _tag(g, f, "feeds")
+    _tag(g, m, SUBPUZZLE_EDGE)
+    return dict(p=p, c1=c1, c2=c2, mg=mg, x=x, f=f, m=m, g=g)
+
+
+def _tag_rows(pid):
+    cur = mydb.cursor()
+    cur.execute("SELECT tag_group_id, edge_type FROM tags WHERE puzzle_id = %s", (pid,))
+    rows = set(cur.fetchall())
+    cur.close()
+    mydb.commit()
+    return rows
+
+
+def test_hydration_hides_the_new_rows():
+    ids = []
+    try:
+        s = _build(ids)
+        p = PuzzleJsonDb.get_by_attr(id=s["p"])
+        c1 = PuzzleJsonDb.get_by_attr(id=s["c1"])
+        m = PuzzleJsonDb.get_by_attr(id=s["m"])
+        assert p.tags == [] and p.tag_edges == {} and p.is_target is False
+        assert c1.tags == [] and c1.tag_edges == {}
+        assert m.tags == [] and m.tag_edges == {}
+        x = PuzzleJsonDb.get_by_attr(id=s["x"])
+        f = PuzzleJsonDb.get_by_attr(id=s["f"])
+        assert x.is_target is True
+        assert x.tag_edges == {s["g"]: {"target"}}
+        assert f.tag_edges == {s["g"]: {"feeds"}}
+    finally:
+        _cleanup(ids)
+
+
+def test_commit_keeps_hidden_tags():
+    ids = []
+    try:
+        s = _build(ids)
+        for key in ("c1", "p", "m"):
+            puzzle = PuzzleJsonDb.get_by_attr(id=s[key])
+            puzzle.name = puzzle.name + "x"
+            PuzzleJsonDb.commit(puzzle)
+        assert _tag_rows(s["c1"]) == {(s["mg"], "subpuzzle")}
+        assert _tag_rows(s["p"]) == {(s["mg"], "target")}
+        assert _tag_rows(s["m"]) == {(s["g"], "subpuzzle")}
+    finally:
+        _cleanup(ids)
+
+
+def test_group_reads_hide_minimeta_groups():
+    ids = []
+    try:
+        s = _build(ids)
+        listed = [tg.id for tg in TagGroupJsonDb.get_all(live_hunt_id())]
+        assert s["g"] in listed and s["mg"] not in listed
+        assert TagGroupJsonDb.get_by_attr(target_puzzle_id=s["p"]) is None
+        assert TagGroupJsonDb.get_by_attr(id=s["mg"]) is None
+        assert TagGroupJsonDb.get_by_attr(target_puzzle_id=s["x"]).id == s["g"]
+        assert TagGroupJsonDb.get_minimeta_group(s["p"]).type == "Minimeta"
+        assert TagGroupJsonDb.get_minimeta_group(s["p"]).id == s["mg"]
+        assert TagGroupJsonDb.get_minimeta_group(s["x"]) is None
+        members = [pz.id for pz in PuzzleJsonDb.get_all_from_tag_group(s["g"])]
+        assert s["f"] in members and s["x"] in members and s["m"] not in members
+        assert PuzzleJsonDb.get_all_from_tag_group(s["mg"]) == []
+    finally:
+        _cleanup(ids)
+
+
+def test_subpuzzle_lookups():
+    ids = []
+    try:
+        s = _build(ids)
+        assert PuzzleJsonDb.count_subpuzzles(s["mg"]) == 2
+        assert PuzzleJsonDb.count_subpuzzles(s["g"]) == 1
+        assert PuzzleJsonDb.get_subpuzzle_group_id(s["c1"]) == s["mg"]
+        assert PuzzleJsonDb.get_subpuzzle_group_id(s["m"]) == s["g"]
+        assert PuzzleJsonDb.get_subpuzzle_group_id(s["f"]) is None
+    finally:
+        _cleanup(ids)
+
+
+def test_untyped_groups_stay_visible():
+    """tag_group.type is nullable; `type <> 'Minimeta'` alone would hide NULL."""
+    ids = []
+    try:
+        x = _puzzle("HiddenNullX"); ids.append(x)
+        g = _exec(
+            "INSERT INTO tag_group (name, hunt_id, target_puzzle_id, type, category_id, status)"
+            " VALUES (%s, %s, %s, NULL, %s, 'active')",
+            ("HiddenTestGroup", live_hunt_id(), x, next(_channels)),
+        )
+        assert TagGroupJsonDb.get_by_attr(target_puzzle_id=x).id == g
+        assert g in [tg.id for tg in TagGroupJsonDb.get_all(live_hunt_id())]
+        assert PuzzleJsonDb.get_by_attr(id=x).is_target is True
+    finally:
+        _cleanup(ids)
