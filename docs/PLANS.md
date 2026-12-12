@@ -1045,6 +1045,26 @@ For the stage 2 plan:
 - A puzzle whose channel id is still held as the home of an earlier in-place group, one
   that outlived it as target, cannot be promoted again (unique key on `category_id`). True
   before this work too.
+- `!add_mini` already works on any puzzle today: `create_mini` makes the parent a minimeta
+  itself (user, 2026-12-12; the spec's table says it is refused, which is wrong). What stage
+  2 adds is "Add mini" in the puzzle drawer, removing `!make_minimeta`, and the refusals
+  (a mini cannot have minis).
+- A hidden group's status is not kept in step: the solve hook finds groups through visible
+  tags, the migration wrote `solved` for a solved parent while a group made later starts
+  `active`, and a convert to meta carries whatever it had. Decide whether promote sets the
+  status from the puzzle.
+- A hidden group's name is set when it is made and goes stale if the parent is renamed
+  (promote resets it). The duplicate-name check ignores hidden groups.
+- `!feeds <code>` typed in a mini's thread is not refused, so a mini can hold a visible tag
+  beside its `subpuzzle` tag.
+- Stage 2's migration should remove any `Minimeta` group with no `subpuzzle` tags or no
+  target puzzle (the GROUP CHECK query lists them). One known way to make one: a full round
+  delete that removes a mini but keeps its parent.
+- The header comment of `078_subpuzzle_tags.sql` says re-running it repairs any row either
+  check reports. It repairs only a mini with no tag and a missing `target` tag.
+- `puzzle_service.reconcile`'s docstring still says minis are untagged.
+- Not about minis, still open from 2026-12-12: widen the "Assigned to" column on new Meta
+  Matching tabs? Announce an erased note in the channel, as an added one now is?
 
 The setup below has not been run. It was written from the code and the migration header, so
 if a step does not behave as written, note it. "Do first" marks the checks that rest on

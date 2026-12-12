@@ -1,0 +1,306 @@
+diff --git a/frontend/src/components/MatchingPanel.tsx b/frontend/src/components/MatchingPanel.tsx
+index 87b4183c..16458ab1 100644
+--- a/frontend/src/components/MatchingPanel.tsx
++++ b/frontend/src/components/MatchingPanel.tsx
+@@ -1,4 +1,5 @@
+ import { ActionIcon, Badge, Button, Chip, Drawer, Group, Loader, Menu, ScrollArea, SegmentedControl, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
++import { KINDS, kindColorVar } from "./MetaBadge";
+ import { notifications } from "@mantine/notifications";
+ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+@@ -8,7 +9,7 @@ import {
+ import { PendingQueue, refetchFresh, watchFreshData } from "../lib/pendingQueue";
+ import {
+   allMatchRows, applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
+-  isOnMeta, isOverfill, listedMetas, opFor, overfillPrompt, panelPuzzles, reconcileSelection, removeOps, retagParams,
++  isOnMeta, isOverfill, listedMetas, metaKind, opFor, overfillPrompt, panelPuzzles, reconcileSelection, removeOps, retagParams,
+   tapResult,
+   type MatchRow, type OpTarget, type PendingOp, type RowFilter, type Selection, type Tap,
+ } from "../lib/matching";
+@@ -139,6 +140,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
+   const [sel, setSel] = useState<Selection>(NONE);
+   const [filter, setFilter] = useState<RowFilter>({ kind: "unassigned" });
+   const [find, setFind] = useState("");
++  const [scope, setScope] = useState<"all" | "targets" | "others">("all");
+   const [sort, setSort] = useState<{ col: SortCol; dir: "asc" | "desc" }>({ col: "puzzle", dir: "asc" });
+   const [unsolvedOpen, setUnsolvedOpen] = useState(true);
+   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+@@ -157,8 +159,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
+   const totals = useMemo(() => huntTotals(board, display), [board, display]);
+   const allRows = useMemo(() => allMatchRows(display, board), [display, board]);
+   const { answers, unsolved } = useMemo(
+-    () => buildRows(display, { filter, find, sort, board }),
+-    [display, filter, find, sort, board],
++    () => buildRows(display, { filter, find, sort, board, scope }),
++    [display, filter, find, sort, board, scope],
+   );
+   const feedsNothingCount = allRows.filter((r) => r.state === "excluded").length;
+ 
+@@ -372,7 +374,10 @@ function MatchingPanelInner({ detail, uid, layout }: {
+         <Table.Td>
+           <Group gap={6} wrap="nowrap">
+             <div>
+-              <Text size="sm" fw={unsolvedRow ? 600 : 400} lineClamp={1}>{r.puzzleName}</Text>
++              <Group gap={6} wrap="nowrap">
++                <Text size="sm" fw={unsolvedRow ? 600 : 400} lineClamp={1}>{r.puzzleName}</Text>
++                {r.targetOf && <Badge size="xs" variant="light" color="grape" tt="none" style={{ flexShrink: 0 }} title={`Target of ${r.targetOf}`}>target</Badge>}
++              </Group>
+               {where && <Text size="xs" c="dimmed">{`→ ${where}`}</Text>}
+             </div>
+             {pendingRow(r) && <Loader size={10} aria-label="Saving" />}
+@@ -405,7 +410,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
+ 
+   const filterChips = (
+     <Group gap={6}>
+-      {([["unassigned", "Unassigned"], ["all", "All"], ["feedsNothing", "Feeds nothing"], ["metas", "Metas"]] as const).map(([kind, label]) => (
++      {([["unassigned", "Unassigned"], ["all", "All"], ["feedsNothing", "Feeds nothing"]] as const).map(([kind, label]) => (
+         <Chip key={kind} size="xs" checked={filter.kind === kind} onChange={() => setFilter({ kind })}>{label}</Chip>
+       ))}
+       {filter.kind === "meta" && (
+@@ -421,6 +426,16 @@ function MatchingPanelInner({ detail, uid, layout }: {
+       <Stack gap={6} px="xs" pt="xs">
+         <TextInput size="xs" placeholder="Find a puzzle or answer" value={find} onChange={(e) => setFind(e.currentTarget.value)} />
+         {filterChips}
++        <Group gap="xs" wrap="nowrap">
++          <Text size="xs" c="dimmed">Show</Text>
++          <SegmentedControl
++            size="xs"
++            aria-label="Which puzzles"
++            value={scope}
++            onChange={(v) => setScope(v as "all" | "targets" | "others")}
++            data={[{ value: "all", label: "All puzzles" }, { value: "targets", label: "Target puzzles" }, { value: "others", label: "Other puzzles" }]}
++          />
++        </Group>
+       </Stack>
+       <ScrollArea h={PANE_H}>
+         <Table highlightOnHover stickyHeader verticalSpacing={4}>
+@@ -476,6 +491,12 @@ function MatchingPanelInner({ detail, uid, layout }: {
+             {metas.map((g) => {
+               const c = groupCount(g, display);
+               const solved = g.target_solved;
++              // The board's accent colours, so a row reads as the same kind as its card.
++              const tp = display.find((p) => p.id === g.target_puzzle_id);
++              const mk = metaKind(g, display);
++              const kind = mk === "metameta" ? KINDS.metameta
++                : (tp?.mini_puzzles.length ?? 0) > 0 && (g.tag_group_id < 0 || !display.some((p) => p.rounds.some((r) => r.id === g.tag_group_id && !r.is_target_of && r.edges.includes("feeds"))))
++                  ? KINDS.minimeta : KINDS.meta;
+               return (
+                 <Table.Tr
+                   key={g.tag_group_id}
+@@ -483,11 +504,16 @@ function MatchingPanelInner({ detail, uid, layout }: {
+                   onClick={() => tapMeta(g)}
+                   {...rowActivate(() => tapMeta(g))}
+                 >
+-                  <Table.Td style={{ whiteSpace: "normal" }}>
++                  <Table.Td style={{ whiteSpace: "normal", borderLeft: `5px solid ${kindColorVar(kind.accent ?? kind.color)}` }}>
+                     <Text size="sm" c={solved ? "dimmed" : undefined}>
+                       {g.name}
+                       {solved && <> ✓ <Text span ff="monospace">{g.target_solution}</Text></>}
+                     </Text>
++                    {kind !== KINDS.meta && (
++                      <Text size="xs" c="dimmed">
++                        {kind === KINDS.metameta ? "metameta" : "minimeta"}
++                      </Text>
++                    )}
+                   </Table.Td>
+                   <Table.Td ta="right">
+                     <UnstyledButton
+diff --git a/frontend/src/lib/matching.ts b/frontend/src/lib/matching.ts
+index 6e3dbb96..51e25f06 100644
+--- a/frontend/src/lib/matching.ts
++++ b/frontend/src/lib/matching.ts
+@@ -16,7 +16,6 @@ export interface MetaCount {
+ }
+ 
+ const isTarget = (p: Puzzle) => p.rounds.some((r) => r.is_target_of);
+-const isFeeder = (p: Puzzle) => !isTarget(p);
+ const feedsRound = (p: Puzzle, groupId: number) => p.rounds.some((r) => r.id === groupId && r.edges.includes("feeds"));
+ /** Feeds rounds that are metas: a group code and, when the board is known, a target
+  *  (mirrors placements.eligible_targets, which needs target_of(gid) > 0). */
+@@ -72,14 +71,30 @@ export function metaKind(g: BoardGroup, puzzles: Puzzle[]): MetaKind | null {
+ 
+ /** The metas that take an expected count and get matched (kind "meta"), in board order. */
+ export function listedMetas(board: BoardGroup[], puzzles: Puzzle[]): BoardGroup[] {
+-  return board.filter((g) => metaKind(g, puzzles) === "meta");
++  const listed = board.filter((g) => {
++    const k = metaKind(g, puzzles);
++    return k === "meta" || k === "metameta";
++  });
++  // MOCK-UP ONLY: a parent with children that is no group's target gets the group the
++  // subpuzzle design would create for it (no board section, no code to tag into).
++  const parents = puzzles.filter((p) => p.mini_puzzles.length > 0 && !isTarget(p));
++  return [...listed, ...parents.map((p): BoardGroup => ({
++    ...(board[0] as BoardGroup), tag_group_id: -1000 - p.id, name: p.name, group_code: null, bucket: null,
++    puzzles: [], target_puzzle_id: p.id, target_solved: p.solved, target_solution: p.solution,
++    expected_feeding_answers: p.mini_puzzles.length, expected_feeding_answers_confirmed: true,
++  }))];
+ }
+ 
+ export function groupCount(g: BoardGroup, puzzles: Puzzle[]): MetaCount {
+   let assigned = 0;
+   let pending = 0;
++  // A subpuzzle's answers count as placed on its parent's group (mock: read from mini_puzzles).
++  const target = puzzles.find((p) => p.id === g.target_puzzle_id);
++  for (const m of target?.mini_puzzles ?? []) {
++    assigned += m.answers.length;
++    if (!m.solved && m.answers.length === 0) pending += 1;
++  }
+   for (const p of puzzles) {
+-    if (!isFeeder(p)) continue;
+     const placedHere = p.answers.filter((a) => a.placements.includes(g.tag_group_id)).length;
+     assigned += placedHere;
+     if (feedsRound(p, g.tag_group_id) && !p.solved && placedHere === 0) pending += 1;
+@@ -101,7 +116,7 @@ export function huntTotals(board: BoardGroup[], puzzles: Puzzle[]): { stillNeede
+     const need = groupCount(g, puzzles).need;
+     if (need != null && need > 0) stillNeeded += need;
+   }
+-  const unassigned = allRows(puzzles, targetedIds(board)).filter((r) => !r.isMeta && r.state === "unassigned").length;
++  const unassigned = allRows(puzzles, targetedIds(board)).filter((r) => r.state === "unassigned").length;
+   return { stillNeeded, unassigned };
+ }
+ 
+@@ -320,10 +335,13 @@ export interface MatchRow {
+   /** A meta's own answer: listed under Metas and All, and under Feeds nothing once marked so
+    *  (any puzzle may feed nothing, user 2026-12-10), never under Unassigned or in its count. */
+   isMeta: boolean;
++  /** The group this puzzle is the target of, or null. */
++  targetOf: string | null;
+ }
+ 
+ function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
+   const isMeta = isTarget(p);
++  const targetOf = p.rounds.find((r) => r.is_target_of)?.name ?? null;
+   if (p.answers.length > 0) {
+     return [...p.answers]
+       .sort((a, b) => a.position - b.position)
+@@ -338,15 +356,15 @@ function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
+         metaIds: [...a.placements],
+         solved: p.solved,
+         isMeta,
++        targetOf,
+       }));
+   }
+-  // A meta with no answer yet has nothing to place.
+-  if (isMeta || p.expected_answers === 0) return [];
++  if (p.expected_answers === 0) return [];
+   const metaIds = metaFeedIds(p, targeted);
+   const state = p.feeds_nothing ? "excluded" : metaIds.length > 0 ? "assigned" : "unassigned";
+   return [{
+     key: `p:${p.id}`, puzzleId: p.id, answerId: null, puzzleName: p.name, answer: null, length: null,
+-    state, metaIds, solved: p.solved, isMeta: false,
++    state, metaIds, solved: p.solved, isMeta, targetOf,
+   }];
+ }
+ 
+@@ -357,7 +375,7 @@ function allRows(puzzles: Puzzle[], targeted?: ReadonlySet<number>): MatchRow[]
+ function matchesFilter(r: MatchRow, f: RowFilter): boolean {
+   switch (f.kind) {
+     case "all": return true;
+-    case "unassigned": return !r.isMeta && r.state === "unassigned";
++    case "unassigned": return r.state === "unassigned";
+     case "feedsNothing": return r.state === "excluded";
+     case "metas": return r.isMeta;
+     case "meta": return r.metaIds.includes(f.groupId) && (r.answerId !== null || !r.solved);
+@@ -370,12 +388,15 @@ export function buildRows(
+     filter: RowFilter; find: string; sort: { col: "puzzle" | "answer" | "len"; dir: "asc" | "desc" };
+     /** When given, a feeds tag to a group with no target does not count as a meta. */
+     board?: BoardGroup[];
++    /** Target puzzles only, the others only, or both (default). */
++    scope?: "all" | "targets" | "others";
+   },
+ ): { answers: MatchRow[]; unsolved: MatchRow[] } {
+   const needle = opts.find.trim().toLowerCase();
+   const rows = allRows(puzzles, targetedIds(opts.board)).filter(
+     (r) =>
+       matchesFilter(r, opts.filter) &&
++      (!opts.scope || opts.scope === "all" || (opts.scope === "targets") === r.isMeta) &&
+       (!needle || r.puzzleName.toLowerCase().includes(needle) || (r.answer ?? "").toLowerCase().includes(needle)),
+   );
+   const sign = opts.sort.dir === "asc" ? 1 : -1;
+diff --git a/ops/guide-screenshots/fixtures.mjs b/ops/guide-screenshots/fixtures.mjs
+index 9cb784a8..ef919fc0 100644
+--- a/ops/guide-screenshots/fixtures.mjs
++++ b/ops/guide-screenshots/fixtures.mjs
+@@ -31,12 +31,14 @@ export function buildFixtures(now = FIXED_NOW) {
+   });
+ 
+   // --- groups -------------------------------------------------------------
+-  const G = { midway: 11, bigtop: 12, sideshow: 13, ringmaster: 14 };
++  const G = { midway: 11, bigtop: 12, sideshow: 13, ringmaster: 14, finale: 15, funhouse: 16 };
+   const groupDefs = [
+     { id: G.midway, name: "The Midway", group_code: "QWMZKA", target_puzzle_id: 101, type: "Metapuzzle" },
+     { id: G.bigtop, name: "The Big Top", group_code: "BKTSUY", target_puzzle_id: 102, type: "Metapuzzle" },
+     { id: G.sideshow, name: "Sideshow Alley", group_code: "HTRBNE", target_puzzle_id: 103, type: "Metapuzzle" },
+     { id: G.ringmaster, name: "The Ringmaster's Secret", group_code: "LXDPVO", target_puzzle_id: 104, type: "Capstone" },
++    { id: G.finale, name: "The Grand Finale", group_code: "FNLXQA", target_puzzle_id: 105, type: "Metapuzzle" },
++    { id: G.funhouse, name: "The Funhouse", group_code: "FNHSEB", target_puzzle_id: 106, type: "Metapuzzle" },
+   ];
+   const groupInfo = Object.fromEntries(groupDefs.map((g) => [g.id, g]));
+   const roundOf = (gid, edges, isTarget = false) => ({
+@@ -174,11 +176,18 @@ export function buildFixtures(now = FIXED_NOW) {
+   mk(33, "The Bearded Cipher", { status: "unstarted", rounds: [roundOf(G.sideshow, ["feeds"])] });
+ 
+   // Metas (targets)
+-  mk(101, "The Midway", { is_meta: true, status: "unstarted", priority: "high", rounds: [roundOf(G.midway, [], true)] });
++  mk(101, "The Midway", { is_meta: true, status: "unstarted", priority: "high", rounds: [roundOf(G.midway, [], true), roundOf(G.finale, ["feeds"])] });
+   mk(102, "The Big Top", { ...SOLVED, is_meta: true, solution: "SPOTLIGHT", startedAgo: 200, solvedAgo: 30, lastAgo: 30, lastBy: "Mabel",
+-    answers: [mkAnswer("SPOTLIGHT", 0, [])], rounds: [roundOf(G.bigtop, [], true)] });
++    answers: [mkAnswer("SPOTLIGHT", 0, [G.finale])], rounds: [roundOf(G.bigtop, [], true), roundOf(G.finale, ["feeds"])] });
+   mk(103, "Sideshow Alley", { is_meta: true, status: "unstarted", rounds: [roundOf(G.sideshow, [], true)] });
+-  mk(104, "The Ringmaster's Secret", { is_meta: true, status: "unstarted", rounds: [roundOf(G.ringmaster, [], true)] });
++  mk(104, "The Ringmaster's Secret", { is_meta: true, status: "unstarted", feeds_nothing: true, rounds: [roundOf(G.ringmaster, [], true)] });
++  mk(105, "The Grand Finale", { is_meta: true, status: "unstarted", rounds: [roundOf(G.finale, [], true)] });
++  mk(106, "The Funhouse", { ...SOLVED, is_meta: true, solution: "LAUGHTER", startedAgo: 180, solvedAgo: 20, lastAgo: 20, lastBy: "Pip",
++    answers: [mkAnswer("LAUGHTER", 0, [])], rounds: [roundOf(G.funhouse, [], true)] });
++  mk(51, "Crazy Stairs", { ...SOLVED, solution: "WOBBLE", startedAgo: 210, solvedAgo: 90, lastAgo: 90,
++    answers: [mkAnswer("WOBBLE", 0, [G.funhouse])], rounds: [roundOf(G.funhouse, ["feeds"])] });
++  mk(52, "Tilted Room", { ...SOLVED, solution: "SLANT", startedAgo: 205, solvedAgo: 70, lastAgo: 70,
++    answers: [mkAnswer("SLANT", 0, [G.funhouse])], rounds: [roundOf(G.funhouse, ["feeds"])] });
+ 
+   // Unassigned / feeds nothing
+   mk(41, "Ticket Booth", { ...SOLVED, solution: "ADMIT ONE", startedAgo: 300, solvedAgo: 280, lastAgo: 280,
+@@ -192,7 +201,7 @@ export function buildFixtures(now = FIXED_NOW) {
+   for (const p of puzzles) {
+     if (!p.is_meta) continue;
+     const tgt = p.rounds.find((r) => r.is_target_of);
+-    p.meta_kind = tgt.group_type === "Capstone" ? "capstone" : "meta";
++    p.meta_kind = tgt.group_type === "Capstone" ? "capstone" : tgt.id === G.finale ? "metameta" : "meta";
+   }
+ 
+   // --- board (port of build_board) ---------------------------------------
+@@ -208,7 +217,7 @@ export function buildFixtures(now = FIXED_NOW) {
+           rollup_stale: false, rollup_error: null, source_mode: "round",
+           group_type: gi.type ?? null, target_puzzle_id: gi.target_puzzle_id ?? 0,
+           own_category: !!gi.target_puzzle_id, has_category: !!gi.target_puzzle_id,
+-          expected_feeding_answers: id === G.midway ? 8 : id === G.bigtop ? 4 : id === G.sideshow ? 4 : null,
++          expected_feeding_answers: id === G.midway ? 8 : id === G.bigtop ? 4 : id === G.sideshow ? 4 : id === G.funhouse ? 2 : null,
+           expected_feeding_answers_confirmed: true,
+         });
+         order.push(id);
+diff --git a/ops/guide-screenshots/shoot.mjs b/ops/guide-screenshots/shoot.mjs
+index 9b68ce51..9002987a 100644
+--- a/ops/guide-screenshots/shoot.mjs
++++ b/ops/guide-screenshots/shoot.mjs
+@@ -486,6 +486,22 @@ shots["16"] = async () => {
+   await ctx.close();
+ };
+ 
++for (const [id, chip, scope, ph] of [["m1", "Unassigned", null, 420], ["m2", "All", null, 1500], ["m3", "Unassigned", "Target puzzles", 420]]) {
++  shots[id] = async () => {
++    const { page, ctx } = await openPage(`/hunts/${HUNT_UID}`, { w: 1200, h: 1500, storage: { "puzzbot.matchingOpen": "1" } });
++    await waitBoard(page);
++    await tab(page, "Arrange");
++    await page.waitForTimeout(900);
++    const panel = page.getByTestId("matching-panel");
++    await panel.getByText(chip, { exact: true }).first().click();
++    if (scope && await panel.getByText(scope, { exact: true }).count()) await panel.getByText(scope, { exact: true }).first().click();
++    await page.waitForTimeout(500);
++    await panel.scrollIntoViewIfNeeded();
++    const b = await panel.boundingBox();
++    await save(page, `${id}.png`, { clip: { x: b.x - 8, y: b.y - 8, width: b.width + 16, height: Math.min(b.height, ph) + 16 } });
++    await ctx.close();
++  };
++}
+ for (const id of Object.keys(shots)) {
+   if (!wanted(id)) continue;
+   try { await shots[id](); } catch (e) { console.log(`FAILED ${id}: ${e.message.split("\n")[0]}`); results.push(`${id}: FAILED`); }
