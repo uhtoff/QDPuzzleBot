@@ -166,6 +166,14 @@ _UNSTORED_SETTING_KEYS = {
 }
 
 
+# Service refusal codes (RuntimeError text) of the tag and mini commands, as the
+# one sentence the user sees.
+_MINI_REFUSALS = {
+    "mini_no_tags": "A mini can't be tagged into a group.",
+    "mini_of_a_mini": "A mini can't have minis of its own.",
+}
+
+
 # Hunts with a !refresh_pins run in progress, and the running tasks (held so
 # they aren't garbage-collected mid-run).
 _PIN_REFRESH_RUNNING: set[int] = set()
@@ -2121,6 +2129,8 @@ class Puzzles(commands.Cog):
                 return await ctx.send(
                     ":x: This minimeta has no spreadsheet of its own, so a mini's tab has "
                     "nowhere to go. Run `!reconcile apply` to recreate it, then try again.")
+            if str(exc) in _MINI_REFUSALS:
+                return await ctx.send(f":x: {_MINI_REFUSALS[str(exc)]}")
             return await ctx.send(f":x: Could not create mini-puzzle: {exc}")
         except HttpError:
             logger.exception("!add_mini: sheet creation failed for %s", name)
@@ -2464,12 +2474,16 @@ class Puzzles(commands.Cog):
         # whose channel appears after this walk is not covered), because we need
         # the id set to take the lock.
         member_ids = []
+        skipped_minis = []
         for category in sync_categories:
             for channel in category.channels:
                 puz = PuzzleJsonDb.get_by_attr(channel_id=channel.id)
                 if puz is None:
                     continue
                 if puz.id == target_group.target_puzzle_id:
+                    continue
+                if puz.mini_of:
+                    skipped_minis.append(puz.name)   # a mini takes no group tag
                     continue
                 member_ids.append(puz.id)
 
@@ -2516,7 +2530,22 @@ class Puzzles(commands.Cog):
         msg = f":white_check_mark: Synced {updated} puzzle(s) to {target_group.name}"
         if errors:
             msg += f" ({len(errors)} failure(s))"
+        if skipped_minis:
+            msg += f"; skipped {len(skipped_minis)} mini(s), which take no group tag"
         await ctx.send(msg)
+
+    async def _tag_or_refuse(self, ctx, call) -> bool:
+        """Await a service tag call; on a mini's refusal say so and return False
+        (nothing was changed). Any other error propagates as before."""
+        try:
+            await call
+        except RuntimeError as exc:
+            message = _MINI_REFUSALS.get(str(exc))
+            if message is None:
+                raise
+            await ctx.send(f":x: {message}")
+            return False
+        return True
 
     @commands.hybrid_command(
         name="feeds",
@@ -2547,7 +2576,9 @@ class Puzzles(commands.Cog):
         if answer.strip():
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=False)
         before = await self._feeding_counts_for(ctx, target_group)
-        await self.service.tag_with_edge(puzzle, target_group, "feeds", guild=self.get_guild(ctx))
+        if not await self._tag_or_refuse(ctx, self.service.tag_with_edge(
+                puzzle, target_group, "feeds", guild=self.get_guild(ctx))):
+            return
         await ctx.send(
             f":white_check_mark: This puzzle now feeds {target_group.name}. Meta sheets are being updated."
             + await self._overfill_line(ctx, target_group, before))
@@ -2581,7 +2612,9 @@ class Puzzles(commands.Cog):
         if answer.strip():
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=True)
         before = await self._feeding_counts_for(ctx, target_group)
-        await self.service.tag_edge_only(puzzle, target_group, "feeds", self.get_guild(ctx))
+        if not await self._tag_or_refuse(ctx, self.service.tag_edge_only(
+                puzzle, target_group, "feeds", self.get_guild(ctx))):
+            return
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated."
             + await self._overfill_line(ctx, target_group, before))
@@ -2791,7 +2824,9 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_with_edge(puzzle, target_group, "informs", guild=self.get_guild(ctx))
+        if not await self._tag_or_refuse(ctx, self.service.tag_with_edge(
+                puzzle, target_group, "informs", guild=self.get_guild(ctx))):
+            return
         await ctx.send(
             f":white_check_mark: This puzzle now informs {target_group.name}. Meta sheets are being updated.")
 
@@ -2817,8 +2852,10 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_edge_only(puzzle, target_group, "informs", guild=None,
-                                         glyph_guild=self.get_guild(ctx))
+        if not await self._tag_or_refuse(ctx, self.service.tag_edge_only(
+                puzzle, target_group, "informs", guild=None,
+                glyph_guild=self.get_guild(ctx))):
+            return
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated.")
 
@@ -2844,7 +2881,9 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_with_edge(puzzle, target_group, "none", guild=self.get_guild(ctx))
+        if not await self._tag_or_refuse(ctx, self.service.tag_with_edge(
+                puzzle, target_group, "none", guild=self.get_guild(ctx))):
+            return
         await ctx.send(
             f":white_check_mark: This puzzle is now in {target_group.name}.")
 
@@ -2870,8 +2909,10 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_edge_only(puzzle, target_group, "none", guild=None,
-                                         glyph_guild=self.get_guild(ctx))
+        if not await self._tag_or_refuse(ctx, self.service.tag_edge_only(
+                puzzle, target_group, "none", guild=None,
+                glyph_guild=self.get_guild(ctx))):
+            return
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}.")
 

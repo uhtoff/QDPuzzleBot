@@ -1016,7 +1016,9 @@ class PuzzleService:
     async def reconcile(self, guild, hunt, *, apply):
         """Make Discord + Sheets match the DB for an entire hunt. Returns a
         ReconcileReport. Never deletes — orphans are only collected. Each puzzle is
-        isolated: one failure is recorded and the run continues."""
+        isolated: one failure is recorded and the run continues. Tags are left
+        alone; a mini holds one hidden ``subpuzzle`` tag into its parent's group,
+        and its parent's table is re-rendered from that group."""
         report = ReconcileReport()
         puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
         rounds = TagGroupJsonDb.get_all(hunt.id)
@@ -1469,6 +1471,10 @@ class PuzzleService:
         Given a *guild*, the group's target channel is re-glyphed: the edge
         can change its derived kind (best-effort; renamed only if it differs).
         """
+        if puzzle.mini_of:
+            # A mini's one tag is the hidden subpuzzle tag into its parent's
+            # group (written by create_mini / _rehome_minis, never here).
+            raise RuntimeError("mini_no_tags")
         fed_before = self._feeds_target_ids(puzzle)
         PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, group.id, edge)
         # Pooled exclusivity: 'none' and contributing edges can't coexist.
@@ -1582,6 +1588,9 @@ class PuzzleService:
         with *glyph_guild*, else *guild*: a caller that must not move the
         channel passes ``guild=None`` and still gets the glyphs.
         """
+        if puzzle.mini_of:
+            # Before the sweep and the channel move: a refused mini changes nothing.
+            raise RuntimeError("mini_no_tags")
         fed_before = self._feeds_target_ids(puzzle)
         try:
             await self._tag_edge_only(puzzle, group, edge, guild,
@@ -2314,6 +2323,13 @@ class PuzzleService:
         tag_group.target_puzzle_id = puzzle.id
         TagGroupJsonDb.commit(tag_group)
 
+        if not created and getattr(puzzle, "is_minimeta", False):
+            # A reused member that has minis held a hidden group: its minis go
+            # into this group now, and the hidden one (now empty) goes, so the
+            # puzzle is the target of one group only.
+            self._rehome_minis(hunt, puzzle)
+            self._drop_empty_minimeta_group(puzzle.id)
+
         # The adopted channel still carries the group welcome pin — swap it to the
         # meta welcome now that the target is set (refresh_info resolves the group
         # via target_puzzle_id). A fresh channel already got its meta welcome from
@@ -2921,6 +2937,12 @@ class PuzzleService:
                 target_group.solve_time = datetime.datetime.now(tz=pytz.UTC)
                 target_group.status = "solved"   # M6: a group is solved when its meta is
                 TagGroupJsonDb.commit(target_group)
+        # The parent's hidden group (never in puzzle.tags) is solved with it.
+        hidden = TagGroupJsonDb.get_minimeta_group(puzzle.id)
+        if hidden is not None:
+            hidden.solve_time = datetime.datetime.now(tz=pytz.UTC)
+            hidden.status = "solved"
+            TagGroupJsonDb.commit(hidden)
 
         moved_from = (puzzle.google_page_id, puzzle.on_solved_sheet)
         gsheet_cog = self._gsheet_cog(hunt)
@@ -3065,6 +3087,11 @@ class PuzzleService:
                 round_.solve_time = None
                 round_.status = "active"
                 TagGroupJsonDb.commit(round_)
+        hidden = TagGroupJsonDb.get_minimeta_group(puzzle.id)
+        if hidden is not None:
+            hidden.solve_time = None
+            hidden.status = "active"
+            TagGroupJsonDb.commit(hidden)
         return failed_group_ids, failed_puzzle_ids
 
     @pushes_board(matching=True)
@@ -4499,6 +4526,11 @@ class PuzzleService:
                 logger.exception("rename_puzzle: voice channel rename failed for %s", puzzle.id)
 
         PuzzleJsonDb.commit(puzzle)
+        # A parent's hidden group is named for it: keep the name in step.
+        hidden = TagGroupJsonDb.get_minimeta_group(puzzle.id)
+        if hidden is not None and hidden.name != name:
+            hidden.name = name
+            TagGroupJsonDb.commit(hidden)
 
         # The pins carry the name: the puzzle's own title, and a mini's line in
         # its minimeta's mini list. Done before the slower sheet work so the
@@ -4664,6 +4696,11 @@ class PuzzleService:
             return group
         group = TagGroupJsonDb.create_minimeta_group(parent.name, hunt.id, parent.id)
         PuzzleJsonDb.tag_puzzle_with_edge(parent.id, group.id, "target")
+        if parent.solved:
+            # Made for an already-solved parent: starts in step with it.
+            group.status = "solved"
+            group.solve_time = parent.solve_time
+            TagGroupJsonDb.commit(group)
         return group
 
     def _rehome_minis(self, hunt, parent) -> None:
@@ -4721,6 +4758,8 @@ class PuzzleService:
         that file id). A minimeta with no file (its copy failed) is refused with
         RuntimeError("parent_sheet_missing") before anything changes.
         """
+        if minimeta.mini_of:
+            raise RuntimeError("mini_of_a_mini")
         files_mode = hunt.sheet_mode == "files"
         if files_mode and not minimeta.google_sheet_id:
             raise RuntimeError("parent_sheet_missing")
@@ -5687,7 +5726,7 @@ class PuzzleService:
         async with puzzle_lock(source_puzzle_id):
             group = TagGroupJsonDb.get_by_attr(target_puzzle_id=target_puzzle_id)
             source = PuzzleJsonDb.get_by_attr(id=source_puzzle_id)
-            if group is None or source is None:
+            if group is None or source is None or source.mini_of:
                 return
             if not source.has_edge(group.id, "informs"):
                 await self.tag_with_edge(source, group, "informs")

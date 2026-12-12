@@ -39,7 +39,7 @@ def _make_sync_ctx(primary_category, extra_categories=()):
 class TestSyncSplitCategories:
     @pytest.mark.asyncio
     async def test_unsplit_round_syncs_only_primary_category(self):
-        puzzle = MagicMock(id=1, name="Feeder", tags=[])
+        puzzle = MagicMock(id=1, name="Feeder", tags=[], mini_of=None)
         channel = _make_channel(101)
         primary = _make_category(1, [channel])
         target_group = make_round(id=5, category_id=1)
@@ -65,8 +65,8 @@ class TestSyncSplitCategories:
         """A puzzle moved to the solved category is tracked only via
         TagGroupCategoryDb, not TagGroupJsonDb.category_id — the old code
         silently skipped it."""
-        primary_puzzle = MagicMock(id=1, name="Feeder A", tags=[])
-        solved_puzzle = MagicMock(id=2, name="Feeder B (solved)", tags=[])
+        primary_puzzle = MagicMock(id=1, name="Feeder A", tags=[], mini_of=None)
+        solved_puzzle = MagicMock(id=2, name="Feeder B (solved)", tags=[], mini_of=None)
 
         primary_channel = _make_channel(101)
         solved_channel = _make_channel(202)
@@ -106,7 +106,7 @@ class TestSyncSplitCategories:
 async def test_sync_writes_feeds_lines_once_for_the_whole_loop():
     """Header writes are capped: three synced puzzles skip their own Feeds-line
     write and the sync makes ONE refresh_header_links call covering all three."""
-    puzzles = {i: MagicMock(id=i, name=f"Feeder {i}", tags=[]) for i in (1, 2, 3)}
+    puzzles = {i: MagicMock(id=i, name=f"Feeder {i}", tags=[], mini_of=None) for i in (1, 2, 3)}
     channels = [_make_channel(100 + i) for i in (1, 2, 3)]
     primary = _make_category(1, channels)
     target_group = make_round(id=5, category_id=1)

@@ -214,6 +214,8 @@ write `!remove_from "Act 2"`. The slash forms take their group and answer fields
 | `!feeds_something` *(slash)* | | `[answer]` | — | Undo `!feeds_nothing`: unassigned again, placing nothing (assign with `!feeds`). |
 | `!sync` | `!sync_meta`, `!sync_feeders` | — | — | Tag every puzzle in this category to the group (organisers/admins; run in the group's main channel). Bang-only, by design. |
 
+A mini can't be tagged into a group: `!feeds`, `!feeds_only`, `!informs`, `!informs_only`, `!groups_with` and `!groups_only_with` refuse it with "A mini can't be tagged into a group." (`!sync` skips minis and says how many.)
+
 ## Minimetas
 
 A minimeta is a puzzle holding mini-puzzles, each in its own thread + sheet. Run mini
@@ -223,7 +225,7 @@ commands in the minimeta's channel; numbers come from `!list_minis`.
 |---|---|---|
 | `!make_minimeta` | — | Convert this puzzle into a minimeta cluster. |
 | `!remove_minimeta` | — | Revert a minimeta to an ordinary puzzle, deleting its minis (threads + sheets) and rollup (organisers/admins; asks to confirm). |
-| `!add_mini` | `name` | Add a mini-puzzle. |
+| `!add_mini` | `name` | Add a mini-puzzle. Refused in a mini (a mini can't have minis of its own). |
 | `!list_minis` | — | List minis with numbers and solve state. |
 | `!solve_mini` | `number answer` | Record a mini's answer. |
 | `!unsolve_mini` | `number` | Clear a mini's answer. |

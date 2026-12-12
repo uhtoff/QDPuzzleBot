@@ -365,14 +365,15 @@ async def test_place_answer_on_mini_refused(patched):
 
 
 @pytest.mark.asyncio
-async def test_tag_with_edge_feeds_on_mini_places_nothing(patched):
+async def test_tag_with_edge_feeds_on_mini_is_refused_and_places_nothing(patched):
     svc, _ = _service()
     a1 = _ans(1, "A", feeds_nothing=True)
     p = _feeding(answers=[a1], solved=True)
     p.mini_of = T3.id
     p.feeds_nothing = True
-    await svc.tag_with_edge(p, GROUPS[G1], "feeds")
-    assert p.has_edge(G1, "feeds")
+    with pytest.raises(RuntimeError, match="mini_no_tags"):
+        await svc.tag_with_edge(p, GROUPS[G1], "feeds")
+    assert not p.has_edge(G1, "feeds")
     assert a1.placements == []
     assert (a1.feeds_nothing, p.feeds_nothing) == (True, True)
 
