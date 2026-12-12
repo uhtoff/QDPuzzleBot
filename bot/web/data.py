@@ -184,7 +184,9 @@ async def get_page_key_rows(hunts: list[dict]) -> tuple[list[dict], list[dict]]:
         "SELECT tags.puzzle_id, tag_group.id AS group_id, tag_group.hunt_id, "
         "tag_group.name, tag_group.target_puzzle_id "
         "FROM tags JOIN tag_group ON tag_group.id = tags.tag_group_id "
-        f"WHERE tag_group.hunt_id IN ({marks}) ORDER BY tag_group.id, tags.puzzle_id", ids)
+        f"WHERE tag_group.hunt_id IN ({marks}) "
+        "AND tags.edge_type <> 'subpuzzle' AND COALESCE(tag_group.type, '') <> 'Minimeta' "
+        "ORDER BY tag_group.id, tags.puzzle_id", ids)
     puzzles = [{
         "id": r["id"], "hunt_id": r["hunt_id"], "name": r["name"], "url": r["url"],
         "solved": bool(r["solved"]),
@@ -562,7 +564,8 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
     rows = await fetch_all(
         "SELECT puzzles.id, puzzles.name, puzzles.url, puzzles.channel_id, "
         "puzzles.google_page_id, puzzles.google_sheet_id, "
-        "EXISTS(SELECT 1 FROM tag_group mt WHERE mt.target_puzzle_id = puzzles.id) AS is_target, "
+        "EXISTS(SELECT 1 FROM tag_group mt WHERE mt.target_puzzle_id = puzzles.id "
+        "AND COALESCE(mt.type, '') <> 'Minimeta') AS is_target, "
         "puzzles.status, puzzles.solved, puzzles.on_solved_sheet, puzzles.solution, "
         "puzzles.priority, puzzles.puzzle_type, puzzles.notes, "
         "puzzles.expected_answers, puzzles.expected_answers_confirmed, puzzles.feeds_nothing, "
@@ -572,7 +575,8 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "tag_group.type AS tag_group_type, tags.edge_type AS tag_edge_type, "
         "act.last_human_message_at, act.last_author_name "
         "FROM puzzles "
-        "LEFT JOIN tags ON puzzles.id = tags.puzzle_id "
+        "LEFT JOIN tags ON puzzles.id = tags.puzzle_id AND tags.edge_type <> 'subpuzzle' "
+        "AND tags.tag_group_id NOT IN (SELECT id FROM tag_group WHERE type = 'Minimeta') "
         "LEFT JOIN tag_group ON tags.tag_group_id = tag_group.id "
         "LEFT JOIN channel_activity act ON act.channel_id = puzzles.channel_id "
         "WHERE puzzles.hunt_id = %s AND puzzles.parent_puzzle_id IS NULL "
@@ -839,7 +843,7 @@ async def get_all_tag_groups(hunt_id):
         "tg.category_id, tg.expected_feeding_answers, "
         "tg.expected_feeding_answers_confirmed, tp.channel_id AS target_channel_id "
         "FROM tag_group tg LEFT JOIN puzzles tp ON tp.id = tg.target_puzzle_id "
-        "WHERE tg.hunt_id = %s ORDER BY tg.id ASC",
+        "WHERE tg.hunt_id = %s AND COALESCE(tg.type, '') <> 'Minimeta' ORDER BY tg.id ASC",
         (hunt_id,),
     )
     return [
