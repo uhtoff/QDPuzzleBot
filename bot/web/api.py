@@ -1187,8 +1187,8 @@ async def rollup_answers(tag_group_id):
     if cog is None:
         return jsonify({"error": "bot_unavailable"}), 503
 
-    # The panel's membership, without the minis the sheet table now lists.
-    members = await cog.service.select_group_members(target_group, rollup)
+    # The roll-up's membership, minis first: the same puzzles as the sheet table.
+    members = await cog.service.select_rollup_members(target_group, rollup)
     return jsonify({
         "mode": rollup.source_mode or "round",
         "answers": [{"name": p.name, "solution": p.solution} for p in members],

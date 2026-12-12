@@ -408,11 +408,14 @@ def test_a_mini_with_an_edge_to_its_own_group_yields_only_mini_rows():
     assert contribution_rows(3, [m], []) == [["subpuzzle:7:a11", "M", "Subpuzzle", "A"]]
 
 
-def test_a_mini_of_another_group_gets_no_mini_row_here():
-    # Reached by a subtree walk into group 3 while its subpuzzle tag points at 4:
-    # today's subtree branch renders it.
-    m = _mini(7, "M", 4, [_a(11, "A", 0, [])], solved=True)
-    assert contribution_rows(3, [m], []) == [["feeds:7:a11", "M", "Feeder", "A"]]
+def test_a_mini_of_another_group_gets_no_row_here():
+    # A mini's answers go only in its own target's roll-up (user, 2026-12-12):
+    # a mini whose subpuzzle tag points at group 4 yields nothing on group 3's
+    # table, with no edge here (the subtree branch) or with a stray edge here.
+    m = _mini(7, "M", 4, [_a(11, "A", 0, [3])], solved=True)
+    assert contribution_rows(3, [m], []) == []
+    m.tag_edges = {3: {"feeds", "none", "informs"}}
+    assert contribution_rows(3, [m], [{"id": 9, "source_puzzle_id": 7, "content": "c"}]) == []
 
 
 def test_old_mini_rows_are_rekeyed_in_place():

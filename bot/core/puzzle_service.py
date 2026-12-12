@@ -1351,24 +1351,20 @@ class PuzzleService:
         return parents, failures
 
     async def select_rollup_members(self, tag_group, rollup) -> list:
-        """The members of the group's roll-up TABLE (the sheet render,
-        _render_rollup): the minis tagged `subpuzzle` into the group first (in id
-        order, their mini numbers), then select_group_members, no puzzle twice.
-        No Google-Sheet side-effects.
-
-        Differs from select_group_members only by the minis: the parent's sheet
-        table lists them (stage 2a), the dashboard panel does not yet (whether it
-        should is a later question for the user)."""
+        """The members of the group's roll-up: the minis tagged `subpuzzle` into
+        the group first (in id order, their mini numbers), then the members by
+        source_mode (_select_group_members), no puzzle twice. No Google-Sheet
+        side-effects. Both the sheet table (_render_rollup) and the dashboard's
+        group answers panel (GET /api/rollups/<id>/answers) read this: a mini's
+        answers go in its own target's roll-up, and only there (user, 2026-12-12)."""
         minis = list(PuzzleJsonDb.get_subpuzzle_members(tag_group.id))
-        rest = await self.select_group_members(tag_group, rollup)
+        rest = await self._select_group_members(tag_group, rollup)
         seen = {p.id for p in minis}
         return minis + [p for p in rest if p.id not in seen]
 
-    async def select_group_members(self, tag_group, rollup) -> list:
-        """Select feeder membership by rollup.source_mode, returning the ordered
-        list[PuzzleData] with NO Google-Sheet side-effects and no minis. The
-        dashboard's group answers panel (GET /api/rollups/<id>/answers) reads
-        this; the sheet render reads select_rollup_members, which adds the minis.
+    async def _select_group_members(self, tag_group, rollup) -> list:
+        """select_rollup_members' non-mini half: feeder membership by
+        rollup.source_mode, the ordered list[PuzzleData], no minis.
 
         Falsy/missing source_mode defaults to 'round'."""
         mode = rollup.source_mode or "round"

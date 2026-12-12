@@ -146,18 +146,19 @@ class TestRefreshParentRollup:
 
 
 class TestAnswersPanel:
-    """GET /api/rollups/<id>/answers keeps its pre-stage-2a membership (no minis);
-    only the sheet table gains them (controller ruling, Task 4 fix round 1)."""
+    """GET /api/rollups/<id>/answers is the roll-up of the group's target, so it
+    lists the minis tagged into the group, as the sheet table does (user ruling,
+    2026-12-12: a mini's answers go only in its own target's roll-up)."""
 
     @pytest.mark.asyncio
-    async def test_the_answers_panel_lists_no_minis_while_the_table_does(self):
+    async def test_the_answers_panel_lists_the_minis_as_the_table_does(self):
         from tests.conftest import make_web_app, start_patches, stop_patches
 
         svc, _ = _svc()
         cog = MagicMock()
         cog.service = svc
         group = make_round(id=3, target_puzzle_id=5)
-        m1 = make_puzzle(id=20, name="M1", solved=True, solution="MA", mini_of=5, mini_group_id=3)
+        m1 = make_puzzle(id=20, name="M1", solved=True, solution="ALPHA", mini_of=5, mini_group_id=3)
         m2 = make_puzzle(id=21, name="M2", mini_of=5, mini_group_id=3)
         f1 = make_puzzle(id=2, name="F1", solved=True, solution="FA")
         f1.tag_edges = {3: {"feeds"}}
@@ -188,5 +189,10 @@ class TestAnswersPanel:
             stop_patches(patches)
 
         assert resp.status_code == 200
-        assert body == {"mode": "round", "answers": [{"name": "F1", "solution": "FA"}]}
+        # M2 is unsolved: its solution is shown as for any unsolved member.
+        assert body == {"mode": "round", "answers": [
+            {"name": "M1", "solution": "ALPHA"},
+            {"name": "M2", "solution": None},
+            {"name": "F1", "solution": "FA"},
+        ]}
         assert [p.id for p in table] == [20, 21, 2]

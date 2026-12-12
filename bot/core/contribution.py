@@ -92,7 +92,8 @@ def contribution_rows(tag_group_id, members, evidence, link_for=None):
 
     members  : PuzzleData list (everything tagged into tag_group_id), each with
                .tag_edges[tag_group_id] in {"feeds","informs","none"}, or a mini
-               whose mini_group_id is tag_group_id (Subpuzzle rows). The target's
+               whose mini_group_id is tag_group_id (Subpuzzle rows; a mini of
+               any other group yields no row). The target's
                own 'target' self-edge matches no branch below and yields no row (the
                target heads the table, it is not a contribution of itself).
     evidence : list of dicts {"id","source_puzzle_id","content"} routed to this
@@ -124,6 +125,10 @@ def contribution_rows(tag_group_id, members, evidence, link_for=None):
             # answer, no placement test, and nothing from the edge branches below.
             rows.extend(_feeder_rows(p, name, tag_group_id, subtree=True,
                                      prefix="subpuzzle", label="Subpuzzle"))
+            continue
+        if p.mini_group_id is not None:
+            # A mini of another group's target: its answers go only in its own
+            # target's roll-up (user, 2026-12-12), so no row here at all.
             continue
         edges = p.edges_for(tag_group_id)
         if not edges:
