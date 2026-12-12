@@ -1003,6 +1003,11 @@ and click Parent's row to show the list.
   is no "Delete puzzle…".
 - [x] 12. Phone width: each child is one line; the drawer fills the screen.
 
+*Stage 1: LIVE 2026-12-12* (main a27e3f86, tree == staging 58edcf88). Pre-flight on live
+before the push: all five empty, 9 parents, 72 minis. After: both CHECK queries empty; 9
+hidden groups (921 to 929), 72 `subpuzzle` tags, 72 minis. The same push took hunt sheet
+threads (076), the team name (077) and points 1 and 5 to live. Next: the stage 2 plan.
+
 *Stage 1: checked on test 2026-12-12 — every check passes; no fixes came out of it.* Pushed
 to staging the same day (a67e9350; CI green, including migration 078 on MySQL 8.0). Run by
 the user, mostly from a phone, on existing hunts: check 3 on hunt SCECIJ ("Mini meta
