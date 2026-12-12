@@ -690,3 +690,15 @@ async def test_hunt_pin_without_sheets_is_one_embed():
                          cog=_cog_with_hunt_sheets([]), hunt=_hunt(), guild_data=_guild_data())
     assert len(embeds) == 1
     assert "Working sheets" not in [f.name for f in embeds[0].fields]
+
+
+async def test_a_mini_is_not_offered_tagging_or_make_target():
+    # A mini refuses !feeds / !informs / !remove_from and !make_target, so its
+    # info must not advertise them (seen on the test site, 2026-12-12).
+    mini = await puzzle_embed(_puzzle(id=90, parent_puzzle_id=88))
+    assert not any(f.name.startswith("Tagging") for f in mini.fields)
+    assert "!make_target" not in _field(mini, "Organisers")
+    assert "`!rename_puzzle name` rename this puzzle" in _field(mini, "Organisers")
+    ordinary = await puzzle_embed()
+    assert any(f.name.startswith("Tagging") for f in ordinary.fields)
+    assert "`!make_target`" in _field(ordinary, "Organisers")

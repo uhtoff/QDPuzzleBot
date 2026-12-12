@@ -372,8 +372,12 @@ async def add_note(puzzle_id):
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
         if puzzle is None:
             return jsonify({"error": "puzzle_not_found"}), 404
-        attribution = f"{_display_name(current_user())} (web)"
-        await cog.service.add_note(hunt_obj, puzzle, text, attribution)
+        who = _display_name(current_user())
+        await cog.service.add_note(hunt_obj, puzzle, text, f"{who} (web)")
+        # In the background: the Discord round trip must not delay this reply.
+        task = asyncio.create_task(cog.service.announce_note(puzzle, text, who))
+        _NOTE_TASKS.add(task)
+        task.add_done_callback(_NOTE_TASKS.discard)
         await _audit("note", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         # board push is emitted by the service (notifier.board_changed)
         return jsonify({"notes": puzzle.notes})
@@ -941,6 +945,8 @@ async def set_puzzle_feeds_nothing(puzzle_id):
 # --- Link a puzzle (any member of the hunt's guild) ------------------------
 
 _SHARE_TASKS: set = set()   # strong refs so a background share isn't garbage-collected
+# Note announcements still posting to Discord (held so they are not collected mid-flight).
+_NOTE_TASKS: set = set()
 
 
 async def _share_link_in_background(cog, puzzle, user):

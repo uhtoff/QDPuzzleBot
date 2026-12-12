@@ -3858,6 +3858,21 @@ class PuzzleService:
         string (e.g. a Discord jump URL or "Alice (web)").  Commits immediately."""
         puzzle.notes.append(f"{text} - {attribution}")
         PuzzleJsonDb.commit(puzzle)
+    async def announce_note(self, puzzle, text, added_by) -> None:
+        """Best-effort: post a note added on the dashboard in the puzzle's channel
+        (a mini's thread), as a solve or an added sheet is (user, 2026-12-12).
+        The bang path does not call this: `!note` already answers in the channel."""
+        channel = self.bot.get_channel(puzzle.channel_id) if puzzle.channel_id else None
+        if channel is None:
+            return
+        message = f"📝 **{added_by}** added a note: {text}"
+        if len(message) > 2000:
+            message = message[:1999] + "…"
+        try:
+            await channel.send(message, allowed_mentions=discord.AllowedMentions.none())
+        except Exception:
+            logger.exception("Could not announce a note in channel %s", puzzle.channel_id)
+
     @pushes_board(when=bool)
     async def erase_note(self, hunt, puzzle, index):
         """Remove the note at 1-based *index*.  Returns True on success, False if

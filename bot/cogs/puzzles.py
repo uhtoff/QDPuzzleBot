@@ -4734,20 +4734,22 @@ class Puzzles(commands.Cog):
             value="`!info` re-post this · `!p name` add another puzzle alongside this one",
             inline=False,
         )
-        embed.add_field(
-            name="Tagging (CODE is in the group's pinned message)",
-            value=("`!feeds CODE` feed a meta · `!informs CODE` inform a meta or capstone · "
-                   "`!remove_from CODE` leave it"),
-            inline=False,
-        )
+        # A mini cannot be tagged or made a target (both are refused), so its
+        # info leaves the Tagging line and !make_target out.
+        is_mini = puzzle.parent_puzzle_id is not None
+        if not is_mini:
+            embed.add_field(
+                name="Tagging (CODE is in the group's pinned message)",
+                value=("`!feeds CODE` feed a meta · `!informs CODE` inform a meta or capstone · "
+                       "`!remove_from CODE` leave it"),
+                inline=False,
+            )
         embed.add_field(name="Puzzle details", value=self._puzzle_commands_field_value(),
                         inline=False)
-        embed.add_field(
-            name="Organisers",
-            value=("`!rename_puzzle name` rename this puzzle · "
-                   "`!make_target` make it its group's meta, capstone or runaround"),
-            inline=False,
-        )
+        organisers = "`!rename_puzzle name` rename this puzzle"
+        if not is_mini:
+            organisers += " · `!make_target` make it its group's meta, capstone or runaround"
+        embed.add_field(name="Organisers", value=organisers, inline=False)
 
         embed_list = self._build_embed_list(ctx=ctx, embed=embed, puzzle=puzzle, hunt=hunt, guild_data=guild_data)
 
