@@ -91,39 +91,41 @@ async def test_mini_of_a_target_puzzle_tags_into_its_visible_group():
     assert [c.args for c in pdb.tag_puzzle_with_edge.call_args_list] == [(9, 5, "subpuzzle")]
 
 
-async def test_deleting_the_last_mini_drops_the_minimeta_group():
+async def _delete_mini_via_service(count):
     svc, guild = _service()
+    svc._gsheet_cog = MagicMock(return_value=None)
+    svc.refresh_targets = AsyncMock(return_value=[])
     parent = make_puzzle(id=3)
-    mini = make_puzzle(id=9, parent_puzzle_id=3)
-    svc.delete_puzzle = AsyncMock()
+    mini = make_puzzle(id=9, parent_puzzle_id=3, channel_id=0)
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         pdb.get_by_attr.return_value = parent
+        pdb.get_children.return_value = []
         gdb.get_minimeta_group.return_value = make_round(id=70)
-        pdb.count_subpuzzles.return_value = 0
+        pdb.count_subpuzzles.return_value = count
         await svc.delete_mini(guild, make_hunt(), mini)
-        gdb.delete.assert_called_once_with(70)
+    return gdb
 
-    svc2, guild2 = _service()
-    svc2.delete_puzzle = AsyncMock()
-    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
-         patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
-        pdb.get_by_attr.return_value = parent
-        gdb.get_minimeta_group.return_value = make_round(id=70)
-        pdb.count_subpuzzles.return_value = 1
-        await svc2.delete_mini(guild2, make_hunt(), mini)
-        gdb.delete.assert_not_called()
+
+async def test_deleting_the_last_mini_drops_the_minimeta_group():
+    gdb = await _delete_mini_via_service(0)
+    gdb.delete.assert_called_once_with(70)
+    gdb = await _delete_mini_via_service(1)
+    gdb.delete.assert_not_called()
 
 
 async def test_remove_minimeta_and_parent_delete_drop_the_group():
     parent = make_puzzle(id=3, puzzle_type="Minimeta")
+    child = make_puzzle(id=9, parent_puzzle_id=3, channel_id=0)
     svc, _ = _service()
-    svc.get_minis = MagicMock(return_value=[])
+    svc.get_minis = MagicMock(return_value=[child])
     svc._gsheet_cog = MagicMock(return_value=None)
+    svc.refresh_targets = AsyncMock(return_value=[])
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb, \
          patch("bot.core.puzzle_service.RollupsJsonDb") as rdb:
         rdb.get_by_attr.return_value = None
+        pdb.get_children.return_value = []
         gdb.get_minimeta_group.return_value = make_round(id=70)
         pdb.count_subpuzzles.return_value = 0
         await svc.remove_minimeta(None, make_hunt(), parent)
@@ -139,8 +141,13 @@ async def test_remove_minimeta_and_parent_delete_drop_the_group():
         pdb.get_children.return_value = []
         gdb.get_minimeta_group.return_value = make_round(id=70)
         pdb.count_subpuzzles.return_value = 0
+        order = MagicMock()
+        order.attach_mock(gdb.delete, "group_delete")
+        order.attach_mock(pdb.delete, "puzzle_delete")
         await svc.delete_puzzle(None, make_hunt(), parent)
         gdb.delete.assert_called_once_with(70)
+        names = [c[0] for c in order.mock_calls]
+        assert names.index("group_delete") < names.index("puzzle_delete")
 
     # an ordinary puzzle: nothing to drop
     svc, _ = _service()
@@ -157,12 +164,14 @@ async def test_remove_minimeta_and_parent_delete_drop_the_group():
 
 async def test_a_visible_group_is_never_dropped():
     svc, guild = _service()
+    svc._gsheet_cog = MagicMock(return_value=None)
+    svc.refresh_targets = AsyncMock(return_value=[])
     parent = make_puzzle(id=3, is_target=True)
-    mini = make_puzzle(id=9, parent_puzzle_id=3)
-    svc.delete_puzzle = AsyncMock()
+    mini = make_puzzle(id=9, parent_puzzle_id=3, channel_id=0)
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         pdb.get_by_attr.return_value = parent
+        pdb.get_children.return_value = []
         gdb.get_by_attr.return_value = make_round(id=5, target_puzzle_id=3)
         gdb.get_minimeta_group.return_value = None
         pdb.count_subpuzzles.return_value = 0
@@ -194,3 +203,36 @@ async def test_delete_hunt_drops_minimeta_groups():
 
     assert sorted(c.args for c in gdb.get_minimeta_group.call_args_list) == [(3,), (4,)]
     assert sorted(c.args for c in gdb.delete.call_args_list) == [(5,), (70,)]
+
+
+async def _delete_mini_directly(count, refresh_raises=False):
+    from bot.core.errors import SheetRefreshError
+    svc, _ = _service()
+    svc._gsheet_cog = MagicMock(return_value=None)
+    svc.refresh_targets = AsyncMock(
+        side_effect=SheetRefreshError(failed_group_ids=[1]) if refresh_raises else None,
+        return_value=[])
+    mini = make_puzzle(id=9, parent_puzzle_id=3, channel_id=0)
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
+        pdb.get_children.return_value = []
+        gdb.get_minimeta_group.return_value = make_round(id=70)
+        pdb.count_subpuzzles.return_value = count
+        try:
+            await svc.delete_puzzle(None, make_hunt(), mini)
+        except SheetRefreshError:
+            pass
+    return gdb, pdb
+
+
+async def test_delete_puzzle_on_a_mini_drops_the_parents_group():
+    gdb, pdb = await _delete_mini_directly(0)
+    gdb.get_minimeta_group.assert_called_once_with(3)
+    gdb.delete.assert_called_once_with(70)
+    gdb, _ = await _delete_mini_directly(1)
+    gdb.delete.assert_not_called()
+
+
+async def test_group_is_dropped_even_when_the_refresh_after_the_delete_raises():
+    gdb, _ = await _delete_mini_directly(0, refresh_raises=True)
+    gdb.delete.assert_called_once_with(70)

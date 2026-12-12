@@ -3342,7 +3342,8 @@ class PuzzleService:
         for mini in PuzzleJsonDb.get_children(puzzle.id):
             await self.delete_puzzle(guild, hunt, mini)
         # Its minis are gone: a Minimeta group it owned has no subpuzzles left.
-        self._drop_empty_minimeta_group(puzzle.id)
+        if not puzzle.parent_puzzle_id:
+            self._drop_empty_minimeta_group(puzzle.id)
         # Extra sheets first. A puzzle with its own file (files mode, not a mini)
         # loses the whole file below, tabs and all; any extra that is not in that
         # file -- every extra of a mini (its tabs are in its parent's file) and of
@@ -3358,6 +3359,10 @@ class PuzzleService:
             await gsheet_cog.delete_puzzle_spreadsheet(puzzle)
         target_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
         PuzzleJsonDb.delete(puzzle.id)
+        # A mini's row is gone: drop its parent's hidden group if it was the last,
+        # before any refresh below can raise.
+        if puzzle.parent_puzzle_id:
+            self._drop_empty_minimeta_group(puzzle.parent_puzzle_id)
         failed = await self.refresh_targets(hunt, target_groups)
         channel = guild.get_channel(puzzle.channel_id) \
             if guild is not None and puzzle.channel_id else None
@@ -4107,7 +4112,6 @@ class PuzzleService:
                 await self.delete_puzzle(guild, hunt, mini)
             except Exception:
                 logger.exception("remove_minimeta: failed to delete mini %s", mini.id)
-        self._drop_empty_minimeta_group(puzzle.id)
 
         # Revert the minimeta's own tab. render_minimeta_contribution promotes the tab
         # to target layout, so demote_tab_to_puzzle (the inverse) strips the Table.
@@ -4613,7 +4617,6 @@ class PuzzleService:
         minimeta = PuzzleJsonDb.get_by_attr(id=mini.parent_puzzle_id)
         await self.delete_puzzle(guild, hunt, mini)
         await self.refresh_minimeta(hunt, minimeta)
-        self._drop_empty_minimeta_group(mini.parent_puzzle_id)
         return minimeta
 
     def _subpuzzle_group_for(self, hunt, parent) -> TagGroupData:
