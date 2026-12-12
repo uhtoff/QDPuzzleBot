@@ -95,12 +95,15 @@ async def test_solve_auto_places_before_the_first_commit(patched):
 
 
 @pytest.mark.asyncio
-async def test_solve_two_targets_lands_unplaced_and_announces_nowhere(patched):
+async def test_solve_single_answer_two_targets_lands_on_both_and_announces_to_both(patched):
+    # Was "lands unplaced and announces nowhere"; user, 2026-12-12: a single
+    # answer goes to every group its puzzle feeds.
     svc, announce = _service()
     p = _feeding(G1, G2)
     await svc.solve(None, make_hunt(), p, "x")
-    assert p.answers is not None and p.answers[0].placements == []
-    announce.assert_not_awaited()
+    assert p.answers is not None and p.answers[0].placements == [G1, G2]
+    announce.assert_awaited_once()
+    assert announce.await_args.args[2] == [T1, T2]
 
 
 @pytest.mark.asyncio
@@ -884,6 +887,44 @@ def _self_feeding_meta(answers):
 def _plain_meta_of_g1(m):
     """Still G1's meta, no longer feeding it: the 'target' edge alone (user, 2026-12-10)."""
     return m.edges_for(G1) == {"target"}
+
+
+# Ruling 1d (user, 2026-12-11): the auto-untag rule is the same for every puzzle,
+# a target puzzle included (it used to be skipped).
+
+@pytest.mark.asyncio
+async def test_untag_unused_feeds_takes_a_complete_target_puzzle_off_an_unused_group(patched):
+    svc, _ = _service()
+    m = _self_feeding_meta([_ans(1, "WHALE", [G2])])
+    m.remove_edge(G1, "feeds")
+    m.add_edge(G1, "target")
+    m.add_edge(G3, "feeds")
+    _spy_refresh(svc)
+    untagged, failed = await svc._untag_unused_feeds(m)
+    assert (untagged, failed) == ([G3], [])
+    assert m.has_edge(G2, "feeds") and not m.has_edge(G3, "feeds")
+    assert _plain_meta_of_g1(m)          # the target tag on its own group is untouched
+
+
+@pytest.mark.asyncio
+async def test_untag_unused_feeds_ends_an_unused_self_feed_but_keeps_the_target_tag(patched):
+    svc, _ = _service()
+    m = _self_feeding_meta([_ans(1, "WHALE", [G2])])
+    _spy_refresh(svc)
+    untagged, failed = await svc._untag_unused_feeds(m)
+    # Not "untagged": it is still G1's target puzzle, only no longer feeding it.
+    assert (untagged, failed) == ([], [])
+    assert _plain_meta_of_g1(m) and m.has_edge(G2, "feeds")
+
+
+@pytest.mark.asyncio
+async def test_untag_unused_feeds_leaves_a_target_puzzle_with_an_unplaced_answer(patched):
+    svc, _ = _service()
+    m = _self_feeding_meta([_ans(1, "WHALE", [G2]), _ans(2, "KRILL")])
+    m.add_edge(G3, "feeds")
+    _spy_refresh(svc)
+    assert await svc._untag_unused_feeds(m) == ([], [])
+    assert m.has_edge(G1, "feeds") and m.has_edge(G3, "feeds")
 
 
 @pytest.mark.asyncio

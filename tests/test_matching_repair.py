@@ -43,6 +43,60 @@ def test_matching_tab_notes_reads_feeder_and_meta_notes_by_key():
     assert matching.matching_tab_notes(None) == {"feeders": {}, "metas": {}}
 
 
+def test_matching_tab_notes_finds_notes_after_a_target_of_column():
+    """A tab made with the "Target of" column (ruling 1c, 2026-12-11) has its Feeders
+    notes one column further right; the Feeders header row says which layout it is."""
+    values = [
+        ["key", "Meta", "Answer", "Assigned", "Unsolved", "Expected", "Need", "Notes"],
+        ["m:3", "Big", "", "", "", "", "", "meta note"],
+        ["key", "Puzzle", "Answer", "Length", "Assigned to", "Target of", "Notes"],
+        ["a:5:50", "Five", "CAT", "3", "", "", "a note"],
+        ["a:9:90", "Nine", "OWL", "3", "", "Big", "target note"],
+        ["p:6", "Six", "", "", "", "Small"],                 # a Target of value is not a note
+    ]
+    assert matching.matching_tab_notes(values) == {
+        "feeders": {5: "a note", 9: "target note"},
+        "metas": {3: "meta note"},
+    }
+
+
+def test_notes_index_finds_the_notes_column_by_name():
+    assert matching.notes_index(["key", "Puzzle", "Answer", "Length", "Assigned to", "Notes"], 5) == 5
+    assert matching.notes_index(
+        ["key", "Puzzle", "Answer", "Length", "Assigned to", "Target of", "Notes"], 5) == 6
+    # No header to go by (a key column only, or a renamed heading): the given position.
+    assert matching.notes_index(["key"], 5) == 5
+    assert matching.notes_index([], 7) == 7
+    # A solver's own "Notes" further right is not the bot's column.
+    assert matching.notes_index(["key", "P", "A", "L", "Assigned to", "x", "y", "Notes"], 5) == 5
+
+
+async def test_cutover_notes_land_in_notes_on_a_tab_with_a_target_of_column():
+    """_cutover_write_notes found Notes by position (column F); on a tab with the
+    "Target of" column that is the bot's own column, and Notes is G."""
+    from bot.core.puzzle_service import PuzzleService
+    g = MagicMock()
+    g.get_spreadsheet_id = MagicMock(return_value="SS")
+    g.sheet_list = AsyncMock(return_value={"sheets": [{
+        "properties": {"sheetId": 42, "title": "Meta Matching"},
+        "tables": [{"tableId": "8", "name": "MatchingFeeders", "range": {
+            "sheetId": 42, "startRowIndex": 6, "endRowIndex": 9,
+            "startColumnIndex": 0, "endColumnIndex": 7}}]}]})
+    g._values_get = AsyncMock(return_value={"values": [
+        ["key", "Puzzle", "Answer", "Length", "Assigned to", "Target of", "Notes"],
+        ["a:5:50", "Five", "CAT", "3", "", "Big"],
+        ["p:6", "Six", "", "", "", "", "already here"],
+    ]})
+    g.batch_update = AsyncMock()
+    hunt = make_hunt(matching_sheet_page_id=42)
+    ok = await PuzzleService(MagicMock())._cutover_write_notes(g, hunt, {5: "five note", 6: "six note"})
+    assert ok is True
+    reqs = g.batch_update.await_args.args[0]["requests"]
+    assert [(r["updateCells"]["range"]["startRowIndex"], r["updateCells"]["range"]["startColumnIndex"])
+            for r in reqs] == [(7, 6)]       # puzzle 5's row, column G; puzzle 6 keeps its note
+    assert reqs[0]["updateCells"]["rows"][0]["values"][0] == {"userEnteredValue": {"stringValue": "five note"}}
+
+
 def test_first_row_by_meta_picks_meta_keys_only():
     keys = ["key", "m:3", "a:5:50", "m:4", "m:3"]
     assert matching.first_row_by_meta(keys) == {3: 1, 4: 3}

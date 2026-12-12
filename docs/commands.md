@@ -47,7 +47,7 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | | Category layout | `!extract_target_to_category` · `!consolidate_to` · `!backfill_glyphs` · `!absorb_category` · `!move_to_top` · `!move_to_bottom` · `!move_to_solved` · `!tidy_category` |
 | | Maintenance | `!reconcile` · `!rebuild` · `!rebuild_matching` · `!list_tags` · `!media_stats` · `!media_sweep` · `!refresh_pins` · `!start_reminders` · `!stop_reminders` |
 | **Admins/mods** | Hunt lifecycle | `!hunt` (`!h`) · `!delete_hunt` · `!use_solved_sheet` · `!sheet_mode` · `!set_hunt_role` · `!hunt_complete` · `!hunt_not_complete` · `!setup_server` · `!post_role_panel` · `!send_invites` · `!invite_player` · `!mod_invite` · `!set_template_link` · `!show_template_link` |
-| | Settings | `!set_login` · `!set_start` · `!set_end` · `!update_settings` · `!show_settings` · `!show_puzzle_settings` |
+| | Settings | `!set_login` · `!set_team` · `!set_start` · `!set_end` · `!update_settings` · `!show_settings` · `!show_puzzle_settings` |
 | | Voice | `!voice_cleanup` · `!voice_per_puzzle` |
 | | Roles | `!set_admin_roles` · `!set_organiser_roles` · `!show_auth_roles` |
 | | Archive | `!archive_hunt` · `!archive_hunt_to_hub` · `!archive_multi_team` · `!archive_group` · `!archive_category` · `!archive_channel` · `!archive_solved_manually` |
@@ -76,9 +76,10 @@ Two things the table can't show:
 | `!mod_invite` | | `hunt name` | hub bot channel | admins | Post a reusable, non-expiring invite to that hunt's team server in the hub's admin channel (the hub's `discord_bot_channel`) — for mods who aren't on the team server yet. Refuses if `@everyone` can see that channel (the bot posts nothing there while it is visible). The reply never contains the link; re-running re-posts the same one (or a fresh one if it was deleted). `!setup_server` posts it on a clean finish; `!archive_hunt_to_hub` deletes it when it leaves the team server. |
 | `!set_template_link` *(slash)* | | `[link]` | bot channel | admins | Store the hub's team-server template link (accepted forms: `https://discord.new/<code>`, `discord.new/<code>`, `https://discord.com/template/<code>`; stored as the canonical `https://discord.new/<code>`). With no argument it clears the link. Also editable on the dashboard's Server settings. Guild-only. |
 | `!show_template_link` *(slash)* | | — | any channel | admins | Post the stored template link, plus a browser fallback (`https://discord.com/template/<code>`) for when the desktop app ignores `discord.new` links, in the hub's admin channel (the hub's `discord_bot_channel`) and nowhere else. Refuses if `@everyone` can see that channel. The reply never contains the link. Guild-only. |
-| `!use_solved_sheet` *(slash)* | `!set_to_archive` | — | Hunt channel | admins/mods | Use a separate "solved puzzles sheet": solved feeders move there, metas stay on the main sheet. Refused on a files-mode hunt, which has no solved spreadsheet. |
+| `!use_solved_sheet` *(slash)* | `!set_to_archive` | — | Hunt channel | admins/mods | Use a separate "solved puzzles sheet": every solved puzzle's tab moves there, metapuzzles included. Refused on a files-mode hunt, which has no solved spreadsheet. |
 | `!sheet_mode` | | `[tabs\|files]` | Hunt channel | admins/mods | Show the hunt's sheet mode, or switch it. Switching works only while the hunt has no puzzles or groups (of any type); the dashboard's **Manage** view (Advanced) has the same switch. |
 | `!set_login` | | `username:password` | hunt channel | admins/mods | Store the hunt login shown on hunt info. |
+| `!set_team` | | `[team name]` | hunt channel | admins/mods | Set the team playing this hunt (shown on the dashboard and hunt info); no name clears it. |
 | `!set_start` | | `timestamp` (UNIX seconds) | hunt channel | admins/mods | Set the hunt start time. |
 | `!set_end` | | `timestamp` (UNIX seconds) or `none` | hunt channel | admins/mods | Set the hunt end time; `none` = no end date (the default). |
 | `!set_hunt_role` | | `hunt-name, role-name` | bot channel | admins/mods | Gate an existing OPEN hunt behind a team role (applies to web + Discord); confirms if the role already exists. |
@@ -279,7 +280,7 @@ thread and deleting the channel has **no web-dashboard equivalent, by design** �
 exception: a team hunt's **Archive hunt** button on the dashboard runs `!archive_hunt_to_hub`
 (see below). Don't confuse it
 with two unrelated features that also say "archive": the **solved puzzles sheet** (see
-`!use_solved_sheet` — a second spreadsheet solved feeders move to) and the **hunt archived flag**
+`!use_solved_sheet` — a second spreadsheet solved puzzles move to) and the **hunt archived flag**
 (the dashboard "Archive hunt" action that makes a hunt read-only). Neither of those touches Discord
 channels.
 

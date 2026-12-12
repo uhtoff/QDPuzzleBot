@@ -32,6 +32,24 @@ class TestAdditionalSheetData:
         assert dict(zip(fields, params))["puzzle_id"] is None
         assert dict(zip(fields, params))["hunt_id"] == 10
 
+    def test_thread_id_defaults_to_none(self):
+        from bot.store.puzzle_data import AdditionalSheetData
+        assert AdditionalSheetData().thread_id is None
+
+    def test_a_hunt_sheet_commits_its_thread_id(self):
+        """The discussion thread's id (migration 076) reaches the INSERT."""
+        from bot.store.mysqldb import MySQLAdditionalSheetsDb
+        from bot.store.puzzle_data import AdditionalSheetData
+        mydb = MagicMock()
+        cursor = MagicMock()
+        cursor.lastrowid = 7
+        mydb.cursor.return_value = cursor
+        db = MySQLAdditionalSheetsDb(mydb=mydb)
+        db.commit(AdditionalSheetData(hunt_id=10, puzzle_name="scratch", thread_id=999))
+        sql, params = cursor.execute.call_args[0]
+        fields = [f.strip(" `") for f in sql.split("(", 1)[1].split(")", 1)[0].split(",")]
+        assert dict(zip(fields, params))["thread_id"] == 999
+
 
 class TestGetByHunt:
     def _db(self):
@@ -127,8 +145,11 @@ class TestAddHuntSheet:
     def _svc(self, gsheet):
         from bot.core.puzzle_service import PuzzleService
         svc = PuzzleService.__new__(PuzzleService)
-        svc.notifier = MagicMock(board_changed=AsyncMock())
+        svc.notifier = MagicMock(board_changed=AsyncMock(), refresh_info=AsyncMock())
         svc._gsheet_cog = MagicMock(return_value=gsheet)
+        # No hunt channel by default: the thread and pin steps find nothing.
+        svc.bot = MagicMock(get_channel=MagicMock(return_value=None),
+                            fetch_channel=AsyncMock())
         return svc
 
     def _gsheet(self):
@@ -186,6 +207,112 @@ class TestAddHuntSheet:
         assert sheet.google_page_id == ""
         sdb.commit.assert_called_once()
 
+    def _channel(self, thread_id=4242):
+        channel = MagicMock()
+        thread = MagicMock(id=thread_id, send=AsyncMock())
+        channel.create_thread = AsyncMock(return_value=thread)
+        return channel, thread
+
+    async def test_opens_a_thread_in_the_hunt_channel_and_records_it(self):
+        import discord
+        from tests.conftest import make_hunt
+        hunt = make_hunt(id=10, google_sheet_id="SHEET1")
+        hunt.channel_id = 3030
+        svc = self._svc(self._gsheet())
+        channel, thread = self._channel()
+        svc.bot.get_channel = MagicMock(side_effect=lambda cid: channel if cid == 3030 else None)
+        with patch("bot.core.puzzle_service.SheetsJsonDb") as sdb:
+            sheet = await svc.add_hunt_sheet(hunt, "Alt Text")
+        kwargs = channel.create_thread.await_args.kwargs
+        assert kwargs["name"] == "alt-text"
+        assert kwargs["type"] == discord.ChannelType.public_thread
+        text = thread.send.await_args[0][0]
+        assert "Alt Text" in text
+        assert "SHEET1" in text and "555" in text   # the tab's own link
+        assert sheet.thread_id == 4242
+        # Once for the row, again for the thread id.
+        assert sdb.commit.call_count == 2
+
+    async def test_no_hunt_channel_still_adds_the_sheet(self):
+        from tests.conftest import make_hunt
+        hunt = make_hunt(id=10)
+        hunt.channel_id = 0
+        svc = self._svc(self._gsheet())
+        with patch("bot.core.puzzle_service.SheetsJsonDb") as sdb:
+            sheet = await svc.add_hunt_sheet(hunt, "alt text")
+        assert sheet.thread_id is None
+        sdb.commit.assert_called_once_with(sheet)
+
+    async def test_thread_failure_still_adds_the_sheet(self):
+        import discord
+        from tests.conftest import make_hunt
+        hunt = make_hunt(id=10)
+        hunt.channel_id = 3030
+        svc = self._svc(self._gsheet())
+        channel, _ = self._channel()
+        channel.create_thread = AsyncMock(
+            side_effect=discord.HTTPException(MagicMock(status=500), "boom"))
+        svc.bot.get_channel = MagicMock(return_value=channel)
+        with patch("bot.core.puzzle_service.SheetsJsonDb") as sdb:
+            sheet = await svc.add_hunt_sheet(hunt, "alt text")
+        assert sheet.thread_id is None
+        sdb.commit.assert_called_once_with(sheet)
+
+    async def test_add_refreshes_the_hunt_pin(self):
+        from tests.conftest import make_hunt
+        hunt = make_hunt(id=10)
+        hunt.channel_id = 3030
+        svc = self._svc(self._gsheet())
+        channel, _ = self._channel()
+        svc.bot.get_channel = MagicMock(return_value=channel)
+        with patch("bot.core.puzzle_service.SheetsJsonDb"):
+            await svc.add_hunt_sheet(hunt, "alt text")
+        svc.notifier.refresh_info.assert_awaited_once_with(channel.guild, hunt)
+
+    async def test_announces_the_sheet_in_the_hunt_channel(self):
+        import discord
+        from bot.core.sheet_location import hunt_sheet_location
+        from tests.conftest import make_hunt
+        hunt = make_hunt(id=10, google_sheet_id="SHEET1")
+        hunt.channel_id = 3030
+        svc = self._svc(self._gsheet())
+        channel, _ = self._channel(thread_id=4242)
+        channel.send = AsyncMock()
+        svc.bot.get_channel = MagicMock(side_effect=lambda cid: channel if cid == 3030 else None)
+        with patch("bot.core.puzzle_service.SheetsJsonDb"):
+            await svc.add_hunt_sheet(hunt, "Alt Text", added_by="Russ")
+        url = hunt_sheet_location(hunt, 555).url
+        text = channel.send.await_args[0][0]
+        assert text == f"📄 **Russ** added sheet **Alt Text**: {url} · discuss in <#4242>"
+        mentions = channel.send.await_args.kwargs["allowed_mentions"]
+        assert mentions.to_dict() == discord.AllowedMentions.none().to_dict()
+
+    async def test_announcement_without_a_name_or_a_link(self):
+        """No Google integration: no tab, so no link; no adder named."""
+        from tests.conftest import make_hunt
+        hunt = make_hunt(id=10)
+        hunt.channel_id = 3030
+        svc = self._svc(None)
+        channel = MagicMock(send=AsyncMock(),
+                            create_thread=AsyncMock(side_effect=Exception("no threads")))
+        svc.bot.get_channel = MagicMock(return_value=channel)
+        with patch("bot.core.puzzle_service.SheetsJsonDb"):
+            await svc.add_hunt_sheet(hunt, "alt text")
+        assert channel.send.await_args[0][0] == "📄 Added sheet **alt text**"
+
+    async def test_announcement_failure_still_adds_the_sheet(self):
+        import discord
+        from tests.conftest import make_hunt
+        hunt = make_hunt(id=10)
+        hunt.channel_id = 3030
+        svc = self._svc(self._gsheet())
+        channel, _ = self._channel()
+        channel.send = AsyncMock(side_effect=discord.HTTPException(MagicMock(status=500), "x"))
+        svc.bot.get_channel = MagicMock(return_value=channel)
+        with patch("bot.core.puzzle_service.SheetsJsonDb"):
+            sheet = await svc.add_hunt_sheet(hunt, "alt text", added_by="Russ")
+        assert sheet.puzzle_name == "alt text"
+
 
 class TestAddPuzzleExtraLocation:
     """An extra lives where its puzzle's tab lives: in a files puzzle that is
@@ -194,8 +321,11 @@ class TestAddPuzzleExtraLocation:
     def _svc(self, gsheet):
         from bot.core.puzzle_service import PuzzleService
         svc = PuzzleService.__new__(PuzzleService)
-        svc.notifier = MagicMock(board_changed=AsyncMock())
+        svc.notifier = MagicMock(board_changed=AsyncMock(), refresh_info=AsyncMock())
         svc._gsheet_cog = MagicMock(return_value=gsheet)
+        # No hunt channel by default: the thread and pin steps find nothing.
+        svc.bot = MagicMock(get_channel=MagicMock(return_value=None),
+                            fetch_channel=AsyncMock())
         return svc
 
     async def test_extra_in_a_files_puzzle_records_the_puzzles_file(self):
@@ -219,13 +349,37 @@ class TestAddPuzzleExtraLocation:
             sheet = await self._svc(gsheet).add_sheet(make_hunt(), make_puzzle(id=4), "Grid")
         assert sheet.google_sheet_id == ""
 
+    async def test_announces_a_puzzle_extra_in_its_channel(self):
+        """In the puzzle's own channel (a mini's thread for a mini), with its link;
+        no thread pointer -- puzzle extras have none. The hunt channel is a
+        different id, so posting there instead would fail."""
+        from bot.core.sheet_location import additional_sheet_location
+        from tests.conftest import make_hunt, make_puzzle
+        gsheet = MagicMock()
+        gsheet.create_additional_spreadsheet = AsyncMock(return_value=777)
+        hunt = make_hunt(id=10, google_sheet_id="SHEET1")
+        hunt.channel_id = 3030
+        puzzle = make_puzzle(id=4)
+        puzzle.channel_id = 6060
+        svc = self._svc(gsheet)
+        channel = MagicMock(send=AsyncMock())
+        svc.bot.get_channel = MagicMock(side_effect=lambda cid: channel if cid == 6060 else None)
+        with patch("bot.core.puzzle_service.SheetsJsonDb"):
+            sheet = await svc.add_sheet(hunt, puzzle, "Grid", added_by="Russ")
+        url = additional_sheet_location(hunt, sheet).url
+        assert url
+        assert channel.send.await_args[0][0] == f"📄 **Russ** added sheet **Grid**: {url}"
+
 
 class TestRemoveHuntSheet:
     def _svc(self, gsheet):
         from bot.core.puzzle_service import PuzzleService
         svc = PuzzleService.__new__(PuzzleService)
-        svc.notifier = MagicMock(board_changed=AsyncMock())
+        svc.notifier = MagicMock(board_changed=AsyncMock(), refresh_info=AsyncMock())
         svc._gsheet_cog = MagicMock(return_value=gsheet)
+        # No hunt channel by default: the thread and pin steps find nothing.
+        svc.bot = MagicMock(get_channel=MagicMock(return_value=None),
+                            fetch_channel=AsyncMock())
         return svc
 
     def _sheet(self, id, name, page_id):
@@ -301,6 +455,54 @@ class TestRemoveHuntSheet:
             sdb.get_by_hunt.return_value = [self._sheet(4, "alt text", "P9")]
             await svc.remove_hunt_sheet(make_hunt(id=10), 4)
         sdb.delete.assert_called_once_with(4)
+
+    async def test_remove_archives_the_thread(self):
+        from tests.conftest import make_hunt
+        svc = self._svc(MagicMock(delete_sheet=AsyncMock()))
+        thread = MagicMock(edit=AsyncMock())
+        svc.bot.get_channel = MagicMock(side_effect=lambda cid: thread if cid == 4242 else None)
+        sheet = self._sheet(4, "alt text", "P9")
+        sheet.thread_id = 4242
+        with patch("bot.core.puzzle_service.SheetsJsonDb") as sdb:
+            sdb.get_by_hunt.return_value = [sheet]
+            await svc.remove_hunt_sheet(make_hunt(id=10), 4)
+        thread.edit.assert_awaited_once_with(archived=True)
+        sdb.delete.assert_called_once_with(4)
+
+    async def test_remove_with_a_gone_thread_still_deletes_the_row(self):
+        import discord
+        from tests.conftest import make_hunt
+        svc = self._svc(MagicMock(delete_sheet=AsyncMock()))
+        svc.bot.fetch_channel = AsyncMock(
+            side_effect=discord.NotFound(MagicMock(status=404), "gone"))
+        sheet = self._sheet(4, "alt text", "P9")
+        sheet.thread_id = 4242
+        with patch("bot.core.puzzle_service.SheetsJsonDb") as sdb:
+            sdb.get_by_hunt.return_value = [sheet]
+            await svc.remove_hunt_sheet(make_hunt(id=10), 4)
+        svc.bot.fetch_channel.assert_awaited_once_with(4242)
+        sdb.delete.assert_called_once_with(4)
+
+    async def test_remove_without_a_thread_makes_no_discord_call(self):
+        from tests.conftest import make_hunt
+        svc = self._svc(MagicMock(delete_sheet=AsyncMock()))
+        with patch("bot.core.puzzle_service.SheetsJsonDb") as sdb:
+            sdb.get_by_hunt.return_value = [self._sheet(4, "alt text", "P9")]
+            await svc.remove_hunt_sheet(make_hunt(id=10), 4)
+        svc.bot.fetch_channel.assert_not_awaited()
+        sdb.delete.assert_called_once_with(4)
+
+    async def test_remove_refreshes_the_hunt_pin(self):
+        from tests.conftest import make_hunt
+        hunt = make_hunt(id=10)
+        hunt.channel_id = 3030
+        svc = self._svc(MagicMock(delete_sheet=AsyncMock()))
+        channel = MagicMock()
+        svc.bot.get_channel = MagicMock(side_effect=lambda cid: channel if cid == 3030 else None)
+        with patch("bot.core.puzzle_service.SheetsJsonDb") as sdb:
+            sdb.get_by_hunt.return_value = [self._sheet(4, "alt text", "P9")]
+            await svc.remove_hunt_sheet(hunt, 4)
+        svc.notifier.refresh_info.assert_awaited_once_with(channel.guild, hunt)
 
 
 class TestWebHuntSheets:

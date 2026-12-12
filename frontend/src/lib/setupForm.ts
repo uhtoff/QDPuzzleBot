@@ -3,6 +3,8 @@ import { localToTs, tsToLocal } from "../util";
 export interface SetupForm {
   hubId: string | null;
   roleId: string | null;
+  /** Blank = the hub role's name (setup's default). */
+  teamName: string;
   huntName: string;
   huntUrl: string;
   startLocal: string;
@@ -20,6 +22,7 @@ export interface SetupPayload {
   roster_role_id: string;
   hunt_name: string;
   hunt_url: string;
+  team_name?: string;
   start_timestamp?: number;
   username?: string;
   password?: string;
@@ -32,6 +35,7 @@ export interface SetupPayload {
 export const emptySetupForm = (offsetMinutes: number): SetupForm => ({
   hubId: null,
   roleId: null,
+  teamName: "",
   huntName: "",
   huntUrl: "",
   startLocal: "",
@@ -58,6 +62,8 @@ export function buildPayload(form: SetupForm): SetupPayload {
   };
   const ts = form.startLocal ? localToTs(form.startLocal, form.startOffsetMinutes) : null;
   if (ts != null) payload.start_timestamp = ts;
+  const teamName = form.teamName.trim();
+  if (teamName) payload.team_name = teamName;
   const username = form.username.trim();
   if (username) payload.username = username;
   const password = form.password.trim();

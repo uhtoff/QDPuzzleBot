@@ -730,6 +730,523 @@ versus model), then a decision on scope with the user.
 |---|---|---|---|
 | Count a meta's own answers in Assigned / Need | **User, 2026-12-10: "an answer is an answer."** A meta's answer placed on a metameta, or on its own group when it feeds itself, should count in that meta's Assigned and Need like any feeder's. Today both counts skip metas entirely | S | `groupCount` in `frontend/src/lib/matching.ts` (`if (!isFeeder(p)) continue`) and its Python mirror in `bot/core/matching.py` (board badge, Metas table, `!feeders`, Discord counts) — change both together and keep the mirrored tests in step |
 
+#### Rulings (user, 2026-12-11) — inventory done, nothing built yet
+
+An inventory of the per-kind branches (about 300 back-end and 150 front-end lines, tests
+excluded) found that most are presentation and stay. Everything hangs off three things:
+`parent_puzzle_id` (a child puzzle), `is_target` (some group's target puzzle) and the group
+type / `meta_kind`. `bot/core/answers.py` has no per-kind branch. The rulings below are in
+structural terms: puzzle, group, target puzzle, tag, answer, placement.
+
+**Facts the rulings rest on**
+
+- A sub-puzzle's answer is only ever used in its parent. Do not plan for anything else.
+- An answer is an answer, whoever's it is. An unwanted one is dismissed with "feeds nothing".
+- A list that exists to assign or move things shows only what can be assigned or moved.
+
+**1. A target puzzle's answers are treated like any puzzle's**
+
+Example: group G has target puzzle P; P is tagged (feeds) into group H; P is solved as PLUM.
+
+| Rule | Ruling | Where |
+|---|---|---|
+| 1a. Assigned / Need | PLUM placed on H counts in H's Assigned and Need | `group_count` in `bot/core/matching.py`, `groupCount` in `frontend/src/lib/matching.ts` (change together) |
+| 1b. Matching sheet tab | A target puzzle's answers are rows in the answers table, like the dashboard panel | `feeders_rows` in `bot/core/matching.py` |
+| 1c. Unassigned | Fully the same as any puzzle: an unplaced answer is Unassigned, and so is an unsolved target puzzle with no feeds tag, until placed or marked feeds nothing. **Supersedes the 2026-12-10 "never under Unassigned" ruling.** Sheet and panel list them and they count in the Unassigned number | `is_unassigned_puzzle` in `bot/core/placements.py`, `_is_unassigned_payload` in `bot/web/data.py`, `rowsFor` in `frontend/src/lib/matching.ts` |
+| 1c. Board card groups | No second card: a target puzzle is not added to the Unassigned or Feeds Nothing card groups (it has a card under its own group) | `bot/web/data.py` |
+| 1c. "Target of" column | New column in the answers table, before Notes: the group's name, blank when the puzzle is no group's target, so the table filters on it. **New tabs only (user, 2026-12-11):** a matching tab created after this ships has the column; an existing tab keeps its five bot columns, because inserting a sheet column there would cut through the Metas table stacked above it. The bot tells the two apart by the table's own header row, which every refresh already reads, so nothing is stored | `MATCHING_FEEDERS_HEADER`, `reconcile_table` (`rows_for_header`) in `bot/cogs/puzzles_gsheet.py`; `feeders_rows`, `feeders_has_target_of`, `matching_tab_notes` in `bot/core/matching.py`; `_cutover_write_notes` in `bot/core/puzzle_service.py` |
+| 1e. Which groups matching lists | Every group that has a target puzzle and takes feeds tags, whatever its members are: a group fed only by target puzzles ("metameta") gets Assigned / Need / Expected and is a destination like any other. Groups with informs-only members and runaround groups stay out (they differ by tag type and group type). Found while starting 1a: without it, 1a shows nothing for such a group and 1c leaves a target puzzle's answer Unassigned with nowhere to go. The "metameta" board badge stays as a label | `listed_metas` in `bot/core/matching.py`, `listedMetas` in `frontend/src/lib/matching.ts`, `set_expected_feeding_answers` and `!feeders` (both refuse other kinds today) |
+| 1f. Matching panel layout | Approved from a mock-up (user, 2026-12-11). The "Metas" chip goes; a Show control (All puzzles / Target puzzles / Other puzzles) filters the answers list, and a target puzzle's rows carry a small "target" tag. The right-hand heading stays "Meta" (capstones and runarounds assign differently and are not listed). Each row there has a side bar in the board's colour for its kind (`KINDS` in `MetaBadge.tsx`); a metameta and a minimeta also say so under the name, with nothing more. Solved metas stay tappable, so answers can still be added to and removed from them | `frontend/src/components/MatchingPanel.tsx`, `frontend/src/lib/matching.ts` |
+| 1d. Auto-untag | Same rule for all: a complete puzzle with every answer resolved loses a feeds tag to a group holding none of its answers. P tagged into H and J with PLUM on H loses J. Never touches the target tag on its own group | `_untag_unused_feeds` in `bot/core/puzzle_service.py` |
+| 1g. Solved spreadsheet (tabs hunts) | A solved target puzzle's tab moves to the solved spreadsheet like any other puzzle's; the exemption goes. A files hunt already moves every file, target puzzles included. **Check when building:** the move gives the tab a new page id, and that tab holds the group's roll-up Table and is linked from other roll-ups (the bug class behind H3, M19 and migrations 045/046) **Built 2026-12-11.** Probed live: `copyTo` keeps the native Table and its name (`Contributions <old page id>`, `_2` added on a clash), so `move_puzzle_sheet` renames it for the new page id in the tab-rename batch; this also fixes the same miss for a solved puzzle with children. Every roll-up, the solved puzzle's own included, renders after the move; the Feeds line of each puzzle that feeds a moved target puzzle is rewritten. Already-solved target puzzles stay on the live spreadsheet until unsolved and solved again | `move_puzzle_to_solved_sheet` in `bot/cogs/puzzles_gsheet.py` (`is_target is False`), the solve ordering comment in `PuzzleService._enter_solved` |
+| 1d. Channel | A target puzzle marked feeds nothing stays in its own group's category (presentation) | unchanged |
+
+**Point 1: checked on test 2026-12-12 — all 20 pass**
+
+Run by the user on a new tabs hunt ("Point One"); the setup worked as written. Seen
+directly: 2–14 and 16–20. Item 1 was seen on the panel (Hub Meta Assigned 1); its sheet
+half was not looked at before Plum Meta was unsolved again. Item 15 was seen on the panel
+(Lone Meta left Unassigned, "Feeds nothing 1"); the channel's category was not reported.
+Came out of the run:
+- A single-answer puzzle tagged into two groups landed on neither when solved. Changed
+  (user, 2026-12-12): it lands on every group it feeds; a multi-answer puzzle still waits
+  for a choice (`auto_place`, 02e5a665, on local staging, not yet on test).
+- The "7 unassigned" at hunt start was confirmed as wanted.
+- Cosmetic, not decided: on a new Meta Matching tab the "Assigned to" column is too narrow
+  ("Assigned t", "Hub Meta, Jar M…").
+- An `informs`-only puzzle (Informer) shows under its capstone and under Unassigned
+  Feeders. Standing behaviour, not changed by point 1; the user was told and did not ask
+  for a change.
+
+Pushed to staging 2026-12-11 (644e96a6); nothing below has been tried. The setup was written
+from `docs/commands.md` and has not been run: if a step does not behave as written, note it.
+Do 16–20 first: they rest on live Sheets behaviour the suite only mocks.
+
+*Setup (test site, puzzbot.com; one sitting, about 15 minutes).* Group codes are on each
+group's pinned message.
+
+1. Bot channel: `!hunt Point One:https://example.com, tabs`. In the new hunt's channel:
+   `!use_solved_sheet`. Open the hunt's Meta Matching tab now for item 6.
+2. Hunt channel: `!metapuzzle Plum Meta` (group G, target puzzle P), `!metapuzzle Hub Meta`
+   (group H), `!metapuzzle Jar Meta` (group J), `!metapuzzle Lone Meta` (never tagged anywhere).
+3. Hunt channel: `!puzzle Feeder One`, `!puzzle Feeder Two`; in each one's channel
+   `!feeds <G code>`. In Feeder One's channel: `!solve ONE`. Leave Feeder Two unsolved.
+4. In Plum Meta's channel: `!feeds <H code>` then `!feeds <J code>`. H is now a group fed only
+   by a target puzzle (item 5).
+5. Must-stay-out groups for item 5: `!capstone Cap Stone`, `!puzzle Informer` and in its
+   channel `!informs <Cap Stone code>`; `!runaround Run Around`.
+6. Parent with children for item 20: `!puzzle Parent`; in its channel `!make_minimeta`,
+   `!add_mini Child One`, `!add_mini Child Two`.
+7. Before solving anything else, do items 3, 4, 5, 6, 8, 9, 10 and 12 (Lone Meta is the
+   unsolved target puzzle with no feeds tag; its placeholder row is the one for item 12).
+8. In Plum Meta's channel: `!solve PLUM`. Do items 16, 1, 2, 11. Then in the Matching panel
+   leave PLUM on Hub Meta only (remove it from Jar Meta if it was placed on both) and do
+   items 13 and 14.
+9. In Feeder Two's channel: `!solve TWO`; do item 17, then 18 from Feeder Two's tab. In Plum
+   Meta's channel: `!unsolve`; do item 19 (then `!solve ONEMORE` in a new `!puzzle Feeder
+   Three` tagged `!feeds <G code>` to see the roll-up update on the returned tab).
+10. In Lone Meta's channel: `!feeds_nothing`; do item 15.
+11. In Parent's channel: `!solve PARENT`, then `!solve_mini 1 KID`; do item 20.
+12. Item 7: open any hunt on test created before 2026-12-11, change one placement in its
+    Matching panel, and check its Meta Matching tab.
+
+*Checks.*
+
+- [x] 1. (1a) PLUM placed on H counts in H's Assigned and Need, on the panel and the sheet tab.
+- [x] 2. (1b) The Meta Matching sheet tab has a row for P's answer in the answers table.
+- [x] 3. (1c) An unsolved target puzzle with no feeds tag shows as Unassigned on panel and
+  sheet and counts in the Unassigned number; it leaves when placed or marked feeds nothing.
+- [x] 4. (1c) That target puzzle gets no second card under the board's Unassigned or Feeds
+  Nothing card groups.
+- [x] 5. (1e) A group fed only by target puzzles is listed with Assigned / Need / Expected and
+  can be picked as a destination; `!feeders` and setting the expected count work on it.
+  Groups with informs-only members and runaround groups stay out.
+- [x] 6. A new hunt's Meta Matching tab has "Target of" before Notes: the group's name for a
+  target puzzle, blank otherwise.
+- [x] 7. An existing hunt's tab keeps its five columns and still refreshes without error.
+- [x] 8. (1f) The "Metas" chip is gone; Show filters All puzzles / Target puzzles / Other puzzles.
+- [x] 9. (1f) A target puzzle's rows carry the small "target" tag.
+- [x] 10. (1f) Each row on the right has its kind's side bar colour; a metameta and a minimeta
+  say so under the name.
+- [x] 11. (1f) A solved meta is still tappable; answers can be added to and removed from it.
+- [x] 12. Tap an unsolved target puzzle's placeholder row, then a meta (never hand-tested).
+- [x] 13. (1d) P tagged into H and J, complete, with PLUM on H: P loses the J tag.
+- [x] 14. (1d) P never loses the target tag on its own group G.
+- [x] 15. (1d) A target puzzle marked feeds nothing stays in its own group's category.
+- [x] 16. (1g) Solving P moves its tab to the solved spreadsheet.
+- [x] 17. (1g) Solving one of P's feeders afterwards still updates the roll-up on the moved tab.
+- [x] 18. (1g) A feeder's Feeds link opens the moved tab.
+- [x] 19. (1g) Unsolving P brings the tab back, and the roll-up still updates.
+- [x] 20. (1g) A solved puzzle with children: solve or unsolve a child afterwards and its
+  roll-up still updates (the same Table rename covers it).
+
+Also open: target puzzles solved before 1g stay on the live spreadsheet (no backfill built;
+user has not said whether one is wanted). Point 1 is on test only, not live.
+
+**2–4, 6. A child puzzle is a puzzle with a `subpuzzle` tag onto its parent's group**
+
+**Designed 2026-12-11, approved:** `docs/superpowers/specs/2026-12-11-subpuzzle-tag-design.md`.
+That document is later than this section and wins where they differ. Superseded here:
+- a group with only `subpuzzle` members is a hidden group of stored type `Minimeta`; it
+  gets its board section and Discord tag **when its target puzzle is promoted**, not when
+  another puzzle is tagged onto it (nothing can be tagged onto it before then);
+- "not labelled a meta" is decided by that stored type, not by the absence of `feeds` members;
+- the migration makes groups and tags, **no placements**;
+- the roll-up's Type column reads "Subpuzzle" / "Feeder";
+- `!make_minimeta` goes (a puzzle becomes a parent with its first mini), `!remove_minimeta`
+  becomes `!delete_minis`, and minis follow their parent through promote and target swaps.
+The extension showing a mini's thread is a separate, later design.
+
+**Stage 1 plan approved (user, 2026-12-12):** `docs/superpowers/plans/2026-12-11-subpuzzle-tag-stage-1.md`.
+Its gate (points 1 and 5 tested on the test site) is met. Not started. How to run it was
+recommended (a fresh implementer and reviewer per task, in a worktree off staging, nothing
+pushed until the user has read the result) but the user has not said yes to that part.
+For the stage 2 plan (user, 2026-12-12): correct the wording of a mini's pinned info there,
+not before — `!p name` reads "add another puzzle alongside this one" (unchecked what `!p`
+does in a mini's thread) and `!answers N` is advertised but refused for a mini until stage 2.
+Not ruled on, raised 2026-12-12: widening the "Assigned to" column on new Meta Matching
+tabs; announcing an erased note in the channel as an added one now is.
+
+Replaces the parked "minis as full puzzles" note. A new tag type, `subpuzzle`, beside
+`feeds` / `informs` / `none` / `target` (the original design's unbuilt `part-of`). The parent
+X is the target puzzle of a group; each child is created with a `subpuzzle` tag into that
+group. **The tag is what makes a puzzle a child, and every child rule follows from it:**
+
+- exactly one tag: created with it, cannot be removed or changed, no other can be added
+- its answers count as placed on that group because of the tag; nothing to choose
+- presentation: a thread, a tab in the target puzzle's file, the "mini" format on the sheet,
+  the nested list under its parent on the board; no card in Arrange
+- a puzzle with a `subpuzzle` tag cannot be a group's target puzzle (3a) or have children
+
+Much follows with no new rule, because the existing code acts on `feeds` tags only: matching
+and Unassigned never offer a subpuzzle answer; auto-untag never removes the tag; runaround
+traversal does not descend into subpuzzles (the explicit skip in `_runaround_subtree` goes);
+a target puzzle with only subpuzzle members is not labelled a meta.
+
+The roll-up on X's tab is the main roll-up code and table. Another puzzle tagged `feeds` into
+the group shows in the same table; the existing Type column tells the rows apart ("subpuzzle"
+/ "feeds"), no new column. The puzzle-keyed second roll-up (`refresh_minimeta`,
+`_find_or_create_rollup_for_puzzle`, `render_minimeta_contribution`), the `'Mini'` /
+`'Minimeta'` values in `puzzle_type`, and the `parent_puzzle_id` checks go.
+
+Same as any puzzle: several answers, partials, expected count, the solve seam, and counting in
+the target puzzle's Assigned and Need.
+
+Examples:
+
+- **A.** X is an ordinary puzzle tagged into group R and gets children: a new group is created
+  with X as its target puzzle, the children get `subpuzzle` tags into it, X stays tagged into R.
+- **B.** X is already the target puzzle of group G and gets children: they tag into G; no second
+  group. (So "a parent cannot be a target puzzle", 3b, is gone: a parent is a target puzzle.)
+- **C.** X has five children, three solved, and an ordinary puzzle Y is tagged `feeds` into X's
+  group with its answer placed: the matching table shows one row (Y's), X reads Assigned 4, and
+  X's roll-up table shows four answers and two pending children. Y keeps its channel, Arrange
+  card and matching row and can be moved; the children cannot.
+- **Expect.** Counts answers, like Assigned and Need. For a target puzzle with subpuzzles it
+  defaults to the total of the expected answers of its subpuzzles plus those of any other
+  puzzle tagged `feeds` onto it, and follows as they are added. It can be set by hand above the
+  subpuzzle total ("we know it has two more feeders") but never below it: it always expects its
+  own subpuzzles. Five subpuzzles, one expecting two answers: floor 6; with Y tagged on,
+  default 7; set to 8, accepted; set to 5, refused. A hand-set value keeps its margin: at 8,
+  adding a sixth subpuzzle (one answer) makes it 9. So Expect is the subpuzzle total plus an
+  extra that defaults to the other members' expected answers and can be set by hand, never
+  below zero.
+- **Badge.** Solved members over all members tagged onto the target puzzle, `subpuzzle` and
+  `feeds` alike: 4/6 in example C, and 3/5 with children only, as today.
+
+Subpuzzle edges (user, 2026-12-11, "fine for starters"): a subpuzzle's answer cannot be marked
+feeds nothing; a subpuzzle cannot carry an informs tag; a parent cannot stop being a target
+puzzle while it has subpuzzles.
+
+Accepted as they are (user, 2026-12-11): the badge counts puzzles while Assigned / Need count
+answers; the panel's Unassigned number includes target puzzles while the board's Unassigned
+card group does not; each target puzzle that feeds nothing needs one "feeds nothing" to leave
+Unassigned. Seen on the test site 2026-12-12 and confirmed: a new hunt with five
+unsolved target puzzles (capstone and runaround included) and two untagged puzzles reads
+"7 unassigned" in the panel header and on the sheet tab; that is the wanted number.
+
+**5. A child gets the same drawer and solve dialog**
+
+Clicking a child in the nested list opens the ordinary drawer, headed "X › c1": status,
+priority, link, images, extra sheets, notes, and Solve opening the main dialog. The server
+sends each child in the full puzzle shape (today a cut-down `MiniPuzzle`, `bot/web/data.py`).
+
+Rulings from the mock-up (user, 2026-12-11; approved for building):
+
+- **The row.** Number, name, the answer once solved, a Solve button and the Notes (drawer)
+  button, the ordinary row's two icons. The one-line answer box, the rename pencil and the bin
+  go: the Solve button opens the main dialog for an unsolved child (solve, partial, add
+  answer) and for a solved one (change answer, mark unsolved); rename is the drawer heading's
+  pencil; delete is the drawer's "Delete puzzle…". Numbers stay (`!solve_mini 2 ANSWER`
+  relies on them). "Add Mini" stays at the foot of the list. **Supersedes "the inline list and
+  its one-line answer box stay".**
+- **The drawer leaves out, for a child:** the voice control (a child shares its parent's
+  voice channel); the Type row, until the `subpuzzle` work removes the internal `'Mini'`
+  value; and the extension's two buttons, "Work on this puzzle" and "Open puzzle as a tab
+  group", because both act on the parent's spreadsheet and chat (the server resolves a child
+  to its parent for the extension, `_with_parent_and_hunt` in `bot/web/data.py`).
+- **Solve button on the row matches an ordinary row:** green tick while unsolved, red cross
+  once solved; both open the main dialog (as `onUnsolve={onSolve}` does for any row). The
+  child's name stays a link to the drawer as well as the Notes icon.
+- Tagging and make-target are not in the ordinary drawer, so there was nothing to hide.
+
+**Built 2026-12-11** (4f9e5a78 server payload, f29e0dd6 dashboard and guide), on branch
+`one-kind-matching`; not yet on staging or tried on the test site. `?puzzle=<child id>` now
+opens the child's drawer. Delete in a child's drawer calls the child's own nested route.
+Left as it was: an image posted to Discord from a child still links image-only
+(`_post_target` in `bot/web/api.py` sends no `puzzle` id for a child; it could now).
+
+Read from the code, not run: no ordinary route refuses a child's id, and notes, status,
+priority, link, extra sheets and images have no child branch in the service. What the bot
+then does in Discord and Sheets for a child (the pinned info refresh, an extra sheet's tab)
+is unverified, hence checks 6–9 below.
+
+*Point 5: checked on test 2026-12-12 — 12 of 12 pass, four fixes came out of it.* Run by
+the user on a new files hunt ("Point Five"); the setup worked as written. Not seen directly:
+the thread's name after the rename (check 9), the drawer filling a phone screen (check 12),
+and the extension's two buttons on the parent's drawer (the extension was not shown to be
+installed in that browser). Fixed on local staging, not yet on test:
+- deleting a puzzle left its extra sheets' tabs behind when they were not in a file of its
+  own, i.e. every mini and every tabs-hunt puzzle (d22bc0f6);
+- a mini's pinned info offered tagging and `!make_target`, which a mini refuses (04d992c9);
+- a note added on the dashboard is now posted in the puzzle's channel (user request, 04d992c9);
+- renaming a puzzle left its extra tabs titled after the old name (13d5c426).
+The original script follows. The setup has not been run. Any hunt will do; a
+files hunt and a tabs hunt differ only in where a child's tab is, so one of each is best.
+
+Setup: in a hunt on the test site, `!puzzle Parent`; in its channel `!make_minimeta`,
+`!add_mini Child One`, `!add_mini Child Two`. Open the hunt on the dashboard as an organiser
+and click Parent's row to show the list.
+
+- [x] 1. Each row reads number, name, then a green tick and a Notes icon; no answer box,
+  pencil or bin.
+- [x] 2. Click Child One's green tick, enter ONE, Solve: the row shows ONE and a red cross at
+  once, Parent's count reads 1/2, and Parent's roll-up table on its sheet shows ONE.
+- [x] 3. Click the red cross: the dialog offers the pencil on ONE and Mark unsolved. Mark
+  unsolved: the row goes back to a green tick and no answer.
+- [x] 4. Click Child Two's name: the drawer is headed "Parent › Child Two", with no voice
+  control, no Type row and no "Work on this puzzle" / "Open puzzle as a tab group" buttons.
+  Click "Parent" in the heading: Parent's drawer opens, with those buttons and rows present.
+- [x] 5. With Child Two's drawer open, copy the page address, open it in a new tab: the same
+  drawer opens (no "That puzzle no longer exists").
+- [x] 6. In Child Two's drawer set Status to In progress and Priority to High: both show in
+  the drawer after a moment, and nothing odd is posted in Parent's channel or the child's thread.
+- [x] 7. Set a Link, add a note, add an image: each appears in the drawer; the row's Notes
+  icon shows a 1.
+- [x] 8. Under Sheets, Add (name "scratch"): a link appears and opens a new tab in the
+  spreadsheet that holds Child Two's own tab. Remove it again.
+- [x] 9. Rename: click the child's name in the heading, type "Child Deux", Enter: the row,
+  the thread and the sheet tab all take the new name.
+- [x] 10. Delete: "Delete puzzle…" at the bottom, type the name, confirm: the row goes, the
+  thread and tab are deleted, Parent's count reads 0/1 and its roll-up table loses the row.
+- [x] 11. As a solver (not an organiser): the drawer heading has no rename pencil and there
+  is no "Delete puzzle…".
+- [x] 12. Phone width: each child is one line; the drawer fills the screen.
+
+*Stage 1: checked on test 2026-12-12 — every check passes; no fixes came out of it.* Pushed
+to staging the same day (a67e9350; CI green, including migration 078 on MySQL 8.0). Run by
+the user, mostly from a phone, on existing hunts: check 3 on hunt SCECIJ ("Mini meta
+Testing", three minis, one solved) and the rest on hunt 51 ("Test mini", "Rules Lawyering",
+"Cherchez La Vache"), with a scratch hunt for check 11. The two CHECK queries were run after
+each step and were empty every time, and the counts of hidden groups, `subpuzzle` tags and
+minis were as expected at every point (4 groups / 9 tags / 9 minis straight after the push).
+Not seen directly: the sheet tab of the hunt in check 3; check 6 was done from the mini's
+drawer on the dashboard, not with `!delete_mini`. Corrections to the script as written:
+- check 12: the dashboard does not offer "Convert to meta" for a puzzle with minis (the
+  Arrange card menu hides it for a minimeta, as before this work); only `!convert_to_meta`
+  in Discord reaches it.
+- check 14: `!make_target` needs the group's code when the puzzle is in more than one group
+  (`!make_target <code>`), and the button reads "Keep <old target> in <group>".
+- a puzzle's badge is cut to "M…" at phone width, so a minimeta and a meta are told apart
+  there by colour only (as before this work).
+
+Seen on the way, both as before this work and both for the stage 2 plan: a puzzle with
+minis loses its roll-up table when it stops being a target puzzle (convert back, or a target
+swap) and gets it back only at the next mini solve or add; and while such a puzzle is a
+meta, the group roll-up and the mini roll-up write the same table and remove each other's
+rows.
+
+**Stage 1: built 2026-12-12 on branch `subpuzzle-stage-1`, since merged and pushed.** The
+checklist as it was run. Every mini now has a `subpuzzle` tag into its parent's group, and
+every parent has a hidden group of type `Minimeta`. Nothing should look different on
+screen; the checks are mostly in the database. Where this build differs from the design:
+a hidden group has no home (`category_id` is NULL), and promote, convert back and target
+swap of a puzzle with minis are handled in stage 1.
+
+For the stage 2 plan:
+- `_promote_group_to_target` can reuse an existing member as a group's new target. If that
+  member has minis, it then has both a hidden group (holding its minis' tags) and the
+  visible one. The CHECK query still passes.
+- A puzzle whose channel id is still held as the home of an earlier in-place group, one
+  that outlived it as target, cannot be promoted again (unique key on `category_id`). True
+  before this work too.
+
+The setup below has not been run. It was written from the code and the migration header, so
+if a step does not behave as written, note it. "Do first" marks the checks that rest on
+behaviour the automated tests only mock (the service tests for e, f and g use mocked
+database objects).
+
+"The CHECK queries" are the two in the header of `migrations/078_subpuzzle_tags.sql`: CHECK
+(the mini side) and GROUP CHECK (the group side). Both should return no rows every time they
+are run. If either returns rows, run `078_subpuzzle_tags.sql` again (it is safe to re-run),
+then both checks again; if rows remain, stop and report them.
+
+*Database checks run as root on the server (`sudo -i`, then the `mysql` client on the test
+database). Ids are the numbers in the `id` column of `puzzles` / `tag_group`.*
+
+*Do first (in this order):* check 1, on copies of the databases, BEFORE the push. Then checks
+12 to 14 (e, f, g), on the test site AFTER the push, in the scratch hunt made in "Setup for 4
+to 15" below (do that setup and checks 4 to 11 first, or at least the setup and check 9, which
+makes the new Parent). Then check 3.
+
+1. **Do first. Repeat the trial run of the migration on a copy of each database.** Two
+   statements of `078_subpuzzle_tags.sql` changed after the earlier trial run: the first now
+   writes NULL for the hidden group's `category_id` where it wrote the parent's channel id,
+   and the third now puts a mini in the parent's visible group when it has one, and skips a
+   mini that already has a `subpuzzle` tag. On a copy of the live database and a copy of the
+   test database, run the five PRE-FLIGHT queries, then the migration, then both CHECK
+   queries, then the migration again. A clean result is:
+   - pre-flight 1 (a mini that has minis) returns no rows;
+   - pre-flight 2 (a mini that already has a tag) returns no rows;
+   - pre-flight 3 (a parent that is already a target) returns rows only for parents you
+     expect; note the count;
+   - pre-flight 4 (a hidden group already exists) returns no rows;
+   - pre-flight 5 (a `subpuzzle` tag already exists) returns no rows;
+   - after the migration, both CHECK queries return no rows;
+   - the second run of the migration changes nothing (same row counts in `tag_group` and
+     `tags` before and after it).
+
+   A row from pre-flight 4 or 5 is a row this release would hide from every screen: stop and
+   report it.
+
+   Copy these from the migration header and run them as written:
+
+   ```sql
+   -- pre-flight 1: expect no rows
+   SELECT c.id FROM puzzles c JOIN puzzles gc ON gc.parent_puzzle_id = c.id WHERE c.parent_puzzle_id IS NOT NULL;
+   -- pre-flight 2: expect no rows
+   SELECT c.id, t.tag_group_id, t.edge_type FROM puzzles c JOIN tags t ON t.puzzle_id = c.id WHERE c.parent_puzzle_id IS NOT NULL;
+   -- pre-flight 3: allowed, note the count
+   SELECT DISTINCT p.id FROM puzzles p JOIN puzzles c ON c.parent_puzzle_id = p.id JOIN tag_group g ON g.target_puzzle_id = p.id;
+   -- pre-flight 4: expect no rows before the first run
+   SELECT id FROM tag_group WHERE type = 'Minimeta';
+   -- pre-flight 5: expect no rows before the first run
+   SELECT puzzle_id FROM tags WHERE edge_type = 'subpuzzle' LIMIT 1;
+   -- CHECK: expect no rows after the migration, and at any later time
+   SELECT c.id FROM puzzles c
+   LEFT JOIN tags t ON t.puzzle_id = c.id AND t.edge_type = 'subpuzzle'
+   LEFT JOIN tag_group g ON g.id = t.tag_group_id
+   GROUP BY c.id, c.parent_puzzle_id
+   HAVING (c.parent_puzzle_id IS NOT NULL AND (COUNT(t.puzzle_id) <> 1 OR MAX(g.target_puzzle_id) <> c.parent_puzzle_id))
+       OR (c.parent_puzzle_id IS NULL AND COUNT(t.puzzle_id) > 0);
+   -- GROUP CHECK: expect no rows after the migration, and at any later time
+   SELECT 'no subpuzzle tag' AS problem, g.id AS group_id, g.target_puzzle_id FROM tag_group g
+   WHERE g.type = 'Minimeta' AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.tag_group_id = g.id AND t.edge_type = 'subpuzzle')
+   UNION ALL
+   SELECT 'no target puzzle', g.id, g.target_puzzle_id FROM tag_group g LEFT JOIN puzzles p ON p.id = g.target_puzzle_id
+   WHERE g.type = 'Minimeta' AND p.id IS NULL
+   UNION ALL
+   SELECT 'no target tag', g.id, g.target_puzzle_id FROM tag_group g
+   WHERE g.type = 'Minimeta' AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.tag_group_id = g.id AND t.puzzle_id = g.target_puzzle_id AND t.edge_type = 'target')
+   UNION ALL
+   SELECT 'more than one Minimeta group', MIN(g.id), g.target_puzzle_id FROM tag_group g
+   WHERE g.type = 'Minimeta' GROUP BY g.target_puzzle_id HAVING COUNT(*) > 1;
+   ```
+
+   The GROUP CHECK does not report a puzzle that has both a hidden and a visible group (the
+   known mixed state, see "For the stage 2 plan" above).
+
+   Also on the copy, `SELECT type, category_id FROM tag_group WHERE type = 'Minimeta'
+   LIMIT 5`: every row should show `Minimeta` and NULL.
+
+*Before the push to test:* take a screenshot of a hunt that has minis (on live, hunt 187's
+parent with 26 minis is the one to use): the board, Arrange, the Matching panel and the
+parent's sheet tab, for check 3. Run the five pre-flight queries on the real test database,
+and the same five on the real live database before the live push. Pre-flight 4 and 5 must
+return no rows.
+
+*After the push to live:* run both CHECK queries on the live database. Both return no rows.
+
+*After the push to test:*
+
+   **Done 2026-12-12** on dumps of live and test taken that morning (three tables each,
+   loaded as scratch tables, since dropped; the dumps are deleted). Live: 9 parents, 72
+   minis; all five pre-flight queries empty; 9 groups (all with an empty home), 9 `target`
+   and 72 `subpuzzle` tags made; both checks empty; a second run changed nothing. Test: 4
+   parents, 9 minis; the same clean result (4 groups, 4 + 9 tags). Repeat it only if the
+   migration file changes again or the push is days away.
+
+2. Both CHECK queries on the test database return no rows. Run them again after every step
+   below that changes puzzles; they should stay empty.
+3. **Do first. A hunt that had minis before the push looks the same.** Open the same hunt
+   as in the screenshots: the board, Arrange, the Matching panel and the parent's sheet tab
+   look as they did. No mini appears as a member or feeder of its parent anywhere, and no
+   mini has a card in Arrange.
+
+*Setup for 4 to 15 (a scratch hunt on the test site):* in the bot channel
+`!hunt Stage One:https://example.com, tabs`. In the new hunt's channel `!use_solved_sheet`,
+then `!puzzle Parent`, `!puzzle Other`, `!puzzle Lone`. Find each id with
+`SELECT id, name FROM puzzles WHERE name IN ('Parent','Other','Lone')`.
+
+4. In Parent's channel: `!make_minimeta`, then `!add_mini Child One`. The nested list under
+   Parent on the dashboard shows Child One. Run
+   `SELECT type, category_id FROM tag_group WHERE target_puzzle_id = <Parent id>`: one row,
+   `Minimeta` and NULL. Both CHECK queries return no rows.
+5. Solve and unsolve Child One from the dashboard: Parent's roll-up on its sheet updates
+   each time. Both CHECK queries return no rows.
+6. In Parent's channel: `!delete_mini 1`.
+   `SELECT COUNT(*) FROM tag_group WHERE target_puzzle_id = <Parent id>` returns 0.
+7. In Parent's channel: `!add_mini Child One` and `!add_mini Child Two`, then
+   `!remove_minimeta`; it asks to confirm: confirm. The same count returns 0. Both CHECK
+   queries return no rows.
+8. In Parent's channel: `!make_minimeta`, `!add_mini Child One`, `!add_mini Child Two`
+   again. In Child Two's own thread type `!delete_puzzle` and confirm (not `!delete_mini`).
+   Parent still has one mini and the count of rows targeting Parent is 1. Then do the same
+   in Child One's thread (it is now the last mini): the count is 0. No `tag_group` row
+   targets Parent.
+9. Add a mini to Parent again (in Parent's channel `!make_minimeta`, `!add_mini Child One`),
+   then delete Parent from the dashboard (Delete puzzle…). No `tag_group` row targets its id;
+   both CHECK queries return no rows. Make Parent again: in the hunt's channel
+   `!puzzle Parent`. Look up its id again; checks 12 to 14 use this new Parent id.
+10. A puzzle that is already a target gets a mini. In Other's channel: `!convert_to_meta`.
+    Then `!make_minimeta` and `!add_mini Other Child` in the same channel.
+    `SELECT COUNT(*) FROM tag_group WHERE target_puzzle_id = <Other id> AND type = 'Minimeta'`
+    returns 0. Both CHECK queries return no rows. "Other Child" shows nested under Other but
+    does not appear as a member or feeder of Other's meta group on the board, or as a card
+    in Arrange.
+11. A scratch hunt with a parent that has minis, then delete the whole hunt. In the bot
+    channel `!hunt Stage One Scratch:https://example.com, tabs`. In that new hunt's main
+    channel `!puzzle Scratch Parent`. In Scratch Parent's channel `!make_minimeta`, then
+    `!add_mini Scratch Child`. Note the hunt's id
+    (`SELECT id FROM hunts WHERE name = 'Stage One Scratch'`). In that hunt's main channel
+    `!delete_hunt`; it asks to confirm: confirm. `SELECT COUNT(*) FROM tag_group WHERE
+    hunt_id = <that id>` returns 0. Both CHECK queries return no rows.
+
+Checks 12 to 14 use the new Parent id (from check 9). The convert commands and
+`!make_target` need an organiser.
+
+12. **Do first. Convert a parent with minis to a meta.** In Parent's channel
+    `!make_minimeta`, `!add_mini Child One`, `!add_mini Child Two`. Then convert it, in
+    either way: the dashboard's "Convert to meta" on its card, or `!convert_to_meta` in
+    Parent's channel. No error. Run
+    `SELECT id, type, category_id FROM tag_group WHERE target_puzzle_id = <new Parent id>`:
+    ONE row, type `Metapuzzle`, `category_id` equal to Parent's channel id (see
+    `SELECT channel_id FROM puzzles WHERE id = <new Parent id>`). Both CHECK queries return
+    no rows. Both minis still show under Parent as before.
+13. **Do first. Convert it back.** In Parent's channel `!convert_to_puzzle` (the dashboard's
+    "Convert to feeder (keep puzzle)…" does the same). Run the query from check 12 again,
+    with the new Parent id: ONE row, type `Minimeta`, `category_id` NULL. Its id is a new
+    one. Both CHECK queries return no rows. Both minis still show under Parent.
+
+13a. A group can still take Parent's name (do this between 13 and 14, while Parent holds
+    minis and has no visible group). In Other's channel `!rename_group Parent`. The bot
+    replies "I've renamed the group.", not "A group called **Parent** already exists". Then,
+    in the same channel, `!rename_group Other` to put the name back (check 14 needs it).
+
+14. **Do first. Change a group's target and keep the old one.** Convert Parent to a meta
+    again, this time with `!convert_to_meta` in Parent's channel, and read the group's code
+    from its reply ("…using its meta code XXXXXX"), not from the pinned message. In Lone's
+    channel, tag Lone into Parent's group (`!feeds <that code>`). Then in Lone's channel
+    `!make_target`; Lone becomes the group's target, and when asked, choose that the old
+    target (Parent) stays in the group. Run
+    `SELECT id, type, category_id FROM tag_group WHERE target_puzzle_id = <new Parent id>`:
+    ONE row of its own, type `Minimeta`, `category_id` NULL. Both CHECK queries return no
+    rows. Both minis still show under Parent, not under Lone.
+15. Delete the scratch hunts when done: `!delete_hunt` in each hunt's main channel; it asks
+    to confirm: confirm.
+
+Names to confirm: `!make_target`'s prompt wording for "keep the old target in the group"
+was not read from the code (it is the choice offered when a group already has a target).
+The dashboard buttons are quoted from the source: "Convert to meta" and "Convert to
+feeder (keep puzzle)…". The `!rename_group` replies in 13a are quoted from the source.
+
+**Open for the design pass**
+
+- Example A makes an ordinary puzzle a target puzzle, which switches on what follows from
+  `is_target`. Already fine: a group can have a target and no category of its own (a target
+  converted in place; `has_own_category` in `bot/web/data.py`), the target tab layout is what a
+  parent uses today, and 1g removes the solved-spreadsheet exemption. Ruled (user, 2026-12-11): a group
+  with only `subpuzzle` members gets no board section and no Discord tag of its own (the
+  puzzle-piece tag); it gets both once a puzzle is tagged onto it with any other tag type.
+  Deleting a parent whose group has only `subpuzzle` members deletes the parent, its
+  subpuzzles and the group together; once other puzzles are tagged onto it, deleting it is
+  refused as for any target puzzle. In a tabs hunt a target puzzle
+  whose group has only `subpuzzle` members is not moved to the front of the spreadsheet; it
+  sorts with the ordinary puzzles.
+- Ruled (user, 2026-12-11): `parent_puzzle_id` is dropped, not kept as a derived convenience. The
+  `subpuzzle` tag is the only record of a child's parent; the column goes in the migration.
+- Ruled (user, 2026-12-11): a target puzzle with both `subpuzzle` and `feeds` members is labelled
+  just "meta", as any target puzzle with `feeds` members is. (With only `subpuzzle` members it is
+  not labelled a meta, as above.)
+- Migration for existing hunts (groups, tags and placements for every parent and child).
+- A child's thread as a chat in the extension (user, 2026-12-11: look at it with this work).
+  Today the extension treats a child as its parent: the chat lookup by sheet and by id returns
+  the parent's channel, and a child's thread is in no unread list. The extension has its own
+  store release cycle.
+- Not traced: why hunt 187 has children solved with 2–7 answers while expected reads "1?".
+- Order and timing (user, 2026-12-11): section 1, then point 5, then the `subpuzzle` tag
+  (2–4, 6); all three locked in before Mystery Hunt (January 2027).
+
 ### Security hardening (lower priority — internal, role-gated site)
 
 - ✅ **DONE** (`d45a74e`) Sanitize raw `str(exc)` in error responses (`actions.py`); reject the

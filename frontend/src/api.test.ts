@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deleteRoundBody, friendlyError } from "./api";
+import { deleteRoundBody, friendlyError, withSolveApplied } from "./api";
 
 describe("friendlyError sheet-mode slugs", () => {
   it("explains each sheet-mode refusal in plain English", () => {
@@ -85,5 +85,39 @@ describe("deleteRoundBody", () => {
     expect(deleteRoundBody({ target_puzzle_id: 0 }, false)).toEqual(
       { keep_puzzles: false, expected_target_id: null });
     expect(deleteRoundBody({ target_puzzle_id: null }, true).expected_target_id).toBeNull();
+  });
+});
+
+describe("withSolveApplied", () => {
+  const board = () => [{
+    tag_group_id: 1,
+    puzzles: [
+      { id: 10, solved: false, solution: null, status: "in progress",
+        mini_puzzles: [
+          { id: 11, solved: false, solution: null, status: "unstarted" },
+          { id: 12, solved: false, solution: null, status: "stuck" },
+        ] },
+      { id: 20, solved: false, solution: null, status: "unstarted", mini_puzzles: [] },
+    ],
+  }];
+
+  it("solves a child under its parent and leaves its sibling and parent alone", () => {
+    const [g] = withSolveApplied(board(), 12, "HOPE", "full");
+    const parent = g.puzzles[0];
+    expect(parent.mini_puzzles?.[1]).toMatchObject({ id: 12, solved: true, solution: "HOPE", status: "solved" });
+    expect(parent.mini_puzzles?.[0]).toMatchObject({ id: 11, solved: false, solution: null, status: "unstarted" });
+    expect(parent).toMatchObject({ id: 10, solved: false, solution: null, status: "in progress" });
+    expect(g.puzzles[1]).toMatchObject({ id: 20, solved: false });
+  });
+
+  it("solves a top-level puzzle and leaves its children alone", () => {
+    const [g] = withSolveApplied(board(), 10, "RUIN", "full");
+    expect(g.puzzles[0]).toMatchObject({ id: 10, solved: true, solution: "RUIN", status: "solved" });
+    expect(g.puzzles[0].mini_puzzles?.map((m) => m.solved)).toEqual([false, false]);
+  });
+
+  it("a partial answer shows the text without marking the child solved", () => {
+    const [g] = withSolveApplied(board(), 11, "RU", "partial");
+    expect(g.puzzles[0].mini_puzzles?.[0]).toMatchObject({ solved: false, solution: "RU", status: "unstarted" });
   });
 });

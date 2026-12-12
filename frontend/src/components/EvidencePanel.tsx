@@ -620,8 +620,14 @@ const EvidenceRow = memo(function EvidenceRow({
               ? (e) => { if (!(e.target as HTMLElement).closest("a")) startEdit(); }
               : undefined}
             title={editable ? "Click to edit" : undefined}
+            // Without a height floor an empty note leaves nothing to click.
+            mih={editable ? 30 : undefined}
           >
-            <DiscordMarkdown text={item.note} />
+            {editable && !item.note ? (
+              <Text size="sm" c="dimmed" fs="italic">Add note…</Text>
+            ) : (
+              <DiscordMarkdown text={item.note} />
+            )}
           </Box>
         )}
       </Table.Td>

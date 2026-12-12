@@ -60,8 +60,11 @@ class HuntArchiveReport:
 
 
 def resolve_team_name(guild, hunt, invoker) -> str:
-    """The hunt's gating-role name (hunt.role_id); the invoker's display name if the
-    hunt has no role (role_id 0) or the role can no longer be resolved."""
+    """The hunt's team name if set; otherwise its gating-role name (hunt.role_id),
+    then the invoker's display name if the hunt has no role (role_id 0) or the
+    role can no longer be resolved."""
+    if getattr(hunt, "team_name", None):
+        return hunt.team_name
     role = guild.get_role(hunt.role_id) if getattr(hunt, "role_id", 0) else None
     if role is not None:
         return role.name

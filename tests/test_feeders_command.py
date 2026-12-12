@@ -1,5 +1,5 @@
 """`!feeders` — report / set / clear a metapuzzle's expected feeding answers."""
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
 
@@ -96,7 +96,6 @@ async def test_bad_count_usage(bad):
     (False, None, ":x: `!feeders` runs in a metapuzzle's own channel."),
     (True, "capstone", ":x: Capstones don't accept feeder counts."),
     (True, "runaround", ":x: Runarounds don't accept feeder counts."),
-    (True, "metameta", ":x: Metametas don't accept feeder counts — their feeders are other metas."),
 ])
 async def test_refusals_name_the_kind(count, listed, kind, line):
     cog, p, g, ctx = _setup(listed=listed, kind=kind)
@@ -116,6 +115,16 @@ async def test_report_singular():
 @pytest.mark.parametrize("count", ["6", "clear"])
 async def test_service_valueerror_gets_refusal_line(count):
     cog, p, g, ctx = _setup()
-    cog.service.set_expected_feeding_answers.side_effect = ValueError("metameta")
+    cog.service.set_expected_feeding_answers.side_effect = ValueError("capstone")
     await cog.feeders.callback(cog, ctx, count=count)
-    assert _last(ctx) == ":x: Metametas don't accept feeder counts — their feeders are other metas."
+    assert _last(ctx) == ":x: Capstones don't accept feeder counts."
+
+
+async def test_a_group_fed_only_by_target_puzzles_takes_a_count():
+    """Ruling 1e (user, 2026-12-11): the "metameta" kind reports and sets like a meta."""
+    cog, p, g, ctx = _setup(_mc(), kind="metameta")
+    await cog.feeders.callback(cog, ctx)
+    assert _last(ctx).startswith("Fire: 3 answers placed")
+    await cog.feeders.callback(cog, ctx, count="6")
+    cog.service.set_expected_feeding_answers.assert_awaited_once_with(
+        ANY, g, 6, confirmed=True, by="Russ")

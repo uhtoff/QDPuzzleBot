@@ -31,6 +31,7 @@ from bot.utils.components import (
     build_plain_messages, build_sectioned_views, send_plain, send_views,
 )
 from bot.core.pin_images import images_field_value, pin_images_for
+from bot.core.team_name import TEAM_NAME_MAX, TeamNameTooLong
 from bot.core.constants import (DEFAULT_HEADER_STYLE, HEADER_FULL, HEADER_STYLES,
                                 HEADER_STYLE_LABELS, ADMIN_ROLES, ORGANISER_ROLES, ORGANISER_ROLE_NAMES, STATUSES, PRIORITIES, format_status, format_priority)
 from bot.core import hub_channel, role_gate, template_link, usage
@@ -948,6 +949,9 @@ class Puzzles(commands.Cog):
             return None
 
         settings = self.get_guild_data(ctx)
+        # No dialog here, so the server's last team name is saved as it is; the
+        # hunt pin shows it, and !set_team fixes a wrong one.
+        team_name = HuntJsonDb.latest_team_name(settings.id) if settings else None
         confirm_existing = False
         while True:
             try:
@@ -963,6 +967,7 @@ class Puzzles(commands.Cog):
                     guild_id=settings.id if settings else 0,
                     creator=ctx.author,
                     confirm_existing_role=confirm_existing,
+                    team_name=team_name,
                 )
                 break
             except RuntimeError as exc:
@@ -1039,7 +1044,7 @@ class Puzzles(commands.Cog):
     @is_admin()
     @with_hunt_sheet_mutex()
     async def use_solved_sheet(self, ctx):
-        """*Use a separate 'solved puzzles sheet' to hold solved feeders (metas stay on the main sheet).*
+        """*Use a separate 'solved puzzles sheet' to hold solved puzzles, metapuzzles included.*
 
         Usage: `!use_solved_sheet`
         Example: `!use_solved_sheet`
@@ -1887,16 +1892,25 @@ class Puzzles(commands.Cog):
                 return await ctx.send(
                     ":x: This channel isn't part of a hunt, so there's nothing to "
                     "add a sheet to.")
-            sheet = await self.service.add_hunt_sheet(hunt, name)
-            return await ctx.send(
-                f":white_check_mark: Added sheet {sheet.puzzle_name} to the hunt.")
+            sheet = await self.service.add_hunt_sheet(
+                hunt, name, added_by=ctx.author.display_name)
+            # The service announced it in the hunt channel; from anywhere else,
+            # point there so the command is not silent.
+            if hunt.channel_id and ctx.channel.id != hunt.channel_id:
+                return await ctx.send(
+                    f":white_check_mark: Added sheet {sheet.puzzle_name} — see <#{hunt.channel_id}>.")
+            if not hunt.channel_id:
+                return await ctx.send(
+                    f":white_check_mark: Added sheet {sheet.puzzle_name} to the hunt.")
+            return None
 
         if puzzle.solved:
             return await ctx.send(":x: You can't add additional sheets to solved puzzles!")
 
-        await self.service.add_sheet(hunt, puzzle, name)
+        # The service announces it in this channel, so no reply of our own.
+        await self.service.add_sheet(hunt, puzzle, name, added_by=ctx.author.display_name)
         await self.info(ctx, update=True)
-        return await ctx.send(f":white_check_mark: Added sheet {name} to puzzle.")
+        return None
 
     @commands.command(aliases=['delete_sheet'])
     @is_organiser()
@@ -2396,7 +2410,8 @@ class Puzzles(commands.Cog):
             spreadsheet_url = urls.spreadsheet_url(
                 hunt_sheet_location(hunt, sheet.google_page_id).spreadsheet_id,
                 sheet.google_page_id)
-            sheet_links += f"{count}: [{sheet.puzzle_name}]({spreadsheet_url})\n"
+            thread = f" · <#{sheet.thread_id}>" if sheet.thread_id else ""
+            sheet_links += f"{count}: [{sheet.puzzle_name}]({spreadsheet_url}){thread}\n"
         return sheet_links
 
     @commands.command(
@@ -2629,7 +2644,8 @@ class Puzzles(commands.Cog):
         the count is unconfirmed or unknown: that can never warn, and a tag
         doesn't change it, so the second whole-hunt read is skipped. Both
         reads run off the event loop."""
-        if await asyncio.to_thread(self.service.group_meta_kind, group) != "meta":
+        if not matching.takes_feeding_answers(
+                await asyncio.to_thread(self.service.group_meta_kind, group)):
             return None
         before = await asyncio.to_thread(self.service.feeding_counts,
                                          self.get_hunt(ctx), group)
@@ -3939,6 +3955,30 @@ class Puzzles(commands.Cog):
 
     @commands.command()
     @is_admin()
+    async def set_team(self, ctx, *, arg: str = ""):
+        """*Set the name of the team playing this hunt (shown on the dashboard and hunt info).*
+
+        Usage: `!set_team team name` -- or `!set_team` alone to clear it.
+        Example: `!set_team Quarantined Decrypters`
+        Run in any channel belonging to the hunt. Admins/mods only."""
+        if self.get_channel_type(ctx) == "Guild":
+            await ctx.send(":x: This must be sent in a channel related to a hunt")
+            return
+        hunt = self.get_hunt(ctx)
+        assert hunt is not None  # non-Guild channels always resolve their hunt
+        name = arg.strip() or None
+        try:
+            await self.service.update_hunt_settings(hunt, team_name=name)
+        except TeamNameTooLong:
+            return await ctx.send(f":x: Team names can be at most {TEAM_NAME_MAX} characters.")
+        await self.service.notifier.refresh_info(ctx.guild, hunt)
+        if name:
+            return await ctx.send(
+                f":white_check_mark: Team name for hunt {hunt.name} is now **{name}**")
+        await ctx.send(f":white_check_mark: Cleared the team name for hunt {hunt.name}")
+
+    @commands.command()
+    @is_admin()
     async def set_start(self,ctx,timestamp:int):
         """*Set the hunt's start time from a UNIX timestamp (seconds since epoch).*
 
@@ -4321,6 +4361,8 @@ class Puzzles(commands.Cog):
             links.append(f"🔊 <#{hunt.voice_channel_id}>")
         lines.append(" · ".join(links))
 
+        if hunt.team_name:
+            lines.append(f"Team: {hunt.team_name}")
         if hunt.username and hunt.password:
             lines.append(f"Login: {hunt.username} / {hunt.password}")
         elif hunt.username:
@@ -4349,6 +4391,20 @@ class Puzzles(commands.Cog):
             value="`!p name` add a puzzle · `!info` re-post this · `!set_login user:password`",
             inline=False,
         )
+        # The hunt's own working sheets, as a puzzle pin lists its extra sheets.
+        sheets = list(self.service.get_hunt_sheets(hunt))
+        if sheets:
+            sheets_embed = discord.Embed(colour=embed.colour)
+            sheets_embed.add_field(
+                name="Working sheets",
+                value=cap_lines_for_field(self.create_hunt_sheet_list(hunt, sheets),
+                                          "use `!list_sheets`"),
+                inline=False,
+            )
+            embeds = [embed, sheets_embed]
+            if kwargs.get("update", False):
+                return await self._refresh_pinned_info(channel, embeds=embeds)
+            return await channel.send(embeds=embeds)
         if kwargs.get("update", False):
             return await self._refresh_pinned_info(channel, embed=embed)
         else:
@@ -4678,20 +4734,22 @@ class Puzzles(commands.Cog):
             value="`!info` re-post this · `!p name` add another puzzle alongside this one",
             inline=False,
         )
-        embed.add_field(
-            name="Tagging (CODE is in the group's pinned message)",
-            value=("`!feeds CODE` feed a meta · `!informs CODE` inform a meta or capstone · "
-                   "`!remove_from CODE` leave it"),
-            inline=False,
-        )
+        # A mini cannot be tagged or made a target (both are refused), so its
+        # info leaves the Tagging line and !make_target out.
+        is_mini = puzzle.parent_puzzle_id is not None
+        if not is_mini:
+            embed.add_field(
+                name="Tagging (CODE is in the group's pinned message)",
+                value=("`!feeds CODE` feed a meta · `!informs CODE` inform a meta or capstone · "
+                       "`!remove_from CODE` leave it"),
+                inline=False,
+            )
         embed.add_field(name="Puzzle details", value=self._puzzle_commands_field_value(),
                         inline=False)
-        embed.add_field(
-            name="Organisers",
-            value=("`!rename_puzzle name` rename this puzzle · "
-                   "`!make_target` make it its group's meta, capstone or runaround"),
-            inline=False,
-        )
+        organisers = "`!rename_puzzle name` rename this puzzle"
+        if not is_mini:
+            organisers += " · `!make_target` make it its group's meta, capstone or runaround"
+        embed.add_field(name="Organisers", value=organisers, inline=False)
 
         embed_list = self._build_embed_list(ctx=ctx, embed=embed, puzzle=puzzle, hunt=hunt, guild_data=guild_data)
 
@@ -5323,7 +5381,7 @@ class Puzzles(commands.Cog):
             return
         hunt = self.get_hunt(ctx)
         group, kind = self.service.target_group_kind(hunt, puzzle)
-        if group is None or kind != "meta":
+        if group is None or not matching.takes_feeding_answers(kind):
             await ctx.send(self._feeders_refusal(kind))
             return
         text = count.strip()
@@ -5371,7 +5429,6 @@ class Puzzles(commands.Cog):
         return {
             "capstone": ":x: Capstones don't accept feeder counts.",
             "runaround": ":x: Runarounds don't accept feeder counts.",
-            "metameta": ":x: Metametas don't accept feeder counts \u2014 their feeders are other metas.",
         }.get(kind or "", ":x: `!feeders` runs in a metapuzzle's own channel.")
 
     def _list_answers(self, puzzle):

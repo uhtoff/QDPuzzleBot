@@ -25,10 +25,6 @@ class MetaCount:
     need: int | None  # None when expected is None; negative = over
 
 
-def is_feeder(puzzle: PuzzleData) -> bool:
-    return not puzzle.is_target and not puzzle.parent_puzzle_id
-
-
 MetaKind = Literal["meta", "metameta", "capstone", "runaround"]
 
 
@@ -75,11 +71,22 @@ def meta_kind(group: TagGroupData, puzzles: Sequence[PuzzleData]) -> MetaKind | 
     return group_kind(group, puzzles)
 
 
+def takes_feeding_answers(kind: "str | None") -> bool:
+    """THE rule for which targets take an expected feeding count and get matched
+    (the Metas table, `!feeders`, the over-fill warning, the panel's list): any
+    group whose target is fed through `feeds` tags, whoever feeds it, so "meta"
+    and "metameta" alike (user, 2026-12-11). A capstone's members are tagged
+    `informs` and a runaround collects from below, so neither takes a count.
+    frontend/src/lib/matching.ts `listedMetas` mirrors it."""
+    return kind in ("meta", "metameta")
+
+
 def listed_metas(
     groups: Sequence[TagGroupData], puzzles: Sequence[PuzzleData]
 ) -> list[TagGroupData]:
-    """The metas that take an expected feeding count and get matched: kind "meta"."""
-    return [g for g in groups if meta_kind(g, puzzles) == "meta"]
+    """The groups that take an expected feeding count and get matched
+    (`takes_feeding_answers`)."""
+    return [g for g in groups if takes_feeding_answers(meta_kind(g, puzzles))]
 
 
 def _eligible(puzzle: PuzzleData, target_of: Mapping[int, int]) -> list[int]:
@@ -92,7 +99,10 @@ def group_count(
     assigned = 0
     pending = 0
     for p in puzzles:
-        if not is_feeder(p):
+        # Every puzzle counts, a target puzzle included (an answer is an answer;
+        # user, 2026-12-10). A child puzzle is in no group's count until children
+        # are tagged onto their parent (docs/PLANS.md, "Puzzle kinds").
+        if p.parent_puzzle_id:
             continue
         eligible = _eligible(p, target_of)
         placed_here = sum(
@@ -156,13 +166,54 @@ def assigned_to_text(puzzle, answer, name_of: Mapping[int, str], target_of) -> s
     return ", ".join(name_of.get(g, "") for g in eligible)
 
 
-def feeders_rows(groups, puzzles, link_for) -> list[list]:
-    """Rows for the Feeders table: one per answer, or a placeholder for an answerless puzzle."""
+# The Feeders table's "Target of" column sits before Notes on a tab made with it
+# (user, 2026-12-11). A tab made earlier has no such column and never gains one:
+# inserting a sheet column there would cut through the Metas table stacked above.
+TARGET_OF_HEADER = "Target of"
+NOTES_HEADER = "Notes"
+FEEDERS_TARGET_OF_COL = 5
+
+
+def feeders_has_target_of(header: Sequence) -> bool:
+    """Does this Feeders table have the "Target of" column? Read from the table's
+    own header row, which every reconcile already fetches, so nothing is stored
+    and a set-aside or adopted tab answers for itself."""
+    return (len(header) > FEEDERS_TARGET_OF_COL
+            and str(header[FEEDERS_TARGET_OF_COL]).strip() == TARGET_OF_HEADER)
+
+
+def notes_index(header: Sequence, default: int) -> int:
+    """The bot's Notes column in a Meta Matching table whose Notes sat at
+    *default* before "Target of" existed: there, or one to the right. Found by
+    the heading; *default* when the header row gives no answer."""
+    for i in (default, default + 1):
+        if len(header) > i and str(header[i]).strip() == NOTES_HEADER:
+            return i
+    return default
+
+
+def feeders_rows(groups, puzzles, link_for, target_of: bool = False) -> list[list]:
+    """Rows for the Feeders table: one per answer, or a placeholder for an answerless
+    puzzle. Every puzzle is listed, a target puzzle included (user, 2026-12-11); a
+    child puzzle is not, as its answers belong to its parent. With *target_of*, each
+    row ends with the name of the group the puzzle is the target of ("" for none),
+    for a table that has that column (`feeders_has_target_of`)."""
+    rows = _feeders_rows(groups, puzzles, link_for)
+    if not target_of:
+        return rows
+    names: dict[int, list[str]] = {}
+    for g in groups:
+        if (g.target_puzzle_id or 0) > 0:
+            names.setdefault(g.target_puzzle_id, []).append(g.name)
+    return [row + [", ".join(names.get(_key_id(row[0], ("a", "p")) or 0, []))] for row in rows]
+
+
+def _feeders_rows(groups, puzzles, link_for) -> list[list]:
     target_of = {g.id: g.target_puzzle_id or 0 for g in groups}
     name_of = {g.id: g.name for g in groups}
     rows = []
     for p in sorted(puzzles, key=lambda p: p.id):
-        if not is_feeder(p):
+        if p.parent_puzzle_id:
             continue
         link = Link(p.name, link_for(p) if link_for is not None else None)
         answers = sorted(p.answers or [], key=lambda a: a.position)
@@ -235,18 +286,23 @@ def matching_tab_notes(values) -> dict[str, dict[int, str]]:
     {"feeders": {puzzle_id: note}, "metas": {group_id: note}}. Rows are found
     by their hidden key in column A, not by Table, so a tab whose Table was
     deleted or turned back into a plain range still gives up its notes.
-    Feeders notes are column F, Metas notes column H. A puzzle with several
-    answer rows gets its distinct notes joined, one per line, since the new
-    tab takes them on the puzzle's first row.
+    Feeders notes are column F, or G on a tab with the "Target of" column (the
+    Feeders header row above them says which, `notes_index`); Metas notes
+    column H. A puzzle with several answer rows gets its distinct notes joined,
+    one per line, since the new tab takes them on the puzzle's first row.
     """
     feeders: dict[int, list[str]] = {}
     metas: dict[int, str] = {}
+    feeders_notes = 5
     for row in values or []:
         if not row:
             continue
+        if str(row[0]) == "key" and len(row) > 1 and str(row[1]) == "Puzzle":
+            feeders_notes = notes_index(row, 5)
+            continue
         pid = _key_id(row[0], ("a", "p"))
         if pid is not None:
-            note = str(row[5]).strip() if len(row) > 5 else ""
+            note = str(row[feeders_notes]).strip() if len(row) > feeders_notes else ""
             if note and note not in feeders.setdefault(pid, []):
                 feeders[pid].append(note)
             continue

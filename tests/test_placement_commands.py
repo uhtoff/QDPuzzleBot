@@ -492,11 +492,22 @@ async def test_overfill_follows_derived_kind_not_stored_type():
 
 
 @pytest.mark.asyncio
-async def test_metapuzzle_typed_metameta_skips_counts():
-    """S2: a Metapuzzle-typed group the board calls a metameta takes no count."""
+async def test_metapuzzle_typed_metameta_warns_like_a_meta():
+    """Ruling 1e (user, 2026-12-11): a group fed only by target puzzles takes a count."""
     cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
     g.type = "Metapuzzle"
     cog.service.group_meta_kind = MagicMock(return_value="metameta")
+    cog.service.feeding_counts = MagicMock(side_effect=[_mc(0), _mc(-1, assigned=4)])
+    await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
+    assert _last(ctx).split("\n")[-1] == "⚠ Animals now has 4 of an expected 3."
+
+
+@pytest.mark.asyncio
+async def test_metapuzzle_typed_capstone_skips_counts():
+    """S2: a Metapuzzle-typed group the board calls a capstone takes no count."""
+    cog, p, g, ctx = _setup("KIWI", "GREY WHALE")
+    g.type = "Metapuzzle"
+    cog.service.group_meta_kind = MagicMock(return_value="capstone")
     cog.service.feeding_counts = MagicMock()
     await _run(cog.feeds.callback(cog, ctx, "CODE", answer="grey whale"))
     cog.service.feeding_counts.assert_not_called()

@@ -48,8 +48,9 @@ def test_two_tables_with_names_and_ranges_only():
     assert metas["name"] == "MatchingMetas" and feeders["name"] == "MatchingFeeders"
     assert metas["range"] == {"sheetId": 900, "startRowIndex": 3, "endRowIndex": 4,
                               "startColumnIndex": 0, "endColumnIndex": 8}
+    # Seven columns: "Target of" joined before Notes (ruling 1c, 2026-12-11).
     assert feeders["range"] == {"sheetId": 900, "startRowIndex": 6, "endRowIndex": 7,
-                                "startColumnIndex": 0, "endColumnIndex": 6}
+                                "startColumnIndex": 0, "endColumnIndex": 7}
     # No columnProperties: they make Sheets pad the Table and shift the header
     # names right (live, 2026-11-29). Names come from the header cells.
     assert "columnProperties" not in metas and "columnProperties" not in feeders
@@ -69,7 +70,9 @@ def test_header_rows_written_before_tables():
                                        if "stringValue" in v.get("userEnteredValue", {})]
     assert headers[3] == ["key", "Meta", "Answer", "Assigned", "Unsolved", "Expected",
                           "Need", "Notes"]
-    assert headers[6] == ["key", "Puzzle", "Answer", "Length", "Assigned to", "Notes"]
+    # "Target of" sits before Notes on every tab made from now on (ruling 1c, 2026-12-11).
+    assert headers[6] == ["key", "Puzzle", "Answer", "Length", "Assigned to", "Target of",
+                          "Notes"]
 
 
 def test_rows_1_and_2_typed_after_the_tables_exist():
@@ -100,7 +103,8 @@ def test_conditional_rule_tab_pin_and_hidden_key_column():
     assert rule["booleanRule"]["condition"] == {
         "type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": '=$E8<>""'}]}
     rng = rule["ranges"][0]
-    assert (rng["startRowIndex"], rng["startColumnIndex"], rng["endColumnIndex"]) == (7, 0, 6)
+    # The whole table's width, as before: seven columns now, still keyed on E.
+    assert (rng["startRowIndex"], rng["startColumnIndex"], rng["endColumnIndex"]) == (7, 0, 7)
     assert "endRowIndex" not in rng
     fmt = rule["booleanRule"]["format"]["textFormat"]
     assert fmt["italic"] is True

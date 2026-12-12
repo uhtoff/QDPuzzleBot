@@ -84,3 +84,27 @@ async def test_unprovided_fields_left_untouched():
     assert hunt.username == "" and hunt.password == ""
     assert hunt.start_timestamp == 0 and hunt.start_time is None
     assert hunt.url_sep == "-" and hunt.puzzle_prefix == "puzzle"
+
+
+async def test_update_team_name_commits_cleaned():
+    svc, hunt = _settings_service(), _settings_hunt()
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb:
+        await svc.update_hunt_settings(hunt, team_name="  QD ")
+    assert hunt.team_name == "QD"
+    hdb.commit.assert_called_once_with(hunt)
+
+
+async def test_update_team_name_blank_clears():
+    svc, hunt = _settings_service(), _settings_hunt()
+    hunt.team_name = "QD"
+    with patch("bot.core.puzzle_service.HuntJsonDb"):
+        await svc.update_hunt_settings(hunt, team_name="")
+    assert hunt.team_name is None
+
+
+async def test_update_without_team_name_leaves_it():
+    svc, hunt = _settings_service(), _settings_hunt()
+    hunt.team_name = "QD"
+    with patch("bot.core.puzzle_service.HuntJsonDb"):
+        await svc.update_hunt_settings(hunt, url="https://new.example/")
+    assert hunt.team_name == "QD"

@@ -14,7 +14,7 @@ from bot.core.activity_slots import slot_start
 from bot.core.constants import HEADER_STYLES
 from .answer_data import AnswerData
 from .puzzle_data import PuzzleData, MissingPuzzleError, AdditionalSheetData
-from .tag_group_data import TagGroupData
+from .tag_group_data import TagGroupData, MINIMETA_GROUP_TYPE
 from .tag_group_category_data import TagGroupCategoryData
 from .hunt_category_data import HuntCategoryData
 from .rollup_data import RollupData
@@ -331,6 +331,20 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
             (guild_snowflake,),
         )
         return HuntData.import_dict(row) if row else None
+
+    def latest_team_name(self, guild_row_id):
+        """The team name of the most recent named hunt on the guild whose ROW id is
+        *guild_row_id* (newest start_time, then id), or None: the setup suggestion.
+        Team-server hunts (a hub roster role) are left out -- archived ones are
+        re-homed onto the hub carrying another team's name."""
+        row = self._fetch_one(
+            "SELECT team_name FROM `hunts` WHERE guild_id = %s "
+            "AND team_name IS NOT NULL AND team_name <> '' "
+            "AND (roster_role_id IS NULL OR roster_role_id = 0) "
+            "ORDER BY start_time IS NULL, start_time DESC, id DESC LIMIT 1",
+            (guild_row_id,),
+        )
+        return row["team_name"] if row else None
 
     def live_invited_hunts_for_roster(self, roster_role_id):
         """[(hunt, team guild snowflake)] for live hunts whose hub roster role is
@@ -669,6 +683,12 @@ class MySQLMultiTeamDb(_MySQLBaseDb):
             cursor.close()
 
 
+# The one place the hiding rule lives: existing reads of `tags` must not see a
+# `subpuzzle` row or any row into a `Minimeta` group. Needs the table named `tags`.
+_VISIBLE_TAG = ("tags.edge_type <> 'subpuzzle' AND tags.tag_group_id NOT IN "
+                "(SELECT id FROM tag_group WHERE type = 'Minimeta')")
+
+
 class MySQLTagGroupJsonDb(_MySQLBaseDb):
     TABLE_NAME = 'tag_group'
     GENERATED_UNIQUE_FIELDS = ('group_code',)
@@ -687,11 +707,50 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
         """Retrieve TagGroup by attribute.  Only last sent attribute processed"""
         keyword, value = kwargs.popitem()
         if keyword:
-            row = self._fetch_one(f"SELECT * FROM `{self.TABLE_NAME}` WHERE `{keyword}` = %s ORDER BY `id` ASC LIMIT 1", (value,))
+            row = self._fetch_one(f"SELECT * FROM `{self.TABLE_NAME}` WHERE `{keyword}` = %s AND COALESCE(`type`, '') <> 'Minimeta' ORDER BY `id` ASC LIMIT 1", (value,))
             if row:
                 return TagGroupData.import_dict(row)
             logger.info(f"Unable to find TagGroup for {keyword} - {value}")
             return None
+
+    def get_minimeta_group(self, target_puzzle_id: int) -> Optional[TagGroupData]:
+        """The hidden Minimeta-type group targeting this puzzle, or None. The only
+        read that returns a Minimeta group."""
+        row = self._fetch_one(
+            f"SELECT * FROM `{self.TABLE_NAME}` WHERE `target_puzzle_id` = %s AND `type` = 'Minimeta' "
+            "ORDER BY `id` ASC LIMIT 1", (target_puzzle_id,))
+        return TagGroupData.import_dict(row) if row else None
+
+    def check_duplicates_in_hunt(self, name, hunt_data: HuntData, exclude_group_id=None) -> bool:
+        """The base check, blind to hidden Minimeta groups: a parent's hidden group
+        carries the parent's name and must not block a visible group of that name."""
+        query = (f"SELECT 1 FROM `{self.TABLE_NAME}` WHERE `name` = %s AND `hunt_id` = %s"
+                 " AND COALESCE(`type`, '') <> 'Minimeta'")
+        params = [name, hunt_data.id]
+        if exclude_group_id is not None:
+            query += " AND `id` != %s"
+            params.append(exclude_group_id)
+        query += " LIMIT 1"
+        row = self._fetch_one(query, tuple(params))
+        return row is not None
+
+    def create_minimeta_group(self, name: str, hunt_id: int, target_puzzle_id: int) -> TagGroupData:
+        """Insert *target_puzzle_id*'s hidden Minimeta group and return the stored row.
+        It has no home: category_id is NULL (UNIQUE, and many NULLs are allowed), and
+        no group_code (minted only if it is promoted)."""
+        cursor = self.mydb.dict_cursor()
+        try:
+            cursor.execute(
+                f"INSERT INTO `{self.TABLE_NAME}` (`name`, `hunt_id`, `target_puzzle_id`, `type`, "
+                "`category_id`, `status`) VALUES (%s, %s, %s, %s, NULL, 'active')",
+                (name, hunt_id, target_puzzle_id, MINIMETA_GROUP_TYPE))
+            group_id = cursor.lastrowid
+        finally:
+            cursor.close()
+        row = self._fetch_one(f"SELECT * FROM `{self.TABLE_NAME}` WHERE `id` = %s", (group_id,))
+        if row is None:
+            raise RuntimeError(f"Minimeta group {group_id} not found after its insert")
+        return TagGroupData.import_dict(row)
 
     def get_target_puzzle_ids(self, tag_group_ids) -> dict:
         """{tag_group_id: target_puzzle_id (0 when none)} for the given ids, in
@@ -708,7 +767,7 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
     def get_all(self, hunt_id: int) -> List[TagGroupData]:
         """Retrieve all tag groups for hunt"""
         tag_group_datas = []
-        rows = self._fetch_all("SELECT * FROM tag_group WHERE hunt_id = %s", (hunt_id,))
+        rows = self._fetch_all("SELECT * FROM tag_group WHERE hunt_id = %s AND COALESCE(type, '') <> 'Minimeta'", (hunt_id,))
         for row in rows:
             tag_group_datas.append(TagGroupData.import_dict(row))
         return tag_group_datas
@@ -1024,10 +1083,24 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         """Retrieve all puzzles from database"""
         rows = self._fetch_all(
             "SELECT puzzles.* FROM puzzles WHERE puzzles.id IN "
-            "(SELECT puzzle_id FROM tags WHERE tag_group_id = %s)",
+            f"(SELECT puzzle_id FROM tags WHERE tag_group_id = %s AND {_VISIBLE_TAG})",
             (tag_group_id,),
         )
         return PuzzleData.sort_by_puzzle_start(self.construct_puzzles(rows))
+
+    def count_subpuzzles(self, tag_group_id: int) -> int:
+        """How many puzzles are `subpuzzle`-tagged into this group."""
+        row = self._fetch_one(
+            "SELECT COUNT(*) AS n FROM tags WHERE tag_group_id = %s AND edge_type = 'subpuzzle'",
+            (tag_group_id,))
+        return int(row["n"]) if row else 0
+
+    def get_subpuzzle_group_id(self, puzzle_id: int) -> Optional[int]:
+        """The group this puzzle is `subpuzzle`-tagged into, or None."""
+        row = self._fetch_one(
+            "SELECT tag_group_id FROM tags WHERE puzzle_id = %s AND edge_type = 'subpuzzle' "
+            "ORDER BY tag_group_id ASC LIMIT 1", (puzzle_id,))
+        return row["tag_group_id"] if row else None
 
     def get_file_owner(self, google_sheet_id: str):
         """The puzzle whose own spreadsheet (files mode) this is, or None. A
@@ -1087,7 +1160,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         by_id = {p.id: p for p in puzzles}
         rows = self._fetch_all(
             "SELECT tags.puzzle_id, tags.tag_group_id, tags.edge_type FROM tags"
-            f" WHERE puzzle_id IN ({self._placeholders(len(by_id))})",
+            f" WHERE puzzle_id IN ({self._placeholders(len(by_id))}) AND {_VISIBLE_TAG}",
             tuple(by_id),
         )
         for row in rows:
@@ -1119,7 +1192,8 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         by_id = {p.id: p for p in puzzles}
         rows = self._fetch_all(
             "SELECT DISTINCT target_puzzle_id FROM tag_group"
-            f" WHERE target_puzzle_id IN ({self._placeholders(len(by_id))})",
+            f" WHERE target_puzzle_id IN ({self._placeholders(len(by_id))})"
+            " AND COALESCE(type, '') <> 'Minimeta'",
             tuple(by_id),
         )
         targeted = {row['target_puzzle_id'] for row in rows}
@@ -1194,9 +1268,11 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         )
 
     def delete_tag(self, puzzle_id, tag_group_id):
-        """Delete all membership edges for the pair (remove whole membership)."""
+        """Delete all membership edges for the pair (remove whole membership), except
+        a hidden `subpuzzle` row: a mini keeps its parent link while it also holds a
+        visible edge into the same group."""
         self._exec(
-            "DELETE FROM tags WHERE puzzle_id = %s AND tag_group_id = %s",
+            "DELETE FROM tags WHERE puzzle_id = %s AND tag_group_id = %s AND edge_type <> 'subpuzzle'",
             (puzzle_id, tag_group_id),
         )
 
@@ -1279,7 +1355,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         super(MySQLPuzzleJsonDb, self).commit(puzzle)
         cursor = self.mydb.dict_cursor()
         cursor.execute(
-            "SELECT tag_group_id, edge_type FROM tags WHERE puzzle_id = %s",
+            f"SELECT tag_group_id, edge_type FROM tags WHERE puzzle_id = %s AND {_VISIBLE_TAG}",
             (puzzle.id,),
         )
         db_pairs = {(r['tag_group_id'], r['edge_type']) for r in cursor.fetchall() or []}
@@ -2055,7 +2131,7 @@ class MySQLGuildSettingsDb():
         stmt = ("SELECT channel_id, channel_type FROM ( "
                     "SELECT category_id as channel_id, 'Hunt' as channel_type FROM hunts "
                     "UNION SELECT channel_id as channel_id, 'Hunt' as channel_type FROM hunts "
-                    "UNION SELECT category_id as channel_id, 'Group' as channel_type FROM tag_group "
+                    "UNION SELECT category_id as channel_id, 'Group' as channel_type FROM tag_group WHERE COALESCE(type, '') <> 'Minimeta' "
                     "UNION SELECT channel_id, 'Puzzle' as channel_type FROM puzzles "
                 ") channel_types WHERE channel_id=%s")
         data = (channel_id,)

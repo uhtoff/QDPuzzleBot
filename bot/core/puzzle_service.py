@@ -19,7 +19,7 @@ import discord
 import pytz
 from googleapiclient.errors import HttpError
 
-from bot.store import PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
+from bot.store import SUBPUZZLE_EDGE, PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
 from bot.core.answers import (
     AnswerCountShort, record_add, record_change, record_edit, record_partial, record_remove,
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
@@ -35,6 +35,7 @@ from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import TagGroupData
 from bot.store.hunt_data import HuntData
 from bot.core.locks import rollup_lock, puzzle_lock
+from bot.core.team_name import clean_team_name
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
@@ -48,7 +49,7 @@ from bot.core.discord_channels import (
     SOLVE_CATEGORY, SOLVE_DIVIDER,
 )
 from bot.core.reconcile import ReconcileReport, ReconcileAction  # noqa: F401
-from bot.core.sheet_location import Link, puzzle_location
+from bot.core.sheet_location import Link, additional_sheet_location, hunt_sheet_location, puzzle_location
 from bot.core.target_glyph import GLYPHS, PRIMARY_MARKER, marked_name
 from bot.core.target_extract import select_extract_puzzles
 from bot.core import matching
@@ -157,7 +158,7 @@ def _schedule_matching_refreshes(pending: list) -> None:
 
 
 def _not_a_mini(args) -> bool:
-    """Minis are never on the Meta Matching tab (matching.is_feeder)."""
+    """Minis are never on the Meta Matching tab (matching.feeders_rows)."""
     return args["puzzle"].parent_puzzle_id is None
 
 
@@ -1725,11 +1726,14 @@ class PuzzleService:
         holding none of its answers. An unfinished puzzle, or one with an answer
         still unplaced, keeps every tag -- that answer may yet go there. Only
         feeds tags to groups with a target are touched (informs and grab-bag
-        tags, targetless groups, minis and metas never). Given a `guild`, a
+        tags, targetless groups and minis never). The same rule for every
+        puzzle, a target puzzle included (user, 2026-12-11): it never leaves the
+        group it is the target of, so an unused self-feed there ends instead
+        (_end_self_feed) and is not counted as untagged. Given a `guild`, a
         channel left in a dropped group's category is moved out
         (_move_out_of_dropped_groups). Returns (untagged group ids, group ids
         whose sheet refresh failed); never raises a sheet error."""
-        if not puzzle.solved or puzzle.is_target or puzzle.parent_puzzle_id:
+        if not puzzle.solved or puzzle.parent_puzzle_id:
             return [], []
         answers = puzzle.answers or []
         if not answers:
@@ -1744,6 +1748,9 @@ class PuzzleService:
                 continue
             group = TagGroupJsonDb.get_by_attr(id=gid)
             if group is None:
+                continue
+            if group.target_puzzle_id == puzzle.id:
+                failed.extend(await self._end_self_feed(puzzle, group, guild))
                 continue
             try:
                 await self.untag_from(puzzle, group, edge="feeds", guild=guild)
@@ -2116,18 +2123,30 @@ class PuzzleService:
             # !convert_to_group after the first demoted the target).
             raise RuntimeError("not_a_metapuzzle")
         if tag_group is None:
-            # Bare puzzle — promote in-place (no Discord channel creation)
-            tag_group = TagGroupData(
-                name=puzzle.name,
-                hunt_id=hunt.id,
-                category_id=puzzle.channel_id,
-                type=new_type,
-                # Minted BEFORE the first commit: group_code is UNIQUE since
-                # migration 042, and the row used to be inserted holding the
-                # column default first. generate_uid only SELECTs, so it does
-                # not need the row to exist.
-                group_code=TagGroupJsonDb.generate_uid("group_code", 6, puzzle.name),
-            )
+            # Bare puzzle — promote in-place (no Discord channel creation).
+            # A puzzle with minis already owns a hidden Minimeta group holding
+            # their subpuzzle tags: that group is promoted (retyped, given a
+            # home and a code), not a second one made beside it.
+            hidden = TagGroupJsonDb.get_minimeta_group(puzzle.id)
+            if hidden is not None:
+                tag_group = hidden
+                tag_group.type = new_type
+                tag_group.name = puzzle.name
+                tag_group.category_id = puzzle.channel_id
+                tag_group.group_code = TagGroupJsonDb.generate_uid(
+                    "group_code", 6, puzzle.name)
+            else:
+                tag_group = TagGroupData(
+                    name=puzzle.name,
+                    hunt_id=hunt.id,
+                    category_id=puzzle.channel_id,
+                    type=new_type,
+                    # Minted BEFORE the first commit: group_code is UNIQUE since
+                    # migration 042, and the row used to be inserted holding the
+                    # column default first. generate_uid only SELECTs, so it does
+                    # not need the row to exist.
+                    group_code=TagGroupJsonDb.generate_uid("group_code", 6, puzzle.name),
+                )
             TagGroupJsonDb.commit(tag_group)
             tag_group.target_puzzle_id = puzzle.id
             TagGroupJsonDb.commit(tag_group)
@@ -2786,6 +2805,9 @@ class PuzzleService:
         host_group_ids = [gid for gid in getattr(target, "tags", []) if gid != tag_group.id]
         tag_group.target_puzzle_id = 0
         TagGroupJsonDb.commit(tag_group)
+        if not deleting:
+            # Its minis leave the surviving group for a hidden group of their own.
+            self._rehome_minis(hunt, target)
         sheet_error = None
         if edge is None:
             # untag_from refuses to drop a target's last tag; it is no longer one.
@@ -2889,34 +2911,25 @@ class PuzzleService:
                 except Exception:
                     logger.exception("Failed to archive mini-puzzle thread %s on solve", puzzle.channel_id)
 
-        # Failure isolation: attempt every meta this puzzle feeds, badge any that
-        # fail, and keep going (one stale sheet must not skip the others, the group
-        # solve_time stamp, or the archive below).
-        #
         # Order matters because roll-ups link each name to its sheet, and the
-        # archive below moves a non-target puzzle's tab to the solved spreadsheet
-        # under a new id. Its OWN roll-up (the group it is the target of) renders
-        # here. A target keeps its spreadsheet and page id through the solve (the
-        # cross-spreadsheet move skips is_target; its main tab is only reordered),
-        # so a link to it stays valid on either side of the move. Only the metas
-        # it feeds (and a mini's parent, below) need the post-move location, so
-        # they are deferred until it is committed.
+        # archive below moves the puzzle's tab to the solved spreadsheet under a
+        # new id -- any puzzle's, a target puzzle's included (1g). So every
+        # roll-up is rendered after the move is committed: the ones this puzzle
+        # feeds need its new link, and its OWN (the group it is the target of)
+        # lives on the moved tab and records that tab. Only the group's solved
+        # stamp happens here, whatever the render does later.
         failed_group_ids = []
         failed_puzzle_ids = []
         deferred_targets = []
         for tag in puzzle.tags:
             target_group = TagGroupJsonDb.get_by_attr(id=tag)
-            if not (target_group and target_group.target_puzzle_id == puzzle.id):
-                deferred_targets.append((tag, target_group))
-                continue
-            try:
-                await self.refresh_target(hunt, target_group)
-            except Exception:
-                failed_group_ids.append(tag)
-            target_group.solve_time = datetime.datetime.now(tz=pytz.UTC)
-            target_group.status = "solved"   # M6: a group is solved when its meta is
-            TagGroupJsonDb.commit(target_group)
+            deferred_targets.append((tag, target_group))
+            if target_group and target_group.target_puzzle_id == puzzle.id:
+                target_group.solve_time = datetime.datetime.now(tz=pytz.UTC)
+                target_group.status = "solved"   # M6: a group is solved when its meta is
+                TagGroupJsonDb.commit(target_group)
 
+        moved_from = (puzzle.google_page_id, puzzle.on_solved_sheet)
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             # Failure isolation (matches the meta-refresh loop above): a Sheets
@@ -2936,8 +2949,9 @@ class PuzzleService:
         for sheet in puzzle.additional_sheets:
             SheetsJsonDb.commit(sheet)
 
-        # The metas this puzzle feeds, now that its tab's post-move location is
-        # committed (a failed move leaves the live tab in place, still linkable).
+        # Every roll-up, now that the tab's post-move location is committed (a
+        # failed move leaves the live tab in place, still linkable). Failure
+        # isolation: attempt each, badge any that fail, and keep going.
         for tag, target_group in deferred_targets:
             try:
                 await self.refresh_target(hunt, target_group)
@@ -2957,7 +2971,7 @@ class PuzzleService:
                     logger.exception("solve: minimeta rollup refresh failed for parent %s",
                                      puzzle.parent_puzzle_id)
 
-        await self._refresh_minis_header_links(hunt, puzzle)
+        await self._refresh_links_to_moved(hunt, puzzle, moved_from)
         return failed_group_ids, failed_puzzle_ids
 
     async def _leave_solved(self, guild, hunt, puzzle, after_commit=None):
@@ -2967,6 +2981,7 @@ class PuzzleService:
         where unsolve announces. Returns (failed_group_ids, failed_puzzle_ids).
         """
         failed_puzzle_ids = []
+        moved_from = (puzzle.google_page_id, puzzle.on_solved_sheet)
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None and self._files_hunt_kw(hunt):
             # Files hunt: an own file keeps its tabs in place (the file moves
@@ -3013,7 +3028,7 @@ class PuzzleService:
         if after_commit is not None:
             await after_commit()
 
-        await self._refresh_minis_header_links(hunt, puzzle)
+        await self._refresh_links_to_moved(hunt, puzzle, moved_from)
 
         # Refresh metas so the unsolved answer disappears from the meta sheet.
         # Collected and reported at the end, exactly as solve does (M27): these
@@ -3174,6 +3189,9 @@ class PuzzleService:
             puzzle.tag_edges.pop(target_group.id, None)
             if target_group.id in puzzle.tags:
                 puzzle.tags.remove(target_group.id)
+            # The delete took the minis' subpuzzle tags with it: a fresh hidden
+            # group for them.
+            self._rehome_minis(hunt, puzzle)
         # Back to a plain puzzle: re-render the pinned welcome for the new kind,
         # and re-glyph the hosts that just stopped having a sub-target.
         await self._clear_target_status(
@@ -3341,11 +3359,28 @@ class PuzzleService:
         # bounded because a mini has no children of its own.
         for mini in PuzzleJsonDb.get_children(puzzle.id):
             await self.delete_puzzle(guild, hunt, mini)
+        # Its minis are gone: a Minimeta group it owned has no subpuzzles left.
+        if not puzzle.parent_puzzle_id:
+            self._drop_empty_minimeta_group(puzzle.id)
+        # Extra sheets first. A puzzle with its own file (files mode, not a mini)
+        # loses the whole file below, tabs and all; any extra that is not in that
+        # file -- every extra of a mini (its tabs are in its parent's file) and of
+        # a tabs-hunt puzzle -- must have its tab removed here or it is left
+        # behind (seen on the test site, 2026-12-12).
+        own_file = puzzle.google_sheet_id if not puzzle.parent_puzzle_id else None
+        for sheet in list(puzzle.additional_sheets or []):
+            if own_file and sheet.google_sheet_id == own_file:
+                continue
+            await self._delete_additional_sheet(hunt, puzzle, sheet)
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             await gsheet_cog.delete_puzzle_spreadsheet(puzzle)
         target_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
         PuzzleJsonDb.delete(puzzle.id)
+        # A mini's row is gone: drop its parent's hidden group if it was the last,
+        # before any refresh below can raise.
+        if puzzle.parent_puzzle_id:
+            self._drop_empty_minimeta_group(puzzle.parent_puzzle_id)
         failed = await self.refresh_targets(hunt, target_groups)
         channel = guild.get_channel(puzzle.channel_id) \
             if guild is not None and puzzle.channel_id else None
@@ -3417,10 +3452,10 @@ class PuzzleService:
             to_delete = full_delete_puzzles(tag_group, all_puzzles)
             to_keep = [p for p in all_puzzles if p not in to_delete]
 
-        # Minis are deliberately untagged (see create_mini), so
-        # get_all_from_tag_group never returns them and neither branch could
-        # ever have swept them -- they were orphaned instead (M1). Extend AFTER
-        # to_keep is computed, and only over what is actually being deleted:
+        # A mini has no visible tag, only its hidden `subpuzzle` tag (see
+        # create_mini), so get_all_from_tag_group never returns it and neither
+        # branch could ever have swept them -- they were orphaned instead (M1).
+        # Extend AFTER to_keep is computed, and only over what is actually being deleted:
         # the narrow branch RELOCATES its members, and a relocated puzzle's
         # minis must move with it, not die with the round.
         for parent in list(to_delete):
@@ -3460,6 +3495,11 @@ class PuzzleService:
                     await voice.delete_puzzle_voice_now(guild, puzzle)
                 except Exception:
                     logger.exception("delete_round: voice channel delete failed for %s", puzzle.id)
+        # Puzzles were deleted directly, not through delete_puzzle: a deleted
+        # parent's hidden Minimeta group has no subpuzzles left, so drop it here.
+        for puzzle in to_delete:
+            if not puzzle.parent_puzzle_id:
+                self._drop_empty_minimeta_group(puzzle.id)
 
         # A deleted puzzle may also feed an UNRELATED tag group's target (this
         # round's own tag_group is excluded above); refresh those so their
@@ -3765,8 +3805,8 @@ class PuzzleService:
 
     def target_group_kind(self, hunt, puzzle) -> "tuple[TagGroupData | None, str | None]":
         """(group whose target is *puzzle*, its matching.meta_kind), or (None, None)
-        when *puzzle* is no group's target. `!feeders` works only for kind "meta"
-        and names the kind when it refuses."""
+        when *puzzle* is no group's target. `!feeders` works only for a kind
+        matching.takes_feeding_answers and names the kind when it refuses."""
         puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
         for g in TagGroupJsonDb.get_all(hunt.id):
             if (g.target_puzzle_id or 0) > 0 and g.target_puzzle_id == puzzle.id:
@@ -3777,11 +3817,11 @@ class PuzzleService:
     async def set_expected_feeding_answers(self, hunt, group, count: "int | None",
                                            *, confirmed: bool, by=None) -> None:
         """Set a meta's expected feeding-answer count (None = unknown, stored
-        confirmed). Only for matching.meta_kind "meta"; otherwise ValueError
-        naming the kind ("capstone", "runaround", "metameta", or "no target"),
+        confirmed). Only for a kind matching.takes_feeding_answers; otherwise
+        ValueError naming the kind ("capstone", "runaround", or "no target"),
         before any write."""
         kind = matching.meta_kind(group, PuzzleJsonDb.get_all_from_hunt(hunt.id))
-        if kind != "meta":
+        if not matching.takes_feeding_answers(kind):
             raise ValueError(kind or "no target")
         if count is None:
             confirmed = True
@@ -3858,6 +3898,21 @@ class PuzzleService:
         string (e.g. a Discord jump URL or "Alice (web)").  Commits immediately."""
         puzzle.notes.append(f"{text} - {attribution}")
         PuzzleJsonDb.commit(puzzle)
+    async def announce_note(self, puzzle, text, added_by) -> None:
+        """Best-effort: post a note added on the dashboard in the puzzle's channel
+        (a mini's thread), as a solve or an added sheet is (user, 2026-12-12).
+        The bang path does not call this: `!note` already answers in the channel."""
+        channel = self.bot.get_channel(puzzle.channel_id) if puzzle.channel_id else None
+        if channel is None:
+            return
+        message = f"📝 **{added_by}** added a note: {text}"
+        if len(message) > 2000:
+            message = message[:1999] + "…"
+        try:
+            await channel.send(message, allowed_mentions=discord.AllowedMentions.none())
+        except Exception:
+            logger.exception("Could not announce a note in channel %s", puzzle.channel_id)
+
     @pushes_board(when=bool)
     async def erase_note(self, hunt, puzzle, index):
         """Remove the note at 1-based *index*.  Returns True on success, False if
@@ -4475,6 +4530,19 @@ class PuzzleService:
                 except Exception:
                     logger.exception("rename_puzzle: could not rename file %s for puzzle %s",
                                      puzzle.google_sheet_id, puzzle.id)
+            if puzzle.additional_sheets:
+                # Extra sheets' tabs carry the puzzle's name ("Scratch (Old)").
+                # Best-effort, like the file name: a stale title is cosmetic.
+                try:
+                    for sheet, title in await gsheet_cog.rename_extra_tabs(puzzle, old_name):
+                        if sheet.tab_title is not None:
+                            # The files-mode tab poller compares against this; left
+                            # stale it would read our rename as a solver's.
+                            sheet.tab_title = title
+                            SheetsJsonDb.commit(sheet)
+                except Exception:
+                    logger.exception("rename_puzzle: could not rename extra tabs of puzzle %s",
+                                     puzzle.id)
 
         # Refresh metas this puzzle feeds to (same failure-isolation as solve).
         failed = []
@@ -4559,7 +4627,8 @@ class PuzzleService:
 
         A separate seam from delete_puzzle because the parent's roll-up is
         puzzle-keyed, not a tag_group target: delete_puzzle's refresh_targets never
-        touches it (a mini is deliberately untagged — see create_mini). Kept OFF
+        touches it (a mini has no visible tag, only its hidden `subpuzzle` tag — see
+        create_mini). Kept OFF
         delete_puzzle itself so remove_minimeta's teardown doesn't re-render the
         Table once per mini before stripping it.
 
@@ -4574,6 +4643,46 @@ class PuzzleService:
         await self.refresh_minimeta(hunt, minimeta)
         return minimeta
 
+    def _subpuzzle_group_for(self, hunt, parent) -> TagGroupData:
+        """The group a new mini of *parent* is tagged into: the visible group
+        targeting *parent* if there is one, else its hidden Minimeta group, created
+        on first use (named for the parent, with no home: category_id NULL, as a
+        visible group promoted in place may hold the parent's channel id) and given
+        the parent's ``target`` tag."""
+        group = TagGroupJsonDb.get_by_attr(target_puzzle_id=parent.id)
+        if group is not None:
+            return group
+        group = TagGroupJsonDb.get_minimeta_group(parent.id)
+        if group is not None:
+            return group
+        group = TagGroupJsonDb.create_minimeta_group(parent.name, hunt.id, parent.id)
+        PuzzleJsonDb.tag_puzzle_with_edge(parent.id, group.id, "target")
+        return group
+
+    def _rehome_minis(self, hunt, parent) -> None:
+        """For *parent*, which has just stopped being a visible group's target:
+        tag each of its minis (if any) into the group _subpuzzle_group_for now
+        gives it (its hidden Minimeta group, found or made), moving the subpuzzle
+        tag from any other group. No minis: does nothing."""
+        minis = PuzzleJsonDb.get_children(parent.id)
+        if not minis:
+            return
+        group = self._subpuzzle_group_for(hunt, parent)
+        for mini in minis:
+            old = PuzzleJsonDb.get_subpuzzle_group_id(mini.id)
+            if old == group.id:
+                continue
+            if old is not None:
+                PuzzleJsonDb.delete_tag_edge(mini.id, old, SUBPUZZLE_EDGE)
+            PuzzleJsonDb.tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)
+
+    def _drop_empty_minimeta_group(self, parent_id: int) -> None:
+        """Delete *parent_id*'s hidden Minimeta group once no subpuzzle is tagged
+        into it. A visible group is never touched (only get_minimeta_group is read)."""
+        group = TagGroupJsonDb.get_minimeta_group(parent_id)
+        if group is not None and PuzzleJsonDb.count_subpuzzles(group.id) == 0:
+            TagGroupJsonDb.delete(group.id)
+
 
     @staticmethod
     def _header_layout_for(hunt) -> str:
@@ -4586,9 +4695,9 @@ class PuzzleService:
         """Create a mini-puzzle: thread in minimeta's channel + Google tab + PuzzleData row.
 
         The mini is a child (parent_puzzle_id) of the minimeta — NOT a round feeder, so
-        it is deliberately left untagged: it rolls up onto the minimeta's own sheet via
-        the puzzle-keyed refresh_minimeta path (solve/unsolve/create), never onto the
-        minimeta's round meta. Auto-sets puzzle_type='Minimeta' on the parent.
+        it has no visible tag, only its hidden `subpuzzle` tag: it rolls up onto the
+        minimeta's own sheet via the puzzle-keyed refresh_minimeta path
+        (solve/unsolve/create), never onto the minimeta's round meta. Auto-sets puzzle_type='Minimeta' on the parent.
 
         Files hunt: the mini's tab goes in the minimeta's file (the mini carries
         that file id). A minimeta with no file (its copy failed) is refused with
@@ -4627,6 +4736,8 @@ class PuzzleService:
                 **self._header_links_kw(self._links_to_safe(hunt, [minimeta])))
 
         PuzzleJsonDb.commit(mini)
+        group = self._subpuzzle_group_for(hunt, minimeta)
+        PuzzleJsonDb.tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)
 
         channel = guild.get_channel(minimeta.channel_id)
         thread = await channel.create_thread(
@@ -4664,10 +4775,11 @@ class PuzzleService:
         return mini
 
     @pushes_board()
-    async def add_sheet(self, hunt, puzzle, name):
+    async def add_sheet(self, hunt, puzzle, name, *, added_by=""):
         """Create an extra working sheet (name optional). Raises
         RuntimeError("solved_no_sheets") if the puzzle is solved. Returns the
-        AdditionalSheetData. Does NOT refresh the pinned info — the edge does."""
+        AdditionalSheetData. Announces it in the puzzle's channel (*added_by*
+        names who). Does NOT refresh the pinned info — the edge does."""
         if puzzle.solved:
             raise RuntimeError("solved_no_sheets")
         sheet = AdditionalSheetData(
@@ -4683,6 +4795,8 @@ class PuzzleService:
                 puzzle, name, sheet=sheet)
         puzzle.additional_sheets.append(sheet)
         SheetsJsonDb.commit(sheet)
+        await self._announce_sheet(puzzle.channel_id, sheet.puzzle_name,
+                                   additional_sheet_location(hunt, sheet).url, added_by)
         return sheet
 
     @pushes_board()
@@ -4735,7 +4849,7 @@ class PuzzleService:
         return hunt.solved_sheet_id
 
     @pushes_board()
-    async def add_hunt_sheet(self, hunt, name):
+    async def add_hunt_sheet(self, hunt, name, *, added_by=""):
         """Create a working sheet that belongs to the HUNT, not to a puzzle.
 
         Somewhere to pick at something found in a page's alt text, or loose on the
@@ -4763,7 +4877,77 @@ class PuzzleService:
             sheet.google_page_id = await gsheet_cog.create_blank_tab(
                 hunt.google_sheet_id, unique)
         SheetsJsonDb.commit(sheet)
+        await self._open_hunt_sheet_thread(hunt, sheet)
+        await self._announce_sheet(hunt.channel_id, sheet.puzzle_name,
+                                   hunt_sheet_location(hunt, sheet.google_page_id).url,
+                                   added_by, thread_id=sheet.thread_id)
+        await self._refresh_hunt_pin(hunt)
         return sheet
+
+    async def _announce_sheet(self, channel_id, name, url, added_by, *, thread_id=None) -> None:
+        """Best-effort: tell *channel_id* a bot-made sheet exists, with its link
+        and who added it. Shared by the bang and web paths of both puzzle extras
+        and hunt sheets (solver tabs the poller registers are not announced)."""
+        channel = self.bot.get_channel(channel_id) if channel_id else None
+        if channel is None:
+            return
+        who = f"**{added_by}** added" if added_by else "Added"
+        text = f"📄 {who} sheet **{name}**"
+        if url:
+            text += f": {url}"
+        if thread_id:
+            text += f" · discuss in <#{thread_id}>"
+        try:
+            await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
+        except Exception:
+            logger.exception("Could not announce sheet %r in channel %s", name, channel_id)
+
+    async def _open_hunt_sheet_thread(self, hunt, sheet) -> None:
+        """Best-effort: a public thread off the hunt's general channel to discuss
+        *sheet* in, opened with the sheet's link; its id is saved on the row. A
+        Discord failure leaves the sheet without a thread, never fails the add."""
+        channel = self.bot.get_channel(hunt.channel_id) if hunt.channel_id else None
+        if channel is None:
+            return
+        try:
+            thread = await channel.create_thread(
+                name=clean_channel_name(sheet.puzzle_name),
+                type=discord.ChannelType.public_thread,
+            )
+        except Exception:
+            logger.exception("add_hunt_sheet: could not open a thread for sheet %s", sheet.id)
+            return
+        sheet.thread_id = thread.id
+        SheetsJsonDb.commit(sheet)
+        try:
+            url = hunt_sheet_location(hunt, sheet.google_page_id).url or "?"
+            await thread.send(
+                f"This thread is for the hunt working sheet **{sheet.puzzle_name}**.\n{url}")
+        except Exception:
+            logger.exception("add_hunt_sheet: could not post in the thread for sheet %s", sheet.id)
+
+    async def _archive_hunt_sheet_thread(self, sheet) -> None:
+        """Best-effort: archive a removed hunt sheet's thread (kept, not deleted:
+        a later post reopens it). Nothing to do for a sheet that has none."""
+        if not sheet.thread_id:
+            return
+        try:
+            thread = self.bot.get_channel(sheet.thread_id)
+            if thread is None:
+                thread = await self.bot.fetch_channel(sheet.thread_id)
+            await thread.edit(archived=True)
+        except Exception:
+            logger.exception("remove_hunt_sheet: could not archive thread %s", sheet.thread_id)
+
+    async def _refresh_hunt_pin(self, hunt) -> None:
+        """Best-effort refresh of the hunt channel's pin, which lists its sheets."""
+        channel = self.bot.get_channel(hunt.channel_id) if hunt.channel_id else None
+        if channel is None:
+            return
+        try:
+            await self.notifier.refresh_info(channel.guild, hunt)
+        except Exception:
+            logger.exception("Could not refresh the pin of hunt %s", hunt.id)
 
     def get_hunt_sheets(self, hunt):
         """The hunt's own working sheets, ordered as !list_sheets numbers them."""
@@ -4792,7 +4976,9 @@ class PuzzleService:
                 # already removed by hand must not leave an undeletable row.
                 logger.exception(
                     "Failed to delete Google tab for hunt sheet %s", sheet.id)
+        await self._archive_hunt_sheet_thread(sheet)
         SheetsJsonDb.delete(sheet.id)
+        await self._refresh_hunt_pin(hunt)
 
     async def remove_hunt_sheet_by_index(self, hunt, index):
         """Remove one of the hunt's own sheets by its 1-based !list_sheets number.
@@ -5396,18 +5582,20 @@ class PuzzleService:
                              getattr(target, "id", "?"))
             return []
 
-    async def _refresh_minis_header_links(self, hunt, puzzle):
-        """A minimeta is not a target, so solve/unsolve moves its tab to the other
-        spreadsheet under a new page id; its minis' Feeds lines link to it."""
-        if puzzle.is_target or self._gsheet_cog(hunt) is None:
+    async def _refresh_links_to_moved(self, hunt, puzzle, moved_from):
+        """Solve/unsolve moves a puzzle's tab to the other spreadsheet under a
+        new page id; the Feeds line of every puzzle that links to it (its
+        group's feeds members, its minis) must follow. `moved_from` is the
+        puzzle's (google_page_id, on_solved_sheet) from before the move: nothing
+        is written when the tab did not move (a files hunt's own file, a failed
+        move)."""
+        if (puzzle.google_page_id, puzzle.on_solved_sheet) == moved_from:
             return
-        try:
-            minis = list(self.get_minis(puzzle.id))
-        except Exception:  # noqa: BLE001
-            logger.exception("header links: could not list minis of puzzle %s", puzzle.id)
+        if self._gsheet_cog(hunt) is None:
             return
-        if minis:
-            await self.refresh_header_links(hunt, minis)
+        feeders = self._feeders_of(puzzle)
+        if feeders:
+            await self.refresh_header_links(hunt, feeders)
 
     @staticmethod
     def _reloaded(puzzles) -> list[PuzzleData]:
@@ -5587,8 +5775,10 @@ class PuzzleService:
     async def _cutover_write_notes(self, gsheet_cog, hunt, notes, *,
                                    table_name=MATCHING_FEEDERS_TABLE_NAME, notes_col=5,
                                    first_rows=matching.first_row_by_puzzle) -> bool:
-        """Copy each note to column F of its puzzle's first Feeders row, where
-        that cell is still empty. The cut-over retries until the old tab's
+        """Copy each note to the Notes cell of its puzzle's first Feeders row,
+        where that cell is still empty. Notes is column F (*notes_col*), or one
+        to the right on a tab with the "Target of" column: the Table's own
+        header row says which (matching.notes_index). The cut-over retries until the old tab's
         rename lands, so the copy may already be there, or a solver may have
         typed over it since; neither is overwritten (M7).
         The Meta Matching repair also passes the Metas Table, its Notes column
@@ -5607,9 +5797,10 @@ class PuzzleService:
             rng = table["range"]
             start, end = rng.get("startRowIndex", 0), rng["endRowIndex"]
             safe = sheet["properties"]["title"].replace("'", "''")
-            last_col = chr(ord("A") + notes_col)
+            last_col = chr(ord("A") + notes_col + 1)
             resp = await gsheet_cog._values_get(ss, f"'{safe}'!A{start + 1}:{last_col}{end}")
             values = resp.get("values", [])
+            notes_col = matching.notes_index(values[0] if values else [], notes_col)
             keys = [row[0] if row else "" for row in values]
             first = first_rows(keys)
 
@@ -5955,13 +6146,21 @@ class PuzzleService:
             if needs_create:
                 snapshot = (await gsheet_cog.sheet_list(ss))["sheets"]
 
+            def feeders_layout(header):
+                # A tab made with the "Target of" column gets it filled; an
+                # older tab keeps its five bot columns (user, 2026-12-11).
+                if not matching.feeders_has_target_of(header):
+                    return None
+                return matching.feeders_rows(groups, puzzles, link_for, target_of=True), 6
+
             if not await gsheet_cog.reconcile_table(
                     page_id=hunt.matching_sheet_page_id,
                     desired_rows=matching.feeders_rows(groups, puzzles, link_for),
                     data_col_count=5, numeric_cols=(3,),
                     table_name=MATCHING_FEEDERS_TABLE_NAME,
                     whole_rows=True, sheet_snapshot=snapshot,
-                    skip_unchanged=not rewrite_header_rows):
+                    skip_unchanged=not rewrite_header_rows,
+                    rows_for_header=feeders_layout):
                 problems.setdefault(MATCHING_FEEDERS_TABLE_NAME,
                                     f"the {MATCHING_FEEDERS_TABLE_NAME} table was not found, "
                                     "so it was not updated")
@@ -6306,8 +6505,11 @@ class PuzzleService:
                           create_solved_sheet=False,
                           guild_id=0, creator=None, confirm_existing_role=False,
                           sheet_mode="files", voice_per_puzzle=None,
-                          header_style=DEFAULT_HEADER_STYLE):
+                          header_style=DEFAULT_HEADER_STYLE, team_name=None):
         """Create a hunt: Discord category/channels + Google Sheet + DB row.
+
+        ``team_name`` is stored cleaned (bot.core.team_name); one too long raises
+        TeamNameTooLong before anything is made.
 
         ``voice_per_puzzle`` True/False sets the hunt's "voice channel for every
         new puzzle" setting; None (default) takes the server's default
@@ -6332,6 +6534,7 @@ class PuzzleService:
             raise RuntimeError("bad_header_style")
         if sheet_mode == "files" and create_solved_sheet:
             raise RuntimeError("files_mode_no_solved_sheet")
+        team_name = clean_team_name(team_name)
         # Scoped to the INVOKING guild (M6). guild.id is the Discord snowflake --
         # deliberately not this method's own guild_id kwarg, which carries the
         # guilds table's row id. Unscoped, this refused a name already used in a
@@ -6420,6 +6623,7 @@ class PuzzleService:
             new_hunt.username = username
         if password:
             new_hunt.password = password
+        new_hunt.team_name = team_name
         if team_role is not None:
             new_hunt.role_id = team_role.id
         if google_sheet_id:
@@ -6487,6 +6691,13 @@ class PuzzleService:
                     await voice.delete_puzzle_voice_now(guild, puzzle)
                 except Exception:
                     logger.exception("delete_hunt: voice channel delete failed for %s", puzzle.id)
+
+        # A parent's hidden Minimeta group owns no Discord object (its category_id is
+        # NULL) and get_all never returns it, so drop it by parent here.
+        for parent_id in {p.parent_puzzle_id for p in puzzles if p.parent_puzzle_id}:
+            minimeta_group = TagGroupJsonDb.get_minimeta_group(parent_id)
+            if minimeta_group is not None:
+                TagGroupJsonDb.delete(minimeta_group.id)
 
         # Delete each group's category + DB row
         tag_groups = TagGroupJsonDb.get_all(hunt.id)
@@ -6867,7 +7078,7 @@ class PuzzleService:
     async def update_hunt_settings(self, hunt, *, url: Any = _UNSET, start_timestamp: Any = _UNSET,
                              end_timestamp: Any = _UNSET, username: Any = _UNSET,
                              password: Any = _UNSET, url_sep: Any = _UNSET,
-                             puzzle_prefix: Any = _UNSET):
+                             puzzle_prefix: Any = _UNSET, team_name: Any = _UNSET):
         """Apply whitelisted per-hunt settings and commit. Only provided keys change."""
         if url is not self._UNSET:
             hunt.url = urls.normalize_external_url(url)
@@ -6880,6 +7091,8 @@ class PuzzleService:
             hunt.username = username
         if password is not self._UNSET:
             hunt.password = password
+        if team_name is not self._UNSET:
+            hunt.team_name = clean_team_name(team_name)
         if url_sep is not self._UNSET:
             hunt.url_sep = url_sep
         if puzzle_prefix is not self._UNSET:

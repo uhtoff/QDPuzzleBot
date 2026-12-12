@@ -30,7 +30,7 @@ def _service(gsheet):
     svc = Puzzles(bot).service
     svc.refresh_target = AsyncMock()
     svc.refresh_targets = AsyncMock(return_value=[])
-    svc._refresh_minis_header_links = AsyncMock()
+    svc._refresh_links_to_moved = AsyncMock()
     return svc
 
 

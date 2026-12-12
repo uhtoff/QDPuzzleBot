@@ -31,9 +31,25 @@ def test_auto_place_single_target():
     assert p.answers_dirty
 
 
-def test_auto_place_two_targets_unplaced():
+def test_auto_place_single_answer_two_targets_places_on_both():
+    # user, 2026-12-12: one answer, tagged into two groups, lands on both, as
+    # tagging a solved puzzle into a second group already does (place_on_join).
     a = ans()
-    assert pl.auto_place(pz([a]), a, [7, 8]) is False
+    p = pz([a])
+    assert pl.auto_place(p, a, [7, 8]) is True
+    assert a.placements == [7, 8]
+    assert p.answers_dirty
+
+
+def test_auto_place_multi_answer_two_targets_unplaced():
+    a1, a2 = ans(), ans()
+    assert pl.auto_place(pz([a1, a2]), a2, [7, 8]) is False
+    assert a2.placements == []
+
+
+def test_auto_place_expecting_two_answers_two_targets_unplaced():
+    a = ans()
+    assert pl.auto_place(pz([a], expected_answers=2), a, [7, 8]) is False
     assert a.placements == []
 
 
@@ -141,7 +157,9 @@ def test_is_unassigned_puzzle():
     done = pz([])
     done.expected_answers = 0
     assert pl.is_unassigned_puzzle(done, []) is False
-    assert pl.is_unassigned_puzzle(pz([ans()], is_target=True), []) is False
+    # A target puzzle is unassigned by the same rule as any puzzle (ruling 1c, 2026-12-11).
+    assert pl.is_unassigned_puzzle(pz([ans()], is_target=True), []) is True
+    assert pl.is_unassigned_puzzle(pz([ans([1])], edges={1: {"feeds"}}, is_target=True), [1]) is False
     assert pl.is_unassigned_puzzle(pz([ans()], parent_puzzle_id=5), []) is False
 
 

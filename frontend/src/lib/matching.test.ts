@@ -8,7 +8,7 @@ import {
   type MatchRow, type MetaCount, type PendingOp,
 } from "./matching";
 
-import { EARTH, FIRE, HOLD, NAMES, SKY, SUN, WATER, ans, edgeShapesFixture, fixtureBoard, metaKindFixture } from "./matchingFixture";
+import { EARTH, FIRE, HOLD, NAMES, SKY, SUN, WATER, ans, edgeShapesFixture, fixtureBoard, fixturePuzzles, metaKindFixture, mk, rd } from "./matchingFixture";
 
 
 const setup = () => {
@@ -31,9 +31,9 @@ describe("panelPuzzles / listedMetas", () => {
     const { puzzles } = setup();
     expect(puzzles.map((p) => p.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 100]);
   });
-  it("excludes the metameta SUN", () => {
+  it("lists SUN, fed only by a target puzzle (ruling 1e, 2026-12-11)", () => {
     const { board, puzzles } = setup();
-    expect(listedMetas(board, puzzles).map((g) => g.name)).toEqual(["Fire", "Water", "Sky", "Earth"]);
+    expect(listedMetas(board, puzzles).map((g) => g.name)).toEqual(["Fire", "Water", "Sky", "Earth", "Sun"]);
   });
   it("follows the board's kind, not only the stored type", () => {
     const { board, puzzles } = setup();
@@ -64,7 +64,7 @@ describe("metaKind: self-feed and mixed feeders (S2/M6, mirrors tests/test_match
   it("a Capstone-typed self-feed alone falls back to the stored type", () => expect(kindOf(HOLD)).toBe("capstone"));
   it("listedMetas takes the self-feed and the mixed meta", () => {
     const { board, puzzles } = metaKindFixture();
-    expect(listedMetas(board, puzzles).map((g) => g.tag_group_id)).toEqual([FIRE, WATER, SKY]);
+    expect(listedMetas(board, puzzles).map((g) => g.tag_group_id)).toEqual([FIRE, WATER, SKY, SUN, EARTH]);
   });
 });
 
@@ -81,9 +81,26 @@ describe("groupCount", () => {
   it("EARTH: over by one; P10 complete", () => {
     expect(countOf(EARTH)).toMatchObject({ assigned: 3, pending: 0, expected: 2, confirmed: true, need: -1 });
   });
+  // A target puzzle's answer counts like any puzzle's (user, 2026-12-10/11); mirrors
+  // tests/test_matching.py.
+  it("SUN: M1, Fire's target, has EMBER placed there", () => {
+    expect(countOf(SUN)).toMatchObject({ assigned: 1, pending: 0, expected: 3, confirmed: true, need: 2 });
+  });
+  it("an unsolved target puzzle tagged feeds is pending", () => {
+    const puzzles = [...fixturePuzzles(), mk(102, "M2", { is_meta: true, rounds: [rd(WATER, ["target"], true), rd(SUN, ["feeds"])] })];
+    expect(countOf(SUN, fixtureBoard(puzzles))).toMatchObject({ assigned: 1, pending: 1, need: 1 });
+  });
+  it("a target puzzle feeding its own group counts there", () => {
+    const puzzles = fixturePuzzles().map((p) => (p.id !== 100 ? p : {
+      ...p, answers: [...p.answers, ans(13, "ASH", [FIRE])],
+      rounds: [rd(FIRE, ["target", "feeds"], true), rd(SUN, ["feeds"])],
+    }));
+    expect(countOf(FIRE, fixtureBoard(puzzles))).toMatchObject({ assigned: 4, pending: 1, need: 0 });
+  });
   it("hunt totals", () => {
     const { board, puzzles } = setup();
-    expect(huntTotals(board, puzzles)).toEqual({ stillNeeded: 6, unassigned: 4 });
+    // Fire 1 + Water 5 + Sun 2 (Sun is listed since ruling 1e).
+    expect(huntTotals(board, puzzles)).toEqual({ stillNeeded: 8, unassigned: 4 });
   });
 });
 
@@ -190,29 +207,51 @@ describe("buildRows", () => {
     expect(rowOf(puzzles, "p:2")).toMatchObject({ state: "assigned", metaIds: [FIRE], solved: false });
     expect(rowOf(puzzles, "p:9").state).toBe("excluded");
   });
-  it("Metas filter: a meta's answers only, placed or not (user, 2026-12-09)", () => {
+  // The Show control (ruling 1f, 2026-12-11) replaces the Metas filter (user, 2026-12-09):
+  // the same rows, but as a scope that combines with any filter.
+  it("scope targets: a target puzzle's rows only, placed or not; scope others: the rest", () => {
     const { puzzles } = setup();
     const p = structuredClone(puzzles);
-    // M1 (the meta of Fire) gets a second answer, unplaced; P101 is a meta with no answer yet.
+    // M1 (the meta of Fire) gets a second answer, unplaced.
     p.find((x) => x.id === 100)!.answers.push(ans(13, "ASH"));
-    const metas = buildRows(p, opts({ kind: "metas" }));
-    expect(keys(metas.answers).sort()).toEqual(["a:100:12", "a:100:13"]);
-    expect(metas.unsolved).toEqual([]);
-    expect(rowOf(p, "a:100:13")).toMatchObject({ state: "unassigned", isMeta: true });
-    expect(rowOf(p, "a:1:1").isMeta).toBe(false);
+    const targets = buildRows(p, { ...opts({ kind: "all" }), scope: "targets" });
+    expect(keys(targets.answers).sort()).toEqual(["a:100:12", "a:100:13"]);
+    expect(targets.unsolved).toEqual([]);
+    expect(rowOf(p, "a:100:13")).toMatchObject({ state: "unassigned", isMeta: true, targetOf: "Fire" });
+    expect(rowOf(p, "a:1:1")).toMatchObject({ isMeta: false, targetOf: null });
+    // It combines with a filter: only the unplaced one is Unassigned.
+    expect(keys(buildRows(p, { ...opts({ kind: "unassigned" }), scope: "targets" }).answers)).toEqual(["a:100:13"]);
+    const others = buildRows(p, { ...opts({ kind: "all" }), scope: "others" });
+    expect(keys([...others.answers, ...others.unsolved]).some((k) => k.startsWith("a:100:"))).toBe(false);
+    expect(keys(others.answers)).toContain("a:1:1");
+    // No scope and scope "all" are the same list.
+    expect(keys(buildRows(p, { ...opts({ kind: "all" }), scope: "all" }).answers)).toEqual(keys(buildRows(p, opts({ kind: "all" })).answers));
   });
-  it("a meta's unplaced answer stays out of Unassigned and its count; a feeds-nothing one is under Feeds nothing", () => {
-    // Any puzzle may feed nothing, a meta included (user, 2026-12-10).
+  it("a meta's unplaced answer is Unassigned and counted; a feeds-nothing one is under Feeds nothing", () => {
+    // Fully the same as any puzzle (ruling 1c, 2026-12-11; was: never Unassigned).
     const { board, puzzles } = setup();
     const p = structuredClone(puzzles);
     const m1 = p.find((x) => x.id === 100)!;
     m1.answers.push(ans(13, "ASH"), ans(14, "SOOT", [], true));
-    expect(keys(buildRows(p, opts({ kind: "unassigned" })).answers)).not.toContain("a:100:13");
+    expect(keys(buildRows(p, opts({ kind: "unassigned" })).answers)).toContain("a:100:13");
+    expect(keys(buildRows(p, opts({ kind: "unassigned" })).answers)).not.toContain("a:100:14");
     expect(keys(buildRows(p, opts({ kind: "feedsNothing" })).answers)).toContain("a:100:14");
     expect(keys(buildRows(p, opts({ kind: "feedsNothing" })).answers)).not.toContain("a:100:13");
-    expect(huntTotals(board, p).unassigned).toBe(huntTotals(board, puzzles).unassigned);
-    // ...but All lists both.
+    expect(huntTotals(board, p).unassigned).toBe(huntTotals(board, puzzles).unassigned + 1);
+    // All lists both.
     expect(keys(buildRows(p, opts({ kind: "all" })).answers)).toEqual(expect.arrayContaining(["a:100:13", "a:100:14"]));
+  });
+  it("an unsolved meta is a placeholder row: unassigned with no feeds tag, assigned with one", () => {
+    const puzzles = [
+      ...fixturePuzzles(),
+      mk(102, "M2", { is_meta: true, rounds: [rd(WATER, ["target"], true), rd(SUN, ["feeds"])] }),
+      mk(103, "M3", { is_meta: true, rounds: [rd(SKY, ["target"], true)] }),
+    ];
+    const board = fixtureBoard(puzzles);
+    expect(rowOf(puzzles, "p:102")).toMatchObject({ state: "assigned", metaIds: [SUN], isMeta: true });
+    expect(rowOf(puzzles, "p:103")).toMatchObject({ state: "unassigned", metaIds: [], isMeta: true });
+    expect(keys(buildRows(puzzles, opts({ kind: "unassigned" })).unsolved)).toContain("p:103");
+    expect(huntTotals(board, puzzles).unassigned).toBe(huntTotals(fixtureBoard(), fixturePuzzles()).unassigned + 1);
   });
   it("a meta answer placed on a metameta shows under that meta's filter", () => {
     const { puzzles } = setup();

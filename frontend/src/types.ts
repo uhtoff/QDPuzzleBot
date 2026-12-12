@@ -7,6 +7,8 @@ export interface Guild {
   /** The server's "voice channel for every puzzle" setting: the default the
    *  New hunt form starts from, as !hunt and setup do. */
   voice_per_puzzle_default: boolean;
+  /** The New hunt form's suggested team name: this server's last one, or null. */
+  team_name_suggestion: string | null;
   /** False while the guild still matches the ADMIN tier by role name — the one
    *  state worth a banner. The organiser tier's state deliberately isn't here:
    *  leaving it unpinned is legitimate, and nagging about it would train people
@@ -82,6 +84,8 @@ export interface HuntSummary {
   archived: boolean;
   guild_snowflake: number | null;
   guild_name: string | null;
+  /** The confirmed team name; null = not set (nothing shown). */
+  team_name: string | null;
   start_time: string | null;
   solve_time: string | null;
 }
@@ -146,19 +150,6 @@ export interface PuzzleAnswer {
   placements: number[];
 }
 
-export interface MiniPuzzle {
-  id: number;
-  name: string;
-  solved: boolean;
-  solution: string | null;
-  answers: PuzzleAnswer[];
-  expected_answers: number;
-  expected_answers_confirmed: boolean;
-  channel_id: string | null;
-  /** Media ids of the mini's own images (it has no board row to carry them). */
-  image_media_ids: number[];
-}
-
 export interface Puzzle {
   id: number;
   name: string;
@@ -197,6 +188,13 @@ export interface Puzzle {
   voice_count: number;
 }
 
+/** A child puzzle (a "mini"): the full puzzle shape, nested under its parent's
+ *  `mini_puzzles` instead of listed on the board. */
+export interface MiniPuzzle extends Puzzle {
+  /** Media ids of the mini's own images (it has no board row to carry them). */
+  image_media_ids: number[];
+}
+
 export interface BoardGroup {
   tag_group_id: number;
   name: string;
@@ -229,6 +227,8 @@ export interface HuntDetail {
   hunt: {
     uid: string;
     name: string;
+    /** The confirmed team name; null = not set (nothing shown). */
+    team_name: string | null;
     url: string;
     archived: boolean;
     is_gated: boolean;

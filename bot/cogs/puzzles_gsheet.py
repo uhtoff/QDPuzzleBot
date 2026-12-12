@@ -693,18 +693,47 @@ class GoogleSheets(commands.Cog):
         )
         copied = await execute_with_retry(copy_req, on_retry=self._notify_retry)
         new_sheet_id = copied['sheetId']
-        unique_title = await self.get_unique_tab_name(tab_name, spreadsheet_to)
+        # One read of the destination serves both the free tab name and the
+        # copied tab's Tables.
+        dest_sheets = (await self.sheet_list(spreadsheet_to))["sheets"]
+        unique_title = self._unique_name(
+            tab_name, [s["properties"]["title"] for s in dest_sheets])
         bu_req = get_sheet().batchUpdate(
             spreadsheetId=spreadsheet_to,
             body={
                 "requests": [
                     self.set_sheet_name(unique_title, new_sheet_id),
+                    *self._moved_table_renames(dest_sheets, page, new_sheet_id),
                 ]
             },
         )
         await execute_with_retry(bu_req, on_retry=self._notify_retry)
         await self.delete_sheet(page, spreadsheet_from)
         return new_sheet_id
+
+    @staticmethod
+    def _moved_table_renames(dest_sheets, old_page, new_page) -> list:
+        """The updateTable that renames a moved tab's contribution Table for its
+        new page id; [] when the tab has none.
+
+        copyTo keeps a native Table and its NAME -- "Contributions <old page id>",
+        or that plus "_2" when the destination already holds the name (probed
+        live 2026-12-11). The bot finds its Table by contribution_table_name of
+        the tab's CURRENT page id, so without this the next roll-up render misses
+        it, tries to add a second Table over it and fails with a 400. Only the
+        bot's own Table is touched: a solver's Table keeps its name."""
+        old_name = contribution_table_name(old_page)
+        for s in dest_sheets:
+            if str(s["properties"]["sheetId"]) != str(new_page):
+                continue
+            for t in s.get("tables") or []:
+                name = t.get("name") or ""
+                if name == old_name or name.startswith(old_name + "_"):
+                    return [{"updateTable": {
+                        "table": {"tableId": t["tableId"],
+                                  "name": contribution_table_name(new_page)},
+                        "fields": "name"}}]
+        return []
 
     @staticmethod
     def _files_placement(puzzle_data, hunt) -> tuple[bool, bool]:
@@ -760,8 +789,8 @@ class GoogleSheets(commands.Cog):
         for sheet in puzzle_data.additional_sheets:
             if len(sheet.google_page_id) > 0:
                 # Each extra returns on ITS OWN flag, not the puzzle's. Keying
-                # this on puzzle_data.on_solved_sheet left a target's archived
-                # extras behind, then addressed their archive-side page ids to
+                # this on puzzle_data.on_solved_sheet left extras behind when the
+                # two disagreed, then addressed their archive-side page ids to
                 # the main spreadsheet -- a non-retryable 400 (H3).
                 if self.get_solved_sheet_id() and sheet.on_solved_sheet:
                     current_name = await self.get_page_name_by_id(sheet.google_page_id, self.get_solved_sheet_id())
@@ -881,15 +910,13 @@ class GoogleSheets(commands.Cog):
             if self.get_solved_sheet_id() and len(sheet.google_page_id) > 0:
                 current_name = await self.get_page_name_by_id(sheet.google_page_id, live)
                 sheet.google_page_id = await self.move_puzzle_sheet(True, sheet.google_page_id, current_name)
-                # Record it PER SHEET. A target's own tab stays live, so
+                # Record it PER SHEET: each extra moves by its own call, so
                 # puzzle_data.on_solved_sheet cannot speak for its extras.
                 sheet.on_solved_sheet = True
-        if puzzle_data.is_target is False and self.get_solved_sheet_id():
+        # Every puzzle's own tab moves, a target puzzle's included (1g).
+        if self.get_solved_sheet_id():
             puzzle_data.google_page_id = await self.move_puzzle_sheet(True, puzzle_data.google_page_id, puzzle_data.name)
             puzzle_data.on_solved_sheet = True
-            return
-        else:
-            return
 
     async def create_hunt_spreadsheet(self, hunt_name):
         permission = {
@@ -1269,15 +1296,60 @@ class GoogleSheets(commands.Cog):
             return last_open + 1
         return len(sheets)
 
+    _EXTRA_TAB_UNNAMED = "Extra Sheet for "
+
+    @classmethod
+    def _extra_tab_title(cls, name, puzzle_name) -> str:
+        """The tab title a bot-made extra sheet gets: it carries its puzzle's name."""
+        return f"{name} ({puzzle_name})" if name else f"{cls._EXTRA_TAB_UNNAMED}{puzzle_name}"
+
+    @classmethod
+    def retitled_extra_tab(cls, title, old_name, new_name):
+        """*title* re-made for a puzzle renamed *old_name* -> *new_name*, or None
+        when it does not follow _extra_tab_title for *old_name* (a solver retitled
+        it, or it took a uniqueness suffix): such a tab is left alone."""
+        suffix = f" ({old_name})"
+        if title.endswith(suffix) and len(title) > len(suffix):
+            return cls._extra_tab_title(title[:-len(suffix)], new_name)
+        if title == cls._EXTRA_TAB_UNNAMED + old_name:
+            return cls._extra_tab_title(None, new_name)
+        return None
+
+    async def rename_extra_tabs(self, puzzle_data: PuzzleData, old_name: str) -> list:
+        """A renamed puzzle's bot-made extra tabs take its new name. Returns
+        [(sheet, new title)] for the tabs renamed; solver tabs and tabs whose
+        title no longer follows the pattern are skipped. One read and one batch
+        per spreadsheet holding an extra."""
+        by_book: dict = {}
+        for sheet in puzzle_data.additional_sheets or []:
+            if not sheet.solver_tab:
+                by_book.setdefault(self.spreadsheet_of(sheet), []).append(sheet)
+        changed = []
+        for spreadsheet_id, sheets in by_book.items():
+            title_of = {str(s["properties"]["sheetId"]): s["properties"]["title"]
+                        for s in (await self.sheet_list(spreadsheet_id))["sheets"]}
+            taken = list(title_of.values())
+            requests = []
+            for sheet in sheets:
+                current = title_of.get(str(sheet.google_page_id))
+                wanted = current and self.retitled_extra_tab(current, old_name, puzzle_data.name)
+                if not wanted:
+                    continue
+                wanted = self._unique_name(wanted, taken)
+                taken.append(wanted)
+                requests.append(self._sheet_props_request(
+                    int(sheet.google_page_id), "title", wanted))
+                changed.append((sheet, wanted))
+            if requests:
+                await self.batch_update({"requests": requests}, spreadsheet_id=spreadsheet_id)
+        return changed
+
     async def create_additional_spreadsheet(self, puzzle_data: PuzzleData, name = None, puzzle = False,
                                             sheet=None):
         # The extra is made beside its puzzle's tab, in the puzzle's spreadsheet.
         spreadsheet_id = self.spreadsheet_of(puzzle_data)
         index = await self.get_puzzle_sheet_index(puzzle_data, spreadsheet_id)
-        if name:
-            sheet_name = f"{name} ({puzzle_data.name})"
-        else:
-            sheet_name = f"Extra Sheet for {puzzle_data.name}"
+        sheet_name = self._extra_tab_title(name, puzzle_data.name)
         # A blank tab with its header written in code, in one batch, like every
         # other tab: nothing is copied from a template tab. Compact: title +
         # status. Full: the labelled header (no Feeds label), titled the extra.
@@ -1584,7 +1656,10 @@ class GoogleSheets(commands.Cog):
     # Meta Matching tab layout (0-based rows, column A = hidden key). Metas above Feeders.
     MATCHING_METAS_HEADER = ["key", "Meta", "Answer", "Assigned", "Unsolved", "Expected",
                              "Need", "Notes"]
-    MATCHING_FEEDERS_HEADER = ["key", "Puzzle", "Answer", "Length", "Assigned to", "Notes"]
+    # "Target of" is on tabs made from 2026-12 on; an older tab keeps five bot
+    # columns and Notes at F (matching.feeders_has_target_of tells them apart).
+    MATCHING_FEEDERS_HEADER = ["key", "Puzzle", "Answer", "Length", "Assigned to", "Target of",
+                               "Notes"]
     MATCHING_METAS_ROW = 3
     MATCHING_FEEDERS_ROW = 6
     MATCHING_FILTER_TIP = ('To hide assigned rows: filter "Assigned to" by condition '
@@ -1765,7 +1840,8 @@ class GoogleSheets(commands.Cog):
                               grey_below=False, table_name=None, sheet_snapshot=None,
                               spreadsheet_id: str | None = None,
                               whole_rows: bool = False,
-                              skip_unchanged: bool = False) -> bool:
+                              skip_unchanged: bool = False,
+                              rows_for_header=None) -> bool:
         """Incrementally reconcile the native Table on `page_id` against the FULL
         `desired_rows` (the single source of truth — callers pass the whole desired
         set, not a pre-diff).
@@ -1783,6 +1859,12 @@ class GoogleSheets(commands.Cog):
         Matching tables at rows 3 and 6. Keys are matched as strings (sheet cells
         read back as text) so int ids (Evidence) and string keys ("feeds:2") both
         work.
+
+        `rows_for_header`, when given, is called with the Table's header row (the
+        cell texts, read here anyway) and may return (rows, data_col_count) to use
+        in place of `desired_rows` / `data_col_count`, or None to keep them: how a
+        Table whose layout differs between tabs (the Meta Matching answers table's
+        "Target of" column) is written to the layout it actually has.
 
         `numeric_cols` lists 0-based column indices (relative to the table's first
         column) written as numbers — blank cell when the value isn't numeric. The
@@ -1884,6 +1966,11 @@ class GoogleSheets(commands.Cog):
             read_range = f"'{safe_name}'!{key_letter}:{end_letter}"
         resp = await self._values_get(spreadsheet_id, read_range)
         vals = resp.get("values", []) or []
+        if rows_for_header is not None:
+            header = [str(c) for c in (vals[header_row] if header_row < len(vals) else [])]
+            chosen = rows_for_header(header)
+            if chosen is not None:
+                desired_rows, data_col_count = chosen
         # The rows the plan may touch: the Table's own extent, stretched over any
         # keyed row below it (never into unkeyed cells under the Table).
         keyed = [i for i in range(header_row + 1, len(vals)) if vals[i] and str(vals[i][0])]

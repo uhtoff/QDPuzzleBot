@@ -282,7 +282,8 @@ async def test_create_mini_copies_the_hunt_style():
         channel = MagicMock()
         channel.create_thread = AsyncMock(return_value=thread)
         svc.bot.get_cog.return_value = gsheet
-        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+             patch("bot.core.puzzle_service.TagGroupJsonDb"):
             pdb.get_all_from_hunt.return_value = []
             pdb.commit.side_effect = lambda p: setattr(p, "id", 2)
             svc.refresh_minimeta = AsyncMock()

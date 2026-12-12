@@ -71,12 +71,14 @@ async def test_first_solve_announces_solved_to_the_fed_target():
 
 
 @pytest.mark.asyncio
-async def test_first_solve_with_two_fed_targets_lands_unplaced_and_announces_nowhere():
+async def test_first_solve_with_two_fed_targets_lands_on_both_and_announces_to_both():
+    # Was "lands unplaced and announces nowhere"; user, 2026-12-12: a single
+    # answer goes to every group its puzzle feeds, so both metas hear of it.
     svc, announce = _service()
     p = make_puzzle(id=1, tags=[1, 2])
     with _db([META_A, META_B], p):
         assert await svc.solve(None, make_hunt(), p, "apple") is True
-    announce.assert_not_awaited()
+    announce.assert_awaited_once_with(None, p, [META_A, META_B], "solved", "", "APPLE")
 
 
 @pytest.mark.asyncio

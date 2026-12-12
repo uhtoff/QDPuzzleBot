@@ -37,6 +37,7 @@ def _hunt(**kw):
     h.end_timestamp = 1765123200
     h.username = "quarantined-decrypters-team-login"
     h.password = "correct-horse-battery-staple-extra-long"
+    h.team_name = "Q" * 150   # the longest a team name can be
     h.voice_channel_id = 1234567890123456789
     return h
 
@@ -179,6 +180,11 @@ async def every_message():
     out.append(("hunt", await _sent("send_initial_hunt_channel_messages", hunt=_hunt(), guild_data=gd)))
     out.append(("bare hunt", await _sent("send_initial_hunt_channel_messages",
                                          hunt=_bare_hunt(), guild_data=bare_gd)))
+    out.append(("hunt with sheets", await _sent(
+        "send_initial_hunt_channel_messages",
+        cog=_cog_with_hunt_sheets([_hunt_sheet(i, f"{LONG} {i}", 100 + i, thread_id=10**18 + i)
+                                   for i in range(12)]),
+        hunt=_hunt(), guild_data=gd)))
     for gtype, target in (("Group", 0), ("Metapuzzle", 70)):
         out.append((f"group {gtype}", [await group_embed(gtype, target)]))
     for which in ("meta", "capstone", "puzzle"):
@@ -340,6 +346,19 @@ async def test_hunt_login_shows_only_the_parts_that_are_set():
     assert _field(await hunt_embed(h), "Hunt").splitlines()[-1] == "Login: team"
     h.username, h.password = "", "pw"
     assert _field(await hunt_embed(h), "Hunt").splitlines()[-1] == "Password: pw"
+
+
+async def test_hunt_team_line_shown_before_login():
+    h = _hunt()
+    h.team_name = "QD"
+    h.username, h.password = "team", "pw"
+    assert "Team: QD\nLogin: team / pw" in _field(await hunt_embed(h), "Hunt")
+
+
+async def test_hunt_team_line_omitted_when_unset():
+    h = _hunt()
+    h.team_name = None
+    assert "Team:" not in _field(await hunt_embed(h), "Hunt")
 
 
 async def test_hunt_shows_the_voice_channel():
@@ -637,3 +656,49 @@ async def test_list_sheets_counts_what_cannot_fit_one_message():
     assert all(ln.endswith(")") for ln in listed)
     assert 10 < len(listed) < 80
     assert embed.fields[-1].value == f"…and {80 - len(listed)} more."
+
+
+def _hunt_sheet(id, name, page_id, thread_id=None):
+    from bot.store.puzzle_data import AdditionalSheetData
+    return AdditionalSheetData(id=id, hunt_id=10, puzzle_name=name,
+                               google_page_id=page_id, thread_id=thread_id)
+
+
+def _cog_with_hunt_sheets(sheets):
+    cog = _cog()
+    cog.service.get_hunt_sheets.return_value = sheets
+    return cog
+
+
+async def test_hunt_pin_lists_working_sheets_with_threads():
+    """Two sheets, ids out of order, so the numbering must come from the list
+    order (as !list_sheets numbers them), not from the ids."""
+    cog = _cog_with_hunt_sheets([_hunt_sheet(7, "alt text", 111, thread_id=9001),
+                                 _hunt_sheet(2, "loose grid", 222)])
+    embeds = await _sent("send_initial_hunt_channel_messages", cog=cog,
+                         hunt=_hunt(), guild_data=_guild_data())
+    assert len(embeds) == 2
+    assert embeds[1].fields[0].name == "Working sheets"
+    lines = embeds[1].fields[0].value.splitlines()
+    assert lines[0].startswith("1: [alt text](") and "<#9001>" in lines[0]
+    assert lines[1].startswith("2: [loose grid](") and "<#" not in lines[1]
+    assert embeds[1].colour == embeds[0].colour
+
+
+async def test_hunt_pin_without_sheets_is_one_embed():
+    embeds = await _sent("send_initial_hunt_channel_messages",
+                         cog=_cog_with_hunt_sheets([]), hunt=_hunt(), guild_data=_guild_data())
+    assert len(embeds) == 1
+    assert "Working sheets" not in [f.name for f in embeds[0].fields]
+
+
+async def test_a_mini_is_not_offered_tagging_or_make_target():
+    # A mini refuses !feeds / !informs / !remove_from and !make_target, so its
+    # info must not advertise them (seen on the test site, 2026-12-12).
+    mini = await puzzle_embed(_puzzle(id=90, parent_puzzle_id=88))
+    assert not any(f.name.startswith("Tagging") for f in mini.fields)
+    assert "!make_target" not in _field(mini, "Organisers")
+    assert "`!rename_puzzle name` rename this puzzle" in _field(mini, "Organisers")
+    ordinary = await puzzle_embed()
+    assert any(f.name.startswith("Tagging") for f in ordinary.fields)
+    assert "`!make_target`" in _field(ordinary, "Organisers")

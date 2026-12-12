@@ -35,6 +35,7 @@ from .auth import (
 )
 from bot.core import multi_team, role_gate, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
+from bot.core.team_name import TeamNameTooLong, clean_team_name
 from bot.core.sheet_location import (additional_sheet_location, hunt_sheet_location,
                                      spreadsheet_link)
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
@@ -371,8 +372,12 @@ async def add_note(puzzle_id):
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
         if puzzle is None:
             return jsonify({"error": "puzzle_not_found"}), 404
-        attribution = f"{_display_name(current_user())} (web)"
-        await cog.service.add_note(hunt_obj, puzzle, text, attribution)
+        who = _display_name(current_user())
+        await cog.service.add_note(hunt_obj, puzzle, text, f"{who} (web)")
+        # In the background: the Discord round trip must not delay this reply.
+        task = asyncio.create_task(cog.service.announce_note(puzzle, text, who))
+        _NOTE_TASKS.add(task)
+        task.add_done_callback(_NOTE_TASKS.discard)
         await _audit("note", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         # board push is emitted by the service (notifier.board_changed)
         return jsonify({"notes": puzzle.notes})
@@ -464,7 +469,8 @@ async def add_sheet(puzzle_id):
             return jsonify({"error": "puzzle_not_found"}), 404
 
         try:
-            sheet = await cog.service.add_sheet(hunt_obj, puzzle, name)
+            sheet = await cog.service.add_sheet(
+                hunt_obj, puzzle, name, added_by=_display_name(current_user() or {}))
             await _audit("add_sheet", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             await cog.web_refresh_info(guild, hunt_obj, puzzle)
         except RuntimeError as exc:
@@ -528,7 +534,8 @@ async def add_hunt_sheet(uid):
     # which holds this same lock.
     async with hunt_sheet_lock(ctx["hunt"]["id"]):
         try:
-            sheet = await cog.service.add_hunt_sheet(hunt_obj, name)
+            sheet = await cog.service.add_hunt_sheet(
+                hunt_obj, name, added_by=_display_name(current_user() or {}))
             await _audit("add_hunt_sheet", hunt_uid=ctx["hunt"]["uid"])
         except RuntimeError as exc:
             return jsonify({"error": _error_slug(exc)}), 400
@@ -938,6 +945,8 @@ async def set_puzzle_feeds_nothing(puzzle_id):
 # --- Link a puzzle (any member of the hunt's guild) ------------------------
 
 _SHARE_TASKS: set = set()   # strong refs so a background share isn't garbage-collected
+# Note announcements still posting to Discord (held so they are not collected mid-flight).
+_NOTE_TASKS: set = set()
 
 
 async def _share_link_in_background(cog, puzzle, user):
@@ -1321,7 +1330,23 @@ async def require_admin(guild_snowflake):
 _CREATE_HUNT_REQUIRED = {"guild_id", "name", "url", "start_timestamp"}
 _CREATE_HUNT_OPTIONAL = {"end_timestamp", "username", "password", "role_name", "create_solved_sheet",
                          "confirm_existing_role", "sheet_mode", "voice_per_puzzle",
-                         "header_style"}
+                         "header_style", "team_name"}
+
+
+def _bad_team_name(value) -> bool:
+    """True unless *value* is null or a string clean_team_name accepts."""
+    if value is None:
+        return False
+    if not isinstance(value, str):
+        return True
+    try:
+        clean_team_name(value)
+    except TeamNameTooLong:
+        return True
+    return False
+
+
+_BAD_TEAM_NAME = {"error": "bad_value", "field": "team_name"}
 
 
 def _valid_timestamp(ts) -> bool:
@@ -1365,6 +1390,8 @@ async def create_hunt():
         return jsonify({"error": "bad_value", "field": "voice_per_puzzle"}), 400
     if "header_style" in body and body["header_style"] not in HEADER_STYLES:
         return jsonify({"error": "bad_header_style"}), 400
+    if _bad_team_name(body.get("team_name")):
+        return jsonify(_BAD_TEAM_NAME), 400
     start_timestamp = body["start_timestamp"]
     if not _valid_timestamp(start_timestamp):
         return jsonify({"error": "bad_start_timestamp"}), 400
@@ -1450,7 +1477,7 @@ async def create_hunt():
 # --- Hunt settings (admin only) --------------------------------------------
 
 _SETTINGS_KEYS = {"url", "start_timestamp", "end_timestamp", "username", "password", "url_sep", "puzzle_prefix",
-                  "voice_per_puzzle", "header_style"}
+                  "voice_per_puzzle", "header_style", "team_name"}
 
 
 @actions_bp.route("/hunts/<uid>/settings", methods=["PATCH"])
@@ -1471,6 +1498,8 @@ async def patch_hunt_settings(uid):
     if extra:
         return jsonify({"error": "bad_keys", "unknown": sorted(extra)}), 400
     request_keys = set(body.keys())
+    if _bad_team_name(body.get("team_name")):
+        return jsonify(_BAD_TEAM_NAME), 400
 
     from bot.store import HuntJsonDb
 
@@ -2906,7 +2935,7 @@ async def get_guild_setup(guild_id):
 
 _SETUP_REQUIRED = {"hub_id", "roster_role_id", "hunt_name", "hunt_url"}
 _SETUP_OPTIONAL = {"start_timestamp", "username", "password", "create_solved_sheet",
-                   "send_invites", "sheet_mode", "multi_team"}
+                   "send_invites", "sheet_mode", "multi_team", "team_name"}
 
 
 def _snowflake_field(value):
@@ -2959,6 +2988,8 @@ async def post_guild_setup(guild_id):
         return jsonify({"error": "bad_sheet_mode"}), 400
     if sheet_mode == "files" and body.get("create_solved_sheet", False):
         return jsonify({"error": "files_mode_no_solved_sheet"}), 409
+    if _bad_team_name(body.get("team_name")):
+        return jsonify(_BAD_TEAM_NAME), 400
 
     resolved, err = await _team_setup_ctx(guild_id)
     if err:
@@ -2982,6 +3013,7 @@ async def post_guild_setup(guild_id):
         password=body.get("password", ""),
         create_solved_sheet=body.get("create_solved_sheet", False),
         sheet_mode=sheet_mode, multi_team=body.get("multi_team", False),
+        team_name=body.get("team_name"),
         invites_by_dashboard=bool(body.get("send_invites")), via_dashboard=True,
         requester=requester)
 
@@ -3015,7 +3047,7 @@ def _team_hunt_out(hub, hunt, snowflake, bot, *, count=False):
     out = {
         "uid": hunt.uid,
         "name": hunt.name,
-        "team": roster.name if roster else None,
+        "team": hunt.team_name or (roster.name if roster else None),
         "archived": bool(hunt.archived),
         "team_server": team_guild.name if team_guild is not None else None,
         "on_server_count": here,

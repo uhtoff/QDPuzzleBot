@@ -28,8 +28,8 @@ class AdditionalSheetData:
     solution: str = ""
     solved: bool = False
     # Where this sheet's tab actually lives (migration 045). Mirrors
-    # puzzles.on_solved_sheet. A TARGET is never archived itself, but its extras
-    # are, so the puzzle's flag cannot answer this question for them (H3).
+    # puzzles.on_solved_sheet. Each tab moves by its own call, so the puzzle's
+    # flag cannot answer this question for its extras (H3).
     on_solved_sheet: bool = False
     # Own spreadsheet (files mode, migration 051); "" = a tab on the hunt's.
     google_sheet_id: str = ""
@@ -39,6 +39,9 @@ class AdditionalSheetData:
     # A tab a solver made in the puzzle's own file, registered by the tab poller
     # (migration 074): the bot never writes its cells, only its colour and place.
     solver_tab: bool = False
+    # A hunt-level sheet's discussion thread off the hunt's general channel
+    # (migration 076); None for puzzle extras and hunt sheets made before it.
+    thread_id: Optional[int] = None
 
 @dataclass_json
 @dataclass

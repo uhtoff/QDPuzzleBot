@@ -1,7 +1,9 @@
 from bot.core import matching as m
 from bot.core.sheet_location import Link
+from bot.store.answer_data import AnswerData
 from bot.core.table_reconcile import plan_rows
-from tests.test_matching import EARTH, FIRE, M1_ID, SKY, WATER, _fixture, _pid
+from tests.conftest import make_puzzle
+from tests.test_matching import EARTH, FIRE, M1_ID, SKY, SUN, WATER, _fixture, _pid
 
 
 def _fx():
@@ -43,6 +45,8 @@ def test_feeders_rows_assigned_to():
         _key(puzzles, "P12", "OLIVE"): "Earth",
         _key(puzzles, "P13", "MELON"): "Earth",
         _key(puzzles, "P14", "PEACH"): "",
+        # A target puzzle's answer is a row like any other (ruling 1b, 2026-12-11).
+        _key(puzzles, "M1", "EMBER"): "Sun",
     }
     by_key = {r[0]: r for r in rows}
     assert by_key["p:10"][2] == "✅"
@@ -66,6 +70,23 @@ def test_feeders_rows_answers_in_position_order_and_length():
     assert rows[0][1] == Link("P4", None)
 
 
+def test_feeders_rows_list_a_target_puzzle_like_any_puzzle():
+    """Ruling 1c (user, 2026-12-11), fully the same: an unsolved target puzzle is a
+    placeholder row (tagged feeds: the group it feeds; untagged: blank, so it reads
+    as unassigned), and its unplaced answer has a blank Assigned to. A child puzzle
+    (P15) is still no row."""
+    groups, puzzles = _fx()
+    tagged = make_puzzle(id=102, name="M2", is_target=True)
+    tagged.add_edge(SUN, "feeds")
+    loose = make_puzzle(id=103, name="M3", is_target=True)
+    _pid(puzzles, "M1").answers.append(AnswerData(id=77, answer="ASH", placements=[]))
+    rows = {r[0]: r for r in m.feeders_rows(groups, puzzles + [tagged, loose], _link)}
+    assert rows["p:102"][4] == "Sun"
+    assert rows["p:103"][4] == ""
+    assert rows[f"a:{M1_ID}:77"][2:5] == ["ASH", 3, ""]
+    assert not any(k.split(":")[1] == "15" for k in rows)
+
+
 def test_blank_assigned_to_count_equals_unassigned():
     groups, puzzles = _fx()
     rows = m.feeders_rows(groups, puzzles, _link)
@@ -78,9 +99,11 @@ def test_metas_rows():
     _pid(puzzles, "M1").solved = True
     _pid(puzzles, "M1").solution = "ember"
     rows = m.metas_rows(groups, puzzles, _link)
-    assert [r[0] for r in rows] == [f"m:{g}" for g in (FIRE, WATER, SKY, EARTH)]
+    # Sun, fed only by the target puzzle M1, is a row too (ruling 1e, 2026-12-11),
+    # with M1's EMBER counted on it (ruling 1a).
+    assert [r[0] for r in rows] == [f"m:{g}" for g in (FIRE, WATER, SKY, EARTH, SUN)]
     assert [r[3:] for r in rows] == [
-        [3, 1, "5", 1], [1, "", "6?", 5], [0, 1, "", ""], [3, "", "2", -1]]
+        [3, 1, "5", 1], [1, "", "6?", 5], [0, 1, "", ""], [3, "", "2", -1], [1, "", "3", 2]]
     assert rows[0][1] == Link("Fire", f"http://x/{M1_ID}")
     assert rows[0][2] == "EMBER"
     assert rows[1][1] == Link("Water", None)  # target not among puzzles
@@ -117,3 +140,29 @@ def test_rekey_via_plan_rows():
     assert plan.updates == [(5, ["a:7:31"])]
     assert plan.deletes == [6]
     assert plan.appends == []
+
+
+# --- the "Target of" column (ruling 1c, 2026-12-11): new tabs only -----------------
+
+WIDE = ["key", "Puzzle", "Answer", "Length", "Assigned to", "Target of", "Notes"]
+NARROW = ["key", "Puzzle", "Answer", "Length", "Assigned to", "Notes"]
+
+
+def test_feeders_has_target_of_reads_the_tables_own_header():
+    assert m.feeders_has_target_of(WIDE) is True
+    assert m.feeders_has_target_of(NARROW) is False       # a tab made before the column
+    assert m.feeders_has_target_of(NARROW + ["Target of"]) is False  # a solver's own column
+    assert m.feeders_has_target_of([]) is False
+
+
+def test_feeders_rows_target_of_names_the_group_a_puzzle_is_the_target_of():
+    groups, puzzles = _fx()
+    narrow = {r[0]: r for r in m.feeders_rows(groups, puzzles, _link)}
+    wide = {r[0]: r for r in m.feeders_rows(groups, puzzles, _link, target_of=True)}
+    assert all(len(r) == 5 for r in narrow.values())
+    assert all(len(r) == 6 for r in wide.values())
+    assert wide[_key(puzzles, "M1", "EMBER")][5] == "Fire"   # M1 is Fire's target puzzle
+    assert wide[_key(puzzles, "P1", "KIWI")][5] == ""
+    assert wide["p:2"][5] == ""
+    # The first five columns are the same either way.
+    assert {k: r[:5] for k, r in wide.items()} == narrow

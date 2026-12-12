@@ -35,6 +35,7 @@ import {
   useAddNote,
   useAddSheet,
   useCreatePuzzleVoice,
+  useDeleteMini,
   useDeletePuzzle,
   useEraseNote,
   useRemoveSheet,
@@ -58,6 +59,11 @@ interface Props {
   detail: HuntDetail;
   voice: LiveVoice;
   onClose: () => void;
+  /** Set when `puzzle` is a child: the drawer is headed "parent › child" and
+   *  leaves out what a child does not have (voice, type, and the extension's
+   *  two buttons, which act on the parent's sheet and chat). */
+  parent?: Puzzle | null;
+  onOpenPuzzle?: (id: number) => void;
   /** Deep link: media whose editor the image strip should open. */
   openMediaId?: number | null;
   onMediaOpened?: () => void;
@@ -74,7 +80,7 @@ function MetaRow({ label, children }: { label: string; children: React.ReactNode
   );
 }
 
-export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = null, onMediaOpened }: Props) {
+export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voice, onClose, openMediaId = null, onMediaOpened }: Props) {
   const uid = detail.hunt.uid;
   const editable = !detail.hunt.archived;
   // A full-screen modal opened from the images strip: Esc there must not also
@@ -96,6 +102,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
 
   const add = useAddNote(uid);
   const deletePuzzleMut = useDeletePuzzle(uid);
+  const deleteMiniMut = useDeleteMini(uid);
   const erase = useEraseNote(uid);
   const update = useUpdatePuzzle(uid);
   const setLink = useSetPuzzleLink(uid);
@@ -158,7 +165,12 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
     onClose();
     void trackInToast({
       pending: `Deleting "${name}"…`,
-      run: () => deletePuzzleMut.mutateAsync(id),
+      // A child goes by its own route, nested under its parent: that one
+      // re-renders the parent's roll-up and pinned list (the generic delete
+      // is not for a child).
+      run: () => (parent
+        ? deleteMiniMut.mutateAsync({ parentId: parent.id, miniId: id })
+        : deletePuzzleMut.mutateAsync(id)),
       done: () => ({ message: `"${name}" permanently deleted.` }),
       failed: (reason) => `Couldn't delete "${name}": ${reason}`,
     }).then(showSheetWarning);
@@ -184,6 +196,17 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
       });
     send(false);
   };
+
+  // A child's heading: "parent › child". The parent's name opens its drawer.
+  const crumb = parent ? (
+    <>
+      <Anchor component="button" type="button" size="sm" c="dimmed"
+        onClick={() => onOpenPuzzle?.(parent.id)}>
+        {parent.name}
+      </Anchor>
+      <Text size="sm" c="dimmed">›</Text>
+    </>
+  ) : null;
 
   return (
     <Drawer
@@ -222,6 +245,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
               </>
             ) : (
               <>
+                {crumb}
                 <Text size="sm" fw={600} style={{ cursor: "pointer" }}
                   onClick={() => { setRenameEditing(true); setRenameTemp(puzzle.name); }}
                 >
@@ -235,12 +259,12 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
               </>
             )}
           </Group>
-        ) : (puzzle ? puzzle.name : "Puzzle")
+        ) : (puzzle ? <Group gap={4} wrap="nowrap">{crumb}<Text size="sm" fw={600}>{puzzle.name}</Text></Group> : "Puzzle")
       }
     >
       {puzzle && (
         <Stack>
-          {extensionSupports("work") && sheetUrl && (
+          {!parent && extensionSupports("work") && sheetUrl && (
             <Button
               variant="light"
               leftSection={<IconPlayerPlay size={16} />}
@@ -249,7 +273,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
               Work on this puzzle
             </Button>
           )}
-          {extensionSupports("openPuzzle") && sheetUrl && puzzleUrl && (
+          {!parent && extensionSupports("openPuzzle") && sheetUrl && puzzleUrl && (
             <Button
               variant="light"
               leftSection={<IconBrowserPlus size={16} />}
@@ -258,6 +282,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
               Open puzzle as a tab group
             </Button>
           )}
+          {!parent && (
           <PuzzleVoiceControl
             voiceUrl={puzzle.voice_url}
             count={puzzleVoiceCount(puzzle, voice)}
@@ -266,6 +291,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
             pending={createVoice.isPending}
             onCreate={runCreateVoice}
           />
+          )}
           {editable ? (
             <Stack gap="xs">
               <MetaRow label="Status">
@@ -285,7 +311,8 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
                   }
                 />
               </MetaRow>
-              <MetaRow label="Type">
+{!parent && (
+                            <MetaRow label="Type">
                 {/* Keyed: TypeCell keeps its own edit draft, which this
                     component cannot reach from the reset effect above. */}
                 <TypeCell
@@ -296,6 +323,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
                   }
                 />
               </MetaRow>
+              )}
               <MetaRow label="Link">
                 <Popover opened={linkOpened} onClose={closeLink} position="bottom-start" withArrow shadow="md">
                   <Popover.Target>
@@ -522,6 +550,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
               setSolveOpen(true);
               return true;
             }}
+            mini={parent !== null}
           />
 
           <TypedConfirmModal
@@ -533,7 +562,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
             confirmLabel="Delete puzzle"
           >
             <Text size="sm" c="red">
-              ⚠️ This permanently deletes the puzzle&rsquo;s Discord channel and Google sheet tab.
+              ⚠️ This permanently deletes the puzzle&rsquo;s Discord {parent ? "thread" : "channel"} and Google sheet tab.
               This cannot be undone.
             </Text>
           </TypedConfirmModal>

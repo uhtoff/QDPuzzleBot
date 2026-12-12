@@ -86,6 +86,9 @@ def _count(groups, puzzles, gid):
     (WATER, 1, 0, 6, False, 5),
     (SKY, 0, 1, None, True, None),
     (EARTH, 3, 0, 2, True, -1),
+    # A target puzzle's answer counts like any puzzle's (user, 2026-12-10/11): M1 is
+    # Fire's target, and its EMBER is placed on Sun.
+    (SUN, 1, 0, 3, True, 2),
 ])
 def test_group_counts_match_worked_examples(gid, assigned, pending, expected, confirmed, need):
     groups, puzzles = _fixture()
@@ -93,19 +96,41 @@ def test_group_counts_match_worked_examples(gid, assigned, pending, expected, co
     assert c == m.MetaCount(gid, assigned, pending, expected, confirmed, need)
 
 
-def test_listed_metas_excludes_metameta():
+def test_group_count_counts_an_unsolved_target_puzzle_as_pending():
+    """A target puzzle tagged feeds into another group, with nothing placed there
+    yet, is one more answer to come -- exactly as for any other puzzle."""
     groups, puzzles = _fixture()
-    assert [g.name for g in m.listed_metas(groups, puzzles)] == ["Fire", "Water", "Sky", "Earth"]
-    # Was matching.is_metameta (test-only, removed in S2): same facts via meta_kind.
+    puzzles.append(_pz(102, "M2", is_target=True, feeds=[SUN]))
+    c = _count(groups, puzzles, SUN)
+    assert (c.assigned, c.pending, c.need) == (1, 1, 1)
+
+
+def test_group_count_counts_a_target_puzzle_feeding_its_own_group():
+    """Fire's target also feeds Fire: its answer placed there is one of Fire's."""
+    groups, puzzles = _fixture()
+    m1 = _pid(puzzles, "M1")
+    m1.add_edge(FIRE, "feeds")
+    m1.answers.append(_a("ASH", [FIRE]))
+    c = _count(groups, puzzles, FIRE)
+    assert (c.assigned, c.pending, c.need) == (4, 1, 0)
+
+
+def test_group_count_still_skips_a_child_puzzle():
+    """P15 is a child of P3 carrying a feeds tag to Fire; until children are tagged
+    onto their parent (the subpuzzle tag) they are in no group's count."""
+    groups, puzzles = _fixture()
+    _pid(puzzles, "P15").answers = [_a("SEED", [FIRE])]
+    c = _count(groups, puzzles, FIRE)
+    assert (c.assigned, c.pending) == (3, 1)
+
+
+def test_listed_metas_includes_a_group_fed_only_by_target_puzzles():
+    """Ruling 1e (user, 2026-12-11): Sun, fed only by a target puzzle, is listed
+    like any group that takes feeds tags. "metameta" is still its label."""
+    groups, puzzles = _fixture()
+    assert [g.name for g in m.listed_metas(groups, puzzles)] == ["Fire", "Water", "Sky", "Earth", "Sun"]
     assert m.meta_kind(_by_id(groups, SUN), puzzles) == "metameta"
     assert m.meta_kind(_by_id(groups, FIRE), puzzles) == "meta"
-
-
-def test_is_feeder():
-    groups, puzzles = _fixture()
-    assert m.is_feeder(_pid(puzzles, "P1")) is True
-    assert m.is_feeder(_pid(puzzles, "M1")) is False
-    assert m.is_feeder(_pid(puzzles, "P15")) is False
 
 
 def _place(puzzles, pname, text, gid):
@@ -214,4 +239,12 @@ def test_meta_kind_self_feed_and_mixed(gid, kind):
 
 def test_listed_metas_with_self_feed_and_mixed():
     groups, puzzles = _kind_fixture()
-    assert [g.id for g in m.listed_metas(groups, puzzles)] == [K_FIRE, K_WATER, K_SKY]
+    # Every kind that takes feeds tags; the Capstone-typed K_HOLD stays out.
+    assert [g.id for g in m.listed_metas(groups, puzzles)] == [K_FIRE, K_WATER, K_SKY, K_SUN, K_EARTH]
+
+
+@pytest.mark.parametrize("kind,takes", [
+    ("meta", True), ("metameta", True), ("capstone", False), ("runaround", False), (None, False),
+])
+def test_takes_feeding_answers(kind, takes):
+    assert m.takes_feeding_answers(kind) is takes

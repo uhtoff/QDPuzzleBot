@@ -875,11 +875,19 @@ answer yet) beside a table of metas showing how many answers each has
 - **Other targets.** Under the metas, **Feeds nothing** marks an answer as used by no
   meta, and **Back to unassigned** takes a placement away.
 - **Finding things.** The list starts on what is still **Unassigned**; the **All** and
-  **Feeds nothing** chips show the rest. **Metas** lists the metas' own answers, to place
-  on a metameta or to make a meta feed itself; they appear under **All** too (and under
-  **Feeds nothing** once marked so), but never in **Unassigned**. **Find a puzzle or answer** searches the rows;
+  **Feeds nothing** chips show the rest. **Find a puzzle or answer** searches the rows;
   click a column heading to sort, and a meta's **Assigned** count to see just its
   answers.
+- **Metas' own answers.** A meta's answer is an answer like any other: it is
+  **Unassigned** until you place it (on a metameta, or on its own meta to make it feed
+  itself) or mark it **Feeds nothing**, and an unsolved meta that feeds nothing yet is
+  listed under *Unsolved puzzles* the same way. These rows carry a small **target** tag.
+  **Show** narrows the list to **Target puzzles** or **Other puzzles**, with whichever
+  chip is selected.
+- **Which metas are listed.** Every meta that takes feeding answers, metametas included.
+  The coloured bar at the left of each row is the same colour as its card on the board,
+  and a metameta says so under its name. Capstones and runarounds are not listed: they
+  are tagged differently and take no count.
 - **Expected counts.** Type the number of answers a meta takes in its **Expect** cell (a
   trailing `?` marks it as a guess). **Need** then counts down as answers arrive.
 - **The over-fill question.** If a meta's count is definite and a placement would take it
@@ -909,20 +917,26 @@ board.
 
 ![A minimeta and its minis](img/userguide/10-minimeta-board.png)
 
-Click the minimeta's row to show its minis. There you can:
+Click the minimeta's row to show its minis: a numbered list with each mini's answer once
+it is solved. There you can:
 
 - **add a mini:** type in *New mini-puzzle name…* and press Enter (or **Add Mini**);
-- **solve a mini:** type its answer and click **Mark solved**;
-- **rename a mini** (organisers): click the pencil beside its name, type, and press Enter;
-- **change a solved mini's answer, or unsolve it:** click the edit icon beside its answer,
-  then the pencil on the answer (or **Mark unsolved**).
+- **solve a mini:** click its green tick and enter the answer in the
+  [solve window](#the-solve-window);
+- **change a solved mini's answer, or unsolve it:** click its red cross, then the pencil on
+  the answer (or **Mark unsolved**);
+- **open a mini's drawer:** click its name or its **Notes** icon. It is the ordinary
+  [puzzle drawer](#the-puzzle-drawer), headed with the minimeta's name and then the mini's:
+  status, priority, link, images, extra sheets and notes. A mini has no voice channel or
+  type of its own, and the Puzzle Chat buttons are on its minimeta.
+- **rename a mini** (organisers): open its drawer and click its name at the top;
+- **delete a mini** (organisers): **Delete puzzle…** at the bottom of its drawer.
 
 Each mini gets its own sheet and a thread in the minimeta's Discord channel, and its
 answer goes on the minimeta's roll-up table as it is solved.
 
 An organiser makes a puzzle a minimeta from its card's `⋮` menu in **Arrange** (**Make
-minimeta**; **Remove minimeta status…** reverts it, deleting the minis). Deleting a single
-mini is for organisers too.
+minimeta**; **Remove minimeta status…** reverts it, deleting the minis).
 
 *From Discord,* in the minimeta's channel:
 
@@ -1241,7 +1255,13 @@ which meta. It shows the same thing as the dashboard's
 **Metas** on top (one row per meta, with how many answers it has, needs and is still
 missing) and **Feeders** below it (one row per answer, or one row for a puzzle with no
 answer yet). A feeder's **Assigned to** cell names the meta or metas it feeds; rows that
-are already assigned are greyed rather than removed.
+are already assigned are greyed rather than removed. Metas' own answers are rows too, and
+a metameta has a row in the Metas table.
+
+On a tab made from December 2026 on, a **Target of** column sits before Notes: it names
+the group a puzzle is the meta of, and is blank for every other puzzle. Filter it by
+condition **Is empty** (or **Is not empty**) to see only ordinary puzzles, or only metas.
+A tab made before then does not have the column.
 
 Row 1 shows the counts, and a warning if a filter is hiding rows (so you know the counts
 are not the whole picture). To see only the feeders still to place, filter the Feeders
@@ -1635,6 +1655,11 @@ A few tidy-ups exist only as Discord commands, because they are about Discord it
 Click **New hunt** on the dashboard's front page and fill in the **Discord server**,
 **Hunt name**, **Website URL** and **Start time**. The other choices:
 
+- **Team name**: the team playing this hunt. It starts filled in with the name from this
+  server's last hunt, so check it and correct it if this time you're playing as someone
+  else. It shows under the hunt's name on the hunt list and the board, and in the hunt's
+  pinned info, and it names the hunt's channel when it's archived. Leave it blank if you
+  don't want one.
 - **Voice channel for every puzzle**: each new puzzle gets its own voice channel
   automatically (see [Voice for the whole hunt](#voice-for-the-whole-hunt)).
 - **Header style**: compact (the default) or the original labelled header on each
@@ -1652,7 +1677,9 @@ Reference spreadsheet.
 `, voice` (a voice channel per puzzle) and `, full` (the labelled sheet header); the role
 name comes first, the keywords after it. Then, in the new hunt's channel, `!set_start
 TIMESTAMP` (and `!set_end TIMESTAMP` if the hunt has an end; hunts default to none) and
-`!set_login user:pass`.
+`!set_login user:pass`. The team name is copied from the server's last hunt; check it in
+the hunt's pinned info and change it with `!set_team Team Name` (`!set_team` alone clears
+it).
 
 ### Manage
 
@@ -1660,8 +1687,9 @@ The hunt board's **Manage** view is one column of sections, top to bottom:
 
 ![Manage](img/userguide/08-manage.png)
 
-- **Hunt details**: website, start time and timezone, end time (or **No end date**) and
-  the shared login. Press **Save settings**.
+- **Hunt details**: website, start time and timezone, end time (or **No end date**), the
+  **Team name** and the shared login. Press **Save settings**. Changing the team name of
+  an archived hunt doesn't rename its archived channel.
 - **Advanced** (folded away): **Header style** and **Voice channel for every new
   puzzle**, and the **URL separator** and **Puzzle prefix** the bot uses to guess puzzle
   addresses (all saved with **Save settings**). Below those, under **Change straight
@@ -1748,6 +1776,8 @@ one-off preparation.
    ![The team-server setup page](img/userguide/18-server-setup.png)
 
    - **Hub** and **Hub role**: your main server, and the team's role from step 2.
+   - **Team name**: leave it blank to use the hub role's name, or type the team's name if
+     it's different.
    - **Are we fielding more than one team?** Answer **Yes** for a multi-team hunt and use the
      same hunt name on every team's server. The first team starts the multi-team hunt; for
      the rest, click its button under **Running on this hub** to join it. See

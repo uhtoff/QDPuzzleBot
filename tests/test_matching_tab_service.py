@@ -66,8 +66,36 @@ async def test_feeders_reconciled_before_metas_with_whole_rows_and_one_snapshot(
     assert all(c.kwargs["whole_rows"] is True for c in calls)
     assert calls[0].kwargs["sheet_snapshot"] is calls[1].kwargs["sheet_snapshot"] is snap
     assert (calls[0].kwargs["data_col_count"], calls[0].kwargs["numeric_cols"]) == (5, (3,))
+    # The answers table widens to six bot columns on a tab that has "Target of"
+    # (ruling 1c, 2026-12-11); the Metas table has one layout.
+    assert calls[1].kwargs.get("rows_for_header") is None
     assert (calls[1].kwargs["data_col_count"], calls[1].kwargs["numeric_cols"]) == (7, (3, 4, 6))
     assert all(c.kwargs["page_id"] == 42 for c in calls)
+
+
+@patch("bot.core.puzzle_service.HuntJsonDb")
+@patch("bot.core.puzzle_service.TagGroupJsonDb")
+@patch("bot.core.puzzle_service.PuzzleJsonDb")
+async def test_answers_table_widens_only_on_a_tab_with_a_target_of_column(PuzzleDb, GroupDb, HuntDb):
+    """Ruling 1c (2026-12-11): six bot columns on a tab made with "Target of", five
+    on an older tab; the choice is made from the header row reconcile_table reads."""
+    hunt = _hunt(matching_sheet_page_id=42, matching_metas_table_id=7, matching_feeders_table_id=8)
+    target = make_puzzle(id=9, name="Big Meta", is_target=True)
+    PuzzleDb.get_all_from_hunt.return_value = [target, make_puzzle(id=5, name="Five")]
+    group = MagicMock(id=3, target_puzzle_id=9, type="Metapuzzle", expected_feeding_answers=None,
+                      expected_feeding_answers_confirmed=True)
+    group.name = "Big"
+    GroupDb.get_all.return_value = [group]
+    HuntDb.get_by_attr.return_value = None
+    g = _gsheet([{"properties": {"sheetId": 42}}])
+    await _svc(g).refresh_matching_tab(hunt)
+    call = g.reconcile_table.await_args_list[0]
+    layout = call.kwargs["rows_for_header"]
+    assert layout(["key", "Puzzle", "Answer", "Length", "Assigned to", "Notes"]) is None
+    rows, width = layout(["key", "Puzzle", "Answer", "Length", "Assigned to", "Target of", "Notes"])
+    assert width == 6
+    assert {r[0]: r[5] for r in rows} == {"p:9": "Big", "p:5": ""}
+    assert [r[:5] for r in rows] == call.kwargs["desired_rows"]
 
 
 @patch("bot.core.puzzle_service.HuntJsonDb")

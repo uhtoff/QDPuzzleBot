@@ -8,13 +8,14 @@ import {
 import { PendingQueue, refetchFresh, watchFreshData } from "../lib/pendingQueue";
 import {
   allMatchRows, applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOnMeta, isOverfill, listedMetas, opFor, overfillPrompt, panelPuzzles, reconcileSelection, removeOps, retagParams,
+  isOnMeta, isOverfill, listedMetas, metaKind, opFor, overfillPrompt, panelPuzzles, reconcileSelection, removeOps, retagParams,
   tapResult,
-  type MatchRow, type OpTarget, type PendingOp, type RowFilter, type Selection, type Tap,
+  type MatchRow, type OpTarget, type PendingOp, type RowFilter, type RowScope, type Selection, type Tap,
 } from "../lib/matching";
 import type { BoardGroup, HuntDetail } from "../types";
 import { notifyError } from "../util";
 import { AddToGroupPicker } from "./AddToGroupPicker";
+import { KINDS, kindAccentVar } from "./MetaBadge";
 import { ConfirmModal } from "./ConfirmModal";
 import { rowActivate } from "../lib/rowActivate";
 import { UndoToasts } from "../lib/undoToasts";
@@ -139,6 +140,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
   const [sel, setSel] = useState<Selection>(NONE);
   const [filter, setFilter] = useState<RowFilter>({ kind: "unassigned" });
   const [find, setFind] = useState("");
+  const [scope, setScope] = useState<RowScope>("all");
   const [sort, setSort] = useState<{ col: SortCol; dir: "asc" | "desc" }>({ col: "puzzle", dir: "asc" });
   const [unsolvedOpen, setUnsolvedOpen] = useState(true);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
@@ -157,8 +159,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
   const totals = useMemo(() => huntTotals(board, display), [board, display]);
   const allRows = useMemo(() => allMatchRows(display, board), [display, board]);
   const { answers, unsolved } = useMemo(
-    () => buildRows(display, { filter, find, sort, board }),
-    [display, filter, find, sort, board],
+    () => buildRows(display, { filter, find, sort, board, scope }),
+    [display, filter, find, sort, board, scope],
   );
   const feedsNothingCount = allRows.filter((r) => r.state === "excluded").length;
 
@@ -372,7 +374,12 @@ function MatchingPanelInner({ detail, uid, layout }: {
         <Table.Td>
           <Group gap={6} wrap="nowrap">
             <div>
-              <Text size="sm" fw={unsolvedRow ? 600 : 400} lineClamp={1}>{r.puzzleName}</Text>
+              <Group gap={6} wrap="nowrap">
+                <Text size="sm" fw={unsolvedRow ? 600 : 400} lineClamp={1}>{r.puzzleName}</Text>
+                {r.targetOf && (
+                  <Badge size="xs" variant="light" color="grape" tt="none" style={{ flexShrink: 0 }} title={`Target of ${r.targetOf}`}>target</Badge>
+                )}
+              </Group>
               {where && <Text size="xs" c="dimmed">{`→ ${where}`}</Text>}
             </div>
             {pendingRow(r) && <Loader size={10} aria-label="Saving" />}
@@ -405,7 +412,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
 
   const filterChips = (
     <Group gap={6}>
-      {([["unassigned", "Unassigned"], ["all", "All"], ["feedsNothing", "Feeds nothing"], ["metas", "Metas"]] as const).map(([kind, label]) => (
+      {([["unassigned", "Unassigned"], ["all", "All"], ["feedsNothing", "Feeds nothing"]] as const).map(([kind, label]) => (
         <Chip key={kind} size="xs" checked={filter.kind === kind} onChange={() => setFilter({ kind })}>{label}</Chip>
       ))}
       {filter.kind === "meta" && (
@@ -421,6 +428,16 @@ function MatchingPanelInner({ detail, uid, layout }: {
       <Stack gap={6} px="xs" pt="xs">
         <TextInput size="xs" placeholder="Find a puzzle or answer" value={find} onChange={(e) => setFind(e.currentTarget.value)} />
         {filterChips}
+        <Group gap="xs" wrap="nowrap">
+          <Text size="xs" c="dimmed">Show</Text>
+          <SegmentedControl
+            size="xs"
+            aria-label="Which puzzles to show"
+            value={scope}
+            onChange={(v) => setScope(v as RowScope)}
+            data={[{ value: "all", label: "All puzzles" }, { value: "targets", label: "Target puzzles" }, { value: "others", label: "Other puzzles" }]}
+          />
+        </Group>
       </Stack>
       <ScrollArea h={PANE_H}>
         <Table highlightOnHover stickyHeader verticalSpacing={4}>
@@ -476,6 +493,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
             {metas.map((g) => {
               const c = groupCount(g, display);
               const solved = g.target_solved;
+              // The board's accent colour for the kind, so a row reads as the same thing as its card.
+              const kind = KINDS[metaKind(g, display) ?? "meta"] ?? KINDS.meta;
               return (
                 <Table.Tr
                   key={g.tag_group_id}
@@ -483,11 +502,12 @@ function MatchingPanelInner({ detail, uid, layout }: {
                   onClick={() => tapMeta(g)}
                   {...rowActivate(() => tapMeta(g))}
                 >
-                  <Table.Td style={{ whiteSpace: "normal" }}>
+                  <Table.Td style={{ whiteSpace: "normal", borderLeft: `5px solid ${kindAccentVar(kind)}` }}>
                     <Text size="sm" c={solved ? "dimmed" : undefined}>
                       {g.name}
                       {solved && <> ✓ <Text span ff="monospace">{g.target_solution}</Text></>}
                     </Text>
+                    {kind !== KINDS.meta && <Text size="xs" c="dimmed">{kind.label.toLowerCase()}</Text>}
                   </Table.Td>
                   <Table.Td ta="right">
                     <UnstyledButton

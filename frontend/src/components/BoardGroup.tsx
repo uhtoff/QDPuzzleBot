@@ -76,7 +76,6 @@ interface RowProps {
   stacked: boolean;
   editable: boolean;
   huntUid: string;
-  canManage: boolean;
   liveAt: string | undefined;
   voiceCount: number;
   minisExpanded: boolean;
@@ -117,7 +116,6 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
   stacked,
   editable,
   huntUid,
-  canManage,
   liveAt,
   voiceCount,
   minisExpanded,
@@ -259,7 +257,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
               parentId={p.id}
               minis={p.mini_puzzles}
               uid={huntUid}
-              canManage={canManage}
+              onOpen={onOpenNotes}
             />
           </Table.Td>
         </Table.Tr>
@@ -492,7 +490,6 @@ export const BoardGroup = memo(function BoardGroup({
                     stacked={stacked}
                     editable={editable}
                     huntUid={detail.hunt.uid}
-                    canManage={detail.hunt.can_manage}
                     liveAt={p.channel_id ? live[p.channel_id]?.at : undefined}
                     voiceCount={puzzleVoiceCount(p, voice)}
                     minisExpanded={expandedMinis.has(p.id)}

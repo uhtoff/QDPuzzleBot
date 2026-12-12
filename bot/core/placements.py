@@ -45,7 +45,9 @@ def is_unassigned(
     expected_answers: int, feeds_nothing: bool, eligible: Collection[int],
 ) -> bool:
     """THE "unassigned" rule (the Unassigned Feeders bucket and count), on plain
-    values. *excluded*: a target or a mini, never unassigned. *answers*: one
+    values. *excluded*: never unassigned -- a child puzzle (its answers belong to
+    its parent); the board's card groups also pass a target puzzle, which keeps
+    the one card under its own group (user, 2026-12-11). *answers*: one
     (stored placements, feeds_nothing) per answer. No answers yet: unassigned unless
     it expects none, is flagged feeds-nothing, or has an eligible group to feed.
     Otherwise: any answer neither placed on an eligible group nor excluded.
@@ -64,7 +66,7 @@ def is_unassigned(
 
 def is_unassigned_puzzle(puzzle: PuzzleData, eligible: Collection[int]) -> bool:
     return is_unassigned(
-        excluded=bool(puzzle.is_target or puzzle.parent_puzzle_id),
+        excluded=bool(puzzle.parent_puzzle_id),
         answers=[(a.placements, a.feeds_nothing) for a in puzzle.answers or []],
         expected_answers=puzzle.expected_answers,
         feeds_nothing=puzzle.feeds_nothing,
@@ -79,11 +81,18 @@ def auto_place(puzzle: PuzzleData, answer: AnswerData, eligible: Sequence[int]) 
         answer.feeds_nothing = True
         puzzle.answers_dirty = True
         return True
-    if len(eligible) == 1 and answer.placements != [eligible[0]]:
-        answer.placements = [eligible[0]]
-        puzzle.answers_dirty = True
-        return True
-    return False
+    # One eligible group: the answer goes there. Several: a single-answer puzzle's
+    # answer goes to all of them, as place_on_join does when a solved puzzle is
+    # tagged into a second group (user, 2026-12-12); a multi-answer puzzle's
+    # answers wait for someone to choose.
+    if not eligible or (len(eligible) > 1 and is_multi_answer(puzzle)):
+        return False
+    wanted = list(eligible)
+    if answer.placements == wanted:
+        return False
+    answer.placements = wanted
+    puzzle.answers_dirty = True
+    return True
 
 
 def is_multi_answer(puzzle: PuzzleData) -> bool:

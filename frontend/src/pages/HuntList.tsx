@@ -49,6 +49,11 @@ function HuntCard({ hunt }: { hunt: HuntSummary }) {
         </Text>
         {hunt.archived && <Badge color="gray" variant="light">Archived</Badge>}
       </Group>
+      {hunt.team_name && (
+        <Text c="dimmed" size="sm" mt={4} truncate>
+          {hunt.team_name}
+        </Text>
+      )}
       {hunt.guild_name && (
         <Text c="dimmed" size="sm" mt={4}>
           {hunt.guild_name}
@@ -129,6 +134,7 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
   const [endLocal, setEndLocal] = useState("");
   const [endOffsetMinutes, setEndOffsetMinutes] = useState(browserOffsetMinutes);
   const [roleName, setRoleName] = useState("");
+  const [teamName, setTeamName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [createSolvedSheet, setCreateSolvedSheet] = useState(false);
@@ -149,6 +155,8 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
     setGuildId(id);
     const g = (guilds ?? []).find((x) => String(x.id) === id);
     setVoicePerPuzzle(g?.voice_per_puzzle_default ?? false);
+    // Suggested from this server's last hunt; the admin confirms or corrects it.
+    setTeamName(g?.team_name_suggestion ?? "");
   };
 
   const submit = (payload: CreateHuntPayload) => {
@@ -205,6 +213,7 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
     };
     if (endTs != null) payload.end_timestamp = endTs;
     if (roleName.trim()) payload.role_name = roleName.trim();
+    if (teamName.trim()) payload.team_name = teamName.trim();
     if (username.trim()) payload.username = username.trim();
     if (password.trim()) payload.password = password.trim();
     // Sent either way: the server defaults to files, so a tabs hunt must say so.
@@ -275,6 +284,13 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
           offsetMinutes={endOffsetMinutes}
           onOffsetChange={setEndOffsetMinutes}
           error={endLocal ? endError : null}
+        />
+        <TextInput
+          label="Team name"
+          description="The team playing this hunt, as shown on the dashboard."
+          maxLength={150}
+          value={teamName}
+          onChange={(e) => setTeamName(e.currentTarget.value)}
         />
 
         <Divider />

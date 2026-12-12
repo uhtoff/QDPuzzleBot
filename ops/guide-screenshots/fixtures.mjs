@@ -162,6 +162,20 @@ export function buildFixtures(now = FIXED_NOW) {
       answers: sol ? [{ id: answerId++, answer: sol, position: 0, feeds_nothing: false, placements: [] }] : [],
       expected_answers: 1, expected_answers_confirmed: true,
       channel_id: String(900000000000000000 + 311 + i), image_media_ids: [],
+      // A child comes in the full puzzle shape (the ordinary drawer opens on one).
+      url: i === 1 ? "https://midnight-carnival.example/puzzles/fortune/the-moon" : null,
+      discord_url: `https://discord.com/channels/1/${900000000000000000 + 311 + i}`,
+      discord_deep_url: `discord://-/channels/1/${900000000000000000 + 311 + i}`,
+      sheet_url: `${sheet(31)}#gid=${3110 + i}`,
+      is_meta: false, meta_kind: null, is_minimeta: false, feeds_nothing: false,
+      status: solved ? "solved" : i === 1 ? "in progress" : "unstarted",
+      on_solved_sheet: false, priority: i === 1 ? "high" : "medium", puzzle_type: "Mini",
+      notes: i === 1 ? ["The phases run **waning to waxing**, so read the card right to left.",
+                        "Juno: the craters spell something in Braille, photo is in the images."] : [],
+      start_time: null, solve_time: null, last_activity: null, activity: null,
+      rounds: [], mini_puzzles: [],
+      sheets: i === 1 ? [{ id: 511, name: "Moon phases scratch", page_id: null, url: "https://docs.google.com/spreadsheets/d/carnival-scratch-312/edit" }] : [],
+      voice_channel_id: null, voice_url: null, voice_count: 0, parent_puzzle_id: 31,
     };
   });
   const fortune = mk(31, "Fortune Teller's Cards", {
