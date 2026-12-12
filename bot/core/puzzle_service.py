@@ -1413,21 +1413,30 @@ class PuzzleService:
             getattr(e, "source_sheet_id", None) for e in raw_evidence)
         region_names = resolve_region_names(
             getattr(e, "source_region_id", None) for e in raw_evidence)
-        # A mini takes no informs tag, so evidence sourced from one has no member
-        # row to hang from: it renders as hunt-level evidence labelled with the
-        # mini's name. Non-mini sources are passed through as they always were.
-        informers = {m.id for m in members if "informs" in m.edges_for(tag_group.id)}
-        mini_names = {}
+        # Evidence from a mini acts as its parent's (user, 2026-12-12): it renders
+        # under the parent's informs row. A mini's clue on its own parent's table
+        # has no informs row to hang from (a puzzle does not inform itself), so it
+        # renders as a free row named after the mini. Non-mini sources are passed
+        # through as they always were. One lookup per distinct source id, none for
+        # a non-mini member.
+        known = {m.id: m for m in members if not m.mini_of}
+        as_parent = {}      # mini id -> parent id
+        mini_names = {}     # mini id -> its name, for a clue on its own parent
         for sid in {e.source_puzzle_id for e in raw_evidence
-                    if e.source_puzzle_id and e.source_puzzle_id not in informers}:
+                    if e.source_puzzle_id and e.source_puzzle_id not in known}:
             src = PuzzleJsonDb.get_by_attr(id=sid)
-            if src is not None and src.mini_of:
+            if src is None or not src.mini_of:
+                continue
+            if src.mini_of == metapuzzle.id:
                 mini_names[sid] = src.name
+            else:
+                as_parent[sid] = src.mini_of
         evidence = [
             {
                 "id": e.id,
                 "source_puzzle_id": (None if e.source_puzzle_id in mini_names
-                                     else e.source_puzzle_id),
+                                     else as_parent.get(e.source_puzzle_id,
+                                                        e.source_puzzle_id)),
                 "source_label": (mini_names[e.source_puzzle_id]
                                  if e.source_puzzle_id in mini_names
                                  else evidence_source_label(e, sheet_names, region_names)),
@@ -5763,6 +5772,20 @@ class PuzzleService:
                              getattr(hunt, "id", "?"))
             return []
 
+    @staticmethod
+    def _effective_evidence_source_id(source_puzzle_id):
+        """The puzzle that evidence from source_puzzle_id tags and renders under:
+        the source itself, or, for a mini, its parent (user, 2026-12-12). None
+        when the source is a mini whose parent cannot be loaded. A source that
+        cannot be loaded is returned as it is, so the caller behaves as it
+        always has for a missing source. Read before the lock is taken: which
+        puzzle to lock depends on it, and a mini's parent does not change."""
+        source = PuzzleJsonDb.get_by_attr(id=source_puzzle_id)
+        if source is None or not source.mini_of:
+            return source_puzzle_id
+        parent = PuzzleJsonDb.get_by_attr(id=source.mini_of)
+        return parent.id if parent is not None else None
+
     async def link_informs_for_evidence(self, hunt, source_puzzle_id, target_puzzle_id):
         """Auto-add an 'informs' edge from the source puzzle to the group whose target
         is target_puzzle_id, so routed evidence renders. Never evicts feeds. Best-effort.
@@ -5776,12 +5799,21 @@ class PuzzleService:
         launched as a bare create_task from the web layer, so no caller already holds
         that lock. asyncio.Lock is not reentrant -- if a future caller acquires the
         lock before calling this, it deadlocks permanently.
+
+        Evidence from a mini acts as its parent's (user, 2026-12-12): the parent
+        takes the tag (and its lock is the one held), never the mini. A mini's
+        clue assigned to its own parent takes no tag: a puzzle does not inform
+        itself (that clue renders as a row named after the mini instead).
         """
         if not (source_puzzle_id and target_puzzle_id):
             return
-        async with puzzle_lock(source_puzzle_id):
+        source_id = self._effective_evidence_source_id(source_puzzle_id)
+        if source_id is None or (source_id != source_puzzle_id
+                                 and source_id == target_puzzle_id):
+            return      # a mini whose parent is gone, or a mini's clue on its parent
+        async with puzzle_lock(source_id):
             group = TagGroupJsonDb.get_by_attr(target_puzzle_id=target_puzzle_id)
-            source = PuzzleJsonDb.get_by_attr(id=source_puzzle_id)
+            source = PuzzleJsonDb.get_by_attr(id=source_id)
             if group is None or source is None or source.mini_of:
                 return
             if not source.has_edge(group.id, "informs"):
@@ -5801,16 +5833,25 @@ class PuzzleService:
         launched as a bare create_task from the web layer, so no caller already holds
         that lock. asyncio.Lock is not reentrant -- if a future caller acquires the
         lock before calling this, it deadlocks permanently.
+
+        As in link_informs_for_evidence, a mini's evidence acts as its parent's:
+        the parent's tag goes only once no evidence assigned to that target
+        remains from the parent itself or from any of its minis.
         """
         if not (source_puzzle_id and target_puzzle_id):
             return
-        async with puzzle_lock(source_puzzle_id):
-            remaining = EvidenceJsonDb.get_all(
-                hunt.id, source_puzzle_id=source_puzzle_id, target_puzzle_id=target_puzzle_id)
-            if remaining:
+        source_id = self._effective_evidence_source_id(source_puzzle_id)
+        if source_id is None or (source_id != source_puzzle_id
+                                 and source_id == target_puzzle_id):
+            return      # a mini whose parent is gone, or a mini's clue on its parent
+        async with puzzle_lock(source_id):
+            counted = [source_id] + [c.id for c in PuzzleJsonDb.get_children(source_id)]
+            if any(EvidenceJsonDb.get_all(hunt.id, source_puzzle_id=sid,
+                                          target_puzzle_id=target_puzzle_id)
+                   for sid in counted):
                 return
             group = TagGroupJsonDb.get_by_attr(target_puzzle_id=target_puzzle_id)
-            source = PuzzleJsonDb.get_by_attr(id=source_puzzle_id)
+            source = PuzzleJsonDb.get_by_attr(id=source_id)
             if group is None or source is None:
                 return
             if source.has_edge(group.id, "informs"):

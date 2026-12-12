@@ -397,16 +397,143 @@ async def test_a_failing_hidden_group_commit_does_not_stop_the_rename():
     assert parent.name == "New"
 
 
-# ------------------------------------- evidence from a mini on the target table
+# ------------------------- evidence from a mini acts as its parent's (2026-12-12)
+# The owner's ruling: "Evidence assigned from a mini acts as if it's assigned by
+# the main puzzle." The evidence row keeps the mini as its source; tagging and
+# the roll-up use the parent. Exception: a mini's clue assigned to its own
+# parent tags nothing and renders as a free row named after the mini.
+
+P_ID, M1_ID, M2_ID, F_ID, T_ID, GT_ID = 5, 20, 21, 30, 4, 1
+
 
 def _evidence(id_, source):
     return SimpleNamespace(id=id_, source_puzzle_id=source, note=f"n{id_}", media_id=None)
 
 
-async def _render(items, members, sources):
+def _cast():
+    parent = make_puzzle(id=P_ID, name="Parent", hunt_id=10)
+    m1 = make_puzzle(id=M1_ID, name="Mini One", hunt_id=10, mini_of=P_ID, mini_group_id=70)
+    m2 = make_puzzle(id=M2_ID, name="Mini Two", hunt_id=10, mini_of=P_ID, mini_group_id=70)
+    feeder = make_puzzle(id=F_ID, name="Feeder One", hunt_id=10)
+    target = make_puzzle(id=T_ID, name="Lone", hunt_id=10)
+    return {p.id: p for p in (parent, m1, m2, feeder, target)}
+
+
+def _link_service():
     from bot.core.puzzle_service import PuzzleService
-    target = make_puzzle(id=4, name="T", hunt_id=10)
-    group = make_round(id=1, target_puzzle_id=4)
+    svc = PuzzleService.__new__(PuzzleService)
+    svc.tag_with_edge = AsyncMock()
+    svc.untag_from = AsyncMock()
+    return svc
+
+
+async def _link(source_id, target_id, puzzles):
+    svc = _link_service()
+    group = make_round(id=GT_ID if target_id == T_ID else 70, target_puzzle_id=target_id)
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as tdb:
+        pdb.get_by_attr.side_effect = lambda **kw: puzzles.get(kw["id"])
+        tdb.get_by_attr.return_value = group
+        await svc.link_informs_for_evidence(make_hunt(id=10), source_id, target_id)
+    return svc, group
+
+
+@pytest.mark.asyncio
+async def test_link_from_a_mini_tags_its_parent_not_the_mini():
+    puzzles = _cast()
+    svc, group = await _link(M2_ID, T_ID, puzzles)
+    svc.tag_with_edge.assert_awaited_once_with(puzzles[P_ID], group, "informs")
+
+
+@pytest.mark.asyncio
+async def test_link_from_a_mini_to_its_own_parent_tags_nothing():
+    svc, _ = await _link(M2_ID, P_ID, _cast())
+    svc.tag_with_edge.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_link_from_a_mini_whose_parent_is_gone_tags_nothing():
+    puzzles = _cast()
+    del puzzles[P_ID]
+    svc, _ = await _link(M2_ID, T_ID, puzzles)
+    svc.tag_with_edge.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_link_from_an_ordinary_source_tags_that_source():
+    puzzles = _cast()
+    svc, group = await _link(F_ID, T_ID, puzzles)
+    svc.tag_with_edge.assert_awaited_once_with(puzzles[F_ID], group, "informs")
+
+
+async def _unlink(source_id, target_id, puzzles, assigned):
+    """assigned: the evidence still assigned after the unassign, as
+    {source puzzle id: [evidence ids]} for target_id."""
+    svc = _link_service()
+    group = make_round(id=GT_ID, target_puzzle_id=target_id)
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as tdb, \
+         patch("bot.core.puzzle_service.EvidenceJsonDb") as edb:
+        pdb.get_by_attr.side_effect = lambda **kw: puzzles.get(kw["id"])
+        pdb.get_children.side_effect = lambda pid: [
+            p for p in puzzles.values() if p.mini_of == pid]
+        tdb.get_by_attr.return_value = group
+        edb.get_all.side_effect = lambda hunt_id, source_puzzle_id, target_puzzle_id: [
+            _evidence(i, source_puzzle_id) for i in assigned.get(source_puzzle_id, [])
+        ] if target_puzzle_id == target_id else []
+        await svc.unlink_informs_for_evidence(make_hunt(id=10), source_id, target_id)
+    return svc, group
+
+
+def _parent_informs(puzzles):
+    puzzles[P_ID].add_edge(GT_ID, "informs")
+    return puzzles
+
+
+@pytest.mark.asyncio
+async def test_unlink_of_a_minis_only_clue_removes_its_parents_tag():
+    puzzles = _parent_informs(_cast())
+    svc, group = await _unlink(M2_ID, T_ID, puzzles, {})
+    svc.untag_from.assert_awaited_once_with(puzzles[P_ID], group, edge="informs")
+
+
+@pytest.mark.asyncio
+async def test_unlink_keeps_the_parents_tag_while_another_mini_has_a_clue_there():
+    puzzles = _parent_informs(_cast())
+    svc, _ = await _unlink(M2_ID, T_ID, puzzles, {M1_ID: [11]})
+    svc.untag_from.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unlink_of_the_parents_own_clue_keeps_the_tag_while_a_mini_has_one():
+    puzzles = _parent_informs(_cast())
+    svc, _ = await _unlink(P_ID, T_ID, puzzles, {M2_ID: [12]})
+    svc.untag_from.assert_not_awaited()
+    svc, group = await _unlink(M2_ID, T_ID, puzzles, {})
+    svc.untag_from.assert_awaited_once_with(puzzles[P_ID], group, edge="informs")
+
+
+@pytest.mark.asyncio
+async def test_unlink_from_an_ordinary_source_is_as_before():
+    puzzles = _cast()
+    puzzles[F_ID].add_edge(GT_ID, "informs")
+    svc, _ = await _unlink(F_ID, T_ID, puzzles, {F_ID: [13]})
+    svc.untag_from.assert_not_awaited()
+    svc, group = await _unlink(F_ID, T_ID, puzzles, {})
+    svc.untag_from.assert_awaited_once_with(puzzles[F_ID], group, edge="informs")
+
+
+@pytest.mark.asyncio
+async def test_unlink_of_a_minis_clue_on_its_own_parent_removes_no_tag():
+    puzzles = _parent_informs(_cast())
+    svc, _ = await _unlink(M2_ID, P_ID, puzzles, {})
+    svc.untag_from.assert_not_awaited()
+
+
+async def _render(items, members, sources, target_id=T_ID, group_id=GT_ID):
+    from bot.core.puzzle_service import PuzzleService
+    target = sources.get(target_id) or make_puzzle(id=target_id, name="T", hunt_id=10)
+    group = make_round(id=group_id, target_puzzle_id=target_id)
     rollup = SimpleNamespace(hunt_id=10, source_mode="round", edge_type_filter=None)
     gsheet = MagicMock()
     gsheet.render_contribution = AsyncMock()
@@ -421,16 +548,32 @@ async def _render(items, members, sources):
 
 
 @pytest.mark.asyncio
-async def test_evidence_from_a_mini_is_rendered_as_hunt_level_with_the_minis_name():
-    mini = make_puzzle(id=20, name="M", mini_of=3)
-    feeder = make_puzzle(id=21, name="F")
-    feeder.add_edge(1, "informs")
-    plain = make_puzzle(id=22, name="P")
-    got = await _render([_evidence(7, 20), _evidence(8, 21), _evidence(9, 22)],
-                        [feeder], {20: mini, 21: feeder, 22: plain})
-    assert (got[7]["source_puzzle_id"], got[7]["source_label"]) == (None, "M")
-    assert got[8]["source_puzzle_id"] == 21
-    assert got[9]["source_puzzle_id"] == 22
+async def test_evidence_from_a_mini_renders_under_its_parent():
+    from bot.core.contribution import contribution_rows
+    puzzles = _parent_informs(_cast())
+    parent, feeder = puzzles[P_ID], puzzles[F_ID]
+    feeder.add_edge(GT_ID, "informs")
+    plain = make_puzzle(id=22, name="Plain")
+    puzzles[22] = plain
+    got = await _render([_evidence(7, M2_ID), _evidence(9, F_ID), _evidence(10, 22)],
+                        [parent, feeder], puzzles)
+    assert got[7]["source_puzzle_id"] == P_ID
+    assert got[9]["source_puzzle_id"] == F_ID
+    assert got[10]["source_puzzle_id"] == 22
+    rows = contribution_rows(GT_ID, [parent], [got[7]])
+    assert rows == [[f"informs:{P_ID}:7", "Parent", "Information", got[7]["content"]]]
+
+
+@pytest.mark.asyncio
+async def test_evidence_from_a_mini_on_its_own_parent_is_a_free_row_named_for_the_mini():
+    from bot.core.contribution import contribution_rows
+    puzzles = _cast()
+    minis = [puzzles[M1_ID], puzzles[M2_ID]]
+    got = await _render([_evidence(8, M2_ID)], minis, puzzles,
+                        target_id=P_ID, group_id=70)
+    assert (got[8]["source_puzzle_id"], got[8]["source_label"]) == (None, "Mini Two")
+    rows = contribution_rows(70, [], [got[8]])
+    assert rows == [["informs:free:8", "Mini Two", "Information", got[8]["content"]]]
 
 
 def test_a_mini_evidence_entry_yields_the_free_row_named_for_the_mini():
