@@ -275,11 +275,11 @@ Migration 078:
 
 - For every puzzle that has minis (`parent_puzzle_id` pointing at it): a `tag_group` row
   of type `Minimeta`, named after it, in its hunt, with it as `target_puzzle_id`; a
-  `target` tag for it; a `subpuzzle` tag for each mini; its puzzle-keyed `rollups` row
-  given the group's id.
-- Pre-flight, run on test and on live before the push, each expected to return no rows:
-  a parent that is already some group's target; a mini that has minis; a mini that
-  already has any tag.
+  `target` tag for it; a `subpuzzle` tag for each mini. A parent that is already some
+  group's target keeps that group and takes the minis' tags there instead.
+- Pre-flight, run on test and on live before the push: a mini that has minis, and a mini
+  that already has any tag, are each expected to return no rows; a parent that is already
+  some group's target is allowed (note the count).
 - After it applies, one checking query, kept in the migration's header, must return no
   rows on test and on live: a puzzle whose `parent_puzzle_id` does not match the target
   puzzle of the one `subpuzzle`-tagged group it is in, in either direction.
@@ -303,6 +303,8 @@ restart (seconds), the previous code sees the new groups. If that is not accepta
   (matching, Unassigned, auto-untag, the runaround walk).
 - A parent is a target puzzle (`is_target`), with the `Minimeta` visibility rules above.
 - The main roll-up serves parents; the puzzle-keyed path is deleted.
+- The migration re-points each parent's puzzle-keyed `rollups` row to its group's id
+  (moved here from stage 1: stage 1 code still finds those rows by `target_puzzle_id`).
 - The commands and screens table; promotion; Expect, Assigned, Need and the badge.
 - The column is still written, so this stage can be backed out. The back-out holds only
   until someone uses what stage 1 code cannot represent: a promoted parent, or minis on a
