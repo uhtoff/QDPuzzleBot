@@ -406,7 +406,7 @@ async def test_place_answer_triggers(patched):
 async def test_refused_place_answer_does_not_trigger(patched):
     svc, safe = _placement_svc()
     p = _feeding(answers=[_ans(1, "A")], solved=True)
-    p.parent_puzzle_id = 999
+    p.mini_of = 999
     with pytest.raises(ValueError):
         await svc.place_answer(p, GROUPS[G1], 1, only=False)
     await asyncio.sleep(0)

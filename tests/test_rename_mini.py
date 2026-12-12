@@ -49,7 +49,7 @@ def _svc():
 
 def _mini(**kw):
     mini = make_puzzle(id=71, name="Old Mini", channel_id=222, **kw)
-    mini.parent_puzzle_id = 50
+    mini.mini_of = 50
     mini.tags = []
     mini.channel_name = "old-mini"
     return mini
@@ -114,7 +114,7 @@ async def test_a_failed_minimeta_refresh_does_not_fail_the_rename():
 @pytest.mark.asyncio
 async def test_renaming_an_ordinary_puzzle_does_not_touch_any_minimeta():
     puz = make_puzzle(id=70, name="Plain", channel_id=None)
-    puz.parent_puzzle_id = None
+    puz.mini_of = None
     puz.tags = []
     svc = _svc()
     with patch("bot.core.puzzle_service.PuzzleJsonDb"), \

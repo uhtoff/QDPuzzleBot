@@ -187,7 +187,7 @@ async def test_share_one_sibling_failure_does_not_stop_others():
 
 async def test_share_noop_when_source_is_a_mini():
     env = Env()
-    env.source.parent_puzzle_id = 99
+    env.source.mini_of = 99
     got = await _share(env)
     assert got == []
     assert env.sib[2].url == "" and env.sib[3].url == ""

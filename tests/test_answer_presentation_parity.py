@@ -21,27 +21,27 @@ def _rows(*texts):
 
 
 def _fresh(parent):
-    p = make_puzzle(id=9, solved=False, solution=None, parent_puzzle_id=parent)
+    p = make_puzzle(id=9, solved=False, solution=None, mini_of=parent)
     p.answers = []
     return p
 
 
 def _partial_open(parent):
     p = make_puzzle(id=9, solved=False, solution="RED", status="partially solved",
-                    parent_puzzle_id=parent)
+                    mini_of=parent)
     p.answers = _rows("RED")
     p.expected_answers, p.expected_answers_confirmed = 3, True
     return p
 
 
 def _solved_one(parent):
-    p = make_puzzle(id=9, solved=True, solution="RED", status="solved", parent_puzzle_id=parent)
+    p = make_puzzle(id=9, solved=True, solution="RED", status="solved", mini_of=parent)
     p.answers = _rows("RED")
     return p
 
 
 def _solved_two(parent):
-    p = make_puzzle(id=9, solved=True, solution="A/B", status="solved", parent_puzzle_id=parent)
+    p = make_puzzle(id=9, solved=True, solution="A/B", status="solved", mini_of=parent)
     p.answers = _rows("A", "B")
     p.expected_answers, p.expected_answers_confirmed = 2, True
     return p

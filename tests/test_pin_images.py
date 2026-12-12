@@ -82,7 +82,7 @@ def test_whole_message_stays_within_6000():
     cog = _cog()
     puzzle = MagicMock()
     puzzle.id = 7
-    puzzle.parent_puzzle_id = None
+    puzzle.mini_of = None
     puzzle.additional_sheets = []
     hunt = MagicMock()
     hunt.uid = HUNT
@@ -105,7 +105,7 @@ def test_no_images_embed_when_no_base():
     cog = _cog()
     puzzle = MagicMock()
     puzzle.id = 7
-    puzzle.parent_puzzle_id = None
+    puzzle.mini_of = None
     puzzle.additional_sheets = []
     hunt = MagicMock()
     hunt.uid = HUNT
@@ -122,7 +122,7 @@ def _embeds_for(puzzle_kwargs, pin_images):
     cog = _cog()
     puzzle = MagicMock()
     puzzle.id = 7
-    puzzle.parent_puzzle_id = None
+    puzzle.mini_of = None
     puzzle.additional_sheets = []
     for k, v in puzzle_kwargs.items():
         setattr(puzzle, k, v)
@@ -148,7 +148,7 @@ def test_top_level_puzzle_links_carry_the_puzzle():
 def test_mini_links_use_the_image_only_form():
     # Minis are not in the board's puzzle list: ?puzzle=<mini> would show
     # "That puzzle no longer exists".
-    embeds = _embeds_for({"parent_puzzle_id": 3},
+    embeds = _embeds_for({"mini_of": 3},
                          {"return_value": [PinImage(5, None, False), PinImage(6, None, True)]})
     assert _images_value(embeds) == (f"• [Image 1]({BASE}/hunts/{HUNT}?image=5)\n"
                                      f"• [Evidence 1]({BASE}/hunts/{HUNT}?image=6)")

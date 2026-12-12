@@ -167,7 +167,7 @@ async def test_send_replaces_the_channel_for_the_embed():
 async def test_a_mini_refreshes_its_minimeta_pin_too():
     th = _thread()
     n, cog, guild = _notifier(th)
-    mini = make_puzzle(id=2, solved=True, solution="A", parent_puzzle_id=5)
+    mini = make_puzzle(id=2, solved=True, solution="A", mini_of=5)
     parent = make_puzzle(id=5, name="Cluster")
     hunt = MagicMock()
 
@@ -186,7 +186,7 @@ async def test_a_mini_refreshes_its_minimeta_pin_too():
 async def test_a_solved_mini_thread_is_archived_after_the_embed():
     th = _thread()
     n, _cog, guild = _notifier(th)
-    mini = make_puzzle(id=2, solved=True, solution="A", parent_puzzle_id=5)
+    mini = make_puzzle(id=2, solved=True, solution="A", mini_of=5)
     order = []
     th.send.side_effect = lambda **kw: order.append("embed")
     th.edit.side_effect = lambda **kw: order.append(("edit", kw))
@@ -203,7 +203,7 @@ async def test_a_solved_mini_thread_is_archived_after_the_embed():
 async def test_defer_archive_leaves_the_thread_to_archive_solved_mini():
     th = _thread()
     n, _cog, guild = _notifier(th)
-    mini = make_puzzle(id=2, solved=True, solution="A", parent_puzzle_id=5)
+    mini = make_puzzle(id=2, solved=True, solution="A", mini_of=5)
 
     with patch("bot.store.PuzzleJsonDb") as pdb:
         pdb.get_by_attr.return_value = None
@@ -219,7 +219,7 @@ async def test_defer_archive_leaves_the_thread_to_archive_solved_mini():
 async def test_an_unsolved_mini_thread_is_not_archived():
     th = _thread()
     n, _cog, guild = _notifier(th)
-    mini = make_puzzle(id=2, solved=False, parent_puzzle_id=5)
+    mini = make_puzzle(id=2, solved=False, mini_of=5)
     await n.archive_solved_mini(guild, mini)
     th.edit.assert_not_awaited()
 
@@ -252,7 +252,7 @@ def _bang_cog(puzzle):
 async def test_bang_solve_in_a_mini_thread_refreshes_the_minimeta_pin():
     """The drift S3 names: the dashboard refreshed a mini's minimeta pin, the
     bang !solve did not. Both go through answer_written now."""
-    mini = make_puzzle(id=2, solved=False, parent_puzzle_id=5)
+    mini = make_puzzle(id=2, solved=False, mini_of=5)
     parent = make_puzzle(id=5, name="Cluster")
     cog, notifier = _bang_cog(mini)
 

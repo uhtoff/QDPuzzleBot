@@ -50,8 +50,8 @@ class TestRefreshMinimeta:
         svc, gsheet = _svc_with_sheets()
         minimeta = make_puzzle(id=3, puzzle_type="Minimeta")
         minis = [
-            make_puzzle(id=10, name="Mini A", parent_puzzle_id=3),
-            make_puzzle(id=11, name="Mini B", parent_puzzle_id=3, solved=True, solution="X"),
+            make_puzzle(id=10, name="Mini A", mini_of=3),
+            make_puzzle(id=11, name="Mini B", mini_of=3, solved=True, solution="X"),
         ]
         with _patched() as (pdb, _h, _r, _ru):
             pdb.get_children.return_value = minis
@@ -100,7 +100,7 @@ class TestSolveUnsolveTriggerMinimetaRollup:
     @pytest.mark.asyncio
     async def test_mini_solve_refreshes_parent(self):
         svc, _gsheet = _svc_with_sheets()
-        mini = make_puzzle(id=10, parent_puzzle_id=3, tags=[])
+        mini = make_puzzle(id=10, mini_of=3, tags=[])
         parent = make_puzzle(id=3, puzzle_type="Minimeta")
         svc.refresh_minimeta = AsyncMock()
         with _patched() as (pdb, _h, _r, _ru):
@@ -112,7 +112,7 @@ class TestSolveUnsolveTriggerMinimetaRollup:
     @pytest.mark.asyncio
     async def test_regular_solve_does_not_refresh_minimeta(self):
         svc, _gsheet = _svc_with_sheets()
-        puzzle = make_puzzle(id=1, tags=[])      # no parent_puzzle_id
+        puzzle = make_puzzle(id=1, tags=[])      # no mini_of
         svc.refresh_minimeta = AsyncMock()
         with _patched() as (pdb, _h, _r, _ru):
             await svc.solve(None, _hunt(), puzzle, "ANS")
@@ -121,7 +121,7 @@ class TestSolveUnsolveTriggerMinimetaRollup:
     @pytest.mark.asyncio
     async def test_mini_unsolve_refreshes_parent(self):
         svc, _gsheet = _svc_with_sheets()
-        mini = make_puzzle(id=10, parent_puzzle_id=3, tags=[], solved=True, solution="X")
+        mini = make_puzzle(id=10, mini_of=3, tags=[], solved=True, solution="X")
         parent = make_puzzle(id=3, puzzle_type="Minimeta")
         svc.refresh_minimeta = AsyncMock()
         with _patched() as (pdb, _h, _r, _ru):

@@ -112,7 +112,7 @@ def test_unsolve_reports_a_failed_meta_refresh_instead_of_swallowing_it(SheetsDb
 
     puzzle = make_puzzle(id=1, hunt_id=10, tags=[5])
     puzzle.solved = True
-    puzzle.parent_puzzle_id = None
+    puzzle.mini_of = None
     puzzle.additional_sheets = []
     hunt = make_hunt()
 

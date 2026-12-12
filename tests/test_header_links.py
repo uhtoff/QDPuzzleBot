@@ -81,7 +81,7 @@ def test_feeds_targets_follows_feeds_only_sorted_by_name_skipping_self_and_untar
 def test_feeds_targets_mini_links_to_its_parent():
     from bot.core.puzzle_service import feeds_targets
     parent = make_puzzle(id=40, name="Mini Meta")
-    mini = make_puzzle(id=41, name="Mini 1", parent_puzzle_id=40)
+    mini = make_puzzle(id=41, name="Mini 1", mini_of=40)
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
         _wire(mpdb, mtdb, {40: parent, 41: mini}, {})
@@ -606,7 +606,7 @@ async def test_a_minimetas_move_rewrites_its_minis_links_to_the_new_tab(action):
                            solved=(action == "unsolve"), solution="X")
     minimeta.google_page_id = 400
     minimeta.on_solved_sheet = action == "unsolve"
-    mini = make_puzzle(id=41, name="Mini 1", parent_puzzle_id=40)
+    mini = make_puzzle(id=41, name="Mini 1", mini_of=40)
     mini.google_page_id = 410
     svc, gsheet = _service_with_cog()
     svc.notifier = MagicMock()

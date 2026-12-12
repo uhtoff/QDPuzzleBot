@@ -16,7 +16,7 @@ def _make_cog():
 class TestPuzzleDataParentField:
     def test_parent_puzzle_id_defaults_none(self):
         p = PuzzleData()
-        assert p.parent_puzzle_id is None
+        assert p.mini_of is None
 
     def test_make_puzzle_accepts_parent_puzzle_id(self):
         p = make_puzzle(id=2, parent_puzzle_id=1)
@@ -58,7 +58,7 @@ class TestCogBeforeInvokeThread:
         from bot.cogs.puzzles import Puzzles
         import asyncio
 
-        mini = make_puzzle(id=5, hunt_id=10, channel_id=777, parent_puzzle_id=3, tags=[1])
+        mini = make_puzzle(id=5, hunt_id=10, channel_id=777, mini_of=3, tags=[1])
         hunt = make_hunt(id=10)
         round_ = make_round(id=1)
 
@@ -285,7 +285,7 @@ class TestSolveArchivesThread:
         import asyncio, discord
         from bot.core.puzzle_service import PuzzleService
 
-        mini = make_puzzle(id=5, hunt_id=10, channel_id=9001, tags=[], parent_puzzle_id=3)
+        mini = make_puzzle(id=5, hunt_id=10, channel_id=9001, tags=[], mini_of=3)
         hunt = make_hunt()
         RoundDb.get_by_attr.return_value = None
 
@@ -359,7 +359,7 @@ class TestUnsolveService:
         import asyncio, discord
         from bot.core.puzzle_service import PuzzleService
 
-        mini = make_puzzle(id=5, solved=True, solution="X", tags=[], parent_puzzle_id=3, channel_id=9001)
+        mini = make_puzzle(id=5, solved=True, solution="X", tags=[], mini_of=3, channel_id=9001)
         mini.solve_time = "t"
         hunt = make_hunt()
         RoundDb.get_by_attr.return_value = None
@@ -423,8 +423,8 @@ class TestSolveMiniByNumber:
         from bot.core.puzzle_service import PuzzleService
         from unittest.mock import AsyncMock
 
-        mini1 = make_puzzle(id=10, parent_puzzle_id=3, tags=[])
-        mini2 = make_puzzle(id=11, parent_puzzle_id=3, tags=[])
+        mini1 = make_puzzle(id=10, mini_of=3, tags=[])
+        mini2 = make_puzzle(id=11, mini_of=3, tags=[])
         PuzzleDb.get_children.return_value = [mini1, mini2]
         RoundDb.get_by_attr.return_value = None
 
@@ -446,7 +446,7 @@ class TestSolveMiniByNumber:
         import asyncio
         from bot.core.puzzle_service import PuzzleService
 
-        PuzzleDb.get_children.return_value = [make_puzzle(id=10, parent_puzzle_id=3)]
+        PuzzleDb.get_children.return_value = [make_puzzle(id=10, mini_of=3)]
         bot = MagicMock()
         bot.get_cog.return_value = None
         svc = PuzzleService(bot)
@@ -465,7 +465,7 @@ class TestUnsolveMiniByNumber:
         from bot.core.puzzle_service import PuzzleService
         from unittest.mock import AsyncMock
 
-        mini = make_puzzle(id=10, parent_puzzle_id=3, solved=True, solution="ANS", tags=[])
+        mini = make_puzzle(id=10, mini_of=3, solved=True, solution="ANS", tags=[])
         PuzzleDb.get_children.return_value = [mini]
         RoundDb.get_by_attr.return_value = None
 
@@ -498,7 +498,7 @@ class TestRefreshMiniMetaUsesStandardPath:
 
         minimeta = make_puzzle(id=1, hunt_id=10)
         hunt = make_hunt(id=10)
-        children = [make_puzzle(id=2, parent_puzzle_id=1)]
+        children = [make_puzzle(id=2, mini_of=1)]
         PuzzleDb.get_children.return_value = children
         RollupsDb.get_by_attr.return_value = None
 
@@ -528,8 +528,8 @@ class TestRemoveMinimeta:
         from bot.core.puzzle_service import PuzzleService
         svc = PuzzleService(MagicMock())
         minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
-        m1 = make_puzzle(id=2, parent_puzzle_id=1)
-        m2 = make_puzzle(id=3, parent_puzzle_id=1)
+        m1 = make_puzzle(id=2, mini_of=1)
+        m2 = make_puzzle(id=3, mini_of=1)
         svc.get_minis = MagicMock(return_value=[m1, m2])
         svc.delete_puzzle = AsyncMock()
         svc._gsheet_cog = MagicMock(return_value=None)
@@ -650,8 +650,8 @@ class TestRemoveMinimeta:
         from bot.core.puzzle_service import PuzzleService
         svc = PuzzleService(MagicMock())
         minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
-        m1 = make_puzzle(id=2, parent_puzzle_id=1)
-        m2 = make_puzzle(id=3, parent_puzzle_id=1)
+        m1 = make_puzzle(id=2, mini_of=1)
+        m2 = make_puzzle(id=3, mini_of=1)
         svc.get_minis = MagicMock(return_value=[m1, m2])
         svc.delete_puzzle = AsyncMock(side_effect=[RuntimeError("boom"), None])
         svc._gsheet_cog = MagicMock(return_value=None)
@@ -672,7 +672,7 @@ class TestDeleteMini:
         from bot.core.puzzle_service import PuzzleService
 
         minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
-        mini = make_puzzle(id=2, parent_puzzle_id=1, tags=[])
+        mini = make_puzzle(id=2, mini_of=1, tags=[])
         PuzzleDb.get_by_attr.return_value = minimeta
         svc = PuzzleService(MagicMock())
         svc.delete_puzzle = AsyncMock()
@@ -698,7 +698,7 @@ class TestDeleteMini:
         svc.delete_puzzle = AsyncMock(side_effect=lambda *a: calls.append("delete"))
         svc.refresh_minimeta = AsyncMock(side_effect=lambda *a: calls.append("refresh"))
 
-        await svc.delete_mini(None, make_hunt(), make_puzzle(id=2, parent_puzzle_id=1))
+        await svc.delete_mini(None, make_hunt(), make_puzzle(id=2, mini_of=1))
 
         assert calls == ["delete", "refresh"]
 
@@ -709,7 +709,7 @@ class TestDeleteMini:
         svc.delete_puzzle = AsyncMock()
 
         with pytest.raises(ValueError, match="not a mini-puzzle"):
-            await svc.delete_mini(None, make_hunt(), make_puzzle(id=2, parent_puzzle_id=None))
+            await svc.delete_mini(None, make_hunt(), make_puzzle(id=2, mini_of=None))
 
         svc.delete_puzzle.assert_not_awaited()
 
@@ -746,7 +746,7 @@ def _files_mini_setup(minimeta_file="MMFILE"):
 @pytest.mark.asyncio
 async def test_files_mini_goes_into_the_minimetas_file_at_the_mini_index():
     svc, gsheet, guild, hunt, minimeta = _files_mini_setup()
-    siblings = [make_puzzle(id=7, parent_puzzle_id=3)]
+    siblings = [make_puzzle(id=7, mini_of=3)]
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb"):
         pdb.get_children.return_value = siblings

@@ -20,7 +20,7 @@ def _svc():
 
 def _puzzle(id, parent=None):
     p = make_puzzle(id=id, name="Old", channel_id=None)
-    p.parent_puzzle_id = parent
+    p.mini_of = parent
     p.tags = []
     return p
 

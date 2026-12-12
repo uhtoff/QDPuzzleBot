@@ -148,7 +148,7 @@ def test_a_metas_group_is_stamped_solved_even_when_its_own_table_fails(PuzzleDb,
 @patch("bot.core.puzzle_service.TagGroupJsonDb")
 @patch("bot.core.puzzle_service.PuzzleJsonDb")
 def test_a_solved_mini_rolls_up_onto_its_minimeta_after_the_move(PuzzleDb, TagGroupDb, SheetsDb):
-    mini = make_puzzle(id=7, tags=[5], parent_puzzle_id=3)
+    mini = make_puzzle(id=7, tags=[5], mini_of=3)
     parent = make_puzzle(id=3)
     svc, log, _ = _setup(PuzzleDb, TagGroupDb, [_group(5, 100)])
     PuzzleDb.get_by_attr.return_value = parent

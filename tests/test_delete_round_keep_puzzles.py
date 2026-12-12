@@ -694,7 +694,7 @@ async def test_files_full_delete_removes_each_file_and_skips_a_mini_whose_file_w
     target.google_sheet_id, target.google_page_id = "FILE1", 11
     feeder = make_puzzle(id=2, channel_id=0, tags=[5])
     feeder.google_sheet_id, feeder.google_page_id = "FILE2", 21
-    mini = make_puzzle(id=3, channel_id=0, parent_puzzle_id=2)
+    mini = make_puzzle(id=3, channel_id=0, mini_of=2)
     mini.google_sheet_id, mini.google_page_id = "FILE2", 31
 
     cog = GoogleSheets.__new__(GoogleSheets)

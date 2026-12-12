@@ -281,7 +281,7 @@ async def test_puzzle_title_opens_its_puzzle_on_the_board():
 
 async def test_a_mini_title_links_the_bare_board():
     # A mini is not on the board's puzzle list, so ?puzzle= would say it's gone.
-    assert (await puzzle_embed(_puzzle(id=90, parent_puzzle_id=88))).url == BOARD
+    assert (await puzzle_embed(_puzzle(id=90, mini_of=88))).url == BOARD
 
 
 async def test_a_relative_dashboard_url_is_not_set_as_the_title_link():
@@ -495,7 +495,7 @@ def _with_addons(puzzle):
     ]
     minis = []
     for i, solved in ((1, True), (2, False)):
-        m = make_puzzle(id=200 + i, name=f"Keeper {i}", parent_puzzle_id=puzzle.id, solved=solved,
+        m = make_puzzle(id=200 + i, name=f"Keeper {i}", mini_of=puzzle.id, solved=solved,
                         solution="LAMP" if solved else None)
         m.channel_id = 300 + i
         m.google_page_id = str(400 + i)
@@ -555,7 +555,7 @@ async def test_a_full_pin_with_many_extra_sheets_and_minis_stays_under_6000(with
         for i in range(5)]
     minis = []
     for i in range(40):
-        m = make_puzzle(id=500 + i, parent_puzzle_id=88,
+        m = make_puzzle(id=500 + i, mini_of=88,
                         name=f"Mini puzzle {i} with a fairly long descriptive name attached")
         m.channel_id = 1300000000000000000 + i
         m.google_page_id = str(600000 + i)
@@ -598,7 +598,7 @@ async def test_capstone_footer_says_informs_only():
 
 
 async def test_a_mini_threads_solve_line_says_it_archives_the_thread():
-    mini = await puzzle_embed(_puzzle(id=90, parent_puzzle_id=88))
+    mini = await puzzle_embed(_puzzle(id=90, mini_of=88))
     assert _field(mini, "Solving").startswith("`!s ANSWER` solve it (archives this thread)")
     assert "(moves this channel to Solved)" in _field(await puzzle_embed(), "Solving")
 
@@ -695,7 +695,7 @@ async def test_hunt_pin_without_sheets_is_one_embed():
 async def test_a_mini_is_not_offered_tagging_or_make_target():
     # A mini refuses !feeds / !informs / !remove_from and !make_target, so its
     # info must not advertise them (seen on the test site, 2026-12-12).
-    mini = await puzzle_embed(_puzzle(id=90, parent_puzzle_id=88))
+    mini = await puzzle_embed(_puzzle(id=90, mini_of=88))
     assert not any(f.name.startswith("Tagging") for f in mini.fields)
     assert "!make_target" not in _field(mini, "Organisers")
     assert "`!rename_puzzle name` rename this puzzle" in _field(mini, "Organisers")

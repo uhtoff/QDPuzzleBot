@@ -44,7 +44,7 @@ def _extra(id, page, file_id):
 
 
 def _mini(id=41, page=410, parent=40, file_id="MMFILE", solved=False, solution="X"):
-    m = make_puzzle(id=id, name=f"Mini {id}", parent_puzzle_id=parent,
+    m = make_puzzle(id=id, name=f"Mini {id}", mini_of=parent,
                     puzzle_type="Mini", solved=solved, solution=solution)
     m.google_sheet_id = file_id
     m.google_page_id = page

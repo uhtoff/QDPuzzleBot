@@ -224,11 +224,11 @@ def test_channel_missing_and_no_existing_creates_and_welcomes():
 
 
 def test_channel_skipped_for_mini_puzzle():
-    # A mini (parent_puzzle_id set) lives as a thread under its minimeta; reconcile
+    # A mini (mini_of set) lives as a thread under its minimeta; reconcile
     # must not promote it to a standalone text channel even when none is found.
     guild = _guild_with(channels=[], categories=[_category(500)])
     svc = _service(notifier=AsyncMock())
-    p = _puzzle(channel_id=None, channel_name="mini", tags=[], parent_puzzle_id=42)
+    p = _puzzle(channel_id=None, channel_name="mini", tags=[], mini_of=42)
     with patch.object(ps, "get_or_create_channel",
                       new=AsyncMock()) as create:
         actions = asyncio.run(svc._reconcile_channel(guild, _hunt(), p, None, apply=True))
@@ -856,8 +856,8 @@ def test_reconcile_apply_refreshes_each_minimeta_table_before_the_links():
     # refresh misses it; older hunts' minimeta tables need their links too.
     svc = _service()
     mm = _puzzle(name="MM", id=1, google_page_id="11")
-    m1 = _puzzle(name="m1", id=2, google_page_id="22", parent_puzzle_id=1, tags=[])
-    m2 = _puzzle(name="m2", id=3, google_page_id="33", parent_puzzle_id=1, tags=[])
+    m1 = _puzzle(name="m1", id=2, google_page_id="22", mini_of=1, tags=[])
+    m2 = _puzzle(name="m2", id=3, google_page_id="33", mini_of=1, tags=[])
     other = _puzzle(name="Other", id=4, google_page_id="44")
     order = []
 
@@ -884,7 +884,7 @@ def test_reconcile_apply_refreshes_each_minimeta_table_before_the_links():
 def test_reconcile_apply_reports_a_failed_minimeta_refresh_and_carries_on():
     svc = _service()
     mm = _puzzle(name="MM", id=1, google_page_id="11")
-    m1 = _puzzle(name="m1", id=2, google_page_id="22", parent_puzzle_id=1, tags=[])
+    m1 = _puzzle(name="m1", id=2, google_page_id="22", mini_of=1, tags=[])
     links_m = AsyncMock(return_value=[])
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[mm, m1]), \
          patch.object(ps.TagGroupJsonDb, "get_all", return_value=[]), \
@@ -1041,9 +1041,9 @@ def _healthy_files_hunt():
     b = _own("B", 2, "FB", solved=True)
     mm = _own("MM", 3, "FMM", page="100")
     m1 = _puzzle(name="m1", id=4, google_sheet_id="FMM", google_page_id="101",
-                 parent_puzzle_id=3, tags=[])
+                 mini_of=3, tags=[])
     m2 = _puzzle(name="m2", id=5, google_sheet_id="FMM", google_page_id="102",
-                 parent_puzzle_id=3, tags=[])
+                 mini_of=3, tags=[])
     folders = {
         "FOLDER": [("FA", "A"), ("FMM", "MM"), ("REF", "Hunt Reference"),
                    ("SOLVED", "Solved", _FOLDER_MIME)],
@@ -1286,9 +1286,9 @@ def test_stray_files_alone_are_not_orphans_to_delete():
 def _minimeta_family(mm_file):
     mm = _own("MM", 3, mm_file, page="100")
     m1 = _puzzle(name="m1", id=4, google_sheet_id=mm_file, google_page_id="101",
-                 parent_puzzle_id=3, tags=[])
+                 mini_of=3, tags=[])
     m2 = _puzzle(name="m2", id=5, google_sheet_id=mm_file, google_page_id="102",
-                 parent_puzzle_id=3, tags=[])
+                 mini_of=3, tags=[])
     return mm, m1, m2
 
 

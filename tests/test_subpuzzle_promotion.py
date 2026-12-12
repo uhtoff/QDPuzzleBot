@@ -96,7 +96,7 @@ async def test_convert_back_gives_the_minis_a_new_hidden_group():
     svc = _service()
     parent = make_puzzle(id=3, name="Parent", channel_id=555, is_target=True, tags=[5])
     parent.tag_edges = {5: {"target"}}
-    minis = [make_puzzle(id=9, parent_puzzle_id=3), make_puzzle(id=10, parent_puzzle_id=3)]
+    minis = [make_puzzle(id=9, mini_of=3), make_puzzle(id=10, mini_of=3)]
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         _convert_back_mocks(pdb, gdb, minis)
@@ -135,7 +135,7 @@ async def _demote(deleting):
     group.type = "Metapuzzle"
     target = make_puzzle(id=3, name="Parent", channel_id=555, is_target=True, tags=[5])
     target.tag_edges = {5: {"target"}}
-    minis = [make_puzzle(id=9, parent_puzzle_id=3), make_puzzle(id=10, parent_puzzle_id=3)]
+    minis = [make_puzzle(id=9, mini_of=3), make_puzzle(id=10, mini_of=3)]
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         gdb.get_by_attr.return_value = None

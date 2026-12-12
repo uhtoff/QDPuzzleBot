@@ -16,7 +16,7 @@ def _hunt(**kw):
 
 
 def _puzzle(**kw):
-    base = dict(id=7, name="Cap One", solved=False, voice_channel_id=0, parent_puzzle_id=None)
+    base = dict(id=7, name="Cap One", solved=False, voice_channel_id=0, mini_of=None)
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -161,7 +161,7 @@ async def test_missing_hunt_category_refuses():
 @pytest.mark.parametrize("hunt_kw,puzzle_kw,code", [
     ({"archived": True}, {}, "archived"),
     ({}, {"solved": True}, "solved"),
-    ({}, {"parent_puzzle_id": 3}, "mini"),
+    ({}, {"mini_of": 3}, "mini"),
 ])
 async def test_create_puzzle_voice_refuses_solved_and_archived(stores, hunt_kw, puzzle_kw, code):
     guild = _guild([])

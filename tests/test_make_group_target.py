@@ -168,7 +168,7 @@ class TestRefusals:
     @pytest.mark.asyncio
     async def test_is_mini(self):
         svc = _service()
-        r = await _run(svc, _group(), _new_member(parent_puzzle_id=3), _old_target(),
+        r = await _run(svc, _group(), _new_member(mini_of=3), _old_target(),
                        raises=RuntimeError)
         assert str(r["result"].value) == "is_mini"
         _assert_nothing_changed(svc, r)

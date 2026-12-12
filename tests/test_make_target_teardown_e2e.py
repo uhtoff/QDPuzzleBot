@@ -258,7 +258,7 @@ async def test_bot_made_delete_sweeps_the_targets_minis():
     (parent_puzzle_id is ON DELETE SET NULL)."""
     group, meta, member = _r_round("Alpha")
     mini = make_puzzle(id=71, name="Alpha mini 1", channel_id=5551, tags=[])
-    mini.parent_puzzle_id = 7
+    mini.mini_of = 7
     puzzles = {7: meta, 5: member, 71: mini}
     guild = _guild(_chan(555, "⭐🧩-alpha"), _chan(444, "late-meta"))
 

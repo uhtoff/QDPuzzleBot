@@ -45,8 +45,8 @@ async def test_deleting_a_minimeta_parent_deletes_its_minis():
     parent = make_puzzle(id=1, tags=[], channel_id=None)
     mini_a = make_puzzle(id=2, tags=[], channel_id=None)
     mini_b = make_puzzle(id=3, tags=[], channel_id=None)
-    mini_a.parent_puzzle_id = 1
-    mini_b.parent_puzzle_id = 1
+    mini_a.mini_of = 1
+    mini_b.mini_of = 1
 
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb"), \
@@ -109,7 +109,7 @@ async def test_a_full_round_delete_sweeps_the_minis_of_deleted_members():
     target = make_puzzle(id=1, is_target=True, channel_id=None, tags=[5])
     member = make_puzzle(id=2, channel_id=None, tags=[5])
     mini = make_puzzle(id=3, channel_id=None, tags=[])
-    mini.parent_puzzle_id = 2
+    mini.mini_of = 2
 
     gsheet = MagicMock(); gsheet.delete_puzzle_spreadsheet = AsyncMock()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
@@ -146,7 +146,7 @@ async def test_a_narrow_round_delete_leaves_a_relocated_members_minis_alone():
     target = make_puzzle(id=1, is_target=True, channel_id=None, tags=[5])
     member = make_puzzle(id=2, channel_id=None, tags=[5])
     mini = make_puzzle(id=3, channel_id=None, tags=[])
-    mini.parent_puzzle_id = 2
+    mini.mini_of = 2
 
     gsheet = MagicMock(); gsheet.delete_puzzle_spreadsheet = AsyncMock()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \

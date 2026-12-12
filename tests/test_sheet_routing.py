@@ -101,7 +101,7 @@ def test_delete_puzzle_spreadsheet_deletes_from_the_puzzles_own_spreadsheet():
     cog = _cog()
     sent = _record_batches(cog)
     asyncio.run(cog.delete_puzzle_spreadsheet(
-        _puzzle(google_sheet_id="F", parent_puzzle_id=3)))
+        _puzzle(google_sheet_id="F", mini_of=3)))
     assert sent == ["F"]
 
 

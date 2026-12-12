@@ -1,5 +1,5 @@
 """Stage 1 dual write: the service keeps the subpuzzle tag and the hidden Minimeta
-group in step with parent_puzzle_id (which every read still uses)."""
+group in step with parent_puzzle_id (the column; reads go through mini_of, from the tag)."""
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
@@ -88,7 +88,7 @@ async def _delete_mini_via_service(count):
     svc._gsheet_cog = MagicMock(return_value=None)
     svc.refresh_targets = AsyncMock(return_value=[])
     parent = make_puzzle(id=3)
-    mini = make_puzzle(id=9, parent_puzzle_id=3, channel_id=0)
+    mini = make_puzzle(id=9, mini_of=3, channel_id=0)
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         pdb.get_by_attr.return_value = parent
@@ -108,7 +108,7 @@ async def test_deleting_the_last_mini_drops_the_minimeta_group():
 
 async def test_remove_minimeta_and_parent_delete_drop_the_group():
     parent = make_puzzle(id=3, puzzle_type="Minimeta")
-    child = make_puzzle(id=9, parent_puzzle_id=3, channel_id=0)
+    child = make_puzzle(id=9, mini_of=3, channel_id=0)
     svc, _ = _service()
     svc.get_minis = MagicMock(return_value=[child])
     svc._gsheet_cog = MagicMock(return_value=None)
@@ -159,7 +159,7 @@ async def test_a_visible_group_is_never_dropped():
     svc._gsheet_cog = MagicMock(return_value=None)
     svc.refresh_targets = AsyncMock(return_value=[])
     parent = make_puzzle(id=3, is_target=True)
-    mini = make_puzzle(id=9, parent_puzzle_id=3, channel_id=0)
+    mini = make_puzzle(id=9, mini_of=3, channel_id=0)
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         pdb.get_by_attr.return_value = parent
@@ -176,8 +176,8 @@ async def test_delete_hunt_drops_minimeta_groups():
     svc._gsheet_cog = MagicMock(return_value=None)
     parent_a = make_puzzle(id=3, channel_id=0)
     parent_b = make_puzzle(id=4, channel_id=0)
-    mini_a = make_puzzle(id=9, channel_id=0, parent_puzzle_id=3)
-    mini_b = make_puzzle(id=10, channel_id=0, parent_puzzle_id=4)
+    mini_a = make_puzzle(id=9, channel_id=0, mini_of=3)
+    mini_b = make_puzzle(id=10, channel_id=0, mini_of=4)
     ordinary = make_puzzle(id=11, channel_id=0)
     visible = make_round(id=5, category_id=0, target_puzzle_id=4)
     hunt = make_hunt(id=10, channel_id=0)
@@ -204,7 +204,7 @@ async def _delete_mini_directly(count, refresh_raises=False):
     svc.refresh_targets = AsyncMock(
         side_effect=SheetRefreshError(failed_group_ids=[1]) if refresh_raises else None,
         return_value=[])
-    mini = make_puzzle(id=9, parent_puzzle_id=3, channel_id=0)
+    mini = make_puzzle(id=9, mini_of=3, channel_id=0)
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         pdb.get_children.return_value = []
@@ -242,7 +242,7 @@ async def test_full_round_delete_drops_a_deleted_parents_hidden_group():
     tag_group = make_round(id=5, category_id=100, target_puzzle_id=1)
     target = make_puzzle(id=1, is_target=True, channel_id=None, tags=[5])
     member = make_puzzle(id=2, channel_id=None, tags=[5])
-    mini = make_puzzle(id=3, channel_id=None, tags=[], parent_puzzle_id=2)
+    mini = make_puzzle(id=3, channel_id=None, tags=[], mini_of=2)
     round_cat = MagicMock(id=100)
     round_cat.channels = []
     round_cat.delete = AsyncMock()

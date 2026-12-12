@@ -51,13 +51,13 @@ async def test_deleting_a_puzzle_refreshes_the_matching_tab_for_its_hunt():
 
 @pytest.mark.asyncio
 async def test_deleting_a_minimeta_parent_refreshes_once_not_per_mini():
-    """Minis are never on the tab (parent_puzzle_id set), and the parent's own
+    """Minis are never on the tab (mini_of set), and the parent's own
     refresh runs after they are gone -- so TWO minis must still mean ONE refresh."""
     svc = _svc()
     hunt = make_hunt()
     parent = make_puzzle(id=1, tags=[], channel_id=None)
-    mini_a = make_puzzle(id=2, tags=[], channel_id=None, parent_puzzle_id=1)
-    mini_b = make_puzzle(id=3, tags=[], channel_id=None, parent_puzzle_id=1)
+    mini_a = make_puzzle(id=2, tags=[], channel_id=None, mini_of=1)
+    mini_b = make_puzzle(id=3, tags=[], channel_id=None, mini_of=1)
 
     refresh = await _delete(svc, hunt, parent, children={1: [mini_a, mini_b]})
 

@@ -24,7 +24,7 @@ def _group(gid, name, target, expected, confirmed=True):
 def _pz(pid, name, *, solved=False, answers=None, feeds=(), expected=1,
         feeds_nothing=False, parent=None, is_target=False):
     p = make_puzzle(id=pid, name=name, solved=solved, is_target=is_target,
-                    parent_puzzle_id=parent)
+                    mini_of=parent)
     p.expected_answers = expected
     p.feeds_nothing = feeds_nothing
     p.answers = answers if answers is not None else []

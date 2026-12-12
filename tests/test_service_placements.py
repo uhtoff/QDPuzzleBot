@@ -139,7 +139,7 @@ async def test_add_solution_on_a_solved_puzzle_auto_places(patched):
 async def test_a_mini_gets_no_placements_and_keeps_its_minimeta(patched):
     svc, announce = _service()
     p = _feeding(G1)
-    p.parent_puzzle_id = T3.id
+    p.mini_of = T3.id
     await svc.solve(None, make_hunt(), p, "x")
     assert p.answers is not None and p.answers[0].placements == []
     # Unchanged path: feeds_targets (fed group's meta + the minimeta).
@@ -356,7 +356,7 @@ async def test_place_answer_on_mini_refused(patched):
     svc, _ = _service()
     a1 = _ans(1, "A")
     p = _feeding(answers=[a1], solved=True)
-    p.parent_puzzle_id = T3.id
+    p.mini_of = T3.id
     with pytest.raises(ValueError, match="mini"):
         await svc.place_answer(p, GROUPS[G1], 1, only=False)
     patched["PuzzleJsonDb"].commit.assert_not_called()
@@ -369,7 +369,7 @@ async def test_tag_with_edge_feeds_on_mini_places_nothing(patched):
     svc, _ = _service()
     a1 = _ans(1, "A", feeds_nothing=True)
     p = _feeding(answers=[a1], solved=True)
-    p.parent_puzzle_id = T3.id
+    p.mini_of = T3.id
     p.feeds_nothing = True
     await svc.tag_with_edge(p, GROUPS[G1], "feeds")
     assert p.has_edge(G1, "feeds")
