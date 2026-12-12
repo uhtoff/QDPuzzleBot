@@ -1360,7 +1360,9 @@ class PuzzleService:
         minis = list(PuzzleJsonDb.get_subpuzzle_members(tag_group.id))
         rest = await self._select_group_members(tag_group, rollup)
         seen = {p.id for p in minis}
-        return minis + [p for p in rest if p.id not in seen]
+        # A mini of this group is in the first half; a mini of another group
+        # holding a legacy visible tag here does not belong at all.
+        return minis + [p for p in rest if p.id not in seen and not p.mini_of]
 
     async def _select_group_members(self, tag_group, rollup) -> list:
         """select_rollup_members' non-mini half: feeder membership by
@@ -1414,23 +1416,26 @@ class PuzzleService:
         region_names = resolve_region_names(
             getattr(e, "source_region_id", None) for e in raw_evidence)
         # Evidence from a mini acts as its parent's (user, 2026-12-12): it renders
-        # under the parent's informs row. A mini's clue on its own parent's table
-        # has no informs row to hang from (a puzzle does not inform itself), so it
-        # renders as a free row named after the mini. Non-mini sources are passed
-        # through as they always were. One lookup per distinct source id, none for
-        # a non-mini member.
+        # under the parent's informs row WHEN the parent is a member holding an
+        # informs edge to this group; otherwise (a clue on the mini's own parent,
+        # a legacy mini holding its own informs tag, a parent untagged or gone) it
+        # renders as a free row named after the mini, never hidden. Non-mini
+        # sources are passed through as they always were. One lookup per distinct
+        # source id, none for a non-mini member.
         known = {m.id: m for m in members if not m.mini_of}
-        as_parent = {}      # mini id -> parent id
-        mini_names = {}     # mini id -> its name, for a clue on its own parent
+        informers = {m.id for m in known.values()
+                     if "informs" in m.edges_for(tag_group.id)}
+        as_parent = {}      # mini id -> parent id, the parent an informs member
+        mini_names = {}     # mini id -> its name, for a free row
         for sid in {e.source_puzzle_id for e in raw_evidence
                     if e.source_puzzle_id and e.source_puzzle_id not in known}:
             src = PuzzleJsonDb.get_by_attr(id=sid)
             if src is None or not src.mini_of:
                 continue
-            if src.mini_of == metapuzzle.id:
-                mini_names[sid] = src.name
-            else:
+            if src.mini_of in informers:
                 as_parent[sid] = src.mini_of
+            else:
+                mini_names[sid] = src.name
         evidence = [
             {
                 "id": e.id,

@@ -440,9 +440,19 @@ async def _link(source_id, target_id, puzzles):
 
 @pytest.mark.asyncio
 async def test_link_from_a_mini_tags_its_parent_not_the_mini():
+    from contextlib import asynccontextmanager
+    locked = []
+
+    @asynccontextmanager
+    async def recording_lock(pid):
+        locked.append(pid)
+        yield
+
     puzzles = _cast()
-    svc, group = await _link(M2_ID, T_ID, puzzles)
+    with patch("bot.core.puzzle_service.puzzle_lock", recording_lock):
+        svc, group = await _link(M2_ID, T_ID, puzzles)
     svc.tag_with_edge.assert_awaited_once_with(puzzles[P_ID], group, "informs")
+    assert locked == [P_ID]     # the parent, the puzzle being tagged, is locked
 
 
 @pytest.mark.asyncio
@@ -574,6 +584,33 @@ async def test_evidence_from_a_mini_on_its_own_parent_is_a_free_row_named_for_th
     assert (got[8]["source_puzzle_id"], got[8]["source_label"]) == (None, "Mini Two")
     rows = contribution_rows(70, [], [got[8]])
     assert rows == [["informs:free:8", "Mini Two", "Information", got[8]["content"]]]
+
+
+@pytest.mark.asyncio
+async def test_a_minis_clue_is_a_free_row_while_its_parent_holds_no_informs_tag():
+    # Legacy data: Mini Two holds its own informs tag onto Lone's group, and
+    # Parent holds none. The clue shows as a row named after the mini, never hidden.
+    from bot.core.contribution import contribution_rows
+    puzzles = _cast()
+    m2, parent = puzzles[M2_ID], puzzles[P_ID]
+    m2.add_edge(GT_ID, "informs")
+    parent.add_edge(GT_ID, "feeds")     # a member, but not an informs one
+    for members in ([parent, m2], [parent]):
+        got = await _render([_evidence(7, M2_ID)], members, puzzles)
+        assert (got[7]["source_puzzle_id"], got[7]["source_label"]) == (None, "Mini Two")
+        rows = [r for r in contribution_rows(GT_ID, members, [got[7]]) if r[0].endswith(":7")]
+        assert rows == [["informs:free:7", "Mini Two", "Information", got[7]["content"]]]
+
+
+@pytest.mark.asyncio
+async def test_a_minis_clue_is_a_free_row_when_its_parent_cannot_be_loaded():
+    from bot.core.contribution import contribution_rows
+    puzzles = _cast()
+    del puzzles[P_ID]
+    got = await _render([_evidence(7, M2_ID)], [], puzzles)
+    assert (got[7]["source_puzzle_id"], got[7]["source_label"]) == (None, "Mini Two")
+    assert contribution_rows(GT_ID, [], [got[7]]) == [
+        ["informs:free:7", "Mini Two", "Information", got[7]["content"]]]
 
 
 def test_a_mini_evidence_entry_yields_the_free_row_named_for_the_mini():

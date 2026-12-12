@@ -85,6 +85,25 @@ class TestMembers:
                 group, RollupData(hunt_id=10, tag_group_id=3, source_mode="round"))
         assert [p.id for p in members] == [20, 2]
 
+    @pytest.mark.asyncio
+    async def test_a_foreign_mini_with_a_legacy_tag_here_is_not_a_member(self):
+        # A mini's answers go only in its own target's roll-up (user, 2026-12-12):
+        # a mini of another parent holding a legacy feeds tag into this group is
+        # dropped from the non-mini half, as the table hides it.
+        svc, _ = _svc()
+        group = make_round(id=3, target_puzzle_id=5)
+        m1 = make_puzzle(id=20, name="M1", mini_of=5, mini_group_id=3)
+        f1 = make_puzzle(id=2, name="F1")
+        f1.tag_edges = {3: {"feeds"}}
+        x = make_puzzle(id=40, name="X", mini_of=99, mini_group_id=77)
+        x.tag_edges = {3: {"feeds"}}
+        with _patched() as (pdb, _t, _r):
+            pdb.get_subpuzzle_members.return_value = [m1]
+            pdb.get_all_from_tag_group.return_value = [f1, x]
+            members = await svc.select_rollup_members(
+                group, RollupData(hunt_id=10, tag_group_id=3, source_mode="round"))
+        assert [p.id for p in members] == [20, 2]
+
 
 class TestRefreshParentRollup:
     @pytest.mark.asyncio
