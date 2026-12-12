@@ -317,7 +317,7 @@ async def test_changing_a_solved_minis_answer_refreshes_its_minimetas_rollup(wri
     answer onto the minimeta's own roll-up table (no tag-group refresh reaches it)."""
     gsheet = _gsheet()
     svc = _service(gsheet)
-    svc.refresh_minimeta = AsyncMock()
+    svc.refresh_parent_rollup = AsyncMock()
     minimeta = make_puzzle(id=50, name="The Minimeta")
     mini = _with_answers(["OLD"], solved=True, expected=1, id=71, mini_of=50)
     hunt = make_hunt()
@@ -329,14 +329,14 @@ async def test_changing_a_solved_minis_answer_refreshes_its_minimetas_rollup(wri
             await svc.edit_answer(None, hunt, mini, 1, "NEW")
     assert [a.answer for a in mini.answers] == ["NEW"]
     assert mini.solved is True
-    svc.refresh_minimeta.assert_awaited_once_with(hunt, minimeta)
+    svc.refresh_parent_rollup.assert_awaited_once_with(hunt, minimeta)
 
 
 @pytest.mark.asyncio
 async def test_a_failed_minimeta_refresh_does_not_fail_the_answer_change():
     gsheet = _gsheet()
     svc = _service(gsheet)
-    svc.refresh_minimeta = AsyncMock(side_effect=RuntimeError("sheets down"))
+    svc.refresh_parent_rollup = AsyncMock(side_effect=RuntimeError("sheets down"))
     minimeta = make_puzzle(id=50, name="The Minimeta")
     mini = _with_answers(["OLD"], solved=True, expected=1, id=71, mini_of=50)
     with _db() as pdb:
@@ -350,8 +350,8 @@ async def test_a_failed_minimeta_refresh_does_not_fail_the_answer_change():
 async def test_changing_an_ordinary_puzzles_answer_touches_no_minimeta():
     gsheet = _gsheet()
     svc = _service(gsheet)
-    svc.refresh_minimeta = AsyncMock()
+    svc.refresh_parent_rollup = AsyncMock()
     p = _with_answers(["OLD"], solved=True, expected=1)
     with _db():
         await svc.change_solution(None, make_hunt(), p, "NEW")
-    svc.refresh_minimeta.assert_not_awaited()
+    svc.refresh_parent_rollup.assert_not_awaited()

@@ -19,7 +19,7 @@ def _service(guild_channel_thread_id=9001):
     bot = MagicMock()
     bot.get_cog.return_value = None
     svc = PuzzleService(bot)
-    svc.refresh_minimeta = AsyncMock()
+    svc.refresh_parent_rollup = AsyncMock()
     svc.refresh_header_links = AsyncMock()
     return svc, guild
 

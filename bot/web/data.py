@@ -706,11 +706,13 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                                if g in eligible],
             })
 
-    # Puzzle-keyed (minimeta) rollups — excluded from get_rollups_by_tag_group since
-    # they are not group badges. Attach stale/error directly to each minimeta puzzle.
+    # A parent's roll-up on its hidden Minimeta group — excluded from
+    # get_rollups_by_tag_group since it is not a group badge. Attach stale/error
+    # directly to the parent puzzle (the group's target).
     rollup_rows = await fetch_all(
-        "SELECT target_puzzle_id, last_ok, last_error "
-        "FROM rollups WHERE hunt_id = %s AND target_puzzle_id IS NOT NULL",
+        "SELECT g.target_puzzle_id, r.last_ok, r.last_error FROM rollups r "
+        "JOIN tag_group g ON g.id = r.tag_group_id "
+        "WHERE r.hunt_id = %s AND g.type = 'Minimeta'",
         (hunt_id,),
     )
     for r in rollup_rows:
@@ -893,10 +895,12 @@ async def get_rollups_by_tag_group(hunt_id):
     dashboard "sheet stale" badge (M5). A group with no rollup row is treated as
     not-stale (never refreshed yet, or no sheet). Includes source_mode (M7)."""
     rows = await fetch_all(
-        # tag_group_id IS NOT NULL excludes M8 puzzle-keyed (minimeta) roll-ups, which are
-        # not group badges and would otherwise add a stray None key to this map.
-        "SELECT tag_group_id, last_ok, last_error, source_mode FROM rollups "
-        "WHERE hunt_id = %s AND tag_group_id IS NOT NULL",
+        # A hidden Minimeta group's roll-up is a parent puzzle's table, not a group
+        # badge: it is attached to the puzzle in get_hunt_puzzles instead. The
+        # join also leaves out any row with no group (tag_group_id NULL).
+        "SELECT r.tag_group_id, r.last_ok, r.last_error, r.source_mode FROM rollups r "
+        "JOIN tag_group g ON g.id = r.tag_group_id "
+        "WHERE r.hunt_id = %s AND COALESCE(g.type, '') <> 'Minimeta'",
         (hunt_id,),
     )
     return {

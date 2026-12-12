@@ -184,9 +184,9 @@ def test_a_solved_tab_hunt_minimetas_table_renders_on_the_solved_spreadsheet():
     sent = _record_batches(cog)
     reads = _sheets_only_on(cog, "SOLVED", 900)
     minimeta = _puzzle(on_solved_sheet=True, solved=True)
-    mini = make_puzzle(id=3, name="Mini", solution="x")
+    mini = make_puzzle(id=3, name="Mini", solution="x", mini_group_id=5)
 
-    asyncio.run(cog.render_minimeta_contribution(minimeta, [mini]))
+    asyncio.run(cog.render_contribution(minimeta, 5, [mini], []))
     assert reads and all(sid == "SOLVED" for _kind, sid in reads), reads
     assert sent == ["SOLVED"]
 

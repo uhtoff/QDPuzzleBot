@@ -301,7 +301,7 @@ def _svc_with(cog):
     svc = PuzzleService(bot)
     svc.notifier = MagicMock(board_changed=AsyncMock())
     svc.refresh_target = AsyncMock()
-    svc.refresh_minimeta = AsyncMock()
+    svc.refresh_parent_rollup = AsyncMock()
     svc.refresh_header_links = AsyncMock()
     # The Meta Matching tab lives in the hunt's own sheet, not the puzzle's
     # file; these tests pin per-file writes (covered in its own test files).

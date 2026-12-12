@@ -235,8 +235,12 @@ async def test_the_queries_issued_carry_the_filters_the_payload_depends_on():
     assert f"AND NOT {is_mini_sql('puzzles')}" in main_sql
     # ...and fetched separately.
     assert f"AND {is_mini_sql('p')}" in joined
-    # Puzzle-keyed rollups only: group badges come from get_rollups_by_tag_group.
-    assert "target_puzzle_id IS NOT NULL" in joined
+    # Hidden-group rollups only, attached to the group's target puzzle: visible
+    # group badges come from get_rollups_by_tag_group.
+    rollup_sql = next(q for q in fake.queries if "FROM rollups" in q)
+    assert "JOIN tag_group g ON g.id = r.tag_group_id" in rollup_sql
+    assert "g.type = 'Minimeta'" in rollup_sql
+    assert rollup_sql.startswith("SELECT g.target_puzzle_id")
     # The minis' image ids are scoped to this hunt's minis.
     image_sql = next(q for q in fake.queries if q.startswith("SELECT pi.puzzle_id, pi.media_id"))
     assert "p.hunt_id = %s" in image_sql and is_mini_sql("p") in image_sql

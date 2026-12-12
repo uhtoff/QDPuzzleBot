@@ -493,23 +493,33 @@ class TestUnsolveMiniByNumber:
 
 
 class TestRefreshMiniMetaUsesStandardPath:
+    @patch("bot.core.puzzle_service.EvidenceJsonDb")
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
     @patch("bot.core.puzzle_service.RollupsJsonDb")
     @patch("bot.core.puzzle_service.rollup_lock")
-    async def test_calls_render_minimeta_contribution(self, lock_cm, RollupsDb, PuzzleDb):
-        """refresh_minimeta must call render_minimeta_contribution (standard path)."""
+    async def test_calls_render_contribution(self, lock_cm, RollupsDb, PuzzleDb, TagDb, EvDb):
+        """refresh_parent_rollup must render through the standard group path
+        (render_contribution on the hidden group the minis are tagged into)."""
         from unittest.mock import AsyncMock, MagicMock
         from bot.core.puzzle_service import PuzzleService
+        from tests.conftest import make_round
 
         minimeta = make_puzzle(id=1, hunt_id=10)
         hunt = make_hunt(id=10)
-        children = [make_puzzle(id=2, mini_of=1)]
-        PuzzleDb.get_children.return_value = children
+        children = [make_puzzle(id=2, mini_of=1, mini_group_id=4)]
+        hidden = make_round(id=4, target_puzzle_id=1, category_id=None)
+        TagDb.get_by_attr.return_value = None
+        TagDb.get_minimeta_group.return_value = hidden
+        PuzzleDb.get_by_attr.return_value = minimeta
+        PuzzleDb.get_subpuzzle_members.return_value = children
+        PuzzleDb.get_all_from_tag_group.return_value = []
+        EvDb.get_all.return_value = []
         RollupsDb.get_by_attr.return_value = None
 
         gsheet = MagicMock()
-        gsheet.render_minimeta_contribution = AsyncMock()
-        gsheet._record_rollup_tab = AsyncMock()
+        gsheet.render_contribution = AsyncMock()
+        gsheet.stamp_rollup_metadata = AsyncMock(return_value=(None, None))
         bot = MagicMock()
         bot.get_cog.return_value = gsheet
 
@@ -521,9 +531,10 @@ class TestRefreshMiniMetaUsesStandardPath:
         lock_cm.side_effect = _noop
 
         svc = PuzzleService(bot)
-        await svc.refresh_minimeta(hunt, minimeta)
+        await svc.refresh_parent_rollup(hunt, minimeta)
 
-        gsheet.render_minimeta_contribution.assert_awaited_once_with(minimeta, children, link_for=ANY)
+        gsheet.render_contribution.assert_awaited_once_with(
+            minimeta, 4, children, evidence=[], link_for=ANY)
 
 
 class TestRemoveMinimeta:
@@ -558,19 +569,24 @@ class TestRemoveMinimeta:
 
     @patch("bot.core.puzzle_service.RollupsJsonDb")
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_deletes_rollup_row_when_present(self, PuzzleDb, RollupDb):
+    async def test_leaves_the_rollup_row_to_the_group_cascade(self, PuzzleDb, RollupDb):
+        """The rollup row is the hidden group's, removed by the rollups foreign key
+        cascade when the last mini's delete drops the group (proved live in
+        tests/test_parent_rollup_live_db.py). remove_minimeta deletes no row itself,
+        or a promoted parent would lose its visible group's row."""
         from bot.core.puzzle_service import PuzzleService
         svc = PuzzleService(MagicMock())
         minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
-        svc.get_minis = MagicMock(return_value=[])
+        mini = make_puzzle(id=2, mini_of=1)
+        svc.get_minis = MagicMock(return_value=[mini])
         svc.delete_puzzle = AsyncMock()
         svc._gsheet_cog = MagicMock(return_value=None)
-        rollup = MagicMock(id=7)
-        RollupDb.get_by_attr.return_value = rollup
+        RollupDb.get_by_attr.return_value = MagicMock(id=7)
 
         await svc.remove_minimeta(None, make_hunt(), minimeta)
 
-        RollupDb.delete.assert_called_once_with(7)
+        svc.delete_puzzle.assert_awaited_once_with(None, ANY, mini)
+        RollupDb.delete.assert_not_called()
 
     @staticmethod
     def _gsheet_with_tables(tables):
@@ -593,7 +609,7 @@ class TestRemoveMinimeta:
         minimeta.google_page_id = "99"
         svc.get_minis = MagicMock(return_value=[])
         svc.delete_puzzle = AsyncMock()
-        # OUR rollup table, named the way render_minimeta_contribution creates it.
+        # OUR rollup table, named the way the roll-up render creates it.
         gsheet = self._gsheet_with_tables(
             [{"tableId": "t", "name": "Contributions 99"}])
         svc._gsheet_cog = MagicMock(return_value=gsheet)
@@ -670,7 +686,8 @@ class TestRemoveMinimeta:
 
 class TestDeleteMini:
     """delete_mini is a separate seam from delete_puzzle: it must also re-render
-    the parent minimeta's puzzle-keyed rollup, which refresh_targets never covers."""
+    the parent's roll-up (on the group the minis are tagged into), which
+    delete_puzzle's refresh_targets of the mini's visible tags never covers."""
 
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
     async def test_deletes_and_refreshes_parent_rollup(self, PuzzleDb):
@@ -681,15 +698,45 @@ class TestDeleteMini:
         PuzzleDb.get_by_attr.return_value = minimeta
         svc = PuzzleService(MagicMock())
         svc.delete_puzzle = AsyncMock()
-        svc.refresh_minimeta = AsyncMock()
+        svc.refresh_parent_rollup = AsyncMock()
         hunt = make_hunt(id=10)
         guild = MagicMock()
+        PuzzleDb.get_children.return_value = [make_puzzle(id=3, mini_of=1)]
 
         returned = await svc.delete_mini(guild, hunt, mini)
 
         svc.delete_puzzle.assert_awaited_once_with(guild, hunt, mini)
-        svc.refresh_minimeta.assert_awaited_once_with(hunt, minimeta)
+        svc.refresh_parent_rollup.assert_awaited_once_with(hunt, minimeta)
         assert returned is minimeta
+
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
+    @patch("bot.core.puzzle_service.PuzzleJsonDb")
+    async def test_the_last_mini_puts_the_tab_back(self, PuzzleDb, TagDb):
+        """The last mini of an unpromoted parent: its hidden group went with it, so
+        there is no table to render; the tab is demoted (spec: the puzzle is an
+        ordinary puzzle again). A promoted parent keeps its visible group's table,
+        which is re-rendered."""
+        from bot.core.puzzle_service import PuzzleService
+
+        minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
+        PuzzleDb.get_by_attr.return_value = minimeta
+        PuzzleDb.get_children.return_value = []
+        TagDb.get_by_attr.return_value = None
+        svc = PuzzleService(MagicMock())
+        svc.delete_puzzle = AsyncMock()
+        svc.refresh_parent_rollup = AsyncMock()
+        svc._demote_tab_if_promoted = AsyncMock()
+        hunt = make_hunt(id=10)
+
+        await svc.delete_mini(None, hunt, make_puzzle(id=2, mini_of=1))
+        svc._demote_tab_if_promoted.assert_awaited_once_with(hunt, minimeta)
+        svc.refresh_parent_rollup.assert_not_awaited()
+
+        svc._demote_tab_if_promoted.reset_mock()
+        TagDb.get_by_attr.return_value = MagicMock(id=6)   # a visible group targets it
+        await svc.delete_mini(None, hunt, make_puzzle(id=2, mini_of=1))
+        svc._demote_tab_if_promoted.assert_not_awaited()
+        svc.refresh_parent_rollup.assert_awaited_once_with(hunt, minimeta)
 
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
     async def test_rollup_refresh_follows_the_deletion(self, PuzzleDb):
@@ -701,7 +748,8 @@ class TestDeleteMini:
         calls = []
         svc = PuzzleService(MagicMock())
         svc.delete_puzzle = AsyncMock(side_effect=lambda *a: calls.append("delete"))
-        svc.refresh_minimeta = AsyncMock(side_effect=lambda *a: calls.append("refresh"))
+        svc.refresh_parent_rollup = AsyncMock(side_effect=lambda *a: calls.append("refresh"))
+        PuzzleDb.get_children.return_value = [make_puzzle(id=3, mini_of=1)]
 
         await svc.delete_mini(None, make_hunt(), make_puzzle(id=2, mini_of=1))
 
@@ -743,7 +791,7 @@ def _files_mini_setup(minimeta_file="MMFILE"):
     bot = MagicMock()
     bot.get_cog.return_value = gsheet
     svc = PuzzleService(bot)
-    svc.refresh_minimeta = AsyncMock()
+    svc.refresh_parent_rollup = AsyncMock()
     svc.refresh_header_links = AsyncMock()
     return svc, gsheet, guild, hunt, minimeta
 

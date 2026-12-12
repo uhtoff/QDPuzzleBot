@@ -2713,39 +2713,6 @@ class GoogleSheets(commands.Cog):
                                            spreadsheet_id=spreadsheet_id)
         return None
 
-    async def render_minimeta_contribution(self, minimeta, members, link_for=None):
-        """Render the contribution table on a minimeta's own tab.
-
-        Synthesizes a 'Feeder' row for each mini-puzzle child, keyed by puzzle id
-        for stable reconciliation. Lazily promotes the tab to target layout (inserts
-        the 4-column contribution area at A–D) if the Table is not yet present —
-        this handles both new minimetas and ones created before this feature."""
-        page_id = minimeta.google_page_id
-        if page_id is None:
-            return
-        # _ensure_contribution_table is the stronger form of the bare has_table
-        # test that used to live here (M18): it probes the tab's actual geometry
-        # before promoting, where "no Table -> promote" re-shifted a
-        # tableless-but-already-promoted tab and inserted four more columns.
-        # Its own spreadsheet by the location rule: a solved tab-hunt minimeta's
-        # tab is on the solved spreadsheet (code map complication 9).
-        spreadsheet_id = self.spreadsheet_of(minimeta)
-        snapshot = await self._ensure_contribution_table(minimeta, spreadsheet_id=spreadsheet_id)
-        rows = [
-            [f"feeds:{m.id}", Link(m.name, link_for(m)) if link_for is not None else m.name, "Feeder", m.solution.upper() if m.solution else ""]
-            for m in members
-            if m.id != minimeta.id
-        ]
-        await self.reconcile_table(
-            page_id=page_id,
-            desired_rows=rows,
-            data_col_count=len(self.CONTRIBUTION_HEADER),
-            grey_below=True,
-            table_name=contribution_table_name(page_id),
-            sheet_snapshot=snapshot,
-            spreadsheet_id=spreadsheet_id,
-        )
-
     async def render_contribution(self, target_puzzle, tag_group_id, members, evidence,
                                   link_for=None):
         """Render the unified contribution table on the target's tab.

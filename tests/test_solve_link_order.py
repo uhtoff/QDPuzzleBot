@@ -25,7 +25,7 @@ def _group(id, target_puzzle_id):
 
 
 def _setup(PuzzleDb, TagGroupDb, groups, *, move_error=None, failing_group_ids=()):
-    """Service whose cog move, refresh_target and refresh_minimeta all append to
+    """Service whose cog move, refresh_target and refresh_parent_rollup all append to
     one shared log, so the test can read their relative order. Each refresh entry
     also records how many PuzzleJsonDb.commit calls had happened by then."""
     from bot.core.puzzle_service import PuzzleService
@@ -53,9 +53,9 @@ def _setup(PuzzleDb, TagGroupDb, groups, *, move_error=None, failing_group_ids=(
             raise RuntimeError("Sheets 500")
     svc.refresh_target = AsyncMock(side_effect=refresh_target)
 
-    async def refresh_minimeta(hunt, parent):
+    async def refresh_parent_rollup(hunt, parent):
         log.append(("minimeta", parent.id, PuzzleDb.commit.call_count))
-    svc.refresh_minimeta = AsyncMock(side_effect=refresh_minimeta)
+    svc.refresh_parent_rollup = AsyncMock(side_effect=refresh_parent_rollup)
     return svc, log, gsheet_cog
 
 

@@ -6,9 +6,10 @@ edge_type_filter — inert at their defaults until M6/M7), and the success/failu
 of the last refresh (last_ok / last_error / updated_at) which the dashboard
 surfaces as a "sheet stale" badge.
 
-Identity is per tag_group_id (one rollup per meta tag_group) OR, since M8, per
-target_puzzle_id (one rollup per minimeta whose mini-puzzles render onto its own
-sheet — the puzzle-keyed path). Exactly one of tag_group_id / target_puzzle_id is set.
+Identity is per tag_group_id: one rollup per group with a target, visible or a
+parent's hidden Minimeta group (whose minis render onto the parent's own sheet).
+target_puzzle_id is the M8 puzzle-keyed identity, no longer written; migration 079
+moves the old rows onto their group, and the column goes in a later stage.
 See docs/superpowers/specs/2026-06-22-m5-rollups-design.md.
 """
 from dataclasses import dataclass, fields
@@ -25,8 +26,8 @@ logger = logging.getLogger(__name__)
 class RollupData:
     id: int = 0
     hunt_id: int = 0
-    tag_group_id: Optional[int] = None        # NULL for puzzle-keyed (minimeta) roll-ups
-    target_puzzle_id: Optional[int] = None  # M8: minimeta target (round_id is NULL)
+    tag_group_id: Optional[int] = None        # NULL only on an old puzzle-keyed row (pre-079)
+    target_puzzle_id: Optional[int] = None  # M8 puzzle-keyed identity; no longer written
     tab_page_id: Optional[int] = None
     metadata_id: Optional[int] = None
     source_mode: str = "round"            # inert until M7 (round/subtree/explicit)
