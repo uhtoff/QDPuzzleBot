@@ -165,9 +165,11 @@ def test_file_owner_and_top_level_lookup_skip_minis_by_tag():
     ids = []
     try:
         sheet = f"MiniOfSheet{next(_channels)}"
+        # The mini is inserted FIRST so it has the lower id: only a working mini
+        # filter (not ORDER BY id) makes get_file_owner return P.
+        c = _puzzle("FileOwnerC", sheet=sheet); ids.append(c)  # column NULL
         p = _puzzle("FileOwnerP", sheet=sheet); ids.append(p)
         gp = _group(p, MINIMETA_GROUP_TYPE)
-        c = _puzzle("FileOwnerC", sheet=sheet); ids.append(c)  # column NULL
         _tag(gp, c, SUBPUZZLE_EDGE)
         assert PuzzleJsonDb.get_file_owner(sheet).id == p
         assert PuzzleJsonDb.find_top_level_by_name(live_hunt_id(), "FileOwnerC") is None

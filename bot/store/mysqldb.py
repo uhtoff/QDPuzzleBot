@@ -948,14 +948,14 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         return self.construct_puzzles([row])[0]
 
     def construct_puzzles(self, rows) -> List[PuzzleData]:
-        """Hydrate many rows in a fixed 5 queries, not 5 *per row* (T5).
+        """Hydrate many rows in a fixed 6 queries, not 6 *per row* (T5).
 
         The per-puzzle path ran get_tags/get_additional_sheets/get_is_target/
         get_is_minimeta for every row, so a 100-puzzle hunt cost ~400 sequential
         round-trips -- and these are synchronous calls on the gateway thread, so
         the event loop is blocked for all of them. The list paths below all come
-        through here; the five hydrators (tags, additional sheets, is_target,
-        is_minimeta, answers) fan the whole batch into one IN (...) query each.
+        through here; the six hydrators (tags, additional sheets, is_target,
+        is_minimeta, mini_of, answers) fan the whole batch into one IN (...) query each.
         """
         puzzles = [PuzzleData.import_dict(row) for row in rows]
         if not puzzles:
