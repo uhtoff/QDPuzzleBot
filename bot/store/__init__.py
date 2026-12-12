@@ -27,6 +27,7 @@ class DictCursor(Protocol):
 from .puzzle_settings import GuildSettings
 from .puzzle_data import PuzzleData, MissingPuzzleError, AdditionalSheetData
 from .tag_group_data import TagGroupData, resolve_group, GroupMatch, split_group_and_answer, GroupSplit, SUBPUZZLE_EDGE, MINIMETA_GROUP_TYPE  # noqa: F401  (re-exports)
+from .subpuzzle_sql import is_mini_sql, mini_parent_sql  # noqa: F401  (re-exports)
 from .rollup_data import RollupData
 from .hunt_data import HuntData
 from .evidence_data import EvidenceData

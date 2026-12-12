@@ -131,6 +131,8 @@ _UNSTORED_SETTING_KEYS = {
         "is_target": "It's worked out from the puzzle's groups — use `!convert_to_meta` "
                      "(or the other `!convert_to_*` commands).",
         "is_minimeta": "It's worked out from the puzzle's minis — use `!make_minimeta`.",
+        "mini_of": "It's worked out from the puzzle's `subpuzzle` tag, not a setting.",
+        "mini_group_id": "It's worked out from the puzzle's `subpuzzle` tag, not a setting.",
         "tags": "Use `!feeds` / `!informs` / `!groups_with` / `!remove_from`.",
         "tag_edges": "Use `!feeds` / `!informs` / `!groups_with` / `!remove_from`.",
         "additional_sheets": "Use `!add_sheet` / `!remove_sheet`.",

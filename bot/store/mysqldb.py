@@ -15,6 +15,7 @@ from bot.core.constants import HEADER_STYLES
 from .answer_data import AnswerData
 from .puzzle_data import PuzzleData, MissingPuzzleError, AdditionalSheetData
 from .tag_group_data import TagGroupData, MINIMETA_GROUP_TYPE
+from .subpuzzle_sql import is_mini_sql
 from .tag_group_category_data import TagGroupCategoryData
 from .hunt_category_data import HuntCategoryData
 from .rollup_data import RollupData
@@ -941,7 +942,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
     # voice_channel_id: written only by set_voice_channel (a stale PuzzleData
     # saved whole must not clear it, or its voice channel is never cleaned up).
     SPECIAL_ATTR = ['tags', 'additional_sheets', 'tag_edges', 'is_target', 'is_minimeta',
-                    'voice_channel_id', 'answers', 'answers_dirty']
+                    'voice_channel_id', 'answers', 'answers_dirty', 'mini_of', 'mini_group_id']
 
     def construct_puzzle(self, row):
         return self.construct_puzzles([row])[0]
@@ -963,6 +964,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         self._hydrate_additional_sheets(puzzles)
         self._hydrate_is_target(puzzles)
         self._hydrate_is_minimeta(puzzles)
+        self._hydrate_mini_of(puzzles)
         self._hydrate_answers(puzzles)
         return puzzles
 
@@ -1108,18 +1110,31 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         if not google_sheet_id:
             return None
         rows = self._fetch_all(
-            "SELECT * FROM puzzles WHERE google_sheet_id = %s AND parent_puzzle_id IS NULL "
+            "SELECT * FROM puzzles WHERE google_sheet_id = %s "
+            f"AND NOT {is_mini_sql('puzzles')} "
             "ORDER BY id ASC LIMIT 1",
             (google_sheet_id,),
         )
         puzzles = self.construct_puzzles(rows)
         return puzzles[0] if puzzles else None
 
-    def get_children(self, parent_puzzle_id: int):
-        """Return all mini-puzzles whose parent_puzzle_id matches."""
+    def get_children(self, parent_id: int):
+        """The minis of *parent_id*: puzzles `subpuzzle`-tagged into any group that
+        targets it."""
         rows = self._fetch_all(
-            "SELECT * FROM puzzles WHERE parent_puzzle_id = %s ORDER BY id ASC",
-            (parent_puzzle_id,),
+            "SELECT * FROM puzzles WHERE id IN (SELECT st.puzzle_id FROM tags st "
+            "JOIN tag_group sg ON sg.id = st.tag_group_id "
+            "WHERE st.edge_type = 'subpuzzle' AND sg.target_puzzle_id = %s) ORDER BY id ASC",
+            (parent_id,),
+        )
+        return self.construct_puzzles(rows)
+
+    def get_subpuzzle_members(self, tag_group_id: int) -> List[PuzzleData]:
+        """The puzzles `subpuzzle`-tagged into that group, oldest first."""
+        rows = self._fetch_all(
+            "SELECT * FROM puzzles WHERE id IN (SELECT puzzle_id FROM tags "
+            "WHERE tag_group_id = %s AND edge_type = 'subpuzzle') ORDER BY id ASC",
+            (tag_group_id,),
         )
         return self.construct_puzzles(rows)
 
@@ -1147,7 +1162,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         The column collation does the case/accent folding."""
         row = self._fetch_one(
             "SELECT * FROM puzzles WHERE hunt_id = %s AND name = %s "
-            "AND parent_puzzle_id IS NULL ORDER BY id LIMIT 1",
+            f"AND NOT {is_mini_sql('puzzles')} ORDER BY id LIMIT 1",
             (hunt_id, name),
         )
         return self.construct_puzzle(row) if row else None
@@ -1201,22 +1216,38 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             puzzle.is_target = pid in targeted
 
     def _hydrate_is_minimeta(self, puzzles):
-        """Derive is-minimeta: True iff this puzzle has mini-children.
+        """Derive is-minimeta: True iff some group targeting this puzzle has a
+        `subpuzzle` member (i.e. it has minis).
 
-        A minimeta is keyed by parent_puzzle_id (the puzzle-keyed roll-up path),
-        not tag_group.target_puzzle_id, so it is invisible to get_is_target even
-        though its tab is promoted to the same shifted target geometry. Eager-load
-        it here, the single read seam, so is-minimeta reads stay free attribute
-        accesses (e.g. _header_shift needs it to offset solution/progress writes)."""
+        Eager-loaded here, the single read seam, so is-minimeta reads stay free
+        attribute accesses (e.g. _header_shift needs it to offset solution/progress
+        writes)."""
         by_id = {p.id: p for p in puzzles}
         rows = self._fetch_all(
-            "SELECT DISTINCT parent_puzzle_id FROM puzzles"
-            f" WHERE parent_puzzle_id IN ({self._placeholders(len(by_id))})",
+            "SELECT DISTINCT sg.target_puzzle_id FROM tag_group sg"
+            " JOIN tags st ON st.tag_group_id = sg.id AND st.edge_type = 'subpuzzle'"
+            f" WHERE sg.target_puzzle_id IN ({self._placeholders(len(by_id))})",
             tuple(by_id),
         )
-        parents = {row['parent_puzzle_id'] for row in rows}
+        parents = {row['target_puzzle_id'] for row in rows}
         for pid, puzzle in by_id.items():
             puzzle.is_minimeta = pid in parents
+
+    def _hydrate_mini_of(self, puzzles):
+        """Set mini_of / mini_group_id from each puzzle's `subpuzzle` tag (the lowest
+        group id if, against the rules, there are several)."""
+        by_id = {p.id: p for p in puzzles}
+        rows = self._fetch_all(
+            "SELECT st.puzzle_id, st.tag_group_id, sg.target_puzzle_id FROM tags st"
+            " JOIN tag_group sg ON sg.id = st.tag_group_id"
+            f" WHERE st.edge_type = 'subpuzzle' AND st.puzzle_id IN ({self._placeholders(len(by_id))})"
+            " ORDER BY st.tag_group_id DESC",
+            tuple(by_id),
+        )
+        for row in rows:  # descending, so the lowest group id is written last and wins
+            puzzle = by_id[row['puzzle_id']]
+            puzzle.mini_of = row['target_puzzle_id']
+            puzzle.mini_group_id = row['tag_group_id']
 
     def _hydrate_answers(self, puzzles):
         """Load puzzle_answers onto every puzzle in one IN (...) query, ordered by
