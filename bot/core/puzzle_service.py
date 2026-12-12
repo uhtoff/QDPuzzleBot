@@ -3341,6 +3341,16 @@ class PuzzleService:
         # bounded because a mini has no children of its own.
         for mini in PuzzleJsonDb.get_children(puzzle.id):
             await self.delete_puzzle(guild, hunt, mini)
+        # Extra sheets first. A puzzle with its own file (files mode, not a mini)
+        # loses the whole file below, tabs and all; any extra that is not in that
+        # file -- every extra of a mini (its tabs are in its parent's file) and of
+        # a tabs-hunt puzzle -- must have its tab removed here or it is left
+        # behind (seen on the test site, 2026-12-12).
+        own_file = puzzle.google_sheet_id if not puzzle.parent_puzzle_id else None
+        for sheet in list(puzzle.additional_sheets or []):
+            if own_file and sheet.google_sheet_id == own_file:
+                continue
+            await self._delete_additional_sheet(hunt, puzzle, sheet)
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             await gsheet_cog.delete_puzzle_spreadsheet(puzzle)
