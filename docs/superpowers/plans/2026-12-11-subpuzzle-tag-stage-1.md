@@ -305,3 +305,67 @@ async def test_a_visible_group_is_never_dropped():
   9. The same pre-flight and check on the live database before and after the live push.
 - [ ] **Step 2: Run the full suite, ruff and basedpyright** (commands under Global Constraints). Compare the skipped count with `staging`'s; a change is a failure until explained.
 - [ ] **Step 3: Commit** (`docs(plans): stage 1 of the subpuzzle tag built; its checklist for the test site`).
+
+---
+
+### Task 6: A parent's group follows it through promote and demote (added 2026-12-12; runs before Task 5)
+
+Found by Task 4's review: `convert_to_type`'s promote-in-place branch looks for the puzzle's group with `get_by_attr(target_puzzle_id=…)`, which no longer returns a `Minimeta` group, so for a puzzle with minis it made a second group with the same `category_id` (the puzzle's channel) and hit the unique key. Promoting a puzzle with minis works today. User ruling, 2026-12-12: **the hidden group becomes the visible one** (the spec's "Promotion" section, pulled forward for the paths that exist today). Converting back leaves the puzzle with a hidden group again.
+
+**Files:**
+- Modify: `bot/core/puzzle_service.py` — `convert_to_type` (the promote-in-place branch, `if tag_group is None:` after the `not_a_metapuzzle` refusal), `convert_to_puzzle`, `_demote_group_target`; one new helper beside `_subpuzzle_group_for`
+- Test: `tests/test_subpuzzle_promotion.py`
+
+**Interfaces:**
+- Consumes: `TagGroupJsonDb.get_minimeta_group`, `PuzzleJsonDb.get_children`, `PuzzleJsonDb.get_subpuzzle_group_id`, `PuzzleJsonDb.delete_tag_edge(puzzle_id, tag_group_id, edge_type)`, `PuzzleJsonDb.tag_puzzle_with_edge`, `self._subpuzzle_group_for`, `SUBPUZZLE_EDGE`.
+- Produces, on the service:
+  - `_rehome_minis(self, hunt, parent) -> None` — for a puzzle that has just stopped being a visible group's target: if it has minis (`PuzzleJsonDb.get_children(parent.id)`), `group = self._subpuzzle_group_for(hunt, parent)` (which now finds or makes its `Minimeta` group), and for each mini whose `get_subpuzzle_group_id` is not `group.id`: `delete_tag_edge(mini.id, old, SUBPUZZLE_EDGE)` when there is an old one, then `tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)`. No minis: does nothing.
+
+**Rules:**
+
+1. **Promote.** In `convert_to_type`'s promote-in-place branch, when `TagGroupJsonDb.get_minimeta_group(puzzle.id)` returns a group, that group is used instead of a new `TagGroupData`: set `type = new_type`, `name = puzzle.name`, `group_code = TagGroupJsonDb.generate_uid("group_code", 6, puzzle.name)`, commit. Everything after (target id, `puzzle.add_tag`, `_make_target_in_place`, the edge flip, source mode, glyphs) runs as it does for a new group. No second `tag_group` row is made. The minis' `subpuzzle` tags are not touched. `already_grouped` stays False.
+2. **Convert back.** In `convert_to_puzzle`, after the visible group is deleted and its id is cleared from the puzzle in memory, call `self._rehome_minis(hunt, puzzle)`. (The group delete took the minis' tags with it; this gives them a fresh hidden group. Deleting and re-making, not retyping, so every cascade a group delete runs today still runs.)
+3. **Demoted but kept.** In `_demote_group_target`, when `deleting` is False, after the group's `target_puzzle_id` is cleared and committed, call `self._rehome_minis(hunt, target)`: its minis leave the surviving group for a hidden group of their own.
+4. `make_group_target` still refuses a puzzle with minis (`is_minimeta`) and a mini (`is_mini`); unchanged.
+5. **Stop and report** if, at a call site, the surviving visible group can still hold `category_id == <the puzzle's channel id>` at the moment `_rehome_minis` runs (the new hidden group wants that value and the column is unique). Do not invent another home.
+
+- [ ] **Step 1: Write the failing tests** (mocked DAOs at the service import site, as `tests/test_subpuzzle_dual_write.py`).
+
+```python
+async def test_promoting_a_parent_retypes_its_hidden_group():
+    # get_by_attr(target_puzzle_id) -> None; get_minimeta_group -> group id 70, type 'Minimeta', name 'Old Name'
+    # await service.convert_to_type(guild, hunt, parent, "Metapuzzle")
+    # every TagGroupJsonDb.commit call was given the SAME object, id 70; its type == 'Metapuzzle',
+    #   name == parent.name, group_code is the generate_uid value; no commit of any other group
+    # the returned group is that object; tag_puzzle_with_edge was never called with 'subpuzzle'
+
+async def test_promoting_a_puzzle_without_minis_still_makes_a_new_group():
+    # get_minimeta_group -> None: a new TagGroupData is committed with category_id == puzzle.channel_id (today's behaviour)
+
+async def test_convert_back_gives_the_minis_a_new_hidden_group():
+    # parent is target of Metapuzzle group 5; get_children -> [mini 9, mini 10]
+    # after the delete: get_by_attr(target_puzzle_id) -> None, get_minimeta_group -> None, group commit sets id 71,
+    #   get_subpuzzle_group_id -> None for both
+    # await service.convert_to_puzzle(guild, hunt, parent)
+    # TagGroupJsonDb.delete called once with 5, BEFORE the commit of the new group (call order pinned)
+    # new group: type 'Minimeta', target_puzzle_id parent.id, category_id parent.channel_id
+    # tag_puzzle_with_edge calls include (parent.id, 71, 'target'), (9, 71, 'subpuzzle'), (10, 71, 'subpuzzle')
+
+async def test_convert_back_without_minis_makes_no_group():
+    # get_children -> []: no TagGroupJsonDb.commit, no 'subpuzzle' tag call
+
+async def test_demoted_target_keeps_its_minis_in_a_hidden_group():
+    # _demote_group_target(guild, hunt, group 5, target with minis 9 and 10, edge 'none')
+    # get_subpuzzle_group_id -> 5 for both; new hidden group id 71
+    # delete_tag_edge calls == [(9, 5, 'subpuzzle'), (10, 5, 'subpuzzle')]
+    # tag_puzzle_with_edge includes (9, 71, 'subpuzzle'), (10, 71, 'subpuzzle')
+    # and with deleting=True: no hidden group made, no 'subpuzzle' call
+```
+
+- [ ] **Step 2: Run; expect failures.**
+- [ ] **Step 3: Implement** the helper and the three call sites.
+- [ ] **Step 4: Run; expect 5 passed.** Then `tests/test_subpuzzle_dual_write.py tests/test_make_target_teardown_e2e.py tests/test_minimeta_service.py` and every test file that covers `convert_to_type`, `convert_to_puzzle` and `_demote_group_target` (find them with grep). A pre-existing test that fails because a mocked DAO lacks one of the new calls gets the missing mock set and nothing else; say so per test in the commit message.
+- [ ] **Step 5: Mutation checks.** (a) Make the promote branch ignore the hidden group (always build a new `TagGroupData`): test 1 must fail. (b) Make `_rehome_minis` return immediately: tests 3 and 5 must fail. Restore by editing back.
+- [ ] **Step 6: Commit** (`feat(minis): a parent's hidden group is promoted with it, and its minis keep a group when it is demoted`).
+
+Known and left for the stage 2 plan: `_promote_group_to_target` can reuse an existing member as a group's new target; if that member has minis it then has both a hidden group (holding its minis' tags) and the visible one. The check query still passes.
