@@ -255,7 +255,7 @@ async def test_group_convert_deletes_target_predicts_the_bot_made_delete():
 async def test_bot_made_delete_sweeps_the_targets_minis():
     """The delete branch removes the target's minis through delete_puzzle,
     as delete_puzzle and delete_round do, instead of leaving them orphaned
-    (parent_puzzle_id is ON DELETE SET NULL)."""
+    (the parent_puzzle_id column, kept until stage 3, is ON DELETE SET NULL)."""
     group, meta, member = _r_round("Alpha")
     mini = make_puzzle(id=71, name="Alpha mini 1", channel_id=5551, tags=[])
     mini.mini_of = 7

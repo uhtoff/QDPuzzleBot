@@ -16,7 +16,12 @@ def _make_cog():
 class TestPuzzleDataParentField:
     def test_parent_puzzle_id_defaults_none(self):
         p = PuzzleData()
+        assert p.parent_puzzle_id is None
+
+    def test_mini_of_defaults_none(self):
+        p = PuzzleData()
         assert p.mini_of is None
+        assert p.mini_group_id is None
 
     def test_make_puzzle_accepts_parent_puzzle_id(self):
         p = make_puzzle(id=2, parent_puzzle_id=1)

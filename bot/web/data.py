@@ -973,7 +973,7 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         # unassigned by the same rule as any puzzle (the Matching panel and sheet
         # list it), but it keeps the single card under its own group (user,
         # 2026-12-11). Mini-meta feeders are already absent (get_hunt_puzzles
-        # drops puzzles with a parent_puzzle_id).
+        # drops puzzles with a subpuzzle tag, i.e. a parent; the payload key is parent_puzzle_id).
         # Feeds Nothing bucket: a non-meta puzzle with an excluded answer, or one
         # flagged feeds-nothing as a whole. Answer-level, like Unassigned: placing
         # one answer clears the puzzle flag, but its other excluded answers still

@@ -2690,8 +2690,9 @@ class PuzzleService:
             return False
 
         # Minis first, through delete_puzzle, as delete_puzzle sweeps its own:
-        # parent_puzzle_id is ON DELETE SET NULL, so deleting the target alone
-        # left them as parentless rows the Meta Matching tab and board pick up.
+        # The column parent_puzzle_id (still written, kept until stage 3) is ON
+        # DELETE SET NULL, so deleting the target alone left them as parentless
+        # rows the Meta Matching tab and board pick up.
         # Isolated per mini, like remove_minimeta.
         for mini in PuzzleJsonDb.get_children(target.id):
             try:
@@ -3346,12 +3347,13 @@ class PuzzleService:
                 "cannot delete a target puzzle; delete its tag group or "
                 "demote the target first"
             )
-        # Minis are children keyed by parent_puzzle_id, and that FK is ON DELETE
-        # SET NULL -- so deleting their parent left the rows behind with a null
-        # parent, and the unassigned rule (placements.is_unassigned_puzzle) excludes
-        # a mini only by that parent. They surfaced as unassigned feeders on the
-        # sheet and the board, each holding a thread id whose parent channel had
-        # just been deleted (M1).
+        # A mini is found by its subpuzzle tag (mini_of). The column
+        # parent_puzzle_id (still written, kept until stage 3) is ON DELETE SET
+        # NULL -- so deleting their parent left the rows behind with a null
+        # parent, and a mini with no parent is no longer excluded by the
+        # unassigned rule (placements.is_unassigned_puzzle reads mini_of). They
+        # surfaced as unassigned feeders on the sheet and the board, each holding
+        # a thread id whose parent channel had just been deleted (M1).
         #
         # Deleted directly rather than through delete_mini: that seam re-renders
         # the parent's rollup after every removal, and the parent is about to be
