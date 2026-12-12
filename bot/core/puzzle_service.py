@@ -2123,18 +2123,30 @@ class PuzzleService:
             # !convert_to_group after the first demoted the target).
             raise RuntimeError("not_a_metapuzzle")
         if tag_group is None:
-            # Bare puzzle — promote in-place (no Discord channel creation)
-            tag_group = TagGroupData(
-                name=puzzle.name,
-                hunt_id=hunt.id,
-                category_id=puzzle.channel_id,
-                type=new_type,
-                # Minted BEFORE the first commit: group_code is UNIQUE since
-                # migration 042, and the row used to be inserted holding the
-                # column default first. generate_uid only SELECTs, so it does
-                # not need the row to exist.
-                group_code=TagGroupJsonDb.generate_uid("group_code", 6, puzzle.name),
-            )
+            # Bare puzzle — promote in-place (no Discord channel creation).
+            # A puzzle with minis already owns a hidden Minimeta group holding
+            # their subpuzzle tags: that group is promoted (retyped, given a
+            # home and a code), not a second one made beside it.
+            hidden = TagGroupJsonDb.get_minimeta_group(puzzle.id)
+            if hidden is not None:
+                tag_group = hidden
+                tag_group.type = new_type
+                tag_group.name = puzzle.name
+                tag_group.category_id = puzzle.channel_id
+                tag_group.group_code = TagGroupJsonDb.generate_uid(
+                    "group_code", 6, puzzle.name)
+            else:
+                tag_group = TagGroupData(
+                    name=puzzle.name,
+                    hunt_id=hunt.id,
+                    category_id=puzzle.channel_id,
+                    type=new_type,
+                    # Minted BEFORE the first commit: group_code is UNIQUE since
+                    # migration 042, and the row used to be inserted holding the
+                    # column default first. generate_uid only SELECTs, so it does
+                    # not need the row to exist.
+                    group_code=TagGroupJsonDb.generate_uid("group_code", 6, puzzle.name),
+                )
             TagGroupJsonDb.commit(tag_group)
             tag_group.target_puzzle_id = puzzle.id
             TagGroupJsonDb.commit(tag_group)
@@ -2793,6 +2805,9 @@ class PuzzleService:
         host_group_ids = [gid for gid in getattr(target, "tags", []) if gid != tag_group.id]
         tag_group.target_puzzle_id = 0
         TagGroupJsonDb.commit(tag_group)
+        if not deleting:
+            # Its minis leave the surviving group for a hidden group of their own.
+            self._rehome_minis(hunt, target)
         sheet_error = None
         if edge is None:
             # untag_from refuses to drop a target's last tag; it is no longer one.
@@ -3174,6 +3189,9 @@ class PuzzleService:
             puzzle.tag_edges.pop(target_group.id, None)
             if target_group.id in puzzle.tags:
                 puzzle.tags.remove(target_group.id)
+            # The delete took the minis' subpuzzle tags with it: a fresh hidden
+            # group for them.
+            self._rehome_minis(hunt, puzzle)
         # Back to a plain puzzle: re-render the pinned welcome for the new kind,
         # and re-glyph the hosts that just stopped having a sub-target.
         await self._clear_target_status(
@@ -4634,6 +4652,23 @@ class PuzzleService:
         group = TagGroupJsonDb.create_minimeta_group(parent.name, hunt.id, parent.id)
         PuzzleJsonDb.tag_puzzle_with_edge(parent.id, group.id, "target")
         return group
+
+    def _rehome_minis(self, hunt, parent) -> None:
+        """For *parent*, which has just stopped being a visible group's target:
+        tag each of its minis (if any) into the group _subpuzzle_group_for now
+        gives it (its hidden Minimeta group, found or made), moving the subpuzzle
+        tag from any other group. No minis: does nothing."""
+        minis = PuzzleJsonDb.get_children(parent.id)
+        if not minis:
+            return
+        group = self._subpuzzle_group_for(hunt, parent)
+        for mini in minis:
+            old = PuzzleJsonDb.get_subpuzzle_group_id(mini.id)
+            if old == group.id:
+                continue
+            if old is not None:
+                PuzzleJsonDb.delete_tag_edge(mini.id, old, SUBPUZZLE_EDGE)
+            PuzzleJsonDb.tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)
 
     def _drop_empty_minimeta_group(self, parent_id: int) -> None:
         """Delete *parent_id*'s hidden Minimeta group once no subpuzzle is tagged
