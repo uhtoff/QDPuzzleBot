@@ -1003,8 +1003,31 @@ and click Parent's row to show the list.
   is no "Delete puzzle…".
 - [x] 12. Phone width: each child is one line; the drawer fills the screen.
 
-**Stage 1: built 2026-12-12 on branch `subpuzzle-stage-1` (not pushed, not merged).** To check
-on test (not yet done). Every mini now has a `subpuzzle` tag into its parent's group, and
+*Stage 1: checked on test 2026-12-12 — every check passes; no fixes came out of it.* Pushed
+to staging the same day (a67e9350; CI green, including migration 078 on MySQL 8.0). Run by
+the user, mostly from a phone, on existing hunts: check 3 on hunt SCECIJ ("Mini meta
+Testing", three minis, one solved) and the rest on hunt 51 ("Test mini", "Rules Lawyering",
+"Cherchez La Vache"), with a scratch hunt for check 11. The two CHECK queries were run after
+each step and were empty every time, and the counts of hidden groups, `subpuzzle` tags and
+minis were as expected at every point (4 groups / 9 tags / 9 minis straight after the push).
+Not seen directly: the sheet tab of the hunt in check 3; check 6 was done from the mini's
+drawer on the dashboard, not with `!delete_mini`. Corrections to the script as written:
+- check 12: the dashboard does not offer "Convert to meta" for a puzzle with minis (the
+  Arrange card menu hides it for a minimeta, as before this work); only `!convert_to_meta`
+  in Discord reaches it.
+- check 14: `!make_target` needs the group's code when the puzzle is in more than one group
+  (`!make_target <code>`), and the button reads "Keep <old target> in <group>".
+- a puzzle's badge is cut to "M…" at phone width, so a minimeta and a meta are told apart
+  there by colour only (as before this work).
+
+Seen on the way, both as before this work and both for the stage 2 plan: a puzzle with
+minis loses its roll-up table when it stops being a target puzzle (convert back, or a target
+swap) and gets it back only at the next mini solve or add; and while such a puzzle is a
+meta, the group roll-up and the mini roll-up write the same table and remove each other's
+rows.
+
+**Stage 1: built 2026-12-12 on branch `subpuzzle-stage-1`, since merged and pushed.** The
+checklist as it was run. Every mini now has a `subpuzzle` tag into its parent's group, and
 every parent has a hidden group of type `Minimeta`. Nothing should look different on
 screen; the checks are mostly in the database. Where this build differs from the design:
 a hidden group has no home (`category_id` is NULL), and promote, convert back and target
