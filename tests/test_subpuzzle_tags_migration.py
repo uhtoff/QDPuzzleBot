@@ -239,3 +239,81 @@ def test_checking_query_reports_a_tag_pointing_at_the_wrong_parent():
         assert _run_check(*ids) == [c]
     finally:
         _cleanup(ids)
+
+
+def _group_check_query():
+    lines = MIGRATION.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("-- GROUP CHECK ("))
+    end = lines.index("-- END GROUP CHECK")
+    body = [line for line in lines[start + 1 : end] if line.startswith("--     ")]
+    return " ".join(line[2:].strip() for line in body)
+
+
+def _run_group_check(*ids):
+    """The GROUP CHECK query, scoped to groups targeting the test's own puzzles."""
+    id_list = ", ".join(str(int(i)) for i in ids)
+    query = _group_check_query().rstrip(";")
+    assert query.startswith("SELECT 'no subpuzzle tag'") and query.count("UNION ALL") == 3
+    cur = mydb.cursor()
+    cur.execute(f"SELECT * FROM ({query}) q WHERE q.target_puzzle_id IN ({id_list})")
+    rows = sorted(cur.fetchall())
+    cur.close()
+    mydb.commit()
+    return rows
+
+
+def test_mixed_state_uses_the_visible_group_and_never_adds_a_second_tag():
+    """F5: P is targeted by a hidden group (lower id) and a visible one. C1 is already
+    tagged into the visible group, C3 into the hidden one, C2 not at all. The migration
+    leaves C1 and C3 with their one tag and puts C2 in the VISIBLE group, as
+    _subpuzzle_group_for would."""
+    ids = []
+    try:
+        p = _insert_puzzle("SubTestMixedParent"); ids.append(p)
+        c1 = _insert_puzzle("SubTestMixed1", parent=p); ids.append(c1)
+        c2 = _insert_puzzle("SubTestMixed2", parent=p); ids.append(c2)
+        c3 = _insert_puzzle("SubTestMixed3", parent=p); ids.append(c3)
+        hidden = _insert_group(p, "Minimeta")
+        visible = _insert_group(p, "Metapuzzle")
+        assert hidden < visible
+        cur = mydb.cursor()
+        cur.execute("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s, %s, 'subpuzzle')",
+                    (visible, c1))
+        cur.execute("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s, %s, 'subpuzzle')",
+                    (hidden, c3))
+        cur.close()
+        mydb.commit()
+
+        _run_migration(*ids)
+
+        assert _tags_of(c1) == [(visible, "subpuzzle")]
+        assert _tags_of(c2) == [(visible, "subpuzzle")]
+        assert _tags_of(c3) == [(hidden, "subpuzzle")]
+        assert sorted(row[0] for row in _groups_targeting(p)) == [hidden, visible]
+    finally:
+        _cleanup(ids)
+
+
+def test_group_check_is_clean_after_a_run_and_reports_an_empty_hidden_group():
+    """F6: the group-side CHECK returns nothing for a clean run, and reports a hidden
+    group whose last subpuzzle tag is deleted."""
+    ids = []
+    try:
+        p = _insert_puzzle("SubTestGroupCheckParent"); ids.append(p)
+        c = _insert_puzzle("SubTestGroupCheckMini", parent=p); ids.append(c)
+        x = _insert_puzzle("SubTestGroupCheckTarget"); ids.append(x)
+        cx = _insert_puzzle("SubTestGroupCheckMiniX", parent=x); ids.append(cx)
+        _insert_group(x, "Metapuzzle")
+
+        _run_migration(*ids)
+        assert _run_group_check(*ids) == []
+
+        (group,) = _groups_targeting(p)
+        cur = mydb.cursor()
+        cur.execute("DELETE FROM tags WHERE puzzle_id = %s AND edge_type = 'subpuzzle'", (c,))
+        cur.close()
+        mydb.commit()
+
+        assert _run_group_check(*ids) == [("no subpuzzle tag", group[0], p)]
+    finally:
+        _cleanup(ids)
