@@ -1332,21 +1332,26 @@ class PuzzleService:
         await self.refresh_target(hunt, group)
 
     async def select_rollup_members(self, tag_group, rollup) -> list:
-        """Select feeder membership by rollup.source_mode, returning the ordered
-        list[PuzzleData] with NO Google-Sheet side-effects.
+        """The members of the group's roll-up TABLE (the sheet render,
+        _render_rollup): the minis tagged `subpuzzle` into the group first (in id
+        order, their mini numbers), then select_group_members, no puzzle twice.
+        No Google-Sheet side-effects.
 
-        Falsy/missing source_mode defaults to 'round'. Shared by _render_rollup so
-        the sheet writer and any read path agree on membership.
-
-        In every mode the minis tagged `subpuzzle` into the group come first (in
-        id order, their mini numbers), then the mode's members, no puzzle twice."""
+        Differs from select_group_members only by the minis: the parent's sheet
+        table lists them (stage 2a), the dashboard panel does not yet (whether it
+        should is a later question for the user)."""
         minis = list(PuzzleJsonDb.get_subpuzzle_members(tag_group.id))
-        rest = await self._select_mode_members(tag_group, rollup)
+        rest = await self.select_group_members(tag_group, rollup)
         seen = {p.id for p in minis}
         return minis + [p for p in rest if p.id not in seen]
 
-    async def _select_mode_members(self, tag_group, rollup) -> list:
-        """select_rollup_members' members by source_mode, minis aside."""
+    async def select_group_members(self, tag_group, rollup) -> list:
+        """Select feeder membership by rollup.source_mode, returning the ordered
+        list[PuzzleData] with NO Google-Sheet side-effects and no minis. The
+        dashboard's group answers panel (GET /api/rollups/<id>/answers) reads
+        this; the sheet render reads select_rollup_members, which adds the minis.
+
+        Falsy/missing source_mode defaults to 'round'."""
         mode = rollup.source_mode or "round"
         feeders = PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
 

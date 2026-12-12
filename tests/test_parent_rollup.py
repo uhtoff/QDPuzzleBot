@@ -143,3 +143,50 @@ class TestRefreshParentRollup:
             await svc.solve(None, hunt, mini, "ANS")
         assert svc.refresh_target.await_args_list == [call(hunt, hidden)]
         assert not hasattr(svc, "refresh_minimeta")
+
+
+class TestAnswersPanel:
+    """GET /api/rollups/<id>/answers keeps its pre-stage-2a membership (no minis);
+    only the sheet table gains them (controller ruling, Task 4 fix round 1)."""
+
+    @pytest.mark.asyncio
+    async def test_the_answers_panel_lists_no_minis_while_the_table_does(self):
+        from tests.conftest import make_web_app, start_patches, stop_patches
+
+        svc, _ = _svc()
+        cog = MagicMock()
+        cog.service = svc
+        group = make_round(id=3, target_puzzle_id=5)
+        m1 = make_puzzle(id=20, name="M1", solved=True, solution="MA", mini_of=5, mini_group_id=3)
+        m2 = make_puzzle(id=21, name="M2", mini_of=5, mini_group_id=3)
+        f1 = make_puzzle(id=2, name="F1", solved=True, solution="FA")
+        f1.tag_edges = {3: {"feeds"}}
+        t = make_puzzle(id=5, name="T")
+        t.tag_edges = {3: {"target"}}
+
+        app = make_web_app("api", cog=cog)
+        patches = [
+            patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+            patch("bot.web.api.data.get_hunt_for_tag_group", AsyncMock(return_value={"id": 10})),
+            patch("bot.web.api.resolve_membership", AsyncMock(return_value=({}, {}))),
+            patch("bot.web.api.data.get_guilds_map", AsyncMock(return_value={})),
+            patch("bot.web.api.hunt_visible", return_value=True),
+            patch("bot.web.api.puzzles_cog", return_value=cog),
+            patch("bot.store.TagGroupJsonDb.get_by_attr", return_value=group),
+            patch("bot.store.RollupsJsonDb.get_by_attr", return_value=None),
+        ]
+        start_patches(patches)
+        try:
+            with _patched() as (pdb, _t, _r):
+                pdb.get_subpuzzle_members.return_value = [m1, m2]
+                pdb.get_all_from_tag_group.return_value = [f1, t]
+                resp = await app.test_client().get("/api/rollups/3/answers")
+                body = await resp.get_json()
+                table = await svc.select_rollup_members(
+                    group, RollupData(tag_group_id=3, source_mode="round"))
+        finally:
+            stop_patches(patches)
+
+        assert resp.status_code == 200
+        assert body == {"mode": "round", "answers": [{"name": "F1", "solution": "FA"}]}
+        assert [p.id for p in table] == [20, 21, 2]
