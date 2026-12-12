@@ -1476,7 +1476,7 @@ class Puzzles(commands.Cog):
             channel = group_info_channel(guild, group)
             if channel is not None:
                 jobs.append((f"{group.name} chat", "group", group.id, channel))
-        puzzles = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.parent_puzzle_id is None]
+        puzzles = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.mini_of is None]
         # Targets first, then the other puzzles (solved included).
         for puzzle in sorted(puzzles, key=lambda p: not p.is_target):
             channel = guild.get_channel_or_thread(puzzle.channel_id) if puzzle.channel_id else None
@@ -2248,7 +2248,7 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return None, ":x: Run this in a mini-puzzle's thread or its minimeta's channel."
-        if puzzle.parent_puzzle_id:
+        if puzzle.mini_of:
             if number is not None:
                 return None, (":x: You're in a mini's own thread — `!delete_mini` with no "
                               "number deletes this one. Use a number from the minimeta's channel.")
@@ -4318,7 +4318,7 @@ class Puzzles(commands.Cog):
         """The puzzle's dashboard deep link: the hunt board with its drawer open
         (?puzzle=<id>). A mini is not on the board, so it gets the bare board."""
         url = self._overview_url(ctx, hunt, guild_data)
-        if puzzle.parent_puzzle_id is not None:
+        if puzzle.mini_of is not None:
             return url
         return f"{url}?puzzle={puzzle.id}"
 
@@ -4533,7 +4533,7 @@ class Puzzles(commands.Cog):
         budget = min(1024, 6000 - other - len("Images") - 50)
         # A mini puzzle is not in the board's puzzle list, so its links use the
         # image-only form (?puzzle=<mini> would say the puzzle no longer exists).
-        link_puzzle_id = None if puzzle.parent_puzzle_id is not None else puzzle.id
+        link_puzzle_id = None if puzzle.mini_of is not None else puzzle.id
         try:
             value = images_field_value(
                 pin_images_for(puzzle.id), base, hunt.uid or str(hunt.id), link_puzzle_id, budget)
@@ -4728,7 +4728,7 @@ class Puzzles(commands.Cog):
         self._add_puzzle_links_field(ctx, embed, puzzle, hunt, guild_data)
         self._add_puzzle_status_fields(embed, puzzle)
         embed.add_field(name="Solving", inline=False, value=self._solve_commands_field_value(
-            mini=puzzle.parent_puzzle_id is not None))
+            mini=puzzle.mini_of is not None))
         # !p here creates the new puzzle in the group whose category this channel
         # sits in (cog_before_invoke's tag_group), i.e. alongside this one.
         embed.add_field(
@@ -4738,7 +4738,7 @@ class Puzzles(commands.Cog):
         )
         # A mini cannot be tagged or made a target (both are refused), so its
         # info leaves the Tagging line and !make_target out.
-        is_mini = puzzle.parent_puzzle_id is not None
+        is_mini = puzzle.mini_of is not None
         if not is_mini:
             embed.add_field(
                 name="Tagging (CODE is in the group's pinned message)",

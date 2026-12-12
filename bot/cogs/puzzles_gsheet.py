@@ -647,7 +647,7 @@ class GoogleSheets(commands.Cog):
         puzzle, or a mini, whose file id is its minimeta's -- loses only its
         tab, in the spreadsheet the location rule names. Decided from the row,
         so a mini can never take its minimeta's file with it."""
-        if puzzle_data.google_sheet_id and not puzzle_data.parent_puzzle_id:
+        if puzzle_data.google_sheet_id and not puzzle_data.mini_of:
             if puzzle_data.google_sheet_id in (self.get_spreadsheet_id(),
                                                self.get_solved_sheet_id()):
                 # Never take a hunt-level spreadsheet (the reference or solved
@@ -740,13 +740,13 @@ class GoogleSheets(commands.Cog):
         """Solve/unsolve placement dispatch: (files, own_file). Files hunt
         only when the caller passes one whose sheet_mode is "files"; own_file is
         a puzzle with its own spreadsheet (targets and minimetas included) --
-        a mini (parent_puzzle_id) lives in its minimeta's file instead."""
+        a mini (subpuzzle tag, mini_of) lives in its minimeta's file instead."""
         files = hunt is not None and getattr(hunt, "sheet_mode", "tabs") == "files"
         if files and not puzzle_data.google_sheet_id:
             # No file (its copy failed): there is nothing to address, and the
             # location rule would otherwise fall back to the reference sheet.
             raise RuntimeError("puzzle_sheet_missing")
-        return files, files and not puzzle_data.parent_puzzle_id
+        return files, files and not puzzle_data.mini_of
 
     async def _move_puzzle_file(self, puzzle_data, to_folder, from_folder) -> None:
         """Files mode: move a solved/unsolved puzzle's file between the hunt's
@@ -1173,11 +1173,11 @@ class GoogleSheets(commands.Cog):
 
         Tabs (no hunt, or sheet_mode "tabs"): a tab in the spreadsheet the
         location rule names, exactly as always. Files: a puzzle gets its own
-        file (create_puzzle_file); a mini (parent_puzzle_id) gets a tab in its
+        file (create_puzzle_file); a mini (subpuzzle tag, mini_of) gets a tab in its
         minimeta's file, which the caller has set as its google_sheet_id --
         without one it is refused before any call (parent_sheet_missing)."""
         if hunt is not None and getattr(hunt, "sheet_mode", "tabs") == "files":
-            if not puzzle_data.parent_puzzle_id:
+            if not puzzle_data.mini_of:
                 await self.create_puzzle_file(puzzle_data, hunt.drive_folder_id,
                                               header_links=header_links)
                 return

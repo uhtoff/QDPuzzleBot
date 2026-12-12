@@ -159,7 +159,7 @@ def _schedule_matching_refreshes(pending: list) -> None:
 
 def _not_a_mini(args) -> bool:
     """Minis are never on the Meta Matching tab (matching.feeders_rows)."""
-    return args["puzzle"].parent_puzzle_id is None
+    return args["puzzle"].mini_of is None
 
 
 def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=None,
@@ -407,7 +407,7 @@ def default_edge_for_group(group) -> str:
     return TYPE_DEFAULTS.get(group.type, {}).get("default_edge", "feeds")
 
 
-def _feeds_targets_from(fed_group_ids, parent_puzzle_id=None, self_id=None) -> list[PuzzleData]:
+def _feeds_targets_from(fed_group_ids, mini_of=None, self_id=None) -> list[PuzzleData]:
     """The target puzzles of `fed_group_ids` (groups fed over a feeds edge), plus
     the minimeta parent of a mini; ordered by name, de-duplicated, never the
     puzzle itself (`self_id`) and never a group with no target."""
@@ -421,8 +421,8 @@ def _feeds_targets_from(fed_group_ids, parent_puzzle_id=None, self_id=None) -> l
         target = PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
         if target is not None:
             targets[target.id] = target
-    if parent_puzzle_id:
-        parent = PuzzleJsonDb.get_by_attr(id=parent_puzzle_id)
+    if mini_of:
+        parent = PuzzleJsonDb.get_by_attr(id=mini_of)
         if parent is not None and parent.id != self_id:
             targets[parent.id] = parent
     return sorted(targets.values(), key=lambda t: ((t.name or "").casefold(), t.id))
@@ -433,7 +433,7 @@ def feeds_targets(puzzle) -> list[PuzzleData]:
     each group it has a feeds edge to with a target (> 0, not itself), plus a
     mini's parent minimeta. Ordered by target name, de-duplicated."""
     fed = [gid for gid in puzzle.tags if puzzle.has_edge(gid, "feeds")]
-    return _feeds_targets_from(fed, puzzle.parent_puzzle_id, puzzle.id)
+    return _feeds_targets_from(fed, puzzle.mini_of, puzzle.id)
 
 
 _GLYPH_CHARS = frozenset("".join(GLYPHS.values()) + PRIMARY_MARKER)
@@ -700,7 +700,7 @@ class PuzzleService:
         # create_mini) and are deliberately untagged. Reconcile has no
         # thread-creation path, so a mini here would be wrongly promoted to a
         # standalone text channel — skip channel reconciliation for them.
-        if puzzle.parent_puzzle_id is not None:
+        if puzzle.mini_of is not None:
             return []
         actions = []
         category, home_group = self._home_category_for_puzzle(guild, puzzle)
@@ -822,13 +822,13 @@ class PuzzleService:
             actions.append(ReconcileAction("tab_create", puzzle.name, "main tab missing"))
             if apply:
                 existing = PuzzleJsonDb.get_all_from_hunt(hunt.id)
-                minimeta = next((p for p in existing if puzzle.parent_puzzle_id
-                                 and p.id == puzzle.parent_puzzle_id), None)
+                minimeta = next((p for p in existing if puzzle.mini_of
+                                 and p.id == puzzle.mini_of), None)
                 if hunt.sheet_mode == "files" and minimeta is not None:
                     # A mini's tab in its minimeta's file: the creation rule.
                     insert_idx = await gsheet_cog.mini_insert_index(
                         minimeta, [p for p in existing if p.id != puzzle.id
-                                   and p.parent_puzzle_id == minimeta.id])
+                                   and p.mini_of == minimeta.id])
                 elif hunt.sheet_mode == "files" and puzzle.google_sheet_id:
                     insert_idx = 0   # its own file: the puzzle's tab comes first
                 else:
@@ -893,7 +893,7 @@ class PuzzleService:
         elsewhere = {}   # {puzzle id: Drive metadata} -- alive, in neither folder
         unknown = set()  # lookup failed: no action on these, never a create
         for p in puzzles:
-            if p.parent_puzzle_id or p.google_sheet_id in found:
+            if p.mini_of or p.google_sheet_id in found:
                 continue
             if not p.google_sheet_id:
                 missing.add(p.id)
@@ -914,7 +914,7 @@ class PuzzleService:
             else:
                 elsewhere[p.id] = meta
         present = {}
-        parents = {p.parent_puzzle_id for p in puzzles if p.parent_puzzle_id}
+        parents = {p.mini_of for p in puzzles if p.mini_of}
         for minimeta in puzzles:
             if minimeta.id not in parents or minimeta.id in missing \
                     or minimeta.id in unknown:
@@ -944,8 +944,8 @@ class PuzzleService:
         if gsheet_cog is None:
             return actions
         present = check["present"]
-        if puzzle.parent_puzzle_id:
-            minimeta = next((p for p in puzzles if p.id == puzzle.parent_puzzle_id), None)
+        if puzzle.mini_of:
+            minimeta = next((p for p in puzzles if p.id == puzzle.mini_of), None)
             if minimeta is None or minimeta.id in check["missing"] \
                     or minimeta.id in check["unknown"] \
                     or minimeta.google_sheet_id not in present:
@@ -960,7 +960,7 @@ class PuzzleService:
             return await self._reconcile_tabs(hunt, puzzle, apply=apply,
                                               present_ids=present)
 
-        minis = [p for p in puzzles if p.parent_puzzle_id == puzzle.id]
+        minis = [p for p in puzzles if p.mini_of == puzzle.id]
         if puzzle.id in check["unknown"]:
             return actions   # lookup failed and was recorded; never act on uncertainty
         want = self._expected_folder(hunt, puzzle)
@@ -1077,7 +1077,7 @@ class PuzzleService:
                                    RuntimeError("roll-up refresh failed"))
             # A minimeta's table is puzzle-keyed, not a tag-group target, so
             # the meta refresh above never reaches it.
-            minimeta_ids = {p.parent_puzzle_id for p in puzzles if p.parent_puzzle_id}
+            minimeta_ids = {p.mini_of for p in puzzles if p.mini_of}
             for minimeta in (p for p in puzzles if p.id in minimeta_ids):
                 try:
                     await self.refresh_minimeta(hunt, minimeta)
@@ -1321,7 +1321,7 @@ class PuzzleService:
         await self.refresh_target(hunt, target_group)
 
     async def refresh_minimeta(self, hunt, minimeta):
-        """Roll a minimeta's mini-puzzles (its parent_puzzle_id children) up onto the
+        """Roll a minimeta's mini-puzzles (the puzzles whose subpuzzle tag points at it) up onto the
         minimeta's OWN sheet, tracking the outcome on a puzzle-keyed `rollups` record.
 
         This is the puzzle-keyed counterpart to refresh_meta: the rollup engine is
@@ -1501,7 +1501,7 @@ class PuzzleService:
                     self._drop_local_edge(puzzle, group, e)
         puzzle.add_edge(group.id, edge)
         if (edge == "feeds" and place_answers and (group.target_puzzle_id or 0) > 0
-                and not puzzle.parent_puzzle_id):
+                and not puzzle.mini_of):
             if every_answer:
                 # A whole-puzzle move: every answer goes, feeds nothing or not
                 # (!feeds_only's contract; review 2026-12-08).
@@ -1542,7 +1542,7 @@ class PuzzleService:
         """Auto-place every answer not yet committed (id 0), before the write's
         first commit. Returns those rows. A mini's answers are never placed."""
         new_rows = [a for a in puzzle.answers or [] if a.id == 0]
-        if new_rows and not puzzle.parent_puzzle_id:
+        if new_rows and not puzzle.mini_of:
             eligible = self._eligible(puzzle)
             for row in new_rows:
                 auto_place(puzzle, row, eligible)
@@ -1552,7 +1552,7 @@ class PuzzleService:
         """The fed metas `rows` are effectively placed on, for a solved/added/
         partial announcement (Decision 7). None (announce to every fed meta, as
         before) for a mini, or when the write added no answer."""
-        if not rows or puzzle.parent_puzzle_id:
+        if not rows or puzzle.mini_of:
             return None
         eligible = self._eligible(puzzle)
         gids = {g for r in rows for g in effective_placements(r, eligible)}
@@ -1733,7 +1733,7 @@ class PuzzleService:
         channel left in a dropped group's category is moved out
         (_move_out_of_dropped_groups). Returns (untagged group ids, group ids
         whose sheet refresh failed); never raises a sheet error."""
-        if not puzzle.solved or puzzle.parent_puzzle_id:
+        if not puzzle.solved or puzzle.mini_of:
             return [], []
         answers = puzzle.answers or []
         if not answers:
@@ -1815,7 +1815,7 @@ class PuzzleService:
         ValueError("mini") for a mini (minis get no placements),
         ValueError("no target") for a group with no target, LookupError for an
         unknown answer id. Raises SheetRefreshError last."""
-        if puzzle.parent_puzzle_id:
+        if puzzle.mini_of:
             raise ValueError("mini")
         if (group.target_puzzle_id or 0) <= 0:
             raise ValueError("no target")
@@ -1917,7 +1917,7 @@ class PuzzleService:
             if set_puzzle_feeds_nothing(puzzle, on):
                 PuzzleJsonDb.commit(puzzle)
             if (on and guild is not None and puzzle.channel_id
-                    and puzzle.parent_puzzle_id is None and not puzzle.is_target):
+                    and puzzle.mini_of is None and not puzzle.is_target):
                 await self._move_to_hunt_general(guild, hunt, puzzle)
             if untagged:
                 await self.refresh_header_links(hunt, [puzzle])
@@ -2020,7 +2020,7 @@ class PuzzleService:
             # Reload: the pre-flip objects hold stale tag_edges, and committing them
             # would revert the flip through commit's bidirectional tag sync (#27).
             for m in PuzzleJsonDb.get_all_from_tag_group(tag_group.id):
-                if m.id == tag_group.target_puzzle_id or m.parent_puzzle_id:
+                if m.id == tag_group.target_puzzle_id or m.mini_of:
                     continue
                 if m.id in newly_feeding:
                     changed = place_all(m, tag_group.id, only=False)
@@ -2356,7 +2356,7 @@ class PuzzleService:
         owner = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
         if owner is not None and owner.id != tag_group.id:
             raise RuntimeError("target_elsewhere")
-        if getattr(puzzle, "parent_puzzle_id", None):
+        if getattr(puzzle, "mini_of", None):
             raise RuntimeError("is_mini")
         if getattr(puzzle, "puzzle_type", "") == "Minimeta" or self.get_minis(puzzle.id):
             raise RuntimeError("is_minimeta")
@@ -2821,7 +2821,7 @@ class PuzzleService:
             # row is never absent in between.
             PuzzleJsonDb.tag_puzzle_with_edge(target.id, tag_group.id, edge)
             target.add_edge(tag_group.id, edge)
-            if edge == "feeds" and not target.parent_puzzle_id:
+            if edge == "feeds" and not target.mini_of:
                 # Now a feeder: bare-tag semantics place its answers here. Persisted
                 # by the commit in _clear_target_status below.
                 place_all(target, tag_group.id, only=False)
@@ -2848,7 +2848,7 @@ class PuzzleService:
         feeder is itself a group's target puzzle (a meta / meta-meta), descend into
         that group's feeders too — that's "the ones below". Only 'feeds' is ever
         followed: 'informs' (capstone evidence), 'none' (pooled grab-bag) and
-        minimeta sub-answers (parent_puzzle_id children) are never surfaced, and the
+        minimeta sub-answers (puzzles with mini_of set) are never surfaced, and the
         group's own target — carrying a 'target' self-edge — is excluded for free.
 
         A 'feeds' edge graph may legitimately contain cycles (mutual meta-to-meta
@@ -2865,7 +2865,7 @@ class PuzzleService:
         while stack:
             group = stack.pop()
             for p in PuzzleJsonDb.get_all_from_tag_group(group.id):
-                if p.parent_puzzle_id is not None:
+                if p.mini_of is not None:
                     continue                   # minimeta sub-answers belong to their own sheet only
                 if not (p.has_edge(group.id, "feeds") or not p.edges_for(group.id)):
                     continue                   # follow 'feeds' only — skip informs / none / target
@@ -2903,7 +2903,7 @@ class PuzzleService:
         sheet to the solved spreadsheet, commit. Returns (failed_group_ids,
         failed_puzzle_ids) for the caller to raise as SheetRefreshError."""
         # M8: archive the mini-puzzle thread on solve.
-        if puzzle.parent_puzzle_id is not None and guild is not None:
+        if puzzle.mini_of is not None and guild is not None:
             thread = guild.get_channel_or_thread(puzzle.channel_id)
             if thread is not None:
                 try:
@@ -2962,14 +2962,14 @@ class PuzzleService:
         # after the move for the same link reason.
         # Best-effort: the badge records staleness; a failure here must not block
         # or fail the solve (minis don't gate the round-meta SheetRefreshError toast).
-        if puzzle.parent_puzzle_id is not None:
-            parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
+        if puzzle.mini_of is not None:
+            parent = PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
             if parent is not None:
                 try:
                     await self.refresh_minimeta(hunt, parent)
                 except Exception:
                     logger.exception("solve: minimeta rollup refresh failed for parent %s",
-                                     puzzle.parent_puzzle_id)
+                                     puzzle.mini_of)
 
         await self._refresh_links_to_moved(hunt, puzzle, moved_from)
         return failed_group_ids, failed_puzzle_ids
@@ -2989,8 +2989,8 @@ class PuzzleService:
             # in its minimeta's file, by the creation rule (this mini excluded:
             # its tab is still at the solved end).
             restore_idx = None
-            if puzzle.parent_puzzle_id is not None:
-                minimeta = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
+            if puzzle.mini_of is not None:
+                minimeta = PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
                 if minimeta is not None:
                     restore_idx = await gsheet_cog.mini_insert_index(
                         minimeta, [m for m in self.get_minis(minimeta.id) if m.id != puzzle.id])
@@ -3047,17 +3047,17 @@ class PuzzleService:
                 failed_group_ids.append(tag)
 
         # M8: re-render the parent minimeta's sheet so the unsolved mini's answer clears.
-        if puzzle.parent_puzzle_id is not None:
-            parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
+        if puzzle.mini_of is not None:
+            parent = PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
             if parent is not None:
                 try:
                     await self.refresh_minimeta(hunt, parent)
                 except Exception:
                     logger.exception("unsolve: minimeta rollup refresh failed for parent %s",
-                                     puzzle.parent_puzzle_id)
+                                     puzzle.mini_of)
 
         # M8: unarchive the mini-puzzle thread.
-        if puzzle.parent_puzzle_id is not None and guild is not None:
+        if puzzle.mini_of is not None and guild is not None:
             thread = guild.get_channel_or_thread(puzzle.channel_id)
             if thread is not None:
                 try:
@@ -3123,7 +3123,7 @@ class PuzzleService:
     async def unsolve(self, guild, hunt, puzzle):
         """Clear a puzzle's solve state and restore its sheet.
 
-        For mini-puzzles (parent_puzzle_id set), also unarchives the thread.
+        For mini-puzzles (mini_of set), also unarchives the thread.
         """
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
         puzzle.status = UNSOLVED_STATUS
@@ -3360,14 +3360,14 @@ class PuzzleService:
         for mini in PuzzleJsonDb.get_children(puzzle.id):
             await self.delete_puzzle(guild, hunt, mini)
         # Its minis are gone: a Minimeta group it owned has no subpuzzles left.
-        if not puzzle.parent_puzzle_id:
+        if not puzzle.mini_of:
             self._drop_empty_minimeta_group(puzzle.id)
         # Extra sheets first. A puzzle with its own file (files mode, not a mini)
         # loses the whole file below, tabs and all; any extra that is not in that
         # file -- every extra of a mini (its tabs are in its parent's file) and of
         # a tabs-hunt puzzle -- must have its tab removed here or it is left
         # behind (seen on the test site, 2026-12-12).
-        own_file = puzzle.google_sheet_id if not puzzle.parent_puzzle_id else None
+        own_file = puzzle.google_sheet_id if not puzzle.mini_of else None
         for sheet in list(puzzle.additional_sheets or []):
             if own_file and sheet.google_sheet_id == own_file:
                 continue
@@ -3379,8 +3379,8 @@ class PuzzleService:
         PuzzleJsonDb.delete(puzzle.id)
         # A mini's row is gone: drop its parent's hidden group if it was the last,
         # before any refresh below can raise.
-        if puzzle.parent_puzzle_id:
-            self._drop_empty_minimeta_group(puzzle.parent_puzzle_id)
+        if puzzle.mini_of:
+            self._drop_empty_minimeta_group(puzzle.mini_of)
         failed = await self.refresh_targets(hunt, target_groups)
         channel = guild.get_channel(puzzle.channel_id) \
             if guild is not None and puzzle.channel_id else None
@@ -3474,11 +3474,11 @@ class PuzzleService:
         deleted_files = set()
         for puzzle in to_delete:
             gsheet_cog = self._gsheet_cog(hunt)
-            if puzzle.parent_puzzle_id and puzzle.google_sheet_id in deleted_files:
+            if puzzle.mini_of and puzzle.google_sheet_id in deleted_files:
                 # Files hunt: this mini's tab was in its minimeta's file, which
                 # was deleted above (parents come first) -- nothing left to delete.
                 gsheet_cog = None
-            elif puzzle.google_sheet_id and not puzzle.parent_puzzle_id:
+            elif puzzle.google_sheet_id and not puzzle.mini_of:
                 deleted_files.add(puzzle.google_sheet_id)
             if gsheet_cog is not None:
                 try:
@@ -3498,7 +3498,7 @@ class PuzzleService:
         # Puzzles were deleted directly, not through delete_puzzle: a deleted
         # parent's hidden Minimeta group has no subpuzzles left, so drop it here.
         for puzzle in to_delete:
-            if not puzzle.parent_puzzle_id:
+            if not puzzle.mini_of:
                 self._drop_empty_minimeta_group(puzzle.id)
 
         # A deleted puzzle may also feed an UNRELATED tag group's target (this
@@ -3719,14 +3719,14 @@ class PuzzleService:
             failed_group_ids.extend(await self.refresh_targets(hunt, tag_groups))
             # A mini's answer is on its minimeta's own roll-up table, which only
             # the solve/unsolve transitions re-render. Best-effort, as there.
-            if puzzle.parent_puzzle_id is not None:
-                parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
+            if puzzle.mini_of is not None:
+                parent = PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
                 if parent is not None:
                     try:
                         await self.refresh_minimeta(hunt, parent)
                     except Exception:
                         logger.exception("answer write: minimeta rollup refresh failed for parent %s",
-                                         puzzle.parent_puzzle_id)
+                                         puzzle.mini_of)
             failed_puzzle_ids = []
             gsheet_cog = self._gsheet_cog(hunt)
             # Partials show in the header too (user, 2026-11-26). update_solution
@@ -3787,7 +3787,7 @@ class PuzzleService:
         it above the answers on a solved puzzle reopens it, answers kept.
         ValueError before any write for a mini puzzle, which has one answer
         (`!solve_mini` cannot meet a larger count)."""
-        if puzzle.parent_puzzle_id is not None:
+        if puzzle.mini_of is not None:
             raise ValueError("Mini puzzles have one answer")
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
         record_set_expected(puzzle, count, confirmed=confirmed)
@@ -4032,7 +4032,7 @@ class PuzzleService:
         # Re-read: a second set between the caller's unlock and now must win.
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id)
         own = HuntJsonDb.get_by_attr(id=puzzle.hunt_id) if puzzle is not None else None
-        if puzzle is None or puzzle.parent_puzzle_id is not None or own is None \
+        if puzzle is None or puzzle.mini_of is not None or own is None \
                 or not puzzle.url or urls.url_is_guess(
                 puzzle.url, own.url, own.puzzle_prefix, urls.sep_or_default(own.url_sep), puzzle.name):
             return []
@@ -4477,7 +4477,7 @@ class PuzzleService:
                    if guild is not None and puzzle.channel_id else None)
         # A thread reports its parent's category, but thread names don't clash
         # with the category's channels, so a mini skips the clash check.
-        category = (None if puzzle.parent_puzzle_id is not None
+        category = (None if puzzle.mini_of is not None
                     else getattr(channel, "category", None))
         if category is not None and text_channel_named(
                 category, want, exclude_id=getattr(channel, "id", None)) is not None:
@@ -4506,8 +4506,8 @@ class PuzzleService:
         # The pins carry the name: the puzzle's own title, and a mini's line in
         # its minimeta's mini list. Done before the slower sheet work so the
         # channel catches up at once. Best-effort: the rename is committed.
-        parent = (PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
-                  if puzzle.parent_puzzle_id is not None else None)
+        parent = (PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
+                  if puzzle.mini_of is not None else None)
         for pinned in (puzzle, parent):
             if pinned is None:
                 continue
@@ -4520,7 +4520,7 @@ class PuzzleService:
         if gsheet_cog is not None:
             await gsheet_cog.update_puzzle(puzzle, True)
             if self._files_hunt_kw(hunt) and puzzle.google_sheet_id \
-                    and not puzzle.parent_puzzle_id:
+                    and not puzzle.mini_of:
                 # Files hunt: a puzzle's own file is named after it (a mini's
                 # tab is in its minimeta's file -- the tab rename above is all).
                 # Best-effort: the id and link are unchanged, so a stale file
@@ -4561,7 +4561,7 @@ class PuzzleService:
                 await self.refresh_minimeta(hunt, parent)
             except Exception:
                 logger.exception("rename: minimeta rollup refresh failed for parent %s",
-                                     puzzle.parent_puzzle_id)
+                                     puzzle.mini_of)
 
         # Puzzles feeding this one show its name in their Feeds line.
         if gsheet_cog is not None:
@@ -4636,9 +4636,9 @@ class PuzzleService:
         nested delete_puzzle already pushes, and the board carries the mini list,
         not the sheet render.
         """
-        if not mini.parent_puzzle_id:
+        if not mini.mini_of:
             raise ValueError("not a mini-puzzle")
-        minimeta = PuzzleJsonDb.get_by_attr(id=mini.parent_puzzle_id)
+        minimeta = PuzzleJsonDb.get_by_attr(id=mini.mini_of)
         await self.delete_puzzle(guild, hunt, mini)
         await self.refresh_minimeta(hunt, minimeta)
         return minimeta
@@ -4694,7 +4694,7 @@ class PuzzleService:
     async def create_mini(self, guild, hunt, minimeta, name, notifier=None):
         """Create a mini-puzzle: thread in minimeta's channel + Google tab + PuzzleData row.
 
-        The mini is a child (parent_puzzle_id) of the minimeta — NOT a round feeder, so
+        The mini is a child (subpuzzle tag) of the minimeta — NOT a round feeder, so
         it has no visible tag, only its hidden `subpuzzle` tag: it rolls up onto the
         minimeta's own sheet via the puzzle-keyed refresh_minimeta path
         (solve/unsolve/create), never onto the minimeta's round meta. Auto-sets puzzle_type='Minimeta' on the parent.
@@ -4716,6 +4716,9 @@ class PuzzleService:
             priority='medium',
             puzzle_type='Mini',
             parent_puzzle_id=minimeta.id,
+            # In hand before the tag exists: the sheet code reads it to place
+            # the mini's tab in its parent's file.
+            mini_of=minimeta.id,
         )
 
         if files_mode:
@@ -4738,6 +4741,8 @@ class PuzzleService:
         PuzzleJsonDb.commit(mini)
         group = self._subpuzzle_group_for(hunt, minimeta)
         PuzzleJsonDb.tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)
+        mini.mini_of = minimeta.id
+        mini.mini_group_id = group.id
 
         channel = guild.get_channel(minimeta.channel_id)
         thread = await channel.create_thread(
@@ -6694,7 +6699,7 @@ class PuzzleService:
 
         # A parent's hidden Minimeta group owns no Discord object (its category_id is
         # NULL) and get_all never returns it, so drop it by parent here.
-        for parent_id in {p.parent_puzzle_id for p in puzzles if p.parent_puzzle_id}:
+        for parent_id in {p.mini_of for p in puzzles if p.mini_of}:
             minimeta_group = TagGroupJsonDb.get_minimeta_group(parent_id)
             if minimeta_group is not None:
                 TagGroupJsonDb.delete(minimeta_group.id)

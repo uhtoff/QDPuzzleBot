@@ -3642,7 +3642,7 @@ async def delete_mini(puzzle_id, mini_id):
 
     async with puzzle_lock(puzzle_id):
         mini = PuzzleJsonDb.get_by_attr(id=mini_id)
-        if mini is None or mini.parent_puzzle_id != puzzle_id:
+        if mini is None or mini.mini_of != puzzle_id:
             return jsonify({"error": "mini_not_found"}), 404
 
         name = mini.name

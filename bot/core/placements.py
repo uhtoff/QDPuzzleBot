@@ -66,7 +66,7 @@ def is_unassigned(
 
 def is_unassigned_puzzle(puzzle: PuzzleData, eligible: Collection[int]) -> bool:
     return is_unassigned(
-        excluded=bool(puzzle.parent_puzzle_id),
+        excluded=bool(puzzle.mini_of),
         answers=[(a.placements, a.feeds_nothing) for a in puzzle.answers or []],
         expected_answers=puzzle.expected_answers,
         feeds_nothing=puzzle.feeds_nothing,

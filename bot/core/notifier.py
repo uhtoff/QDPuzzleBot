@@ -211,14 +211,14 @@ class DiscordNotifier(Notifier):
                 logger.exception("answer_written: failed to reposition channel %s", channel.id)
 
         await self.refresh_info(guild, hunt, puzzle)
-        if getattr(puzzle, "parent_puzzle_id", None):
+        if getattr(puzzle, "mini_of", None):
             # A mini's line in its minimeta's pinned list shows its state.
             from bot.store import PuzzleJsonDb
             try:
-                parent = PuzzleJsonDb.get_by_attr(id=puzzle.parent_puzzle_id)
+                parent = PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
             except Exception:
                 logger.exception("answer_written: could not read minimeta %s",
-                                 puzzle.parent_puzzle_id)
+                                 puzzle.mini_of)
                 parent = None
             if parent is not None:
                 await self.refresh_info(guild, hunt, parent)
