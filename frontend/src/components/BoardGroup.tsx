@@ -46,6 +46,7 @@ import { extensionSupports, openRound } from "../lib/extension";
 import { groupTarget } from "../lib/groupTarget";
 import { greyedAnswerIds, isRealGroup } from "../lib/placements";
 import { latestActivity } from "../lib/sparkline";
+import type { PuzzleSort } from "../lib/puzzleSort";
 import { ActivitySparkline } from "./ActivitySparkline";
 
 interface Props {
@@ -61,6 +62,8 @@ interface Props {
   /** The rows to show while filtering (default: all). Only the rows: the
    *  header's counts and "Open round as a tab group" still cover the whole group. */
   rows?: Puzzle[];
+  /** The By group view's sort; the target puzzle stays on top whatever it is. */
+  sort: PuzzleSort;
 }
 
 interface RowProps {
@@ -277,6 +280,7 @@ export const BoardGroup = memo(function BoardGroup({
   onOpenNotes,
   onOpenChat,
   rows,
+  sort,
 }: Props) {
   const solvedAll = group.target_solved;
   const stacked = useStackedRows();
@@ -319,8 +323,8 @@ export const BoardGroup = memo(function BoardGroup({
   );
 
   const sortedRows = useMemo(
-    () => (showRows ? sortPuzzles(rows ?? group.puzzles, group.group_code) : []),
-    [showRows, rows, group.puzzles, group.group_code],
+    () => (showRows ? sortPuzzles(rows ?? group.puzzles, group.group_code, sort) : []),
+    [showRows, rows, group.puzzles, group.group_code, sort],
   );
 
   function rebuild() {

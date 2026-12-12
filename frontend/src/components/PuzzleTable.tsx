@@ -24,6 +24,9 @@ import { PuzzleRowActions } from "./PuzzleRowActions";
 import { answerLength, formatPriority, formatStatus, notifyError, priorityColor, relativeTime, sortPuzzles, statusColor } from "../util";
 import { puzzleMatches, type PuzzleFilter } from "../lib/puzzleFilter";
 import { PuzzleFilterBar } from "./PuzzleFilterBar";
+import { PuzzleSortControls } from "./PuzzleSortControls";
+import { SortableTh } from "./SortableTh";
+import type { PuzzleSort } from "../lib/puzzleSort";
 import "./PuzzleTable.css";
 
 interface Props {
@@ -37,6 +40,9 @@ interface Props {
   /** Shared with the "By group" view, so a search survives switching views. */
   filter: PuzzleFilter;
   onFilterChange: (next: PuzzleFilter) => void;
+  /** This view's own sort (By group has its own). */
+  sort: PuzzleSort;
+  onSortChange: (next: PuzzleSort) => void;
 }
 
 // Debug edge annotation: how this puzzle is tagged into a given group.
@@ -367,6 +373,8 @@ export const PuzzleTable = memo(function PuzzleTable({
   onOpenChat,
   filter,
   onFilterChange,
+  sort,
+  onSortChange,
 }: Props) {
   const [debugEdges, setDebugEdges] = useState(false);
   const { expandedMinis, toggleMinis } = useMiniExpansion();
@@ -392,8 +400,8 @@ export const PuzzleTable = memo(function PuzzleTable({
   );
 
   const filtered = useMemo(
-    () => sortPuzzles(puzzles.filter((p) => puzzleMatches(p, filter))),
-    [puzzles, filter],
+    () => sortPuzzles(puzzles.filter((p) => puzzleMatches(p, filter)), null, sort),
+    [puzzles, filter, sort],
   );
 
   return (
@@ -413,6 +421,7 @@ export const PuzzleTable = memo(function PuzzleTable({
             mb={8}
           />
         )}
+        <PuzzleSortControls sort={sort} onChange={onSortChange} />
       </PuzzleFilterBar>
 
       <Table.ScrollContainer minWidth={900}>
@@ -420,13 +429,13 @@ export const PuzzleTable = memo(function PuzzleTable({
           <Table.Thead>
             <Table.Tr>
               <Table.Th w={110}>Links</Table.Th>
-              <Table.Th>Puzzle</Table.Th>
+              <SortableTh column="name" label="Puzzle" sort={sort} onSort={onSortChange} />
               {debugEdges && <Table.Th>Group</Table.Th>}
-              <Table.Th>Solution</Table.Th>
-              <Table.Th w={50} ta="right">Len</Table.Th>
-              <Table.Th>Status</Table.Th>
-              <Table.Th>Priority</Table.Th>
-              <Table.Th>Type</Table.Th>
+              <SortableTh column="solution" label="Solution" sort={sort} onSort={onSortChange} />
+              <SortableTh column="len" label="Len" w={60} ta="right" sort={sort} onSort={onSortChange} />
+              <SortableTh column="status" label="Status" sort={sort} onSort={onSortChange} />
+              <SortableTh column="priority" label="Priority" sort={sort} onSort={onSortChange} />
+              <SortableTh column="type" label="Type" sort={sort} onSort={onSortChange} />
               <Table.Th>Activity</Table.Th>
               <Table.Th w={90}>Actions</Table.Th>
             </Table.Tr>

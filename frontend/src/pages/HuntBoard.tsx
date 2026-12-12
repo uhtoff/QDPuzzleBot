@@ -25,6 +25,9 @@ import { boardViews, type BoardView } from "../lib/boardViews";
 import { boardGroupRows, filterActive, type PuzzleFilter } from "../lib/puzzleFilter";
 import { PuzzleFilterBar } from "../components/PuzzleFilterBar";
 import { loadFilter, saveFilter } from "../lib/filterStorage";
+import { loadSort, saveSort } from "../lib/sortStorage";
+import type { PuzzleSort } from "../lib/puzzleSort";
+import { PuzzleSortControls } from "../components/PuzzleSortControls";
 import { useQueryClient } from "@tanstack/react-query";
 import { BoardGroup } from "../components/BoardGroup";
 import { PuzzleTable } from "../components/PuzzleTable";
@@ -72,6 +75,9 @@ interface BoardByGroupViewProps {
   allPuzzles: Puzzle[];
   filter: PuzzleFilter;
   onChangeFilter: (next: PuzzleFilter) => void;
+  /** This view's own sort, applied within each group. */
+  sort: PuzzleSort;
+  onSortChange: (next: PuzzleSort) => void;
   /** Remembered open/collapse choices (see lib/groupCollapse). */
   collapse: CollapseOverrides;
   onCollapseChange: (next: CollapseOverrides) => void;
@@ -91,6 +97,8 @@ const BoardByGroupView = memo(function BoardByGroupView({
   allPuzzles,
   filter,
   onChangeFilter,
+  sort,
+  onSortChange,
   collapse,
   onCollapseChange,
   searchOpen,
@@ -166,7 +174,9 @@ const BoardByGroupView = memo(function BoardByGroupView({
         onChange={onChangeFilter}
         shown={filtering ? shownCount : allPuzzles.length}
         total={allPuzzles.length}
-      />
+      >
+        <PuzzleSortControls picker sort={sort} onChange={onSortChange} />
+      </PuzzleFilterBar>
       {filtering && boardGroups.length === 0 && (
         <Text c="dimmed" size="sm">No puzzles match.</Text>
       )}
@@ -196,6 +206,7 @@ const BoardByGroupView = memo(function BoardByGroupView({
               onOpenNotes={onOpenNotes}
               onOpenChat={onOpenChat}
               rows={filtering ? rowsByGroup.get(g.tag_group_id) : undefined}
+              sort={sort}
             />
           );
         })}
@@ -251,9 +262,14 @@ export default function HuntBoard() {
   // One filter for both "By group" and "All puzzles", so it survives switching views.
   // Its settings (not the search) are remembered per hunt in this browser.
   const [filter, setFilter] = useState<PuzzleFilter>(() => loadFilter(uid));
+  // Each list's sort, remembered per hunt and view in this browser.
+  const [boardSort, setBoardSort] = useState<PuzzleSort>(() => loadSort(uid, "board"));
+  const [allSort, setAllSort] = useState<PuzzleSort>(() => loadSort(uid, "all"));
   // The route param can change without remounting (hunt to hunt), so reload then.
   useEffect(() => {
     setFilter(loadFilter(uid));
+    setBoardSort(loadSort(uid, "board"));
+    setAllSort(loadSort(uid, "all"));
     setCollapse(loadCollapse(uid));
     setSearchOpen(null);
     setVisitedViews(new Set(["board"]));
@@ -285,6 +301,21 @@ export default function HuntBoard() {
       setSearchOpen(null);
     },
     [updateFilter],
+  );
+  // Saved in the setter, like the filter (see updateFilter).
+  const changeBoardSort = useCallback(
+    (next: PuzzleSort) => {
+      setBoardSort(next);
+      saveSort(uid, "board", next);
+    },
+    [uid],
+  );
+  const changeAllSort = useCallback(
+    (next: PuzzleSort) => {
+      setAllSort(next);
+      saveSort(uid, "all", next);
+    },
+    [uid],
   );
   // Saved in the setter, like the filter (see updateFilter).
   const updateCollapse = useCallback(
@@ -529,6 +560,8 @@ export default function HuntBoard() {
               allPuzzles={allPuzzles}
               filter={filter}
               onChangeFilter={changeFilter}
+              sort={boardSort}
+              onSortChange={changeBoardSort}
               collapse={collapse}
               onCollapseChange={updateCollapse}
               searchOpen={searchOpen}
@@ -554,6 +587,8 @@ export default function HuntBoard() {
               onOpenChat={openChat}
               filter={filter}
               onFilterChange={updateFilter}
+              sort={allSort}
+              onSortChange={changeAllSort}
             />
           </Box>
         )}
