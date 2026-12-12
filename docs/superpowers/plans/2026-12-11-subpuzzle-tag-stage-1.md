@@ -296,7 +296,7 @@ async def test_a_visible_group_is_never_dropped():
 - [ ] **Step 1: Write the script.** State that the setup has not been run. Contents:
   1. Before the push, on the test database: the three pre-flight queries, with what each should return.
   2. After the push: the check query returns no rows.
-  3. On a hunt that had minis before the push: the board, Arrange, the Matching panel and the parent's sheet tab look as they did (take a screenshot before pushing).
+  3. On a hunt that had minis before the push (on live, hunt 187's parent with 26 minis is the one to use): the board, Arrange, the Matching panel and the parent's sheet tab look as they did (take a screenshot before pushing).
   4. `!puzzle Parent`, `!make_minimeta`, `!add_mini Child One`: the nested list shows it; the check query still returns no rows; `SELECT type FROM tag_group WHERE target_puzzle_id = <Parent id>` returns `Minimeta`.
   5. Solve and unsolve Child One from the dashboard: the parent's roll-up updates; check query no rows.
   6. `!delete_mini 1`: `SELECT COUNT(*) FROM tag_group WHERE target_puzzle_id = <Parent id>` returns 0.

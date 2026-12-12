@@ -318,6 +318,22 @@ Two small pushes, because of the deploy order:
 - 3b, migration only: drop the foreign key and the column; reset `puzzle_type` on rows
   still holding `'Mini'` / `'Minimeta'`.
 
+## From the live data (2026-12-12), for the stage 2 plan
+
+Read from a copy of the live database, since deleted.
+
+- Minis already hold several answers: in hunt 187 (not archived, two minis unsolved) the
+  parent (puzzle 5532) has 26 minis, 17 of them with 2–9 answers and matching expected
+  counts. Today's mini roll-up writes one row per mini; the main roll-up writes one per
+  answer, so that table goes from 26 rows to about 78 on its first refresh. Check it on
+  hunt 187 before stage 2 goes live.
+- The "1?" expected oddity noted in PLANS is not in the stored data (the counts are
+  right); it is a display fault, probably the cut-down mini shape point 5 replaces.
+- "Is a target puzzle" must be read from `tag_group.target_puzzle_id`, never from the
+  `target` tag: group 774 (hunt 111) has a target whose own tag is `feeds` with no
+  `target` tag, and four old `Metapuzzle` groups (435, 463, 556, 576) have no target.
+- Hunts 187 and 191 are open and have minis; every parent on live is solved.
+
 ## What this supersedes in `docs/PLANS.md`
 
 - "A group with only `subpuzzle` members gets no board section and no Discord tag of its
