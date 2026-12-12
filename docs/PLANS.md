@@ -857,6 +857,16 @@ That document is later than this section and wins where they differ. Superseded 
   becomes `!delete_minis`, and minis follow their parent through promote and target swaps.
 The extension showing a mini's thread is a separate, later design.
 
+**Stage 1 plan approved (user, 2026-12-12):** `docs/superpowers/plans/2026-12-11-subpuzzle-tag-stage-1.md`.
+Its gate (points 1 and 5 tested on the test site) is met. Not started. How to run it was
+recommended (a fresh implementer and reviewer per task, in a worktree off staging, nothing
+pushed until the user has read the result) but the user has not said yes to that part.
+For the stage 2 plan (user, 2026-12-12): correct the wording of a mini's pinned info there,
+not before — `!p name` reads "add another puzzle alongside this one" (unchecked what `!p`
+does in a mini's thread) and `!answers N` is advertised but refused for a mini until stage 2.
+Not ruled on, raised 2026-12-12: widening the "Assigned to" column on new Meta Matching
+tabs; announcing an erased note in the channel as an added one now is.
+
 Replaces the parked "minis as full puzzles" note. A new tag type, `subpuzzle`, beside
 `feeds` / `informs` / `none` / `target` (the original design's unbuilt `part-of`). The parent
 X is the target puzzle of a group; each child is created with a `subpuzzle` tag into that
