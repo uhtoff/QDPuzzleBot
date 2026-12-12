@@ -1289,7 +1289,10 @@ ordinary puzzles.
    WHERE t.edge_type = 'subpuzzle' AND (g.target_puzzle_id IS NULL OR g.target_puzzle_id = 0 OR p.id IS NULL);
    ```
 
-   If the 079 check returns a row, run the migration file again with the mysql client
+   One exception first: a row reading `subpuzzle tag without target` is **not** repaired by
+   running the migration again (a re-run would remove that mini's tag and hide the fault). If
+   you see one, stop and report it.
+   If the 079 check returns any other row, run the migration file again with the mysql client
    (`migrate.py` records 079 as applied and will not run it again), from that site's checkout on
    the server: `mysql puzzbot_new_test < migrations/079_subpuzzle_rollups.sql` on test, or
    `mysql puzzbot_new < migrations/079_subpuzzle_rollups.sql` on live. Every statement in the

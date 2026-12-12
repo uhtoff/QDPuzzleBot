@@ -23,7 +23,9 @@
 -- Safe to re-run, and it must be: on a push this runs while the previous code still serves
 -- for a few seconds, and that code can create a fresh puzzle-keyed rollups row in that
 -- window. Every statement is conditional on the state it changes, so a re-run moves such a
--- row. Re-running it is the repair when the CHECK below returns rows.
+-- row. Re-running it is the repair when the CHECK below returns rows, with one exception:
+-- a 'subpuzzle tag without target' row is NOT repaired by a re-run (statement 2 would remove
+-- that mini's tag and hide the fault). Stop and report such a row.
 --
 -- PRE-FLIGHT (information only; run on test and live before the push, read every row):
 --   a mini holding any tag other than `subpuzzle` (the migration does not touch these rows;
