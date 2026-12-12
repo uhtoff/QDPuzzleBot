@@ -865,7 +865,7 @@ For the stage 2 plan (user, 2026-12-12): correct the wording of a mini's pinned 
 not before — `!p name` reads "add another puzzle alongside this one" (unchecked what `!p`
 does in a mini's thread) and `!answers N` is advertised but refused for a mini until stage 2.
 Not ruled on, raised 2026-12-12: widening the "Assigned to" column on new Meta Matching
-tabs; announcing an erased note in the channel as an added one now is.
+tabs. (An erased note is not announced in the channel: user, 2026-12-12.)
 
 Replaces the parked "minis as full puzzles" note. A new tag type, `subpuzzle`, beside
 `feeds` / `informs` / `none` / `target` (the original design's unbuilt `part-of`). The parent
@@ -1064,7 +1064,10 @@ For the stage 2 plan:
   check reports. It repairs only a mini with no tag and a missing `target` tag.
 - `puzzle_service.reconcile`'s docstring still says minis are untagged.
 - Not about minis, still open from 2026-12-12: widen the "Assigned to" column on new Meta
-  Matching tabs? Announce an erased note in the channel, as an added one now is?
+  Matching tabs? Ruled (user, 2026-12-12): an erased note is **not** announced in the channel.
+- Ruled (user, 2026-12-12): stage 2 is two pushes, 2a (the switch underneath) and 2b
+  (commands and screens). The split and the calls on the notes above are in the design,
+  "Stage 2 rulings".
 
 The setup below has not been run. It was written from the code and the migration header, so
 if a step does not behave as written, note it. "Do first" marks the checks that rest on

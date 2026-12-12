@@ -1,6 +1,7 @@
 # A mini is a puzzle with a `subpuzzle` tag — design
 
 Date: 2026-12-11. Status: design approved by the user 2026-12-11. Nothing here is built.
+Stage 1 is live (2026-12-12). Stage 2 is two pushes, 2a and 2b: see "Stage 2 rulings".
 Stage 1 as built differs in two places: a hidden group's `category_id` is NULL, and promote / convert-back / target-swap of a puzzle with minis are handled in stage 1 (plan Task 6).
 
 Source: `docs/PLANS.md`, "Puzzle kinds", section "2–4, 6" and "Open for the design pass".
@@ -320,6 +321,46 @@ Two small pushes, because of the deploy order:
   returns for a mini.
 - 3b, migration only: drop the foreign key and the column; reset `puzzle_type` on rows
   still holding `'Mini'` / `'Minimeta'`.
+
+## Stage 2 rulings (2026-12-12, after stage 1 went live)
+
+Stage 2 goes out as **two pushes** (user, 2026-12-12), each tried on the test site and then
+live before the next. This replaces "each stage is one push" for stage 2 only.
+
+- **2a, the switch underneath.** The seam that reads a puzzle's parent from its tag, and
+  every read of the column moved to it or deleted; a parent is a target puzzle with the
+  `Minimeta` visibility rules; the main roll-up serves parents and the puzzle-keyed path
+  is deleted; the migration. Nothing is meant to change on screen except the roll-up
+  table's rows (one per answer). The column is still written.
+- **2b, commands and screens.** The commands and screens table; a mini's own expected
+  count and several answers; Expect, Assigned, Need and the badge; the mini's pinned info
+  wording (`!p name`, `!answers N`); the user guide.
+
+Calls made by the agent from the stage 1 notes, put to the user 2026-12-12 and not objected
+to. All in 2a unless marked:
+
+- A hidden group's status always follows its target puzzle (solved when the puzzle is
+  solved), so a promote carries the right status with nothing extra to set.
+- A hidden group's name follows a rename of its target puzzle.
+- `!feeds` / `!informs` typed in a mini's thread, and any route that would give a mini a
+  second tag, are refused. The pre-flight lists any mini that already holds a tag other
+  than its `subpuzzle` tag, for the user to rule on.
+- The migration removes any `Minimeta` group with no `subpuzzle` tags or no target puzzle
+  (the GROUP CHECK query of 078 lists them), and re-points the roll-up rows.
+- A parent keeps its roll-up table through a convert back or a target swap, and the group
+  roll-up and the mini roll-up no longer remove each other's rows: both follow from there
+  being one roll-up path.
+- `!add_mini` already works on any puzzle (`create_mini` makes the group itself); the
+  table above is wrong to say it is refused today. What is new is the refusal for a mini
+  (a mini cannot have minis), in 2a, and the drawer's "Add mini", in 2b.
+- Corrected in passing: the header comment of `078_subpuzzle_tags.sql` (a re-run repairs
+  only a mini with no tag and a missing `target` tag) and `puzzle_service.reconcile`'s
+  docstring (minis are tagged).
+
+Known and still to be handled by the 2a plan: `_promote_group_to_target` can reuse an
+existing member that has minis as a group's new target, leaving it with both its hidden
+group and the visible one; the minis' tags should move to the visible group and the hidden
+one go, as for `make_group_target`.
 
 ## From the live data (2026-12-12), for the stage 2 plan
 
