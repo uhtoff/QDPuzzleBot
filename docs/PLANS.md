@@ -1031,6 +1031,11 @@ swap) and gets it back only at the next mini solve or add; and while such a puzz
 meta, the group roll-up and the mini roll-up write the same table and remove each other's
 rows.
 
+**Open for you (stage 2a):** two decisions are yours. (1) Should the dashboard's group answers
+panel list a promoted puzzle's minis, as the sheet table now does? See item 4 under "Where the
+build differs from the plan". (2) Is a row named after the mini the right handling of evidence
+routed from a mini's sheet to a target puzzle? See item 6 there.
+
 **Stage 2a: built 2026-12-12 on branch `subpuzzle-stage-2a` (13 commits after 66a08f41, not
 pushed, not merged).** The code now finds a mini's parent from the mini's hidden `subpuzzle`
 tag (`PuzzleData.mini_of`) and no longer reads the column `puzzles.parent_puzzle_id`, which
@@ -1050,10 +1055,11 @@ What `grep -rn parent_puzzle_id bot/ --include=*.py` still finds, all allowed:
 - the one write, in `create_mini`: `bot/core/puzzle_service.py:4793`;
 - the web payload key and its SQL alias (the key is read by the board, the unread list and
   the activity list; the value is worked out from the tag): `bot/web/data.py` lines 447,
-  456, 459, 496, 550, 621, 642, 986 (and the comment at 980), `bot/web/unread.py:103`,
+  456, 459, 496, 550, 621, 642, 986, `bot/web/unread.py:103`,
   `bot/web/api.py:575`;
 - comments that say the column is kept until stage 3: `bot/store/tag_group_data.py:18`,
-  `bot/store/subpuzzle_sql.py:6`, `bot/core/puzzle_service.py:2711` and `:3387`.
+  `bot/store/subpuzzle_sql.py:6`, `bot/core/puzzle_service.py:2711` and `:3387`;
+- a comment about the payload key (not of the "kept until stage 3" kind): `bot/web/data.py:979`.
 
 **Where the build differs from the plan** (each is a ruling made during the build, for the
 user to check):
@@ -1077,7 +1083,8 @@ user to check):
    alternatives were to refuse routing a mini's evidence, or to let a mini carry that one tag.
 7. More refusals than the plan listed: the tag-only route (`!feeds_only` and its web twin)
    refuses a mini before it sweeps or moves anything; `!sync` skips minis and says how many
-   it skipped.
+   it skipped (that skip is a guard that a mini in a thread never reaches: `!sync` walks a
+   category's channels, and a category's channel list does not include threads).
 8. Migration 079 deletes an empty hidden group's tags itself before deleting the group (it
    does not rely on the database's cascade), and decides a hidden group's status from the
    puzzle's `solved` column.
@@ -1106,23 +1113,24 @@ decides; each is evidence, not a verdict.
 - `parent_puzzle_id` (the column, the `PuzzleData` field, the web payload key). Denotes: the
   parent of a mini; now written by one line and read from nowhere in `bot/` except as the web
   payload key. Suggested: leave the column and field until stage 3 drops them; the payload key
-  could become `mini_of` then. Call sites: 14 lines in 6 files in `bot/` (list above), 61 lines
+  could become `mini_of` then. Call sites (whole-word grep, lines): 16 in 7 files in `bot/` (list above), about 60
   in 19 files in `tests/`, none in `frontend/src/`. Reaches the database schema (the column)
   and a web payload key.
 - `make_puzzle(parent_puzzle_id=...)` in `tests/conftest.py` (lines 135 and 150): the helper's
   parameter sets the column field. Denotes: a mini's parent. Suggested: `mini_of`, which the
-  helper's callers already pass for the new reads. Callers passing it: 5 lines in 4 test files.
+  helper's callers already pass for the new reads. Callers passing it: 5 lines in 3 test files, besides the helper.
   Tests only; no schema, payload or command.
 - `get_children` (`bot/store/mysqldb.py:1121`; its parameter is `parent_id`). Denotes: the
   minis of a puzzle, found by tag. Suggested: `get_minis` (the service already has
-  `get_minis`; it would need one name for both). Call sites: 10 in `bot/` (3 files:
-  `bot/core/puzzle_service.py`, `bot/cogs/sheet_activity.py`, the definition), 66 lines in 23
+  `get_minis`; it would need one name for both). Call sites: 11 lines in `bot/` (the definition in `bot/store/mysqldb.py`, 10 calls in
+  `bot/core/puzzle_service.py` and `bot/cogs/sheet_activity.py`), 65 lines in 23
   files in `tests/` (many are mocks that must be renamed too). No schema, payload or command.
 - `_hydrate_is_minimeta` and the attribute `is_minimeta`. Denotes: "has minis". The name is
   still true (the design keeps `is_minimeta` as "has minis"); listed because the word
   "minimeta" is the user's word for a puzzle with minis and may be wanted replaced later. The
   docstring was already right. Call sites: `_hydrate_is_minimeta` 2 lines (1 file);
-  `is_minimeta` 24 lines in `bot/`, 46 in `tests/`, 17 in `frontend/src/`. It is a web payload
+  `is_minimeta` 18 lines in 6 files in `bot/`, 34 in 13 files in `tests/`, 16 in 11 files in
+  `frontend/src/`. It is a web payload
   key (`is_minimeta`), so renaming it reaches the frontend.
 - Error codes `is_mini` and `is_minimeta` (from `make_target`, `bot/core/puzzle_service.py`
   2378 and 2380; worded in `bot/cogs/puzzles.py:3327-3328`; mapped in `frontend/src/api.ts`
@@ -1133,13 +1141,15 @@ decides; each is evidence, not a verdict.
   `!remove_minimeta` commands). Denote: make a puzzle a parent / delete all its minis. Already
   ruled for stage 2b (the design makes `!remove_minimeta` become `!delete_minis` and drops
   `!make_minimeta`); listed so the rename and the ruling are in one place. Call sites:
-  `make_minimeta` 13 lines in 3 files in `bot/`, 17 in `tests/`; `remove_minimeta` 14 lines in
-  4 files in `bot/`, 33 in `tests/`; 15 lines in `frontend/src` and `docs/` between them.
+  `make_minimeta` 13 lines in 3 files in `bot/`, 17 in 7 files in `tests/`; `remove_minimeta` 14
+  lines in 4 files in `bot/`, 33 in 11 files in `tests/`; 2 lines each in `docs/commands.md` and
+  `README.md` between them, none in `frontend/src`.
   Reaches user-visible commands.
 - `RollupData.target_puzzle_id` and the `rollups.target_puzzle_id` column
   (`bot/store/rollup_data.py:11, 30`). Denotes: the old puzzle-keyed identity of a roll-up;
   never written now (079 emptied it). Suggested: drop it with the column in a later migration.
-  Call sites: 1 line in `bot/` that mentions it with rollups beyond the dataclass. Reaches the
+  Call sites: 4 lines in `bot/` mention it in connection with rollups (the dataclass and its
+  comments). Reaches the
   database schema.
 - Comments that say "puzzle-keyed" (`bot/core/locks.py:109`, `bot/web/actions.py:2468, 2499,
   2521`, `bot/cogs/puzzles.py:3116`): they describe the convert commands, which are keyed by a
@@ -1150,7 +1160,7 @@ decides; each is evidence, not a verdict.
 minis are "deliberately untagged"; they carry the hidden `subpuzzle` tag), `bot/store/tag_group_data.py`
 (said the tag is "hidden from every existing read"; it is now the only record anything reads),
 `bot/web/data.py` (a comment said `get_hunt_puzzles` drops puzzles with a subpuzzle tag "i.e. a
-parent"; it is the minis that carry the tag, and the payload key does the filtering).
+parent"; it is minis that carry the tag, and `get_hunt_puzzles` drops them).
 
 **Left for the final review** (small, deferred; not fixed in 2a):
 - Task 1: test 4 in `tests/test_mini_of_hydration_live_db.py` adds an unneeded `target` tag
@@ -1174,156 +1184,209 @@ parent"; it is the minis that carry the tag, and the payload key does the filter
 
 **Stage 2a: to check on test.** The setup below has not been run. It was written from the code
 and from the header of `migrations/079_subpuzzle_rollups.sql`, so if a step does not behave as
-written, note it and say so. Command names were read from `bot/cogs/puzzles.py`. "Do first"
-marks the checks that rest on behaviour the automated tests only mock (they use mocked
-database objects and a mocked sheet), so only a real run proves them.
+written, note it and say so. Command names, button labels and reply wording were read from the
+code. "Do first" marks the checks that rest on behaviour the automated tests only mock (they
+use mocked database objects and a mocked sheet), so only a real run proves them.
 
 *Where things are run.* Discord commands are typed in the channel named in the check, by an
-organiser. Database queries are run as root on the server (`sudo -i`, then the `mysql` client
-on the test database; the live database for the live checks). Ids are the numbers in the `id`
-column of `puzzles`, `tag_group` and `rollups`. The hidden group of a parent is found with
+organiser. Database queries are run as root on the server (`sudo -i`, then the `mysql` client):
+on the test database `puzzbot_new_test` for the test site, on `puzzbot_new` for live. Ids are
+the numbers in the `id` column of `puzzles`, `tag_group` and `rollups`. A parent's hidden group
+is found with
 `SELECT id, name, status FROM tag_group WHERE type = 'Minimeta' AND target_puzzle_id = <parent id>`.
-"Both 078 checks" are the CHECK and GROUP CHECK queries in the header of
-`migrations/078_subpuzzle_tags.sql`; "the 079 check" is the CHECK query in the header of
-`migrations/079_subpuzzle_rollups.sql`. Each should return no rows every time it is run.
+"The three checks" are the three queries in the block under check 2; each returns no rows every
+time it is run.
 
-*Order.* Check 1 first, before the push, on test and on live. Then, after the push to test,
-the do-first checks: 2, 5 and 6 (the 079 check and both 078 checks), then the rest in number
-order. Check 6 is the one to do on live straight after the push if it is not done on a copy.
+*Order.*
+- Before the push to test: check 1 on the test database.
+- Before the push to live: check 1 on the live database, and the BEFORE steps of check 7.
+- After the push to test: check 2, then build the setup below, then checks 3 to 16 in number
+  order. Check 5 is marked "do first" because only a real run proves it; do not skip it. Check 7
+  is for live only: skip it on test.
+- After the push to live: check 2 on live, then the AFTER steps of check 7.
 
-*Setup for 3 to 15, in a scratch hunt on the test site:* in the bot channel
-`!hunt Stage Two:https://example.com, tabs`. In the new hunt's channel `!use_solved_sheet`,
-then `!puzzle Parent`, `!puzzle Other`, `!puzzle Lone`, `!puzzle Feeder One`. Find the ids with
-`SELECT id, name FROM puzzles WHERE name IN ('Parent','Other','Lone','Feeder One')`. Make
-the first parent: in Parent's channel `!add_mini Mini One`, `!add_mini Mini Two` (the first
-`!add_mini` makes Parent a puzzle with minis; `!make_minimeta` is not needed). In Parent's channel
-`!list_minis` shows the mini numbers (1 and 2).
+*Setup for checks 3 to 16 (a scratch hunt on the test site). Build it after the push to test.*
+In the bot channel `!hunt Stage Two:https://example.com, tabs`. In the new hunt's channel
+`!use_solved_sheet` (solved puzzles' tabs then move to the solved sheet, which is where Plain's
+tab is in check 15), then `!puzzle Parent`, `!puzzle Lone`, `!puzzle Feeder One`,
+`!puzzle Plain`. Find the ids with
+`SELECT id, name FROM puzzles WHERE name IN ('Parent','Lone','Feeder One','Plain')`. Then in
+Parent's channel `!add_mini Mini One` and `!add_mini Mini Two` (the first `!add_mini` makes
+Parent a puzzle with minis; `!make_minimeta` is not needed), and `!list_minis` shows the mini
+numbers 1 and 2.
 
-1. **Do first. Before the push, on test and on live: the pre-flight queries of 079.** Run
-   these on the real test database before the test push, and on the real live database before
-   the live push. Run them as written (they only read):
+State after the setup: Parent has minis 1 and 2, no visible group. Lone, Feeder One and Plain are
+ordinary puzzles.
+
+1. **Do first. Before the push, on test and on live: the pre-flight queries of 079.** Run these
+   on the real test database before the test push, and on the real live database before the
+   live push. They only read:
 
    ```sql
    -- (a) a mini holding any tag other than subpuzzle: expect no rows
    SELECT c.id, t.tag_group_id, t.edge_type FROM puzzles c JOIN tags t ON t.puzzle_id = c.id WHERE c.parent_puzzle_id IS NOT NULL AND t.edge_type <> 'subpuzzle';
-   -- (b) both 078 checks: run the CHECK and the GROUP CHECK from the header of
-   --     migrations/078_subpuzzle_tags.sql (copy them from there): expect no rows from each
    -- (c) puzzle-keyed rollups rows: note the number; each is moved, or dropped if its group already has a row
    SELECT COUNT(*) FROM rollups WHERE tag_group_id IS NULL AND target_puzzle_id IS NOT NULL;
    -- (d) the hidden groups the migration will remove: note them
    SELECT g.id, g.target_puzzle_id FROM tag_group g LEFT JOIN puzzles p ON p.id = g.target_puzzle_id WHERE g.type = 'Minimeta' AND (p.id IS NULL OR NOT EXISTS (SELECT 1 FROM tags t WHERE t.tag_group_id = g.id AND t.edge_type = 'subpuzzle'));
    ```
 
-   Expected: (a) no rows. If it lists rows, they are minis that already hold a second tag; the
-   migration leaves those rows alone, and the rows are for the user to rule on before the
-   push. (b) no rows from either query. (c) a number: note it. (d) rows are allowed; each is
-   an empty hidden group (for example left by a full round delete that kept the parent); note
-   them. If (a) or (b) returns rows, stop and report them before pushing.
-2. **Do first, after the push. The 079 check and both 078 checks return no rows.** On the test
-   database after the test push, and on the live database after the live push, run the 079
-   check (copy it from the header of `migrations/079_subpuzzle_rollups.sql`: three queries
-   joined with UNION ALL, between "CHECK" and "END CHECK"), then the CHECK and the GROUP CHECK
-   of 078. All three return no rows. If the 079 check returns a row, run
-   `migrations/079_subpuzzle_rollups.sql` again (it is safe to re-run; the old code can write a
-   puzzle-keyed row in the few seconds of a push) and run the check again. If rows remain,
-   stop and report them. Run all three again after any later check that changes puzzles.
+   (b) is the first two queries of the block under check 2 (the 078 CHECK and GROUP CHECK); run
+   them now too.
+
+   Expected: (a) no rows. If it lists rows, they are minis that already hold a second tag: the
+   migration leaves those rows alone, and they are for you to rule on before the push. (b) no
+   rows from either query. (c) a number: note it. (d) rows are allowed; each is an empty hidden
+   group (for example left by a full round delete that kept the parent); note them. If (a) or
+   (b) returns rows, stop and report them before pushing.
+2. **Do first, after each push (test, then live). The three checks return no rows.** Run these
+   on the database after the push:
+
+   ```sql
+   -- 078 CHECK (a mini with the wrong or no subpuzzle tag): expect no rows
+   SELECT c.id FROM puzzles c
+   LEFT JOIN tags t ON t.puzzle_id = c.id AND t.edge_type = 'subpuzzle'
+   LEFT JOIN tag_group g ON g.id = t.tag_group_id
+   GROUP BY c.id, c.parent_puzzle_id
+   HAVING (c.parent_puzzle_id IS NOT NULL AND (COUNT(t.puzzle_id) <> 1 OR MAX(g.target_puzzle_id) <> c.parent_puzzle_id))
+       OR (c.parent_puzzle_id IS NULL AND COUNT(t.puzzle_id) > 0);
+   -- 078 GROUP CHECK (a hidden group in a bad state): expect no rows
+   SELECT 'no subpuzzle tag' AS problem, g.id AS group_id, g.target_puzzle_id FROM tag_group g
+   WHERE g.type = 'Minimeta' AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.tag_group_id = g.id AND t.edge_type = 'subpuzzle')
+   UNION ALL
+   SELECT 'no target puzzle', g.id, g.target_puzzle_id FROM tag_group g LEFT JOIN puzzles p ON p.id = g.target_puzzle_id
+   WHERE g.type = 'Minimeta' AND p.id IS NULL
+   UNION ALL
+   SELECT 'no target tag', g.id, g.target_puzzle_id FROM tag_group g
+   WHERE g.type = 'Minimeta' AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.tag_group_id = g.id AND t.puzzle_id = g.target_puzzle_id AND t.edge_type = 'target')
+   UNION ALL
+   SELECT 'more than one Minimeta group', MIN(g.id), g.target_puzzle_id FROM tag_group g
+   WHERE g.type = 'Minimeta' GROUP BY g.target_puzzle_id HAVING COUNT(*) > 1;
+   -- 079 CHECK (roll-up rows and hidden groups): expect no rows
+   SELECT 'rollup without group' AS problem, r.id AS ref_id, r.target_puzzle_id AS puzzle_id FROM rollups r WHERE r.tag_group_id IS NULL
+   UNION ALL
+   SELECT 'hidden and visible group', MIN(g.id), g.target_puzzle_id FROM tag_group g
+   WHERE g.target_puzzle_id > 0 GROUP BY g.target_puzzle_id
+   HAVING SUM(g.type = 'Minimeta') > 0 AND SUM(COALESCE(g.type, '') <> 'Minimeta') > 0
+   UNION ALL
+   SELECT 'hidden group out of step', g.id, g.target_puzzle_id FROM tag_group g JOIN puzzles p ON p.id = g.target_puzzle_id
+   WHERE g.type = 'Minimeta' AND (NOT (g.name <=> p.name) OR NOT (g.status <=> IF(p.solved, 'solved', 'active')) OR NOT (g.solve_time <=> IF(p.solved, p.solve_time, NULL)));
+   ```
+
+   If the 079 check returns a row, run the migration file again with the mysql client
+   (`migrate.py` records 079 as applied and will not run it again), from that site's checkout on
+   the server: `mysql puzzbot_new_test < migrations/079_subpuzzle_rollups.sql` on test, or
+   `mysql puzzbot_new < migrations/079_subpuzzle_rollups.sql` on live. Every statement in the
+   file is safe to run again (the old code can write a puzzle-keyed row in the few seconds of a
+   push, which is why a re-run may be needed). Then run the three queries again. If rows
+   remain, stop and report them. Run all three again after any later check that changes puzzles.
 3. **A mini's answer becomes a "Subpuzzle" row, from Discord and from the dashboard.** In
-   Parent's channel `!solve_mini 1 ALPHA`. Then on the dashboard open Mini Two (in the nested
-   list under Parent) and solve it with the answer BETA (the way you normally solve a puzzle
-   there). Open Parent's tab in its spreadsheet: its roll-up table has one row per mini,
-   "Mini One" with ALPHA and "Mini Two" with BETA, each with type "Subpuzzle". The board, Parent's
-   badge and the nested list under Parent look as they did before the push.
-4. **A mini with two answers.** Create a third mini (`!add_mini Mini Three` in Parent's
-   channel). Give it two answers: in Mini Three's own thread `!solve GAMMA`, then
-   `!add_answer DELTA` (not confirmed from the code that these work in a mini's thread; if
-   they are refused, add the second answer from the dashboard's puzzle drawer instead, and
-   say so). `!answers 2` is refused for a mini by design; do not use it. Parent's table shows
-   two rows for Mini Three, named "Mini Three (1 of 2)" and "Mini Three (2 of 2)", with
+   Parent's channel `!solve_mini 1 ALPHA`. Then on the dashboard board click Parent's name to
+   open its mini list. Click the green tick beside Mini Two (tooltip "Mark solved"), type BETA
+   in Answer, and click Solve. Open Parent's tab in its spreadsheet: its roll-up table has one
+   row per mini, "Mini One" with ALPHA and "Mini Two" with BETA, each with type "Subpuzzle". On
+   the board, Parent's row shows the minis badge (hover: "2/2 minis solved"). Mini One and Mini
+   Two have no rows of their own on the board. Clicking Parent's name lists them underneath,
+   both solved.
+
+   State now: Parent has minis 1 and 2, both solved; no visible group.
+4. **A mini with two answers.** In Parent's channel `!add_mini Mini Three`. In Mini Three's own
+   thread `!solve GAMMA`, then `!add_answer DELTA` (`!solve` archives the thread; typing
+   `!add_answer` in it reopens it, and it is archived again afterwards. If you prefer the
+   dashboard: click the red cross beside Mini Three in Parent's mini list, type DELTA, and click
+   Add answer). `!answers 2` is refused for a mini by design; do not use it. Parent's table
+   shows two rows for Mini Three, named "Mini Three (1 of 2)" and "Mini Three (2 of 2)", with
    GAMMA and DELTA.
-5. **Do first, after the push. A promoted parent keeps its minis' rows and its feeders' rows
-   in one table.** In Parent's channel `!convert_to_meta` (it replies with a meta code; note
-   it). In Feeder One's channel `!solve EPSILON`, then `!feeds <that code> EPSILON`. In Parent's
-   spreadsheet tab there is ONE table, with "Subpuzzle" rows (the minis) and a "Feeder" row
-   named Feeder One with EPSILON. Now solve another mini (`!add_mini Mini Four` in Parent's
-   channel, then `!solve_mini 4 ZETA`): Feeder One's row is still there, and Mini Four's row
-   is added. (This is the fault noted in stage 1: before 2a the mini roll-up and the group
-   roll-up removed each other's rows.)
-6. **Do first. Hunt 187 on live: one row per answer, and solver columns stay put.** The
+
+   State now: Parent has minis 1 to 3, all solved.
+5. **Do first. A promoted parent keeps its minis' rows and its feeders' rows in one table.** In
+   Parent's channel `!add_mini Mini Four` (it is mini number 4), then `!convert_to_meta` (it
+   replies with a meta code; note it as code G). In Feeder One's channel `!solve EPSILON`, then
+   `!feeds G EPSILON`. In Parent's spreadsheet tab there is ONE table, with "Subpuzzle" rows
+   (Mini One to Mini Three, answers filled in; Mini Four with no answer yet) and a "Feeder" row
+   named Feeder One with EPSILON. Now in Parent's channel `!solve_mini 4 ZETA`: Feeder One's
+   row is still there, and Mini Four's row now has ZETA. (This is the fault noted in stage 1:
+   before 2a the mini roll-up and the group roll-up removed each other's rows.)
+
+   State now: Parent is the target of the visible group G, holds minis 1 to 4 (all solved), and
+   Feeder One feeds G.
+6. **The answers panel does not list minis.** On the board, in Parent's group header (group G),
+   click "View aggregated answers". The panel lists Feeder One with EPSILON and none of Mini One
+   to Mini Four. (This is the open question 4 above, not a fault.)
+7. **Do first, on live only. Hunt 187: one row per answer, and solver columns stay put.** The
    parent of 26 minis in hunt 187 is puzzle 5532. The best place is a copy of the live
-   database with a working bot; if there is none, do this on live straight after the live
-   push, having done the "before" steps first. BEFORE the push: open the parent's spreadsheet
-   tab, count its roll-up table rows (26 expected) and note which minis have any
+   database with a working bot; if there is none, do the AFTER steps on live straight after the
+   live push, having done the BEFORE steps first. BEFORE the push: open the parent's
+   spreadsheet tab, count its roll-up table rows (26 expected) and note which minis have
    solver-typed note columns inside the table and what is typed in each. AFTER the push, in
-   hunt 187's channel (any channel of the hunt), type `!rebuild` (organiser; with no group
-   channel it rebuilds every meta, and now the parent's table too). Then open the parent's tab
-   again: one row per answer (about 78 in all, since 17 minis have 2 to 9 answers), no row
-   appears twice, and each solver-typed note column is still beside the same mini as before.
-   If a row is doubled, or a note has moved to another mini, stop and report it.
-7. **Convert back, and swap a target away: the parent's table is there straight afterwards.**
-   Take Parent (now a meta with a group, from check 5). In Parent's channel
-   `!convert_to_puzzle`. Without waiting, open Parent's tab: the table is there and lists its
-   minis, with no feeder rows. Then `!convert_to_meta` again, note the new code, and
-   `!feeds <code>` in Lone's channel; in Lone's channel `!make_target` (when asked, choose that
-   Parent is kept in the group). Parent's tab still has its table listing its minis straight
-   away, and the group's own table is on Lone's tab.
-8. **A parent's name and status follow it.** Make a fresh puzzle with minis and no group:
-   in the hunt's channel `!puzzle Plain`, then in Plain's channel `!add_mini Plain Mini`. Find
-   its id. Rename it: in Plain's channel `!rename_puzzle Plain Renamed`. Then
+   hunt 187's main channel type `!rebuild` (organiser; run outside a group's channel it
+   rebuilds every meta, and now the parent's table too). Then open the parent's tab again: one
+   row per answer (about 78 in all, since 17 minis have 2 to 9 answers), no row appears twice,
+   and each solver-typed note column is still beside the same mini as before. If a row is
+   doubled, or a note has moved to another mini, stop and report it.
+8. **Convert back, and swap a target away: the parent's table is there straight afterwards.** In
+   Parent's channel `!convert_to_puzzle`. Without waiting, open Parent's tab: the table is
+   there and lists Mini One to Mini Four, with no feeder rows. Then `!convert_to_meta` again
+   (note the new code as G2), and in Lone's channel `!feeds G2`. In Lone's channel
+   `!make_target`; it asks with buttons: click "Keep Parent in <group>". Parent's tab still has
+   its table listing its minis straight away, and the group's own table is on Lone's tab.
+
+   State now: Lone is the target of the visible group G2 (code G2); Parent is a member of G2,
+   not its target, and holds minis 1 to 4 under its own hidden group (look up its id with the
+   query at the top); Feeder One's membership is not relied on again.
+9. **A parent's name and status follow it.** In Plain's channel `!add_mini Plain Mini`. Rename
+   Plain: `!rename_puzzle Plain Renamed` in its channel. Then
    `SELECT name FROM tag_group WHERE type = 'Minimeta' AND target_puzzle_id = <Plain id>`
    returns "Plain Renamed". Then `!solve THETA` in Plain's channel (a puzzle with minis is
    solved like any puzzle) and
    `SELECT status FROM tag_group WHERE type = 'Minimeta' AND target_puzzle_id = <Plain id>`
    returns `solved`.
-9. **A mini cannot be tagged, and cannot have minis.** In a mini's own thread (Mini One's)
-   type `!feeds <any group code>`: the reply is "A mini can't be tagged into a group." (and
-   nothing is changed). In the same thread `!add_mini Nope`: the reply is "A mini can't have
-   minis of its own." Also try `!feeds_only <code>`: the same refusal as `!feeds`.
-10. **The last mini goes: the tab goes back to the ordinary layout.** Use Plain from check 8
-    (it has one mini). First note
-    `SELECT id FROM tag_group WHERE type = 'Minimeta' AND target_puzzle_id = <Plain id>` (one
-    row; call it the hidden group id) and
-    `SELECT COUNT(*) FROM rollups WHERE tag_group_id = <hidden group id>` (1 if the table was
-    ever rendered). Then in the mini's own thread `!delete_mini` and confirm. Plain's tab is
-    back to the ordinary puzzle layout. `SELECT COUNT(*) FROM tag_group WHERE target_puzzle_id = <Plain id>`
-    returns 0 and `SELECT COUNT(*) FROM rollups WHERE tag_group_id = <hidden group id>`
-    returns 0. Then, on Parent (it has several minis), `!remove_minimeta` in Parent's channel
-    (confirm): the same two counts, for Parent's own hidden group id noted before, are 0
-    afterwards. (If Parent is a meta with a visible group at that moment, run this on a
-    fresh puzzle with two minis instead.)
-11. **The stale-sheet badge on a parent.** If there is a way to make a sheet refresh fail
-    (for example, removing the service account from the spreadsheet for a moment), do so and
-    solve a mini: the dashboard shows the stale badge on the parent, and clears when the
-    refresh works again. Otherwise read the roll-up record:
+
+   State now: Plain (now named "Plain Renamed") is solved and has one mini, "Plain Mini".
+10. **A mini cannot be tagged, and cannot have minis.** In Mini One's own thread type
+    `!feeds G2`: the reply is "A mini can't be tagged into a group." and nothing is changed. In
+    the same thread `!add_mini Nope`: the reply is "A mini can't have minis of its own." Also
+    `!feeds_only G2`: the same refusal as `!feeds`.
+11. **The stale-sheet badge on a parent.** If there is a way to make a sheet refresh fail (for
+    example, removing the service account from the spreadsheet for a moment), do so and solve a
+    mini: the dashboard shows the stale badge on the parent, and clears when the refresh works
+    again. That way is not confirmed from the code. Otherwise read the roll-up record for
+    Parent's hidden group (id from the query at the top; after check 8 Parent has one):
     `SELECT id, tag_group_id, target_puzzle_id, last_ok FROM rollups WHERE tag_group_id = <hidden group id>`
     returns ONE row, with `tag_group_id` set, `target_puzzle_id` NULL and `last_ok` 1.
-12. **A mini cannot be tagged from the dashboard.** If the dashboard offers any way to tag a
-    mini into a group (a mini has no card in Arrange, so there may be none), try it: the
-    message is "A mini can't be tagged into a group.", not a code. If none is offered, say so
-    and skip.
-13. **Evidence from a mini's sheet goes to a target puzzle.** Route a piece of evidence from a
-    mini's sheet to a target puzzle (the way you usually do: the Evidence tab's routing). It
-    appears on the target's table as a row named after the mini. The mini has no new tag:
-    `SELECT tag_group_id, edge_type FROM tags WHERE puzzle_id = <mini id>` shows only its
+12. **A mini cannot be tagged from the dashboard.** Minis have no card on the board and the
+    mini list offers only the solve and notes buttons, so no route is expected. Look for one; if
+    none is offered, note that and move on. If one is offered and works, report it: the message
+    should be "A mini can't be tagged into a group.", not a code.
+13. **Evidence from a mini's sheet goes to a target puzzle.** In Mini Two's thread type
+    `!clue mini clue text`. On the dashboard open the Evidence panel, find that clue (source
+    Mini Two), and in its "Assign target..." box choose Lone. Lone's tab's table gains a row
+    named "Mini Two" (plain text, no link), type "Information", content "mini clue text".
+    `SELECT tag_group_id, edge_type FROM tags WHERE puzzle_id = <Mini Two id>` shows only its
     `subpuzzle` row.
-14. **`!sync` skips minis.** In the main channel of a group category, `!sync`. The reply is
-    "Synced N puzzle(s) to <group>" and, if a mini's channel was found among the category's
-    channels, ends "; skipped M mini(s), which take no group tag". Minis live in threads,
-    which a category's channel list does not normally include, so that ending may not appear
-    in a real hunt; that is expected and not a fault (not confirmed from the code). What must
-    hold either way: afterwards
-    `SELECT tag_group_id, edge_type FROM tags WHERE puzzle_id = <a mini id>` still shows only
+14. **`!sync` leaves minis alone.** In Lone's channel (the target of G2), type `!sync`. The
+    reply is "Synced N puzzle(s) to <group>" with no "skipped" ending: minis are threads, which
+    `!sync` does not see. Afterwards
+    `SELECT tag_group_id, edge_type FROM tags WHERE puzzle_id = <Mini Two id>` still shows only
     its `subpuzzle` row.
-15. **The answers panel does not list minis.** Take the group of check 5 (Parent, with minis
-    and a feeder). On the dashboard open the group's answers panel (the group menu's answers
-    view): it lists the same puzzles as before the push, not the minis. (This is the open
-    question 4 above, not a fault.)
+15. **The last mini goes: the table goes, and nothing is left behind.** Use Plain (one mini).
+    First note Plain's hidden group id (`SELECT id FROM tag_group WHERE type = 'Minimeta' AND target_puzzle_id = <Plain id>`,
+    one row) and `SELECT COUNT(*) FROM rollups WHERE tag_group_id = <that id>` (1 if its table
+    was ever rendered). In the mini's own thread `!delete_mini` and confirm. The roll-up table
+    is gone from Plain's tab (it is in the solved spreadsheet). Then
+    `SELECT COUNT(*) FROM tag_group WHERE target_puzzle_id = <Plain id>` returns 0 and
+    `SELECT COUNT(*) FROM rollups WHERE tag_group_id = <that hidden group id>` returns 0.
+    Then, on Parent (it is not a target, so this is allowed), note Parent's hidden group id the
+    same way, and in Parent's channel `!remove_minimeta` and confirm: both counts are 0 for
+    Parent's id too, and no `Minimeta` group and no `rollups` row is left for Parent. Both
+    deletes also leave the three checks of check 2 empty: run them.
+
+    State now: neither Plain nor Parent has minis or a hidden group.
 16. Delete the scratch hunt when done: `!delete_hunt` in its main channel; it asks to confirm.
 
-Names to confirm: `!make_target`'s prompt wording for keeping the old target in the group
-(as in stage 1 it was not read from the code), the dashboard control for solving a mini, the Evidence tab's routing, and
-the way to make a sheet refresh fail were not read from the code; do them the way the
-dashboard offers. The "Subpuzzle" and "Feeder" type labels, "(1 of 2)" row names, and the
-refusal sentences are read from the code.
+Not confirmed from the code: the way to make a sheet refresh fail (check 11). Everything else
+(the dashboard controls, the Evidence picker, the `!make_target` buttons, the reply wording) was
+read from the source, but the whole script has not been run.
 
 **Stage 1: built 2026-12-12 on branch `subpuzzle-stage-1`, since merged and pushed.** The
 checklist as it was run. Every mini now has a `subpuzzle` tag into its parent's group, and

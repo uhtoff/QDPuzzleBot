@@ -976,8 +976,8 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         # Target puzzles are excluded from these two card groups only: one is
         # unassigned by the same rule as any puzzle (the Matching panel and sheet
         # list it), but it keeps the single card under its own group (user,
-        # 2026-12-11). Minis are kept out by the parent_puzzle_id tests (the
-        # payload key, worked out from the mini's subpuzzle tag).
+        # 2026-12-11). Minis are already absent: get_hunt_puzzles drops every
+        # puzzle with a subpuzzle tag (a mini); the parent_puzzle_id tests here are a backstop.
         # Feeds Nothing bucket: a non-meta puzzle with an excluded answer, or one
         # flagged feeds-nothing as a whole. Answer-level, like Unassigned: placing
         # one answer clears the puzzle flag, but its other excluded answers still

@@ -214,7 +214,7 @@ write `!remove_from "Act 2"`. The slash forms take their group and answer fields
 | `!feeds_something` *(slash)* | | `[answer]` | — | Undo `!feeds_nothing`: unassigned again, placing nothing (assign with `!feeds`). |
 | `!sync` | `!sync_meta`, `!sync_feeders` | — | — | Tag every puzzle in this category to the group (organisers/admins; run in the group's main channel). Bang-only, by design. |
 
-A mini can't be tagged into a group: `!feeds`, `!feeds_only`, `!informs`, `!informs_only`, `!groups_with` and `!groups_only_with` refuse it with "A mini can't be tagged into a group." (`!sync` skips minis and says how many.)
+A mini can't be tagged into a group: `!feeds`, `!feeds_only`, `!informs`, `!informs_only`, `!groups_with` and `!groups_only_with` refuse it with "A mini can't be tagged into a group." (`!sync` skips minis and says how many; that skip is a guard a mini in a thread never reaches, since `!sync` walks a category's channels and threads are not in that list.)
 
 ## Minimetas
 
