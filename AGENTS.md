@@ -160,6 +160,7 @@ test_multi_team_category_live_db.py      test_multi_team_live_db.py
 test_mini_of_hydration_live_db.py        test_page_key_rows_live_db.py
 test_parent_rollup_live_db.py
 test_puzzle_answers_repair_migration.py  test_puzzle_answers_store.py
+test_subpuzzle_rollups_migration.py
 test_puzzle_image_positions.py           test_puzzle_lookup_live_db.py
 test_tag_edges.py                        test_tag_group_target_ids_store.py
 test_team_access_live_db.py              test_team_invites_live_db.py

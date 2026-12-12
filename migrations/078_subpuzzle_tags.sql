@@ -20,6 +20,7 @@
 -- INSERT IGNORE on the tags key, and statement 3 skips a mini that already has a
 -- `subpuzzle` tag. A re-run also picks up a mini added since. Re-running it is the
 -- repair when either CHECK below returns rows.
+-- A re-run repairs a mini with no `subpuzzle` tag and a parent with no `target` tag, nothing else.
 --
 -- PRE-FLIGHT (information only; run on test and live before the push, read every row):
 --   a mini that itself has minis (the model forbids it; stop and ask) -- expect no rows:
