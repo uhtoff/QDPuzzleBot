@@ -45,8 +45,7 @@ async def test_create_mini_returns_a_puzzle_that_knows_its_parent():
 
 async def test_a_tag_only_mini_is_treated_as_a_mini_by_solve():
     svc, guild = _service()
-    mini = make_puzzle(id=9, hunt_id=10, channel_id=9001, mini_of=5,
-                       parent_puzzle_id=None)
+    mini = make_puzzle(id=9, hunt_id=10, channel_id=9001, mini_of=5)   # column left NULL
     parent = make_puzzle(id=5, hunt_id=10, channel_id=555)
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
@@ -59,7 +58,8 @@ async def test_a_tag_only_mini_is_treated_as_a_mini_by_solve():
 def test_a_column_only_puzzle_is_not_a_mini():
     from bot.core import matching
     from bot.core.puzzle_service import _not_a_mini
-    p = make_puzzle(id=9, name="Col", parent_puzzle_id=5, mini_of=None)
+    p = make_puzzle(id=9, name="Col", mini_of=None)
+    p.parent_puzzle_id = 5   # the column alone does not make a mini
     p.add_edge(1, "feeds")
     assert _not_a_mini({"puzzle": p}) is True
     group = make_round(id=1, target_puzzle_id=0)
@@ -67,7 +67,7 @@ def test_a_column_only_puzzle_is_not_a_mini():
     assert matching.group_count(group, [p], {}).pending == 1
     assert [r[0] for r in matching._feeders_rows([group], [p], None)] == ["p:9"]
     # and the same puzzle with mini_of set is skipped by both
-    q = make_puzzle(id=8, name="Tag", parent_puzzle_id=None, mini_of=5)
+    q = make_puzzle(id=8, name="Tag", mini_of=5)
     q.add_edge(1, "feeds")
     assert _not_a_mini({"puzzle": q}) is False
     assert matching.group_count(group, [q], {}).pending == 0

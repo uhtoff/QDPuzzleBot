@@ -23,9 +23,11 @@ class TestPuzzleDataParentField:
         assert p.mini_of is None
         assert p.mini_group_id is None
 
-    def test_make_puzzle_accepts_parent_puzzle_id(self):
-        p = make_puzzle(id=2, parent_puzzle_id=1)
-        assert p.parent_puzzle_id == 1
+    def test_make_puzzle_accepts_mini_of(self):
+        p = make_puzzle(id=2, mini_of=1)
+        assert p.mini_of == 1
+        # The helper no longer sets the column: nothing reads it (kept until stage 3).
+        assert p.parent_puzzle_id is None
 
     def test_import_dict_reads_parent_puzzle_id(self):
         row = {
