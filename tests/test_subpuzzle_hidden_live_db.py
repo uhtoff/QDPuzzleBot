@@ -166,3 +166,38 @@ def test_untyped_groups_stay_visible():
         assert PuzzleJsonDb.get_by_attr(id=x).is_target is True
     finally:
         _cleanup(ids)
+
+
+def _group_row(gid):
+    cur = mydb.cursor()
+    cur.execute("SELECT type, category_id, status, group_code, target_puzzle_id, name, hunt_id"
+                " FROM tag_group WHERE id = %s", (gid,))
+    row = cur.fetchone()
+    cur.close()
+    mydb.commit()
+    return row
+
+
+def test_create_minimeta_group_has_no_home():
+    """Two hidden groups both insert: category_id is NULL, which the UNIQUE key allows
+    any number of times. A hidden group loaded and committed unchanged stays NULL."""
+    ids = []
+    try:
+        p1 = _puzzle("HiddenNoHome1"); ids.append(p1)
+        p2 = _puzzle("HiddenNoHome2"); ids.append(p2)
+        g1 = TagGroupJsonDb.create_minimeta_group("HiddenNoHome1", live_hunt_id(), p1)
+        g2 = TagGroupJsonDb.create_minimeta_group("HiddenNoHome2", live_hunt_id(), p2)
+        assert g1.id and g2.id and g1.id != g2.id
+        assert (g1.type, g1.category_id, g1.target_puzzle_id) == (MINIMETA_GROUP_TYPE, None, p1)
+        assert _group_row(g1.id) == (MINIMETA_GROUP_TYPE, None, "active", None, p1,
+                                     "HiddenNoHome1", live_hunt_id())
+        assert _group_row(g2.id) == (MINIMETA_GROUP_TYPE, None, "active", None, p2,
+                                     "HiddenNoHome2", live_hunt_id())
+        assert TagGroupJsonDb.get_minimeta_group(p2).id == g2.id
+
+        loaded = TagGroupJsonDb.get_minimeta_group(p1)
+        assert loaded.category_id is None
+        TagGroupJsonDb.commit(loaded)
+        assert _group_row(g1.id)[1] is None
+    finally:
+        _cleanup(ids)

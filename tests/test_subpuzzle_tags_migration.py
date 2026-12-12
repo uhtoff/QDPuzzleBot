@@ -134,15 +134,6 @@ def _tags_of(pid):
     return rows
 
 
-def _channel_id(pid):
-    cur = mydb.cursor()
-    cur.execute("SELECT channel_id FROM puzzles WHERE id = %s", (pid,))
-    value = cur.fetchone()[0]
-    cur.close()
-    mydb.commit()
-    return value
-
-
 def test_parent_gets_minimeta_group_and_minis_get_subpuzzle_tags():
     ids = []
     try:
@@ -162,10 +153,11 @@ def test_parent_gets_minimeta_group_and_minis_get_subpuzzle_tags():
         assert (type_, name, hunt_id, status, solve_time) == (
             "Minimeta", "SubTestParent", live_hunt_id(), "active", None,
         )
-        assert category_id == _channel_id(p)
+        assert category_id is None  # a hidden group has no home
         assert _tags(gid) == {(p, "target"), (c1, "subpuzzle"), (c2, "subpuzzle")}
         groups2 = _groups_targeting(p2)
         assert len(groups2) == 1 and groups2[0][1] == "Minimeta"
+        assert groups2[0][4] is None  # a second NULL under the UNIQUE key inserts too
         assert _tags(groups2[0][0]) == {(p2, "target"), (c3, "subpuzzle")}
         assert _groups_targeting(lone) == []
         for pid in (c1, c2, lone):

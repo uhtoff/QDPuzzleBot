@@ -127,9 +127,9 @@ runaround walk does not descend into minis (the explicit skip in `_runaround_sub
 
 - `!add_mini` (or "Add mini" in the drawer) on a puzzle that is not a target puzzle makes
   a group of stored type `Minimeta`, named after the puzzle, with the puzzle as its target
-  puzzle. The puzzle keeps every tag it already had. The group's home (`category_id`) is
-  the puzzle's own channel, as for a puzzle converted in place; the column is unique, so
-  it cannot be left at 0.
+  puzzle. The puzzle keeps every tag it already had. The group has no home: its
+  `category_id` is NULL until it is promoted, when it takes the puzzle's own channel, as
+  for a puzzle converted in place (the column is unique, and allows many NULLs).
 - A `Minimeta` group is **hidden as a group**: no column in Arrange, no board section, no
   Discord tag (the puzzle-piece), not listed by any command that lists groups, not a
   destination in Matching, and its code is not accepted by `!feeds` / `!informs` or any

@@ -5,8 +5,9 @@
 -- its existing group is used). parent_puzzle_id is left in place and still written.
 --   1. a tag_group of type Minimeta per parent that is not already a target, named after
 --      the parent, in its hunt, status/solve_time following the parent's. category_id is
---      the parent's own channel id (it is UNIQUE, so it cannot be 0 for many rows; this is
---      the convention TagGroupData documents for a puzzle converted in place).
+--      NULL: a hidden group has no home (the column is UNIQUE, and many NULLs are allowed;
+--      the parent's own channel id is not safe, since a visible group promoted in place
+--      holds that value). It gets one only when it is promoted.
 --   2. a `target` tag for each Minimeta group's target.
 --   3. a `subpuzzle` tag per mini into its parent's group.
 -- group_code stays NULL (many NULLs are allowed); a code is minted at promotion, stage 2.
@@ -32,7 +33,7 @@
 --         OR (c.parent_puzzle_id IS NULL AND COUNT(t.puzzle_id) > 0);
 -- END CHECK
 INSERT INTO `tag_group` (`name`, `hunt_id`, `target_puzzle_id`, `type`, `category_id`, `status`, `solve_time`)
-SELECT p.`name`, p.`hunt_id`, p.`id`, 'Minimeta', p.`channel_id`,
+SELECT p.`name`, p.`hunt_id`, p.`id`, 'Minimeta', NULL,
        CASE WHEN p.`solve_time` IS NULL THEN 'active' ELSE 'solved' END, p.`solve_time`
 FROM `puzzles` p
 WHERE EXISTS (SELECT 1 FROM `puzzles` c WHERE c.`parent_puzzle_id` = p.`id`)

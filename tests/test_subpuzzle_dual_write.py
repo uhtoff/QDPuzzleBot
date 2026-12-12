@@ -32,12 +32,6 @@ def _mini_commit_sets_id(pdb, mini_id=9):
     pdb.get_children.return_value = []
 
 
-def _group_commit_sets_id(gdb, group_id=70):
-    def commit(g):
-        g.id = group_id
-    gdb.commit.side_effect = commit
-
-
 async def test_first_mini_creates_group_target_tag_and_subpuzzle_tag():
     svc, guild = _service()
     hunt = make_hunt(id=10)
@@ -45,18 +39,14 @@ async def test_first_mini_creates_group_target_tag_and_subpuzzle_tag():
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         _mini_commit_sets_id(pdb)
-        _group_commit_sets_id(gdb)
         gdb.get_by_attr.return_value = None
         gdb.get_minimeta_group.return_value = None
+        gdb.create_minimeta_group.return_value = make_round(id=70)
         mini = await svc.create_mini(guild, hunt, parent, "Child One")
 
-    gdb.commit.assert_called_once()
-    group = gdb.commit.call_args.args[0]
-    assert group.type == "Minimeta"
-    assert group.name == "Parent"
-    assert group.hunt_id == 10
-    assert group.target_puzzle_id == 3
-    assert group.category_id == 555
+    # The hidden group has no home: the store inserts it with category_id NULL.
+    gdb.create_minimeta_group.assert_called_once_with("Parent", 10, 3)
+    gdb.commit.assert_not_called()
     assert [c.args for c in pdb.tag_puzzle_with_edge.call_args_list] == [
         (3, 70, "target"), (9, 70, "subpuzzle")]
     assert mini.parent_puzzle_id == 3
@@ -73,6 +63,7 @@ async def test_second_mini_reuses_the_group():
         await svc.create_mini(guild, make_hunt(id=10), parent, "Child Two")
 
     gdb.commit.assert_not_called()
+    gdb.create_minimeta_group.assert_not_called()
     assert [c.args for c in pdb.tag_puzzle_with_edge.call_args_list] == [(9, 70, "subpuzzle")]
 
 
@@ -88,6 +79,7 @@ async def test_mini_of_a_target_puzzle_tags_into_its_visible_group():
 
     gdb.get_by_attr.assert_called_with(target_puzzle_id=3)
     gdb.commit.assert_not_called()
+    gdb.create_minimeta_group.assert_not_called()
     assert [c.args for c in pdb.tag_puzzle_with_edge.call_args_list] == [(9, 5, "subpuzzle")]
 
 

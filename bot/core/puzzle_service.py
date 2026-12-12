@@ -19,7 +19,7 @@ import discord
 import pytz
 from googleapiclient.errors import HttpError
 
-from bot.store import SUBPUZZLE_EDGE, MINIMETA_GROUP_TYPE, PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
+from bot.store import SUBPUZZLE_EDGE, PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
 from bot.core.answers import (
     AnswerCountShort, record_add, record_change, record_edit, record_partial, record_remove,
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
@@ -4622,22 +4622,16 @@ class PuzzleService:
     def _subpuzzle_group_for(self, hunt, parent) -> TagGroupData:
         """The group a new mini of *parent* is tagged into: the visible group
         targeting *parent* if there is one, else its hidden Minimeta group, created
-        on first use (named for the parent; category_id is the parent's own channel,
-        which is UNIQUE per parent) and given the parent's ``target`` tag."""
+        on first use (named for the parent, with no home: category_id NULL, as a
+        visible group promoted in place may hold the parent's channel id) and given
+        the parent's ``target`` tag."""
         group = TagGroupJsonDb.get_by_attr(target_puzzle_id=parent.id)
         if group is not None:
             return group
         group = TagGroupJsonDb.get_minimeta_group(parent.id)
         if group is not None:
             return group
-        group = TagGroupData(
-            name=parent.name,
-            hunt_id=hunt.id,
-            target_puzzle_id=parent.id,
-            type=MINIMETA_GROUP_TYPE,
-            category_id=parent.channel_id,
-        )
-        TagGroupJsonDb.commit(group)
+        group = TagGroupJsonDb.create_minimeta_group(parent.name, hunt.id, parent.id)
         PuzzleJsonDb.tag_puzzle_with_edge(parent.id, group.id, "target")
         return group
 
@@ -6658,8 +6652,7 @@ class PuzzleService:
                     logger.exception("delete_hunt: voice channel delete failed for %s", puzzle.id)
 
         # A parent's hidden Minimeta group owns no Discord object (its category_id is
-        # the parent's own channel, gone with the puzzle above) and get_all never
-        # returns it, so drop it by parent here.
+        # NULL) and get_all never returns it, so drop it by parent here.
         for parent_id in {p.parent_puzzle_id for p in puzzles if p.parent_puzzle_id}:
             minimeta_group = TagGroupJsonDb.get_minimeta_group(parent_id)
             if minimeta_group is not None:

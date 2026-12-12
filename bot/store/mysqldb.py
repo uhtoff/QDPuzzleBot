@@ -14,7 +14,7 @@ from bot.core.activity_slots import slot_start
 from bot.core.constants import HEADER_STYLES
 from .answer_data import AnswerData
 from .puzzle_data import PuzzleData, MissingPuzzleError, AdditionalSheetData
-from .tag_group_data import TagGroupData
+from .tag_group_data import TagGroupData, MINIMETA_GROUP_TYPE
 from .tag_group_category_data import TagGroupCategoryData
 from .hunt_category_data import HuntCategoryData
 from .rollup_data import RollupData
@@ -720,6 +720,24 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
             f"SELECT * FROM `{self.TABLE_NAME}` WHERE `target_puzzle_id` = %s AND `type` = 'Minimeta' "
             "ORDER BY `id` ASC LIMIT 1", (target_puzzle_id,))
         return TagGroupData.import_dict(row) if row else None
+
+    def create_minimeta_group(self, name: str, hunt_id: int, target_puzzle_id: int) -> TagGroupData:
+        """Insert *target_puzzle_id*'s hidden Minimeta group and return the stored row.
+        It has no home: category_id is NULL (UNIQUE, and many NULLs are allowed), and
+        no group_code (minted only if it is promoted)."""
+        cursor = self.mydb.dict_cursor()
+        try:
+            cursor.execute(
+                f"INSERT INTO `{self.TABLE_NAME}` (`name`, `hunt_id`, `target_puzzle_id`, `type`, "
+                "`category_id`, `status`) VALUES (%s, %s, %s, %s, NULL, 'active')",
+                (name, hunt_id, target_puzzle_id, MINIMETA_GROUP_TYPE))
+            group_id = cursor.lastrowid
+        finally:
+            cursor.close()
+        row = self._fetch_one(f"SELECT * FROM `{self.TABLE_NAME}` WHERE `id` = %s", (group_id,))
+        if row is None:
+            raise RuntimeError(f"Minimeta group {group_id} not found after its insert")
+        return TagGroupData.import_dict(row)
 
     def get_target_puzzle_ids(self, tag_group_ids) -> dict:
         """{tag_group_id: target_puzzle_id (0 when none)} for the given ids, in
