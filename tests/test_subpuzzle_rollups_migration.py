@@ -278,3 +278,61 @@ def test_a_solved_puzzle_without_a_solve_time_makes_its_hidden_group_solved():
     finally:
         _cleanup(ids)
 
+
+
+def _cleanup_groups(puzzle_ids, group_ids):
+    """For the target-0 cases: their groups are not found by target puzzle."""
+    pl = ", ".join(str(int(i)) for i in puzzle_ids)
+    gl = ", ".join(str(int(i)) for i in group_ids) or "0"
+    _q(f"DELETE FROM tags WHERE puzzle_id IN ({pl}) OR tag_group_id IN ({gl})")
+    _q(f"DELETE FROM tag_group WHERE id IN ({gl})")
+    _q(f"DELETE FROM puzzles WHERE id IN ({pl})")
+
+
+def test_a_hidden_group_with_target_0_is_merged_into_nothing():
+    """F4: statement 1 must not read target 0 as a puzzle id; bare visible Groups
+    have target_puzzle_id 0, so the mini would be moved into one of them."""
+    ids, groups = [], []
+    try:
+        c = _puzzle("M79MiniZero"); ids.append(c)
+        h = _group(0, "Minimeta"); groups.append(h)
+        _tag(h, c, "subpuzzle")
+        bare = _group(0, "Group"); groups.append(bare)   # a candidate at target 0
+        first = split_statements(MIGRATION.read_text(encoding="utf-8"))[0]
+        # Scoped to this test's one tags row (h's target is 0, which no
+        # puzzle-id scope can name).
+        _q(f"{first} AND h.`target_puzzle_id` = 0 AND t.`puzzle_id` = {int(c)}")
+
+        assert _q("SELECT tag_group_id, edge_type FROM tags WHERE puzzle_id = %s", (c,)) == [
+            (h, "subpuzzle")]
+    finally:
+        _cleanup_groups(ids, groups)
+
+
+def test_check_lists_a_subpuzzle_tag_into_a_group_with_no_target():
+    ids, groups = [], []
+    try:
+        c0 = _puzzle("M79MiniT0"); ids.append(c0)
+        h0 = _group(0, "Minimeta", name="M79Parent"); groups.append(h0)
+        _tag(h0, c0, "subpuzzle")
+        cn = _puzzle("M79MiniTNull"); ids.append(cn)
+        hn = _group(None, "Metapuzzle"); groups.append(hn)
+        _tag(hn, cn, "subpuzzle")
+        gone = _puzzle("M79Gone")
+        _q("DELETE FROM puzzles WHERE id = %s", (gone,))
+        cg = _puzzle("M79MiniTGone"); ids.append(cg)
+        hg = _group(gone, "Minimeta", name="M79Gone"); groups.append(hg)
+        _tag(hg, cg, "subpuzzle")
+        assert _check(*ids) == [("subpuzzle tag without target", c0),
+                                ("subpuzzle tag without target", cn),
+                                ("subpuzzle tag without target", cg)]
+
+        # Clean: each group targets a real parent, in step with it.
+        p = _puzzle("M79Parent"); ids.append(p)
+        _q("UPDATE tag_group SET target_puzzle_id = %s, name = 'M79Parent' WHERE id IN (%s, %s, %s)",
+           (p, h0, hn, hg))
+        _q("DELETE FROM tags WHERE puzzle_id IN (%s, %s)", (cn, cg))
+        _q("DELETE FROM tag_group WHERE id IN (%s, %s)", (hn, hg))
+        assert _check(*ids) == []
+    finally:
+        _cleanup_groups(ids, groups)

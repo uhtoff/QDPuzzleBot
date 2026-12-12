@@ -6,6 +6,8 @@
 --   1. a puzzle that is the target of both a hidden (Minimeta) group and a visible one: its
 --      minis' `subpuzzle` tags move from the hidden group to the lowest-id visible group
 --      (as get_by_attr picks). A mini has one `subpuzzle` tag (078 CHECK), so no key clash.
+--      A hidden group with no target (target_puzzle_id 0 or NULL) is never matched: bare
+--      visible groups have target 0 too.
 --   2. every Minimeta group with no `subpuzzle` tag, or whose target puzzle does not exist,
 --      is deleted: first its tags rows (explicitly, not trusting a foreign key that may be
 --      missing on an old table), then the group. Any group-keyed rollups row goes with the
@@ -42,10 +44,13 @@
 --     HAVING SUM(g.type = 'Minimeta') > 0 AND SUM(COALESCE(g.type, '') <> 'Minimeta') > 0
 --     UNION ALL
 --     SELECT 'hidden group out of step', g.id, g.target_puzzle_id FROM tag_group g JOIN puzzles p ON p.id = g.target_puzzle_id
---     WHERE g.type = 'Minimeta' AND (NOT (g.name <=> p.name) OR NOT (g.status <=> IF(p.solved, 'solved', 'active')) OR NOT (g.solve_time <=> IF(p.solved, p.solve_time, NULL)));
+--     WHERE g.type = 'Minimeta' AND (NOT (g.name <=> p.name) OR NOT (g.status <=> IF(p.solved, 'solved', 'active')) OR NOT (g.solve_time <=> IF(p.solved, p.solve_time, NULL)))
+--     UNION ALL
+--     SELECT 'subpuzzle tag without target', t.tag_group_id, t.puzzle_id FROM tags t JOIN tag_group g ON g.id = t.tag_group_id LEFT JOIN puzzles p ON p.id = g.target_puzzle_id
+--     WHERE t.edge_type = 'subpuzzle' AND (g.target_puzzle_id IS NULL OR g.target_puzzle_id = 0 OR p.id IS NULL);
 -- END CHECK
 UPDATE `tags` t
-JOIN `tag_group` h ON h.`id` = t.`tag_group_id` AND h.`type` = 'Minimeta'
+JOIN `tag_group` h ON h.`id` = t.`tag_group_id` AND h.`type` = 'Minimeta' AND h.`target_puzzle_id` > 0
 JOIN `tag_group` v ON v.`id` = (SELECT MIN(v2.`id`) FROM `tag_group` v2
                                 WHERE v2.`target_puzzle_id` = h.`target_puzzle_id` AND COALESCE(v2.`type`, '') <> 'Minimeta')
 SET t.`tag_group_id` = v.`id`
