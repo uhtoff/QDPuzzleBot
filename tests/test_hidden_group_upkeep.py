@@ -71,10 +71,7 @@ async def test_an_ordinary_puzzle_is_tagged_as_before():
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.HuntJsonDb"), \
          patch("bot.core.puzzle_service.TagGroupJsonDb"):
-        try:
-            await svc.tag_with_edge(puzzle, group, "feeds")
-        except Exception:  # noqa: BLE001 -- only the DB write matters here
-            pass
+        await svc.tag_with_edge(puzzle, group, "feeds")
         pdb.tag_puzzle_with_edge.assert_called_once_with(9, 7, "feeds")
 
 
@@ -334,3 +331,60 @@ async def test_web_add_mini_to_a_mini_is_a_409_with_the_message(web):
     data = await resp.get_json()
     assert data["error"] == "mini_of_a_mini"
     assert data["message"] == MINI_MSG
+
+
+@pytest.mark.asyncio
+async def test_a_failing_hidden_group_commit_does_not_stop_the_rename():
+    svc = _service()
+    parent = make_puzzle(id=5, name="Old", channel_id=0)
+    parent.channel_name = None
+    with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
+        gdb.get_minimeta_group.return_value = _hidden(name="Old")
+        gdb.commit.side_effect = RuntimeError("db gone")
+        await svc.rename_puzzle(None, make_hunt(), parent, "New")
+    # the pin refresh below the hidden-group update still ran
+    svc.notifier.refresh_info.assert_awaited()
+    assert parent.name == "New"
+
+
+# ------------------------------------- evidence from a mini on the target table
+
+def _evidence(id_, source):
+    return SimpleNamespace(id=id_, source_puzzle_id=source, note=f"n{id_}", media_id=None)
+
+
+async def _render(items, members, sources):
+    from bot.core.puzzle_service import PuzzleService
+    target = make_puzzle(id=4, name="T", hunt_id=10)
+    group = make_round(id=1, target_puzzle_id=4)
+    rollup = SimpleNamespace(hunt_id=10, source_mode="round", edge_type_filter=None)
+    gsheet = MagicMock()
+    gsheet.render_contribution = AsyncMock()
+    svc = PuzzleService.__new__(PuzzleService)
+    svc.select_rollup_members = AsyncMock(return_value=members)
+    with patch("bot.core.puzzle_service.EvidenceJsonDb") as edb, \
+         patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
+        edb.get_all.return_value = items
+        pdb.get_by_attr.side_effect = lambda **kw: sources.get(kw["id"])
+        await svc._render_rollup(gsheet, group, rollup, target)
+    return {e["id"]: e for e in gsheet.render_contribution.await_args.kwargs["evidence"]}
+
+
+@pytest.mark.asyncio
+async def test_evidence_from_a_mini_is_rendered_as_hunt_level_with_the_minis_name():
+    mini = make_puzzle(id=20, name="M", mini_of=3)
+    feeder = make_puzzle(id=21, name="F")
+    feeder.add_edge(1, "informs")
+    plain = make_puzzle(id=22, name="P")
+    got = await _render([_evidence(7, 20), _evidence(8, 21), _evidence(9, 22)],
+                        [feeder], {20: mini, 21: feeder, 22: plain})
+    assert (got[7]["source_puzzle_id"], got[7]["source_label"]) == (None, "M")
+    assert got[8]["source_puzzle_id"] == 21
+    assert got[9]["source_puzzle_id"] == 22
+
+
+def test_a_mini_evidence_entry_yields_the_free_row_named_for_the_mini():
+    from bot.core.contribution import contribution_rows
+    entry = {"id": 7, "source_puzzle_id": None, "source_label": "M", "content": "n7"}
+    assert contribution_rows(1, [], [entry]) == [["informs:free:7", "M", "Information", "n7"]]

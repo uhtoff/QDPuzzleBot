@@ -1400,11 +1400,24 @@ class PuzzleService:
             getattr(e, "source_sheet_id", None) for e in raw_evidence)
         region_names = resolve_region_names(
             getattr(e, "source_region_id", None) for e in raw_evidence)
+        # A mini takes no informs tag, so evidence sourced from one has no member
+        # row to hang from: it renders as hunt-level evidence labelled with the
+        # mini's name. Non-mini sources are passed through as they always were.
+        informers = {m.id for m in members if "informs" in m.edges_for(tag_group.id)}
+        mini_names = {}
+        for sid in {e.source_puzzle_id for e in raw_evidence
+                    if e.source_puzzle_id and e.source_puzzle_id not in informers}:
+            src = PuzzleJsonDb.get_by_attr(id=sid)
+            if src is not None and src.mini_of:
+                mini_names[sid] = src.name
         evidence = [
             {
                 "id": e.id,
-                "source_puzzle_id": e.source_puzzle_id,
-                "source_label": evidence_source_label(e, sheet_names, region_names),
+                "source_puzzle_id": (None if e.source_puzzle_id in mini_names
+                                     else e.source_puzzle_id),
+                "source_label": (mini_names[e.source_puzzle_id]
+                                 if e.source_puzzle_id in mini_names
+                                 else evidence_source_label(e, sheet_names, region_names)),
                 "content": evidence_cell_content(e),
             }
             for e in raw_evidence
@@ -1464,7 +1477,8 @@ class PuzzleService:
 
         A bare ``feeds`` tag to a group with a target places answers there
         (placements.place_on_join: a multi-answer puzzle's answers already on
-        another meta stay put; never on a mini: minis get no placements).
+        another meta stay put). A mini is refused before this point (RuntimeError
+        ``mini_no_tags``): it takes no tag, so it gets no placements.
         ``place_answers=False`` (place_answer adding the tag for one answer)
         places nothing.
 
@@ -1495,8 +1509,7 @@ class PuzzleService:
                 for e in ("feeds", "informs"):
                     self._drop_local_edge(puzzle, group, e)
         puzzle.add_edge(group.id, edge)
-        if (edge == "feeds" and place_answers and (group.target_puzzle_id or 0) > 0
-                and not puzzle.mini_of):
+        if edge == "feeds" and place_answers and (group.target_puzzle_id or 0) > 0:
             if every_answer:
                 # A whole-puzzle move: every answer goes, feeds nothing or not
                 # (!feeds_only's contract; review 2026-12-08).
@@ -4527,10 +4540,15 @@ class PuzzleService:
 
         PuzzleJsonDb.commit(puzzle)
         # A parent's hidden group is named for it: keep the name in step.
-        hidden = TagGroupJsonDb.get_minimeta_group(puzzle.id)
-        if hidden is not None and hidden.name != name:
-            hidden.name = name
-            TagGroupJsonDb.commit(hidden)
+        # Best-effort: the rename itself is committed, so a failure here must
+        # not skip the pin and sheet work below.
+        try:
+            hidden = TagGroupJsonDb.get_minimeta_group(puzzle.id)
+            if hidden is not None and hidden.name != name:
+                hidden.name = name
+                TagGroupJsonDb.commit(hidden)
+        except Exception:
+            logger.exception("rename_puzzle: hidden group rename failed for puzzle %s", puzzle.id)
 
         # The pins carry the name: the puzzle's own title, and a mini's line in
         # its minimeta's mini list. Done before the slower sheet work so the

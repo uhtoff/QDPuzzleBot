@@ -129,3 +129,33 @@ async def test_sync_writes_feeds_lines_once_for_the_whole_loop():
                for c in cog.service.tag_edge_only.await_args_list)
     cog.service.refresh_header_links.assert_awaited_once()
     assert set(cog.service.refresh_header_links.await_args.args[1]) == set(puzzles.values())
+
+
+@pytest.mark.asyncio
+async def test_sync_skips_a_mini_and_says_so():
+    """A mini takes no group tag: two ordinary puzzles are tagged, the mini is
+    not, and the reply counts it."""
+    puzzles = {1: MagicMock(id=1, name="Feeder 1", tags=[], mini_of=None),
+               2: MagicMock(id=2, name="Feeder 2", tags=[], mini_of=None),
+               3: MagicMock(id=3, name="Tiny", tags=[], mini_of=50)}
+    primary = _make_category(1, [_make_channel(100 + i) for i in (1, 2, 3)])
+    target_group = make_round(id=5, category_id=1)
+    target_group.type = "Metapuzzle"
+    cog, ctx = _make_sync_ctx(primary)
+
+    def _puzzle(channel_id=None, id=None):
+        return puzzles.get(channel_id - 100 if channel_id is not None else id)
+
+    with patch("bot.cogs.puzzles.TagGroupJsonDb") as tgdb, \
+         patch("bot.cogs.puzzles.PuzzleJsonDb") as pdb, \
+         patch("bot.cogs.puzzles.TagGroupCategoryDb") as tgcdb:
+        tgdb.get_by_attr.return_value = target_group
+        pdb.get_by_attr.side_effect = _puzzle
+        tgcdb.get_for_group.return_value = []
+        await Puzzles.sync.callback(cog, ctx)
+
+    tagged = [c.args[0] for c in cog.service.tag_edge_only.await_args_list]
+    assert tagged == [puzzles[1], puzzles[2]]
+    reply = str(ctx.send.call_args_list[-1].args[0])
+    assert "Synced 2 puzzle(s)" in reply
+    assert "skipped 1 mini(s)" in reply
