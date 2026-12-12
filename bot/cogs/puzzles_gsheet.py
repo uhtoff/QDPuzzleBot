@@ -1296,15 +1296,60 @@ class GoogleSheets(commands.Cog):
             return last_open + 1
         return len(sheets)
 
+    _EXTRA_TAB_UNNAMED = "Extra Sheet for "
+
+    @classmethod
+    def _extra_tab_title(cls, name, puzzle_name) -> str:
+        """The tab title a bot-made extra sheet gets: it carries its puzzle's name."""
+        return f"{name} ({puzzle_name})" if name else f"{cls._EXTRA_TAB_UNNAMED}{puzzle_name}"
+
+    @classmethod
+    def retitled_extra_tab(cls, title, old_name, new_name):
+        """*title* re-made for a puzzle renamed *old_name* -> *new_name*, or None
+        when it does not follow _extra_tab_title for *old_name* (a solver retitled
+        it, or it took a uniqueness suffix): such a tab is left alone."""
+        suffix = f" ({old_name})"
+        if title.endswith(suffix) and len(title) > len(suffix):
+            return cls._extra_tab_title(title[:-len(suffix)], new_name)
+        if title == cls._EXTRA_TAB_UNNAMED + old_name:
+            return cls._extra_tab_title(None, new_name)
+        return None
+
+    async def rename_extra_tabs(self, puzzle_data: PuzzleData, old_name: str) -> list:
+        """A renamed puzzle's bot-made extra tabs take its new name. Returns
+        [(sheet, new title)] for the tabs renamed; solver tabs and tabs whose
+        title no longer follows the pattern are skipped. One read and one batch
+        per spreadsheet holding an extra."""
+        by_book: dict = {}
+        for sheet in puzzle_data.additional_sheets or []:
+            if not sheet.solver_tab:
+                by_book.setdefault(self.spreadsheet_of(sheet), []).append(sheet)
+        changed = []
+        for spreadsheet_id, sheets in by_book.items():
+            title_of = {str(s["properties"]["sheetId"]): s["properties"]["title"]
+                        for s in (await self.sheet_list(spreadsheet_id))["sheets"]}
+            taken = list(title_of.values())
+            requests = []
+            for sheet in sheets:
+                current = title_of.get(str(sheet.google_page_id))
+                wanted = current and self.retitled_extra_tab(current, old_name, puzzle_data.name)
+                if not wanted:
+                    continue
+                wanted = self._unique_name(wanted, taken)
+                taken.append(wanted)
+                requests.append(self._sheet_props_request(
+                    int(sheet.google_page_id), "title", wanted))
+                changed.append((sheet, wanted))
+            if requests:
+                await self.batch_update({"requests": requests}, spreadsheet_id=spreadsheet_id)
+        return changed
+
     async def create_additional_spreadsheet(self, puzzle_data: PuzzleData, name = None, puzzle = False,
                                             sheet=None):
         # The extra is made beside its puzzle's tab, in the puzzle's spreadsheet.
         spreadsheet_id = self.spreadsheet_of(puzzle_data)
         index = await self.get_puzzle_sheet_index(puzzle_data, spreadsheet_id)
-        if name:
-            sheet_name = f"{name} ({puzzle_data.name})"
-        else:
-            sheet_name = f"Extra Sheet for {puzzle_data.name}"
+        sheet_name = self._extra_tab_title(name, puzzle_data.name)
         # A blank tab with its header written in code, in one batch, like every
         # other tab: nothing is copied from a template tab. Compact: title +
         # status. Full: the labelled header (no Feeds label), titled the extra.

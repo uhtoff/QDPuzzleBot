@@ -4500,6 +4500,19 @@ class PuzzleService:
                 except Exception:
                     logger.exception("rename_puzzle: could not rename file %s for puzzle %s",
                                      puzzle.google_sheet_id, puzzle.id)
+            if puzzle.additional_sheets:
+                # Extra sheets' tabs carry the puzzle's name ("Scratch (Old)").
+                # Best-effort, like the file name: a stale title is cosmetic.
+                try:
+                    for sheet, title in await gsheet_cog.rename_extra_tabs(puzzle, old_name):
+                        if sheet.tab_title is not None:
+                            # The files-mode tab poller compares against this; left
+                            # stale it would read our rename as a solver's.
+                            sheet.tab_title = title
+                            SheetsJsonDb.commit(sheet)
+                except Exception:
+                    logger.exception("rename_puzzle: could not rename extra tabs of puzzle %s",
+                                     puzzle.id)
 
         # Refresh metas this puzzle feeds to (same failure-isolation as solve).
         failed = []
