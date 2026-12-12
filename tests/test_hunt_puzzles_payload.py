@@ -27,6 +27,7 @@ from unittest.mock import patch
 
 import pytest
 
+from bot.store import is_mini_sql
 from bot.web import data
 
 
@@ -72,7 +73,7 @@ class _Dispatcher:
             return list(self.sheets)
         if "FROM rollups" in sql:
             return list(self.rollups)
-        if "parent_puzzle_id IS NOT NULL" in sql:
+        if f"AND {is_mini_sql('p')}" in sql:
             return list(self.minis)
         if "FROM puzzles " in sql:
             return list(self.main)
@@ -231,14 +232,14 @@ async def test_the_queries_issued_carry_the_filters_the_payload_depends_on():
     # Minis are excluded from the main list (checked on the main query itself:
     # the activity-slots query carries the same filter)...
     main_sql = next(q for q in fake.queries if "LEFT JOIN tags" in q)
-    assert "parent_puzzle_id IS NULL" in main_sql
+    assert f"AND NOT {is_mini_sql('puzzles')}" in main_sql
     # ...and fetched separately.
-    assert "parent_puzzle_id IS NOT NULL" in joined
+    assert f"AND {is_mini_sql('p')}" in joined
     # Puzzle-keyed rollups only: group badges come from get_rollups_by_tag_group.
     assert "target_puzzle_id IS NOT NULL" in joined
     # The minis' image ids are scoped to this hunt's minis.
     image_sql = next(q for q in fake.queries if q.startswith("SELECT pi.puzzle_id, pi.media_id"))
-    assert "p.hunt_id = %s" in image_sql and "p.parent_puzzle_id IS NOT NULL" in image_sql
+    assert "p.hunt_id = %s" in image_sql and is_mini_sql("p") in image_sql
     # Eight: main, additional sheets, minis, the minis' images (rows, replacing a
     # truncating GROUP_CONCAT column), answers, placements, rollups, activity slots.
     assert len(fake.queries) == 8, fake.queries
@@ -304,7 +305,7 @@ async def test_unsolved_puzzle_carries_activity_bars():
     assert [i for i, b in enumerate(act["bars"]) if b["edited"]] == [6]
     assert act["last_sheet_edit_at"] == data._iso(edited_at)
     slots_sql = next(q for q in fake.queries if "puzzle_activity_slots" in q)
-    assert "solved = 0" in slots_sql and "parent_puzzle_id IS NULL" in slots_sql
+    assert "solved = 0" in slots_sql and f"NOT {is_mini_sql('p')}" in slots_sql
 
 
 @pytest.mark.asyncio

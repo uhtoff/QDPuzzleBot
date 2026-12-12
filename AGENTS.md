@@ -163,7 +163,7 @@ test_puzzle_image_positions.py           test_puzzle_lookup_live_db.py
 test_tag_edges.py                        test_tag_group_target_ids_store.py
 test_team_access_live_db.py              test_team_invites_live_db.py
 test_template_link_live_db.py            test_unread_counts_live_db.py
-test_voice_store.py
+test_voice_store.py                        test_web_mini_reads_live_db.py
 ```
 
 The convention: `from bot.store import mydb` for a cursor, and `live_hunt_id()` from

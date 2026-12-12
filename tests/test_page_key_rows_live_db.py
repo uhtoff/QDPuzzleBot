@@ -34,6 +34,9 @@ def test_get_page_key_rows_against_the_real_schema():
         g = _exec("INSERT INTO tag_group (hunt_id, target_puzzle_id) VALUES (%s, %s)", (hunt, p1))
         _exec("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s,%s,%s)", (g, p1, "target"))
         _exec("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s,%s,%s)", (g, p2, "feeds"))
+        hidden = _exec("INSERT INTO tag_group (hunt_id, target_puzzle_id, type) VALUES (%s, %s, 'Minimeta')",
+                       (hunt, p1))
+        _exec("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s,%s,%s)", (hidden, mini, "subpuzzle"))
         mydb.commit()
 
         puzzles, tags = asyncio.run(data.get_page_key_rows([{

@@ -73,18 +73,22 @@ def test_board_payload_is_unchanged_by_conversion():
     try:
         s = _build(ids)
         hunt = _hunt()
-        before = asyncio.run(data.get_hunt_puzzles(hunt, None))
-        by_id = {p["id"]: p for p in before}
+        # The web now reads a mini from its tag, so an unconverted hunt shows its minis at
+        # top level; the payload is asserted on the converted hunt against the literal
+        # expectations the old "before" read established (the before/after equality for
+        # column-and-tag data is test_web_mini_reads_live_db.py's last test).
+        _convert(s)
+        after = asyncio.run(data.get_hunt_puzzles(hunt, None))
+        by_id = {p["id"]: p for p in after}
         # Non-trivial: the parent, its minis are not top-level; the targets/feeders are.
         assert s["p"] in by_id and s["c1"] not in by_id and s["m"] not in by_id
         assert by_id[s["p"]]["rounds"] == [] and by_id[s["p"]]["is_meta"] is False
         assert by_id[s["x"]]["is_meta"] is True and by_id[s["y"]]["is_meta"] is True
         assert [r["id"] for r in by_id[s["f"]]["rounds"]] == [s["g"]]
         assert [r["id"] for r in by_id[s["z"]]["rounds"]] == [s["ug"]]
-
-        _convert(s)
-        after = asyncio.run(data.get_hunt_puzzles(hunt, None))
-        assert _stable(after) == _stable(before)
+        assert [m["id"] for m in by_id[s["p"]]["mini_puzzles"]] == [s["c1"], s["c2"]]
+        assert [m["id"] for m in by_id[s["x"]]["mini_puzzles"]] == [s["m"]]
+        assert [m["parent_puzzle_id"] for m in by_id[s["p"]]["mini_puzzles"]] == [s["p"], s["p"]]
     finally:
         _cleanup(ids)
 
@@ -111,13 +115,13 @@ def test_page_key_rows_are_unchanged_by_conversion():
     try:
         s = _build(ids)
         hunt = _hunt()
-        before = asyncio.run(data.get_page_key_rows([hunt]))
-        puzzles, tags = before
-        assert {s["p"], s["x"], s["f"]} <= {p["id"] for p in puzzles}
+        # As above: minis are read from their tag, so assert on the converted hunt.
+        _convert(s)
+        puzzles, tags = asyncio.run(data.get_page_key_rows([hunt]))
+        listed = {p["id"] for p in puzzles}
+        assert {s["p"], s["x"], s["f"]} <= listed
+        assert not {s["c1"], s["c2"], s["m"]} & listed
         assert {(t["puzzle_id"], t["group_id"]) for t in _mine(tags, ids, "puzzle_id")} == {
             (s["x"], s["g"]), (s["f"], s["g"]), (s["y"], s["ug"]), (s["z"], s["ug"])}
-
-        _convert(s)
-        assert asyncio.run(data.get_page_key_rows([hunt])) == before
     finally:
         _cleanup(ids)

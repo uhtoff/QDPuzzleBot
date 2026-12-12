@@ -42,7 +42,13 @@ def test_find_puzzle_by_sheet_against_the_real_schema():
         meta = _puzzle(tabs, "minimeta", "600")
         mini = _puzzle(tabs, "mini", "601", parent=meta)
         own_file = _puzzle(files, "own file", "0", sheet="T2OWNFILE")
-        _puzzle(files, "own mini", "0", sheet="T2MINIFILE", parent=own_file)
+        own_mini = _puzzle(files, "own mini", "0", sheet="T2MINIFILE", parent=own_file)
+        # A mini is found by its hidden subpuzzle tag (the column is no longer read).
+        for target, child in ((meta, mini), (own_file, own_mini)):
+            hidden = _exec("INSERT INTO tag_group (hunt_id, target_puzzle_id, type) VALUES "
+                           "((SELECT hunt_id FROM puzzles WHERE id = %s), %s, 'Minimeta')", (target, target))
+            _exec("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s,%s,'subpuzzle')",
+                  (hidden, child))
 
         # Same gid on two spreadsheets: each matches only via its own location.
         assert _id(_find("T2LIVE", 500)) == on_live
@@ -68,6 +74,9 @@ def test_find_puzzle_by_sheet_against_the_real_schema():
         # The hunt row comes back with the match.
         assert _find("T2LIVE", 500)["hunt"]["id"] == tabs
     finally:
+        _exec("DELETE FROM tags WHERE tag_group_id IN (SELECT id FROM tag_group WHERE hunt_id IN "
+              "(SELECT id FROM hunts WHERE guild_id = %s))", (guild,))
+        _exec("DELETE FROM tag_group WHERE hunt_id IN (SELECT id FROM hunts WHERE guild_id = %s)", (guild,))
         _exec("DELETE FROM puzzles WHERE hunt_id IN (SELECT id FROM hunts WHERE guild_id = %s)", (guild,))
         _exec("DELETE FROM hunts WHERE guild_id = %s", (guild,))
         _exec("DELETE FROM guilds WHERE id = %s", (guild,))
