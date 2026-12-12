@@ -1031,12 +1031,23 @@ swap) and gets it back only at the next mini solve or add; and while such a puzz
 meta, the group roll-up and the mini roll-up write the same table and remove each other's
 rows.
 
-**Open for you (stage 2a):** two decisions are yours. (1) Should the dashboard's group answers
-panel list a promoted puzzle's minis, as the sheet table now does? See item 4 under "Where the
-build differs from the plan". (2) Is a row named after the mini the right handling of evidence
-routed from a mini's sheet to a target puzzle? See item 6 there.
+**Ruled (user, 2026-12-12), stage 2a:**
+- "Puzzles linked by a subpuzzle tag should only put their answers in their own target's
+  rollup; they will never be assigned elsewhere." What happens: Parent is the target of group
+  G with Mini One solved (ALPHA), Mini Two unsolved, and Feeder One feeding G (solved, FA). The
+  dashboard's answers panel for G lists Mini One (ALPHA), Mini Two (no answer), Feeder One
+  (FA), in that order, the same puzzles as Parent's sheet table. A mini never shows on any
+  other group's table, even one its parent feeds.
+- "Evidence assigned from a mini acts as if it's assigned by the main puzzle." What happens: a
+  clue typed in Mini Two's thread and assigned to Lone: the Evidence panel still shows Mini
+  Two as its source; Parent (not Mini Two) gets an `informs` tag onto Lone's group, and Lone's
+  table shows the row named Parent, type Information. Unassigning it removes Parent's `informs`
+  tag only when no clue from Parent or from any of its minis is still assigned to Lone. The one
+  exception: a clue from Mini Two assigned to Parent itself gives no tag (a puzzle does not
+  inform itself) and shows on Parent's table as a row named Mini Two. That exception is the
+  agent's call; you may prefer to refuse assigning a mini's clue to its own parent.
 
-**Stage 2a: built 2026-12-12 on branch `subpuzzle-stage-2a` (20 commits after 66a08f41, not
+**Stage 2a: built 2026-12-12 on branch `subpuzzle-stage-2a` (24 commits after 66a08f41, not
 pushed, not merged).** The code now finds a mini's parent from the mini's hidden `subpuzzle`
 tag (`PuzzleData.mini_of`) and no longer reads the column `puzzles.parent_puzzle_id`, which
 `create_mini` still writes until stage 3. A parent's roll-up table now comes from the same
@@ -1056,6 +1067,8 @@ Gates, run on the branch before this entry was written: full suite 5543 passed, 
 `ruff check bot tests` clean; `basedpyright bot/` 0 errors; frontend `vitest run` 852 passed
 (72 files); `tsc --noEmit` clean. After the review fixes: full suite 5555 passed, 0 skipped;
 ruff clean; basedpyright 0 errors (no frontend change, so the frontend gates were not re-run).
+After the two rulings above: full suite 5565 passed, 0 skipped; ruff clean; basedpyright 0
+errors (no frontend change: the panel's answers keep the same `{name, solution}` shape).
 
 What `grep -rn parent_puzzle_id bot/ --include=*.py` still finds, all allowed:
 - the dataclass field: `bot/store/puzzle_data.py:78`;
@@ -1077,17 +1090,25 @@ user to check):
    design says; it does not re-render the table.
 3. On convert back and on a target swap, the parent's table is re-rendered after the tab is
    reset, so it is there straight afterwards.
-4. The dashboard's group answers panel (`GET /api/rollups/<id>/answers`) does not list
-   minis; only the sheet table gained them. The service has two lists: `select_group_members`
-   (the panel) and `select_rollup_members` (the sheet). **Open for the user, for 2b:** should
-   the panel list a promoted puzzle's minis, as the sheet now does?
+4. The dashboard's group answers panel (`GET /api/rollups/<id>/answers`) lists the group's
+   minis first, then the other members: the same puzzles as the sheet table (ruled above; at
+   first it listed no minis). Both read `select_rollup_members`; the old `select_group_members`
+   had no other caller and is now its private helper `_select_group_members`. A mini of another
+   group gives no row on a table (before, a runaround's walk could have shown one as a
+   Feeder; the walk already skips minis).
 5. One frontend edit: `friendlyError` in `frontend/src/api.ts` has the two new refusal
    sentences, so the dashboard shows words and not raw codes. (The plan said the frontend
    would not be touched.)
-6. Evidence routed from a mini's sheet to a target puzzle: the mini gets no `informs` tag (a
-   mini takes no second tag), and the evidence shows on the target's table as a row named
-   after the mini (key `informs:free:<evidence id>`). **For the user to check:** the
-   alternatives were to refuse routing a mini's evidence, or to let a mini carry that one tag.
+6. Evidence routed from a mini's sheet to a target puzzle (ruled above; at first it showed as
+   a row named after the mini): the mini still gets no `informs` tag; its parent does, and the
+   row on the target's table is under the parent (key `informs:<parent id>:<evidence id>`).
+   Unassigning removes the parent's tag only when no clue from the parent or any of its minis
+   is still assigned to that target. Exception: a mini's clue assigned to its own parent gives
+   no tag and shows on the parent's table as a row named after the mini (key
+   `informs:free:<evidence id>`); you may prefer to refuse that case. A clue logged in a mini's
+   thread is not auto-assigned from its parent's `informs` tag (`!clue` auto-assigns only from
+   the source puzzle's own single `informs` tag, and a mini has none); it is assigned in the
+   Evidence panel.
 7. More refusals than the plan listed: the tag-only route (`!feeds_only` and its web twin)
    refuses a mini before it sweeps or moves anything; `!sync` skips minis and says how many
    it skipped (that skip is a guard that a mini in a thread never reaches: `!sync` walks a
@@ -1115,8 +1136,12 @@ user to check):
   the roll-up test pins the parent lookup separately.
 - Backing 2a out has two costs. The old code renders one row per mini, so a mini's second and
   later answer rows are deleted from the table, with anything typed beside them. And evidence
-  routed from a mini under the new code has no `informs` tag, so the old code drops its row
-  from the table (the evidence stays stored).
+  routed from a mini under the new code tags the parent, not the mini, so the old code (which
+  looks for the mini's own tag) drops its row from the table (the evidence stays stored).
+- A mini that already holds an `informs` tag from before 2a (pre-flight (a) of check 1 lists
+  them; nothing changes them): its clues now show under its parent, and only if the parent
+  has an `informs` tag onto that target's group; the mini's own row no longer shows on that
+  table. Reassigning the clue (unassign, assign again) gives the parent the tag.
 
 **For the user: renames to rule on.** Nothing has been renamed. Counts are lines found by
 `grep -rn` in `bot/` (production), `tests/` and `frontend/src/` on this branch. The user
@@ -1329,9 +1354,10 @@ ordinary puzzles.
 
    State now: Parent is the target of the visible group G, holds minis 1 to 4 (all solved), and
    Feeder One feeds G.
-6. **The answers panel does not list minis.** On the board, in Parent's group header (group G),
-   click "View aggregated answers". The panel lists Feeder One with EPSILON and none of Mini One
-   to Mini Four. (This is the open question 4 above, not a fault.)
+6. **The answers panel lists the minis, as the sheet table does.** On the board, in Parent's
+   group header (group G), click "View aggregated answers". The panel lists Mini One to Mini
+   Four, then Feeder One with EPSILON: the same puzzles as Parent's sheet table (ruled
+   2026-12-12, item 4 above).
 7. **Do first, on live only. Hunt 187: one row per answer, and solver columns stay put.** The
    parent of 26 minis in hunt 187 is puzzle 5532. The best place is a copy of the live
    database with a working bot; if there is none, do the AFTER steps on live straight after the
@@ -1386,9 +1412,18 @@ ordinary puzzles.
 13. **Evidence from a mini's sheet goes to a target puzzle.** In Mini Two's thread type
     `!clue mini clue text`. On the dashboard open the Evidence panel, find that clue (source
     Mini Two), and in its "Assign target..." box choose Lone. Lone's tab's table gains a row
-    named "Mini Two" (plain text, no link), type "Information", content "mini clue text".
-    `SELECT tag_group_id, edge_type FROM tags WHERE puzzle_id = <Mini Two id>` shows only its
-    `subpuzzle` row.
+    named Parent (a mini's clue counts as its parent's, ruled 2026-12-12), type "Information",
+    content "mini clue text".
+    `SELECT tag_group_id, edge_type FROM tags WHERE puzzle_id = <Mini Two id>` still shows only
+    its `subpuzzle` row, and
+    `SELECT edge_type FROM tags WHERE puzzle_id = <Parent id> AND tag_group_id = <Lone's group id>`
+    (Lone's group is G2) now includes `informs`, beside Parent's tag from check 8. Then in the
+    Evidence panel click the clue's target box (it reads "Lone") and clear it with the cross at
+    the end of the box (unassign it): the row leaves Lone's table, and the
+    same query no longer includes `informs`.
+
+    State now: Parent holds its tag onto G2 from check 8 and no `informs` tag; the clue is
+    stored, with Mini Two as its source and no target.
 14. **`!sync` leaves minis alone.** In Lone's channel (the target of G2), type `!sync`. The
     reply is "Synced N puzzle(s) to <group>" with no "skipped" ending: minis are threads, which
     `!sync` does not see. Afterwards

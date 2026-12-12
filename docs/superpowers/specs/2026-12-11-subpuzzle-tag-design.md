@@ -358,12 +358,23 @@ to. All in 2a unless marked:
   docstring (minis are tagged).
 
 **2a as built** (branch `subpuzzle-stage-2a`, 2026-12-12; the full list of differences and the
-test-site script are in `docs/PLANS.md`, "Stage 2a: built"). Three differences change this
-design's wording: the dashboard's group answers panel does not list a promoted puzzle's minis
-(only the sheet table does; whether the panel should is open for 2b); evidence routed from a
-mini's sheet shows on the target's table as a row named after the mini, and the mini gets no
-`informs` tag, because a mini takes no second tag; and `is_target` keeps its meaning (target
-puzzle of a visible group), so a parent with only a hidden group is not one.
+test-site script are in `docs/PLANS.md`, "Stage 2a: built"). Two rulings by the user, 2026-12-12,
+after the build:
+
+> "Puzzles linked by a subpuzzle tag should only put their answers in their own target's
+> rollup; they will never be assigned elsewhere."
+
+> "Evidence assigned from a mini acts as if it's assigned by the main puzzle."
+
+So the dashboard's group answers panel lists the group's minis, the same puzzles as the sheet
+table, and a mini never shows on any other group's table. Evidence from a mini keeps the mini
+as its source in the Evidence panel, but the parent gets the `informs` tag and the row on the
+target's table is the parent's (the mini still takes no second tag). One exception, the
+agent's call, told to the user: a mini's clue assigned to its own parent gives no tag (a
+puzzle does not inform itself) and shows on the parent's table as a row named after the mini;
+the user may prefer to refuse that case. One more difference changes this design's wording:
+`is_target` keeps its meaning (target puzzle of a visible group), so a parent with only a
+hidden group is not one.
 
 Known and still to be handled by the 2a plan: `_promote_group_to_target` can reuse an
 existing member that has minis as a group's new target, leaving it with both its hidden
