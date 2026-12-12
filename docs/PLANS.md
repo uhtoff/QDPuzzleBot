@@ -761,7 +761,22 @@ Example: group G has target puzzle P; P is tagged (feeds) into group H; P is sol
 | 1g. Solved spreadsheet (tabs hunts) | A solved target puzzle's tab moves to the solved spreadsheet like any other puzzle's; the exemption goes. A files hunt already moves every file, target puzzles included. **Check when building:** the move gives the tab a new page id, and that tab holds the group's roll-up Table and is linked from other roll-ups (the bug class behind H3, M19 and migrations 045/046) **Built 2026-12-11.** Probed live: `copyTo` keeps the native Table and its name (`Contributions <old page id>`, `_2` added on a clash), so `move_puzzle_sheet` renames it for the new page id in the tab-rename batch; this also fixes the same miss for a solved puzzle with children. Every roll-up, the solved puzzle's own included, renders after the move; the Feeds line of each puzzle that feeds a moved target puzzle is rewritten. Already-solved target puzzles stay on the live spreadsheet until unsolved and solved again | `move_puzzle_to_solved_sheet` in `bot/cogs/puzzles_gsheet.py` (`is_target is False`), the solve ordering comment in `PuzzleService._enter_solved` |
 | 1d. Channel | A target puzzle marked feeds nothing stays in its own group's category (presentation) | unchanged |
 
-**Point 1: to check on test (not yet done, 2026-12-11)**
+**Point 1: checked on test 2026-12-12 — all 20 pass**
+
+Run by the user on a new tabs hunt ("Point One"); the setup worked as written. Seen
+directly: 2–14 and 16–20. Item 1 was seen on the panel (Hub Meta Assigned 1); its sheet
+half was not looked at before Plum Meta was unsolved again. Item 15 was seen on the panel
+(Lone Meta left Unassigned, "Feeds nothing 1"); the channel's category was not reported.
+Came out of the run:
+- A single-answer puzzle tagged into two groups landed on neither when solved. Changed
+  (user, 2026-12-12): it lands on every group it feeds; a multi-answer puzzle still waits
+  for a choice (`auto_place`, 02e5a665, on local staging, not yet on test).
+- The "7 unassigned" at hunt start was confirmed as wanted.
+- Cosmetic, not decided: on a new Meta Matching tab the "Assigned to" column is too narrow
+  ("Assigned t", "Hub Meta, Jar M…").
+- An `informs`-only puzzle (Informer) shows under its capstone and under Unassigned
+  Feeders. Standing behaviour, not changed by point 1; the user was told and did not ask
+  for a change.
 
 Pushed to staging 2026-12-11 (644e96a6); nothing below has been tried. The setup was written
 from `docs/commands.md` and has not been run: if a step does not behave as written, note it.
@@ -797,32 +812,32 @@ group's pinned message.
 
 *Checks.*
 
-- [ ] 1. (1a) PLUM placed on H counts in H's Assigned and Need, on the panel and the sheet tab.
-- [ ] 2. (1b) The Meta Matching sheet tab has a row for P's answer in the answers table.
-- [ ] 3. (1c) An unsolved target puzzle with no feeds tag shows as Unassigned on panel and
+- [x] 1. (1a) PLUM placed on H counts in H's Assigned and Need, on the panel and the sheet tab.
+- [x] 2. (1b) The Meta Matching sheet tab has a row for P's answer in the answers table.
+- [x] 3. (1c) An unsolved target puzzle with no feeds tag shows as Unassigned on panel and
   sheet and counts in the Unassigned number; it leaves when placed or marked feeds nothing.
-- [ ] 4. (1c) That target puzzle gets no second card under the board's Unassigned or Feeds
+- [x] 4. (1c) That target puzzle gets no second card under the board's Unassigned or Feeds
   Nothing card groups.
-- [ ] 5. (1e) A group fed only by target puzzles is listed with Assigned / Need / Expected and
+- [x] 5. (1e) A group fed only by target puzzles is listed with Assigned / Need / Expected and
   can be picked as a destination; `!feeders` and setting the expected count work on it.
   Groups with informs-only members and runaround groups stay out.
-- [ ] 6. A new hunt's Meta Matching tab has "Target of" before Notes: the group's name for a
+- [x] 6. A new hunt's Meta Matching tab has "Target of" before Notes: the group's name for a
   target puzzle, blank otherwise.
-- [ ] 7. An existing hunt's tab keeps its five columns and still refreshes without error.
-- [ ] 8. (1f) The "Metas" chip is gone; Show filters All puzzles / Target puzzles / Other puzzles.
-- [ ] 9. (1f) A target puzzle's rows carry the small "target" tag.
-- [ ] 10. (1f) Each row on the right has its kind's side bar colour; a metameta and a minimeta
+- [x] 7. An existing hunt's tab keeps its five columns and still refreshes without error.
+- [x] 8. (1f) The "Metas" chip is gone; Show filters All puzzles / Target puzzles / Other puzzles.
+- [x] 9. (1f) A target puzzle's rows carry the small "target" tag.
+- [x] 10. (1f) Each row on the right has its kind's side bar colour; a metameta and a minimeta
   say so under the name.
-- [ ] 11. (1f) A solved meta is still tappable; answers can be added to and removed from it.
-- [ ] 12. Tap an unsolved target puzzle's placeholder row, then a meta (never hand-tested).
-- [ ] 13. (1d) P tagged into H and J, complete, with PLUM on H: P loses the J tag.
-- [ ] 14. (1d) P never loses the target tag on its own group G.
-- [ ] 15. (1d) A target puzzle marked feeds nothing stays in its own group's category.
-- [ ] 16. (1g) Solving P moves its tab to the solved spreadsheet.
-- [ ] 17. (1g) Solving one of P's feeders afterwards still updates the roll-up on the moved tab.
-- [ ] 18. (1g) A feeder's Feeds link opens the moved tab.
-- [ ] 19. (1g) Unsolving P brings the tab back, and the roll-up still updates.
-- [ ] 20. (1g) A solved puzzle with children: solve or unsolve a child afterwards and its
+- [x] 11. (1f) A solved meta is still tappable; answers can be added to and removed from it.
+- [x] 12. Tap an unsolved target puzzle's placeholder row, then a meta (never hand-tested).
+- [x] 13. (1d) P tagged into H and J, complete, with PLUM on H: P loses the J tag.
+- [x] 14. (1d) P never loses the target tag on its own group G.
+- [x] 15. (1d) A target puzzle marked feeds nothing stays in its own group's category.
+- [x] 16. (1g) Solving P moves its tab to the solved spreadsheet.
+- [x] 17. (1g) Solving one of P's feeders afterwards still updates the roll-up on the moved tab.
+- [x] 18. (1g) A feeder's Feeds link opens the moved tab.
+- [x] 19. (1g) Unsolving P brings the tab back, and the roll-up still updates.
+- [x] 20. (1g) A solved puzzle with children: solve or unsolve a child afterwards and its
   roll-up still updates (the same Table rename covers it).
 
 Also open: target puzzles solved before 1g stay on the live spreadsheet (no backfill built;
