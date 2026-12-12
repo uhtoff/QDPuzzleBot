@@ -697,7 +697,7 @@ class PuzzleService:
         hunt's general channel, group chat channels) are never relinked, and a
         recreate never lands on one of them by name — it takes a ``-N`` name."""
         # Mini-puzzles live as threads inside their minimeta's channel (see
-        # create_mini) and are deliberately untagged. Reconcile has no
+        # create_mini) and carry no tag but the hidden `subpuzzle` one. Reconcile has no
         # thread-creation path, so a mini here would be wrongly promoted to a
         # standalone text channel — skip channel reconciliation for them.
         if puzzle.mini_of is not None:

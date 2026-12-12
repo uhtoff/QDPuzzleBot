@@ -14,8 +14,9 @@ EDGE_NONE = "none"
 # informs it. Distinct from 'none' (a grab-bag member) so the target is
 # distinguishable from genuine 'none'-edge members without an id comparison.
 EDGE_TARGET = "target"
-# A child's membership of its parent's group (stage 1: written alongside
-# parent_puzzle_id, hidden from every existing read).
+# A child's membership of its parent's group. It is the only record of a mini's
+# parent that anything reads (`PuzzleData.mini_of`); the column parent_puzzle_id is
+# still written alongside it, until stage 3. Hidden from puzzle.tags and tag_edges.
 SUBPUZZLE_EDGE = "subpuzzle"
 # The tag_group.type of the hidden group a parent puzzle owns for its subpuzzles.
 MINIMETA_GROUP_TYPE = "Minimeta"

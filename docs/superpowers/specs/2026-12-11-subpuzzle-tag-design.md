@@ -357,6 +357,14 @@ to. All in 2a unless marked:
   only a mini with no tag and a missing `target` tag) and `puzzle_service.reconcile`'s
   docstring (minis are tagged).
 
+**2a as built** (branch `subpuzzle-stage-2a`, 2026-12-12; the full list of differences and the
+test-site script are in `docs/PLANS.md`, "Stage 2a: built"). Three differences change this
+design's wording: the dashboard's group answers panel does not list a promoted puzzle's minis
+(only the sheet table does; whether the panel should is open for 2b); evidence routed from a
+mini's sheet shows on the target's table as a row named after the mini, and the mini gets no
+`informs` tag, because a mini takes no second tag; and `is_target` keeps its meaning (target
+puzzle of a visible group), so a parent with only a hidden group is not one.
+
 Known and still to be handled by the 2a plan: `_promote_group_to_target` can reuse an
 existing member that has minis as a group's new target, leaving it with both its hidden
 group and the visible one; the minis' tags should move to the visible group and the hidden
