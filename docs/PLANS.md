@@ -896,7 +896,9 @@ puzzle while it has subpuzzles.
 Accepted as they are (user, 2026-12-11): the badge counts puzzles while Assigned / Need count
 answers; the panel's Unassigned number includes target puzzles while the board's Unassigned
 card group does not; each target puzzle that feeds nothing needs one "feeds nothing" to leave
-Unassigned.
+Unassigned. Seen on the test site 2026-12-12 and confirmed: a new hunt with five
+unsolved target puzzles (capstone and runaround included) and two untagged puzzles reads
+"7 unassigned" in the panel header and on the sheet tab; that is the wanted number.
 
 **5. A child gets the same drawer and solve dialog**
 
