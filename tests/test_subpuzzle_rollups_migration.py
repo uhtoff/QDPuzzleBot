@@ -21,7 +21,8 @@ _channels = itertools.count(9_100_000_000_000 + int(time.time()) % 1_000_000 * 1
 # The column each statement is scoped by, in file order.
 _SCOPE_COLUMNS = [
     "h.`target_puzzle_id`",  # 1 merge mixed state
-    "g.`target_puzzle_id`",  # 2 remove empty / orphan hidden groups
+    "g.`target_puzzle_id`",  # 2a delete their tags rows
+    "g.`target_puzzle_id`",  # 2b delete the groups
     "r.`target_puzzle_id`",  # 3a drop puzzle-keyed rows
     "r.`target_puzzle_id`",  # 3b move puzzle-keyed rows
     "g.`target_puzzle_id`",  # 4 name and status
@@ -38,10 +39,12 @@ def _q(sql, args=()):
     return rows if rows is not None else last
 
 
-def _puzzle(name, solve_time=None):
+def _puzzle(name, solve_time=None, solved=None):
+    if solved is None:
+        solved = solve_time is not None
     return _q(
-        "INSERT INTO puzzles (hunt_id, name, channel_id, solve_time) VALUES (%s, %s, %s, %s)",
-        (live_hunt_id(), name, next(_channels), solve_time),
+        "INSERT INTO puzzles (hunt_id, name, channel_id, solve_time, solved) VALUES (%s, %s, %s, %s, %s)",
+        (live_hunt_id(), name, next(_channels), solve_time, int(solved)),
     )
 
 
@@ -99,12 +102,13 @@ def _cleanup(ids):
     _q(f"DELETE FROM puzzles WHERE id IN ({id_list})")
 
 
-def _run_migration(*ids):
+def _run_migration(*ids, only=None, skip=()):
     id_list = ", ".join(str(int(i)) for i in ids)
     statements = split_statements(MIGRATION.read_text(encoding="utf-8"))
     assert len(statements) == len(_SCOPE_COLUMNS), statements
-    for stmt, column in zip(statements, _SCOPE_COLUMNS):
-        _q(f"{stmt} AND {column} IN ({id_list})")
+    for i, (stmt, column) in enumerate(zip(statements, _SCOPE_COLUMNS)):
+        if i not in skip and (only is None or i == only):
+            _q(f"{stmt} AND {column} IN ({id_list})")
 
 
 def _check(*ids):
@@ -158,7 +162,7 @@ def test_a_visible_targets_puzzle_keyed_row_is_dropped_or_moved():
         _run_migration(*ids)
 
         assert _rollups_for(x) == [(g, None, 1, "keep", 7)]
-        assert _rollups_for(y) == [(g2, None, 0, "move", 9)]  # the lowest-id visible group, not the lower-id hidden one or g3
+        assert _rollups_for(y) == [(g2, None, 0, "move", 9)]  # lowest id among the visible groups
         assert h2 not in _group_ids(y)
     finally:
         _cleanup(ids)
@@ -194,10 +198,16 @@ def test_empty_and_orphan_hidden_groups_go():
         p = _puzzle("M79Parent"); ids.append(p)
         h, mini = _hidden_group_with_mini(p); ids.append(mini)
 
+        # The explicit tags delete (statement 2a) on its own: the local database cascades,
+        # so its own effect is what proves it load-bearing.
+        _run_migration(*ids, only=1)
+        assert _q("SELECT COUNT(*) FROM tags WHERE tag_group_id IN (%s, %s)", (ge, go)) == [(0,)]
+        assert _group_ids(e) == [ge] and _group_ids(gone) == [go]
+        assert len(_q("SELECT id FROM tags WHERE tag_group_id = %s", (h,))) == 2
+
         _run_migration(*ids)
 
         assert _group_ids(e) == [] and _group_ids(gone) == []
-        assert _q("SELECT COUNT(*) FROM tags WHERE tag_group_id IN (%s, %s)", (ge, go)) == [(0,)]
         assert _group_ids(p) == [h]
         assert sorted(_q("SELECT puzzle_id, edge_type FROM tags WHERE tag_group_id = %s", (h,))) == sorted(
             [(p, "target"), (mini, "subpuzzle")]
@@ -251,3 +261,20 @@ def test_hidden_group_name_and_status_follow_the_puzzle():
         assert _check(*ids) == []
     finally:
         _cleanup(ids)
+
+
+def test_a_solved_puzzle_without_a_solve_time_makes_its_hidden_group_solved():
+    ids = []
+    try:
+        p = _puzzle("M79Legacy", solved=True); ids.append(p)  # solved = 1, solve_time NULL
+        h, mini = _hidden_group_with_mini(p); ids.append(mini)
+        _q("UPDATE tag_group SET name = 'M79Legacy' WHERE id = %s", (h,))
+        assert ("hidden group out of step", p) in _check(*ids)
+
+        _run_migration(*ids)
+
+        assert _q("SELECT status, solve_time FROM tag_group WHERE id = %s", (h,)) == [("solved", None)]
+        assert _check(*ids) == []
+    finally:
+        _cleanup(ids)
+

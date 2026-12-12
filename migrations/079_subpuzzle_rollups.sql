@@ -7,14 +7,16 @@
 --      minis' `subpuzzle` tags move from the hidden group to the lowest-id visible group
 --      (as get_by_attr picks). A mini has one `subpuzzle` tag (078 CHECK), so no key clash.
 --   2. every Minimeta group with no `subpuzzle` tag, or whose target puzzle does not exist,
---      is deleted. Its tags rows and any group-keyed rollups row go with it (ON DELETE
---      CASCADE on tags.tag_group_id and rollups.tag_group_id).
+--      is deleted: first its tags rows (explicitly, not trusting a foreign key that may be
+--      missing on an old table), then the group. Any group-keyed rollups row goes with the
+--      group (ON DELETE CASCADE on rollups.tag_group_id).
 --   3. rollups: a puzzle-keyed row (tag_group_id NULL, target_puzzle_id set) is deleted when
 --      its puzzle is the target of no group, or when the group it would move to already has
 --      a row (that row is left untouched); every other puzzle-keyed row gets tag_group_id of
 --      its puzzle's group (visible first, else hidden, lowest id) and target_puzzle_id NULL.
 --   4. every Minimeta group takes its target puzzle's name, and 'solved' + the puzzle's
---      solve_time when the puzzle is solved, else 'active' and NULL.
+--      solve_time (which may be NULL) when the puzzle's `solved` column is set, else
+--      'active' and NULL.
 --
 -- Safe to re-run, and it must be: on a push this runs while the previous code still serves
 -- for a few seconds, and that code can create a fresh puzzle-keyed rollups row in that
@@ -40,7 +42,7 @@
 --     HAVING SUM(g.type = 'Minimeta') > 0 AND SUM(COALESCE(g.type, '') <> 'Minimeta') > 0
 --     UNION ALL
 --     SELECT 'hidden group out of step', g.id, g.target_puzzle_id FROM tag_group g JOIN puzzles p ON p.id = g.target_puzzle_id
---     WHERE g.type = 'Minimeta' AND (NOT (g.name <=> p.name) OR g.status <> IF(p.solve_time IS NULL, 'active', 'solved') OR NOT (g.solve_time <=> p.solve_time));
+--     WHERE g.type = 'Minimeta' AND (NOT (g.name <=> p.name) OR NOT (g.status <=> IF(p.solved, 'solved', 'active')) OR NOT (g.solve_time <=> IF(p.solved, p.solve_time, NULL)));
 -- END CHECK
 UPDATE `tags` t
 JOIN `tag_group` h ON h.`id` = t.`tag_group_id` AND h.`type` = 'Minimeta'
@@ -48,6 +50,13 @@ JOIN `tag_group` v ON v.`id` = (SELECT MIN(v2.`id`) FROM `tag_group` v2
                                 WHERE v2.`target_puzzle_id` = h.`target_puzzle_id` AND COALESCE(v2.`type`, '') <> 'Minimeta')
 SET t.`tag_group_id` = v.`id`
 WHERE t.`edge_type` = 'subpuzzle';
+
+DELETE t FROM `tags` t
+JOIN `tag_group` g ON g.`id` = t.`tag_group_id`
+LEFT JOIN `puzzles` p ON p.`id` = g.`target_puzzle_id`
+WHERE g.`type` = 'Minimeta'
+  AND (p.`id` IS NULL OR NOT EXISTS (SELECT 1 FROM (SELECT `tag_group_id`, `edge_type` FROM `tags`) x
+                                     WHERE x.`tag_group_id` = g.`id` AND x.`edge_type` = 'subpuzzle'));
 
 DELETE g FROM `tag_group` g
 LEFT JOIN `puzzles` p ON p.`id` = g.`target_puzzle_id`
@@ -70,6 +79,6 @@ WHERE r.`tag_group_id` IS NULL AND r.`target_puzzle_id` IS NOT NULL;
 UPDATE `tag_group` g
 JOIN `puzzles` p ON p.`id` = g.`target_puzzle_id`
 SET g.`name` = p.`name`,
-    g.`status` = IF(p.`solve_time` IS NULL, 'active', 'solved'),
-    g.`solve_time` = p.`solve_time`
+    g.`status` = IF(p.`solved`, 'solved', 'active'),
+    g.`solve_time` = IF(p.`solved`, p.`solve_time`, NULL)
 WHERE g.`type` = 'Minimeta';
