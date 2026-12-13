@@ -27,7 +27,7 @@ from tests.conftest import (make_hunt_ctx, make_puzzle, make_round, make_web_app
 # Service methods the views may await — every one must be an AsyncMock so the view
 # body runs to completion regardless of which one the current code path calls.
 _ASYNC_SERVICE_METHODS = [
-    "tag_with_edge", "tag_edge_only", "untag_from",
+    "tag_with_edge", "tag_edge_only", "untag_from", "leave_dropped_groups",
     "create_tag_group", "convert_to_type", "convert_to_meta",
     "convert_to_puzzle", "refresh_matching_tab_safe", "set_source_mode",
 ]
@@ -317,6 +317,28 @@ async def test_retag_clear_writes_the_feeds_line_once_not_per_group(web):
     assert web.svc.refresh_header_links.await_args.args[1] == [feeder]
 
 
+@pytest.mark.asyncio
+async def test_retag_clear_moves_the_channel_out_once_for_all_the_groups_left(web):
+    """Unassign from all: no per-group channel move (rehome stays off), then one
+    leave_dropped_groups naming every group the puzzle left."""
+    feeder = make_puzzle(id=5, channel_id=222, tags=[7, 8])
+    g7, g8 = make_round(id=7), make_round(id=8)
+    web.PuzzleJsonDb.get_by_attr.return_value = feeder
+    web.TagGroupJsonDb.get_by_attr.side_effect = lambda **kw: {7: g7, 8: g8}.get(kw.get("id"))
+    web.svc.refresh_header_links = AsyncMock()
+
+    async def untag(puzzle, group, **kw):
+        puzzle.tags.remove(group.id)
+    web.svc.untag_from.side_effect = untag
+    resp = await web.client.post("/api/puzzles/5/meta", json={"mode": "clear"})
+    assert resp.status_code == 200
+    assert not any(c.kwargs.get("rehome") for c in web.svc.untag_from.await_args_list)
+    web.svc.leave_dropped_groups.assert_awaited_once()
+    guild, puzzle, groups = web.svc.leave_dropped_groups.await_args.args
+    assert guild is web.app.bot.get_guild.return_value and puzzle is feeder
+    assert groups == [g7, g8]
+
+
 # ---------------------------------------------------------------------------
 # Convert endpoints — new routes + summary field
 # ---------------------------------------------------------------------------
@@ -419,6 +441,8 @@ async def test_retag_add_and_remove_pass_the_guild_for_host_glyphs(web):
     await web.client.post("/api/puzzles/5/meta",
                           json={"group_code": "X", "mode": "remove", "edge": "feeds"})
     assert web.svc.untag_from.call_args.kwargs.get("guild") is guild
+    # A removal asked for by hand takes the channel out of the group's category.
+    assert web.svc.untag_from.call_args.kwargs.get("rehome") is True
 
 
 @pytest.mark.asyncio

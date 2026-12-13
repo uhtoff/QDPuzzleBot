@@ -1406,7 +1406,7 @@ just its name (or a unique part of it; the bot lists candidates if it's ambiguou
 | Make it feed this meta only, and move its channel there | `!feeds_only CODE` |
 | Say it *informs* a capstone | `!informs CODE` (works before the puzzle is solved) |
 | Group it for tidiness, contributing nothing | `!groups_with CODE` |
-| Take it out of a group | `!remove_from CODE` |
+| Take it out of a group | `!remove_from CODE` (its channel leaves that group's category: to another group it is in, else back to the hunt's general area) |
 | Place one answer on a meta, as well as wherever it already is | `!feeds CODE ANSWER` (tags the puzzle to the meta if it wasn't) |
 | Make one answer feed this meta only | `!feeds_only CODE ANSWER` (the channel doesn't move and no tags are removed) |
 | Take one answer off a meta | `!remove_from CODE ANSWER` (the puzzle leaves the meta once none of its answers is there) |

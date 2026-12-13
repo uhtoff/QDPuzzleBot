@@ -1411,6 +1411,34 @@ the site: open a hunt with minis, the board and a mini's drawer load; `!add_mini
 in the mini's thread and `!delete_mini` work; a parent that read "Minimeta" in its Type row
 now has an empty Type.
 
+*Removing a tag by hand moves the channel out: built 2026-12-13 on branch `subpuzzle-stage-3`, not pushed.*
+Rule 9 of the group-files design (`2026-12-13-group-files-sheet-mode-design.md`, on its
+own branch), the Discord half only, shipped ahead of that mode (user, 2026-12-13).
+`!remove_from CODE`, the dashboard's remove, and its "unassign from all" now take the
+puzzle's channel out of the category of the group it left: to a group it is still tagged
+into, else the hunt's general area. Before, the channel stayed where it was. The rule is the
+one the automatic untags already used (`_move_out_of_dropped_groups`, user 2026-11-29), now
+also reached through `untag_from(..., rehome=True)` and `leave_dropped_groups`:
+- last tag removed: the channel goes to general (its solved or unsolved section);
+- one of two removed, channel in that group's category: it goes to the other group's;
+- channel not in that group's category (an `informs` tag, say): it does not move;
+- a target puzzle's channel stays (its own group is homed where it sits);
+- a move to another group is unchanged (one move, into the new group).
+The sheet half of rule 9 belongs to the new mode and is not built.
+
+Hand-test (test site; written from the code, not run). In a scratch hunt: `!metapuzzle Aye`,
+`!metapuzzle Bee`, `!puzzle Wanderer`.
+1. In Wanderer's channel `!feeds <Aye code>`: the channel moves into Aye's category.
+   `!remove_from <Aye code>`: it goes back to the hunt's general category.
+2. `!feeds <Aye code>`, `!feeds <Bee code>` (channel is in Aye's, tagged into both).
+   `!remove_from <Aye code>`: the channel moves to Bee's category.
+3. From the dashboard: tag Wanderer into Aye again, then remove that tag: it moves as in 2
+   (still in Bee). Then "unassign from all metas": it goes to general, in one move.
+4. `!feeds <Aye code>`, `!solve X`, then `!remove_from <Aye code>`: the channel goes to
+   the general area's solved section.
+5. In Bee's own channel (a target puzzle) `!feeds <Aye code>` then `!remove_from <Aye
+   code>`: Bee's channel stays in Bee's category.
+
 *Stage 3a hand-test (test site; written from the code; run 2026-12-13, see above).* Do 3 to 6 first: they
 rest on locks and live Sheets the suite only mocks.
 

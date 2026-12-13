@@ -1946,14 +1946,22 @@ async def retag_puzzle(puzzle_id):
                 await cog.service.tag_with_edge(puzzle, target_group, edge, guild=guild)
             elif mode == "remove":
                 await cog.service.untag_from(puzzle, target_group, edge=explicit_edge,
-                                             guild=guild)
+                                             guild=guild, rehome=True)
             elif mode == "clear":
-                for gid in list(puzzle.tags):
-                    g = TagGroupJsonDb.get_by_attr(id=gid)
-                    if g is not None:
-                        # The Feeds line is written once, after the loop.
-                        await cog.service.untag_from(puzzle, g, refresh_headers=False,
-                                                     guild=guild)
+                left = []
+                try:
+                    for gid in list(puzzle.tags):
+                        g = TagGroupJsonDb.get_by_attr(id=gid)
+                        if g is not None:
+                            # The Feeds line is written once, after the loop.
+                            left.append(g)
+                            await cog.service.untag_from(puzzle, g, refresh_headers=False,
+                                                         guild=guild)
+                finally:
+                    # The channel leaves the categories of the groups it left:
+                    # once, even when a sheet refresh cut the loop short.
+                    await cog.service.leave_dropped_groups(
+                        guild, puzzle, [g for g in left if g.id not in puzzle.tags])
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
         except SheetRefreshError as exc:

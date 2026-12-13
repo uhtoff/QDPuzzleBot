@@ -1672,13 +1672,23 @@ class PuzzleService:
                                  every_answer=edge == "feeds")
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
-    async def untag_from(self, puzzle, group, edge=None, *, refresh_headers=True, guild=None):
+    async def untag_from(self, puzzle, group, edge=None, *, refresh_headers=True, guild=None,
+                         rehome=False):
         """Remove *puzzle* from *group*, optionally guarded by edge type.
 
         When *edge* is provided and the membership edge doesn't match, this is
         a no-op.  Mirrors remove_from_meta's guard against removing the last
         tag of a metapuzzle. ``refresh_headers=False`` and *guild* (re-glyph
         the group's target): see tag_with_edge.
+
+        ``rehome`` (with a *guild*): a removal a person asked for (`!remove_from`,
+        the dashboard's remove) also takes the channel out of the group's
+        category, as the automatic untags do (_move_out_of_dropped_groups): to
+        a group it is still in, else the hunt's general area (user, 2026-12-13:
+        removing the last tag sends the channel back to general). Off by
+        default: a caller that is about to move the channel itself (a move to
+        another group) or removes several tags (see leave_dropped_groups) would
+        otherwise move it twice, and Discord limits channel edits.
         """
         if edge is not None and not puzzle.has_edge(group.id, edge):
             return
@@ -1704,8 +1714,20 @@ class PuzzleService:
             await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
         if guild is not None:
             await self._refresh_host_target_glyphs(guild, hunt, [group.id])
+            if rehome:
+                await self._move_out_of_dropped_groups(guild, hunt, puzzle, [group])
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
+
+    async def leave_dropped_groups(self, guild, puzzle, groups) -> None:
+        """After *puzzle* was untagged from every one of *groups* in one go (the
+        dashboard's "unassign from all"): move its channel out of their
+        categories once, by the same rule as untag_from's ``rehome``.
+        Best-effort; never raises."""
+        if guild is None or not groups:
+            return
+        await self._move_out_of_dropped_groups(
+            guild, HuntJsonDb.get_by_attr(id=puzzle.hunt_id), puzzle, list(groups))
 
     async def _untag_emptied(self, puzzle, group_ids, already, guild=None
                              ) -> tuple[list[int], list[int]]:

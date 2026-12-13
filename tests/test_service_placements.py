@@ -760,6 +760,107 @@ async def test_dropped_tag_leaves_a_channel_outside_that_groups_category(patched
     svc._relocate_kept_puzzle.assert_not_awaited()
 
 
+# --- a removal a person asked for (!remove_from, the dashboard's remove): rehome ----
+
+@pytest.mark.asyncio
+async def test_removing_the_last_tag_by_hand_sends_the_channel_to_hunt_general(patched):
+    """User, 2026-12-13: removing a puzzle's last tag sends its channel back to
+    the hunt's general area (it used to stay in the meta's category)."""
+    from bot.store import HuntCategoryDb
+    svc, _ = _service()
+    p = _feeding(G1)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    guild, channel = _guild_with_channel(CAT[G1])
+    with _patch_homes(svc, {G1: CAT[G1]}), \
+            patch("bot.core.puzzle_service.category_layout.move_channel_to_owner",
+                  new=AsyncMock(return_value=True)) as move:
+        await svc.untag_from(p, GROUPS[G1], guild=guild, rehome=True)
+    assert p.tags == []
+    move.assert_awaited_once()
+    args = move.await_args.args
+    assert args[1] is patched["HuntJsonDb"].get_by_attr.return_value   # the hunt, not a group
+    assert args[2] is HuntCategoryDb and args[3] is channel
+
+
+@pytest.mark.asyncio
+async def test_removing_one_of_two_tags_by_hand_moves_the_channel_to_the_other_group(patched):
+    svc, _ = _service()
+    p = _feeding(G1, G2)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    guild, channel = _guild_with_channel(CAT[G1])
+    svc._relocate_kept_puzzle = AsyncMock(return_value=True)
+    with _patch_homes(svc, {G1: CAT[G1], G2: CAT[G2]}):
+        await svc.untag_from(p, GROUPS[G1], guild=guild, rehome=True)
+    assert p.tags == [G2]
+    svc._relocate_kept_puzzle.assert_awaited_once()
+    args = svc._relocate_kept_puzzle.await_args.args
+    assert args[2] is GROUPS[G1] and args[3] is p and args[4] is channel
+
+
+@pytest.mark.asyncio
+async def test_removing_a_tag_by_hand_leaves_a_channel_that_lives_elsewhere(patched):
+    svc, _ = _service()
+    p = _feeding(G1, G2)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    guild, _channel = _guild_with_channel(CAT[G2])          # lives with G2
+    svc._relocate_kept_puzzle = AsyncMock(return_value=True)
+    with _patch_homes(svc, {G1: CAT[G1], G2: CAT[G2]}):
+        await svc.untag_from(p, GROUPS[G1], guild=guild, rehome=True)
+    svc._relocate_kept_puzzle.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kwargs", [{}, {"rehome": False}])
+async def test_untag_without_rehome_never_moves_the_channel(patched, kwargs):
+    """The default: a move to another group untags through here and then moves
+    the channel itself; a second move would cost a Discord channel edit."""
+    svc, _ = _service()
+    p = _feeding(G1)
+    p.channel_id = 555
+    _spy_refresh(svc)
+    guild, _channel = _guild_with_channel(CAT[G1])
+    svc._move_out_of_dropped_groups = AsyncMock()
+    with _patch_homes(svc, {G1: CAT[G1]}):
+        await svc.untag_from(p, GROUPS[G1], guild=guild, **kwargs)
+    assert p.tags == []
+    svc._move_out_of_dropped_groups.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_rehome_runs_after_the_tag_is_gone_and_before_a_sheet_error_is_raised(patched):
+    from bot.core.errors import SheetRefreshError
+    svc, _ = _service()
+    p = _feeding(G1, G2)
+    _spy_refresh(svc)
+    svc.refresh_targets = AsyncMock(return_value=[G1])       # the group's sheet is stale
+    seen = []
+
+    async def moved(guild, hunt, puzzle, dropped):
+        seen.append((list(puzzle.tags), [g.id for g in dropped]))
+    svc._move_out_of_dropped_groups = AsyncMock(side_effect=moved)
+    with pytest.raises(SheetRefreshError):
+        await svc.untag_from(p, GROUPS[G1], guild=MagicMock(), rehome=True)
+    assert seen == [([G2], [G1])]
+
+
+@pytest.mark.asyncio
+async def test_leave_dropped_groups_moves_once_for_every_group_left(patched):
+    svc, _ = _service()
+    p = _feeding()
+    svc._move_out_of_dropped_groups = AsyncMock()
+    guild = MagicMock()
+    await svc.leave_dropped_groups(guild, p, [GROUPS[G1], GROUPS[G2]])
+    svc._move_out_of_dropped_groups.assert_awaited_once_with(
+        guild, patched["HuntJsonDb"].get_by_attr.return_value, p, [GROUPS[G1], GROUPS[G2]])
+    svc._move_out_of_dropped_groups.reset_mock()
+    await svc.leave_dropped_groups(None, p, [GROUPS[G1]])     # no guild: nothing to move
+    await svc.leave_dropped_groups(guild, p, [])
+    svc._move_out_of_dropped_groups.assert_not_awaited()
+
+
 @pytest.mark.asyncio
 async def test_dropped_tag_keeps_the_channel_when_another_meta_shares_the_category(patched):
     """Two metas in one category: the puzzle still feeds G1, whose home is the
