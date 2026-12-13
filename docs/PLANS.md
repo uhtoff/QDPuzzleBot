@@ -1295,8 +1295,8 @@ Where the build differs from the plan:
 - `!solve_mini` uses `!solve`'s cut-short prompt for a mini expecting several answers; the solve
   dialog shows the expected-answers editor for a mini.
 - The drawer's Minis row was built and committed (`d8f0843d`) without waiting for the mock-up's yes,
-  because the user was away; the branch is unmerged. The mock-up is still awaiting the user's
-  approval, and any change to the layout is a follow-up commit.
+  because the user was away; the branch is unmerged. **Approved from the before/after page
+  (user, 2026-12-13: "Looks good").**
 - Pictures 05 and 10 of the guide were regenerated; the other guide pictures differ from the
   committed ones for reasons outside this branch and were left alone.
 
