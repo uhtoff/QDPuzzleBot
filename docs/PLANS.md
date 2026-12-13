@@ -1331,7 +1331,7 @@ only the tables the puzzle was tagged onto. Fixed in `bd833623`, not yet on test
 
 *Stage 2b: LIVE 2026-12-13* (main `98e19472`, parents `0b093f11` + staging `a7fee9b7`, tree == staging; no migration). Pre-flight on live before the push: the Expect-below-minis query returned no rows. After the push, `check-2a.sh post puzzbot_new`: all three checks empty, no hand-set Expect below its minis' total; 72 minis, 9 parents, 9 hidden groups, 191 roll-up records. Carried with it: "sort the puzzle lists by Activity" (`de2eed17`). Next: stage 3 (remove the old record); next migration number 080.
 
-*Stage 3a: built 2026-12-13 on branch `subpuzzle-stage-3` (worktree `.claude/worktrees/subpuzzle-stage-3`), not merged, not pushed.* Code only, no migration (080 stays free for 3b).
+*Stage 3a: built 2026-12-13 on branch `subpuzzle-stage-3`, merged to staging and pushed (`428d703a`).* Code only, no migration (080 stays free for 3b).
 - `parent_puzzle_id` is gone from `PuzzleData`: the column is still in the table but is neither
   loaded nor written. `create_mini` no longer writes `puzzle_type` `'Mini'` / `'Minimeta'`
   (`_mark_has_minis` deleted). `!make_minimeta` and the `!remove_minimeta` alias are removed.
@@ -1356,7 +1356,14 @@ only the tables the puzzle was tagged onto. Fixed in `bd833623`, not yet on test
   first: count the rows the reset will touch, and list any whose type a solver may have
   set to those words by hand.
 
-*Stage 3a hand-test (test site; written from the code, not run).* Do 3 to 6 first: they
+*Stage 3a: checked on test 2026-12-13* (pushed as `428d703a`, CI passed). Run by the user on a
+scratch hunt: checks 1 to 7 all pass, and the setup worked as written. Seen on the way, standing
+behaviour and left as it is (user, 2026-12-13: "Leave it"): a clue assigned into a metapuzzle
+group that has no other member makes the board call its target a capstone (the kind is
+derived from the tags), while the channel keeps the meta glyph, because the automatic
+`informs` tag from a clue (`link_informs_for_evidence`) does not re-glyph the channel.
+
+*Stage 3a hand-test (test site; written from the code; run 2026-12-13, see above).* Do 3 to 6 first: they
 rest on locks and live Sheets the suite only mocks.
 
 Setup, in a scratch tabs hunt: `!metapuzzle Cap` (group C); `!metapuzzle Round A` (group A,
