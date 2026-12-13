@@ -15,6 +15,8 @@ import { ActivitySparkline } from "./ActivitySparkline";
 import { useRetagPuzzle, useUpdatePuzzle, type EdgeType } from "../api";
 import { PuzzleLinks } from "./PuzzleLinks";
 import { VoiceBadge } from "./VoiceBadge";
+import { PresenceBadge } from "./PresenceBadge";
+import { puzzlePresenceCount, type LivePresence } from "../lib/presence";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
 import { MetaBadge } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
@@ -37,6 +39,7 @@ interface Props {
   puzzles: Puzzle[];
   live: Record<string, LiveActivity>;
   voice: LiveVoice;
+  presence: LivePresence;
   onSolve: (puzzle: Puzzle) => void;
   onOpenNotes: (puzzle: Puzzle) => void;
   onOpenChat: (puzzle: Puzzle) => void;
@@ -207,6 +210,7 @@ interface TableRowProps {
   miniSolved: number;
   miniTotal: number;
   miniFeeders: number;
+  presenceCount: number;
   minisExpanded: boolean;
   onToggleMinis: (puzzleId: number) => void;
   onUpdateField: (puzzleId: number, patch: Record<string, string>) => void;
@@ -228,6 +232,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
   miniSolved,
   miniTotal,
   miniFeeders,
+  presenceCount,
   minisExpanded,
   onToggleMinis,
   onUpdateField,
@@ -270,6 +275,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
             <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
             <MiniCountBadge solved={miniSolved} total={miniTotal} feeders={miniFeeders} />
             <VoiceBadge count={voiceCount} />
+            <PresenceBadge count={presenceCount} />
           </Group>
         </Table.Td>
         {debugEdges && (
@@ -379,6 +385,7 @@ export const PuzzleTable = memo(function PuzzleTable({
   puzzles,
   live,
   voice,
+  presence,
   onSolve,
   onOpenNotes,
   onOpenChat,
@@ -468,6 +475,7 @@ export const PuzzleTable = memo(function PuzzleTable({
                     miniSolved={badges.get(p.id)?.solved ?? 0}
                     miniTotal={badges.get(p.id)?.total ?? 0}
                     miniFeeders={badges.get(p.id)?.feeders ?? 0}
+                    presenceCount={puzzlePresenceCount(p, presence)}
                 minisExpanded={expandedMinis.has(p.id)}
                 onToggleMinis={toggleMinis}
                 onUpdateField={onUpdateField}

@@ -49,7 +49,7 @@ async def test_first_mini_creates_group_target_tag_and_subpuzzle_tag():
     gdb.commit.assert_not_called()
     assert [c.args for c in pdb.tag_puzzle_with_edge.call_args_list] == [
         (3, 70, "target"), (9, 70, "subpuzzle")]
-    assert mini.parent_puzzle_id == 3
+    assert mini.mini_of == 3
 
 
 async def test_second_mini_reuses_the_group():

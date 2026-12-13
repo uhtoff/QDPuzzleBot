@@ -26,6 +26,7 @@ import { createPanelHost } from "./lib/panelHost.js";
 import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet, linkRequestFits } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
 import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, hiddenByHunt, huntOfSheet, huntSiteListed, isSiteGranted, judgeTab, matchPage, overrideNamesSheet, matchedForLog, normalisePageUrl, pressContext, resolvePage, siteOrigin, targetForLookup } from "./lib/pageKeys.js";
+import { presenceChannels, createPresenceSender } from "./lib/presence.js";
 import { createPageOverrides } from "./lib/pageOverrides.js";
 
 const PANEL_PATH = "src/panel.html";
@@ -171,10 +172,38 @@ async function scanOpenTabs() {
   }
 }
 
-const persist = () =>
-  chrome.storage.session
+const persist = () => {
+  schedulePresence(); // every registry change is persisted, so this is also every change of which puzzle a tab is on
+  return chrome.storage.session
     .set({ registryEntries: registry.entries(), pageTabEntries: pageTabs.entries(), pageOverrideEntries: overrides.entries(), dismissedSites: [...dismissedSites] })
     .catch(() => {});
+};
+
+// Front-tab presence: tell the server which puzzles are the front tab of some window. Function
+// declarations (hoisted) and a lazily made sender, because persist() can run during startup rehydrate.
+let presenceSender = null;
+function presence() {
+  presenceSender ??= createPresenceSender({
+    send: (msg) => {
+      try {
+        if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); // 1 = open (see lib/connection.js)
+      } catch {
+        /* a socket that just died: the reconnect sends the full set again */
+      }
+    },
+  });
+  return presenceSender;
+}
+async function currentPresence() {
+  await ready;
+  const active = await chrome.tabs.query({ active: true });
+  return presenceChannels(active.map((t) => t.id), registry);
+}
+function schedulePresence() {
+  return currentPresence()
+    .then((c) => presence().update(c))
+    .catch(() => {});
+}
 
 // The toolbar badge: unread in chats that have a tab open.
 function updateBadge() {
@@ -1144,6 +1173,13 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
 chrome.tabs.onAttached.addListener(async (tabId, { newWindowId }) => {
   await ready;
   if (registry.setWindow(tabId, newWindowId)) persist();
+  schedulePresence();
+});
+chrome.tabs.onDetached?.addListener(() => {
+  schedulePresence();
+});
+chrome.windows.onRemoved?.addListener(() => {
+  schedulePresence();
 });
 chrome.tabs.onCreated.addListener(async (tab) => {
   arrivals.created(tab.id, Date.now());
@@ -1155,6 +1191,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
   for (const [p, w] of ports) if (w === windowId) peeks.delete(p);
   await ready;
   if (registry.setWindow(tabId, windowId)) persist();
+  schedulePresence();
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (tab) refreshTab(tab);
 });
@@ -1172,6 +1209,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   failures.delete(tabId);
   failedFor.delete(tabId);
   persist();
+  schedulePresence();
   reconcileUnread();
 });
 // A prerendered/discarded tab swapped for a new id keeps its page record.
@@ -1904,6 +1942,9 @@ async function doConnect() {
   ws.onopen = () => {
     setAttempt(0);
     setSocket(true);
+    currentPresence()
+      .then((c) => presence().connected(c))
+      .catch(() => {});
   };
   ws.onmessage = (e) => {
     let ev;

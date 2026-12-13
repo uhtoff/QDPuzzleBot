@@ -103,7 +103,7 @@ def test_board_lists_minis_under_their_parent_by_tag():
         assert s["c1"] not in by_id and s["c2"] not in by_id
         p = by_id[s["p"]]
         assert [m["id"] for m in p["mini_puzzles"]] == [s["c1"], s["c2"]]
-        assert [m["parent_puzzle_id"] for m in p["mini_puzzles"]] == [s["p"], s["p"]]
+        assert [m["mini_of"] for m in p["mini_puzzles"]] == [s["p"], s["p"]]
         assert by_id[s["l"]]["mini_puzzles"] == []
         assert p["is_minimeta"] is True and by_id[s["l"]]["is_minimeta"] is False
     finally:
@@ -137,7 +137,7 @@ def test_unread_and_voice_lists_leave_minis_out_by_tag():
             "SELECT id, channel_id FROM puzzles WHERE id IN (%s, %s, %s, %s)",
             (s["p"], s["l"], s["c1"], s["c2"])))}
         api_ids = [int(p["channel_id"]) for p in board
-                   if p.get("channel_id") and not p.get("parent_puzzle_id")]
+                   if p.get("channel_id") and not p.get("mini_of")]
         assert chan[s["p"]] in api_ids and chan[s["l"]] in api_ids
         assert chan[s["c1"]] not in api_ids and chan[s["c2"]] not in api_ids
         entries = unread.build_channels(
@@ -197,7 +197,8 @@ _EXPECTED = {'board': [{'activity': None,
             'name': 'WmL',
             'notes': [],
             'on_solved_sheet': False,
-            'parent_puzzle_id': None,
+            'mini_of': None,
+            'presence_count': 0,
             'priority': None,
             'puzzle_type': None,
             'rounds': [{'edges': ['target'],
@@ -251,7 +252,8 @@ _EXPECTED = {'board': [{'activity': None,
                               'name': 'WmC1',
                               'notes': [],
                               'on_solved_sheet': False,
-                              'parent_puzzle_id': 'P',
+                              'mini_of': 'P',
+                              'presence_count': 0,
                               'priority': None,
                               'puzzle_type': None,
                               'rounds': [],
@@ -286,7 +288,8 @@ _EXPECTED = {'board': [{'activity': None,
                               'name': 'WmC2',
                               'notes': [],
                               'on_solved_sheet': False,
-                              'parent_puzzle_id': 'P',
+                              'mini_of': 'P',
+                              'presence_count': 0,
                               'priority': None,
                               'puzzle_type': None,
                               'rounds': [],
@@ -306,7 +309,8 @@ _EXPECTED = {'board': [{'activity': None,
             'name': 'WmP',
             'notes': [],
             'on_solved_sheet': False,
-            'parent_puzzle_id': None,
+            'mini_of': None,
+            'presence_count': 0,
             'priority': None,
             'puzzle_type': None,
             'rounds': [{'edges': ['feeds'],

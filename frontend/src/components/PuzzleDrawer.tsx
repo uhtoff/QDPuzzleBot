@@ -333,8 +333,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
                   }
                 />
               </MetaRow>
-{!parent && (
-                            <MetaRow label="Type">
+              <MetaRow label="Type">
                 {/* Keyed: TypeCell keeps its own edit draft, which this
                     component cannot reach from the reset effect above. */}
                 <TypeCell
@@ -345,7 +344,6 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
                   }
                 />
               </MetaRow>
-              )}
               <MetaRow label="Link">
                 <Popover opened={linkOpened} onClose={closeLink} position="bottom-start" withArrow shadow="md">
                   <Popover.Target>

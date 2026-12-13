@@ -186,6 +186,8 @@ export interface Puzzle {
   voice_channel_id: string | null;
   voice_url: string | null;
   voice_count: number;
+  /** Puzzle Chat users currently on the puzzle's sheet. */
+  presence_count: number;
 }
 
 /** A child puzzle (a "mini"): the full puzzle shape, nested under its parent's
@@ -317,6 +319,7 @@ export interface ActivityEvent {
   message?: ChatMessage; // for type === "message" | "message_edit"
   message_id?: string; // for type === "message_delete"
   voice_count?: number; // for type === "voice"; channel_id is the TEXT channel
+  presence_count?: number; // for type === "presence"; channel_id is the TEXT channel
   hunt_uid?: string; // for type === "voice" on a hunt's general channel
   media_id?: number; // for type === "markup": the image whose marks changed
   seq?: number; // for type === "markup": this change's number, one more per change to the image

@@ -34,6 +34,8 @@ import {
 import { DeleteRoundModal } from "./DeleteRoundModal";
 import { PuzzleLinks } from "./PuzzleLinks";
 import { VoiceBadge } from "./VoiceBadge";
+import { PresenceBadge } from "./PresenceBadge";
+import { puzzlePresenceCount, type LivePresence } from "../lib/presence";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
 import { MetaBadge, getKind, kindAccentVar } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
@@ -57,6 +59,7 @@ interface Props {
   badges: MiniBadges;
   live: Record<string, LiveActivity>;
   voice: LiveVoice;
+  presence: LivePresence;
   isOpen: boolean;
   isNarrow: boolean;
   onSolve: (puzzle: Puzzle) => void;
@@ -88,6 +91,7 @@ interface RowProps {
   miniSolved: number;
   miniTotal: number;
   miniFeeders: number;
+  presenceCount: number;
   minisExpanded: boolean;
   onToggleMinis: (puzzleId: number) => void;
   onStatusChange: (puzzleId: number, status: string) => void;
@@ -131,6 +135,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
   miniSolved,
   miniTotal,
   miniFeeders,
+  presenceCount,
   minisExpanded,
   onToggleMinis,
   onStatusChange,
@@ -165,6 +170,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
               <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
               <MiniCountBadge solved={miniSolved} total={miniTotal} feeders={miniFeeders} />
               <VoiceBadge count={voiceCount} />
+              <PresenceBadge count={presenceCount} />
             </Group>
             {(p.answers.length > 0 || !!p.solution) && (
               <Text ff="monospace" size="xs" c={p.solved ? "green" : "dimmed"} mt={2}>
@@ -194,6 +200,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
                 <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
                 <MiniCountBadge solved={miniSolved} total={miniTotal} feeders={miniFeeders} />
                 <VoiceBadge count={voiceCount} />
+                <PresenceBadge count={presenceCount} />
               </Group>
               <Text ff="monospace" size="xs" c={p.solved ? "green" : "dimmed"} mt={2}>
                 <AnswerText puzzle={p} groupId={groupId} bucket={bucket} fallback="—" />
@@ -221,6 +228,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
                 <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
                 <MiniCountBadge solved={miniSolved} total={miniTotal} feeders={miniFeeders} />
                 <VoiceBadge count={voiceCount} />
+                <PresenceBadge count={presenceCount} />
               </Group>
             </Table.Td>
             <Table.Td {...bandProps}>
@@ -285,6 +293,7 @@ export const BoardGroup = memo(function BoardGroup({
   badges,
   live,
   voice,
+  presence,
   isOpen,
   isNarrow,
   onSolve,
@@ -512,6 +521,7 @@ export const BoardGroup = memo(function BoardGroup({
                     miniSolved={badges.get(p.id)?.solved ?? 0}
                     miniTotal={badges.get(p.id)?.total ?? 0}
                     miniFeeders={badges.get(p.id)?.feeders ?? 0}
+                    presenceCount={puzzlePresenceCount(p, presence)}
                     minisExpanded={expandedMinis.has(p.id)}
                     onToggleMinis={toggleMinis}
                     onStatusChange={onStatusChange}

@@ -40,7 +40,6 @@ async def test_create_mini_returns_a_puzzle_that_knows_its_parent():
         mini = await svc.create_mini(guild, make_hunt(id=10), parent, "Child")
     assert mini.mini_of == 5
     assert mini.mini_group_id == 77
-    assert mini.parent_puzzle_id == 5
 
 
 async def test_a_tag_only_mini_is_treated_as_a_mini_by_solve():

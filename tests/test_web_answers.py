@@ -219,7 +219,7 @@ async def test_hunt_puzzles_payload_carries_answers():
         main=[_row(id=1, expected_answers=2, expected_answers_confirmed=1),
               _row(id=2, name="Beta")],
         minis=[{"id": 7, "name": "Mini", "solved": 0, "solution": None, "channel_id": 5,
-                "parent_puzzle_id": 2, "expected_answers": 1, "expected_answers_confirmed": 1}],
+                "mini_of": 2, "expected_answers": 1, "expected_answers_confirmed": 1}],
         # as the query's ORDER BY hands them over: position 1 (id 12) before 2 (id 11)
         answers=[{"id": 12, "puzzle_id": 1, "answer": "FIRST", "position": 1},
                  {"id": 11, "puzzle_id": 1, "answer": "SECOND", "position": 2}],

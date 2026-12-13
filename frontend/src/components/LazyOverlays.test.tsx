@@ -41,6 +41,7 @@ const SAMPLE_PUZZLE: Puzzle = {
   voice_channel_id: null,
   voice_url: null,
   voice_count: 0,
+  presence_count: 0,
 };
 
 describe("lazy row/card overlays", () => {

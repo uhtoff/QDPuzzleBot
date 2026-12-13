@@ -133,9 +133,10 @@ def _wire(cog):
     cog._warn_stale_sheets = AsyncMock()
     cog.service.refresh_matching_tab_safe = AsyncMock()
     too_long = AnswerTooLong(MAX_ANSWER_LENGTH + 1)
-    for name in ("solve", "add_partial", "change_solution", "add_solution",
-                 "solve_mini_by_number"):
+    for name in ("solve", "add_partial", "change_solution", "add_solution"):
         setattr(cog.service, name, AsyncMock(side_effect=too_long))
+    # !solve_mini finds the mini by number, then writes it through service.solve.
+    cog.service.mini_by_number = MagicMock(return_value=_fresh())
     return cog
 
 
@@ -159,7 +160,10 @@ BANG = [
 async def test_bang_replies_with_the_limit(name, make, run):
     cog = _wire(make_cog(puzzle=make()))
     ctx = make_ctx()
-    await run(cog, ctx)
+    # !solve_mini re-reads the mini under its own lock, from the cog's PuzzleJsonDb.
+    with patch("bot.cogs.puzzles.PuzzleJsonDb",
+               MagicMock(**{"get_by_attr.return_value": _fresh()})):
+        await run(cog, ctx)
     sent = _sent(ctx)
     assert any(f"{MAX_ANSWER_LENGTH} characters" in s and s.startswith(":x:") for s in sent), sent
     cog._present_answer_write.assert_not_awaited()   # the solve presentation too (S3)

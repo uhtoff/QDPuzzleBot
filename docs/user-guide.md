@@ -203,6 +203,7 @@ Each row shows the puzzle's status, answer and recent activity, and a set of ico
 | Green **✓** (*Mark solved*) | Opens the [solve window](#the-solve-window). On a solved puzzle it is a red icon (*Mark unsolved*) that opens the same window. |
 | **Notes** | Opens the [puzzle drawer](#the-puzzle-drawer). A small number counts its notes. |
 | Headphones | Someone is in the puzzle's voice channel (hover for how many). The row is tinted too. |
+| Person | How many teammates have this puzzle's sheet or puzzle page in front right now (hover for details). Counts only people using Puzzle Chat. |
 
 On a wide screen you can change a puzzle's status straight from its row.
 
@@ -923,8 +924,8 @@ ANSWER` places one answer. The full set is under
 
 A puzzle can hold **minis**: small puzzles that each want their own sheet and answer but not
 their own channel. A puzzle becomes a puzzle with minis the moment it gets its first mini;
-there is nothing to switch on first. (The team used to call this a *minimeta*, and the
-board badge and the drawer's Type row still say `MINIMETA` / Minimeta for now.) On the
+there is nothing to switch on first. (The team calls this a *minimeta*, and the board badge
+says `MINIMETA`.) On the
 board, such a puzzle shows the badge and a solved-count (e.g. `2/5`).
 
 ![A puzzle with minis](img/userguide/10-minimeta-board.png)
@@ -978,10 +979,10 @@ minis and feeders together.
 !change_solution NEW    (in the mini's thread: fix its answer)
 !rename_puzzle New Name (organisers; in the mini's thread)
 !delete_mini 2          (organisers; or with no number in the mini's thread)
-!delete_minis           (organisers; deletes every mini of the puzzle; also !remove_minimeta)
+!delete_minis           (organisers; deletes every mini of the puzzle)
 ```
 
-`!make_minimeta` is no longer needed: it only says so. In a mini's thread, `!p name` asks
+In a mini's thread, `!p name` asks
 whether you meant a new mini of the puzzle or a puzzle in its group, with **New mini**,
 **Puzzle in the group** and **Cancel**.
 

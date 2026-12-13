@@ -16,7 +16,7 @@ from mysql.connector import pooling
 from mysql.connector.errors import PoolError
 
 from bot.core import placements as pl
-from bot.core import voice_presence
+from bot.core import sheet_presence, voice_presence
 from bot.core.voice import voice_url
 from bot.core.activity_sparkline import squash
 from bot.core.matching import classify_meta
@@ -444,7 +444,7 @@ async def find_puzzle_by_sheet(spreadsheet_id, gid):
 
 # The puzzle columns the extension's chat lookups need (by sheet, by id).
 _CHAT_LOOKUP_COLS = ("p.id, p.name, p.url, p.channel_id, p.solved, "
-                     f"{mini_parent_sql('p')} AS parent_puzzle_id, p.hunt_id, "
+                     f"{mini_parent_sql('p')} AS mini_of, p.hunt_id, "
                      "p.google_sheet_id, p.google_page_id, p.on_solved_sheet")
 
 
@@ -453,10 +453,10 @@ async def _with_parent_and_hunt(match):
     parent minimeta (its chat lives there); None if anything is missing."""
     if match is None:
         return None
-    if match["parent_puzzle_id"] is not None:
+    if match["mini_of"] is not None:
         match = await fetch_one(
             f"SELECT {_CHAT_LOOKUP_COLS} FROM puzzles p WHERE p.id = %s",
-            (match["parent_puzzle_id"],))
+            (match["mini_of"],))
         if match is None:
             return None
     hunt = await fetch_one(
@@ -493,7 +493,7 @@ def _eligible_group_ids(puz, group_info=None):
 def _is_unassigned_payload(puz, group_info):
     """`bot.core.placements.is_unassigned` on the dashboard's puzzle dicts."""
     return pl.is_unassigned(
-        excluded=bool(puz["is_meta"] or puz.get("parent_puzzle_id")),
+        excluded=bool(puz["is_meta"] or puz.get("mini_of")),
         answers=[(a.get("placements", []), a.get("feeds_nothing", False))
                  for a in puz.get("answers") or []],
         expected_answers=puz.get("expected_answers", 1),
@@ -547,8 +547,9 @@ def _puzzle_payload(row, guild_snowflake, hunt_view):
             }
             if row.get("last_human_message_at") else None
         ),
-        "parent_puzzle_id": row.get("parent_puzzle_id"),
+        "mini_of": row.get("mini_of"),
         **voice_fields(guild_snowflake, row.get("voice_channel_id")),
+        "presence_count": sheet_presence.count(int(channel_id)) if channel_id else 0,
         "mini_puzzles": [],
         "rounds": [],
         "sheets": [],
@@ -618,7 +619,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "SELECT p.id, p.name, p.url, p.channel_id, p.google_page_id, p.google_sheet_id, "
         "p.status, p.solved, p.on_solved_sheet, p.solution, p.priority, p.puzzle_type, "
         "p.notes, p.expected_answers, p.expected_answers_confirmed, "
-        f"p.start_time, p.solve_time, p.solved_by, {mini_parent_sql('p')} AS parent_puzzle_id, "
+        f"p.start_time, p.solve_time, p.solved_by, {mini_parent_sql('p')} AS mini_of, "
         "act.last_human_message_at, act.last_author_name "
         "FROM puzzles p "
         "LEFT JOIN channel_activity act ON act.channel_id = p.channel_id "
@@ -639,7 +640,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         mini_image_ids.setdefault(int(r["puzzle_id"]), []).append(int(r["media_id"]))
     minis_by_id = {}
     for m in mini_rows:
-        parent = puzzles.get(m["parent_puzzle_id"])
+        parent = puzzles.get(m["mini_of"])
         if parent is not None:
             mini = _puzzle_payload(m, guild_snowflake, hunt_view)
             # What a child never is: derive_meta_kind / derive_is_minimeta and
@@ -819,9 +820,8 @@ def derive_meta_kind(puzzles):
 def derive_is_minimeta(puzzles):
     """Annotate each puzzle dict in-place with ``is_minimeta`` -- derived, not stored:
     True iff the puzzle owns mini-puzzle children (the structural signal, as
-    PuzzleData.is_minimeta is hydrated). The legacy ``puzzle_type == 'Minimeta'``
-    marker is still written by create_mini but is not read: a puzzle whose minis
-    are all deleted keeps it and has none.
+    PuzzleData.is_minimeta is hydrated). ``puzzle_type`` plays no part: it is
+    the solvers' own free-form label.
     """
     for p in puzzles:
         p["is_minimeta"] = bool(p.get("mini_puzzles"))
@@ -976,13 +976,13 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         # unassigned by the same rule as any puzzle (the Matching panel and sheet
         # list it), but it keeps the single card under its own group (user,
         # 2026-12-11). Minis are already absent: get_hunt_puzzles drops every
-        # puzzle with a subpuzzle tag (a mini); the parent_puzzle_id tests here are a backstop.
+        # puzzle with a subpuzzle tag (a mini); the mini_of tests here are a backstop.
         # Feeds Nothing bucket: a non-meta puzzle with an excluded answer, or one
         # flagged feeds-nothing as a whole. Answer-level, like Unassigned: placing
         # one answer clears the puzzle flag, but its other excluded answers still
         # belong here. A puzzle with both an excluded and an unassigned answer
         # appears in both buckets.
-        if not puz["is_meta"] and not puz.get("parent_puzzle_id") and (
+        if not puz["is_meta"] and not puz.get("mini_of") and (
                 puz.get("feeds_nothing")
                 or any(a.get("feeds_nothing") for a in puz.get("answers") or [])):
             grp = ensure(-1, "Feeds Nothing", None, bucket="feeds_nothing")

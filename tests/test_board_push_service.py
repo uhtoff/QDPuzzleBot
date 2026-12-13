@@ -327,24 +327,6 @@ async def test_erase_note_bad_index_does_not_emit():
     notifier.board_changed.assert_not_awaited()
 
 
-# ---- _mark_has_minis ----
-
-@pytest.mark.asyncio
-async def test_mark_has_minis_pushes_nothing_itself():
-    """Its caller, create_mini, carries the push; a marker write alone changes
-    nothing the board shows."""
-    notifier = _notifier()
-    svc = _svc(notifier)
-    puzzle = make_puzzle(id=1, hunt_id=10)
-
-    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
-        await svc._mark_has_minis(puzzle)
-
-    assert puzzle.puzzle_type == "Minimeta"
-    pdb.commit.assert_called_once_with(puzzle)
-    notifier.board_changed.assert_not_awaited()
-
-
 # ---- delete_hunt ----
 
 @pytest.mark.asyncio

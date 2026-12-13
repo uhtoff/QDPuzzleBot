@@ -60,6 +60,7 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lo
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.errors import ChannelNameClash, SheetRefreshError
+from bot.core.refusals import ALREADY_SOLVED
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES, \
     full_delete_puzzles
 from bot.cogs.ui import ChoiceView, ConfirmView
@@ -2128,14 +2129,6 @@ class Puzzles(commands.Cog):
         return embed
 
     @commands.command()
-    async def make_minimeta(self, ctx):
-        """*No longer needed: `!add_mini` works in any puzzle's channel.*
-
-        Usage: `!make_minimeta`
-        Kept so the old command still answers; it changes nothing."""
-        await ctx.send("You don't need this any more: `!add_mini name` works in any puzzle's channel.")
-
-    @commands.command(aliases=["remove_minimeta"])
     @is_organiser()
     @with_puzzle_mutex(wait=False)
     async def delete_minis(self, ctx):
@@ -2145,7 +2138,7 @@ class Puzzles(commands.Cog):
         Example: `!delete_minis`
         Run in the puzzle's channel. Deletes each mini (thread + sheet tab) and, if
         the puzzle has no group of its own, puts its tab back to an ordinary puzzle's.
-        Organisers/admins only; asks to confirm. Not recoverable. Also `!remove_minimeta`."""
+        Organisers/admins only; asks to confirm. Not recoverable."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
@@ -2280,6 +2273,39 @@ class Puzzles(commands.Cog):
                 lines.append(f"{i}. ⬜ **{mini.name}**{suffix} — unsolved")
         return "\n".join(lines)
 
+    async def _write_numbered_mini(self, ctx, parent, number, write):
+        """Run ``await write(mini)`` for *parent*'s mini *number* under the MINI's
+        lock, as every other writer of a mini does (the dashboard's solve and
+        unsolve, `!solve` in its thread). The number is resolved here, under the
+        parent's lock the command holds; the write runs once that is released
+        (after_puzzle_unlock), on the mini re-read under its own lock. The two
+        locks are never held together. Afterwards the command's environment is
+        pointed back at the parent, whose pin carries the mini list.
+
+        Returns False (after replying) when the number is bad; otherwise True,
+        with the write still to run if a lock is held."""
+        try:
+            mini = self.service.mini_by_number(parent.id, number)
+        except ValueError as exc:
+            await ctx.send(f":x: {exc}")
+            return False
+        mini_id, parent_id = mini.id, parent.id
+
+        async def locked_write():
+            try:
+                async with self._relock_puzzle(ctx, mini_id) as fresh:
+                    if fresh is None:
+                        await ctx.send(f":x: Mini #{number} no longer exists \u2014 nothing recorded.")
+                        return
+                    after = await write(fresh)
+            finally:
+                self._refresh_environment(ctx, parent_id)
+            if after is not None:
+                await after()
+
+        await after_puzzle_unlock(locked_write)
+        return True
+
     @commands.command()
     @with_puzzle_mutex(wait=True)
     async def solve_mini(self, ctx, number: int, *args):
@@ -2294,61 +2320,80 @@ class Puzzles(commands.Cog):
         solution = " ".join(args).strip()
         if not solution:
             return await ctx.send(":x: Provide a solution: `!solve_mini 2 ANSWER`")
-        # A stale meta sheet is a warning, not a failure: the solve is already
-        # committed and the board push has already fired, so reporting it as an
-        # error tells the operator the opposite of what happened. Mirrors
-        # !solve / !unsolve. ValueError stays an early return -- that one really
-        # is a user error.
-        sheet_warning = None
-        try:
-            await self.service.solve_mini_by_number(
-                ctx.guild, self.get_hunt(ctx), puzzle.id, number, solution,
-                solved_by=ctx.author.display_name,
-            )
-        except ValueError as exc:
-            return await ctx.send(f":x: {exc}")
-        except AnswerCountShort as short:
-            # The mini expects more answers than this would leave: the same
-            # Solve / Just add / Cancel prompt `!solve` gives, for that mini.
-            mini = self.service.get_minis(puzzle.id)[number - 1]
-            await self._solve_cut_short(ctx, mini, self.get_hunt(ctx), self._normalize_solution(
-                solution.split()), short, parent=puzzle)
-            return
-        except SheetRefreshError as exc:
-            sheet_warning = exc
-        await self.info(ctx, update=True)  # refresh the minimeta's pinned mini list
-        await ctx.send(f":white_check_mark: Solved mini #{number}: **{solution}**")
-        if sheet_warning:
-            await self._warn_stale_sheets(ctx, sheet_warning)
+        hunt = self.get_hunt(ctx)
+
+        async def write(mini):
+            # Under the mini's lock. Returns what to do once it is released.
+            if mini.solved:
+                await ctx.send(f":x: {ALREADY_SOLVED}")
+                return None
+            # A stale meta sheet is a warning, not a failure: the solve is already
+            # committed and the board push has already fired, so reporting it as an
+            # error tells the operator the opposite of what happened. Mirrors
+            # !solve / !unsolve. ValueError stays an early return -- that one really
+            # is a user error.
+            sheet_warning = None
+            try:
+                await self.service.solve(ctx.guild, hunt, mini, solution,
+                                         solved_by=ctx.author.display_name)
+            except ValueError as exc:
+                await ctx.send(f":x: {exc}")
+                return None
+            except AnswerCountShort as short:
+                # The mini expects more answers than this would leave: the same
+                # Solve / Just add / Cancel prompt `!solve` gives, for that mini.
+                # It takes the mini's lock itself, so it runs after this one goes.
+                async def prompt(short=short):
+                    await self._solve_cut_short(ctx, mini, hunt, self._normalize_solution(
+                        solution.split()), short, parent=puzzle)
+                return prompt
+            except SheetRefreshError as exc:
+                sheet_warning = exc
+
+            async def report():
+                await self.info(ctx, update=True)  # the parent's pinned mini list
+                await ctx.send(f":white_check_mark: Solved mini #{number}: **{solution}**")
+                if sheet_warning:
+                    await self._warn_stale_sheets(ctx, sheet_warning)
+            return report
+
+        await self._write_numbered_mini(ctx, puzzle, number, write)
 
     @commands.command()
     @with_puzzle_mutex(wait=True)
     async def unsolve_mini(self, ctx, number: int):
-        """*Clear the recorded answer for a numbered mini-puzzle in this minimeta.*
+        """*Clear the recorded answer for a numbered mini of this puzzle.*
 
         Usage: `!unsolve_mini number`
         Example: `!unsolve_mini 2`
-        Run in the minimeta channel; get the number from `!list_minis`."""
+        Run in the puzzle's channel; get the number from `!list_minis`."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
-        # As !solve_mini: the unsolve is committed before the meta refresh runs,
-        # so a stale sheet is a warning. service.unsolve only began reporting
-        # these with M27 -- before that they were swallowed and this handler had
-        # nothing to catch.
-        sheet_warning = None
-        try:
-            await self.service.unsolve_mini_by_number(
-                ctx.guild, self.get_hunt(ctx), puzzle.id, number
-            )
-        except ValueError as exc:
-            return await ctx.send(f":x: {exc}")
-        except SheetRefreshError as exc:
-            sheet_warning = exc
-        await self.info(ctx, update=True)  # refresh the minimeta's pinned mini list
-        await ctx.send(f":white_check_mark: Mini #{number} unmarked as solved.")
-        if sheet_warning:
-            await self._warn_stale_sheets(ctx, sheet_warning)
+        hunt = self.get_hunt(ctx)
+
+        async def write(mini):
+            # As !solve_mini: the unsolve is committed before the meta refresh runs,
+            # so a stale sheet is a warning. service.unsolve only began reporting
+            # these with M27 -- before that they were swallowed and this handler had
+            # nothing to catch.
+            sheet_warning = None
+            try:
+                await self.service.unsolve(ctx.guild, hunt, mini)
+            except ValueError as exc:
+                await ctx.send(f":x: {exc}")
+                return None
+            except SheetRefreshError as exc:
+                sheet_warning = exc
+
+            async def report():
+                await self.info(ctx, update=True)  # the parent's pinned mini list
+                await ctx.send(f":white_check_mark: Mini #{number} unmarked as solved.")
+                if sheet_warning:
+                    await self._warn_stale_sheets(ctx, sheet_warning)
+            return report
+
+        await self._write_numbered_mini(ctx, puzzle, number, write)
 
     def _resolve_mini_to_delete(self, ctx, number):
         """Resolve which mini `!delete_mini` targets, from either context.
@@ -2388,10 +2433,10 @@ class Puzzles(commands.Cog):
         if error:
             return await ctx.send(error)
         assert mini is not None  # _resolve_mini_to_delete returns exactly one of the pair
-
-        if not await self._confirm_destructive(
-                ctx, f"Delete mini-puzzle **{mini.name}**, its thread and its sheet tab?"):
-            return
+        mini_id, name = mini.id, mini.name
+        here = self.get_puzzle(ctx)         # the puzzle this channel belongs to
+        assert here is not None             # _resolve_mini_to_delete refused otherwise
+        home_id = here.id
 
         # Running in the mini's own thread deletes the channel we're talking in, so
         # the report goes to its parent — a later ctx.send would hit a dead thread.
@@ -2401,6 +2446,25 @@ class Puzzles(commands.Cog):
         else:
             report = ctx.send
 
+        async def confirm_then_delete():
+            # Confirm outside the lock (L1), as !delete_minis does, then take the
+            # MINI's lock for the delete: the one the dashboard's delete holds.
+            if not await self._confirm_destructive(
+                    ctx, f"Delete mini-puzzle **{name}**, its thread and its sheet tab?"):
+                return
+            try:
+                async with self._relock_puzzle(ctx, mini_id) as fresh:
+                    if fresh is None or not fresh.mini_of:
+                        await ctx.send(":x: This mini no longer exists \u2014 nothing was deleted.")
+                        return
+                    await self._delete_mini_now(ctx, fresh, report)
+            finally:
+                self._refresh_environment(ctx, home_id)
+
+        await after_puzzle_unlock(confirm_then_delete)
+
+    async def _delete_mini_now(self, ctx, mini, report):
+        """!delete_mini's delete, pin refresh and replies, under the mini's lock."""
         hunt = self.get_hunt(ctx)
         parent_id = mini.mini_of
         sheet_warning = None

@@ -8,7 +8,7 @@ from tests.conftest import make_web_app, start_patches, stop_patches
 
 HUNT = {"id": 4, "uid": "huntuid1", "guild_id": 7, "archived": 0, "sheet_mode": "files",
         "google_sheet_id": "LIVE", "solved_sheet_id": "SOLVED"}
-PUZZLE = {"id": 9, "name": "Cube", "url": "https://hunt.example/puzzles/cube", "channel_id": 555, "solved": 0, "parent_puzzle_id": None,
+PUZZLE = {"id": 9, "name": "Cube", "url": "https://hunt.example/puzzles/cube", "channel_id": 555, "solved": 0, "mini_of": None,
           "hunt_id": 4, "google_sheet_id": "", "google_page_id": "123", "on_solved_sheet": 0}
 
 
