@@ -1367,7 +1367,15 @@ derived from the tags), while the channel keeps the meta glyph, because the auto
 Pre-flight on `puzzbot_new_test` (user): the key is `fk_puzzle_parent`; 13 `Mini` and 7 `Minimeta`
 rows; one holder that is neither a mini nor a parent now, "Gen Nu Brain ROT" (2030), emptied
 with the rest. After the push both check queries returned nothing, and the on-site checks
-pass (user: "3b tests all pass"). Not on live: live needs 3a shipped first, then 3b.
+pass (user: "3b tests all pass").
+
+*Stage 3: LIVE 2026-12-13, in two pushes.* 3a as main `1108847e` (parents `98e19472` + staging
+`3d1a70d1`, tree == staging; no migration; carried sheet presence `997d237b` too). Then 3b as
+main `7e83dc51` (parents `1108847e` + staging `12126e88`, tree == staging; migration 080).
+Live pre-flight on `puzzbot_new` before the second push: the key is `fk_puzzle_parent`; 72
+`Mini` and 9 `Minimeta` rows; no holder that is neither a mini nor a parent of minis. After
+it: the column is gone and no row holds either word. The subpuzzle tag work (stages 1 to 3)
+is finished; next migration number 081.
 
 *Stage 3b: built 2026-12-13 on branch `subpuzzle-stage-3`.* Migration
 `080_drop_parent_puzzle_id.sql` (next free number is 081): empties `puzzle_type` on rows
