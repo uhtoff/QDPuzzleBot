@@ -1229,6 +1229,16 @@ parent"; it is minis that carry the tag, and `get_hunt_puzzles` drops them).
 - Task 6: the `_MINI_REFUSALS` dict is in both `bot/cogs/puzzles.py` and `bot/web/actions.py`; a
   hidden group made for a solved parent with no solve time is `solved` with no time.
 
+*Stage 2a: LIVE 2026-12-13* (main `0b093f11`, tree == staging `dd9d9060`). Pre-flight on live
+before the push: (a), (b1), (b2), (d) empty; 9 puzzle-keyed roll-up records; 72 minis, 9
+parents, 9 hidden groups. The first post-check, run within the minute, still showed the nine
+records: the deploy had not finished (not a fault; the check now says so). A minute later all
+three checks were empty, same counts, 191 roll-up records before and after (the nine were
+moved, not added). Hunt 187 (check 7): after `!rebuild` the table on puzzle 5532's tab was as
+expected (user: "looks good"). The same push took the sortable puzzle lists and the Evidence
+panel clear-target fix to live. Still to try on a real site: clearing a mini's clue's target
+(the unassign half of check 13). Next: the stage 2b plan; next migration number 080.
+
 *Stage 2a: checked on test 2026-12-13.* Pushed as `f9865505`; CI passed (the first MySQL 8.0
 run of 079). Pre-flight on test before the push: (a), (b1), (b2), (d) empty; 7 puzzle-keyed
 roll-up records; 13 minis, 6 parents, 5 hidden groups. After the push all three checks empty,

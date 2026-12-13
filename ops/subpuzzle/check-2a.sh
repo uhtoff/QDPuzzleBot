@@ -96,6 +96,9 @@ post)
   if [ $bad -eq 0 ]; then echo "RESULT: all three checks are empty."
   else
     echo "RESULT: ROWS FOUND."
+    echo " - EVERY parent listed as 'rollup without group', straight after a push: the migration has"
+    echo "   probably not run yet (the deploy takes a minute). Wait, run this check again, and only"
+    echo "   go on if rows remain."
     echo " - A row reading 'subpuzzle tag without target': STOP and report it. Do NOT re-run the migration."
     echo " - Any other 079 CHECK row: from the site's checkout run"
     echo "     MYSQL_PWD=\"\$(cat /etc/psa/.psa.shadow)\" mysql -u admin $db < migrations/079_subpuzzle_rollups.sql"
