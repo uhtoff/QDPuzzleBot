@@ -1345,7 +1345,9 @@ GROUP BY g.id, g.name, g.expected_feeding_answers
 HAVING g.expected_feeding_answers < SUM(GREATEST(m.expected_answers, 1));
 ```
 
-This query was parsed and run against the local database (`puzzlebot_test`, no rows), and
+`check-2a.sh pre` and `post` run this query themselves from 2026-12-13 (as "(e)" and "stage 2b"),
+once the server's copy of the script is the new one, i.e. after the push; before it, paste the
+query. This query was parsed and run against the local database (`puzzlebot_test`, no rows), and
 `check-2a.sh post` was run there too (all three checks empty). Neither has been run on test or
 live. After the push: `check-2a.sh post <database>` on each, and the query again.
 
