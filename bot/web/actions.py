@@ -1145,40 +1145,13 @@ async def post_hunt_voice_cleanup(uid):
     return jsonify({"ok": True, "removed": removed})
 
 
-# --- Make minimeta (organiser+) ------------------------------------------
+# --- Delete minis (organiser+) --------------------------------------------
 
-@actions_bp.route("/puzzles/<int:puzzle_id>/make-minimeta", methods=["POST"])
+@actions_bp.route("/puzzles/<int:puzzle_id>/minis", methods=["DELETE"])
 @login_required
-async def make_minimeta_puzzle(puzzle_id):
-    """Mark a puzzle as a minimeta cluster parent (mirrors !make_minimeta)."""
-    ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
-    if err:
-        return err
-    assert ctx is not None and hunt_obj is not None and cog is not None
-
-    # Ungated: building a minimeta cluster is a Create-area operation, open on
-    # the bang edge (!make_minimeta). Removing one stays organiser.
-    from bot.store import PuzzleJsonDb
-
-    async with puzzle_lock(puzzle_id):
-        puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
-        if puzzle is None:
-            return jsonify({"error": "puzzle_not_found"}), 404
-
-        await cog.service._mark_has_minis(puzzle)
-        await _audit("make_minimeta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
-        await cog.web_refresh_info(guild, hunt_obj, puzzle)
-
-    return jsonify({"ok": True})
-
-
-# --- Remove minimeta (organiser+) -----------------------------------------
-
-@actions_bp.route("/puzzles/<int:puzzle_id>/remove-minimeta", methods=["POST"])
-@login_required
-async def remove_minimeta_puzzle(puzzle_id):
-    """Revert a minimeta to an ordinary puzzle — delete its minis + rollup table
-    (mirrors !remove_minimeta). Organiser-gated, puzzle-locked, audited, board pushed."""
+async def delete_minis_of_puzzle(puzzle_id):
+    """Delete every mini of a puzzle (mirrors !delete_minis). Organiser-gated,
+    puzzle-locked, audited, board pushed."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_for_puzzle(puzzle_id), tier="organiser")
     if err:
@@ -1193,22 +1166,25 @@ async def remove_minimeta_puzzle(puzzle_id):
             return jsonify({"error": "puzzle_not_found"}), 404
 
         try:
-            await cog.service.delete_minis(guild, hunt_obj, puzzle)
-        # SheetRefreshError subclasses RuntimeError, so it must be caught first —
-        # otherwise a stale-sheet warning would be misreported as not_minimeta.
+            deleted = await cog.service.delete_minis(guild, hunt_obj, puzzle)
+        # SheetRefreshError subclasses RuntimeError, so it must be caught first --
+        # otherwise a stale-sheet warning would be misreported as no_minis. It
+        # carries no count: the minis are gone, so the count is not claimed.
         except SheetRefreshError as exc:
-            await _audit("remove_minimeta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
+            await _audit("delete_minis", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             await cog.web_refresh_info(guild, hunt_obj, puzzle)
             return jsonify({"ok": True, "sheet_warning": str(exc)})
-        except RuntimeError:
-            return jsonify({"error": "not_minimeta"}), 400
+        except RuntimeError as exc:
+            if str(exc) == "no_minis":
+                return jsonify({"error": "no_minis"}), 400
+            raise
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
 
-        await _audit("remove_minimeta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
+        await _audit("delete_minis", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
 
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "deleted": deleted})
 
 
 # --- Convert puzzle to meta (organiser+) ----------------------------------

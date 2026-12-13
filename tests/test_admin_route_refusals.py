@@ -71,8 +71,7 @@ def web():
         actions=[], orphan_channels=[], orphan_tabs=[], stray_files=[], failures=[]))
     cog.service.delete_orphans = AsyncMock(return_value=(0, []))
     cog.service.refresh_target = AsyncMock()
-    cog.service._mark_has_minis = AsyncMock()
-    cog.service.delete_minis = AsyncMock()
+    cog.service.delete_minis = AsyncMock(return_value=3)
     cog.service.set_puzzle_url = AsyncMock()
     cog.service.share_url_with_teams = AsyncMock(return_value=[])
     cog.service.refresh_matching_tab_safe = AsyncMock()
@@ -180,7 +179,7 @@ GATED = [
     _spec("rebuild_rollup", "organiser", "POST", "/api/rollups/5/rebuild",
           {},
           lambda w: [w.cog.service.refresh_target]),
-    _spec("remove_minimeta", "organiser", "POST", "/api/puzzles/9/remove-minimeta",
+    _spec("delete_minis", "organiser", "DELETE", "/api/puzzles/9/minis",
           {},
           lambda w: [w.cog.service.delete_minis]),
     _spec("update_canvas", "organiser", "PATCH", "/api/canvases/3",
@@ -256,20 +255,17 @@ class TestAdminRoutesAreAdminNotOrganiser:
         web.cog.service.update_hunt_settings.assert_awaited_once()
 
 
-# --- The two deliberately UNGATED routes in the same family ----------------
+# --- The deliberately UNGATED route in the same family --------------------
 #
-# POST /puzzles/<id>/link and POST /puzzles/<id>/make-minimeta carry no role
-# gate by decision -- test_web_route_gating.py lists make-minimeta under
-# UNGATED_BY_DECISION and /link among the ungated residue. So there is no
-# under-privileged caller to refuse -- their only refusal is the archived hunt,
-# and that is what is pinned here: it is the one write-block these two have, and
-# nothing else asserted it.
+# POST /puzzles/<id>/link carries no role gate by decision -- test_web_route_gating.py
+# lists it among the ungated residue. So there is no under-privileged caller to
+# refuse -- its only refusal is the archived hunt, and that is what is pinned here:
+# it is the one write-block it has, and nothing else asserted it. (Its sibling
+# /make-minimeta went with "make minimeta" itself.)
 
 UNGATED = [
     pytest.param("POST", "/api/puzzles/9/link", {"url": "http://example.test/p"},
                  lambda w: w.cog.service.set_puzzle_url, id="link"),
-    pytest.param("POST", "/api/puzzles/9/make-minimeta", {},
-                 lambda w: w.cog.service._mark_has_minis, id="make_minimeta"),
 ]
 
 

@@ -75,7 +75,7 @@ EXPECTED = {
     ("POST", "/puzzles/<int:puzzle_id>/convert-to-feeder"): "organiser",
     ("GET", "/puzzles/<int:puzzle_id>/convert-to-feeder/preview"): "organiser",
     # --- organiser: removals -------------------------------------------------
-    ("POST", "/puzzles/<int:puzzle_id>/remove-minimeta"): "organiser",
+    ("DELETE", "/puzzles/<int:puzzle_id>/minis"): "organiser",
     ("DELETE", "/puzzles/<int:puzzle_id>/minis/<int:mini_id>"): "organiser",
     # Deleting a working sheet drops the Google tab, so it is gated like the
     # other deletes (2026-08-11); adding one stays open.
@@ -101,7 +101,6 @@ EXPECTED = {
 UNGATED_BY_DECISION = [
     ("POST", "/hunts/<uid>/puzzles"),               # solvers add puzzles as they find them
     ("POST", "/puzzles/<int:puzzle_id>/meta"),      # retag: Tag area, open on the bang edge
-    ("POST", "/puzzles/<int:puzzle_id>/make-minimeta"),  # Create area
     ("POST", "/puzzles/<int:puzzle_id>/minis"),     # Create area
     ("POST", "/puzzles/<int:puzzle_id>/sheets"),    # Create area; only removal is gated
     ("POST", "/puzzles/<int:puzzle_id>/solve"),
