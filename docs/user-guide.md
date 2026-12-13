@@ -931,7 +931,7 @@ board, such a puzzle shows the badge and a solved-count (e.g. `2/5`).
 Click the puzzle's row to show its minis: a numbered list with each mini's answer once it
 is solved. There you can:
 
-- **add a mini:** type a name in the box under the list and press Enter (or **Add Mini**);
+- **add a mini:** type a name in the box under the list and press Enter (or **Add mini**);
 - **solve a mini:** click its green tick and enter the answer in the
   [solve window](#the-solve-window). A mini can take several answers: the window has
   **Expected answers** for it, as for any puzzle;

@@ -35,7 +35,7 @@ export function AddMiniForm({ parentId, uid, autoFocus = false, onDone }: {
     <Group gap="xs">
       <TextInput
         size="xs"
-        placeholder="New mini-puzzle name…"
+        placeholder="New mini name…"
         value={newName}
         onChange={(e) => setNewName(e.currentTarget.value)}
         onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
@@ -43,7 +43,7 @@ export function AddMiniForm({ parentId, uid, autoFocus = false, onDone }: {
         style={{ flex: 1 }}
       />
       <Button size="xs" disabled={!newName.trim()} loading={createMini.isPending} onClick={submit}>
-        Add Mini
+        Add mini
       </Button>
     </Group>
   );

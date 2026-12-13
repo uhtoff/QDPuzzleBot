@@ -136,8 +136,8 @@ class TestListMinis:
 
         await Puzzles.list_minis.callback(cog, ctx)
 
-        ctx.send.assert_called_once()
-        assert "no mini" in ctx.send.call_args[0][0].lower()
+        ctx.send.assert_called_once_with(
+            ":x: This puzzle has no minis. Use `!add_mini name` to add one.")
 
     @pytest.mark.asyncio
     async def test_shows_minis_with_solve_state(self):
@@ -727,7 +727,7 @@ class TestPInAMiniThread:
         cog.service.create_mini.assert_awaited_once_with(ctx.guild, hunt, parent, "Extra")
         cog.service.create_puzzle.assert_not_awaited()
         assert ctx.send.call_args_list[-1].args[0] == (
-            ":white_check_mark: Created mini-puzzle **Extra**. Thread: <#9001>")
+            ":white_check_mark: Created mini **Extra**. Thread: <#9001>")
         # the PARENT's pin is the one refreshed, not the mini thread's own
         cog.web_refresh_info.assert_awaited_once()
         assert cog.web_refresh_info.await_args.args[2] is parent

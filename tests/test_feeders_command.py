@@ -32,7 +32,7 @@ def _mc(assigned=3, pending=2, expected=5, confirmed=True, need=1):
 async def test_report_confirmed():
     cog, p, g, ctx = _setup(_mc())
     await cog.feeders.callback(cog, ctx)
-    assert _last(ctx) == ("Fire: 3 answers placed, 2 unsolved puzzles matched, "
+    assert _last(ctx) == ("Fire: 3 answers placed, 2 more on the way, "
                           "expecting 5 — 1 still needed.")
     cog.service.set_expected_feeding_answers.assert_not_awaited()
 
@@ -40,7 +40,7 @@ async def test_report_confirmed():
 async def test_report_guess():
     cog, p, g, ctx = _setup(_mc(expected=6, confirmed=False, need=2))
     await cog.feeders.callback(cog, ctx)
-    assert _last(ctx) == ("Fire: 3 answers placed, 2 unsolved puzzles matched, "
+    assert _last(ctx) == ("Fire: 3 answers placed, 2 more on the way, "
                           "expecting 6? — 2 still needed.")
 
 
@@ -53,7 +53,7 @@ async def test_report_over():
 async def test_report_unknown():
     cog, p, g, ctx = _setup(_mc(expected=None, confirmed=False, need=None))
     await cog.feeders.callback(cog, ctx)
-    assert _last(ctx) == ("Fire: 3 answers placed, 2 unsolved puzzles matched, "
+    assert _last(ctx) == ("Fire: 3 answers placed, 2 more on the way, "
                           "expecting an unknown number — set a count with !feeders N.")
 
 
@@ -108,7 +108,7 @@ async def test_refusals_name_the_kind(count, listed, kind, line):
 async def test_report_singular():
     cog, p, g, ctx = _setup(_mc(assigned=1, pending=1, expected=3, need=1))
     await cog.feeders.callback(cog, ctx)
-    assert _last(ctx) == ("Fire: 1 answer placed, 1 unsolved puzzle matched, "
+    assert _last(ctx) == ("Fire: 1 answer placed, 1 more on the way, "
                           "expecting 3 — 1 still needed.")
 
 

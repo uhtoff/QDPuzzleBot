@@ -2176,7 +2176,7 @@ class Puzzles(commands.Cog):
     @commands.command()
     @with_puzzle_mutex(wait=True)
     async def add_mini(self, ctx, *args):
-        """*Add a mini-puzzle (its own thread + sheet) to this puzzle.*
+        """*Add a mini (its own thread + sheet) to this puzzle.*
 
         Usage: `!add_mini name`
         Example: `!add_mini hidden word search`
@@ -2203,7 +2203,7 @@ class Puzzles(commands.Cog):
         except RuntimeError as exc:
             if str(exc) == "parent_sheet_missing":
                 return await ctx.send(
-                    ":x: This minimeta has no spreadsheet of its own, so a mini's tab has "
+                    ":x: This puzzle has no spreadsheet of its own, so a mini's tab has "
                     "nowhere to go. Run `!reconcile apply` to recreate it, then try again.")
             if str(exc) in MINI_REFUSALS:
                 return await ctx.send(f":x: {MINI_REFUSALS[str(exc)]}")
@@ -2214,21 +2214,21 @@ class Puzzles(commands.Cog):
                 ":x: Couldn't create the mini-puzzle's Google sheet tab, so the mini was "
                 "not created. Please try again shortly.")
         await refresh_pin()  # refresh the minimeta's pinned mini list
-        await ctx.send(f":white_check_mark: Created mini-puzzle **{mini.name}**. Thread: <#{mini.channel_id}>")
+        await ctx.send(f":white_check_mark: Created mini **{mini.name}**. Thread: <#{mini.channel_id}>")
 
     @commands.command()
     async def list_minis(self, ctx):
-        """*List the mini-puzzles in this minimeta with their numbers and solve state.*
+        """*List this puzzle's minis with their numbers and solve state.*
 
         Usage: `!list_minis`
         Example: `!list_minis`
-        Run in the minimeta channel. Numbers feed `!solve_mini` / `!unsolve_mini`."""
+        Run in the puzzle's channel. Numbers feed `!solve_mini` / `!unsolve_mini`."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
         minis = self.service.get_minis(puzzle.id)
         if not minis:
-            return await ctx.send(":x: No mini-puzzles found. Use `!add_mini` to add one.")
+            return await ctx.send(":x: This puzzle has no minis. Use `!add_mini name` to add one.")
         embed = self._build_mini_list_embed(
             puzzle, minis, self.get_hunt(ctx),
             title=f"Mini-puzzles for {puzzle.name}",
@@ -2263,11 +2263,11 @@ class Puzzles(commands.Cog):
     @commands.command()
     @with_puzzle_mutex(wait=True)
     async def solve_mini(self, ctx, number: int, *args):
-        """*Record the answer for a numbered mini-puzzle in this minimeta.*
+        """*Record the answer for a numbered mini of this puzzle.*
 
         Usage: `!solve_mini number answer`
         Example: `!solve_mini 2 BLUE WHALE`
-        Run in the minimeta channel; get the number from `!list_minis`."""
+        Run in the puzzle's channel; get the number from `!list_minis`."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
@@ -3425,7 +3425,7 @@ class Puzzles(commands.Cog):
             "not_member": f"This puzzle isn't tagged to {group}.",
             "target_elsewhere": ("This puzzle is already another group's target, and a puzzle "
                                  "can only be the target of one group."),
-            "is_mini": "This puzzle is part of a minimeta, so it can't be a group's target.",
+            "is_mini": MINI_REFUSALS["is_mini"],
             "type_needed": (f"{group} has no target yet, so say which type: `meta`, "
                             "`capstone` or `runaround`."),
             "bad_type": "That isn't a target type — use `meta`, `capstone` or `runaround`.",
@@ -5520,7 +5520,7 @@ class Puzzles(commands.Cog):
 
         Usage: `!feeders` to report, `!feeders N` (or `N?` for a guess), `!feeders clear`; N from 1 to 50
         Example: `!feeders 6`
-        Shows the answers placed, the unsolved puzzles matched and how many are still needed.
+        Shows the answers placed, how many more are on the way and how many are still needed.
         Run in a metapuzzle's own channel."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
@@ -5542,9 +5542,8 @@ class Puzzles(commands.Cog):
             else:
                 need = f"{c.need} still needed"
             answers = "answer" if c.assigned == 1 else "answers"
-            puzzles = "puzzle" if c.pending == 1 else "puzzles"
-            await ctx.send(f"{group.name}: {c.assigned} {answers} placed, {c.pending} unsolved "
-                           f"{puzzles} matched, expecting {expected} \u2014 {need}.")
+            await ctx.send(f"{group.name}: {c.assigned} {answers} placed, {c.pending} more "
+                           f"on the way, expecting {expected} \u2014 {need}.")
             return
         if text.lower() == "clear":
             try:

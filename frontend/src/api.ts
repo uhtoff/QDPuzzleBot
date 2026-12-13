@@ -136,7 +136,7 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
     case "sheet_create_failed":
       return "Couldn't create the Google sheet, so nothing was created — try again shortly.";
     case "parent_sheet_missing":
-      return "This minimeta has no spreadsheet of its own — run Reconcile (apply) to recreate it, then try again.";
+      return "This puzzle has no spreadsheet of its own — run Reconcile (apply) to recreate it, then try again.";
     case "sheet_mode_locked":
       return "This hunt already has puzzles or groups, so its sheet mode can't be changed.";
     case "files_mode_no_solved_sheet":
@@ -164,7 +164,7 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
     case "target_elsewhere":
       return "That puzzle is already another group's target, and a puzzle can only be the target of one group.";
     case "is_mini":
-      return "That puzzle is part of a minimeta, so it can't be a group's target.";
+      return "That puzzle is a mini, so it can't be a group's target.";
     case "bad_type":
       return "That isn't a type a group's target can be.";
     case "type_needed":
