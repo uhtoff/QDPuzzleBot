@@ -15,6 +15,8 @@ import { ActivitySparkline } from "./ActivitySparkline";
 import { useRetagPuzzle, useUpdatePuzzle, type EdgeType } from "../api";
 import { PuzzleLinks } from "./PuzzleLinks";
 import { VoiceBadge } from "./VoiceBadge";
+import { PresenceBadge } from "./PresenceBadge";
+import { puzzlePresenceCount, type LivePresence } from "../lib/presence";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
 import { MetaBadge } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
@@ -31,6 +33,7 @@ interface Props {
   puzzles: Puzzle[];
   live: Record<string, LiveActivity>;
   voice: LiveVoice;
+  presence: LivePresence;
   onSolve: (puzzle: Puzzle) => void;
   onOpenNotes: (puzzle: Puzzle) => void;
   onOpenChat: (puzzle: Puzzle) => void;
@@ -194,6 +197,7 @@ interface TableRowProps {
   huntUid: string;
   liveAt: string | undefined;
   voiceCount: number;
+  presenceCount: number;
   minisExpanded: boolean;
   onToggleMinis: (puzzleId: number) => void;
   onUpdateField: (puzzleId: number, patch: Record<string, string>) => void;
@@ -212,6 +216,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
   huntUid,
   liveAt,
   voiceCount,
+  presenceCount,
   minisExpanded,
   onToggleMinis,
   onUpdateField,
@@ -254,6 +259,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
             <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
             <MiniCountBadge puzzle={p} />
             <VoiceBadge count={voiceCount} />
+            <PresenceBadge count={presenceCount} />
           </Group>
         </Table.Td>
         {debugEdges && (
@@ -362,6 +368,7 @@ export const PuzzleTable = memo(function PuzzleTable({
   puzzles,
   live,
   voice,
+  presence,
   onSolve,
   onOpenNotes,
   onOpenChat,
@@ -443,6 +450,7 @@ export const PuzzleTable = memo(function PuzzleTable({
                 huntUid={detail.hunt.uid}
                 liveAt={p.channel_id ? live[p.channel_id]?.at : undefined}
                 voiceCount={puzzleVoiceCount(p, voice)}
+                presenceCount={puzzlePresenceCount(p, presence)}
                 minisExpanded={expandedMinis.has(p.id)}
                 onToggleMinis={toggleMinis}
                 onUpdateField={onUpdateField}

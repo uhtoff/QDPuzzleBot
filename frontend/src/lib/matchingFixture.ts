@@ -16,7 +16,7 @@ export const mk = (id: number, name: string, o: Partial<Puzzle> = {}): Puzzle =>
   on_solved_sheet: false, solution: null, answers: [], expected_answers: 1, expected_answers_confirmed: true,
   priority: null, puzzle_type: null, notes: [], start_time: null, solve_time: null, last_activity: null,
   activity: null, rounds: [], sheets: [], mini_puzzles: [], voice_channel_id: null, voice_url: null,
-  voice_count: 0, ...o,
+  voice_count: 0, presence_count: 0, ...o,
 });
 
 export function fixturePuzzles(): Puzzle[] {
