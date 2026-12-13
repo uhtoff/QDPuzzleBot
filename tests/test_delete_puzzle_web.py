@@ -131,3 +131,58 @@ async def test_web_delete_on_an_archived_hunt_is_refused():
         cog.service.delete_puzzle.assert_not_awaited()
     finally:
         stop_patches(patches)
+
+
+@pytest.mark.asyncio
+async def test_web_delete_of_a_mini_refreshes_the_parents_pin():
+    """The mini list is on the PARENT's pinned info: deleting a mini through the
+    generic route must refresh that, as the nested delete_mini route does."""
+    parent = make_puzzle(id=3, name="Parent")
+    mini = make_puzzle(id=9, name="Kid", mini_of=3)
+    cog = MagicMock()
+    cog.service.delete_puzzle = AsyncMock()
+    cog.web_refresh_info = AsyncMock()
+    app = make_web_app("actions", cog=cog)
+    pdb = MagicMock()
+    pdb.get_by_attr.side_effect = lambda **kw: {9: mini, 3: parent}.get(kw["id"])
+    hdb = MagicMock()
+    hdb.get_by_attr.return_value = make_hunt()
+    patches = [
+        patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+        patch("bot.web.actions._visible_hunt_for_puzzle",
+              AsyncMock(return_value=(make_hunt_ctx(), None))),
+        patch("bot.web.actions.require_organiser", AsyncMock(return_value=None)),
+        patch("bot.web.actions._audit", AsyncMock()),
+        patch("bot.web.actions.puzzle_lock", _noop_lock),
+        patch("bot.store.PuzzleJsonDb", pdb),
+        patch("bot.store.HuntJsonDb", hdb),
+    ]
+    start_patches(patches)
+    try:
+        resp = await app.test_client().delete("/api/puzzles/9")
+    finally:
+        stop_patches(patches)
+
+    assert resp.status_code == 200
+    cog.web_refresh_info.assert_awaited_once()
+    assert cog.web_refresh_info.await_args.args[2] is parent
+
+
+@pytest.mark.asyncio
+async def test_bang_delete_puzzle_in_a_minis_thread_refreshes_the_parents_pin():
+    from bot.cogs.puzzles import Puzzles
+
+    parent = make_puzzle(id=3, name="Parent")
+    mini = make_puzzle(id=9, name="Kid", mini_of=3)
+    cog = MagicMock()
+    cog.service.delete_puzzle = AsyncMock()
+    cog.get_hunt.return_value = make_hunt(channel_id=555)
+    cog.bot.get_channel.return_value = MagicMock(send=AsyncMock())
+    cog.web_refresh_info = AsyncMock()
+    ctx = MagicMock()
+    ctx.send = AsyncMock()
+
+    with patch("bot.cogs.puzzles.PuzzleJsonDb", MagicMock(**{"get_by_attr.return_value": parent})):
+        await Puzzles._delete_puzzle_now(cog, ctx, mini)
+
+    cog.web_refresh_info.assert_awaited_once_with(ctx.guild, cog.get_hunt.return_value, parent)

@@ -3195,7 +3195,8 @@ class Puzzles(commands.Cog):
                 ctx, puzzle, new_type, error_if_not_meta=error_if_not_meta,
                 wrong_state_msg=wrong_state_msg, expect_delete=expect_delete)
         except RuntimeError as e:
-            await ctx.send(f":x: {e}")
+            # A mini's refusal code ("is_mini") is spoken as its one sentence.
+            await ctx.send(f":x: {MINI_REFUSALS.get(str(e), e)}")
             return
         if (new_type == "Group" and tag_group.target_puzzle_id != puzzle.id
                 and PuzzleJsonDb.get_by_attr(id=puzzle.id) is not None):
@@ -6237,6 +6238,12 @@ class Puzzles(commands.Cog):
         except Exception:
             logger.exception("Puzzle deletion failed")
             await ctx.send(":x: Channel deletion failed")
+        if puzzle.mini_of:
+            # A mini's row is on its PARENT's pinned info: refresh that (ctx-free:
+            # the thread this ran in is gone).
+            parent = PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
+            if parent is not None:
+                await self.web_refresh_info(ctx.guild, hunt, parent)
         self.set_puzzle(ctx, None)
 
     async def _warn_failed_channels(self, channel, failed):

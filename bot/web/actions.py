@@ -1226,6 +1226,9 @@ async def convert_to_meta(puzzle_id):
         except RuntimeError as exc:
             if str(exc) == "already_meta":
                 return jsonify({"error": "already_meta"}), 400
+            refusal = _mini_refusal(exc)
+            if refusal is not None:
+                return refusal
             raise
 
         await _audit("convert_to_meta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
@@ -2116,6 +2119,10 @@ def _convert_to_type_handler(puzzle_id, new_type, error_if_not_meta: bool | None
             except SheetRefreshError as exc:
                 warning = str(exc)
             except RuntimeError as exc:
+                # After SheetRefreshError (a RuntimeError), which is caught above.
+                refusal = _mini_refusal(exc)
+                if refusal is not None:
+                    return refusal
                 return jsonify({"error": _error_slug(exc)}), 400
             except (discord.RateLimited, discord.HTTPException) as exc:
                 return _discord_error_response(exc)
@@ -2224,6 +2231,11 @@ async def delete_puzzle(puzzle_id):
             return _discord_error_response(exc)
 
         await _audit("delete_puzzle", puzzle_id=puzzle_id, hunt_uid=ctx["hunt"]["uid"])
+        if puzzle.mini_of:
+            # The mini list lives on the PARENT's pinned info (as delete_mini refreshes it).
+            parent = PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
+            if parent is not None:
+                await cog.web_refresh_info(guild, hunt_obj, parent)
         resp: dict[str, Any] = {"ok": True}
         if warning:
             resp["sheet_warning"] = warning

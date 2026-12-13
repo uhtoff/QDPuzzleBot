@@ -247,6 +247,26 @@ async def test_puzzle_path_refusal_does_not_refresh_matching_tab():
     cog.service.refresh_matching_tab_safe.assert_not_called()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["convert_to_meta", "convert_to_capstone", "convert_to_runaround"])
+async def test_a_convert_typed_in_a_minis_thread_says_the_sentence_not_the_code(command):
+    """The service refuses a mini with the code "is_mini"; the bang says the one
+    sentence make_target uses, never the raw code."""
+    from bot.cogs.puzzles import Puzzles
+
+    puzzle = make_puzzle(id=7570, is_target=False)
+    cog, hunt, env = _cog(puzzle=puzzle)
+    cog.service.convert_to_type = AsyncMock(side_effect=RuntimeError("is_mini"))
+    ctx = _ctx()
+    pdb = MagicMock(); pdb.get_by_attr.return_value = puzzle
+    pdb.get_all_from_tag_group.return_value = []
+    with patch("bot.store.PuzzleJsonDb", pdb), patch("bot.cogs.puzzles.PuzzleJsonDb", pdb):
+        await asyncio.wait_for(getattr(Puzzles, command).callback(cog, ctx), timeout=5)
+
+    assert ":x: This puzzle is a mini, so it can't be a group's target." in _sent(ctx)
+    assert "is_mini" not in _sent(ctx)
+
+
 def _convert_to_group_in_target_channel(puzzle_survives):
     """!convert_to_group in a meta's channel: the service tore the target
     down; *puzzle_survives* says whether it demoted (row kept) or deleted."""
