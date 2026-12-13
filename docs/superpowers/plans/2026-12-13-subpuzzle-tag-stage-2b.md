@@ -12,9 +12,9 @@
 
 ## Calls made in this plan, for the user to check
 
-Items 1–4 were put to the user on 2026-12-13 as questions; the plan is written to the recommendation and each is one task step to change.
+Items 1–4 were put to the user on 2026-12-13 and are **ruled** (1 as the user worded it; 2, 3 and 4 as recommended). Item 5 is still open.
 
-1. **`!p name` in a mini's thread keeps doing what it does** (an ordinary puzzle in the parent's group). The line is dropped from a mini's pinned info. (Task 4.)
+1. **`!p name` in a mini's thread asks which was meant** (user, 2026-12-13): "Did you mean a new mini here or a puzzle in the group?", with one button for each and Cancel. The mini's pinned info says so. (Task 4.)
 2. **`!remove_minimeta` stays as a second name for `!delete_minis`; `!make_minimeta` stays as a command that changes nothing and replies** "You don't need this any more: `!add_mini name` works in any puzzle's channel." Both go at stage 3. An unknown command gets no reply at all, which is why they are not simply removed. (Task 2.)
 3. **`is_minimeta` means "has minis", nothing else.** A puzzle still carrying `puzzle_type = 'Minimeta'` with no minis shows as an ordinary puzzle: no badge, no nested list. The stored type is left alone until stage 3. (Task 2.)
 4. **Clues already assigned in a way that is now refused stay as they are.** Only a new assignment is refused. (Task 1.)
@@ -119,16 +119,25 @@ Items 1–4 were put to the user on 2026-12-13 as questions; the plan is written
 ### Task 4: A mini takes several answers; its pinned info says so
 
 **Files:**
-- Modify: `bot/core/puzzle_service.py` (`set_expected_answers` near 3872, `solve_mini_by_number`), `bot/cogs/puzzles.py` (`solve_mini`, `_solve_commands_field_value`, the welcome embed near 4786), `frontend/src/components/PuzzleDrawer.tsx` and `MiniPuzzlePanel.tsx` (only if a mini hides the answer-count control)
+- Modify: `bot/core/puzzle_service.py` (`set_expected_answers` near 3872, `solve_mini_by_number`), `bot/cogs/puzzles.py` (`puzzle`, `solve_mini`, `_solve_commands_field_value`, the welcome embed near 4786), `frontend/src/components/PuzzleDrawer.tsx` and `MiniPuzzlePanel.tsx` (only if a mini hides the answer-count control)
 - Test: `tests/test_minimeta_service.py`, `tests/test_minimeta_commands.py`, the pinned-info test file that covers `_solve_commands_field_value`
 
 - [ ] **Step 1: Failing tests:**
   1. `set_expected_answers(mini, 3, confirmed=True)` succeeds and the mini reads `expected_answers == 3` (replaces the "Mini puzzles have one answer" test; say so in the commit message);
   2. mini expecting 2 with ALPHA in: `solve_mini_by_number(parent, n, "BETA")` → answers `[ALPHA, BETA]`, solved;
   3. mini expecting 1, solved as ALPHA: `!solve_mini n BETA` gives the same reply and end state as `!solve BETA` typed in a solved ordinary puzzle's channel (assert both against the same expected text; ALPHA is still an answer);
-  4. a mini's pinned "Solving" field contains `!answers N` and `!ps ANSWER`; its "Commands" field is `` `!info` re-post this `` with no `!p name`;
+  4. a mini's pinned "Solving" field contains `!answers N` and `!ps ANSWER`; its "Commands" field reads `` `!info` re-post this · `!p name` add a mini or a puzzle (it asks which) ``;
   5. an ordinary puzzle's pinned info is byte-for-byte what it is today.
 - [ ] **Step 2:** Implement. Remove the refusal and its docstring sentence. `solve_mini_by_number` goes through the same call the `!solve` command makes for a puzzle in that state, not straight to `service.solve`.
+- [ ] **Step 2a: `!p name` in a mini's thread asks.** `ChoiceView` in `bot/cogs/ui.py` is the prompt to use. Failing tests in `tests/test_minimeta_commands.py`, for `!p Extra` typed in the thread of Mini Two (a mini of Parent, which is in group Round One):
+  1. the bot asks "Did you mean a new mini of **Parent**, or a puzzle in **Round One**?" with buttons "New mini", "Puzzle in the group" and "Cancel", and nothing is created yet;
+  2. "New mini" → `service.create_mini` awaited once with Parent and "Extra", `create_puzzle` not awaited, and the reply is `!add_mini`'s;
+  3. "Puzzle in the group" → exactly the call and reply `!p Extra` gives today from that thread, `create_mini` not awaited;
+  4. Cancel or a timeout → nothing created, reply ":x: Cancelled.";
+  5. only the person who typed the command can press a button;
+  6. `!p Extra` in Parent's own channel, and in an ordinary puzzle's channel, does not ask (unchanged);
+  7. `!p A; B` (or however several names are given today) in a mini's thread asks once and applies the choice to every name.
+  Implement in the `puzzle` command, before anything is created; the mini branch goes through the same code `!add_mini` runs, with the parent's lock.
 - [ ] **Step 3:** In the dashboard, open a mini's drawer in the mocked dashboard: if the expected-answers control or "add another answer" is hidden for a mini, show it as for any puzzle and add a vitest for it; if it already shows, record that in the commit message and change nothing.
 - [ ] **Step 4:** Run; pass. Commit `feat: a mini takes several answers`.
 

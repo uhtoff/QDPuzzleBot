@@ -1251,9 +1251,12 @@ the user afterwards and works (the unassign half of check 13). Next: the stage 2
 - Ruled (user, 2026-12-13): the server refuses a mini as an evidence target, and refuses a
   mini's clue assigned to its own parent (today that shows as a row named after the mini).
 - **The 2b plan is written (2026-12-13), not started and not yet read by the user:**
-  `docs/superpowers/plans/2026-12-13-subpuzzle-tag-stage-2b.md`. Four questions were put to the
-  user the same evening and are items 1 to 4 of its "Calls made in this plan"; item 5 (a mini's
-  pending counts answers) is a fifth. No migration; 080 stays free.
+  `docs/superpowers/plans/2026-12-13-subpuzzle-tag-stage-2b.md`. Ruled the same evening (items 1 to 4 of its
+  "Calls made in this plan"): `!p name` in a mini's thread asks "a new mini here or a puzzle in
+  the group?"; `!remove_minimeta` stays as a second name and `!make_minimeta` only replies, both
+  until stage 3; a puzzle marked minimeta with no minis shows as an ordinary puzzle; clues
+  already assigned in a now-refused way stay. Item 5 (how Need counts a mini expecting several
+  answers) is still open. No migration; 080 stays free.
 - Seen and left, each true before 2a or outside its plan:
   - `!delete_puzzle` typed in a mini's thread goes round `delete_mini`, so the parent's table
     keeps the row until the next refresh;
