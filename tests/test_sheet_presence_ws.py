@@ -84,7 +84,7 @@ async def test_closing_the_socket_drops_its_claims():
 @pytest.mark.asyncio
 async def test_malformed_frames_do_not_close_the_socket():
     from bot.web import api
-    p = _patches(api, AsyncMock(return_value={}))
+    p = _patches(api, AsyncMock(return_value={10: 7}))
     with p[0], p[1] as cfg, p[2], p[3], p[4], \
             patch.object(api, "_WS_PING_SECONDS", 0.02):
         cfg.web_oauth_redirect_uri = "https://example.test/cb"
@@ -95,8 +95,9 @@ async def test_malformed_frames_do_not_close_the_socket():
             await ws.send_json({"type": "presence", "channels": "10"})
             await ws.send_json({"type": "other"})
             assert await asyncio.wait_for(ws.receive_json(), 2) == {"type": "ping"}
-            await ws.send_json({"type": "other"})
-            assert await asyncio.wait_for(ws.receive_json(), 2) == {"type": "ping"}
+            # the reader survived: a valid frame afterwards is still tallied
+            await ws.send_json({"type": "presence", "channels": ["10"]})
+            await _until(lambda: sheet_presence.count(10) == 1)
 
 
 def _fake_bot(get_channel_calls):
@@ -156,7 +157,7 @@ async def test_presence_events_use_channel_visibility():
 @pytest.mark.asyncio
 async def test_refresh_revalidates_claims():
     from bot.web import api
-    p = _patches(api, AsyncMock(side_effect=[{10: 7}, {}]))
+    p = _patches(api, AsyncMock(side_effect=[{10: 7}] + [{}] * 100))
     with p[0], p[1] as cfg, p[2], p[3], p[4], \
             patch.object(api, "_WS_AUTH_REFRESH_SECONDS", 0.05), \
             patch.object(api, "_WS_PING_SECONDS", 0.02):
