@@ -24,10 +24,10 @@ def _exec(sql, params=()):
     return last
 
 
-def _puzzle(name, parent=None):
+def _puzzle(name):
     return _exec(
-        "INSERT INTO puzzles (hunt_id, name, channel_id, parent_puzzle_id) VALUES (%s, %s, %s, %s)",
-        (live_hunt_id(), name, next(_channels), parent),
+        "INSERT INTO puzzles (hunt_id, name, channel_id) VALUES (%s, %s, %s)",
+        (live_hunt_id(), name, next(_channels)),
     )
 
 
@@ -52,7 +52,6 @@ def _cleanup(ids):
         f" OR tag_group_id IN (SELECT id FROM tag_group WHERE target_puzzle_id IN ({id_list}))"
     )
     _exec(f"DELETE FROM tag_group WHERE target_puzzle_id IN ({id_list})")
-    _exec(f"UPDATE puzzles SET parent_puzzle_id = NULL WHERE id IN ({id_list})")
     _exec(f"DELETE FROM puzzles WHERE id IN ({id_list})")
 
 
@@ -60,15 +59,15 @@ def _build(ids):
     """P (parent of C1, C2), Minimeta group MG; X a Metapuzzle target with feeder F
     and mini M tagged `subpuzzle` into G. Returns a dict of ids."""
     p = _puzzle("HiddenP"); ids.append(p)
-    c1 = _puzzle("HiddenC1", parent=p); ids.append(c1)
-    c2 = _puzzle("HiddenC2", parent=p); ids.append(c2)
+    c1 = _puzzle("HiddenC1"); ids.append(c1)
+    c2 = _puzzle("HiddenC2"); ids.append(c2)
     mg = _group(p, MINIMETA_GROUP_TYPE)
     _tag(mg, p, "target")
     _tag(mg, c1, SUBPUZZLE_EDGE)
     _tag(mg, c2, SUBPUZZLE_EDGE)
     x = _puzzle("HiddenX"); ids.append(x)
     f = _puzzle("HiddenF"); ids.append(f)
-    m = _puzzle("HiddenM", parent=x); ids.append(m)
+    m = _puzzle("HiddenM"); ids.append(m)
     g = _group(x, "Metapuzzle")
     _tag(g, x, "target")
     _tag(g, f, "feeds")
@@ -240,7 +239,7 @@ def test_delete_tag_keeps_a_minis_subpuzzle_row():
     ids = []
     try:
         x = _puzzle("DelTagX"); ids.append(x)
-        c = _puzzle("DelTagC", parent=x); ids.append(c)
+        c = _puzzle("DelTagC"); ids.append(c)
         g = _group(x, "Metapuzzle")
         _tag(g, x, "target")
         _tag(g, c, "feeds")
@@ -258,8 +257,8 @@ def test_promoting_a_hidden_group_in_place():
     ids = []
     try:
         p = _puzzle("PromoteP"); ids.append(p)
-        c1 = _puzzle("PromoteC1", parent=p); ids.append(c1)
-        c2 = _puzzle("PromoteC2", parent=p); ids.append(c2)
+        c1 = _puzzle("PromoteC1"); ids.append(c1)
+        c2 = _puzzle("PromoteC2"); ids.append(c2)
         created = TagGroupJsonDb.create_minimeta_group("PromoteP", live_hunt_id(), p)
         _tag(created.id, p, "target")
         _tag(created.id, c1, SUBPUZZLE_EDGE)

@@ -43,11 +43,10 @@ def _rows(sql, params=()):
     return rows
 
 
-def _puzzle(name, parent=None, puzzle_type=None):
+def _puzzle(name):
     return _exec(
-        "INSERT INTO puzzles (hunt_id, name, channel_id, parent_puzzle_id, puzzle_type)"
-        " VALUES (%s, %s, %s, %s, %s)",
-        (live_hunt_id(), name, next(_channels), parent, puzzle_type),
+        "INSERT INTO puzzles (hunt_id, name, channel_id) VALUES (%s, %s, %s)",
+        (live_hunt_id(), name, next(_channels)),
     )
 
 
@@ -71,9 +70,9 @@ def _service():
 def _build(ids, groups, *, group_type="Metapuzzle", member=True):
     """P targets visible group G; minis C1, C2 are `subpuzzle`-tagged into G;
     Z (when *member*) is a feeds member of G."""
-    p = _puzzle("FollowP", puzzle_type="Minimeta"); ids.append(p)
-    c1 = _puzzle("FollowC1", parent=p); ids.append(c1)
-    c2 = _puzzle("FollowC2", parent=p); ids.append(c2)
+    p = _puzzle("FollowP"); ids.append(p)
+    c1 = _puzzle("FollowC1"); ids.append(c1)
+    c2 = _puzzle("FollowC2"); ids.append(c2)
     g = _exec(
         "INSERT INTO tag_group (name, hunt_id, target_puzzle_id, type, category_id, status)"
         " VALUES (%s, %s, %s, %s, %s, 'active')",
@@ -100,7 +99,6 @@ def _cleanup(ids, groups):
     _exec(f"DELETE FROM rollups WHERE tag_group_id IN"
           f" (SELECT id FROM (SELECT id FROM tag_group WHERE {where_groups}) x)")
     _exec(f"DELETE FROM tag_group WHERE {where_groups}")
-    _exec(f"UPDATE puzzles SET parent_puzzle_id = NULL WHERE id IN ({id_list})")
     _exec(f"DELETE FROM puzzles WHERE id IN ({id_list})")
 
 
@@ -217,14 +215,14 @@ def _build_unpromoted(ids, groups, *, round_target=None):
         ("PromoteR", live_hunt_id(), round_target or 0,
          "Metapuzzle" if round_target else "Group", next(_channels)))
     groups.append(r)
-    parent = _puzzle("PromoteParent", puzzle_type="Minimeta"); ids.append(parent)
+    parent = _puzzle("PromoteParent"); ids.append(parent)
     _tag(r, parent, "none")
     hidden = TagGroupJsonDb.create_minimeta_group("PromoteParent", live_hunt_id(), parent)
     groups.append(hidden.id)
     _tag(hidden.id, parent, "target")
     minis = []
     for n in range(3):
-        m = _puzzle(f"PromoteM{n}", parent=parent); ids.append(m); minis.append(m)
+        m = _puzzle(f"PromoteM{n}"); ids.append(m); minis.append(m)
         _tag(hidden.id, m, SUBPUZZLE_EDGE)
     return dict(r=r, p=parent, h=hidden.id, minis=minis)
 
@@ -259,12 +257,12 @@ async def test_a_swap_to_a_puzzle_with_minis_moves_both_sets_of_minis():
     ids, groups = [], []
     try:
         # R already targeted by X, which has two minis of its own in R.
-        x = _puzzle("PromoteX", puzzle_type="Minimeta"); ids.append(x)
+        x = _puzzle("PromoteX"); ids.append(x)
         s = _build_unpromoted(ids, groups, round_target=x)
         _tag(s["r"], x, "target")
         xminis = []
         for n in range(2):
-            m = _puzzle(f"PromoteXM{n}", parent=x); ids.append(m); xminis.append(m)
+            m = _puzzle(f"PromoteXM{n}"); ids.append(m); xminis.append(m)
             _tag(s["r"], m, SUBPUZZLE_EDGE)
         svc = _service()
         group = TagGroupJsonDb.get_by_attr(id=s["r"])
@@ -348,12 +346,12 @@ async def test_a_swap_that_removes_the_old_target_leaves_its_minis_a_hidden_grou
     ids, groups = [], []
     try:
         # R is targeted by X (two minis of its own in R); Z is a plain member.
-        x = _puzzle("RemoveX", puzzle_type="Minimeta"); ids.append(x)
+        x = _puzzle("RemoveX"); ids.append(x)
         s = _build_unpromoted(ids, groups, round_target=x)
         _tag(s["r"], x, "target")
         xminis = []
         for n in range(2):
-            m = _puzzle(f"RemoveXM{n}", parent=x); ids.append(m); xminis.append(m)
+            m = _puzzle(f"RemoveXM{n}"); ids.append(m); xminis.append(m)
             _tag(s["r"], m, SUBPUZZLE_EDGE)
         z = _puzzle("RemoveZ"); ids.append(z)
         _tag(s["r"], z, "feeds")

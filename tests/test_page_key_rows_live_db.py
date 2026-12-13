@@ -15,10 +15,10 @@ def _exec(sql, params=()):
     return last
 
 
-def _puzzle(hunt, name, url, *, parent=None):
-    return _exec("INSERT INTO puzzles (name, hunt_id, url, google_sheet_id, google_page_id, "
-                 "parent_puzzle_id) VALUES (%s,%s,%s,%s,%s,%s)",
-                 (name, hunt, url, "", "500", parent))
+def _puzzle(hunt, name, url):
+    return _exec("INSERT INTO puzzles (name, hunt_id, url, google_sheet_id, google_page_id) "
+                 "VALUES (%s,%s,%s,%s,%s)",
+                 (name, hunt, url, "", "500"))
 
 
 def test_get_page_key_rows_against_the_real_schema():
@@ -30,7 +30,7 @@ def test_get_page_key_rows_against_the_real_schema():
                      "VALUES (%s,%s,0,%s,%s)", ("t2 keys", guild, "T2KEYS", "T2KEYSSOLVED"))
         p1 = _puzzle(hunt, "one", "https://k.ex/one")
         p2 = _puzzle(hunt, "two", "https://k.ex/two")
-        mini = _puzzle(hunt, "mini", "https://k.ex/mini", parent=p1)
+        mini = _puzzle(hunt, "mini", "https://k.ex/mini")
         g = _exec("INSERT INTO tag_group (hunt_id, target_puzzle_id) VALUES (%s, %s)", (hunt, p1))
         _exec("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s,%s,%s)", (g, p1, "target"))
         _exec("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s,%s,%s)", (g, p2, "feeds"))

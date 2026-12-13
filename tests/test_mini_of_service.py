@@ -1,5 +1,4 @@
-"""Stage 2a: a mini is whatever `mini_of` (from its subpuzzle tag) says, not the
-`parent_puzzle_id` column."""
+"""A mini is whatever `mini_of` (from its subpuzzle tag) says."""
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
@@ -54,11 +53,10 @@ async def test_a_tag_only_mini_is_treated_as_a_mini_by_solve():
     pdb.get_by_attr.assert_any_call(id=5)
 
 
-def test_a_column_only_puzzle_is_not_a_mini():
+def test_a_puzzle_without_the_tag_is_not_a_mini():
     from bot.core import matching
     from bot.core.puzzle_service import _not_a_mini
     p = make_puzzle(id=9, name="Col", mini_of=None)
-    p.parent_puzzle_id = 5   # the column alone does not make a mini
     p.add_edge(1, "feeds")
     assert _not_a_mini({"puzzle": p}) is True
     group = make_round(id=1, target_puzzle_id=0)

@@ -15,11 +15,11 @@ def _exec(sql, params=()):
     return last
 
 
-def _puzzle(hunt, name, page, *, sheet="", parent=None, solved_sheet=0):
+def _puzzle(hunt, name, page, *, sheet="", solved_sheet=0):
     return _exec(
-        "INSERT INTO puzzles (name, hunt_id, google_sheet_id, google_page_id, parent_puzzle_id, "
-        "on_solved_sheet) VALUES (%s,%s,%s,%s,%s,%s)",
-        (name, hunt, sheet, page, parent, solved_sheet))
+        "INSERT INTO puzzles (name, hunt_id, google_sheet_id, google_page_id, "
+        "on_solved_sheet) VALUES (%s,%s,%s,%s,%s)",
+        (name, hunt, sheet, page, solved_sheet))
 
 
 def _find(sheet, gid):
@@ -40,10 +40,10 @@ def test_find_puzzle_by_sheet_against_the_real_schema():
         on_live = _puzzle(tabs, "on live", "500")
         on_solved = _puzzle(tabs, "on solved", "500", solved_sheet=1)
         meta = _puzzle(tabs, "minimeta", "600")
-        mini = _puzzle(tabs, "mini", "601", parent=meta)
+        mini = _puzzle(tabs, "mini", "601")
         own_file = _puzzle(files, "own file", "0", sheet="T2OWNFILE")
-        own_mini = _puzzle(files, "own mini", "0", sheet="T2MINIFILE", parent=own_file)
-        # A mini is found by its hidden subpuzzle tag (the column is no longer read).
+        own_mini = _puzzle(files, "own mini", "0", sheet="T2MINIFILE")
+        # A mini is found by its hidden subpuzzle tag, the only record of its parent.
         for target, child in ((meta, mini), (own_file, own_mini)):
             hidden = _exec("INSERT INTO tag_group (hunt_id, target_puzzle_id, type) VALUES "
                            "((SELECT hunt_id FROM puzzles WHERE id = %s), %s, 'Minimeta')", (target, target))

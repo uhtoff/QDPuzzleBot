@@ -12,6 +12,10 @@
 # MYSQL_PWD), e.g.  MYSQL_ARGS="-u someone" MYSQL_PWD=... ./check-2a.sh post puzzlebot_test
 # The queries are the ones in docs/PLANS.md ("Stage 2a: to check on test") and in the headers of
 # migrations/078_subpuzzle_tags.sql and migrations/079_subpuzzle_rollups.sql.
+# Since migration 080 (stage 3b) the puzzles.parent_puzzle_id column is gone, so the checks
+# that compared it with the tag are tag-only: a mini is a puzzle with a `subpuzzle` tag, and
+# the 078 CHECK is "no puzzle holds more than one". To check a database that still has the
+# column (before 080), use this script from the commit before 080.
 set -u
 mode="${1:-}"; db="${2:-}"
 if [ -z "$mode" ] || [ -z "$db" ]; then sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2; fi
@@ -37,12 +41,8 @@ show() {
   echo "$out"
 }
 
-CHECK_078="SELECT c.id FROM puzzles c
-LEFT JOIN tags t ON t.puzzle_id = c.id AND t.edge_type = 'subpuzzle'
-LEFT JOIN tag_group g ON g.id = t.tag_group_id
-GROUP BY c.id, c.parent_puzzle_id
-HAVING (c.parent_puzzle_id IS NOT NULL AND (COUNT(t.puzzle_id) <> 1 OR MAX(g.target_puzzle_id) <> c.parent_puzzle_id))
-    OR (c.parent_puzzle_id IS NULL AND COUNT(t.puzzle_id) > 0);"
+CHECK_078="SELECT t.puzzle_id AS id, COUNT(*) AS subpuzzle_tags FROM tags t
+WHERE t.edge_type = 'subpuzzle' GROUP BY t.puzzle_id HAVING COUNT(*) > 1;"
 
 GROUP_CHECK_078="SELECT 'no subpuzzle tag' AS problem, g.id AS group_id, g.target_puzzle_id FROM tag_group g
 WHERE g.type = 'Minimeta' AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.tag_group_id = g.id AND t.edge_type = 'subpuzzle')
@@ -78,8 +78,8 @@ case "$mode" in
 pre)
   echo "Stage 2a pre-flight on $db (before the push)"
   show "(a) minis holding a second tag" no \
-    "SELECT c.id, c.name, t.tag_group_id, t.edge_type FROM puzzles c JOIN tags t ON t.puzzle_id = c.id WHERE c.parent_puzzle_id IS NOT NULL AND t.edge_type <> 'subpuzzle';"
-  show "(b1) 078 CHECK: a mini with the wrong or no subpuzzle tag" yes "$CHECK_078"
+    "SELECT c.id, c.name, t.tag_group_id, t.edge_type FROM puzzles c JOIN tags t ON t.puzzle_id = c.id WHERE t.edge_type <> 'subpuzzle' AND EXISTS (SELECT 1 FROM tags st WHERE st.puzzle_id = c.id AND st.edge_type = 'subpuzzle');"
+  show "(b1) 078 CHECK: a puzzle with more than one subpuzzle tag" yes "$CHECK_078"
   show "(b2) 078 GROUP CHECK: a hidden group in a bad state" yes "$GROUP_CHECK_078"
   show "(c) old puzzle-keyed roll-up records (a count: note it)" no \
     "SELECT COUNT(*) AS puzzle_keyed_rollups FROM rollups WHERE tag_group_id IS NULL AND target_puzzle_id IS NOT NULL;"
@@ -94,7 +94,7 @@ pre)
   ;;
 post)
   echo "Stage 2a checks on $db (after the push)"
-  show "078 CHECK: a mini with the wrong or no subpuzzle tag" yes "$CHECK_078"
+  show "078 CHECK: a puzzle with more than one subpuzzle tag" yes "$CHECK_078"
   show "078 GROUP CHECK: a hidden group in a bad state" yes "$GROUP_CHECK_078"
   show "079 CHECK: roll-up records and hidden groups" yes "$CHECK_079"
   show "stage 2b: a hand-set Expect below its minis' total (note it)" no "$EXPECT_BELOW_MINIS"
@@ -118,7 +118,7 @@ state)
   pid="${3:-}"
   case "$pid" in ''|*[!0-9]*) echo "state needs a numeric puzzle id"; exit 2;; esac
   echo "Puzzle $pid on $db"
-  show "the puzzle" no "SELECT id, name, solved, solve_time, parent_puzzle_id AS old_column, puzzle_type FROM puzzles WHERE id = $pid;"
+  show "the puzzle" no "SELECT id, name, solved, solve_time, puzzle_type FROM puzzles WHERE id = $pid;"
   show "its parent, if it is a mini (from its subpuzzle tag)" no \
     "SELECT p.id, p.name, g.id AS via_group, COALESCE(g.type, '(none)') AS group_type FROM tags t JOIN tag_group g ON g.id = t.tag_group_id JOIN puzzles p ON p.id = g.target_puzzle_id WHERE t.puzzle_id = $pid AND t.edge_type = 'subpuzzle';"
   show "groups it is the target of (type Minimeta = hidden)" no \

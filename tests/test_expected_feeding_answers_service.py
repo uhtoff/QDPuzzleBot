@@ -89,7 +89,6 @@ def _build(ids, groups, *, stored, counts=(1, 1, 1, 1, 2), label="ExpG"):
     minis = []
     for i, n in enumerate(counts):
         c = _puzzle(ids, f"{label}C{i}", expected=n)
-        _exec("UPDATE puzzles SET parent_puzzle_id = %s WHERE id = %s", (p, c))
         _tag(g, c, SUBPUZZLE_EDGE)
         minis.append(c)
     z = _puzzle(ids, f"{label}Z")
@@ -106,7 +105,6 @@ def _cleanup(ids, groups):
     _exec(f"DELETE FROM tags WHERE puzzle_id IN ({id_list}) OR tag_group_id IN ({group_list})")
     _exec(f"DELETE FROM rollups WHERE tag_group_id IN ({group_list})")
     _exec(f"DELETE FROM tag_group WHERE id IN ({group_list})")
-    _exec(f"UPDATE puzzles SET parent_puzzle_id = NULL WHERE id IN ({id_list})")
     _exec(f"DELETE FROM puzzles WHERE id IN ({id_list})")
 
 
@@ -267,7 +265,6 @@ async def test_example_d_a_hand_set_group_gains_the_minis_when_their_parent_beco
         _tag(hidden, parent, "target")
         for i in range(3):
             c = _puzzle(ids, f"ExpDC{i}")
-            _exec("UPDATE puzzles SET parent_puzzle_id = %s WHERE id = %s", (parent, c))
             _tag(hidden, c, SUBPUZZLE_EDGE)
         r = _group(groups, "ExpDR", None, 4, gtype="Group")
         _tag(r, parent, "none")
@@ -481,7 +478,6 @@ async def test_a_hidden_group_stores_nothing_when_a_count_changes(op):
         minis = []
         for i, n in enumerate((1, 1, 1, 1, 2)):
             c = _puzzle(ids, f"ExpHC{i}", expected=n)
-            _exec("UPDATE puzzles SET parent_puzzle_id = %s WHERE id = %s", (parent, c))
             _tag(hidden, c, SUBPUZZLE_EDGE)
             minis.append(c)
         await op(_service(), minis)
