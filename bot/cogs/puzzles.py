@@ -2441,10 +2441,8 @@ class Puzzles(commands.Cog):
         if error:
             return await ctx.send(error)
         assert mini is not None  # _resolve_mini_to_delete returns exactly one of the pair
-
-        if not await self._confirm_destructive(
-                ctx, f"Delete mini-puzzle **{mini.name}**, its thread and its sheet tab?"):
-            return
+        mini_id, name = mini.id, mini.name
+        home_id = self.get_puzzle(ctx).id   # the puzzle this channel belongs to
 
         # Running in the mini's own thread deletes the channel we're talking in, so
         # the report goes to its parent — a later ctx.send would hit a dead thread.
@@ -2454,6 +2452,25 @@ class Puzzles(commands.Cog):
         else:
             report = ctx.send
 
+        async def confirm_then_delete():
+            # Confirm outside the lock (L1), as !delete_minis does, then take the
+            # MINI's lock for the delete: the one the dashboard's delete holds.
+            if not await self._confirm_destructive(
+                    ctx, f"Delete mini-puzzle **{name}**, its thread and its sheet tab?"):
+                return
+            try:
+                async with self._relock_puzzle(ctx, mini_id) as fresh:
+                    if fresh is None or not fresh.mini_of:
+                        await ctx.send(":x: This mini no longer exists \u2014 nothing was deleted.")
+                        return
+                    await self._delete_mini_now(ctx, fresh, report)
+            finally:
+                self._refresh_environment(ctx, home_id)
+
+        await after_puzzle_unlock(confirm_then_delete)
+
+    async def _delete_mini_now(self, ctx, mini, report):
+        """!delete_mini's delete, pin refresh and replies, under the mini's lock."""
         hunt = self.get_hunt(ctx)
         parent_id = mini.mini_of
         sheet_warning = None
