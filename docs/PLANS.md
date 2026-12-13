@@ -1322,6 +1322,14 @@ Left for later (deferred minors from the review rounds):
   `tag_group_id > 0`; the payload nests minis by the legacy `parent_puzzle_id` (stage 3).
 - The board badge label is still `MINIMETA` and the drawer's Type row still reads "Minimeta".
 
+*Stage 2b: checked on test 2026-12-13* (pushed as `315be2f3`, CI passed; `check-2a.sh post` empty
+before and after). Run by the user on the scratch hunt "Stage Two B": checks 1 to 9 pass as
+written. 10: reported as "removed" (to confirm with the user that both replies were as written).
+11: no row on Lone's tab until Lone was made a capstone — a script error, corrected below; the row
+then read "A" (the mini), which is the rule for a target made after the assignment. 12: the mini
+went but its clue's row stayed on Lone's table — a real fault, true before 2b: a delete refreshed
+only the tables the puzzle was tagged onto. Fixed in `bd833623`, not yet on test.
+
 **Stage 2b: to check on test.** The setup below has not been run. It was written from the code
 (command names, button labels and reply wording read from the source). If a step does not
 behave as written, note it and say so. "Do first" marks the checks that rest on live Sheets or
@@ -1455,11 +1463,15 @@ Lone and Feeder Y are ordinary puzzles.
     mini nor Parent (the mini's own puzzle) is offered, so the two refusals ("A mini can't be a
     clue's target. Use the puzzle it belongs to." and "A mini's clue already counts as its
     puzzle's own, so it can't be assigned to that puzzle.") cannot be reached by clicking; they
-    are the server's backstop, covered by the automated tests. Choose Lone: accepted (a row on
-    Lone's tab, named Parent). The dashboard's picker not offering them is the thing to see.
+    are the server's backstop, covered by the automated tests. First make a target to assign to:
+    `!metapuzzle Clue Target` in the hunt channel (only a group's target puzzle has a roll-up
+    table; a plain puzzle such as Lone has none). Choose Clue Target: accepted, and a row appears
+    on Clue Target's tab, named **Parent**, type Information (Parent gets the `informs` tag at
+    assign time). Assigned to a puzzle that only later becomes a target, the row is named after
+    the mini instead. The dashboard's picker not offering them is the thing to see.
 12. **`!delete_puzzle` in a mini's thread.** In the mini's thread `!delete_puzzle`, confirm: the
     mini's row leaves Parent's table straight away (no refresh needed) and `!list_minis` no
-    longer lists it.
+    longer lists it; the clue's row leaves Clue Target's table straight away as well.
 13. Delete the scratch hunt when done: `!delete_hunt` in its main channel; it asks to confirm.
 
 Rest on live Sheets/Discord (do first): checks 2, 6 and 9. The rest of the script (the numbers
