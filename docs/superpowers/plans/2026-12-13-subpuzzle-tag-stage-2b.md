@@ -12,13 +12,13 @@
 
 ## Calls made in this plan, for the user to check
 
-Items 1–4 were put to the user on 2026-12-13 and are **ruled** (1 as the user worded it; 2, 3 and 4 as recommended). Item 5 is still open.
+Items 1–4 were put to the user on 2026-12-13 and are **ruled** (1 as the user worded it; 2, 3 and 4 as recommended). Item 5 is ruled too (user, 2026-12-13: "0 is right"); whether a feeder should count the same way was not asked and is unchanged.
 
 1. **`!p name` in a mini's thread asks which was meant** (user, 2026-12-13): "Did you mean a new mini here or a puzzle in the group?", with one button for each and Cancel. The mini's pinned info says so. (Task 4.)
 2. **`!remove_minimeta` stays as a second name for `!delete_minis`; `!make_minimeta` stays as a command that changes nothing and replies** "You don't need this any more: `!add_mini name` works in any puzzle's channel." Both go at stage 3. An unknown command gets no reply at all, which is why they are not simply removed. (Task 2.)
 3. **`is_minimeta` means "has minis", nothing else.** A puzzle still carrying `puzzle_type = 'Minimeta'` with no minis shows as an ordinary puzzle: no badge, no nested list. The stored type is left alone until stage 3. (Task 2.)
 4. **Clues already assigned in a way that is now refused stay as they are.** Only a new assignment is refused. (Task 1.)
-5. **Pending for a mini counts answers, not puzzles.** An unsolved mini expecting 3 with 1 in counts 1 assigned and 2 pending, so Need is 0 when every mini is known. A feeder keeps today's rule (pending 1 while unsolved with nothing placed here). Without this, the worked-out Expect would show a Need that no new puzzle can fill. (Tasks 5 and 6.)
+5. **Ruled: pending for a mini counts answers, not puzzles.** An unsolved mini expecting 3 with 1 in counts 1 assigned and 2 pending, so Need is 0 when every mini is known. A feeder keeps today's rule (pending 1 while unsolved with nothing placed here). Without this, the worked-out Expect would show a Need that no new puzzle can fill. (Tasks 5 and 6.)
 6. **The hand-set Expect moves with the minis wherever minis join or leave a group**: add, delete, delete all, a mini's own count changing, and a promote or target swap that moves minis between groups. A hidden group never holds a hand-set value. (Task 5.)
 7. **`make_minimeta` (service) becomes private `_mark_has_minis`**, since `create_mini` is its only caller and the public action is gone; **`remove_minimeta` (service) becomes `delete_minis`** (ruled 2026-12-12). Each is its own commit.
 8. **New route:** `DELETE /api/puzzles/<id>/minis` (delete all), beside the existing `DELETE /api/puzzles/<id>/minis/<mini_id>`. `POST …/make-minimeta` and `POST …/remove-minimeta` are removed.

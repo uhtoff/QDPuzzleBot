@@ -1255,8 +1255,9 @@ the user afterwards and works (the unassign half of check 13). Next: the stage 2
   "Calls made in this plan"): `!p name` in a mini's thread asks "a new mini here or a puzzle in
   the group?"; `!remove_minimeta` stays as a second name and `!make_minimeta` only replies, both
   until stage 3; a puzzle marked minimeta with no minis shows as an ordinary puzzle; clues
-  already assigned in a now-refused way stay. Item 5 (how Need counts a mini expecting several
-  answers) is still open. No migration; 080 stays free.
+  already assigned in a now-refused way stay. Item 5 too: a mini's outstanding answers all
+  count as on their way, so Need is 0 when every mini is known (two minis, one expecting 1
+  with none in, one expecting 3 with 1 in: Expect 4, Assigned 1, Need 0). No migration; 080 stays free.
 - Seen and left, each true before 2a or outside its plan:
   - `!delete_puzzle` typed in a mini's thread goes round `delete_mini`, so the parent's table
     keeps the row until the next refresh;
