@@ -11,10 +11,11 @@ each test deletes its own rows in `finally`.
 
 import itertools
 import time
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from bot.core.errors import SheetRefreshError
 from bot.core.puzzle_service import PuzzleService
 from bot.store import PuzzleJsonDb, TagGroupJsonDb, mydb
 from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, SUBPUZZLE_EDGE
@@ -203,6 +204,41 @@ async def test_a_minis_own_count_moves_the_hand_set_value_by_the_difference():
         await svc.set_expected_answers(None, _hunt(), mini, 3, confirmed=True)
         assert _stored(s["g"]) == 10
         await svc.set_expected_answers(None, _hunt(), mini, 1, confirmed=True)
+        assert _stored(s["g"]) == 8
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_a_failed_sheet_refresh_after_the_count_committed_still_moves_the_value():
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        svc = _service()
+
+        async def commit_then_fail(guild, hunt, puzzle, **kw):
+            PuzzleJsonDb.commit(puzzle)          # the count is written ...
+            raise SheetRefreshError(failed_group_ids=[s["g"]])   # ... then Sheets fails
+
+        svc._finish_answer_write = commit_then_fail
+        mini = PuzzleJsonDb.get_by_attr(id=s["minis"][0])      # expects 1
+        with pytest.raises(SheetRefreshError):
+            await svc.set_expected_answers(None, _hunt(), mini, 3, confirmed=True)
+        assert PuzzleJsonDb.get_by_attr(id=mini.id).expected_answers == 3
+        assert _stored(s["g"]) == 10
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_a_refusal_before_any_write_leaves_the_value_alone():
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        mini = PuzzleJsonDb.get_by_attr(id=s["minis"][0])
+        with patch("bot.core.puzzle_service.record_set_expected",
+                   side_effect=ValueError("refused")):
+            with pytest.raises(ValueError):
+                await _service().set_expected_answers(
+                    None, _hunt(), mini, 3, confirmed=True)
         assert _stored(s["g"]) == 8
     finally:
         _cleanup(ids, groups)

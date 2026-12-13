@@ -3925,13 +3925,23 @@ class PuzzleService:
         record_set_expected(puzzle, count, confirmed=confirmed)
         # "count": no text changed, so staying solved neither announces nor
         # restamps solve_time.
-        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="count", by=by)
-        if puzzle.mini_group_id:
-            # A mini's count is part of its group's total.
+        try:
+            await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                            old_solution=old_solution, kind="count", by=by)
+        except SheetRefreshError:
+            # Raised last, after the new count is committed: the group's total
+            # moves all the same, or its margin is lost for good.
+            self._shift_for_new_count(puzzle, before)
+            raise
+        self._shift_for_new_count(puzzle, before)
+
+    def _shift_for_new_count(self, mini, before: int) -> None:
+        """A mini's count is part of its group's total: move a hand-set Expect
+        by the change from *before*."""
+        if mini.mini_group_id:
             self._shift_hand_set_expected(
-                TagGroupJsonDb.get_by_attr(id=puzzle.mini_group_id),
-                (puzzle.expected_answers or 1) - before)
+                TagGroupJsonDb.get_by_attr(id=mini.mini_group_id),
+                (mini.expected_answers or 1) - before)
 
     def feeding_counts(self, hunt, group) -> "matching.MetaCount":
         """The meta's feeding-answer counts (assigned / pending / expected / need)."""
