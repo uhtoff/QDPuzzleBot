@@ -1363,6 +1363,54 @@ group that has no other member makes the board call its target a capstone (the k
 derived from the tags), while the channel keeps the meta glyph, because the automatic
 `informs` tag from a clue (`link_informs_for_evidence`) does not re-glyph the channel.
 
+*Stage 3b: built 2026-12-13 on branch `subpuzzle-stage-3`, not pushed.* Migration
+`080_drop_parent_puzzle_id.sql` (next free number is 081): empties `puzzle_type` on rows
+holding `'Mini'` / `'Minimeta'`, then drops the foreign key `fk_puzzle_parent` and the column
+`parent_puzzle_id` in one ALTER. No change under `bot/`.
+- **Order, each environment:** 3a must be the running code before 080 is pushed there. The
+  code before 3a writes the column on every puzzle commit, and a push runs the migration a
+  few seconds before the restart. Test already runs 3a. Live: ship 3a (staging `3d1a70d1`)
+  first, then 3b as a second push.
+- Tests: the live-database fixtures no longer write the column (the tag is the only record).
+  `tests/test_subpuzzle_tags_migration.py` (7 tests of migration 078's own SQL) is deleted:
+  078 reads the column and cannot run on the schema any more; it is applied everywhere.
+  `test_subpuzzle_hidden_web_live_db.py` built its hunt by running 078 and now inserts the
+  same tags directly; its two "same payload with the column set and cleared" comparisons
+  went (there is no column to set), the literal-shape assertions stay.
+  `test_converted_data_payloads_are_unchanged` (column and tags) went for the same reason;
+  its tag-only twin stays. A tag-less puzzle replaces the "column only, no tag" cases.
+- `ops/subpuzzle/check-2a.sh` is tag-only now (its 078 check: no puzzle with more than one
+  `subpuzzle` tag). For a database that still has the column, use the script from the
+  commit before 080.
+- Gates: applied to the local `puzzlebot_test` (3 rows emptied; column and key gone);
+  pytest 5706 passed on the migrated schema; ruff clean. Not yet run on MySQL 8.0 (CI does).
+
+*Stage 3b pre-flight and check (run as root on the server; test is `puzzbot_new_test`, live
+`puzzbot_new`).* Before the push, in each environment:
+
+```
+mysql -u admin -p"$(cat /etc/psa/.psa.shadow)" puzzbot_new_test -e "
+SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'puzzles'
+   AND COLUMN_NAME = 'parent_puzzle_id' AND REFERENCED_TABLE_NAME IS NOT NULL;
+SELECT puzzle_type, COUNT(*) FROM puzzles WHERE puzzle_type IN ('Mini','Minimeta') GROUP BY puzzle_type;
+SELECT p.id, p.name, p.puzzle_type FROM puzzles p
+ WHERE p.puzzle_type IN ('Mini','Minimeta')
+   AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.puzzle_id = p.id AND t.edge_type = 'subpuzzle')
+   AND NOT EXISTS (SELECT 1 FROM tag_group g JOIN tags t ON t.tag_group_id = g.id AND t.edge_type = 'subpuzzle' WHERE g.target_puzzle_id = p.id);"
+```
+
+Expect: first query exactly one row, `fk_puzzle_parent` (any other name: stop, the ALTER
+names it). Second: the counts, to note. Third: puzzles holding one of the two words that are
+neither a mini nor a parent of minis now: a parent whose minis were all deleted, or a type a
+solver typed. They are emptied too; read the list and say if any should keep its type.
+
+After the push: `SHOW COLUMNS FROM puzzles LIKE 'parent_puzzle_id';` returns nothing, and
+`SELECT id FROM puzzles WHERE puzzle_type IN ('Mini','Minimeta');` returns nothing. Then on
+the site: open a hunt with minis, the board and a mini's drawer load; `!add_mini`, `!solve`
+in the mini's thread and `!delete_mini` work; a parent that read "Minimeta" in its Type row
+now has an empty Type.
+
 *Stage 3a hand-test (test site; written from the code; run 2026-12-13, see above).* Do 3 to 6 first: they
 rest on locks and live Sheets the suite only mocks.
 

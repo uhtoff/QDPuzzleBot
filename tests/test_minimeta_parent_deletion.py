@@ -1,8 +1,8 @@
 """Deleting a minimeta parent must take its minis with it (M1).
 
-A mini is found by its subpuzzle tag (mini_of); the column parent_puzzle_id is
-still written and kept until stage 3, and its FK is ON DELETE SET NULL, so
-deleting the parent left the mini ROWS behind with no parent. The unassigned
+A mini is found by its subpuzzle tag (mini_of), and nothing deletes a mini's row
+when its parent's goes, so deleting the parent left the mini ROWS behind with no
+parent. The unassigned
 rule (placements.is_unassigned_puzzle) excludes a mini only by its parent
 (mini_of), so the orphans then surfaced as unassigned feeders on the
 sheet and on the dashboard board -- each carrying a thread channel_id whose

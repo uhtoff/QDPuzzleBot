@@ -1,5 +1,5 @@
-"""Stage 1 dual write: the service keeps the subpuzzle tag and the hidden Minimeta
-group in step with parent_puzzle_id (the column; reads go through mini_of, from the tag)."""
+"""The service keeps a mini's subpuzzle tag and its parent's hidden Minimeta group:
+the only record of whose mini it is (reads go through mini_of, from the tag)."""
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord

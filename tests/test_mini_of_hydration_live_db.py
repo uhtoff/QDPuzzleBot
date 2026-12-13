@@ -1,7 +1,7 @@
-"""A mini's parent is worked out from its hidden `subpuzzle` tag, never the column.
+"""A mini's parent is worked out from its hidden `subpuzzle` tag.
 
-LIVE MySQL (puzzlebot_test). Every mini row is inserted with a `parent_puzzle_id`
-that DISAGREES with its tag, so a read of the column fails the test.
+LIVE MySQL (puzzlebot_test). The tag is the only record: migration 080 dropped the
+`parent_puzzle_id` column these tests used to set to a value that disagreed with it.
 """
 
 import itertools
@@ -23,11 +23,11 @@ def _exec(sql, params=()):
     return last
 
 
-def _puzzle(name, parent=None, sheet=""):
+def _puzzle(name, sheet=""):
     return _exec(
-        "INSERT INTO puzzles (hunt_id, name, channel_id, parent_puzzle_id, google_sheet_id)"
-        " VALUES (%s, %s, %s, %s, %s)",
-        (live_hunt_id(), name, next(_channels), parent, sheet),
+        "INSERT INTO puzzles (hunt_id, name, channel_id, google_sheet_id)"
+        " VALUES (%s, %s, %s, %s)",
+        (live_hunt_id(), name, next(_channels), sheet),
     )
 
 
@@ -52,7 +52,6 @@ def _cleanup(ids):
         f" OR tag_group_id IN (SELECT id FROM tag_group WHERE target_puzzle_id IN ({id_list}))"
     )
     _exec(f"DELETE FROM tag_group WHERE target_puzzle_id IN ({id_list})")
-    _exec(f"UPDATE puzzles SET parent_puzzle_id = NULL WHERE id IN ({id_list})")
     _exec(f"DELETE FROM puzzles WHERE id IN ({id_list})")
 
 
@@ -69,13 +68,13 @@ def _load(pid):
     return PuzzleJsonDb.get_by_attr(id=pid)
 
 
-def test_mini_of_comes_from_the_tag_not_the_column():
+def test_mini_of_comes_from_the_tag():
     ids = []
     try:
         p = _puzzle("MiniOfP"); ids.append(p)
         q = _puzzle("MiniOfQ"); ids.append(q)
         gp = _group(p, MINIMETA_GROUP_TYPE)
-        c = _puzzle("MiniOfC", parent=q); ids.append(c)
+        c = _puzzle("MiniOfC"); ids.append(c)
         _tag(gp, c, SUBPUZZLE_EDGE)
         loaded = _load(c)
         assert loaded.mini_of == p and loaded.mini_group_id == gp
@@ -94,7 +93,7 @@ def test_is_minimeta_and_get_children_come_from_tags():
         gp = _group(p, MINIMETA_GROUP_TYPE)
         c1 = _puzzle("MiniMetaC1"); ids.append(c1)
         c2 = _puzzle("MiniMetaC2"); ids.append(c2)
-        d = _puzzle("MiniMetaD", parent=q); ids.append(d)  # column only, no tag
+        d = _puzzle("MiniMetaD"); ids.append(d)  # no tag: nobody's mini
         _tag(gp, c1, SUBPUZZLE_EDGE)
         _tag(gp, c2, SUBPUZZLE_EDGE)
         assert _load(p).is_minimeta is True
@@ -114,7 +113,7 @@ def test_a_mini_with_a_visible_tag_is_still_a_mini():
         r = _puzzle("VisTagR"); ids.append(r)
         gp = _group(p, MINIMETA_GROUP_TYPE)
         gr = _group(r, "Metapuzzle")
-        c = _puzzle("VisTagC", parent=q); ids.append(c)
+        c = _puzzle("VisTagC"); ids.append(c)
         _tag(gp, c, SUBPUZZLE_EDGE)
         _tag(gr, c, "feeds")
         loaded = _load(c)
@@ -167,7 +166,7 @@ def test_file_owner_and_top_level_lookup_skip_minis_by_tag():
         sheet = f"MiniOfSheet{next(_channels)}"
         # The mini is inserted FIRST so it has the lower id: only a working mini
         # filter (not ORDER BY id) makes get_file_owner return P.
-        c = _puzzle("FileOwnerC", sheet=sheet); ids.append(c)  # column NULL
+        c = _puzzle("FileOwnerC", sheet=sheet); ids.append(c)
         p = _puzzle("FileOwnerP", sheet=sheet); ids.append(p)
         gp = _group(p, MINIMETA_GROUP_TYPE)
         _tag(gp, c, SUBPUZZLE_EDGE)

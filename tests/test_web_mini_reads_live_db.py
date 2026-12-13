@@ -1,8 +1,8 @@
 """The web reads find a mini and its parent from the hidden `subpuzzle` tag.
 
 LIVE MySQL (puzzlebot_test). Fixture: P (parent) with hidden group GP, minis C1 and C2,
-ordinary puzzle L. By default `parent_puzzle_id` is NULL on the minis (tag only); the
-`with_column` fixture also sets it, as on live. Rows are deleted in `finally`.
+ordinary puzzle L. The tag is the only record of a mini's parent (migration 080 dropped
+the `parent_puzzle_id` column). Rows are deleted in `finally`.
 """
 
 import asyncio
@@ -26,11 +26,11 @@ def _exec(sql, params=()):
     return last
 
 
-def _puzzle(name, parent=None, sheet=""):
+def _puzzle(name, sheet=""):
     return _exec(
-        "INSERT INTO puzzles (hunt_id, name, channel_id, parent_puzzle_id, google_sheet_id)"
-        " VALUES (%s, %s, %s, %s, %s)",
-        (live_hunt_id(), name, next(_channels), parent, sheet))
+        "INSERT INTO puzzles (hunt_id, name, channel_id, google_sheet_id)"
+        " VALUES (%s, %s, %s, %s)",
+        (live_hunt_id(), name, next(_channels), sheet))
 
 
 def _cleanup(ids):
@@ -42,11 +42,10 @@ def _cleanup(ids):
     _exec(f"DELETE FROM tags WHERE puzzle_id IN ({id_list})"
           f" OR tag_group_id IN (SELECT id FROM tag_group WHERE target_puzzle_id IN ({id_list}))")
     _exec(f"DELETE FROM tag_group WHERE target_puzzle_id IN ({id_list})")
-    _exec(f"UPDATE puzzles SET parent_puzzle_id = NULL WHERE id IN ({id_list})")
     _exec(f"DELETE FROM puzzles WHERE id IN ({id_list})")
 
 
-def _build(ids, *, with_column=False, shared_sheet="", rich=False):
+def _build(ids, *, shared_sheet="", rich=False):
     """P (parent, hidden group GP), minis C1 and C2 (tag into GP), ordinary puzzle L.
 
     C1 is inserted before P so the minis' ids are lower than their parent's. `rich` adds
@@ -64,8 +63,6 @@ def _build(ids, *, with_column=False, shared_sheet="", rich=False):
     for c in (s["c1"], s["c2"]):
         _exec("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s, %s, %s)",
               (s["gp"], c, SUBPUZZLE_EDGE))
-        if with_column:
-            _exec("UPDATE puzzles SET parent_puzzle_id = %s WHERE id = %s", (s["p"], c))
     if rich:
         for key in ("c1", "p", "l"):
             _exec("UPDATE puzzles SET url = %s WHERE id = %s",
@@ -382,18 +379,9 @@ def _everything(s, hunt):
                   "urls": urls}, names)
 
 
-def test_converted_data_payloads_are_unchanged():
-    """Column set as well as tags (as on live): the board, groups list, page-key rows and url
-    list equal, as whole structures, what the pre-task code returned (pasted above)."""
-    ids = []
-    try:
-        s = _build(ids, with_column=True, rich=True)
-        assert _everything(s, _hunt()) == _EXPECTED
-    finally:
-        _cleanup(ids)
-
-
-def test_tag_only_data_gives_the_same_payloads_as_column_and_tag_data():
+def test_the_payloads_are_what_the_column_reading_code_returned():
+    """The board, groups list, page-key rows and url list equal, as whole structures,
+    what the pre-2a code returned for the same hunt (pasted above), from the tags alone."""
     ids = []
     try:
         s = _build(ids, rich=True)
