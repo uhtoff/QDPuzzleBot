@@ -668,13 +668,23 @@ class TestPInAMiniThread:
         cog = _P(MagicMock())
         cog.check_available_space = AsyncMock(return_value=True)
         hunt = make_hunt(id=1)
-        parent = make_puzzle(id=1, name="Parent")
+        parent = make_puzzle(id=1, name="Parent", channel_id=5001)
         mini = make_puzzle(id=2, name="Mini Two", mini_of=1)
         group = make_round(id=7, name=group_name) if group_name else None
         here = mini if in_mini else parent
+        # The group comes from the PARENT's channel, never from the thread's own
+        # environment (None there, as for a real mini whose tags hold no group).
+        parent_channel = MagicMock(name="parent_channel")
+        cog._tag_group_for_channel = lambda ch: group if ch is parent_channel else None
+        cog.parent_channel = parent_channel
+        if in_mini:
+            group_in_env = None
+        else:
+            group_in_env = group
         ctx = make_ctx(message_id=4242)
         ctx.env = None
-        cog.environment[4242] = {"channel_type": "Puzzle", "hunt": hunt, "tag_group": group,
+        ctx.guild.get_channel = lambda cid: cog.parent_channel if cid == parent.channel_id else None
+        cog.environment[4242] = {"channel_type": "Puzzle", "hunt": hunt, "tag_group": group_in_env,
                                  "puzzle": here, "guild": ctx.guild, "guild_data": None,
                                  "gsheet_cog": None}
         cog.service.create_puzzle = AsyncMock(return_value=None)
@@ -684,12 +694,15 @@ class TestPInAMiniThread:
         cog.web_refresh_info = AsyncMock()
         return cog, ctx, hunt, parent, group
 
-    async def _run(self, cog, ctx, parent, view_cls, arg="Extra"):
+    async def _run(self, cog, ctx, parent, view_cls, arg="Extra", target_group=None):
         from unittest.mock import patch
         with patch("bot.cogs.puzzles.ChoiceView", view_cls), \
+             patch("bot.cogs.puzzles.TagGroupJsonDb") as gdb, \
              patch("bot.cogs.puzzles.PuzzleJsonDb") as pdb, \
              patch("bot.core.notifier.DiscordNotifier", MagicMock()):
             pdb.check_duplicates_in_hunt.return_value = False
+            gdb.get_by_attr.side_effect = (
+                lambda **kw: target_group if kw.get("target_puzzle_id") == parent.id else None)
             here = cog.environment[ctx.message.id]["puzzle"]
             rows = {parent.id: parent, here.id: here}
             pdb.get_by_attr.side_effect = lambda **kw: rows.get(kw.get("id"))
@@ -777,3 +790,51 @@ class TestPInAMiniThread:
         assert [label for _k, label, _s in made[0].choices] == [
             "New mini", "Ordinary puzzle", "Cancel"]
         assert cog.service.create_puzzle.await_args.args[2] is None
+
+    @pytest.mark.asyncio
+    async def test_group_comes_from_the_parents_channel_category(self):
+        cog, ctx, hunt, parent, group = self._setup()
+        view_cls, _made = self._fake_view("group")
+        await self._run(cog, ctx, parent, view_cls)
+        assert ctx.send.call_args_list[0].args[0] == self.PROMPT
+        assert cog.service.create_puzzle.await_args.args[2] is group
+
+    @pytest.mark.asyncio
+    async def test_a_promoted_parent_gives_what_p_gives_in_its_own_channel(self):
+        from tests.conftest import make_round
+        cog, ctx, hunt, parent, _cat = self._setup()
+        target = make_round(id=8, name="Parent Group", target_puzzle_id=1)
+        target.type = "Metapuzzle"
+        view_cls, _made = self._fake_view("group")
+        await self._run(cog, ctx, parent, view_cls, target_group=target)
+        from unittest.mock import patch
+        with patch("bot.cogs.puzzles.TagGroupJsonDb") as gdb:
+            gdb.get_by_attr.return_value = target
+            expected = cog._group_for_puzzle_channel(parent, cog.parent_channel)
+        assert expected is target
+        assert cog.service.create_puzzle.await_args.args[2] is expected
+        assert ctx.send.call_args_list[0].args[0] == (
+            "Did you mean a new mini of **Parent**, or a puzzle in **Parent Group**?")
+
+    @pytest.mark.asyncio
+    async def test_a_parent_channel_with_no_group_asks_about_an_ordinary_puzzle(self):
+        cog, ctx, _hunt, parent, _g = self._setup(group_name=None)
+        view_cls, _made = self._fake_view("group")
+        await self._run(cog, ctx, parent, view_cls)
+        assert ctx.send.call_args_list[0].args[0].endswith("or an ordinary puzzle?")
+        assert cog.service.create_puzzle.await_args.args[2] is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("category_group", ["Round One", None])
+    async def test_a_hidden_minimeta_group_is_never_the_destination(self, category_group):
+        from tests.conftest import make_round
+        from bot.store import MINIMETA_GROUP_TYPE
+        cog, ctx, _hunt, parent, round_one = self._setup(group_name=category_group)
+        hidden = make_round(id=9, name="Parent", target_puzzle_id=1)
+        hidden.type = MINIMETA_GROUP_TYPE
+        view_cls, made = self._fake_view("group")
+        await self._run(cog, ctx, parent, view_cls, target_group=hidden)
+        destination = cog.service.create_puzzle.await_args.args[2]
+        assert destination is round_one  # the category's group, or None
+        assert destination is None or destination.type != MINIMETA_GROUP_TYPE
+        assert "Parent**, or a puzzle in **Parent**" not in ctx.send.call_args_list[0].args[0]

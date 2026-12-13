@@ -14,7 +14,7 @@ from functools import wraps
 
 from bot.utils import urls
 from bot.utils import config
-from bot.store import PuzzleData, PuzzleJsonDb, GuildSettings, GuildSettingsDb, \
+from bot.store import MINIMETA_GROUP_TYPE, PuzzleData, PuzzleJsonDb, GuildSettings, GuildSettingsDb, \
     TagGroupJsonDb, TagGroupData, HuntData, HuntJsonDb, TagGroupCategoryDb, HuntCategoryDb, \
     resolve_group, split_group_and_answer, GroupSplit, MediaJsonDb, CanvasJsonDb, MultiTeamDb
 from bot.store.puzzle_data import AdditionalSheetData
@@ -511,15 +511,9 @@ class Puzzles(commands.Cog):
                 # Check if we've actually got the metapuzzle for a group and set the right channel type if so
                 # Otherwise grab the group from the category
                 if puzzle:
-                    tag_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
-                    if tag_group:
+                    tag_group = self._group_for_puzzle_channel(puzzle, ctx.channel)
+                    if tag_group and tag_group.target_puzzle_id == puzzle.id:
                         channel_type = tag_group.type
-                    else:
-                        # Direct category_id lookup misses solved/overflow
-                        # categories (join-table-owned, not the group's
-                        # primary category) — use the split-layout-aware
-                        # resolver so a puzzle moved there still finds its group.
-                        tag_group = self._tag_group_for_channel(ctx.channel)
                     hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         print (f"Channel type: {channel_type}")
         # Attribute the rest of this command's DB/Google/Discord work to its hunt.
@@ -1190,14 +1184,23 @@ class Puzzles(commands.Cog):
         parent = (PuzzleJsonDb.get_by_attr(id=here.mini_of)
                   if here is not None and here.mini_of is not None else None)
         if parent is not None:
-            return await self._ask_mini_or_puzzle(ctx, hunt, parent, round_data, puzzle_name)
+            # "The group": the one `!p` typed in the PARENT's channel would use,
+            # never a hidden Minimeta group (no ordinary puzzle goes in one).
+            parent_channel = ctx.guild.get_channel(parent.channel_id) if parent.channel_id else None
+            group = (self._group_for_puzzle_channel(parent, parent_channel)
+                     if parent_channel is not None else None)
+            if group is not None and group.type == MINIMETA_GROUP_TYPE:
+                group = self._tag_group_for_channel(parent_channel)
+            if group is not None and group.type == MINIMETA_GROUP_TYPE:
+                group = None
+            return await self._ask_mini_or_puzzle(ctx, hunt, parent, group, puzzle_name)
         await self._create_puzzle_in_group(ctx, hunt, round_data, puzzle_name)
 
     async def _ask_mini_or_puzzle(self, ctx, hunt, parent, round_data, puzzle_name):
         """`!p name` in a mini's thread: a new mini of *parent*, or a puzzle in the
         group `!p` would create it in from here. The prompt runs after the command's
         lock on this thread is released; "New mini" takes *parent*'s lock."""
-        group = f"a puzzle in **{round_data.name}**" if round_data is not None else "an ordinary puzzle"
+        group_text = f"a puzzle in **{round_data.name}**" if round_data is not None else "an ordinary puzzle"
         group_label = "Puzzle in the group" if round_data is not None else "Ordinary puzzle"
 
         async def prompt_then_create():
@@ -1207,7 +1210,7 @@ class Puzzles(commands.Cog):
                 ("cancel", "Cancel", discord.ButtonStyle.secondary),
             ])
             view.message = await ctx.send(
-                f"Did you mean a new mini of **{parent.name}**, or {group}?", view=view)
+                f"Did you mean a new mini of **{parent.name}**, or {group_text}?", view=view)
             await view.wait()
             if view.value == "mini":
                 async with puzzle_lock(parent.id):
@@ -1695,6 +1698,16 @@ class Puzzles(commands.Cog):
             await notifier.refresh_info(guild, hunt, puzzle)
         except Exception:
             logger.exception("web_refresh_info: failed to refresh pinned info for puzzle %s", puzzle.id)
+
+    def _group_for_puzzle_channel(self, puzzle, channel):
+        """The group `!p` creates in when typed in a puzzle's own channel: the group
+        whose target the puzzle is, else the group owning the channel's category
+        (split-layout aware: a puzzle moved to a solved/overflow category still
+        finds its group). None when neither exists."""
+        target_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+        if target_group:
+            return target_group
+        return self._tag_group_for_channel(channel)
 
     def _tag_group_for_channel(self, channel):
         """Resolve the tag_group owning a channel's category — primary category
