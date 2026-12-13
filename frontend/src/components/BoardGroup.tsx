@@ -37,6 +37,7 @@ import { VoiceBadge } from "./VoiceBadge";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
 import { MetaBadge, getKind, kindAccentVar } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
+import { panelPuzzles } from "../lib/matching";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { StatusCell } from "./PuzzleEditCells";
 import { PuzzleRowActionButtons, PuzzleRowActions } from "./PuzzleRowActions";
@@ -81,6 +82,10 @@ interface RowProps {
   huntUid: string;
   liveAt: string | undefined;
   voiceCount: number;
+  /** The group this row is the target of (the badge counts its feeders too); null otherwise. */
+  targetGroup: BoardGroupType | null;
+  /** The puzzles to find those feeders among. */
+  groupPuzzles: Puzzle[];
   minisExpanded: boolean;
   onToggleMinis: (puzzleId: number) => void;
   onStatusChange: (puzzleId: number, status: string) => void;
@@ -121,6 +126,8 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
   huntUid,
   liveAt,
   voiceCount,
+  targetGroup,
+  groupPuzzles,
   minisExpanded,
   onToggleMinis,
   onStatusChange,
@@ -153,7 +160,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
             {/* Phone layout: title (+solution) over links ... actions */}
             <Group gap={6} wrap="wrap" {...bandProps}>
               <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
-              <MiniCountBadge puzzle={p} />
+              <MiniCountBadge puzzle={p} group={targetGroup} puzzles={groupPuzzles} />
               <VoiceBadge count={voiceCount} />
             </Group>
             {(p.answers.length > 0 || !!p.solution) && (
@@ -182,7 +189,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
             <Table.Td {...bandProps}>
               <Group gap={6} wrap="nowrap">
                 <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
-                <MiniCountBadge puzzle={p} />
+                <MiniCountBadge puzzle={p} group={targetGroup} puzzles={groupPuzzles} />
                 <VoiceBadge count={voiceCount} />
               </Group>
               <Text ff="monospace" size="xs" c={p.solved ? "green" : "dimmed"} mt={2}>
@@ -209,7 +216,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
               <Group gap={6}>
                 <MetaBadge puzzle={p} />
                 <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
-                <MiniCountBadge puzzle={p} />
+                <MiniCountBadge puzzle={p} group={targetGroup} puzzles={groupPuzzles} />
                 <VoiceBadge count={voiceCount} />
               </Group>
             </Table.Td>
@@ -287,6 +294,12 @@ export const BoardGroup = memo(function BoardGroup({
   const editable = !detail.hunt.archived;
   const isOrganiser = detail.hunt.can_manage;
   const { expandedMinis, toggleMinis } = useMiniExpansion();
+  // The mini badge counts a parent's feeders too when it is a group's target.
+  const boardPuzzles = useMemo(() => panelPuzzles(detail.board), [detail.board]);
+  const targetGroupOf = useMemo(
+    () => new Map(detail.board.filter((g) => (g.target_puzzle_id ?? 0) > 0).map((g) => [g.target_puzzle_id as number, g])),
+    [detail.board],
+  );
   // Aggregated answers reveal
   const [answersOpened, { open: openAnswers, close }] = useDisclosure(false);
   const clipboard = useClipboard();
@@ -496,6 +509,8 @@ export const BoardGroup = memo(function BoardGroup({
                     huntUid={detail.hunt.uid}
                     liveAt={p.channel_id ? live[p.channel_id]?.at : undefined}
                     voiceCount={puzzleVoiceCount(p, voice)}
+                    targetGroup={targetGroupOf.get(p.id) ?? null}
+                    groupPuzzles={boardPuzzles}
                     minisExpanded={expandedMinis.has(p.id)}
                     onToggleMinis={toggleMinis}
                     onStatusChange={onStatusChange}

@@ -18,6 +18,8 @@ import { VoiceBadge } from "./VoiceBadge";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
 import { MetaBadge } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
+import { panelPuzzles } from "../lib/matching";
+import type { BoardGroup } from "../types";
 import { PriorityCell, StatusCell, TypeCell } from "./PuzzleEditCells";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { PuzzleRowActions } from "./PuzzleRowActions";
@@ -200,6 +202,10 @@ interface TableRowProps {
   huntUid: string;
   liveAt: string | undefined;
   voiceCount: number;
+  /** The group this puzzle is the target of (the badge counts its feeders too); null otherwise. */
+  targetGroup: BoardGroup | null;
+  /** The board's puzzles, to find those feeders among. */
+  groupPuzzles: Puzzle[];
   minisExpanded: boolean;
   onToggleMinis: (puzzleId: number) => void;
   onUpdateField: (puzzleId: number, patch: Record<string, string>) => void;
@@ -218,6 +224,8 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
   huntUid,
   liveAt,
   voiceCount,
+  targetGroup,
+  groupPuzzles,
   minisExpanded,
   onToggleMinis,
   onUpdateField,
@@ -258,7 +266,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
           <Group gap={6} wrap="nowrap">
             <MetaBadge puzzle={p} />
             <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
-            <MiniCountBadge puzzle={p} />
+            <MiniCountBadge puzzle={p} group={targetGroup} puzzles={groupPuzzles} />
             <VoiceBadge count={voiceCount} />
           </Group>
         </Table.Td>
@@ -378,6 +386,12 @@ export const PuzzleTable = memo(function PuzzleTable({
 }: Props) {
   const [debugEdges, setDebugEdges] = useState(false);
   const { expandedMinis, toggleMinis } = useMiniExpansion();
+  // The mini badge counts a parent's feeders too when it is a group's target.
+  const boardPuzzles = useMemo(() => panelPuzzles(detail.board), [detail.board]);
+  const targetGroupOf = useMemo(
+    () => new Map(detail.board.filter((g) => (g.target_puzzle_id ?? 0) > 0).map((g) => [g.target_puzzle_id as number, g])),
+    [detail.board],
+  );
   const updateMut = useUpdatePuzzle(detail.hunt.uid);
   const retag = useRetagPuzzle(detail.hunt.uid);
   const editable = !detail.hunt.archived;
@@ -452,6 +466,8 @@ export const PuzzleTable = memo(function PuzzleTable({
                 huntUid={detail.hunt.uid}
                 liveAt={p.channel_id ? live[p.channel_id]?.at : undefined}
                 voiceCount={puzzleVoiceCount(p, voice)}
+                targetGroup={targetGroupOf.get(p.id) ?? null}
+                groupPuzzles={boardPuzzles}
                 minisExpanded={expandedMinis.has(p.id)}
                 onToggleMinis={toggleMinis}
                 onUpdateField={onUpdateField}

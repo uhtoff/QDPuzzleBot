@@ -7,7 +7,7 @@ import { EMPTY_FILTER } from "../lib/puzzleFilter";
 import type { PuzzleSort } from "../lib/puzzleSort";
 import type { HuntDetail, Puzzle } from "../types";
 
-const detail = { hunt: { uid: "h", archived: false, can_manage: false } } as unknown as HuntDetail;
+const detail = { hunt: { uid: "h", archived: false, can_manage: false }, board: [] } as unknown as HuntDetail;
 
 let id = 1;
 const mk = (p: Partial<Puzzle>) =>

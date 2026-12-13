@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Puzzle } from "../types";
+import type { BoardGroup, MiniPuzzle, Puzzle } from "../types";
 import {
-  applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOnMeta, isOverfill, listedMetas, metaKind, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection,
+  applyPending, buildRows, checkExpectedInput, effectiveExpected, expectMinimum, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
+  isOnMeta, isOverfill, listedMetas, memberBadge, metaKind, miniTotal, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection,
   removeOps, retagParams, tapResult,
   type Selection,
   type MatchRow, type MetaCount, type PendingOp,
@@ -735,5 +735,131 @@ describe("removing a row from a meta it is on (red, asked first; user 2026-12-09
     const row = rowOf(puzzles, "p:2");
     expect(isOnMeta(row, WATER)).toBe(false);
     expect(removeOps(row, WATER, "water")).toEqual([]);
+  });
+});
+
+
+// ---- minis (mirrors tests/test_matching.py, same numbers) ----
+
+const mini = (id: number, o: Partial<Puzzle> = {}): MiniPuzzle => ({ ...mk(id, `m${id}`, o), image_media_ids: [] });
+/** A mini that is done: one answer in, solved. */
+const solvedMini = (id: number, o: Partial<Puzzle> = {}) => mini(id, { solved: true, answers: [ans(id, `A${id}`)], ...o });
+const target = (minis: MiniPuzzle[], groupId = FIRE, id = 100): Puzzle =>
+  mk(id, "T", { is_meta: true, is_minimeta: minis.length > 0, mini_puzzles: minis, rounds: [rd(groupId, ["target"], true)] });
+/** A solved feeder with its answer placed on the group. */
+const feederY = (o: Partial<Puzzle> = {}, groupId = FIRE) =>
+  mk(200, "Y", { solved: true, answers: [ans(900, "Y", [groupId])], rounds: [rd(groupId, ["feeds"])], ...o });
+const groupOf = (puzzles: Puzzle[], o: Partial<BoardGroup> = {}, groupId = FIRE, targetId = 100): BoardGroup => ({
+  ...fixtureBoard()[0], tag_group_id: groupId, target_puzzle_id: targetId, puzzles,
+  expected_feeding_answers: null, expected_feeding_answers_confirmed: true, ...o,
+});
+const five = (extra: Partial<Puzzle>[] = []) => [1, 2, 3, 4, 5].map((i) => mini(i, extra[i - 1] ?? {}));
+const nums = (g: BoardGroup, ps: Puzzle[]) => {
+  const c = groupCount(g, ps);
+  return [c.assigned, c.pending, c.expected, c.need];
+};
+
+describe("groupCount with minis", () => {
+  it("no minis, nothing stored: Expect stays unknown", () => {
+    const ps = [target([]), feederY()];
+    expect(nums(groupOf(ps), ps)).toEqual([1, 0, null, null]);
+    expect(effectiveExpected(groupOf(ps), ps)).toEqual({ expected: null, confirmed: true });
+  });
+  it("example C: 5 minis, 3 solved, Y solved and placed", () => {
+    const ps = [target([solvedMini(1), solvedMini(2), solvedMini(3), mini(4), mini(5)]), feederY()];
+    expect(nums(groupOf(ps), ps)).toEqual([4, 2, 6, 0]);
+  });
+  it("one mini expecting 2 makes the total 6", () => {
+    const ps = [target(five([{ expected_answers: 2 }]))];
+    expect(effectiveExpected(groupOf(ps), ps).expected).toBe(6);
+    expect(miniTotal(groupOf(ps), ps)).toBe(6);
+  });
+  it("a feeder that expects 1 adds to Expect but not to the minis' total", () => {
+    const ps = [target(five([{ expected_answers: 2 }])), feederY({ solved: false, answers: [] })];
+    expect(effectiveExpected(groupOf(ps), ps).expected).toBe(7);
+    expect(miniTotal(groupOf(ps), ps)).toBe(6);
+  });
+  it("a guessed mini makes Expect a guess; all confirmed, not", () => {
+    const guessed = [target(five([{}, { expected_answers_confirmed: false }]))];
+    expect(effectiveExpected(groupOf(guessed), guessed).confirmed).toBe(false);
+    const sure = [target(five())];
+    expect(effectiveExpected(groupOf(sure), sure).confirmed).toBe(true);
+  });
+  it("a guessed feeder makes Expect a guess", () => {
+    const ps = [target([mini(1), mini(2)]), feederY({ solved: false, answers: [], expected_answers_confirmed: false })];
+    expect(effectiveExpected(groupOf(ps), ps).confirmed).toBe(false);
+  });
+  it("a hand-set Expect wins, with its own confirmation", () => {
+    const ps = [target(five())];
+    expect(nums(groupOf(ps, { expected_feeding_answers: 8 }), ps)).toEqual([0, 5, 8, 3]);
+    expect(effectiveExpected(groupOf(ps, { expected_feeding_answers: 8, expected_feeding_answers_confirmed: false }), ps))
+      .toEqual({ expected: 8, confirmed: false });
+  });
+  it("a mini expecting 3 with 1 answer in, unsolved: its other 2 are pending", () => {
+    const ps = [target([mini(1, { expected_answers: 3, answers: [ans(1, "A")] })])];
+    expect(nums(groupOf(ps), ps)).toEqual([1, 2, 3, 0]);
+  });
+  it("two minis, one expecting 1 with none in, one expecting 3 with 1 in: Expect 4, Assigned 1, pending 3", () => {
+    const ps = [target([mini(1), mini(2, { expected_answers: 3, answers: [ans(2, "A")] })])];
+    expect(nums(groupOf(ps), ps)).toEqual([1, 3, 4, 0]);
+  });
+  it("a solved mini expecting 3 with 1 answer owes nothing", () => {
+    const ps = [target([mini(1, { solved: true, expected_answers: 3, answers: [ans(1, "A")] })])];
+    const c = groupCount(groupOf(ps), ps);
+    expect([c.assigned, c.pending]).toEqual([1, 0]);
+  });
+  it("minis count only in the group their parent is the target of", () => {
+    const px = target([solvedMini(1), mini(2)], FIRE, 100);
+    const po = target([solvedMini(3), solvedMini(4), solvedMini(5)], WATER, 101);
+    const ps = [px, po];
+    const gx = groupOf(ps, {}, FIRE, 100), go = groupOf(ps, {}, WATER, 101);
+    expect(nums(gx, ps)).toEqual([1, 1, 2, 0]);
+    expect(nums(go, ps)).toEqual([3, 0, 3, 0]);
+    expect(miniTotal(gx, ps)).toBe(2);
+  });
+});
+
+describe("the Expect editor's rules", () => {
+  const ps = [target(five([{ expected_answers: 2 }]))]; // minis' total 6
+  it("the minimum is the minis' total, 0 with none", () => {
+    expect(expectMinimum(groupOf(ps), ps)).toBe(6);
+    expect(expectMinimum(groupOf([target([])]), [target([])])).toBe(0);
+  });
+  it("a number below the minimum is refused with the server's sentence", () => {
+    expect(checkExpectedInput(groupOf(ps), ps, "5")).toEqual({
+      ok: false, message: "It can't be set below the 6 answers its minis give.",
+    });
+    expect(checkExpectedInput(groupOf(ps), ps, "5?").ok).toBe(false);
+  });
+  it("the minimum itself and above are accepted, guess mark kept", () => {
+    expect(checkExpectedInput(groupOf(ps), ps, "6")).toEqual({ ok: true, count: 6, guess: false });
+    expect(checkExpectedInput(groupOf(ps), ps, "8?")).toEqual({ ok: true, count: 8, guess: true });
+  });
+  it("clearing is allowed (back to the worked-out number); junk is refused", () => {
+    expect(checkExpectedInput(groupOf(ps), ps, " ")).toEqual({ ok: true, count: null, guess: false });
+    const junk = checkExpectedInput(groupOf(ps), ps, "x");
+    expect(junk.ok).toBe(false);
+  });
+  it("with nothing stored the editor starts from the worked-out number", () => {
+    expect(formatExpected(groupCount(groupOf(ps), ps))).toBe("6");
+    const guessed = [target(five([{ expected_answers_confirmed: false }]))];
+    expect(formatExpected(groupCount(groupOf(guessed), guessed))).toBe("5?");
+  });
+});
+
+describe("memberBadge", () => {
+  it("unpromoted: solved minis over all minis", () => {
+    const p = target([solvedMini(1), solvedMini(2), solvedMini(3), mini(4), mini(5)]);
+    expect(memberBadge(p, null, [p])).toEqual({ solved: 3, total: 5 });
+  });
+  it("promoted (example C): minis plus the group's feeders, Y solved", () => {
+    const p = target([solvedMini(1), solvedMini(2), solvedMini(3), mini(4), mini(5)]);
+    const ps = [p, feederY()];
+    expect(memberBadge(p, groupOf(ps), ps)).toEqual({ solved: 4, total: 6 });
+  });
+  it("a feeder of another group is not counted", () => {
+    const p = target([mini(1)]);
+    const ps = [p, feederY({}, WATER)];
+    expect(memberBadge(p, groupOf(ps), ps)).toEqual({ solved: 0, total: 1 });
   });
 });

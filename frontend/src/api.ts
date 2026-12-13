@@ -203,6 +203,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return d.message || "Teams are still playing — archive their servers to the hub first.";
     case "refused":
       return d.message || "That isn't possible right now.";
+    case "below_minis":
+      return d.message || "It can't be set below the answers its minis give.";
     case "hub_update_failed":
       return "Couldn't update the hub's channels — try again shortly.";
     case "multi_team_not_found":
