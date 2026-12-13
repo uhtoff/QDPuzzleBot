@@ -1236,8 +1236,12 @@ code. "Do first" marks the checks that rest on behaviour the automated tests onl
 use mocked database objects and a mocked sheet), so only a real run proves them.
 
 *Where things are run.* Discord commands are typed in the channel named in the check, by an
-organiser. Database queries are run as root on the server (`sudo -i`, then the `mysql` client):
-on the test database `puzzbot_new_test` for the test site, on `puzzbot_new` for live. Ids are
+organiser. Database queries are run as root on the server (`sudo -i`), logging in with
+`MYSQL_PWD="$(cat /etc/psa/.psa.shadow)" mysql -u admin <database>`: the test database is
+`puzzbot_new_test`, live is `puzzbot_new`. `ops/subpuzzle/check-2a.sh` runs checks 1 and 2 and
+shows one puzzle's groups, tags, minis and roll-up records
+(`check-2a.sh pre|post <database>`, `check-2a.sh state <database> <puzzle id>`); it uses that
+login by itself on the server. It is read-only. Ids are
 the numbers in the `id` column of `puzzles`, `tag_group` and `rollups`. A parent's hidden group
 is found with
 `SELECT id, name, status FROM tag_group WHERE type = 'Minimeta' AND target_puzzle_id = <parent id>`.
@@ -1333,8 +1337,9 @@ ordinary puzzles.
    you see one, stop and report it.
    If the 079 check returns any other row, run the migration file again with the mysql client
    (`migrate.py` records 079 as applied and will not run it again), from that site's checkout on
-   the server: `mysql puzzbot_new_test < migrations/079_subpuzzle_rollups.sql` on test, or
-   `mysql puzzbot_new < migrations/079_subpuzzle_rollups.sql` on live. Every statement in the
+   the server, logging in as Plesk's admin (root has no socket login there):
+   `MYSQL_PWD="$(cat /etc/psa/.psa.shadow)" mysql -u admin puzzbot_new_test < migrations/079_subpuzzle_rollups.sql`
+   on test, or the same with `puzzbot_new` on live. Every statement in the
    file is safe to run again (the old code can write a puzzle-keyed row in the few seconds of a
    push, which is why a re-run may be needed). Then run the three queries again. If rows
    remain, stop and report them. Run all three again after any later check that changes puzzles.
