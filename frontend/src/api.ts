@@ -100,6 +100,10 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "A mini can't be tagged into a group.";
     case "mini_of_a_mini":
       return "A mini can't have minis of its own.";
+    case "mini_as_target":
+      return "A mini can't be a clue's target. Use the puzzle it belongs to.";
+    case "mini_clue_on_parent":
+      return "A mini's clue already counts as its puzzle's own, so it can't be assigned to that puzzle.";
     case "csrf":
       return "Your session expired — please refresh the page.";
     case "discord_rate_limited": {
@@ -132,7 +136,7 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
     case "sheet_create_failed":
       return "Couldn't create the Google sheet, so nothing was created — try again shortly.";
     case "parent_sheet_missing":
-      return "This minimeta has no spreadsheet of its own — run Reconcile (apply) to recreate it, then try again.";
+      return "This puzzle has no spreadsheet of its own — run Reconcile (apply) to recreate it, then try again.";
     case "sheet_mode_locked":
       return "This hunt already has puzzles or groups, so its sheet mode can't be changed.";
     case "files_mode_no_solved_sheet":
@@ -160,9 +164,7 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
     case "target_elsewhere":
       return "That puzzle is already another group's target, and a puzzle can only be the target of one group.";
     case "is_mini":
-      return "That puzzle is part of a minimeta, so it can't be a group's target.";
-    case "is_minimeta":
-      return "That puzzle is a minimeta, so it can't be a group's target.";
+      return "That puzzle is a mini, so it can't be a group's target.";
     case "bad_type":
       return "That isn't a type a group's target can be.";
     case "type_needed":
@@ -201,6 +203,10 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return d.message || "Teams are still playing — archive their servers to the hub first.";
     case "refused":
       return d.message || "That isn't possible right now.";
+    case "no_minis":
+      return "This puzzle has no minis.";
+    case "below_minis":
+      return d.message || "It can't be set below the answers its minis give.";
     case "hub_update_failed":
       return "Couldn't update the hub's channels — try again shortly.";
     case "multi_team_not_found":
@@ -453,26 +459,6 @@ export function useSetPuzzleLink(uid: string) {
   return useMutation({
     mutationFn: ({ puzzleId, url }: { puzzleId: number; url: string }) =>
       apiSend<{ ok: boolean }>(`/api/puzzles/${puzzleId}/link`, "POST", { url }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
-  });
-}
-
-export function useMakeMinimeta(uid: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean }>(`/api/puzzles/${puzzleId}/make-minimeta`, "POST"),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
-  });
-}
-
-export function useRemoveMinimeta(uid: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
-        `/api/puzzles/${puzzleId}/remove-minimeta`, "POST",
-      ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }
@@ -731,6 +717,20 @@ export function useDeleteMini(uid: string) {
     mutationFn: ({ parentId, miniId }: { parentId: number; miniId: number }) =>
       apiSend<{ ok: boolean; sheet_warning?: string }>(
         `/api/puzzles/${parentId}/minis/${miniId}`,
+        "DELETE"
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["hunt", uid] });
+    },
+  });
+}
+
+export function useDeleteMinis(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (puzzleId: number) =>
+      apiSend<{ ok: boolean; deleted: number; sheet_warning?: string }>(
+        `/api/puzzles/${puzzleId}/minis`,
         "DELETE"
       ),
     onSuccess: () => {

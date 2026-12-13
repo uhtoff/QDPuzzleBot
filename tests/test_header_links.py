@@ -438,6 +438,7 @@ async def test_new_mini_gets_a_link_to_its_parent_at_tab_generation():
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
         _wire(mpdb, mtdb, {40: parent}, {})
+        mtdb.get_minimeta_group.return_value.expected_feeding_answers = None  # nothing hand-set
         mpdb.get_minis.side_effect = lambda pid: [MagicMock(), MagicMock()]
         await svc.create_mini(guild, hunt, parent, "Mini 1")
     kwargs = gsheet.create_puzzle_spreadsheet.await_args.kwargs
@@ -472,6 +473,7 @@ async def test_first_mini_rewrites_the_minimetas_feeds_line(mini_count, rewritte
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
         _wire(mpdb, mtdb, {21: meta, 40: hydrated}, {1: make_round(id=1, target_puzzle_id=21)})
+        mtdb.get_minimeta_group.return_value.expected_feeding_answers = None  # nothing hand-set
         mpdb.get_minis.side_effect = lambda pid: [MagicMock()] * mini_count
         await svc.create_mini(guild, hunt, parent, "Mini 1")
     expected = {400: [Link("Round Meta", _url("SHEET1", 501))]} if rewritten else {}

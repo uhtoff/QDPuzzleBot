@@ -2,7 +2,7 @@
 // "walk every group, dedupe puzzles by id" loop (one via an O(n²)
 // findIndex); these pin the shared helper's dedupe and ordering.
 import { describe, expect, it } from "vitest";
-import { puzzleOptions, puzzlesById } from "./boardPuzzles";
+import { evidenceTargetOptions, puzzleOptions, puzzlesById } from "./boardPuzzles";
 import type { BoardGroup, Puzzle } from "../types";
 
 const puzzle = (id: number, name: string) => ({ id, name }) as Puzzle;
@@ -30,5 +30,25 @@ describe("puzzleOptions", () => {
       { value: "11", label: "Bravo" },
       { value: "12", label: "Charlie" },
     ]);
+  });
+});
+
+describe("evidenceTargetOptions", () => {
+  const withMinis = (id: number, name: string, minis: number[]) =>
+    ({ id, name, mini_puzzles: minis.map((m) => ({ id: m })) }) as unknown as Puzzle;
+  const board = [
+    group(1, [withMinis(10, "Parent", [20, 21]), withMinis(11, "Other", [])]),
+  ];
+
+  it("leaves out the parent of a mini source", () => {
+    expect(evidenceTargetOptions(board, 21)).toEqual([{ value: "11", label: "Other" }]);
+  });
+
+  it("still lists the parent for a clue from a sibling puzzle", () => {
+    expect(evidenceTargetOptions(board, 11).map((o) => o.value)).toEqual(["10", "11"]);
+  });
+
+  it("lists everything for a sourceless clue", () => {
+    expect(evidenceTargetOptions(board, null).map((o) => o.value)).toEqual(["10", "11"]);
   });
 });

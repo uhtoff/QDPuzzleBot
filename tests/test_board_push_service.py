@@ -24,9 +24,9 @@ EXPECTED_PUSH_METHODS = {
     "convert_to_puzzle", "convert_to_type",
     "create_mini", "create_puzzle", "create_tag_group", "delete_hunt",
     "delete_puzzle", "delete_round", "edit_answer", "erase_note", "extract_target_to_category",
-    "log_clues", "make_group_target", "make_minimeta", "place_answer",
+    "log_clues", "make_group_target", "place_answer",
     "remove_hunt_sheet",
-    "remove_answer", "remove_minimeta", "remove_sheet", "rename_group", "rename_puzzle",
+    "remove_answer", "delete_minis", "remove_sheet", "rename_group", "rename_puzzle",
     "set_expected_answers", "set_expected_feeding_answers", "set_feeds_nothing", "set_hunt_role", "set_puzzle_url", "solve", "sync_file_tabs", "tag_with_edge", "unsolve",
     "unplace_answer", "untag_from", "update_hunt_settings", "update_puzzle_field",
 }
@@ -327,21 +327,22 @@ async def test_erase_note_bad_index_does_not_emit():
     notifier.board_changed.assert_not_awaited()
 
 
-# ---- make_minimeta ----
+# ---- _mark_has_minis ----
 
 @pytest.mark.asyncio
-async def test_make_minimeta_emits_board_changed():
+async def test_mark_has_minis_pushes_nothing_itself():
+    """Its caller, create_mini, carries the push; a marker write alone changes
+    nothing the board shows."""
     notifier = _notifier()
     svc = _svc(notifier)
-    hunt = _hunt()
     puzzle = make_puzzle(id=1, hunt_id=10)
 
-    with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
-         patch("bot.core.puzzle_service.HuntJsonDb") as hdb:
-        hdb.get_by_attr.return_value = hunt
-        await svc.make_minimeta(puzzle)
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
+        await svc._mark_has_minis(puzzle)
 
-    notifier.board_changed.assert_awaited_once_with(hunt)
+    assert puzzle.puzzle_type == "Minimeta"
+    pdb.commit.assert_called_once_with(puzzle)
+    notifier.board_changed.assert_not_awaited()
 
 
 # ---- delete_hunt ----

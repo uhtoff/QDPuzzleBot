@@ -7,7 +7,7 @@ meta, solutions, a filterable puzzle list, evidence, and live Discord
 activity.
 Write (organiser-gated except notes/evidence): notes, retag puzzles between
 metas (drag board + add/remove menu), create puzzles and metas, solve/unsolve,
-sheets, clues/evidence, minimeta and convert-to-* type changes, rename,
+sheets, clues/evidence, minis (add, delete all) and convert-to-* type changes, rename,
 tag-group delete/rename, reconcile, and rollup rebuild — roughly 36 write
 routes in total. **Admin-gated** (a strictly narrower set of role names) are
 the hunt-lifecycle routes only: hunt create, settings, archive, solved-sheet,

@@ -14,7 +14,7 @@ from functools import wraps
 
 from bot.utils import urls
 from bot.utils import config
-from bot.store import PuzzleData, PuzzleJsonDb, GuildSettings, GuildSettingsDb, \
+from bot.store import MINIMETA_GROUP_TYPE, PuzzleData, PuzzleJsonDb, GuildSettings, GuildSettingsDb, \
     TagGroupJsonDb, TagGroupData, HuntData, HuntJsonDb, TagGroupCategoryDb, HuntCategoryDb, \
     resolve_group, split_group_and_answer, GroupSplit, MediaJsonDb, CanvasJsonDb, MultiTeamDb
 from bot.store.puzzle_data import AdditionalSheetData
@@ -45,6 +45,7 @@ from bot.core.sheet_location import (additional_sheet_location, drive_folder_lin
 import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
 from bot.core import matching
+from bot.core.refusals import MINI_REFUSALS, below_minis_message
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
 
 logger = logging.getLogger(__name__)
@@ -130,7 +131,7 @@ _UNSTORED_SETTING_KEYS = {
     PuzzleData: {
         "is_target": "It's worked out from the puzzle's groups — use `!convert_to_meta` "
                      "(or the other `!convert_to_*` commands).",
-        "is_minimeta": "It's worked out from the puzzle's minis — use `!make_minimeta`.",
+        "is_minimeta": "It's worked out from the puzzle's minis.",
         "mini_of": "It's worked out from the puzzle's `subpuzzle` tag, not a setting.",
         "mini_group_id": "It's worked out from the puzzle's `subpuzzle` tag, not a setting.",
         "tags": "Use `!feeds` / `!informs` / `!groups_with` / `!remove_from`.",
@@ -166,18 +167,15 @@ _UNSTORED_SETTING_KEYS = {
 }
 
 
-# Service refusal codes (RuntimeError text) of the tag and mini commands, as the
-# one sentence the user sees.
-_MINI_REFUSALS = {
-    "mini_no_tags": "A mini can't be tagged into a group.",
-    "mini_of_a_mini": "A mini can't have minis of its own.",
-}
-
-
 # Hunts with a !refresh_pins run in progress, and the running tasks (held so
 # they aren't garbage-collected mid-run).
 _PIN_REFRESH_RUNNING: set[int] = set()
 _PIN_REFRESH_TASKS: set = set()
+
+
+def _minis(count: int) -> str:
+    """'mini' or 'minis' for *count*."""
+    return "mini" if count == 1 else "minis"
 
 
 def _voice_id(row) -> int:
@@ -513,15 +511,9 @@ class Puzzles(commands.Cog):
                 # Check if we've actually got the metapuzzle for a group and set the right channel type if so
                 # Otherwise grab the group from the category
                 if puzzle:
-                    tag_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
-                    if tag_group:
+                    tag_group = self._group_for_puzzle_channel(puzzle, ctx.channel)
+                    if tag_group and tag_group.target_puzzle_id == puzzle.id:
                         channel_type = tag_group.type
-                    else:
-                        # Direct category_id lookup misses solved/overflow
-                        # categories (join-table-owned, not the group's
-                        # primary category) — use the split-layout-aware
-                        # resolver so a puzzle moved there still finds its group.
-                        tag_group = self._tag_group_for_channel(ctx.channel)
                     hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         print (f"Channel type: {channel_type}")
         # Attribute the rest of this command's DB/Google/Discord work to its hunt.
@@ -1171,21 +1163,76 @@ class Puzzles(commands.Cog):
         Usage: `!puzzle puzzle-name`
         Example: `!puzzle clueless-crossword`
         Run in the hunt or group you want the puzzle to belong to. Alias: `!p`
+        In a mini's thread it asks whether you meant a new mini of that puzzle
+        or a puzzle in the group.
 
         Delegates to PuzzleService.create_puzzle (Phase 5 strangle).
         Bang-edge duplicate check + ctx.send ack stay at this level.
         """
-        from bot.core.notifier import DiscordNotifier
-
         puzzle_name = arg
         hunt = self.get_hunt(ctx)
-        guild = ctx.guild
 
         if hunt is None:
             return await ctx.send(":x: I can't tell which hunt this is — run this in a hunt channel.")
 
         env = self.environment.get(ctx.message.id)
         round_data = env.get("tag_group") if env else None
+
+        # In a mini's thread the new puzzle could be a mini of the same parent or
+        # an ordinary puzzle in the group: ask before anything is created.
+        here = self.get_puzzle(ctx)
+        parent = (PuzzleJsonDb.get_by_attr(id=here.mini_of)
+                  if here is not None and here.mini_of is not None else None)
+        if parent is not None:
+            # "The group": the one `!p` typed in the PARENT's channel would use,
+            # never a hidden Minimeta group (no ordinary puzzle goes in one).
+            parent_channel = ctx.guild.get_channel(parent.channel_id) if parent.channel_id else None
+            group = (self._group_for_puzzle_channel(parent, parent_channel)
+                     if parent_channel is not None else None)
+            if group is not None and group.type == MINIMETA_GROUP_TYPE:
+                group = self._tag_group_for_channel(parent_channel)
+            if group is not None and group.type == MINIMETA_GROUP_TYPE:
+                group = None
+            return await self._ask_mini_or_puzzle(ctx, hunt, parent, group, puzzle_name)
+        await self._create_puzzle_in_group(ctx, hunt, round_data, puzzle_name)
+
+    async def _ask_mini_or_puzzle(self, ctx, hunt, parent, round_data, puzzle_name):
+        """`!p name` in a mini's thread: a new mini of *parent*, or a puzzle in the
+        group `!p` would create it in from here. The prompt runs after the command's
+        lock on this thread is released; "New mini" takes *parent*'s lock."""
+        group_text = f"a puzzle in **{round_data.name}**" if round_data is not None else "an ordinary puzzle"
+        group_label = "Puzzle in the group" if round_data is not None else "Ordinary puzzle"
+
+        async def prompt_then_create():
+            view = ChoiceView(ctx.author.id, [
+                ("mini", "New mini", discord.ButtonStyle.success),
+                ("group", group_label, discord.ButtonStyle.primary),
+                ("cancel", "Cancel", discord.ButtonStyle.secondary),
+            ])
+            view.message = await ctx.send(
+                f"Did you mean a new mini of **{parent.name}**, or {group_text}?", view=view)
+            await view.wait()
+            if view.value == "mini":
+                async with puzzle_lock(parent.id):
+                    fresh = PuzzleJsonDb.get_by_attr(id=parent.id)
+                    if fresh is None:
+                        await ctx.send(":x: This puzzle no longer exists \u2014 nothing created.")
+                        return
+                    await self._add_mini_to(
+                        ctx, fresh, puzzle_name,
+                        refresh_pin=lambda: self.web_refresh_info(ctx.guild, hunt, fresh))
+            elif view.value == "group":
+                await self._create_puzzle_in_group(ctx, hunt, round_data, puzzle_name)
+            else:
+                await ctx.send(":x: Cancelled.")
+
+        await after_puzzle_unlock(prompt_then_create)
+
+    async def _create_puzzle_in_group(self, ctx, hunt, round_data, puzzle_name):
+        """Create an ordinary puzzle in *round_data* (None: the hunt). The body of `!p`."""
+        from bot.core.notifier import DiscordNotifier
+
+        guild = ctx.guild
 
         # Serialize check+create per hunt, exactly as POST /hunts/<uid>/puzzles
         # does: create_puzzle takes no lock of its own (bot/core is lock-free by
@@ -1652,6 +1699,16 @@ class Puzzles(commands.Cog):
         except Exception:
             logger.exception("web_refresh_info: failed to refresh pinned info for puzzle %s", puzzle.id)
 
+    def _group_for_puzzle_channel(self, puzzle, channel):
+        """The group `!p` creates in when typed in a puzzle's own channel: the group
+        whose target the puzzle is, else the group owning the channel's category
+        (split-layout aware: a puzzle moved to a solved/overflow category still
+        finds its group). None when neither exists."""
+        target_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+        if target_group:
+            return target_group
+        return self._tag_group_for_channel(channel)
+
     def _tag_group_for_channel(self, channel):
         """Resolve the tag_group owning a channel's category — primary category
         first, then the join table for solved/overflow categories."""
@@ -2072,96 +2129,126 @@ class Puzzles(commands.Cog):
 
     @commands.command()
     async def make_minimeta(self, ctx):
-        """*Convert this puzzle into a minimeta cluster that holds mini-puzzles.*
+        """*No longer needed: `!add_mini` works in any puzzle's channel.*
 
         Usage: `!make_minimeta`
-        Example: `!make_minimeta`
-        Run in a puzzle channel, then add minis with `!add_mini`."""
-        puzzle = self.get_puzzle(ctx)
-        if not puzzle:
-            return await self.send_not_puzzle_channel(ctx)
-        await self.service.make_minimeta(puzzle)
-        await ctx.send(f":white_check_mark: **{puzzle.name}** is now a minimeta cluster. Use `!add_mini` to add mini-puzzles.")
-        await self.info(ctx, update=True)
+        Kept so the old command still answers; it changes nothing."""
+        await ctx.send("You don't need this any more: `!add_mini name` works in any puzzle's channel.")
 
-    @commands.command()
+    @commands.command(aliases=["remove_minimeta"])
     @is_organiser()
-    async def remove_minimeta(self, ctx):
-        """*Revert this minimeta back to an ordinary puzzle, deleting its mini-puzzles.*
+    @with_puzzle_mutex(wait=False)
+    async def delete_minis(self, ctx):
+        """*Delete every mini of this puzzle.*
 
-        Usage: `!remove_minimeta`
-        Example: `!remove_minimeta`
-        Run in the minimeta's channel. Deletes every mini-puzzle (thread + sheet) and
-        the rollup table, then clears the Minimeta type. Organisers/admins only;
-        asks to confirm. Not recoverable."""
+        Usage: `!delete_minis`
+        Example: `!delete_minis`
+        Run in the puzzle's channel. Deletes each mini (thread + sheet tab) and, if
+        the puzzle has no group of its own, puts its tab back to an ordinary puzzle's.
+        Organisers/admins only; asks to confirm. Not recoverable. Also `!remove_minimeta`."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
         # Same bar as !delete_mini, which asks before deleting ONE mini: this
-        # deletes every one of them plus the rollup, and none of it comes back.
-        minis = self.service.get_minis(puzzle.id)
-        count = f"{len(minis)} mini-puzzle(s)" if minis else "every mini-puzzle"
-        if not await self._confirm_destructive(
-                ctx, f"Remove minimeta **{puzzle.name}**, deleting {count} "
-                     f"(threads + sheet tabs) and its rollup table?"):
-            return
+        # deletes every one of them, and none of it comes back.
+        count = len(self.service.get_minis(puzzle.id))
+        if not count:
+            return await ctx.send(f":x: {MINI_REFUSALS['no_minis']}")
+        puzzle_id = puzzle.id
+        name = puzzle.name
+
+        async def confirm_then_delete():
+            # Confirm outside the lock (L1), then take it again for the delete: the
+            # same span the dashboard's DELETE /puzzles/<id>/minis holds.
+            if not await self._confirm_destructive(
+                    ctx, f"Delete all {count} {_minis(count)} of **{name}** "
+                         f"(threads and sheet tabs)? This can't be undone."):
+                return
+            # Re-read under the lock. The service re-reads the minis itself, so a
+            # puzzle emptied while the prompt was open reports no_minis.
+            async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+                if fresh is None:
+                    await ctx.send(":x: This puzzle no longer exists \u2014 nothing was deleted.")
+                    return
+                await self._delete_minis_now(ctx, fresh)
+
+        await after_puzzle_unlock(confirm_then_delete)
+
+    async def _delete_minis_now(self, ctx, puzzle):
+        """!delete_minis' delete, pin refresh and replies, under the puzzle lock.
+        The service re-reads the minis itself, so the count reported is what went."""
+        sheet_warning = None
         try:
-            await self.service.remove_minimeta(ctx.guild, self.get_hunt(ctx), puzzle)
-        except RuntimeError:
-            return await ctx.send(":x: This puzzle is not a minimeta.")
-        await ctx.send(
-            f":white_check_mark: **{puzzle.name}** is no longer a minimeta; its "
-            f"mini-puzzles were removed."
-        )
+            deleted = await self.service.delete_minis(ctx.guild, self.get_hunt(ctx), puzzle)
+        except SheetRefreshError as exc:
+            # The minis are gone; a meta sheet is stale. ``deleted`` is the true count.
+            sheet_warning = exc
+            deleted = exc.deleted or 0
+        except RuntimeError as exc:
+            if str(exc) in MINI_REFUSALS:
+                return await ctx.send(f":x: {MINI_REFUSALS[str(exc)]}")
+            raise
+        await ctx.send(f":white_check_mark: Deleted {deleted} {_minis(deleted)} of **{puzzle.name}**.")
         await self.info(ctx, update=True)
+        if sheet_warning:
+            await self._warn_stale_sheets(ctx, sheet_warning)
 
     @commands.command()
     @with_puzzle_mutex(wait=True)
     async def add_mini(self, ctx, *args):
-        """*Add a mini-puzzle (its own thread + sheet) to this minimeta.*
+        """*Add a mini (its own thread + sheet) to this puzzle.*
 
         Usage: `!add_mini name`
         Example: `!add_mini hidden word search`
-        Run in the minimeta channel (see `!make_minimeta`)."""
+        Run in any puzzle's channel."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
         name = " ".join(args).strip()
         if not name:
             return await ctx.send(":x: Provide a name: `!add_mini Puzzle Name`")
+        # The mini list lives on this puzzle's pin: refresh the channel it was typed in.
+        await self._add_mini_to(ctx, puzzle, name,
+                                refresh_pin=lambda: self.info(ctx, update=True))
+
+    async def _add_mini_to(self, ctx, parent, name, *, refresh_pin):
+        """Create a mini of *parent*, refresh its pinned mini list through
+        *refresh_pin* (an awaitable factory) and reply. Shared by `!add_mini` and
+        the "New mini" choice of `!p` in a mini's thread, so both give the same
+        refusals and the same reply."""
         try:
             mini = await self.service.create_mini(
-                ctx.guild, self.get_hunt(ctx), puzzle, name
+                ctx.guild, self.get_hunt(ctx), parent, name
             )
         except RuntimeError as exc:
             if str(exc) == "parent_sheet_missing":
                 return await ctx.send(
-                    ":x: This minimeta has no spreadsheet of its own, so a mini's tab has "
+                    ":x: This puzzle has no spreadsheet of its own, so a mini's tab has "
                     "nowhere to go. Run `!reconcile apply` to recreate it, then try again.")
-            if str(exc) in _MINI_REFUSALS:
-                return await ctx.send(f":x: {_MINI_REFUSALS[str(exc)]}")
+            if str(exc) in MINI_REFUSALS:
+                return await ctx.send(f":x: {MINI_REFUSALS[str(exc)]}")
             return await ctx.send(f":x: Could not create mini-puzzle: {exc}")
         except HttpError:
             logger.exception("!add_mini: sheet creation failed for %s", name)
             return await ctx.send(
                 ":x: Couldn't create the mini-puzzle's Google sheet tab, so the mini was "
                 "not created. Please try again shortly.")
-        await self.info(ctx, update=True)  # refresh the minimeta's pinned mini list
-        await ctx.send(f":white_check_mark: Created mini-puzzle **{mini.name}**. Thread: <#{mini.channel_id}>")
+        await refresh_pin()  # refresh the minimeta's pinned mini list
+        await ctx.send(f":white_check_mark: Created mini **{mini.name}**. Thread: <#{mini.channel_id}>")
 
     @commands.command()
     async def list_minis(self, ctx):
-        """*List the mini-puzzles in this minimeta with their numbers and solve state.*
+        """*List this puzzle's minis with their numbers and solve state.*
 
         Usage: `!list_minis`
         Example: `!list_minis`
-        Run in the minimeta channel. Numbers feed `!solve_mini` / `!unsolve_mini`."""
+        Run in the puzzle's channel. Numbers feed `!solve_mini` / `!unsolve_mini`."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
         minis = self.service.get_minis(puzzle.id)
         if not minis:
-            return await ctx.send(":x: No mini-puzzles found. Use `!add_mini` to add one.")
+            return await ctx.send(":x: This puzzle has no minis. Use `!add_mini name` to add one.")
         embed = self._build_mini_list_embed(
             puzzle, minis, self.get_hunt(ctx),
             title=f"Mini-puzzles for {puzzle.name}",
@@ -2196,11 +2283,11 @@ class Puzzles(commands.Cog):
     @commands.command()
     @with_puzzle_mutex(wait=True)
     async def solve_mini(self, ctx, number: int, *args):
-        """*Record the answer for a numbered mini-puzzle in this minimeta.*
+        """*Record the answer for a numbered mini of this puzzle.*
 
         Usage: `!solve_mini number answer`
         Example: `!solve_mini 2 BLUE WHALE`
-        Run in the minimeta channel; get the number from `!list_minis`."""
+        Run in the puzzle's channel; get the number from `!list_minis`."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
@@ -2220,6 +2307,13 @@ class Puzzles(commands.Cog):
             )
         except ValueError as exc:
             return await ctx.send(f":x: {exc}")
+        except AnswerCountShort as short:
+            # The mini expects more answers than this would leave: the same
+            # Solve / Just add / Cancel prompt `!solve` gives, for that mini.
+            mini = self.service.get_minis(puzzle.id)[number - 1]
+            await self._solve_cut_short(ctx, mini, self.get_hunt(ctx), self._normalize_solution(
+                solution.split()), short, parent=puzzle)
+            return
         except SheetRefreshError as exc:
             sheet_warning = exc
         await self.info(ctx, update=True)  # refresh the minimeta's pinned mini list
@@ -2308,14 +2402,22 @@ class Puzzles(commands.Cog):
             report = ctx.send
 
         hunt = self.get_hunt(ctx)
+        parent_id = mini.mini_of
+        sheet_warning = None
         try:
             minimeta = await self.service.delete_mini(ctx.guild, hunt, mini)
+        except SheetRefreshError as exc:
+            # The mini is gone; the parent's sheet is stale (the error says which).
+            sheet_warning = exc
+            minimeta = PuzzleJsonDb.get_by_attr(id=parent_id)
         except Exception:
             logger.exception("Mini-puzzle deletion failed")
             return await ctx.send(":x: Mini-puzzle deletion failed")
         # ctx-free pin refresh: !info would resolve the deleted mini in thread context.
         await self.web_refresh_info(ctx.guild, hunt, minimeta)
         await report(f":white_check_mark: Deleted mini-puzzle **{mini.name}**.")
+        if sheet_warning:
+            await report(f":warning: {sheet_warning}")
 
     async def _store_clue_attachment(self, ctx, hunt):
         """Store the first image attached to ctx.message, if any.
@@ -2363,7 +2465,12 @@ class Puzzles(commands.Cog):
         if not note.strip() and media_id is None:
             await ctx.send(":warning: No clue text or image provided.")
             return
-        await self.service.log_clues(hunt, puzzle, [note.strip()], media_id=media_id)
+        try:
+            await self.service.log_clues(hunt, puzzle, [note.strip()], media_id=media_id)
+        except RuntimeError as exc:
+            if str(exc) not in MINI_REFUSALS:
+                raise
+            return await ctx.send(f":x: {MINI_REFUSALS[str(exc)]}")
         asyncio.create_task(self.service.refresh_evidence_safe(hunt))
         if puzzle is not None:
             asyncio.create_task(self.service.refresh_informs_targets(hunt, puzzle))
@@ -2400,7 +2507,12 @@ class Puzzles(commands.Cog):
         if not notes:
             await ctx.send(":warning: No items provided.")
             return
-        await self.service.log_clues(hunt, puzzle, notes)
+        try:
+            await self.service.log_clues(hunt, puzzle, notes)
+        except RuntimeError as exc:
+            if str(exc) not in MINI_REFUSALS:
+                raise
+            return await ctx.send(f":x: {MINI_REFUSALS[str(exc)]}")
         asyncio.create_task(self.service.refresh_evidence_safe(hunt))
         asyncio.create_task(self.service.refresh_informs_targets(hunt, puzzle))
         await ctx.send(f":pencil: {len(notes)} clue{'s' if len(notes) != 1 else ''} logged from **{puzzle.name}**.")
@@ -2549,7 +2661,7 @@ class Puzzles(commands.Cog):
         try:
             await call
         except RuntimeError as exc:
-            message = _MINI_REFUSALS.get(str(exc))
+            message = MINI_REFUSALS.get(str(exc))
             if message is None:
                 raise
             await ctx.send(f":x: {message}")
@@ -3103,7 +3215,8 @@ class Puzzles(commands.Cog):
                 ctx, puzzle, new_type, error_if_not_meta=error_if_not_meta,
                 wrong_state_msg=wrong_state_msg, expect_delete=expect_delete)
         except RuntimeError as e:
-            await ctx.send(f":x: {e}")
+            # A mini's refusal code ("is_mini") is spoken as its one sentence.
+            await ctx.send(f":x: {MINI_REFUSALS.get(str(e), e)}")
             return
         if (new_type == "Group" and tag_group.target_puzzle_id != puzzle.id
                 and PuzzleJsonDb.get_by_attr(id=puzzle.id) is not None):
@@ -3333,8 +3446,7 @@ class Puzzles(commands.Cog):
             "not_member": f"This puzzle isn't tagged to {group}.",
             "target_elsewhere": ("This puzzle is already another group's target, and a puzzle "
                                  "can only be the target of one group."),
-            "is_mini": "This puzzle is part of a minimeta, so it can't be a group's target.",
-            "is_minimeta": "This puzzle is a minimeta, so it can't be a group's target.",
+            "is_mini": MINI_REFUSALS["is_mini"],
             "type_needed": (f"{group} has no target yet, so say which type: `meta`, "
                             "`capstone` or `runaround`."),
             "bad_type": "That isn't a target type — use `meta`, `capstone` or `runaround`.",
@@ -4780,12 +4892,11 @@ class Puzzles(commands.Cog):
         embed.add_field(name="Solving", inline=False, value=self._solve_commands_field_value(
             mini=puzzle.mini_of is not None))
         # !p here creates the new puzzle in the group whose category this channel
-        # sits in (cog_before_invoke's tag_group), i.e. alongside this one.
-        embed.add_field(
-            name="Commands",
-            value="`!info` re-post this · `!p name` add another puzzle alongside this one",
-            inline=False,
-        )
+        # sits in (cog_before_invoke's tag_group), i.e. alongside this one. In a
+        # mini's thread it asks whether a new mini or a puzzle was meant.
+        p_line = ("`!p name` add a mini or a puzzle (it asks which)" if puzzle.mini_of is not None
+                  else "`!p name` add another puzzle alongside this one")
+        embed.add_field(name="Commands", value=f"`!info` re-post this · {p_line}", inline=False)
         # A mini cannot be tagged or made a target (both are refused), so its
         # info leaves the Tagging line and !make_target out.
         is_mini = puzzle.mini_of is not None
@@ -5220,7 +5331,7 @@ class Puzzles(commands.Cog):
             ctx, puzzle, was_solved=False, mode="full", sheet_warning=sheet_warning,
             note=count_lowered_note(puzzle, expected_before, declared_before))
 
-    async def _solve_cut_short(self, ctx, puzzle, hunt, solution, short):
+    async def _solve_cut_short(self, ctx, puzzle, hunt, solution, short, *, parent=None):
         """!solve would leave fewer answers than the declared count: ask whether
         to solve anyway (the count drops to the answers in), just add the
         answer, or cancel. Nothing is written until a choice is made.
@@ -5256,6 +5367,11 @@ class Puzzles(commands.Cog):
                                    "— nothing recorded. Run `!solve` again.")
                     return
                 await self._write_cut_short(ctx, hunt, fresh, solution, view.value)
+                if parent is not None:
+                    # A mini's solve: the mini list is on the PARENT's pin, and
+                    # the relock pointed the command's environment at the mini.
+                    self._refresh_environment(ctx, parent.id)
+                    await self.info(ctx, update=True)
 
         await after_puzzle_unlock(prompt_then_write)
 
@@ -5425,7 +5541,7 @@ class Puzzles(commands.Cog):
 
         Usage: `!feeders` to report, `!feeders N` (or `N?` for a guess), `!feeders clear`; N from 1 to 50
         Example: `!feeders 6`
-        Shows the answers placed, the unsolved puzzles matched and how many are still needed.
+        Shows the answers placed, how many more are on the way and how many are still needed.
         Run in a metapuzzle's own channel."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
@@ -5447,16 +5563,23 @@ class Puzzles(commands.Cog):
             else:
                 need = f"{c.need} still needed"
             answers = "answer" if c.assigned == 1 else "answers"
-            puzzles = "puzzle" if c.pending == 1 else "puzzles"
-            await ctx.send(f"{group.name}: {c.assigned} {answers} placed, {c.pending} unsolved "
-                           f"{puzzles} matched, expecting {expected} \u2014 {need}.")
+            await ctx.send(f"{group.name}: {c.assigned} {answers} placed, {c.pending} more "
+                           f"on the way, expecting {expected} \u2014 {need}.")
             return
         if text.lower() == "clear":
             try:
                 await self.service.set_expected_feeding_answers(
                     hunt, group, None, confirmed=True, by=ctx.author.display_name)
             except ValueError as exc:
-                await ctx.send(self._feeders_refusal(str(exc)))
+                await ctx.send(self._feeders_refusal(str(exc), hunt, group))
+                return
+            # A group with minis does not go back to unknown: say what it reads now.
+            c = self.service.feeding_counts(hunt, group)
+            if c.expected is not None:
+                await ctx.send(
+                    f":white_check_mark: {group.name}'s expected count is cleared. "
+                    f"It now follows its minis: "
+                    f"{matching.format_expected(c.expected, c.confirmed)}.")
                 return
             await ctx.send(f":white_check_mark: {group.name}'s expected count is cleared.")
             return
@@ -5470,14 +5593,16 @@ class Puzzles(commands.Cog):
             await self.service.set_expected_feeding_answers(
                 hunt, group, n, confirmed=confirmed, by=ctx.author.display_name)
         except ValueError as exc:
-            await ctx.send(self._feeders_refusal(str(exc)))
+            await ctx.send(self._feeders_refusal(str(exc), hunt, group))
             return
         await ctx.send(f":white_check_mark: {group.name} now expects "
                        f"{matching.format_expected(n, confirmed)} feeding answers.")
 
-    @staticmethod
-    def _feeders_refusal(kind):
-        """The one-line refusal for `!feeders` on a target that takes no count."""
+    def _feeders_refusal(self, kind, hunt=None, group=None):
+        """The one-line refusal for `!feeders`: a target that takes no count, or
+        (``below_minis``) a count under the answers the group's minis give."""
+        if kind == "below_minis":
+            return ":x: " + below_minis_message(self.service.group_mini_total(hunt, group))
         return {
             "capstone": ":x: Capstones don't accept feeder counts.",
             "runaround": ":x: Runarounds don't accept feeder counts.",
@@ -6133,6 +6258,12 @@ class Puzzles(commands.Cog):
         except Exception:
             logger.exception("Puzzle deletion failed")
             await ctx.send(":x: Channel deletion failed")
+        if puzzle.mini_of:
+            # A mini's row is on its PARENT's pinned info: refresh that (ctx-free:
+            # the thread this ran in is gone).
+            parent = PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
+            if parent is not None:
+                await self.web_refresh_info(ctx.guild, hunt, parent)
         self.set_puzzle(ctx, None)
 
     async def _warn_failed_channels(self, channel, failed):

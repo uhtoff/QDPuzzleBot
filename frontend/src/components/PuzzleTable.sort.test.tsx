@@ -7,7 +7,7 @@ import { EMPTY_FILTER } from "../lib/puzzleFilter";
 import type { PuzzleSort } from "../lib/puzzleSort";
 import type { HuntDetail, Puzzle } from "../types";
 
-const detail = { hunt: { uid: "h", archived: false, can_manage: false } } as unknown as HuntDetail;
+const detail = { hunt: { uid: "h", archived: false, can_manage: false }, board: [] } as unknown as HuntDetail;
 
 let id = 1;
 const mk = (p: Partial<Puzzle>) =>
@@ -31,7 +31,7 @@ const render = (sort: PuzzleSort) =>
     <QueryClientProvider client={new QueryClient()}>
       <MantineProvider>
         <PuzzleTable
-          detail={detail} puzzles={puzzles} live={{}} voice={{ channels: {}, hunts: {} }}
+          detail={detail} badges={new Map()} puzzles={puzzles} live={{}} voice={{ channels: {}, hunts: {} }}
           onSolve={noop} onOpenNotes={noop} onOpenChat={noop}
           filter={filter} onFilterChange={noop} sort={sort} onSortChange={noop}
         />
@@ -51,7 +51,7 @@ describe("PuzzleTable sorting", () => {
     expect(html.indexOf(">Apple<")).toBeLessThan(html.indexOf(">banana<"));
     expect(html).not.toContain(">cherry<");
     expect(html).toMatch(/<th[^>]*aria-sort="ascending"[^>]*>(?:(?!<\/th>).)*Puzzle/);
-    expect(html.match(/aria-sort="none"/g)).toHaveLength(5);
+    expect(html.match(/aria-sort="none"/g)).toHaveLength(6);
   });
 
   it("makes every sortable heading a button, and offers Reset sort", () => {

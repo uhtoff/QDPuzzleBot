@@ -272,7 +272,7 @@ async def test_create_mini_copies_the_hunt_style():
     svc, gsheet = _service_with_sheets()
     gsheet.mini_insert_index = AsyncMock(return_value=0)
     seen = _record_layout(gsheet)
-    svc.make_minimeta = AsyncMock()
+    svc._mark_has_minis = AsyncMock()
     svc._links_to_safe = MagicMock(return_value=[])
     for style in ("compact", "full"):
         minimeta = make_puzzle(id=7, name="MM")
@@ -283,7 +283,8 @@ async def test_create_mini_copies_the_hunt_style():
         channel.create_thread = AsyncMock(return_value=thread)
         svc.bot.get_cog.return_value = gsheet
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
-             patch("bot.core.puzzle_service.TagGroupJsonDb"):
+             patch("bot.core.puzzle_service.TagGroupJsonDb") as tgdb:
+            tgdb.get_by_attr.return_value.expected_feeding_answers = None  # nothing hand-set
             pdb.get_all_from_hunt.return_value = []
             pdb.commit.side_effect = lambda p: setattr(p, "id", 2)
             svc.refresh_parent_rollup = AsyncMock()

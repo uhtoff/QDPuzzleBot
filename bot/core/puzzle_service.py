@@ -7,6 +7,7 @@ failure. Presentation (embeds, confirmations) and error-tolerance policy stay at
 the edges.
 """
 import asyncio
+import contextlib
 import contextvars
 import datetime
 import functools
@@ -32,7 +33,7 @@ from bot.core.placements import (
 from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
-from bot.store.tag_group_data import TagGroupData
+from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
 from bot.store.hunt_data import HuntData
 from bot.core.locks import rollup_lock, puzzle_lock
 from bot.core.team_name import clean_team_name
@@ -53,6 +54,7 @@ from bot.core.sheet_location import Link, additional_sheet_location, hunt_sheet_
 from bot.core.target_glyph import GLYPHS, PRIMARY_MARKER, marked_name
 from bot.core.target_extract import select_extract_puzzles
 from bot.core import matching
+from bot.core.refusals import ALREADY_SOLVED, evidence_target_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -2148,6 +2150,8 @@ class PuzzleService:
 
         Returns ``(tag_group, summary_string)``.
         """
+        if getattr(puzzle, "mini_of", None):
+            raise RuntimeError("is_mini")
         # Captured BEFORE the promote branch tags the puzzle into its own new
         # group, so this is purely the groups hosting it — see
         # _refresh_host_target_glyphs.
@@ -2387,7 +2391,7 @@ class PuzzleService:
         shows the keep/remove/delete choice, and make_group_target re-runs it
         under the locks. Returns ``(final_type, old_target_puzzle_or_None)``.
         Raises ValueError for an unknown *old_target*, else RuntimeError("<code>"):
-        not_member, already_target, target_elsewhere, is_mini, is_minimeta,
+        not_member, already_target, target_elsewhere, is_mini,
         type_needed, bad_type, target_missing."""
         if old_target not in ("keep", "remove", "delete"):
             raise ValueError(
@@ -2403,8 +2407,6 @@ class PuzzleService:
             raise RuntimeError("target_elsewhere")
         if getattr(puzzle, "mini_of", None):
             raise RuntimeError("is_mini")
-        if getattr(puzzle, "puzzle_type", "") == "Minimeta" or self.get_minis(puzzle.id):
-            raise RuntimeError("is_minimeta")
         # A bare Group needs a target type ("Group" itself is not one); a
         # typed group with no target (a swap that failed half-way) keeps its
         # stored type when none is given. "Group" on a targeted group is
@@ -2456,7 +2458,7 @@ class PuzzleService:
         committed swap; it is reported there, and on a raised
         SheetRefreshError as its ``old_target_deletion``). Raises
         RuntimeError("<code>") before any change: not_member, already_target,
-        target_elsewhere, is_mini, is_minimeta, type_needed, bad_type,
+        target_elsewhere, is_mini, type_needed, bad_type,
         target_missing. After a committed change, raises SheetRefreshError (a
         re-render failed, or any other error from a Sheets or Discord step of
         the demote/promote/attach, e.g. an HttpError or a transport error after
@@ -2469,7 +2471,13 @@ class PuzzleService:
 
         # 2. The groups hosting each puzzle besides this one: their target
         # glyphs (meta vs metameta) may change.
-        host_group_ids = [gid for gid in puzzle.tags if gid != tag_group.id]
+        # A puzzle with minis owns a hidden group: read the minis now, before
+        # the target is set, and keep the hidden group out of the hosts (it has
+        # no Discord object and is about to go).
+        minis = PuzzleJsonDb.get_minis(puzzle.id)
+        hidden = TagGroupJsonDb.get_minimeta_group(puzzle.id) if minis else None
+        host_group_ids = [gid for gid in puzzle.tags
+                          if gid != tag_group.id and (hidden is None or gid != hidden.id)]
         if old is not None:
             host_group_ids += [gid for gid in old.tags
                                if gid != tag_group.id and gid not in host_group_ids]
@@ -2541,12 +2549,19 @@ class PuzzleService:
         summary = ""
         try:
             summary = await self._attach_target(hunt, tag_group, puzzle, final_type,
-                                                re_edge=re_edge, gained_target=old is None)
+                                                re_edge=re_edge, gained_target=old is None,
+                                                minis=minis)
         except SheetRefreshError as exc:
             sheet_error = sheet_error or exc
         except Exception as exc:  # noqa: BLE001 — deferred to step 11
             step_error = step_error or exc
             group_sheet_failed = True
+        if hidden is not None and TagGroupJsonDb.get_minimeta_group(puzzle.id) is None:
+            # The hidden group is gone: drop its tag from the copy in hand, or
+            # the next commit would write a row against a deleted group.
+            puzzle.tag_edges.pop(hidden.id, None)
+            if hidden.id in puzzle.tags:
+                puzzle.tags.remove(hidden.id)
 
         # 7. Glyphs and pins: the new target's own, its and the old target's
         # hosts (the old one's own were refreshed by its demote), and the
@@ -2689,7 +2704,8 @@ class PuzzleService:
                            exc_info=True)
 
     async def _attach_target(self, hunt, tag_group, puzzle, new_type, *,
-                             re_edge: bool = True, gained_target: bool = False) -> str:
+                             re_edge: bool = True, gained_target: bool = False,
+                             minis=None) -> str:
         """Record *puzzle* as the group's target, re-edge the members to the type's
         default edge, then set the default source_mode LAST (its render is the only
         one, so the sheet reflects the final membership). Returns the re-edge summary.
@@ -2703,9 +2719,16 @@ class PuzzleService:
 
         ``gained_target``: the group had no target before (a promote, not a
         swap), so the re-edge also places members that already fed it
-        (bulk_re_edge)."""
+        (bulk_re_edge).
+
+        ``minis``: the puzzle's minis, read by the caller before the target was
+        set. They are tagged into this group, and the hidden group they held
+        is dropped, before the render, so the roll-up lists them."""
         tag_group.target_puzzle_id = puzzle.id
         TagGroupJsonDb.commit(tag_group)
+        if minis:
+            self._rehome_minis(hunt, puzzle, minis)
+            self._drop_empty_minimeta_group(puzzle.id)
         if not re_edge:
             await self.refresh_target(hunt, tag_group)
             return ""
@@ -2738,10 +2761,10 @@ class PuzzleService:
         # The column parent_puzzle_id (still written, kept until stage 3) is ON
         # DELETE SET NULL, so deleting the target alone left them as parentless
         # rows the Meta Matching tab and board pick up.
-        # Isolated per mini, like remove_minimeta.
+        # Isolated per mini, like delete_minis.
         for mini in PuzzleJsonDb.get_minis(target.id):
             try:
-                await self.delete_puzzle(guild, hunt, mini)
+                await self.delete_puzzle(guild, hunt, mini, refresh_parent=False)
             except Exception:
                 logger.exception("_teardown_group_target: failed to delete mini %s", mini.id)
 
@@ -3165,22 +3188,23 @@ class PuzzleService:
             raise AnswerCountShort(*shortfall)
 
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        puzzle.status = "solved"
-        added = record_solve(puzzle, solution, by=solved_by)
-        targets = self._placed_targets(puzzle, self._auto_place_new(puzzle))
-        puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
-        puzzle.solved_by = solved_by
-        PuzzleJsonDb.commit(puzzle)
-        if not was_solved:
-            await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution,
-                                        targets=targets)
-        elif puzzle.solution != old_solution:
-            await self._announce_to_fed(guild, puzzle, "added", old_solution, puzzle.solution,
-                                        answer=added, targets=targets)
+        with self._mini_count_follows(puzzle):
+            puzzle.status = "solved"
+            added = record_solve(puzzle, solution, by=solved_by)
+            targets = self._placed_targets(puzzle, self._auto_place_new(puzzle))
+            puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
+            puzzle.solved_by = solved_by
+            PuzzleJsonDb.commit(puzzle)
+            if not was_solved:
+                await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution,
+                                            targets=targets)
+            elif puzzle.solution != old_solution:
+                await self._announce_to_fed(guild, puzzle, "added", old_solution, puzzle.solution,
+                                            answer=added, targets=targets)
 
-        failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
-        # Complete now: drop feeds tags to metas holding none of its answers.
-        failed_group_ids.extend((await self._untag_unused_feeds(puzzle, guild, hunt))[1])
+            failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
+            # Complete now: drop feeds tags to metas holding none of its answers.
+            failed_group_ids.extend((await self._untag_unused_feeds(puzzle, guild, hunt))[1])
 
         if failed_group_ids or failed_puzzle_ids:
             raise SheetRefreshError(failed_group_ids=failed_group_ids, failed_puzzle_ids=failed_puzzle_ids)
@@ -3193,10 +3217,6 @@ class PuzzleService:
         For mini-puzzles (mini_of set), also unarchives the thread.
         """
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        puzzle.status = UNSOLVED_STATUS
-        record_unsolve(puzzle)
-        puzzle.solve_time = None
-        puzzle.solved_by = None
 
         async def _announce():
             # Every answer change is announced, partials too (user, 2026-11-26).
@@ -3205,8 +3225,14 @@ class PuzzleService:
             elif old_solution:
                 await self._announce_to_fed(guild, puzzle, "cleared", old_solution, "")
 
-        failed_group_ids, failed_puzzle_ids = await self._leave_solved(guild, hunt, puzzle, after_commit=_announce)
-
+        with self._mini_count_follows(puzzle):
+            puzzle.status = UNSOLVED_STATUS
+            record_unsolve(puzzle)
+            puzzle.solve_time = None
+            puzzle.solved_by = None
+            # _leave_solved commits (after the sheet restore).
+            failed_group_ids, failed_puzzle_ids = await self._leave_solved(
+                guild, hunt, puzzle, after_commit=_announce)
 
         # Last, so everything above still runs. The DB mutation is committed and
         # pushes_board fires on this error by design -- only a meta sheet is
@@ -3271,7 +3297,7 @@ class PuzzleService:
 
         await self.refresh_header_links(hunt, feeders, reload=True)
 
-        # Same guard as remove_minimeta: demote only a tab the bot actually
+        # Same guard as delete_minis: demote only a tab the bot actually
         # promoted. convert_to_type commits is_target BEFORE promote_tab_to_group,
         # so a Sheets failure there leaves a targeted puzzle on an untouched tab —
         # demoting that deletes columns A-D of an ordinary solver grid.
@@ -3403,10 +3429,21 @@ class PuzzleService:
             return False
 
     @pushes_board(matching=_not_a_mini)
-    async def delete_puzzle(self, guild, hunt, puzzle):
+    async def delete_puzzle(self, guild, hunt, puzzle, *, refresh_parent=True,
+                            clue_targets=None):
         """Delete a puzzle: sheet tab, DB record, Discord channel, then refresh any
         parent metas. Ctx-free seam for !delete_puzzle and the web endpoint.
         Guild may be None (skips channel deletion).
+        A mini's parent is refreshed here too (_after_minis_removed: its roll-up
+        re-rendered, or its tab put back once no mini is left), so !delete_puzzle
+        in a mini's thread and delete_mini reach the same place. A caller deleting
+        several minis, or the parent itself, passes ``refresh_parent=False`` and
+        does that once itself.
+        The tables its clues were on are redrawn too (_settle_clue_targets): the
+        clues go with the row (FK cascade), and a puzzle holds a tag onto such a
+        group only by chance (never a mini). A caller deleting several minis
+        passes a ``clue_targets`` set: this call adds its clues' target puzzle ids
+        to it and settles nothing, so the caller settles the batch once.
         Raises SheetRefreshError if a parent meta refresh fails (deletion already committed
         and channel already deleted). The bang edge should send warnings to the hunt
         general channel rather than ctx.send after calling this.
@@ -3432,8 +3469,10 @@ class PuzzleService:
         # the parent's rollup after every removal, and the parent is about to be
         # deleted -- its own docstring warns against exactly that. Recursion is
         # bounded because a mini has no children of its own.
+        batch = clue_targets if clue_targets is not None else set()
         for mini in PuzzleJsonDb.get_minis(puzzle.id):
-            await self.delete_puzzle(guild, hunt, mini)
+            await self.delete_puzzle(guild, hunt, mini, refresh_parent=False,
+                                     clue_targets=batch)
         # Its minis are gone: a Minimeta group it owned has no subpuzzles left.
         if not puzzle.mini_of:
             self._drop_empty_minimeta_group(puzzle.id)
@@ -3451,12 +3490,24 @@ class PuzzleService:
         if gsheet_cog is not None:
             await gsheet_cog.delete_puzzle_spreadsheet(puzzle)
         target_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
+        parent = (PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
+                  if puzzle.mini_of and refresh_parent else None)
+        mini_group = (TagGroupJsonDb.get_by_attr(id=puzzle.mini_group_id)
+                      if puzzle.mini_of and puzzle.mini_group_id else None)
+        batch.update(self._clue_target_ids(hunt, puzzle))
         PuzzleJsonDb.delete(puzzle.id)
-        # A mini's row is gone: drop its parent's hidden group if it was the last,
-        # before any refresh below can raise.
+        # A mini's row is gone: take its answers off its group's hand-set Expect,
+        # and drop its parent's hidden group if it was the last, before any
+        # refresh below can raise. Every mini delete passes through here
+        # (delete_mini, delete_minis, !delete_puzzle in its thread).
         if puzzle.mini_of:
+            self._shift_hand_set_expected(mini_group, -(puzzle.expected_answers or 1))
             self._drop_empty_minimeta_group(puzzle.mini_of)
         failed = await self.refresh_targets(hunt, target_groups)
+        if clue_targets is None:
+            failed += await self._settle_clue_targets(
+                hunt, batch, {g.id for g in target_groups if g is not None},
+                unlink_parent_id=puzzle.mini_of)
         channel = guild.get_channel(puzzle.channel_id) \
             if guild is not None and puzzle.channel_id else None
         category = getattr(channel, "category", None)
@@ -3474,11 +3525,95 @@ class PuzzleService:
         # gateway event), in which case the next drop catches it instead.
         if category is not None:
             category_layout.maybe_consolidate_category(guild, category)
-        if failed:
-            error = SheetRefreshError(failed_group_ids=failed)
+        settle_error = (await self._after_minis_removed(hunt, parent)
+                        if parent is not None else None)
+        error = self._merge_sheet_errors(
+            SheetRefreshError(failed_group_ids=failed) if failed else None, settle_error)
+        if error is not None:
             error.channel_deleted = channel_deleted
             raise error
         return channel_deleted
+
+    @staticmethod
+    def _clue_target_ids(hunt, puzzle) -> set:
+        """The target puzzle ids its clues are assigned to, read BEFORE the row
+        (and, by FK cascade, the clues) goes. Best-effort: a failed read is logged
+        and costs only the redraw, never the delete."""
+        try:
+            return {e.target_puzzle_id
+                    for e in EvidenceJsonDb.get_all(hunt.id, source_puzzle_id=puzzle.id)
+                    if e.target_puzzle_id}
+        except Exception:
+            logger.exception("delete_puzzle: could not read clues of %s", puzzle.id)
+            return set()
+
+    async def _settle_clue_targets(self, hunt, target_ids, refreshed_group_ids,
+                                   unlink_parent_id=None) -> list:
+        """After a puzzle's clues were deleted with it, redraw the roll-up of each
+        group targeted by a puzzle in *target_ids* (skipping a puzzle that targets
+        no group, and groups in *refreshed_group_ids*, already redrawn). With
+        *unlink_parent_id* (the deleted mini's parent), the parent's 'informs'
+        tag onto that group goes first when no clue of the parent or its
+        remaining minis is still on it (_unlink_informs_unlocked: the same rule as
+        unlink_informs_for_evidence, without its lock -- the caller may hold the
+        parent's lock). A clue on the parent itself needs neither: the parent's own
+        settling redraws it. Returns the failed group ids; never raises."""
+        failed: list = []
+        done = set(refreshed_group_ids)
+        for target_id in sorted(target_ids):
+            if target_id == unlink_parent_id:
+                continue
+            group = None
+            try:
+                group = TagGroupJsonDb.get_by_attr(target_puzzle_id=target_id)
+                if group is None or group.id in done:
+                    continue
+                done.add(group.id)
+                if unlink_parent_id is not None:
+                    parent = PuzzleJsonDb.get_by_attr(id=unlink_parent_id)
+                    if parent is not None and await self._unlink_informs_unlocked(
+                            hunt, parent, group, target_id):
+                        continue        # untag_from redrew the group
+            except SheetRefreshError as exc:
+                failed.extend(exc.failed_group_ids or [])
+                continue
+            except Exception:
+                logger.exception("delete_puzzle: could not settle clue target %s", target_id)
+                continue
+            failed += await self.refresh_targets(hunt, [group])
+        return failed
+
+    async def _after_minis_removed(self, hunt, parent) -> "SheetRefreshError | None":
+        """Settle *parent*'s sheet once minis of it are deleted. The last mini of a
+        parent that is no visible group's target: its hidden group (and that group's
+        rollups row) went with it, so there is no table left to render and the tab
+        goes back to the ordinary layout. Otherwise the table (on the visible
+        group, or the hidden group of the minis still there) is re-rendered once.
+        The deletion is committed by now, so a Sheets failure is RETURNED, not
+        raised, for the caller to raise last (after the rest of its work): a
+        SheetRefreshError carrying the group's id (a failed render) or the parent's
+        id as a stale target tab (a failed demote -- the group and its roll-up row
+        are gone, so only this error records it). Any other exception (the DB
+        reads) is logged and swallowed."""
+        try:
+            no_minis_left = (not PuzzleJsonDb.get_minis(parent.id)
+                             and TagGroupJsonDb.get_by_attr(target_puzzle_id=parent.id) is None)
+            group = (TagGroupJsonDb.get_by_attr(target_puzzle_id=parent.id)
+                     or TagGroupJsonDb.get_minimeta_group(parent.id))
+        except Exception:
+            logger.exception("minis removed: could not settle parent %s", parent.id)
+            return None
+        try:
+            if no_minis_left:
+                await self._demote_tab_if_promoted(hunt, parent)
+            else:
+                await self.refresh_parent_rollup(hunt, parent)
+        except Exception:
+            logger.exception("minis removed: sheet refresh failed for parent %s", parent.id)
+            if no_minis_left:
+                return SheetRefreshError(stale_target_tab_ids=[parent.id])
+            return SheetRefreshError(failed_group_ids=[group.id] if group is not None else [])
+        return None
 
     @pushes_board(matching=True)
     async def delete_round(self, guild, hunt, tag_group, keep_puzzles=True):
@@ -3834,10 +3969,11 @@ class PuzzleService:
         count, which solves the puzzle through the full solve tail."""
         solution = solution.strip().upper()
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        added = record_partial(puzzle, solution, by=by)
-        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="added", by=by,
-                                        answer=added)
+        with self._mini_count_follows(puzzle):
+            added = record_partial(puzzle, solution, by=by)
+            await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                            old_solution=old_solution, kind="added", by=by,
+                                            answer=added)
 
     @pushes_board(matching=True)
     async def change_solution(self, guild, hunt, puzzle, solution, *, by=None):
@@ -3847,9 +3983,10 @@ class PuzzleService:
         unsolved one the count is kept and the puzzle solves if it is met."""
         solution = solution.strip().upper()
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        record_change(puzzle, solution, by=by)
-        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="changed", by=by)
+        with self._mini_count_follows(puzzle):
+            record_change(puzzle, solution, by=by)
+            await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                            old_solution=old_solution, kind="changed", by=by)
 
     @pushes_board(matching=True)
     async def add_solution(self, guild, hunt, puzzle, solution, *, by=None):
@@ -3858,25 +3995,61 @@ class PuzzleService:
         (a fresh puzzle's count is 1)."""
         solution = solution.strip().upper()
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        added = record_add(puzzle, solution, by=by)
-        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="added", by=by,
-                                        answer=added)
+        with self._mini_count_follows(puzzle):
+            added = record_add(puzzle, solution, by=by)
+            await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                            old_solution=old_solution, kind="added", by=by,
+                                            answer=added)
 
     @pushes_board(matching=True)
     async def set_expected_answers(self, guild, hunt, puzzle, count: int, *, confirmed: bool, by=None):
         """Set the expected answer count. Meeting it solves the puzzle; raising
-        it above the answers on a solved puzzle reopens it, answers kept.
-        ValueError before any write for a mini puzzle, which has one answer
-        (`!solve_mini` cannot meet a larger count)."""
-        if puzzle.mini_of is not None:
-            raise ValueError("Mini puzzles have one answer")
+        it above the answers on a solved puzzle reopens it, answers kept."""
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        record_set_expected(puzzle, count, confirmed=confirmed)
-        # "count": no text changed, so staying solved neither announces nor
-        # restamps solve_time.
-        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="count", by=by)
+        with self._mini_count_follows(puzzle):
+            record_set_expected(puzzle, count, confirmed=confirmed)
+            # "count": no text changed, so staying solved neither announces nor
+            # restamps solve_time.
+            await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                            old_solution=old_solution, kind="count", by=by)
+
+    @contextlib.contextmanager
+    def _mini_count_follows(self, puzzle):
+        """Wrap an answer write (its record_* call through its last commit): a
+        mini's count is part of its group's total, so a hand-set Expect moves by
+        the change in the mini's COMMITTED count, read from the store before the
+        block and once more on leaving it, however it is left (user, 2026-12-13).
+
+        Reading what is stored, not the object, makes "after the commit, exactly
+        once" hold by construction: a write refused or failing before its commit
+        leaves the stored count as it was (no move, whatever record_* did to the
+        object); one that commits and then raises (SheetRefreshError, raised
+        last) moves all the same and the error still propagates; the commits
+        inside _enter_solved / _leave_solved need no hook of their own. No-op
+        for a puzzle that is not a mini (no reads) and when the count is
+        unchanged (a count of 0, the completion mark, reads as 1; the group is
+        then not read). Seams must not nest on the same mini: both would read
+        the store and the value would move twice.
+
+        A failure of the read or the shift itself is logged and swallowed, so
+        the write's own result (or its own error) is what the caller sees."""
+        group_id = puzzle.mini_group_id
+        if not group_id:
+            yield
+            return
+        before = PuzzleJsonDb.stored_expected_answers(puzzle.id)
+        try:
+            yield
+        finally:
+            try:
+                after = PuzzleJsonDb.stored_expected_answers(puzzle.id)
+                if before is not None and after is not None:
+                    delta = (after or 1) - (before or 1)
+                    if delta:
+                        self._shift_hand_set_expected(
+                            TagGroupJsonDb.get_by_attr(id=group_id), delta)
+            except Exception:
+                logger.exception("hand-set Expect not shifted for mini %s", puzzle.id)
 
     def feeding_counts(self, hunt, group) -> "matching.MetaCount":
         """The meta's feeding-answer counts (assigned / pending / expected / need)."""
@@ -3895,16 +4068,42 @@ class PuzzleService:
                 return g, matching.meta_kind(g, puzzles)
         return None, None
 
+    def _shift_hand_set_expected(self, group, delta: int) -> None:
+        """Move a hand-set Expect by *delta* answers when minis come, go, change
+        their own count or move, so its margin over the minis' total holds
+        (spec "Counts"). *group* is read from the store by the caller, after its
+        tag or count write has committed. No-op when nothing is stored (Expect
+        then follows the minis by itself), for a hidden Minimeta group (it never
+        stores a value) and for a missing group. Never stores below the group's
+        mini_total."""
+        if (group is None or not delta or group.type == MINIMETA_GROUP_TYPE
+                or group.expected_feeding_answers is None):
+            return
+        floor = matching.mini_total(group, PuzzleJsonDb.get_all_from_hunt(group.hunt_id))
+        value = max(group.expected_feeding_answers + delta, floor)
+        TagGroupJsonDb.set_expected_feeding_answers(
+            group.id, value, group.expected_feeding_answers_confirmed)
+        group.expected_feeding_answers = value
+
+    def group_mini_total(self, hunt, group) -> int:
+        """The answers *group*'s minis are expected to give: the least its Expect
+        can be set to (matching.mini_total)."""
+        return matching.mini_total(group, PuzzleJsonDb.get_all_from_hunt(hunt.id))
+
     @pushes_board(matching=True)
     async def set_expected_feeding_answers(self, hunt, group, count: "int | None",
                                            *, confirmed: bool, by=None) -> None:
         """Set a meta's expected feeding-answer count (None = unknown, stored
         confirmed). Only for a kind matching.takes_feeding_answers; otherwise
         ValueError naming the kind ("capstone", "runaround", or "no target"),
-        before any write."""
+        before any write; ValueError("below_minis") for a count under the total
+        of the group's minis (matching.mini_total)."""
         kind = matching.meta_kind(group, PuzzleJsonDb.get_all_from_hunt(hunt.id))
         if not matching.takes_feeding_answers(kind):
             raise ValueError(kind or "no target")
+        if count is not None:
+            if count < self.group_mini_total(hunt, group):
+                raise ValueError("below_minis")
         if count is None:
             confirmed = True
         TagGroupJsonDb.set_expected_feeding_answers(group.id, count, confirmed)
@@ -3918,19 +4117,21 @@ class PuzzleService:
         """Remove one answer by id; the count never changes, so a solved puzzle
         drops below it and reopens. LookupError (unknown id) before any commit."""
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        taken = record_remove(puzzle, answer_id)
-        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="removed", by=None,
-                                        answer=taken)
+        with self._mini_count_follows(puzzle):
+            taken = record_remove(puzzle, answer_id)
+            await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                            old_solution=old_solution, kind="removed", by=None,
+                                            answer=taken)
 
     @pushes_board(matching=True)
     async def edit_answer(self, guild, hunt, puzzle, answer_id: int, text: str):
         """Replace one answer's text by id. LookupError (unknown id) or
         ValueError (empty text) before any commit. A '/' is part of the answer."""
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        record_edit(puzzle, answer_id, text)
-        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="changed", by=None)
+        with self._mini_count_follows(puzzle):
+            record_edit(puzzle, answer_id, text)
+            await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                            old_solution=old_solution, kind="changed", by=None)
 
     @pushes_board()
     async def update_puzzle_field(self, hunt, puzzle, field, value):
@@ -4188,49 +4389,60 @@ class PuzzleService:
         return urls.url_is_guess(puzzle.url, hunt.url, hunt.puzzle_prefix,
                                  urls.sep_or_default(hunt.url_sep), puzzle.name)
 
-    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
-    async def make_minimeta(self, puzzle):
-        """Mark a puzzle as a minimeta cluster parent. Idempotent."""
+    async def _mark_has_minis(self, puzzle):
+        """Write the legacy ``puzzle_type = 'Minimeta'`` marker on a puzzle that has
+        minis (create_mini calls it; stage 3 removes the column's use). Nothing reads
+        it to decide anything. Idempotent. No board push of its own: create_mini's."""
         puzzle.puzzle_type = "Minimeta"
         PuzzleJsonDb.commit(puzzle)
 
     @pushes_board()
-    async def remove_minimeta(self, guild, hunt, puzzle):
-        """Revert a minimeta back to an ordinary puzzle: delete every mini-puzzle
-        child (thread + sheet tab + DB row), strip the rollup contribution Table from
-        the minimeta's own sheet, and clear the Minimeta type. The inverse of
-        make_minimeta + the minis created by create_mini.
+    async def delete_minis(self, guild, hunt, puzzle) -> int:
+        """Delete every mini of *puzzle* (thread + sheet tab + DB row each) and
+        return how many went. RuntimeError("no_minis") when it has none.
 
-        Guard mirrors the derived is_minimeta (bot/web/data.py): a puzzle qualifies if
-        it owns minis OR still carries the Minimeta type marker; otherwise raises
-        RuntimeError("not_minimeta"). Guild may be None (skips Discord thread deletion).
+        Leaves the puzzle exactly as deleting its last mini one at a time would:
+        its hidden group goes with the last mini; the tab is demoted only when no
+        visible group targets the puzzle, else that group's roll-up is re-rendered;
+        either way once, after the loop (_after_minis_removed). Nothing here reads
+        or clears puzzle_type. Guild may be None (skips Discord thread deletion).
         Per-mini failures are isolated (logged, run continues) like delete_round.
-
-        A Sheets failure (in the sheet_list scan or demote) raises before puzzle_type is cleared and committed, so the operation stays retryable — the inverse of convert_to_puzzle's DB-first ordering.
+        A mini whose delete raised SheetRefreshError still counts (it is gone); after
+        the loop and the parent's settling, one SheetRefreshError carrying the union
+        of the failed ids is raised, with the true count on ``.deleted``.
         """
         minis = self.get_minis(puzzle.id)
-        if puzzle.puzzle_type != "Minimeta" and not minis:
-            raise RuntimeError("not_minimeta")
+        if not minis:
+            raise RuntimeError("no_minis")
 
+        deleted = 0
+        sheet_error = None
+        clue_targets: set = set()
         for mini in minis:
             try:
-                await self.delete_puzzle(guild, hunt, mini)
+                await self.delete_puzzle(guild, hunt, mini, refresh_parent=False,
+                                         clue_targets=clue_targets)
+                deleted += 1
+            except SheetRefreshError as exc:
+                # Raised at the end of delete_puzzle: the mini is already gone.
+                deleted += 1
+                sheet_error = self._merge_sheet_errors(sheet_error, exc)
             except Exception:
-                logger.exception("remove_minimeta: failed to delete mini %s", mini.id)
+                logger.exception("delete_minis: failed to delete mini %s", mini.id)
 
-        # Revert the minimeta's own tab. Its roll-up render promotes the tab
-        # to target layout, so demote_tab_to_puzzle (the inverse) strips the Table.
-        # Guard on OUR Table actually existing — a minimeta made but never rendered has
-        # none, and demoting it would delete the solver grid (see
-        # _has_contribution_table; "any Table" used to be enough, and a solver's own
-        # table on the tab was enough to trigger the delete).
-        await self._demote_tab_if_promoted(hunt, puzzle)
-
-        # No rollups delete here: the hidden group's row goes with the group (the
-        # rollups.tag_group_id foreign key cascades) when the last mini is deleted.
-
-        puzzle.puzzle_type = None
-        PuzzleJsonDb.commit(puzzle)
+        # The tables the minis' clues were on: once for the batch, not per mini.
+        clue_failed = await self._settle_clue_targets(
+            hunt, clue_targets, set(), unlink_parent_id=puzzle.id)
+        if clue_failed:
+            sheet_error = self._merge_sheet_errors(
+                sheet_error, SheetRefreshError(failed_group_ids=clue_failed))
+        sheet_error = self._merge_sheet_errors(
+            sheet_error, await self._after_minis_removed(hunt, puzzle))
+        if sheet_error is not None:
+            # One error, after the parent is settled; ``deleted`` is the true count.
+            sheet_error.deleted = deleted
+            raise sheet_error
+        return deleted
 
     def _highest_value_nested_meta(self, guild, hunt, cat):
         """The nested channel-home meta inside *cat* whose extraction frees the most
@@ -4698,11 +4910,17 @@ class PuzzleService:
         return PuzzleJsonDb.get_minis(minimeta_id)
 
     async def solve_mini_by_number(self, guild, hunt, minimeta_id, number, solution, *, solved_by=None):
-        """Solve the Nth mini-puzzle (1-indexed) under the given minimeta puzzle id."""
+        """Solve the Nth mini-puzzle (1-indexed) under the given minimeta puzzle id.
+        A mini takes several answers like any puzzle: a complete one is refused
+        with `!solve`'s own sentence (ValueError) and a solve that falls short of
+        its count raises AnswerCountShort, exactly as `!solve` does."""
         minis = self.get_minis(minimeta_id)
         if number < 1 or number > len(minis):
             raise ValueError(f"No mini #{number} — {len(minis)} mini(s) exist")
-        return await self.solve(guild, hunt, minis[number - 1], solution, solved_by=solved_by)
+        mini = minis[number - 1]
+        if mini.solved:
+            raise ValueError(ALREADY_SOLVED)
+        return await self.solve(guild, hunt, mini, solution, solved_by=solved_by)
 
     async def unsolve_mini_by_number(self, guild, hunt, minimeta_id, number):
         """Unsolve the Nth mini-puzzle (1-indexed) under the given minimeta puzzle id."""
@@ -4712,16 +4930,11 @@ class PuzzleService:
         await self.unsolve(guild, hunt, minis[number - 1])
 
     async def delete_mini(self, guild, hunt, mini):
-        """Delete a single mini-puzzle (thread + sheet tab + DB row), then re-render
-        its minimeta's rollup Table so the removed row disappears from the parent's
-        own sheet. Returns the parent minimeta PuzzleData so the caller can refresh
-        its pinned mini-list. Guild may be None (skips thread deletion).
-
-        A separate seam from delete_puzzle because delete_puzzle's refresh_targets
-        reads the mini's visible tags, and the parent's table is on the group its
-        hidden `subpuzzle` tag pointed into (see create_mini). Kept OFF
-        delete_puzzle itself so remove_minimeta's teardown doesn't re-render the
-        Table once per mini before stripping it.
+        """Delete a single mini-puzzle (thread + sheet tab + DB row). delete_puzzle
+        then re-renders its parent's roll-up (or puts the tab back, for the last
+        mini of a parent no visible group targets), so the removed row disappears
+        from the parent's own sheet. Returns the parent PuzzleData so the caller can
+        refresh its pinned mini-list. Guild may be None (skips thread deletion).
 
         Raises ValueError if *mini* is not a mini-puzzle. No @pushes_board: the
         nested delete_puzzle already pushes, and the board carries the mini list,
@@ -4729,20 +4942,9 @@ class PuzzleService:
         """
         if not mini.mini_of:
             raise ValueError("not a mini-puzzle")
-        minimeta = PuzzleJsonDb.get_by_attr(id=mini.mini_of)
+        parent = PuzzleJsonDb.get_by_attr(id=mini.mini_of)
         await self.delete_puzzle(guild, hunt, mini)
-        if minimeta is None:
-            return minimeta
-        if (not PuzzleJsonDb.get_minis(minimeta.id)
-                and TagGroupJsonDb.get_by_attr(target_puzzle_id=minimeta.id) is None):
-            # The last mini of a parent that is no visible group's target: its
-            # hidden group (and that group's rollups row) went with it, so there
-            # is no table left to render; the tab goes back to the ordinary layout
-            # (spec, "When the last mini is deleted").
-            await self._demote_tab_if_promoted(hunt, minimeta)
-        else:
-            await self.refresh_parent_rollup(hunt, minimeta)
-        return minimeta
+        return parent
 
     def _subpuzzle_group_for(self, hunt, parent) -> TagGroupData:
         """The group a new mini of *parent* is tagged into: the visible group
@@ -4782,13 +4984,21 @@ class PuzzleService:
         if not minis:
             return
         group = self._subpuzzle_group_for(hunt, parent)
+        moved: dict[int, int] = {}   # group id -> answers gained (+) or lost (-)
         for mini in minis:
             old = PuzzleJsonDb.get_subpuzzle_group_id(mini.id)
             if old == group.id:
                 continue
+            n = mini.expected_answers or 1
             if old is not None:
                 PuzzleJsonDb.delete_tag_edge(mini.id, old, SUBPUZZLE_EDGE)
+                moved[old] = moved.get(old, 0) - n
             PuzzleJsonDb.tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)
+            moved[group.id] = moved.get(group.id, 0) + n
+        # A hand-set Expect follows its minis out of and into a group (a hidden
+        # group stores nothing; a group already deleted is skipped).
+        for gid, delta in moved.items():
+            self._shift_hand_set_expected(TagGroupJsonDb.get_by_attr(id=gid), delta)
 
     async def _refresh_parent_rollup_safe(self, hunt, parent, what) -> None:
         """refresh_parent_rollup when *parent* has minis, best-effort: a failure
@@ -4833,7 +5043,7 @@ class PuzzleService:
         files_mode = hunt.sheet_mode == "files"
         if files_mode and not minimeta.google_sheet_id:
             raise RuntimeError("parent_sheet_missing")
-        await self.make_minimeta(minimeta)
+        await self._mark_has_minis(minimeta)
 
         mini = PuzzleData(
             name=name,
@@ -4870,6 +5080,7 @@ class PuzzleService:
         PuzzleJsonDb.tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)
         mini.mini_of = minimeta.id
         mini.mini_group_id = group.id
+        self._shift_hand_set_expected(group, mini.expected_answers or 1)
 
         channel = guild.get_channel(minimeta.channel_id)
         thread = await channel.create_thread(
@@ -5503,6 +5714,12 @@ class PuzzleService:
         untargeted for manual routing via the Evidence panel.
         """
         target_id = self._sole_informs_target(puzzle) if puzzle is not None else None
+        if target_id is not None:
+            # Before any write: a refused auto-route must not leave clues behind.
+            code = evidence_target_refusal(
+                puzzle, PuzzleJsonDb.get_by_attr(id=target_id))
+            if code is not None:
+                raise RuntimeError(code)
         items = []
         for note in notes:
             item = EvidenceJsonDb.log(hunt.id, puzzle.id if puzzle else None, note,
@@ -5850,17 +6067,28 @@ class PuzzleService:
                                  and source_id == target_puzzle_id):
             return      # a mini whose parent is gone, or a mini's clue on its parent
         async with puzzle_lock(source_id):
-            counted = [source_id] + [c.id for c in PuzzleJsonDb.get_minis(source_id)]
-            if any(EvidenceJsonDb.get_all(hunt.id, source_puzzle_id=sid,
-                                          target_puzzle_id=target_puzzle_id)
-                   for sid in counted):
-                return
             group = TagGroupJsonDb.get_by_attr(target_puzzle_id=target_puzzle_id)
             source = PuzzleJsonDb.get_by_attr(id=source_id)
             if group is None or source is None:
                 return
-            if source.has_edge(group.id, "informs"):
-                await self.untag_from(source, group, edge="informs")
+            await self._unlink_informs_unlocked(hunt, source, group, target_puzzle_id)
+
+    async def _unlink_informs_unlocked(self, hunt, source, group, target_puzzle_id) -> bool:
+        """The lock-free body of unlink_informs_for_evidence: *source* (a
+        non-mini) loses its 'informs' tag onto *group* unless a clue from it or
+        any of its minis is still assigned to *target_puzzle_id*. Takes no lock:
+        delete_puzzle runs under the parent's lock when called for a mini.
+        Returns whether the tag was removed (untag_from redrew the group; it may
+        raise SheetRefreshError after the removal)."""
+        counted = [source.id] + [c.id for c in PuzzleJsonDb.get_minis(source.id)]
+        if any(EvidenceJsonDb.get_all(hunt.id, source_puzzle_id=sid,
+                                      target_puzzle_id=target_puzzle_id)
+               for sid in counted):
+            return False
+        if not source.has_edge(group.id, "informs"):
+            return False
+        await self.untag_from(source, group, edge="informs")
+        return True
 
     async def link_informs_for_evidence_safe(self, hunt, source_puzzle_id, target_puzzle_id):
         """Fire-and-forget wrapper for link_informs_for_evidence. Never raises

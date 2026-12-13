@@ -37,6 +37,7 @@ import { VoiceBadge } from "./VoiceBadge";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
 import { MetaBadge, getKind, kindAccentVar } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
+import type { MiniBadges } from "../lib/matching";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { StatusCell } from "./PuzzleEditCells";
 import { PuzzleRowActionButtons, PuzzleRowActions } from "./PuzzleRowActions";
@@ -52,6 +53,8 @@ import { ActivitySparkline } from "./ActivitySparkline";
 interface Props {
   group: BoardGroupType;
   detail: HuntDetail;
+  /** The mini badge numbers, computed once by the board (HuntBoard), not per column. */
+  badges: MiniBadges;
   live: Record<string, LiveActivity>;
   voice: LiveVoice;
   isOpen: boolean;
@@ -81,6 +84,10 @@ interface RowProps {
   huntUid: string;
   liveAt: string | undefined;
   voiceCount: number;
+  /** The mini badge's numbers, plain so the memoised row's props hold still (zeros: no minis). */
+  miniSolved: number;
+  miniTotal: number;
+  miniFeeders: number;
   minisExpanded: boolean;
   onToggleMinis: (puzzleId: number) => void;
   onStatusChange: (puzzleId: number, status: string) => void;
@@ -121,6 +128,9 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
   huntUid,
   liveAt,
   voiceCount,
+  miniSolved,
+  miniTotal,
+  miniFeeders,
   minisExpanded,
   onToggleMinis,
   onStatusChange,
@@ -153,7 +163,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
             {/* Phone layout: title (+solution) over links ... actions */}
             <Group gap={6} wrap="wrap" {...bandProps}>
               <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
-              <MiniCountBadge puzzle={p} />
+              <MiniCountBadge solved={miniSolved} total={miniTotal} feeders={miniFeeders} />
               <VoiceBadge count={voiceCount} />
             </Group>
             {(p.answers.length > 0 || !!p.solution) && (
@@ -182,7 +192,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
             <Table.Td {...bandProps}>
               <Group gap={6} wrap="nowrap">
                 <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
-                <MiniCountBadge puzzle={p} />
+                <MiniCountBadge solved={miniSolved} total={miniTotal} feeders={miniFeeders} />
                 <VoiceBadge count={voiceCount} />
               </Group>
               <Text ff="monospace" size="xs" c={p.solved ? "green" : "dimmed"} mt={2}>
@@ -209,7 +219,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
               <Group gap={6}>
                 <MetaBadge puzzle={p} />
                 <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
-                <MiniCountBadge puzzle={p} />
+                <MiniCountBadge solved={miniSolved} total={miniTotal} feeders={miniFeeders} />
                 <VoiceBadge count={voiceCount} />
               </Group>
             </Table.Td>
@@ -272,6 +282,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
 export const BoardGroup = memo(function BoardGroup({
   group,
   detail,
+  badges,
   live,
   voice,
   isOpen,
@@ -322,9 +333,11 @@ export const BoardGroup = memo(function BoardGroup({
     [updateMutate],
   );
 
+  // The live feed only matters to the Activity sort; other sorts don't re-run on each message.
+  const sortLive = sort?.column === "activity" ? live : undefined;
   const sortedRows = useMemo(
-    () => (showRows ? sortPuzzles(rows ?? group.puzzles, group.group_code, sort) : []),
-    [showRows, rows, group.puzzles, group.group_code, sort],
+    () => (showRows ? sortPuzzles(rows ?? group.puzzles, group.group_code, sort, sortLive) : []),
+    [showRows, rows, group.puzzles, group.group_code, sort, sortLive],
   );
 
   function rebuild() {
@@ -496,6 +509,9 @@ export const BoardGroup = memo(function BoardGroup({
                     huntUid={detail.hunt.uid}
                     liveAt={p.channel_id ? live[p.channel_id]?.at : undefined}
                     voiceCount={puzzleVoiceCount(p, voice)}
+                    miniSolved={badges.get(p.id)?.solved ?? 0}
+                    miniTotal={badges.get(p.id)?.total ?? 0}
+                    miniFeeders={badges.get(p.id)?.feeders ?? 0}
                     minisExpanded={expandedMinis.has(p.id)}
                     onToggleMinis={toggleMinis}
                     onStatusChange={onStatusChange}

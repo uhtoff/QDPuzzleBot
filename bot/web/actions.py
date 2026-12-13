@@ -36,6 +36,7 @@ from .auth import (
 from bot.core import multi_team, role_gate, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
 from bot.core.team_name import TeamNameTooLong, clean_team_name
+from bot.core.refusals import MINI_REFUSALS, below_minis_message, evidence_target_refusal
 from bot.core.sheet_location import (additional_sheet_location, hunt_sheet_location,
                                      spreadsheet_link)
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
@@ -109,18 +110,12 @@ async def _create_puzzle_or_error(cog, guild, hunt_obj, target_group, name, body
     return puzzle, None
 
 
-_MINI_REFUSALS = {
-    "mini_no_tags": "A mini can't be tagged into a group.",
-    "mini_of_a_mini": "A mini can't have minis of its own.",
-}
-
-
 def _mini_refusal(exc):
     """The 409 for a service refusal about minis, or None for any other error."""
     code = str(exc)
-    if code not in _MINI_REFUSALS:
+    if code not in MINI_REFUSALS:
         return None
-    return jsonify({"error": code, "message": _MINI_REFUSALS[code]}), 409
+    return jsonify({"error": code, "message": MINI_REFUSALS[code]}), 409
 
 
 def _error_slug(exc):
@@ -1150,40 +1145,13 @@ async def post_hunt_voice_cleanup(uid):
     return jsonify({"ok": True, "removed": removed})
 
 
-# --- Make minimeta (organiser+) ------------------------------------------
+# --- Delete minis (organiser+) --------------------------------------------
 
-@actions_bp.route("/puzzles/<int:puzzle_id>/make-minimeta", methods=["POST"])
+@actions_bp.route("/puzzles/<int:puzzle_id>/minis", methods=["DELETE"])
 @login_required
-async def make_minimeta_puzzle(puzzle_id):
-    """Mark a puzzle as a minimeta cluster parent (mirrors !make_minimeta)."""
-    ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
-    if err:
-        return err
-    assert ctx is not None and hunt_obj is not None and cog is not None
-
-    # Ungated: building a minimeta cluster is a Create-area operation, open on
-    # the bang edge (!make_minimeta). Removing one stays organiser.
-    from bot.store import PuzzleJsonDb
-
-    async with puzzle_lock(puzzle_id):
-        puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
-        if puzzle is None:
-            return jsonify({"error": "puzzle_not_found"}), 404
-
-        await cog.service.make_minimeta(puzzle)
-        await _audit("make_minimeta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
-        await cog.web_refresh_info(guild, hunt_obj, puzzle)
-
-    return jsonify({"ok": True})
-
-
-# --- Remove minimeta (organiser+) -----------------------------------------
-
-@actions_bp.route("/puzzles/<int:puzzle_id>/remove-minimeta", methods=["POST"])
-@login_required
-async def remove_minimeta_puzzle(puzzle_id):
-    """Revert a minimeta to an ordinary puzzle — delete its minis + rollup table
-    (mirrors !remove_minimeta). Organiser-gated, puzzle-locked, audited, board pushed."""
+async def delete_minis_of_puzzle(puzzle_id):
+    """Delete every mini of a puzzle (mirrors !delete_minis). Organiser-gated,
+    puzzle-locked, audited, board pushed."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_for_puzzle(puzzle_id), tier="organiser")
     if err:
@@ -1198,22 +1166,24 @@ async def remove_minimeta_puzzle(puzzle_id):
             return jsonify({"error": "puzzle_not_found"}), 404
 
         try:
-            await cog.service.remove_minimeta(guild, hunt_obj, puzzle)
-        # SheetRefreshError subclasses RuntimeError, so it must be caught first —
-        # otherwise a stale-sheet warning would be misreported as not_minimeta.
+            deleted = await cog.service.delete_minis(guild, hunt_obj, puzzle)
+        # SheetRefreshError subclasses RuntimeError, so it must be caught first --
+        # otherwise a stale-sheet warning would be misreported as no_minis.
         except SheetRefreshError as exc:
-            await _audit("remove_minimeta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
+            await _audit("delete_minis", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             await cog.web_refresh_info(guild, hunt_obj, puzzle)
-            return jsonify({"ok": True, "sheet_warning": str(exc)})
-        except RuntimeError:
-            return jsonify({"error": "not_minimeta"}), 400
+            return jsonify({"ok": True, "deleted": exc.deleted or 0, "sheet_warning": str(exc)})
+        except RuntimeError as exc:
+            if str(exc) == "no_minis":
+                return jsonify({"error": "no_minis"}), 400
+            raise
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
 
-        await _audit("remove_minimeta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
+        await _audit("delete_minis", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
 
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "deleted": deleted})
 
 
 # --- Convert puzzle to meta (organiser+) ----------------------------------
@@ -1256,6 +1226,9 @@ async def convert_to_meta(puzzle_id):
         except RuntimeError as exc:
             if str(exc) == "already_meta":
                 return jsonify({"error": "already_meta"}), 400
+            refusal = _mini_refusal(exc)
+            if refusal is not None:
+                return refusal
             raise
 
         await _audit("convert_to_meta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
@@ -2146,6 +2119,10 @@ def _convert_to_type_handler(puzzle_id, new_type, error_if_not_meta: bool | None
             except SheetRefreshError as exc:
                 warning = str(exc)
             except RuntimeError as exc:
+                # After SheetRefreshError (a RuntimeError), which is caught above.
+                refusal = _mini_refusal(exc)
+                if refusal is not None:
+                    return refusal
                 return jsonify({"error": _error_slug(exc)}), 400
             except (discord.RateLimited, discord.HTTPException) as exc:
                 return _discord_error_response(exc)
@@ -2254,6 +2231,11 @@ async def delete_puzzle(puzzle_id):
             return _discord_error_response(exc)
 
         await _audit("delete_puzzle", puzzle_id=puzzle_id, hunt_uid=ctx["hunt"]["uid"])
+        if puzzle.mini_of:
+            # The mini list lives on the PARENT's pinned info (as delete_mini refreshes it).
+            parent = PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
+            if parent is not None:
+                await cog.web_refresh_info(guild, hunt_obj, parent)
         resp: dict[str, Any] = {"ok": True}
         if warning:
             resp["sheet_warning"] = warning
@@ -2450,7 +2432,13 @@ async def set_expected_feeding_answers(tag_group_id):
         await cog.service.set_expected_feeding_answers(
             hunt_obj, tag_group, count, confirmed=not guess,
             by=_display_name(current_user() or {}))
-    except ValueError:
+    except ValueError as exc:
+        if str(exc) == "below_minis":
+            return jsonify({
+                "error": "below_minis",
+                "message": below_minis_message(
+                    cog.service.group_mini_total(hunt_obj, tag_group)),
+            }), 409
         return jsonify({"error": "not_a_metapuzzle"}), 400
     except (discord.RateLimited, discord.HTTPException) as exc:
         return _discord_error_response(exc)
@@ -3755,6 +3743,14 @@ async def update_evidence(item_id):
         target = PuzzleJsonDb.get_by_attr(id=body["target_puzzle_id"])
         if target is None or target.hunt_id != old.hunt_id:
             return jsonify({"error": "cross_hunt_target"}), 400
+        # Only a NEW assignment is refused: a clue already pointing at a mini
+        # (or a mini's clue already on its parent) stays editable as it is.
+        if body["target_puzzle_id"] != old.target_puzzle_id:
+            source = (PuzzleJsonDb.get_by_attr(id=old.source_puzzle_id)
+                      if old.source_puzzle_id else None)
+            code = evidence_target_refusal(source, target)
+            if code is not None:
+                return jsonify({"error": code, "message": MINI_REFUSALS[code]}), 409
 
     item = old
 
@@ -4200,6 +4196,11 @@ async def create_region(canvas_id):
             puzzle_id=puzzle_id, role=role, media_id=media_id)
     except (ShapeRejected, canvas_service.RegionRejected) as exc:
         return jsonify({"error": str(exc)}), 400
+    except RuntimeError as exc:
+        refusal = _mini_refusal(exc)
+        if refusal is None:
+            raise
+        return refusal
     _notify_board(ctx["hunt"]["uid"], ctx["guild_snowflake"])
     # Only a locates link adds a puzzle_images row; an informs region's
     # evidence has no source puzzle, so it never reaches a pin.
@@ -4255,6 +4256,11 @@ async def update_region(canvas_id, region_id):
             puzzle_id=puzzle_id, role=role, media_id=media_id)
     except (ShapeRejected, canvas_service.RegionRejected) as exc:
         return jsonify({"error": str(exc)}), 400
+    except RuntimeError as exc:
+        refusal = _mini_refusal(exc)
+        if refusal is None:
+            raise
+        return refusal
     _notify_board(ctx["hunt"]["uid"], ctx["guild_snowflake"])
     if link_changed:
         # Old puzzle may lose its locates image, the new one may gain one.

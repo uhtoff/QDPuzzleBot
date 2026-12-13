@@ -32,7 +32,7 @@ def _mc(assigned=3, pending=2, expected=5, confirmed=True, need=1):
 async def test_report_confirmed():
     cog, p, g, ctx = _setup(_mc())
     await cog.feeders.callback(cog, ctx)
-    assert _last(ctx) == ("Fire: 3 answers placed, 2 unsolved puzzles matched, "
+    assert _last(ctx) == ("Fire: 3 answers placed, 2 more on the way, "
                           "expecting 5 — 1 still needed.")
     cog.service.set_expected_feeding_answers.assert_not_awaited()
 
@@ -40,7 +40,7 @@ async def test_report_confirmed():
 async def test_report_guess():
     cog, p, g, ctx = _setup(_mc(expected=6, confirmed=False, need=2))
     await cog.feeders.callback(cog, ctx)
-    assert _last(ctx) == ("Fire: 3 answers placed, 2 unsolved puzzles matched, "
+    assert _last(ctx) == ("Fire: 3 answers placed, 2 more on the way, "
                           "expecting 6? — 2 still needed.")
 
 
@@ -53,7 +53,7 @@ async def test_report_over():
 async def test_report_unknown():
     cog, p, g, ctx = _setup(_mc(expected=None, confirmed=False, need=None))
     await cog.feeders.callback(cog, ctx)
-    assert _last(ctx) == ("Fire: 3 answers placed, 2 unsolved puzzles matched, "
+    assert _last(ctx) == ("Fire: 3 answers placed, 2 more on the way, "
                           "expecting an unknown number — set a count with !feeders N.")
 
 
@@ -75,7 +75,7 @@ async def test_set_guess():
 
 @pytest.mark.parametrize("word", ["clear", "CLEAR"])
 async def test_clear(word):
-    cog, p, g, ctx = _setup()
+    cog, p, g, ctx = _setup(_mc(expected=None, need=None))
     await cog.feeders.callback(cog, ctx, count=word)
     args = cog.service.set_expected_feeding_answers.await_args
     assert args.args[1:] == (g, None) and args.kwargs == {"confirmed": True, "by": "Russ"}
@@ -108,7 +108,7 @@ async def test_refusals_name_the_kind(count, listed, kind, line):
 async def test_report_singular():
     cog, p, g, ctx = _setup(_mc(assigned=1, pending=1, expected=3, need=1))
     await cog.feeders.callback(cog, ctx)
-    assert _last(ctx) == ("Fire: 1 answer placed, 1 unsolved puzzle matched, "
+    assert _last(ctx) == ("Fire: 1 answer placed, 1 more on the way, "
                           "expecting 3 — 1 still needed.")
 
 
@@ -128,3 +128,19 @@ async def test_a_group_fed_only_by_target_puzzles_takes_a_count():
     await cog.feeders.callback(cog, ctx, count="6")
     cog.service.set_expected_feeding_answers.assert_awaited_once_with(
         ANY, g, 6, confirmed=True, by="Russ")
+
+
+async def test_set_below_the_minis_total_replies_with_the_sentence():
+    cog, p, g, ctx = _setup()
+    cog.service.set_expected_feeding_answers.side_effect = ValueError("below_minis")
+    cog.service.group_mini_total = MagicMock(return_value=6)
+    await cog.feeders.callback(cog, ctx, count="5")
+    assert _last(ctx) == ":x: It can't be set below the 6 answers its minis give."
+    cog.service.group_mini_total.assert_called_once_with(ANY, g)
+
+
+async def test_clear_on_a_group_with_minis_says_what_it_now_reads():
+    cog, p, g, ctx = _setup(_mc(expected=7, confirmed=False, need=2))
+    await cog.feeders.callback(cog, ctx, count="clear")
+    assert _last(ctx) == (":white_check_mark: Fire's expected count is cleared. "
+                          "It now follows its minis: 7?.")

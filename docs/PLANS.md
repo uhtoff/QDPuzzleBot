@@ -650,6 +650,7 @@ read-path pool offload, FK cascades) were filtered out — **do not redo them.**
 | ✅ **DONE** Sheet-count badge on the sheets icon (`7e0ee59`) | the sheets icon doesn't show how many additional sheets a puzzle has; wrap it in a Mantine `<Indicator label={…} disabled={count===0}>` exactly like the notes icon already does (`PuzzleTable.tsx:217`, `p.notes.length`) for at-a-glance visibility without opening the puzzle. Pure frontend — `puzzle.additional_sheets` is already in the board payload | S | `frontend/src/components/PuzzleLinks.tsx` (sheets icon, mirror the notes `Indicator`); data already via `bot/web/data.py` |
 | ✅ **DONE** Audit log for web actions (`f2d97e3`) | web solves/creates run as the single bot identity, no record of which human acted | S | `bot/web/actions.py` |
 | ✅ **DONE** Refresh auth on the activity WebSocket | membership resolved once at connect; a kicked user keeps streaming until disconnect | S | `bot/web/api.py` *(re-resolves every 60s; delivered `feature/quick-wins`)* |
+| `!p A, B, C` creates each | **User, 2026-12-13. IDEA ONLY, NOTHING BUILT.** Today `!p` takes ONE name (the whole rest of the line, `puzzle(self, ctx, *, arg)`), so a hunt-start list is typed one puzzle at a time. **Cost: M, not a loop over `_create_puzzle_in_group`.** (1) Names can contain commas ("Hello, World"), so a plain split mis-cuts them; needs a rule (split only when asked, an escape, or a confirm that shows the parsed list). (2) Both prompts are per-name today: the duplicate-name refusal and the channel-name-clash Accept/Cancel (`_confirm_channel_suffix`) would become one per name, or one for the batch, and that is a decision. (3) The "new mini or puzzle in the group?" prompt in a mini's thread (`_ask_mini_or_puzzle`) would be asked once for all, and "all minis" vs "all puzzles" is the only answer it can give. (4) What happens when the third of five fails (sheet error, no free channel, a clash declined): stop, or carry on and report which were made? Needs a summary reply; creates are not undoable. (5) Each puzzle makes a sheet: five at once at hunt start meets the Sheets quota (300/min on the current Workspace tier, one service account for all teams), so run them one after another rather than in parallel. (6) Dashboard parity: the dashboard has NO bulk add (`POST /hunts/<uid>/puzzles` takes one `name`), so a bang-only list breaks the every-bang-has-a-dashboard-twin rule; the twin would be a multi-line add box. What is reusable: `hunt_create_lock` per puzzle already serialises check+create, and `check_available_space(ctx, n)` already takes a count. No existing command takes a name list. | M | `bot/cogs/puzzles.py` (`puzzle`, `_create_puzzle_in_group`, `_ask_mini_or_puzzle`), `bot/web/actions.py` (`create_puzzle`), `frontend` add-puzzle dialog |
 
 ### Ideas borrowed from Jolly Roger (2026-10-16)
 
@@ -1228,6 +1229,252 @@ parent"; it is minis that carry the tag, and `get_hunt_puzzles` drops them).
   as a guard); one test name says "moves" where the row is dropped.
 - Task 6: the `_MINI_REFUSALS` dict is in both `bot/cogs/puzzles.py` and `bot/web/actions.py`; a
   hidden group made for a solved parent with no solve time is `solved` with no time.
+
+*Stage 2a: LIVE 2026-12-13* (main `0b093f11`, tree == staging `dd9d9060`). Pre-flight on live
+before the push: (a), (b1), (b2), (d) empty; 9 puzzle-keyed roll-up records; 72 minis, 9
+parents, 9 hidden groups. The first post-check, run within the minute, still showed the nine
+records: the deploy had not finished (not a fault; the check now says so). A minute later all
+three checks were empty, same counts, 191 roll-up records before and after (the nine were
+moved, not added). Hunt 187 (check 7): after `!rebuild` the table on puzzle 5532's tab was as
+expected (user: "looks good"). The same push took the sortable puzzle lists and the Evidence
+panel clear-target fix to live. Clearing a clue's target from the Evidence panel was tried by
+the user afterwards and works (the unassign half of check 13). Next: the stage 2b plan; next migration number 080.
+
+**For the stage 2b plan** (gathered while building and testing 2a; 2b's scope is in the design,
+"Stage 2 rulings"):
+- Scope from the design: remove `!make_minimeta` and its dashboard action; `!remove_minimeta`
+  becomes `!delete_minis`, with "Delete all minis…" in the drawer; "Add mini" in the drawer; a
+  mini takes several answers (`!answers N` is advertised in a mini's pinned info and refused
+  today; `!p name` there reads oddly); Expect, Assigned, Need and the badge count minis; the
+  drawer's "Minis" row is settled from a before/after mock-up on the LAN; the user guide.
+- Ruled in 2a and binding on 2b: a mini's answers show only in its own target puzzle's roll-up
+  (sheet table and the dashboard answers box); a mini's clue counts as its parent's.
+- Ruled (user, 2026-12-13): the server refuses a mini as an evidence target, and refuses a
+  mini's clue assigned to its own parent (today that shows as a row named after the mini).
+- **The 2b plan is written (2026-12-13), not started and not yet read by the user:**
+  `docs/superpowers/plans/2026-12-13-subpuzzle-tag-stage-2b.md`. Ruled the same evening (items 1 to 4 of its
+  "Calls made in this plan"): `!p name` in a mini's thread asks "a new mini here or a puzzle in
+  the group?"; `!remove_minimeta` stays as a second name and `!make_minimeta` only replies, both
+  until stage 3; a puzzle marked minimeta with no minis shows as an ordinary puzzle; clues
+  already assigned in a now-refused way stay. Item 5 too: a mini's outstanding answers all
+  count as on their way, so Need is 0 when every mini is known (two minis, one expecting 1
+  with none in, one expecting 3 with 1 in: Expect 4, Assigned 1, Need 0). No migration; 080 stays free.
+- Seen and left, each true before 2a or outside its plan (struck through: closed by the 2b build,
+  checked in the code 2026-12-13):
+  - ~~`!delete_puzzle` typed in a mini's thread goes round `delete_mini`, so the parent's table
+    keeps the row until the next refresh~~ (`delete_puzzle` settles a mini's parent itself);
+  - ~~`!remove_minimeta` on a promoted parent resets the tab of a puzzle that is still a visible
+    group's target~~ (`delete_minis` only resets a tab when the puzzle has no group of its own);
+  - ~~a parent whose last mini is gone keeps `puzzle_type = 'Minimeta'` and its board badge~~
+    (`is_minimeta` now means has minis; the stored type is still written until stage 3, and the
+    badge label is still `MINIMETA`);
+  - ~~the dashboard does not offer "Convert to meta" for a puzzle with minis; `convert_to_type` has
+    no service-level refusal for a mini~~ (the card offers it; the service raises `is_mini`);
+  - a target swap that hits a database error half-way through moving minis carries on, and the
+    unmoved minis go to the new target (the 078 CHECK reports it);
+  - ~~the refusal sentences live in both `bot/cogs/puzzles.py` and `bot/web/actions.py`~~ (one
+    `bot/core/refusals.py`);
+  - a group keeps its name through a target swap (the group "Parent" whose target is Lone);
+  - the frontend has no setup for interaction tests: a click fault like the Evidence clear
+    cross is only checkable in a real browser against the mocked dashboard.
+- Tools: `ops/subpuzzle/check-2a.sh pre|post|state` (read-only; the 078 and 079 checks must
+  stay empty through 2b). A post-check run within a minute of a push shows the old state.
+- Another session's worktree `bridge-cse_01AJEeohqQhLcSKvmuEZdbWK` was 67 commits ahead of
+  staging on 2026-12-13 (presence counts): look before the next push or ship.
+
+*Stage 2b: built 2026-12-13 on branch `subpuzzle-stage-2b`, not merged, not pushed.* Tasks 1 to 8
+of `docs/superpowers/plans/2026-12-13-subpuzzle-tag-stage-2b.md`, no migration (080 stays free).
+Where the build differs from the plan:
+- `!p name` in a mini's thread: "a puzzle in the group" means the group `!p` typed in the PARENT's
+  channel would use (never a hidden Minimeta group); "ordinary puzzle" only when the parent's
+  channel has no group. Earlier I said today's behaviour was "an ungrouped puzzle, since a mini's
+  tags are empty": that was wrong, and the user approved the "puzzle in the parent's group" wording.
+- The below-the-minis refusal is `refusals.below_minis_message(n)`, a function, not a
+  `MINI_REFUSALS` entry (a `{n}` placeholder in a dict printed raw elsewhere would leak).
+- A mini is refused as a clue's target even when the clue has no source (canvas clues), not only
+  when the source is also set: the ruling is that a mini is never a clue's target.
+- `!solve_mini` uses `!solve`'s cut-short prompt for a mini expecting several answers; the solve
+  dialog shows the expected-answers editor for a mini.
+- The drawer's Minis row was built and committed (`d8f0843d`) without waiting for the mock-up's yes,
+  because the user was away; the branch is unmerged. **Approved from the before/after page
+  (user, 2026-12-13: "Looks good").**
+- Pictures 05 and 10 of the guide were regenerated; the other guide pictures differ from the
+  committed ones for reasons outside this branch and were left alone.
+
+Left for later (deferred minors from the review rounds):
+- Ruled (user, 2026-12-13: "Yes it should follow") and built: a hand-set Expect keeps its margin whenever a mini's count changes, by any answer write (one seam in the service: `PuzzleService._mini_count_follows`).
+- `!solve_mini` and `!unsolve_mini` hold the PARENT's lock but write the mini, while every other writer of a mini holds the MINI's lock, so the two can overlap (true before 2b). Since 2b an overlap can also leave a hand-set Expect one out. Fix when wanted: resolve the mini under the parent's lock, release it, then take the mini's lock and re-read, as `_solve_cut_short` does; never hold both.
+- `!delete_mini` holds its lock across its confirmation prompt; `!delete_minis` now releases it for the prompt.
+- `!solve_mini` still differs from `!solve`: no `AnswerTooLong` catch (a traceback on an over-long
+  answer), the raw solution is not `_normalize_solution`d, no `count_lowered_note`.
+- Add mini is not toast-tracked; the drawer's modal and toast wiring is untested.
+- `_shift_hand_set_expected` reads the whole hunt per call.
+- A refused canvas region leaves an orphan crop media row (`actions.py` `create_region` and
+  `update_region` crop before the refusal); a stale comment in `EvidencePanel.tsx` near 168; a legacy
+  mini-clue-on-parent shows a blank Select while editing.
+- `_solve_cut_short`'s `parent is not None` branch is untested; `!p` in a mini's thread whose parent
+  channel object is missing says "ordinary puzzle".
+- Stale names and comments still say `remove_minimeta` (e.g.
+  `test_remove_minimeta_and_parent_delete_drop_the_group`); `import pytest` inside several tests in
+  `test_minis_follow_parent_live_db.py`.
+- The TS picks minis by the target's `mini_puzzles`, Python by `mini_group_id` (differ only if one
+  puzzle is the target of two groups, which the model forbids); `miniBadges` does not require
+  `tag_group_id > 0`; the payload nests minis by the legacy `parent_puzzle_id` (stage 3).
+- The board badge label is still `MINIMETA` and the drawer's Type row still reads "Minimeta".
+
+*Stage 2b: checked on test 2026-12-13* (pushed as `315be2f3`, CI passed; `check-2a.sh post` empty
+before and after). Run by the user on the scratch hunt "Stage Two B": checks 1 to 9 pass as
+written. 10: passes (user, 2026-12-13: `!make_minimeta` replied as written, `!remove_minimeta` removed the minis). 11: no row on Lone's tab until Lone was made a capstone — a script error, corrected below; the row
+then read "A" (the mini), which is the rule for a target made after the assignment. 12: the mini
+went but its clue's row stayed on Lone's table — a real fault, true before 2b: a delete refreshed
+only the tables the puzzle was tagged onto. Fixed in `bd833623`, not yet on test. **Re-run by the user 2026-12-13 after the push of `b4fd163b` (CI passed): checks 11 and 12 pass.** All thirteen checks have now passed on test; stage 2b is on test only, not live.
+
+**Stage 2b: to check on test.** The setup below has not been run. It was written from the code
+(command names, button labels and reply wording read from the source). If a step does not
+behave as written, note it and say so. "Do first" marks the checks that rest on live Sheets or
+Discord behaviour the automated tests only mock.
+
+*Before the push.* Run `ops/subpuzzle/check-2a.sh pre <database>` on test and on live (the 078 and
+079 checks stay empty through 2b), then this read-only query on both databases, expecting no
+rows (a visible group whose hand-set Expect is already below its minis' total, possible since 2a
+put minis in visible groups). Such a group is not rewritten by the push: its stored value still
+shows, its Need reads over, the Expect editor refuses anything below the minis' total, and the next
+mini change raises the value to the minis' total:
+
+```sql
+SELECT g.id AS group_id, g.name, g.expected_feeding_answers AS hand_set,
+       SUM(GREATEST(m.expected_answers, 1)) AS minis_total
+FROM tag_group g
+JOIN tags t ON t.tag_group_id = g.id AND t.edge_type = 'subpuzzle'
+JOIN puzzles m ON m.id = t.puzzle_id
+WHERE COALESCE(g.type, '') <> 'Minimeta' AND g.expected_feeding_answers IS NOT NULL
+GROUP BY g.id, g.name, g.expected_feeding_answers
+HAVING g.expected_feeding_answers < SUM(GREATEST(m.expected_answers, 1));
+```
+
+`check-2a.sh pre` and `post` run this query themselves from 2026-12-13 (as "(e)" and "stage 2b"),
+once the server's copy of the script is the new one, i.e. after the push; before it, paste the
+query. This query was parsed and run against the local database (`puzzlebot_test`, no rows), and
+`check-2a.sh post` was run there too (all three checks empty). Neither has been run on test or
+live. After the push: `check-2a.sh post <database>` on each, and the query again.
+
+*Setup (a scratch hunt on the test site; build it after the push to test).* In the bot channel
+`!hunt Stage Two B:https://example.com, tabs`. In the new hunt's channel `!puzzle Parent`,
+`!puzzle Lone`, `!puzzle Feeder Y`. In Parent's channel `!add_mini M1`, `!add_mini M2`,
+`!add_mini M3`, `!add_mini M4`, `!add_mini M5` (no `!make_minimeta`: the first `!add_mini` is what
+makes Parent a puzzle with minis); `!list_minis` shows 1 to 5. In M2's own thread `!answers 2`.
+Find ids with `SELECT id, name FROM puzzles WHERE name IN ('Parent','Lone','Feeder Y','M1','M2','M3','M4','M5')`.
+Do NOT promote Parent yet: checks 1 to 5 are before the promotion; Parent is promoted in
+check 6.
+
+State after the setup: Parent has five minis, M2 expects two answers; Parent has no visible group;
+Lone and Feeder Y are ordinary puzzles.
+
+1. **`!add_mini` on a plain puzzle.** In Lone's channel `!add_mini Lone Mini`. It replies
+   "Created mini **Lone Mini**. Thread: ..." with no `!make_minimeta` first. `!list_minis` lists it
+   as 1. On the spreadsheet look at two things: Lone Mini has its own tab beside Lone's, and Lone's
+   own tab now carries the roll-up Table with one row for Lone Mini (its name linking to the mini's
+   tab, the answer cell blank). Then `!delete_mini` in the mini's own thread, confirm: Lone Mini's
+   tab goes and Lone's tab has no roll-up Table any more (an ordinary puzzle again).
+2. **Do first. A mini takes several answers, three ways.** (a) In M2's thread `!ps ONE`, then
+   `!ps TWO`: after the second, M2 is solved (it expected two). (b) `!unsolve_mini 2`, then in
+   M2's thread `!answers 2` (unsolving puts the count back to 1), then in
+   Parent's channel `!solve_mini 2 ONE`: the reply is the cut-short prompt (the mini is expecting
+   2 answers and this would only be the first) with the buttons; choose "Just add the answer",
+   then `!solve_mini 2 TWO`: solved. (c) `!unsolve_mini 2`, then `!answers 2` in M2's thread again (same reason); on the dashboard click Parent's name,
+   click the green tick beside M2: the solve window shows **Expected answers** (2); solve with
+   ONE then partial/solve TWO. In each case Parent's table on its tab has two rows for M2, "M2 (1 of
+   2)" and "M2 (2 of 2)".
+3. **`!p name` in a mini's thread, all three buttons.** In M3's thread `!p Side Puzzle`. The reply
+   reads "Did you mean a new mini of **Parent**, or a puzzle in ...?" (the group wording only when
+   Parent's channel has a group, otherwise an ordinary puzzle) with **New mini**, **Puzzle in the
+   group** (or the ordinary-puzzle button) and **Cancel**. Click **Cancel**: nothing is created.
+   Type it again and click **New mini**: "Side Puzzle" is a sixth mini of Parent (check
+   `!list_minis`); `!delete_mini 6` to remove it. Type it again and click the puzzle button: a
+   puzzle "Side Puzzle" appears in the hunt's channel list (in Parent's group, if it has one), not
+   a mini; `!delete_puzzle` in its channel to remove it.
+4. **The drawer's Minis row.** On the dashboard open Parent's drawer (click the card's Notes
+   icon): a **Minis** row reads "N of 5 solved" with **Add mini** and, as an organiser,
+   **Delete all minis…**. Click **Add mini**, type "Drawer Mini", Enter: a sixth mini appears
+   (`!list_minis`), and the row reads "... of 6 solved". Open Lone's drawer: "No minis" and **Add
+   mini** only. Delete "Drawer Mini" from its own drawer (**Delete puzzle…**).
+5. **The badge, before any promotion.** Solve three minis (`!solve_mini 1 A1`, `!solve_mini 3 A3`,
+   `!solve_mini 4 A4`; M2 is solved by check 2). Parent's board row shows the violet badge
+   **3/5** if M2 is unsolved (so `!unsolve_mini 2` first; that puts M2's count back to 1, which
+   check 7 repairs) with the tooltip "3/5 minis solved".
+6. **Do first. Promote Parent; the minis' rows stay on its sheet table.** Done in three steps, each
+   from the state it names.
+   - **6a.** From: Parent is a puzzle with five minis and no group. In Parent's channel
+     `!convert_to_meta` (note the code of the new group, G). Parent's tab has ONE roll-up Table,
+     the minis' rows still in it; `!list_minis` still lists the five.
+   - **6b.** From: Parent is the meta of G. `!convert_to_puzzle`, then `!convert_to_meta` again:
+     after each, the table and the five minis survive (after `!convert_to_puzzle` Parent has no
+     group of its own and its table still holds the minis; note the new group's code if it
+     changed, and use that as G below).
+   - **6c.** From: the same, after a `!convert_to_puzzle` (Parent a plain puzzle with five minis).
+     On the dashboard, **Arrange**, Parent's card `⋮` menu: **Convert to meta** is offered for a
+     puzzle with minis; use it (or **Make this the meta** in a group's column), so Parent ends as
+     the meta of a group G; `!list_minis` is unchanged. A mini's own card offers none of these.
+   Feeder Y is tagged in check 7, not here.
+7. **Expect counts the minis (the Matching view, Expect column for G).** State needed, in full:
+   Parent is the meta of G with exactly five minis, G's Expect not hand-set (nothing typed);
+   M1, M3 and M4 solved with one answer each (A1, A3, A4) and expecting 1; M2 unsolved, no
+   answers; M5 unsolved, no answers, expecting 1; Feeder Y untagged, unsolved, expecting 1.
+   Check 5's `!unsolve_mini 2` left M2 expecting 1, so first, in M2's thread, `!answers 2`: M2
+   stays unsolved and now expects two. The minis then give 1+2+1+1+1 = 6 answers. In order:
+   - Expect for G reads **6**.
+   - In Feeder Y's channel `!feeds G`: Expect **7** (6 + Feeder Y's one).
+   - In the Matching view type 8 into G's Expect: accepted, it stays 8. Type 5: refused with "It
+     can't be set below the 6 answers its minis give."
+   - Solve Feeder Y (`!solve YY`). Parent's board row badge reads **4/6** (three solved minis and
+     Feeder Y, over five minis and Feeder Y), tooltip "(minis and feeders)".
+   - Add a sixth mini (Parent's channel `!add_mini M6`): Expect **9** (the hand-set 8 rises by the
+     new mini's one answer) and the badge **4/7**.
+   - Clear the Expect: it returns to the worked-out number, **8** (six minis giving 7 answers,
+     plus Feeder Y's one).
+   Delete M6 (`!delete_mini 6`) before check 8; Expect, cleared, is then **7** (state: M1, M3, M4
+   and Feeder Y solved; M2 expecting two, M5 expecting one, both unsolved).
+8. **Need 0 with every mini known.** With G's Expect cleared (7), G's Need is 0 although M2 and
+   M5 are unsolved: a mini's outstanding answers count as on their way (here 3 answers placed
+   from M1, M3, M4 plus Feeder Y's one, and 3 on the way from M2 and M5: 7 - 4 - 3 = 0). Unsolve M1
+   (`!unsolve_mini 1`): its answer leaves "placed" and joins "on the way", so Need stays 0 and
+   Expect stays 7. Unsolving also puts that mini's count back to 1, so for a mini expecting more
+   than one, Expect falls with it and Need still reads 0.
+   - **8a. A hand-set Expect keeps its margin when a mini's count changes.** From check 8's state
+     (the minis give 6: M2 unsolved expecting two, M1 and M5 unsolved expecting one, M3 and M4
+     solved). Type 8 into G's Expect. In M2's thread `!ps ONE`, then `!ps TWO`: M2 is solved,
+     Expect still **8**. In Parent's channel `!unsolve_mini 2`: M2's count goes back to 1, the
+     minis give 5, Expect reads **7**. In M2's thread `!answers 2`: Expect **8** again. Clear the
+     Expect before check 9 (it reads **7**: the minis' 6 plus Feeder Y's one).
+9. **Do first. Delete all minis on a promoted parent keeps the table and the group.** In Parent's
+   drawer click **Delete all minis…**, type "Parent" in the box: the button enables only with the
+   exact name. Confirm. Every mini's thread and tab goes; Parent stays a meta of G; Parent's tab
+   keeps its roll-up table, now holding only Feeder Y's row. In Parent's channel `!list_minis`
+   replies ":x: This puzzle has no minis. Use `!add_mini name` to add one." and `!delete_minis`
+   replies ":x: This puzzle has no minis." `check-2a.sh post <database>` is still empty.
+10. **`!remove_minimeta` and `!make_minimeta`.** Add two minis again (`!add_mini A`, `!add_mini B`
+    in Parent's channel). `!make_minimeta`: replies "You don't need this any more: `!add_mini
+    name` works in any puzzle's channel." and changes nothing. `!remove_minimeta`: asks to
+    confirm like `!delete_minis` and deletes both minis ("Deleted 2 minis of **Parent**.").
+    Add one mini again for the next checks.
+11. **Both evidence refusals.** In a mini's thread `!clue a clue`. On the dashboard, Evidence
+    panel, find the clue (source: that mini) and open its "Assign target..." box: neither any
+    mini nor Parent (the mini's own puzzle) is offered, so the two refusals ("A mini can't be a
+    clue's target. Use the puzzle it belongs to." and "A mini's clue already counts as its
+    puzzle's own, so it can't be assigned to that puzzle.") cannot be reached by clicking; they
+    are the server's backstop, covered by the automated tests. First make a target to assign to:
+    `!metapuzzle Clue Target` in the hunt channel (only a group's target puzzle has a roll-up
+    table; a plain puzzle such as Lone has none). Choose Clue Target: accepted, and a row appears
+    on Clue Target's tab, named **Parent**, type Information (Parent gets the `informs` tag at
+    assign time). Assigned to a puzzle that only later becomes a target, the row is named after
+    the mini instead. The dashboard's picker not offering them is the thing to see.
+12. **`!delete_puzzle` in a mini's thread.** In the mini's thread `!delete_puzzle`, confirm: the
+    mini's row leaves Parent's table straight away (no refresh needed) and `!list_minis` no
+    longer lists it; the clue's row leaves Clue Target's table straight away as well.
+13. Delete the scratch hunt when done: `!delete_hunt` in its main channel; it asks to confirm.
+
+Rest on live Sheets/Discord (do first): checks 2, 6 and 9. The rest of the script (the numbers
+in check 7, the badge text) is read from the code; the whole script has not been run.
 
 *Stage 2a: checked on test 2026-12-13.* Pushed as `f9865505`; CI passed (the first MySQL 8.0
 run of 079). Pre-flight on test before the push: (a), (b1), (b2), (d) empty; 7 puzzle-keyed

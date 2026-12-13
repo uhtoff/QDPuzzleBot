@@ -68,6 +68,12 @@ UNION ALL
 SELECT 'subpuzzle tag without target', t.tag_group_id, t.puzzle_id FROM tags t JOIN tag_group g ON g.id = t.tag_group_id LEFT JOIN puzzles p ON p.id = g.target_puzzle_id
 WHERE t.edge_type = 'subpuzzle' AND (g.target_puzzle_id IS NULL OR g.target_puzzle_id = 0 OR p.id IS NULL);"
 
+EXPECT_BELOW_MINIS="SELECT g.id AS group_id, g.name, g.expected_feeding_answers AS hand_set, SUM(GREATEST(m.expected_answers, 1)) AS minis_total
+FROM tag_group g JOIN tags t ON t.tag_group_id = g.id AND t.edge_type = 'subpuzzle' JOIN puzzles m ON m.id = t.puzzle_id
+WHERE COALESCE(g.type, '') <> 'Minimeta' AND g.expected_feeding_answers IS NOT NULL
+GROUP BY g.id, g.name, g.expected_feeding_answers
+HAVING g.expected_feeding_answers < SUM(GREATEST(m.expected_answers, 1));"
+
 case "$mode" in
 pre)
   echo "Stage 2a pre-flight on $db (before the push)"
@@ -79,10 +85,11 @@ pre)
     "SELECT COUNT(*) AS puzzle_keyed_rollups FROM rollups WHERE tag_group_id IS NULL AND target_puzzle_id IS NOT NULL;"
   show "(d) empty hidden groups the migration will remove" no \
     "SELECT g.id, g.name, g.target_puzzle_id FROM tag_group g LEFT JOIN puzzles p ON p.id = g.target_puzzle_id WHERE g.type = 'Minimeta' AND (p.id IS NULL OR NOT EXISTS (SELECT 1 FROM tags t WHERE t.tag_group_id = g.id AND t.edge_type = 'subpuzzle'));"
+  show "(e) stage 2b: a hand-set Expect already below its minis' total (note it; not rewritten by a push)" no "$EXPECT_BELOW_MINIS"
   show "for the record: minis, parents, hidden groups" no \
     "SELECT (SELECT COUNT(*) FROM tags WHERE edge_type = 'subpuzzle') AS minis, (SELECT COUNT(DISTINCT g.target_puzzle_id) FROM tags t JOIN tag_group g ON g.id = t.tag_group_id WHERE t.edge_type = 'subpuzzle') AS parents, (SELECT COUNT(*) FROM tag_group WHERE type = 'Minimeta') AS hidden_groups;"
   echo
-  if [ $bad -eq 0 ]; then echo "RESULT: clear to push. Rows under (a) and (d) are for noting, not a reason to stop."
+  if [ $bad -eq 0 ]; then echo "RESULT: clear to push. Rows under (a), (d) and (e) are for noting, not a reason to stop."
   else echo "RESULT: STOP. (b1) or (b2) returned rows, or a query failed. Do not push; report the rows."; fi
   ;;
 post)
@@ -90,12 +97,16 @@ post)
   show "078 CHECK: a mini with the wrong or no subpuzzle tag" yes "$CHECK_078"
   show "078 GROUP CHECK: a hidden group in a bad state" yes "$GROUP_CHECK_078"
   show "079 CHECK: roll-up records and hidden groups" yes "$CHECK_079"
+  show "stage 2b: a hand-set Expect below its minis' total (note it)" no "$EXPECT_BELOW_MINIS"
   show "for the record: minis, parents, hidden groups, roll-up records" no \
     "SELECT (SELECT COUNT(*) FROM tags WHERE edge_type = 'subpuzzle') AS minis, (SELECT COUNT(DISTINCT g.target_puzzle_id) FROM tags t JOIN tag_group g ON g.id = t.tag_group_id WHERE t.edge_type = 'subpuzzle') AS parents, (SELECT COUNT(*) FROM tag_group WHERE type = 'Minimeta') AS hidden_groups, (SELECT COUNT(*) FROM rollups) AS rollups;"
   echo
   if [ $bad -eq 0 ]; then echo "RESULT: all three checks are empty."
   else
     echo "RESULT: ROWS FOUND."
+    echo " - EVERY parent listed as 'rollup without group', straight after a push: the migration has"
+    echo "   probably not run yet (the deploy takes a minute). Wait, run this check again, and only"
+    echo "   go on if rows remain."
     echo " - A row reading 'subpuzzle tag without target': STOP and report it. Do NOT re-run the migration."
     echo " - Any other 079 CHECK row: from the site's checkout run"
     echo "     MYSQL_PWD=\"\$(cat /etc/psa/.psa.shadow)\" mysql -u admin $db < migrations/079_subpuzzle_rollups.sql"

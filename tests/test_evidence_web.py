@@ -386,3 +386,76 @@ async def test_a_note_only_patch_leaves_the_image_alone(web):
 
     assert resp.status_code == 200
     web.edb.update_media.assert_not_called()
+
+
+# --- a mini is refused as a clue's target; a mini's clue on its parent -------
+
+@pytest.mark.asyncio
+async def test_patch_refuses_a_mini_as_target(web):
+    web.pdb.get_by_attr.side_effect = lambda id=None, **_kw: {
+        1: make_puzzle(id=1, hunt_id=10),
+        9: make_puzzle(id=9, hunt_id=10, mini_of=4),
+    }.get(id)
+
+    resp = await web.client.patch("/api/evidence/5", json={"target_puzzle_id": 9})
+
+    assert resp.status_code == 409
+    body = await resp.get_json()
+    assert body["error"] == "mini_as_target"
+    assert body["message"] == "A mini can't be a clue's target. Use the puzzle it belongs to."
+    web.edb.set_target.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_patch_refuses_a_minis_clue_on_its_parent_before_any_write(web):
+    web.pdb.get_by_attr.side_effect = lambda id=None, **_kw: {
+        1: make_puzzle(id=1, hunt_id=10, mini_of=4),
+        4: make_puzzle(id=4, hunt_id=10),
+    }.get(id)
+
+    resp = await web.client.patch(
+        "/api/evidence/5", json={"target_puzzle_id": 4, "note": "new note"})
+
+    assert resp.status_code == 409
+    assert (await resp.get_json())["error"] == "mini_clue_on_parent"
+    web.edb.set_target.assert_not_called()
+    web.edb.update_note.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_patch_may_clear_a_target_that_is_a_mini(web):
+    web.item.target_puzzle_id = 9
+    web.pdb.get_by_attr.side_effect = lambda id=None, **_kw: {
+        9: make_puzzle(id=9, hunt_id=10, mini_of=4),
+    }.get(id)
+
+    resp = await web.client.patch("/api/evidence/5", json={"target_puzzle_id": None})
+
+    assert resp.status_code == 200
+    web.edb.set_target.assert_called_once_with(5, None)
+
+
+@pytest.mark.asyncio
+async def test_note_only_patch_on_an_item_already_targeting_a_mini(web):
+    web.item.target_puzzle_id = 9
+    web.pdb.get_by_attr.side_effect = lambda id=None, **_kw: {
+        9: make_puzzle(id=9, hunt_id=10, mini_of=4),
+    }.get(id)
+
+    resp = await web.client.patch("/api/evidence/5", json={"note": "edited"})
+
+    assert resp.status_code == 200
+    web.edb.update_note.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_patch_resending_the_stored_mini_target_is_not_a_new_assignment(web):
+    web.item.target_puzzle_id = 9
+    web.pdb.get_by_attr.side_effect = lambda id=None, **_kw: {
+        9: make_puzzle(id=9, hunt_id=10, mini_of=4),
+    }.get(id)
+
+    resp = await web.client.patch(
+        "/api/evidence/5", json={"target_puzzle_id": 9, "note": "edited"})
+
+    assert resp.status_code == 200

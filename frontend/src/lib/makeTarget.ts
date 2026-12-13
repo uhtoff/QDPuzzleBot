@@ -72,7 +72,8 @@ export function hasTarget(group: BoardGroup): boolean {
 /**
  * Whether a card's menu offers "Make this the meta/capstone/runaround": an
  * organiser, in a real group's column, on a member that is not already that
- * group's target and is not a minimeta (a minimeta cannot be a target).
+ * group's target. A puzzle with minis may be one (its minis follow it); a mini
+ * has no card, so it is never asked.
  */
 export function canMakeTarget(
   puzzle: Puzzle,
@@ -80,7 +81,6 @@ export function canMakeTarget(
   isOrganiser: boolean,
 ): boolean {
   if (!isOrganiser || group.group_code == null) return false;
-  if (puzzle.is_minimeta) return false;
   const here = puzzle.rounds.find((r) => r.group_code === group.group_code);
   return here != null && !here.is_target_of;
 }

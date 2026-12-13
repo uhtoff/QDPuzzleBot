@@ -194,7 +194,7 @@ export const TypeCell = memo(function TypeCell({
  * Answer box with **Solve** / **Partial** / **Add answer** (each with a
  * tooltip). Solving short of a declared count first offers the three-way
  * choice (solve short / just add / cancel). Solved puzzles keep **Mark
- * unsolved**. Under Advanced: the "Expected answers" editor (not for a mini)
+ * unsolved**. Under Advanced: the "Expected answers" editor
  * and, while unsolved, **Mark complete**.
  *
  * Recording an answer takes a few seconds (Discord, the sheet) and nothing
@@ -208,15 +208,12 @@ export function SolveModal({
   uid,
   onClose,
   onReopen,
-  mini = false,
 }: {
   puzzle: SolveTarget | null;
   uid: string;
   onClose: () => void;
   /** Open this modal on that puzzle again (a refused solve); false when it can't. */
   onReopen: (puzzleId: number) => boolean;
-  /** A mini puzzle has one answer: no Expected answers editor (the server refuses a count). */
-  mini?: boolean;
 }) {
   const solve = useSolvePuzzle(uid);
   const unsolve = useUnsolvePuzzle(uid);
@@ -601,44 +598,38 @@ export function SolveModal({
             </>
           )}
 
-          {(!mini || !isSolved) && (
-            <>
-              {advancedToggle}
-              <Collapse in={advancedOpen}>
-                <Stack gap="sm" pb="sm">
-                  {!mini && (
-                    <Group align="flex-end" gap="xs">
-                      <NumberInput
-                        label="Expected answers"
-                        min={1}
-                        max={50}
-                        allowDecimal={false}
-                        value={expectedDraft}
-                        onChange={setExpectedDraft}
-                        disabled={busy}
-                        w={140}
-                      />
-                      <Switch
-                        label="guess"
-                        checked={guessDraft}
-                        onChange={(e) => setGuessDraft(e.currentTarget.checked)}
-                        disabled={busy}
-                        mb={8}
-                      />
-                      <Button variant="light" onClick={saveExpected} loading={setExpected.isPending}>
-                        Save
-                      </Button>
-                    </Group>
-                  )}
-                  {!isSolved && (
-                    <Button color="green" variant="outline" onClick={markComplete}>
-                      Mark complete (no answer)
-                    </Button>
-                  )}
-                </Stack>
-              </Collapse>
-            </>
-          )}
+          {advancedToggle}
+          <Collapse in={advancedOpen}>
+            <Stack gap="sm" pb="sm">
+              <Group align="flex-end" gap="xs">
+                <NumberInput
+                  label="Expected answers"
+                  min={1}
+                  max={50}
+                  allowDecimal={false}
+                  value={expectedDraft}
+                  onChange={setExpectedDraft}
+                  disabled={busy}
+                  w={140}
+                />
+                <Switch
+                  label="guess"
+                  checked={guessDraft}
+                  onChange={(e) => setGuessDraft(e.currentTarget.checked)}
+                  disabled={busy}
+                  mb={8}
+                />
+                <Button variant="light" onClick={saveExpected} loading={setExpected.isPending}>
+                  Save
+                </Button>
+              </Group>
+              {!isSolved && (
+                <Button color="green" variant="outline" onClick={markComplete}>
+                  Mark complete (no answer)
+                </Button>
+              )}
+            </Stack>
+          </Collapse>
         </Stack>
       )}
     </Modal>

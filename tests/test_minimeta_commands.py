@@ -1,10 +1,11 @@
 """Tests for M8 minimeta bang commands."""
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 import pytest
 
 from tests.conftest import make_cog, make_ctx, make_puzzle
 from bot.cogs.puzzles import Puzzles
+from bot.core.answers import AnswerCountShort
 
 
 def _make_cog_with_info(puzzle, hunt=None):
@@ -15,104 +16,222 @@ def _make_cog_with_info(puzzle, hunt=None):
 
 
 class TestMakeMiniMeta:
+    """!make_minimeta is no longer a step: it writes nothing and says why."""
+
     @pytest.mark.asyncio
-    async def test_sets_puzzle_type_and_confirms(self):
+    async def test_writes_nothing_and_points_at_add_mini(self):
         puzzle = make_puzzle(id=1)
         cog = _make_cog_with_info(puzzle)
         ctx = make_ctx()
-        cog.service.make_minimeta = AsyncMock()
+        cog.service._mark_has_minis = AsyncMock()
 
         await Puzzles.make_minimeta.callback(cog, ctx)
 
-        cog.service.make_minimeta.assert_called_once_with(puzzle)
-        ctx.send.assert_called_once()
-        assert "minimeta" in ctx.send.call_args[0][0].lower()
+        cog.service._mark_has_minis.assert_not_called()
+        cog.info.assert_not_awaited()
+        ctx.send.assert_called_once_with(
+            "You don't need this any more: `!add_mini name` works in any puzzle's channel.")
+        assert puzzle.puzzle_type == ""
+
+
+def _delete_minis_setup(count=3, *, confirm=True):
+    puzzle = make_puzzle(id=1, name="Parent")
+    hunt = MagicMock()
+    cog = _make_cog_with_info(puzzle, hunt)
+    ctx = make_ctx()
+    cog.service.get_minis = MagicMock(
+        return_value=[make_puzzle(id=10 + i, mini_of=1) for i in range(count)])
+    cog.service.delete_minis = AsyncMock(return_value=count)
+    cog._confirm_destructive = AsyncMock(return_value=confirm)
+    # The delete re-reads the puzzle under its lock (_relock_puzzle): serve the
+    # same object from the cog's import site; stopped by _stop_patches.
+    patch("bot.cogs.puzzles.PuzzleJsonDb",
+          MagicMock(**{"get_by_attr.return_value": puzzle})).start()
+    return cog, ctx, puzzle, hunt
+
+
+@pytest.fixture(autouse=True)
+def _stop_patches():
+    yield
+    patch.stopall()
+
+
+class TestDeleteMinis:
+    @pytest.mark.asyncio
+    async def test_asks_to_confirm_then_deletes_and_reports_the_count(self):
+        cog, ctx, puzzle, hunt = _delete_minis_setup(3)
+
+        await Puzzles.delete_minis.callback(cog, ctx)
+
+        cog._confirm_destructive.assert_awaited_once_with(
+            ctx, "Delete all 3 minis of **Parent** (threads and sheet tabs)? "
+                 "This can't be undone.")
+        cog.service.delete_minis.assert_awaited_once_with(ctx.guild, hunt, puzzle)
+        ctx.send.assert_called_once_with(":white_check_mark: Deleted 3 minis of **Parent**.")
 
     @pytest.mark.asyncio
     async def test_refreshes_pinned_info(self):
-        """#12: the pin must refresh, or it keeps showing the pre-minimeta state."""
-        puzzle = make_puzzle(id=1)
-        cog = _make_cog_with_info(puzzle)
-        ctx = make_ctx()
-        cog.service.make_minimeta = AsyncMock()
+        """#12: the pin must refresh, or it keeps showing dead mini links."""
+        cog, ctx, *_ = _delete_minis_setup()
 
-        await Puzzles.make_minimeta.callback(cog, ctx)
-
-        cog.info.assert_awaited_once_with(ctx, update=True)
-
-
-class TestRemoveMiniMeta:
-    @pytest.mark.asyncio
-    async def test_removes_and_confirms(self):
-        puzzle = make_puzzle(id=1, puzzle_type="Minimeta")
-        hunt = MagicMock()
-        cog = _make_cog_with_info(puzzle, hunt)
-        ctx = make_ctx()
-        cog.service.remove_minimeta = AsyncMock()
-        cog._confirm_destructive = AsyncMock(return_value=True)
-
-        await Puzzles.remove_minimeta.callback(cog, ctx)
-
-        cog.service.remove_minimeta.assert_called_once_with(ctx.guild, hunt, puzzle)
-        ctx.send.assert_called_once()
-        assert "minimeta" in ctx.send.call_args[0][0].lower()
-
-    @pytest.mark.asyncio
-    async def test_refreshes_pinned_info(self):
-        """#12: the pin must refresh, or it keeps showing dead mini links/Type."""
-        puzzle = make_puzzle(id=1, puzzle_type="Minimeta")
-        cog = _make_cog_with_info(puzzle, MagicMock())
-        ctx = make_ctx()
-        cog.service.remove_minimeta = AsyncMock()
-        cog._confirm_destructive = AsyncMock(return_value=True)
-
-        await Puzzles.remove_minimeta.callback(cog, ctx)
+        await Puzzles.delete_minis.callback(cog, ctx)
 
         cog.info.assert_awaited_once_with(ctx, update=True)
 
     @pytest.mark.asyncio
-    async def test_cancelling_the_confirmation_removes_nothing(self):
-        """This deletes EVERY mini-puzzle (threads + sheet tabs) and the rollup.
-        Its single-item sibling !delete_mini asks first; deleting the lot must
-        too, or one mistyped command is unrecoverable."""
-        puzzle = make_puzzle(id=1, puzzle_type="Minimeta")
-        cog = _make_cog_with_info(puzzle, MagicMock())
-        ctx = make_ctx()
-        cog.service.remove_minimeta = AsyncMock()
-        cog._confirm_destructive = AsyncMock(return_value=False)
+    async def test_cancelling_the_confirmation_deletes_nothing(self):
+        """This deletes EVERY mini (threads + sheet tabs). Its single-item sibling
+        !delete_mini asks first; deleting the lot must too."""
+        cog, ctx, *_ = _delete_minis_setup(confirm=False)
 
-        await Puzzles.remove_minimeta.callback(cog, ctx)
+        await Puzzles.delete_minis.callback(cog, ctx)
 
         cog._confirm_destructive.assert_awaited_once()
-        cog.service.remove_minimeta.assert_not_awaited()
+        cog.service.delete_minis.assert_not_awaited()
+        cog.info.assert_not_awaited()
+        ctx.send.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_puzzle_with_no_minis_is_told_so_without_a_prompt(self):
+        cog, ctx, *_ = _delete_minis_setup(0)
+
+        await Puzzles.delete_minis.callback(cog, ctx)
+
+        ctx.send.assert_called_once_with(":x: This puzzle has no minis.")
+        cog._confirm_destructive.assert_not_awaited()
+        cog.service.delete_minis.assert_not_awaited()
         cog.info.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_confirming_proceeds_with_the_removal(self):
-        puzzle = make_puzzle(id=1, puzzle_type="Minimeta")
-        hunt = MagicMock()
-        cog = _make_cog_with_info(puzzle, hunt)
-        ctx = make_ctx()
-        cog.service.remove_minimeta = AsyncMock()
-        cog._confirm_destructive = AsyncMock(return_value=True)
+    async def test_no_minis_from_the_service_reports_the_same(self):
+        """The minis can go between the prompt and the confirm click."""
+        cog, ctx, *_ = _delete_minis_setup(2)
+        cog.service.delete_minis = AsyncMock(side_effect=RuntimeError("no_minis"))
 
-        await Puzzles.remove_minimeta.callback(cog, ctx)
+        await Puzzles.delete_minis.callback(cog, ctx)
 
-        cog.service.remove_minimeta.assert_awaited_once_with(ctx.guild, hunt, puzzle)
+        ctx.send.assert_called_once_with(":x: This puzzle has no minis.")
+        cog.info.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_not_minimeta_reports_error(self):
-        puzzle = make_puzzle(id=1, puzzle_type="Cryptic")
-        cog = _make_cog_with_info(puzzle, MagicMock())
-        ctx = make_ctx()
-        cog.service.remove_minimeta = AsyncMock(side_effect=RuntimeError("not_minimeta"))
-        cog._confirm_destructive = AsyncMock(return_value=True)
+    async def test_a_stale_sheet_reports_the_true_count_and_the_warning(self):
+        from bot.core.errors import SheetRefreshError
+        cog, ctx, *_ = _delete_minis_setup(3)
+        error = SheetRefreshError(failed_group_ids=[5])
+        error.deleted = 3
+        cog.service.delete_minis = AsyncMock(side_effect=error)
 
-        await Puzzles.remove_minimeta.callback(cog, ctx)
+        await Puzzles.delete_minis.callback(cog, ctx)
 
-        ctx.send.assert_called_once()
-        assert "not a minimeta" in ctx.send.call_args[0][0].lower()
+        sent = [c.args[0] for c in ctx.send.call_args_list]
+        assert sent[0] == ":white_check_mark: Deleted 3 minis of **Parent**."
+        assert sent[1].startswith(":warning:") and "5" in sent[1]
+        cog.info.assert_awaited_once_with(ctx, update=True)
+
+    def test_remove_minimeta_is_an_alias_of_the_same_command(self):
+        assert Puzzles.delete_minis.aliases == ["remove_minimeta"]
+        assert Puzzles.delete_minis.qualified_name == "delete_minis"
+
+    def test_add_mini_help_says_any_puzzles_channel(self):
+        assert "Run in any puzzle's channel." in Puzzles.add_mini.help
+
+
+class TestDeleteMinisLock:
+    """!delete_minis holds the parent's puzzle lock for the delete, as the
+    dashboard's DELETE /puzzles/<id>/minis does -- and NOT across the prompt."""
+
+    @staticmethod
+    def _setup(*, confirm=True):
+        from unittest.mock import patch
+        from bot.core.locks import _PUZZLE_LOCKS
+        cog, ctx, puzzle, hunt = _delete_minis_setup(2, confirm=confirm)
+        # with_puzzle_mutex reads ctx.env first (a MagicMock on a bare ctx).
+        ctx.env = cog.environment[ctx.message.id] = {"puzzle": puzzle}
+        lock = _PUZZLE_LOCKS[puzzle.id]
+        pdb = patch("bot.cogs.puzzles.PuzzleJsonDb",
+                    MagicMock(**{"get_by_attr.return_value": puzzle}))
+        return cog, ctx, puzzle, lock, pdb
+
+    @pytest.mark.asyncio
+    async def test_the_service_runs_under_the_parents_lock_and_frees_it(self):
+        cog, ctx, puzzle, lock, pdb = self._setup()
+        held = []
+
+        async def delete(*a):
+            held.append(lock.locked())
+            return 2
+        cog.service.delete_minis = AsyncMock(side_effect=delete)
+
+        with pdb:
+            await Puzzles.delete_minis.callback(cog, ctx)
+
+        assert held == [True]
+        assert not lock.locked()
+        ctx.send.assert_called_once_with(":white_check_mark: Deleted 2 minis of **Parent**.")
+
+    @pytest.mark.asyncio
+    async def test_the_lock_is_freed_when_the_sheet_refresh_fails(self):
+        from bot.core.errors import SheetRefreshError
+        cog, ctx, puzzle, lock, pdb = self._setup()
+        held = []
+        error = SheetRefreshError(failed_group_ids=[5])
+        error.deleted = 2
+
+        async def delete(*a):
+            held.append(lock.locked())
+            raise error
+        cog.service.delete_minis = AsyncMock(side_effect=delete)
+
+        with pdb:
+            await Puzzles.delete_minis.callback(cog, ctx)
+
+        assert held == [True]
+        assert not lock.locked()
+
+    @pytest.mark.asyncio
+    async def test_the_lock_is_not_held_while_the_confirmation_is_open(self):
+        cog, ctx, puzzle, lock, pdb = self._setup()
+        held = []
+
+        async def confirm(*a, **k):
+            held.append(lock.locked())
+            return True
+        cog._confirm_destructive = AsyncMock(side_effect=confirm)
+
+        with pdb:
+            await Puzzles.delete_minis.callback(cog, ctx)
+
+        assert held == [False]
+        cog.service.delete_minis.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_puzzle_deleted_while_the_prompt_is_open_deletes_nothing(self):
+        cog, ctx, puzzle, lock, pdb = self._setup()
+
+        with pdb as dao:
+            async def confirm(*a, **k):
+                dao.get_by_attr.return_value = None      # the row goes meanwhile
+                return True
+            cog._confirm_destructive = AsyncMock(side_effect=confirm)
+            await Puzzles.delete_minis.callback(cog, ctx)
+
+        ctx.send.assert_called_once_with(
+            ":x: This puzzle no longer exists \u2014 nothing was deleted.")
+        cog.service.delete_minis.assert_not_awaited()
         cog.info.assert_not_awaited()
+        assert not lock.locked()
+
+    @pytest.mark.asyncio
+    async def test_a_busy_puzzle_is_refused_without_prompting(self):
+        cog, ctx, puzzle, lock, pdb = self._setup()
+
+        with pdb:
+            async with lock:
+                await Puzzles.delete_minis.callback(cog, ctx)
+
+        cog._confirm_destructive.assert_not_awaited()
+        cog.service.delete_minis.assert_not_awaited()
+        assert "busy" in ctx.send.call_args.args[0]
 
 
 class TestListMinis:
@@ -125,8 +244,8 @@ class TestListMinis:
 
         await Puzzles.list_minis.callback(cog, ctx)
 
-        ctx.send.assert_called_once()
-        assert "no mini" in ctx.send.call_args[0][0].lower()
+        ctx.send.assert_called_once_with(
+            ":x: This puzzle has no minis. Use `!add_mini name` to add one.")
 
     @pytest.mark.asyncio
     async def test_shows_minis_with_solve_state(self):
@@ -568,3 +687,291 @@ class TestDeleteMiniCommand:
         await Puzzles.delete_mini.callback(cog, ctx, 1)
 
         cog.service.delete_mini.assert_not_awaited()
+
+
+class TestSolveMiniOnACompleteMini:
+    """`!solve_mini n BETA` on a mini that is already complete says what `!solve BETA`
+    says in a solved ordinary puzzle's channel, and records nothing."""
+
+    @pytest.mark.asyncio
+    async def test_same_reply_as_solve_and_alpha_is_kept(self):
+        from unittest.mock import patch
+        from bot.store.answer_data import AnswerData
+
+        solved = make_puzzle(id=11, name="Mini", mini_of=1, solved=True, solution="ALPHA")
+        solved.answers = [AnswerData(id=1, answer="ALPHA", position=1)]
+        parent = make_puzzle(id=1)
+
+        cog = _make_cog_with_info(solved)
+        cog.get_hunt = lambda ctx: MagicMock()
+        ctx = make_ctx()
+        await Puzzles.solve.callback(cog, ctx, solution="BETA")
+        solve_reply = ctx.send.call_args_list[-1].args[0]
+
+        cog = _make_cog_with_info(parent)
+        from bot.core.puzzle_service import PuzzleService
+        cog.service = PuzzleService(MagicMock())
+        cog.service.solve = AsyncMock()
+        ctx = make_ctx()
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
+            pdb.get_minis.return_value = [solved]
+            await Puzzles.solve_mini.callback(cog, ctx, 1, "BETA")
+        assert ctx.send.call_args_list[-1].args[0] == solve_reply
+        assert solve_reply == ":x: This puzzle appears to already be solved"
+        cog.service.solve.assert_not_awaited()
+        assert [a.answer for a in solved.answers] == ["ALPHA"]
+        cog.info.assert_not_awaited()
+
+
+class TestSolveMiniCutShort:
+    """A mini expecting more answers than this would leave gets `!solve`'s
+    Solve / Just add / Cancel prompt instead of a traceback."""
+
+    @pytest.mark.asyncio
+    async def test_short_solve_prompts_like_solve(self):
+        parent = make_puzzle(id=1)
+        mini = make_puzzle(id=11, name="Mini", mini_of=1, solved=False)
+        cog = _make_cog_with_info(parent)
+        cog.service.solve_mini_by_number = AsyncMock(side_effect=AnswerCountShort(1, 3))
+        cog.service.get_minis = MagicMock(return_value=[mini])
+        cog._solve_cut_short = AsyncMock()
+        ctx = make_ctx()
+
+        await Puzzles.solve_mini.callback(cog, ctx, 1, "BETA")
+
+        cog._solve_cut_short.assert_awaited_once()
+        args = cog._solve_cut_short.await_args.args
+        assert args[0] is ctx and args[1] is mini and args[3] == "BETA"
+        cog.info.assert_not_awaited()
+
+
+class TestPInAMiniThread:
+    """`!p Extra` typed in Mini Two's thread (a mini of Parent, in group Round One)
+    asks whether a new mini or a puzzle in the group was meant."""
+
+    PROMPT = "Did you mean a new mini of **Parent**, or a puzzle in **Round One**?"
+
+    @staticmethod
+    def _fake_view(value):
+        made = []
+
+        class _View:
+            def __init__(self, author_id, choices, *, timeout=30.0):
+                self.author_id = author_id
+                self.choices = choices
+                self.value = None
+                self.message = None
+                made.append(self)
+
+            async def wait(self):
+                self.value = value
+
+        return _View, made
+
+    @staticmethod
+    def _setup(*, in_mini=True, group_name="Round One"):
+        from bot.cogs.puzzles import Puzzles as _P
+        from tests.conftest import make_hunt, make_round
+
+        cog = _P(MagicMock())
+        cog.check_available_space = AsyncMock(return_value=True)
+        hunt = make_hunt(id=1)
+        parent = make_puzzle(id=1, name="Parent", channel_id=5001)
+        mini = make_puzzle(id=2, name="Mini Two", mini_of=1)
+        group = make_round(id=7, name=group_name) if group_name else None
+        here = mini if in_mini else parent
+        # The group comes from the PARENT's channel, never from the thread's own
+        # environment (None there, as for a real mini whose tags hold no group).
+        parent_channel = MagicMock(name="parent_channel")
+        cog._tag_group_for_channel = lambda ch: group if ch is parent_channel else None
+        cog.parent_channel = parent_channel
+        if in_mini:
+            group_in_env = None
+        else:
+            group_in_env = group
+        ctx = make_ctx(message_id=4242)
+        ctx.env = None
+        ctx.guild.get_channel = lambda cid: cog.parent_channel if cid == parent.channel_id else None
+        cog.environment[4242] = {"channel_type": "Puzzle", "hunt": hunt, "tag_group": group_in_env,
+                                 "puzzle": here, "guild": ctx.guild, "guild_data": None,
+                                 "gsheet_cog": None}
+        cog.service.create_puzzle = AsyncMock(return_value=None)
+        cog.service.create_mini = AsyncMock(
+            return_value=make_puzzle(id=3, name="Extra", channel_id=9001, mini_of=1))
+        cog.info = AsyncMock()
+        cog.web_refresh_info = AsyncMock()
+        return cog, ctx, hunt, parent, group
+
+    async def _run(self, cog, ctx, parent, view_cls, arg="Extra", target_group=None):
+        from unittest.mock import patch
+        with patch("bot.cogs.puzzles.ChoiceView", view_cls), \
+             patch("bot.cogs.puzzles.TagGroupJsonDb") as gdb, \
+             patch("bot.cogs.puzzles.PuzzleJsonDb") as pdb, \
+             patch("bot.core.notifier.DiscordNotifier", MagicMock()):
+            pdb.check_duplicates_in_hunt.return_value = False
+            gdb.get_by_attr.side_effect = (
+                lambda **kw: target_group if kw.get("target_puzzle_id") == parent.id else None)
+            here = cog.environment[ctx.message.id]["puzzle"]
+            rows = {parent.id: parent, here.id: here}
+            pdb.get_by_attr.side_effect = lambda **kw: rows.get(kw.get("id"))
+            await Puzzles.puzzle.callback(cog, ctx, arg=arg)
+
+    @pytest.mark.asyncio
+    async def test_asks_with_three_buttons_and_creates_nothing_yet(self):
+        cog, ctx, _hunt, parent, _g = self._setup()
+        view_cls, made = self._fake_view(None)
+        await self._run(cog, ctx, parent, view_cls)
+        assert ctx.send.call_args_list[0].args[0] == self.PROMPT
+        assert [(k, label) for k, label, _s in made[0].choices] == [
+            ("mini", "New mini"), ("group", "Puzzle in the group"), ("cancel", "Cancel")]
+        cog.service.create_mini.assert_not_awaited()
+        cog.service.create_puzzle.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_new_mini_runs_add_minis_code_on_the_parent(self):
+        cog, ctx, hunt, parent, _g = self._setup()
+        view_cls, _made = self._fake_view("mini")
+        await self._run(cog, ctx, parent, view_cls)
+        cog.service.create_mini.assert_awaited_once_with(ctx.guild, hunt, parent, "Extra")
+        cog.service.create_puzzle.assert_not_awaited()
+        assert ctx.send.call_args_list[-1].args[0] == (
+            ":white_check_mark: Created mini **Extra**. Thread: <#9001>")
+        # the PARENT's pin is the one refreshed, not the mini thread's own
+        cog.web_refresh_info.assert_awaited_once()
+        assert cog.web_refresh_info.await_args.args[2] is parent
+        cog.info.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_new_mini_refusal_is_add_minis_refusal(self):
+        cog, ctx, _hunt, parent, _g = self._setup()
+        cog.service.create_mini = AsyncMock(side_effect=RuntimeError("mini_of_a_mini"))
+        view_cls, _made = self._fake_view("mini")
+        await self._run(cog, ctx, parent, view_cls)
+        from bot.core.refusals import MINI_REFUSALS
+        assert ctx.send.call_args_list[-1].args[0] == f":x: {MINI_REFUSALS['mini_of_a_mini']}"
+        cog.web_refresh_info.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_puzzle_in_the_group_is_todays_creation(self):
+        cog, ctx, hunt, parent, group = self._setup()
+        view_cls, _made = self._fake_view("group")
+        await self._run(cog, ctx, parent, view_cls)
+        cog.service.create_mini.assert_not_awaited()
+        cog.service.create_puzzle.assert_awaited_once()
+        args = cog.service.create_puzzle.await_args
+        assert args.args[1:4] == (hunt, group, "Extra")
+        assert args.kwargs["is_meta"] is False and args.kwargs["on_channel_clash"] == "ask"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("choice", ["cancel", None])
+    async def test_cancel_or_timeout_creates_nothing(self, choice):
+        cog, ctx, _hunt, parent, _g = self._setup()
+        view_cls, _made = self._fake_view(choice)
+        await self._run(cog, ctx, parent, view_cls)
+        cog.service.create_mini.assert_not_awaited()
+        cog.service.create_puzzle.assert_not_awaited()
+        assert ctx.send.call_args_list[-1].args[0] == ":x: Cancelled."
+
+    @pytest.mark.asyncio
+    async def test_only_the_author_can_press(self):
+        cog, ctx, _hunt, parent, _g = self._setup()
+        view_cls, made = self._fake_view("cancel")
+        await self._run(cog, ctx, parent, view_cls)
+        assert made[0].author_id == ctx.author.id
+
+    @pytest.mark.asyncio
+    async def test_no_prompt_in_the_parents_or_an_ordinary_puzzles_channel(self):
+        cog, ctx, _hunt, parent, group = self._setup(in_mini=False)
+        view_cls, made = self._fake_view("cancel")
+        await self._run(cog, ctx, parent, view_cls)
+        assert made == []
+        cog.service.create_puzzle.assert_awaited_once()
+        cog.service.create_mini.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_no_group_asks_about_an_ordinary_puzzle(self):
+        cog, ctx, _hunt, parent, _g = self._setup(group_name=None)
+        view_cls, made = self._fake_view("group")
+        await self._run(cog, ctx, parent, view_cls)
+        assert ctx.send.call_args_list[0].args[0] == (
+            "Did you mean a new mini of **Parent**, or an ordinary puzzle?")
+        assert [label for _k, label, _s in made[0].choices] == [
+            "New mini", "Ordinary puzzle", "Cancel"]
+        assert cog.service.create_puzzle.await_args.args[2] is None
+
+    @pytest.mark.asyncio
+    async def test_group_comes_from_the_parents_channel_category(self):
+        cog, ctx, hunt, parent, group = self._setup()
+        view_cls, _made = self._fake_view("group")
+        await self._run(cog, ctx, parent, view_cls)
+        assert ctx.send.call_args_list[0].args[0] == self.PROMPT
+        assert cog.service.create_puzzle.await_args.args[2] is group
+
+    @pytest.mark.asyncio
+    async def test_a_promoted_parent_gives_what_p_gives_in_its_own_channel(self):
+        from tests.conftest import make_round
+        cog, ctx, hunt, parent, _cat = self._setup()
+        target = make_round(id=8, name="Parent Group", target_puzzle_id=1)
+        target.type = "Metapuzzle"
+        view_cls, _made = self._fake_view("group")
+        await self._run(cog, ctx, parent, view_cls, target_group=target)
+        from unittest.mock import patch
+        with patch("bot.cogs.puzzles.TagGroupJsonDb") as gdb:
+            gdb.get_by_attr.return_value = target
+            expected = cog._group_for_puzzle_channel(parent, cog.parent_channel)
+        assert expected is target
+        assert cog.service.create_puzzle.await_args.args[2] is expected
+        assert ctx.send.call_args_list[0].args[0] == (
+            "Did you mean a new mini of **Parent**, or a puzzle in **Parent Group**?")
+
+    @pytest.mark.asyncio
+    async def test_a_parent_channel_with_no_group_asks_about_an_ordinary_puzzle(self):
+        cog, ctx, _hunt, parent, _g = self._setup(group_name=None)
+        view_cls, _made = self._fake_view("group")
+        await self._run(cog, ctx, parent, view_cls)
+        assert ctx.send.call_args_list[0].args[0].endswith("or an ordinary puzzle?")
+        assert cog.service.create_puzzle.await_args.args[2] is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("category_group", ["Round One", None])
+    async def test_a_hidden_minimeta_group_is_never_the_destination(self, category_group):
+        from tests.conftest import make_round
+        from bot.store import MINIMETA_GROUP_TYPE
+        cog, ctx, _hunt, parent, round_one = self._setup(group_name=category_group)
+        hidden = make_round(id=9, name="Parent", target_puzzle_id=1)
+        hidden.type = MINIMETA_GROUP_TYPE
+        view_cls, made = self._fake_view("group")
+        await self._run(cog, ctx, parent, view_cls, target_group=hidden)
+        destination = cog.service.create_puzzle.await_args.args[2]
+        assert destination is round_one  # the category's group, or None
+        assert destination is None or destination.type != MINIMETA_GROUP_TYPE
+        assert "Parent**, or a puzzle in **Parent**" not in ctx.send.call_args_list[0].args[0]
+
+
+class TestDeleteMiniSheetWarning:
+    """!delete_mini: the mini is gone even when the parent's sheet could not be
+    settled; that is a warning, not "deletion failed", and the parent's pin is
+    still refreshed."""
+
+    @pytest.mark.asyncio
+    async def test_a_stale_parent_sheet_is_a_warning_after_the_delete_report(self):
+        from unittest.mock import patch
+        from bot.core.errors import SheetRefreshError
+        parent = make_puzzle(id=1, name="Parent")
+        mini = make_puzzle(id=10, name="Kid", mini_of=1, channel_id=424242)
+        cog = _make_cog_with_info(parent, MagicMock())
+        ctx = make_ctx()
+        cog.get_puzzle = MagicMock(return_value=mini)
+        cog._confirm_destructive = AsyncMock(return_value=True)
+        cog.web_refresh_info = AsyncMock()
+        cog.service.delete_mini = AsyncMock(
+            side_effect=SheetRefreshError(stale_target_tab_ids=[1]))
+
+        with patch("bot.cogs.puzzles.PuzzleJsonDb") as pdb:
+            pdb.get_by_attr.return_value = parent
+            await Puzzles.delete_mini.callback(cog, ctx)
+
+        cog.web_refresh_info.assert_awaited_once_with(ctx.guild, cog.get_hunt(ctx), parent)
+        sent = [c.args[0] for c in ctx.send.call_args_list]
+        assert sent[0] == ":white_check_mark: Deleted mini-puzzle **Kid**."
+        assert sent[1].startswith(":warning:") and "[1]" in sent[1]

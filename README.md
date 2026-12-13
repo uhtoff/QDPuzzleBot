@@ -47,7 +47,7 @@ During a hunt the bot keeps three things in sync:
 
 Puzzles are organised with **groups and tags**: a puzzle *feeds* a meta (its answer counts),
 *informs* a capstone (its information counts), or is just grouped with it. Rounds, metapuzzles,
-capstones, runarounds and minimetas (a puzzle made of minis, each with its own thread and sheet)
+capstones, runarounds and puzzles with minis (small puzzles, each with its own thread and sheet)
 are all first-class, and a puzzle can be converted from one role to another without losing its
 tags.
 

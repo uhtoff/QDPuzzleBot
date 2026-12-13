@@ -18,6 +18,7 @@ import { VoiceBadge } from "./VoiceBadge";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
 import { MetaBadge } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
+import type { MiniBadges } from "../lib/matching";
 import { PriorityCell, StatusCell, TypeCell } from "./PuzzleEditCells";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { PuzzleRowActions } from "./PuzzleRowActions";
@@ -31,6 +32,8 @@ import "./PuzzleTable.css";
 
 interface Props {
   detail: HuntDetail;
+  /** The mini badge numbers, computed once by the board (HuntBoard). */
+  badges: MiniBadges;
   puzzles: Puzzle[];
   live: Record<string, LiveActivity>;
   voice: LiveVoice;
@@ -200,6 +203,10 @@ interface TableRowProps {
   huntUid: string;
   liveAt: string | undefined;
   voiceCount: number;
+  /** The mini badge's numbers, plain so the memoised row's props hold still (zeros: no minis). */
+  miniSolved: number;
+  miniTotal: number;
+  miniFeeders: number;
   minisExpanded: boolean;
   onToggleMinis: (puzzleId: number) => void;
   onUpdateField: (puzzleId: number, patch: Record<string, string>) => void;
@@ -218,6 +225,9 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
   huntUid,
   liveAt,
   voiceCount,
+  miniSolved,
+  miniTotal,
+  miniFeeders,
   minisExpanded,
   onToggleMinis,
   onUpdateField,
@@ -258,7 +268,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
           <Group gap={6} wrap="nowrap">
             <MetaBadge puzzle={p} />
             <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
-            <MiniCountBadge puzzle={p} />
+            <MiniCountBadge solved={miniSolved} total={miniTotal} feeders={miniFeeders} />
             <VoiceBadge count={voiceCount} />
           </Group>
         </Table.Td>
@@ -365,6 +375,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
 
 export const PuzzleTable = memo(function PuzzleTable({
   detail,
+  badges,
   puzzles,
   live,
   voice,
@@ -399,9 +410,11 @@ export const PuzzleTable = memo(function PuzzleTable({
     [retagMutate],
   );
 
+  // The live feed only matters to the Activity sort; other sorts don't re-run on each message.
+  const sortLive = sort?.column === "activity" ? live : undefined;
   const filtered = useMemo(
-    () => sortPuzzles(puzzles.filter((p) => puzzleMatches(p, filter)), null, sort),
-    [puzzles, filter, sort],
+    () => sortPuzzles(puzzles.filter((p) => puzzleMatches(p, filter)), null, sort, sortLive),
+    [puzzles, filter, sort, sortLive],
   );
 
   return (
@@ -436,7 +449,7 @@ export const PuzzleTable = memo(function PuzzleTable({
               <SortableTh column="status" label="Status" sort={sort} onSort={onSortChange} />
               <SortableTh column="priority" label="Priority" sort={sort} onSort={onSortChange} />
               <SortableTh column="type" label="Type" sort={sort} onSort={onSortChange} />
-              <Table.Th>Activity</Table.Th>
+              <SortableTh column="activity" label="Activity" sort={sort} onSort={onSortChange} />
               <Table.Th w={90}>Actions</Table.Th>
             </Table.Tr>
           </Table.Thead>
@@ -452,6 +465,9 @@ export const PuzzleTable = memo(function PuzzleTable({
                 huntUid={detail.hunt.uid}
                 liveAt={p.channel_id ? live[p.channel_id]?.at : undefined}
                 voiceCount={puzzleVoiceCount(p, voice)}
+                    miniSolved={badges.get(p.id)?.solved ?? 0}
+                    miniTotal={badges.get(p.id)?.total ?? 0}
+                    miniFeeders={badges.get(p.id)?.feeders ?? 0}
                 minisExpanded={expandedMinis.has(p.id)}
                 onToggleMinis={toggleMinis}
                 onUpdateField={onUpdateField}

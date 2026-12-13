@@ -116,3 +116,14 @@ async def test_invisible_group_404_without_service_call(web):
         status, body = await _post(web, {"count": 3})
     assert (status, body) == (404, {"error": "round_not_found"})
     web.cog.service.set_expected_feeding_answers.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_below_the_minis_total_is_409_with_the_sentence(web):
+    web.cog.service.set_expected_feeding_answers.side_effect = ValueError("below_minis")
+    web.cog.service.group_mini_total = MagicMock(return_value=6)
+    status, body = await _post(web, {"count": 5})
+    assert (status, body) == (409, {
+        "error": "below_minis",
+        "message": "It can't be set below the 6 answers its minis give."})
+    web.audit.assert_not_awaited()

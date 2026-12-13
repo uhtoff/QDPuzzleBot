@@ -79,25 +79,115 @@ export function listedMetas(board: BoardGroup[], puzzles: Puzzle[]): BoardGroup[
   });
 }
 
+const ownCount = (p: Puzzle) => p.expected_answers || 1;
+const minisOf = (g: BoardGroup, puzzles: Puzzle[]) =>
+  puzzles.find((p) => p.id === g.target_puzzle_id)?.mini_puzzles ?? [];
+
+/** The answers the minis of the group's target puzzle are expected to give (a zero count
+ *  reads as 1). Mirrors matching.mini_total. */
+export function miniTotal(g: BoardGroup, puzzles: Puzzle[]): number {
+  return minisOf(g, puzzles).reduce((n, m) => n + ownCount(m), 0);
+}
+
+/** The group's Expect. A hand-set value wins. Unset: a group with no minis stays unknown;
+ *  with minis it is the minis' total plus every feeder's own count, a guess when any
+ *  counted puzzle's own count is. Mirrors matching.effective_expected. */
+export function effectiveExpected(g: BoardGroup, puzzles: Puzzle[]): { expected: number | null; confirmed: boolean } {
+  if (g.expected_feeding_answers != null) {
+    return { expected: g.expected_feeding_answers, confirmed: g.expected_feeding_answers_confirmed ?? true };
+  }
+  const minis = minisOf(g, puzzles);
+  if (minis.length === 0) return { expected: null, confirmed: true };
+  const counted = [...minis, ...puzzles.filter((p) => feedsRound(p, g.tag_group_id))];
+  return {
+    expected: counted.reduce((n, p) => n + ownCount(p), 0),
+    confirmed: counted.every((p) => p.expected_answers_confirmed),
+  };
+}
+
 export function groupCount(g: BoardGroup, puzzles: Puzzle[]): MetaCount {
   let assigned = 0;
   let pending = 0;
   // Every puzzle on the board counts, a target puzzle included (user, 2026-12-10).
-  // Child puzzles are not board rows, so they are not here to count.
   for (const p of puzzles) {
     const placedHere = p.answers.filter((a) => a.placements.includes(g.tag_group_id)).length;
     assigned += placedHere;
     if (feedsRound(p, g.tag_group_id) && !p.solved && placedHere === 0) pending += 1;
   }
-  const expected = g.expected_feeding_answers ?? null;
+  // The target puzzle's minis are not board rows: they sit in its mini_puzzles. A mini has no
+  // placements, every answer it has belongs to this group, and what it still owes is on its
+  // way (user, 2026-12-13).
+  for (const m of minisOf(g, puzzles)) {
+    assigned += m.answers.length;
+    if (!m.solved) pending += Math.max(ownCount(m) - m.answers.length, 0);
+  }
+  const { expected, confirmed } = effectiveExpected(g, puzzles);
   return {
     groupId: g.tag_group_id,
     assigned,
     pending,
     expected,
-    confirmed: g.expected_feeding_answers_confirmed ?? true,
+    confirmed,
     need: expected == null ? null : expected - assigned - pending,
   };
+}
+
+/** What the Expect editor may not go below: the answers the minis give. */
+export const expectMinimum = miniTotal;
+
+/** "6", "6?" or empty (unknown; the worked-out number returns). Refuses junk and a number
+ *  below the minimum, with the server's sentence (below_minis). */
+export function checkExpectedInput(
+  g: BoardGroup, puzzles: Puzzle[], text: string,
+): { ok: true; count: number | null; guess: boolean } | { ok: false; message: string } {
+  const t = text.trim();
+  if (!t) return { ok: true, count: null, guess: false };
+  if (!/^\d+\??$/.test(t)) {
+    return { ok: false, message: "Enter a number, a number followed by ? for a guess, or leave empty." };
+  }
+  const count = parseInt(t, 10);
+  const min = expectMinimum(g, puzzles);
+  if (count < min) return { ok: false, message: `It can't be set below the ${min} answers its minis give.` };
+  return { ok: true, count, guess: t.endsWith("?") };
+}
+
+/** The mini badge: solved members over every member tagged onto the parent as a target, its
+ *  minis plus (when it is a visible group's target) that group's feeders. `feeders` is how many
+ *  of the total are feeders. */
+export function memberBadge(
+  parent: Puzzle, group: BoardGroup | null, puzzles: Puzzle[],
+): { solved: number; total: number; feeders: number } {
+  const members: Puzzle[] = [...parent.mini_puzzles];
+  // Deliberately leaves the parent itself out, while effectiveExpected counts a self-feeding target.
+  const feeders = group ? puzzles.filter((p) => p.id !== parent.id && feedsRound(p, group.tag_group_id)) : [];
+  members.push(...feeders);
+  return { solved: members.filter((m) => m.solved).length, total: members.length, feeders: feeders.length };
+}
+
+/** The badge numbers per puzzle id, only for puzzles that have minis. HuntBoard computes this
+ *  once for every view that shows a badge (not once per column), so each row is handed three plain numbers and its props hold still unless its own
+ *  numbers change. */
+export type MiniBadges = Map<number, { solved: number; total: number; feeders: number }>;
+
+export function miniBadges(board: BoardGroup[]): MiniBadges {
+  const puzzles = panelPuzzles(board);
+  const out: MiniBadges = new Map();
+  for (const p of puzzles) {
+    if (p.mini_puzzles.length === 0) continue;
+    const group = board.find((g) => g.bucket == null && g.target_puzzle_id === p.id) ?? null;
+    out.set(p.id, memberBadge(p, group, puzzles));
+  }
+  return out;
+}
+
+/** What leaving the Expect editor does: an unchanged value never saves (it would turn a
+ *  worked-out number into a hand-set one); clearing saves only when something is stored. */
+export function expectEditAction(g: BoardGroup, puzzles: Puzzle[], text: string): "save" | "none" {
+  const c = groupCount(g, puzzles);
+  const t = text.trim();
+  if (t === (c.expected == null ? "" : formatExpected(c))) return "none";
+  if (t === "" && g.expected_feeding_answers == null) return "none";
+  return "save";
 }
 
 export function huntTotals(board: BoardGroup[], puzzles: Puzzle[]): { stillNeeded: number; unassigned: number } {

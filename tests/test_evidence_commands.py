@@ -310,3 +310,43 @@ class TestShlex:
     def test_shlex_single_quotes(self):
         result = shlex.split("APPLE 'CHERRY BOMB' DURIAN")
         assert result == ["APPLE", "CHERRY BOMB", "DURIAN"]
+
+
+class TestClueCommandMiniRefusal:
+    """A refusal code from log_clues reaches the user as its sentence."""
+
+    @pytest.mark.asyncio
+    async def test_clue_says_the_sentence(self):
+        cog = make_cog(make_puzzle(id=5, hunt_id=10), make_hunt())
+        ctx = make_ctx()
+        ctx.message.attachments = []
+        cog.service.log_clues = AsyncMock(side_effect=RuntimeError("mini_as_target"))
+        cog.service.refresh_evidence_safe = AsyncMock()
+
+        await Puzzles.clue.callback(cog, ctx, note="a clue")
+
+        ctx.send.assert_called_once_with(
+            ":x: A mini can't be a clue's target. Use the puzzle it belongs to.")
+
+    @pytest.mark.asyncio
+    async def test_clues_says_the_sentence(self):
+        cog = make_cog(make_puzzle(id=5, hunt_id=10), make_hunt())
+        ctx = make_ctx()
+        cog.service.log_clues = AsyncMock(side_effect=RuntimeError("mini_clue_on_parent"))
+        cog.service.refresh_evidence_safe = AsyncMock()
+
+        await Puzzles.clues.callback(cog, ctx, items="a b")
+
+        ctx.send.assert_called_once_with(
+            ":x: A mini's clue already counts as its puzzle's own, "
+            "so it can't be assigned to that puzzle.")
+
+    @pytest.mark.asyncio
+    async def test_any_other_runtime_error_still_propagates(self):
+        cog = make_cog(make_puzzle(id=5, hunt_id=10), make_hunt())
+        ctx = make_ctx()
+        ctx.message.attachments = []
+        cog.service.log_clues = AsyncMock(side_effect=RuntimeError("boom"))
+
+        with pytest.raises(RuntimeError, match="boom"):
+            await Puzzles.clue.callback(cog, ctx, note="a clue")

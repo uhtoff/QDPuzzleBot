@@ -7,7 +7,7 @@ import {
 } from "../api";
 import { PendingQueue, refetchFresh, watchFreshData } from "../lib/pendingQueue";
 import {
-  allMatchRows, applyPending, buildRows, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
+  allMatchRows, applyPending, buildRows, checkExpectedInput, expectEditAction, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
   isOnMeta, isOverfill, listedMetas, metaKind, opFor, overfillPrompt, panelPuzzles, reconcileSelection, removeOps, retagParams,
   tapResult,
   type MatchRow, type OpTarget, type PendingOp, type RowFilter, type RowScope, type Selection, type Tap,
@@ -52,14 +52,6 @@ function send(op: PendingOp): Promise<{ sheet_warning?: string }> {
     case "retag":
       return retagRequest(retagParams(op));
   }
-}
-
-/** "6", "6?" or empty (unknown). null = not valid. */
-function parseExpected(text: string): { count: number | null; guess: boolean } | null {
-  const t = text.trim();
-  if (!t) return { count: null, guess: false };
-  if (!/^\d+\??$/.test(t)) return null;
-  return { count: parseInt(t, 10), guess: t.endsWith("?") };
 }
 
 /** Pane height: the viewport less the page chrome above the panel, never under 360px. */
@@ -334,12 +326,13 @@ function MatchingPanelInner({ detail, uid, layout }: {
 
   function saveExpected(g: BoardGroup, text: string) {
     setEditing(null);
-    const parsed = parseExpected(text);
-    if (!parsed) {
-      notifications.show({ color: "red", message: "Enter a number, a number followed by ? for a guess, or leave empty." });
+    if (expectEditAction(g, display, text) === "none") return;
+    const parsed = checkExpectedInput(g, display, text);
+    if (!parsed.ok) {
+      notifications.show({ color: "red", message: parsed.message });
       return;
     }
-    setExpected.mutate({ tagGroupId: g.tag_group_id, ...parsed }, { onError: notifyError });
+    setExpected.mutate({ tagGroupId: g.tag_group_id, count: parsed.count, guess: parsed.guess }, { onError: notifyError });
   }
 
   const sortBy = (col: SortCol) =>

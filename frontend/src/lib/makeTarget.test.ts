@@ -26,8 +26,8 @@ describe("canMakeTarget", () => {
   it("hides it on the group's own target", () => {
     expect(canMakeTarget(puzzle({}, true), group(), true)).toBe(false);
   });
-  it("hides it on a minimeta", () => {
-    expect(canMakeTarget(puzzle({ is_minimeta: true }), group(), true)).toBe(false);
+  it("offers it on a puzzle with minis", () => {
+    expect(canMakeTarget(puzzle({ is_minimeta: true }), group(), true)).toBe(true);
   });
   it("hides it in the Unassigned column (no group code)", () => {
     expect(canMakeTarget(puzzle(), group({ group_code: null }), true)).toBe(false);
@@ -99,7 +99,7 @@ describe("makeTargetErrorOutcome", () => {
   });
 
   it("keeps the dialog open with the server's message otherwise", () => {
-    for (const slug of ["is_minimeta", "not_member", undefined]) {
+    for (const slug of ["is_mini", "not_member", undefined]) {
       expect(makeTargetErrorOutcome(slug, "server text", "Beta")).toEqual({
         close: false, message: "server text",
       });

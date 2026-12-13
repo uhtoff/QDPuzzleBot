@@ -304,10 +304,9 @@ async def test_partial_refuses_empty_solution(web):
 
 
 @pytest.mark.asyncio
-async def test_expected_route_maps_mini_refusal_to_bad_count(web):
+async def test_expected_route_accepts_a_mini(web):
     web.pdb.get_by_attr.return_value = make_puzzle(id=9, mini_of=5)
-    web.cog.service.set_expected_answers.side_effect = ValueError("Mini puzzles have one answer")
     resp = await web.client.post("/api/puzzles/9/answers/expected", json={"count": 3})
-    assert resp.status_code == 400
-    assert (await resp.get_json())["error"] == "bad_count"
-    web.cog.service.notifier.answer_written.assert_not_awaited()
+    assert resp.status_code == 200
+    args = web.cog.service.set_expected_answers.await_args
+    assert args.args[2].id == 9 and args.args[3] == 3

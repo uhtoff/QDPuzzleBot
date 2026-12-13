@@ -14,9 +14,42 @@ interface Props {
   onOpen?: (mini: MiniPuzzle) => void;
 }
 
-export function MiniPuzzlePanel({ parentId, minis, uid, onOpen }: Props) {
+/** The name box and Add Mini button: used under a puzzle's row and in its drawer. */
+export function AddMiniForm({ parentId, uid, autoFocus = false, onDone }: {
+  parentId: number;
+  uid: string;
+  autoFocus?: boolean;
+  /** Called after a mini is created. */
+  onDone?: () => void;
+}) {
   const [newName, setNewName] = useState("");
   const createMini = useCreateMini(uid);
+  const submit = () => {
+    if (!newName.trim()) return;
+    createMini.mutate(
+      { puzzleId: parentId, name: newName.trim() },
+      { onSuccess: () => { setNewName(""); onDone?.(); }, onError: notifyError }
+    );
+  };
+  return (
+    <Group gap="xs">
+      <TextInput
+        size="xs"
+        placeholder="New mini name…"
+        value={newName}
+        onChange={(e) => setNewName(e.currentTarget.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
+        autoFocus={autoFocus}
+        style={{ flex: 1 }}
+      />
+      <Button size="xs" disabled={!newName.trim()} loading={createMini.isPending} onClick={submit}>
+        Add mini
+      </Button>
+    </Group>
+  );
+}
+
+export function MiniPuzzlePanel({ parentId, minis, uid, onOpen }: Props) {
   const [solveMini, setSolveMini] = useState<number | null>(null);
 
   return (
@@ -66,36 +99,7 @@ export function MiniPuzzlePanel({ parentId, minis, uid, onOpen }: Props) {
           </Group>
         ))}
 
-        <Group gap="xs">
-          <TextInput
-            size="xs"
-            placeholder="New mini-puzzle name…"
-            value={newName}
-            onChange={(e) => setNewName(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && newName.trim()) {
-                createMini.mutate(
-                  { puzzleId: parentId, name: newName.trim() },
-                  { onSuccess: () => setNewName(""), onError: notifyError }
-                );
-              }
-            }}
-            style={{ flex: 1 }}
-          />
-          <Button
-            size="xs"
-            disabled={!newName.trim()}
-            loading={createMini.isPending}
-            onClick={() => {
-              createMini.mutate(
-                { puzzleId: parentId, name: newName.trim() },
-                { onSuccess: () => setNewName(""), onError: notifyError }
-              );
-            }}
-          >
-            Add Mini
-          </Button>
-        </Group>
+        <AddMiniForm parentId={parentId} uid={uid} />
       </Stack>
       <SolveModal
         puzzle={minis.find((m) => m.id === solveMini) ?? null}
@@ -106,7 +110,6 @@ export function MiniPuzzlePanel({ parentId, minis, uid, onOpen }: Props) {
           setSolveMini(id);
           return true;
         }}
-        mini
       />
     </Box>
   );

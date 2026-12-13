@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import bot.core.canvas  # noqa: F401  # bound before any test patches bot.store
 from tests.conftest import make_hunt, make_hunt_ctx, make_web_app, start_patches, stop_patches
 
 RECT = {"type": "rect", "points": [[0.1, 0.2], [0.3, 0.4]]}
@@ -58,6 +59,8 @@ def web():
     # DAO and be refused as cross-hunt.
     pzdb = MagicMock()
     pzdb.get_by_attr.return_value = SimpleNamespace(id=9, hunt_id=10)
+    canvas_pzdb = MagicMock()
+    canvas_pzdb.get_by_attr.return_value = SimpleNamespace(id=9, mini_of=None)
 
     patches = [
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
@@ -72,6 +75,9 @@ def web():
         patch("bot.store.MediaJsonDb", mdb),
         patch("bot.store.HuntJsonDb", hdb),
         patch("bot.store.PuzzleJsonDb", pzdb),
+        # canvas.py binds PuzzleJsonDb at import (for the mini-target refusal);
+        # an ordinary puzzle, so no test here is refused unless it says so.
+        patch("bot.core.canvas.PuzzleJsonDb", canvas_pzdb),
         patch("bot.core.puzzle_images.PuzzleImageJsonDb", pidb),
         # Phase 4: _push_board was replaced by _notify_board, which publishes
         # straight to events.publish rather than through cog.service.notifier
@@ -416,6 +422,32 @@ class TestRegionCropEvidence:
                 json={"shape": RECT, "puzzle_id": 9, "role": "informs"})
         assert resp.status_code == 201
         crop.assert_awaited_once_with(web.cdb.get_by_id.return_value, RECT)
+
+    async def test_linking_to_a_mini_is_a_409_with_its_sentence(self, web):
+        with patch("bot.core.canvas.PuzzleJsonDb") as pdb, \
+             patch("bot.core.canvas.CanvasRegionJsonDb") as rdb, \
+             patch("bot.web.actions._crop_region_media", AsyncMock(return_value=99)):
+            pdb.get_by_attr.return_value = SimpleNamespace(id=9, mini_of=4)
+            resp = await web.client.post(
+                "/api/canvases/3/regions",
+                json={"shape": RECT, "puzzle_id": 9, "role": "informs"})
+        assert resp.status_code == 409
+        body = await resp.get_json()
+        assert body["error"] == "mini_as_target"
+        assert body["message"] == "A mini can't be a clue's target. Use the puzzle it belongs to."
+        rdb.create.assert_not_called()
+
+    async def test_relinking_to_a_mini_is_a_409(self, web):
+        with patch("bot.core.canvas.PuzzleJsonDb") as pdb, \
+             patch("bot.core.canvas.CanvasRegionJsonDb") as crdb, \
+             patch("bot.web.actions._region_crop_media_id", AsyncMock(return_value=99)):
+            crdb.get_by_id.return_value = _region()
+            pdb.get_by_attr.return_value = SimpleNamespace(id=9, mini_of=4)
+            resp = await web.client.patch(
+                "/api/canvases/3/regions/5",
+                json={"shape": RECT, "puzzle_id": 9, "role": "informs"})
+        assert resp.status_code == 409
+        assert (await resp.get_json())["error"] == "mini_as_target"
 
     async def test_the_cropped_media_id_reaches_the_service(self, web):
         with patch("bot.core.canvas.create_region") as create, \

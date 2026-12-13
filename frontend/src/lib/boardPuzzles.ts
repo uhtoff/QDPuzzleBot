@@ -16,3 +16,20 @@ export function puzzleOptions(board: BoardGroup[]): { value: string; label: stri
     label: p.name,
   }));
 }
+
+/** Target options for one clue. Minis are nested under their parent, so they are
+ *  never listed; the one more thing to leave out is the parent of the clue's own
+ *  source when that source is a mini, because a mini's clue already counts as its
+ *  parent's. */
+export function evidenceTargetOptions(
+  board: BoardGroup[],
+  sourcePuzzleId: number | null,
+): { value: string; label: string }[] {
+  const all = puzzlesById(board);
+  const parent =
+    sourcePuzzleId == null
+      ? undefined
+      : Array.from(all.values()).find((p) =>
+          (p.mini_puzzles ?? []).some((m) => m.id === sourcePuzzleId));
+  return puzzleOptions(board).filter((o) => Number(o.value) !== parent?.id);
+}

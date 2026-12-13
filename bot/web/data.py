@@ -817,15 +817,14 @@ def derive_meta_kind(puzzles):
 
 
 def derive_is_minimeta(puzzles):
-    """Annotate each puzzle dict in-place with ``is_minimeta`` — derived, not stored.
-
-    A puzzle is a minimeta if it owns mini-puzzle children (the authoritative
-    structural signal) OR still carries the legacy ``puzzle_type == 'Minimeta'``
-    marker (covers a freshly-made minimeta with no minis yet). Mirrors the derived
-    ``meta_kind`` pattern so the UI never gates on the user-editable puzzle_type.
+    """Annotate each puzzle dict in-place with ``is_minimeta`` -- derived, not stored:
+    True iff the puzzle owns mini-puzzle children (the structural signal, as
+    PuzzleData.is_minimeta is hydrated). The legacy ``puzzle_type == 'Minimeta'``
+    marker is still written by create_mini but is not read: a puzzle whose minis
+    are all deleted keeps it and has none.
     """
     for p in puzzles:
-        p["is_minimeta"] = bool(p.get("mini_puzzles")) or p.get("puzzle_type") == "Minimeta"
+        p["is_minimeta"] = bool(p.get("mini_puzzles"))
     return puzzles
 
 

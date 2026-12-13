@@ -39,6 +39,8 @@ class SheetRefreshError(RuntimeError):
         # delete_puzzle's raise: whether the puzzle's Discord channel went (the
         # delete itself committed); None from every other raiser.
         self.channel_deleted: "bool | None" = None
+        # delete_minis's raise: how many minis went (all attempted); None elsewhere.
+        self.deleted: "int | None" = None
         super().__init__(self._describe())
 
     def _describe(self):

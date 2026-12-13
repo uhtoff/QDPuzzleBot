@@ -1,5 +1,6 @@
 """Tests for M9 evidence board — service layer and data model."""
 import datetime
+import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from tests.conftest import make_hunt, make_puzzle
@@ -827,3 +828,43 @@ class TestRefreshEvidenceSheetSource:
             await svc.refresh_evidence(hunt)
         rows = gsheet.reconcile_table.await_args.kwargs["desired_rows"]
         assert [r[1] for r in rows] == ["alt text", "—"]
+
+
+class TestLogCluesMiniRefusals:
+    """log_clues raises the refusal code before writing anything."""
+
+    @patch("bot.core.puzzle_service.PuzzleJsonDb")
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
+    @patch("bot.core.puzzle_service.EvidenceJsonDb")
+    async def test_a_sole_informs_target_that_is_a_mini_is_refused(
+            self, EvidenceDb, TagGroupDb, PuzzleDb):
+        from bot.core.puzzle_service import PuzzleService
+        group = MagicMock(); group.target_puzzle_id = 99
+        TagGroupDb.get_by_attr.return_value = group
+        PuzzleDb.get_by_attr.return_value = make_puzzle(id=99, hunt_id=10, mini_of=7)
+
+        svc = PuzzleService(MagicMock())
+        puzzle = make_puzzle(id=5, hunt_id=10, tags=[3])
+        puzzle.tag_edges = {3: {"informs"}}
+        with pytest.raises(RuntimeError, match="^mini_as_target$"):
+            await svc.log_clues(make_hunt(), puzzle, ["a", "b"])
+
+        EvidenceDb.log.assert_not_called()
+
+    @patch("bot.core.puzzle_service.PuzzleJsonDb")
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
+    @patch("bot.core.puzzle_service.EvidenceJsonDb")
+    async def test_a_minis_clue_auto_routed_to_its_parent_is_refused(
+            self, EvidenceDb, TagGroupDb, PuzzleDb):
+        from bot.core.puzzle_service import PuzzleService
+        group = MagicMock(); group.target_puzzle_id = 7
+        TagGroupDb.get_by_attr.return_value = group
+        PuzzleDb.get_by_attr.return_value = make_puzzle(id=7, hunt_id=10)
+
+        svc = PuzzleService(MagicMock())
+        puzzle = make_puzzle(id=5, hunt_id=10, tags=[3], mini_of=7)
+        puzzle.tag_edges = {3: {"informs"}}
+        with pytest.raises(RuntimeError, match="^mini_clue_on_parent$"):
+            await svc.log_clues(make_hunt(), puzzle, ["a"])
+
+        EvidenceDb.log.assert_not_called()

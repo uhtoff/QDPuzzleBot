@@ -40,8 +40,6 @@ import {
   useChangeGroupType,
   useDeletePuzzle,
   useDeleteRound,
-  useMakeMinimeta,
-  useRemoveMinimeta,
   useRenameGroup,
   useFeedsNothing,
   usePlaceAnswer,
@@ -137,8 +135,6 @@ interface CardProps {
   onOpenPicker: (puzzleId: number, mode: "add" | "move") => void;
   onPendingAction: (action: PendingCardAction) => void;
   onDeletePuzzle: (puzzle: Puzzle) => void;
-  onMakeMinimeta: (puzzleId: number) => void;
-  onRemoveMinimeta: (puzzle: Puzzle) => void;
   onConvertToMeta: (puzzleId: number) => void;
   onConvertToCapstone: (puzzleId: number) => void;
   onConvertToRunaround: (puzzleId: number) => void;
@@ -160,8 +156,6 @@ const PuzzleCard = memo(function PuzzleCard({
   onOpenPicker,
   onPendingAction,
   onDeletePuzzle,
-  onMakeMinimeta,
-  onRemoveMinimeta,
   onConvertToMeta,
   onConvertToCapstone,
   onConvertToRunaround,
@@ -315,85 +309,54 @@ const PuzzleCard = memo(function PuzzleCard({
                   </Menu.Item>
                 </>
               )}
-              {puzzle.is_minimeta && !puzzle.solved && (
-                <>
-                  <Menu.Divider />
-                  <Menu.Item
-                    color="red"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onRemoveMinimeta(puzzle);
-                    }}
-                  >
-                    Remove minimeta status…
-                  </Menu.Item>
-                </>
-              )}
-              {!puzzle.is_minimeta && (
-                <>
-                  <Menu.Divider />
-                  {!puzzle.is_meta && !puzzle.solved && (
-                    <Menu.Item
-                      color="grape"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onPendingAction({
-                          title: "Make minimeta",
-                          message: `Mark "${puzzle.name}" as a minimeta?`,
-                          onConfirm: () => onMakeMinimeta(puzzle.id),
-                        });
-                      }}
-                    >
-                      Make minimeta
-                    </Menu.Item>
-                  )}
-                  {!puzzle.is_meta && (
-                    <Menu.Item
-                      color="grape"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onPendingAction({
-                          title: "Convert to meta",
-                          message: `Convert "${puzzle.name}" to a meta? This creates a new meta group around it.`,
-                          onConfirm: () => onConvertToMeta(puzzle.id),
-                        });
-                      }}
-                    >
-                      Convert to meta
-                    </Menu.Item>
-                  )}
+              <>
+                <Menu.Divider />
+                {!puzzle.is_meta && (
                   <Menu.Item
                     color="grape"
                     onClick={() => {
                       setMenuOpen(false);
                       onPendingAction({
-                        title: "Convert to capstone",
-                        message: puzzle.is_meta
-                          ? `Convert "${puzzle.name}" to a capstone? Its feeders' feeds tags flip to informs.`
-                          : `Convert "${puzzle.name}" to a capstone? This creates a capstone group around it; other puzzles can then inform it.`,
-                        onConfirm: () => onConvertToCapstone(puzzle.id),
+                        title: "Convert to meta",
+                        message: `Convert "${puzzle.name}" to a meta? This creates a new meta group around it.`,
+                        onConfirm: () => onConvertToMeta(puzzle.id),
                       });
                     }}
                   >
-                    Convert to capstone
+                    Convert to meta
                   </Menu.Item>
-                  <Menu.Item
-                    color="grape"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onPendingAction({
-                        title: "Convert to runaround",
-                        message: puzzle.is_meta
-                          ? `Convert "${puzzle.name}" to a runaround? Membership tags are kept.`
-                          : `Convert "${puzzle.name}" to a runaround? This creates a runaround group around it.`,
-                        onConfirm: () => onConvertToRunaround(puzzle.id),
-                      });
-                    }}
-                  >
-                    Convert to runaround
-                  </Menu.Item>
-                </>
-              )}
+                )}
+                <Menu.Item
+                  color="grape"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onPendingAction({
+                      title: "Convert to capstone",
+                      message: puzzle.is_meta
+                        ? `Convert "${puzzle.name}" to a capstone? Its feeders' feeds tags flip to informs.`
+                        : `Convert "${puzzle.name}" to a capstone? This creates a capstone group around it; other puzzles can then inform it.`,
+                      onConfirm: () => onConvertToCapstone(puzzle.id),
+                    });
+                  }}
+                >
+                  Convert to capstone
+                </Menu.Item>
+                <Menu.Item
+                  color="grape"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onPendingAction({
+                      title: "Convert to runaround",
+                      message: puzzle.is_meta
+                        ? `Convert "${puzzle.name}" to a runaround? Membership tags are kept.`
+                        : `Convert "${puzzle.name}" to a runaround? This creates a runaround group around it.`,
+                      onConfirm: () => onConvertToRunaround(puzzle.id),
+                    });
+                  }}
+                >
+                  Convert to runaround
+                </Menu.Item>
+              </>
               {isOrganiser && !puzzle.is_meta && (
                 <>
                   <Menu.Divider />
@@ -457,8 +420,6 @@ const Column = memo(function Column({
   onOpenPicker,
   onPendingAction,
   onDeletePuzzle,
-  onMakeMinimeta,
-  onRemoveMinimeta,
   onConvertToMeta,
   onConvertToCapstone,
   onConvertToRunaround,
@@ -481,8 +442,6 @@ const Column = memo(function Column({
   onOpenPicker: (puzzleId: number, mode: "add" | "move") => void;
   onPendingAction: (action: PendingCardAction) => void;
   onDeletePuzzle: (puzzle: Puzzle) => void;
-  onMakeMinimeta: (puzzleId: number) => void;
-  onRemoveMinimeta: (puzzle: Puzzle) => void;
   onConvertToMeta: (puzzleId: number) => void;
   onConvertToCapstone: (puzzleId: number) => void;
   onConvertToRunaround: (puzzleId: number) => void;
@@ -690,8 +649,6 @@ const Column = memo(function Column({
             onOpenPicker={onOpenPicker}
             onPendingAction={onPendingAction}
             onDeletePuzzle={onDeletePuzzle}
-            onMakeMinimeta={onMakeMinimeta}
-            onRemoveMinimeta={onRemoveMinimeta}
             onConvertToMeta={onConvertToMeta}
             onConvertToCapstone={onConvertToCapstone}
             onConvertToRunaround={onConvertToRunaround}
@@ -786,8 +743,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   const feedsNothing = useFeedsNothing(uid);
   const convert = useConvertToFeeder(uid);
   const deletePuzzleMut = useDeletePuzzle(uid);
-  const makeMinimeta = useMakeMinimeta(uid);
-  const removeMinimeta = useRemoveMinimeta(uid);
   const convertToMeta = useConvertToMeta(uid);
   const convertToCapstone = useConvertToCapstone(uid);
   const convertToRunaround = useConvertToRunaround(uid);
@@ -812,7 +767,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   const [pickerTarget, setPickerTarget] = useState<{ puzzleId: number; mode: "add" | "move"; answerId?: number } | null>(null);
   // An answer chip being dragged (for the overlay).
   const [activeAnswer, setActiveAnswer] = useState<{ puzzle: Puzzle; answerId: number } | null>(null);
-  // Single lifted ConfirmModal for card menu actions (minimeta / convert-to-*).
+  // Single lifted ConfirmModal for card menu actions (convert-to-*).
   const [cardConfirm, setCardConfirm] = useState<PendingCardAction | null>(null);
   // The metapuzzle awaiting a convert-to-feeder confirm (null = modal closed).
   const [convertTarget, setConvertTarget] = useState<Puzzle | null>(null);
@@ -823,8 +778,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   const convertPreview = useConvertToFeederPreview(convertShown.value?.id ?? null, convertShown.value != null);
   // Puzzle awaiting a delete confirm (null = modal closed).
   const [deleteTarget, setDeleteTarget] = useState<Puzzle | null>(null);
-  // Minimeta awaiting a remove-status confirm (null = modal closed).
-  const [removeMinimetaTarget, setRemoveMinimetaTarget] = useState<Puzzle | null>(null);
   // Group awaiting a delete confirm (null = modal closed).
   const [deleteGroupTarget, setDeleteGroupTarget] = useState<BoardGroup | null>(null);
   // Arrange-menu Discord category actions (null = dialog closed).
@@ -1010,26 +963,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
       failed: (reason) => `Couldn't delete "${name}": ${reason}`,
     }).then(showSheetWarning);
   }
-
-  function runRemoveMinimeta() {
-    if (!removeMinimetaTarget) return;
-    const { id, name } = removeMinimetaTarget;
-    setRemoveMinimetaTarget(null);
-    void trackInToast({
-      pending: `Removing minimeta "${name}"…`,
-      run: () => removeMinimeta.mutateAsync(id),
-      done: () => ({ message: `"${name}" is no longer a minimeta.` }),
-      failed: (reason) => `Couldn't remove minimeta "${name}": ${reason}`,
-    }).then(showSheetWarning);
-  }
-
-  const { mutate: makeMinimetaMutate } = makeMinimeta;
-  const onMakeMinimeta = useCallback(
-    (puzzleId: number) => {
-      makeMinimetaMutate(puzzleId, { onError: notifyError });
-    },
-    [makeMinimetaMutate],
-  );
 
   const { mutate: convertToMetaMutate } = convertToMeta;
   const onConvertToMeta = useCallback(
@@ -1402,8 +1335,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
                 onOpenPicker={onOpenPicker}
                 onPendingAction={setCardConfirm}
                 onDeletePuzzle={setDeleteTarget}
-                onMakeMinimeta={onMakeMinimeta}
-                onRemoveMinimeta={setRemoveMinimetaTarget}
                 onConvertToMeta={onConvertToMeta}
                 onConvertToCapstone={onConvertToCapstone}
                 onConvertToRunaround={onConvertToRunaround}
@@ -1528,25 +1459,6 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
             <Text size="sm" c="red">
               ⚠️ This permanently deletes the puzzle&rsquo;s Discord channel and Google sheet tab.
               This cannot be undone.
-            </Text>
-          </TypedConfirmModal>
-        )}
-      </Lingering>
-
-      <Lingering value={removeMinimetaTarget}>
-        {(target, opened) => (
-          <TypedConfirmModal
-            opened={opened}
-            onClose={() => setRemoveMinimetaTarget(null)}
-            onConfirm={runRemoveMinimeta}
-            title={`Remove minimeta "${target.name}"`}
-            confirmPhrase={target.name}
-            confirmLabel="Remove minimeta"
-          >
-            <Text size="sm" c="red">
-              ⚠️ This deletes every mini-puzzle under &ldquo;{target.name}&rdquo; —
-              each one&rsquo;s Discord thread and Google sheet tab — and reverts this puzzle to an
-              ordinary puzzle. This cannot be undone.
             </Text>
           </TypedConfirmModal>
         )}

@@ -63,3 +63,22 @@ async def test_convert_to_meta_refuses_when_the_organiser_gate_denies(web):
         resp = await web.client.post("/api/puzzles/7/convert-to-meta")
     assert resp.status_code == 403
     web.cog.service.convert_to_type.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_convert_to_meta_of_a_mini_is_a_409_with_the_sentence(web):
+    web.cog.service.convert_to_type = AsyncMock(side_effect=RuntimeError("is_mini"))
+    resp = await web.client.post("/api/puzzles/7/convert-to-meta")
+    assert resp.status_code == 409
+    body = await resp.get_json()
+    assert body["error"] == "is_mini"
+    assert body["message"] == "This puzzle is a mini, so it can't be a group's target."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["convert-to-capstone", "convert-to-runaround"])
+async def test_the_generic_convert_routes_refuse_a_mini_with_a_409(web, route):
+    web.cog.service.convert_to_type = AsyncMock(side_effect=RuntimeError("is_mini"))
+    resp = await web.client.post(f"/api/puzzles/7/{route}", json={})
+    assert resp.status_code == 409
+    assert (await resp.get_json())["error"] == "is_mini"

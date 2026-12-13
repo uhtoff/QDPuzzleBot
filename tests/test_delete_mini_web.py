@@ -132,3 +132,20 @@ async def test_sheet_refresh_failure_is_a_warning_not_a_failure():
         body = await resp.get_json()
         assert body["ok"] is True
         assert "sheet_warning" in body
+
+
+@pytest.mark.asyncio
+async def test_a_failed_demote_of_the_last_minis_parent_is_a_warning_too():
+    """The stale-tab error the service now raises for a failed demote after the
+    last mini goes: still 200 with sheet_warning, and the parent's pin refreshed."""
+    from bot.core.puzzle_service import SheetRefreshError
+
+    async with _client(mini=make_puzzle(id=9, mini_of=3),
+                       delete_side_effect=SheetRefreshError(stale_target_tab_ids=[3])) as web:
+        resp = await web.client.delete("/api/puzzles/3/minis/9")
+
+        assert resp.status_code == 200
+        body = await resp.get_json()
+        assert body["ok"] is True
+        assert "could not be turned back" in body["sheet_warning"]
+        web.cog.web_refresh_info.assert_awaited_once()

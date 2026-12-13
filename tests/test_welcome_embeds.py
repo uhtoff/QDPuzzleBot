@@ -603,6 +603,37 @@ async def test_a_mini_threads_solve_line_says_it_archives_the_thread():
     assert "(moves this channel to Solved)" in _field(await puzzle_embed(), "Solving")
 
 
+async def test_a_minis_pin_offers_several_answers_and_says_p_asks_which():
+    mini = await puzzle_embed(_puzzle(id=90, mini_of=88))
+    solving = _field(mini, "Solving")
+    assert "`!answers N` how many" in solving and "`!ps ANSWER` add one of several answers" in solving
+    assert _field(mini, "Commands") == (
+        "`!info` re-post this \u00b7 `!p name` add a mini or a puzzle (it asks which)")
+
+
+async def test_an_ordinary_puzzles_pin_is_unchanged_by_minis_taking_answers():
+    embed = await puzzle_embed()
+    assert [(f.name, f.value) for f in embed.fields if f.name != "Links"] == [
+        ("Status", "In Progress"), ("Type", "Word"),
+        ("Solving",
+         "`!s ANSWER` solve it (moves this channel to Solved) \u00b7 `!mark_as_complete` solved, no answer\n"
+         "`!ps ANSWER` add one of several answers \u00b7 `!answers N` how many (`N?` a guess; "
+         "solves once all are in) \u00b7 `!remove_answer ANSWER` take one back \u00b7 `!unsolve` reopen"),
+        ("Commands", "`!info` re-post this \u00b7 `!p name` add another puzzle alongside this one"),
+        ("Tagging (CODE is in the group's pinned message)",
+         "`!feeds CODE` feed a meta \u00b7 `!informs CODE` inform a meta or capstone \u00b7 "
+         "`!remove_from CODE` leave it"),
+        ("Puzzle details",
+         "`!status S` \u00b7 `!type T` \u00b7 `!priority P` \u00b7 `!link url` set this puzzle's details\n"
+         "`!note text` add a note \u00b7 `!notes` list them \u00b7 `!erase_note N` erase one\n"
+         "`!clue text` log a clue to the evidence sheet (`!clues` for several) \u00b7 "
+         "`!add_sheet name` add a working sheet"),
+        ("Organisers",
+         "`!rename_puzzle name` rename this puzzle \u00b7 `!make_target` make it its group's meta, "
+         "capstone or runaround"),
+    ]
+
+
 @pytest.mark.asyncio
 async def test_hunt_and_puzzle_pins_have_no_description_line():
     """User, 2026-11-29: the one-line preamble under the title goes on the hunt
