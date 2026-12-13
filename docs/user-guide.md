@@ -924,8 +924,8 @@ ANSWER` places one answer. The full set is under
 
 A puzzle can hold **minis**: small puzzles that each want their own sheet and answer but not
 their own channel. A puzzle becomes a puzzle with minis the moment it gets its first mini;
-there is nothing to switch on first. (The team used to call this a *minimeta*, and the
-board badge and the drawer's Type row still say `MINIMETA` / Minimeta for now.) On the
+there is nothing to switch on first. (The team calls this a *minimeta*, and the board badge
+says `MINIMETA`.) On the
 board, such a puzzle shows the badge and a solved-count (e.g. `2/5`).
 
 ![A puzzle with minis](img/userguide/10-minimeta-board.png)

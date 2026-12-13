@@ -1343,10 +1343,8 @@ only the tables the puzzle was tagged onto. Fixed in `bd833623`, not yet on test
   once each (`77401def`). The last was reported as "once per mini on a group delete": the
   per-mini redraw was in the convert (`_teardown_group_target`); the group delete
   (`delete_round`) redrew none of those tables, so the clue rows stayed.
-- Not done, waiting on the user: what the board badge `MINIMETA` should read (the guide's
-  "Puzzles with minis" paragraph still says the badge and Type row say Minimeta); whether the
-  web payload key `parent_puzzle_id` (derived from the tag; 9 lines in `bot/web/data.py`,
-  `unread.py`, `api.py`, none in `frontend/src/`) is renamed `mini_of`.
+- Ruled (user, 2026-12-13): the board badge keeps reading `MINIMETA` ("Minimeta is fine");
+  the web payload key `parent_puzzle_id` is renamed `mini_of`, done as its own commit.
 - Until 3b: a parent made before 3a still shows "Minimeta" in its Type row and an old mini
   "Mini" (3b resets them). `ops/subpuzzle/check-2a.sh`'s 078 check compares the column with
   the tag, so after 3a it lists every mini made since: expected, not a fault. About 14 test
