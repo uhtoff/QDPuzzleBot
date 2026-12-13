@@ -427,9 +427,7 @@ class TestSolveMiniByNumber:
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
     @patch("bot.core.puzzle_service.TagGroupJsonDb")
     def test_resolves_by_number_and_delegates(self, RoundDb, PuzzleDb):
-        import asyncio
         from bot.core.puzzle_service import PuzzleService
-        from unittest.mock import AsyncMock
 
         mini1 = make_puzzle(id=10, mini_of=3, tags=[])
         mini2 = make_puzzle(id=11, mini_of=3, tags=[])
@@ -439,19 +437,12 @@ class TestSolveMiniByNumber:
         bot = MagicMock()
         bot.get_cog.return_value = None
         svc = PuzzleService(bot)
-        svc.solve = AsyncMock(return_value=True)
 
-        asyncio.run(
-            svc.solve_mini_by_number(None, make_hunt(), 3, 2, "ANSWER")
-        )
-
-        svc.solve.assert_called_once()
-        called_puzzle = svc.solve.call_args[0][2]
-        assert called_puzzle.id == 11  # 1-indexed: number 2 → index 1
+        assert svc.mini_by_number(3, 2).id == 11  # 1-indexed: number 2 → index 1
+        PuzzleDb.get_minis.assert_called_once_with(3)
 
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
     def test_raises_on_bad_number(self, PuzzleDb):
-        import asyncio
         from bot.core.puzzle_service import PuzzleService
 
         PuzzleDb.get_minis.return_value = [make_puzzle(id=10, mini_of=3)]
@@ -460,18 +451,14 @@ class TestSolveMiniByNumber:
         svc = PuzzleService(bot)
 
         with pytest.raises(ValueError, match="No mini #5"):
-            asyncio.run(
-                svc.solve_mini_by_number(None, make_hunt(), 3, 5, "X")
-            )
+            svc.mini_by_number(3, 5)
 
 
 class TestUnsolveMiniByNumber:
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
     @patch("bot.core.puzzle_service.TagGroupJsonDb")
     def test_resolves_and_delegates(self, RoundDb, PuzzleDb):
-        import asyncio
         from bot.core.puzzle_service import PuzzleService
-        from unittest.mock import AsyncMock
 
         mini = make_puzzle(id=10, mini_of=3, solved=True, solution="ANS", tags=[])
         PuzzleDb.get_minis.return_value = [mini]
@@ -480,14 +467,10 @@ class TestUnsolveMiniByNumber:
         bot = MagicMock()
         bot.get_cog.return_value = None
         svc = PuzzleService(bot)
-        svc.unsolve = AsyncMock()
 
-        asyncio.run(
-            svc.unsolve_mini_by_number(None, make_hunt(), 3, 1)
-        )
-
-        svc.unsolve.assert_called_once()
-        assert svc.unsolve.call_args[0][2].id == 10
+        assert svc.mini_by_number(3, 1).id == 10
+        with pytest.raises(ValueError, match="No mini #0"):
+            svc.mini_by_number(3, 0)
 
 
 # TestWebDataMinisPayload lived here and asserted substrings of

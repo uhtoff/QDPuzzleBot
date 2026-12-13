@@ -54,7 +54,7 @@ from bot.core.sheet_location import Link, additional_sheet_location, hunt_sheet_
 from bot.core.target_glyph import GLYPHS, PRIMARY_MARKER, marked_name
 from bot.core.target_extract import select_extract_puzzles
 from bot.core import matching
-from bot.core.refusals import ALREADY_SOLVED, evidence_target_refusal
+from bot.core.refusals import evidence_target_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -4909,25 +4909,15 @@ class PuzzleService:
         """Return ordered list of mini-puzzle PuzzleData for a minimeta."""
         return PuzzleJsonDb.get_minis(minimeta_id)
 
-    async def solve_mini_by_number(self, guild, hunt, minimeta_id, number, solution, *, solved_by=None):
-        """Solve the Nth mini-puzzle (1-indexed) under the given minimeta puzzle id.
-        A mini takes several answers like any puzzle: a complete one is refused
-        with `!solve`'s own sentence (ValueError) and a solve that falls short of
-        its count raises AnswerCountShort, exactly as `!solve` does."""
-        minis = self.get_minis(minimeta_id)
+    def mini_by_number(self, parent_id, number):
+        """The Nth mini (1-indexed, as `!list_minis` prints them) of the puzzle
+        *parent_id*. ValueError when there is no such number. `!solve_mini` and
+        `!unsolve_mini` resolve the number with this, then write the mini under
+        its own lock through solve / unsolve, like any puzzle."""
+        minis = self.get_minis(parent_id)
         if number < 1 or number > len(minis):
-            raise ValueError(f"No mini #{number} — {len(minis)} mini(s) exist")
-        mini = minis[number - 1]
-        if mini.solved:
-            raise ValueError(ALREADY_SOLVED)
-        return await self.solve(guild, hunt, mini, solution, solved_by=solved_by)
-
-    async def unsolve_mini_by_number(self, guild, hunt, minimeta_id, number):
-        """Unsolve the Nth mini-puzzle (1-indexed) under the given minimeta puzzle id."""
-        minis = self.get_minis(minimeta_id)
-        if number < 1 or number > len(minis):
-            raise ValueError(f"No mini #{number} — {len(minis)} mini(s) exist")
-        await self.unsolve(guild, hunt, minis[number - 1])
+            raise ValueError(f"No mini #{number} \u2014 {len(minis)} mini(s) exist")
+        return minis[number - 1]
 
     async def delete_mini(self, guild, hunt, mini):
         """Delete a single mini-puzzle (thread + sheet tab + DB row). delete_puzzle
