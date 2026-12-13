@@ -4233,20 +4233,32 @@ class PuzzleService:
         either way once, after the loop (_after_minis_removed). Nothing here reads
         or clears puzzle_type. Guild may be None (skips Discord thread deletion).
         Per-mini failures are isolated (logged, run continues) like delete_round.
+        A mini whose delete raised SheetRefreshError still counts (it is gone); after
+        the loop and the parent's settling, one SheetRefreshError carrying the union
+        of the failed ids is raised, with the true count on ``.deleted``.
         """
         minis = self.get_minis(puzzle.id)
         if not minis:
             raise RuntimeError("no_minis")
 
         deleted = 0
+        sheet_error = None
         for mini in minis:
             try:
                 await self.delete_puzzle(guild, hunt, mini, refresh_parent=False)
                 deleted += 1
+            except SheetRefreshError as exc:
+                # Raised at the end of delete_puzzle: the mini is already gone.
+                deleted += 1
+                sheet_error = self._merge_sheet_errors(sheet_error, exc)
             except Exception:
                 logger.exception("delete_minis: failed to delete mini %s", mini.id)
 
         await self._after_minis_removed(hunt, puzzle)
+        if sheet_error is not None:
+            # One error, after the parent is settled; ``deleted`` is the true count.
+            sheet_error.deleted = deleted
+            raise sheet_error
         return deleted
 
     def _highest_value_nested_meta(self, guild, hunt, cat):

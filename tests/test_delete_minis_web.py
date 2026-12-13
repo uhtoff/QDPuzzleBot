@@ -67,11 +67,14 @@ async def _post(web, method="DELETE", path="/api/puzzles/9/minis"):
 async def test_a_stale_sheet_is_a_warning_not_a_400():
     """Swap the two except clauses and this becomes 400 not_minimeta for an
     operation that succeeded. That is the whole finding."""
-    resp, body = await _post(_web(remove_side_effect=SheetRefreshError(failed_group_ids=[5])))
+    error = SheetRefreshError(failed_group_ids=[5])
+    error.deleted = 3
+    resp, body = await _post(_web(remove_side_effect=error))
 
     assert resp.status_code == 200, body
     assert body["ok"] is True
     assert "sheet_warning" in body
+    assert body["deleted"] == 3
     assert "5" in body["sheet_warning"]
 
 

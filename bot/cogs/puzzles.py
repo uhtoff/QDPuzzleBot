@@ -2098,14 +2098,21 @@ class Puzzles(commands.Cog):
                 ctx, f"Delete all {count} {_minis(count)} of **{puzzle.name}** "
                      f"(threads and sheet tabs)? This can't be undone."):
             return
+        sheet_warning = None
         try:
             deleted = await self.service.delete_minis(ctx.guild, self.get_hunt(ctx), puzzle)
+        except SheetRefreshError as exc:
+            # The minis are gone; a meta sheet is stale. ``deleted`` is the true count.
+            sheet_warning = exc
+            deleted = exc.deleted or 0
         except RuntimeError as exc:
             if str(exc) in MINI_REFUSALS:
                 return await ctx.send(f":x: {MINI_REFUSALS[str(exc)]}")
             raise
         await ctx.send(f":white_check_mark: Deleted {deleted} {_minis(deleted)} of **{puzzle.name}**.")
         await self.info(ctx, update=True)
+        if sheet_warning:
+            await self._warn_stale_sheets(ctx, sheet_warning)
 
     @commands.command()
     @with_puzzle_mutex(wait=True)

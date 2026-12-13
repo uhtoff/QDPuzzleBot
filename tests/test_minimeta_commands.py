@@ -102,6 +102,21 @@ class TestDeleteMinis:
         ctx.send.assert_called_once_with(":x: This puzzle has no minis.")
         cog.info.assert_not_awaited()
 
+    @pytest.mark.asyncio
+    async def test_a_stale_sheet_reports_the_true_count_and_the_warning(self):
+        from bot.core.errors import SheetRefreshError
+        cog, ctx, *_ = _delete_minis_setup(3)
+        error = SheetRefreshError(failed_group_ids=[5])
+        error.deleted = 3
+        cog.service.delete_minis = AsyncMock(side_effect=error)
+
+        await Puzzles.delete_minis.callback(cog, ctx)
+
+        sent = [c.args[0] for c in ctx.send.call_args_list]
+        assert sent[0] == ":white_check_mark: Deleted 3 minis of **Parent**."
+        assert sent[1].startswith(":warning:") and "5" in sent[1]
+        cog.info.assert_awaited_once_with(ctx, update=True)
+
     def test_remove_minimeta_is_an_alias_of_the_same_command(self):
         assert Puzzles.delete_minis.aliases == ["remove_minimeta"]
         assert Puzzles.delete_minis.qualified_name == "delete_minis"

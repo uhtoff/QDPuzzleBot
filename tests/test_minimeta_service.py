@@ -626,6 +626,44 @@ class TestDeleteMinis:
 
     @patch("bot.core.puzzle_service.TagGroupJsonDb")
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
+    async def test_a_stale_sheet_still_counts_the_mini_and_surfaces_once(self, PuzzleDb, TagDb):
+        """delete_puzzle raises SheetRefreshError AFTER the mini's row and thread
+        are gone: that mini was deleted. All three are attempted, the parent is
+        settled, then one error carries the union of the failed groups and the
+        true count."""
+        from bot.core.errors import SheetRefreshError
+        parent = make_puzzle(id=1, puzzle_type="Minimeta")
+        minis = [make_puzzle(id=i, mini_of=1) for i in (2, 3, 4)]
+        svc = _delete_minis_service(minis)
+        svc.delete_puzzle = AsyncMock(side_effect=[
+            None, SheetRefreshError(failed_group_ids=[5]),
+            SheetRefreshError(failed_group_ids=[5, 6])])
+        PuzzleDb.get_minis.return_value = []
+        TagDb.get_by_attr.return_value = None
+
+        with pytest.raises(SheetRefreshError) as caught:
+            await svc.delete_minis(None, make_hunt(), parent)
+
+        assert svc.delete_puzzle.await_count == 3
+        assert caught.value.deleted == 3
+        assert caught.value.failed_group_ids == [5, 6]
+        # The parent was settled before the error went up.
+        svc._demote_tab_if_promoted.assert_awaited_once()
+
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
+    @patch("bot.core.puzzle_service.PuzzleJsonDb")
+    async def test_a_plain_failure_is_not_counted_and_raises_nothing(self, PuzzleDb, TagDb):
+        parent = make_puzzle(id=1, puzzle_type="Minimeta")
+        minis = [make_puzzle(id=i, mini_of=1) for i in (2, 3, 4)]
+        svc = _delete_minis_service(minis)
+        svc.delete_puzzle = AsyncMock(side_effect=[None, ValueError("boom"), None])
+        PuzzleDb.get_minis.return_value = [minis[1]]
+        TagDb.get_by_attr.return_value = None
+
+        assert await svc.delete_minis(None, make_hunt(), parent) == 2
+
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
+    @patch("bot.core.puzzle_service.PuzzleJsonDb")
     async def test_deletes_no_rollup_row_itself(self, PuzzleDb, TagDb):
         """The rollup row is the hidden group's, removed by the rollups foreign key
         cascade when the last mini's delete drops the group (proved live in

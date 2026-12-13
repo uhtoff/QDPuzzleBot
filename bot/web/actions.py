@@ -1168,12 +1168,11 @@ async def delete_minis_of_puzzle(puzzle_id):
         try:
             deleted = await cog.service.delete_minis(guild, hunt_obj, puzzle)
         # SheetRefreshError subclasses RuntimeError, so it must be caught first --
-        # otherwise a stale-sheet warning would be misreported as no_minis. It
-        # carries no count: the minis are gone, so the count is not claimed.
+        # otherwise a stale-sheet warning would be misreported as no_minis.
         except SheetRefreshError as exc:
             await _audit("delete_minis", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             await cog.web_refresh_info(guild, hunt_obj, puzzle)
-            return jsonify({"ok": True, "sheet_warning": str(exc)})
+            return jsonify({"ok": True, "deleted": exc.deleted or 0, "sheet_warning": str(exc)})
         except RuntimeError as exc:
             if str(exc) == "no_minis":
                 return jsonify({"error": "no_minis"}), 400
