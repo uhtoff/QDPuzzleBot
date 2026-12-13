@@ -642,7 +642,12 @@ const EvidenceRow = memo(function EvidenceRow({
               onSetTarget(v ? Number(v) : null);
               setPickingTarget(false);
             }}
-            onDropdownClose={() => setPickingTarget(false)}
+            // Leave picking when focus leaves the box or on Escape, NOT when the
+            // list closes: pressing the clear cross closes the list first, and
+            // unmounting here on that close swallowed the click, so a target
+            // could never be cleared.
+            onBlur={() => setPickingTarget(false)}
+            onKeyDown={(e) => { if (e.key === "Escape") setPickingTarget(false); }}
             defaultDropdownOpened
             autoFocus
             searchable
