@@ -35,14 +35,14 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 
 | Tier | Area | Commands |
 |---|---|---|
-| **Anyone** | Create | `!puzzle` (`!p`) · `!make_minimeta` · `!add_mini` · `!add_sheet` |
+| **Anyone** | Create | `!puzzle` (`!p`) · `!add_mini` · `!add_sheet` |
 | | Solve | `!solve` (`!s`) · `!unsolve` (`!u`) · `!mark_as_complete` · `!add_answer` · `!change_solution` · `!partial` (`!ps`) · `!answers` · `!feeders` · `!remove_answer` · `!solve_mini` · `!unsolve_mini` |
 | | Tag | `!feeds` · `!feeds_only` · `!informs` · `!informs_only` · `!groups_with` · `!groups_only_with` · `!remove_from` · `!feeds_nothing` · `!feeds_something` |
 | | Annotate | `!note` · `!erase_note` · `!clue` · `!clues` · `!link` · `!status` · `!priority` · `!type` |
 | | Voice | `!voice` (`!vc`) |
 | | Read | `!info` · `!list_puzzles` (`!list`) · `!list_minis` · `!list_additional_sheets` · `!canvas` · `!info_bot` · `!invite` · `!starttime` · `!uptime` · `!ipn` |
 | **Organisers/admins** | Create groups | `!new_group` (`!r`, `!mp`, `!metapuzzle`, `!capstone`, `!cs`, `!runaround`, `!ra`, `!group`, `!g`) |
-| | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_group` · `!delete_mini` · `!remove_minimeta` · `!remove_sheet` |
+| | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_group` · `!delete_mini` · `!delete_minis` (alias `!remove_minimeta`, until stage 3) · `!remove_sheet` |
 | | Restructure | `!convert_to_meta` · `!convert_to_capstone` · `!convert_to_runaround` · `!convert_to_metapuzzle` · `!convert_to_group` · `!convert_to_puzzle` · `!make_target` · `!sync` |
 | | Category layout | `!extract_target_to_category` · `!consolidate_to` · `!backfill_glyphs` · `!absorb_category` · `!move_to_top` · `!move_to_bottom` · `!move_to_solved` · `!tidy_category` |
 | | Maintenance | `!reconcile` · `!rebuild` · `!rebuild_matching` · `!list_tags` · `!media_stats` · `!media_sweep` · `!refresh_pins` · `!start_reminders` · `!stop_reminders` |
@@ -165,7 +165,7 @@ deleting a puzzle or a group removes the deleted puzzles' voice channels at once
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!voice` | `!vc` | — | puzzle channel | anyone | Make (or link to) this puzzle's voice channel. Refused for a solved puzzle, an archived hunt, or a mini (minis share their minimeta's). Renaming the puzzle renames its voice channel. |
+| `!voice` | `!vc` | — | puzzle channel | anyone | Make (or link to) this puzzle's voice channel. Refused for a solved puzzle, an archived hunt, or a mini (minis share their puzzle's). Renaming the puzzle renames its voice channel. |
 | `!voice_per_puzzle` | | `[on\|off]` | any hunt channel | admins/mods | Show or set whether every NEW puzzle gets a voice channel automatically. Turning it on doesn't add channels to existing puzzles; turning it off doesn't remove any. Set it at creation with `!hunt …, voice` or the dashboard's "Voice channel for every puzzle" box; otherwise the server setting "New hunts get a voice channel for every puzzle by default" decides. Also in the dashboard's **Manage** view (Advanced). |
 | `!voice_cleanup` | | — | any hunt channel | admins/mods | Remove every puzzle voice channel in the hunt (occupied ones after the 15-second warning and move). Also turns `!voice_per_puzzle` off, so new puzzles stop getting one. Never removes the hunt's own voice channel. Also in the dashboard's **Manage** view (Maintenance). |
 
@@ -182,7 +182,7 @@ answer `AC/DC`). For several answers enter each separately, e.g. `!partial AC` t
 | `!partial` *(slash)* | `!ps` | `partial answer` | unsolved puzzle | anyone | Record one answer of several; each `!partial` adds one more (shown joined with `/`). Solves the puzzle if it meets a count set with `!answers N`. |
 | `!change_solution` *(slash)* | `!update_solution`, `!update_answer` | `answer` | puzzle channel | anyone | Only ever replaces, never adds: replaces the answer of a puzzle that has exactly one, solved or not (an unsolved puzzle keeps its answer count and solves only if that count is met). With several answers, solved or not, it refuses and writes nothing. On an unsolved puzzle with no answers yet it solves with the answer, as `!solve` does. To fix one of several, take the wrong one back with `!remove_answer` and add the right one with `!add_answer`, or edit it on the dashboard. |
 | `!add_answer` *(slash)* | `!add_solution`, `!add_to_solution` | `answer` | puzzle channel | anyone | Add another answer. On a solved puzzle the count grows with it; on an unsolved one it adds the answer and solves when the expected count is reached (a fresh puzzle expects one). |
-| `!answers` *(slash)* | `!expected_answers` | `N` or `N?` | puzzle channel | anyone | Say how many answers the puzzle has (1–50; `N?` records a guess). Meeting the count solves it; raising it above the answers on a solved puzzle reopens it, answers kept. Refused for a mini. |
+| `!answers` *(slash)* | `!expected_answers` | `N` or `N?` | puzzle channel | anyone | Say how many answers the puzzle has (1–50; `N?` records a guess). Meeting the count solves it; raising it above the answers on a solved puzzle reopens it, answers kept. A mini takes several answers like any puzzle. |
 | `!feeders` *(slash)* | | `N`, `N?` or `clear` | metapuzzle's channel | anyone | Say how many answers feed this metapuzzle (1–50; `N?` records a guess; `clear` forgets it). With no argument, reports the answers placed, the unsolved puzzles matched and how many are still needed. `!feeds` / `!feeds_only` warn when a confirmed count is overfilled. Refused outside a metapuzzle's own channel. |
 | `!remove_answer` *(slash)* | | `answer` or `position` | puzzle channel | anyone | The partial unsolve: take back one answer. The count stays, so a solved puzzle reopens (sheet restored, channel moved back); when it would, you're asked to confirm first (**Take back and reopen** / Cancel). Removing the last answer is allowed; `!unsolve` clears them all and resets the count. Every metapuzzle the puzzle feeds is told, solved or not. |
 | `!mark_as_complete` *(slash)* | `!mark_as_solved`, `!complete` | — | unsolved puzzle | anyone | Solve with a ✅ when there's no text answer. |
@@ -216,20 +216,25 @@ write `!remove_from "Act 2"`. The slash forms take their group and answer fields
 
 A mini can't be tagged into a group: `!feeds`, `!feeds_only`, `!informs`, `!informs_only`, `!groups_with` and `!groups_only_with` refuse it with "A mini can't be tagged into a group." (`!sync` skips minis and says how many; that skip is a guard a mini in a thread never reaches, since `!sync` walks a category's channels and threads are not in that list.)
 
-## Minimetas
+## Puzzles with minis
 
-A minimeta is a puzzle holding mini-puzzles, each in its own thread + sheet. Run mini
-commands in the minimeta's channel; numbers come from `!list_minis`.
+A puzzle with minis holds small puzzles, each in its own thread + sheet. A puzzle becomes one
+when it gets its first mini: `!add_mini` works in any puzzle's channel. Run mini commands in
+that puzzle's channel; numbers come from `!list_minis`.
 
 | Command | Arguments | Does |
 |---|---|---|
-| `!make_minimeta` | — | Convert this puzzle into a minimeta cluster. |
-| `!remove_minimeta` | — | Revert a minimeta to an ordinary puzzle, deleting its minis (threads + sheets) and rollup (organisers/admins; asks to confirm). |
-| `!add_mini` | `name` | Add a mini-puzzle. Refused in a mini (a mini can't have minis of its own). |
+| `!add_mini` | `name` | Add a mini to this puzzle (a thread + its own sheet). Refused in a mini (a mini can't have minis of its own). |
 | `!list_minis` | — | List minis with numbers and solve state. |
-| `!solve_mini` | `number answer` | Record a mini's answer. |
+| `!solve_mini` | `number answer` | Record a mini's answer, as `!solve` does (a mini expecting several answers asks about a short count). |
 | `!unsolve_mini` | `number` | Clear a mini's answer. |
-| `!delete_mini` | `number` (optional) | Permanently delete one mini (thread + sheet tab), asking to confirm. Organisers/admins. Give the number in the minimeta's channel, or run it with no number inside the mini's own thread. |
+| `!delete_mini` | `number` (optional) | Permanently delete one mini (thread + sheet tab), asking to confirm. Organisers/admins. Give the number in the puzzle's channel, or run it with no number inside the mini's own thread. |
+| `!delete_minis` | — | Delete every mini of this puzzle (threads + sheet tabs), asking to confirm (organisers/admins). The puzzle stays a group's meta/capstone/runaround, with its table, if it is one. Alias `!remove_minimeta` until stage 3. |
+| `!make_minimeta` | — | No longer needed: it only replies that `!add_mini` works in any puzzle's channel. |
+
+In a mini's thread, `!answers N` and `!partial` (`!ps`) work as for any puzzle, and `!p name`
+asks "Did you mean a new mini of **Parent**, or a puzzle in **Group**?" with **New mini**,
+**Puzzle in the group** and **Cancel**.
 
 ## Sheets
 
@@ -272,7 +277,7 @@ Run in a puzzle channel — except `!clue`, which also works elsewhere (see its 
 |---|---|
 | `!move_to_top` | Move to the top of the category's unsolved section. |
 | `!move_to_bottom` | Move to the bottom of the unsolved section. |
-| `!move_to_solved` | Move into the solved section (mini-puzzle threads are archived). |
+| `!move_to_solved` | Move into the solved section (a mini's thread is archived). |
 | `!tidy_category` | Re-sort the whole category: general channel (or an unsolved meta target), other non-puzzle channels, unsolved puzzles, divider, then solved puzzles (a solved meta target first). Adds the divider first if a group's or hunt's category is missing one (groups made before 27 Nov 2026 have none). Run in any channel of the category; no-op for split categories. |
 
 ## Archiving
@@ -305,12 +310,12 @@ until it finishes.
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!rebuild` *(slash)* | | — | group or hunt | organisers/admins | Rebuild meta roll-up sheets (targeted in a group, else hunt-wide, where it also rebuilds the table of every puzzle with minis that is not a meta); puzzle names in the tables link to each puzzle's sheet. |
+| `!rebuild` *(slash)* | | — | group or hunt | organisers/admins | Rebuild meta roll-up sheets (targeted in a group, else hunt-wide, where it also rebuilds the table of every puzzle with minis that is not a group's target); puzzle names in the tables link to each puzzle's sheet. |
 | `!rebuild_matching` *(slash)* | `!rebuild_unassigned` | — | hunt channel | organisers/admins | Reconcile the Meta Matching sheet tab. A table renamed by a solver is renamed back. If a table was deleted, it renames the tab `Meta Matching (old)` (or `(old 2)`…), builds a fresh one, carries the Notes across and says so; delete the old tab yourself once checked. Safe to re-run after a failure. `!reconcile apply` does the same. |
-| `!refresh_pins` | | — | Hunt channel | organisers/admins | Re-post every pinned info message in the hunt with the current layout: the hunt channel's, every group chat's, every meta/capstone/runaround's and every puzzle's, solved ones included (not mini-puzzle threads). Runs one channel at a time in the background and posts a summary naming any that couldn't be refreshed. Refused on an archived hunt or while a run is already going. |
+| `!refresh_pins` | | — | Hunt channel | organisers/admins | Re-post every pinned info message in the hunt with the current layout: the hunt channel's, every group chat's, every meta/capstone/runaround's and every puzzle's, solved ones included (not a mini's thread). Runs one channel at a time in the background and posts a summary naming any that couldn't be refreshed. Refused on an archived hunt or while a run is already going. |
 | `!backfill_glyphs` *(slash)* | | — | any hunt channel | organisers/admins | Prefix every target channel with its emoji glyph (🧩 meta, 🧩🧩 metameta, 👑 capstone, 🏃 runaround). Idempotent one-off; newly created or converted targets get their glyph automatically. |
 | `!absorb_category` | | — | a puzzle channel of the category to absorb | organisers/admins | Move every puzzle channel in this hand-made category into the hunt's general layout (auto-overflow), then delete the emptied category. Cleanup for categories split by hand before the overflow engine existed. |
-| `!reconcile` *(slash)* | | `[apply [orphans]]` | hunt channel | organisers/admins | Heal Discord + Sheets to match the DB; `apply` fixes, `apply orphans` deletes orphans (confirms). `apply` also refreshes meta and minimeta roll-ups, the Meta Matching tab (as `!rebuild_matching`) and the "Feeds:" links in puzzle sheet headers — run it once on a hunt started before those links existed. In a files hunt it lists the hunt's Drive folder and Solved subfolder once each and reports `file_create` (a puzzle with no file — `apply` makes one, in Solved if the puzzle is solved, and recreates its minis' tabs in it), `file_move` (file in the wrong folder for its solved state) and `file_rename` (file name ≠ puzzle name), plus missing mini tabs; files in those folders that match no puzzle are listed as **stray files** and never deleted, not even by `apply orphans`. Loose hunt sheets (`!add_sheet` outside a puzzle) are never orphan tabs. |
+| `!reconcile` *(slash)* | | `[apply [orphans]]` | hunt channel | organisers/admins | Heal Discord + Sheets to match the DB; `apply` fixes, `apply orphans` deletes orphans (confirms). `apply` also refreshes meta and puzzle-with-minis roll-ups, the Meta Matching tab (as `!rebuild_matching`) and the "Feeds:" links in puzzle sheet headers — run it once on a hunt started before those links existed. In a files hunt it lists the hunt's Drive folder and Solved subfolder once each and reports `file_create` (a puzzle with no file — `apply` makes one, in Solved if the puzzle is solved, and recreates its minis' tabs in it), `file_move` (file in the wrong folder for its solved state) and `file_rename` (file name ≠ puzzle name), plus missing mini tabs; files in those folders that match no puzzle are listed as **stray files** and never deleted, not even by `apply orphans`. Loose hunt sheets (`!add_sheet` outside a puzzle) are never orphan tabs. |
 | `!media_stats` *(slash)* | | — | hunt channel | organisers/admins | Report images nothing references any more (detached, replaced, or left by a deleted canvas) and the disk they hold. Nothing is deleted. |
 | `!media_sweep` *(slash)* | | — | hunt channel | organisers/admins | Delete those orphaned images and their files (confirms first). Only images older than 24 hours and referenced by nothing are touched. |
 | `!start_reminders` *(slash)* | | — | hunt channel | organisers/admins | Start the periodic reminder/tips loop. |
