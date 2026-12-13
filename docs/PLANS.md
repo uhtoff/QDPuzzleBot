@@ -1324,8 +1324,7 @@ Left for later (deferred minors from the review rounds):
 
 *Stage 2b: checked on test 2026-12-13* (pushed as `315be2f3`, CI passed; `check-2a.sh post` empty
 before and after). Run by the user on the scratch hunt "Stage Two B": checks 1 to 9 pass as
-written. 10: reported as "removed" (to confirm with the user that both replies were as written).
-11: no row on Lone's tab until Lone was made a capstone — a script error, corrected below; the row
+written. 10: passes (user, 2026-12-13: `!make_minimeta` replied as written, `!remove_minimeta` removed the minis). 11: no row on Lone's tab until Lone was made a capstone — a script error, corrected below; the row
 then read "A" (the mini), which is the rule for a target made after the assignment. 12: the mini
 went but its clue's row stayed on Lone's table — a real fault, true before 2b: a delete refreshed
 only the tables the puzzle was tagged onto. Fixed in `bd833623`, not yet on test.
