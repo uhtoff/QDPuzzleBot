@@ -2152,6 +2152,8 @@ class PuzzleService:
         # Captured BEFORE the promote branch tags the puzzle into its own new
         # group, so this is purely the groups hosting it — see
         # _refresh_host_target_glyphs.
+        if getattr(puzzle, "mini_of", None):
+            raise RuntimeError("is_mini")
         host_group_ids = list(getattr(puzzle, "tags", None) or [])
         tag_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
         already_grouped = tag_group is not None
@@ -2388,7 +2390,7 @@ class PuzzleService:
         shows the keep/remove/delete choice, and make_group_target re-runs it
         under the locks. Returns ``(final_type, old_target_puzzle_or_None)``.
         Raises ValueError for an unknown *old_target*, else RuntimeError("<code>"):
-        not_member, already_target, target_elsewhere, is_mini, is_minimeta,
+        not_member, already_target, target_elsewhere, is_mini,
         type_needed, bad_type, target_missing."""
         if old_target not in ("keep", "remove", "delete"):
             raise ValueError(
@@ -2404,8 +2406,6 @@ class PuzzleService:
             raise RuntimeError("target_elsewhere")
         if getattr(puzzle, "mini_of", None):
             raise RuntimeError("is_mini")
-        if getattr(puzzle, "puzzle_type", "") == "Minimeta" or self.get_minis(puzzle.id):
-            raise RuntimeError("is_minimeta")
         # A bare Group needs a target type ("Group" itself is not one); a
         # typed group with no target (a swap that failed half-way) keeps its
         # stored type when none is given. "Group" on a targeted group is
@@ -2457,7 +2457,7 @@ class PuzzleService:
         committed swap; it is reported there, and on a raised
         SheetRefreshError as its ``old_target_deletion``). Raises
         RuntimeError("<code>") before any change: not_member, already_target,
-        target_elsewhere, is_mini, is_minimeta, type_needed, bad_type,
+        target_elsewhere, is_mini, type_needed, bad_type,
         target_missing. After a committed change, raises SheetRefreshError (a
         re-render failed, or any other error from a Sheets or Discord step of
         the demote/promote/attach, e.g. an HttpError or a transport error after
@@ -2470,7 +2470,13 @@ class PuzzleService:
 
         # 2. The groups hosting each puzzle besides this one: their target
         # glyphs (meta vs metameta) may change.
-        host_group_ids = [gid for gid in puzzle.tags if gid != tag_group.id]
+        # A puzzle with minis owns a hidden group: read the minis now, before
+        # the target is set, and keep the hidden group out of the hosts (it has
+        # no Discord object and is about to go).
+        minis = PuzzleJsonDb.get_minis(puzzle.id)
+        hidden = TagGroupJsonDb.get_minimeta_group(puzzle.id) if minis else None
+        host_group_ids = [gid for gid in puzzle.tags
+                          if gid != tag_group.id and (hidden is None or gid != hidden.id)]
         if old is not None:
             host_group_ids += [gid for gid in old.tags
                                if gid != tag_group.id and gid not in host_group_ids]
@@ -2542,12 +2548,19 @@ class PuzzleService:
         summary = ""
         try:
             summary = await self._attach_target(hunt, tag_group, puzzle, final_type,
-                                                re_edge=re_edge, gained_target=old is None)
+                                                re_edge=re_edge, gained_target=old is None,
+                                                minis=minis)
         except SheetRefreshError as exc:
             sheet_error = sheet_error or exc
         except Exception as exc:  # noqa: BLE001 — deferred to step 11
             step_error = step_error or exc
             group_sheet_failed = True
+        if hidden is not None and TagGroupJsonDb.get_minimeta_group(puzzle.id) is None:
+            # The hidden group is gone: drop its tag from the copy in hand, or
+            # the next commit would write a row against a deleted group.
+            puzzle.tag_edges.pop(hidden.id, None)
+            if hidden.id in puzzle.tags:
+                puzzle.tags.remove(hidden.id)
 
         # 7. Glyphs and pins: the new target's own, its and the old target's
         # hosts (the old one's own were refreshed by its demote), and the
@@ -2690,7 +2703,8 @@ class PuzzleService:
                            exc_info=True)
 
     async def _attach_target(self, hunt, tag_group, puzzle, new_type, *,
-                             re_edge: bool = True, gained_target: bool = False) -> str:
+                             re_edge: bool = True, gained_target: bool = False,
+                             minis=None) -> str:
         """Record *puzzle* as the group's target, re-edge the members to the type's
         default edge, then set the default source_mode LAST (its render is the only
         one, so the sheet reflects the final membership). Returns the re-edge summary.
@@ -2704,9 +2718,16 @@ class PuzzleService:
 
         ``gained_target``: the group had no target before (a promote, not a
         swap), so the re-edge also places members that already fed it
-        (bulk_re_edge)."""
+        (bulk_re_edge).
+
+        ``minis``: the puzzle's minis, read by the caller before the target was
+        set. They are tagged into this group, and the hidden group they held
+        is dropped, before the render, so the roll-up lists them."""
         tag_group.target_puzzle_id = puzzle.id
         TagGroupJsonDb.commit(tag_group)
+        if minis:
+            self._rehome_minis(hunt, puzzle, minis)
+            self._drop_empty_minimeta_group(puzzle.id)
         if not re_edge:
             await self.refresh_target(hunt, tag_group)
             return ""

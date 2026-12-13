@@ -174,23 +174,6 @@ class TestRefusals:
         _assert_nothing_changed(svc, r)
 
     @pytest.mark.asyncio
-    async def test_is_minimeta(self):
-        svc = _service()
-        r = await _run(svc, _group(), _new_member(puzzle_type="Minimeta"), _old_target(),
-                       raises=RuntimeError)
-        assert str(r["result"].value) == "is_minimeta"
-        _assert_nothing_changed(svc, r)
-
-    @pytest.mark.asyncio
-    async def test_is_minimeta_by_children(self):
-        # No Minimeta type marker, but it owns minis: still a minimeta.
-        svc = _service()
-        svc.get_minis = MagicMock(return_value=[make_puzzle(id=99)])
-        r = await _run(svc, _group(), _new_member(), _old_target(), raises=RuntimeError)
-        assert str(r["result"].value) == "is_minimeta"
-        _assert_nothing_changed(svc, r)
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("new_type", [None, "Group"])
     async def test_type_needed_on_bare_group(self, new_type):
         svc = _service()
@@ -748,10 +731,13 @@ class TestCheckGroupTarget:
                 mpdb.delete_tag_edge.assert_not_called()
                 mrdb.commit.assert_not_called()
 
-    def test_minimeta_refused_without_writes(self):
+    def test_puzzle_with_minis_is_not_refused(self):
+        # A puzzle with minis (or the legacy Minimeta marker) may become a
+        # group's target; only a mini is refused.
         svc = _service()
-        with pytest.raises(RuntimeError, match="is_minimeta"):
-            self._check(svc, _group(), _new_member(puzzle_type="Minimeta"))
+        (final_type, old), _, _ = self._check(
+            svc, _group(), _new_member(puzzle_type="Minimeta"))
+        assert final_type == "Capstone" and old.id == OLD_ID
 
     def test_other_groups_target_refused(self):
         svc = _service()

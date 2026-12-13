@@ -203,3 +203,117 @@ async def test_a_convert_to_group_that_demotes_the_target_keeps_its_minis():
         _assert_minis_in_one_hidden_group_of(s)
     finally:
         _cleanup(ids, groups)
+
+
+# --- A puzzle with minis is made a visible group's target; its minis follow ----
+
+def _build_unpromoted(ids, groups, *, round_target=None):
+    """Round R (a bare Group, or targeted by *round_target* when given) with
+    Parent (a member, owning a hidden group H with minis M1..M3) and, for the
+    swap case, a round target X. Returns the ids."""
+    r = _exec(
+        "INSERT INTO tag_group (name, hunt_id, target_puzzle_id, type, category_id, status)"
+        " VALUES (%s, %s, %s, %s, %s, 'active')",
+        ("PromoteR", live_hunt_id(), round_target or 0,
+         "Metapuzzle" if round_target else "Group", next(_channels)))
+    groups.append(r)
+    parent = _puzzle("PromoteParent", puzzle_type="Minimeta"); ids.append(parent)
+    _tag(r, parent, "none")
+    hidden = TagGroupJsonDb.create_minimeta_group("PromoteParent", live_hunt_id(), parent)
+    groups.append(hidden.id)
+    _tag(hidden.id, parent, "target")
+    minis = []
+    for n in range(3):
+        m = _puzzle(f"PromoteM{n}", parent=parent); ids.append(m); minis.append(m)
+        _tag(hidden.id, m, SUBPUZZLE_EDGE)
+    return dict(r=r, p=parent, h=hidden.id, minis=minis)
+
+
+async def test_a_puzzle_with_minis_made_a_target_takes_its_minis_into_the_group():
+    ids, groups = [], []
+    try:
+        s = _build_unpromoted(ids, groups)
+        svc = _service()
+        seen = []
+        svc.set_source_mode = AsyncMock(
+            side_effect=lambda *a, **k: seen.append(sorted(_subpuzzles_into(s["r"]))))
+        group = TagGroupJsonDb.get_by_attr(id=s["r"])
+        parent = PuzzleJsonDb.get_by_attr(id=s["p"])
+        await svc.make_group_target(None, make_hunt(id=live_hunt_id()), group, parent,
+                                    new_type="Metapuzzle")
+
+        assert TagGroupJsonDb.get_by_attr(id=s["r"]).target_puzzle_id == s["p"]
+        for m in s["minis"]:
+            assert _tag_rows(m) == [(s["r"], SUBPUZZLE_EDGE)]
+            assert PuzzleJsonDb.get_by_attr(id=m).mini_of == s["p"]
+        assert _hidden_groups_of(s["p"]) == []
+        assert not _rows("SELECT id FROM tag_group WHERE id = %s", (s["h"],))
+        # The roll-up was rendered once, after the minis were already in R.
+        assert seen == [sorted(s["minis"])]
+        assert (s["r"], "target") in _tag_rows(s["p"])
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_a_swap_to_a_puzzle_with_minis_moves_both_sets_of_minis():
+    ids, groups = [], []
+    try:
+        # R already targeted by X, which has two minis of its own in R.
+        x = _puzzle("PromoteX", puzzle_type="Minimeta"); ids.append(x)
+        s = _build_unpromoted(ids, groups, round_target=x)
+        _tag(s["r"], x, "target")
+        xminis = []
+        for n in range(2):
+            m = _puzzle(f"PromoteXM{n}", parent=x); ids.append(m); xminis.append(m)
+            _tag(s["r"], m, SUBPUZZLE_EDGE)
+        svc = _service()
+        group = TagGroupJsonDb.get_by_attr(id=s["r"])
+        parent = PuzzleJsonDb.get_by_attr(id=s["p"])
+        await svc.make_group_target(None, make_hunt(id=live_hunt_id()), group, parent,
+                                    old_target="keep")
+
+        assert TagGroupJsonDb.get_by_attr(id=s["r"]).target_puzzle_id == s["p"]
+        assert sorted(_subpuzzles_into(s["r"])) == sorted(s["minis"])
+        # X is kept: its minis left R for a hidden group of X's.
+        hx = _hidden_groups_of(x)
+        assert len(hx) == 1
+        assert sorted(_subpuzzles_into(hx[0])) == sorted(xminis)
+        assert _hidden_groups_of(s["p"]) == []
+        assert [c.id for c in PuzzleJsonDb.get_minis(x)] == xminis
+        assert [c.id for c in PuzzleJsonDb.get_minis(s["p"])] == s["minis"]
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_converting_a_mini_is_refused_before_any_write():
+    import pytest
+    ids, groups = [], []
+    try:
+        s = _build_unpromoted(ids, groups)
+        mini = PuzzleJsonDb.get_by_attr(id=s["minis"][0])
+        groups_before = _rows("SELECT id FROM tag_group WHERE hunt_id = %s", (live_hunt_id(),))
+        with pytest.raises(RuntimeError, match="is_mini"):
+            await _service().convert_to_type(None, make_hunt(id=live_hunt_id()), mini,
+                                             "Metapuzzle")
+        assert _rows("SELECT id FROM tag_group WHERE hunt_id = %s", (live_hunt_id(),)) \
+            == groups_before
+        assert _tag_rows(s["minis"][0]) == [(s["h"], SUBPUZZLE_EDGE)]
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_making_a_mini_a_group_target_is_still_refused():
+    import pytest
+    ids, groups = [], []
+    try:
+        s = _build_unpromoted(ids, groups)
+        mini = s["minis"][0]
+        _tag(s["r"], mini, "feeds")
+        group = TagGroupJsonDb.get_by_attr(id=s["r"])
+        with pytest.raises(RuntimeError, match="is_mini"):
+            await _service().make_group_target(
+                None, make_hunt(id=live_hunt_id()), group,
+                PuzzleJsonDb.get_by_attr(id=mini), new_type="Metapuzzle")
+        assert TagGroupJsonDb.get_by_attr(id=s["r"]).target_puzzle_id in (0, None)
+    finally:
+        _cleanup(ids, groups)

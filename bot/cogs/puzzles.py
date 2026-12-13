@@ -3343,7 +3343,6 @@ class Puzzles(commands.Cog):
             "target_elsewhere": ("This puzzle is already another group's target, and a puzzle "
                                  "can only be the target of one group."),
             "is_mini": "This puzzle is part of a minimeta, so it can't be a group's target.",
-            "is_minimeta": "This puzzle is a minimeta, so it can't be a group's target.",
             "type_needed": (f"{group} has no target yet, so say which type: `meta`, "
                             "`capstone` or `runaround`."),
             "bad_type": "That isn't a target type — use `meta`, `capstone` or `runaround`.",

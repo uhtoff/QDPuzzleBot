@@ -362,7 +362,6 @@ async def test_make_target_cmd_cancel_does_nothing(choice):
     ("not_member", ":x: This puzzle isn't tagged to Bog."),
     ("target_elsewhere", ":x: This puzzle is already another group's target"),
     ("is_mini", ":x: This puzzle is part of a minimeta"),
-    ("is_minimeta", ":x: This puzzle is a minimeta"),
     ("type_needed", ":x: Bog has no target yet"),
     ("bad_type", ":x: That isn't a target type"),
     ("target_missing", ":x: Bog's current target can't be found"),
@@ -669,7 +668,6 @@ async def test_make_target_cmd_delete_outcome_rides_on_sheet_refresh_error():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("code, expected", [
-    ("is_minimeta", ":x: This puzzle is a minimeta, so it can't be a group's target."),
     ("is_mini", ":x: This puzzle is part of a minimeta"),
     ("target_elsewhere", ":x: This puzzle is already another group's target"),
 ])

@@ -329,10 +329,9 @@ const PuzzleCard = memo(function PuzzleCard({
                   </Menu.Item>
                 </>
               )}
-              {!puzzle.is_minimeta && (
-                <>
+              <>
                   <Menu.Divider />
-                  {!puzzle.is_meta && !puzzle.solved && (
+                  {!puzzle.is_minimeta && !puzzle.is_meta && !puzzle.solved && (
                     <Menu.Item
                       color="grape"
                       onClick={() => {
@@ -392,8 +391,7 @@ const PuzzleCard = memo(function PuzzleCard({
                   >
                     Convert to runaround
                   </Menu.Item>
-                </>
-              )}
+              </>
               {isOrganiser && !puzzle.is_meta && (
                 <>
                   <Menu.Divider />
