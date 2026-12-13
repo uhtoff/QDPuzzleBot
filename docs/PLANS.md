@@ -1443,11 +1443,15 @@ ordinary puzzles.
 
     State now: Parent holds its tag onto G2 from check 8 and no `informs` tag; the clue is
     stored, with Mini Two as its source and no target.
-14. **`!sync` leaves minis alone.** In Lone's channel (the target of G2), type `!sync`. The
-    reply is "Synced N puzzle(s) to <group>" with no "skipped" ending: minis are threads, which
-    `!sync` does not see. Afterwards
-    `SELECT tag_group_id, edge_type FROM tags WHERE puzzle_id = <Mini Two id>` still shows only
-    its `subpuzzle` row.
+14. **`!sync` leaves minis alone.** *As first written this check could not be run (found on
+    test 2026-12-13): `!sync` works on a group that owns its category, and G2 was made by
+    converting Parent in place, so it owns Parent's channel, not a category. In Lone's channel
+    `!sync` replies "Could not find the group for this category.", which is right.* To run it,
+    use a group made with its own category (one created as a round), whose channel list holds a
+    puzzle with minis: `!sync` in that group's main channel replies "Synced N puzzle(s) to
+    <group>" with no "skipped" ending, because minis are threads, which `!sync` does not see.
+    Afterwards a mini's tags (`check-2a.sh state <database> <mini id>`) still show only its
+    `subpuzzle` row. The automated tests cover the skip itself.
 15. **The last mini goes: the table goes, and nothing is left behind.** Use Plain (one mini, now solved).
     First note Plain's hidden group id (`SELECT id FROM tag_group WHERE type = 'Minimeta' AND target_puzzle_id = <Plain id>`,
     one row) and `SELECT COUNT(*) FROM rollups WHERE tag_group_id = <that id>` (1 if its table
