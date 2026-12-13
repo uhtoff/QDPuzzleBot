@@ -1485,7 +1485,10 @@ Built on branch `subpuzzle-stage-3`, not pushed:
   Not covered: a group delete or a convert that deletes or re-homes minis still holds the
   group's members' locks only (`convert_lock_ids` does not list minis). A mini made between
   the read of the list and the lock is deleted without its own lock.
-Not hand-tested: each fix is a failure path (a failed database write, Sheets call or thread
+On test 2026-12-13 (pushed as staging `0495c3d1`, CI passed). The delete paths the lock rule
+touches were run by the user and all complete as before: one mini (dashboard and
+`!delete_mini`), all minis (dashboard and `!delete_minis`), a puzzle with minis. Not on live.
+Otherwise not hand-tested: each of the other fixes is a failure path (a failed database write, Sheets call or thread
 create) that cannot be produced on the test site by hand. Covered by tests that fail with
 the fix removed; the tag move is tested against the real database.
 
