@@ -253,7 +253,7 @@ def test_tabs_create_makes_exactly_todays_calls(hunt):
 def test_files_mini_tab_goes_into_the_parents_file_with_no_drive_call():
     cog = _cog()
     rec = Recorder(sheets_by_id={"PARENTFILE": [_sheet(10, "Mini Meta", 0)]})
-    mini = make_puzzle(name="Mini 1", parent_puzzle_id=3, puzzle_type="Mini")
+    mini = make_puzzle(name="Mini 1", mini_of=3, puzzle_type="Mini")
     mini.google_sheet_id = "PARENTFILE"
     rec.run(cog.create_puzzle_spreadsheet(mini, index=1, hunt=_files_hunt()))
 
@@ -266,7 +266,7 @@ def test_files_mini_tab_goes_into_the_parents_file_with_no_drive_call():
 def test_files_mini_without_a_parent_file_is_refused_before_any_call():
     cog = _cog()
     rec = Recorder()
-    mini = make_puzzle(name="Mini 1", parent_puzzle_id=3, puzzle_type="Mini")
+    mini = make_puzzle(name="Mini 1", mini_of=3, puzzle_type="Mini")
     with pytest.raises(RuntimeError, match="parent_sheet_missing"):
         rec.run(cog.create_puzzle_spreadsheet(mini, index=1, hunt=_files_hunt()))
     assert rec.calls == []
@@ -274,7 +274,7 @@ def test_files_mini_without_a_parent_file_is_refused_before_any_call():
 
 
 def _mini(id, page, solved=False):
-    m = make_puzzle(id=id, name=f"m{id}", parent_puzzle_id=3, solved=solved,
+    m = make_puzzle(id=id, name=f"m{id}", mini_of=3, solved=solved,
                     puzzle_type="Mini")
     m.google_page_id = page
     m.google_sheet_id = "PARENTFILE"

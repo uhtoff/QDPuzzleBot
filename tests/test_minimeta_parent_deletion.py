@@ -1,9 +1,10 @@
 """Deleting a minimeta parent must take its minis with it (M1).
 
-Minis are children keyed by parent_puzzle_id, and the FK is ON DELETE SET NULL,
-so deleting the parent left the mini ROWS behind with parent_puzzle_id NULL.
-The unassigned rule (placements.is_unassigned_puzzle) excludes a mini only by
-its parent_puzzle_id, so the orphans then surfaced as unassigned feeders on the
+A mini is found by its subpuzzle tag (mini_of); the column parent_puzzle_id is
+still written and kept until stage 3, and its FK is ON DELETE SET NULL, so
+deleting the parent left the mini ROWS behind with no parent. The unassigned
+rule (placements.is_unassigned_puzzle) excludes a mini only by its parent
+(mini_of), so the orphans then surfaced as unassigned feeders on the
 sheet and on the dashboard board -- each carrying a thread channel_id whose
 parent channel had just been deleted.
 
@@ -45,15 +46,15 @@ async def test_deleting_a_minimeta_parent_deletes_its_minis():
     parent = make_puzzle(id=1, tags=[], channel_id=None)
     mini_a = make_puzzle(id=2, tags=[], channel_id=None)
     mini_b = make_puzzle(id=3, tags=[], channel_id=None)
-    mini_a.parent_puzzle_id = 1
-    mini_b.parent_puzzle_id = 1
+    mini_a.mini_of = 1
+    mini_b.mini_of = 1
 
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb"), \
          patch.object(svc, "_gsheet_cog", return_value=None), \
          patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
          patch.object(svc, "_safe_delete_channel", new=AsyncMock(return_value=True)):
-        pdb.get_children.side_effect = lambda pid: [mini_a, mini_b] if pid == 1 else []
+        pdb.get_minis.side_effect = lambda pid: [mini_a, mini_b] if pid == 1 else []
         await svc.delete_puzzle(None, hunt, parent)
 
     deleted = [c.args[0] for c in pdb.delete.call_args_list]
@@ -72,7 +73,7 @@ async def test_deleting_an_ordinary_puzzle_deletes_only_itself():
          patch.object(svc, "_gsheet_cog", return_value=None), \
          patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
          patch.object(svc, "_safe_delete_channel", new=AsyncMock(return_value=True)):
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         await svc.delete_puzzle(None, hunt, puzzle)
 
     assert [c.args[0] for c in pdb.delete.call_args_list] == [1]
@@ -109,7 +110,7 @@ async def test_a_full_round_delete_sweeps_the_minis_of_deleted_members():
     target = make_puzzle(id=1, is_target=True, channel_id=None, tags=[5])
     member = make_puzzle(id=2, channel_id=None, tags=[5])
     mini = make_puzzle(id=3, channel_id=None, tags=[])
-    mini.parent_puzzle_id = 2
+    mini.mini_of = 2
 
     gsheet = MagicMock(); gsheet.delete_puzzle_spreadsheet = AsyncMock()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
@@ -121,7 +122,7 @@ async def test_a_full_round_delete_sweeps_the_minis_of_deleted_members():
                AsyncMock(return_value=False)):
         pdb.get_all_from_tag_group.return_value = [target, member]
         pdb.get_by_attr.return_value = None
-        pdb.get_children.side_effect = lambda pid: [mini] if pid == 2 else []
+        pdb.get_minis.side_effect = lambda pid: [mini] if pid == 2 else []
         tgcdb.get_for_group.return_value = []
         hcdb.get_for_group.return_value = []
         await svc.delete_round(_round_guild(), hunt, tag_group, keep_puzzles=False)
@@ -146,7 +147,7 @@ async def test_a_narrow_round_delete_leaves_a_relocated_members_minis_alone():
     target = make_puzzle(id=1, is_target=True, channel_id=None, tags=[5])
     member = make_puzzle(id=2, channel_id=None, tags=[5])
     mini = make_puzzle(id=3, channel_id=None, tags=[])
-    mini.parent_puzzle_id = 2
+    mini.mini_of = 2
 
     gsheet = MagicMock(); gsheet.delete_puzzle_spreadsheet = AsyncMock()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
@@ -158,7 +159,7 @@ async def test_a_narrow_round_delete_leaves_a_relocated_members_minis_alone():
                AsyncMock(return_value=False)):
         pdb.get_all_from_tag_group.return_value = [target, member]
         pdb.get_by_attr.return_value = None
-        pdb.get_children.side_effect = lambda pid: [mini] if pid == 2 else []
+        pdb.get_minis.side_effect = lambda pid: [mini] if pid == 2 else []
         tgcdb.get_for_group.return_value = []
         hcdb.get_for_group.return_value = []
         await svc.delete_round(_round_guild(), hunt, tag_group)

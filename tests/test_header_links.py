@@ -44,7 +44,7 @@ def _wire(mpdb, mtdb, puzzles_by_id, groups_by_id, members_by_group=None):
 
     mpdb.get_by_attr.side_effect = p_get
     mpdb.get_all_from_tag_group.side_effect = lambda gid: list(members_by_group.get(gid, []))
-    mpdb.get_children.side_effect = lambda pid: []
+    mpdb.get_minis.side_effect = lambda pid: []
     mpdb.commit.side_effect = lambda p: None
     mtdb.get_by_attr.side_effect = g_get
 
@@ -81,7 +81,7 @@ def test_feeds_targets_follows_feeds_only_sorted_by_name_skipping_self_and_untar
 def test_feeds_targets_mini_links_to_its_parent():
     from bot.core.puzzle_service import feeds_targets
     parent = make_puzzle(id=40, name="Mini Meta")
-    mini = make_puzzle(id=41, name="Mini 1", parent_puzzle_id=40)
+    mini = make_puzzle(id=41, name="Mini 1", mini_of=40)
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
         _wire(mpdb, mtdb, {40: parent, 41: mini}, {})
@@ -430,7 +430,7 @@ async def test_new_mini_gets_a_link_to_its_parent_at_tab_generation():
     svc, gsheet = _service_with_cog()
     gsheet.create_puzzle_spreadsheet = AsyncMock()
     gsheet.compute_insert_index = AsyncMock(return_value=0)
-    svc.refresh_minimeta = AsyncMock()
+    svc.refresh_parent_rollup = AsyncMock()
     guild = MagicMock()
     channel = MagicMock()
     channel.create_thread = AsyncMock(return_value=MagicMock(id=333, name="m"))
@@ -438,7 +438,7 @@ async def test_new_mini_gets_a_link_to_its_parent_at_tab_generation():
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
         _wire(mpdb, mtdb, {40: parent}, {})
-        mpdb.get_children.side_effect = lambda pid: [MagicMock(), MagicMock()]
+        mpdb.get_minis.side_effect = lambda pid: [MagicMock(), MagicMock()]
         await svc.create_mini(guild, hunt, parent, "Mini 1")
     kwargs = gsheet.create_puzzle_spreadsheet.await_args.kwargs
     assert kwargs["header_links"] == [Link("Mini Meta", _url("SHEET1", 400))]
@@ -464,7 +464,7 @@ async def test_first_mini_rewrites_the_minimetas_feeds_line(mini_count, rewritte
     svc, gsheet = _service_with_cog()
     gsheet.create_puzzle_spreadsheet = AsyncMock()
     gsheet.compute_insert_index = AsyncMock(return_value=0)
-    svc.refresh_minimeta = AsyncMock()
+    svc.refresh_parent_rollup = AsyncMock()
     guild = MagicMock()
     channel = MagicMock()
     channel.create_thread = AsyncMock(return_value=MagicMock(id=333, name="m"))
@@ -472,7 +472,7 @@ async def test_first_mini_rewrites_the_minimetas_feeds_line(mini_count, rewritte
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
         _wire(mpdb, mtdb, {21: meta, 40: hydrated}, {1: make_round(id=1, target_puzzle_id=21)})
-        mpdb.get_children.side_effect = lambda pid: [MagicMock()] * mini_count
+        mpdb.get_minis.side_effect = lambda pid: [MagicMock()] * mini_count
         await svc.create_mini(guild, hunt, parent, "Mini 1")
     expected = {400: [Link("Round Meta", _url("SHEET1", 501))]} if rewritten else {}
     assert _written(gsheet) == expected
@@ -606,7 +606,7 @@ async def test_a_minimetas_move_rewrites_its_minis_links_to_the_new_tab(action):
                            solved=(action == "unsolve"), solution="X")
     minimeta.google_page_id = 400
     minimeta.on_solved_sheet = action == "unsolve"
-    mini = make_puzzle(id=41, name="Mini 1", parent_puzzle_id=40)
+    mini = make_puzzle(id=41, name="Mini 1", mini_of=40)
     mini.google_page_id = 410
     svc, gsheet = _service_with_cog()
     svc.notifier = MagicMock()
@@ -623,7 +623,7 @@ async def test_a_minimetas_move_rewrites_its_minis_links_to_the_new_tab(action):
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
         _wire(mpdb, mtdb, {40: minimeta, 41: mini}, {})
-        mpdb.get_children.side_effect = lambda pid: [mini] if pid == 40 else []
+        mpdb.get_minis.side_effect = lambda pid: [mini] if pid == 40 else []
         mpdb.get_all_from_hunt.return_value = [minimeta, mini]
         if action == "solve":
             await svc.solve(None, hunt, minimeta, "ANSWER")

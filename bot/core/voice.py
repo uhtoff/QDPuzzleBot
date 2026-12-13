@@ -123,7 +123,7 @@ async def create_puzzle_voice(guild, hunt, puzzle) -> tuple[discord.VoiceChannel
         raise VoiceError("archived")
     if puzzle.solved:
         raise VoiceError("solved")
-    if getattr(puzzle, "parent_puzzle_id", None):
+    if getattr(puzzle, "mini_of", None):
         # Minis share their minimeta's voice channel (user, 2026-11-08).
         raise VoiceError("mini")
     async with _hunt_lock(hunt):

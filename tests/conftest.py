@@ -132,8 +132,9 @@ def make_puzzle(
     tags=None,
     status="",
     channel_id=111,
-    parent_puzzle_id=None,
     puzzle_type="",
+    mini_of=None,
+    mini_group_id=None,
 ):
     p = PuzzleData()
     p.id = id
@@ -145,7 +146,8 @@ def make_puzzle(
     p.is_target = is_target
     p.tags = tags if tags is not None else []
     p.status = status
-    p.parent_puzzle_id = parent_puzzle_id
+    p.mini_of = mini_of
+    p.mini_group_id = mini_group_id
     p.puzzle_type = puzzle_type
     return p
 

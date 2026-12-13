@@ -64,6 +64,15 @@ def _stable(payload):
     ]
 
 
+def _clear_column(s):
+    """Tag only, as stage 3 will leave it: the minis' parent_puzzle_id column goes NULL."""
+    cur = mydb.cursor()
+    cur.execute("UPDATE puzzles SET parent_puzzle_id = NULL WHERE id IN (%s, %s, %s)",
+                (s["c1"], s["c2"], s["m"]))
+    cur.close()
+    mydb.commit()
+
+
 def _convert(s):
     _run_migration(s["p"], s["c1"], s["c2"], s["x"], s["m"], s["y"])
 
@@ -73,16 +82,23 @@ def test_board_payload_is_unchanged_by_conversion():
     try:
         s = _build(ids)
         hunt = _hunt()
+        # The web reads a mini from its tag, so an unconverted hunt (column only) shows its
+        # minis at top level. The payload must be the same on a hunt that has the column AND
+        # the tags (the "before": migration applied, column still set) as after the column
+        # is cleared (tag only); and it must have the literal shape below.
+        _convert(s)
         before = asyncio.run(data.get_hunt_puzzles(hunt, None))
         by_id = {p["id"]: p for p in before}
-        # Non-trivial: the parent, its minis are not top-level; the targets/feeders are.
         assert s["p"] in by_id and s["c1"] not in by_id and s["m"] not in by_id
         assert by_id[s["p"]]["rounds"] == [] and by_id[s["p"]]["is_meta"] is False
         assert by_id[s["x"]]["is_meta"] is True and by_id[s["y"]]["is_meta"] is True
         assert [r["id"] for r in by_id[s["f"]]["rounds"]] == [s["g"]]
         assert [r["id"] for r in by_id[s["z"]]["rounds"]] == [s["ug"]]
+        assert [m["id"] for m in by_id[s["p"]]["mini_puzzles"]] == [s["c1"], s["c2"]]
+        assert [m["id"] for m in by_id[s["x"]]["mini_puzzles"]] == [s["m"]]
+        assert [m["parent_puzzle_id"] for m in by_id[s["p"]]["mini_puzzles"]] == [s["p"], s["p"]]
 
-        _convert(s)
+        _clear_column(s)
         after = asyncio.run(data.get_hunt_puzzles(hunt, None))
         assert _stable(after) == _stable(before)
     finally:
@@ -111,13 +127,16 @@ def test_page_key_rows_are_unchanged_by_conversion():
     try:
         s = _build(ids)
         hunt = _hunt()
+        _convert(s)
         before = asyncio.run(data.get_page_key_rows([hunt]))
         puzzles, tags = before
-        assert {s["p"], s["x"], s["f"]} <= {p["id"] for p in puzzles}
+        listed = {p["id"] for p in puzzles}
+        assert {s["p"], s["x"], s["f"]} <= listed
+        assert not {s["c1"], s["c2"], s["m"]} & listed
         assert {(t["puzzle_id"], t["group_id"]) for t in _mine(tags, ids, "puzzle_id")} == {
             (s["x"], s["g"]), (s["f"], s["g"]), (s["y"], s["ug"]), (s["z"], s["ug"])}
 
-        _convert(s)
+        _clear_column(s)
         assert asyncio.run(data.get_page_key_rows([hunt])) == before
     finally:
         _cleanup(ids)

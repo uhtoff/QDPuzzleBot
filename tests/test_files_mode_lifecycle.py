@@ -44,7 +44,7 @@ def _extra(id, page, file_id):
 
 
 def _mini(id=41, page=410, parent=40, file_id="MMFILE", solved=False, solution="X"):
-    m = make_puzzle(id=id, name=f"Mini {id}", parent_puzzle_id=parent,
+    m = make_puzzle(id=id, name=f"Mini {id}", mini_of=parent,
                     puzzle_type="Mini", solved=solved, solution=solution)
     m.google_sheet_id = file_id
     m.google_page_id = page
@@ -301,7 +301,7 @@ def _svc_with(cog):
     svc = PuzzleService(bot)
     svc.notifier = MagicMock(board_changed=AsyncMock())
     svc.refresh_target = AsyncMock()
-    svc.refresh_minimeta = AsyncMock()
+    svc.refresh_parent_rollup = AsyncMock()
     svc.refresh_header_links = AsyncMock()
     # The Meta Matching tab lives in the hunt's own sheet, not the puzzle's
     # file; these tests pin per-file writes (covered in its own test files).
@@ -327,7 +327,7 @@ def test_target_solve_through_the_service_moves_its_file_and_feeders_links_hold(
         f.tag_edges = {5: {"feeds"}}
     group = SimpleNamespace(id=5, target_puzzle_id=2, solve_time=None, status="")
     TagGroupDb.get_by_attr.side_effect = lambda **kw: group
-    PuzzleDb.get_children.return_value = []
+    PuzzleDb.get_minis.return_value = []
     svc = _svc_with(cog)
     from bot.core.puzzle_service import feeds_targets
     # Each feeder's own Feeds-line links, computed from that feeder.
@@ -357,7 +357,7 @@ def test_service_solve_with_a_failed_folder_move_is_not_a_sheet_failure(
     rec = Recorder()
     cog = _logged_cog(rec)
     cog.move_file = AsyncMock(side_effect=RuntimeError("Drive 500"))
-    PuzzleDb.get_children.return_value = []
+    PuzzleDb.get_minis.return_value = []
     puzzle = _own()
     svc = _svc_with(cog)
     assert rec.run(svc.solve(None, _files_hunt(), puzzle, "ANSWER")) is True  # no raise
@@ -382,7 +382,7 @@ def test_service_unsolve_of_a_mini_restores_before_the_first_solved_mini(
     mini = _mini(id=41, page=410, solved=True, solution="X")
     others = [_mini(id=42, page=420), _mini(id=43, page=430, solved=True)]
     PuzzleDb.get_by_attr.side_effect = lambda id: minimeta if id == 40 else None
-    PuzzleDb.get_children.side_effect = lambda pid: [mini, *others] if pid == 40 else []
+    PuzzleDb.get_minis.side_effect = lambda pid: [mini, *others] if pid == 40 else []
     svc = _svc_with(cog)
 
     rec.run(svc.unsolve(None, _files_hunt(), mini))
@@ -400,7 +400,7 @@ def test_service_unsolve_of_an_own_file_reads_no_spreadsheet_and_moves_it_back(
         PuzzleDb, TagGroupDb, SheetsDb):
     rec = Recorder()
     cog = _logged_cog(rec)
-    PuzzleDb.get_children.return_value = []
+    PuzzleDb.get_minis.return_value = []
     puzzle = _own(solved=True)
     rec.run(_svc_with(cog).unsolve(None, _files_hunt(), puzzle))
     assert rec.gets == []
@@ -419,7 +419,7 @@ def test_service_unsolve_of_a_puzzle_with_no_file_completes_and_badges_it(
     from bot.core.errors import SheetRefreshError
     rec = Recorder()
     cog = _logged_cog(rec)
-    PuzzleDb.get_children.return_value = []
+    PuzzleDb.get_minis.return_value = []
     puzzle = _own(solved=True)
     puzzle.google_sheet_id = ""
     svc = _svc_with(cog)
@@ -440,7 +440,7 @@ def test_rename_own_file_renames_the_file_and_its_tab(PuzzleDb, TagGroupDb):
     cog = _logged_cog(rec)
     puzzle = _own()
     TagGroupDb.get_by_attr.return_value = None
-    PuzzleDb.get_children.return_value = []
+    PuzzleDb.get_minis.return_value = []
     rec.run(_svc_with(cog).rename_puzzle(None, _files_hunt(), puzzle, "Clueful"))
 
     assert [c for c in rec.calls if c[0] == "rename_file"] == [
@@ -457,7 +457,7 @@ def test_rename_mini_renames_its_tab_only(PuzzleDb, TagGroupDb):
     cog = _logged_cog(rec)
     mini = _mini()
     TagGroupDb.get_by_attr.return_value = None
-    PuzzleDb.get_children.return_value = []
+    PuzzleDb.get_minis.return_value = []
     rec.run(_svc_with(cog).rename_puzzle(None, _files_hunt(), mini, "Tiny"))
 
     cog.rename_file.assert_not_awaited()
@@ -473,7 +473,7 @@ def test_rename_file_failure_is_logged_and_the_rename_still_completes(
     cog = _logged_cog(rec)
     cog.rename_file = AsyncMock(side_effect=RuntimeError("Drive 500"))
     TagGroupDb.get_by_attr.return_value = None
-    PuzzleDb.get_children.return_value = []
+    PuzzleDb.get_minis.return_value = []
     puzzle = _own()
     svc = _svc_with(cog)
     with caplog.at_level(logging.ERROR):
@@ -491,7 +491,7 @@ def test_rename_in_a_tabs_hunt_never_touches_drive(PuzzleDb, TagGroupDb):
     puzzle = make_puzzle(name="Clueless")
     puzzle.google_page_id = 11
     TagGroupDb.get_by_attr.return_value = None
-    PuzzleDb.get_children.return_value = []
+    PuzzleDb.get_minis.return_value = []
     rec.run(_svc_with(cog).rename_puzzle(None, make_hunt(google_sheet_id="LIVE"),
                                          puzzle, "Clueful"))
     cog.rename_file.assert_not_awaited()
@@ -511,7 +511,7 @@ def _delete_cog():
 @patch("bot.core.puzzle_service.PuzzleJsonDb")
 def test_delete_puzzle_deletes_its_file_and_never_a_tab(PuzzleDb, TagGroupDb):
     cog = _delete_cog()
-    PuzzleDb.get_children.return_value = []
+    PuzzleDb.get_minis.return_value = []
     svc = _svc_with(cog)
     svc.refresh_targets = AsyncMock(return_value=[])
     asyncio.run(svc.delete_puzzle(None, _files_hunt(), _own()))
@@ -525,7 +525,7 @@ def test_delete_mini_deletes_its_tab_in_the_parents_file(PuzzleDb, TagGroupDb):
     cog = _delete_cog()
     minimeta = _own(id=40, page=400)
     minimeta.google_sheet_id = "MMFILE"
-    PuzzleDb.get_children.return_value = []
+    PuzzleDb.get_minis.return_value = []
     PuzzleDb.get_by_attr.return_value = minimeta
     svc = _svc_with(cog)
     svc.refresh_targets = AsyncMock(return_value=[])

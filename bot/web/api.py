@@ -721,7 +721,7 @@ async def _post_target(hunt, media_id, form):
         return puzzle if puzzle is not None and puzzle.hunt_id == hunt["id"] else None
 
     def _found(puzzle):
-        link_id = None if puzzle.parent_puzzle_id is not None else puzzle.id
+        link_id = None if puzzle.mini_of is not None else puzzle.id
         return (puzzle.channel_id, puzzle.id, puzzle.name, link_id), None
 
     if raw_p is not None:
@@ -1187,6 +1187,7 @@ async def rollup_answers(tag_group_id):
     if cog is None:
         return jsonify({"error": "bot_unavailable"}), 503
 
+    # The roll-up's membership, minis first: the same puzzles as the sheet table.
     members = await cog.service.select_rollup_members(target_group, rollup)
     return jsonify({
         "mode": rollup.source_mode or "round",

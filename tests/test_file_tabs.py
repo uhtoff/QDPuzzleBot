@@ -139,7 +139,7 @@ async def test_a_dropped_minis_extra_refreshes_the_minis_pin():
     owner.is_minimeta = True
     with patch("bot.core.puzzle_service.SheetsJsonDb"), \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
-        pdb.get_children.return_value = [mini]
+        pdb.get_minis.return_value = [mini]
         changed = await svc.sync_file_tabs(None, make_hunt(), owner, FILE,
                                            [("100", "Owner"), ("110", "Mini")])
     assert changed == [mini] and mini.additional_sheets == []
@@ -158,7 +158,7 @@ def _poller_run(owner, tabs, *, hunt_id=10, hidden=()):
     cog = SheetActivity(MagicMock())
     with patch("bot.store.PuzzleJsonDb") as pdb, patch("bot.store.HuntJsonDb"):
         pdb.get_file_owner.return_value = owner
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         asyncio.run(cog.sync_tabs(puzzles, sheets, hunt_id, None, FILE))
     return puzzles.service.sync_file_tabs, sheets.sheet_list
 

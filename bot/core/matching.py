@@ -102,7 +102,7 @@ def group_count(
         # Every puzzle counts, a target puzzle included (an answer is an answer;
         # user, 2026-12-10). A child puzzle is in no group's count until children
         # are tagged onto their parent (docs/PLANS.md, "Puzzle kinds").
-        if p.parent_puzzle_id:
+        if p.mini_of:
             continue
         eligible = _eligible(p, target_of)
         placed_here = sum(
@@ -213,7 +213,7 @@ def _feeders_rows(groups, puzzles, link_for) -> list[list]:
     name_of = {g.id: g.name for g in groups}
     rows = []
     for p in sorted(puzzles, key=lambda p: p.id):
-        if p.parent_puzzle_id:
+        if p.mini_of:
             continue
         link = Link(p.name, link_for(p) if link_for is not None else None)
         answers = sorted(p.answers or [], key=lambda a: a.position)

@@ -460,7 +460,7 @@ async def test_delete_puzzle_reports_whether_its_channel_went(deleted):
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.category_layout.maybe_consolidate_category"), \
          patch.object(svc, "_safe_delete_channel", AsyncMock(return_value=deleted)):
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         assert await svc.delete_puzzle(guild, _svc_hunt(), puzzle) is deleted
         # On a failed parent refresh the answer rides on the raised error.
         svc.refresh_targets = AsyncMock(return_value=[9])
@@ -476,7 +476,7 @@ async def test_delete_puzzle_with_no_channel_counts_as_channel_gone():
     puzzle.tags = []
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.category_layout.maybe_consolidate_category"):
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         assert await svc.delete_puzzle(MagicMock(), _svc_hunt(), puzzle) is True
 
 

@@ -50,7 +50,7 @@ async def test_renaming_a_mini_does_not_refresh_the_matching_tab():
     """Minis are never on the tab, so their rename has nothing to reconcile."""
     svc = _svc()
     hunt = make_hunt()
-    mini = make_puzzle(id=2, name="Old", tags=[], channel_id=None, parent_puzzle_id=1)
+    mini = make_puzzle(id=2, name="Old", tags=[], channel_id=None, mini_of=1)
 
     refresh = await _rename(svc, hunt, mini, "New")
 

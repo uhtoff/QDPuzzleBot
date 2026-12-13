@@ -289,7 +289,7 @@ async def test_tab_hunt_restore_failure_still_commits_and_reports():
 async def test_set_expected_answers_refuses_a_mini():
     gsheet = _gsheet()
     svc = _service(gsheet)
-    p = make_puzzle(solved=False, solution=None, parent_puzzle_id=5)
+    p = make_puzzle(solved=False, solution=None, mini_of=5)
     with _db() as pdb:
         with pytest.raises(ValueError, match="Mini puzzles have one answer"):
             await svc.set_expected_answers(None, make_hunt(), p, 3, confirmed=True)
@@ -317,9 +317,9 @@ async def test_changing_a_solved_minis_answer_refreshes_its_minimetas_rollup(wri
     answer onto the minimeta's own roll-up table (no tag-group refresh reaches it)."""
     gsheet = _gsheet()
     svc = _service(gsheet)
-    svc.refresh_minimeta = AsyncMock()
+    svc.refresh_parent_rollup = AsyncMock()
     minimeta = make_puzzle(id=50, name="The Minimeta")
-    mini = _with_answers(["OLD"], solved=True, expected=1, id=71, parent_puzzle_id=50)
+    mini = _with_answers(["OLD"], solved=True, expected=1, id=71, mini_of=50)
     hunt = make_hunt()
     with _db() as pdb:
         pdb.get_by_attr.side_effect = lambda **kw: minimeta if kw == {"id": 50} else None
@@ -329,16 +329,16 @@ async def test_changing_a_solved_minis_answer_refreshes_its_minimetas_rollup(wri
             await svc.edit_answer(None, hunt, mini, 1, "NEW")
     assert [a.answer for a in mini.answers] == ["NEW"]
     assert mini.solved is True
-    svc.refresh_minimeta.assert_awaited_once_with(hunt, minimeta)
+    svc.refresh_parent_rollup.assert_awaited_once_with(hunt, minimeta)
 
 
 @pytest.mark.asyncio
 async def test_a_failed_minimeta_refresh_does_not_fail_the_answer_change():
     gsheet = _gsheet()
     svc = _service(gsheet)
-    svc.refresh_minimeta = AsyncMock(side_effect=RuntimeError("sheets down"))
+    svc.refresh_parent_rollup = AsyncMock(side_effect=RuntimeError("sheets down"))
     minimeta = make_puzzle(id=50, name="The Minimeta")
-    mini = _with_answers(["OLD"], solved=True, expected=1, id=71, parent_puzzle_id=50)
+    mini = _with_answers(["OLD"], solved=True, expected=1, id=71, mini_of=50)
     with _db() as pdb:
         pdb.get_by_attr.side_effect = lambda **kw: minimeta if kw == {"id": 50} else None
         await svc.change_solution(None, make_hunt(), mini, "NEW")
@@ -350,8 +350,8 @@ async def test_a_failed_minimeta_refresh_does_not_fail_the_answer_change():
 async def test_changing_an_ordinary_puzzles_answer_touches_no_minimeta():
     gsheet = _gsheet()
     svc = _service(gsheet)
-    svc.refresh_minimeta = AsyncMock()
+    svc.refresh_parent_rollup = AsyncMock()
     p = _with_answers(["OLD"], solved=True, expected=1)
     with _db():
         await svc.change_solution(None, make_hunt(), p, "NEW")
-    svc.refresh_minimeta.assert_not_awaited()
+    svc.refresh_parent_rollup.assert_not_awaited()

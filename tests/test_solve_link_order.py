@@ -25,7 +25,7 @@ def _group(id, target_puzzle_id):
 
 
 def _setup(PuzzleDb, TagGroupDb, groups, *, move_error=None, failing_group_ids=()):
-    """Service whose cog move, refresh_target and refresh_minimeta all append to
+    """Service whose cog move, refresh_target and refresh_parent_rollup all append to
     one shared log, so the test can read their relative order. Each refresh entry
     also records how many PuzzleJsonDb.commit calls had happened by then."""
     from bot.core.puzzle_service import PuzzleService
@@ -53,9 +53,9 @@ def _setup(PuzzleDb, TagGroupDb, groups, *, move_error=None, failing_group_ids=(
             raise RuntimeError("Sheets 500")
     svc.refresh_target = AsyncMock(side_effect=refresh_target)
 
-    async def refresh_minimeta(hunt, parent):
+    async def refresh_parent_rollup(hunt, parent):
         log.append(("minimeta", parent.id, PuzzleDb.commit.call_count))
-    svc.refresh_minimeta = AsyncMock(side_effect=refresh_minimeta)
+    svc.refresh_parent_rollup = AsyncMock(side_effect=refresh_parent_rollup)
     return svc, log, gsheet_cog
 
 
@@ -148,7 +148,7 @@ def test_a_metas_group_is_stamped_solved_even_when_its_own_table_fails(PuzzleDb,
 @patch("bot.core.puzzle_service.TagGroupJsonDb")
 @patch("bot.core.puzzle_service.PuzzleJsonDb")
 def test_a_solved_mini_rolls_up_onto_its_minimeta_after_the_move(PuzzleDb, TagGroupDb, SheetsDb):
-    mini = make_puzzle(id=7, tags=[5], parent_puzzle_id=3)
+    mini = make_puzzle(id=7, tags=[5], mini_of=3)
     parent = make_puzzle(id=3)
     svc, log, _ = _setup(PuzzleDb, TagGroupDb, [_group(5, 100)])
     PuzzleDb.get_by_attr.return_value = parent

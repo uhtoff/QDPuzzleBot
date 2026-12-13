@@ -263,7 +263,7 @@ async def test_narrow_delete_round_deletes_kept_chat_not_stale_target_twice():
          patch.object(svc, "_safe_delete_channel", AsyncMock(return_value=True)) as safe_delete:
         pdb.get_all_from_tag_group.return_value = [target]
         pdb.get_by_attr.return_value = None
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         store_pdb.get_by_attr.return_value = None   # the target row is already deleted
         tgcdb.get_for_group.return_value = []
         await svc.delete_round(guild, make_hunt(category_id=500), group, keep_puzzles=True)
@@ -335,7 +335,7 @@ async def test_full_delete_round_deletes_the_group_chat(target_puzzle_id):
          patch.object(svc, "_safe_delete_channel", AsyncMock(return_value=True)) as safe_delete:
         pdb.get_all_from_tag_group.return_value = members
         pdb.get_by_attr.return_value = None
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         store_pdb.get_by_attr.return_value = None
         store_pdb.get_solved_by_channel_ids.return_value = {}   # rows already deleted
         rdb.get_all.return_value = [group]

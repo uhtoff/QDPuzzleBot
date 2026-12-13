@@ -214,6 +214,8 @@ write `!remove_from "Act 2"`. The slash forms take their group and answer fields
 | `!feeds_something` *(slash)* | | `[answer]` | — | Undo `!feeds_nothing`: unassigned again, placing nothing (assign with `!feeds`). |
 | `!sync` | `!sync_meta`, `!sync_feeders` | — | — | Tag every puzzle in this category to the group (organisers/admins; run in the group's main channel). Bang-only, by design. |
 
+A mini can't be tagged into a group: `!feeds`, `!feeds_only`, `!informs`, `!informs_only`, `!groups_with` and `!groups_only_with` refuse it with "A mini can't be tagged into a group." (`!sync` skips minis and says how many; that skip is a guard a mini in a thread never reaches, since `!sync` walks a category's channels and threads are not in that list.)
+
 ## Minimetas
 
 A minimeta is a puzzle holding mini-puzzles, each in its own thread + sheet. Run mini
@@ -223,7 +225,7 @@ commands in the minimeta's channel; numbers come from `!list_minis`.
 |---|---|---|
 | `!make_minimeta` | — | Convert this puzzle into a minimeta cluster. |
 | `!remove_minimeta` | — | Revert a minimeta to an ordinary puzzle, deleting its minis (threads + sheets) and rollup (organisers/admins; asks to confirm). |
-| `!add_mini` | `name` | Add a mini-puzzle. |
+| `!add_mini` | `name` | Add a mini-puzzle. Refused in a mini (a mini can't have minis of its own). |
 | `!list_minis` | — | List minis with numbers and solve state. |
 | `!solve_mini` | `number answer` | Record a mini's answer. |
 | `!unsolve_mini` | `number` | Clear a mini's answer. |
@@ -303,7 +305,7 @@ until it finishes.
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!rebuild` *(slash)* | | — | group or hunt | organisers/admins | Rebuild meta roll-up sheets (targeted in a group, else hunt-wide); puzzle names in the tables link to each puzzle's sheet. |
+| `!rebuild` *(slash)* | | — | group or hunt | organisers/admins | Rebuild meta roll-up sheets (targeted in a group, else hunt-wide, where it also rebuilds the table of every puzzle with minis that is not a meta); puzzle names in the tables link to each puzzle's sheet. |
 | `!rebuild_matching` *(slash)* | `!rebuild_unassigned` | — | hunt channel | organisers/admins | Reconcile the Meta Matching sheet tab. A table renamed by a solver is renamed back. If a table was deleted, it renames the tab `Meta Matching (old)` (or `(old 2)`…), builds a fresh one, carries the Notes across and says so; delete the old tab yourself once checked. Safe to re-run after a failure. `!reconcile apply` does the same. |
 | `!refresh_pins` | | — | Hunt channel | organisers/admins | Re-post every pinned info message in the hunt with the current layout: the hunt channel's, every group chat's, every meta/capstone/runaround's and every puzzle's, solved ones included (not mini-puzzle threads). Runs one channel at a time in the background and posts a summary naming any that couldn't be refreshed. Refused on an archived hunt or while a run is already going. |
 | `!backfill_glyphs` *(slash)* | | — | any hunt channel | organisers/admins | Prefix every target channel with its emoji glyph (🧩 meta, 🧩🧩 metameta, 👑 capstone, 🏃 runaround). Idempotent one-off; newly created or converted targets get their glyph automatically. |

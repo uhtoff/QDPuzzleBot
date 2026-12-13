@@ -33,7 +33,12 @@ class _BatchCursor:
         # (e.g. the tags visibility filter's "SELECT id FROM tag_group ...") has
         # its own FROM later, and must not steal the routing.
         match = re.search(r"FROM (\w+)", sql)
-        rows = self._tables.get(match.group(1)) if match else None
+        key = match.group(1) if match else None
+        # The two `subpuzzle` queries join tags to tag_group, so the FROM table
+        # alone cannot tell them from the tags / is_target queries: route them by name.
+        if "edge_type = 'subpuzzle'" in sql:
+            key = "subpuzzle_parents" if "DISTINCT" in sql else "subpuzzle_tags"
+        rows = self._tables.get(key) if key else None
         if rows is not None:
             self._rows = rows(params) if callable(rows) else rows
             return
@@ -65,16 +70,16 @@ def _batch_row(pid, name="P"):
 def test_t5_query_count_does_not_grow_with_the_batch():
     """The whole point: a fixed query count for 1 puzzle, the same for many.
 
-    5 = tags, additional sheets, is_target, is_minimeta, plus the per-batch answers
-    hydration (puzzle_answers, migration 064)."""
+    6 = tags, additional sheets, is_target, is_minimeta, mini_of, plus the per-batch
+    answers hydration (puzzle_answers, migration 064)."""
     db_one, log_one = _batch_db()
     db_one.construct_puzzles([_batch_row(1)])
 
     db_many, log_many = _batch_db()
     db_many.construct_puzzles([_batch_row(i) for i in range(1, 7)])
 
-    assert len(log_one) == len(log_many) == 5, (
-        f"expected a fixed 5 hydration queries, got {len(log_one)} and {len(log_many)}"
+    assert len(log_one) == len(log_many) == 6, (
+        f"expected a fixed 6 hydration queries, got {len(log_one)} and {len(log_many)}"
     )
 
 
@@ -117,7 +122,7 @@ def test_t5_is_target_is_per_puzzle():
 
 
 def test_t5_is_minimeta_is_per_puzzle():
-    db, _ = _batch_db(puzzles=[{"parent_puzzle_id": 1}])
+    db, _ = _batch_db(subpuzzle_parents=[{"target_puzzle_id": 1}])
     one, two = db.construct_puzzles([_batch_row(1), _batch_row(2)])
 
     assert one.is_minimeta is True
@@ -125,7 +130,7 @@ def test_t5_is_minimeta_is_per_puzzle():
 
 
 def test_t5_row_order_is_preserved():
-    """get_children relies on the SQL's ORDER BY surviving hydration."""
+    """get_minis relies on the SQL's ORDER BY surviving hydration."""
     db, _ = _batch_db()
     rows = [_batch_row(3, "c"), _batch_row(1, "a"), _batch_row(2, "b")]
     assert [p.id for p in db.construct_puzzles(rows)] == [3, 1, 2]

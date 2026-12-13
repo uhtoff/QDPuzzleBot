@@ -69,6 +69,7 @@ class TestWebSolvePuzzleState:
              patch("bot.core.puzzle_service.GuildSettingsDb", mock_gsdb):
             mock_pdb.commit.side_effect = lambda p: commits.append(("puzzle", p.id))
             mock_rdb.get_by_attr.side_effect = fake_round_get
+            mock_rdb.get_minimeta_group.return_value = None   # no hidden group
             mock_rdb.commit.side_effect = lambda r: commits.append(("round", r.id))
             mock_hdb.get_by_attr.return_value = hunt
             mock_gsdb.get.return_value = None

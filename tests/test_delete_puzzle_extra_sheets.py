@@ -32,7 +32,7 @@ async def _delete(puzzle):
          patch.object(svc, "_delete_additional_sheet", new=removed), \
          patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
          patch.object(svc, "_safe_delete_channel", new=AsyncMock(return_value=True)):
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         await svc.delete_puzzle(None, make_hunt(), puzzle)
     return [c.args[2].id for c in removed.await_args_list]
 
@@ -40,7 +40,7 @@ async def _delete(puzzle):
 @pytest.mark.asyncio
 async def test_a_minis_extra_sheets_are_removed_from_its_parents_file():
     mini = make_puzzle(id=2, tags=[], channel_id=None)
-    mini.parent_puzzle_id = 1
+    mini.mini_of = 1
     mini.google_sheet_id = "PARENTFILE"
     mini.additional_sheets = [_extra(10, 111, "PARENTFILE"), _extra(11, 222, "PARENTFILE")]
     assert await _delete(mini) == [10, 11]

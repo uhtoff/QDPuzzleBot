@@ -6,7 +6,7 @@ PuzzleJsonDb mocked: TagGroupJsonDb.get_all yields the hunt's groups (for the
 target->group map); PuzzleJsonDb.get_all_from_tag_group yields each group's members.
 
 Only 'feeds' is followed — 'informs' (capstone evidence), 'none' (pooled grab-bag),
-minimeta sub-answers (parent_puzzle_id children) and the group's own 'target'
+minimeta sub-answers (minis, mini_of set) and the group's own 'target'
 self-edge puzzle never surface. A visited-groups set makes mutual meta-to-meta
 feeding cycle-safe with no depth cap.
 """
@@ -87,13 +87,13 @@ class TestFeedsWalk:
     @pytest.mark.asyncio
     async def test_minimeta_sub_answers_never_surface_even_if_mistagged(self):
         # The minimeta's own answer can feed the runaround, but its sub-answers
-        # (parent_puzzle_id children) are skipped even if mistagged with 'feeds'.
+        # (minis, mini_of set) are skipped even if mistagged with 'feeds'.
         root = make_round(id=1, target_puzzle_id=10)
         target = make_puzzle(id=10, solved=True)
         target.add_edge(1, "target")
         minimeta = make_puzzle(id=100, solved=True, solution="MINI", puzzle_type="Minimeta")
         minimeta.add_edge(1, "feeds")
-        mini = make_puzzle(id=101, solved=True, solution="SUB", parent_puzzle_id=100)
+        mini = make_puzzle(id=101, solved=True, solution="SUB", mini_of=100)
         mini.add_edge(1, "feeds")                         # mistagged — must still be skipped
         puzzles = await _walk(root, [root], {1: [target, minimeta, mini]})
         assert sorted(p.id for p in puzzles) == [100]

@@ -9,6 +9,9 @@ One table per target group. Each row is [key, source_name, type, content]:
   feeds:<pid>:a<aid>     member name   Feeder       that answer's text ("name (k of n)"; one row per answer
                                                     placed on this table; subtree members
                                                     get one per answer, placement-agnostic)
+  subpuzzle:<pid>        mini name     Subpuzzle    as feeds:<pid>, for a mini of this group's
+                                                    target (subpuzzle tag into this group)
+  subpuzzle:<pid>:a<aid> mini name     Subpuzzle    every answer of the mini, placement-agnostic
   none:<pid>             member name   Group        ""
   informs:<pid>          member name   Information  ""   (bare edge, nothing logged)
   informs:<pid>:<eid>    member name   Information  datum content (one per evidence row)
@@ -44,24 +47,26 @@ def _answer_total(puzzle):
     return max(puzzle.expected_answers, found), puzzle.expected_answers > found
 
 
-def _pending_row(puzzle, name):
+def _pending_row(puzzle, name, prefix="feeds", label="Feeder"):
     """The blank row of an unsolved puzzle with no answer here. A multi-answer one is
     named "? of n" (user, 2026-12-09)."""
     total, unsure = _answer_total(puzzle)
     if total >= 2:
         name = _with_suffix(name, f" (? of {total}{'?' if unsure else ''})")
-    return [f"feeds:{puzzle.id}", name, "Feeder", ""]
+    return [f"{prefix}:{puzzle.id}", name, label, ""]
 
 
-def _feeder_rows(puzzle, name, tag_group_id, subtree):
+def _feeder_rows(puzzle, name, tag_group_id, subtree, prefix="feeds", label="Feeder"):
     """Feeder rows for one member: one per answer placed on this table (every answer
-    for a subtree member, which has no edge to this group), else one placeholder."""
+    for a subtree member, which has no edge to this group), else one placeholder.
+    A mini's rows are built the same way, every answer shown, under its own key
+    prefix and Type label."""
     answers = _answers_in_order(puzzle)
     if not answers:
         # No answers at all: the legacy placeholder (solution text or completion mark).
         if not puzzle.solved and not puzzle.solution:   # blank: still to come
-            return [_pending_row(puzzle, name)]
-        return [[f"feeds:{puzzle.id}", name, "Feeder", _feeder_answer(puzzle)]]
+            return [_pending_row(puzzle, name, prefix, label)]
+        return [[f"{prefix}:{puzzle.id}", name, label, _feeder_answer(puzzle)]]
     if subtree:
         shown = answers
     else:
@@ -71,14 +76,14 @@ def _feeder_rows(puzzle, name, tag_group_id, subtree):
             # answers still to come, so it shows a pending (blank) row, as an
             # unsolved feeder does; a solved one has nothing to show (user,
             # 2026-12-06, superseding 2026-11-29's "never a row").
-            return [] if puzzle.solved else [_pending_row(puzzle, name)]
+            return [] if puzzle.solved else [_pending_row(puzzle, name, prefix, label)]
     total, unsure = _answer_total(puzzle)
     rows = []
     for a in shown:
         row_name = name
         if total >= 2:
             row_name = _with_suffix(name, f" ({answers.index(a) + 1} of {total}{'?' if unsure else ''})")
-        rows.append([f"feeds:{puzzle.id}:a{a.id}", row_name, "Feeder", a.answer])
+        rows.append([f"{prefix}:{puzzle.id}:a{a.id}", row_name, label, a.answer])
     return rows
 
 
@@ -86,7 +91,9 @@ def contribution_rows(tag_group_id, members, evidence, link_for=None):
     """Build the desired contribution rows for one target group.
 
     members  : PuzzleData list (everything tagged into tag_group_id), each with
-               .tag_edges[tag_group_id] in {"feeds","informs","none"}. The target's
+               .tag_edges[tag_group_id] in {"feeds","informs","none"}, or a mini
+               whose mini_group_id is tag_group_id (Subpuzzle rows; a mini of
+               any other group yields no row). The target's
                own 'target' self-edge matches no branch below and yields no row (the
                target heads the table, it is not a contribution of itself).
     evidence : list of dicts {"id","source_puzzle_id","content"} routed to this
@@ -113,6 +120,16 @@ def contribution_rows(tag_group_id, members, evidence, link_for=None):
     rows = []
     for p in members:
         name = Link(p.name, link_for(p)) if link_for is not None else p.name
+        if p.mini_group_id is not None and p.mini_group_id == tag_group_id:
+            # A mini of this group's target (its subpuzzle tag points here): every
+            # answer, no placement test, and nothing from the edge branches below.
+            rows.extend(_feeder_rows(p, name, tag_group_id, subtree=True,
+                                     prefix="subpuzzle", label="Subpuzzle"))
+            continue
+        if p.mini_group_id is not None:
+            # A mini of another group's target: its answers go only in its own
+            # target's roll-up (user, 2026-12-12), so no row here at all.
+            continue
         edges = p.edges_for(tag_group_id)
         if not edges:
             # Transitive subtree member (runaround 'subtree' mode): reached via a

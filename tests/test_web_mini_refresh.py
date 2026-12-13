@@ -44,7 +44,7 @@ async def test_refreshes_parent_pin_for_a_mini():
     n.refresh_info = AsyncMock()
     (guild, _), hunt = _guild(), object()
     parent = make_puzzle(id=5, name="Cluster")
-    mini = make_puzzle(id=2, solved=True, solution="A", parent_puzzle_id=5)
+    mini = make_puzzle(id=2, solved=True, solution="A", mini_of=5)
 
     with patch("bot.store.PuzzleJsonDb") as PJ:
         PJ.get_by_attr.return_value = parent
@@ -59,7 +59,7 @@ async def test_noop_for_non_mini():
     n = _notifier()
     n.refresh_info = AsyncMock()
     guild, _ = _guild()
-    puzzle = make_puzzle(id=1, solved=True, solution="A", parent_puzzle_id=None)
+    puzzle = make_puzzle(id=1, solved=True, solution="A", mini_of=None)
 
     with patch("bot.store.PuzzleJsonDb") as PJ:
         await _write(n, guild, object(), puzzle)
@@ -76,7 +76,7 @@ async def test_noop_when_cog_unavailable():
     n = DiscordNotifier(bot)
     n._emoji = lambda guild: ""
     guild, channel = _guild()
-    mini = make_puzzle(id=2, solved=True, solution="A", parent_puzzle_id=5)
+    mini = make_puzzle(id=2, solved=True, solution="A", mini_of=5)
     # Must not raise when the bot cog isn't loaded.
     with patch("bot.store.PuzzleJsonDb") as PJ:
         PJ.get_by_attr.return_value = make_puzzle(id=5)
@@ -89,7 +89,7 @@ async def test_noop_when_parent_missing():
     n = _notifier()
     n.refresh_info = AsyncMock()
     guild, _ = _guild()
-    mini = make_puzzle(id=2, solved=True, solution="A", parent_puzzle_id=5)
+    mini = make_puzzle(id=2, solved=True, solution="A", mini_of=5)
 
     with patch("bot.store.PuzzleJsonDb") as PJ:
         PJ.get_by_attr.return_value = None

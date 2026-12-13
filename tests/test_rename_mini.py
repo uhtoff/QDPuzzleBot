@@ -1,6 +1,7 @@
 """Renaming a mini-puzzle: its Discord thread follows the new name and its
-minimeta's roll-up table is re-rendered (the mini's row lives there, not on any
-tag-group meta, so the ordinary meta refresh never reaches it)."""
+minimeta's roll-up table is re-rendered (the mini's row lives there, on the group
+its hidden subpuzzle tag points into, which the refresh of its visible tags never
+reaches)."""
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -49,7 +50,7 @@ def _svc():
 
 def _mini(**kw):
     mini = make_puzzle(id=71, name="Old Mini", channel_id=222, **kw)
-    mini.parent_puzzle_id = 50
+    mini.mini_of = 50
     mini.tags = []
     mini.channel_name = "old-mini"
     return mini
@@ -60,7 +61,7 @@ async def test_renaming_a_mini_renames_its_thread():
     thread = _FakeThread("old-mini")
     svc = _svc()
     with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
-         patch.object(svc, "refresh_minimeta", new_callable=AsyncMock), \
+         patch.object(svc, "refresh_parent_rollup", new_callable=AsyncMock), \
          patch.object(svc, "safe_rename", new_callable=AsyncMock) as safe_rename:
         await svc.rename_puzzle(_ThreadOnlyGuild(thread), make_hunt(), _mini(), "New Mini")
     safe_rename.assert_awaited_once_with(thread, "new-mini")
@@ -75,7 +76,7 @@ async def test_mini_thread_name_is_not_checked_against_the_categorys_channels():
     mini = _mini()
     svc = _svc()
     with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
-         patch.object(svc, "refresh_minimeta", new_callable=AsyncMock), \
+         patch.object(svc, "refresh_parent_rollup", new_callable=AsyncMock), \
          patch.object(svc, "safe_rename", new_callable=AsyncMock) as safe_rename:
         await svc.rename_puzzle(_ThreadOnlyGuild(thread), make_hunt(), mini, "New Mini",
                                 on_channel_clash="ask")
@@ -88,7 +89,7 @@ async def test_renaming_a_mini_refreshes_its_minimetas_rollup():
     minimeta = make_puzzle(id=50, name="The Minimeta")
     svc = _svc()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
-         patch.object(svc, "refresh_minimeta", new_callable=AsyncMock) as refresh, \
+         patch.object(svc, "refresh_parent_rollup", new_callable=AsyncMock) as refresh, \
          patch.object(svc, "safe_rename", new_callable=AsyncMock):
         pdb.get_by_attr.side_effect = lambda **kw: minimeta if kw == {"id": 50} else None
         hunt = make_hunt()
@@ -102,7 +103,7 @@ async def test_a_failed_minimeta_refresh_does_not_fail_the_rename():
     mini = _mini()
     svc = _svc()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
-         patch.object(svc, "refresh_minimeta", new_callable=AsyncMock,
+         patch.object(svc, "refresh_parent_rollup", new_callable=AsyncMock,
                       side_effect=RuntimeError("sheets down")), \
          patch.object(svc, "safe_rename", new_callable=AsyncMock):
         pdb.get_by_attr.side_effect = lambda **kw: minimeta if kw == {"id": 50} else None
@@ -114,10 +115,10 @@ async def test_a_failed_minimeta_refresh_does_not_fail_the_rename():
 @pytest.mark.asyncio
 async def test_renaming_an_ordinary_puzzle_does_not_touch_any_minimeta():
     puz = make_puzzle(id=70, name="Plain", channel_id=None)
-    puz.parent_puzzle_id = None
+    puz.mini_of = None
     puz.tags = []
     svc = _svc()
     with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
-         patch.object(svc, "refresh_minimeta", new_callable=AsyncMock) as refresh:
+         patch.object(svc, "refresh_parent_rollup", new_callable=AsyncMock) as refresh:
         await svc.rename_puzzle(None, make_hunt(), puz, "Plainer")
     refresh.assert_not_awaited()

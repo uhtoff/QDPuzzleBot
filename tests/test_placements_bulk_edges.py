@@ -44,7 +44,7 @@ def _ans(aid, text, placements=(), feeds_nothing=False):
 
 
 def _member(pid, edge, answers, feeds_nothing=False, parent=None):
-    p = make_puzzle(id=pid, name=f"m{pid}", parent_puzzle_id=parent)
+    p = make_puzzle(id=pid, name=f"m{pid}", mini_of=parent)
     p.add_edge(GID, edge)
     p.answers = answers
     p.feeds_nothing = feeds_nothing
@@ -53,7 +53,7 @@ def _member(pid, edge, answers, feeds_nothing=False, parent=None):
 
 def _reloaded(member, edge="feeds"):
     """What the DB reload hands back after the flip: same data, flipped edge."""
-    p = make_puzzle(id=member.id, name=member.name, parent_puzzle_id=member.parent_puzzle_id)
+    p = make_puzzle(id=member.id, name=member.name, mini_of=member.mini_of)
     p.add_edge(GID, edge)
     p.answers = member.answers
     p.feeds_nothing = member.feeds_nothing

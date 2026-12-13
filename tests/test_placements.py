@@ -160,7 +160,7 @@ def test_is_unassigned_puzzle():
     # A target puzzle is unassigned by the same rule as any puzzle (ruling 1c, 2026-12-11).
     assert pl.is_unassigned_puzzle(pz([ans()], is_target=True), []) is True
     assert pl.is_unassigned_puzzle(pz([ans([1])], edges={1: {"feeds"}}, is_target=True), [1]) is False
-    assert pl.is_unassigned_puzzle(pz([ans()], parent_puzzle_id=5), []) is False
+    assert pl.is_unassigned_puzzle(pz([ans()], mini_of=5), []) is False
 
 
 # --- place_on_join: which answers join a group the puzzle is tagged into ---------

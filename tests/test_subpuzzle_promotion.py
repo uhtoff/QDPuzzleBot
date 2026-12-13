@@ -35,6 +35,21 @@ def _subpuzzle_calls(mock):
     return [c.args for c in mock.call_args_list if c.args[2] == "subpuzzle"]
 
 
+def _children_as_the_store(pdb, minis, linked):
+    """get_minis as the store answers it: parent 3's minis are found while
+    *linked()* (their visible group 5 still exists and targets 3) or once they
+    are tagged `subpuzzle` into hidden group 71 (which targets 3); otherwise
+    not. A mocked get_minis that ignored this hid F1 (minis read after the
+    link was broken)."""
+    def children(pid):
+        if pid != 3:
+            return []
+        rehomed = {c.args[0] for c in pdb.tag_puzzle_with_edge.call_args_list
+                   if c.args[1:] == (71, "subpuzzle")}
+        return [m for m in minis if linked() or m.id in rehomed]
+    pdb.get_minis.side_effect = children
+
+
 async def test_promoting_a_parent_retypes_its_hidden_group():
     svc = _service()
     parent = make_puzzle(id=3, name="Parent", channel_id=555)
@@ -87,7 +102,7 @@ def _convert_back_mocks(pdb, gdb, children):
         visible if kw == {"target_puzzle_id": 3} and not deleted else None)
     gdb.get_minimeta_group.return_value = None
     gdb.create_minimeta_group.return_value = _hidden_group(71)
-    pdb.get_children.return_value = children
+    _children_as_the_store(pdb, children, lambda: not deleted)
     pdb.get_subpuzzle_group_id.return_value = None
     pdb.get_all_from_tag_group.return_value = []
 
@@ -96,7 +111,7 @@ async def test_convert_back_gives_the_minis_a_new_hidden_group():
     svc = _service()
     parent = make_puzzle(id=3, name="Parent", channel_id=555, is_target=True, tags=[5])
     parent.tag_edges = {5: {"target"}}
-    minis = [make_puzzle(id=9, parent_puzzle_id=3), make_puzzle(id=10, parent_puzzle_id=3)]
+    minis = [make_puzzle(id=9, mini_of=3), make_puzzle(id=10, mini_of=3)]
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         _convert_back_mocks(pdb, gdb, minis)
@@ -135,13 +150,13 @@ async def _demote(deleting):
     group.type = "Metapuzzle"
     target = make_puzzle(id=3, name="Parent", channel_id=555, is_target=True, tags=[5])
     target.tag_edges = {5: {"target"}}
-    minis = [make_puzzle(id=9, parent_puzzle_id=3), make_puzzle(id=10, parent_puzzle_id=3)]
+    minis = [make_puzzle(id=9, mini_of=3), make_puzzle(id=10, mini_of=3)]
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         gdb.get_by_attr.return_value = None
         gdb.get_minimeta_group.return_value = None
         gdb.create_minimeta_group.return_value = _hidden_group(71)
-        pdb.get_children.return_value = minis
+        _children_as_the_store(pdb, minis, lambda: group.target_puzzle_id == 3)
         pdb.get_subpuzzle_group_id.return_value = 5
         await svc._demote_group_target(None, make_hunt(id=10), group, target, "none",
                                        deleting=deleting)
@@ -159,8 +174,70 @@ async def test_demoted_target_keeps_its_minis_in_a_hidden_group():
     assert names.index(("delete_tag_edge", (9, 5, "subpuzzle"))) < names.index(
         ("tag_puzzle_with_edge", (9, 71, "subpuzzle")))
 
-    pdb, gdb, _ = await _demote(deleting=True)
-    gdb.create_minimeta_group.assert_not_called()
-    gdb.get_minimeta_group.assert_not_called()
-    assert _subpuzzle_calls(pdb.tag_puzzle_with_edge) == []
-    assert _subpuzzle_calls(pdb.delete_tag_edge) == []
+    # About to be deleted: the minis still move to a hidden group of the old
+    # target's, so delete_puzzle finds them there, deletes them and drops it
+    # (left in group 5 they would become the new target's minis).
+    pdb, gdb, group = await _demote(deleting=True)
+    assert group.target_puzzle_id == 0
+    gdb.create_minimeta_group.assert_called_once_with("Parent", 10, 3)
+    assert _subpuzzle_calls(pdb.delete_tag_edge) == [(9, 5, "subpuzzle"), (10, 5, "subpuzzle")]
+    assert _subpuzzle_calls(pdb.tag_puzzle_with_edge) == [(9, 71, "subpuzzle"), (10, 71, "subpuzzle")]
+
+
+# --- stage 2a: the table is back straight after a convert back / demote -------
+
+async def test_convert_back_renders_the_minis_table_after_the_demote():
+    order = []
+    hunt = make_hunt(id=10)
+    for children, raises in (([make_puzzle(id=9, mini_of=3)], None),
+                             ([make_puzzle(id=9, mini_of=3)], RuntimeError("sheets down")),
+                             ([], None)):
+        order.clear()
+        svc = _service()
+        svc._demote_tab_if_promoted = AsyncMock(side_effect=lambda *a: order.append("demote"))
+
+        async def refresh(*a):
+            order.append(("refresh",) + a)
+            if raises is not None:
+                raise raises
+        svc.refresh_parent_rollup = AsyncMock(side_effect=refresh)
+        parent = make_puzzle(id=3, name="Parent", channel_id=555, is_target=True, tags=[5])
+        parent.tag_edges = {5: {"target"}}
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+             patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
+            _convert_back_mocks(pdb, gdb, children)
+            await svc.convert_to_puzzle(None, hunt, parent)   # a failure does not raise
+        if children:
+            assert order == ["demote", ("refresh", hunt, parent)]
+        else:
+            assert order == ["demote"]
+
+
+async def test_a_demoted_target_has_its_minis_table_after_the_tab_demote():
+    order = []
+    hunt = make_hunt(id=10)
+    for deleting in (False, True):
+        order.clear()
+        svc = _service()
+        svc._clear_target_status = AsyncMock()
+        svc._demote_tab_if_promoted = AsyncMock(side_effect=lambda *a: order.append("demote"))
+        svc.refresh_parent_rollup = AsyncMock(
+            side_effect=lambda *a: order.append(("refresh",) + a))
+        group = make_round(id=5, target_puzzle_id=3)
+        group.type = "Metapuzzle"
+        target = make_puzzle(id=3, name="Parent", channel_id=555, is_target=True, tags=[5])
+        target.tag_edges = {5: {"target"}}
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+             patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
+            gdb.get_by_attr.return_value = None
+            gdb.get_minimeta_group.return_value = None
+            gdb.create_minimeta_group.return_value = _hidden_group(71)
+            _children_as_the_store(pdb, [make_puzzle(id=9, mini_of=3)],
+                                   lambda g=group: g.target_puzzle_id == 3)
+            pdb.get_subpuzzle_group_id.return_value = 5
+            await svc._demote_group_target(None, hunt, group, target, "none",
+                                           deleting=deleting)
+        if deleting:
+            assert order == []
+        else:
+            assert order == ["demote", ("refresh", hunt, target)]

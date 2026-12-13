@@ -20,6 +20,7 @@ from bot.core import voice_presence
 from bot.core.voice import voice_url
 from bot.core.activity_sparkline import squash
 from bot.core.matching import classify_meta
+from bot.store import is_mini_sql, mini_parent_sql
 from bot.core.sheet_location import (
     additional_sheet_location, hunt_sheet_location, puzzle_location, spreadsheet_for)
 
@@ -159,7 +160,7 @@ async def get_puzzle_urls_for_hunts(hunt_ids: list[int]) -> list[dict]:
     marks = ", ".join(["%s"] * len(hunt_ids))
     return await fetch_all(
         "SELECT hunt_id, name, url FROM puzzles "
-        f"WHERE hunt_id IN ({marks}) AND parent_puzzle_id IS NULL "
+        f"WHERE hunt_id IN ({marks}) AND NOT {is_mini_sql('puzzles')} "
         "AND url IS NOT NULL AND url != ''",
         tuple(hunt_ids),
     )
@@ -179,7 +180,7 @@ async def get_page_key_rows(hunts: list[dict]) -> tuple[list[dict], list[dict]]:
     pz_rows = await fetch_all(
         "SELECT id, hunt_id, name, url, solved, on_solved_sheet, google_sheet_id, "
         f"google_page_id FROM puzzles WHERE hunt_id IN ({marks}) "
-        "AND parent_puzzle_id IS NULL ORDER BY hunt_id, id", ids)
+        f"AND NOT {is_mini_sql('puzzles')} ORDER BY hunt_id, id", ids)
     tag_rows = await fetch_all(
         "SELECT tags.puzzle_id, tag_group.id AS group_id, tag_group.hunt_id, "
         "tag_group.name, tag_group.target_puzzle_id "
@@ -418,7 +419,7 @@ async def find_puzzle_by_sheet(spreadsheet_id, gid):
     cols = _CHAT_LOOKUP_COLS
     match = await fetch_one(
         f"SELECT {cols} FROM puzzles p WHERE p.google_sheet_id = %s "
-        "ORDER BY p.parent_puzzle_id IS NOT NULL, p.id LIMIT 1",
+        f"ORDER BY {is_mini_sql('p')}, p.id LIMIT 1",
         (spreadsheet_id,),
     )
     if match is None and gid is not None:
@@ -427,7 +428,7 @@ async def find_puzzle_by_sheet(spreadsheet_id, gid):
             "FROM puzzles p JOIN hunts h ON h.id = p.hunt_id "
             "WHERE (p.google_sheet_id IS NULL OR p.google_sheet_id = '') "
             "AND p.google_page_id = %s AND (h.google_sheet_id = %s OR h.solved_sheet_id = %s) "
-            "ORDER BY p.parent_puzzle_id IS NOT NULL, p.id",
+            f"ORDER BY {is_mini_sql('p')}, p.id",
             (str(gid), spreadsheet_id, spreadsheet_id),
         )
         for cand in candidates:
@@ -442,7 +443,8 @@ async def find_puzzle_by_sheet(spreadsheet_id, gid):
 
 
 # The puzzle columns the extension's chat lookups need (by sheet, by id).
-_CHAT_LOOKUP_COLS = ("p.id, p.name, p.url, p.channel_id, p.solved, p.parent_puzzle_id, p.hunt_id, "
+_CHAT_LOOKUP_COLS = ("p.id, p.name, p.url, p.channel_id, p.solved, "
+                     f"{mini_parent_sql('p')} AS parent_puzzle_id, p.hunt_id, "
                      "p.google_sheet_id, p.google_page_id, p.on_solved_sheet")
 
 
@@ -579,7 +581,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "AND tags.tag_group_id NOT IN (SELECT id FROM tag_group WHERE type = 'Minimeta') "
         "LEFT JOIN tag_group ON tags.tag_group_id = tag_group.id "
         "LEFT JOIN channel_activity act ON act.channel_id = puzzles.channel_id "
-        "WHERE puzzles.hunt_id = %s AND puzzles.parent_puzzle_id IS NULL "
+        f"WHERE puzzles.hunt_id = %s AND NOT {is_mini_sql('puzzles')} "
         "ORDER BY is_target DESC, puzzles.solved ASC, puzzles.id ASC",
         (hunt_id,),
     )
@@ -616,11 +618,11 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "SELECT p.id, p.name, p.url, p.channel_id, p.google_page_id, p.google_sheet_id, "
         "p.status, p.solved, p.on_solved_sheet, p.solution, p.priority, p.puzzle_type, "
         "p.notes, p.expected_answers, p.expected_answers_confirmed, "
-        "p.start_time, p.solve_time, p.solved_by, p.parent_puzzle_id, "
+        f"p.start_time, p.solve_time, p.solved_by, {mini_parent_sql('p')} AS parent_puzzle_id, "
         "act.last_human_message_at, act.last_author_name "
         "FROM puzzles p "
         "LEFT JOIN channel_activity act ON act.channel_id = p.channel_id "
-        "WHERE p.hunt_id = %s AND p.parent_puzzle_id IS NOT NULL "
+        f"WHERE p.hunt_id = %s AND {is_mini_sql('p')} "
         "ORDER BY p.id ASC",
         (hunt_id,),
     )
@@ -630,7 +632,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
     for r in await fetch_all(
         "SELECT pi.puzzle_id, pi.media_id FROM puzzle_images pi "
         "JOIN puzzles p ON p.id = pi.puzzle_id "
-        "WHERE p.hunt_id = %s AND p.parent_puzzle_id IS NOT NULL "
+        f"WHERE p.hunt_id = %s AND {is_mini_sql('p')} "
         "ORDER BY pi.puzzle_id, pi.media_id",
         (hunt_id,),
     ):
@@ -704,11 +706,13 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                                if g in eligible],
             })
 
-    # Puzzle-keyed (minimeta) rollups — excluded from get_rollups_by_tag_group since
-    # they are not group badges. Attach stale/error directly to each minimeta puzzle.
+    # A parent's roll-up on its hidden Minimeta group — excluded from
+    # get_rollups_by_tag_group since it is not a group badge. Attach stale/error
+    # directly to the parent puzzle (the group's target).
     rollup_rows = await fetch_all(
-        "SELECT target_puzzle_id, last_ok, last_error "
-        "FROM rollups WHERE hunt_id = %s AND target_puzzle_id IS NOT NULL",
+        "SELECT g.target_puzzle_id, r.last_ok, r.last_error FROM rollups r "
+        "JOIN tag_group g ON g.id = r.tag_group_id "
+        "WHERE r.hunt_id = %s AND g.type = 'Minimeta'",
         (hunt_id,),
     )
     for r in rollup_rows:
@@ -725,7 +729,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         slot_rows = await fetch_all(
             "SELECT s.puzzle_id, s.slot_start, s.chat_count, s.sheet_edited "
             "FROM puzzle_activity_slots s JOIN puzzles p ON p.id = s.puzzle_id "
-            "WHERE p.hunt_id = %s AND p.solved = 0 AND p.parent_puzzle_id IS NULL "
+            f"WHERE p.hunt_id = %s AND p.solved = 0 AND NOT {is_mini_sql('p')} "
             "ORDER BY s.slot_start",
             (hunt_id,),
         )
@@ -891,10 +895,12 @@ async def get_rollups_by_tag_group(hunt_id):
     dashboard "sheet stale" badge (M5). A group with no rollup row is treated as
     not-stale (never refreshed yet, or no sheet). Includes source_mode (M7)."""
     rows = await fetch_all(
-        # tag_group_id IS NOT NULL excludes M8 puzzle-keyed (minimeta) roll-ups, which are
-        # not group badges and would otherwise add a stray None key to this map.
-        "SELECT tag_group_id, last_ok, last_error, source_mode FROM rollups "
-        "WHERE hunt_id = %s AND tag_group_id IS NOT NULL",
+        # A hidden Minimeta group's roll-up is a parent puzzle's table, not a group
+        # badge: it is attached to the puzzle in get_hunt_puzzles instead. The
+        # join also leaves out any row with no group (tag_group_id NULL).
+        "SELECT r.tag_group_id, r.last_ok, r.last_error, r.source_mode FROM rollups r "
+        "JOIN tag_group g ON g.id = r.tag_group_id "
+        "WHERE r.hunt_id = %s AND COALESCE(g.type, '') <> 'Minimeta'",
         (hunt_id,),
     )
     return {
@@ -970,8 +976,8 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
         # Target puzzles are excluded from these two card groups only: one is
         # unassigned by the same rule as any puzzle (the Matching panel and sheet
         # list it), but it keeps the single card under its own group (user,
-        # 2026-12-11). Mini-meta feeders are already absent (get_hunt_puzzles
-        # drops puzzles with a parent_puzzle_id).
+        # 2026-12-11). Minis are already absent: get_hunt_puzzles drops every
+        # puzzle with a subpuzzle tag (a mini); the parent_puzzle_id tests here are a backstop.
         # Feeds Nothing bucket: a non-meta puzzle with an excluded answer, or one
         # flagged feeds-nothing as a whole. Answer-level, like Unassigned: placing
         # one answer clears the puzzle flag, but its other excluded answers still

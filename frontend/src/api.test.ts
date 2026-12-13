@@ -18,6 +18,15 @@ describe("friendlyError sheet-mode slugs", () => {
   });
 });
 
+describe("friendlyError mini refusals", () => {
+  it("words each refusal", () => {
+    expect(friendlyError({ error: "mini_no_tags", message: "x" }, 409)).toBe(
+      "A mini can't be tagged into a group.");
+    expect(friendlyError({ error: "mini_of_a_mini", message: "x" }, 409)).toBe(
+      "A mini can't have minis of its own.");
+  });
+});
+
 describe("friendlyError teams_still_playing", () => {
   it("shows the server's message, with a fallback", () => {
     const msg = "2 team(s) are still playing **Big Hunt** — archive their servers to the hub first.";

@@ -76,6 +76,9 @@ class PuzzleData:
     is_target: bool = False  # transient: derived at load from tag_group.target_puzzle_id (not a column)
     is_minimeta: bool = False  # transient: derived at load — True iff this puzzle has mini-children (not a column)
     parent_puzzle_id: Optional[int] = None
+    # Transient: derived at load from the hidden `subpuzzle` tag (not columns).
+    mini_of: Optional[int] = None  # the parent puzzle's id, None unless this is a mini
+    mini_group_id: Optional[int] = None  # the group the subpuzzle tag points at
     # puzzle_answers rows (migration 064). None means "not loaded" -- commit never
     # touches the rows then. Hydrated by the store; not a puzzles column.
     answers: Optional[List[AnswerData]] = None

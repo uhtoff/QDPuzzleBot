@@ -353,3 +353,78 @@ def test_single_answer_row_rekeys_in_place():
                      [["feeds:2:a10", "Alpha", "Feeder", "ONE"]], header_row=4)
     assert plan.updates == [(5, ["feeds:2:a10", "Alpha", "Feeder", "ONE"])]
     assert plan.deletes == [] and plan.appends == []
+
+
+# --- Subpuzzle stage 2a: a parent's minis on its group's table --------------
+
+def _mini(id, name, group_id, answers=(), solved=False, expected=1, confirmed=True):
+    p = _p(id, name)
+    p.mini_group_id = group_id
+    p.answers = list(answers)
+    p.solved = solved
+    p.expected_answers = expected
+    p.expected_answers_confirmed = confirmed
+    return p
+
+
+def test_a_mini_shows_every_answer_without_placements():
+    # No placements on either answer: a feeder would show a pending row; a mini
+    # shows every answer.
+    m = _mini(7, "M", 3, [_a(11, "A", 0, []), _a(12, "B", 1, [])], solved=True, expected=2)
+    assert contribution_rows(3, [m], []) == [
+        ["subpuzzle:7:a11", "M (1 of 2)", "Subpuzzle", "A"],
+        ["subpuzzle:7:a12", "M (2 of 2)", "Subpuzzle", "B"],
+    ]
+
+
+def test_an_unsolved_mini_shows_a_pending_row():
+    n = _mini(8, "N", 3)
+    assert contribution_rows(3, [n], []) == [["subpuzzle:8", "N", "Subpuzzle", ""]]
+    o = _mini(9, "O", 3, expected=3)
+    assert contribution_rows(3, [o], []) == [["subpuzzle:9", "O (? of 3)", "Subpuzzle", ""]]
+
+
+def test_a_solved_mini_with_no_answers_shows_its_legacy_solution():
+    m = _mini(10, "L", 3, solved=True)
+    m.solution = "word"
+    assert contribution_rows(3, [m], []) == [["subpuzzle:10", "L", "Subpuzzle", "WORD"]]
+
+
+def test_minis_and_feeders_share_the_table():
+    m = _mini(7, "M", 3, [_a(11, "A", 0, [])], solved=True)
+    f = _p(2, "F", tag_edges={3: {"feeds"}})
+    f.answers = [_a(20, "FA", 0, [3])]
+    f.solved = True
+    rows = contribution_rows(3, [m, f], [])
+    assert [r[2] for r in rows] == ["Subpuzzle", "Feeder"]
+    assert [r[0] for r in rows] == ["subpuzzle:7:a11", "feeds:2:a20"]
+
+
+def test_a_mini_with_an_edge_to_its_own_group_yields_only_mini_rows():
+    # A stray visible edge to the mini's own group (never refused in a mini's
+    # thread) must not add a Feeder row beside its Subpuzzle row.
+    m = _mini(7, "M", 3, [_a(11, "A", 0, [3])], solved=True)
+    m.tag_edges = {3: {"feeds", "none"}}
+    assert contribution_rows(3, [m], []) == [["subpuzzle:7:a11", "M", "Subpuzzle", "A"]]
+
+
+def test_a_mini_of_another_group_gets_no_row_here():
+    # A mini's answers go only in its own target's roll-up (user, 2026-12-12):
+    # a mini whose subpuzzle tag points at group 4 yields nothing on group 3's
+    # table, with no edge here (the subtree branch) or with a stray edge here.
+    m = _mini(7, "M", 4, [_a(11, "A", 0, [3])], solved=True)
+    assert contribution_rows(3, [m], []) == []
+    m.tag_edges = {3: {"feeds", "none", "informs"}}
+    assert contribution_rows(3, [m], [{"id": 9, "source_puzzle_id": 7, "content": "c"}]) == []
+
+
+def test_old_mini_rows_are_rekeyed_in_place():
+    a11 = ["subpuzzle:7:a11", "M (1 of 2)", "Subpuzzle", "A"]
+    a12 = ["subpuzzle:7:a12", "M (2 of 2)", "Subpuzzle", "B"]
+    n = ["subpuzzle:8", "N", "Subpuzzle", ""]
+    plan = plan_rows([(5, ["feeds:7", "M", "Feeder", "A", "solver note"]),
+                      (6, ["feeds:8", "N", "Feeder", ""])],
+                     [a11, a12, n], header_row=4)
+    assert plan.updates == [(5, a11), (6, n)]
+    assert plan.deletes == []
+    assert plan.appends == [a12]

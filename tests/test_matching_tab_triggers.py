@@ -355,7 +355,7 @@ def patched():
         g: GROUPS[g].target_puzzle_id or 0 for g in ids if g in GROUPS}
     mocks["PuzzleJsonDb"].get_by_attr.side_effect = lambda id=None, **_: TARGETS.get(id)
     mocks["PuzzleJsonDb"].get_all_from_hunt.return_value = []
-    mocks["PuzzleJsonDb"].get_children.return_value = []
+    mocks["PuzzleJsonDb"].get_minis.return_value = []
     mocks["HuntJsonDb"].get_by_attr.return_value = make_hunt()
     mocks["GuildSettingsDb"].get.return_value = None
     yield mocks
@@ -406,7 +406,7 @@ async def test_place_answer_triggers(patched):
 async def test_refused_place_answer_does_not_trigger(patched):
     svc, safe = _placement_svc()
     p = _feeding(answers=[_ans(1, "A")], solved=True)
-    p.parent_puzzle_id = 999
+    p.mini_of = 999
     with pytest.raises(ValueError):
         await svc.place_answer(p, GROUPS[G1], 1, only=False)
     await asyncio.sleep(0)

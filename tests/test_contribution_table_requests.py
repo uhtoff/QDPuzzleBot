@@ -1774,7 +1774,9 @@ def test_ensure_creates_our_table_when_the_tab_has_none():
     assert added == [(900, sheet_layout.FROZEN_ROWS)]
 
 
-def test_render_minimeta_contribution_rows_carry_links():
+def test_a_parents_mini_rows_carry_links():
+    # The parent's table is its group's (5) render; its minis (subpuzzle tag into
+    # 5) get linked Subpuzzle rows and the parent itself no row.
     from bot.core.sheet_location import Link
     cog = _cog()
     captured = {}
@@ -1790,12 +1792,12 @@ def test_render_minimeta_contribution_rows_carry_links():
     mm = PuzzleData()
     mm.id, mm.name, mm.google_page_id = 1, "MM", 900
     a, b = PuzzleData(), PuzzleData()
-    a.id, a.name, a.solution = 2, "A", "X"
-    b.id, b.name = 3, "B"
-    asyncio.run(cog.render_minimeta_contribution(
-        mm, [mm, a, b], link_for=lambda p: f"u/{p.id}"))
+    a.id, a.name, a.solution, a.mini_group_id = 2, "A", "X", 5
+    b.id, b.name, b.mini_group_id = 3, "B", 5
+    asyncio.run(cog.render_contribution(
+        mm, 5, [mm, a, b], [], link_for=lambda p: f"u/{p.id}"))
     assert [(r[0], r[1]) for r in captured["rows"]] == [
-        ("feeds:2", Link("A", "u/2")), ("feeds:3", Link("B", "u/3"))]
+        ("subpuzzle:2", Link("A", "u/2")), ("subpuzzle:3", Link("B", "u/3"))]
 
 
 def test_render_contribution_forwards_link_for_to_contribution_rows():

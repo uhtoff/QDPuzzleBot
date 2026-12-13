@@ -676,7 +676,7 @@ class TestFinalReviewMinors:
 
     @pytest.mark.asyncio
     async def test_answers_on_mini_replies_with_the_refusal(self):
-        puzzle = make_puzzle(id=1, solved=False, parent_puzzle_id=5)
+        puzzle = make_puzzle(id=1, solved=False, mini_of=5)
         cog = _wire(make_cog(puzzle=puzzle))
         cog.service.set_expected_answers = AsyncMock(
             side_effect=ValueError("Mini puzzles have one answer"))

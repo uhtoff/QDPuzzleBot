@@ -1,5 +1,5 @@
 import { notifications } from "@mantine/notifications";
-import { priorityColor, priorityRank } from "./lib/priority";
+import { priorityColor } from "./lib/priority";
 import { statusTone } from "./lib/statusTone";
 import type { BoardGroup, Puzzle } from "./types";
 
@@ -149,30 +149,4 @@ export function statusColor(status: string | null): string {
 export { formatStatus, formatPriority } from "./lib/statusLabel";
 export { priorityColor };
 
-const META_KIND_RANK: Record<string, number> = {
-  runaround: 0,
-  metameta: 1,
-  meta: 2,
-  capstone: 3,
-};
-
-function metaKindRank(p: Puzzle): number {
-  if (!p.meta_kind) return 4;
-  return META_KIND_RANK[p.meta_kind] ?? 4;
-}
-
-export function sortPuzzles(puzzles: Puzzle[], groupCode?: string | null): Puzzle[] {
-  return [...puzzles].sort((a, b) => {
-    if (groupCode != null) {
-      const aT = a.rounds.some((r) => r.group_code === groupCode && r.is_target_of);
-      const bT = b.rounds.some((r) => r.group_code === groupCode && r.is_target_of);
-      if (aT !== bT) return aT ? -1 : 1;
-    }
-    if (a.solved !== b.solved) return a.solved ? 1 : -1;
-    const pd = priorityRank(a.priority) - priorityRank(b.priority);
-    if (pd !== 0) return pd;
-    const md = metaKindRank(a) - metaKindRank(b);
-    if (md !== 0) return md;
-    return a.id - b.id;
-  });
-}
+export { sortPuzzles } from "./lib/puzzleSort";

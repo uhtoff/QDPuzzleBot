@@ -53,7 +53,7 @@ def _db(targets, feeding=None):
             g: groups[g].target_puzzle_id or 0 for g in ids if g in groups}
         pdb.get_by_attr.return_value = None
         pdb.get_all_from_hunt.return_value = []
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         yield
 
 

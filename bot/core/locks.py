@@ -29,7 +29,8 @@ permanently -- no error, no timeout, just a wedged event loop until restart:
     the caller's puzzle lock is released (web route after the `async with`, in a
     background task; !link via after_puzzle_unlock).
   - link_informs_for_evidence / unlink_informs_for_evidence take
-    puzzle_lock(source_puzzle_id) (M5). Safe ONLY because every caller is a bare
+    puzzle_lock(source_puzzle_id) (M5), or the parent's lock for a mini's evidence
+    (the parent takes the tag). Safe ONLY because every caller is a bare
     asyncio.create_task from a lock-free web handler (bot/web/actions.py). Note the
     adjacent trap: !clue/!clues already call refresh_informs_targets from INSIDE
     with_puzzle_mutex, so routing a bang command through the link path instead would

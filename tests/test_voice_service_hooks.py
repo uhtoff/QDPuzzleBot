@@ -180,7 +180,7 @@ async def _delete(guild, voice):
          patch("bot.core.puzzle_service.category_layout.maybe_consolidate_category",
                MagicMock()), \
          patch.object(svc, "_safe_delete_channel", AsyncMock(return_value=True)):
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         await svc.delete_puzzle(guild, _puzzle_hunt(0), puzzle)
     return puzzle
 

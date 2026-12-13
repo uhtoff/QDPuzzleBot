@@ -38,7 +38,7 @@ def _setup(*, channel_type="Hunt", archived=False):
     capstone = make_puzzle(id=60, name="Finale", is_target=True, channel_id=2060)
     open_p = make_puzzle(id=70, name="Open", channel_id=2070)
     solved_p = make_puzzle(id=71, name="Done", solved=True, solution="X", channel_id=2071)
-    mini = make_puzzle(id=72, name="Mini", parent_puzzle_id=70, channel_id=2072)
+    mini = make_puzzle(id=72, name="Mini", mini_of=70, channel_id=2072)
     gone = make_puzzle(id=73, name="Gone", channel_id=2073)
     puzzles = [open_p, meta, solved_p, mini, capstone, gone]
     channels = {cid: _chan(cid) for cid in (1000, 2050, 2060, 2070, 2071, 2072)}

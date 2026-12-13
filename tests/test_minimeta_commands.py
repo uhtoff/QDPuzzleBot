@@ -445,8 +445,8 @@ class TestDeleteMiniCommand:
     @pytest.mark.asyncio
     async def test_number_in_minimeta_channel_picks_that_mini(self):
         parent = make_puzzle(id=1, puzzle_type="Minimeta", channel_id=111)
-        m1 = make_puzzle(id=10, name="First", parent_puzzle_id=1, channel_id=901)
-        m2 = make_puzzle(id=11, name="Second", parent_puzzle_id=1, channel_id=902)
+        m1 = make_puzzle(id=10, name="First", mini_of=1, channel_id=901)
+        m2 = make_puzzle(id=11, name="Second", mini_of=1, channel_id=902)
         cog = self._cog(parent)
         cog.service.get_minis.return_value = [m1, m2]
         ctx = make_ctx(channel_id=111)
@@ -458,7 +458,7 @@ class TestDeleteMiniCommand:
 
     @pytest.mark.asyncio
     async def test_in_mini_thread_deletes_that_mini_without_a_number(self):
-        mini = make_puzzle(id=10, name="Word Search", parent_puzzle_id=1, channel_id=901)
+        mini = make_puzzle(id=10, name="Word Search", mini_of=1, channel_id=901)
         cog = self._cog(mini)
         ctx = make_ctx(channel_id=901)
         ctx.channel.parent.send = AsyncMock()
@@ -472,7 +472,7 @@ class TestDeleteMiniCommand:
     async def test_thread_report_goes_to_the_parent_channel(self):
         """The thread is deleted with the mini, so a ctx.send confirmation would
         be posted into a dead channel."""
-        mini = make_puzzle(id=10, parent_puzzle_id=1, channel_id=901)
+        mini = make_puzzle(id=10, mini_of=1, channel_id=901)
         cog = self._cog(mini)
         ctx = make_ctx(channel_id=901)
         parent_channel = MagicMock()
@@ -489,7 +489,7 @@ class TestDeleteMiniCommand:
     @pytest.mark.asyncio
     async def test_minimeta_channel_report_stays_in_that_channel(self):
         parent = make_puzzle(id=1, puzzle_type="Minimeta", channel_id=111)
-        mini = make_puzzle(id=10, parent_puzzle_id=1, channel_id=901)
+        mini = make_puzzle(id=10, mini_of=1, channel_id=901)
         cog = self._cog(parent)
         cog.service.get_minis.return_value = [mini]
         ctx = make_ctx(channel_id=111)
@@ -502,7 +502,7 @@ class TestDeleteMiniCommand:
     @pytest.mark.asyncio
     async def test_refreshes_the_parent_pin(self):
         parent = make_puzzle(id=1, puzzle_type="Minimeta", channel_id=111)
-        mini = make_puzzle(id=10, parent_puzzle_id=1, channel_id=901)
+        mini = make_puzzle(id=10, mini_of=1, channel_id=901)
         minimeta_returned = make_puzzle(id=1, puzzle_type="Minimeta")
         cog = self._cog(parent)
         cog.service.get_minis.return_value = [mini]
@@ -518,7 +518,7 @@ class TestDeleteMiniCommand:
     async def test_cancelled_confirmation_deletes_nothing(self):
         parent = make_puzzle(id=1, puzzle_type="Minimeta", channel_id=111)
         cog = self._cog(parent)
-        cog.service.get_minis.return_value = [make_puzzle(id=10, parent_puzzle_id=1)]
+        cog.service.get_minis.return_value = [make_puzzle(id=10, mini_of=1)]
         cog._confirm_destructive = AsyncMock(return_value=False)
         ctx = make_ctx(channel_id=111)
 
@@ -530,7 +530,7 @@ class TestDeleteMiniCommand:
     async def test_out_of_range_number_is_rejected(self):
         parent = make_puzzle(id=1, puzzle_type="Minimeta", channel_id=111)
         cog = self._cog(parent)
-        cog.service.get_minis.return_value = [make_puzzle(id=10, parent_puzzle_id=1)]
+        cog.service.get_minis.return_value = [make_puzzle(id=10, mini_of=1)]
         ctx = make_ctx(channel_id=111)
 
         await Puzzles.delete_mini.callback(cog, ctx, 5)
@@ -552,7 +552,7 @@ class TestDeleteMiniCommand:
     @pytest.mark.asyncio
     async def test_number_inside_a_mini_thread_is_rejected(self):
         """Ambiguous: a number there could mean a sibling. Refuse rather than guess."""
-        mini = make_puzzle(id=10, parent_puzzle_id=1, channel_id=901)
+        mini = make_puzzle(id=10, mini_of=1, channel_id=901)
         cog = self._cog(mini)
         ctx = make_ctx(channel_id=901)
 

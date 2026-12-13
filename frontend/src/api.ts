@@ -96,6 +96,10 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Minis share their minimeta's voice channel.";
     case "no_hunt_category":
       return "Can't find the hunt's category to copy permissions from.";
+    case "mini_no_tags":
+      return "A mini can't be tagged into a group.";
+    case "mini_of_a_mini":
+      return "A mini can't have minis of its own.";
     case "csrf":
       return "Your session expired — please refresh the page.";
     case "discord_rate_limited": {

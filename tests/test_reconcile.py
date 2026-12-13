@@ -224,11 +224,11 @@ def test_channel_missing_and_no_existing_creates_and_welcomes():
 
 
 def test_channel_skipped_for_mini_puzzle():
-    # A mini (parent_puzzle_id set) lives as a thread under its minimeta; reconcile
+    # A mini (mini_of set) lives as a thread under its minimeta; reconcile
     # must not promote it to a standalone text channel even when none is found.
     guild = _guild_with(channels=[], categories=[_category(500)])
     svc = _service(notifier=AsyncMock())
-    p = _puzzle(channel_id=None, channel_name="mini", tags=[], parent_puzzle_id=42)
+    p = _puzzle(channel_id=None, channel_name="mini", tags=[], mini_of=42)
     with patch.object(ps, "get_or_create_channel",
                       new=AsyncMock()) as create:
         actions = asyncio.run(svc._reconcile_channel(guild, _hunt(), p, None, apply=True))
@@ -852,13 +852,17 @@ def test_reconcile_apply_with_no_link_failures_reports_none():
 
 
 def test_reconcile_apply_refreshes_each_minimeta_table_before_the_links():
-    # A minimeta's table is puzzle-keyed, not a tag-group target, so the meta
-    # refresh misses it; older hunts' minimeta tables need their links too.
+    # An unpromoted parent's table is on its hidden group, which the visible
+    # groups' refresh misses; older hunts' minimeta tables need their links too.
+    # A promoted parent (a visible group's target) is left to that refresh.
     svc = _service()
-    mm = _puzzle(name="MM", id=1, google_page_id="11")
-    m1 = _puzzle(name="m1", id=2, google_page_id="22", parent_puzzle_id=1, tags=[])
-    m2 = _puzzle(name="m2", id=3, google_page_id="33", parent_puzzle_id=1, tags=[])
+    mm = _puzzle(name="MM", id=1, google_page_id="11", is_minimeta=True)
+    m1 = _puzzle(name="m1", id=2, google_page_id="22", mini_of=1, tags=[])
+    m2 = _puzzle(name="m2", id=3, google_page_id="33", mini_of=1, tags=[])
     other = _puzzle(name="Other", id=4, google_page_id="44")
+    promoted = _puzzle(name="PM", id=5, google_page_id="55", is_minimeta=True,
+                       is_target=True)
+    pm1 = _puzzle(name="pm1", id=6, google_page_id="66", mini_of=5, tags=[])
     order = []
 
     async def minimeta(hunt, puzzle):
@@ -868,13 +872,14 @@ def test_reconcile_apply_refreshes_each_minimeta_table_before_the_links():
         order.append("links")
         return []
 
-    with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[mm, m1, m2, other]), \
+    with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt",
+                      return_value=[mm, m1, m2, other, promoted, pm1]), \
          patch.object(ps.TagGroupJsonDb, "get_all", return_value=[]), \
          patch.object(svc, "_fetch_present_tab_ids", new=AsyncMock(return_value={})), \
          patch.object(svc, "_reconcile_channel", new=AsyncMock(return_value=[])), \
          patch.object(svc, "_reconcile_tabs", new=AsyncMock(return_value=[])), \
          patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
-         patch.object(svc, "refresh_minimeta", new=AsyncMock(side_effect=minimeta)), \
+         patch.object(svc, "refresh_parent_rollup", new=AsyncMock(side_effect=minimeta)), \
          patch.object(svc, "refresh_header_links", new=AsyncMock(side_effect=links)):
         report = asyncio.run(svc.reconcile(_guild_with(), _hunt(), apply=True))
     assert order == [("minimeta", "MM"), "links"]
@@ -883,8 +888,8 @@ def test_reconcile_apply_refreshes_each_minimeta_table_before_the_links():
 
 def test_reconcile_apply_reports_a_failed_minimeta_refresh_and_carries_on():
     svc = _service()
-    mm = _puzzle(name="MM", id=1, google_page_id="11")
-    m1 = _puzzle(name="m1", id=2, google_page_id="22", parent_puzzle_id=1, tags=[])
+    mm = _puzzle(name="MM", id=1, google_page_id="11", is_minimeta=True)
+    m1 = _puzzle(name="m1", id=2, google_page_id="22", mini_of=1, tags=[])
     links_m = AsyncMock(return_value=[])
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[mm, m1]), \
          patch.object(ps.TagGroupJsonDb, "get_all", return_value=[]), \
@@ -892,7 +897,7 @@ def test_reconcile_apply_reports_a_failed_minimeta_refresh_and_carries_on():
          patch.object(svc, "_reconcile_channel", new=AsyncMock(return_value=[])), \
          patch.object(svc, "_reconcile_tabs", new=AsyncMock(return_value=[])), \
          patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
-         patch.object(svc, "refresh_minimeta",
+         patch.object(svc, "refresh_parent_rollup",
                       new=AsyncMock(side_effect=RuntimeError("boom"))), \
          patch.object(svc, "refresh_header_links", new=links_m):
         report = asyncio.run(svc.reconcile(_guild_with(), _hunt(), apply=True))
@@ -1024,7 +1029,7 @@ def _run_files(gcog, puzzles, *, apply, loose=(), hunt=None):
          patch.object(ps.SheetsJsonDb, "get_by_hunt", return_value=list(loose)), \
          patch.object(svc, "_reconcile_channel", new=AsyncMock(return_value=[])), \
          patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
-         patch.object(svc, "refresh_minimeta", new=AsyncMock()), \
+         patch.object(svc, "refresh_parent_rollup", new=AsyncMock()), \
          patch.object(svc, "refresh_header_links", new=AsyncMock(return_value=[])):
         report = asyncio.run(svc.reconcile(_guild_with(), hunt or _files_hunt(),
                                            apply=apply))
@@ -1041,9 +1046,9 @@ def _healthy_files_hunt():
     b = _own("B", 2, "FB", solved=True)
     mm = _own("MM", 3, "FMM", page="100")
     m1 = _puzzle(name="m1", id=4, google_sheet_id="FMM", google_page_id="101",
-                 parent_puzzle_id=3, tags=[])
+                 mini_of=3, tags=[])
     m2 = _puzzle(name="m2", id=5, google_sheet_id="FMM", google_page_id="102",
-                 parent_puzzle_id=3, tags=[])
+                 mini_of=3, tags=[])
     folders = {
         "FOLDER": [("FA", "A"), ("FMM", "MM"), ("REF", "Hunt Reference"),
                    ("SOLVED", "Solved", _FOLDER_MIME)],
@@ -1286,9 +1291,9 @@ def test_stray_files_alone_are_not_orphans_to_delete():
 def _minimeta_family(mm_file):
     mm = _own("MM", 3, mm_file, page="100")
     m1 = _puzzle(name="m1", id=4, google_sheet_id=mm_file, google_page_id="101",
-                 parent_puzzle_id=3, tags=[])
+                 mini_of=3, tags=[])
     m2 = _puzzle(name="m2", id=5, google_sheet_id=mm_file, google_page_id="102",
-                 parent_puzzle_id=3, tags=[])
+                 mini_of=3, tags=[])
     return mm, m1, m2
 
 

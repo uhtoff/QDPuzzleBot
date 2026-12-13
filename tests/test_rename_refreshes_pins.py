@@ -20,7 +20,7 @@ def _svc():
 
 def _puzzle(id, parent=None):
     p = make_puzzle(id=id, name="Old", channel_id=None)
-    p.parent_puzzle_id = parent
+    p.mini_of = parent
     p.tags = []
     return p
 
@@ -42,7 +42,7 @@ async def test_renaming_a_mini_refreshes_its_own_pin_and_its_minimetas():
     minimeta = make_puzzle(id=50, name="Minimeta")
     hunt = make_hunt()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
-         patch.object(svc, "refresh_minimeta", new_callable=AsyncMock):
+         patch.object(svc, "refresh_parent_rollup", new_callable=AsyncMock):
         pdb.get_by_attr.side_effect = lambda **kw: minimeta if kw == {"id": 50} else None
         await svc.rename_puzzle(None, hunt, mini, "New")
     pinned = [c.args[2] for c in svc.notifier.refresh_info.await_args_list]

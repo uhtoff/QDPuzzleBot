@@ -286,7 +286,7 @@ async def test_create_mini_copies_the_hunt_style():
              patch("bot.core.puzzle_service.TagGroupJsonDb"):
             pdb.get_all_from_hunt.return_value = []
             pdb.commit.side_effect = lambda p: setattr(p, "id", 2)
-            svc.refresh_minimeta = AsyncMock()
+            svc.refresh_parent_rollup = AsyncMock()
             svc.refresh_header_links = AsyncMock()
             guild = MagicMock()
             guild.get_channel.return_value = channel

@@ -3,8 +3,8 @@
 `PuzzleService.select_rollup_members` extracts the membership-selection half of
 `_render_rollup` so a read path (the aggregated-answers endpoint) can reuse the
 SAME selection the sheet render uses, WITHOUT the Google-Sheet side-effect. These
-tests pin the puzzle-id set returned per `source_mode` and assert that neither
-contribution renderer is awaited (the selector is pure — no sheet write).
+tests pin the puzzle-id set returned per `source_mode` and assert that
+the contribution renderer is never awaited (the selector is pure — no sheet write).
 
 The seam is copied module-local from tests/test_refresh_meta.py (NOT imported from
 the sibling file, so this file is self-contained under the parallel gate).
@@ -20,11 +20,10 @@ from tests.conftest import make_puzzle, make_round
 
 
 def _svc_with_sheets():
-    """A PuzzleService whose (mocked) GoogleSheets cog exposes the two renderers,
-    so a test can assert the selector NEVER awaits them."""
+    """A PuzzleService whose (mocked) GoogleSheets cog exposes the renderer, so a
+    test can assert the selector NEVER awaits it."""
     gsheet = MagicMock()
     gsheet.render_contribution = AsyncMock()
-    gsheet.render_minimeta_contribution = AsyncMock()
     bot = MagicMock()
     bot.get_cog.return_value = gsheet
     return PuzzleService(bot), gsheet
@@ -52,7 +51,6 @@ class TestSelectRollupMembers:
             members = await svc.select_rollup_members(meta_round, rollup)
         assert [p.id for p in members] == [2]
         gsheet.render_contribution.assert_not_awaited()
-        gsheet.render_minimeta_contribution.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_round_mode_excludes_non_matching_edge_type(self):
@@ -127,7 +125,6 @@ class TestSelectRollupMembers:
             members = await svc.select_rollup_members(meta_round, rollup)
         assert sorted(p.id for p in members) == [2, 7]
         gsheet.render_contribution.assert_not_awaited()
-        gsheet.render_minimeta_contribution.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_explicit_mode_returns_only_none_edge_members(self):
@@ -143,7 +140,6 @@ class TestSelectRollupMembers:
             members = await svc.select_rollup_members(meta_round, rollup)
         assert [p.id for p in members] == [2]
         gsheet.render_contribution.assert_not_awaited()
-        gsheet.render_minimeta_contribution.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_falsy_source_mode_defaults_to_round(self):

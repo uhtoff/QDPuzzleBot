@@ -131,6 +131,8 @@ _UNSTORED_SETTING_KEYS = {
         "is_target": "It's worked out from the puzzle's groups — use `!convert_to_meta` "
                      "(or the other `!convert_to_*` commands).",
         "is_minimeta": "It's worked out from the puzzle's minis — use `!make_minimeta`.",
+        "mini_of": "It's worked out from the puzzle's `subpuzzle` tag, not a setting.",
+        "mini_group_id": "It's worked out from the puzzle's `subpuzzle` tag, not a setting.",
         "tags": "Use `!feeds` / `!informs` / `!groups_with` / `!remove_from`.",
         "tag_edges": "Use `!feeds` / `!informs` / `!groups_with` / `!remove_from`.",
         "additional_sheets": "Use `!add_sheet` / `!remove_sheet`.",
@@ -161,6 +163,14 @@ _UNSTORED_SETTING_KEYS = {
         "expected_feeding_answers": "Use `!feeders N` (or `N?`, or `clear`).",
         "expected_feeding_answers_confirmed": "Use `!feeders N` (or `N?`, or `clear`).",
     },
+}
+
+
+# Service refusal codes (RuntimeError text) of the tag and mini commands, as the
+# one sentence the user sees.
+_MINI_REFUSALS = {
+    "mini_no_tags": "A mini can't be tagged into a group.",
+    "mini_of_a_mini": "A mini can't have minis of its own.",
 }
 
 
@@ -1236,7 +1246,8 @@ class Puzzles(commands.Cog):
         """*Rebuild meta roll-up sheets from the current puzzle data.*
 
         In a group's channel rebuilds just that group's meta; run anywhere else
-        in the hunt it rebuilds every meta.
+        in the hunt it rebuilds every meta, and the table of every puzzle with
+        minis that is not a meta.
         Usage: `!rebuild`
         Example: `!rebuild`
         Organisers/admins only."""
@@ -1252,9 +1263,6 @@ class Puzzles(commands.Cog):
         rounds = [target] if target is not None else [
             r for r in TagGroupJsonDb.get_all(hunt.id) if r.target_puzzle_id
         ]
-        if not rounds:
-            await ctx.send(":information_source: No meta sheets to rebuild in this hunt.")
-            return
 
         ok = 0
         failed = []
@@ -1265,6 +1273,17 @@ class Puzzles(commands.Cog):
             except Exception:
                 logger.exception("!rebuild: refresh failed for group %s", target_group.id)
                 failed.append(target_group.group_code or target_group.name or str(target_group.id))
+        parents = []
+        if target is None:
+            # Hunt-wide: a puzzle with minis that is no visible group's target
+            # has its table on its hidden group, which get_all never lists.
+            parents, parent_failures = await self.service.refresh_parent_rollups(
+                hunt, what="!rebuild")
+            ok += len(parents) - len(parent_failures)
+            failed += [parent.name or str(parent.id) for parent, _ in parent_failures]
+        if not rounds and not parents:
+            await ctx.send(":information_source: No meta sheets to rebuild in this hunt.")
+            return
 
         msg = f":white_check_mark: Rebuilt {ok} meta sheet{'s' if ok != 1 else ''}."
         if failed:
@@ -1474,7 +1493,7 @@ class Puzzles(commands.Cog):
             channel = group_info_channel(guild, group)
             if channel is not None:
                 jobs.append((f"{group.name} chat", "group", group.id, channel))
-        puzzles = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.parent_puzzle_id is None]
+        puzzles = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.mini_of is None]
         # Targets first, then the other puzzles (solved included).
         for puzzle in sorted(puzzles, key=lambda p: not p.is_target):
             channel = guild.get_channel_or_thread(puzzle.channel_id) if puzzle.channel_id else None
@@ -2119,6 +2138,8 @@ class Puzzles(commands.Cog):
                 return await ctx.send(
                     ":x: This minimeta has no spreadsheet of its own, so a mini's tab has "
                     "nowhere to go. Run `!reconcile apply` to recreate it, then try again.")
+            if str(exc) in _MINI_REFUSALS:
+                return await ctx.send(f":x: {_MINI_REFUSALS[str(exc)]}")
             return await ctx.send(f":x: Could not create mini-puzzle: {exc}")
         except HttpError:
             logger.exception("!add_mini: sheet creation failed for %s", name)
@@ -2246,7 +2267,7 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return None, ":x: Run this in a mini-puzzle's thread or its minimeta's channel."
-        if puzzle.parent_puzzle_id:
+        if puzzle.mini_of:
             if number is not None:
                 return None, (":x: You're in a mini's own thread — `!delete_mini` with no "
                               "number deletes this one. Use a number from the minimeta's channel.")
@@ -2462,12 +2483,16 @@ class Puzzles(commands.Cog):
         # whose channel appears after this walk is not covered), because we need
         # the id set to take the lock.
         member_ids = []
+        skipped_minis = []
         for category in sync_categories:
             for channel in category.channels:
                 puz = PuzzleJsonDb.get_by_attr(channel_id=channel.id)
                 if puz is None:
                     continue
                 if puz.id == target_group.target_puzzle_id:
+                    continue
+                if puz.mini_of:
+                    skipped_minis.append(puz.name)   # a mini takes no group tag
                     continue
                 member_ids.append(puz.id)
 
@@ -2514,7 +2539,22 @@ class Puzzles(commands.Cog):
         msg = f":white_check_mark: Synced {updated} puzzle(s) to {target_group.name}"
         if errors:
             msg += f" ({len(errors)} failure(s))"
+        if skipped_minis:
+            msg += f"; skipped {len(skipped_minis)} mini(s), which take no group tag"
         await ctx.send(msg)
+
+    async def _tag_or_refuse(self, ctx, call) -> bool:
+        """Await a service tag call; on a mini's refusal say so and return False
+        (nothing was changed). Any other error propagates as before."""
+        try:
+            await call
+        except RuntimeError as exc:
+            message = _MINI_REFUSALS.get(str(exc))
+            if message is None:
+                raise
+            await ctx.send(f":x: {message}")
+            return False
+        return True
 
     @commands.hybrid_command(
         name="feeds",
@@ -2545,7 +2585,9 @@ class Puzzles(commands.Cog):
         if answer.strip():
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=False)
         before = await self._feeding_counts_for(ctx, target_group)
-        await self.service.tag_with_edge(puzzle, target_group, "feeds", guild=self.get_guild(ctx))
+        if not await self._tag_or_refuse(ctx, self.service.tag_with_edge(
+                puzzle, target_group, "feeds", guild=self.get_guild(ctx))):
+            return
         await ctx.send(
             f":white_check_mark: This puzzle now feeds {target_group.name}. Meta sheets are being updated."
             + await self._overfill_line(ctx, target_group, before))
@@ -2579,7 +2621,9 @@ class Puzzles(commands.Cog):
         if answer.strip():
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=True)
         before = await self._feeding_counts_for(ctx, target_group)
-        await self.service.tag_edge_only(puzzle, target_group, "feeds", self.get_guild(ctx))
+        if not await self._tag_or_refuse(ctx, self.service.tag_edge_only(
+                puzzle, target_group, "feeds", self.get_guild(ctx))):
+            return
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated."
             + await self._overfill_line(ctx, target_group, before))
@@ -2789,7 +2833,9 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_with_edge(puzzle, target_group, "informs", guild=self.get_guild(ctx))
+        if not await self._tag_or_refuse(ctx, self.service.tag_with_edge(
+                puzzle, target_group, "informs", guild=self.get_guild(ctx))):
+            return
         await ctx.send(
             f":white_check_mark: This puzzle now informs {target_group.name}. Meta sheets are being updated.")
 
@@ -2815,8 +2861,10 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_edge_only(puzzle, target_group, "informs", guild=None,
-                                         glyph_guild=self.get_guild(ctx))
+        if not await self._tag_or_refuse(ctx, self.service.tag_edge_only(
+                puzzle, target_group, "informs", guild=None,
+                glyph_guild=self.get_guild(ctx))):
+            return
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}. Meta sheets are being updated.")
 
@@ -2842,7 +2890,9 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_with_edge(puzzle, target_group, "none", guild=self.get_guild(ctx))
+        if not await self._tag_or_refuse(ctx, self.service.tag_with_edge(
+                puzzle, target_group, "none", guild=self.get_guild(ctx))):
+            return
         await ctx.send(
             f":white_check_mark: This puzzle is now in {target_group.name}.")
 
@@ -2868,8 +2918,10 @@ class Puzzles(commands.Cog):
         target_group = await self.resolve_target_group(ctx, meta_code)
         if not target_group:
             return
-        await self.service.tag_edge_only(puzzle, target_group, "none", guild=None,
-                                         glyph_guild=self.get_guild(ctx))
+        if not await self._tag_or_refuse(ctx, self.service.tag_edge_only(
+                puzzle, target_group, "none", guild=None,
+                glyph_guild=self.get_guild(ctx))):
+            return
         await ctx.send(
             f":white_check_mark: This puzzle is now assigned to {target_group.name}.")
 
@@ -4316,7 +4368,7 @@ class Puzzles(commands.Cog):
         """The puzzle's dashboard deep link: the hunt board with its drawer open
         (?puzzle=<id>). A mini is not on the board, so it gets the bare board."""
         url = self._overview_url(ctx, hunt, guild_data)
-        if puzzle.parent_puzzle_id is not None:
+        if puzzle.mini_of is not None:
             return url
         return f"{url}?puzzle={puzzle.id}"
 
@@ -4531,7 +4583,7 @@ class Puzzles(commands.Cog):
         budget = min(1024, 6000 - other - len("Images") - 50)
         # A mini puzzle is not in the board's puzzle list, so its links use the
         # image-only form (?puzzle=<mini> would say the puzzle no longer exists).
-        link_puzzle_id = None if puzzle.parent_puzzle_id is not None else puzzle.id
+        link_puzzle_id = None if puzzle.mini_of is not None else puzzle.id
         try:
             value = images_field_value(
                 pin_images_for(puzzle.id), base, hunt.uid or str(hunt.id), link_puzzle_id, budget)
@@ -4726,7 +4778,7 @@ class Puzzles(commands.Cog):
         self._add_puzzle_links_field(ctx, embed, puzzle, hunt, guild_data)
         self._add_puzzle_status_fields(embed, puzzle)
         embed.add_field(name="Solving", inline=False, value=self._solve_commands_field_value(
-            mini=puzzle.parent_puzzle_id is not None))
+            mini=puzzle.mini_of is not None))
         # !p here creates the new puzzle in the group whose category this channel
         # sits in (cog_before_invoke's tag_group), i.e. alongside this one.
         embed.add_field(
@@ -4736,7 +4788,7 @@ class Puzzles(commands.Cog):
         )
         # A mini cannot be tagged or made a target (both are refused), so its
         # info leaves the Tagging line and !make_target out.
-        is_mini = puzzle.parent_puzzle_id is not None
+        is_mini = puzzle.mini_of is not None
         if not is_mini:
             embed.add_field(
                 name="Tagging (CODE is in the group's pinned message)",

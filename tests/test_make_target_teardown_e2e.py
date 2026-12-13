@@ -57,7 +57,7 @@ def _fake_puzzle_db(mpdb, puzzles):
     duplicate-name check (case-insensitive, like the puzzles.name collation)."""
     mpdb.commit.side_effect = lambda p: None
     mpdb.get_by_attr.side_effect = lambda **kw: puzzles.get(kw.get("id"))
-    mpdb.get_children.return_value = []
+    mpdb.get_minis.return_value = []
     mpdb.get_all_from_tag_group.return_value = list(puzzles.values())
     mpdb.get_solved_by_channel_ids.side_effect = lambda ids: {
         cid: False for cid in ids if any(p.channel_id == cid for p in puzzles.values())}
@@ -255,16 +255,16 @@ async def test_group_convert_deletes_target_predicts_the_bot_made_delete():
 async def test_bot_made_delete_sweeps_the_targets_minis():
     """The delete branch removes the target's minis through delete_puzzle,
     as delete_puzzle and delete_round do, instead of leaving them orphaned
-    (parent_puzzle_id is ON DELETE SET NULL)."""
+    (the parent_puzzle_id column, kept until stage 3, is ON DELETE SET NULL)."""
     group, meta, member = _r_round("Alpha")
     mini = make_puzzle(id=71, name="Alpha mini 1", channel_id=5551, tags=[])
-    mini.parent_puzzle_id = 7
+    mini.mini_of = 7
     puzzles = {7: meta, 5: member, 71: mini}
     guild = _guild(_chan(555, "⭐🧩-alpha"), _chan(444, "late-meta"))
 
     async def to_group(svc, guild, hunt):
         svc.bot.get_cog.return_value.delete_puzzle_spreadsheet.reset_mock()
-        with patch("bot.core.puzzle_service.PuzzleJsonDb.get_children",
+        with patch("bot.core.puzzle_service.PuzzleJsonDb.get_minis",
                    side_effect=lambda pid: [mini] if pid == 7 else []), \
              patch("bot.core.puzzle_service.voice.delete_puzzle_voice_now", AsyncMock()):
             await svc.convert_to_type(guild, hunt, meta, "Group")

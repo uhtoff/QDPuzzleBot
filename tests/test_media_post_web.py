@@ -18,9 +18,9 @@ GUILD_INFO = {"guild_snowflake": 777, "website_url": "https://dash.example/"}
 URL = "/api/media/50/post"
 
 
-def _puzzle(pid=11, hunt_id=4, channel_id=555, name="Cool Puzzle", parent_puzzle_id=None):
+def _puzzle(pid=11, hunt_id=4, channel_id=555, name="Cool Puzzle", mini_of=None):
     return SimpleNamespace(id=pid, hunt_id=hunt_id, channel_id=channel_id, name=name,
-                           parent_puzzle_id=parent_puzzle_id)
+                           mini_of=mini_of)
 
 
 def _evidence(eid=21, hunt_id=4, media_id=50, source=11):
@@ -287,7 +287,7 @@ async def test_puzzle_without_channel_is_404():
             await _refused(c, await _post(c, puzzle_id="11"), 404, "not_found_or_forbidden")
 
 
-MINI = {11: _puzzle(name="Tiny", parent_puzzle_id=3)}
+MINI = {11: _puzzle(name="Tiny", mini_of=3)}
 
 
 @pytest.mark.asyncio

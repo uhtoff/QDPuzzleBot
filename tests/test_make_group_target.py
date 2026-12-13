@@ -102,7 +102,7 @@ async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
         mcl.move_channel_to_owner = AsyncMock(return_value=True)
         mpdb.commit.side_effect = lambda p: None
         mpdb.get_by_attr.side_effect = lambda **kw: puzzles.get(kw.get("id"))
-        mpdb.get_children.return_value = []
+        mpdb.get_minis.return_value = []
         mpdb.get_all_from_tag_group.return_value = list(puzzles.values())
         mpdb.get_solved_by_channel_ids.side_effect = lambda ids: (
             solved_by_channel if solved_by_channel is not None
@@ -168,7 +168,7 @@ class TestRefusals:
     @pytest.mark.asyncio
     async def test_is_mini(self):
         svc = _service()
-        r = await _run(svc, _group(), _new_member(parent_puzzle_id=3), _old_target(),
+        r = await _run(svc, _group(), _new_member(mini_of=3), _old_target(),
                        raises=RuntimeError)
         assert str(r["result"].value) == "is_mini"
         _assert_nothing_changed(svc, r)
@@ -473,7 +473,7 @@ class TestSwap:
                  patch("bot.core.puzzle_service.HuntJsonDb") as mhdb, \
                  patch("bot.core.puzzle_service.category_layout") as mcl:
                 mpdb.get_by_attr.side_effect = lambda **kw: {5: new, 7: old}.get(kw.get("id"))
-                mpdb.get_children.return_value = []
+                mpdb.get_minis.return_value = []
                 mrdb.get_by_attr.side_effect = lambda **kw: (
                     group if kw.get("target_puzzle_id") == OLD_ID or kw.get("id") == GROUP_ID
                     else None)
@@ -738,7 +738,7 @@ class TestCheckGroupTarget:
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb:
             old = _old_target()
             mpdb.get_by_attr.side_effect = lambda **k: old if k.get("id") == OLD_ID else None
-            mpdb.get_children.return_value = []
+            mpdb.get_minis.return_value = []
             mrdb.get_by_attr.side_effect = lambda **k: owners.get(k.get("target_puzzle_id"))
             try:
                 return svc.check_group_target(group, puzzle, **kw), mpdb, mrdb

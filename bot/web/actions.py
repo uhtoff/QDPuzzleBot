@@ -109,6 +109,20 @@ async def _create_puzzle_or_error(cog, guild, hunt_obj, target_group, name, body
     return puzzle, None
 
 
+_MINI_REFUSALS = {
+    "mini_no_tags": "A mini can't be tagged into a group.",
+    "mini_of_a_mini": "A mini can't have minis of its own.",
+}
+
+
+def _mini_refusal(exc):
+    """The 409 for a service refusal about minis, or None for any other error."""
+    code = str(exc)
+    if code not in _MINI_REFUSALS:
+        return None
+    return jsonify({"error": code, "message": _MINI_REFUSALS[code]}), 409
+
+
 def _error_slug(exc):
     """The client-safe rendering of a RuntimeError raised by the service layer.
 
@@ -1980,6 +1994,12 @@ async def retag_puzzle(puzzle_id):
             # masked as success.
             logger.exception("retag: sheet refresh failed for puzzle %s", puzzle.id)
             warning = "A sheet refresh failed; the change is saved. Use Rebuild to retry."
+        except RuntimeError as exc:
+            # After SheetRefreshError (a RuntimeError), which is caught above.
+            refusal = _mini_refusal(exc)
+            if refusal is None:
+                raise
+            return refusal
         hunt_obj = HuntJsonDb.get_by_attr(id=ctx["hunt"]["id"])
         if mode == "clear":
             # Every untag above skipped its own write; one now (never raises).
@@ -3601,6 +3621,9 @@ async def create_mini(puzzle_id):
         try:
             mini = await cog.service.create_mini(guild, hunt_obj, minimeta, name)
         except RuntimeError as exc:
+            refusal = _mini_refusal(exc)
+            if refusal is not None:
+                return refusal
             return jsonify({"error": _error_slug(exc)}), 400
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
@@ -3642,7 +3665,7 @@ async def delete_mini(puzzle_id, mini_id):
 
     async with puzzle_lock(puzzle_id):
         mini = PuzzleJsonDb.get_by_attr(id=mini_id)
-        if mini is None or mini.parent_puzzle_id != puzzle_id:
+        if mini is None or mini.mini_of != puzzle_id:
             return jsonify({"error": "mini_not_found"}), 404
 
         name = mini.name

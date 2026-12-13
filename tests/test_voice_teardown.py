@@ -167,7 +167,7 @@ async def test_delete_round_deletes_member_puzzle_voice():
          patch("bot.core.puzzle_service.category_layout.delete_group_categories",
                AsyncMock(return_value=False)):
         pdb.get_all_from_tag_group.return_value = [target]
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         pdb.get_by_attr.return_value = None
         tgcdb.get_for_group.return_value = []
         await svc.delete_round(guild, hunt, tag_group)

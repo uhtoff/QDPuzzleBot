@@ -1,0 +1,476 @@
+diff --git a/frontend/src/components/BoardGroup.tsx b/frontend/src/components/BoardGroup.tsx
+index 0bf783c5..dd1829f1 100644
+--- a/frontend/src/components/BoardGroup.tsx
++++ b/frontend/src/components/BoardGroup.tsx
+@@ -260,6 +260,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
+               minis={p.mini_puzzles}
+               uid={huntUid}
+               canManage={canManage}
++              onOpen={(m) => onOpenNotes(m as unknown as Puzzle)}
+             />
+           </Table.Td>
+         </Table.Tr>
+diff --git a/frontend/src/components/MiniPuzzlePanel.tsx b/frontend/src/components/MiniPuzzlePanel.tsx
+index a5cff1de..ec39c83f 100644
+--- a/frontend/src/components/MiniPuzzlePanel.tsx
++++ b/frontend/src/components/MiniPuzzlePanel.tsx
+@@ -1,11 +1,9 @@
+-import { useEffect, useState } from "react";
+-import { useStackedRows } from "../hooks/useStackedRows";
+-import { ActionIcon, Badge, Box, Button, Group, Stack, Text, TextInput, Tooltip } from "@mantine/core";
+-import { IconCheck, IconEdit, IconPencil, IconTrash, IconX } from "@tabler/icons-react";
++import { useState } from "react";
++import { ActionIcon, Anchor, Badge, Box, Button, Group, Indicator, Stack, Text, TextInput, Tooltip } from "@mantine/core";
++import { IconCircleCheck, IconNote } from "@tabler/icons-react";
+ import type { MiniPuzzle } from "../types";
+-import { useCreateMini, useDeleteMini, useRenamePuzzle, useSolvePuzzle } from "../api";
+-import { notifyError, showSheetWarning } from "../util";
+-import { ConfirmModal } from "./ConfirmModal";
++import { useCreateMini } from "../api";
++import { notifyError } from "../util";
+ import { SolveModal } from "./PuzzleEditCells";
+ 
+ interface Props {
+@@ -13,68 +11,14 @@ interface Props {
+   minis: MiniPuzzle[];
+   uid: string;
+   canManage?: boolean;
++  /** Opens the ordinary puzzle drawer for a child (point 5). */
++  onOpen?: (mini: MiniPuzzle) => void;
+ }
+ 
+-export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Props) {
+-  const stacked = useStackedRows();
++export function MiniPuzzlePanel({ parentId, minis, uid, onOpen }: Props) {
+   const [newName, setNewName] = useState("");
+-  const [solveInputs, setSolveInputs] = useState<Record<number, string>>({});
+   const createMini = useCreateMini(uid);
+-  const deleteMini = useDeleteMini(uid);
+-  const solvePuzzle = useSolvePuzzle(uid);
+   const [solveMini, setSolveMini] = useState<number | null>(null);
+-  const [deleteTarget, setDeleteTarget] = useState<MiniPuzzle | null>(null);
+-  const renamePuzzle = useRenamePuzzle(uid);
+-  // The mini being renamed and the text in its box.
+-  const [renaming, setRenaming] = useState<{ id: number; text: string } | null>(null);
+-  // Names saved but not yet back from the server: shown at once, dropped when the
+-  // board carries them (or the save fails, which puts the old name back).
+-  const [pendingNames, setPendingNames] = useState<Record<number, string>>({});
+-
+-  useEffect(() => {
+-    setPendingNames((prev) => {
+-      const left = Object.fromEntries(Object.entries(prev).filter(
+-        ([id, name]) => minis.some((m) => m.id === Number(id) && m.name !== name)));
+-      return Object.keys(left).length === Object.keys(prev).length ? prev : left;
+-    });
+-  }, [minis]);
+-
+-
+-  // Enter or the tick saves; Escape or the cross abandons. A blank or unchanged
+-  // name just closes the box. A mini's thread never clashes with a channel, so
+-  // there is no channel-suffix prompt here (unlike the drawer's rename).
+-  function commitRename(mini: MiniPuzzle) {
+-    if (!renaming) return;
+-    const name = renaming.text.trim();
+-    setRenaming(null);
+-    if (!name || name === (pendingNames[mini.id] ?? mini.name)) return;
+-    setPendingNames((prev) => ({ ...prev, [mini.id]: name }));
+-    // mutateAsync, not mutate's per-call callbacks: those fire only for the latest
+-    // call, so renaming a second mini before the first returned lost the first's
+-    // failure (review 2026-12-08). Each promise settles for its own rename.
+-    renamePuzzle.mutateAsync({ puzzleId: mini.id, name }).then(showSheetWarning, (err) => {
+-      setPendingNames((prev) => withoutFailedName(prev, mini.id, name));
+-      notifyError(err);
+-    });
+-  }
+-
+-  function setSolveInput(id: number, val: string) {
+-    setSolveInputs((prev) => ({ ...prev, [id]: val }));
+-  }
+-
+-  function runDeleteMini() {
+-    if (!deleteTarget) return;
+-    deleteMini.mutate(
+-      { parentId, miniId: deleteTarget.id },
+-      {
+-        onSuccess: (data) => {
+-          showSheetWarning(data);
+-          setDeleteTarget(null);
+-        },
+-        onError: notifyError,
+-      }
+-    );
+-  }
+ 
+   return (
+     <Box p="xs" bg="var(--mantine-color-gray-0)" style={{ borderTop: "1px solid var(--mantine-color-gray-3)" }}>
+@@ -82,133 +26,43 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
+         {minis.length === 0 && (
+           <Text size="sm" c="dimmed">No mini-puzzles yet.</Text>
+         )}
+-        {minis.map((mini, i) => {
+-          const solve = () =>
+-            solvePuzzle.mutate(
+-              { puzzleId: mini.id, solution: solveInputs[mini.id] },
+-              { onSuccess: () => setSolveInput(mini.id, ""), onError: notifyError }
+-            );
+-          const editing = renaming?.id === mini.id;
+-          const label = (
+-            <>
+-              <Text size="sm" fw={500} style={{ minWidth: 24 }}>{i + 1}.</Text>
+-              {editing ? (
+-                <>
+-                  <TextInput
+-                    size="xs"
+-                    aria-label="Mini-puzzle name"
+-                    value={renaming.text}
+-                    onChange={(e) => setRenaming({ id: mini.id, text: e.currentTarget.value })}
+-                    onKeyDown={(e) => {
+-                      if (e.key === "Enter") commitRename(mini);
+-                      if (e.key === "Escape") setRenaming(null);
+-                    }}
+-                    autoFocus
+-                    style={{ flex: 1 }}
+-                  />
+-                  <ActionIcon size="sm" variant="light" color="green" aria-label="Save name"
+-                    onClick={() => commitRename(mini)}>
+-                    <IconCheck size={14} />
+-                  </ActionIcon>
+-                  <ActionIcon size="sm" variant="subtle" color="gray" aria-label="Cancel rename"
+-                    onClick={() => setRenaming(null)}>
+-                    <IconX size={14} />
+-                  </ActionIcon>
+-                </>
++        {minis.map((mini, i) => (
++          <Group key={mini.id} gap="xs" wrap="nowrap">
++            <Text size="sm" fw={500} style={{ minWidth: 24 }}>{i + 1}.</Text>
++            <Box style={{ flex: 1, minWidth: 0 }}>
++              {onOpen ? (
++                <Anchor component="button" type="button" size="sm" c="inherit" ta="left"
++                  onClick={() => onOpen(mini)}>
++                  {mini.name}
++                </Anchor>
+               ) : (
+-                <>
+-                  <Text size="sm" style={{ flex: 1 }}>{pendingNames[mini.id] ?? mini.name}</Text>
+-                  {/* Renaming is organiser-tier on the server, like delete. */}
+-                  {canManage && (
+-                    <Tooltip label="Rename mini-puzzle">
+-                      <ActionIcon size="sm" variant="subtle" color="gray"
+-                        aria-label="Rename mini-puzzle"
+-                        onClick={() => setRenaming({
+-                          id: mini.id, text: pendingNames[mini.id] ?? mini.name })}>
+-                        <IconPencil size={14} />
+-                      </ActionIcon>
+-                    </Tooltip>
+-                  )}
+-                </>
++                <Text size="sm">{mini.name}</Text>
+               )}
+-            </>
+-          );
+-          const answer = mini.solved ? (
+-            <Badge color="green" variant="light">{mini.solution}</Badge>
+-          ) : (
+-            <TextInput
+-              size="xs"
+-              placeholder="Answer…"
+-              value={solveInputs[mini.id] ?? ""}
+-              onChange={(e) => setSolveInput(mini.id, e.currentTarget.value)}
+-              onKeyDown={(e) => {
+-                if (e.key === "Enter" && solveInputs[mini.id]) solve();
+-              }}
+-              style={stacked ? { flex: 1 } : { width: 160 }}
+-            />
+-          );
+-          const buttons = (
+-            <>
+-              {mini.solved ? (
+-                // Opens the answer window: the answer's pencil changes it, and
+-                // Mark unsolved is there too.
+-                <Tooltip label="Change answer or unsolve">
+-                  <ActionIcon
+-                    size="sm"
+-                    variant="subtle"
+-                    color="gray"
+-                    aria-label="Change answer or unsolve"
+-                    onClick={() => setSolveMini(mini.id)}
+-                  >
+-                    <IconEdit size={14} />
+-                  </ActionIcon>
+-                </Tooltip>
+-              ) : (
+-                <Tooltip label="Mark solved">
+-                  <ActionIcon
+-                    size="sm"
+-                    variant="subtle"
+-                    color="green"
+-                    disabled={!solveInputs[mini.id]}
+-                    onClick={solve}
+-                  >
+-                    <IconCheck size={14} />
+-                  </ActionIcon>
+-                </Tooltip>
+-              )}
+-              {canManage && (
+-                <Tooltip label="Delete mini-puzzle">
+-                  <ActionIcon
+-                    size="sm"
+-                    variant="subtle"
+-                    color="red"
+-                    onClick={() => setDeleteTarget(mini)}
+-                  >
+-                    <IconTrash size={14} />
+-                  </ActionIcon>
+-                </Tooltip>
+-              )}
+-            </>
+-          );
+-          // Phone width: the name keeps the whole line and the answer drops to the
+-          // next one (beside it, the name wrapped a few letters at a time).
+-          return stacked ? (
+-            <Box key={mini.id}>
+-              <Group gap="xs" wrap="nowrap">{label}</Group>
+-              <Group gap="xs" wrap="nowrap" mt={4} pl={32}>
+-                {answer}
+-                {mini.solved && <Box style={{ flex: 1 }} />}
+-                {buttons}
+-              </Group>
+             </Box>
+-          ) : (
+-            <Group key={mini.id} gap="xs" wrap="nowrap">
+-              {label}
+-              {answer}
+-              {buttons}
++            {mini.solved && <Badge color="green" variant="light">{mini.solution}</Badge>}
++            {/* The ordinary row's two buttons: the solve dialog (which also
++                changes an answer and unsolves) and the drawer. */}
++            <Group gap={4} wrap="nowrap">
++              <Tooltip label={mini.solved ? "Change answer or unsolve" : "Mark solved"}>
++                <ActionIcon variant="subtle" color="green" aria-label="Solve"
++                  onClick={() => setSolveMini(mini.id)}>
++                  <IconCircleCheck size={17} />
++                </ActionIcon>
++              </Tooltip>
++              {onOpen && (
++                <Indicator label={mini.notes?.length ?? 0} size={16}
++                  disabled={!mini.notes?.length} color="blue" zIndex={1}>
++                  <Tooltip label="Notes">
++                    <ActionIcon variant="subtle" color="gray" aria-label="Notes"
++                      onClick={() => onOpen(mini)}>
++                      <IconNote size={16} />
++                    </ActionIcon>
++                  </Tooltip>
++                </Indicator>
++              )}
+             </Group>
+-          );
+-        })}
++          </Group>
++        ))}
+ 
+         <Group gap="xs">
+           <TextInput
+@@ -252,15 +106,6 @@ export function MiniPuzzlePanel({ parentId, minis, uid, canManage = false }: Pro
+         }}
+         mini
+       />
+-      <ConfirmModal
+-        opened={deleteTarget !== null}
+-        onClose={() => setDeleteTarget(null)}
+-        onConfirm={runDeleteMini}
+-        title="Delete mini-puzzle"
+-        message={`Permanently delete "${deleteTarget?.name ?? ""}", its Discord thread and its sheet tab? This cannot be undone.`}
+-        confirmLabel="Delete mini"
+-        confirmColor="red"
+-      />
+     </Box>
+   );
+ }
+diff --git a/frontend/src/components/PuzzleDrawer.tsx b/frontend/src/components/PuzzleDrawer.tsx
+index d0f1873d..dcef1806 100644
+--- a/frontend/src/components/PuzzleDrawer.tsx
++++ b/frontend/src/components/PuzzleDrawer.tsx
+@@ -58,6 +58,11 @@ interface Props {
+   detail: HuntDetail;
+   voice: LiveVoice;
+   onClose: () => void;
++  /** Set when `puzzle` is a child: the drawer is headed "parent › child" and
++   *  leaves out what a child does not have (voice, type, and the extension's
++   *  two buttons, which act on the parent's sheet and chat). */
++  parent?: Puzzle | null;
++  onOpenPuzzle?: (id: number) => void;
+   /** Deep link: media whose editor the image strip should open. */
+   openMediaId?: number | null;
+   onMediaOpened?: () => void;
+@@ -74,7 +79,7 @@ function MetaRow({ label, children }: { label: string; children: React.ReactNode
+   );
+ }
+ 
+-export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = null, onMediaOpened }: Props) {
++export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voice, onClose, openMediaId = null, onMediaOpened }: Props) {
+   const uid = detail.hunt.uid;
+   const editable = !detail.hunt.archived;
+   // A full-screen modal opened from the images strip: Esc there must not also
+@@ -185,6 +190,17 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
+     send(false);
+   };
+ 
++  // A child's heading: "parent › child". The parent's name opens its drawer.
++  const crumb = parent ? (
++    <>
++      <Anchor component="button" type="button" size="sm" c="dimmed"
++        onClick={() => onOpenPuzzle?.(parent.id)}>
++        {parent.name}
++      </Anchor>
++      <Text size="sm" c="dimmed">›</Text>
++    </>
++  ) : null;
++
+   return (
+     <Drawer
+       opened={puzzle !== null}
+@@ -222,6 +238,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
+               </>
+             ) : (
+               <>
++                {crumb}
+                 <Text size="sm" fw={600} style={{ cursor: "pointer" }}
+                   onClick={() => { setRenameEditing(true); setRenameTemp(puzzle.name); }}
+                 >
+@@ -235,12 +252,12 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
+               </>
+             )}
+           </Group>
+-        ) : (puzzle ? puzzle.name : "Puzzle")
++        ) : (puzzle ? <Group gap={4} wrap="nowrap">{crumb}<Text size="sm" fw={600}>{puzzle.name}</Text></Group> : "Puzzle")
+       }
+     >
+       {puzzle && (
+         <Stack>
+-          {extensionSupports("work") && sheetUrl && (
++          {!parent && extensionSupports("work") && sheetUrl && (
+             <Button
+               variant="light"
+               leftSection={<IconPlayerPlay size={16} />}
+@@ -249,7 +266,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
+               Work on this puzzle
+             </Button>
+           )}
+-          {extensionSupports("openPuzzle") && sheetUrl && puzzleUrl && (
++          {!parent && extensionSupports("openPuzzle") && sheetUrl && puzzleUrl && (
+             <Button
+               variant="light"
+               leftSection={<IconBrowserPlus size={16} />}
+@@ -258,6 +275,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
+               Open puzzle as a tab group
+             </Button>
+           )}
++          {!parent && (
+           <PuzzleVoiceControl
+             voiceUrl={puzzle.voice_url}
+             count={puzzleVoiceCount(puzzle, voice)}
+@@ -266,6 +284,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
+             pending={createVoice.isPending}
+             onCreate={runCreateVoice}
+           />
++          )}
+           {editable ? (
+             <Stack gap="xs">
+               <MetaRow label="Status">
+@@ -285,7 +304,8 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
+                   }
+                 />
+               </MetaRow>
+-              <MetaRow label="Type">
++{!parent && (
++                            <MetaRow label="Type">
+                 {/* Keyed: TypeCell keeps its own edit draft, which this
+                     component cannot reach from the reset effect above. */}
+                 <TypeCell
+@@ -296,6 +316,7 @@ export function PuzzleDrawer({ puzzle, detail, voice, onClose, openMediaId = nul
+                   }
+                 />
+               </MetaRow>
++              )}
+               <MetaRow label="Link">
+                 <Popover opened={linkOpened} onClose={closeLink} position="bottom-start" withArrow shadow="md">
+                   <Popover.Target>
+diff --git a/frontend/src/components/PuzzleTable.tsx b/frontend/src/components/PuzzleTable.tsx
+index fa65bb8f..b38880a1 100644
+--- a/frontend/src/components/PuzzleTable.tsx
++++ b/frontend/src/components/PuzzleTable.tsx
+@@ -349,6 +349,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
+               minis={p.mini_puzzles}
+               uid={huntUid}
+               canManage={canManage}
++              onOpen={(m) => onOpenNotes(m as unknown as Puzzle)}
+             />
+           </Table.Td>
+         </Table.Tr>
+diff --git a/frontend/src/pages/HuntBoard.tsx b/frontend/src/pages/HuntBoard.tsx
+index 85ef8a46..aac8c1ab 100644
+--- a/frontend/src/pages/HuntBoard.tsx
++++ b/frontend/src/pages/HuntBoard.tsx
+@@ -421,7 +421,14 @@ export default function HuntBoard() {
+   // A view that is no longer offered (Canvas just switched off, say) falls back to By group.
+   const activeControlView: BoardView = views.some((v) => v.value === selectedView) ? selectedView : "board";
+   const shown: BoardView = views.some((v) => v.value === renderedView) ? renderedView : "board";
+-  const notesPuzzle = notesPuzzleId != null ? allPuzzles.find((p) => p.id === notesPuzzleId) ?? null : null;
++  // Point 5: a child is not in allPuzzles; it is found under its parent.
++  const notesParent = notesPuzzleId != null
++    ? allPuzzles.find((p) => p.mini_puzzles.some((m) => m.id === notesPuzzleId)) ?? null : null;
++  const notesPuzzle = notesPuzzleId != null
++    ? allPuzzles.find((p) => p.id === notesPuzzleId)
++      ?? (notesParent?.mini_puzzles.find((m) => m.id === notesPuzzleId) as unknown as Puzzle | undefined)
++      ?? null
++    : null;
+   const solvePuzzle = solvePuzzleId != null ? allPuzzles.find((p) => p.id === solvePuzzleId) ?? null : null;
+   const pct = data.summary.total ? Math.round((data.summary.solved / data.summary.total) * 100) : 0;
+ 
+@@ -615,7 +622,7 @@ export default function HuntBoard() {
+         })()}
+       </Box>
+ 
+-      <PuzzleDrawer puzzle={notesPuzzle} detail={data} voice={voice} onClose={() => { setNotesPuzzleId(null); setDeepMediaId(null); }}
++      <PuzzleDrawer puzzle={notesPuzzle} parent={notesParent} onOpenPuzzle={setNotesPuzzleId} detail={data} voice={voice} onClose={() => { setNotesPuzzleId(null); setDeepMediaId(null); }}
+         openMediaId={deepMediaId}
+         onMediaOpened={() => setDeepMediaId(null)}
+       />
+diff --git a/frontend/src/types.ts b/frontend/src/types.ts
+index 87909a31..2d18f872 100644
+--- a/frontend/src/types.ts
++++ b/frontend/src/types.ts
+@@ -161,6 +161,8 @@ export interface MiniPuzzle {
+   channel_id: string | null;
+   /** Media ids of the mini's own images (it has no board row to carry them). */
+   image_media_ids: number[];
++  /** Point 5 mock-up: present once the server sends the full puzzle shape. */
++  notes?: string[];
+ }
+ 
+ export interface Puzzle {
+diff --git a/ops/guide-screenshots/fixtures.mjs b/ops/guide-screenshots/fixtures.mjs
+index 9cb784a8..5f111628 100644
+--- a/ops/guide-screenshots/fixtures.mjs
++++ b/ops/guide-screenshots/fixtures.mjs
+@@ -162,6 +162,20 @@ export function buildFixtures(now = FIXED_NOW) {
+       answers: sol ? [{ id: answerId++, answer: sol, position: 0, feeds_nothing: false, placements: [] }] : [],
+       expected_answers: 1, expected_answers_confirmed: true,
+       channel_id: String(900000000000000000 + 311 + i), image_media_ids: [],
++      // Point 5 mock-up: the full puzzle shape.
++      url: i === 1 ? "https://midnight-carnival.example/puzzles/fortune/the-moon" : null,
++      discord_url: `https://discord.com/channels/1/${900000000000000000 + 311 + i}`,
++      discord_deep_url: `discord://-/channels/1/${900000000000000000 + 311 + i}`,
++      sheet_url: `${sheet(31)}#gid=${3110 + i}`,
++      is_meta: false, meta_kind: null, is_minimeta: false, feeds_nothing: false,
++      status: solved ? "solved" : i === 1 ? "in progress" : "unstarted",
++      on_solved_sheet: false, priority: i === 1 ? "high" : "medium", puzzle_type: "Mini",
++      notes: i === 1 ? ["The phases run **waning to waxing**, so read the card right to left.",
++                        "Juno: the craters spell something in Braille, photo is in the images."] : [],
++      start_time: null, solve_time: null, last_activity: null, activity: null,
++      rounds: [], mini_puzzles: [],
++      sheets: i === 1 ? [{ id: 511, name: "Moon phases scratch", page_id: null, url: "https://docs.google.com/spreadsheets/d/carnival-scratch-312/edit" }] : [],
++      voice_channel_id: null, voice_url: null, voice_count: 0, parent_puzzle_id: 31,
+     };
+   });
+   const fortune = mk(31, "Fortune Teller's Cards", {

@@ -25,7 +25,7 @@ def patched():
         g: GROUPS[g].target_puzzle_id or 0 for g in ids if g in GROUPS}
     mocks["PuzzleJsonDb"].get_by_attr.side_effect = lambda id=None, **_: TARGETS.get(id)
     mocks["PuzzleJsonDb"].get_all_from_hunt.return_value = []
-    mocks["PuzzleJsonDb"].get_children.return_value = []
+    mocks["PuzzleJsonDb"].get_minis.return_value = []
     mocks["HuntJsonDb"].get_by_attr.return_value = make_hunt()
     mocks["GuildSettingsDb"].get.return_value = None
     mocks["category_layout"].primary_category.return_value = None   # no ⭐

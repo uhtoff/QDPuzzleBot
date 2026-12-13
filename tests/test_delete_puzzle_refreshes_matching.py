@@ -30,7 +30,7 @@ async def _delete(svc, hunt, puzzle, children=None):
          patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
          patch.object(svc, "_safe_delete_channel", new=AsyncMock(return_value=True)), \
          patch.object(svc, "refresh_matching_tab_safe", new=AsyncMock()) as refresh:
-        pdb.get_children.side_effect = lambda pid: children.get(pid, [])
+        pdb.get_minis.side_effect = lambda pid: children.get(pid, [])
         await svc.delete_puzzle(None, hunt, puzzle)
         # Let the fire-and-forget task run while the mock is still installed.
         import asyncio
@@ -51,13 +51,13 @@ async def test_deleting_a_puzzle_refreshes_the_matching_tab_for_its_hunt():
 
 @pytest.mark.asyncio
 async def test_deleting_a_minimeta_parent_refreshes_once_not_per_mini():
-    """Minis are never on the tab (parent_puzzle_id set), and the parent's own
+    """Minis are never on the tab (mini_of set), and the parent's own
     refresh runs after they are gone -- so TWO minis must still mean ONE refresh."""
     svc = _svc()
     hunt = make_hunt()
     parent = make_puzzle(id=1, tags=[], channel_id=None)
-    mini_a = make_puzzle(id=2, tags=[], channel_id=None, parent_puzzle_id=1)
-    mini_b = make_puzzle(id=3, tags=[], channel_id=None, parent_puzzle_id=1)
+    mini_a = make_puzzle(id=2, tags=[], channel_id=None, mini_of=1)
+    mini_b = make_puzzle(id=3, tags=[], channel_id=None, mini_of=1)
 
     refresh = await _delete(svc, hunt, parent, children={1: [mini_a, mini_b]})
 
@@ -112,7 +112,7 @@ async def test_deleting_a_round_refreshes_the_matching_tab_after_the_group_goes(
                       new=AsyncMock(side_effect=refresh)) as refresh_m:
         pdb.get_all_from_tag_group.return_value = [target, member]
         pdb.get_by_attr.return_value = None
-        pdb.get_children.return_value = []
+        pdb.get_minis.return_value = []
         tgcdb.get_for_group.return_value = []
         hcdb.get_for_group.return_value = []
         tgdb.delete.side_effect = lambda gid: order.append("group_deleted")

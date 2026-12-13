@@ -647,7 +647,7 @@ class GoogleSheets(commands.Cog):
         puzzle, or a mini, whose file id is its minimeta's -- loses only its
         tab, in the spreadsheet the location rule names. Decided from the row,
         so a mini can never take its minimeta's file with it."""
-        if puzzle_data.google_sheet_id and not puzzle_data.parent_puzzle_id:
+        if puzzle_data.google_sheet_id and not puzzle_data.mini_of:
             if puzzle_data.google_sheet_id in (self.get_spreadsheet_id(),
                                                self.get_solved_sheet_id()):
                 # Never take a hunt-level spreadsheet (the reference or solved
@@ -740,13 +740,13 @@ class GoogleSheets(commands.Cog):
         """Solve/unsolve placement dispatch: (files, own_file). Files hunt
         only when the caller passes one whose sheet_mode is "files"; own_file is
         a puzzle with its own spreadsheet (targets and minimetas included) --
-        a mini (parent_puzzle_id) lives in its minimeta's file instead."""
+        a mini (subpuzzle tag, mini_of) lives in its minimeta's file instead."""
         files = hunt is not None and getattr(hunt, "sheet_mode", "tabs") == "files"
         if files and not puzzle_data.google_sheet_id:
             # No file (its copy failed): there is nothing to address, and the
             # location rule would otherwise fall back to the reference sheet.
             raise RuntimeError("puzzle_sheet_missing")
-        return files, files and not puzzle_data.parent_puzzle_id
+        return files, files and not puzzle_data.mini_of
 
     async def _move_puzzle_file(self, puzzle_data, to_folder, from_folder) -> None:
         """Files mode: move a solved/unsolved puzzle's file between the hunt's
@@ -1173,11 +1173,11 @@ class GoogleSheets(commands.Cog):
 
         Tabs (no hunt, or sheet_mode "tabs"): a tab in the spreadsheet the
         location rule names, exactly as always. Files: a puzzle gets its own
-        file (create_puzzle_file); a mini (parent_puzzle_id) gets a tab in its
+        file (create_puzzle_file); a mini (subpuzzle tag, mini_of) gets a tab in its
         minimeta's file, which the caller has set as its google_sheet_id --
         without one it is refused before any call (parent_sheet_missing)."""
         if hunt is not None and getattr(hunt, "sheet_mode", "tabs") == "files":
-            if not puzzle_data.parent_puzzle_id:
+            if not puzzle_data.mini_of:
                 await self.create_puzzle_file(puzzle_data, hunt.drive_folder_id,
                                               header_links=header_links)
                 return
@@ -2712,39 +2712,6 @@ class GoogleSheets(commands.Cog):
         await self._add_contribution_table(page_id, header_row=sheet_layout.FROZEN_ROWS,
                                            spreadsheet_id=spreadsheet_id)
         return None
-
-    async def render_minimeta_contribution(self, minimeta, members, link_for=None):
-        """Render the contribution table on a minimeta's own tab.
-
-        Synthesizes a 'Feeder' row for each mini-puzzle child, keyed by puzzle id
-        for stable reconciliation. Lazily promotes the tab to target layout (inserts
-        the 4-column contribution area at A–D) if the Table is not yet present —
-        this handles both new minimetas and ones created before this feature."""
-        page_id = minimeta.google_page_id
-        if page_id is None:
-            return
-        # _ensure_contribution_table is the stronger form of the bare has_table
-        # test that used to live here (M18): it probes the tab's actual geometry
-        # before promoting, where "no Table -> promote" re-shifted a
-        # tableless-but-already-promoted tab and inserted four more columns.
-        # Its own spreadsheet by the location rule: a solved tab-hunt minimeta's
-        # tab is on the solved spreadsheet (code map complication 9).
-        spreadsheet_id = self.spreadsheet_of(minimeta)
-        snapshot = await self._ensure_contribution_table(minimeta, spreadsheet_id=spreadsheet_id)
-        rows = [
-            [f"feeds:{m.id}", Link(m.name, link_for(m)) if link_for is not None else m.name, "Feeder", m.solution.upper() if m.solution else ""]
-            for m in members
-            if m.id != minimeta.id
-        ]
-        await self.reconcile_table(
-            page_id=page_id,
-            desired_rows=rows,
-            data_col_count=len(self.CONTRIBUTION_HEADER),
-            grey_below=True,
-            table_name=contribution_table_name(page_id),
-            sheet_snapshot=snapshot,
-            spreadsheet_id=spreadsheet_id,
-        )
 
     async def render_contribution(self, target_puzzle, tag_group_id, members, evidence,
                                   link_for=None):
