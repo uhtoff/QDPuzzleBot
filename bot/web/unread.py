@@ -100,7 +100,7 @@ def build_channels(hunt, puzzles, guild_snowflake, markers, counts, lasts, *, so
             discord_url=(f"https://discord.com/channels/{guild_snowflake}/{gid}"
                          if guild_snowflake else None)))
     for p in puzzles:
-        if not p.get("channel_id") or p.get("parent_puzzle_id"):
+        if not p.get("channel_id") or p.get("mini_of"):
             continue
         cid = int(p["channel_id"])
         solved = bool(p.get("solved"))

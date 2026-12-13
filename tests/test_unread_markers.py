@@ -99,7 +99,7 @@ def _bc_puz(**kw):
             "solved": False, "solution": None, "solve_time": None, "solved_by": None,
             "sheet_url": "https://docs.google.com/spreadsheets/d/x/edit#gid=1",
             "discord_url": "https://discord.com/channels/777/900", "url": None,
-            "parent_puzzle_id": None}
+            "mini_of": None}
     return {**base, **kw}
 
 
@@ -151,7 +151,7 @@ def test_build_channels_without_a_general_channel():
 
 def test_build_channels_skips_channelless_and_mini_puzzles():
     out = _bc_build([_bc_puz(id=1, channel_id=None),
-                     _bc_puz(id=2, channel_id="902", parent_puzzle_id=5),
+                     _bc_puz(id=2, channel_id="902", mini_of=5),
                      _bc_puz(id=3, channel_id="903")],
                     markers={800: SNOW_A, 902: SNOW_A, 903: SNOW_A})
     assert [e["channel_id"] for e in out] == ["800", "903"]

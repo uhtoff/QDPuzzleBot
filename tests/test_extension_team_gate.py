@@ -31,7 +31,7 @@ HUNT = {"id": 10, "uid": "SECRETUID", "name": "SECRET-HUNT", "url": "https://sec
 PUZZLE = {"id": 9, "hunt_id": 10, "name": "SECRET-PUZZLE", "solved": 0, "channel_id": 901,
           "url": "https://secret.example/hunt/puzzle/secret-puzzle", "sheet_url": "https://sheet/SECRET",
           "google_sheet_id": "PSHEET", "on_solved_sheet": 0, "google_page_id": 3,
-          "parent_puzzle_id": None}
+          "mini_of": None}
 MESSAGES = [{"id": 1, "content": "SECRET-MESSAGE", "author": "a"}]
 
 

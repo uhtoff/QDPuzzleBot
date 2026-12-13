@@ -96,7 +96,7 @@ def test_board_payload_is_unchanged_by_conversion():
         assert [r["id"] for r in by_id[s["z"]]["rounds"]] == [s["ug"]]
         assert [m["id"] for m in by_id[s["p"]]["mini_puzzles"]] == [s["c1"], s["c2"]]
         assert [m["id"] for m in by_id[s["x"]]["mini_puzzles"]] == [s["m"]]
-        assert [m["parent_puzzle_id"] for m in by_id[s["p"]]["mini_puzzles"]] == [s["p"], s["p"]]
+        assert [m["mini_of"] for m in by_id[s["p"]]["mini_puzzles"]] == [s["p"], s["p"]]
 
         _clear_column(s)
         after = asyncio.run(data.get_hunt_puzzles(hunt, None))

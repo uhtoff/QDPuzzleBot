@@ -575,7 +575,7 @@ async def hunt_unread(uid):
     puzzles = await data.get_hunt_puzzles(hunt, guild_snowflake)
     ids = ([int(hunt["channel_id"])] if hunt.get("channel_id") else []) + [
         int(p["channel_id"]) for p in puzzles
-        if p.get("channel_id") and not p.get("parent_puzzle_id")]
+        if p.get("channel_id") and not p.get("mini_of")]
     own = await data.get_own_last_message_ids(ids, int(user["id"]), baseline)
     markers = unread.effective_markers(ids, baseline, read, own)
     counts = await data.get_unread_counts(markers)

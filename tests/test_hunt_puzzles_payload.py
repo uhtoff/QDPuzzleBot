@@ -109,9 +109,9 @@ async def test_minis_attach_to_their_parent_and_are_not_top_level():
     out, _ = await _run(
         main=[_row(id=1, name="Minimeta")],
         minis=[{"id": 2, "name": "Mini one", "solved": 1, "solution": "AAA",
-                "channel_id": 901, "parent_puzzle_id": 1},
+                "channel_id": 901, "mini_of": 1},
                {"id": 3, "name": "Mini two", "solved": 0, "solution": None,
-                "channel_id": 902, "parent_puzzle_id": 1}],
+                "channel_id": 902, "mini_of": 1}],
     )
 
     assert [p["id"] for p in out] == [1], "minis must not be top-level puzzles"
@@ -129,11 +129,11 @@ async def test_a_mini_carries_the_ids_of_its_own_images():
     out, _ = await _run(
         main=[_row(id=1, name="Minimeta")],
         minis=[{"id": 2, "name": "Mini one", "solved": 0, "solution": None,
-                "channel_id": 901, "parent_puzzle_id": 1},
+                "channel_id": 901, "mini_of": 1},
                {"id": 3, "name": "Mini two", "solved": 0, "solution": None,
-                "channel_id": 902, "parent_puzzle_id": 1},
+                "channel_id": 902, "mini_of": 1},
                {"id": 4, "name": "Mini three", "solved": 0, "solution": None,
-                "channel_id": 903, "parent_puzzle_id": 1}],
+                "channel_id": 903, "mini_of": 1}],
         images=[{"puzzle_id": 2, "media_id": 71}, {"puzzle_id": 4, "media_id": 73},
                 {"puzzle_id": 2, "media_id": 72}],
     )
@@ -149,7 +149,7 @@ async def test_a_mini_with_many_images_carries_every_id():
     out, fake = await _run(
         main=[_row(id=1, name="Minimeta")],
         minis=[{"id": 2, "name": "Mini", "solved": 0, "solution": None,
-                "channel_id": 901, "parent_puzzle_id": 1}],
+                "channel_id": 901, "mini_of": 1}],
         images=[{"puzzle_id": 2, "media_id": i} for i in ids],
     )
     assert out[0]["mini_puzzles"][0]["image_media_ids"] == ids
@@ -209,7 +209,7 @@ async def test_a_row_referencing_an_absent_puzzle_is_ignored():
     out, _ = await _run(
         main=[_row(id=1)],
         minis=[{"id": 2, "name": "Orphan", "solved": 0, "solution": None,
-                "channel_id": None, "parent_puzzle_id": 999}],
+                "channel_id": None, "mini_of": 999}],
         sheets=[{"id": 7, "puzzle_id": 999, "puzzle_name": "x", "google_page_id": "P",
                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0}],
         rollups=[{"target_puzzle_id": 999, "last_ok": 0, "last_error": "e"}],
@@ -373,7 +373,7 @@ async def test_payload_answers_carry_effective_placements():
                  tag_group_target_puzzle_id=None),
         ],
         minis=[{"id": 2, "name": "Mini", "solved": 0, "solution": None,
-                "channel_id": 901, "parent_puzzle_id": 1}],
+                "channel_id": 901, "mini_of": 1}],
         answers=[
             {"id": 11, "puzzle_id": 1, "answer": "AAA", "position": 0, "feeds_nothing": 0},
             {"id": 12, "puzzle_id": 1, "answer": "BBB", "position": 1, "feeds_nothing": 1},
@@ -400,13 +400,13 @@ async def test_payload_answers_carry_effective_placements():
 
 def _child(**kw):
     """A child row as the child query returns it: the puzzle columns of the main
-    query (no tag columns) plus parent_puzzle_id."""
+    query (no tag columns) plus mini_of."""
     base = {
         "id": 2, "name": "Child", "url": None, "channel_id": 901,
         "google_page_id": "C1", "google_sheet_id": "", "status": "Unstarted",
         "solved": 0, "on_solved_sheet": 0, "solution": None, "priority": None,
         "puzzle_type": "Mini", "notes": None, "start_time": None, "solve_time": None,
-        "last_human_message_at": None, "last_author_name": None, "parent_puzzle_id": 1,
+        "last_human_message_at": None, "last_author_name": None, "mini_of": 1,
     }
     base.update(kw)
     return base
@@ -439,7 +439,7 @@ async def test_a_child_carries_what_the_ordinary_drawer_shows():
     assert two["sheet_url"].endswith("#gid=C2")
     assert one["discord_url"] == "https://discord.com/channels/123/901"
     assert two["discord_url"] == "https://discord.com/channels/123/902"
-    assert one["parent_puzzle_id"] == 1
+    assert one["mini_of"] == 1
     # What a child never is or has.
     for child in (one, two):
         assert child["is_meta"] is False and child["is_minimeta"] is False

@@ -86,7 +86,7 @@ export function buildFixtures(now = FIXED_NOW) {
       voice_channel_id: o.voice ? String(800000000000000000 + id) : null,
       voice_url: o.voice ? `https://discord.com/channels/1/${800000000000000000 + id}` : null,
       voice_count: o.voice ?? 0,
-      parent_puzzle_id: null,
+      mini_of: null,
     };
     // activity sparkline for unsolved, started puzzles
     if (!p.solved && o.startedAgo != null) {
@@ -175,7 +175,7 @@ export function buildFixtures(now = FIXED_NOW) {
       start_time: null, solve_time: null, last_activity: null, activity: null,
       rounds: [], mini_puzzles: [],
       sheets: i === 1 ? [{ id: 511, name: "Moon phases scratch", page_id: null, url: "https://docs.google.com/spreadsheets/d/carnival-scratch-312/edit" }] : [],
-      voice_channel_id: null, voice_url: null, voice_count: 0, parent_puzzle_id: 31,
+      voice_channel_id: null, voice_url: null, voice_count: 0, mini_of: 31,
     };
   });
   const fortune = mk(31, "Fortune Teller's Cards", {

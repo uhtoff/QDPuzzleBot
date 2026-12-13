@@ -11,7 +11,7 @@ HUNT = {"id": 10, "uid": "H1", "name": "Saltmarsh", "channel_id": 800, "archived
 def _ur_puz(pid, channel):
     return {"id": pid, "name": f"P{pid}", "channel_id": channel, "rounds": [],
             "solved": False, "solution": None, "solve_time": None, "sheet_url": None,
-            "discord_url": None, "parent_puzzle_id": None}
+            "discord_url": None, "mini_of": None}
 
 
 @asynccontextmanager
