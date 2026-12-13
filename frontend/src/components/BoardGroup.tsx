@@ -157,7 +157,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
               <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
               <MiniCountBadge puzzle={p} />
               <VoiceBadge count={voiceCount} />
-<PresenceBadge count={presenceCount} />
+              <PresenceBadge count={presenceCount} />
             </Group>
             {(p.answers.length > 0 || !!p.solution) && (
               <Text ff="monospace" size="xs" c={p.solved ? "green" : "dimmed"} mt={2}>
@@ -187,7 +187,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
                 <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
                 <MiniCountBadge puzzle={p} />
                 <VoiceBadge count={voiceCount} />
-<PresenceBadge count={presenceCount} />
+                <PresenceBadge count={presenceCount} />
               </Group>
               <Text ff="monospace" size="xs" c={p.solved ? "green" : "dimmed"} mt={2}>
                 <AnswerText puzzle={p} groupId={groupId} bucket={bucket} fallback="—" />
@@ -215,7 +215,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
                 <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
                 <MiniCountBadge puzzle={p} />
                 <VoiceBadge count={voiceCount} />
-<PresenceBadge count={presenceCount} />
+                <PresenceBadge count={presenceCount} />
               </Group>
             </Table.Td>
             <Table.Td {...bandProps}>

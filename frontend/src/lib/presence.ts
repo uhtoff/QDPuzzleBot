@@ -7,7 +7,11 @@ export type LivePresence = Record<string, number>;
 export const emptyPresence: LivePresence = {};
 
 export function applyPresenceEvent(state: LivePresence, ev: ActivityEvent): LivePresence {
+  // A (re)connect or a dropped-events notice means live values may be stale:
+  // forget them so the board payload is authoritative again.
+  if (ev.type === "ready" || ev.type === "resync") return emptyPresence;
   if (ev.type !== "presence" || !ev.channel_id || typeof ev.presence_count !== "number") return state;
+  if (state[ev.channel_id] === ev.presence_count) return state;
   return { ...state, [ev.channel_id]: ev.presence_count };
 }
 

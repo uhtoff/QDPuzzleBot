@@ -21,6 +21,20 @@ describe("applyPresenceEvent", () => {
     expect(applyPresenceEvent(s, ev({ type: "presence", presence_count: 2 }))).toBe(s);
     expect(applyPresenceEvent(s, ev({ type: "presence", channel_id: "10" }))).toBe(s);
   });
+  it("returns the same object when the value is unchanged", () => {
+    const s = { "10": 2 };
+    expect(applyPresenceEvent(s, ev({ type: "presence", channel_id: "10", presence_count: 2 }))).toBe(s);
+  });
+  it("forgets live counts on ready, so the payload wins again", () => {
+    const next = applyPresenceEvent({ "10": 1 }, ev({ type: "ready" }));
+    expect(next).toEqual({});
+    expect(puzzlePresenceCount({ channel_id: "10", presence_count: 0 }, next)).toBe(0);
+  });
+  it("forgets live counts on resync, so the payload wins again", () => {
+    const next = applyPresenceEvent({ "10": 1 }, ev({ type: "resync" }));
+    expect(next).toEqual({});
+    expect(puzzlePresenceCount({ channel_id: "10", presence_count: 0 }, next)).toBe(0);
+  });
 });
 
 describe("puzzlePresenceCount", () => {
