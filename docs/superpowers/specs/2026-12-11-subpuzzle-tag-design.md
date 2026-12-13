@@ -381,6 +381,14 @@ existing member that has minis as a group's new target, leaving it with both its
 group and the visible one; the minis' tags should move to the visible group and the hidden
 one go, as for `make_group_target`.
 
+**Ruled (user, 2026-12-13), for 2b.** Both of the questions left open above are answered yes:
+- The server refuses a mini as a clue's target (the dashboard never offered one).
+- A mini's clue assigned to its own parent is refused. This replaces the exception above (no
+  tag, a row named after the mini) for new assignments; a clue already assigned that way keeps
+  showing as it does (the agent's call, put to the user 2026-12-13).
+
+The 2b plan: `docs/superpowers/plans/2026-12-13-subpuzzle-tag-stage-2b.md`.
+
 ## From the live data (2026-12-12), for the stage 2 plan
 
 Read from a copy of the live database, since deleted.

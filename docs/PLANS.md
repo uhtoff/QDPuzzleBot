@@ -1248,9 +1248,12 @@ the user afterwards and works (the unassign half of check 13). Next: the stage 2
   drawer's "Minis" row is settled from a before/after mock-up on the LAN; the user guide.
 - Ruled in 2a and binding on 2b: a mini's answers show only in its own target puzzle's roll-up
   (sheet table and the dashboard answers box); a mini's clue counts as its parent's.
-- Asked and not answered: should the server refuse a mini as an evidence target (the dashboard
-  never offers one)? Should a mini's clue assigned to its OWN parent be refused, where today it
-  shows as a row named after the mini?
+- Ruled (user, 2026-12-13): the server refuses a mini as an evidence target, and refuses a
+  mini's clue assigned to its own parent (today that shows as a row named after the mini).
+- **The 2b plan is written (2026-12-13), not started and not yet read by the user:**
+  `docs/superpowers/plans/2026-12-13-subpuzzle-tag-stage-2b.md`. Four questions were put to the
+  user the same evening and are items 1 to 4 of its "Calls made in this plan"; item 5 (a mini's
+  pending counts answers) is a fifth. No migration; 080 stays free.
 - Seen and left, each true before 2a or outside its plan:
   - `!delete_puzzle` typed in a mini's thread goes round `delete_mini`, so the parent's table
     keeps the row until the next refresh;
