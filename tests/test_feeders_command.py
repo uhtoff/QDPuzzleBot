@@ -75,7 +75,7 @@ async def test_set_guess():
 
 @pytest.mark.parametrize("word", ["clear", "CLEAR"])
 async def test_clear(word):
-    cog, p, g, ctx = _setup()
+    cog, p, g, ctx = _setup(_mc(expected=None, need=None))
     await cog.feeders.callback(cog, ctx, count=word)
     args = cog.service.set_expected_feeding_answers.await_args
     assert args.args[1:] == (g, None) and args.kwargs == {"confirmed": True, "by": "Russ"}
@@ -128,3 +128,19 @@ async def test_a_group_fed_only_by_target_puzzles_takes_a_count():
     await cog.feeders.callback(cog, ctx, count="6")
     cog.service.set_expected_feeding_answers.assert_awaited_once_with(
         ANY, g, 6, confirmed=True, by="Russ")
+
+
+async def test_set_below_the_minis_total_replies_with_the_sentence():
+    cog, p, g, ctx = _setup()
+    cog.service.set_expected_feeding_answers.side_effect = ValueError("below_minis")
+    cog.service.group_mini_total = MagicMock(return_value=6)
+    await cog.feeders.callback(cog, ctx, count="5")
+    assert _last(ctx) == ":x: It can't be set below the 6 answers its minis give."
+    cog.service.group_mini_total.assert_called_once_with(ANY, g)
+
+
+async def test_clear_on_a_group_with_minis_says_what_it_now_reads():
+    cog, p, g, ctx = _setup(_mc(expected=7, confirmed=False, need=2))
+    await cog.feeders.callback(cog, ctx, count="clear")
+    assert _last(ctx) == (":white_check_mark: Fire's expected count is cleared. "
+                          "It now follows its minis: 7?.")

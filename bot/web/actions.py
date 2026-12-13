@@ -36,7 +36,7 @@ from .auth import (
 from bot.core import multi_team, role_gate, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
 from bot.core.team_name import TeamNameTooLong, clean_team_name
-from bot.core.refusals import MINI_REFUSALS, evidence_target_refusal
+from bot.core.refusals import MINI_REFUSALS, below_minis_message, evidence_target_refusal
 from bot.core.sheet_location import (additional_sheet_location, hunt_sheet_location,
                                      spreadsheet_link)
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
@@ -2420,7 +2420,13 @@ async def set_expected_feeding_answers(tag_group_id):
         await cog.service.set_expected_feeding_answers(
             hunt_obj, tag_group, count, confirmed=not guess,
             by=_display_name(current_user() or {}))
-    except ValueError:
+    except ValueError as exc:
+        if str(exc) == "below_minis":
+            return jsonify({
+                "error": "below_minis",
+                "message": below_minis_message(
+                    cog.service.group_mini_total(hunt_obj, tag_group)),
+            }), 409
         return jsonify({"error": "not_a_metapuzzle"}), 400
     except (discord.RateLimited, discord.HTTPException) as exc:
         return _discord_error_response(exc)

@@ -18,6 +18,12 @@ MINI_REFUSALS = {
 }
 
 
+def below_minis_message(n: int) -> str:
+    """The sentence for ValueError("below_minis"): a hand-set Expect under the
+    *n* answers the group's minis give."""
+    return f"It can't be set below the {n} answers its minis give."
+
+
 def evidence_target_refusal(source: PuzzleData | None,
                             target: PuzzleData | None) -> str | None:
     """The refusal code for a NEW clue target, or None when it is allowed."""

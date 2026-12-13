@@ -32,7 +32,7 @@ from bot.core.placements import (
 from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
-from bot.store.tag_group_data import TagGroupData
+from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
 from bot.store.hunt_data import HuntData
 from bot.core.locks import rollup_lock, puzzle_lock
 from bot.core.team_name import clean_team_name
@@ -3480,10 +3480,15 @@ class PuzzleService:
         target_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
         parent = (PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
                   if puzzle.mini_of and refresh_parent else None)
+        mini_group = (TagGroupJsonDb.get_by_attr(id=puzzle.mini_group_id)
+                      if puzzle.mini_of and puzzle.mini_group_id else None)
         PuzzleJsonDb.delete(puzzle.id)
-        # A mini's row is gone: drop its parent's hidden group if it was the last,
-        # before any refresh below can raise.
+        # A mini's row is gone: take its answers off its group's hand-set Expect,
+        # and drop its parent's hidden group if it was the last, before any
+        # refresh below can raise. Every mini delete passes through here
+        # (delete_mini, delete_minis, !delete_puzzle in its thread).
         if puzzle.mini_of:
+            self._shift_hand_set_expected(mini_group, -(puzzle.expected_answers or 1))
             self._drop_empty_minimeta_group(puzzle.mini_of)
         failed = await self.refresh_targets(hunt, target_groups)
         channel = guild.get_channel(puzzle.channel_id) \
@@ -3916,11 +3921,17 @@ class PuzzleService:
         """Set the expected answer count. Meeting it solves the puzzle; raising
         it above the answers on a solved puzzle reopens it, answers kept."""
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
+        before = puzzle.expected_answers or 1
         record_set_expected(puzzle, count, confirmed=confirmed)
         # "count": no text changed, so staying solved neither announces nor
         # restamps solve_time.
         await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
                                         old_solution=old_solution, kind="count", by=by)
+        if puzzle.mini_group_id:
+            # A mini's count is part of its group's total.
+            self._shift_hand_set_expected(
+                TagGroupJsonDb.get_by_attr(id=puzzle.mini_group_id),
+                (puzzle.expected_answers or 1) - before)
 
     def feeding_counts(self, hunt, group) -> "matching.MetaCount":
         """The meta's feeding-answer counts (assigned / pending / expected / need)."""
@@ -3939,16 +3950,42 @@ class PuzzleService:
                 return g, matching.meta_kind(g, puzzles)
         return None, None
 
+    def _shift_hand_set_expected(self, group, delta: int) -> None:
+        """Move a hand-set Expect by *delta* answers when minis come, go, change
+        their own count or move, so its margin over the minis' total holds
+        (spec "Counts"). *group* is read from the store by the caller, after its
+        tag or count write has committed. No-op when nothing is stored (Expect
+        then follows the minis by itself), for a hidden Minimeta group (it never
+        stores a value) and for a missing group. Never stores below the group's
+        mini_total."""
+        if (group is None or not delta or group.type == MINIMETA_GROUP_TYPE
+                or group.expected_feeding_answers is None):
+            return
+        floor = matching.mini_total(group, PuzzleJsonDb.get_all_from_hunt(group.hunt_id))
+        value = max(group.expected_feeding_answers + delta, floor)
+        TagGroupJsonDb.set_expected_feeding_answers(
+            group.id, value, group.expected_feeding_answers_confirmed)
+        group.expected_feeding_answers = value
+
+    def group_mini_total(self, hunt, group) -> int:
+        """The answers *group*'s minis are expected to give: the least its Expect
+        can be set to (matching.mini_total)."""
+        return matching.mini_total(group, PuzzleJsonDb.get_all_from_hunt(hunt.id))
+
     @pushes_board(matching=True)
     async def set_expected_feeding_answers(self, hunt, group, count: "int | None",
                                            *, confirmed: bool, by=None) -> None:
         """Set a meta's expected feeding-answer count (None = unknown, stored
         confirmed). Only for a kind matching.takes_feeding_answers; otherwise
         ValueError naming the kind ("capstone", "runaround", or "no target"),
-        before any write."""
+        before any write; ValueError("below_minis") for a count under the total
+        of the group's minis (matching.mini_total)."""
         kind = matching.meta_kind(group, PuzzleJsonDb.get_all_from_hunt(hunt.id))
         if not matching.takes_feeding_answers(kind):
             raise ValueError(kind or "no target")
+        if count is not None:
+            if count < self.group_mini_total(hunt, group):
+                raise ValueError("below_minis")
         if count is None:
             confirmed = True
         TagGroupJsonDb.set_expected_feeding_answers(group.id, count, confirmed)
@@ -4818,13 +4855,21 @@ class PuzzleService:
         if not minis:
             return
         group = self._subpuzzle_group_for(hunt, parent)
+        moved: dict[int, int] = {}   # group id -> answers gained (+) or lost (-)
         for mini in minis:
             old = PuzzleJsonDb.get_subpuzzle_group_id(mini.id)
             if old == group.id:
                 continue
+            n = mini.expected_answers or 1
             if old is not None:
                 PuzzleJsonDb.delete_tag_edge(mini.id, old, SUBPUZZLE_EDGE)
+                moved[old] = moved.get(old, 0) - n
             PuzzleJsonDb.tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)
+            moved[group.id] = moved.get(group.id, 0) + n
+        # A hand-set Expect follows its minis out of and into a group (a hidden
+        # group stores nothing; a group already deleted is skipped).
+        for gid, delta in moved.items():
+            self._shift_hand_set_expected(TagGroupJsonDb.get_by_attr(id=gid), delta)
 
     async def _refresh_parent_rollup_safe(self, hunt, parent, what) -> None:
         """refresh_parent_rollup when *parent* has minis, best-effort: a failure
@@ -4906,6 +4951,7 @@ class PuzzleService:
         PuzzleJsonDb.tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)
         mini.mini_of = minimeta.id
         mini.mini_group_id = group.id
+        self._shift_hand_set_expected(group, mini.expected_answers or 1)
 
         channel = guild.get_channel(minimeta.channel_id)
         thread = await channel.create_thread(

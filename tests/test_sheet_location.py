@@ -164,7 +164,7 @@ def _mini_welcome(on_solved):
 
     with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as rounds:
-        rounds.get_by_attr.return_value = MagicMock(id=1)
+        rounds.get_by_attr.return_value = MagicMock(id=1, expected_feeding_answers=None)
         asyncio.run(PuzzleService(bot).create_mini(guild, hunt, minimeta, "Tiny"))
     return thread.send.call_args[0][0]
 

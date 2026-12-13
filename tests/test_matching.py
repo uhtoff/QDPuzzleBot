@@ -22,9 +22,11 @@ def _group(gid, name, target, expected, confirmed=True):
 
 
 def _pz(pid, name, *, solved=False, answers=None, feeds=(), expected=1,
-        feeds_nothing=False, parent=None, is_target=False):
+        feeds_nothing=False, parent=None, is_target=False, mini_group=None,
+        confirmed=True):
     p = make_puzzle(id=pid, name=name, solved=solved, is_target=is_target,
-                    mini_of=parent)
+                    mini_of=parent, mini_group_id=mini_group)
+    p.expected_answers_confirmed = confirmed
     p.expected_answers = expected
     p.feeds_nothing = feeds_nothing
     p.answers = answers if answers is not None else []
@@ -248,3 +250,110 @@ def test_listed_metas_with_self_feed_and_mixed():
 ])
 def test_takes_feeding_answers(kind, takes):
     assert m.takes_feeding_answers(kind) is takes
+
+
+# --- Expect, Assigned and Need count a puzzle's minis (stage 2b, spec "Counts") ---
+
+XG, XT = 7, 700   # X's group and X's puzzle id
+OG, OT = 8, 800   # another group with its own minis
+
+
+def _minis(group, parent, n, *, start=1000, solved=0, **kw):
+    """*n* minis of *parent* tagged into *group*; the first *solved* are solved
+    with one answer each."""
+    out = []
+    for i in range(n):
+        done = i < solved
+        out.append(_pz(start + i, f"mini{start + i}", parent=parent, mini_group=group,
+                       solved=done, answers=[_a(f"A{start + i}")] if done else [], **kw))
+    return out
+
+
+def _x_count(puzzles, groups=None, gid=XG):
+    groups = groups or [_group(XG, "X", XT, None)]
+    return _count(groups, puzzles, gid)
+
+
+def test_group_without_minis_and_nothing_stored_stays_unknown():
+    puzzles = [_pz(1, "Y", solved=True, answers=[_a("YA", [XG])], feeds=[XG])]
+    c = _x_count(puzzles)
+    assert (c.assigned, c.pending, c.expected, c.need) == (1, 0, None, None)
+    assert c.confirmed is True
+
+
+def test_example_c_five_minis_three_solved_and_a_placed_feeder():
+    puzzles = _minis(XG, XT, 5, solved=3) + [
+        _pz(1, "Y", solved=True, answers=[_a("YA", [XG])], feeds=[XG])]
+    c = _x_count(puzzles)
+    assert (c.assigned, c.pending, c.expected, c.need) == (4, 2, 6, 0)
+
+
+def test_default_expect_is_the_mini_total_with_one_mini_expecting_two():
+    puzzles = _minis(XG, XT, 5)
+    puzzles[0].expected_answers = 2
+    c = _x_count(puzzles)
+    assert c.expected == 6
+    assert m.mini_total(_group(XG, "X", XT, None), puzzles) == 6
+
+
+def test_default_expect_adds_a_feeder_and_its_own_count():
+    puzzles = _minis(XG, XT, 5)
+    puzzles[0].expected_answers = 2
+    puzzles.append(_pz(1, "Y", feeds=[XG]))
+    assert _x_count(puzzles).expected == 7
+
+
+def test_default_expect_is_a_guess_when_one_mini_is_a_guess():
+    puzzles = _minis(XG, XT, 3)
+    puzzles[1].expected_answers_confirmed = False
+    assert _x_count(puzzles).confirmed is False
+    puzzles[1].expected_answers_confirmed = True
+    assert _x_count(puzzles).confirmed is True
+
+
+def test_default_expect_is_a_guess_when_the_feeder_is_a_guess():
+    puzzles = _minis(XG, XT, 2) + [_pz(1, "Y", feeds=[XG], confirmed=False)]
+    assert _x_count(puzzles).confirmed is False
+
+
+def test_stored_expect_wins_whatever_the_minis_are():
+    puzzles = _minis(XG, XT, 5)
+    c = _x_count(puzzles, [_group(XG, "X", XT, 8)])
+    assert (c.expected, c.confirmed, c.need) == (8, True, 8 - 0 - 5)
+    c = _x_count(puzzles, [_group(XG, "X", XT, 8, confirmed=False)])
+    assert (c.expected, c.confirmed) == (8, False)
+
+
+def test_a_mini_expecting_three_with_one_answer_is_assigned_one_pending_two():
+    mini = _pz(1000, "m", parent=XT, mini_group=XG, expected=3, answers=[_a("ONE")])
+    c = _x_count([mini])
+    assert (c.assigned, c.pending, c.expected, c.need) == (1, 2, 3, 0)
+
+
+def test_all_of_a_minis_outstanding_answers_are_pending():
+    """User, 2026-12-13: two minis, one expecting 1 with none in, one expecting 3
+    with 1 in: Expect 4, Assigned 1, pending 3, Need 0."""
+    puzzles = [
+        _pz(1000, "a", parent=XT, mini_group=XG, expected=1),
+        _pz(1001, "b", parent=XT, mini_group=XG, expected=3, answers=[_a("ONE")]),
+    ]
+    c = _x_count(puzzles)
+    assert (c.assigned, c.pending, c.expected, c.need) == (1, 3, 4, 0)
+
+
+def test_a_solved_mini_adds_no_pending_even_short_of_its_count():
+    mini = _pz(1000, "m", parent=XT, mini_group=XG, expected=3, solved=True,
+               answers=[_a("ONE")])
+    c = _x_count([mini])
+    assert (c.assigned, c.pending) == (1, 0)
+
+
+def test_a_mini_of_another_group_is_not_counted_here():
+    groups = [_group(XG, "X", XT, None), _group(OG, "O", OT, None)]
+    puzzles = (_minis(XG, XT, 2, start=1000, solved=1)
+               + _minis(OG, OT, 3, start=2000, solved=3))
+    x = _x_count(puzzles, groups, XG)
+    o = _x_count(puzzles, groups, OG)
+    assert (x.assigned, x.pending, x.expected) == (1, 1, 2)
+    assert (o.assigned, o.pending, o.expected) == (3, 0, 3)
+    assert m.mini_total(groups[0], puzzles) == 2

@@ -93,6 +93,36 @@ def _eligible(puzzle: PuzzleData, target_of: Mapping[int, int]) -> list[int]:
     return pl.eligible_targets(puzzle, lambda g: target_of.get(g, 0))
 
 
+def _own_count(puzzle: PuzzleData) -> int:
+    return puzzle.expected_answers or 1
+
+
+def mini_total(group: TagGroupData, puzzles: Sequence[PuzzleData]) -> int:
+    """The answers the minis tagged into *group* are expected to give: the sum of
+    each one's own expected count (a zero count reads as 1)."""
+    return sum(_own_count(p) for p in puzzles if p.mini_group_id == group.id)
+
+
+def effective_expected(
+    group: TagGroupData, puzzles: Sequence[PuzzleData]
+) -> tuple[int | None, bool]:
+    """The group's Expect as (count, confirmed). A hand-set value wins. Unset: a
+    group with no minis stays unknown (None, True); with minis it is the minis'
+    total plus the expected count of every puzzle tagged `feeds` onto it, a guess
+    ("?") when any counted puzzle's own count is."""
+    stored = group.expected_feeding_answers
+    if stored is not None:
+        return stored, group.expected_feeding_answers_confirmed
+    minis = [p for p in puzzles if p.mini_group_id == group.id]
+    if not minis:
+        return None, True
+    counted = minis + [
+        p for p in puzzles if not p.mini_of and p.has_edge(group.id, "feeds")
+    ]
+    return (sum(_own_count(p) for p in counted),
+            all(p.expected_answers_confirmed for p in counted))
+
+
 def group_count(
     group: TagGroupData, puzzles: Sequence[PuzzleData], target_of: Mapping[int, int]
 ) -> MetaCount:
@@ -100,9 +130,15 @@ def group_count(
     pending = 0
     for p in puzzles:
         # Every puzzle counts, a target puzzle included (an answer is an answer;
-        # user, 2026-12-10). A child puzzle is in no group's count until children
-        # are tagged onto their parent (docs/PLANS.md, "Puzzle kinds").
+        # user, 2026-12-10).
         if p.mini_of:
+            # A mini has no placements: every answer it has belongs to its group,
+            # and what it still owes is on its way (user, 2026-12-13).
+            if p.mini_group_id == group.id:
+                have = len(p.answers or [])
+                assigned += have
+                if not p.solved:
+                    pending += max(_own_count(p) - have, 0)
             continue
         eligible = _eligible(p, target_of)
         placed_here = sum(
@@ -112,12 +148,9 @@ def group_count(
         assigned += placed_here
         if p.has_edge(group.id, "feeds") and not p.solved and placed_here == 0:
             pending += 1
-    expected = group.expected_feeding_answers
+    expected, confirmed = effective_expected(group, puzzles)
     need = None if expected is None else expected - assigned - pending
-    return MetaCount(
-        group.id, assigned, pending, expected,
-        group.expected_feeding_answers_confirmed, need,
-    )
+    return MetaCount(group.id, assigned, pending, expected, confirmed, need)
 
 
 def is_overfill(before: MetaCount, after: MetaCount) -> bool:

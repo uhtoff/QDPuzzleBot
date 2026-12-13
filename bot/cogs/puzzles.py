@@ -45,7 +45,7 @@ from bot.core.sheet_location import (additional_sheet_location, drive_folder_lin
 import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
 from bot.core import matching
-from bot.core.refusals import MINI_REFUSALS
+from bot.core.refusals import MINI_REFUSALS, below_minis_message
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
 
 logger = logging.getLogger(__name__)
@@ -5543,7 +5543,15 @@ class Puzzles(commands.Cog):
                 await self.service.set_expected_feeding_answers(
                     hunt, group, None, confirmed=True, by=ctx.author.display_name)
             except ValueError as exc:
-                await ctx.send(self._feeders_refusal(str(exc)))
+                await ctx.send(self._feeders_refusal(str(exc), hunt, group))
+                return
+            # A group with minis does not go back to unknown: say what it reads now.
+            c = self.service.feeding_counts(hunt, group)
+            if c.expected is not None:
+                await ctx.send(
+                    f":white_check_mark: {group.name}'s expected count is cleared. "
+                    f"It now follows its minis: "
+                    f"{matching.format_expected(c.expected, c.confirmed)}.")
                 return
             await ctx.send(f":white_check_mark: {group.name}'s expected count is cleared.")
             return
@@ -5557,14 +5565,16 @@ class Puzzles(commands.Cog):
             await self.service.set_expected_feeding_answers(
                 hunt, group, n, confirmed=confirmed, by=ctx.author.display_name)
         except ValueError as exc:
-            await ctx.send(self._feeders_refusal(str(exc)))
+            await ctx.send(self._feeders_refusal(str(exc), hunt, group))
             return
         await ctx.send(f":white_check_mark: {group.name} now expects "
                        f"{matching.format_expected(n, confirmed)} feeding answers.")
 
-    @staticmethod
-    def _feeders_refusal(kind):
-        """The one-line refusal for `!feeders` on a target that takes no count."""
+    def _feeders_refusal(self, kind, hunt=None, group=None):
+        """The one-line refusal for `!feeders`: a target that takes no count, or
+        (``below_minis``) a count under the answers the group's minis give."""
+        if kind == "below_minis":
+            return ":x: " + below_minis_message(self.service.group_mini_total(hunt, group))
         return {
             "capstone": ":x: Capstones don't accept feeder counts.",
             "runaround": ":x: Runarounds don't accept feeder counts.",

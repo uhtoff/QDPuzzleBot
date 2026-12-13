@@ -896,7 +896,8 @@ async def test_files_mini_goes_into_the_minimetas_file_at_the_mini_index():
     svc, gsheet, guild, hunt, minimeta = _files_mini_setup()
     siblings = [make_puzzle(id=7, mini_of=3)]
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
-         patch("bot.core.puzzle_service.TagGroupJsonDb"):
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as tgdb:
+        tgdb.get_by_attr.return_value.expected_feeding_answers = None  # nothing hand-set
         pdb.get_minis.return_value = siblings
         mini = await svc.create_mini(guild, hunt, minimeta, "Tiny")
 
@@ -930,7 +931,8 @@ async def test_tabs_mini_keeps_todays_index_and_no_file_id():
     minimeta.google_sheet_id = ""
     gsheet.compute_insert_index = AsyncMock(return_value=8)
     with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
-         patch("bot.core.puzzle_service.TagGroupJsonDb"):
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as tgdb:
+        tgdb.get_by_attr.return_value.expected_feeding_answers = None  # nothing hand-set
         mini = await svc.create_mini(guild, hunt, minimeta, "Tiny")
     assert mini.google_sheet_id == ""
     gsheet.compute_insert_index.assert_awaited_once()
