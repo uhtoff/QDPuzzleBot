@@ -15,9 +15,11 @@ def _make_cog():
 
 
 class TestPuzzleDataParentField:
-    def test_parent_puzzle_id_defaults_none(self):
-        p = PuzzleData()
-        assert p.parent_puzzle_id is None
+    def test_there_is_no_parent_puzzle_id_field(self):
+        """Stage 3a: the old record of a mini's parent is neither read nor
+        written. commit writes every field in __dict__, so absent here means
+        absent from the UPDATE."""
+        assert "parent_puzzle_id" not in PuzzleData().__dict__
 
     def test_mini_of_defaults_none(self):
         p = PuzzleData()
@@ -27,10 +29,10 @@ class TestPuzzleDataParentField:
     def test_make_puzzle_accepts_mini_of(self):
         p = make_puzzle(id=2, mini_of=1)
         assert p.mini_of == 1
-        # The helper no longer sets the column: nothing reads it (kept until stage 3).
-        assert p.parent_puzzle_id is None
 
-    def test_import_dict_reads_parent_puzzle_id(self):
+    def test_import_dict_ignores_the_parent_puzzle_id_column(self):
+        """The column stays in the table until 3b's migration: a row that still
+        carries it loads, and the value goes nowhere."""
         row = {
             "id": 5, "name": "Mini", "hunt_id": 10,
             "parent_puzzle_id": 3,
@@ -42,7 +44,9 @@ class TestPuzzleDataParentField:
             "tag_edges": None,
         }
         p = PuzzleData.import_dict(row)
-        assert p.parent_puzzle_id == 3
+        assert p.id == 5 and p.name == "Mini"
+        assert "parent_puzzle_id" not in p.__dict__
+        assert p.mini_of is None    # only the subpuzzle tag says whose mini it is
 
 
 class TestCogBeforeInvokeThread:
@@ -115,29 +119,6 @@ class TestCogBeforeInvokeThread:
         assert cog.environment[999]["channel_type"] == "Guild"
 
 
-class TestMakeMinimeta:
-    @patch("bot.core.puzzle_service.HuntJsonDb")
-    @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_sets_puzzle_type(self, PuzzleDb, HuntDb):
-        from bot.core.puzzle_service import PuzzleService
-        svc = PuzzleService(MagicMock())
-        puzzle = make_puzzle(id=1)
-        assert puzzle.puzzle_type == ""
-        await svc._mark_has_minis(puzzle)
-        assert puzzle.puzzle_type == "Minimeta"
-        PuzzleDb.commit.assert_called_once_with(puzzle)
-
-    @patch("bot.core.puzzle_service.HuntJsonDb")
-    @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_idempotent(self, PuzzleDb, HuntDb):
-        from bot.core.puzzle_service import PuzzleService
-        svc = PuzzleService(MagicMock())
-        puzzle = make_puzzle(id=1, puzzle_type="Minimeta")
-        await svc._mark_has_minis(puzzle)
-        assert puzzle.puzzle_type == "Minimeta"
-        PuzzleDb.commit.assert_called_once()
-
-
 class TestGetMinis:
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
     def test_returns_children(self, PuzzleDb):
@@ -161,8 +142,9 @@ class TestCreateMini:
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
     @patch("bot.core.puzzle_service.TagGroupJsonDb")
     def test_creates_puzzle_row_with_parent(self, RoundDb, PuzzleDb):
-        """create_mini sets parent_puzzle_id + puzzle_type=Mini and leaves the mini
-        UNTAGGED (it rolls up onto the minimeta via the puzzle-keyed path, not a round)."""
+        """create_mini makes the mini a child of its parent (mini_of), leaves its
+        puzzle_type empty for the solvers, and gives it no VISIBLE tag (it rolls up
+        onto its parent through its hidden subpuzzle tag, not a round)."""
         import asyncio, discord
         from bot.core.puzzle_service import PuzzleService
 
@@ -197,8 +179,8 @@ class TestCreateMini:
             svc.create_mini(guild, hunt, minimeta, "Tiny Puzzle")
         )
 
-        assert mini.parent_puzzle_id == 3
-        assert mini.puzzle_type == "Mini"
+        assert mini.mini_of == 3
+        assert mini.puzzle_type == ""
         assert mini.channel_id == 9001
         assert mini.tags == []   # minis are children, not round feeders
         PuzzleDb.commit.assert_called()
@@ -249,12 +231,13 @@ class TestCreateMini:
 
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
     @patch("bot.core.puzzle_service.TagGroupJsonDb")
-    def test_auto_makes_parent_minimeta(self, RoundDb, PuzzleDb):
-        """create_mini auto-sets puzzle_type=Minimeta on parent if not already set."""
+    def test_the_parents_puzzle_type_is_left_alone(self, RoundDb, PuzzleDb):
+        """create_mini no longer writes 'Minimeta' over the parent's puzzle_type
+        (stage 3a): the solvers' own label survives."""
         import asyncio, discord
         from bot.core.puzzle_service import PuzzleService
 
-        minimeta = make_puzzle(id=3, hunt_id=10, channel_id=555, tags=[1], puzzle_type="")
+        minimeta = make_puzzle(id=3, hunt_id=10, channel_id=555, tags=[1], puzzle_type="Logic")
         hunt = make_hunt()
         RoundDb.get_by_attr.return_value = make_round(id=1)
 
@@ -282,7 +265,7 @@ class TestCreateMini:
             svc.create_mini(guild, hunt, minimeta, "Another Mini")
         )
 
-        assert minimeta.puzzle_type == "Minimeta"
+        assert minimeta.puzzle_type == "Logic"
 
 
 class TestSolveArchivesThread:

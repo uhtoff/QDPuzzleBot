@@ -15,8 +15,7 @@ EDGE_NONE = "none"
 # distinguishable from genuine 'none'-edge members without an id comparison.
 EDGE_TARGET = "target"
 # A child's membership of its parent's group. It is the only record of a mini's
-# parent that anything reads (`PuzzleData.mini_of`); the column parent_puzzle_id is
-# still written alongside it, until stage 3. Hidden from puzzle.tags and tag_edges.
+# parent (`PuzzleData.mini_of`). Hidden from puzzle.tags and tag_edges.
 SUBPUZZLE_EDGE = "subpuzzle"
 # The tag_group.type of the hidden group a parent puzzle owns for its subpuzzles.
 MINIMETA_GROUP_TYPE = "Minimeta"

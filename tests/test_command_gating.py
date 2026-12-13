@@ -151,7 +151,7 @@ EXPECTED = [
     ("move_to_solved", "organiser"),
     ("move_to_top", "organiser"),
     ("tidy_category", "organiser"),
-    ("delete_minis", "organiser"),     # alias remove_minimeta
+    ("delete_minis", "organiser"),
     ("rebuild", "organiser"),
     ("rebuild_matching", "organiser"),
     ("reconcile", "organiser"),
@@ -192,7 +192,6 @@ EXPECTED = [
     ("list_additional_sheets", "anyone"),
     ("list_minis", "anyone"),
     ("list_puzzles", "anyone"),
-    ("make_minimeta", "anyone"),
     ("mark_as_complete", "anyone"),
     ("note", "anyone"),
     ("partial", "anyone"),

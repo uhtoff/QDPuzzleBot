@@ -42,7 +42,7 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | | Voice | `!voice` (`!vc`) |
 | | Read | `!info` · `!list_puzzles` (`!list`) · `!list_minis` · `!list_additional_sheets` · `!canvas` · `!info_bot` · `!invite` · `!starttime` · `!uptime` · `!ipn` |
 | **Organisers/admins** | Create groups | `!new_group` (`!r`, `!mp`, `!metapuzzle`, `!capstone`, `!cs`, `!runaround`, `!ra`, `!group`, `!g`) |
-| | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_group` · `!delete_mini` · `!delete_minis` (alias `!remove_minimeta`, until stage 3) · `!remove_sheet` |
+| | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_group` · `!delete_mini` · `!delete_minis` · `!remove_sheet` |
 | | Restructure | `!convert_to_meta` · `!convert_to_capstone` · `!convert_to_runaround` · `!convert_to_metapuzzle` · `!convert_to_group` · `!convert_to_puzzle` · `!make_target` · `!sync` |
 | | Category layout | `!extract_target_to_category` · `!consolidate_to` · `!backfill_glyphs` · `!absorb_category` · `!move_to_top` · `!move_to_bottom` · `!move_to_solved` · `!tidy_category` |
 | | Maintenance | `!reconcile` · `!rebuild` · `!rebuild_matching` · `!list_tags` · `!media_stats` · `!media_sweep` · `!refresh_pins` · `!start_reminders` · `!stop_reminders` |
@@ -229,8 +229,7 @@ that puzzle's channel; numbers come from `!list_minis`.
 | `!solve_mini` | `number answer` | Record a mini's answer, as `!solve` does (a mini expecting several answers asks about a short count). |
 | `!unsolve_mini` | `number` | Clear a mini's answer. |
 | `!delete_mini` | `number` (optional) | Permanently delete one mini (thread + sheet tab), asking to confirm. Organisers/admins. Give the number in the puzzle's channel, or run it with no number inside the mini's own thread. |
-| `!delete_minis` | — | Delete every mini of this puzzle (threads + sheet tabs), asking to confirm (organisers/admins). The puzzle stays a group's meta/capstone/runaround, with its table, if it is one. Alias `!remove_minimeta` until stage 3. |
-| `!make_minimeta` | — | No longer needed: it only replies that `!add_mini` works in any puzzle's channel. |
+| `!delete_minis` | — | Delete every mini of this puzzle (threads + sheet tabs), asking to confirm (organisers/admins). The puzzle stays a group's meta/capstone/runaround, with its table, if it is one. |
 
 In a mini's thread, `!answers N` and `!partial` (`!ps`) work as for any puzzle, and `!p name`
 asks "Did you mean a new mini of **Parent**, or a puzzle in **Group**?" with **New mini**,

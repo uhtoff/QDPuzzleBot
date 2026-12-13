@@ -2758,9 +2758,10 @@ class PuzzleService:
             return False
 
         # Minis first, through delete_puzzle, as delete_puzzle sweeps its own:
-        # The column parent_puzzle_id (still written, kept until stage 3) is ON
-        # DELETE SET NULL, so deleting the target alone left them as parentless
-        # rows the Meta Matching tab and board pick up.
+        # a mini's subpuzzle tag points into the target's group, and nothing
+        # deletes a mini's row when its parent's goes, so deleting the target
+        # alone left them as parentless rows the Meta Matching tab and board
+        # pick up.
         # Isolated per mini, like delete_minis; the tables their clues were on
         # are collected and redrawn once below, not once per mini.
         clue_targets: set = set()
@@ -3468,13 +3469,13 @@ class PuzzleService:
                 "cannot delete a target puzzle; delete its tag group or "
                 "demote the target first"
             )
-        # A mini is found by its subpuzzle tag (mini_of). The column
-        # parent_puzzle_id (still written, kept until stage 3) is ON DELETE SET
-        # NULL -- so deleting their parent left the rows behind with a null
-        # parent, and a mini with no parent is no longer excluded by the
-        # unassigned rule (placements.is_unassigned_puzzle reads mini_of). They
-        # surfaced as unassigned feeders on the sheet and the board, each holding
-        # a thread id whose parent channel had just been deleted (M1).
+        # A mini is found by its subpuzzle tag (mini_of), and nothing deletes a
+        # mini's row when its parent's goes -- so deleting their parent left the
+        # rows behind with no parent, and a mini with no parent is no longer
+        # excluded by the unassigned rule (placements.is_unassigned_puzzle reads
+        # mini_of). They surfaced as unassigned feeders on the sheet and the
+        # board, each holding a thread id whose parent channel had just been
+        # deleted (M1).
         #
         # Deleted directly rather than through delete_mini: that seam re-renders
         # the parent's rollup after every removal, and the parent is about to be
@@ -4412,13 +4413,6 @@ class PuzzleService:
         return urls.url_is_guess(puzzle.url, hunt.url, hunt.puzzle_prefix,
                                  urls.sep_or_default(hunt.url_sep), puzzle.name)
 
-    async def _mark_has_minis(self, puzzle):
-        """Write the legacy ``puzzle_type = 'Minimeta'`` marker on a puzzle that has
-        minis (create_mini calls it; stage 3 removes the column's use). Nothing reads
-        it to decide anything. Idempotent. No board push of its own: create_mini's."""
-        puzzle.puzzle_type = "Minimeta"
-        PuzzleJsonDb.commit(puzzle)
-
     @pushes_board()
     async def delete_minis(self, guild, hunt, puzzle) -> int:
         """Delete every mini of *puzzle* (thread + sheet tab + DB row each) and
@@ -4427,8 +4421,7 @@ class PuzzleService:
         Leaves the puzzle exactly as deleting its last mini one at a time would:
         its hidden group goes with the last mini; the tab is demoted only when no
         visible group targets the puzzle, else that group's roll-up is re-rendered;
-        either way once, after the loop (_after_minis_removed). Nothing here reads
-        or clears puzzle_type. Guild may be None (skips Discord thread deletion).
+        either way once, after the loop (_after_minis_removed). Guild may be None (skips Discord thread deletion).
         Per-mini failures are isolated (logged, run continues) like delete_round.
         A mini whose delete raised SheetRefreshError still counts (it is gone); after
         the loop and the parent's settling, one SheetRefreshError carrying the union
@@ -5045,7 +5038,8 @@ class PuzzleService:
         it has no visible tag, only its hidden `subpuzzle` tag: it rolls up onto the
         minimeta's own table (the group the tag points into, via
         refresh_parent_rollup on solve/unsolve/create), never onto the minimeta's
-        round meta. Auto-sets puzzle_type='Minimeta' on the parent.
+        round meta. Neither puzzle's puzzle_type is touched: that field is the
+        solvers' own free-form label.
 
         Files hunt: the mini's tab goes in the minimeta's file (the mini carries
         that file id). A minimeta with no file (its copy failed) is refused with
@@ -5056,7 +5050,6 @@ class PuzzleService:
         files_mode = hunt.sheet_mode == "files"
         if files_mode and not minimeta.google_sheet_id:
             raise RuntimeError("parent_sheet_missing")
-        await self._mark_has_minis(minimeta)
 
         mini = PuzzleData(
             name=name,
@@ -5064,8 +5057,6 @@ class PuzzleService:
             start_time=datetime.datetime.now(tz=pytz.UTC),
             status='unstarted',
             priority='medium',
-            puzzle_type='Mini',
-            parent_puzzle_id=minimeta.id,
             # In hand before the tag exists: the sheet code reads it to place
             # the mini's tab in its parent's file.
             mini_of=minimeta.id,

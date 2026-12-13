@@ -2,8 +2,7 @@
 
 A mini is a puzzle carrying a `subpuzzle` row in `tags`; its parent is the target
 puzzle of the group that row points at. Every query that needs either fact builds
-it from these two functions, so the rule lives in one place and not in the
-`puzzles.parent_puzzle_id` column (kept only until stage 3).
+it from these two functions, so the rule lives in one place.
 """
 
 

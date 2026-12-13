@@ -820,9 +820,8 @@ def derive_meta_kind(puzzles):
 def derive_is_minimeta(puzzles):
     """Annotate each puzzle dict in-place with ``is_minimeta`` -- derived, not stored:
     True iff the puzzle owns mini-puzzle children (the structural signal, as
-    PuzzleData.is_minimeta is hydrated). The legacy ``puzzle_type == 'Minimeta'``
-    marker is still written by create_mini but is not read: a puzzle whose minis
-    are all deleted keeps it and has none.
+    PuzzleData.is_minimeta is hydrated). ``puzzle_type`` plays no part: it is
+    the solvers' own free-form label.
     """
     for p in puzzles:
         p["is_minimeta"] = bool(p.get("mini_puzzles"))

@@ -979,10 +979,10 @@ minis and feeders together.
 !change_solution NEW    (in the mini's thread: fix its answer)
 !rename_puzzle New Name (organisers; in the mini's thread)
 !delete_mini 2          (organisers; or with no number in the mini's thread)
-!delete_minis           (organisers; deletes every mini of the puzzle; also !remove_minimeta)
+!delete_minis           (organisers; deletes every mini of the puzzle)
 ```
 
-`!make_minimeta` is no longer needed: it only says so. In a mini's thread, `!p name` asks
+In a mini's thread, `!p name` asks
 whether you meant a new mini of the puzzle or a puzzle in its group, with **New mini**,
 **Puzzle in the group** and **Cancel**.
 

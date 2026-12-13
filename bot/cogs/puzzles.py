@@ -2129,14 +2129,6 @@ class Puzzles(commands.Cog):
         return embed
 
     @commands.command()
-    async def make_minimeta(self, ctx):
-        """*No longer needed: `!add_mini` works in any puzzle's channel.*
-
-        Usage: `!make_minimeta`
-        Kept so the old command still answers; it changes nothing."""
-        await ctx.send("You don't need this any more: `!add_mini name` works in any puzzle's channel.")
-
-    @commands.command(aliases=["remove_minimeta"])
     @is_organiser()
     @with_puzzle_mutex(wait=False)
     async def delete_minis(self, ctx):
@@ -2146,7 +2138,7 @@ class Puzzles(commands.Cog):
         Example: `!delete_minis`
         Run in the puzzle's channel. Deletes each mini (thread + sheet tab) and, if
         the puzzle has no group of its own, puts its tab back to an ordinary puzzle's.
-        Organisers/admins only; asks to confirm. Not recoverable. Also `!remove_minimeta`."""
+        Organisers/admins only; asks to confirm. Not recoverable."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
@@ -2442,7 +2434,9 @@ class Puzzles(commands.Cog):
             return await ctx.send(error)
         assert mini is not None  # _resolve_mini_to_delete returns exactly one of the pair
         mini_id, name = mini.id, mini.name
-        home_id = self.get_puzzle(ctx).id   # the puzzle this channel belongs to
+        here = self.get_puzzle(ctx)         # the puzzle this channel belongs to
+        assert here is not None             # _resolve_mini_to_delete refused otherwise
+        home_id = here.id
 
         # Running in the mini's own thread deletes the channel we're talking in, so
         # the report goes to its parent — a later ctx.send would hit a dead thread.

@@ -41,25 +41,6 @@ def _serve(*puzzles):
     return dao
 
 
-class TestMakeMiniMeta:
-    """!make_minimeta is no longer a step: it writes nothing and says why."""
-
-    @pytest.mark.asyncio
-    async def test_writes_nothing_and_points_at_add_mini(self):
-        puzzle = make_puzzle(id=1)
-        cog = _make_cog_with_info(puzzle)
-        ctx = make_ctx()
-        cog.service._mark_has_minis = AsyncMock()
-
-        await Puzzles.make_minimeta.callback(cog, ctx)
-
-        cog.service._mark_has_minis.assert_not_called()
-        cog.info.assert_not_awaited()
-        ctx.send.assert_called_once_with(
-            "You don't need this any more: `!add_mini name` works in any puzzle's channel.")
-        assert puzzle.puzzle_type == ""
-
-
 def _delete_minis_setup(count=3, *, confirm=True):
     puzzle = make_puzzle(id=1, name="Parent")
     hunt = MagicMock()
@@ -154,9 +135,12 @@ class TestDeleteMinis:
         assert sent[1].startswith(":warning:") and "5" in sent[1]
         cog.info.assert_awaited_once_with(ctx, update=True)
 
-    def test_remove_minimeta_is_an_alias_of_the_same_command(self):
-        assert Puzzles.delete_minis.aliases == ["remove_minimeta"]
+    def test_the_old_minimeta_commands_are_gone(self):
+        """Stage 3: `!make_minimeta` (it only replied it was not needed) and the
+        `!remove_minimeta` alias were kept until now."""
+        assert Puzzles.delete_minis.aliases == []
         assert Puzzles.delete_minis.qualified_name == "delete_minis"
+        assert not hasattr(Puzzles, "make_minimeta")
 
     def test_add_mini_help_says_any_puzzles_channel(self):
         assert "Run in any puzzle's channel." in Puzzles.add_mini.help
