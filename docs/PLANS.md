@@ -1363,7 +1363,13 @@ group that has no other member makes the board call its target a capstone (the k
 derived from the tags), while the channel keeps the meta glyph, because the automatic
 `informs` tag from a clue (`link_informs_for_evidence`) does not re-glyph the channel.
 
-*Stage 3b: built 2026-12-13 on branch `subpuzzle-stage-3`, not pushed.* Migration
+*Stage 3b: on test 2026-12-13* (pushed as `12126e88`; CI passed, so 080 also runs on MySQL 8.0).
+Pre-flight on `puzzbot_new_test` (user): the key is `fk_puzzle_parent`; 13 `Mini` and 7 `Minimeta`
+rows; one holder that is neither a mini nor a parent now, "Gen Nu Brain ROT" (2030), emptied
+with the rest. After the push both check queries returned nothing, and the on-site checks
+pass (user: "3b tests all pass"). Not on live: live needs 3a shipped first, then 3b.
+
+*Stage 3b: built 2026-12-13 on branch `subpuzzle-stage-3`.* Migration
 `080_drop_parent_puzzle_id.sql` (next free number is 081): empties `puzzle_type` on rows
 holding `'Mini'` / `'Minimeta'`, then drops the foreign key `fk_puzzle_parent` and the column
 `parent_puzzle_id` in one ALTER. No change under `bot/`.
