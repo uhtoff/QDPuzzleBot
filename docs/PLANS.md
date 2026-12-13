@@ -1242,9 +1242,13 @@ same counts, 44 roll-up records, all keyed by group. On a scratch hunt, by the u
 - check 14 could not be run as written (corrected below); the reply the bot gave was right.
 - check 13's unassign step was not exercised: the user could not clear the target from the
   Evidence panel and deleted the clue instead (the tag was removed correctly). The clear control
-  is in `EvidencePanel.tsx`, which 2a did not touch; not yet reproduced.
-- Not yet reported back: what the sheet and board showed at checks 5, 6 and 8, and where the
-  "Plain Mini" row landed after Plain's tab moved to the solved spreadsheet (check 11).
+  is in `EvidencePanel.tsx`, which 2a did not touch. Reproduced in a real browser against the
+  mocked API and fixed in `227c70d2` (the box unmounted when its list closed, which pressing the
+  cross does first, so the click never landed). Not yet tried on the test site: clear a clue's
+  target there and see the row leave the target's table and the parent's `informs` tag go.
+- checks 5 and 6: pass (user: "worked perfectly").
+- Not yet reported back: where the "Plain Mini" row landed after Plain's tab moved to the
+  solved spreadsheet (check 11's optional solve).
 - Check 7 (hunt 187) is for live. Not on live yet.
 
 **Stage 2a: to check on test.** The setup below has not been run. It was written from the code
