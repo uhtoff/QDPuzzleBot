@@ -539,55 +539,112 @@ class TestRefreshMiniMetaUsesStandardPath:
             minimeta, 4, children, evidence=[], link_for=ANY)
 
 
-class TestRemoveMinimeta:
-    @patch("bot.core.puzzle_service.RollupsJsonDb")
+def _delete_minis_service(minis):
+    """A service whose minis are `minis`, with delete_puzzle, the demote and the
+    group's render stubbed."""
+    from bot.core.puzzle_service import PuzzleService
+    svc = PuzzleService(MagicMock())
+    svc.get_minis = MagicMock(return_value=minis)
+    svc.delete_puzzle = AsyncMock()
+    svc._demote_tab_if_promoted = AsyncMock()
+    svc.refresh_target = AsyncMock()
+    return svc
+
+
+class TestDeleteMinis:
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_deletes_minis_and_clears_type(self, PuzzleDb, RollupDb):
-        from bot.core.puzzle_service import PuzzleService
-        svc = PuzzleService(MagicMock())
-        minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
-        m1 = make_puzzle(id=2, mini_of=1)
-        m2 = make_puzzle(id=3, mini_of=1)
-        svc.get_minis = MagicMock(return_value=[m1, m2])
-        svc.delete_puzzle = AsyncMock()
-        svc._gsheet_cog = MagicMock(return_value=None)
-        RollupDb.get_by_attr.return_value = None
+    async def test_deletes_every_mini_and_demotes_an_unpromoted_tab_once(self, PuzzleDb, TagDb):
+        parent = make_puzzle(id=1, puzzle_type="Minimeta")
+        minis = [make_puzzle(id=i, mini_of=1) for i in (2, 3, 4)]
+        svc = _delete_minis_service(minis)
+        PuzzleDb.get_minis.return_value = []        # all gone after the loop
+        TagDb.get_by_attr.return_value = None       # no visible group targets it
+        hunt = make_hunt()
 
-        await svc.delete_minis(None, make_hunt(), minimeta)
+        deleted = await svc.delete_minis(None, hunt, parent)
 
-        assert svc.delete_puzzle.await_count == 2
-        assert minimeta.puzzle_type is None
-        PuzzleDb.commit.assert_called_with(minimeta)
+        assert deleted == 3
+        assert [c.args[2] for c in svc.delete_puzzle.await_args_list] == minis
+        # The parent is settled once, after the loop, not once per mini.
+        assert all(c.kwargs == {"refresh_parent": False}
+                   for c in svc.delete_puzzle.await_args_list)
+        svc._demote_tab_if_promoted.assert_awaited_once_with(hunt, parent)
+        svc.refresh_target.assert_not_awaited()
 
-    @patch("bot.core.puzzle_service.RollupsJsonDb")
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_raises_when_not_minimeta(self, PuzzleDb, RollupDb):
-        from bot.core.puzzle_service import PuzzleService
-        svc = PuzzleService(MagicMock())
-        puzzle = make_puzzle(id=1, puzzle_type="Cryptic")
-        svc.get_minis = MagicMock(return_value=[])
-        with pytest.raises(RuntimeError, match="not_minimeta"):
-            await svc.delete_minis(None, make_hunt(), puzzle)
+    async def test_a_promoted_parent_keeps_its_tab_and_its_group_is_rendered_once(
+            self, PuzzleDb, TagDb):
+        """The parent is the target of visible group G: its tab is G's table and
+        stays promoted; G's roll-up is re-rendered once, whatever the mini count."""
+        parent = make_puzzle(id=1, puzzle_type="Minimeta")
+        minis = [make_puzzle(id=2, mini_of=1), make_puzzle(id=3, mini_of=1)]
+        svc = _delete_minis_service(minis)
+        PuzzleDb.get_minis.return_value = []
+        group = MagicMock(id=6, target_puzzle_id=1)
+        TagDb.get_by_attr.return_value = group
+        hunt = make_hunt()
 
-    @patch("bot.core.puzzle_service.RollupsJsonDb")
+        assert await svc.delete_minis(None, hunt, parent) == 2
+
+        svc._demote_tab_if_promoted.assert_not_awaited()
+        svc.refresh_target.assert_awaited_once_with(hunt, group)
+
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_leaves_the_rollup_row_to_the_group_cascade(self, PuzzleDb, RollupDb):
+    async def test_a_puzzle_with_no_minis_is_refused_whatever_its_type(self, PuzzleDb, TagDb):
+        """The type marker alone no longer qualifies (nothing reads it)."""
+        parent = make_puzzle(id=1, puzzle_type="Minimeta")
+        svc = _delete_minis_service([])
+
+        with pytest.raises(RuntimeError, match="no_minis"):
+            await svc.delete_minis(None, make_hunt(), parent)
+
+        svc.delete_puzzle.assert_not_awaited()
+        svc._demote_tab_if_promoted.assert_not_awaited()
+        PuzzleDb.commit.assert_not_called()
+        TagDb.commit.assert_not_called()
+        assert parent.puzzle_type == "Minimeta"
+
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
+    @patch("bot.core.puzzle_service.PuzzleJsonDb")
+    async def test_mini_delete_failure_is_isolated(self, PuzzleDb, TagDb):
+        parent = make_puzzle(id=1, puzzle_type="Minimeta")
+        minis = [make_puzzle(id=i, mini_of=1) for i in (2, 3, 4)]
+        svc = _delete_minis_service(minis)
+        svc.delete_puzzle = AsyncMock(side_effect=[None, RuntimeError("boom"), None])
+        PuzzleDb.get_minis.return_value = [minis[1]]   # the failed one is still there
+        TagDb.get_by_attr.return_value = None
+
+        deleted = await svc.delete_minis(None, make_hunt(), parent)
+
+        assert svc.delete_puzzle.await_count == 3
+        assert deleted == 2
+        # One mini is left, so it is a table still: rendered, not demoted.
+        svc._demote_tab_if_promoted.assert_not_awaited()
+
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
+    @patch("bot.core.puzzle_service.PuzzleJsonDb")
+    async def test_deletes_no_rollup_row_itself(self, PuzzleDb, TagDb):
         """The rollup row is the hidden group's, removed by the rollups foreign key
         cascade when the last mini's delete drops the group (proved live in
-        tests/test_parent_rollup_live_db.py). remove_minimeta deletes no row itself,
+        tests/test_parent_rollup_live_db.py). delete_minis deletes no row itself,
         or a promoted parent would lose its visible group's row."""
         from bot.core.puzzle_service import PuzzleService
         svc = PuzzleService(MagicMock())
-        minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
+        parent = make_puzzle(id=1, puzzle_type="Minimeta")
         mini = make_puzzle(id=2, mini_of=1)
         svc.get_minis = MagicMock(return_value=[mini])
         svc.delete_puzzle = AsyncMock()
         svc._gsheet_cog = MagicMock(return_value=None)
-        RollupDb.get_by_attr.return_value = MagicMock(id=7)
+        PuzzleDb.get_minis.return_value = []
+        TagDb.get_by_attr.return_value = None
 
-        await svc.delete_minis(None, make_hunt(), minimeta)
+        with patch("bot.core.puzzle_service.RollupsJsonDb") as RollupDb:
+            await svc.delete_minis(None, make_hunt(), parent)
 
-        svc.delete_puzzle.assert_awaited_once_with(None, ANY, mini)
+        svc.delete_puzzle.assert_awaited_once_with(None, ANY, mini, refresh_parent=False)
         RollupDb.delete.assert_not_called()
 
     @staticmethod
@@ -602,97 +659,50 @@ class TestRemoveMinimeta:
         gsheet.demote_tab_to_puzzle = AsyncMock()
         return gsheet
 
-    @patch("bot.core.puzzle_service.RollupsJsonDb")
-    @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_demotes_tab_when_rollup_table_present(self, PuzzleDb, RollupDb):
+    async def _delete_one_mini(self, gsheet):
+        """delete_minis on a parent with one mini and the given sheet; the real
+        _demote_tab_if_promoted runs against *gsheet*."""
         from bot.core.puzzle_service import PuzzleService
         svc = PuzzleService(MagicMock())
-        minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
-        minimeta.google_page_id = "99"
-        svc.get_minis = MagicMock(return_value=[])
+        parent = make_puzzle(id=1, puzzle_type="Minimeta")
+        parent.google_page_id = "99"
+        svc.get_minis = MagicMock(return_value=[make_puzzle(id=2, mini_of=1)])
         svc.delete_puzzle = AsyncMock()
-        # OUR rollup table, named the way the roll-up render creates it.
-        gsheet = self._gsheet_with_tables(
-            [{"tableId": "t", "name": "Contributions 99"}])
         svc._gsheet_cog = MagicMock(return_value=gsheet)
-        RollupDb.get_by_attr.return_value = None
+        with patch("bot.core.puzzle_service.PuzzleJsonDb") as PuzzleDb, \
+                patch("bot.core.puzzle_service.TagGroupJsonDb") as TagDb:
+            PuzzleDb.get_minis.return_value = []
+            TagDb.get_by_attr.return_value = None
+            await svc.delete_minis(None, make_hunt(), parent)
+        return parent
 
-        await svc.delete_minis(None, make_hunt(), minimeta)
+    async def test_demotes_tab_when_rollup_table_present(self):
+        # OUR rollup table, named the way the roll-up render creates it.
+        gsheet = self._gsheet_with_tables([{"tableId": "t", "name": "Contributions 99"}])
+        parent = await self._delete_one_mini(gsheet)
+        gsheet.demote_tab_to_puzzle.assert_awaited_once_with(parent)
 
-        gsheet.demote_tab_to_puzzle.assert_awaited_once_with(minimeta)
-        assert minimeta.puzzle_type is None
-
-    @patch("bot.core.puzzle_service.RollupsJsonDb")
-    @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_skips_demote_when_the_only_table_is_a_solver_s(self, PuzzleDb, RollupDb):
-        """M16: "any native Table" is not "our rollup Table". A minimeta made but
+    async def test_skips_demote_when_the_only_table_is_a_solver_s(self):
+        """M16: "any native Table" is not "our rollup Table". A parent made but
         never rendered has no Table of ours; if a solver has added one of their
         own, demoting deletes columns A-D of an unpromoted tab — their data, no
         undo. Only the bot's own named table licenses the demote."""
-        from bot.core.puzzle_service import PuzzleService
-        svc = PuzzleService(MagicMock())
-        minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
-        minimeta.google_page_id = "99"
-        svc.get_minis = MagicMock(return_value=[])
-        svc.delete_puzzle = AsyncMock()
         gsheet = self._gsheet_with_tables([{"tableId": "x", "name": "Table5"}])
-        svc._gsheet_cog = MagicMock(return_value=gsheet)
-        RollupDb.get_by_attr.return_value = None
-
-        await svc.delete_minis(None, make_hunt(), minimeta)
-
+        await self._delete_one_mini(gsheet)
         gsheet.demote_tab_to_puzzle.assert_not_awaited()
-        assert minimeta.puzzle_type is None
 
-    @patch("bot.core.puzzle_service.RollupsJsonDb")
-    @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_skips_demote_when_no_table(self, PuzzleDb, RollupDb):
-        from bot.core.puzzle_service import PuzzleService
-        svc = PuzzleService(MagicMock())
-        minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
-        minimeta.google_page_id = "99"
-        svc.get_minis = MagicMock(return_value=[])
-        svc.delete_puzzle = AsyncMock()
-        gsheet = MagicMock()
-        gsheet.get_spreadsheet_id.return_value = "SS"
-        gsheet.sheet_list = AsyncMock(return_value={
-            "sheets": [{"properties": {"sheetId": 99}}]
-        })
-        gsheet.demote_tab_to_puzzle = AsyncMock()
-        svc._gsheet_cog = MagicMock(return_value=gsheet)
-        RollupDb.get_by_attr.return_value = None
-
-        await svc.delete_minis(None, make_hunt(), minimeta)
-
+    async def test_skips_demote_when_no_table(self):
+        gsheet = self._gsheet_with_tables(None)
+        await self._delete_one_mini(gsheet)
         gsheet.demote_tab_to_puzzle.assert_not_awaited()
-        assert minimeta.puzzle_type is None
-
-    @patch("bot.core.puzzle_service.RollupsJsonDb")
-    @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_mini_delete_failure_is_isolated(self, PuzzleDb, RollupDb):
-        from bot.core.puzzle_service import PuzzleService
-        svc = PuzzleService(MagicMock())
-        minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
-        m1 = make_puzzle(id=2, mini_of=1)
-        m2 = make_puzzle(id=3, mini_of=1)
-        svc.get_minis = MagicMock(return_value=[m1, m2])
-        svc.delete_puzzle = AsyncMock(side_effect=[RuntimeError("boom"), None])
-        svc._gsheet_cog = MagicMock(return_value=None)
-        RollupDb.get_by_attr.return_value = None
-
-        await svc.delete_minis(None, make_hunt(), minimeta)
-
-        assert svc.delete_puzzle.await_count == 2
-        assert minimeta.puzzle_type is None
 
 
 class TestDeleteMini:
-    """delete_mini is a separate seam from delete_puzzle: it must also re-render
-    the parent's roll-up (on the group the minis are tagged into), which
-    delete_puzzle's refresh_targets of the mini's visible tags never covers."""
+    """delete_mini is the single-mini seam: delete_puzzle settles the parent's
+    sheet (see TestMiniParentRefresh); delete_mini returns the parent."""
 
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_deletes_and_refreshes_parent_rollup(self, PuzzleDb):
+    async def test_deletes_and_returns_the_parent(self, PuzzleDb):
         from bot.core.puzzle_service import PuzzleService
 
         minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
@@ -700,62 +710,13 @@ class TestDeleteMini:
         PuzzleDb.get_by_attr.return_value = minimeta
         svc = PuzzleService(MagicMock())
         svc.delete_puzzle = AsyncMock()
-        svc.refresh_parent_rollup = AsyncMock()
         hunt = make_hunt(id=10)
         guild = MagicMock()
-        PuzzleDb.get_minis.return_value = [make_puzzle(id=3, mini_of=1)]
 
         returned = await svc.delete_mini(guild, hunt, mini)
 
         svc.delete_puzzle.assert_awaited_once_with(guild, hunt, mini)
-        svc.refresh_parent_rollup.assert_awaited_once_with(hunt, minimeta)
         assert returned is minimeta
-
-    @patch("bot.core.puzzle_service.TagGroupJsonDb")
-    @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_the_last_mini_puts_the_tab_back(self, PuzzleDb, TagDb):
-        """The last mini of an unpromoted parent: its hidden group went with it, so
-        there is no table to render; the tab is demoted (spec: the puzzle is an
-        ordinary puzzle again). A promoted parent keeps its visible group's table,
-        which is re-rendered."""
-        from bot.core.puzzle_service import PuzzleService
-
-        minimeta = make_puzzle(id=1, puzzle_type="Minimeta")
-        PuzzleDb.get_by_attr.return_value = minimeta
-        PuzzleDb.get_minis.return_value = []
-        TagDb.get_by_attr.return_value = None
-        svc = PuzzleService(MagicMock())
-        svc.delete_puzzle = AsyncMock()
-        svc.refresh_parent_rollup = AsyncMock()
-        svc._demote_tab_if_promoted = AsyncMock()
-        hunt = make_hunt(id=10)
-
-        await svc.delete_mini(None, hunt, make_puzzle(id=2, mini_of=1))
-        svc._demote_tab_if_promoted.assert_awaited_once_with(hunt, minimeta)
-        svc.refresh_parent_rollup.assert_not_awaited()
-
-        svc._demote_tab_if_promoted.reset_mock()
-        TagDb.get_by_attr.return_value = MagicMock(id=6)   # a visible group targets it
-        await svc.delete_mini(None, hunt, make_puzzle(id=2, mini_of=1))
-        svc._demote_tab_if_promoted.assert_not_awaited()
-        svc.refresh_parent_rollup.assert_awaited_once_with(hunt, minimeta)
-
-    @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_rollup_refresh_follows_the_deletion(self, PuzzleDb):
-        """Order matters: refreshing before the row is gone re-renders the doomed
-        mini straight back onto the parent's sheet."""
-        from bot.core.puzzle_service import PuzzleService
-
-        PuzzleDb.get_by_attr.return_value = make_puzzle(id=1)
-        calls = []
-        svc = PuzzleService(MagicMock())
-        svc.delete_puzzle = AsyncMock(side_effect=lambda *a: calls.append("delete"))
-        svc.refresh_parent_rollup = AsyncMock(side_effect=lambda *a: calls.append("refresh"))
-        PuzzleDb.get_minis.return_value = [make_puzzle(id=3, mini_of=1)]
-
-        await svc.delete_mini(None, make_hunt(), make_puzzle(id=2, mini_of=1))
-
-        assert calls == ["delete", "refresh"]
 
     async def test_rejects_a_non_mini(self):
         from bot.core.puzzle_service import PuzzleService
@@ -767,6 +728,100 @@ class TestDeleteMini:
             await svc.delete_mini(None, make_hunt(), make_puzzle(id=2, mini_of=None))
 
         svc.delete_puzzle.assert_not_awaited()
+
+
+def _survivor_unless_a_mini(parent_id):
+    """get_minis for parent 1, which still has mini 9 after the deletes; a mini
+    (any other id) has no minis of its own."""
+    return [make_puzzle(id=9, mini_of=1)] if parent_id == 1 else []
+
+
+class TestMiniParentRefresh:
+    """Whatever deletes a mini -- delete_mini, !delete_puzzle in its thread, the
+    web delete -- reaches the same parent refresh, once; delete_minis once in total."""
+
+    def _service(self):
+        from bot.core.puzzle_service import PuzzleService
+        svc = PuzzleService(MagicMock())
+        svc._gsheet_cog = MagicMock(return_value=None)
+        svc.refresh_targets = AsyncMock(return_value=[])
+        svc.refresh_parent_rollup = AsyncMock()
+        svc._demote_tab_if_promoted = AsyncMock()
+        return svc
+
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
+    @patch("bot.core.puzzle_service.PuzzleJsonDb")
+    async def test_delete_puzzle_of_a_mini_rerenders_the_parent_once_after_the_row_goes(
+            self, PuzzleDb, TagDb):
+        parent = make_puzzle(id=1)
+        mini = make_puzzle(id=2, mini_of=1, channel_id=0)
+        PuzzleDb.get_by_attr.return_value = parent
+        PuzzleDb.get_minis.side_effect = _survivor_unless_a_mini
+        svc = self._service()
+        calls = []
+        PuzzleDb.delete.side_effect = lambda *a: calls.append("delete")
+        svc.refresh_parent_rollup = AsyncMock(side_effect=lambda *a: calls.append("refresh"))
+        hunt = make_hunt()
+
+        await svc.delete_puzzle(None, hunt, mini)
+
+        svc.refresh_parent_rollup.assert_awaited_once_with(hunt, parent)
+        svc._demote_tab_if_promoted.assert_not_awaited()
+        # Order matters: refreshing before the row is gone re-renders the doomed
+        # mini straight back onto the parent's sheet.
+        assert calls == ["delete", "refresh"]
+
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
+    @patch("bot.core.puzzle_service.PuzzleJsonDb")
+    async def test_the_last_mini_puts_the_tab_back(self, PuzzleDb, TagDb):
+        """The last mini of an unpromoted parent: its hidden group went with it, so
+        there is no table to render; the tab is demoted (spec: the puzzle is an
+        ordinary puzzle again). A promoted parent keeps its visible group's table,
+        which is re-rendered."""
+        parent = make_puzzle(id=1, puzzle_type="Minimeta")
+        PuzzleDb.get_by_attr.return_value = parent
+        PuzzleDb.get_minis.return_value = []
+        TagDb.get_by_attr.return_value = None
+        svc = self._service()
+        hunt = make_hunt(id=10)
+
+        await svc.delete_puzzle(None, hunt, make_puzzle(id=2, mini_of=1, channel_id=0))
+        svc._demote_tab_if_promoted.assert_awaited_once_with(hunt, parent)
+        svc.refresh_parent_rollup.assert_not_awaited()
+
+        svc._demote_tab_if_promoted.reset_mock()
+        TagDb.get_by_attr.return_value = MagicMock(id=6)   # a visible group targets it
+        await svc.delete_puzzle(None, hunt, make_puzzle(id=2, mini_of=1, channel_id=0))
+        svc._demote_tab_if_promoted.assert_not_awaited()
+        svc.refresh_parent_rollup.assert_awaited_once_with(hunt, parent)
+
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
+    @patch("bot.core.puzzle_service.PuzzleJsonDb")
+    async def test_delete_minis_of_three_renders_once_in_total(self, PuzzleDb, TagDb):
+        parent = make_puzzle(id=1)
+        minis = [make_puzzle(id=i, mini_of=1, channel_id=0) for i in (2, 3, 4)]
+        PuzzleDb.get_by_attr.return_value = parent
+        PuzzleDb.get_minis.side_effect = _survivor_unless_a_mini   # a survivor, so a render
+        svc = self._service()
+        svc.get_minis = MagicMock(return_value=minis)
+
+        assert await svc.delete_minis(None, make_hunt(), parent) == 3
+
+        assert PuzzleDb.delete.call_count == 3
+        assert svc.refresh_parent_rollup.await_count == 1
+
+    @patch("bot.core.puzzle_service.TagGroupJsonDb")
+    @patch("bot.core.puzzle_service.PuzzleJsonDb")
+    async def test_a_refresh_failure_never_fails_the_delete(self, PuzzleDb, TagDb):
+        parent = make_puzzle(id=1)
+        PuzzleDb.get_by_attr.return_value = parent
+        PuzzleDb.get_minis.side_effect = _survivor_unless_a_mini
+        svc = self._service()
+        svc.refresh_parent_rollup = AsyncMock(side_effect=RuntimeError("sheets down"))
+
+        await svc.delete_puzzle(None, make_hunt(), make_puzzle(id=2, mini_of=1, channel_id=0))
+
+        PuzzleDb.delete.assert_called_once_with(2)
 
 
 # --- files mode (Task 7): a mini is a tab in its minimeta's file -------------

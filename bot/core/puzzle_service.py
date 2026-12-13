@@ -2742,7 +2742,7 @@ class PuzzleService:
         # Isolated per mini, like delete_minis.
         for mini in PuzzleJsonDb.get_minis(target.id):
             try:
-                await self.delete_puzzle(guild, hunt, mini)
+                await self.delete_puzzle(guild, hunt, mini, refresh_parent=False)
             except Exception:
                 logger.exception("_teardown_group_target: failed to delete mini %s", mini.id)
 
@@ -3404,10 +3404,15 @@ class PuzzleService:
             return False
 
     @pushes_board(matching=_not_a_mini)
-    async def delete_puzzle(self, guild, hunt, puzzle):
+    async def delete_puzzle(self, guild, hunt, puzzle, *, refresh_parent=True):
         """Delete a puzzle: sheet tab, DB record, Discord channel, then refresh any
         parent metas. Ctx-free seam for !delete_puzzle and the web endpoint.
         Guild may be None (skips channel deletion).
+        A mini's parent is refreshed here too (_after_minis_removed: its roll-up
+        re-rendered, or its tab put back once no mini is left), so !delete_puzzle
+        in a mini's thread and delete_mini reach the same place. A caller deleting
+        several minis, or the parent itself, passes ``refresh_parent=False`` and
+        does that once itself.
         Raises SheetRefreshError if a parent meta refresh fails (deletion already committed
         and channel already deleted). The bang edge should send warnings to the hunt
         general channel rather than ctx.send after calling this.
@@ -3434,7 +3439,7 @@ class PuzzleService:
         # deleted -- its own docstring warns against exactly that. Recursion is
         # bounded because a mini has no children of its own.
         for mini in PuzzleJsonDb.get_minis(puzzle.id):
-            await self.delete_puzzle(guild, hunt, mini)
+            await self.delete_puzzle(guild, hunt, mini, refresh_parent=False)
         # Its minis are gone: a Minimeta group it owned has no subpuzzles left.
         if not puzzle.mini_of:
             self._drop_empty_minimeta_group(puzzle.id)
@@ -3452,6 +3457,8 @@ class PuzzleService:
         if gsheet_cog is not None:
             await gsheet_cog.delete_puzzle_spreadsheet(puzzle)
         target_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
+        parent = (PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
+                  if puzzle.mini_of and refresh_parent else None)
         PuzzleJsonDb.delete(puzzle.id)
         # A mini's row is gone: drop its parent's hidden group if it was the last,
         # before any refresh below can raise.
@@ -3475,11 +3482,30 @@ class PuzzleService:
         # gateway event), in which case the next drop catches it instead.
         if category is not None:
             category_layout.maybe_consolidate_category(guild, category)
+        if parent is not None:
+            await self._after_minis_removed(hunt, parent)
         if failed:
             error = SheetRefreshError(failed_group_ids=failed)
             error.channel_deleted = channel_deleted
             raise error
         return channel_deleted
+
+    async def _after_minis_removed(self, hunt, parent) -> None:
+        """Settle *parent*'s sheet once minis of it are deleted. The last mini of a
+        parent that is no visible group's target: its hidden group (and that group's
+        rollups row) went with it, so there is no table left to render and the tab
+        goes back to the ordinary layout. Otherwise the table (on the visible
+        group, or the hidden group of the minis still there) is re-rendered once.
+        Best-effort: the deletion is committed by now and the roll-up badge records
+        a failed render, so a failure is logged and never fails the delete."""
+        try:
+            if (not PuzzleJsonDb.get_minis(parent.id)
+                    and TagGroupJsonDb.get_by_attr(target_puzzle_id=parent.id) is None):
+                await self._demote_tab_if_promoted(hunt, parent)
+            else:
+                await self.refresh_parent_rollup(hunt, parent)
+        except Exception:
+            logger.exception("minis removed: sheet refresh failed for parent %s", parent.id)
 
     @pushes_board(matching=True)
     async def delete_round(self, guild, hunt, tag_group, keep_puzzles=True):
@@ -4189,49 +4215,39 @@ class PuzzleService:
         return urls.url_is_guess(puzzle.url, hunt.url, hunt.puzzle_prefix,
                                  urls.sep_or_default(hunt.url_sep), puzzle.name)
 
-    @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
     async def _mark_has_minis(self, puzzle):
-        """Mark a puzzle as a minimeta cluster parent. Idempotent."""
+        """Write the legacy ``puzzle_type = 'Minimeta'`` marker on a puzzle that has
+        minis (create_mini calls it; stage 3 removes the column's use). Nothing reads
+        it to decide anything. Idempotent. No board push of its own: create_mini's."""
         puzzle.puzzle_type = "Minimeta"
         PuzzleJsonDb.commit(puzzle)
 
     @pushes_board()
-    async def delete_minis(self, guild, hunt, puzzle):
-        """Revert a minimeta back to an ordinary puzzle: delete every mini-puzzle
-        child (thread + sheet tab + DB row), strip the rollup contribution Table from
-        the minimeta's own sheet, and clear the Minimeta type. The inverse of
-        _mark_has_minis + the minis created by create_mini.
+    async def delete_minis(self, guild, hunt, puzzle) -> int:
+        """Delete every mini of *puzzle* (thread + sheet tab + DB row each) and
+        return how many went. RuntimeError("no_minis") when it has none.
 
-        Guard mirrors the derived is_minimeta (bot/web/data.py): a puzzle qualifies if
-        it owns minis OR still carries the Minimeta type marker; otherwise raises
-        RuntimeError("not_minimeta"). Guild may be None (skips Discord thread deletion).
+        Leaves the puzzle exactly as deleting its last mini one at a time would:
+        its hidden group goes with the last mini; the tab is demoted only when no
+        visible group targets the puzzle, else that group's roll-up is re-rendered;
+        either way once, after the loop (_after_minis_removed). Nothing here reads
+        or clears puzzle_type. Guild may be None (skips Discord thread deletion).
         Per-mini failures are isolated (logged, run continues) like delete_round.
-
-        A Sheets failure (in the sheet_list scan or demote) raises before puzzle_type is cleared and committed, so the operation stays retryable — the inverse of convert_to_puzzle's DB-first ordering.
         """
         minis = self.get_minis(puzzle.id)
-        if puzzle.puzzle_type != "Minimeta" and not minis:
-            raise RuntimeError("not_minimeta")
+        if not minis:
+            raise RuntimeError("no_minis")
 
+        deleted = 0
         for mini in minis:
             try:
-                await self.delete_puzzle(guild, hunt, mini)
+                await self.delete_puzzle(guild, hunt, mini, refresh_parent=False)
+                deleted += 1
             except Exception:
                 logger.exception("delete_minis: failed to delete mini %s", mini.id)
 
-        # Revert the minimeta's own tab. Its roll-up render promotes the tab
-        # to target layout, so demote_tab_to_puzzle (the inverse) strips the Table.
-        # Guard on OUR Table actually existing — a minimeta made but never rendered has
-        # none, and demoting it would delete the solver grid (see
-        # _has_contribution_table; "any Table" used to be enough, and a solver's own
-        # table on the tab was enough to trigger the delete).
-        await self._demote_tab_if_promoted(hunt, puzzle)
-
-        # No rollups delete here: the hidden group's row goes with the group (the
-        # rollups.tag_group_id foreign key cascades) when the last mini is deleted.
-
-        puzzle.puzzle_type = None
-        PuzzleJsonDb.commit(puzzle)
+        await self._after_minis_removed(hunt, puzzle)
+        return deleted
 
     def _highest_value_nested_meta(self, guild, hunt, cat):
         """The nested channel-home meta inside *cat* whose extraction frees the most
@@ -4713,16 +4729,11 @@ class PuzzleService:
         await self.unsolve(guild, hunt, minis[number - 1])
 
     async def delete_mini(self, guild, hunt, mini):
-        """Delete a single mini-puzzle (thread + sheet tab + DB row), then re-render
-        its minimeta's rollup Table so the removed row disappears from the parent's
-        own sheet. Returns the parent minimeta PuzzleData so the caller can refresh
-        its pinned mini-list. Guild may be None (skips thread deletion).
-
-        A separate seam from delete_puzzle because delete_puzzle's refresh_targets
-        reads the mini's visible tags, and the parent's table is on the group its
-        hidden `subpuzzle` tag pointed into (see create_mini). Kept OFF
-        delete_puzzle itself so delete_minis's teardown doesn't re-render the
-        Table once per mini before stripping it.
+        """Delete a single mini-puzzle (thread + sheet tab + DB row). delete_puzzle
+        then re-renders its parent's roll-up (or puts the tab back, for the last
+        mini of a parent no visible group targets), so the removed row disappears
+        from the parent's own sheet. Returns the parent PuzzleData so the caller can
+        refresh its pinned mini-list. Guild may be None (skips thread deletion).
 
         Raises ValueError if *mini* is not a mini-puzzle. No @pushes_board: the
         nested delete_puzzle already pushes, and the board carries the mini list,
@@ -4730,20 +4741,9 @@ class PuzzleService:
         """
         if not mini.mini_of:
             raise ValueError("not a mini-puzzle")
-        minimeta = PuzzleJsonDb.get_by_attr(id=mini.mini_of)
+        parent = PuzzleJsonDb.get_by_attr(id=mini.mini_of)
         await self.delete_puzzle(guild, hunt, mini)
-        if minimeta is None:
-            return minimeta
-        if (not PuzzleJsonDb.get_minis(minimeta.id)
-                and TagGroupJsonDb.get_by_attr(target_puzzle_id=minimeta.id) is None):
-            # The last mini of a parent that is no visible group's target: its
-            # hidden group (and that group's rollups row) went with it, so there
-            # is no table left to render; the tab goes back to the ordinary layout
-            # (spec, "When the last mini is deleted").
-            await self._demote_tab_if_promoted(hunt, minimeta)
-        else:
-            await self.refresh_parent_rollup(hunt, minimeta)
-        return minimeta
+        return parent
 
     def _subpuzzle_group_for(self, hunt, parent) -> TagGroupData:
         """The group a new mini of *parent* is tagged into: the visible group
