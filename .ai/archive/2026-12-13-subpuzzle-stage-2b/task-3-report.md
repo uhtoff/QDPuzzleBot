@@ -1,0 +1,4 @@
+# Task 3 report
+Implemented: make_group_target drops is_minimeta refusal; minis read before target set, passed to _attach_target (new `minis` param) which rehomes them into the group and drops the emptied hidden group before the render; hidden group id excluded from host glyph list and removed from the in-hand puzzle's tags. Swap case: 2a's _demote_group_target already rehomes the old target's minis to a hidden group; new live test covers it. convert_to_type raises is_mini first. Removed is_minimeta wording (cogs/puzzles.py, api.ts); frontend canMakeTarget + DragBoard convert items (Make/Remove minimeta items untouched).
+Tests: new live tests (example D, swap/E, convert mini, make-target mini). Mutation (skip rehome) -> 2 red, restored. Full suite 5601 passed 0 skipped; ruff clean; basedpyright 0 errors; npm test 855 passed; npm run build ok.
+Changed pre-existing tests: listed in commit message. ops/subpuzzle/check-2a.sh not run (needs ops DB).
