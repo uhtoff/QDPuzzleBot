@@ -1457,6 +1457,33 @@ Hand-test (test site; written from the code; run 2026-12-13, see above). In a sc
 5. In Bee's own channel (a target puzzle) `!feeds <Aye code>` then `!remove_from <Aye
    code>`: Bee's channel stays in Bee's category.
 
+*Review of the mini changes (pasted by the user, 2026-12-13): four findings, all true of the code.*
+Built on branch `subpuzzle-stage-3`, not pushed:
+- **1, lost ownership on a demote or swap: fixed.** A mini's tag now moves in one statement
+  (`PuzzleJsonDb.move_subpuzzle_tag`), and a demote (`_demote_group_target`) and a convert
+  back to a plain puzzle (`convert_to_puzzle`) move the minis into the parent's hidden group
+  BEFORE they clear the target or delete the group (`_rehome_minis(..., hidden=True)`). A
+  failure part-way leaves every mini with a parent, and a retry finds them all.
+- **2, a Sheets failure while converting to a bare Group: fixed, as ruled** (user,
+  2026-12-13: "2. First."). The parent is deleted whatever happens, so a mini whose delete
+  failed loses its row and thread too (`_drop_mini_row`); a stray tab may be left.
+- **4, a failed thread leaves a mini behind: fixed, as ruled** (user: "Match a regular
+  puzzle"). A regular puzzle does not retry in the bot's own code (discord.py waits out a
+  rate limit by itself): when its channel fails it takes the tab and the row back
+  (`_cleanup_orphan_puzzle`) and reports the failure. `create_mini` now does the same, and
+  puts back a hand-set Expect and the first mini's hidden group.
+- **3, a hand-set Expect one out after a dashboard delete: NOT fixed; a rule is missing**
+  (user: "Agreed we have a missing rule somewhere here"). Which lock a delete of a mini
+  holds differs by path today: `!delete_mini` the mini's (changed 2026-12-13, `278f83aa`,
+  on a wrong belief that the dashboard did the same); the dashboard's delete of a mini
+  (`DELETE /puzzles/<parent>/minis/<mini>`), `!delete_minis` and the dashboard's "Delete
+  all minis" the parent's; the generic puzzle delete, the mini's. Answer writes hold the
+  mini's. This is the fourth lock change on minis in two days: settle the rule first, then
+  rebuild the delete paths to it once.
+Not hand-tested: each fix is a failure path (a failed database write, Sheets call or thread
+create) that cannot be produced on the test site by hand. Covered by tests that fail with
+the fix removed; the tag move is tested against the real database.
+
 *Stage 3a hand-test (test site; written from the code; run 2026-12-13, see above).* Do 3 to 6 first: they
 rest on locks and live Sheets the suite only mocks.
 

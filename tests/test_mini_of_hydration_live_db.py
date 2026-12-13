@@ -175,3 +175,35 @@ def test_file_owner_and_top_level_lookup_skip_minis_by_tag():
         assert PuzzleJsonDb.find_top_level_by_name(live_hunt_id(), "FileOwnerP").id == p
     finally:
         _cleanup(ids)
+
+
+def test_move_subpuzzle_tag_moves_the_one_tag_and_never_leaves_two_or_none():
+    """Review 2026-12-13, finding 1: a mini's tag moves in one statement. From
+    group A to group B it ends with exactly one `subpuzzle` tag, in B, and its
+    other tags are untouched; a mini with no tag gets one; moving it to where it
+    already is changes nothing."""
+    ids = []
+    try:
+        p = _puzzle("MoveP"); ids.append(p)
+        q = _puzzle("MoveQ"); ids.append(q)
+        r = _puzzle("MoveR"); ids.append(r)
+        ga = _group(p, MINIMETA_GROUP_TYPE)
+        gb = _group(q, MINIMETA_GROUP_TYPE)
+        gr = _group(r, "Metapuzzle")
+        c = _puzzle("MoveC"); ids.append(c)
+        d = _puzzle("MoveD"); ids.append(d)          # no tag yet
+        _tag(ga, c, SUBPUZZLE_EDGE)
+        _tag(gr, c, "feeds")
+
+        PuzzleJsonDb.move_subpuzzle_tag(c, gb)
+        assert _tag_rows(c) == {(gb, SUBPUZZLE_EDGE), (gr, "feeds")}
+        assert _load(c).mini_of == q
+
+        PuzzleJsonDb.move_subpuzzle_tag(c, gb)       # already there
+        assert _tag_rows(c) == {(gb, SUBPUZZLE_EDGE), (gr, "feeds")}
+
+        PuzzleJsonDb.move_subpuzzle_tag(d, ga)       # had none
+        assert _tag_rows(d) == {(ga, SUBPUZZLE_EDGE)}
+        assert _load(d).mini_of == p
+    finally:
+        _cleanup(ids)

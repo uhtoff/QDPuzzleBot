@@ -69,3 +69,35 @@ def test_a_puzzle_without_the_tag_is_not_a_mini():
     assert _not_a_mini({"puzzle": q}) is False
     assert matching.group_count(group, [q], {}).pending == 0
     assert matching._feeders_rows([group], [q], None) == []
+
+
+async def test_a_failed_thread_takes_the_half_made_mini_back():
+    """Review 2026-12-13, finding 4: the tab, the row and the tag are saved before
+    Discord is asked for the thread. When that fails the mini is taken back, as
+    create_puzzle does when its channel fails, so a retry makes one mini, not two;
+    the first mini's hidden group and a hand-set Expect are put back too."""
+    import pytest
+    svc, guild = _service()
+    guild.get_channel.return_value.create_thread = AsyncMock(
+        side_effect=discord.HTTPException(MagicMock(status=500), "no threads"))
+    svc._shift_hand_set_expected = MagicMock()
+    svc._drop_empty_minimeta_group = MagicMock()
+    parent = make_puzzle(id=5, name="Parent", hunt_id=10, channel_id=555)
+    group = make_round(id=77)
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
+        def commit(p):
+            if not p.id:
+                p.id = 9
+        pdb.commit.side_effect = commit
+        pdb.get_minis.return_value = []
+        gdb.get_by_attr.side_effect = lambda **kw: group if kw == {"id": 77} else None
+        gdb.get_minimeta_group.return_value = group
+        with pytest.raises(discord.HTTPException):
+            await svc.create_mini(guild, make_hunt(id=10), parent, "Child")
+        pdb.tag_puzzle_with_edge.assert_called_once_with(9, 77, "subpuzzle")   # it was saved...
+        pdb.delete.assert_called_once_with(9)                                   # ...and taken back
+    assert [c.args for c in svc._shift_hand_set_expected.call_args_list] == [
+        (group, 1), (group, -1)]
+    svc._drop_empty_minimeta_group.assert_called_once_with(5)
+    svc.refresh_parent_rollup.assert_not_awaited()

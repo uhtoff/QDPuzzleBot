@@ -1305,6 +1305,25 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             (tag_group_id, puzzle_id, edge_type),
         )
 
+    def move_subpuzzle_tag(self, puzzle_id, tag_group_id) -> None:
+        """Point the mini's one `subpuzzle` tag at *tag_group_id*, or give it one
+        when it has none. The move is ONE statement on purpose: every statement
+        autocommits on its own, so a delete followed by an insert left a moment
+        (and, if the insert failed, a permanent state) with no tag, and a mini
+        with no tag has no parent and is found by nothing."""
+        cursor = self.mydb.cursor()
+        try:
+            cursor.execute(
+                "UPDATE tags SET tag_group_id = %s WHERE puzzle_id = %s AND edge_type = 'subpuzzle'",
+                (tag_group_id, puzzle_id))
+            if cursor.rowcount:
+                return
+            # Not moved: either it is already there (an UPDATE to the same value
+            # changes no row) or it has no tag. The insert is idempotent for both.
+        finally:
+            cursor.close()
+        self.tag_puzzle_with_edge(puzzle_id, tag_group_id, "subpuzzle")
+
     def delete_tag(self, puzzle_id, tag_group_id):
         """Delete all membership edges for the pair (remove whole membership), except
         a hidden `subpuzzle` row: a mini keeps its parent link while it also holds a

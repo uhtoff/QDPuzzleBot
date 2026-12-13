@@ -2448,7 +2448,10 @@ class Puzzles(commands.Cog):
 
         async def confirm_then_delete():
             # Confirm outside the lock (L1), as !delete_minis does, then take the
-            # MINI's lock for the delete: the one the dashboard's delete holds.
+            # MINI's lock for the delete. NOT what the dashboard does: its delete
+            # of a mini, and both "delete all minis", hold the PARENT's lock
+            # (review 2026-12-13, finding 3). Which lock a delete of a mini holds
+            # is an open rule: see docs/PLANS.md, "Review of the mini changes".
             if not await self._confirm_destructive(
                     ctx, f"Delete mini-puzzle **{name}**, its thread and its sheet tab?"):
                 return

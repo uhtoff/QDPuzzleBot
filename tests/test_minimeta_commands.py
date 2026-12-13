@@ -447,7 +447,9 @@ class TestPinRefresh:
 
 class TestDeleteMiniLock:
     """!delete_mini asks outside any lock, as !delete_minis does, then deletes
-    under the MINI's lock: the one the dashboard's delete of a mini holds."""
+    under the MINI's lock. (The dashboard's delete of a mini holds the PARENT's:
+    the two differ until the lock rule for deleting a mini is settled, review
+    2026-12-13 finding 3.)"""
 
     @staticmethod
     def _setup(*, in_thread):
