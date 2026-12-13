@@ -7,6 +7,7 @@ failure. Presentation (embeds, confirmations) and error-tolerance policy stay at
 the edges.
 """
 import asyncio
+import contextlib
 import contextvars
 import datetime
 import functools
@@ -3187,22 +3188,23 @@ class PuzzleService:
             raise AnswerCountShort(*shortfall)
 
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        puzzle.status = "solved"
-        added = record_solve(puzzle, solution, by=solved_by)
-        targets = self._placed_targets(puzzle, self._auto_place_new(puzzle))
-        puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
-        puzzle.solved_by = solved_by
-        PuzzleJsonDb.commit(puzzle)
-        if not was_solved:
-            await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution,
-                                        targets=targets)
-        elif puzzle.solution != old_solution:
-            await self._announce_to_fed(guild, puzzle, "added", old_solution, puzzle.solution,
-                                        answer=added, targets=targets)
+        with self._mini_count_follows(puzzle):
+            puzzle.status = "solved"
+            added = record_solve(puzzle, solution, by=solved_by)
+            targets = self._placed_targets(puzzle, self._auto_place_new(puzzle))
+            puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
+            puzzle.solved_by = solved_by
+            PuzzleJsonDb.commit(puzzle)
+            if not was_solved:
+                await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution,
+                                            targets=targets)
+            elif puzzle.solution != old_solution:
+                await self._announce_to_fed(guild, puzzle, "added", old_solution, puzzle.solution,
+                                            answer=added, targets=targets)
 
-        failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
-        # Complete now: drop feeds tags to metas holding none of its answers.
-        failed_group_ids.extend((await self._untag_unused_feeds(puzzle, guild, hunt))[1])
+            failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
+            # Complete now: drop feeds tags to metas holding none of its answers.
+            failed_group_ids.extend((await self._untag_unused_feeds(puzzle, guild, hunt))[1])
 
         if failed_group_ids or failed_puzzle_ids:
             raise SheetRefreshError(failed_group_ids=failed_group_ids, failed_puzzle_ids=failed_puzzle_ids)
@@ -3215,10 +3217,6 @@ class PuzzleService:
         For mini-puzzles (mini_of set), also unarchives the thread.
         """
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        puzzle.status = UNSOLVED_STATUS
-        record_unsolve(puzzle)
-        puzzle.solve_time = None
-        puzzle.solved_by = None
 
         async def _announce():
             # Every answer change is announced, partials too (user, 2026-11-26).
@@ -3227,8 +3225,14 @@ class PuzzleService:
             elif old_solution:
                 await self._announce_to_fed(guild, puzzle, "cleared", old_solution, "")
 
-        failed_group_ids, failed_puzzle_ids = await self._leave_solved(guild, hunt, puzzle, after_commit=_announce)
-
+        with self._mini_count_follows(puzzle):
+            puzzle.status = UNSOLVED_STATUS
+            record_unsolve(puzzle)
+            puzzle.solve_time = None
+            puzzle.solved_by = None
+            # _leave_solved commits (after the sheet restore).
+            failed_group_ids, failed_puzzle_ids = await self._leave_solved(
+                guild, hunt, puzzle, after_commit=_announce)
 
         # Last, so everything above still runs. The DB mutation is committed and
         # pushes_board fires on this error by design -- only a meta sheet is
@@ -3903,10 +3907,11 @@ class PuzzleService:
         count, which solves the puzzle through the full solve tail."""
         solution = solution.strip().upper()
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        added = record_partial(puzzle, solution, by=by)
-        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="added", by=by,
-                                        answer=added)
+        with self._mini_count_follows(puzzle):
+            added = record_partial(puzzle, solution, by=by)
+            await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                            old_solution=old_solution, kind="added", by=by,
+                                            answer=added)
 
     @pushes_board(matching=True)
     async def change_solution(self, guild, hunt, puzzle, solution, *, by=None):
@@ -3916,9 +3921,10 @@ class PuzzleService:
         unsolved one the count is kept and the puzzle solves if it is met."""
         solution = solution.strip().upper()
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        record_change(puzzle, solution, by=by)
-        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="changed", by=by)
+        with self._mini_count_follows(puzzle):
+            record_change(puzzle, solution, by=by)
+            await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                            old_solution=old_solution, kind="changed", by=by)
 
     @pushes_board(matching=True)
     async def add_solution(self, guild, hunt, puzzle, solution, *, by=None):
@@ -3927,37 +3933,51 @@ class PuzzleService:
         (a fresh puzzle's count is 1)."""
         solution = solution.strip().upper()
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        added = record_add(puzzle, solution, by=by)
-        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="added", by=by,
-                                        answer=added)
+        with self._mini_count_follows(puzzle):
+            added = record_add(puzzle, solution, by=by)
+            await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                            old_solution=old_solution, kind="added", by=by,
+                                            answer=added)
 
     @pushes_board(matching=True)
     async def set_expected_answers(self, guild, hunt, puzzle, count: int, *, confirmed: bool, by=None):
         """Set the expected answer count. Meeting it solves the puzzle; raising
         it above the answers on a solved puzzle reopens it, answers kept."""
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        before = puzzle.expected_answers or 1
-        record_set_expected(puzzle, count, confirmed=confirmed)
-        # "count": no text changed, so staying solved neither announces nor
-        # restamps solve_time.
-        try:
+        with self._mini_count_follows(puzzle):
+            record_set_expected(puzzle, count, confirmed=confirmed)
+            # "count": no text changed, so staying solved neither announces nor
+            # restamps solve_time.
             await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
                                             old_solution=old_solution, kind="count", by=by)
-        except SheetRefreshError:
-            # Raised last, after the new count is committed: the group's total
-            # moves all the same, or its margin is lost for good.
-            self._shift_for_new_count(puzzle, before)
-            raise
-        self._shift_for_new_count(puzzle, before)
 
-    def _shift_for_new_count(self, mini, before: int) -> None:
-        """A mini's count is part of its group's total: move a hand-set Expect
-        by the change from *before*."""
-        if mini.mini_group_id:
-            self._shift_hand_set_expected(
-                TagGroupJsonDb.get_by_attr(id=mini.mini_group_id),
-                (mini.expected_answers or 1) - before)
+    @contextlib.contextmanager
+    def _mini_count_follows(self, puzzle):
+        """Wrap an answer write (its record_* call through its last commit): a
+        mini's count is part of its group's total, so a hand-set Expect moves by
+        the change in the mini's COMMITTED count, read from the store before the
+        block and once more on leaving it, however it is left (user, 2026-12-13).
+
+        Reading what is stored, not the object, makes "after the commit, exactly
+        once" hold by construction: a write refused or failing before its commit
+        leaves the stored count as it was (no move, whatever record_* did to the
+        object); one that commits and then raises (SheetRefreshError, raised
+        last) moves all the same and the error still propagates; the commits
+        inside _enter_solved / _leave_solved need no hook of their own. No-op
+        for a puzzle that is not a mini (no reads) and when the count is
+        unchanged (a count of 0, the completion mark, reads as 1)."""
+        group_id = puzzle.mini_group_id
+        if not group_id:
+            yield
+            return
+        before = PuzzleJsonDb.stored_expected_answers(puzzle.id)
+        try:
+            yield
+        finally:
+            after = PuzzleJsonDb.stored_expected_answers(puzzle.id)
+            if before is not None and after is not None:
+                self._shift_hand_set_expected(
+                    TagGroupJsonDb.get_by_attr(id=group_id), (after or 1) - (before or 1))
 
     def feeding_counts(self, hunt, group) -> "matching.MetaCount":
         """The meta's feeding-answer counts (assigned / pending / expected / need)."""
@@ -4025,19 +4045,21 @@ class PuzzleService:
         """Remove one answer by id; the count never changes, so a solved puzzle
         drops below it and reopens. LookupError (unknown id) before any commit."""
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        taken = record_remove(puzzle, answer_id)
-        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="removed", by=None,
-                                        answer=taken)
+        with self._mini_count_follows(puzzle):
+            taken = record_remove(puzzle, answer_id)
+            await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                            old_solution=old_solution, kind="removed", by=None,
+                                            answer=taken)
 
     @pushes_board(matching=True)
     async def edit_answer(self, guild, hunt, puzzle, answer_id: int, text: str):
         """Replace one answer's text by id. LookupError (unknown id) or
         ValueError (empty text) before any commit. A '/' is part of the answer."""
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
-        record_edit(puzzle, answer_id, text)
-        await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
-                                        old_solution=old_solution, kind="changed", by=None)
+        with self._mini_count_follows(puzzle):
+            record_edit(puzzle, answer_id, text)
+            await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
+                                            old_solution=old_solution, kind="changed", by=None)
 
     @pushes_board()
     async def update_puzzle_field(self, hunt, puzzle, field, value):

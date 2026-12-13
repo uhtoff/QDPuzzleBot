@@ -1021,6 +1021,13 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         row = self._fetch_one("SELECT `solved` FROM `puzzles` WHERE `id` = %s", (puzzle_id,))
         return bool(row and row["solved"])
 
+    def stored_expected_answers(self, puzzle_id) -> Optional[int]:
+        """The puzzle's committed expected_answers (None if no such puzzle).
+        Narrow read: what is written, whatever an in-memory object says."""
+        row = self._fetch_one(
+            "SELECT `expected_answers` FROM `puzzles` WHERE `id` = %s", (puzzle_id,))
+        return int(row["expected_answers"]) if row else None
+
     def channel_id_for_voice(self, voice_channel_id):
         """The text channel id of the puzzle whose voice channel is
         *voice_channel_id*, or None. One narrow, indexed query and no hydration:

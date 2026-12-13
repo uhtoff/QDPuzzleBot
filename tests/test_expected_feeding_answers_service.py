@@ -311,3 +311,236 @@ async def test_convert_back_to_a_plain_puzzle_leaves_the_stored_value_of_the_del
         assert hidden is not None and hidden.expected_feeding_answers is None
     finally:
         _cleanup(ids, groups)
+
+
+# --- Every answer write: a hand-set Expect keeps its margin whenever a mini's
+# own count changes (user, 2026-12-13: "Yes it should follow"). G is hand-set to
+# 8 over minis giving 1+1+1+1+2 = 6; minis[4] expects two. ---
+
+def _p(pid):
+    return PuzzleJsonDb.get_by_attr(id=pid)
+
+
+def _count(pid):
+    return _p(pid).expected_answers
+
+
+async def _solve_with_two(svc, mid):
+    """The mini expecting two, solved with two answers (count stays 2)."""
+    await svc.add_partial(None, _hunt(), _p(mid), "ONE")
+    await svc.solve(None, _hunt(), _p(mid), "TWO")
+    assert _p(mid).solved and _count(mid) == 2
+
+
+async def test_unsolving_the_mini_expecting_two_takes_one_off_the_hand_set_value():
+    """The user's example: 8 over 6; unsolve puts that mini's count back to 1, the
+    minis give 5, Expect reads 7."""
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        svc = _service()
+        mid = s["minis"][4]
+        await _solve_with_two(svc, mid)
+        assert _stored(s["g"]) == 8
+        await svc.unsolve(None, _hunt(), _p(mid))
+        assert _count(mid) == 1
+        assert _stored(s["g"]) == 7
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_a_solve_cut_short_lowers_the_hand_set_value_by_the_answers_given_up():
+    """The cog's "Solve" after AnswerCountShort is solve(allow_short=True): the
+    count becomes the answers recorded."""
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        mid = s["minis"][4]
+        await _service().solve(None, _hunt(), _p(mid), "ONLY", allow_short=True)
+        assert _count(mid) == 1
+        assert _stored(s["g"]) == 7
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_a_partial_past_an_undeclared_count_raises_the_hand_set_value():
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        mid = s["minis"][0]                          # expects 1, not declared
+        await _service().add_partial(None, _hunt(), _p(mid), "ONE")
+        assert _count(mid) == 2
+        assert _stored(s["g"]) == 9
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_an_answer_added_to_a_solved_mini_raises_the_hand_set_value():
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        svc = _service()
+        mid = s["minis"][0]
+        await svc.solve(None, _hunt(), _p(mid), "ONE")
+        assert _stored(s["g"]) == 8
+        await svc.add_solution(None, _hunt(), _p(mid), "TWO")
+        assert _count(mid) == 2
+        assert _stored(s["g"]) == 9
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_removing_and_editing_an_answer_keep_the_count_and_the_value():
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        svc = _service()
+        mid = s["minis"][4]
+        await _solve_with_two(svc, mid)
+        first, second = _p(mid).answers
+        await svc.edit_answer(None, _hunt(), _p(mid), first.id, "UNO")
+        assert _count(mid) == 2 and _stored(s["g"]) == 8
+        await svc.remove_answer(None, _hunt(), _p(mid), second.id)
+        assert not _p(mid).solved                    # reopened, count kept
+        assert _count(mid) == 2 and _stored(s["g"]) == 8
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_a_remove_that_heals_a_stored_count_moves_the_value_by_the_heal():
+    """A row stored solved with fewer answers than its count (old data) is healed
+    on load by any write: here the remove lowers 2 to 1."""
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        svc = _service()
+        mid = s["minis"][4]
+        await svc.solve(None, _hunt(), _p(mid), "ONLY", allow_short=True)
+        assert _stored(s["g"]) == 7
+        _exec("UPDATE puzzles SET expected_answers = 2 WHERE id = %s", (mid,))
+        only = _p(mid).answers[0]
+        await svc.remove_answer(None, _hunt(), _p(mid), only.id)
+        assert _count(mid) == 1
+        assert _stored(s["g"]) == 6
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_changing_a_solved_single_answer_minis_answer_keeps_the_value():
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        svc = _service()
+        mid = s["minis"][0]
+        await svc.solve(None, _hunt(), _p(mid), "ONE")
+        await svc.change_solution(None, _hunt(), _p(mid), "UNO")
+        assert _count(mid) == 1 and _stored(s["g"]) == 8
+    finally:
+        _cleanup(ids, groups)
+
+
+async def _op_unsolve_after_two(svc, minis):
+    await _solve_with_two(svc, minis[4])
+    await svc.unsolve(None, _hunt(), _p(minis[4]))
+
+
+async def _op_solve_short(svc, minis):
+    await svc.solve(None, _hunt(), _p(minis[4]), "ONLY", allow_short=True)
+
+
+async def _op_partial_raise(svc, minis):
+    await svc.add_partial(None, _hunt(), _p(minis[0]), "ONE")
+
+
+async def _op_add_raise(svc, minis):
+    await svc.solve(None, _hunt(), _p(minis[0]), "ONE")
+    await svc.add_solution(None, _hunt(), _p(minis[0]), "TWO")
+
+
+_OPS = [_op_unsolve_after_two, _op_solve_short, _op_partial_raise, _op_add_raise]
+
+
+@pytest.mark.parametrize("op", _OPS, ids=lambda f: f.__name__)
+async def test_with_nothing_stored_a_count_change_stores_nothing(op):
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=None)
+        await op(_service(), s["minis"])
+        assert _stored(s["g"]) is None
+    finally:
+        _cleanup(ids, groups)
+
+
+@pytest.mark.parametrize("op", _OPS, ids=lambda f: f.__name__)
+async def test_a_hidden_group_stores_nothing_when_a_count_changes(op):
+    ids, groups = [], []
+    try:
+        parent = _puzzle(ids, "ExpHParent")
+        hidden = _group(groups, "ExpHParent", parent, None, gtype=MINIMETA_GROUP_TYPE)
+        _tag(hidden, parent, "target")
+        minis = []
+        for i, n in enumerate((1, 1, 1, 1, 2)):
+            c = _puzzle(ids, f"ExpHC{i}", expected=n)
+            _exec("UPDATE puzzles SET parent_puzzle_id = %s WHERE id = %s", (parent, c))
+            _tag(hidden, c, SUBPUZZLE_EDGE)
+            minis.append(c)
+        await op(_service(), minis)
+        # Read raw: the store's group reads leave hidden groups out.
+        assert _rows("SELECT expected_feeding_answers FROM tag_group WHERE id = %s",
+                     (hidden,)) == [(None,)]
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_an_unsolve_that_commits_then_raises_sheet_refresh_error_still_moves_the_value():
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        svc = _service()
+        mid = s["minis"][4]
+        await _solve_with_two(svc, mid)
+        real_leave = svc._leave_solved
+
+        async def leave_then_fail(*a, **kw):
+            await real_leave(*a, **kw)               # the count is committed ...
+            return [s["g"]], []                       # ... then a meta sheet fails
+
+        svc._leave_solved = leave_then_fail
+        with pytest.raises(SheetRefreshError):
+            await svc.unsolve(None, _hunt(), _p(mid))
+        assert _count(mid) == 1
+        assert _stored(s["g"]) == 7
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_an_unsolve_failing_before_its_commit_leaves_the_value_alone():
+    """record_unsolve has already set the object's count to 1, but nothing was
+    written: the value follows the stored count, not the object."""
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        svc = _service()
+        mid = s["minis"][4]
+        await _solve_with_two(svc, mid)
+        svc._leave_solved = AsyncMock(side_effect=RuntimeError("before the commit"))
+        with pytest.raises(RuntimeError):
+            await svc.unsolve(None, _hunt(), _p(mid))
+        assert _count(mid) == 2
+        assert _stored(s["g"]) == 8
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_solving_and_unsolving_a_plain_feeder_never_moves_the_value():
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        svc = _service()
+        await svc.solve(None, _hunt(), _p(s["z"]), "ZED")
+        await svc.add_solution(None, _hunt(), _p(s["z"]), "ZEDTWO")
+        assert _count(s["z"]) == 2
+        await svc.unsolve(None, _hunt(), _p(s["z"]))
+        assert _stored(s["g"]) == 8
+    finally:
+        _cleanup(ids, groups)
