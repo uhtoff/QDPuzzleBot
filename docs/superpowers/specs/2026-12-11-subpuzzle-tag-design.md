@@ -261,6 +261,8 @@ runaround walk does not descend into minis (the explicit skip in `_runaround_sub
 | Promote refused for a minimeta | allowed, by either promote action |
 | Drawer for a mini hides the Type row | Type row shown again once the `'Mini'` puzzle type is gone |
 
+*Built in stage 2b (2026-12-13, branch `subpuzzle-stage-2b`), with these differences: `!remove_minimeta` is kept as an alias of `!delete_minis`, and `!make_minimeta` as a command that only replies it is not needed, both until stage 3; the route is `DELETE /api/puzzles/<id>/minis`; the board badge label and the drawer's Type row still read Minimeta until stage 3. See `docs/PLANS.md`, "Stage 2b: built".*
+
 - "Delete all minis…" leaves the parent exactly as deleting the last mini would.
 - The drawer's "Minis" row (suggested: a count such as "2 of 5 solved", then the
   buttons) is settled from a before/after mock-up on the LAN before it is committed.
