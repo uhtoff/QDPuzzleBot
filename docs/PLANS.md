@@ -1327,7 +1327,7 @@ before and after). Run by the user on the scratch hunt "Stage Two B": checks 1 t
 written. 10: passes (user, 2026-12-13: `!make_minimeta` replied as written, `!remove_minimeta` removed the minis). 11: no row on Lone's tab until Lone was made a capstone — a script error, corrected below; the row
 then read "A" (the mini), which is the rule for a target made after the assignment. 12: the mini
 went but its clue's row stayed on Lone's table — a real fault, true before 2b: a delete refreshed
-only the tables the puzzle was tagged onto. Fixed in `bd833623`, not yet on test.
+only the tables the puzzle was tagged onto. Fixed in `bd833623`, not yet on test. **Re-run by the user 2026-12-13 after the push of `b4fd163b` (CI passed): checks 11 and 12 pass.** All thirteen checks have now passed on test; stage 2b is on test only, not live.
 
 **Stage 2b: to check on test.** The setup below has not been run. It was written from the code
 (command names, button labels and reply wording read from the source). If a step does not
