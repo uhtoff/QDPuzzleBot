@@ -203,6 +203,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return d.message || "Teams are still playing — archive their servers to the hub first.";
     case "refused":
       return d.message || "That isn't possible right now.";
+    case "no_minis":
+      return "This puzzle has no minis.";
     case "below_minis":
       return d.message || "It can't be set below the answers its minis give.";
     case "hub_update_failed":
@@ -735,6 +737,20 @@ export function useDeleteMini(uid: string) {
     mutationFn: ({ parentId, miniId }: { parentId: number; miniId: number }) =>
       apiSend<{ ok: boolean; sheet_warning?: string }>(
         `/api/puzzles/${parentId}/minis/${miniId}`,
+        "DELETE"
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["hunt", uid] });
+    },
+  });
+}
+
+export function useDeleteMinis(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (puzzleId: number) =>
+      apiSend<{ ok: boolean; deleted: number; sheet_warning?: string }>(
+        `/api/puzzles/${puzzleId}/minis`,
         "DELETE"
       ),
     onSuccess: () => {

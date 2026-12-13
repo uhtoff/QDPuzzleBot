@@ -36,6 +36,7 @@ import {
   useAddSheet,
   useCreatePuzzleVoice,
   useDeleteMini,
+  useDeleteMinis,
   useDeletePuzzle,
   useEraseNote,
   useRemoveSheet,
@@ -51,6 +52,8 @@ import { PuzzleImages } from "./PuzzleImages";
 import { PuzzleVoiceControl } from "./PuzzleVoiceControl";
 import { puzzleVoiceCount, voiceCreateNotices, type LiveVoice } from "../lib/voice";
 import { TypedConfirmModal } from "./TypedConfirmModal";
+import { AddMiniForm } from "./MiniPuzzlePanel";
+import { minisRow } from "../lib/minisRow";
 import { formatPriority, formatStatus, notifyError, showSheetWarning } from "../util";
 import { trackInToast } from "../lib/progressToast";
 
@@ -94,15 +97,19 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
   const [renameEditing, setRenameEditing] = useState(false);
   const [renameTemp, setRenameTemp] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [addMiniOpen, setAddMiniOpen] = useState(false);
+  const [deleteMinisOpen, setDeleteMinisOpen] = useState(false);
   const [eraseIndex, setEraseIndex] = useState<number | null>(null);
   const canManage = detail.hunt.can_manage;
   const sheetUrl = puzzle?.sheet_url ?? null;
   const puzzleUrl = puzzle?.url ?? null;
   const puzzleName = puzzle?.name ?? "";
+  const minis = puzzle ? minisRow({ isMini: parent !== null, minis: puzzle.mini_puzzles, canManage, editable }) : null;
 
   const add = useAddNote(uid);
   const deletePuzzleMut = useDeletePuzzle(uid);
   const deleteMiniMut = useDeleteMini(uid);
+  const deleteMinisMut = useDeleteMinis(uid);
   const erase = useEraseNote(uid);
   const update = useUpdatePuzzle(uid);
   const setLink = useSetPuzzleLink(uid);
@@ -130,6 +137,8 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
     setRenameTemp("");
     setSolveOpen(false);
     setDeleteOpen(false);
+    setAddMiniOpen(false);
+    setDeleteMinisOpen(false);
     // A note index, so the most obviously wrong thing to carry over: index 3
     // of A's notes is a different note, or none at all, in B's.
     setEraseIndex(null);
@@ -173,6 +182,19 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
         : deletePuzzleMut.mutateAsync(id)),
       done: () => ({ message: `"${name}" permanently deleted.` }),
       failed: (reason) => `Couldn't delete "${name}": ${reason}`,
+    }).then(showSheetWarning);
+  }
+
+  function runDeleteMinis() {
+    if (!puzzle) return;
+    const { id, name } = puzzle;
+    // Close the dialog on confirm; the work reports in a toast.
+    setDeleteMinisOpen(false);
+    void trackInToast({
+      pending: `Deleting the minis of "${name}"…`,
+      run: () => deleteMinisMut.mutateAsync(id),
+      done: (data) => ({ message: `Deleted ${data.deleted} ${data.deleted === 1 ? "mini" : "minis"} of "${name}".` }),
+      failed: (reason) => `Couldn't delete the minis of "${name}": ${reason}`,
     }).then(showSheetWarning);
   }
 
@@ -395,6 +417,34 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
             )
           )}
 
+          {minis && (
+            <>
+              <Divider label="Minis" labelPosition="left" />
+              <Stack gap="xs">
+                <Text size="sm">{minis.summary}</Text>
+                {(minis.canAdd || minis.canDeleteAll) && (
+                  <Group gap="xs">
+                    {minis.canAdd && !addMiniOpen && (
+                      <Button variant="light" size="xs" leftSection={<IconPlus size={14} />}
+                        onClick={() => setAddMiniOpen(true)}>
+                        Add mini
+                      </Button>
+                    )}
+                    {minis.canDeleteAll && (
+                      <Button color="red" variant="light" size="xs" leftSection={<IconTrash size={14} />}
+                        onClick={() => setDeleteMinisOpen(true)}>
+                        Delete all minis…
+                      </Button>
+                    )}
+                  </Group>
+                )}
+                {minis.canAdd && addMiniOpen && (
+                  <AddMiniForm parentId={puzzle.id} uid={uid} autoFocus onDone={() => setAddMiniOpen(false)} />
+                )}
+              </Stack>
+            </>
+          )}
+
           <Divider label="Images" labelPosition="left" />
           {/* Keyed for the same reason: it holds the markup target and the
               remove-confirmation target, both of which are images belonging to
@@ -551,6 +601,20 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
               return true;
             }}
           />
+
+          <TypedConfirmModal
+            opened={deleteMinisOpen}
+            onClose={() => setDeleteMinisOpen(false)}
+            onConfirm={runDeleteMinis}
+            title={`Delete the minis of "${puzzle.name}"`}
+            confirmPhrase={puzzle.name}
+            confirmLabel="Delete all minis"
+          >
+            <Text size="sm" c="red">
+              ⚠️ This permanently deletes every mini of this puzzle, with its Discord thread and Google sheet tab.
+              This cannot be undone.
+            </Text>
+          </TypedConfirmModal>
 
           <TypedConfirmModal
             opened={deleteOpen}
