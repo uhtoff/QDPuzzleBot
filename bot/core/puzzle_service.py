@@ -2761,12 +2761,17 @@ class PuzzleService:
         # The column parent_puzzle_id (still written, kept until stage 3) is ON
         # DELETE SET NULL, so deleting the target alone left them as parentless
         # rows the Meta Matching tab and board pick up.
-        # Isolated per mini, like delete_minis.
+        # Isolated per mini, like delete_minis; the tables their clues were on
+        # are collected and redrawn once below, not once per mini.
+        clue_targets: set = set()
         for mini in PuzzleJsonDb.get_minis(target.id):
             try:
-                await self.delete_puzzle(guild, hunt, mini, refresh_parent=False)
+                await self.delete_puzzle(guild, hunt, mini, refresh_parent=False,
+                                         clue_targets=clue_targets)
             except Exception:
                 logger.exception("_teardown_group_target: failed to delete mini %s", mini.id)
+        # The target is deleted directly below: its own clues go with it too.
+        clue_targets |= self._clue_target_ids(hunt, target)
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
@@ -2787,6 +2792,12 @@ class PuzzleService:
         if other_fed_group_ids:
             await self.refresh_targets(
                 hunt, [TagGroupJsonDb.get_by_attr(id=gid) for gid in other_fed_group_ids])
+        # Never raises; a failed redraw is logged like the refresh above is left.
+        clue_failed = await self._settle_clue_targets(
+            hunt, clue_targets - {target.id}, set(other_fed_group_ids) | {tag_group.id})
+        if clue_failed:
+            logger.error("_teardown_group_target: failed to redraw clue targets %s after "
+                         "deleting the target of group %s", clue_failed, tag_group.id)
 
         if guild is not None and channel_id:
             channel = guild.get_channel(channel_id)
@@ -3681,8 +3692,11 @@ class PuzzleService:
 
         failed_channels = []
         other_fed_group_ids = set()
+        clue_targets: set = set()
         deleted_files = set()
         for puzzle in to_delete:
+            # Its clues go with its row (FK cascade): note the tables they were on.
+            clue_targets |= self._clue_target_ids(hunt, puzzle)
             gsheet_cog = self._gsheet_cog(hunt)
             if puzzle.mini_of and puzzle.google_sheet_id in deleted_files:
                 # Files hunt: this mini's tab was in its minimeta's file, which
@@ -3723,6 +3737,15 @@ class PuzzleService:
                 logger.error(
                     "delete_round: failed to refresh target groups %s after deleting "
                     "member puzzles of group %s", failed_refresh, tag_group.id)
+        # The tables the deleted puzzles' clues were on (a mini holds no tag onto
+        # such a group, so the refresh above misses it): once each for the whole
+        # delete, skipping this group and the ones just refreshed.
+        clue_failed = await self._settle_clue_targets(
+            hunt, clue_targets - deleted_ids, other_fed_group_ids | {tag_group.id})
+        if clue_failed:
+            logger.error(
+                "delete_round: failed to redraw clue targets %s after deleting "
+                "member puzzles of group %s", clue_failed, tag_group.id)
 
         relocation_failed_channel_ids = set()
         if to_keep and guild is not None:

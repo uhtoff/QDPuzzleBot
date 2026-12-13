@@ -63,6 +63,57 @@ def _world(groups, clues, parent=None):
             patch("bot.core.puzzle_service.EvidenceJsonDb", edb))
 
 
+# --- deleting a whole group, and converting one to a bare Group -------------------
+#
+# Both delete the target and its minis in one go. A mini holds no tag onto the
+# group its clue went to, so the per-tag refresh misses it: delete_round redrew
+# none of those tables, and _teardown_group_target redrew them once per mini.
+
+def _target_with_minis_world():
+    """Group 5's target (puzzle 1) has minis 10 and 11. Clues: both minis onto
+    puzzle 50 (group 7's target), mini 11 onto puzzle 60 (group 8's), and the
+    target itself onto puzzle 70 (group 9's)."""
+    target = make_puzzle(id=1, name="Target", tags=[5], channel_id=0)
+    minis = [make_puzzle(id=10, name="A", mini_of=1, tags=[], channel_id=0),
+             make_puzzle(id=11, name="B", mini_of=1, tags=[], channel_id=0)]
+    group = SimpleNamespace(id=5, name="G", target_puzzle_id=1, category_id=0)
+    groups = [group, _group(7, 50), _group(8, 60), _group(9, 70)]
+    clues = [_clue(10, 50), _clue(11, 50), _clue(11, 60), _clue(1, 70)]
+    world = _world(groups, clues)
+    pdb = world[0].new
+    pdb.get_minis.side_effect = lambda pid: list(minis) if pid == 1 else []
+    pdb.get_all_from_tag_group.return_value = [target]
+    return target, group, world
+
+
+def _whole_group_svc():
+    svc = _svc()
+    svc._drop_empty_minimeta_group = MagicMock()
+    svc._shift_hand_set_expected = MagicMock()
+    svc.refresh_header_links = AsyncMock()
+    return svc
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_group_redraws_each_clue_table_of_its_targets_minis_once():
+    svc = _whole_group_svc()
+    target, group, (p, t, e) = _target_with_minis_world()
+    with p, t, e:
+        await svc.delete_round(None, make_hunt(), group, keep_puzzles=True)
+    # 7 holds a clue from EACH mini: once, not twice, and not never.
+    assert sorted(_refreshed(svc)) == [7, 8, 9]
+
+
+@pytest.mark.asyncio
+async def test_converting_to_a_bare_group_redraws_each_clue_table_once():
+    svc = _whole_group_svc()
+    svc._target_is_bot_made = MagicMock(return_value=True)
+    target, group, (p, t, e) = _target_with_minis_world()
+    with p, t, e:
+        assert await svc._teardown_group_target(None, make_hunt(), group, target) is True
+    assert sorted(_refreshed(svc)) == [7, 8, 9]
+
+
 async def _delete(svc, puzzle, world):
     p, t, e = world
     with p, t, e:
