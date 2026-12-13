@@ -568,8 +568,12 @@ class TestDeleteMinis:
         assert deleted == 3
         assert [c.args[2] for c in svc.delete_puzzle.await_args_list] == minis
         # The parent is settled once, after the loop, not once per mini.
-        assert all(c.kwargs == {"refresh_parent": False}
+        assert all(c.kwargs["refresh_parent"] is False
                    for c in svc.delete_puzzle.await_args_list)
+        # ...and one shared clue_targets collector, so the tables the minis' clues
+        # were on are redrawn once for the batch (see test_delete_puzzle_clue_targets).
+        collectors = [c.kwargs["clue_targets"] for c in svc.delete_puzzle.await_args_list]
+        assert all(x is collectors[0] for x in collectors)
         svc._demote_tab_if_promoted.assert_awaited_once_with(hunt, parent)
         svc.refresh_target.assert_not_awaited()
 
@@ -683,7 +687,8 @@ class TestDeleteMinis:
         with patch("bot.core.puzzle_service.RollupsJsonDb") as RollupDb:
             await svc.delete_minis(None, make_hunt(), parent)
 
-        svc.delete_puzzle.assert_awaited_once_with(None, ANY, mini, refresh_parent=False)
+        svc.delete_puzzle.assert_awaited_once_with(
+            None, ANY, mini, refresh_parent=False, clue_targets=ANY)
         RollupDb.delete.assert_not_called()
 
     @staticmethod
