@@ -2073,7 +2073,7 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
-        await self.service.make_minimeta(puzzle)
+        await self.service._mark_has_minis(puzzle)
         await ctx.send(f":white_check_mark: **{puzzle.name}** is now a minimeta cluster. Use `!add_mini` to add mini-puzzles.")
         await self.info(ctx, update=True)
 

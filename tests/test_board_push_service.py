@@ -24,7 +24,7 @@ EXPECTED_PUSH_METHODS = {
     "convert_to_puzzle", "convert_to_type",
     "create_mini", "create_puzzle", "create_tag_group", "delete_hunt",
     "delete_puzzle", "delete_round", "edit_answer", "erase_note", "extract_target_to_category",
-    "log_clues", "make_group_target", "make_minimeta", "place_answer",
+    "log_clues", "make_group_target", "_mark_has_minis", "place_answer",
     "remove_hunt_sheet",
     "remove_answer", "delete_minis", "remove_sheet", "rename_group", "rename_puzzle",
     "set_expected_answers", "set_expected_feeding_answers", "set_feeds_nothing", "set_hunt_role", "set_puzzle_url", "solve", "sync_file_tabs", "tag_with_edge", "unsolve",
@@ -327,10 +327,10 @@ async def test_erase_note_bad_index_does_not_emit():
     notifier.board_changed.assert_not_awaited()
 
 
-# ---- make_minimeta ----
+# ---- _mark_has_minis ----
 
 @pytest.mark.asyncio
-async def test_make_minimeta_emits_board_changed():
+async def test_mark_has_minis_emits_board_changed():
     notifier = _notifier()
     svc = _svc(notifier)
     hunt = _hunt()
@@ -339,7 +339,7 @@ async def test_make_minimeta_emits_board_changed():
     with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
          patch("bot.core.puzzle_service.HuntJsonDb") as hdb:
         hdb.get_by_attr.return_value = hunt
-        await svc.make_minimeta(puzzle)
+        await svc._mark_has_minis(puzzle)
 
     notifier.board_changed.assert_awaited_once_with(hunt)
 

@@ -4190,7 +4190,7 @@ class PuzzleService:
                                  urls.sep_or_default(hunt.url_sep), puzzle.name)
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id))
-    async def make_minimeta(self, puzzle):
+    async def _mark_has_minis(self, puzzle):
         """Mark a puzzle as a minimeta cluster parent. Idempotent."""
         puzzle.puzzle_type = "Minimeta"
         PuzzleJsonDb.commit(puzzle)
@@ -4200,7 +4200,7 @@ class PuzzleService:
         """Revert a minimeta back to an ordinary puzzle: delete every mini-puzzle
         child (thread + sheet tab + DB row), strip the rollup contribution Table from
         the minimeta's own sheet, and clear the Minimeta type. The inverse of
-        make_minimeta + the minis created by create_mini.
+        _mark_has_minis + the minis created by create_mini.
 
         Guard mirrors the derived is_minimeta (bot/web/data.py): a puzzle qualifies if
         it owns minis OR still carries the Minimeta type marker; otherwise raises
@@ -4834,7 +4834,7 @@ class PuzzleService:
         files_mode = hunt.sheet_mode == "files"
         if files_mode and not minimeta.google_sheet_id:
             raise RuntimeError("parent_sheet_missing")
-        await self.make_minimeta(minimeta)
+        await self._mark_has_minis(minimeta)
 
         mini = PuzzleData(
             name=name,

@@ -272,7 +272,7 @@ async def test_create_mini_copies_the_hunt_style():
     svc, gsheet = _service_with_sheets()
     gsheet.mini_insert_index = AsyncMock(return_value=0)
     seen = _record_layout(gsheet)
-    svc.make_minimeta = AsyncMock()
+    svc._mark_has_minis = AsyncMock()
     svc._links_to_safe = MagicMock(return_value=[])
     for style in ("compact", "full"):
         minimeta = make_puzzle(id=7, name="MM")

@@ -1165,7 +1165,7 @@ async def make_minimeta_puzzle(puzzle_id):
         if puzzle is None:
             return jsonify({"error": "puzzle_not_found"}), 404
 
-        await cog.service.make_minimeta(puzzle)
+        await cog.service._mark_has_minis(puzzle)
         await _audit("make_minimeta", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
         await cog.web_refresh_info(guild, hunt_obj, puzzle)
 

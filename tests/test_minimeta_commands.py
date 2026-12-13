@@ -20,11 +20,11 @@ class TestMakeMiniMeta:
         puzzle = make_puzzle(id=1)
         cog = _make_cog_with_info(puzzle)
         ctx = make_ctx()
-        cog.service.make_minimeta = AsyncMock()
+        cog.service._mark_has_minis = AsyncMock()
 
         await Puzzles.make_minimeta.callback(cog, ctx)
 
-        cog.service.make_minimeta.assert_called_once_with(puzzle)
+        cog.service._mark_has_minis.assert_called_once_with(puzzle)
         ctx.send.assert_called_once()
         assert "minimeta" in ctx.send.call_args[0][0].lower()
 
@@ -34,7 +34,7 @@ class TestMakeMiniMeta:
         puzzle = make_puzzle(id=1)
         cog = _make_cog_with_info(puzzle)
         ctx = make_ctx()
-        cog.service.make_minimeta = AsyncMock()
+        cog.service._mark_has_minis = AsyncMock()
 
         await Puzzles.make_minimeta.callback(cog, ctx)
 

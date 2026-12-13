@@ -71,7 +71,7 @@ def web():
         actions=[], orphan_channels=[], orphan_tabs=[], stray_files=[], failures=[]))
     cog.service.delete_orphans = AsyncMock(return_value=(0, []))
     cog.service.refresh_target = AsyncMock()
-    cog.service.make_minimeta = AsyncMock()
+    cog.service._mark_has_minis = AsyncMock()
     cog.service.delete_minis = AsyncMock()
     cog.service.set_puzzle_url = AsyncMock()
     cog.service.share_url_with_teams = AsyncMock(return_value=[])
@@ -269,7 +269,7 @@ UNGATED = [
     pytest.param("POST", "/api/puzzles/9/link", {"url": "http://example.test/p"},
                  lambda w: w.cog.service.set_puzzle_url, id="link"),
     pytest.param("POST", "/api/puzzles/9/make-minimeta", {},
-                 lambda w: w.cog.service.make_minimeta, id="make_minimeta"),
+                 lambda w: w.cog.service._mark_has_minis, id="make_minimeta"),
 ]
 
 

@@ -122,7 +122,7 @@ class TestMakeMinimeta:
         svc = PuzzleService(MagicMock())
         puzzle = make_puzzle(id=1)
         assert puzzle.puzzle_type == ""
-        await svc.make_minimeta(puzzle)
+        await svc._mark_has_minis(puzzle)
         assert puzzle.puzzle_type == "Minimeta"
         PuzzleDb.commit.assert_called_once_with(puzzle)
 
@@ -132,7 +132,7 @@ class TestMakeMinimeta:
         from bot.core.puzzle_service import PuzzleService
         svc = PuzzleService(MagicMock())
         puzzle = make_puzzle(id=1, puzzle_type="Minimeta")
-        await svc.make_minimeta(puzzle)
+        await svc._mark_has_minis(puzzle)
         assert puzzle.puzzle_type == "Minimeta"
         PuzzleDb.commit.assert_called_once()
 
@@ -823,7 +823,7 @@ async def test_files_mini_with_no_minimeta_file_is_refused_before_any_side_effec
          patch("bot.core.puzzle_service.TagGroupJsonDb"):
         with pytest.raises(RuntimeError, match="parent_sheet_missing"):
             await svc.create_mini(guild, hunt, minimeta, "Tiny")
-    pdb.commit.assert_not_called()           # not even make_minimeta's commit
+    pdb.commit.assert_not_called()           # not even _mark_has_minis's commit
     gsheet.create_puzzle_spreadsheet.assert_not_awaited()
     gsheet.mini_insert_index.assert_not_awaited()
     guild.get_channel.assert_not_called()

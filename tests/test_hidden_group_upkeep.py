@@ -78,12 +78,12 @@ async def test_an_ordinary_puzzle_is_tagged_as_before():
 @pytest.mark.asyncio
 async def test_a_mini_cannot_have_minis():
     svc = _service()
-    svc.make_minimeta = AsyncMock()
+    svc._mark_has_minis = AsyncMock()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
         with pytest.raises(RuntimeError, match="mini_of_a_mini"):
             await svc.create_mini(None, make_hunt(), make_puzzle(id=9, mini_of=5), "X")
         pdb.commit.assert_not_called()
-    svc.make_minimeta.assert_not_awaited()
+    svc._mark_has_minis.assert_not_awaited()
 
 
 # ----------------------------------------------- hidden group follows parent
