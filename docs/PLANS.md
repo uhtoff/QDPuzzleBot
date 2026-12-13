@@ -1303,8 +1303,8 @@ Where the build differs from the plan:
 
 Left for later (deferred minors from the review rounds):
 - Ruled (user, 2026-12-13: "Yes it should follow") and built: a hand-set Expect keeps its margin whenever a mini's count changes, by any answer write (one seam in the service: `PuzzleService._mini_count_follows`).
-- `!solve_mini` and `!unsolve_mini` hold the PARENT's lock but write the mini, while every other writer of a mini holds the MINI's lock, so the two can overlap (true before 2b). Since 2b an overlap can also leave a hand-set Expect one out. Fix when wanted: resolve the mini under the parent's lock, release it, then take the mini's lock and re-read, as `_solve_cut_short` does; never hold both.
-- `!delete_mini` holds its lock across its confirmation prompt; `!delete_minis` now releases it for the prompt.
+- **Fixed 2026-12-13 (`27110a23`, branch `subpuzzle-stage-3`).** `!solve_mini` and `!unsolve_mini` hold the PARENT's lock but write the mini, while every other writer of a mini holds the MINI's lock, so the two can overlap (true before 2b). Since 2b an overlap can also leave a hand-set Expect one out. Fix when wanted: resolve the mini under the parent's lock, release it, then take the mini's lock and re-read, as `_solve_cut_short` does; never hold both.
+- **Fixed 2026-12-13 (`278f83aa`, branch `subpuzzle-stage-3`):** `!delete_mini` now asks with no lock held and deletes under the MINI's lock, the one the dashboard's delete holds. Was: `!delete_mini` holds its lock across its confirmation prompt; `!delete_minis` now releases it for the prompt.
 - `!solve_mini` still differs from `!solve`: no `AnswerTooLong` catch (a traceback on an over-long
   answer), the raw solution is not `_normalize_solution`d, no `count_lowered_note`.
 - Add mini is not toast-tracked; the drawer's modal and toast wiring is untested.
@@ -1330,6 +1330,56 @@ went but its clue's row stayed on Lone's table — a real fault, true before 2b:
 only the tables the puzzle was tagged onto. Fixed in `bd833623`, not yet on test. **Re-run by the user 2026-12-13 after the push of `b4fd163b` (CI passed): checks 11 and 12 pass.** All thirteen checks have now passed on test.
 
 *Stage 2b: LIVE 2026-12-13* (main `98e19472`, parents `0b093f11` + staging `a7fee9b7`, tree == staging; no migration). Pre-flight on live before the push: the Expect-below-minis query returned no rows. After the push, `check-2a.sh post puzzbot_new`: all three checks empty, no hand-set Expect below its minis' total; 72 minis, 9 parents, 9 hidden groups, 191 roll-up records. Carried with it: "sort the puzzle lists by Activity" (`de2eed17`). Next: stage 3 (remove the old record); next migration number 080.
+
+*Stage 3a: built 2026-12-13 on branch `subpuzzle-stage-3` (worktree `.claude/worktrees/subpuzzle-stage-3`), not merged, not pushed.* Code only, no migration (080 stays free for 3b).
+- `parent_puzzle_id` is gone from `PuzzleData`: the column is still in the table but is neither
+  loaded nor written. `create_mini` no longer writes `puzzle_type` `'Mini'` / `'Minimeta'`
+  (`_mark_has_minis` deleted). `!make_minimeta` and the `!remove_minimeta` alias are removed.
+  The drawer shows the Type row for a mini.
+- Three fixes ride with it, each its own commit:
+  `!solve_mini` / `!unsolve_mini` write under the mini's lock (`27110a23`);
+  `!delete_mini` asks outside the lock and deletes under the mini's lock (`278f83aa`);
+  a group delete, and a convert to a bare Group, redraw the tables their minis' clues were on
+  once each (`77401def`). The last was reported as "once per mini on a group delete": the
+  per-mini redraw was in the convert (`_teardown_group_target`); the group delete
+  (`delete_round`) redrew none of those tables, so the clue rows stayed.
+- Not done, waiting on the user: what the board badge `MINIMETA` should read (the guide's
+  "Puzzles with minis" paragraph still says the badge and Type row say Minimeta); whether the
+  web payload key `parent_puzzle_id` (derived from the tag; 9 lines in `bot/web/data.py`,
+  `unread.py`, `api.py`, none in `frontend/src/`) is renamed `mini_of`.
+- Until 3b: a parent made before 3a still shows "Minimeta" in its Type row and an old mini
+  "Mini" (3b resets them). `ops/subpuzzle/check-2a.sh`'s 078 check compares the column with
+  the tag, so after 3a it lists every mini made since: expected, not a fault. About 14 test
+  files still pass `puzzle_type="Minimeta"` to `make_puzzle` as inert fixture text.
+- Gates: pytest 5714 passed; ruff clean; basedpyright 0 errors; vitest 906 passed; `tsc`
+  clean; guide build ok. The drawer has no test: the Type row for a mini is inspection-only.
+- 3b (after 3a is live): migration 080 drops the foreign key and the column and resets
+  `puzzle_type` on rows still holding `'Mini'` / `'Minimeta'`. Pre-flight in each environment
+  first: count the rows the reset will touch, and list any whose type a solver may have
+  set to those words by hand.
+
+*Stage 3a hand-test (test site; written from the code, not run).* Do 3 to 6 first: they
+rest on locks and live Sheets the suite only mocks.
+
+Setup, in a scratch tabs hunt: `!metapuzzle Cap` (group C); `!metapuzzle Round A` (group A,
+target "Round A"); in Round A's channel `!add_mini One`, `!add_mini Two`. In One's thread and
+in Two's thread: `!clue seen here` then, on the dashboard's evidence panel, assign each clue
+to Cap. Cap's tab now has a row from each mini.
+
+1. In any puzzle's channel `!puzzle Plain`, then in Plain's channel `!type Logic`, then
+   `!add_mini Kid`. Plain's Type still reads Logic (drawer and `!info`); Kid's Type is empty.
+2. Open Kid in the dashboard drawer: the Type row is there and can be set.
+3. `!make_minimeta` and `!remove_minimeta`: the bot does not answer either (unknown command).
+4. In Round A's channel `!solve_mini 1 ALPHA`: replies "Solved mini #1: **ALPHA**", the
+   pinned mini list shows it solved. `!unsolve_mini 1` undoes it. `!solve_mini 9 X` replies
+   "No mini #9".
+5. In Round A's channel `!delete_mini 2` and leave the Yes/No prompt open. Meanwhile, on the
+   dashboard, set Round A's status: it saves at once (before, it waited for the prompt).
+   Answer No: nothing deleted.
+6. `!delete_group` on Round A (or delete it from the dashboard). On Cap's tab both minis'
+   clue rows are gone. (Before: they stayed until Cap's next refresh.)
+7. Repeat the setup with a group made by `!r Round B`, minis and clues as above, then convert
+   Round B to a bare Group. Cap's tab loses those rows.
 
 **Stage 2b: to check on test.** The setup below has not been run. It was written from the code
 (command names, button labels and reply wording read from the source). If a step does not
