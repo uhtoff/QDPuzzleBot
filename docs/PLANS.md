@@ -1236,8 +1236,8 @@ records: the deploy had not finished (not a fault; the check now says so). A min
 three checks were empty, same counts, 191 roll-up records before and after (the nine were
 moved, not added). Hunt 187 (check 7): after `!rebuild` the table on puzzle 5532's tab was as
 expected (user: "looks good"). The same push took the sortable puzzle lists and the Evidence
-panel clear-target fix to live. Still to try on a real site: clearing a mini's clue's target
-(the unassign half of check 13). Next: the stage 2b plan; next migration number 080.
+panel clear-target fix to live. Clearing a clue's target from the Evidence panel was tried by
+the user afterwards and works (the unassign half of check 13). Next: the stage 2b plan; next migration number 080.
 
 *Stage 2a: checked on test 2026-12-13.* Pushed as `f9865505`; CI passed (the first MySQL 8.0
 run of 079). Pre-flight on test before the push: (a), (b1), (b2), (d) empty; 7 puzzle-keyed
