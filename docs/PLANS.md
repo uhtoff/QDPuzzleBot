@@ -1425,7 +1425,11 @@ the site: open a hunt with minis, the board and a mini's drawer load; `!add_mini
 in the mini's thread and `!delete_mini` work; a parent that read "Minimeta" in its Type row
 now has an empty Type.
 
-*Removing a tag by hand moves the channel out: built 2026-12-13 on branch `subpuzzle-stage-3`, not pushed.*
+*Removing a tag by hand moves the channel out: checked on test 2026-12-13* (pushed as `2decf8e6`
+inside staging `f842f359`). Run by the user: all five checks below pass ("Rule 9 works
+perfectly"). Not on live.
+
+*Built 2026-12-13.*
 Rule 9 of the group-files design (`2026-12-13-group-files-sheet-mode-design.md`, on its
 own branch), the Discord half only, shipped ahead of that mode (user, 2026-12-13).
 `!remove_from CODE`, the dashboard's remove, and its "unassign from all" now take the
@@ -1440,7 +1444,7 @@ also reached through `untag_from(..., rehome=True)` and `leave_dropped_groups`:
 - a move to another group is unchanged (one move, into the new group).
 The sheet half of rule 9 belongs to the new mode and is not built.
 
-Hand-test (test site; written from the code, not run). In a scratch hunt: `!metapuzzle Aye`,
+Hand-test (test site; written from the code; run 2026-12-13, see above). In a scratch hunt: `!metapuzzle Aye`,
 `!metapuzzle Bee`, `!puzzle Wanderer`.
 1. In Wanderer's channel `!feeds <Aye code>`: the channel moves into Aye's category.
    `!remove_from <Aye code>`: it goes back to the hunt's general category.
