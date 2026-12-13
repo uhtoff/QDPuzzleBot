@@ -1328,7 +1328,7 @@ class Puzzles(commands.Cog):
         return f"**{name if len(name) <= limit else name[:limit - 1] + chr(0x2026)}**"
 
     async def _confirm_name_list(self, ctx, parsed: NameList, *, noun, notes=None,
-                                 choices=None):
+                                 skip=(), choices=None, warning=None):
         """Show a typed list back and ask before anything is created (user,
         2026-12-13: "Confirm the list definitely"). Always offers the whole line
         as ONE name too, because a name may contain a comma. Returns the chosen
@@ -1338,15 +1338,15 @@ class Puzzles(commands.Cog):
         *notes*: {name: text} shown beside a name ("already exists, will be
         skipped"). A name in *skip* is listed but not counted. *choices*: the
         buttons for the list reading, as (key, label-with-{n}) pairs, when
-        "Create {n}" is not the only one (`!p` in a mini's thread)."""
+        "Create {n}" is not the only one (`!p` in a mini's thread). *warning*:
+        a line about the whole list (it will not all fit on the server)."""
         notes = notes or {}
         if parsed.too_many:
             await ctx.send(
                 f":x: That is {len(parsed.names)} names, and I create at most {MAX_NAMES} "
                 "from one line. Nothing was created.")
             return None
-        skipped = {name for name, note in notes.items() if note.startswith("already exists")}
-        count = len(parsed.names) - len(skipped)
+        count = len([n for n in parsed.names if n not in skip])
         plural = noun if count == 1 else f"{noun}s"
         lines = [f"Create {count} {plural}?"]
         for name in parsed.names:
@@ -1355,6 +1355,8 @@ class Puzzles(commands.Cog):
         if parsed.repeats:
             lines.append("Listed twice, kept once: "
                          + ", ".join(self._shown(n) for n in parsed.repeats) + ".")
+        if warning:
+            lines.append(warning)
         lines.append(f"Or is the whole line one name? {self._shown(parsed.raw.strip(), 100)}")
         buttons = []
         if count:
@@ -1419,10 +1421,11 @@ class Puzzles(commands.Cog):
         guild = ctx.guild
         here = self.get_puzzle(ctx)
         here_id = here.id if here is not None else None
-        notes = {}
+        notes, skip = {}, set()
         for name in parsed.names:
             if PuzzleJsonDb.check_duplicates_in_hunt(name, hunt.id):
                 notes[name] = "already exists, will be skipped"
+                skip.add(name)
                 continue
             clash = self.service.channel_clash_for(guild, hunt, round_data, name)
             if clash is not None:
@@ -1435,10 +1438,10 @@ class Puzzles(commands.Cog):
 
         async def prompt_then_create():
             choice = await self._confirm_name_list(
-                ctx, parsed, noun="puzzle", notes=notes, choices=choices)
+                ctx, parsed, noun="puzzle", notes=notes, skip=skip, choices=choices)
             if choice is None:
                 return
-            wanted = [n for n in parsed.names if not notes.get(n, "").startswith("already exists")]
+            wanted = [n for n in parsed.names if n not in skip]
             if choice == "one":
                 whole = parsed.raw.strip()
                 if mini_parent is not None:
@@ -3335,12 +3338,7 @@ class Puzzles(commands.Cog):
           !new_group / !group / !g → Group (no meta puzzle)
         (!round is a hidden legacy alias of !new_group but keeps its old type.)
         """
-        from bot.core.notifier import DiscordNotifier
-        from bot.core.puzzle_service import (
-            GROUP_TYPE_INPUT_ALIASES,
-            default_source_mode_for,
-            meta_puzzle_name_for,
-        )
+        from bot.core.puzzle_service import GROUP_TYPE_INPUT_ALIASES
 
         command_key = command.casefold()
 
@@ -3367,10 +3365,49 @@ class Puzzles(commands.Cog):
         # cog_before_invoke always resolves the hunt. Named because the create
         # lock below is keyed on hunt.id.
         assert hunt is not None
+        parsed = split_names(round_name)
+        if parsed.is_list:
+            # `!mp A, B, C`: shown back and confirmed, then each is made (name lists).
+            await self._group_list_cmd(ctx, hunt, parsed, input_label, group_type)
+            return None, None       # the list said everything itself
 
-        # --- Delegate to service ---
+        new_round, puzzle, code = await self._create_one_group(
+            ctx, hunt, round_name, input_label, group_type)
+        if code == "round_exists":
+            await ctx.send(
+                f":exclamation: **{group_type} {round_name}** already exists in this "
+                "hunt or will lead to a duplicate channel name, please use a "
+                "different name."
+            )
+        elif code == "puzzle_name_clash":
+            await ctx.send(
+                f":exclamation: **{group_type} {round_name}** will cause a puzzle "
+                "name clash within this hunt, please use a different name."
+            )
+        elif code in ("no_category_space", "category_exists"):
+            await ctx.send(
+                ":exclamation: Category creation failed — server may be full or "
+                "the category already exists."
+            )
+        return new_round, puzzle    # (None, None) when it failed: the error was sent above
+
+    # Why a group in a list was not created, by create_tag_group's refusal code.
+    _GROUP_LIST_REASON = {
+        "round_exists": "already exists, or would duplicate a channel name",
+        "puzzle_name_clash": "a puzzle with its target's name already exists",
+        "no_category_space": "its category could not be created (server full?)",
+        "category_exists": "its category already exists",
+        "no_space": "not enough room on the server",
+    }
+
+    async def _create_one_group(self, ctx, hunt, round_name, input_label, group_type):
+        """One group, under the hunt's create lock. Returns (group, target puzzle or
+        None, None), or (None, None, refusal code). Says nothing itself: a single
+        create and a list report it differently."""
+        from bot.core.notifier import DiscordNotifier
+        from bot.core.puzzle_service import default_source_mode_for, meta_puzzle_name_for
+
         meta_puzzle_name = meta_puzzle_name_for(input_label, round_name)
-
         try:
             notifier = DiscordNotifier(self.bot)
             # Same per-hunt create lock as the web /metas route: create_tag_group
@@ -3388,26 +3425,75 @@ class Puzzles(commands.Cog):
             source_mode = default_source_mode_for(group_type)
             if source_mode:
                 await self.service.set_source_mode(hunt, new_round, source_mode)
-            return new_round, puzzle
+            return new_round, puzzle, None
         except RuntimeError as exc:
-            err_code = str(exc)
-            if err_code == "round_exists":
-                await ctx.send(
-                    f":exclamation: **{group_type} {round_name}** already exists in this "
-                    "hunt or will lead to a duplicate channel name, please use a "
-                    "different name."
-                )
-            elif err_code == "puzzle_name_clash":
-                await ctx.send(
-                    f":exclamation: **{group_type} {round_name}** will cause a puzzle "
-                    "name clash within this hunt, please use a different name."
-                )
-            elif err_code in ("no_category_space", "category_exists"):
-                await ctx.send(
-                    ":exclamation: Category creation failed — server may be full or "
-                    "the category already exists."
-                )
-            return None, None  # error already sent, stop further processing
+            return None, None, str(exc)
+
+    def _groups_that_fit(self, guild) -> int:
+        """How many more groups the server has room for, as `!new_group`'s own
+        check counts it: five channels and one category each."""
+        channels = self.MAX_CHANNELS_PER_GUILD - len(guild.channels)
+        categories = self.MAX_CATEGORIES - len(guild.categories)
+        return max(0, min(channels // 5, categories))
+
+    async def _group_list_cmd(self, ctx, hunt, parsed: NameList, input_label, group_type):
+        """`!mp A, B, C` (any of !new_group's aliases): confirm the list, then
+        create each group, one after another. The command holds no puzzle lock
+        (it runs in the hunt's channel), so the prompt needs no hand-off."""
+        from bot.core.puzzle_service import meta_puzzle_name_for
+
+        noun = input_label.lower()
+        notes, skip = {}, set()
+        for name in parsed.names:
+            target_name = meta_puzzle_name_for(input_label, name)
+            if TagGroupJsonDb.check_duplicates_in_hunt(name, hunt):
+                notes[name] = "already exists, will be skipped"
+            elif target_name and PuzzleJsonDb.check_duplicates_in_hunt(target_name, hunt.id):
+                notes[name] = (f"a puzzle named {self._shown(target_name)} already exists, "
+                               "will be skipped")
+            else:
+                continue
+            skip.add(name)
+        wanted = [n for n in parsed.names if n not in skip]
+        fits = self._groups_that_fit(ctx.guild)
+        warning = None
+        if len(wanted) > fits:
+            warning = (f":warning: The server has room for about {fits} more "
+                       f"{'group' if fits == 1 else 'groups'} (five channels and a category "
+                       "each). The rest will not be created.")
+        choice = await self._confirm_name_list(
+            ctx, parsed, noun=noun, notes=notes, skip=skip, warning=warning)
+        if choice is None:
+            return
+        if choice == "one":
+            whole = parsed.raw.strip()
+            if await self.check_available_space(ctx, 5, 1) is False:
+                return await ctx.send(":x: There is not enough enough space on the server to "
+                                      "create a new group, please inform the moderators.")
+            tag_group, puzzle, code = await self._create_one_group(
+                ctx, hunt, whole, input_label, group_type)
+            made = ([self._group_made(whole, puzzle)] if tag_group is not None else [])
+            missed = ([] if tag_group is not None
+                      else [(whole, self._GROUP_LIST_REASON.get(code or "", "could not be created"))])
+            return await ctx.send(self._list_report(noun, made, missed))
+        made, missed = [], []
+        for name in wanted:
+            if await self.check_available_space(ctx, 5, 1) is False:
+                missed.append((name, self._GROUP_LIST_REASON["no_space"]))
+                continue
+            tag_group, puzzle, code = await self._create_one_group(
+                ctx, hunt, name, input_label, group_type)
+            if tag_group is not None:
+                made.append(self._group_made(name, puzzle))
+            else:
+                missed.append((name, self._GROUP_LIST_REASON.get(code or "", "could not be created")))
+        await ctx.send(self._list_report(noun, made, missed))
+
+    def _group_made(self, name, puzzle):
+        """A created group as a list's report shows it: its name, and a link to
+        its target puzzle's channel when it has one."""
+        channel_id = getattr(puzzle, "channel_id", 0) if puzzle is not None else 0
+        return f"{self._shown(name)} <#{channel_id}>" if channel_id else self._shown(name)
 
     # "round" is a legacy alias (bot/help_command.py LEGACY_ALIASES): it still
     # works but !help hides it. The method keeps its name; name= sets the command's.
@@ -3427,13 +3513,16 @@ class Puzzles(commands.Cog):
         • `!cs` / `!capstone name` — a capstone
         • `!ra` / `!runaround name` — a runaround
         Organisers/admins only — creating a group is gated like renaming, deleting
-        and converting one. Adding a puzzle (`!p`) stays open to everyone."""
+        and converting one. Adding a puzzle (`!p`) stays open to everyone.
+        Several at once: `!mp Alpha, Beta, Gamma` shows the list back and asks
+        before creating them (or the whole line as one name)."""
 
         if self.get_channel_type(ctx) != "Hunt":
             await ctx.channel.send(":x: This command must be done from the main Hunt channel")
             return
 
-        if await self.check_available_space(ctx,5,1) is False:
+        # A list checks the room for each group as it goes, and says so up front.
+        if not split_names(arg).is_list and await self.check_available_space(ctx,5,1) is False:
             return await ctx.send(":x: There is not enough enough space on the server to create a new group, please inform the moderators.")
 
         command = ctx.invoked_with

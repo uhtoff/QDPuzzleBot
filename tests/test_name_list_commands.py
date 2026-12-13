@@ -372,3 +372,142 @@ async def test_add_mini_list_prompts_with_no_lock_and_creates_under_the_parents(
     await _add_mini(cog, ctx, parent, "One, Two", "list", decorated=True)
     assert held == {"prompt": False, "create": [True, True]}
     assert not lock.locked()
+
+
+# --- groups: !new_group and its aliases --------------------------------------------
+
+def _group_cog(*, channels=10, categories=3):
+    """A real cog in a hunt's main channel. The guild holds *channels* channels and
+    *categories* categories (the caps are 500 and 50)."""
+    cog, ctx, hunt = _cog()
+    cog.get_channel_type = lambda c: "Hunt"
+    cog.check_available_space = AsyncMock(return_value=True)
+    ctx.guild.channels = [MagicMock() for _ in range(channels)]
+    ctx.guild.categories = [MagicMock() for _ in range(categories)]
+    counter = iter(range(7001, 7100))
+
+    async def create_tag_group(guild, hunt_, name, **kw):
+        target = (make_puzzle(id=next(counter), name=kw["meta_puzzle_name"], channel_id=next(counter))
+                  if kw.get("meta_puzzle_name") else None)
+        return make_round(id=next(counter), name=name), target
+    cog.service.create_tag_group = AsyncMock(side_effect=create_tag_group)
+    cog.service.set_source_mode = AsyncMock()
+    return cog, ctx, hunt
+
+
+async def _group(cog, ctx, alias, arg, choice, *, groups=(), puzzles=()):
+    view_cls, made = _fake_view(choice)
+    ctx.invoked_with = alias
+    with patch("bot.cogs.puzzles.ChoiceView", view_cls), \
+         patch("bot.cogs.puzzles.PuzzleJsonDb") as pdb, \
+         patch("bot.cogs.puzzles.TagGroupJsonDb") as gdb, \
+         patch("bot.core.notifier.DiscordNotifier", MagicMock()):
+        gdb.check_duplicates_in_hunt.side_effect = lambda name, hunt: name in groups
+        pdb.check_duplicates_in_hunt.side_effect = lambda name, hunt_id: name in puzzles
+        await Puzzles.round.callback(cog, ctx, arg=arg)
+    return made
+
+
+def _groups_made(cog):
+    return [(c.args[2], c.kwargs["round_type"], c.kwargs["meta_puzzle_name"])
+            for c in cog.service.create_tag_group.await_args_list]
+
+
+@pytest.mark.asyncio
+async def test_one_group_name_is_created_at_once_as_before():
+    cog, ctx, hunt = _group_cog()
+    made = await _group(cog, ctx, "mp", "Alpha", "list")
+    assert made == []
+    assert _groups_made(cog) == [("Alpha", "Metapuzzle", "Alpha")]
+    assert _sent(ctx)[-1].startswith(":white_check_mark: I've created a new Alpha category and channel")
+
+
+@pytest.mark.asyncio
+async def test_a_group_list_is_confirmed_and_nothing_is_made_until_a_choice():
+    cog, ctx, hunt = _group_cog()
+    made = await _group(cog, ctx, "mp", "Alpha, Beta, Gamma", None)
+    assert [(k, label) for k, label, _style in made[0].choices] == [
+        ("list", "Create 3"), ("one", "One metapuzzle with the whole name"), ("cancel", "Cancel")]
+    assert _sent(ctx)[0].splitlines()[0] == "Create 3 metapuzzles?"
+    cog.service.create_tag_group.assert_not_awaited()
+    assert _sent(ctx)[-1] == ":x: Cancelled. Nothing was created."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alias,stored,target_of", [
+    ("mp", "Metapuzzle", lambda n: n),
+    ("r", "Metapuzzle", lambda n: f"{n} - meta"),      # same stored type, different target name
+    ("g", "Group", lambda n: False),                   # a bare group has no target puzzle
+])
+async def test_each_group_in_a_list_gets_the_type_and_target_name_of_the_alias(alias, stored, target_of):
+    cog, ctx, hunt = _group_cog()
+    await _group(cog, ctx, alias, "Beta, Alpha", "list")
+    assert _groups_made(cog) == [("Beta", stored, target_of("Beta")), ("Alpha", stored, target_of("Alpha"))]
+    report = _sent(ctx)[-1]
+    assert report.startswith(":white_check_mark: Created 2 ")
+    assert report.index("**Beta**") < report.index("**Alpha**")
+    assert len(_sent(ctx)) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_runaround_list_sets_each_ones_source_mode():
+    cog, ctx, hunt = _group_cog()
+    await _group(cog, ctx, "ra", "Alpha, Beta", "list")
+    assert [c.args[2] for c in cog.service.set_source_mode.await_args_list] == ["subtree", "subtree"]
+
+
+@pytest.mark.asyncio
+async def test_a_group_or_target_name_already_taken_is_shown_and_skipped():
+    cog, ctx, hunt = _group_cog()
+    made = await _group(cog, ctx, "r", "Alpha, Beta, Gamma", "list",
+                        groups={"Alpha"}, puzzles={"Beta - meta"})
+    prompt = _sent(ctx)[0]
+    assert prompt.splitlines()[0] == "Create 1 round?"
+    assert "• **Alpha** — already exists, will be skipped" in prompt
+    assert "• **Beta** — a puzzle named **Beta - meta** already exists, will be skipped" in prompt
+    assert made[0].choices[0][:2] == ("list", "Create 1")
+    assert [name for name, _t, _m in _groups_made(cog)] == ["Gamma"]
+
+
+@pytest.mark.asyncio
+async def test_the_prompt_warns_when_the_list_will_not_fit_the_server():
+    """Five channels and a category each: 488 channels of 500 leaves room for two."""
+    cog, ctx, hunt = _group_cog(channels=488)
+    await _group(cog, ctx, "mp", "Alpha, Beta, Gamma", None)
+    assert (":warning: The server has room for about 2 more groups (five channels and a "
+            "category each). The rest will not be created.") in _sent(ctx)[0]
+
+    cog, ctx, hunt = _group_cog(channels=485)                 # room for three: no warning
+    await _group(cog, ctx, "mp", "Alpha, Beta, Gamma", None)
+    assert ":warning:" not in _sent(ctx)[0]
+
+    cog, ctx, hunt = _group_cog(categories=49)                # one category left
+    await _group(cog, ctx, "mp", "Alpha, Beta", None)
+    assert "room for about 1 more group (" in _sent(ctx)[0]
+
+
+@pytest.mark.asyncio
+async def test_a_group_that_fails_does_not_stop_the_rest():
+    cog, ctx, hunt = _group_cog()
+    real = cog.service.create_tag_group.side_effect
+
+    async def create(guild, hunt_, name, **kw):
+        if name == "Beta":
+            raise RuntimeError("round_exists")                # taken while the prompt was open
+        return await real(guild, hunt_, name, **kw)
+    cog.service.create_tag_group = AsyncMock(side_effect=create)
+    space = iter([True, True, False])                         # no room left by the third
+    cog.check_available_space = AsyncMock(side_effect=lambda *a: next(space))
+    await _group(cog, ctx, "mp", "Alpha, Beta, Gamma", "list")
+    report = _sent(ctx)[-1].splitlines()
+    assert report[0].startswith(":white_check_mark: Created 1 metapuzzle: **Alpha** <#")
+    assert report[1] == (":x: Not created: **Beta** (already exists, or would duplicate a channel "
+                         "name); **Gamma** (not enough room on the server).")
+
+
+@pytest.mark.asyncio
+async def test_the_whole_line_can_be_one_group_name():
+    cog, ctx, hunt = _group_cog()
+    await _group(cog, ctx, "g", "Salt, Pepper", "one")
+    assert _groups_made(cog) == [("Salt, Pepper", "Group", False)]
+    assert _sent(ctx)[-1] == ":white_check_mark: Created 1 group: **Salt, Pepper**."

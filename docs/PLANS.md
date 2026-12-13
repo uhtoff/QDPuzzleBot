@@ -1492,7 +1492,27 @@ Otherwise not hand-tested: each of the other fixes is a failure path (a failed d
 create) that cannot be produced on the test site by hand. Covered by tests that fail with
 the fix removed; the tag move is tested against the real database.
 
-*Name lists, stage 1: built 2026-12-13 on branch `name-lists`, not pushed.* `!p A, B, C` and
+*Name lists, stage 2 (groups): built 2026-12-13 on branch `name-lists`, not pushed.*
+`!new_group A, B, C` and every alias (`!g`, `!r`, `!mp`, `!cs`, `!ra`): the same confirm, with
+the alias's type and target-puzzle name for each (`!r Alpha, Beta` makes targets "Alpha - meta"
+and "Beta - meta"). A group whose name, or whose target puzzle's name, is taken is marked and
+skipped. The prompt warns when the server has room for fewer groups than the list (five
+channels and a category each, the command's own measure), and each group's room is checked
+again as it is made. Gates: pytest 5766, ruff clean, basedpyright 0. Not tried against Discord.
+
+Hand-test (test site, as an organiser; written from the code, not run). In a scratch hunt's
+main channel:
+1. `!mp Solo Meta`: created at once, no prompt (as before).
+2. `!mp Alpha Meta, Beta Meta`: "Create 2 metapuzzles?" with **Create 2**, **One metapuzzle
+   with the whole name**, **Cancel**. **Cancel**: nothing made.
+3. The same, **Create 2**: two categories, each with its target channel; one reply.
+4. `!r Gamma, Delta`, **Create 2**: targets named "Gamma - meta" and "Delta - meta".
+5. `!g Loose Ends, Alpha Meta`: Alpha Meta is marked "already exists, will be skipped";
+   **Create 1** makes only Loose Ends.
+6. `!cs Salt, Pepper`, **One capstone with the whole name**: one capstone "Salt, Pepper".
+7. As a non-organiser: `!mp A, B` is refused before any prompt.
+
+*Name lists, stage 1: on test 2026-12-13 (pushed as staging `fc91ab15`), not yet checked.* `!p A, B, C` and
 `!add_mini A, B, C` (design: `docs/superpowers/specs/2026-12-13-name-lists-design.md`). A line
 with a comma is shown back and confirmed; the prompt always offers the whole line as one name.
 A single name behaves exactly as before, except that `!add_mini` now says "Discord would not

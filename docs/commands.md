@@ -89,7 +89,7 @@ Two things the table can't show:
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!new_group` | `!group`, `!g` | `name` | Hunt channel | organisers/admins | Create a group (no meta puzzle). |
+| `!new_group` | `!group`, `!g` | `name` | Hunt channel | organisers/admins | Create a group (no meta puzzle). Every group-creating alias takes a list: `!mp Alpha, Beta` shows it back and asks before creating them, as `!p` does. |
 | `!r` | | `name` | Hunt channel | organisers/admins | Create a group with a meta puzzle named `name - meta`. |
 | `!metapuzzle` | `!mp` | `name` | Hunt channel | organisers/admins | Create a metapuzzle. |
 | `!capstone` | `!cs` | `name` | Hunt channel | organisers/admins | Create a capstone. |
