@@ -26,7 +26,7 @@ EXPECTED_PUSH_METHODS = {
     "delete_puzzle", "delete_round", "edit_answer", "erase_note", "extract_target_to_category",
     "log_clues", "make_group_target", "make_minimeta", "place_answer",
     "remove_hunt_sheet",
-    "remove_answer", "remove_minimeta", "remove_sheet", "rename_group", "rename_puzzle",
+    "remove_answer", "delete_minis", "remove_sheet", "rename_group", "rename_puzzle",
     "set_expected_answers", "set_expected_feeding_answers", "set_feeds_nothing", "set_hunt_role", "set_puzzle_url", "solve", "sync_file_tabs", "tag_with_edge", "unsolve",
     "unplace_answer", "untag_from", "update_hunt_settings", "update_puzzle_field",
 }

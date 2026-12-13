@@ -48,12 +48,12 @@ class TestRemoveMiniMeta:
         hunt = MagicMock()
         cog = _make_cog_with_info(puzzle, hunt)
         ctx = make_ctx()
-        cog.service.remove_minimeta = AsyncMock()
+        cog.service.delete_minis = AsyncMock()
         cog._confirm_destructive = AsyncMock(return_value=True)
 
         await Puzzles.remove_minimeta.callback(cog, ctx)
 
-        cog.service.remove_minimeta.assert_called_once_with(ctx.guild, hunt, puzzle)
+        cog.service.delete_minis.assert_called_once_with(ctx.guild, hunt, puzzle)
         ctx.send.assert_called_once()
         assert "minimeta" in ctx.send.call_args[0][0].lower()
 
@@ -63,7 +63,7 @@ class TestRemoveMiniMeta:
         puzzle = make_puzzle(id=1, puzzle_type="Minimeta")
         cog = _make_cog_with_info(puzzle, MagicMock())
         ctx = make_ctx()
-        cog.service.remove_minimeta = AsyncMock()
+        cog.service.delete_minis = AsyncMock()
         cog._confirm_destructive = AsyncMock(return_value=True)
 
         await Puzzles.remove_minimeta.callback(cog, ctx)
@@ -78,13 +78,13 @@ class TestRemoveMiniMeta:
         puzzle = make_puzzle(id=1, puzzle_type="Minimeta")
         cog = _make_cog_with_info(puzzle, MagicMock())
         ctx = make_ctx()
-        cog.service.remove_minimeta = AsyncMock()
+        cog.service.delete_minis = AsyncMock()
         cog._confirm_destructive = AsyncMock(return_value=False)
 
         await Puzzles.remove_minimeta.callback(cog, ctx)
 
         cog._confirm_destructive.assert_awaited_once()
-        cog.service.remove_minimeta.assert_not_awaited()
+        cog.service.delete_minis.assert_not_awaited()
         cog.info.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -93,19 +93,19 @@ class TestRemoveMiniMeta:
         hunt = MagicMock()
         cog = _make_cog_with_info(puzzle, hunt)
         ctx = make_ctx()
-        cog.service.remove_minimeta = AsyncMock()
+        cog.service.delete_minis = AsyncMock()
         cog._confirm_destructive = AsyncMock(return_value=True)
 
         await Puzzles.remove_minimeta.callback(cog, ctx)
 
-        cog.service.remove_minimeta.assert_awaited_once_with(ctx.guild, hunt, puzzle)
+        cog.service.delete_minis.assert_awaited_once_with(ctx.guild, hunt, puzzle)
 
     @pytest.mark.asyncio
     async def test_not_minimeta_reports_error(self):
         puzzle = make_puzzle(id=1, puzzle_type="Cryptic")
         cog = _make_cog_with_info(puzzle, MagicMock())
         ctx = make_ctx()
-        cog.service.remove_minimeta = AsyncMock(side_effect=RuntimeError("not_minimeta"))
+        cog.service.delete_minis = AsyncMock(side_effect=RuntimeError("not_minimeta"))
         cog._confirm_destructive = AsyncMock(return_value=True)
 
         await Puzzles.remove_minimeta.callback(cog, ctx)

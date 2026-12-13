@@ -17,7 +17,7 @@ and it silently re-created the bug it was meant to fix: a tab whose own Table
 creation was deferred (generate_puzzle_tab tolerates a transient Sheets 500)
 holds no Table of ours, so a solver's table is the lone one and was handed the
 target's rollup. It also made "any Table is ours" the demote guard in
-remove_minimeta/convert_to_puzzle, which deletes columns A-D of an unpromoted
+delete_minis/convert_to_puzzle, which deletes columns A-D of an unpromoted
 tab. A name miss now means "we have no Table here", which is what lets
 _ensure_contribution_table actually create one.
 

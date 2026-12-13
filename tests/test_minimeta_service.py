@@ -553,7 +553,7 @@ class TestRemoveMinimeta:
         svc._gsheet_cog = MagicMock(return_value=None)
         RollupDb.get_by_attr.return_value = None
 
-        await svc.remove_minimeta(None, make_hunt(), minimeta)
+        await svc.delete_minis(None, make_hunt(), minimeta)
 
         assert svc.delete_puzzle.await_count == 2
         assert minimeta.puzzle_type is None
@@ -567,7 +567,7 @@ class TestRemoveMinimeta:
         puzzle = make_puzzle(id=1, puzzle_type="Cryptic")
         svc.get_minis = MagicMock(return_value=[])
         with pytest.raises(RuntimeError, match="not_minimeta"):
-            await svc.remove_minimeta(None, make_hunt(), puzzle)
+            await svc.delete_minis(None, make_hunt(), puzzle)
 
     @patch("bot.core.puzzle_service.RollupsJsonDb")
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
@@ -585,7 +585,7 @@ class TestRemoveMinimeta:
         svc._gsheet_cog = MagicMock(return_value=None)
         RollupDb.get_by_attr.return_value = MagicMock(id=7)
 
-        await svc.remove_minimeta(None, make_hunt(), minimeta)
+        await svc.delete_minis(None, make_hunt(), minimeta)
 
         svc.delete_puzzle.assert_awaited_once_with(None, ANY, mini)
         RollupDb.delete.assert_not_called()
@@ -617,7 +617,7 @@ class TestRemoveMinimeta:
         svc._gsheet_cog = MagicMock(return_value=gsheet)
         RollupDb.get_by_attr.return_value = None
 
-        await svc.remove_minimeta(None, make_hunt(), minimeta)
+        await svc.delete_minis(None, make_hunt(), minimeta)
 
         gsheet.demote_tab_to_puzzle.assert_awaited_once_with(minimeta)
         assert minimeta.puzzle_type is None
@@ -639,7 +639,7 @@ class TestRemoveMinimeta:
         svc._gsheet_cog = MagicMock(return_value=gsheet)
         RollupDb.get_by_attr.return_value = None
 
-        await svc.remove_minimeta(None, make_hunt(), minimeta)
+        await svc.delete_minis(None, make_hunt(), minimeta)
 
         gsheet.demote_tab_to_puzzle.assert_not_awaited()
         assert minimeta.puzzle_type is None
@@ -662,7 +662,7 @@ class TestRemoveMinimeta:
         svc._gsheet_cog = MagicMock(return_value=gsheet)
         RollupDb.get_by_attr.return_value = None
 
-        await svc.remove_minimeta(None, make_hunt(), minimeta)
+        await svc.delete_minis(None, make_hunt(), minimeta)
 
         gsheet.demote_tab_to_puzzle.assert_not_awaited()
         assert minimeta.puzzle_type is None
@@ -680,7 +680,7 @@ class TestRemoveMinimeta:
         svc._gsheet_cog = MagicMock(return_value=None)
         RollupDb.get_by_attr.return_value = None
 
-        await svc.remove_minimeta(None, make_hunt(), minimeta)
+        await svc.delete_minis(None, make_hunt(), minimeta)
 
         assert svc.delete_puzzle.await_count == 2
         assert minimeta.puzzle_type is None

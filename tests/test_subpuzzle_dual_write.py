@@ -120,7 +120,7 @@ async def test_remove_minimeta_and_parent_delete_drop_the_group():
         pdb.get_minis.return_value = []
         gdb.get_minimeta_group.return_value = make_round(id=70)
         pdb.count_subpuzzles.return_value = 0
-        await svc.remove_minimeta(None, make_hunt(), parent)
+        await svc.delete_minis(None, make_hunt(), parent)
         gdb.delete.assert_called_once_with(70)
 
     # delete_puzzle of a parent with a Minimeta group

@@ -1193,7 +1193,7 @@ async def remove_minimeta_puzzle(puzzle_id):
             return jsonify({"error": "puzzle_not_found"}), 404
 
         try:
-            await cog.service.remove_minimeta(guild, hunt_obj, puzzle)
+            await cog.service.delete_minis(guild, hunt_obj, puzzle)
         # SheetRefreshError subclasses RuntimeError, so it must be caught first —
         # otherwise a stale-sheet warning would be misreported as not_minimeta.
         except SheetRefreshError as exc:

@@ -72,7 +72,7 @@ def web():
     cog.service.delete_orphans = AsyncMock(return_value=(0, []))
     cog.service.refresh_target = AsyncMock()
     cog.service.make_minimeta = AsyncMock()
-    cog.service.remove_minimeta = AsyncMock()
+    cog.service.delete_minis = AsyncMock()
     cog.service.set_puzzle_url = AsyncMock()
     cog.service.share_url_with_teams = AsyncMock(return_value=[])
     cog.service.refresh_matching_tab_safe = AsyncMock()
@@ -182,7 +182,7 @@ GATED = [
           lambda w: [w.cog.service.refresh_target]),
     _spec("remove_minimeta", "organiser", "POST", "/api/puzzles/9/remove-minimeta",
           {},
-          lambda w: [w.cog.service.remove_minimeta]),
+          lambda w: [w.cog.service.delete_minis]),
     _spec("update_canvas", "organiser", "PATCH", "/api/canvases/3",
           {"name": "Renamed"},
           lambda w: [w.cdb.update]),

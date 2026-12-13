@@ -31,7 +31,7 @@ async def _noop_lock(_id):
 
 def _web(remove_side_effect=None, archived=False, organiser=True):
     cog = MagicMock()
-    cog.service.remove_minimeta = AsyncMock(side_effect=remove_side_effect)
+    cog.service.delete_minis = AsyncMock(side_effect=remove_side_effect)
     cog.service.refresh_matching_tab_safe = AsyncMock()
     cog.web_refresh_info = AsyncMock()
     app = make_web_app("actions", cog=cog)
@@ -105,4 +105,4 @@ async def test_an_archived_hunt_is_refused_before_anything_is_removed():
 
     assert resp.status_code == 403
     assert body["error"] == "hunt_archived"
-    web.cog.service.remove_minimeta.assert_not_awaited()
+    web.cog.service.delete_minis.assert_not_awaited()

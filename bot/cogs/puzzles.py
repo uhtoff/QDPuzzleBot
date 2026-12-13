@@ -2099,7 +2099,7 @@ class Puzzles(commands.Cog):
                      f"(threads + sheet tabs) and its rollup table?"):
             return
         try:
-            await self.service.remove_minimeta(ctx.guild, self.get_hunt(ctx), puzzle)
+            await self.service.delete_minis(ctx.guild, self.get_hunt(ctx), puzzle)
         except RuntimeError:
             return await ctx.send(":x: This puzzle is not a minimeta.")
         await ctx.send(

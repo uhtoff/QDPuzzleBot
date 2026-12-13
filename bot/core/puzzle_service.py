@@ -2739,7 +2739,7 @@ class PuzzleService:
         # The column parent_puzzle_id (still written, kept until stage 3) is ON
         # DELETE SET NULL, so deleting the target alone left them as parentless
         # rows the Meta Matching tab and board pick up.
-        # Isolated per mini, like remove_minimeta.
+        # Isolated per mini, like delete_minis.
         for mini in PuzzleJsonDb.get_minis(target.id):
             try:
                 await self.delete_puzzle(guild, hunt, mini)
@@ -3272,7 +3272,7 @@ class PuzzleService:
 
         await self.refresh_header_links(hunt, feeders, reload=True)
 
-        # Same guard as remove_minimeta: demote only a tab the bot actually
+        # Same guard as delete_minis: demote only a tab the bot actually
         # promoted. convert_to_type commits is_target BEFORE promote_tab_to_group,
         # so a Sheets failure there leaves a targeted puzzle on an untouched tab —
         # demoting that deletes columns A-D of an ordinary solver grid.
@@ -4196,7 +4196,7 @@ class PuzzleService:
         PuzzleJsonDb.commit(puzzle)
 
     @pushes_board()
-    async def remove_minimeta(self, guild, hunt, puzzle):
+    async def delete_minis(self, guild, hunt, puzzle):
         """Revert a minimeta back to an ordinary puzzle: delete every mini-puzzle
         child (thread + sheet tab + DB row), strip the rollup contribution Table from
         the minimeta's own sheet, and clear the Minimeta type. The inverse of
@@ -4217,7 +4217,7 @@ class PuzzleService:
             try:
                 await self.delete_puzzle(guild, hunt, mini)
             except Exception:
-                logger.exception("remove_minimeta: failed to delete mini %s", mini.id)
+                logger.exception("delete_minis: failed to delete mini %s", mini.id)
 
         # Revert the minimeta's own tab. Its roll-up render promotes the tab
         # to target layout, so demote_tab_to_puzzle (the inverse) strips the Table.
@@ -4721,7 +4721,7 @@ class PuzzleService:
         A separate seam from delete_puzzle because delete_puzzle's refresh_targets
         reads the mini's visible tags, and the parent's table is on the group its
         hidden `subpuzzle` tag pointed into (see create_mini). Kept OFF
-        delete_puzzle itself so remove_minimeta's teardown doesn't re-render the
+        delete_puzzle itself so delete_minis's teardown doesn't re-render the
         Table once per mini before stripping it.
 
         Raises ValueError if *mini* is not a mini-puzzle. No @pushes_board: the
