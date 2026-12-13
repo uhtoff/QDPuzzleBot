@@ -1301,11 +1301,10 @@ Where the build differs from the plan:
   committed ones for reasons outside this branch and were left alone.
 
 Left for later (deferred minors from the review rounds):
-- **Open, for the user (found in the last review, 2026-12-13):** a hand-set Expect is moved only when a mini's count is changed with `!answers N` / the count control. A mini's count also changes when it is solved short or long, when an answer is added or removed, and when it is unsolved (back to 1) — `bot/core/answers.py` sets `expected_answers` in eight places — and none of those moves the hand-set value, so its margin over the minis' total drifts (it never shows below the total for long: the next mini added or removed raises it to the total). The design says the margin is kept when a mini's count changes. To decide: move the value from the one seam every answer write passes through, or store the margin instead of the total (a migration, and no adjusting anywhere).
+- Ruled (user, 2026-12-13: "Yes it should follow") and built: a hand-set Expect keeps its margin whenever a mini's count changes, by any answer write (one seam in the service: `PuzzleService._mini_count_follows`).
 - `!solve_mini` still differs from `!solve`: no `AnswerTooLong` catch (a traceback on an over-long
   answer), the raw solution is not `_normalize_solution`d, no `count_lowered_note`.
 - Add mini is not toast-tracked; the drawer's modal and toast wiring is untested.
-- A non-`SheetRefreshError` raised after the count commit still skips the hand-set Expect shift.
 - `_shift_hand_set_expected` reads the whole hunt per call.
 - A refused canvas region leaves an orphan crop media row (`actions.py` `create_region` and
   `update_region` crop before the refusal); a stale comment in `EvidencePanel.tsx` near 168; a legacy
@@ -1429,6 +1428,12 @@ Lone and Feeder Y are ordinary puzzles.
    (`!unsolve_mini 1`): its answer leaves "placed" and joins "on the way", so Need stays 0 and
    Expect stays 7. Unsolving also puts that mini's count back to 1, so for a mini expecting more
    than one, Expect falls with it and Need still reads 0.
+   - **8a. A hand-set Expect keeps its margin when a mini's count changes.** From check 8's state
+     (the minis give 6: M2 unsolved expecting two, M1 and M5 unsolved expecting one, M3 and M4
+     solved). Type 8 into G's Expect. In M2's thread `!ps ONE`, then `!ps TWO`: M2 is solved,
+     Expect still **8**. In Parent's channel `!unsolve_mini 2`: M2's count goes back to 1, the
+     minis give 5, Expect reads **7**. In M2's thread `!answers 2`: Expect **8** again. Clear the
+     Expect before check 9 (it reads **7**: the minis' 6 plus Feeder Y's one).
 9. **Do first. Delete all minis on a promoted parent keeps the table and the group.** In Parent's
    drawer click **Delete all minis…**, type "Parent" in the box: the button enables only with the
    exact name. Confirm. Every mini's thread and tab goes; Parent stays a meta of G; Parent's tab
