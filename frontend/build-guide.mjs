@@ -277,8 +277,9 @@ const RENAMED_IDS = {
   "3-rounds-metas-and-groups": "metas-and-groups",
   "4-rounds-metas-and-groups": "metas-and-groups",
   "4-groups-metas-capstones-and-runarounds": "metas-and-groups",
-  "4-minimetas": "minimetas",
-  "5-minimetas": "minimetas",
+  "4-minimetas": "puzzles-with-minis",
+  "5-minimetas": "puzzles-with-minis",
+  minimetas: "puzzles-with-minis",
   "5-extra-sheets": "extra-sheets",
   "6-extra-sheets": "extra-sheets",
   "7-the-puzzle-drawer": "the-puzzle-drawer",
@@ -324,6 +325,7 @@ const RENAMED_PAGES = {
   "the-puzzle-drawer": "the-puzzle-drawer",
   "browser-extension": "puzzle-chat--the-browser-extension",
   "for-organisers-and-admins": "organisers--arranging-a-hunt",
+  minimetas: "puzzles-with-minis",
 };
 
 // A stub that forwards to the page now holding the link's #anchor (or `fallbackId`'s page,

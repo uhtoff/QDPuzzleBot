@@ -360,7 +360,7 @@ Each hunt has one voice channel, and any puzzle can have its own.
   seconds after that. Unsolving the puzzle in that time keeps the channel.
 
 Solved puzzles, minis and archived hunts can't have a voice channel made for them (a
-mini's solvers use its minimeta's).
+mini's solvers use its puzzle's).
 
 *From Discord:* `!voice` (or `!vc`) in the puzzle's channel makes the voice channel or
 links to it.
@@ -449,7 +449,7 @@ Most puzzles have one answer and you never need this table.
 | Mark solved when there's no text answer | **Advanced** → **Mark complete (no answer)** | `!mark_as_complete` |
 | Undo a solve | on a solved puzzle, **Mark unsolved** | `!unsolve` |
 
-A mini-puzzle always has one answer, so its window has no **Expected answers**.
+A mini takes several answers like any puzzle: its window has **Expected answers** too (`!answers 2` in its thread).
 
 **One entry is one answer**, and a `/` you type is part of it: entering `AC/DC` records
 the one answer `AC/DC` (likewise `1/2` or `N/A`). For several answers, enter each
@@ -465,7 +465,7 @@ add the answer**, or **Cancel**.
 
 **Metas hear about every change.** A meta may use only one of a puzzle's answers, so each
 partial answer, added or corrected answer, answer taken back, reopening and unsolve is
-posted in the channel of every meta the answer is placed on, a mini's minimeta included.
+posted in the channel of every meta the answer is placed on, the puzzle a mini belongs to included.
 Puzzles that only *inform* a meta stay quiet.
 
 ### Where the answer goes
@@ -918,48 +918,71 @@ ANSWER` places one answer. The full set is under
 
 ---
 
-## Minimetas
+## Puzzles with minis
 
-For puzzles that contain a cluster of mini-puzzles, each wanting its own sheet but not its
-own channel. A minimeta shows a `MINIMETA` badge and a solved-count (e.g. `2/5`) on the
-board.
+A puzzle can hold **minis**: small puzzles that each want their own sheet and answer but not
+their own channel. A puzzle becomes a puzzle with minis the moment it gets its first mini;
+there is nothing to switch on first. (The team used to call this a *minimeta*, and the
+board badge and the drawer's Type row still say `MINIMETA` / Minimeta for now.) On the
+board, such a puzzle shows the badge and a solved-count (e.g. `2/5`).
 
-![A minimeta and its minis](img/userguide/10-minimeta-board.png)
+![A puzzle with minis](img/userguide/10-minimeta-board.png)
 
-Click the minimeta's row to show its minis: a numbered list with each mini's answer once
-it is solved. There you can:
+Click the puzzle's row to show its minis: a numbered list with each mini's answer once it
+is solved. There you can:
 
-- **add a mini:** type in *New mini-puzzle name…* and press Enter (or **Add Mini**);
+- **add a mini:** type a name in the box under the list and press Enter (or **Add Mini**);
 - **solve a mini:** click its green tick and enter the answer in the
-  [solve window](#the-solve-window);
+  [solve window](#the-solve-window). A mini can take several answers: the window has
+  **Expected answers** for it, as for any puzzle;
 - **change a solved mini's answer, or unsolve it:** click its red cross, then the pencil on
   the answer (or **Mark unsolved**);
 - **open a mini's drawer:** click its name or its **Notes** icon. It is the ordinary
-  [puzzle drawer](#the-puzzle-drawer), headed with the minimeta's name and then the mini's:
+  [puzzle drawer](#the-puzzle-drawer), headed with the puzzle's name and then the mini's:
   status, priority, link, images, extra sheets and notes. A mini has no voice channel or
-  type of its own, and the Puzzle Chat buttons are on its minimeta.
+  type of its own, and the Puzzle Chat buttons are on its puzzle.
 - **rename a mini** (organisers): open its drawer and click its name at the top;
 - **delete a mini** (organisers): **Delete puzzle…** at the bottom of its drawer.
 
-Each mini gets its own sheet and a thread in the minimeta's Discord channel, and its
-answer goes on the minimeta's roll-up table as it is solved.
+Each mini gets its own sheet and a thread in the puzzle's Discord channel, and its answer
+goes on the puzzle's roll-up table as it is solved. A mini's own answers show only there
+and in its own answers box.
 
-An organiser makes a puzzle a minimeta from its card's `⋮` menu in **Arrange** (**Make
-minimeta**; **Remove minimeta status…** reverts it, deleting the minis).
+**From the puzzle's drawer.** A puzzle's [drawer](#the-puzzle-drawer) has a **Minis** row:
+"2 of 5 solved" (or "No minis"), and **Add mini**, which asks for a name. Organisers with
+minis to remove also get **Delete all minis…**: type the puzzle's name to confirm. The
+puzzle goes back to an ordinary one, and if it is a group's meta, capstone or runaround
+it stays one, with its roll-up table.
 
-*From Discord,* in the minimeta's channel:
+**In a group.** A puzzle with minis can be made a group's meta, capstone or runaround, either way:
+**Convert to meta** (or capstone, runaround) on its card, or **Make this the meta** in the
+group's column. Its minis follow it. A mini can't be made one, or tagged into a group.
+
+**Counts.** When such a puzzle is a group's target, **Expect**, **Assigned** and **Need**
+count its minis along with the feeders. Expect is worked out from the minis and feeders
+unless you set it by hand; it can't be set below the minis' own total (you're told how
+many), and a hand-set value keeps its margin as minis come and go. A mini's answers still
+to come count as on their way, so **Need** is 0 once every mini is known. The badge counts
+minis and feeders together.
+
+*From Discord,* in the puzzle's channel (any puzzle's):
 
 ```
-!make_minimeta          (in the puzzle's channel)
-!add_mini Mini Name     (adds a mini: a thread + its own sheet)
+!add_mini Mini Name     (adds a mini: a thread + its own sheet; makes the puzzle one with minis)
 !list_minis             (numbered list with solve state)
-!solve_mini 2 ANSWER
+!solve_mini 2 ANSWER    (as !solve: a mini with several answers asks about a short count)
 !unsolve_mini 2
+!answers 2              (in the mini's thread: it takes two answers)
+!ps ANSWER              (in the mini's thread: a partial answer)
 !change_solution NEW    (in the mini's thread: fix its answer)
 !rename_puzzle New Name (organisers; in the mini's thread)
 !delete_mini 2          (organisers; or with no number in the mini's thread)
-!remove_minimeta        (organisers; back to an ordinary puzzle, deleting the minis)
+!delete_minis           (organisers; deletes every mini of the puzzle; also !remove_minimeta)
 ```
+
+`!make_minimeta` is no longer needed: it only says so. In a mini's thread, `!p name` asks
+whether you meant a new mini of the puzzle or a puzzle in its group, with **New mini**,
+**Puzzle in the group** and **Cancel**.
 
 ---
 
@@ -1191,12 +1214,12 @@ New hunts give every puzzle its own Google spreadsheet. What goes where:
 - The hunt gets a Drive folder named after it, with a **Solved** subfolder, and a
   `<hunt> Reference` spreadsheet in the folder. The Reference spreadsheet holds REFERENCE,
   Meta Matching, Evidence and any hunt working sheets, but not the roll-ups: a meta's or
-  minimeta's roll-up table lives in that puzzle's own file.
+  a puzzle with minis' roll-up table lives in that puzzle's own file.
 - Each puzzle is its own file in the folder, named after the puzzle. Minis are tabs in
-  their minimeta's file, and extra sheets are tabs in their puzzle's file.
+  their puzzle's file, and extra sheets are tabs in their puzzle's file.
 - A tab you add to a puzzle's file by hand in Google Sheets becomes one of its extra
   sheets within about five minutes, listed in the drawer and the pinned message (in a
-  minimeta's file, it belongs to the minimeta). Renaming or deleting an extra sheet's tab
+  file with minis, it belongs to the puzzle, not a mini). Renaming or deleting an extra sheet's tab
   in Google Sheets is followed the same way.
 - A tab added by hand stays yours: the bot never writes in it. It only turns the tab green
   when the puzzle is solved (and back when unsolved). Removing it from the list leaves the
@@ -1229,7 +1252,7 @@ change applies only to puzzles created afterwards.
 
 ### Roll-up tables on a meta's sheet
 
-A meta's sheet (and a minimeta's) has a table that gathers whatever feeds it: answers from
+A meta's sheet (and a puzzle with minis') has a table that gathers whatever feeds it: answers from
 feeders, facts from puzzles that inform it. There is one row per placed answer, and each
 puzzle's name links to its own sheet. The bot rewrites this table as answers arrive.
 
@@ -1317,7 +1340,7 @@ usually also type as a command.
 - Every puzzle gets **its own text channel** in its group's category. Meta channels carry
   an emoji (🧩 metapuzzle, 🧩🧩 a meta of metas, 👑 capstone, 🏃 runaround).
 - Solved puzzles sink below a `———solved———` divider in their category.
-- A mini-puzzle is a thread in its minimeta's channel.
+- A mini is a thread in its puzzle's channel.
 - When a category fills up (Discord allows 50 channels in one), the bot makes room by
   itself, so creating puzzles keeps working.
 
@@ -1367,8 +1390,8 @@ slash commands, which autocomplete as you type.
 
 The rest of the answer commands (`!answers`, `!add_answer`, `!remove_answer`,
 `!change_solution`, `!mark_as_complete`) are in the table under
-[More than one answer](#more-than-one-answer-and-fixing-mistakes), and the mini-puzzle
-commands under [Minimetas](#minimetas).
+[More than one answer](#more-than-one-answer-and-fixing-mistakes), and the mini
+commands under [Puzzles with minis](#puzzles-with-minis).
 
 ### Tagging and placing answers
 
@@ -1511,7 +1534,7 @@ the whole shape of the hunt.
 ### Changing what a puzzle or a group is
 
 **A puzzle card's `⋮` menu** has **Convert to meta**, **Convert to capstone**, **Convert
-to runaround** and **Make minimeta**, and, in a group's column, **Make this the meta**
+to runaround**, and, in a group's column, **Make this the meta**
 (next section).
 
 **A group's `⋮` menu** has:
@@ -1641,7 +1664,7 @@ see only this section and the **Canvas view** switch.
   the sweep asks you to type `sweep images`. Only pictures more than a day old are
   touched.
 - A group whose roll-up is out of date shows a **sheet stale** badge on the board, with
-  **Rebuild this meta sheet** beside it to rebuild that one table. A minimeta shows the
+  **Rebuild this meta sheet** beside it to rebuild that one table. A puzzle with minis shows the
   badge on its row: **Apply fixes** above (or `!rebuild`) puts it right.
 
 A few tidy-ups exist only as Discord commands, because they are about Discord itself:
