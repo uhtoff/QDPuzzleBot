@@ -126,6 +126,87 @@ class TestDeleteMinis:
         assert "Run in any puzzle's channel." in Puzzles.add_mini.help
 
 
+class TestDeleteMinisLock:
+    """!delete_minis holds the parent's puzzle lock for the delete, as the
+    dashboard's DELETE /puzzles/<id>/minis does -- and NOT across the prompt."""
+
+    @staticmethod
+    def _setup(*, confirm=True):
+        from unittest.mock import patch
+        from bot.core.locks import _PUZZLE_LOCKS
+        cog, ctx, puzzle, hunt = _delete_minis_setup(2, confirm=confirm)
+        # with_puzzle_mutex reads ctx.env first (a MagicMock on a bare ctx).
+        ctx.env = cog.environment[ctx.message.id] = {"puzzle": puzzle}
+        lock = _PUZZLE_LOCKS[puzzle.id]
+        pdb = patch("bot.cogs.puzzles.PuzzleJsonDb",
+                    MagicMock(**{"get_by_attr.return_value": puzzle}))
+        return cog, ctx, puzzle, lock, pdb
+
+    @pytest.mark.asyncio
+    async def test_the_service_runs_under_the_parents_lock_and_frees_it(self):
+        cog, ctx, puzzle, lock, pdb = self._setup()
+        held = []
+
+        async def delete(*a):
+            held.append(lock.locked())
+            return 2
+        cog.service.delete_minis = AsyncMock(side_effect=delete)
+
+        with pdb:
+            await Puzzles.delete_minis.callback(cog, ctx)
+
+        assert held == [True]
+        assert not lock.locked()
+        ctx.send.assert_called_once_with(":white_check_mark: Deleted 2 minis of **Parent**.")
+
+    @pytest.mark.asyncio
+    async def test_the_lock_is_freed_when_the_sheet_refresh_fails(self):
+        from bot.core.errors import SheetRefreshError
+        cog, ctx, puzzle, lock, pdb = self._setup()
+        held = []
+        error = SheetRefreshError(failed_group_ids=[5])
+        error.deleted = 2
+
+        async def delete(*a):
+            held.append(lock.locked())
+            raise error
+        cog.service.delete_minis = AsyncMock(side_effect=delete)
+
+        with pdb:
+            await Puzzles.delete_minis.callback(cog, ctx)
+
+        assert held == [True]
+        assert not lock.locked()
+
+    @pytest.mark.asyncio
+    async def test_the_lock_is_not_held_while_the_confirmation_is_open(self):
+        cog, ctx, puzzle, lock, pdb = self._setup()
+        held = []
+
+        async def confirm(*a, **k):
+            held.append(lock.locked())
+            return True
+        cog._confirm_destructive = AsyncMock(side_effect=confirm)
+
+        with pdb:
+            await Puzzles.delete_minis.callback(cog, ctx)
+
+        assert held == [False]
+        cog.service.delete_minis.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_busy_puzzle_is_refused_without_prompting(self):
+        cog, ctx, puzzle, lock, pdb = self._setup()
+
+        with pdb:
+            async with lock:
+                await Puzzles.delete_minis.callback(cog, ctx)
+
+        cog._confirm_destructive.assert_not_awaited()
+        cog.service.delete_minis.assert_not_awaited()
+        assert "busy" in ctx.send.call_args.args[0]
+
+
 class TestListMinis:
     @pytest.mark.asyncio
     async def test_empty_list(self):

@@ -2137,6 +2137,7 @@ class Puzzles(commands.Cog):
 
     @commands.command(aliases=["remove_minimeta"])
     @is_organiser()
+    @with_puzzle_mutex(wait=False)
     async def delete_minis(self, ctx):
         """*Delete every mini of this puzzle.*
 
@@ -2153,10 +2154,32 @@ class Puzzles(commands.Cog):
         count = len(self.service.get_minis(puzzle.id))
         if not count:
             return await ctx.send(f":x: {MINI_REFUSALS['no_minis']}")
-        if not await self._confirm_destructive(
-                ctx, f"Delete all {count} {_minis(count)} of **{puzzle.name}** "
-                     f"(threads and sheet tabs)? This can't be undone."):
-            return
+        puzzle_id = puzzle.id
+        name = puzzle.name
+
+        async def confirm_then_delete():
+            # Confirm outside the lock (L1), then take it again for the delete: the
+            # same span the dashboard's DELETE /puzzles/<id>/minis holds.
+            if not await self._confirm_destructive(
+                    ctx, f"Delete all {count} {_minis(count)} of **{name}** "
+                         f"(threads and sheet tabs)? This can't be undone."):
+                return
+            async with puzzle_lock(puzzle_id):
+                # Re-read under the lock, as with_puzzle_mutex does. The service
+                # re-reads the minis itself, so a puzzle deleted (or emptied) while
+                # the prompt was open reports no_minis rather than deleting stale.
+                self._refresh_environment(ctx, puzzle_id)
+                fresh = self.get_puzzle(ctx)
+                if fresh is None:
+                    return await ctx.send(
+                        ":x: This puzzle no longer exists \u2014 nothing was deleted.")
+                await self._delete_minis_now(ctx, fresh)
+
+        await after_puzzle_unlock(confirm_then_delete)
+
+    async def _delete_minis_now(self, ctx, puzzle):
+        """!delete_minis' delete, pin refresh and replies, under the puzzle lock.
+        The service re-reads the minis itself, so the count reported is what went."""
         sheet_warning = None
         try:
             deleted = await self.service.delete_minis(ctx.guild, self.get_hunt(ctx), puzzle)
