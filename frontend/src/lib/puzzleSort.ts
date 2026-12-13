@@ -3,9 +3,10 @@
 // without Mantine; util.ts re-exports sortPuzzles.
 import type { Puzzle } from "../types";
 import { priorityRank } from "./priority";
+import { latestActivity } from "./sparkline";
 import { foldForSearch } from "./searchText";
 
-export type SortColumn = "name" | "solution" | "len" | "status" | "priority" | "type";
+export type SortColumn = "name" | "solution" | "len" | "status" | "priority" | "type" | "activity";
 export type SortDir = "asc" | "desc";
 /** `null` is the usual order. */
 export type PuzzleSort = { column: SortColumn; dir: SortDir } | null;
@@ -17,7 +18,11 @@ export const SORT_COLUMNS: { value: SortColumn; label: string }[] = [
   { value: "status", label: "Status" },
   { value: "priority", label: "Priority" },
   { value: "type", label: "Type" },
+  { value: "activity", label: "Activity" },
 ];
+
+/** Live chat stamps off the activity stream, by channel id. */
+export type LiveStamps = Record<string, { at: string } | undefined>;
 
 /** A heading click: ascending, then descending, then back to the usual order. */
 export function nextSort(current: PuzzleSort, column: SortColumn): PuzzleSort {
@@ -63,7 +68,7 @@ function lettersAndDigits(s: string): number {
 }
 
 /** The column's value for one puzzle, or null when blank (blanks sort last). */
-function columnValue(p: Puzzle, column: SortColumn): string | number | null {
+function columnValue(p: Puzzle, column: SortColumn, live?: LiveStamps): string | number | null {
   switch (column) {
     case "name":
       return p.name || null;
@@ -77,12 +82,20 @@ function columnValue(p: Puzzle, column: SortColumn): string | number | null {
       return p.priority ? priorityRank(p.priority) : null;
     case "type":
       return p.puzzle_type || null;
+    case "activity": {
+      // The same stamp the Activity column shows ("5m ago"). Ascending follows
+      // that shown age, so it puts the most recent first.
+      const liveAt = p.channel_id ? live?.[p.channel_id]?.at : undefined;
+      const at = latestActivity(liveAt, p.last_activity?.at, p.activity?.last_sheet_edit_at);
+      const ms = at ? Date.parse(at) : NaN;
+      return Number.isNaN(ms) ? null : -ms;
+    }
   }
 }
 
-function compareColumn(a: Puzzle, b: Puzzle, column: SortColumn): number {
-  const av = columnValue(a, column);
-  const bv = columnValue(b, column);
+function compareColumn(a: Puzzle, b: Puzzle, column: SortColumn, live?: LiveStamps): number {
+  const av = columnValue(a, column, live);
+  const bv = columnValue(b, column, live);
   if (av == null || bv == null) return 0; // blanks are placed before direction applies
   if (column === "status") {
     const as = String(av).toLowerCase();
@@ -104,8 +117,13 @@ function usualOrder(a: Puzzle, b: Puzzle): number {
 }
 
 /** `groupCode` pins that group's target puzzle to the top; `sort` picks a
- *  column, with the usual order breaking ties. */
-export function sortPuzzles(puzzles: Puzzle[], groupCode?: string | null, sort?: PuzzleSort): Puzzle[] {
+ *  column, with the usual order breaking ties; `live` feeds the Activity sort. */
+export function sortPuzzles(
+  puzzles: Puzzle[],
+  groupCode?: string | null,
+  sort?: PuzzleSort,
+  live?: LiveStamps,
+): Puzzle[] {
   return [...puzzles].sort((a, b) => {
     if (groupCode != null) {
       const aT = a.rounds.some((r) => r.group_code === groupCode && r.is_target_of);
@@ -113,10 +131,10 @@ export function sortPuzzles(puzzles: Puzzle[], groupCode?: string | null, sort?:
       if (aT !== bT) return aT ? -1 : 1;
     }
     if (sort) {
-      const aBlank = columnValue(a, sort.column) == null;
-      const bBlank = columnValue(b, sort.column) == null;
+      const aBlank = columnValue(a, sort.column, live) == null;
+      const bBlank = columnValue(b, sort.column, live) == null;
       if (aBlank !== bBlank) return aBlank ? 1 : -1;
-      const cd = compareColumn(a, b, sort.column);
+      const cd = compareColumn(a, b, sort.column, live);
       if (cd !== 0) return sort.dir === "asc" ? cd : -cd;
     }
     return usualOrder(a, b);

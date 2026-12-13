@@ -125,4 +125,22 @@ describe("sortPuzzles", () => {
     expect(names(sortPuzzles(ps, "G", by("name")))).toEqual(["zzz", "apple", "banana"]);
     expect(names(sortPuzzles(ps, "G", by("name", "desc")))).toEqual(["zzz", "banana", "apple"]);
   });
+
+  it("sorts by activity, most recent first, using the newest of chat, sheet edit and live feed", () => {
+    const ps = [
+      mk({ name: "chatOld", last_activity: { at: "2026-12-13T10:00:00Z", author: null } }),
+      mk({ name: "quiet" }),
+      mk({ name: "sheetNew", activity: { bar_minutes: 5, bars: [], last_sheet_edit_at: "2026-12-13T12:00:00Z" } }),
+      mk({
+        name: "liveNewest",
+        channel_id: "c1",
+        last_activity: { at: "2026-12-13T09:00:00Z", author: null },
+      }),
+    ];
+    const live = { c1: { at: "2026-12-13T13:00:00Z", author: null } };
+    expect(names(sortPuzzles(ps, null, by("activity"), live))).toEqual(["liveNewest", "sheetNew", "chatOld", "quiet"]);
+    expect(names(sortPuzzles(ps, null, by("activity", "desc"), live))).toEqual(["chatOld", "sheetNew", "liveNewest", "quiet"]);
+    // Without the live feed, liveNewest falls back to its own (oldest) chat stamp.
+    expect(names(sortPuzzles(ps, null, by("activity")))).toEqual(["sheetNew", "chatOld", "liveNewest", "quiet"]);
+  });
 });

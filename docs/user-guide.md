@@ -225,9 +225,10 @@ The status, priority, type and hide-solved settings are remembered for each hunt
 browser, so they survive a reload; the search box starts empty each time. **Reset filters**
 clears them all.
 
-**Sorting.** On **All puzzles**, click a heading (Puzzle, Solution, Len, Status, Priority or
-Type) to sort by it; click again to reverse it, and a third time to go back to the usual
-order. On **By group**, pick a column under **Sort by** and use the button beside it to
+**Sorting.** On **All puzzles**, click a heading (Puzzle, Solution, Len, Status, Priority,
+Type or Activity) to sort by it; click again to reverse it, and a third time to go back to the
+usual order. Activity sorts the most recently active puzzles first (reverse it to find the
+quiet ones) and keeps re-sorting as chat and sheet edits come in. On **By group**, pick a column under **Sort by** and use the button beside it to
 reverse it: puzzles are sorted within each group, and the group's target puzzle stays on
 top. Sorting only reorders what the filters leave, and solved puzzles are sorted like any
 other (tick **Hide solved** to drop them). Puzzles with nothing in that column, such as no

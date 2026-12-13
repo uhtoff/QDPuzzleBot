@@ -51,7 +51,7 @@ describe("PuzzleTable sorting", () => {
     expect(html.indexOf(">Apple<")).toBeLessThan(html.indexOf(">banana<"));
     expect(html).not.toContain(">cherry<");
     expect(html).toMatch(/<th[^>]*aria-sort="ascending"[^>]*>(?:(?!<\/th>).)*Puzzle/);
-    expect(html.match(/aria-sort="none"/g)).toHaveLength(5);
+    expect(html.match(/aria-sort="none"/g)).toHaveLength(6);
   });
 
   it("makes every sortable heading a button, and offers Reset sort", () => {

@@ -333,9 +333,11 @@ export const BoardGroup = memo(function BoardGroup({
     [updateMutate],
   );
 
+  // The live feed only matters to the Activity sort; other sorts don't re-run on each message.
+  const sortLive = sort?.column === "activity" ? live : undefined;
   const sortedRows = useMemo(
-    () => (showRows ? sortPuzzles(rows ?? group.puzzles, group.group_code, sort) : []),
-    [showRows, rows, group.puzzles, group.group_code, sort],
+    () => (showRows ? sortPuzzles(rows ?? group.puzzles, group.group_code, sort, sortLive) : []),
+    [showRows, rows, group.puzzles, group.group_code, sort, sortLive],
   );
 
   function rebuild() {
