@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BoardGroup, MiniPuzzle, Puzzle } from "../types";
 import {
   applyPending, buildRows, checkExpectedInput, effectiveExpected, expectMinimum, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
-  isOnMeta, isOverfill, listedMetas, memberBadge, metaKind, miniTotal, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection,
+  expectEditAction, isOnMeta, isOverfill, listedMetas, memberBadge, miniBadges, metaKind, miniTotal, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection,
   removeOps, retagParams, tapResult,
   type Selection,
   type MatchRow, type MetaCount, type PendingOp,
@@ -850,16 +850,58 @@ describe("the Expect editor's rules", () => {
 describe("memberBadge", () => {
   it("unpromoted: solved minis over all minis", () => {
     const p = target([solvedMini(1), solvedMini(2), solvedMini(3), mini(4), mini(5)]);
-    expect(memberBadge(p, null, [p])).toEqual({ solved: 3, total: 5 });
+    expect(memberBadge(p, null, [p])).toEqual({ solved: 3, total: 5, feeders: 0 });
   });
   it("promoted (example C): minis plus the group's feeders, Y solved", () => {
     const p = target([solvedMini(1), solvedMini(2), solvedMini(3), mini(4), mini(5)]);
     const ps = [p, feederY()];
-    expect(memberBadge(p, groupOf(ps), ps)).toEqual({ solved: 4, total: 6 });
+    expect(memberBadge(p, groupOf(ps), ps)).toEqual({ solved: 4, total: 6, feeders: 1 });
   });
   it("a feeder of another group is not counted", () => {
     const p = target([mini(1)]);
     const ps = [p, feederY({}, WATER)];
-    expect(memberBadge(p, groupOf(ps), ps)).toEqual({ solved: 0, total: 1 });
+    expect(memberBadge(p, groupOf(ps), ps)).toEqual({ solved: 0, total: 1, feeders: 0 });
+  });
+});
+
+describe("expectEditAction: an unchanged value never saves", () => {
+  const ps = [target(five())]; // nothing stored: shows the worked-out 5
+  it("unchanged text, nothing stored: no save", () => expect(expectEditAction(groupOf(ps), ps, "5")).toBe("none"));
+  it("unchanged text (whitespace aside), a stored value: no save", () => {
+    const g = groupOf(ps, { expected_feeding_answers: 8 });
+    expect(expectEditAction(g, ps, "8")).toBe("none");
+    expect(expectEditAction(g, ps, " 8 ")).toBe("none");
+  });
+  it("an unchanged guess: no save", () => {
+    const g = groupOf(ps, { expected_feeding_answers: 8, expected_feeding_answers_confirmed: false });
+    expect(expectEditAction(g, ps, "8?")).toBe("none");
+  });
+  it("changed text saves, with or without a stored value", () => {
+    expect(expectEditAction(groupOf(ps), ps, "7")).toBe("save");
+    expect(expectEditAction(groupOf(ps, { expected_feeding_answers: 8 }), ps, "9")).toBe("save");
+    expect(expectEditAction(groupOf(ps, { expected_feeding_answers: 8 }), ps, "8?")).toBe("save");
+  });
+  it("cleared text saves as a clear when something is stored, else nothing", () => {
+    expect(expectEditAction(groupOf(ps, { expected_feeding_answers: 8 }), ps, "")).toBe("save");
+    expect(expectEditAction(groupOf(ps), ps, "")).toBe("none");
+  });
+});
+
+describe("miniBadges: per-puzzle numbers, only for puzzles with minis", () => {
+  it("has an entry only for a puzzle with minis, with its group's feeders when promoted", () => {
+    const p = target([solvedMini(1), mini(2)]);
+    const y = feederY();
+    const plain = mk(300, "Plain");
+    const board = [groupOf([p, y, plain])];
+    const m = miniBadges(board);
+    expect([...m.keys()]).toEqual([100]);
+    expect(m.get(100)).toEqual({ solved: 2, total: 3, feeders: 1 });
+  });
+  it("a new board array gives equal numbers (rows get primitives, so their props hold still)", () => {
+    const p = target([solvedMini(1), mini(2)]);
+    const a = miniBadges([groupOf([p])]);
+    const b = miniBadges([groupOf([p])]);
+    expect(b.get(100)).toEqual(a.get(100));
+    expect(miniBadges([groupOf([mk(300, "Plain")], {}, FIRE, 300)]).size).toBe(0);
   });
 });

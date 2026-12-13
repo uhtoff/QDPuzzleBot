@@ -7,7 +7,7 @@ import {
 } from "../api";
 import { PendingQueue, refetchFresh, watchFreshData } from "../lib/pendingQueue";
 import {
-  allMatchRows, applyPending, buildRows, checkExpectedInput, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
+  allMatchRows, applyPending, buildRows, checkExpectedInput, expectEditAction, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
   isOnMeta, isOverfill, listedMetas, metaKind, opFor, overfillPrompt, panelPuzzles, reconcileSelection, removeOps, retagParams,
   tapResult,
   type MatchRow, type OpTarget, type PendingOp, type RowFilter, type RowScope, type Selection, type Tap,
@@ -326,6 +326,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
 
   function saveExpected(g: BoardGroup, text: string) {
     setEditing(null);
+    if (expectEditAction(g, display, text) === "none") return;
     const parsed = checkExpectedInput(g, display, text);
     if (!parsed.ok) {
       notifications.show({ color: "red", message: parsed.message });

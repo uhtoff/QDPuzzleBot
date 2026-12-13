@@ -152,13 +152,40 @@ export function checkExpectedInput(
 }
 
 /** The mini badge: solved members over every member tagged onto the parent as a target, its
- *  minis plus (when it is a visible group's target) that group's feeders. */
-export function memberBadge(parent: Puzzle, group: BoardGroup | null, puzzles: Puzzle[]): { solved: number; total: number } {
+ *  minis plus (when it is a visible group's target) that group's feeders. `feeders` is how many
+ *  of the total are feeders. */
+export function memberBadge(
+  parent: Puzzle, group: BoardGroup | null, puzzles: Puzzle[],
+): { solved: number; total: number; feeders: number } {
   const members: Puzzle[] = [...parent.mini_puzzles];
-  if (group) {
-    members.push(...puzzles.filter((p) => p.id !== parent.id && feedsRound(p, group.tag_group_id)));
+  // Deliberately leaves the parent itself out, while effectiveExpected counts a self-feeding target.
+  const feeders = group ? puzzles.filter((p) => p.id !== parent.id && feedsRound(p, group.tag_group_id)) : [];
+  members.push(...feeders);
+  return { solved: members.filter((m) => m.solved).length, total: members.length, feeders: feeders.length };
+}
+
+/** The badge numbers per puzzle id, only for puzzles that have minis. The board computes this
+ *  once, so each row is handed three plain numbers and its props hold still unless its own
+ *  numbers change. */
+export function miniBadges(board: BoardGroup[]): Map<number, { solved: number; total: number; feeders: number }> {
+  const puzzles = panelPuzzles(board);
+  const out = new Map<number, { solved: number; total: number; feeders: number }>();
+  for (const p of puzzles) {
+    if (p.mini_puzzles.length === 0) continue;
+    const group = board.find((g) => g.bucket == null && g.target_puzzle_id === p.id) ?? null;
+    out.set(p.id, memberBadge(p, group, puzzles));
   }
-  return { solved: members.filter((m) => m.solved).length, total: members.length };
+  return out;
+}
+
+/** What leaving the Expect editor does: an unchanged value never saves (it would turn a
+ *  worked-out number into a hand-set one); clearing saves only when something is stored. */
+export function expectEditAction(g: BoardGroup, puzzles: Puzzle[], text: string): "save" | "none" {
+  const c = groupCount(g, puzzles);
+  const t = text.trim();
+  if (t === (c.expected == null ? "" : formatExpected(c))) return "none";
+  if (t === "" && g.expected_feeding_answers == null) return "none";
+  return "save";
 }
 
 export function huntTotals(board: BoardGroup[], puzzles: Puzzle[]): { stillNeeded: number; unassigned: number } {
