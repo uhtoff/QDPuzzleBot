@@ -134,7 +134,7 @@ type change does.
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!puzzle` | `!p` | `name` | hunt/group | anyone | Create a puzzle channel and sheet. If a channel with that name already exists in the category, asks Accept/Cancel and on Accept names the channel `name-1` (next free number). |
+| `!puzzle` | `!p` | `name` | hunt/group | anyone | Create a puzzle channel and sheet. If a channel with that name already exists in the category, asks Accept/Cancel and on Accept names the channel `name-1` (next free number). **Several at once:** `!p Alpha, Beta, Gamma` shows the list back with **Create 3**, **One puzzle with the whole name** (for a name that has a comma in it) and **Cancel**; names that already exist are marked and skipped, and one reply says what was made and what was not. At most 20 names. |
 | `!rename_puzzle` *(slash)* | `!rename_meta` | `new name` | puzzle channel | organisers/admins | Rename the puzzle, its channel and sheet tab. Same Accept/Cancel and `-1` channel name as `!puzzle` if the new channel name is taken. |
 | `!link` *(slash)* | | `url` | puzzle channel | anyone | Set/update the puzzle's hunt URL. |
 | `!status` *(slash)* | | `value` | puzzle channel | anyone | Set status: Unstarted, In Progress, Stuck, Needs Extraction, Needs Submission, Solved, Backsolved. Stored lowercase; the case you type does not matter. |
@@ -224,7 +224,7 @@ that puzzle's channel; numbers come from `!list_minis`.
 
 | Command | Arguments | Does |
 |---|---|---|
-| `!add_mini` | `name` | Add a mini to this puzzle (a thread + its own sheet). Refused in a mini (a mini can't have minis of its own). |
+| `!add_mini` | `name` | Add a mini to this puzzle (a thread + its own sheet). Refused in a mini (a mini can't have minis of its own). `!add_mini One, Two, Three` adds several: the list is shown back and confirmed first, as for `!p`. |
 | `!list_minis` | — | List minis with numbers and solve state. |
 | `!solve_mini` | `number answer` | Record a mini's answer, as `!solve` does (a mini expecting several answers asks about a short count). |
 | `!unsolve_mini` | `number` | Clear a mini's answer. |

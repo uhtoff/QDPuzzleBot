@@ -5441,6 +5441,22 @@ class PuzzleService:
         if text_channel_named(category, want) is not None:
             raise ChannelNameClash(want, free_suffixed_name(category, want))
 
+    def channel_clash_for(self, guild, hunt, round_data, name) -> "ChannelNameClash | None":
+        """The clash an ordinary puzzle called *name*, created in *round_data*
+        (None: the hunt), would have with a channel already in its category, or
+        None. A preview only (for a list's confirm message): it changes nothing,
+        and says None when the category cannot be known without changing the
+        layout. The create itself still decides."""
+        owner, dao = ((round_data, TagGroupCategoryDb) if round_data is not None
+                      else (hunt, HuntCategoryDb))
+        try:
+            self._raise_on_channel_clash(
+                guild, hunt, round_data, name, False,
+                category_layout.peek_unsolved_category(guild, owner, dao))
+        except ChannelNameClash as clash:
+            return clash
+        return None
+
     @pushes_board(matching=True)
     async def create_puzzle(self, guild, hunt, round_data, name, is_meta=False, notifier=None,
                             on_channel_clash="suffix"):

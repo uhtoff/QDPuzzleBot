@@ -650,7 +650,7 @@ read-path pool offload, FK cascades) were filtered out — **do not redo them.**
 | ✅ **DONE** Sheet-count badge on the sheets icon (`7e0ee59`) | the sheets icon doesn't show how many additional sheets a puzzle has; wrap it in a Mantine `<Indicator label={…} disabled={count===0}>` exactly like the notes icon already does (`PuzzleTable.tsx:217`, `p.notes.length`) for at-a-glance visibility without opening the puzzle. Pure frontend — `puzzle.additional_sheets` is already in the board payload | S | `frontend/src/components/PuzzleLinks.tsx` (sheets icon, mirror the notes `Indicator`); data already via `bot/web/data.py` |
 | ✅ **DONE** Audit log for web actions (`f2d97e3`) | web solves/creates run as the single bot identity, no record of which human acted | S | `bot/web/actions.py` |
 | ✅ **DONE** Refresh auth on the activity WebSocket | membership resolved once at connect; a kicked user keeps streaming until disconnect | S | `bot/web/api.py` *(re-resolves every 60s; delivered `feature/quick-wins`)* |
-| `!p A, B, C` creates each | **User, 2026-12-13. IDEA ONLY, NOTHING BUILT.** **Ruled later the same day:** wanted for puzzles, groups and minis ("as they are just puzzles"); a list is ALWAYS shown back and confirmed before anything is created (user: "Confirm the list definitely"). Sized again at M: share the list handling, wire minis and puzzles first, groups last (up to five channels each, organiser-only); `!hunt`, `!add_sheet`, `!clue`, `!note` get no list. Still to settle: a single name containing a comma, duplicates and channel clashes in a list, a failure part-way, the dashboard twin. Original note: Today `!p` takes ONE name (the whole rest of the line, `puzzle(self, ctx, *, arg)`), so a hunt-start list is typed one puzzle at a time. **Cost: M, not a loop over `_create_puzzle_in_group`.** (1) Names can contain commas ("Hello, World"), so a plain split mis-cuts them; needs a rule (split only when asked, an escape, or a confirm that shows the parsed list). (2) Both prompts are per-name today: the duplicate-name refusal and the channel-name-clash Accept/Cancel (`_confirm_channel_suffix`) would become one per name, or one for the batch, and that is a decision. (3) The "new mini or puzzle in the group?" prompt in a mini's thread (`_ask_mini_or_puzzle`) would be asked once for all, and "all minis" vs "all puzzles" is the only answer it can give. (4) What happens when the third of five fails (sheet error, no free channel, a clash declined): stop, or carry on and report which were made? Needs a summary reply; creates are not undoable. (5) Each puzzle makes a sheet: five at once at hunt start meets the Sheets quota (300/min on the current Workspace tier, one service account for all teams), so run them one after another rather than in parallel. (6) Dashboard parity: the dashboard has NO bulk add (`POST /hunts/<uid>/puzzles` takes one `name`), so a bang-only list breaks the every-bang-has-a-dashboard-twin rule; the twin would be a multi-line add box. What is reusable: `hunt_create_lock` per puzzle already serialises check+create, and `check_available_space(ctx, n)` already takes a count. No existing command takes a name list. | M | `bot/cogs/puzzles.py` (`puzzle`, `_create_puzzle_in_group`, `_ask_mini_or_puzzle`), `bot/web/actions.py` (`create_puzzle`), `frontend` add-puzzle dialog |
+| `!p A, B, C` creates each | **User, 2026-12-13. IDEA ONLY, NOTHING BUILT.** **Ruled later the same day:** wanted for puzzles, groups and minis ("as they are just puzzles"); a list is ALWAYS shown back and confirmed before anything is created (user: "Confirm the list definitely"). Sized again at M: share the list handling, wire minis and puzzles first, groups last (up to five channels each, organiser-only); `!hunt`, `!add_sheet`, `!clue`, `!note` get no list. All of it then ruled and written down: `docs/superpowers/specs/2026-12-13-name-lists-design.md`. **Stage 1 built 2026-12-13 on branch `name-lists`** (`!p` and `!add_mini`, not pushed; hand-test under "Name lists, stage 1" below); stage 2 (groups) and stage 3 (dashboard multi-line box) not started. Original note: Today `!p` takes ONE name (the whole rest of the line, `puzzle(self, ctx, *, arg)`), so a hunt-start list is typed one puzzle at a time. **Cost: M, not a loop over `_create_puzzle_in_group`.** (1) Names can contain commas ("Hello, World"), so a plain split mis-cuts them; needs a rule (split only when asked, an escape, or a confirm that shows the parsed list). (2) Both prompts are per-name today: the duplicate-name refusal and the channel-name-clash Accept/Cancel (`_confirm_channel_suffix`) would become one per name, or one for the batch, and that is a decision. (3) The "new mini or puzzle in the group?" prompt in a mini's thread (`_ask_mini_or_puzzle`) would be asked once for all, and "all minis" vs "all puzzles" is the only answer it can give. (4) What happens when the third of five fails (sheet error, no free channel, a clash declined): stop, or carry on and report which were made? Needs a summary reply; creates are not undoable. (5) Each puzzle makes a sheet: five at once at hunt start meets the Sheets quota (300/min on the current Workspace tier, one service account for all teams), so run them one after another rather than in parallel. (6) Dashboard parity: the dashboard has NO bulk add (`POST /hunts/<uid>/puzzles` takes one `name`), so a bang-only list breaks the every-bang-has-a-dashboard-twin rule; the twin would be a multi-line add box. What is reusable: `hunt_create_lock` per puzzle already serialises check+create, and `check_available_space(ctx, n)` already takes a count. No existing command takes a name list. | M | `bot/cogs/puzzles.py` (`puzzle`, `_create_puzzle_in_group`, `_ask_mini_or_puzzle`), `bot/web/actions.py` (`create_puzzle`), `frontend` add-puzzle dialog |
 
 ### Ideas borrowed from Jolly Roger (2026-10-16)
 
@@ -1491,6 +1491,35 @@ touches were run by the user and all complete as before: one mini (dashboard and
 Otherwise not hand-tested: each of the other fixes is a failure path (a failed database write, Sheets call or thread
 create) that cannot be produced on the test site by hand. Covered by tests that fail with
 the fix removed; the tag move is tested against the real database.
+
+*Name lists, stage 1: built 2026-12-13 on branch `name-lists`, not pushed.* `!p A, B, C` and
+`!add_mini A, B, C` (design: `docs/superpowers/specs/2026-12-13-name-lists-design.md`). A line
+with a comma is shown back and confirmed; the prompt always offers the whole line as one name.
+A single name behaves exactly as before, except that `!add_mini` now says "Discord would not
+create its thread" instead of raising when the thread fails. The cap of 20 names is a guess.
+Gates: pytest 5756, ruff clean, basedpyright 0. Not tried against Discord.
+
+Hand-test (test site; written from the code, not run). In a scratch hunt, in the hunt's channel:
+1. `!p Solo`: created at once, no prompt (as before).
+2. `!p Alpha, Beta, Gamma`: "Create 3 puzzles?" listing the three, with **Create 3**,
+   **One puzzle with the whole name**, **Cancel**. Press **Cancel**: "Cancelled. Nothing was
+   created.", and no channel appears.
+3. The same line, **Create 3**: three channels and sheets, in the order typed, and one reply
+   "Created 3 puzzles: …" with a link to each channel.
+4. `!p Alpha, Delta`: the prompt says "Create 1 puzzle?" and marks Alpha "already exists,
+   will be skipped". **Create 1** makes only Delta.
+5. `!p Hello, World`, **One puzzle with the whole name**: one puzzle named "Hello, World".
+6. `!metapuzzle Round One`; in its channel `!p Echo, Foxtrot`, **Create 2**: both land in Round
+   One's category and are tagged into it.
+7. In Echo's channel: `!add_mini One, Two, Three`, **Create 3**: three threads, the pinned mini
+   list shows all three, one reply.
+8. In mini One's thread: `!p Golf, Hotel`: one prompt with **2 new minis of Echo**,
+   **2 puzzles in Round One**, **One puzzle with the whole name**, **Cancel**. Try the first
+   (two more minis of Echo), then again with the second (two puzzles in Round One).
+9. In Round One's channel `!p India, Juliet`, and leave the prompt open. On the dashboard,
+   change the status of Round One's own puzzle: it saves at once (no lock is held while the
+   bot waits). Then **Cancel**.
+10. `!p` followed by 21 names separated by commas: refused, nothing created.
 
 *Stage 3a hand-test (test site; written from the code; run 2026-12-13, see above).* Do 3 to 6 first: they
 rest on locks and live Sheets the suite only mocks.

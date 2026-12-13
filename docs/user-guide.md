@@ -971,6 +971,7 @@ minis and feeders together.
 
 ```
 !add_mini Mini Name     (adds a mini: a thread + its own sheet; makes the puzzle one with minis)
+!add_mini One, Two      (adds several: the bot shows the list and asks before making them)
 !list_minis             (numbered list with solve state)
 !solve_mini 2 ANSWER    (as !solve: a mini with several answers asks about a short count)
 !unsolve_mini 2
@@ -1376,6 +1377,7 @@ slash commands, which autocomplete as you type.
 | You want to… | Type |
 |---|---|
 | Add a puzzle | `!p Puzzle Name` (in the hunt's main channel, or a group's channel to put it in that group) |
+| Add several puzzles | `!p Alpha, Beta, Gamma`: the bot shows the list and asks before making them. For one puzzle whose name has a comma, press **One puzzle with the whole name** |
 | Record the answer | `!s ANSWER` |
 | Record one answer of several | `!partial ANSWER` |
 | Undo a solve | `!unsolve` |
