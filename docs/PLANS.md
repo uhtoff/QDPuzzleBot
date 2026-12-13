@@ -1301,6 +1301,7 @@ Where the build differs from the plan:
   committed ones for reasons outside this branch and were left alone.
 
 Left for later (deferred minors from the review rounds):
+- **Open, for the user (found in the last review, 2026-12-13):** a hand-set Expect is moved only when a mini's count is changed with `!answers N` / the count control. A mini's count also changes when it is solved short or long, when an answer is added or removed, and when it is unsolved (back to 1) — `bot/core/answers.py` sets `expected_answers` in eight places — and none of those moves the hand-set value, so its margin over the minis' total drifts (it never shows below the total for long: the next mini added or removed raises it to the total). The design says the margin is kept when a mini's count changes. To decide: move the value from the one seam every answer write passes through, or store the margin instead of the total (a migration, and no adjusting anywhere).
 - `!solve_mini` still differs from `!solve`: no `AnswerTooLong` catch (a traceback on an over-long
   answer), the raw solution is not `_normalize_solution`d, no `count_lowered_note`.
 - Add mini is not toast-tracked; the drawer's modal and toast wiring is untested.
@@ -1366,9 +1367,10 @@ Lone and Feeder Y are ordinary puzzles.
    tab goes and Lone's tab has no roll-up Table any more (an ordinary puzzle again).
 2. **Do first. A mini takes several answers, three ways.** (a) In M2's thread `!ps ONE`, then
    `!ps TWO`: after the second, M2 is solved (it expected two). (b) `!unsolve_mini 2`, then in
+   M2's thread `!answers 2` (unsolving puts the count back to 1), then in
    Parent's channel `!solve_mini 2 ONE`: the reply is the cut-short prompt (the mini is expecting
    2 answers and this would only be the first) with the buttons; choose "Just add the answer",
-   then `!solve_mini 2 TWO`: solved. (c) `!unsolve_mini 2`, on the dashboard click Parent's name,
+   then `!solve_mini 2 TWO`: solved. (c) `!unsolve_mini 2`, then `!answers 2` in M2's thread again (same reason); on the dashboard click Parent's name,
    click the green tick beside M2: the solve window shows **Expected answers** (2); solve with
    ONE then partial/solve TWO. In each case Parent's table on its tab has two rows for M2, "M2 (1 of
    2)" and "M2 (2 of 2)".
@@ -1387,7 +1389,8 @@ Lone and Feeder Y are ordinary puzzles.
    mini** only. Delete "Drawer Mini" from its own drawer (**Delete puzzle…**).
 5. **The badge, before any promotion.** Solve three minis (`!solve_mini 1 A1`, `!solve_mini 3 A3`,
    `!solve_mini 4 A4`; M2 is solved by check 2). Parent's board row shows the violet badge
-   **3/5** if M2 is unsolved (so `!unsolve_mini 2` first) with the tooltip "3/5 minis solved".
+   **3/5** if M2 is unsolved (so `!unsolve_mini 2` first; that puts M2's count back to 1, which
+   check 7 repairs) with the tooltip "3/5 minis solved".
 6. **Do first. Promote Parent; the minis' rows stay on its sheet table.** Done in three steps, each
    from the state it names.
    - **6a.** From: Parent is a puzzle with five minis and no group. In Parent's channel
@@ -1402,9 +1405,12 @@ Lone and Feeder Y are ordinary puzzles.
      puzzle with minis; use it (or **Make this the meta** in a group's column), so Parent ends as
      the meta of a group G; `!list_minis` is unchanged. A mini's own card offers none of these.
    Feeder Y is tagged in check 7, not here.
-7. **Expect counts the minis (the Matching view, Expect column for G).** From: Parent is the
-   meta of G with five minis (M2 expects two, so they give 6 answers); M1, M3 and M4 solved, M2 and
-   M5 unsolved (check 5); Feeder Y untagged and unsolved. In order:
+7. **Expect counts the minis (the Matching view, Expect column for G).** State needed, in full:
+   Parent is the meta of G with exactly five minis, G's Expect not hand-set (nothing typed);
+   M1, M3 and M4 solved with one answer each (A1, A3, A4) and expecting 1; M2 unsolved, no
+   answers; M5 unsolved, no answers, expecting 1; Feeder Y untagged, unsolved, expecting 1.
+   Check 5's `!unsolve_mini 2` left M2 expecting 1, so first, in M2's thread, `!answers 2`: M2
+   stays unsolved and now expects two. The minis then give 1+2+1+1+1 = 6 answers. In order:
    - Expect for G reads **6**.
    - In Feeder Y's channel `!feeds G`: Expect **7** (6 + Feeder Y's one).
    - In the Matching view type 8 into G's Expect: accepted, it stays 8. Type 5: refused with "It
@@ -1415,10 +1421,14 @@ Lone and Feeder Y are ordinary puzzles.
      new mini's one answer) and the badge **4/7**.
    - Clear the Expect: it returns to the worked-out number, **8** (six minis giving 7 answers,
      plus Feeder Y's one).
-   Delete M6 (`!delete_mini 6`) before check 8; Expect, cleared, is then **7**.
-8. **Need 0 with every mini known.** With G's Expect cleared, G's Need is 0 even with no mini
-   solved: a mini's outstanding answers count as on their way. (Unsolve a mini and watch Need
-   stay 0.)
+   Delete M6 (`!delete_mini 6`) before check 8; Expect, cleared, is then **7** (state: M1, M3, M4
+   and Feeder Y solved; M2 expecting two, M5 expecting one, both unsolved).
+8. **Need 0 with every mini known.** With G's Expect cleared (7), G's Need is 0 although M2 and
+   M5 are unsolved: a mini's outstanding answers count as on their way (here 3 answers placed
+   from M1, M3, M4 plus Feeder Y's one, and 3 on the way from M2 and M5: 7 - 4 - 3 = 0). Unsolve M1
+   (`!unsolve_mini 1`): its answer leaves "placed" and joins "on the way", so Need stays 0 and
+   Expect stays 7. Unsolving also puts that mini's count back to 1, so for a mini expecting more
+   than one, Expect falls with it and Need still reads 0.
 9. **Do first. Delete all minis on a promoted parent keeps the table and the group.** In Parent's
    drawer click **Delete all minis…**, type "Parent" in the box: the button enables only with the
    exact name. Confirm. Every mini's thread and tab goes; Parent stays a meta of G; Parent's tab
