@@ -5,6 +5,7 @@ from __future__ import annotations
 from bot.store.puzzle_data import PuzzleData
 
 MINI_REFUSALS = {
+    "no_minis": "This puzzle has no minis.",
     "mini_no_tags": "A mini can't be tagged into a group.",
     "mini_of_a_mini": "A mini can't have minis of its own.",
     "mini_as_target": "A mini can't be a clue's target. Use the puzzle it belongs to.",

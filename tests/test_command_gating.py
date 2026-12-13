@@ -151,11 +151,11 @@ EXPECTED = [
     ("move_to_solved", "organiser"),
     ("move_to_top", "organiser"),
     ("tidy_category", "organiser"),
+    ("delete_minis", "organiser"),     # alias remove_minimeta
     ("rebuild", "organiser"),
     ("rebuild_matching", "organiser"),
     ("reconcile", "organiser"),
     ("refresh_pins", "organiser"),
-    ("remove_minimeta", "organiser"),
     ("remove_sheet", "organiser"),     # D6: was anyone; it deletes the Google tab
     ("rename_group", "organiser"),
     ("rename_puzzle", "organiser"),

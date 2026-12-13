@@ -131,7 +131,7 @@ _UNSTORED_SETTING_KEYS = {
     PuzzleData: {
         "is_target": "It's worked out from the puzzle's groups — use `!convert_to_meta` "
                      "(or the other `!convert_to_*` commands).",
-        "is_minimeta": "It's worked out from the puzzle's minis — use `!make_minimeta`.",
+        "is_minimeta": "It's worked out from the puzzle's minis.",
         "mini_of": "It's worked out from the puzzle's `subpuzzle` tag, not a setting.",
         "mini_group_id": "It's worked out from the puzzle's `subpuzzle` tag, not a setting.",
         "tags": "Use `!feeds` / `!informs` / `!groups_with` / `!remove_from`.",
@@ -171,6 +171,11 @@ _UNSTORED_SETTING_KEYS = {
 # they aren't garbage-collected mid-run).
 _PIN_REFRESH_RUNNING: set[int] = set()
 _PIN_REFRESH_TASKS: set = set()
+
+
+def _minis(count: int) -> str:
+    """'mini' or 'minis' for *count*."""
+    return "mini" if count == 1 else "minis"
 
 
 def _voice_id(row) -> int:
@@ -2065,57 +2070,51 @@ class Puzzles(commands.Cog):
 
     @commands.command()
     async def make_minimeta(self, ctx):
-        """*Convert this puzzle into a minimeta cluster that holds mini-puzzles.*
+        """*No longer needed: `!add_mini` works in any puzzle's channel.*
 
         Usage: `!make_minimeta`
-        Example: `!make_minimeta`
-        Run in a puzzle channel, then add minis with `!add_mini`."""
-        puzzle = self.get_puzzle(ctx)
-        if not puzzle:
-            return await self.send_not_puzzle_channel(ctx)
-        await self.service._mark_has_minis(puzzle)
-        await ctx.send(f":white_check_mark: **{puzzle.name}** is now a minimeta cluster. Use `!add_mini` to add mini-puzzles.")
-        await self.info(ctx, update=True)
+        Kept so the old command still answers; it changes nothing."""
+        await ctx.send("You don't need this any more: `!add_mini name` works in any puzzle's channel.")
 
-    @commands.command()
+    @commands.command(aliases=["remove_minimeta"])
     @is_organiser()
-    async def remove_minimeta(self, ctx):
-        """*Revert this minimeta back to an ordinary puzzle, deleting its mini-puzzles.*
+    async def delete_minis(self, ctx):
+        """*Delete every mini of this puzzle.*
 
-        Usage: `!remove_minimeta`
-        Example: `!remove_minimeta`
-        Run in the minimeta's channel. Deletes every mini-puzzle (thread + sheet) and
-        the rollup table, then clears the Minimeta type. Organisers/admins only;
-        asks to confirm. Not recoverable."""
+        Usage: `!delete_minis`
+        Example: `!delete_minis`
+        Run in the puzzle's channel. Deletes each mini (thread + sheet tab) and, if
+        the puzzle has no group of its own, puts its tab back to an ordinary puzzle's.
+        Organisers/admins only; asks to confirm. Not recoverable. Also `!remove_minimeta`."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
         # Same bar as !delete_mini, which asks before deleting ONE mini: this
-        # deletes every one of them plus the rollup, and none of it comes back.
-        minis = self.service.get_minis(puzzle.id)
-        count = f"{len(minis)} mini-puzzle(s)" if minis else "every mini-puzzle"
+        # deletes every one of them, and none of it comes back.
+        count = len(self.service.get_minis(puzzle.id))
+        if not count:
+            return await ctx.send(f":x: {MINI_REFUSALS['no_minis']}")
         if not await self._confirm_destructive(
-                ctx, f"Remove minimeta **{puzzle.name}**, deleting {count} "
-                     f"(threads + sheet tabs) and its rollup table?"):
+                ctx, f"Delete all {count} {_minis(count)} of **{puzzle.name}** "
+                     f"(threads and sheet tabs)? This can't be undone."):
             return
         try:
-            await self.service.delete_minis(ctx.guild, self.get_hunt(ctx), puzzle)
-        except RuntimeError:
-            return await ctx.send(":x: This puzzle is not a minimeta.")
-        await ctx.send(
-            f":white_check_mark: **{puzzle.name}** is no longer a minimeta; its "
-            f"mini-puzzles were removed."
-        )
+            deleted = await self.service.delete_minis(ctx.guild, self.get_hunt(ctx), puzzle)
+        except RuntimeError as exc:
+            if str(exc) in MINI_REFUSALS:
+                return await ctx.send(f":x: {MINI_REFUSALS[str(exc)]}")
+            raise
+        await ctx.send(f":white_check_mark: Deleted {deleted} {_minis(deleted)} of **{puzzle.name}**.")
         await self.info(ctx, update=True)
 
     @commands.command()
     @with_puzzle_mutex(wait=True)
     async def add_mini(self, ctx, *args):
-        """*Add a mini-puzzle (its own thread + sheet) to this minimeta.*
+        """*Add a mini-puzzle (its own thread + sheet) to this puzzle.*
 
         Usage: `!add_mini name`
         Example: `!add_mini hidden word search`
-        Run in the minimeta channel (see `!make_minimeta`)."""
+        Run in any puzzle's channel."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
