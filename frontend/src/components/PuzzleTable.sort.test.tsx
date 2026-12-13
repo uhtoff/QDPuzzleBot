@@ -31,7 +31,7 @@ const render = (sort: PuzzleSort) =>
     <QueryClientProvider client={new QueryClient()}>
       <MantineProvider>
         <PuzzleTable
-          detail={detail} badges={new Map()} puzzles={puzzles} live={{}} voice={{ channels: {}, hunts: {} }}
+          detail={detail} badges={new Map()} puzzles={puzzles} live={{}} voice={{ channels: {}, hunts: {} }} presence={{}}
           onSolve={noop} onOpenNotes={noop} onOpenChat={noop}
           filter={filter} onFilterChange={noop} sort={sort} onSortChange={noop}
         />

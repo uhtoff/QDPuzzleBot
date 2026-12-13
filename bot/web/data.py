@@ -16,7 +16,7 @@ from mysql.connector import pooling
 from mysql.connector.errors import PoolError
 
 from bot.core import placements as pl
-from bot.core import voice_presence
+from bot.core import sheet_presence, voice_presence
 from bot.core.voice import voice_url
 from bot.core.activity_sparkline import squash
 from bot.core.matching import classify_meta
@@ -549,6 +549,7 @@ def _puzzle_payload(row, guild_snowflake, hunt_view):
         ),
         "parent_puzzle_id": row.get("parent_puzzle_id"),
         **voice_fields(guild_snowflake, row.get("voice_channel_id")),
+        "presence_count": sheet_presence.count(int(channel_id)) if channel_id else 0,
         "mini_puzzles": [],
         "rounds": [],
         "sheets": [],

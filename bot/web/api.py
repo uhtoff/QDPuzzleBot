@@ -1,5 +1,7 @@
 """Dashboard read API and live-activity WebSocket."""
 import asyncio
+import contextlib
+import json
 import logging
 import re
 import time
@@ -21,6 +23,7 @@ from .auth import (
     resolve_membership,
     user_can_manage,
 )
+from bot.core import sheet_presence
 from bot.core import channel_relay, drive_sharing, page_match, role_gate, role_panel, usage
 from bot.store import HuntJsonDb, MultiTeamDb
 from bot.core.sheet_location import drive_folder_link, puzzle_location, spreadsheet_link
@@ -1367,11 +1370,11 @@ async def _ws_event_visible(event, user_id, membership, roles_by_guild):
         # "markup" names a hunt the same way "board" does, plus the media id
         # whose marks changed; whoever may see the hunt may see its ink.
         return await _board_event_visible(event, membership, roles_by_guild)
-    if kind in ("message", "message_edit", "message_delete", "voice"):
+    if kind in ("message", "message_edit", "message_delete", "voice", "presence"):
         # Live channels only (archived channels emit no events); the live
         # channel-permission check matches the same per-hunt role gate.
         # "voice" carries the puzzle's (or hunt general) TEXT channel id, so
-        # the same check applies.
+        # the same check applies. "presence" carries the puzzle's text channel id too.
         return await _activity_event_visible(event, user_id, event["guild_id"])
     return False
 
@@ -1456,6 +1459,69 @@ async def extension_csrf():
     return jsonify({"csrf": session["csrf_token"]})
 
 
+_PRESENCE_MAX_CHANNELS = 20
+
+
+async def _presence_allowed(raw: object, user_id: int, membership: set[int]) -> dict[int, int]:
+    """The ``{channel_id: guild_snowflake}`` a presence frame may claim.
+
+    Only puzzle text channels in a guild the user belongs to, which the user can
+    view, count; anything else in the (untrusted) list is silently dropped."""
+    if not isinstance(raw, list):
+        return {}
+    ids: list[int] = []
+    for item in raw:
+        if isinstance(item, str) and item.isdigit() and int(item) not in ids:
+            ids.append(int(item))
+        if len(ids) >= _PRESENCE_MAX_CHANNELS:
+            break
+    from bot.store import PuzzleJsonDb
+    bot = bot_app().bot
+    allowed: dict[int, int] = {}
+    for cid in ids:
+        channel = bot.get_channel(cid)
+        guild = getattr(channel, "guild", None)
+        perms_for = getattr(channel, "permissions_for", None)
+        if guild is None or perms_for is None or guild.id not in membership:
+            continue
+        if await asyncio.to_thread(PuzzleJsonDb.get_by_attr, channel_id=cid) is None:
+            continue
+        member = await get_or_fetch_member(guild, user_id)
+        if member is None or not perms_for(member).view_channel:
+            continue
+        allowed[cid] = guild.id
+    return allowed
+
+
+async def _apply_presence(conn: object, user_id: int, raw: object, membership: set[int]) -> None:
+    """Validate a presence claim, update the tally and publish changed counts."""
+    allowed = await _presence_allowed(raw, user_id, membership)
+    for cid in sheet_presence.set_channels(conn, user_id, allowed):
+        event = sheet_presence.event_for(cid)
+        if event is not None:
+            events.publish(event)
+
+
+async def _presence_reader(conn: object, user_id: int, state: dict) -> None:
+    """Read inbound frames; a presence frame replaces this connection's claims."""
+    while True:
+        try:
+            message = await websocket.receive()
+            if isinstance(message, bytes):
+                message = message.decode("utf-8", "replace")
+            frame = json.loads(message)
+            if not isinstance(frame, dict) or frame.get("type") != "presence":
+                continue
+            state["raw"] = frame.get("channels")
+            await _apply_presence(conn, user_id, state["raw"], state["membership"])
+        except asyncio.CancelledError:
+            raise
+        except (json.JSONDecodeError, TypeError):
+            continue
+        except Exception:
+            logger.exception("presence frame failed")
+
+
 @api_bp.websocket("/ws/activity")
 async def ws_activity():
     """Push live channel-activity events for guilds the user belongs to."""
@@ -1483,8 +1549,12 @@ async def ws_activity():
     # Periodically re-resolve and drop the connection if they no longer belong to
     # any guild.
     last_refresh = time.monotonic()
+    conn = object()
+    state: dict = {"raw": None, "membership": membership}
+    reader: asyncio.Task | None = None
     try:
         await websocket.send_json({"type": "ready"})
+        reader = asyncio.create_task(_presence_reader(conn, user["id"], state))
         # Pings key off the last frame actually sent to this client, not queue
         # idleness: events for other guilds keep the queue busy yet are dropped.
         last_sent = time.monotonic()
@@ -1502,9 +1572,15 @@ async def ws_activity():
             if (now - last_refresh) >= _WS_AUTH_REFRESH_SECONDS:
                 membership, roles_by_guild = await resolve_membership(user["id"])
                 last_refresh = now
+                state["membership"] = membership
                 if not membership:
                     await websocket.close(1008)  # no longer a member of any guild
                     return
+                if state["raw"] is not None:
+                    try:
+                        await _apply_presence(conn, user["id"], state["raw"], membership)
+                    except Exception:
+                        logger.exception("presence revalidation failed")
 
             if (now - last_sent) >= _WS_PING_SECONDS:
                 await websocket.send_json({"type": "ping"})
@@ -1525,4 +1601,12 @@ async def ws_activity():
     except asyncio.CancelledError:
         raise
     finally:
+        if reader is not None:
+            reader.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await reader
+        for cid in sheet_presence.drop(conn):
+            event = sheet_presence.event_for(cid)
+            if event is not None:
+                events.publish(event)
         events.unsubscribe(queue)

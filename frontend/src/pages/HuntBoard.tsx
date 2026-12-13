@@ -53,6 +53,8 @@ import { GateHuntPanel } from "../components/GateHuntPanel";
 import { ManageSection } from "../components/ManageSection";
 import { useActivityFeed, type LiveActivity } from "../hooks/useActivityFeed";
 import { useVoiceFeed } from "../hooks/useVoiceFeed";
+import { usePresenceFeed } from "../hooks/usePresenceFeed";
+import type { LivePresence } from "../lib/presence";
 import { useLingering } from "../hooks/useLingering";
 import {
   applyOverrides,
@@ -88,6 +90,7 @@ interface BoardByGroupViewProps {
   onSearchOpenChange: (next: string[]) => void;
   live: Record<string, LiveActivity>;
   voice: LiveVoice;
+  presence: LivePresence;
   isNarrow: boolean;
   onSolve: (puzzle: Puzzle) => void;
   onOpenNotes: (puzzle: Puzzle) => void;
@@ -108,6 +111,7 @@ const BoardByGroupView = memo(function BoardByGroupView({
   onSearchOpenChange,
   live,
   voice,
+  presence,
   isNarrow,
   onSolve,
   onOpenNotes,
@@ -204,6 +208,7 @@ const BoardByGroupView = memo(function BoardByGroupView({
               badges={badges}
               live={live}
               voice={voice}
+              presence={presence}
               isOpen={openSet.has(idStr)}
               isNarrow={isNarrow}
               onSolve={onSolve}
@@ -242,6 +247,7 @@ export default function HuntBoard() {
     }
   });
   const voice = useVoiceFeed();
+  const presence = usePresenceFeed();
   // Separate immediate selection (so the SegmentedControl responds on frame 1)
   // from the transition-deferred panel switch, and keep visited puzzle-board
   // tabs mounted so switching back is an instant CSS toggle.
@@ -576,6 +582,7 @@ export default function HuntBoard() {
               onSearchOpenChange={setSearchOpen}
               live={live}
               voice={voice}
+              presence={presence}
               isNarrow={isNarrow}
               onSolve={openSolve}
               onOpenNotes={openNotes}
@@ -591,6 +598,7 @@ export default function HuntBoard() {
               puzzles={allPuzzles}
               live={live}
               voice={voice}
+              presence={presence}
               onSolve={openSolve}
               onOpenNotes={openNotes}
               onOpenChat={openChat}
