@@ -53,6 +53,7 @@ from bot.core.sheet_location import Link, additional_sheet_location, hunt_sheet_
 from bot.core.target_glyph import GLYPHS, PRIMARY_MARKER, marked_name
 from bot.core.target_extract import select_extract_puzzles
 from bot.core import matching
+from bot.core.refusals import evidence_target_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -5503,6 +5504,12 @@ class PuzzleService:
         untargeted for manual routing via the Evidence panel.
         """
         target_id = self._sole_informs_target(puzzle) if puzzle is not None else None
+        if target_id is not None:
+            # Before any write: a refused auto-route must not leave clues behind.
+            code = evidence_target_refusal(
+                puzzle, PuzzleJsonDb.get_by_attr(id=target_id))
+            if code is not None:
+                raise RuntimeError(code)
         items = []
         for note in notes:
             item = EvidenceJsonDb.log(hunt.id, puzzle.id if puzzle else None, note,

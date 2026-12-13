@@ -1,0 +1,28 @@
+"""Service refusal codes (RuntimeError text) as the one sentence the user sees,
+shared by the Discord cog and the web routes."""
+from __future__ import annotations
+
+from bot.store.puzzle_data import PuzzleData
+
+MINI_REFUSALS = {
+    "mini_no_tags": "A mini can't be tagged into a group.",
+    "mini_of_a_mini": "A mini can't have minis of its own.",
+    "mini_as_target": "A mini can't be a clue's target. Use the puzzle it belongs to.",
+    "mini_clue_on_parent": (
+        "A mini's clue already counts as its puzzle's own, "
+        "so it can't be assigned to that puzzle."),
+}
+
+
+def evidence_target_refusal(source: PuzzleData | None,
+                            target: PuzzleData | None) -> str | None:
+    """The refusal code for a NEW clue target, or None when it is allowed."""
+    if target is None:
+        return None
+    # A mini is refused as a target whatever the source: a sourceless clue and a
+    # canvas region (no source puzzle) are refused too.
+    if target.mini_of:
+        return "mini_as_target"
+    if source is not None and source.mini_of == target.id:
+        return "mini_clue_on_parent"
+    return None

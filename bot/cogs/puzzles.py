@@ -45,6 +45,7 @@ from bot.core.sheet_location import (additional_sheet_location, drive_folder_lin
 import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
 from bot.core import matching
+from bot.core.refusals import MINI_REFUSALS
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
 
 logger = logging.getLogger(__name__)
@@ -163,14 +164,6 @@ _UNSTORED_SETTING_KEYS = {
         "expected_feeding_answers": "Use `!feeders N` (or `N?`, or `clear`).",
         "expected_feeding_answers_confirmed": "Use `!feeders N` (or `N?`, or `clear`).",
     },
-}
-
-
-# Service refusal codes (RuntimeError text) of the tag and mini commands, as the
-# one sentence the user sees.
-_MINI_REFUSALS = {
-    "mini_no_tags": "A mini can't be tagged into a group.",
-    "mini_of_a_mini": "A mini can't have minis of its own.",
 }
 
 
@@ -2138,8 +2131,8 @@ class Puzzles(commands.Cog):
                 return await ctx.send(
                     ":x: This minimeta has no spreadsheet of its own, so a mini's tab has "
                     "nowhere to go. Run `!reconcile apply` to recreate it, then try again.")
-            if str(exc) in _MINI_REFUSALS:
-                return await ctx.send(f":x: {_MINI_REFUSALS[str(exc)]}")
+            if str(exc) in MINI_REFUSALS:
+                return await ctx.send(f":x: {MINI_REFUSALS[str(exc)]}")
             return await ctx.send(f":x: Could not create mini-puzzle: {exc}")
         except HttpError:
             logger.exception("!add_mini: sheet creation failed for %s", name)
@@ -2363,7 +2356,12 @@ class Puzzles(commands.Cog):
         if not note.strip() and media_id is None:
             await ctx.send(":warning: No clue text or image provided.")
             return
-        await self.service.log_clues(hunt, puzzle, [note.strip()], media_id=media_id)
+        try:
+            await self.service.log_clues(hunt, puzzle, [note.strip()], media_id=media_id)
+        except RuntimeError as exc:
+            if str(exc) not in MINI_REFUSALS:
+                raise
+            return await ctx.send(f":x: {MINI_REFUSALS[str(exc)]}")
         asyncio.create_task(self.service.refresh_evidence_safe(hunt))
         if puzzle is not None:
             asyncio.create_task(self.service.refresh_informs_targets(hunt, puzzle))
@@ -2400,7 +2398,12 @@ class Puzzles(commands.Cog):
         if not notes:
             await ctx.send(":warning: No items provided.")
             return
-        await self.service.log_clues(hunt, puzzle, notes)
+        try:
+            await self.service.log_clues(hunt, puzzle, notes)
+        except RuntimeError as exc:
+            if str(exc) not in MINI_REFUSALS:
+                raise
+            return await ctx.send(f":x: {MINI_REFUSALS[str(exc)]}")
         asyncio.create_task(self.service.refresh_evidence_safe(hunt))
         asyncio.create_task(self.service.refresh_informs_targets(hunt, puzzle))
         await ctx.send(f":pencil: {len(notes)} clue{'s' if len(notes) != 1 else ''} logged from **{puzzle.name}**.")
@@ -2549,7 +2552,7 @@ class Puzzles(commands.Cog):
         try:
             await call
         except RuntimeError as exc:
-            message = _MINI_REFUSALS.get(str(exc))
+            message = MINI_REFUSALS.get(str(exc))
             if message is None:
                 raise
             await ctx.send(f":x: {message}")

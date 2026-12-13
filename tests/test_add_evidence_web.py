@@ -313,3 +313,17 @@ async def test_rejects_a_non_numeric_source_sheet_id_as_a_client_error(web):
     )
     assert resp.status_code == 400
     web.cog.service.log_clues.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_auto_route_is_a_409_not_a_500(web):
+    web.cog.service.log_clues = AsyncMock(side_effect=RuntimeError("mini_as_target"))
+
+    resp = await web.client.post(
+        "/api/evidence", json={"hunt_uid": "U1", "source_puzzle_id": 9, "notes": ["a clue"]}
+    )
+
+    assert resp.status_code == 409
+    body = await resp.get_json()
+    assert body["error"] == "mini_as_target"
+    assert body["message"] == "A mini can't be a clue's target. Use the puzzle it belongs to."

@@ -17,7 +17,7 @@ import {
   UnstyledButton,
 } from "@mantine/core";
 import { IconArrowDown, IconArrowsSort, IconArrowUp, IconTrash } from "@tabler/icons-react";
-import type { EvidenceItem, HuntDetail } from "../types";
+import type { BoardGroup, EvidenceItem, HuntDetail } from "../types";
 import {
   useAddEvidence,
   useDeleteEvidence,
@@ -29,7 +29,7 @@ import {
   useUploadMedia,
 } from "../api";
 import { imageFromClipboard, notifyError } from "../util";
-import { puzzleOptions, puzzlesById } from "../lib/boardPuzzles";
+import { evidenceTargetOptions, puzzlesById } from "../lib/boardPuzzles";
 import { useOcrReplaceConfirm } from "../hooks/useOcrReplaceConfirm";
 import { useLingering } from "../hooks/useLingering";
 import { ConfirmModal } from "./ConfirmModal";
@@ -171,9 +171,9 @@ export function EvidencePanel({ uid, detail }: Props) {
   }
 
   // Target options stay puzzles only, with bare-id values: a hunt sheet can be
-  // where a datum came FROM, but never a puzzle it is routed TO.
-  const allPuzzles = useMemo(() => puzzleOptions(detail.board), [detail.board]);
-
+  // where a datum came FROM, but never a puzzle it is routed TO. Each row builds
+  // its own from the board (evidenceTargetOptions): a mini's clue leaves out its
+  // parent.
   // Everything an evidence item can be sourced from. Built off `detail`, not
   // `items`: the picker must offer every puzzle and sheet, not only the ones
   // that already have evidence. The Map de-duplicates a puzzle that appears in
@@ -387,7 +387,7 @@ export function EvidencePanel({ uid, detail }: Props) {
               <EvidenceRow
                 key={item.id}
                 item={item}
-                puzzleOptions={allPuzzles}
+                board={detail.board}
                 editable={editable}
                 updateEvidenceMutate={updateEvidence.mutate}
                 editClueNoteMutate={editClueNote.mutate}
@@ -457,7 +457,7 @@ function SortableTh({
 
 const EvidenceRow = memo(function EvidenceRow({
   item,
-  puzzleOptions,
+  board,
   editable,
   updateEvidenceMutate,
   editClueNoteMutate,
@@ -466,7 +466,7 @@ const EvidenceRow = memo(function EvidenceRow({
   onMarkup,
 }: {
   item: EvidenceItem;
-  puzzleOptions: { value: string; label: string }[];
+  board: BoardGroup[];
   editable: boolean;
   updateEvidenceMutate: ReturnType<typeof useUpdateEvidence>["mutate"];
   editClueNoteMutate: ReturnType<typeof useEditClueNote>["mutate"];
@@ -477,6 +477,10 @@ const EvidenceRow = memo(function EvidenceRow({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [pickingTarget, setPickingTarget] = useState(false);
+  const targetChoices = useMemo(
+    () => evidenceTargetOptions(board, item.source_puzzle_id),
+    [board, item.source_puzzle_id]
+  );
 
   // created_at is a UTC-offset ISO string (#33); parse it so the display is in
   // the viewer's local time, like every other dashboard timestamp.
@@ -636,7 +640,7 @@ const EvidenceRow = memo(function EvidenceRow({
           <Select
             size="xs"
             placeholder="Assign target…"
-            data={puzzleOptions}
+            data={targetChoices}
             value={item.target_puzzle_id ? String(item.target_puzzle_id) : null}
             onChange={(v) => {
               onSetTarget(v ? Number(v) : null);

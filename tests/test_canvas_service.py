@@ -359,3 +359,26 @@ class TestRegionDisplayNames:
 
         assert MySQLCanvasRegionDb(mydb=mydb).get_names_by_ids([None, 0]) == {}
         cursor.execute.assert_not_called()
+
+
+def test_an_informs_region_on_a_mini_is_refused_before_any_write(dbs):
+    regions, evidence, images = dbs
+    with patch.object(canvas, "PuzzleJsonDb") as pdb:
+        pdb.get_by_attr.return_value = MagicMock(id=9, mini_of=4)
+        with pytest.raises(RuntimeError, match="^mini_as_target$"):
+            canvas.create_region(canvas_id=2, hunt_id=1, shape=RECT,
+                                 puzzle_id=9, role="informs")
+    regions.create.assert_not_called()
+    evidence.log.assert_not_called()
+
+
+def test_relinking_a_region_to_a_mini_is_refused_before_any_write(dbs):
+    regions, evidence, images = dbs
+    regions.get_by_id.return_value = _region(puzzle_id=3, role="informs")
+    with patch.object(canvas, "PuzzleJsonDb") as pdb:
+        pdb.get_by_attr.return_value = MagicMock(id=9, mini_of=4)
+        with pytest.raises(RuntimeError, match="^mini_as_target$"):
+            canvas.update_region(region_id=5, hunt_id=1, shape=RECT,
+                                 puzzle_id=9, role="informs")
+    regions.update.assert_not_called()
+    evidence.delete_by_region.assert_not_called()

@@ -11,7 +11,8 @@ import logging
 
 from bot.core import puzzle_images
 from bot.core.canvas_shape import parse_shape
-from bot.store import CanvasRegionJsonDb, EvidenceJsonDb
+from bot.core.refusals import evidence_target_refusal
+from bot.store import CanvasRegionJsonDb, EvidenceJsonDb, PuzzleJsonDb
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,16 @@ def _check_link(puzzle_id, role):
         raise RegionRejected("A linked region needs both a puzzle and a role.")
     if role not in ROLES:
         raise RegionRejected(f"Role must be one of: {', '.join(ROLES)}.")
+
+
+def _refuse_mini_target(puzzle_id) -> None:
+    """Raise RuntimeError(code) before any write when an informs region would make
+    a mini the target of its evidence row. A region has no source puzzle."""
+    if puzzle_id is None:
+        return
+    code = evidence_target_refusal(None, PuzzleJsonDb.get_by_attr(id=puzzle_id))
+    if code is not None:
+        raise RuntimeError(code)
 
 
 def _log_informs_evidence(hunt_id, region_id, puzzle_id, note, media_id=None):
@@ -72,6 +83,8 @@ def create_region(canvas_id: int, hunt_id: int, shape, label: str = "",
     evidence row.
     """
     _check_link(puzzle_id, role)
+    if role == INFORMS:
+        _refuse_mini_target(puzzle_id)
     stored = parse_shape(shape)
     region = CanvasRegionJsonDb.create(
         canvas_id=canvas_id, shape=stored, label=label, note=note,
@@ -104,6 +117,8 @@ def update_region(region_id: int, hunt_id: int, shape, label: str = "",
         raise RegionRejected("That region no longer exists.")
     stored = parse_shape(shape)
     link_changed = (existing.puzzle_id != puzzle_id or existing.role != role)
+    if link_changed and role == INFORMS:
+        _refuse_mini_target(puzzle_id)
     # A None media_id means "no new crop", NOT "clear the crop". The caller
     # only crops when a link is changing, so writing it through unconditionally
     # would blank crop_media_id on every note or label edit — orphaning the

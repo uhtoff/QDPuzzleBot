@@ -1286,9 +1286,17 @@ async def add_evidence():
     # its contribution rollup, instead of just landing in the Evidence tab.
     # An image with no transcription still needs one row, so fall back to a
     # single empty note rather than logging nothing.
-    items = await cog.service.log_clues(hunt_obj, puzzle, clean_notes or [""],
-                                        media_id=media_id,
-                                        source_sheet_id=source_sheet_id)
+    try:
+        items = await cog.service.log_clues(hunt_obj, puzzle, clean_notes or [""],
+                                            media_id=media_id,
+                                            source_sheet_id=source_sheet_id)
+    except RuntimeError as exc:
+        # Imported locally: actions imports from this module's siblings.
+        from bot.web.actions import _mini_refusal
+        refusal = _mini_refusal(exc)
+        if refusal is None:
+            raise
+        return refusal
     if items:
         asyncio.create_task(cog.service.refresh_evidence_safe(hunt_obj))
         if puzzle is not None:

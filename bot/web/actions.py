@@ -36,6 +36,7 @@ from .auth import (
 from bot.core import multi_team, role_gate, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
 from bot.core.team_name import TeamNameTooLong, clean_team_name
+from bot.core.refusals import MINI_REFUSALS, evidence_target_refusal
 from bot.core.sheet_location import (additional_sheet_location, hunt_sheet_location,
                                      spreadsheet_link)
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
@@ -109,18 +110,12 @@ async def _create_puzzle_or_error(cog, guild, hunt_obj, target_group, name, body
     return puzzle, None
 
 
-_MINI_REFUSALS = {
-    "mini_no_tags": "A mini can't be tagged into a group.",
-    "mini_of_a_mini": "A mini can't have minis of its own.",
-}
-
-
 def _mini_refusal(exc):
     """The 409 for a service refusal about minis, or None for any other error."""
     code = str(exc)
-    if code not in _MINI_REFUSALS:
+    if code not in MINI_REFUSALS:
         return None
-    return jsonify({"error": code, "message": _MINI_REFUSALS[code]}), 409
+    return jsonify({"error": code, "message": MINI_REFUSALS[code]}), 409
 
 
 def _error_slug(exc):
@@ -3755,6 +3750,14 @@ async def update_evidence(item_id):
         target = PuzzleJsonDb.get_by_attr(id=body["target_puzzle_id"])
         if target is None or target.hunt_id != old.hunt_id:
             return jsonify({"error": "cross_hunt_target"}), 400
+        # Only a NEW assignment is refused: a clue already pointing at a mini
+        # (or a mini's clue already on its parent) stays editable as it is.
+        if body["target_puzzle_id"] != old.target_puzzle_id:
+            source = (PuzzleJsonDb.get_by_attr(id=old.source_puzzle_id)
+                      if old.source_puzzle_id else None)
+            code = evidence_target_refusal(source, target)
+            if code is not None:
+                return jsonify({"error": code, "message": MINI_REFUSALS[code]}), 409
 
     item = old
 
@@ -4200,6 +4203,11 @@ async def create_region(canvas_id):
             puzzle_id=puzzle_id, role=role, media_id=media_id)
     except (ShapeRejected, canvas_service.RegionRejected) as exc:
         return jsonify({"error": str(exc)}), 400
+    except RuntimeError as exc:
+        refusal = _mini_refusal(exc)
+        if refusal is None:
+            raise
+        return refusal
     _notify_board(ctx["hunt"]["uid"], ctx["guild_snowflake"])
     # Only a locates link adds a puzzle_images row; an informs region's
     # evidence has no source puzzle, so it never reaches a pin.
@@ -4255,6 +4263,11 @@ async def update_region(canvas_id, region_id):
             puzzle_id=puzzle_id, role=role, media_id=media_id)
     except (ShapeRejected, canvas_service.RegionRejected) as exc:
         return jsonify({"error": str(exc)}), 400
+    except RuntimeError as exc:
+        refusal = _mini_refusal(exc)
+        if refusal is None:
+            raise
+        return refusal
     _notify_board(ctx["hunt"]["uid"], ctx["guild_snowflake"])
     if link_changed:
         # Old puzzle may lose its locates image, the new one may gain one.

@@ -100,6 +100,10 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "A mini can't be tagged into a group.";
     case "mini_of_a_mini":
       return "A mini can't have minis of its own.";
+    case "mini_as_target":
+      return "A mini can't be a clue's target. Use the puzzle it belongs to.";
+    case "mini_clue_on_parent":
+      return "A mini's clue already counts as its puzzle's own, so it can't be assigned to that puzzle.";
     case "csrf":
       return "Your session expired — please refresh the page.";
     case "discord_rate_limited": {
