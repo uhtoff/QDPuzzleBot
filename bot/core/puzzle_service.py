@@ -2149,11 +2149,11 @@ class PuzzleService:
 
         Returns ``(tag_group, summary_string)``.
         """
+        if getattr(puzzle, "mini_of", None):
+            raise RuntimeError("is_mini")
         # Captured BEFORE the promote branch tags the puzzle into its own new
         # group, so this is purely the groups hosting it — see
         # _refresh_host_target_glyphs.
-        if getattr(puzzle, "mini_of", None):
-            raise RuntimeError("is_mini")
         host_group_ids = list(getattr(puzzle, "tags", None) or [])
         tag_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
         already_grouped = tag_group is not None

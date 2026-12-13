@@ -1303,13 +1303,7 @@ Where the build differs from the plan:
 Left for later (deferred minors from the review rounds):
 - `!solve_mini` still differs from `!solve`: no `AnswerTooLong` catch (a traceback on an over-long
   answer), the raw solution is not `_normalize_solution`d, no `count_lowered_note`.
-- `!feeders` replies "{pending} unsolved puzzles matched", now false for minis (pending counts a
-  mini's outstanding answers).
-- The add-mini box placeholder still reads "New mini-puzzle name…" (`MiniPuzzlePanel.tsx`); Add mini
-  is not toast-tracked; the drawer's modal and toast wiring is untested.
-- `delete_minis` swallowed `SheetRefreshError` is fixed, but `_after_minis_removed` logs and
-  swallows a Sheets failure on the single `delete_mini` path, so the web route's `sheet_warning`
-  for one mini's delete no longer appears.
+- Add mini is not toast-tracked; the drawer's modal and toast wiring is untested.
 - A non-`SheetRefreshError` raised after the count commit still skips the hand-set Expect shift.
 - `_shift_hand_set_expected` reads the whole hunt per call.
 - A refused canvas region leaves an orphan crop media row (`actions.py` `create_region` and
@@ -1318,9 +1312,8 @@ Left for later (deferred minors from the review rounds):
 - `_solve_cut_short`'s `parent is not None` branch is untested; `!p` in a mini's thread whose parent
   channel object is missing says "ordinary puzzle".
 - Stale names and comments still say `remove_minimeta` (e.g.
-  `test_remove_minimeta_and_parent_delete_drop_the_group`); `solve_mini` and `list_minis` docstrings say
-  "minimeta"; `import pytest` inside two tests in `test_minis_follow_parent_live_db.py`; the swap test
-  covers only `old_target="keep"`.
+  `test_remove_minimeta_and_parent_delete_drop_the_group`); `import pytest` inside several tests in
+  `test_minis_follow_parent_live_db.py`.
 - The TS picks minis by the target's `mini_puzzles`, Python by `mini_group_id` (differ only if one
   puzzle is the target of two groups, which the model forbids); `miniBadges` does not require
   `tag_group_id > 0`; the payload nests minis by the legacy `parent_puzzle_id` (stage 3).
@@ -1334,7 +1327,9 @@ Discord behaviour the automated tests only mock.
 *Before the push.* Run `ops/subpuzzle/check-2a.sh pre <database>` on test and on live (the 078 and
 079 checks stay empty through 2b), then this read-only query on both databases, expecting no
 rows (a visible group whose hand-set Expect is already below its minis' total, possible since 2a
-put minis in visible groups; each such group would show a changed Expect after the push):
+put minis in visible groups). Such a group is not rewritten by the push: its stored value still
+shows, its Need reads over, the Expect editor refuses anything below the minis' total, and the next
+mini change raises the value to the minis' total:
 
 ```sql
 SELECT g.id AS group_id, g.name, g.expected_feeding_answers AS hand_set,
@@ -1363,10 +1358,12 @@ check 6.
 State after the setup: Parent has five minis, M2 expects two answers; Parent has no visible group;
 Lone and Feeder Y are ordinary puzzles.
 
-1. **`!add_mini` on a plain puzzle.** In Lone's channel `!add_mini Lone Mini`. It replies that the
-   mini was added, with no `!make_minimeta` first. `!list_minis` lists it as 1. Lone's tab in the
-   spreadsheet has a mini tab/table for it. Then `!delete_mini` in the mini's own thread, confirm:
-   Lone is an ordinary puzzle again.
+1. **`!add_mini` on a plain puzzle.** In Lone's channel `!add_mini Lone Mini`. It replies
+   "Created mini **Lone Mini**. Thread: ..." with no `!make_minimeta` first. `!list_minis` lists it
+   as 1. On the spreadsheet look at two things: Lone Mini has its own tab beside Lone's, and Lone's
+   own tab now carries the roll-up Table with one row for Lone Mini (its name linking to the mini's
+   tab, the answer cell blank). Then `!delete_mini` in the mini's own thread, confirm: Lone Mini's
+   tab goes and Lone's tab has no roll-up Table any more (an ordinary puzzle again).
 2. **Do first. A mini takes several answers, three ways.** (a) In M2's thread `!ps ONE`, then
    `!ps TWO`: after the second, M2 is solved (it expected two). (b) `!unsolve_mini 2`, then in
    Parent's channel `!solve_mini 2 ONE`: the reply is the cut-short prompt (the mini is expecting
@@ -1391,30 +1388,43 @@ Lone and Feeder Y are ordinary puzzles.
 5. **The badge, before any promotion.** Solve three minis (`!solve_mini 1 A1`, `!solve_mini 3 A3`,
    `!solve_mini 4 A4`; M2 is solved by check 2). Parent's board row shows the violet badge
    **3/5** if M2 is unsolved (so `!unsolve_mini 2` first) with the tooltip "3/5 minis solved".
-6. **Do first. Promote Parent, either way; the minis' rows stay on its sheet table.** In Parent's
-   channel `!convert_to_meta` (note the code, G). Parent's tab has ONE table, the minis' rows
-   still there. `!convert_to_puzzle` and back: the table and the minis survive. Then, on the
-   board, once more from a plain puzzle: **Convert to meta** on Parent's card `⋮` menu in
-   **Arrange** is offered for a puzzle with minis; use it (or **Make this the meta** in a
-   group's column) so Parent ends as the meta of a group G, and `!list_minis` is unchanged. A
-   mini's own card offers none of these. In Feeder Y's channel `!feeds G`.
-7. **Expect counts the minis (the Matching view, Expect column for G).** With M2 still expecting two: Expect
-   with Feeder Y NOT yet tagged is **6**; tag Feeder Y (`!feeds G`): Expect **7**. In the
-   Matching view type 8 into G's Expect: accepted, it stays 8. Type 5: refused with "It can't be
-   set below the 6 answers its minis give." Add a sixth mini (Parent's channel `!add_mini M6`):
-   Expect **9** (the hand-set value kept its margin of one). Clear the Expect: it returns to the
-   worked-out number, **8** (six minis giving seven answers, plus Feeder Y's one). The badge now
-   reads **4/6** once Feeder Y is solved (`!solve YY`) and the minis from check 5 stay solved
-   (tooltip "(minis and feeders)"); delete M6 (`!delete_mini 6`) before check 8.
+6. **Do first. Promote Parent; the minis' rows stay on its sheet table.** Done in three steps, each
+   from the state it names.
+   - **6a.** From: Parent is a puzzle with five minis and no group. In Parent's channel
+     `!convert_to_meta` (note the code of the new group, G). Parent's tab has ONE roll-up Table,
+     the minis' rows still in it; `!list_minis` still lists the five.
+   - **6b.** From: Parent is the meta of G. `!convert_to_puzzle`, then `!convert_to_meta` again:
+     after each, the table and the five minis survive (after `!convert_to_puzzle` Parent has no
+     group of its own and its table still holds the minis; note the new group's code if it
+     changed, and use that as G below).
+   - **6c.** From: the same, after a `!convert_to_puzzle` (Parent a plain puzzle with five minis).
+     On the dashboard, **Arrange**, Parent's card `⋮` menu: **Convert to meta** is offered for a
+     puzzle with minis; use it (or **Make this the meta** in a group's column), so Parent ends as
+     the meta of a group G; `!list_minis` is unchanged. A mini's own card offers none of these.
+   Feeder Y is tagged in check 7, not here.
+7. **Expect counts the minis (the Matching view, Expect column for G).** From: Parent is the
+   meta of G with five minis (M2 expects two, so they give 6 answers); M1, M3 and M4 solved, M2 and
+   M5 unsolved (check 5); Feeder Y untagged and unsolved. In order:
+   - Expect for G reads **6**.
+   - In Feeder Y's channel `!feeds G`: Expect **7** (6 + Feeder Y's one).
+   - In the Matching view type 8 into G's Expect: accepted, it stays 8. Type 5: refused with "It
+     can't be set below the 6 answers its minis give."
+   - Solve Feeder Y (`!solve YY`). Parent's board row badge reads **4/6** (three solved minis and
+     Feeder Y, over five minis and Feeder Y), tooltip "(minis and feeders)".
+   - Add a sixth mini (Parent's channel `!add_mini M6`): Expect **9** (the hand-set 8 rises by the
+     new mini's one answer) and the badge **4/7**.
+   - Clear the Expect: it returns to the worked-out number, **8** (six minis giving 7 answers,
+     plus Feeder Y's one).
+   Delete M6 (`!delete_mini 6`) before check 8; Expect, cleared, is then **7**.
 8. **Need 0 with every mini known.** With G's Expect cleared, G's Need is 0 even with no mini
    solved: a mini's outstanding answers count as on their way. (Unsolve a mini and watch Need
    stay 0.)
 9. **Do first. Delete all minis on a promoted parent keeps the table and the group.** In Parent's
    drawer click **Delete all minis…**, type "Parent" in the box: the button enables only with the
    exact name. Confirm. Every mini's thread and tab goes; Parent stays a meta of G; Parent's tab
-   keeps its roll-up table, now holding only Feeder Y's row. `!list_minis` says the puzzle has no
-   minis. `check-2a.sh post <database>` is still empty. `!delete_minis` in a plain puzzle's channel
-   with no minis replies "This puzzle has no minis."
+   keeps its roll-up table, now holding only Feeder Y's row. In Parent's channel `!list_minis`
+   replies ":x: This puzzle has no minis. Use `!add_mini name` to add one." and `!delete_minis`
+   replies ":x: This puzzle has no minis." `check-2a.sh post <database>` is still empty.
 10. **`!remove_minimeta` and `!make_minimeta`.** Add two minis again (`!add_mini A`, `!add_mini B`
     in Parent's channel). `!make_minimeta`: replies "You don't need this any more: `!add_mini
     name` works in any puzzle's channel." and changes nothing. `!remove_minimeta`: asks to
@@ -1433,7 +1443,7 @@ Lone and Feeder Y are ordinary puzzles.
 13. Delete the scratch hunt when done: `!delete_hunt` in its main channel; it asks to confirm.
 
 Rest on live Sheets/Discord (do first): checks 2, 6 and 9. The rest of the script (the numbers
-in check 6, the badge text) is read from the code; the whole script has not been run.
+in check 7, the badge text) is read from the code; the whole script has not been run.
 
 *Stage 2a: checked on test 2026-12-13.* Pushed as `f9865505`; CI passed (the first MySQL 8.0
 run of 079). Pre-flight on test before the push: (a), (b1), (b2), (d) empty; 7 puzzle-keyed
