@@ -1239,6 +1239,38 @@ expected (user: "looks good"). The same push took the sortable puzzle lists and 
 panel clear-target fix to live. Clearing a clue's target from the Evidence panel was tried by
 the user afterwards and works (the unassign half of check 13). Next: the stage 2b plan; next migration number 080.
 
+**For the stage 2b plan** (gathered while building and testing 2a; 2b's scope is in the design,
+"Stage 2 rulings"):
+- Scope from the design: remove `!make_minimeta` and its dashboard action; `!remove_minimeta`
+  becomes `!delete_minis`, with "Delete all minis…" in the drawer; "Add mini" in the drawer; a
+  mini takes several answers (`!answers N` is advertised in a mini's pinned info and refused
+  today; `!p name` there reads oddly); Expect, Assigned, Need and the badge count minis; the
+  drawer's "Minis" row is settled from a before/after mock-up on the LAN; the user guide.
+- Ruled in 2a and binding on 2b: a mini's answers show only in its own target puzzle's roll-up
+  (sheet table and the dashboard answers box); a mini's clue counts as its parent's.
+- Asked and not answered: should the server refuse a mini as an evidence target (the dashboard
+  never offers one)? Should a mini's clue assigned to its OWN parent be refused, where today it
+  shows as a row named after the mini?
+- Seen and left, each true before 2a or outside its plan:
+  - `!delete_puzzle` typed in a mini's thread goes round `delete_mini`, so the parent's table
+    keeps the row until the next refresh;
+  - `!remove_minimeta` on a promoted parent resets the tab of a puzzle that is still a visible
+    group's target;
+  - a parent whose last mini is gone keeps `puzzle_type = 'Minimeta'` and its board badge
+    (stage 3 removes the type);
+  - the dashboard does not offer "Convert to meta" for a puzzle with minis (only the bang
+    command reaches it); `convert_to_type` has no service-level refusal for a mini;
+  - a target swap that hits a database error half-way through moving minis carries on, and the
+    unmoved minis go to the new target (the 078 CHECK reports it);
+  - the refusal sentences live in both `bot/cogs/puzzles.py` and `bot/web/actions.py`;
+  - a group keeps its name through a target swap (the group "Parent" whose target is Lone);
+  - the frontend has no setup for interaction tests: a click fault like the Evidence clear
+    cross is only checkable in a real browser against the mocked dashboard.
+- Tools: `ops/subpuzzle/check-2a.sh pre|post|state` (read-only; the 078 and 079 checks must
+  stay empty through 2b). A post-check run within a minute of a push shows the old state.
+- Another session's worktree `bridge-cse_01AJEeohqQhLcSKvmuEZdbWK` was 67 commits ahead of
+  staging on 2026-12-13 (presence counts): look before the next push or ship.
+
 *Stage 2a: checked on test 2026-12-13.* Pushed as `f9865505`; CI passed (the first MySQL 8.0
 run of 079). Pre-flight on test before the push: (a), (b1), (b2), (d) empty; 7 puzzle-keyed
 roll-up records; 13 minis, 6 parents, 5 hidden groups. After the push all three checks empty,
