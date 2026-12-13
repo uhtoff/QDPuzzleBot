@@ -1,5 +1,5 @@
 """Tests for M8 minimeta bang commands."""
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 import pytest
 
@@ -43,7 +43,17 @@ def _delete_minis_setup(count=3, *, confirm=True):
         return_value=[make_puzzle(id=10 + i, mini_of=1) for i in range(count)])
     cog.service.delete_minis = AsyncMock(return_value=count)
     cog._confirm_destructive = AsyncMock(return_value=confirm)
+    # The delete re-reads the puzzle under its lock (_relock_puzzle): serve the
+    # same object from the cog's import site; stopped by _stop_patches.
+    patch("bot.cogs.puzzles.PuzzleJsonDb",
+          MagicMock(**{"get_by_attr.return_value": puzzle})).start()
     return cog, ctx, puzzle, hunt
+
+
+@pytest.fixture(autouse=True)
+def _stop_patches():
+    yield
+    patch.stopall()
 
 
 class TestDeleteMinis:
@@ -193,6 +203,23 @@ class TestDeleteMinisLock:
 
         assert held == [False]
         cog.service.delete_minis.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_puzzle_deleted_while_the_prompt_is_open_deletes_nothing(self):
+        cog, ctx, puzzle, lock, pdb = self._setup()
+
+        with pdb as dao:
+            async def confirm(*a, **k):
+                dao.get_by_attr.return_value = None      # the row goes meanwhile
+                return True
+            cog._confirm_destructive = AsyncMock(side_effect=confirm)
+            await Puzzles.delete_minis.callback(cog, ctx)
+
+        ctx.send.assert_called_once_with(
+            ":x: This puzzle no longer exists \u2014 nothing was deleted.")
+        cog.service.delete_minis.assert_not_awaited()
+        cog.info.assert_not_awaited()
+        assert not lock.locked()
 
     @pytest.mark.asyncio
     async def test_a_busy_puzzle_is_refused_without_prompting(self):

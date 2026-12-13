@@ -3965,7 +3965,12 @@ class PuzzleService:
         last) moves all the same and the error still propagates; the commits
         inside _enter_solved / _leave_solved need no hook of their own. No-op
         for a puzzle that is not a mini (no reads) and when the count is
-        unchanged (a count of 0, the completion mark, reads as 1)."""
+        unchanged (a count of 0, the completion mark, reads as 1; the group is
+        then not read). Seams must not nest on the same mini: both would read
+        the store and the value would move twice.
+
+        A failure of the read or the shift itself is logged and swallowed, so
+        the write's own result (or its own error) is what the caller sees."""
         group_id = puzzle.mini_group_id
         if not group_id:
             yield
@@ -3974,10 +3979,15 @@ class PuzzleService:
         try:
             yield
         finally:
-            after = PuzzleJsonDb.stored_expected_answers(puzzle.id)
-            if before is not None and after is not None:
-                self._shift_hand_set_expected(
-                    TagGroupJsonDb.get_by_attr(id=group_id), (after or 1) - (before or 1))
+            try:
+                after = PuzzleJsonDb.stored_expected_answers(puzzle.id)
+                if before is not None and after is not None:
+                    delta = (after or 1) - (before or 1)
+                    if delta:
+                        self._shift_hand_set_expected(
+                            TagGroupJsonDb.get_by_attr(id=group_id), delta)
+            except Exception:
+                logger.exception("hand-set Expect not shifted for mini %s", puzzle.id)
 
     def feeding_counts(self, hunt, group) -> "matching.MetaCount":
         """The meta's feeding-answer counts (assigned / pending / expected / need)."""

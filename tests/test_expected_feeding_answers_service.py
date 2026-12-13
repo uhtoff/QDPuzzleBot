@@ -544,3 +544,53 @@ async def test_solving_and_unsolving_a_plain_feeder_never_moves_the_value():
         assert _stored(s["g"]) == 8
     finally:
         _cleanup(ids, groups)
+
+
+async def test_a_failing_read_in_the_seam_never_hides_the_writes_own_error(caplog):
+    """The unsolve commits, then a meta sheet fails; the seam's closing store read
+    raises too. SheetRefreshError is what surfaces, and the miss is logged."""
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        svc = _service()
+        mid = s["minis"][4]
+        await _solve_with_two(svc, mid)
+        real_leave = svc._leave_solved
+
+        async def leave_then_fail(*a, **kw):
+            await real_leave(*a, **kw)
+            return [s["g"]], []
+
+        svc._leave_solved = leave_then_fail
+        real_read = PuzzleJsonDb.stored_expected_answers
+        reads = []
+
+        def read_then_fail(pid):
+            reads.append(pid)
+            if len(reads) > 1:
+                raise RuntimeError("store gone")
+            return real_read(pid)
+
+        with patch("bot.core.puzzle_service.PuzzleJsonDb.stored_expected_answers",
+                   side_effect=read_then_fail):
+            with pytest.raises(SheetRefreshError):
+                await svc.unsolve(None, _hunt(), _p(mid))
+        assert len(reads) == 2
+        assert f"hand-set Expect not shifted for mini {mid}" in caplog.text
+        assert _count(mid) == 1                       # the write itself committed
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_a_write_leaving_the_count_unchanged_never_reads_the_group():
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups, stored=8)
+        mid = s["minis"][0]                           # expects 1
+        with patch("bot.core.puzzle_service.TagGroupJsonDb",
+                   wraps=TagGroupJsonDb) as dao:
+            await _service().set_expected_answers(None, _hunt(), _p(mid), 1, confirmed=True)
+        assert ((), {"id": s["g"]}) not in [tuple(c) for c in dao.get_by_attr.call_args_list]
+        assert _stored(s["g"]) == 8
+    finally:
+        _cleanup(ids, groups)

@@ -2164,15 +2164,12 @@ class Puzzles(commands.Cog):
                     ctx, f"Delete all {count} {_minis(count)} of **{name}** "
                          f"(threads and sheet tabs)? This can't be undone."):
                 return
-            async with puzzle_lock(puzzle_id):
-                # Re-read under the lock, as with_puzzle_mutex does. The service
-                # re-reads the minis itself, so a puzzle deleted (or emptied) while
-                # the prompt was open reports no_minis rather than deleting stale.
-                self._refresh_environment(ctx, puzzle_id)
-                fresh = self.get_puzzle(ctx)
+            # Re-read under the lock. The service re-reads the minis itself, so a
+            # puzzle emptied while the prompt was open reports no_minis.
+            async with self._relock_puzzle(ctx, puzzle_id) as fresh:
                 if fresh is None:
-                    return await ctx.send(
-                        ":x: This puzzle no longer exists \u2014 nothing was deleted.")
+                    await ctx.send(":x: This puzzle no longer exists \u2014 nothing was deleted.")
+                    return
                 await self._delete_minis_now(ctx, fresh)
 
         await after_puzzle_unlock(confirm_then_delete)
