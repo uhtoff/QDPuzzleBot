@@ -37,7 +37,7 @@ import { VoiceBadge } from "./VoiceBadge";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
 import { MetaBadge, getKind, kindAccentVar } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
-import { miniBadges } from "../lib/matching";
+import type { MiniBadges } from "../lib/matching";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { StatusCell } from "./PuzzleEditCells";
 import { PuzzleRowActionButtons, PuzzleRowActions } from "./PuzzleRowActions";
@@ -53,6 +53,8 @@ import { ActivitySparkline } from "./ActivitySparkline";
 interface Props {
   group: BoardGroupType;
   detail: HuntDetail;
+  /** The mini badge numbers, computed once by the board (HuntBoard), not per column. */
+  badges: MiniBadges;
   live: Record<string, LiveActivity>;
   voice: LiveVoice;
   isOpen: boolean;
@@ -280,6 +282,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
 export const BoardGroup = memo(function BoardGroup({
   group,
   detail,
+  badges,
   live,
   voice,
   isOpen,
@@ -295,7 +298,6 @@ export const BoardGroup = memo(function BoardGroup({
   const editable = !detail.hunt.archived;
   const isOrganiser = detail.hunt.can_manage;
   const { expandedMinis, toggleMinis } = useMiniExpansion();
-  const badges = useMemo(() => miniBadges(detail.board), [detail.board]);
   // Aggregated answers reveal
   const [answersOpened, { open: openAnswers, close }] = useDisclosure(false);
   const clipboard = useClipboard();

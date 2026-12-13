@@ -164,12 +164,14 @@ export function memberBadge(
   return { solved: members.filter((m) => m.solved).length, total: members.length, feeders: feeders.length };
 }
 
-/** The badge numbers per puzzle id, only for puzzles that have minis. The board computes this
- *  once, so each row is handed three plain numbers and its props hold still unless its own
+/** The badge numbers per puzzle id, only for puzzles that have minis. HuntBoard computes this
+ *  once for every view that shows a badge (not once per column), so each row is handed three plain numbers and its props hold still unless its own
  *  numbers change. */
-export function miniBadges(board: BoardGroup[]): Map<number, { solved: number; total: number; feeders: number }> {
+export type MiniBadges = Map<number, { solved: number; total: number; feeders: number }>;
+
+export function miniBadges(board: BoardGroup[]): MiniBadges {
   const puzzles = panelPuzzles(board);
-  const out = new Map<number, { solved: number; total: number; feeders: number }>();
+  const out: MiniBadges = new Map();
   for (const p of puzzles) {
     if (p.mini_puzzles.length === 0) continue;
     const group = board.find((g) => g.bucket == null && g.target_puzzle_id === p.id) ?? null;

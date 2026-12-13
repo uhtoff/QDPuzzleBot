@@ -68,10 +68,12 @@ import { ChannelNamesContext } from "../components/DiscordMarkdown";
 import { ExtensionUpdateNotice } from "../components/ExtensionUpdateNotice";
 import { channelNamesFromBoard } from "../lib/discordLinks";
 import { isRealGroup } from "../lib/placements";
+import { miniBadges, type MiniBadges } from "../lib/matching";
 import "./HuntBoard.css";
 
 interface BoardByGroupViewProps {
   data: HuntDetail;
+  badges: MiniBadges;
   allPuzzles: Puzzle[];
   filter: PuzzleFilter;
   onChangeFilter: (next: PuzzleFilter) => void;
@@ -94,6 +96,7 @@ interface BoardByGroupViewProps {
 
 const BoardByGroupView = memo(function BoardByGroupView({
   data,
+  badges,
   allPuzzles,
   filter,
   onChangeFilter,
@@ -198,6 +201,7 @@ const BoardByGroupView = memo(function BoardByGroupView({
               key={g.tag_group_id}
               group={g}
               detail={data}
+              badges={badges}
               live={live}
               voice={voice}
               isOpen={openSet.has(idStr)}
@@ -345,6 +349,9 @@ export default function HuntBoard() {
     () => (rawData ? applyViewAs(rawData, viewAs) : null),
     [rawData, viewAs],
   );
+
+  // The mini badge numbers, once for every view (By group's columns and the All table).
+  const badges = useMemo(() => (data ? miniBadges(data.board) : new Map() as MiniBadges), [data]);
 
   // The chat dialog is mounted only while in use; useLingering keeps its fade.
   const chat = useLingering(
@@ -557,6 +564,7 @@ export default function HuntBoard() {
           <Box style={{ display: shown === "board" ? undefined : "none" }}>
             <BoardByGroupView
               data={data}
+              badges={badges}
               allPuzzles={allPuzzles}
               filter={filter}
               onChangeFilter={changeFilter}
@@ -579,6 +587,7 @@ export default function HuntBoard() {
           <Box style={{ display: shown === "all" ? undefined : "none" }}>
             <PuzzleTable
               detail={data}
+              badges={badges}
               puzzles={allPuzzles}
               live={live}
               voice={voice}

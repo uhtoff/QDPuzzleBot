@@ -18,7 +18,7 @@ import { VoiceBadge } from "./VoiceBadge";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
 import { MetaBadge } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
-import { miniBadges } from "../lib/matching";
+import type { MiniBadges } from "../lib/matching";
 import { PriorityCell, StatusCell, TypeCell } from "./PuzzleEditCells";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { PuzzleRowActions } from "./PuzzleRowActions";
@@ -32,6 +32,8 @@ import "./PuzzleTable.css";
 
 interface Props {
   detail: HuntDetail;
+  /** The mini badge numbers, computed once by the board (HuntBoard). */
+  badges: MiniBadges;
   puzzles: Puzzle[];
   live: Record<string, LiveActivity>;
   voice: LiveVoice;
@@ -373,6 +375,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
 
 export const PuzzleTable = memo(function PuzzleTable({
   detail,
+  badges,
   puzzles,
   live,
   voice,
@@ -386,7 +389,6 @@ export const PuzzleTable = memo(function PuzzleTable({
 }: Props) {
   const [debugEdges, setDebugEdges] = useState(false);
   const { expandedMinis, toggleMinis } = useMiniExpansion();
-  const badges = useMemo(() => miniBadges(detail.board), [detail.board]);
   const updateMut = useUpdatePuzzle(detail.hunt.uid);
   const retag = useRetagPuzzle(detail.hunt.uid);
   const editable = !detail.hunt.archived;
