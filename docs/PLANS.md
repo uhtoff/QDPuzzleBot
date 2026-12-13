@@ -1303,6 +1303,8 @@ Where the build differs from the plan:
 
 Left for later (deferred minors from the review rounds):
 - Ruled (user, 2026-12-13: "Yes it should follow") and built: a hand-set Expect keeps its margin whenever a mini's count changes, by any answer write (one seam in the service: `PuzzleService._mini_count_follows`).
+- `!solve_mini` and `!unsolve_mini` hold the PARENT's lock but write the mini, while every other writer of a mini holds the MINI's lock, so the two can overlap (true before 2b). Since 2b an overlap can also leave a hand-set Expect one out. Fix when wanted: resolve the mini under the parent's lock, release it, then take the mini's lock and re-read, as `_solve_cut_short` does; never hold both.
+- `!delete_mini` holds its lock across its confirmation prompt; `!delete_minis` now releases it for the prompt.
 - `!solve_mini` still differs from `!solve`: no `AnswerTooLong` catch (a traceback on an over-long
   answer), the raw solution is not `_normalize_solution`d, no `count_lowered_note`.
 - Add mini is not toast-tracked; the drawer's modal and toast wiring is untested.
