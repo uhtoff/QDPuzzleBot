@@ -838,3 +838,32 @@ class TestPInAMiniThread:
         assert destination is round_one  # the category's group, or None
         assert destination is None or destination.type != MINIMETA_GROUP_TYPE
         assert "Parent**, or a puzzle in **Parent**" not in ctx.send.call_args_list[0].args[0]
+
+
+class TestDeleteMiniSheetWarning:
+    """!delete_mini: the mini is gone even when the parent's sheet could not be
+    settled; that is a warning, not "deletion failed", and the parent's pin is
+    still refreshed."""
+
+    @pytest.mark.asyncio
+    async def test_a_stale_parent_sheet_is_a_warning_after_the_delete_report(self):
+        from unittest.mock import patch
+        from bot.core.errors import SheetRefreshError
+        parent = make_puzzle(id=1, name="Parent")
+        mini = make_puzzle(id=10, name="Kid", mini_of=1, channel_id=424242)
+        cog = _make_cog_with_info(parent, MagicMock())
+        ctx = make_ctx()
+        cog.get_puzzle = MagicMock(return_value=mini)
+        cog._confirm_destructive = AsyncMock(return_value=True)
+        cog.web_refresh_info = AsyncMock()
+        cog.service.delete_mini = AsyncMock(
+            side_effect=SheetRefreshError(stale_target_tab_ids=[1]))
+
+        with patch("bot.cogs.puzzles.PuzzleJsonDb") as pdb:
+            pdb.get_by_attr.return_value = parent
+            await Puzzles.delete_mini.callback(cog, ctx)
+
+        cog.web_refresh_info.assert_awaited_once_with(ctx.guild, cog.get_hunt(ctx), parent)
+        sent = [c.args[0] for c in ctx.send.call_args_list]
+        assert sent[0] == ":white_check_mark: Deleted mini-puzzle **Kid**."
+        assert sent[1].startswith(":warning:") and "[1]" in sent[1]

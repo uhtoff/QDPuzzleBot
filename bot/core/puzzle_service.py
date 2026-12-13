@@ -3508,30 +3508,46 @@ class PuzzleService:
         # gateway event), in which case the next drop catches it instead.
         if category is not None:
             category_layout.maybe_consolidate_category(guild, category)
-        if parent is not None:
-            await self._after_minis_removed(hunt, parent)
-        if failed:
-            error = SheetRefreshError(failed_group_ids=failed)
+        settle_error = (await self._after_minis_removed(hunt, parent)
+                        if parent is not None else None)
+        error = self._merge_sheet_errors(
+            SheetRefreshError(failed_group_ids=failed) if failed else None, settle_error)
+        if error is not None:
             error.channel_deleted = channel_deleted
             raise error
         return channel_deleted
 
-    async def _after_minis_removed(self, hunt, parent) -> None:
+    async def _after_minis_removed(self, hunt, parent) -> "SheetRefreshError | None":
         """Settle *parent*'s sheet once minis of it are deleted. The last mini of a
         parent that is no visible group's target: its hidden group (and that group's
         rollups row) went with it, so there is no table left to render and the tab
         goes back to the ordinary layout. Otherwise the table (on the visible
         group, or the hidden group of the minis still there) is re-rendered once.
-        Best-effort: the deletion is committed by now and the roll-up badge records
-        a failed render, so a failure is logged and never fails the delete."""
+        The deletion is committed by now, so a Sheets failure is RETURNED, not
+        raised, for the caller to raise last (after the rest of its work): a
+        SheetRefreshError carrying the group's id (a failed render) or the parent's
+        id as a stale target tab (a failed demote -- the group and its roll-up row
+        are gone, so only this error records it). Any other exception (the DB
+        reads) is logged and swallowed."""
         try:
-            if (not PuzzleJsonDb.get_minis(parent.id)
-                    and TagGroupJsonDb.get_by_attr(target_puzzle_id=parent.id) is None):
+            no_minis_left = (not PuzzleJsonDb.get_minis(parent.id)
+                             and TagGroupJsonDb.get_by_attr(target_puzzle_id=parent.id) is None)
+            group = (TagGroupJsonDb.get_by_attr(target_puzzle_id=parent.id)
+                     or TagGroupJsonDb.get_minimeta_group(parent.id))
+        except Exception:
+            logger.exception("minis removed: could not settle parent %s", parent.id)
+            return None
+        try:
+            if no_minis_left:
                 await self._demote_tab_if_promoted(hunt, parent)
             else:
                 await self.refresh_parent_rollup(hunt, parent)
         except Exception:
             logger.exception("minis removed: sheet refresh failed for parent %s", parent.id)
+            if no_minis_left:
+                return SheetRefreshError(stale_target_tab_ids=[parent.id])
+            return SheetRefreshError(failed_group_ids=[group.id] if group is not None else [])
+        return None
 
     @pushes_board(matching=True)
     async def delete_round(self, guild, hunt, tag_group, keep_puzzles=True):
@@ -4318,7 +4334,8 @@ class PuzzleService:
             except Exception:
                 logger.exception("delete_minis: failed to delete mini %s", mini.id)
 
-        await self._after_minis_removed(hunt, puzzle)
+        sheet_error = self._merge_sheet_errors(
+            sheet_error, await self._after_minis_removed(hunt, puzzle))
         if sheet_error is not None:
             # One error, after the parent is settled; ``deleted`` is the true count.
             sheet_error.deleted = deleted

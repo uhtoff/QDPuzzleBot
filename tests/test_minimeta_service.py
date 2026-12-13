@@ -2,6 +2,7 @@
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 import pytest
 
+from bot.core.errors import SheetRefreshError
 from bot.store.puzzle_data import PuzzleData
 from tests.conftest import make_hunt, make_puzzle, make_round
 
@@ -850,14 +851,15 @@ class TestMiniParentRefresh:
 
     @patch("bot.core.puzzle_service.TagGroupJsonDb")
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_a_refresh_failure_never_fails_the_delete(self, PuzzleDb, TagDb):
+    async def test_a_refresh_failure_still_deletes_and_is_raised_last(self, PuzzleDb, TagDb):
         parent = make_puzzle(id=1)
         PuzzleDb.get_by_attr.return_value = parent
         PuzzleDb.get_minis.side_effect = _survivor_unless_a_mini
         svc = self._service()
         svc.refresh_parent_rollup = AsyncMock(side_effect=RuntimeError("sheets down"))
 
-        await svc.delete_puzzle(None, make_hunt(), make_puzzle(id=2, mini_of=1, channel_id=0))
+        with pytest.raises(SheetRefreshError):
+            await svc.delete_puzzle(None, make_hunt(), make_puzzle(id=2, mini_of=1, channel_id=0))
 
         PuzzleDb.delete.assert_called_once_with(2)
 

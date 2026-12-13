@@ -2382,14 +2382,22 @@ class Puzzles(commands.Cog):
             report = ctx.send
 
         hunt = self.get_hunt(ctx)
+        parent_id = mini.mini_of
+        sheet_warning = None
         try:
             minimeta = await self.service.delete_mini(ctx.guild, hunt, mini)
+        except SheetRefreshError as exc:
+            # The mini is gone; the parent's sheet is stale (the error says which).
+            sheet_warning = exc
+            minimeta = PuzzleJsonDb.get_by_attr(id=parent_id)
         except Exception:
             logger.exception("Mini-puzzle deletion failed")
             return await ctx.send(":x: Mini-puzzle deletion failed")
         # ctx-free pin refresh: !info would resolve the deleted mini in thread context.
         await self.web_refresh_info(ctx.guild, hunt, minimeta)
         await report(f":white_check_mark: Deleted mini-puzzle **{mini.name}**.")
+        if sheet_warning:
+            await report(f":warning: {sheet_warning}")
 
     async def _store_clue_attachment(self, ctx, hunt):
         """Store the first image attached to ctx.message, if any.

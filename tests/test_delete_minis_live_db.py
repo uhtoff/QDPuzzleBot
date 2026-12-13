@@ -150,3 +150,82 @@ def test_an_unpromoted_parents_hidden_group_goes_with_its_minis():
         svc.refresh_target.assert_not_awaited()
     finally:
         _cleanup([state])
+
+
+# --- F1: a Sheets failure settling the parent surfaces, last, after the DB work ---
+
+def _hidden_parent(hunt_id, label, count):
+    parent = _exec("INSERT INTO puzzles (hunt_id, name, channel_id) VALUES (%s, %s, %s)",
+                   (hunt_id, f"{label}Parent", next(_channels)))
+    minis = [_exec("INSERT INTO puzzles (hunt_id, name, channel_id) VALUES (%s, %s, %s)",
+                   (hunt_id, f"{label}M{i}", next(_channels))) for i in range(count)]
+    h = _exec("INSERT INTO tag_group (name, hunt_id, target_puzzle_id, type, status)"
+              " VALUES (%s, %s, %s, 'Minimeta', 'active')", (f"{label}Parent", hunt_id, parent))
+    for mini in minis:
+        _exec("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s, %s, %s)",
+              (h, mini, SUBPUZZLE_EDGE))
+    return {"parent": parent, "minis": minis, "y": parent, "group": h}
+
+
+def test_delete_mini_with_a_failing_parent_rollup_refresh_still_deletes_and_surfaces():
+    import pytest
+    from bot.core.errors import SheetRefreshError
+    hunt_id = live_hunt_id()
+    hunt = make_hunt(id=hunt_id)
+    state = _build(hunt_id, "DmF1a")
+    try:
+        svc = _service()
+        svc.refresh_target = AsyncMock(side_effect=RuntimeError("sheets down"))
+        mini = PuzzleJsonDb.get_by_attr(id=state["minis"][0])
+
+        with pytest.raises(SheetRefreshError) as caught:
+            asyncio.run(svc.delete_mini(None, hunt, mini))
+
+        assert caught.value.failed_group_ids == [state["group"]]
+        assert _rows("SELECT id FROM puzzles WHERE id = %s", (state["minis"][0],)) == []
+        assert len(_rows("SELECT id FROM puzzles WHERE id = %s", (state["minis"][1],))) == 1
+    finally:
+        _cleanup([state])
+
+
+def test_last_mini_of_an_unpromoted_parent_with_a_failing_demote_surfaces():
+    import pytest
+    from bot.core.errors import SheetRefreshError
+    hunt_id = live_hunt_id()
+    hunt = make_hunt(id=hunt_id)
+    state = _hidden_parent(hunt_id, "DmF1b", 1)
+    try:
+        svc = _service()
+        svc._demote_tab_if_promoted = AsyncMock(side_effect=RuntimeError("sheets down"))
+        mini = PuzzleJsonDb.get_by_attr(id=state["minis"][0])
+
+        with pytest.raises(SheetRefreshError) as caught:
+            asyncio.run(svc.delete_mini(None, hunt, mini))
+
+        # The group and its roll-up row went with the mini: only this error records it.
+        assert caught.value.stale_target_tab_ids == [state["parent"]]
+        assert _rows("SELECT id FROM tag_group WHERE id = %s", (state["group"],)) == []
+        assert _rows("SELECT id FROM puzzles WHERE id = %s", (state["minis"][0],)) == []
+    finally:
+        _cleanup([state])
+
+
+def test_delete_minis_with_a_failing_final_settle_deletes_all_and_surfaces():
+    import pytest
+    from bot.core.errors import SheetRefreshError
+    hunt_id = live_hunt_id()
+    hunt = make_hunt(id=hunt_id)
+    state = _build(hunt_id, "DmF1c")
+    try:
+        svc = _service()
+        svc.refresh_target = AsyncMock(side_effect=RuntimeError("sheets down"))
+        parent = PuzzleJsonDb.get_by_attr(id=state["parent"])
+
+        with pytest.raises(SheetRefreshError) as caught:
+            asyncio.run(svc.delete_minis(None, hunt, parent))
+
+        assert caught.value.deleted == 2
+        assert caught.value.failed_group_ids == [state["group"]]
+        assert _rows("SELECT id FROM puzzles WHERE id IN (%s, %s)", tuple(state["minis"])) == []
+    finally:
+        _cleanup([state])
