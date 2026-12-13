@@ -286,15 +286,39 @@ async def test_tab_hunt_restore_failure_still_commits_and_reports():
 
 
 @pytest.mark.asyncio
-async def test_set_expected_answers_refuses_a_mini():
+async def test_a_mini_takes_an_expected_answer_count():
     gsheet = _gsheet()
     svc = _service(gsheet)
     p = make_puzzle(solved=False, solution=None, mini_of=5)
     with _db() as pdb:
-        with pytest.raises(ValueError, match="Mini puzzles have one answer"):
-            await svc.set_expected_answers(None, make_hunt(), p, 3, confirmed=True)
+        await svc.set_expected_answers(None, make_hunt(), p, 3, confirmed=True)
+        pdb.commit.assert_called()
+    assert p.expected_answers == 3
+
+
+@pytest.mark.asyncio
+async def test_solve_mini_by_number_adds_the_second_answer_and_solves():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    mini = _with_answers(["ALPHA"], solved=False, expected=2, id=11, mini_of=3)
+    with _db() as pdb:
+        pdb.get_minis.return_value = [mini]
+        await svc.solve_mini_by_number(None, make_hunt(), 3, 1, "beta", solved_by="Ann")
+    assert [a.answer for a in mini.answers] == ["ALPHA", "BETA"]
+    assert mini.solved is True
+
+
+@pytest.mark.asyncio
+async def test_solve_mini_by_number_refuses_a_complete_mini_as_solve_does():
+    gsheet = _gsheet()
+    svc = _service(gsheet)
+    mini = _with_answers(["ALPHA"], solved=True, expected=1, id=11, mini_of=3)
+    with _db() as pdb:
+        pdb.get_minis.return_value = [mini]
+        with pytest.raises(ValueError, match="^This puzzle appears to already be solved$"):
+            await svc.solve_mini_by_number(None, make_hunt(), 3, 1, "BETA")
         pdb.commit.assert_not_called()
-    assert p.expected_answers == 1
+    assert [a.answer for a in mini.answers] == ["ALPHA"]
 
 
 @pytest.mark.asyncio

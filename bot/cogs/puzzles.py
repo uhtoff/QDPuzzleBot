@@ -1169,21 +1169,67 @@ class Puzzles(commands.Cog):
         Usage: `!puzzle puzzle-name`
         Example: `!puzzle clueless-crossword`
         Run in the hunt or group you want the puzzle to belong to. Alias: `!p`
+        In a mini's thread it asks whether you meant a new mini of that puzzle
+        or a puzzle in the group.
 
         Delegates to PuzzleService.create_puzzle (Phase 5 strangle).
         Bang-edge duplicate check + ctx.send ack stay at this level.
         """
-        from bot.core.notifier import DiscordNotifier
-
         puzzle_name = arg
         hunt = self.get_hunt(ctx)
-        guild = ctx.guild
 
         if hunt is None:
             return await ctx.send(":x: I can't tell which hunt this is — run this in a hunt channel.")
 
         env = self.environment.get(ctx.message.id)
         round_data = env.get("tag_group") if env else None
+
+        # In a mini's thread the new puzzle could be a mini of the same parent or
+        # an ordinary puzzle in the group: ask before anything is created.
+        here = self.get_puzzle(ctx)
+        parent = (PuzzleJsonDb.get_by_attr(id=here.mini_of)
+                  if here is not None and here.mini_of is not None else None)
+        if parent is not None:
+            return await self._ask_mini_or_puzzle(ctx, hunt, parent, round_data, puzzle_name)
+        await self._create_puzzle_in_group(ctx, hunt, round_data, puzzle_name)
+
+    async def _ask_mini_or_puzzle(self, ctx, hunt, parent, round_data, puzzle_name):
+        """`!p name` in a mini's thread: a new mini of *parent*, or a puzzle in the
+        group `!p` would create it in from here. The prompt runs after the command's
+        lock on this thread is released; "New mini" takes *parent*'s lock."""
+        group = f"a puzzle in **{round_data.name}**" if round_data is not None else "an ordinary puzzle"
+        group_label = "Puzzle in the group" if round_data is not None else "Ordinary puzzle"
+
+        async def prompt_then_create():
+            view = ChoiceView(ctx.author.id, [
+                ("mini", "New mini", discord.ButtonStyle.success),
+                ("group", group_label, discord.ButtonStyle.primary),
+                ("cancel", "Cancel", discord.ButtonStyle.secondary),
+            ])
+            view.message = await ctx.send(
+                f"Did you mean a new mini of **{parent.name}**, or {group}?", view=view)
+            await view.wait()
+            if view.value == "mini":
+                async with puzzle_lock(parent.id):
+                    fresh = PuzzleJsonDb.get_by_attr(id=parent.id)
+                    if fresh is None:
+                        await ctx.send(":x: This puzzle no longer exists \u2014 nothing created.")
+                        return
+                    await self._add_mini_to(
+                        ctx, fresh, puzzle_name,
+                        refresh_pin=lambda: self.web_refresh_info(ctx.guild, hunt, fresh))
+            elif view.value == "group":
+                await self._create_puzzle_in_group(ctx, hunt, round_data, puzzle_name)
+            else:
+                await ctx.send(":x: Cancelled.")
+
+        await after_puzzle_unlock(prompt_then_create)
+
+    async def _create_puzzle_in_group(self, ctx, hunt, round_data, puzzle_name):
+        """Create an ordinary puzzle in *round_data* (None: the hunt). The body of `!p`."""
+        from bot.core.notifier import DiscordNotifier
+
+        guild = ctx.guild
 
         # Serialize check+create per hunt, exactly as POST /hunts/<uid>/puzzles
         # does: create_puzzle takes no lock of its own (bot/core is lock-free by
@@ -2128,9 +2174,18 @@ class Puzzles(commands.Cog):
         name = " ".join(args).strip()
         if not name:
             return await ctx.send(":x: Provide a name: `!add_mini Puzzle Name`")
+        # The mini list lives on this puzzle's pin: refresh the channel it was typed in.
+        await self._add_mini_to(ctx, puzzle, name,
+                                refresh_pin=lambda: self.info(ctx, update=True))
+
+    async def _add_mini_to(self, ctx, parent, name, *, refresh_pin):
+        """Create a mini of *parent*, refresh its pinned mini list through
+        *refresh_pin* (an awaitable factory) and reply. Shared by `!add_mini` and
+        the "New mini" choice of `!p` in a mini's thread, so both give the same
+        refusals and the same reply."""
         try:
             mini = await self.service.create_mini(
-                ctx.guild, self.get_hunt(ctx), puzzle, name
+                ctx.guild, self.get_hunt(ctx), parent, name
             )
         except RuntimeError as exc:
             if str(exc) == "parent_sheet_missing":
@@ -2145,7 +2200,7 @@ class Puzzles(commands.Cog):
             return await ctx.send(
                 ":x: Couldn't create the mini-puzzle's Google sheet tab, so the mini was "
                 "not created. Please try again shortly.")
-        await self.info(ctx, update=True)  # refresh the minimeta's pinned mini list
+        await refresh_pin()  # refresh the minimeta's pinned mini list
         await ctx.send(f":white_check_mark: Created mini-puzzle **{mini.name}**. Thread: <#{mini.channel_id}>")
 
     @commands.command()
@@ -2219,6 +2274,13 @@ class Puzzles(commands.Cog):
             )
         except ValueError as exc:
             return await ctx.send(f":x: {exc}")
+        except AnswerCountShort as short:
+            # The mini expects more answers than this would leave: the same
+            # Solve / Just add / Cancel prompt `!solve` gives, for that mini.
+            mini = self.service.get_minis(puzzle.id)[number - 1]
+            await self._solve_cut_short(ctx, mini, self.get_hunt(ctx), self._normalize_solution(
+                solution.split()), short, parent=puzzle)
+            return
         except SheetRefreshError as exc:
             sheet_warning = exc
         await self.info(ctx, update=True)  # refresh the minimeta's pinned mini list
@@ -4788,12 +4850,11 @@ class Puzzles(commands.Cog):
         embed.add_field(name="Solving", inline=False, value=self._solve_commands_field_value(
             mini=puzzle.mini_of is not None))
         # !p here creates the new puzzle in the group whose category this channel
-        # sits in (cog_before_invoke's tag_group), i.e. alongside this one.
-        embed.add_field(
-            name="Commands",
-            value="`!info` re-post this · `!p name` add another puzzle alongside this one",
-            inline=False,
-        )
+        # sits in (cog_before_invoke's tag_group), i.e. alongside this one. In a
+        # mini's thread it asks whether a new mini or a puzzle was meant.
+        p_line = ("`!p name` add a mini or a puzzle (it asks which)" if puzzle.mini_of is not None
+                  else "`!p name` add another puzzle alongside this one")
+        embed.add_field(name="Commands", value=f"`!info` re-post this · {p_line}", inline=False)
         # A mini cannot be tagged or made a target (both are refused), so its
         # info leaves the Tagging line and !make_target out.
         is_mini = puzzle.mini_of is not None
@@ -5228,7 +5289,7 @@ class Puzzles(commands.Cog):
             ctx, puzzle, was_solved=False, mode="full", sheet_warning=sheet_warning,
             note=count_lowered_note(puzzle, expected_before, declared_before))
 
-    async def _solve_cut_short(self, ctx, puzzle, hunt, solution, short):
+    async def _solve_cut_short(self, ctx, puzzle, hunt, solution, short, *, parent=None):
         """!solve would leave fewer answers than the declared count: ask whether
         to solve anyway (the count drops to the answers in), just add the
         answer, or cancel. Nothing is written until a choice is made.
@@ -5264,6 +5325,11 @@ class Puzzles(commands.Cog):
                                    "— nothing recorded. Run `!solve` again.")
                     return
                 await self._write_cut_short(ctx, hunt, fresh, solution, view.value)
+                if parent is not None:
+                    # A mini's solve: the mini list is on the PARENT's pin, and
+                    # the relock pointed the command's environment at the mini.
+                    self._refresh_environment(ctx, parent.id)
+                    await self.info(ctx, update=True)
 
         await after_puzzle_unlock(prompt_then_write)
 

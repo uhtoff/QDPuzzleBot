@@ -550,7 +550,6 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
               setSolveOpen(true);
               return true;
             }}
-            mini={parent !== null}
           />
 
           <TypedConfirmModal

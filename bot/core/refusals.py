@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from bot.store.puzzle_data import PuzzleData
 
+# `!solve` / `!solve_mini` on a puzzle whose answers are all in.
+ALREADY_SOLVED = "This puzzle appears to already be solved"
+
 MINI_REFUSALS = {
     "no_minis": "This puzzle has no minis.",
     "mini_no_tags": "A mini can't be tagged into a group.",

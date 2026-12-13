@@ -675,15 +675,14 @@ class TestFinalReviewMinors:
         assert desc == ":x: This puzzle now expects 4 answers? (2 in)."
 
     @pytest.mark.asyncio
-    async def test_answers_on_mini_replies_with_the_refusal(self):
+    async def test_answers_on_a_mini_sets_the_count_like_any_puzzle(self):
         puzzle = make_puzzle(id=1, solved=False, mini_of=5)
         cog = _wire(make_cog(puzzle=puzzle))
-        cog.service.set_expected_answers = AsyncMock(
-            side_effect=ValueError("Mini puzzles have one answer"))
+        cog.service.set_expected_answers = TestAnswersCommand._setter()
         ctx = make_ctx()
         await cog.answers.callback(cog, ctx, count="3")
-        assert _sent_texts(ctx) == [":x: Mini puzzles have one answer."]
-        assert not [c for c in ctx.send.call_args_list if "embed" in c.kwargs]
+        assert cog.service.set_expected_answers.await_args.args[3] == 3
+        assert ":x:" not in "".join(_sent_texts(ctx))
 
     @pytest.mark.asyncio
     async def test_remove_answer_empty_sends_usage(self):

@@ -53,7 +53,7 @@ from bot.core.sheet_location import Link, additional_sheet_location, hunt_sheet_
 from bot.core.target_glyph import GLYPHS, PRIMARY_MARKER, marked_name
 from bot.core.target_extract import select_extract_puzzles
 from bot.core import matching
-from bot.core.refusals import evidence_target_refusal
+from bot.core.refusals import ALREADY_SOLVED, evidence_target_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -3914,11 +3914,7 @@ class PuzzleService:
     @pushes_board(matching=True)
     async def set_expected_answers(self, guild, hunt, puzzle, count: int, *, confirmed: bool, by=None):
         """Set the expected answer count. Meeting it solves the puzzle; raising
-        it above the answers on a solved puzzle reopens it, answers kept.
-        ValueError before any write for a mini puzzle, which has one answer
-        (`!solve_mini` cannot meet a larger count)."""
-        if puzzle.mini_of is not None:
-            raise ValueError("Mini puzzles have one answer")
+        it above the answers on a solved puzzle reopens it, answers kept."""
         was_solved, old_solution = puzzle.solved, puzzle.solution or ""
         record_set_expected(puzzle, count, confirmed=confirmed)
         # "count": no text changed, so staying solved neither announces nor
@@ -4748,11 +4744,17 @@ class PuzzleService:
         return PuzzleJsonDb.get_minis(minimeta_id)
 
     async def solve_mini_by_number(self, guild, hunt, minimeta_id, number, solution, *, solved_by=None):
-        """Solve the Nth mini-puzzle (1-indexed) under the given minimeta puzzle id."""
+        """Solve the Nth mini-puzzle (1-indexed) under the given minimeta puzzle id.
+        A mini takes several answers like any puzzle: a complete one is refused
+        with `!solve`'s own sentence (ValueError) and a solve that falls short of
+        its count raises AnswerCountShort, exactly as `!solve` does."""
         minis = self.get_minis(minimeta_id)
         if number < 1 or number > len(minis):
             raise ValueError(f"No mini #{number} — {len(minis)} mini(s) exist")
-        return await self.solve(guild, hunt, minis[number - 1], solution, solved_by=solved_by)
+        mini = minis[number - 1]
+        if mini.solved:
+            raise ValueError(ALREADY_SOLVED)
+        return await self.solve(guild, hunt, mini, solution, solved_by=solved_by)
 
     async def unsolve_mini_by_number(self, guild, hunt, minimeta_id, number):
         """Unsolve the Nth mini-puzzle (1-indexed) under the given minimeta puzzle id."""

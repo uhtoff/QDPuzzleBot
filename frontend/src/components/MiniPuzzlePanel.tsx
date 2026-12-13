@@ -106,7 +106,6 @@ export function MiniPuzzlePanel({ parentId, minis, uid, onOpen }: Props) {
           setSolveMini(id);
           return true;
         }}
-        mini
       />
     </Box>
   );
