@@ -399,9 +399,11 @@ export const PuzzleTable = memo(function PuzzleTable({
     [retagMutate],
   );
 
+  // The live feed only matters to the Activity sort; other sorts don't re-run on each message.
+  const sortLive = sort?.column === "activity" ? live : undefined;
   const filtered = useMemo(
-    () => sortPuzzles(puzzles.filter((p) => puzzleMatches(p, filter)), null, sort),
-    [puzzles, filter, sort],
+    () => sortPuzzles(puzzles.filter((p) => puzzleMatches(p, filter)), null, sort, sortLive),
+    [puzzles, filter, sort, sortLive],
   );
 
   return (
@@ -436,7 +438,7 @@ export const PuzzleTable = memo(function PuzzleTable({
               <SortableTh column="status" label="Status" sort={sort} onSort={onSortChange} />
               <SortableTh column="priority" label="Priority" sort={sort} onSort={onSortChange} />
               <SortableTh column="type" label="Type" sort={sort} onSort={onSortChange} />
-              <Table.Th>Activity</Table.Th>
+              <SortableTh column="activity" label="Activity" sort={sort} onSort={onSortChange} />
               <Table.Th w={90}>Actions</Table.Th>
             </Table.Tr>
           </Table.Thead>
