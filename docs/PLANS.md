@@ -1472,14 +1472,19 @@ Built on branch `subpuzzle-stage-3`, not pushed:
   rate limit by itself): when its channel fails it takes the tab and the row back
   (`_cleanup_orphan_puzzle`) and reports the failure. `create_mini` now does the same, and
   puts back a hand-set Expect and the first mini's hidden group.
-- **3, a hand-set Expect one out after a dashboard delete: NOT fixed; a rule is missing**
-  (user: "Agreed we have a missing rule somewhere here"). Which lock a delete of a mini
-  holds differs by path today: `!delete_mini` the mini's (changed 2026-12-13, `278f83aa`,
-  on a wrong belief that the dashboard did the same); the dashboard's delete of a mini
-  (`DELETE /puzzles/<parent>/minis/<mini>`), `!delete_minis` and the dashboard's "Delete
-  all minis" the parent's; the generic puzzle delete, the mini's. Answer writes hold the
-  mini's. This is the fourth lock change on minis in two days: settle the rule first, then
-  rebuild the delete paths to it once.
+- **3, a hand-set Expect one out after a dashboard delete: fixed, by a rule** (user,
+  2026-12-13: "Good rule"): **whatever changes or deletes a mini holds that mini's lock; the
+  parent's lock is only for adding a mini.** Deleting one mini holds that mini's lock
+  (`!delete_mini`, and now the dashboard's delete of a mini, which held the parent's).
+  Deleting them all (`!delete_minis`, "Delete all minis"), or a puzzle together with its
+  minis (`!delete_puzzle`, the dashboard's delete), holds the puzzle's lock and every
+  mini's, in ONE acquisition (`locks.with_minis_lock_ids`), as the module's one-acquisition
+  rule (H5) needs; not "each mini's in turn", which would nest locks. Example: Ann deletes
+  mini 2 from the dashboard while Bob runs `!answers 2` in its thread: Bob's command waits,
+  then is told the mini is gone, and the parent's Expect is right.
+  Not covered: a group delete or a convert that deletes or re-homes minis still holds the
+  group's members' locks only (`convert_lock_ids` does not list minis). A mini made between
+  the read of the list and the lock is deleted without its own lock.
 Not hand-tested: each fix is a failure path (a failed database write, Sheets call or thread
 create) that cannot be produced on the test site by hand. Covered by tests that fail with
 the fix removed; the tag move is tested against the real database.

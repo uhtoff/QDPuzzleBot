@@ -56,6 +56,7 @@ _GROUP_TARGET_KIND = {"Metapuzzle": "meta", "Capstone": "capstone", "Runaround":
 # Per-puzzle async mutex — shared with the web edge via bot/core/locks so a
 # dashboard write serializes against the matching bang-command (see M4).
 from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lock_ids,
+                            with_minis_lock_ids,
                             group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
@@ -404,12 +405,17 @@ class Puzzles(commands.Cog):
                 env["hunt"] = refreshed_hunt
 
     @asynccontextmanager
-    async def _relock_puzzle(self, ctx, puzzle_id):
+    async def _relock_puzzle(self, ctx, puzzle_id, *, with_minis=False):
         """Take a puzzle's lock again after a prompt run outside it
         (after_puzzle_unlock, L1), re-read the command's environment, and yield
         the puzzle as it is now: None if it was deleted while the user chose.
-        The caller re-checks that what the user confirmed still holds."""
-        async with puzzle_lock(puzzle_id):
+        The caller re-checks that what the user confirmed still holds.
+
+        ``with_minis``: also every mini's lock, in the one acquisition, for a
+        command about to delete them (locks.with_minis_lock_ids)."""
+        lock = (puzzles_lock(with_minis_lock_ids(puzzle_id)) if with_minis
+                else puzzle_lock(puzzle_id))
+        async with lock:
             self._refresh_environment(ctx, puzzle_id)
             yield PuzzleJsonDb.get_by_attr(id=puzzle_id)
 
@@ -2151,15 +2157,16 @@ class Puzzles(commands.Cog):
         name = puzzle.name
 
         async def confirm_then_delete():
-            # Confirm outside the lock (L1), then take it again for the delete: the
-            # same span the dashboard's DELETE /puzzles/<id>/minis holds.
+            # Confirm outside the lock (L1), then take it again for the delete,
+            # with every mini's lock (whatever deletes a mini holds its lock): the
+            # same set the dashboard's DELETE /puzzles/<id>/minis holds.
             if not await self._confirm_destructive(
                     ctx, f"Delete all {count} {_minis(count)} of **{name}** "
                          f"(threads and sheet tabs)? This can't be undone."):
                 return
             # Re-read under the lock. The service re-reads the minis itself, so a
             # puzzle emptied while the prompt was open reports no_minis.
-            async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+            async with self._relock_puzzle(ctx, puzzle_id, with_minis=True) as fresh:
                 if fresh is None:
                     await ctx.send(":x: This puzzle no longer exists \u2014 nothing was deleted.")
                     return
@@ -2448,10 +2455,9 @@ class Puzzles(commands.Cog):
 
         async def confirm_then_delete():
             # Confirm outside the lock (L1), as !delete_minis does, then take the
-            # MINI's lock for the delete. NOT what the dashboard does: its delete
-            # of a mini, and both "delete all minis", hold the PARENT's lock
-            # (review 2026-12-13, finding 3). Which lock a delete of a mini holds
-            # is an open rule: see docs/PLANS.md, "Review of the mini changes".
+            # MINI's lock for the delete, as the dashboard's delete of a mini
+            # does: whatever changes or deletes a mini holds that mini's lock
+            # (user, 2026-12-13; locks.with_minis_lock_ids).
             if not await self._confirm_destructive(
                     ctx, f"Delete mini-puzzle **{name}**, its thread and its sheet tab?"):
                 return
@@ -6301,7 +6307,7 @@ class Puzzles(commands.Cog):
             if not await self._confirm_destructive(
                     ctx, f"Delete puzzle **{puzzle.name}**, its channel and its sheet?"):
                 return
-            async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+            async with self._relock_puzzle(ctx, puzzle_id, with_minis=True) as fresh:
                 if fresh is None:
                     await ctx.send(":x: This puzzle no longer exists — nothing was deleted.")
                     return

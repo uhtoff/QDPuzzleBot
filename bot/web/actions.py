@@ -42,7 +42,7 @@ from bot.core.sheet_location import (additional_sheet_location, hunt_sheet_locat
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
 from bot.web import team_access
 from bot.utils.urls import page_url_key
-from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids,
+from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids, with_minis_lock_ids,
                             group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
@@ -1160,7 +1160,9 @@ async def delete_minis_of_puzzle(puzzle_id):
 
     from bot.store import PuzzleJsonDb
 
-    async with puzzle_lock(puzzle_id):
+    # The puzzle's lock and every mini's, in one acquisition: whatever deletes a
+    # mini holds its lock (locks.with_minis_lock_ids).
+    async with puzzles_lock(with_minis_lock_ids(puzzle_id)):
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
         if puzzle is None:
             return jsonify({"error": "puzzle_not_found"}), 404
@@ -2221,7 +2223,9 @@ async def delete_puzzle(puzzle_id):
 
     from bot.store import PuzzleJsonDb
 
-    async with puzzle_lock(puzzle_id):
+    # Its minis are deleted with it, so their locks are held too, in the one
+    # acquisition (locks.with_minis_lock_ids); a puzzle with none: just its own.
+    async with puzzles_lock(with_minis_lock_ids(puzzle_id)):
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
         if puzzle is None:
             return jsonify({"error": "puzzle_not_found"}), 404
@@ -3645,7 +3649,8 @@ async def create_mini(puzzle_id):
 async def delete_mini(puzzle_id, mini_id):
     """Delete a single mini-puzzle under a minimeta: thread, sheet tab, DB row, and
     a re-render of the parent's rollup Table (mirrors !delete_mini). Organiser-gated,
-    locked on the MINIMETA (as create_mini is), audited, board pushed.
+    locked on the MINI (the parent's lock is only for adding one), audited,
+    board pushed.
 
     Nested under the parent so the pairing is checked, not assumed: a mini_id that
     is not this minimeta's child is a 404 rather than a back door onto the generic
@@ -3659,7 +3664,9 @@ async def delete_mini(puzzle_id, mini_id):
 
     from bot.store import PuzzleJsonDb
 
-    async with puzzle_lock(puzzle_id):
+    # The MINI's lock, as `!delete_mini` and every answer write to it hold:
+    # whatever changes or deletes a mini holds that mini's lock (user, 2026-12-13).
+    async with puzzle_lock(mini_id):
         mini = PuzzleJsonDb.get_by_attr(id=mini_id)
         if mini is None or mini.mini_of != puzzle_id:
             return jsonify({"error": "mini_not_found"}), 404

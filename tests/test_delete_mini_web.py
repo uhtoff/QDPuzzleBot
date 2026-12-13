@@ -149,3 +149,23 @@ async def test_a_failed_demote_of_the_last_minis_parent_is_a_warning_too():
         assert body["ok"] is True
         assert "could not be turned back" in body["sheet_warning"]
         web.cog.web_refresh_info.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_the_delete_holds_the_minis_lock_and_not_the_parents():
+    """Whatever changes or deletes a mini holds that mini's lock; the parent's is
+    only for adding one (user, 2026-12-13). The route used to hold the parent's,
+    so an answer-count change to the mini (its own lock) could run inside the
+    delete and leave a hand-set Expect one out (review 2026-12-13, finding 3)."""
+    from bot.core.locks import _PUZZLE_LOCKS, puzzle_lock
+    held = []
+    async with _client(mini=make_puzzle(id=9, name="Word Search", mini_of=3)) as web:
+        async def delete(*a):
+            held.append((_PUZZLE_LOCKS[3].locked(), _PUZZLE_LOCKS[9].locked()))
+            return web.minimeta
+        web.cog.service.delete_mini = AsyncMock(side_effect=delete)
+        with patch("bot.web.actions.puzzle_lock", puzzle_lock):       # the real one
+            resp = await web.client.delete("/api/puzzles/3/minis/9")
+        assert resp.status_code == 200
+    assert held == [(False, True)]
+    assert not _PUZZLE_LOCKS[9].locked()
