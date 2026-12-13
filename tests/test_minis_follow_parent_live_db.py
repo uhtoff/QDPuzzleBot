@@ -317,3 +317,62 @@ async def test_making_a_mini_a_group_target_is_still_refused():
         assert TagGroupJsonDb.get_by_attr(id=s["r"]).target_puzzle_id in (0, None)
     finally:
         _cleanup(ids, groups)
+
+
+async def test_convert_to_type_promotes_a_puzzle_with_minis_in_place():
+    ids, groups = [], []
+    try:
+        s = _build_unpromoted(ids, groups)
+        svc = _service()
+        svc.refresh_target = AsyncMock()
+        parent = PuzzleJsonDb.get_by_attr(id=s["p"])
+        await svc.convert_to_type(None, make_hunt(id=live_hunt_id()), parent, "Metapuzzle")
+
+        targeting = _rows("SELECT id, type FROM tag_group WHERE target_puzzle_id = %s", (s["p"],))
+        assert len(targeting) == 1, targeting
+        group_id, group_type = targeting[0]
+        assert group_type == "Metapuzzle"               # visible, not Minimeta
+        assert _hidden_groups_of(s["p"]) == []
+        for m in s["minis"]:
+            assert _tag_rows(m) == [(group_id, SUBPUZZLE_EDGE)]
+            assert PuzzleJsonDb.get_by_attr(id=m).mini_of == s["p"]
+        assert sorted(_subpuzzles_into(group_id)) == sorted(s["minis"])
+        assert PuzzleJsonDb.get_by_attr(id=s["p"]).is_target
+        svc.refresh_target.assert_awaited()
+        assert svc.refresh_target.await_args.args[1].id == group_id
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_a_swap_that_removes_the_old_target_leaves_its_minis_a_hidden_group():
+    ids, groups = [], []
+    try:
+        # R is targeted by X (two minis of its own in R); Z is a plain member.
+        x = _puzzle("RemoveX", puzzle_type="Minimeta"); ids.append(x)
+        s = _build_unpromoted(ids, groups, round_target=x)
+        _tag(s["r"], x, "target")
+        xminis = []
+        for n in range(2):
+            m = _puzzle(f"RemoveXM{n}", parent=x); ids.append(m); xminis.append(m)
+            _tag(s["r"], m, SUBPUZZLE_EDGE)
+        z = _puzzle("RemoveZ"); ids.append(z)
+        _tag(s["r"], z, "feeds")
+        svc = _service()
+        group = TagGroupJsonDb.get_by_attr(id=s["r"])
+        await svc.make_group_target(None, make_hunt(id=live_hunt_id()), group,
+                                    PuzzleJsonDb.get_by_attr(id=z), old_target="remove")
+
+        assert TagGroupJsonDb.get_by_attr(id=s["r"]).target_puzzle_id == z
+        # X left R but still has its minis: they sit in a hidden group targeting X.
+        hx = _hidden_groups_of(x)
+        assert len(hx) == 1
+        assert sorted(_subpuzzles_into(hx[0])) == sorted(xminis)
+        assert _subpuzzles_into(s["r"]) == []
+        assert [c.id for c in PuzzleJsonDb.get_minis(x)] == xminis
+        # No empty Minimeta group is left behind: Z has no minis, so none for Z;
+        # Parent (still a member of R) keeps its own, which still holds its three.
+        assert _hidden_groups_of(z) == []
+        assert _hidden_groups_of(s["p"]) == [s["h"]]
+        assert sorted(_subpuzzles_into(s["h"])) == sorted(s["minis"])
+    finally:
+        _cleanup(ids, groups)
