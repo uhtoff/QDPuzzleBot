@@ -1327,7 +1327,9 @@ before and after). Run by the user on the scratch hunt "Stage Two B": checks 1 t
 written. 10: passes (user, 2026-12-13: `!make_minimeta` replied as written, `!remove_minimeta` removed the minis). 11: no row on Lone's tab until Lone was made a capstone — a script error, corrected below; the row
 then read "A" (the mini), which is the rule for a target made after the assignment. 12: the mini
 went but its clue's row stayed on Lone's table — a real fault, true before 2b: a delete refreshed
-only the tables the puzzle was tagged onto. Fixed in `bd833623`, not yet on test. **Re-run by the user 2026-12-13 after the push of `b4fd163b` (CI passed): checks 11 and 12 pass.** All thirteen checks have now passed on test; stage 2b is on test only, not live.
+only the tables the puzzle was tagged onto. Fixed in `bd833623`, not yet on test. **Re-run by the user 2026-12-13 after the push of `b4fd163b` (CI passed): checks 11 and 12 pass.** All thirteen checks have now passed on test.
+
+*Stage 2b: LIVE 2026-12-13* (main `98e19472`, parents `0b093f11` + staging `a7fee9b7`, tree == staging; no migration). Pre-flight on live before the push: the Expect-below-minis query returned no rows. After the push, `check-2a.sh post puzzbot_new`: all three checks empty, no hand-set Expect below its minis' total; 72 minis, 9 parents, 9 hidden groups, 191 roll-up records. Carried with it: "sort the puzzle lists by Activity" (`de2eed17`). Next: stage 3 (remove the old record); next migration number 080.
 
 **Stage 2b: to check on test.** The setup below has not been run. It was written from the code
 (command names, button labels and reply wording read from the source). If a step does not
