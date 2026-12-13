@@ -1229,6 +1229,24 @@ parent"; it is minis that carry the tag, and `get_hunt_puzzles` drops them).
 - Task 6: the `_MINI_REFUSALS` dict is in both `bot/cogs/puzzles.py` and `bot/web/actions.py`; a
   hidden group made for a solved parent with no solve time is `solved` with no time.
 
+*Stage 2a: checked on test 2026-12-13.* Pushed as `f9865505`; CI passed (the first MySQL 8.0
+run of 079). Pre-flight on test before the push: (a), (b1), (b2), (d) empty; 7 puzzle-keyed
+roll-up records; 13 minis, 6 parents, 5 hidden groups. After the push all three checks empty,
+same counts, 44 roll-up records, all keyed by group. On a scratch hunt, by the user:
+- checks 3, 4 (sheet rows as written, screenshot), 8, 9, 10, 11, 12, 13 (assign, then delete),
+  15: pass, each confirmed from the database with `check-2a.sh state`; the three checks were
+  empty after 8 and after 15, and the counts returned to 13 / 6 / 5.
+- check 8 in particular: after the convert back and the target swap the four minis stayed with
+  Parent in its own hidden group, and Lone had none.
+- check 9: the hidden group took the new name, then `solved` with the puzzle's exact solve time.
+- check 14 could not be run as written (corrected below); the reply the bot gave was right.
+- check 13's unassign step was not exercised: the user could not clear the target from the
+  Evidence panel and deleted the clue instead (the tag was removed correctly). The clear control
+  is in `EvidencePanel.tsx`, which 2a did not touch; not yet reproduced.
+- Not yet reported back: what the sheet and board showed at checks 5, 6 and 8, and where the
+  "Plain Mini" row landed after Plain's tab moved to the solved spreadsheet (check 11).
+- Check 7 (hunt 187) is for live. Not on live yet.
+
 **Stage 2a: to check on test.** The setup below has not been run. It was written from the code
 and from the header of `migrations/079_subpuzzle_rollups.sql`, so if a step does not behave as
 written, note it and say so. Command names, button labels and reply wording were read from the
