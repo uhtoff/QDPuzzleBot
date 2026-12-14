@@ -142,3 +142,23 @@ async def test_the_old_routes_are_gone(method, path):
 
     assert resp.status_code in (404, 405)
     web.cog.service.delete_minis.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_all_holds_the_puzzles_lock_and_every_minis():
+    """The parent's lock, so nobody adds a mini meanwhile, and each mini's, so no
+    answer write to one runs inside its delete (user, 2026-12-13)."""
+    from bot.core.locks import _PUZZLE_LOCKS
+    web = _web()
+    held = []
+
+    async def delete(*a):
+        held.append([_PUZZLE_LOCKS[i].locked() for i in (9, 21, 22, 23)])
+        return 2
+    web.cog.service.delete_minis = AsyncMock(side_effect=delete)
+    with patch("bot.store.PuzzleJsonDb.get_minis",
+               MagicMock(return_value=[make_puzzle(id=21, mini_of=9), make_puzzle(id=22, mini_of=9)])):
+        resp, body = await _post(web)
+    assert resp.status_code == 200, body
+    assert held == [[True, True, True, False]]         # 23 is nobody's mini here
+    assert not any(_PUZZLE_LOCKS[i].locked() for i in (9, 21, 22))

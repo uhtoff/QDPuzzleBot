@@ -80,7 +80,7 @@ async def test_bang_delete_target_sends_clear_message():
     ctx.send = AsyncMock()
     # L1: the delete runs after the confirm, under the lock taken again, on the
     # re-read puzzle; bind the real helpers onto the MagicMock cog for that.
-    cog._relock_puzzle = lambda c, pid: Puzzles._relock_puzzle(cog, c, pid)
+    cog._relock_puzzle = lambda c, pid, **kw: Puzzles._relock_puzzle(cog, c, pid, **kw)
     cog._delete_puzzle_now = lambda c, p: Puzzles._delete_puzzle_now(cog, c, p)
 
     with patch("bot.cogs.puzzles.PuzzleJsonDb", MagicMock(**{"get_by_attr.return_value": puzzle})):
@@ -186,3 +186,20 @@ async def test_bang_delete_puzzle_in_a_minis_thread_refreshes_the_parents_pin():
         await Puzzles._delete_puzzle_now(cog, ctx, mini)
 
     cog.web_refresh_info.assert_awaited_once_with(ctx.guild, cog.get_hunt.return_value, parent)
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_puzzle_holds_its_minis_locks_too(web):
+    """Its minis are deleted with it: whatever deletes a mini holds its lock."""
+    from bot.core.locks import _PUZZLE_LOCKS
+    held = []
+
+    async def delete(*a):
+        held.append([_PUZZLE_LOCKS[i].locked() for i in (7, 31, 32)])
+    web.cog.service.delete_puzzle = AsyncMock(side_effect=delete)
+    with patch("bot.store.PuzzleJsonDb.get_minis",
+               MagicMock(return_value=[make_puzzle(id=31, mini_of=7)])):
+        resp = await web.client.delete("/api/puzzles/7")
+    assert resp.status_code == 200
+    assert held == [[True, True, False]]
+    assert not any(_PUZZLE_LOCKS[i].locked() for i in (7, 31))

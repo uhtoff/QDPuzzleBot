@@ -106,7 +106,8 @@ async def test_bare_remove_from_untags_a_tagged_puzzle():
     g.id = 5
     p.tags = [7, 5]
     await _run(cog.remove_from.callback(cog, ctx, "CODE"))
-    cog.service.untag_from.assert_awaited_once_with(p, g, guild="GUILD")
+    # rehome: the channel leaves the group's category (to general if it was the last).
+    cog.service.untag_from.assert_awaited_once_with(p, g, guild="GUILD", rehome=True)
     assert _last(ctx) == ":white_check_mark: This puzzle has been removed from Animals."
 
 
@@ -360,7 +361,7 @@ async def test_remove_from_a_group_named_like_code_plus_answer_removes_the_puzzl
         await _run(cog.remove_from.callback(cog, ctx, "Act", answer="2"))
     finally:
         patcher.stop()
-    cog.service.untag_from.assert_awaited_once_with(p, groups[1], guild="GUILD")
+    cog.service.untag_from.assert_awaited_once_with(p, groups[1], guild="GUILD", rehome=True)
     cog.service.unplace_answer.assert_not_awaited()
     assert _last(ctx) == ":white_check_mark: This puzzle has been removed from Act 2."
 

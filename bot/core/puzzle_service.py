@@ -1672,13 +1672,23 @@ class PuzzleService:
                                  every_answer=edge == "feeds")
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
-    async def untag_from(self, puzzle, group, edge=None, *, refresh_headers=True, guild=None):
+    async def untag_from(self, puzzle, group, edge=None, *, refresh_headers=True, guild=None,
+                         rehome=False):
         """Remove *puzzle* from *group*, optionally guarded by edge type.
 
         When *edge* is provided and the membership edge doesn't match, this is
         a no-op.  Mirrors remove_from_meta's guard against removing the last
         tag of a metapuzzle. ``refresh_headers=False`` and *guild* (re-glyph
         the group's target): see tag_with_edge.
+
+        ``rehome`` (with a *guild*): a removal a person asked for (`!remove_from`,
+        the dashboard's remove) also takes the channel out of the group's
+        category, as the automatic untags do (_move_out_of_dropped_groups): to
+        a group it is still in, else the hunt's general area (user, 2026-12-13:
+        removing the last tag sends the channel back to general). Off by
+        default: a caller that is about to move the channel itself (a move to
+        another group) or removes several tags (see leave_dropped_groups) would
+        otherwise move it twice, and Discord limits channel edits.
         """
         if edge is not None and not puzzle.has_edge(group.id, edge):
             return
@@ -1704,8 +1714,20 @@ class PuzzleService:
             await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
         if guild is not None:
             await self._refresh_host_target_glyphs(guild, hunt, [group.id])
+            if rehome:
+                await self._move_out_of_dropped_groups(guild, hunt, puzzle, [group])
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
+
+    async def leave_dropped_groups(self, guild, puzzle, groups) -> None:
+        """After *puzzle* was untagged from every one of *groups* in one go (the
+        dashboard's "unassign from all"): move its channel out of their
+        categories once, by the same rule as untag_from's ``rehome``.
+        Best-effort; never raises."""
+        if guild is None or not groups:
+            return
+        await self._move_out_of_dropped_groups(
+            guild, HuntJsonDb.get_by_attr(id=puzzle.hunt_id), puzzle, list(groups))
 
     async def _untag_emptied(self, puzzle, group_ids, already, guild=None
                              ) -> tuple[list[int], list[int]]:
@@ -2771,6 +2793,11 @@ class PuzzleService:
                                          clue_targets=clue_targets)
             except Exception:
                 logger.exception("_teardown_group_target: failed to delete mini %s", mini.id)
+                # Its parent is deleted below whatever happened here, so the
+                # mini's row goes too (user, 2026-12-13): a stray tab is the
+                # cheaper thing to leave than a mini with no parent, tagged
+                # into a group with no target (as delete_round already does).
+                await self._drop_mini_row(guild, hunt, mini, clue_targets)
         # The target is deleted directly below: its own clues go with it too.
         clue_targets |= self._clue_target_ids(hunt, target)
 
@@ -2806,6 +2833,22 @@ class PuzzleService:
                 await self.safe_rename(channel, clean_channel_name(tag_group.name))
                 await self.notifier.refresh_group_info(guild, hunt, tag_group)
         return True
+
+    async def _drop_mini_row(self, guild, hunt, mini, clue_targets: set) -> None:
+        """Delete *mini*'s row and thread after delete_puzzle failed on it (its
+        tab could not be deleted, say), when its parent is being deleted
+        regardless. No-op when the row already went (delete_puzzle raises its
+        sheet-refresh error after the delete). Best-effort; never raises."""
+        try:
+            if PuzzleJsonDb.get_by_attr(id=mini.id) is None:
+                return
+            clue_targets |= self._clue_target_ids(hunt, mini)
+            PuzzleJsonDb.delete(mini.id)
+            if guild is not None and mini.channel_id:
+                await self._safe_delete_channel(guild, mini.channel_id)
+        except Exception:
+            logger.exception("_teardown_group_target: could not drop the row of mini %s",
+                             mini.id)
 
     def group_convert_deletes_target(self, guild, hunt, puzzle) -> bool:
         """Whether convert_to_type(guild, hunt, *puzzle*, "Group") would DELETE
@@ -2888,12 +2931,14 @@ class PuzzleService:
         # Read before the target is cleared: get_minis finds the minis through
         # this group's target_puzzle_id, and after a swap that is the NEW target.
         minis = PuzzleJsonDb.get_minis(target.id)
-        tag_group.target_puzzle_id = 0
-        TagGroupJsonDb.commit(tag_group)
         # Its minis leave the surviving group for a hidden group of their own,
         # also when *target* is about to be deleted: delete_puzzle then finds
         # them through that hidden group, deletes them and drops the group.
-        self._rehome_minis(hunt, target, minis)
+        # BEFORE the target is cleared: a mini left in a group with no target
+        # has no parent, and nothing could find it to finish the move.
+        self._rehome_minis(hunt, target, minis, hidden=True)
+        tag_group.target_puzzle_id = 0
+        TagGroupJsonDb.commit(tag_group)
         sheet_error = None
         if edge is None:
             # untag_from refuses to drop a target's last tag; it is no longer one.
@@ -3289,6 +3334,10 @@ class PuzzleService:
             # Read before the delete: the minis are found through this
             # group's target, and the delete takes their subpuzzle tags with it.
             minis = PuzzleJsonDb.get_minis(puzzle.id)
+            # Into a hidden group of their own FIRST: the group delete takes
+            # every tag into it, and a mini whose tag went with no new one
+            # written has no parent and is found by nothing.
+            self._rehome_minis(hunt, puzzle, minis, hidden=True)
             TagGroupJsonDb.delete(target_group.id)
             # Drop every edge to the deleted group (normally just the 'target'
             # self-edge), not just puzzle.tags — leaving one in tag_edges makes the
@@ -3297,9 +3346,6 @@ class PuzzleService:
             puzzle.tag_edges.pop(target_group.id, None)
             if target_group.id in puzzle.tags:
                 puzzle.tags.remove(target_group.id)
-            # The delete took the minis' subpuzzle tags with it: a fresh hidden
-            # group for them.
-            self._rehome_minis(hunt, puzzle, minis)
         # Back to a plain puzzle: re-render the pinned welcome for the new kind,
         # and re-glyph the hosts that just stopped having a sub-target.
         await self._clear_target_status(
@@ -4961,6 +5007,11 @@ class PuzzleService:
         group = TagGroupJsonDb.get_by_attr(target_puzzle_id=parent.id)
         if group is not None:
             return group
+        return self._hidden_group_for(hunt, parent)
+
+    def _hidden_group_for(self, hunt, parent) -> TagGroupData:
+        """*parent*'s hidden Minimeta group, found or made (see
+        _subpuzzle_group_for), whether or not a visible group targets it too."""
         group = TagGroupJsonDb.get_minimeta_group(parent.id)
         if group is not None:
             return group
@@ -4973,7 +5024,7 @@ class PuzzleService:
             TagGroupJsonDb.commit(group)
         return group
 
-    def _rehome_minis(self, hunt, parent, minis=None) -> None:
+    def _rehome_minis(self, hunt, parent, minis=None, *, hidden: bool = False) -> None:
         """Tag each of *parent*'s minis (if any) into the group
         _subpuzzle_group_for now gives it (the visible group targeting it, else
         its hidden Minimeta group, found or made), moving the subpuzzle tag from
@@ -4984,22 +5035,31 @@ class PuzzleService:
         it deleted the minis' group or changed its target_puzzle_id. get_minis
         finds minis through that group's target, so once the link is broken it
         finds none (or, after a swap, the NEW target's). Omitted: read here, for
-        a caller that has only just made the link (a promote)."""
+        a caller that has only just made the link (a promote).
+
+        ``hidden=True``: into the parent's hidden group even though a visible
+        group still targets it. For a caller about to break that link (a demote,
+        a convert to a plain puzzle): the minis move FIRST, while they can
+        still be found, so a failure part-way leaves each mini with a parent
+        either way and a retry finds them all.
+
+        Each mini's tag moves in one statement (move_subpuzzle_tag): a mini is
+        never without a tag."""
         if minis is None:
             minis = PuzzleJsonDb.get_minis(parent.id)
         if not minis:
             return
-        group = self._subpuzzle_group_for(hunt, parent)
+        group = (self._hidden_group_for(hunt, parent) if hidden
+                 else self._subpuzzle_group_for(hunt, parent))
         moved: dict[int, int] = {}   # group id -> answers gained (+) or lost (-)
         for mini in minis:
             old = PuzzleJsonDb.get_subpuzzle_group_id(mini.id)
             if old == group.id:
                 continue
             n = mini.expected_answers or 1
+            PuzzleJsonDb.move_subpuzzle_tag(mini.id, group.id)
             if old is not None:
-                PuzzleJsonDb.delete_tag_edge(mini.id, old, SUBPUZZLE_EDGE)
                 moved[old] = moved.get(old, 0) - n
-            PuzzleJsonDb.tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)
             moved[group.id] = moved.get(group.id, 0) + n
         # A hand-set Expect follows its minis out of and into a group (a hidden
         # group stores nothing; a group already deleted is skipped).
@@ -5086,11 +5146,24 @@ class PuzzleService:
         mini.mini_group_id = group.id
         self._shift_hand_set_expected(group, mini.expected_answers or 1)
 
-        channel = guild.get_channel(minimeta.channel_id)
-        thread = await channel.create_thread(
-            name=clean_channel_name(name),
-            type=discord.ChannelType.public_thread,
-        )
+        try:
+            channel = guild.get_channel(minimeta.channel_id)
+            thread = await channel.create_thread(
+                name=clean_channel_name(name),
+                type=discord.ChannelType.public_thread,
+            )
+        except Exception:
+            # The thread failed after the tab, the row and the tag were saved:
+            # take them back, as create_puzzle does when its channel fails, so
+            # the failure leaves nothing behind and a retry makes one mini.
+            await self._cleanup_orphan_puzzle(hunt, mini)      # tab + row (the tag goes with the row)
+            try:
+                self._shift_hand_set_expected(
+                    TagGroupJsonDb.get_by_attr(id=group.id), -(mini.expected_answers or 1))
+                self._drop_empty_minimeta_group(minimeta.id)
+            except Exception:
+                logger.exception("create_mini: could not undo the group upkeep for %s", minimeta.id)
+            raise
         mini.channel_id = thread.id
         mini.channel_name = thread.name
         PuzzleJsonDb.commit(mini)
@@ -5367,6 +5440,22 @@ class PuzzleService:
             guild, hunt, probe, group=round_data if is_meta else None)
         if text_channel_named(category, want) is not None:
             raise ChannelNameClash(want, free_suffixed_name(category, want))
+
+    def channel_clash_for(self, guild, hunt, round_data, name) -> "ChannelNameClash | None":
+        """The clash an ordinary puzzle called *name*, created in *round_data*
+        (None: the hunt), would have with a channel already in its category, or
+        None. A preview only (for a list's confirm message): it changes nothing,
+        and says None when the category cannot be known without changing the
+        layout. The create itself still decides."""
+        owner, dao = ((round_data, TagGroupCategoryDb) if round_data is not None
+                      else (hunt, HuntCategoryDb))
+        try:
+            self._raise_on_channel_clash(
+                guild, hunt, round_data, name, False,
+                category_layout.peek_unsolved_category(guild, owner, dao))
+        except ChannelNameClash as clash:
+            return clash
+        return None
 
     @pushes_board(matching=True)
     async def create_puzzle(self, guild, hunt, round_data, name, is_meta=False, notifier=None,

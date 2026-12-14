@@ -44,8 +44,8 @@ def _children_as_the_store(pdb, minis, linked):
     def children(pid):
         if pid != 3:
             return []
-        rehomed = {c.args[0] for c in pdb.tag_puzzle_with_edge.call_args_list
-                   if c.args[1:] == (71, "subpuzzle")}
+        rehomed = {c.args[0] for c in pdb.move_subpuzzle_tag.call_args_list
+                   if c.args[1:] == (71,)}
         return [m for m in minis if linked() or m.id in rehomed]
     pdb.get_minis.side_effect = children
 
@@ -107,7 +107,7 @@ def _convert_back_mocks(pdb, gdb, children):
     pdb.get_all_from_tag_group.return_value = []
 
 
-async def test_convert_back_gives_the_minis_a_new_hidden_group():
+async def test_convert_back_moves_the_minis_to_a_hidden_group_before_the_group_goes():
     svc = _service()
     parent = make_puzzle(id=3, name="Parent", channel_id=555, is_target=True, tags=[5])
     parent.tag_edges = {5: {"target"}}
@@ -115,16 +115,22 @@ async def test_convert_back_gives_the_minis_a_new_hidden_group():
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         _convert_back_mocks(pdb, gdb, minis)
+        moved_while_group_5_existed = []
+        pdb.move_subpuzzle_tag.side_effect = lambda *a: moved_while_group_5_existed.append(
+            not gdb.delete.called)
         await svc.convert_to_puzzle(None, make_hunt(id=10), parent)
 
     gdb.delete.assert_called_once_with(5)
+    # Review 2026-12-13, finding 1: the hidden group is made, and every mini
+    # moved into it, BEFORE the visible group (and every tag into it) goes. The
+    # other order left a mini with no tag, and so no parent, if a write failed.
     names = [c[0] for c in gdb.mock_calls]
-    assert names.index("delete") < names.index("create_minimeta_group")
+    assert names.index("create_minimeta_group") < names.index("delete")
     gdb.create_minimeta_group.assert_called_once_with("Parent", 10, 3)
-    calls = [c.args for c in pdb.tag_puzzle_with_edge.call_args_list]
-    for expected in [(3, 71, "target"), (9, 71, "subpuzzle"), (10, 71, "subpuzzle")]:
-        assert expected in calls
-    assert _subpuzzle_calls(pdb.tag_puzzle_with_edge) == [(9, 71, "subpuzzle"), (10, 71, "subpuzzle")]
+    assert (3, 71, "target") in [c.args for c in pdb.tag_puzzle_with_edge.call_args_list]
+    assert [c.args for c in pdb.move_subpuzzle_tag.call_args_list] == [(9, 71), (10, 71)]
+    assert moved_while_group_5_existed == [True, True]
+    pdb.delete_tag_edge.assert_not_called()      # one statement per mini, never delete-then-insert
     assert 5 not in parent.tags
 
 
@@ -158,6 +164,10 @@ async def _demote(deleting):
         gdb.create_minimeta_group.return_value = _hidden_group(71)
         _children_as_the_store(pdb, minis, lambda: group.target_puzzle_id == 3)
         pdb.get_subpuzzle_group_id.return_value = 5
+        # What the group's target was at the moment each mini moved.
+        pdb.targets_at_move = []
+        pdb.move_subpuzzle_tag.side_effect = lambda *a: pdb.targets_at_move.append(
+            group.target_puzzle_id)
         await svc._demote_group_target(None, make_hunt(id=10), group, target, "none",
                                        deleting=deleting)
     return pdb, gdb, group
@@ -167,12 +177,13 @@ async def test_demoted_target_keeps_its_minis_in_a_hidden_group():
     pdb, gdb, group = await _demote(deleting=False)
     assert group.target_puzzle_id == 0
     gdb.create_minimeta_group.assert_called_once_with("Parent", 10, 3)
-    assert _subpuzzle_calls(pdb.delete_tag_edge) == [(9, 5, "subpuzzle"), (10, 5, "subpuzzle")]
-    assert _subpuzzle_calls(pdb.tag_puzzle_with_edge) == [(9, 71, "subpuzzle"), (10, 71, "subpuzzle")]
-    # The old tag goes before the new one, mini by mini.
-    names = [(c[0], c.args) for c in pdb.mock_calls if c[0] in ("delete_tag_edge", "tag_puzzle_with_edge")]
-    assert names.index(("delete_tag_edge", (9, 5, "subpuzzle"))) < names.index(
-        ("tag_puzzle_with_edge", (9, 71, "subpuzzle")))
+    # Each mini's tag moves in one statement (review 2026-12-13, finding 1: the
+    # old delete-then-insert left a mini with no tag if the insert failed), and
+    # while group 5 still targets the parent, so a mini is never in a group
+    # with no target.
+    assert [c.args for c in pdb.move_subpuzzle_tag.call_args_list] == [(9, 71), (10, 71)]
+    assert pdb.targets_at_move == [3, 3]
+    assert _subpuzzle_calls(pdb.delete_tag_edge) == []    # the parent's own target tag does go
 
     # About to be deleted: the minis still move to a hidden group of the old
     # target's, so delete_puzzle finds them there, deletes them and drops it
@@ -180,8 +191,8 @@ async def test_demoted_target_keeps_its_minis_in_a_hidden_group():
     pdb, gdb, group = await _demote(deleting=True)
     assert group.target_puzzle_id == 0
     gdb.create_minimeta_group.assert_called_once_with("Parent", 10, 3)
-    assert _subpuzzle_calls(pdb.delete_tag_edge) == [(9, 5, "subpuzzle"), (10, 5, "subpuzzle")]
-    assert _subpuzzle_calls(pdb.tag_puzzle_with_edge) == [(9, 71, "subpuzzle"), (10, 71, "subpuzzle")]
+    assert [c.args for c in pdb.move_subpuzzle_tag.call_args_list] == [(9, 71), (10, 71)]
+    assert pdb.targets_at_move == [3, 3]
 
 
 # --- stage 2a: the table is back straight after a convert back / demote -------

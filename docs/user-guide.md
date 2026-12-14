@@ -264,6 +264,12 @@ Discord channel and its sheet and posts a welcome message with all the links. Th
 closes at once, so you can carry on (or add another) while a notice in the corner follows
 each one: "Making puzzle…", then "Created puzzle…" or the reason it failed.
 
+To add several, click **Add several at once** under the name box, press **Shift+Enter** in
+it, or paste a list into it, and type one name per line. **Ctrl+Enter** creates from either box. The button says how many will be made, and a note names any
+that already exist (they are skipped). One notice then follows the whole list and says what
+was created and what was not. The same link is in the **New Group** dialog and under the
+**Add mini** box.
+
 <img src="img/userguide/09-new-puzzle-modal.png" alt="New puzzle" width="500">
 
 Every puzzle gets a channel of its own. If its channel name is already taken in that
@@ -934,6 +940,7 @@ Click the puzzle's row to show its minis: a numbered list with each mini's answe
 is solved. There you can:
 
 - **add a mini:** type a name in the box under the list and press Enter (or **Add mini**);
+  **Add several at once** takes one name per line;
 - **solve a mini:** click its green tick and enter the answer in the
   [solve window](#the-solve-window). A mini can take several answers: the window has
   **Expected answers** for it, as for any puzzle;
@@ -971,6 +978,7 @@ minis and feeders together.
 
 ```
 !add_mini Mini Name     (adds a mini: a thread + its own sheet; makes the puzzle one with minis)
+!add_mini One, Two      (adds several: the bot shows the list and asks before making them)
 !list_minis             (numbered list with solve state)
 !solve_mini 2 ANSWER    (as !solve: a mini with several answers asks about a short count)
 !unsolve_mini 2
@@ -1376,6 +1384,7 @@ slash commands, which autocomplete as you type.
 | You want to… | Type |
 |---|---|
 | Add a puzzle | `!p Puzzle Name` (in the hunt's main channel, or a group's channel to put it in that group) |
+| Add several puzzles | `!p Alpha, Beta, Gamma`: the bot shows the list and asks before making them. For one puzzle whose name has a comma, press **One puzzle with the whole name** |
 | Record the answer | `!s ANSWER` |
 | Record one answer of several | `!partial ANSWER` |
 | Undo a solve | `!unsolve` |
@@ -1406,7 +1415,7 @@ just its name (or a unique part of it; the bot lists candidates if it's ambiguou
 | Make it feed this meta only, and move its channel there | `!feeds_only CODE` |
 | Say it *informs* a capstone | `!informs CODE` (works before the puzzle is solved) |
 | Group it for tidiness, contributing nothing | `!groups_with CODE` |
-| Take it out of a group | `!remove_from CODE` |
+| Take it out of a group | `!remove_from CODE` (its channel leaves that group's category: to another group it is in, else back to the hunt's general area) |
 | Place one answer on a meta, as well as wherever it already is | `!feeds CODE ANSWER` (tags the puzzle to the meta if it wasn't) |
 | Make one answer feed this meta only | `!feeds_only CODE ANSWER` (the channel doesn't move and no tags are removed) |
 | Take one answer off a meta | `!remove_from CODE ANSWER` (the puzzle leaves the meta once none of its answers is there) |

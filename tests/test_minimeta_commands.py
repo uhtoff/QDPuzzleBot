@@ -180,6 +180,33 @@ class TestDeleteMinisLock:
         ctx.send.assert_called_once_with(":white_check_mark: Deleted 2 minis of **Parent**.")
 
     @pytest.mark.asyncio
+    async def test_the_delete_holds_every_minis_lock_as_well(self):
+        """Whatever deletes a mini holds its lock (user, 2026-12-13): the parent's
+        and each mini's, in one acquisition, and none of them across the prompt."""
+        from bot.core.locks import _PUZZLE_LOCKS
+        cog, ctx, puzzle, lock, pdb = self._setup()
+        minis = cog.service.get_minis.return_value            # ids 10 and 11
+        mini_locks = [_PUZZLE_LOCKS[m.id] for m in minis]
+        held, at_prompt = [], []
+
+        async def confirm(*a, **k):
+            at_prompt.append([lock.locked(), *(m.locked() for m in mini_locks)])
+            return True
+        cog._confirm_destructive = AsyncMock(side_effect=confirm)
+
+        async def delete(*a):
+            held.append([lock.locked(), *(m.locked() for m in mini_locks)])
+            return 2
+        cog.service.delete_minis = AsyncMock(side_effect=delete)
+
+        with pdb, patch("bot.store.PuzzleJsonDb.get_minis", MagicMock(return_value=minis)):
+            await Puzzles.delete_minis.callback(cog, ctx)
+
+        assert at_prompt == [[False, False, False]]
+        assert held == [[True, True, True]]
+        assert not lock.locked() and not any(m.locked() for m in mini_locks)
+
+    @pytest.mark.asyncio
     async def test_the_lock_is_freed_when_the_sheet_refresh_fails(self):
         from bot.core.errors import SheetRefreshError
         cog, ctx, puzzle, lock, pdb = self._setup()
@@ -447,7 +474,9 @@ class TestPinRefresh:
 
 class TestDeleteMiniLock:
     """!delete_mini asks outside any lock, as !delete_minis does, then deletes
-    under the MINI's lock: the one the dashboard's delete of a mini holds."""
+    under the MINI's lock. (The dashboard's delete of a mini holds the PARENT's:
+    the two differ until the lock rule for deleting a mini is settled, review
+    2026-12-13 finding 3.)"""
 
     @staticmethod
     def _setup(*, in_thread):

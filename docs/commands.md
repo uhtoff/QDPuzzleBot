@@ -89,7 +89,7 @@ Two things the table can't show:
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!new_group` | `!group`, `!g` | `name` | Hunt channel | organisers/admins | Create a group (no meta puzzle). |
+| `!new_group` | `!group`, `!g` | `name` | Hunt channel | organisers/admins | Create a group (no meta puzzle). Every group-creating alias takes a list: `!mp Alpha, Beta` shows it back and asks before creating them, as `!p` does. |
 | `!r` | | `name` | Hunt channel | organisers/admins | Create a group with a meta puzzle named `name - meta`. |
 | `!metapuzzle` | `!mp` | `name` | Hunt channel | organisers/admins | Create a metapuzzle. |
 | `!capstone` | `!cs` | `name` | Hunt channel | organisers/admins | Create a capstone. |
@@ -134,7 +134,7 @@ type change does.
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!puzzle` | `!p` | `name` | hunt/group | anyone | Create a puzzle channel and sheet. If a channel with that name already exists in the category, asks Accept/Cancel and on Accept names the channel `name-1` (next free number). |
+| `!puzzle` | `!p` | `name` | hunt/group | anyone | Create a puzzle channel and sheet. If a channel with that name already exists in the category, asks Accept/Cancel and on Accept names the channel `name-1` (next free number). **Several at once:** `!p Alpha, Beta, Gamma` shows the list back with **Create 3**, **One puzzle with the whole name** (for a name that has a comma in it) and **Cancel**; names that already exist are marked and skipped, and one reply says what was made and what was not. At most 20 names. |
 | `!rename_puzzle` *(slash)* | `!rename_meta` | `new name` | puzzle channel | organisers/admins | Rename the puzzle, its channel and sheet tab. Same Accept/Cancel and `-1` channel name as `!puzzle` if the new channel name is taken. |
 | `!link` *(slash)* | | `url` | puzzle channel | anyone | Set/update the puzzle's hunt URL. |
 | `!status` *(slash)* | | `value` | puzzle channel | anyone | Set status: Unstarted, In Progress, Stuck, Needs Extraction, Needs Submission, Solved, Backsolved. Stored lowercase; the case you type does not matter. |
@@ -209,7 +209,7 @@ write `!remove_from "Act 2"`. The slash forms take their group and answer fields
 | `!informs_only` *(slash)* | | `meta_code` | informs | Assign as informer, clear other informer tags. |
 | `!groups_with` *(slash)* | | `meta_code` | none | Add to a group without contributing to its meta. |
 | `!groups_only_with` *(slash)* | | `meta_code` | none | Assign with a `none` edge, clear other `none` tags. |
-| `!remove_from` *(slash)* | `!remove_from_meta` | `meta_code [answer]` | — | Remove the puzzle from a group (its answers' placements there go too). With an answer, only that answer leaves the group; the puzzle leaves it too once none of its answers is there. |
+| `!remove_from` *(slash)* | `!remove_from_meta` | `meta_code [answer]` | — | Remove the puzzle from a group (its answers' placements there go too). Its channel leaves that group's category: to another group it is in, else back to the hunt's general area. With an answer, only that answer leaves the group; the puzzle leaves it too once none of its answers is there. |
 | `!feeds_nothing` *(slash)* | `!no_meta` | `[answer]` | — | Mark the puzzle, or one answer, as feeding no meta: it stops counting as unassigned and is not deleted. The whole-puzzle form drops its feeds tags, moves the channel to the hunt's general area and covers later answers. Refused on a target puzzle. |
 | `!feeds_something` *(slash)* | | `[answer]` | — | Undo `!feeds_nothing`: unassigned again, placing nothing (assign with `!feeds`). |
 | `!sync` | `!sync_meta`, `!sync_feeders` | — | — | Tag every puzzle in this category to the group (organisers/admins; run in the group's main channel). Bang-only, by design. |
@@ -224,7 +224,7 @@ that puzzle's channel; numbers come from `!list_minis`.
 
 | Command | Arguments | Does |
 |---|---|---|
-| `!add_mini` | `name` | Add a mini to this puzzle (a thread + its own sheet). Refused in a mini (a mini can't have minis of its own). |
+| `!add_mini` | `name` | Add a mini to this puzzle (a thread + its own sheet). Refused in a mini (a mini can't have minis of its own). `!add_mini One, Two, Three` adds several: the list is shown back and confirmed first, as for `!p`. |
 | `!list_minis` | — | List minis with numbers and solve state. |
 | `!solve_mini` | `number answer` | Record a mini's answer, as `!solve` does (a mini expecting several answers asks about a short count). |
 | `!unsolve_mini` | `number` | Clear a mini's answer. |

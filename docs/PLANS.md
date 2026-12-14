@@ -650,7 +650,7 @@ read-path pool offload, FK cascades) were filtered out — **do not redo them.**
 | ✅ **DONE** Sheet-count badge on the sheets icon (`7e0ee59`) | the sheets icon doesn't show how many additional sheets a puzzle has; wrap it in a Mantine `<Indicator label={…} disabled={count===0}>` exactly like the notes icon already does (`PuzzleTable.tsx:217`, `p.notes.length`) for at-a-glance visibility without opening the puzzle. Pure frontend — `puzzle.additional_sheets` is already in the board payload | S | `frontend/src/components/PuzzleLinks.tsx` (sheets icon, mirror the notes `Indicator`); data already via `bot/web/data.py` |
 | ✅ **DONE** Audit log for web actions (`f2d97e3`) | web solves/creates run as the single bot identity, no record of which human acted | S | `bot/web/actions.py` |
 | ✅ **DONE** Refresh auth on the activity WebSocket | membership resolved once at connect; a kicked user keeps streaming until disconnect | S | `bot/web/api.py` *(re-resolves every 60s; delivered `feature/quick-wins`)* |
-| `!p A, B, C` creates each | **User, 2026-12-13. IDEA ONLY, NOTHING BUILT.** Today `!p` takes ONE name (the whole rest of the line, `puzzle(self, ctx, *, arg)`), so a hunt-start list is typed one puzzle at a time. **Cost: M, not a loop over `_create_puzzle_in_group`.** (1) Names can contain commas ("Hello, World"), so a plain split mis-cuts them; needs a rule (split only when asked, an escape, or a confirm that shows the parsed list). (2) Both prompts are per-name today: the duplicate-name refusal and the channel-name-clash Accept/Cancel (`_confirm_channel_suffix`) would become one per name, or one for the batch, and that is a decision. (3) The "new mini or puzzle in the group?" prompt in a mini's thread (`_ask_mini_or_puzzle`) would be asked once for all, and "all minis" vs "all puzzles" is the only answer it can give. (4) What happens when the third of five fails (sheet error, no free channel, a clash declined): stop, or carry on and report which were made? Needs a summary reply; creates are not undoable. (5) Each puzzle makes a sheet: five at once at hunt start meets the Sheets quota (300/min on the current Workspace tier, one service account for all teams), so run them one after another rather than in parallel. (6) Dashboard parity: the dashboard has NO bulk add (`POST /hunts/<uid>/puzzles` takes one `name`), so a bang-only list breaks the every-bang-has-a-dashboard-twin rule; the twin would be a multi-line add box. What is reusable: `hunt_create_lock` per puzzle already serialises check+create, and `check_available_space(ctx, n)` already takes a count. No existing command takes a name list. | M | `bot/cogs/puzzles.py` (`puzzle`, `_create_puzzle_in_group`, `_ask_mini_or_puzzle`), `bot/web/actions.py` (`create_puzzle`), `frontend` add-puzzle dialog |
+| `!p A, B, C` creates each | **User, 2026-12-13. IDEA ONLY, NOTHING BUILT.** **Ruled later the same day:** wanted for puzzles, groups and minis ("as they are just puzzles"); a list is ALWAYS shown back and confirmed before anything is created (user: "Confirm the list definitely"). Sized again at M: share the list handling, wire minis and puzzles first, groups last (up to five channels each, organiser-only); `!hunt`, `!add_sheet`, `!clue`, `!note` get no list. All of it then ruled and written down: `docs/superpowers/specs/2026-12-13-name-lists-design.md`. **Stage 1 built 2026-12-13 on branch `name-lists`** (`!p` and `!add_mini`, not pushed; hand-test under "Name lists, stage 1" below); stage 2 (groups) and stage 3 (dashboard multi-line box) not started. Original note: Today `!p` takes ONE name (the whole rest of the line, `puzzle(self, ctx, *, arg)`), so a hunt-start list is typed one puzzle at a time. **Cost: M, not a loop over `_create_puzzle_in_group`.** (1) Names can contain commas ("Hello, World"), so a plain split mis-cuts them; needs a rule (split only when asked, an escape, or a confirm that shows the parsed list). (2) Both prompts are per-name today: the duplicate-name refusal and the channel-name-clash Accept/Cancel (`_confirm_channel_suffix`) would become one per name, or one for the batch, and that is a decision. (3) The "new mini or puzzle in the group?" prompt in a mini's thread (`_ask_mini_or_puzzle`) would be asked once for all, and "all minis" vs "all puzzles" is the only answer it can give. (4) What happens when the third of five fails (sheet error, no free channel, a clash declined): stop, or carry on and report which were made? Needs a summary reply; creates are not undoable. (5) Each puzzle makes a sheet: five at once at hunt start meets the Sheets quota (300/min on the current Workspace tier, one service account for all teams), so run them one after another rather than in parallel. (6) Dashboard parity: the dashboard has NO bulk add (`POST /hunts/<uid>/puzzles` takes one `name`), so a bang-only list breaks the every-bang-has-a-dashboard-twin rule; the twin would be a multi-line add box. What is reusable: `hunt_create_lock` per puzzle already serialises check+create, and `check_available_space(ctx, n)` already takes a count. No existing command takes a name list. | M | `bot/cogs/puzzles.py` (`puzzle`, `_create_puzzle_in_group`, `_ask_mini_or_puzzle`), `bot/web/actions.py` (`create_puzzle`), `frontend` add-puzzle dialog |
 
 ### Ideas borrowed from Jolly Roger (2026-10-16)
 
@@ -1363,7 +1363,21 @@ group that has no other member makes the board call its target a capstone (the k
 derived from the tags), while the channel keeps the meta glyph, because the automatic
 `informs` tag from a clue (`link_informs_for_evidence`) does not re-glyph the channel.
 
-*Stage 3b: built 2026-12-13 on branch `subpuzzle-stage-3`, not pushed.* Migration
+*Stage 3b: on test 2026-12-13* (pushed as `12126e88`; CI passed, so 080 also runs on MySQL 8.0).
+Pre-flight on `puzzbot_new_test` (user): the key is `fk_puzzle_parent`; 13 `Mini` and 7 `Minimeta`
+rows; one holder that is neither a mini nor a parent now, "Gen Nu Brain ROT" (2030), emptied
+with the rest. After the push both check queries returned nothing, and the on-site checks
+pass (user: "3b tests all pass").
+
+*Stage 3: LIVE 2026-12-13, in two pushes.* 3a as main `1108847e` (parents `98e19472` + staging
+`3d1a70d1`, tree == staging; no migration; carried sheet presence `997d237b` too). Then 3b as
+main `7e83dc51` (parents `1108847e` + staging `12126e88`, tree == staging; migration 080).
+Live pre-flight on `puzzbot_new` before the second push: the key is `fk_puzzle_parent`; 72
+`Mini` and 9 `Minimeta` rows; no holder that is neither a mini nor a parent of minis. After
+it: the column is gone and no row holds either word. The subpuzzle tag work (stages 1 to 3)
+is finished; next migration number 081.
+
+*Stage 3b: built 2026-12-13 on branch `subpuzzle-stage-3`.* Migration
 `080_drop_parent_puzzle_id.sql` (next free number is 081): empties `puzzle_type` on rows
 holding `'Mini'` / `'Minimeta'`, then drops the foreign key `fk_puzzle_parent` and the column
 `parent_puzzle_id` in one ALTER. No change under `bot/`.
@@ -1410,6 +1424,163 @@ After the push: `SHOW COLUMNS FROM puzzles LIKE 'parent_puzzle_id';` returns not
 the site: open a hunt with minis, the board and a mini's drawer load; `!add_mini`, `!solve`
 in the mini's thread and `!delete_mini` work; a parent that read "Minimeta" in its Type row
 now has an empty Type.
+
+*Removing a tag by hand moves the channel out: checked on test 2026-12-13* (pushed as `2decf8e6`
+inside staging `f842f359`). Run by the user: all five checks below pass ("Rule 9 works
+perfectly"). Not on live.
+
+*Built 2026-12-13.*
+Rule 9 of the group-files design (`2026-12-13-group-files-sheet-mode-design.md`, on its
+own branch), the Discord half only, shipped ahead of that mode (user, 2026-12-13).
+`!remove_from CODE`, the dashboard's remove, and its "unassign from all" now take the
+puzzle's channel out of the category of the group it left: to a group it is still tagged
+into, else the hunt's general area. Before, the channel stayed where it was. The rule is the
+one the automatic untags already used (`_move_out_of_dropped_groups`, user 2026-11-29), now
+also reached through `untag_from(..., rehome=True)` and `leave_dropped_groups`:
+- last tag removed: the channel goes to general (its solved or unsolved section);
+- one of two removed, channel in that group's category: it goes to the other group's;
+- channel not in that group's category (an `informs` tag, say): it does not move;
+- a target puzzle's channel stays (its own group is homed where it sits);
+- a move to another group is unchanged (one move, into the new group).
+The sheet half of rule 9 belongs to the new mode and is not built.
+
+Hand-test (test site; written from the code; run 2026-12-13, see above). In a scratch hunt: `!metapuzzle Aye`,
+`!metapuzzle Bee`, `!puzzle Wanderer`.
+1. In Wanderer's channel `!feeds <Aye code>`: the channel moves into Aye's category.
+   `!remove_from <Aye code>`: it goes back to the hunt's general category.
+2. `!feeds <Aye code>`, `!feeds <Bee code>` (channel is in Aye's, tagged into both).
+   `!remove_from <Aye code>`: the channel moves to Bee's category.
+3. From the dashboard: tag Wanderer into Aye again, then remove that tag: it moves as in 2
+   (still in Bee). Then "unassign from all metas": it goes to general, in one move.
+4. `!feeds <Aye code>`, `!solve X`, then `!remove_from <Aye code>`: the channel goes to
+   the general area's solved section.
+5. In Bee's own channel (a target puzzle) `!feeds <Aye code>` then `!remove_from <Aye
+   code>`: Bee's channel stays in Bee's category.
+
+*Review of the mini changes (pasted by the user, 2026-12-13): four findings, all true of the code.*
+Built on branch `subpuzzle-stage-3`, not pushed:
+- **1, lost ownership on a demote or swap: fixed.** A mini's tag now moves in one statement
+  (`PuzzleJsonDb.move_subpuzzle_tag`), and a demote (`_demote_group_target`) and a convert
+  back to a plain puzzle (`convert_to_puzzle`) move the minis into the parent's hidden group
+  BEFORE they clear the target or delete the group (`_rehome_minis(..., hidden=True)`). A
+  failure part-way leaves every mini with a parent, and a retry finds them all.
+- **2, a Sheets failure while converting to a bare Group: fixed, as ruled** (user,
+  2026-12-13: "2. First."). The parent is deleted whatever happens, so a mini whose delete
+  failed loses its row and thread too (`_drop_mini_row`); a stray tab may be left.
+- **4, a failed thread leaves a mini behind: fixed, as ruled** (user: "Match a regular
+  puzzle"). A regular puzzle does not retry in the bot's own code (discord.py waits out a
+  rate limit by itself): when its channel fails it takes the tab and the row back
+  (`_cleanup_orphan_puzzle`) and reports the failure. `create_mini` now does the same, and
+  puts back a hand-set Expect and the first mini's hidden group.
+- **3, a hand-set Expect one out after a dashboard delete: fixed, by a rule** (user,
+  2026-12-13: "Good rule"): **whatever changes or deletes a mini holds that mini's lock; the
+  parent's lock is only for adding a mini.** Deleting one mini holds that mini's lock
+  (`!delete_mini`, and now the dashboard's delete of a mini, which held the parent's).
+  Deleting them all (`!delete_minis`, "Delete all minis"), or a puzzle together with its
+  minis (`!delete_puzzle`, the dashboard's delete), holds the puzzle's lock and every
+  mini's, in ONE acquisition (`locks.with_minis_lock_ids`), as the module's one-acquisition
+  rule (H5) needs; not "each mini's in turn", which would nest locks. Example: Ann deletes
+  mini 2 from the dashboard while Bob runs `!answers 2` in its thread: Bob's command waits,
+  then is told the mini is gone, and the parent's Expect is right.
+  Not covered: a group delete or a convert that deletes or re-homes minis still holds the
+  group's members' locks only (`convert_lock_ids` does not list minis). A mini made between
+  the read of the list and the lock is deleted without its own lock.
+On test 2026-12-13 (pushed as staging `0495c3d1`, CI passed). The delete paths the lock rule
+touches were run by the user and all complete as before: one mini (dashboard and
+`!delete_mini`), all minis (dashboard and `!delete_minis`), a puzzle with minis. Not on live.
+Otherwise not hand-tested: each of the other fixes is a failure path (a failed database write, Sheets call or thread
+create) that cannot be produced on the test site by hand. Covered by tests that fail with
+the fix removed; the tag move is tested against the real database.
+
+*Name lists, stage 3 (dashboard): built 2026-12-14; layout approved from the before/after
+pictures (user, 2026-12-14: "I like that"); merged and pushed.* The New puzzle and New group dialogs and the
+Add mini box keep their one-line name box (Enter still creates); an "Add several at once" link,
+or pasting text with line breaks, swaps in a multi-line box, one name per line (so a comma needs
+no handling). The button then reads "Create 3 puzzles"; names that already exist and names
+listed twice are noted under the box before anything is made; over 20 names the button is off.
+On submit the dialog closes and ONE toast follows the lot, made one after another through the
+existing single-create routes (no server change): green "Created 3 puzzles: …", or yellow with
+"Not created: X (reason)" and a longer stay. A list takes the next free -N channel name without
+asking, as a `!p` list does. `frontend/src/lib/nameList.ts`, `components/NameListField.tsx`.
+Gates: vitest 921 passed (15 new, for the list logic), `tsc` clean. The field itself and the
+three forms' wiring have no test: inspection and the pictures only. Guide text added; guide pictures 09 and 16
+(the two dialogs, which now show the link) regenerated.
+
+**Checked on test 2026-12-14** (staging `8ff9a545`, CI passed): all six checks below pass (user:
+"All 6 passes"). Added afterwards at the user's request (2026-12-14): **Shift+Enter** in the
+one-line box opens the several-names box with the typed name as its first line and the cursor on
+the next; **Ctrl/Cmd+Enter** creates from either box; the link reads "Add several at once
+(Shift+Enter)" (`nameKeyAction` in `lib/nameList.ts`, tested; driven once in a real browser
+against the mocked dashboard: Alpha, Shift+Enter, Beta, Enter, Gamma gave three lines, "Create 3
+puzzles" and the cursor in the box).
+
+The checks: (1) New puzzle, one name, Enter: as before. (2) "Add several at
+once", three names with one that exists: the note names it, the button says "Create 2 puzzles",
+and one toast reports both. (3) Paste three lines into the one-line box: it becomes the
+multi-line box. (4) New Group, several, type Metapuzzle: each gets its target. (5) Add mini
+(under a puzzle's row and in its drawer), several: the minis appear, one toast. (6) A name that
+fails on the server (a group whose name exists but is not on your board): yellow toast naming it,
+the others made.
+
+*The duplicate-name check leaves minis out: built 2026-12-14 on branch `name-lists`, not pushed.*
+Found by the user testing lists: `!p Crossword` was refused because a MINI was called
+Crossword. Ruled (user, 2026-12-13: "duplicate check ignores minis"): the rule stops the same
+puzzle being added twice, so it stays between ordinary puzzles and no longer counts minis,
+either way (`check_duplicates_in_hunt`): a mini's name never blocks a create or a rename, and
+a mini being renamed is never blocked. Minis still have no rule among themselves. Dropping the
+rule altogether was considered and not done: it is what refuses the second of two people
+adding the same puzzle. To check on test: with a mini called "Crossword" under some puzzle,
+`!p Crossword` creates a puzzle; a second `!p Crossword` is refused; in the mini's thread
+`!rename_puzzle` to an ordinary puzzle's name is accepted.
+
+*Name lists, stage 2 (groups): built 2026-12-13 on branch `name-lists`, not pushed.*
+`!new_group A, B, C` and every alias (`!g`, `!r`, `!mp`, `!cs`, `!ra`): the same confirm, with
+the alias's type and target-puzzle name for each (`!r Alpha, Beta` makes targets "Alpha - meta"
+and "Beta - meta"). A group whose name, or whose target puzzle's name, is taken is marked and
+skipped. The prompt warns when the server has room for fewer groups than the list (five
+channels and a category each, the command's own measure), and each group's room is checked
+again as it is made. Gates: pytest 5766, ruff clean, basedpyright 0. Not tried against Discord.
+
+Hand-test (test site, as an organiser; written from the code, not run). In a scratch hunt's
+main channel:
+1. `!mp Solo Meta`: created at once, no prompt (as before).
+2. `!mp Alpha Meta, Beta Meta`: "Create 2 metapuzzles?" with **Create 2**, **One metapuzzle
+   with the whole name**, **Cancel**. **Cancel**: nothing made.
+3. The same, **Create 2**: two categories, each with its target channel; one reply.
+4. `!r Gamma, Delta`, **Create 2**: targets named "Gamma - meta" and "Delta - meta".
+5. `!g Loose Ends, Alpha Meta`: Alpha Meta is marked "already exists, will be skipped";
+   **Create 1** makes only Loose Ends.
+6. `!cs Salt, Pepper`, **One capstone with the whole name**: one capstone "Salt, Pepper".
+7. As a non-organiser: `!mp A, B` is refused before any prompt.
+
+*Name lists, stage 1: on test 2026-12-13 (pushed as staging `fc91ab15`), not yet checked.* `!p A, B, C` and
+`!add_mini A, B, C` (design: `docs/superpowers/specs/2026-12-13-name-lists-design.md`). A line
+with a comma is shown back and confirmed; the prompt always offers the whole line as one name.
+A single name behaves exactly as before, except that `!add_mini` now says "Discord would not
+create its thread" instead of raising when the thread fails. The cap of 20 names is a guess.
+Gates: pytest 5756, ruff clean, basedpyright 0. Not tried against Discord.
+
+Hand-test (test site; written from the code, not run). In a scratch hunt, in the hunt's channel:
+1. `!p Solo`: created at once, no prompt (as before).
+2. `!p Alpha, Beta, Gamma`: "Create 3 puzzles?" listing the three, with **Create 3**,
+   **One puzzle with the whole name**, **Cancel**. Press **Cancel**: "Cancelled. Nothing was
+   created.", and no channel appears.
+3. The same line, **Create 3**: three channels and sheets, in the order typed, and one reply
+   "Created 3 puzzles: …" with a link to each channel.
+4. `!p Alpha, Delta`: the prompt says "Create 1 puzzle?" and marks Alpha "already exists,
+   will be skipped". **Create 1** makes only Delta.
+5. `!p Hello, World`, **One puzzle with the whole name**: one puzzle named "Hello, World".
+6. `!metapuzzle Round One`; in its channel `!p Echo, Foxtrot`, **Create 2**: both land in Round
+   One's category and are tagged into it.
+7. In Echo's channel: `!add_mini One, Two, Three`, **Create 3**: three threads, the pinned mini
+   list shows all three, one reply.
+8. In mini One's thread: `!p Golf, Hotel`: one prompt with **2 new minis of Echo**,
+   **2 puzzles in Round One**, **One puzzle with the whole name**, **Cancel**. Try the first
+   (two more minis of Echo), then again with the second (two puzzles in Round One).
+9. In Round One's channel `!p India, Juliet`, and leave the prompt open. On the dashboard,
+   change the status of Round One's own puzzle: it saves at once (no lock is held while the
+   bot waits). Then **Cancel**.
+10. `!p` followed by 21 names separated by commas: refused, nothing created.
 
 *Stage 3a hand-test (test site; written from the code; run 2026-12-13, see above).* Do 3 to 6 first: they
 rest on locks and live Sheets the suite only mocks.

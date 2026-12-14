@@ -100,6 +100,25 @@ async def puzzles_lock(puzzle_ids):
         yield
 
 
+def with_minis_lock_ids(puzzle_id):
+    """*puzzle_id* plus every mini of it: what an edge holds, in ONE `puzzles_lock`
+    call (H5), to delete a puzzle's minis, or the puzzle and its minis with it.
+
+    The rule (user, 2026-12-13): whatever changes or deletes a mini holds that
+    mini's lock; the parent's lock is only for adding a mini. Deleting ONE mini
+    therefore holds just that mini's lock. Deleting them all holds each of theirs
+    and the parent's too, so nobody adds one meanwhile. Before this a delete held
+    only the parent's, so an answer-count change to a mini (the mini's lock) could
+    run inside it and leave a hand-set Expect one out (review 2026-12-13, finding 3).
+
+    Read before the lock is taken, like convert_lock_ids: a mini added in that
+    window is deleted without its own lock held. It has existed for moments.
+    """
+    from bot.store import PuzzleJsonDb
+
+    return {puzzle_id} | {m.id for m in PuzzleJsonDb.get_minis(puzzle_id)}
+
+
 def convert_lock_ids(*, puzzle_id=None, tag_group=None):
     """Every puzzle id a convert must hold to mutate a group: the group's members
     (which include its target -- the target carries a `target` self-edge row) plus

@@ -56,11 +56,13 @@ _GROUP_TARGET_KIND = {"Metapuzzle": "meta", "Capstone": "capstone", "Runaround":
 # Per-puzzle async mutex — shared with the web edge via bot/core/locks so a
 # dashboard write serializes against the matching bang-command (see M4).
 from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lock_ids,
+                            with_minis_lock_ids,
                             group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.refusals import ALREADY_SOLVED
+from bot.core.name_list import MAX_NAMES, NameList, split_names
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES, \
     full_delete_puzzles
 from bot.cogs.ui import ChoiceView, ConfirmView
@@ -404,12 +406,17 @@ class Puzzles(commands.Cog):
                 env["hunt"] = refreshed_hunt
 
     @asynccontextmanager
-    async def _relock_puzzle(self, ctx, puzzle_id):
+    async def _relock_puzzle(self, ctx, puzzle_id, *, with_minis=False):
         """Take a puzzle's lock again after a prompt run outside it
         (after_puzzle_unlock, L1), re-read the command's environment, and yield
         the puzzle as it is now: None if it was deleted while the user chose.
-        The caller re-checks that what the user confirmed still holds."""
-        async with puzzle_lock(puzzle_id):
+        The caller re-checks that what the user confirmed still holds.
+
+        ``with_minis``: also every mini's lock, in the one acquisition, for a
+        command about to delete them (locks.with_minis_lock_ids)."""
+        lock = (puzzles_lock(with_minis_lock_ids(puzzle_id)) if with_minis
+                else puzzle_lock(puzzle_id))
+        async with lock:
             self._refresh_environment(ctx, puzzle_id)
             yield PuzzleJsonDb.get_by_attr(id=puzzle_id)
 
@@ -1166,6 +1173,8 @@ class Puzzles(commands.Cog):
         Run in the hunt or group you want the puzzle to belong to. Alias: `!p`
         In a mini's thread it asks whether you meant a new mini of that puzzle
         or a puzzle in the group.
+        Several at once: `!p Alpha, Beta, Gamma` shows the list back and asks
+        before creating them (or the whole line as one name).
 
         Delegates to PuzzleService.create_puzzle (Phase 5 strangle).
         Bang-edge duplicate check + ctx.send ack stay at this level.
@@ -1178,6 +1187,8 @@ class Puzzles(commands.Cog):
 
         env = self.environment.get(ctx.message.id)
         round_data = env.get("tag_group") if env else None
+        # `!p A, B, C`: a list is shown back and confirmed before anything is made.
+        parsed = split_names(arg)
 
         # In a mini's thread the new puzzle could be a mini of the same parent or
         # an ordinary puzzle in the group: ask before anything is created.
@@ -1194,7 +1205,11 @@ class Puzzles(commands.Cog):
                 group = self._tag_group_for_channel(parent_channel)
             if group is not None and group.type == MINIMETA_GROUP_TYPE:
                 group = None
+            if parsed.is_list:
+                return await self._puzzle_list_cmd(ctx, hunt, group, parsed, mini_parent=parent)
             return await self._ask_mini_or_puzzle(ctx, hunt, parent, group, puzzle_name)
+        if parsed.is_list:
+            return await self._puzzle_list_cmd(ctx, hunt, round_data, parsed)
         await self._create_puzzle_in_group(ctx, hunt, round_data, puzzle_name)
 
     async def _ask_mini_or_puzzle(self, ctx, hunt, parent, round_data, puzzle_name):
@@ -1231,10 +1246,6 @@ class Puzzles(commands.Cog):
 
     async def _create_puzzle_in_group(self, ctx, hunt, round_data, puzzle_name):
         """Create an ordinary puzzle in *round_data* (None: the hunt). The body of `!p`."""
-        from bot.core.notifier import DiscordNotifier
-
-        guild = ctx.guild
-
         # Serialize check+create per hunt, exactly as POST /hunts/<uid>/puzzles
         # does: create_puzzle takes no lock of its own (bot/core is lock-free by
         # convention) and awaits Sheets and Discord for seconds between the check
@@ -1252,39 +1263,210 @@ class Puzzles(commands.Cog):
         # on Accept a second pass re-runs the checks and creates with -N.
         mode = "ask"
         while True:
-            clash = None
-            async with hunt_create_lock(hunt.id):
-                if PuzzleJsonDb.check_duplicates_in_hunt(puzzle_name, hunt.id):
-                    return await ctx.send(
-                        f":exclamation: Puzzle **{puzzle_name}** already exists in this "
-                        "hunt, please use a different name"
-                    )
-                if await self.check_available_space(ctx, 1) is False:
-                    return await ctx.send(
-                        ":x: There is no free channel to create this puzzle, please inform "
-                        "the moderators."
-                    )
-                try:
-                    await self.service.create_puzzle(
-                        guild, hunt, round_data, puzzle_name,
-                        is_meta=False, notifier=DiscordNotifier(self.bot),
-                        on_channel_clash=mode,
-                    )
-                except ChannelNameClash as exc:
-                    clash = exc
-                except RuntimeError:
-                    return await ctx.send(":x: Failed to create puzzle (server full?).")
-                except HttpError:
-                    # The sheet is made before the channel, so nothing was created.
-                    logger.exception("!puzzle: sheet creation failed for %s", puzzle_name)
-                    return await ctx.send(
-                        ":x: Couldn't create the puzzle's Google sheet, so the puzzle was "
-                        "not created. Please try again shortly.")
-            if clash is None:
+            status, detail = await self._create_one_puzzle(
+                ctx, hunt, round_data, puzzle_name, mode)
+            if status != "clash":
                 break
-            if not await self._confirm_channel_suffix(ctx, clash, "created"):
+            if not await self._confirm_channel_suffix(ctx, detail, "created"):
                 return
             mode = "suffix"
+        if status != "created":
+            await ctx.send(self._PUZZLE_NOT_CREATED[status].format(name=puzzle_name))
+
+    # What `!p` replies when a puzzle was not created, by _create_one_puzzle status.
+    _PUZZLE_NOT_CREATED = {
+        "duplicate": (":exclamation: Puzzle **{name}** already exists in this "
+                      "hunt, please use a different name"),
+        "no_space": (":x: There is no free channel to create this puzzle, please inform "
+                     "the moderators."),
+        "failed": ":x: Failed to create puzzle (server full?).",
+        "sheet_failed": (":x: Couldn't create the puzzle's Google sheet, so the puzzle was "
+                         "not created. Please try again shortly."),
+    }
+    # The same reasons, as they read beside a name in a list's report.
+    _PUZZLE_LIST_REASON = {
+        "duplicate": "already exists",
+        "no_space": "no free channel on the server",
+        "failed": "could not be created (server full?)",
+        "sheet_failed": "its Google sheet could not be created",
+    }
+
+    async def _create_one_puzzle(self, ctx, hunt, round_data, puzzle_name, mode):
+        """One check-and-create under the hunt's create lock. Returns
+        ("created", puzzle), ("clash", ChannelNameClash) (only with mode "ask";
+        nothing was written), or ("duplicate" | "no_space" | "failed" |
+        "sheet_failed", None). Says nothing itself: `!p` and a list report it
+        differently."""
+        from bot.core.notifier import DiscordNotifier
+
+        async with hunt_create_lock(hunt.id):
+            if PuzzleJsonDb.check_duplicates_in_hunt(puzzle_name, hunt.id):
+                return "duplicate", None
+            if await self.check_available_space(ctx, 1) is False:
+                return "no_space", None
+            try:
+                puzzle = await self.service.create_puzzle(
+                    ctx.guild, hunt, round_data, puzzle_name,
+                    is_meta=False, notifier=DiscordNotifier(self.bot),
+                    on_channel_clash=mode,
+                )
+            except ChannelNameClash as exc:
+                return "clash", exc
+            except RuntimeError:
+                return "failed", None
+            except HttpError:
+                # The sheet is made before the channel, so nothing was created.
+                logger.exception("!puzzle: sheet creation failed for %s", puzzle_name)
+                return "sheet_failed", None
+        return "created", puzzle
+
+    # --- name lists (docs/superpowers/specs/2026-12-13-name-lists-design.md) ---
+
+    @staticmethod
+    def _shown(name, limit=60):
+        """A name as shown in a list prompt or report: bold, cut if very long."""
+        return f"**{name if len(name) <= limit else name[:limit - 1] + chr(0x2026)}**"
+
+    async def _confirm_name_list(self, ctx, parsed: NameList, *, noun, notes=None,
+                                 skip=(), choices=None, warning=None):
+        """Show a typed list back and ask before anything is created (user,
+        2026-12-13: "Confirm the list definitely"). Always offers the whole line
+        as ONE name too, because a name may contain a comma. Returns the chosen
+        key: "list", "one", one of *choices*' keys, or None (cancelled, timed out
+        or refused here, after saying so).
+
+        *notes*: {name: text} shown beside a name ("already exists, will be
+        skipped"). A name in *skip* is listed but not counted. *choices*: the
+        buttons for the list reading, as (key, label-with-{n}) pairs, when
+        "Create {n}" is not the only one (`!p` in a mini's thread). *warning*:
+        a line about the whole list (it will not all fit on the server)."""
+        notes = notes or {}
+        if parsed.too_many:
+            await ctx.send(
+                f":x: That is {len(parsed.names)} names, and I create at most {MAX_NAMES} "
+                "from one line. Nothing was created.")
+            return None
+        count = len([n for n in parsed.names if n not in skip])
+        plural = noun if count == 1 else f"{noun}s"
+        lines = [f"Create {count} {plural}?"]
+        for name in parsed.names:
+            note = notes.get(name)
+            lines.append(f"\u2022 {self._shown(name)}" + (f" \u2014 {note}" if note else ""))
+        if parsed.repeats:
+            lines.append("Listed twice, kept once: "
+                         + ", ".join(self._shown(n) for n in parsed.repeats) + ".")
+        if warning:
+            lines.append(warning)
+        lines.append(f"Or is the whole line one name? {self._shown(parsed.raw.strip(), 100)}")
+        buttons = []
+        if count:
+            for key, label in (choices or [("list", "Create {n}")]):
+                buttons.append((key, label.format(n=count), discord.ButtonStyle.success))
+        buttons.append(("one", f"One {noun} with the whole name", discord.ButtonStyle.primary))
+        buttons.append(("cancel", "Cancel", discord.ButtonStyle.secondary))
+        view = ChoiceView(ctx.author.id, buttons)
+        view.message = await ctx.send("\n".join(lines)[:1900], view=view)
+        await view.wait()
+        if view.value in (None, "cancel"):
+            await ctx.send(":x: Cancelled. Nothing was created.")
+            return None
+        return view.value
+
+    def _list_report(self, noun, made, missed):
+        """The one reply after a list ran: what was made, and what was not and
+        why (a failure part-way never stops the rest). *made*: display strings;
+        *missed*: (name, reason) pairs."""
+        lines = []
+        if made:
+            plural = noun if len(made) == 1 else f"{noun}s"
+            lines.append(f":white_check_mark: Created {len(made)} {plural}: " + ", ".join(made) + ".")
+        if missed:
+            lines.append(":x: Not created: " + "; ".join(
+                f"{self._shown(name)} ({reason})" for name, reason in missed) + ".")
+        return "\n".join(lines)[:1900] if lines else ":x: Nothing was created."
+
+    async def _create_puzzles_from_list(self, ctx, hunt, round_data, names):
+        """Create each of *names* as an ordinary puzzle, one after another (each
+        takes the hunt's create lock in turn, as a single `!p` does), then send
+        one report. A channel name taken by then gets the next free -N."""
+        made, missed = [], []
+        for name in names:
+            status, detail = await self._create_one_puzzle(ctx, hunt, round_data, name, "suffix")
+            if status == "created":
+                made.append(f"{self._shown(name)} <#{getattr(detail, 'channel_id', 0)}>")
+            else:
+                missed.append((name, self._PUZZLE_LIST_REASON.get(status, "could not be created")))
+        await ctx.send(self._list_report("puzzle", made, missed))
+
+    async def _create_minis_from_list(self, ctx, parent, names, *, refresh_pin):
+        """Create each of *names* as a mini of *parent*, one after another, under
+        the parent's lock the caller holds; refresh the pinned mini list once."""
+        made, missed = [], []
+        for name in names:
+            mini, refusal = await self._create_one_mini(ctx, parent, name)
+            if mini is not None:
+                made.append(f"{self._shown(name)} <#{mini.channel_id}>")
+            else:
+                missed.append((name, refusal))
+        if made:
+            await refresh_pin()
+        await ctx.send(self._list_report("mini", made, missed))
+
+    async def _puzzle_list_cmd(self, ctx, hunt, round_data, parsed: NameList, *,
+                               mini_parent=None):
+        """`!p A, B, C`: confirm the list, then create each. In a mini's thread
+        (*mini_parent* set) the one prompt also asks whether they are new minis of
+        that puzzle or puzzles in the group, for all of them. The prompt runs
+        after the command's puzzle lock is released (L1)."""
+        guild = ctx.guild
+        here = self.get_puzzle(ctx)
+        here_id = here.id if here is not None else None
+        notes, skip = {}, set()
+        for name in parsed.names:
+            if PuzzleJsonDb.check_duplicates_in_hunt(name, hunt.id):
+                notes[name] = "already exists, will be skipped"
+                skip.add(name)
+                continue
+            clash = self.service.channel_clash_for(guild, hunt, round_data, name)
+            if clash is not None:
+                notes[name] = f"its channel will be named `{clash.suggested}`"
+        choices = None
+        if mini_parent is not None:
+            where = (f"in {round_data.name}" if round_data is not None else "(ordinary)")
+            choices = [("minis", "{n} new minis of " + mini_parent.name[:40]),
+                       ("list", "{n} puzzles " + where[:40])]
+
+        async def prompt_then_create():
+            choice = await self._confirm_name_list(
+                ctx, parsed, noun="puzzle", notes=notes, skip=skip, choices=choices)
+            if choice is None:
+                return
+            wanted = [n for n in parsed.names if n not in skip]
+            if choice == "one":
+                whole = parsed.raw.strip()
+                if mini_parent is not None:
+                    return await self._ask_mini_or_puzzle(ctx, hunt, mini_parent, round_data, whole)
+                return await self._create_puzzle_in_group(ctx, hunt, round_data, whole)
+            if choice == "minis":
+                assert mini_parent is not None      # the button is only offered in a mini's thread
+                async with puzzle_lock(mini_parent.id):
+                    fresh = PuzzleJsonDb.get_by_attr(id=mini_parent.id)
+                    if fresh is None:
+                        await ctx.send(":x: This puzzle no longer exists \u2014 nothing created.")
+                        return
+                    # Minis have no duplicate rule: every listed name is made.
+                    await self._create_minis_from_list(
+                        ctx, fresh, parsed.names,
+                        refresh_pin=lambda: self.web_refresh_info(guild, hunt, fresh))
+                return
+            if mini_parent is None and here_id is not None:
+                # As a single `!p` in a group's channel: under that puzzle's lock.
+                async with self._relock_puzzle(ctx, here_id):
+                    await self._create_puzzles_from_list(ctx, hunt, round_data, wanted)
+            else:
+                await self._create_puzzles_from_list(ctx, hunt, round_data, wanted)
+
+        await after_puzzle_unlock(prompt_then_create)
 
     # --- legacy create twins removed (Phase 5 strangle) ---
 
@@ -2151,15 +2333,16 @@ class Puzzles(commands.Cog):
         name = puzzle.name
 
         async def confirm_then_delete():
-            # Confirm outside the lock (L1), then take it again for the delete: the
-            # same span the dashboard's DELETE /puzzles/<id>/minis holds.
+            # Confirm outside the lock (L1), then take it again for the delete,
+            # with every mini's lock (whatever deletes a mini holds its lock): the
+            # same set the dashboard's DELETE /puzzles/<id>/minis holds.
             if not await self._confirm_destructive(
                     ctx, f"Delete all {count} {_minis(count)} of **{name}** "
                          f"(threads and sheet tabs)? This can't be undone."):
                 return
             # Re-read under the lock. The service re-reads the minis itself, so a
             # puzzle emptied while the prompt was open reports no_minis.
-            async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+            async with self._relock_puzzle(ctx, puzzle_id, with_minis=True) as fresh:
                 if fresh is None:
                     await ctx.send(":x: This puzzle no longer exists \u2014 nothing was deleted.")
                     return
@@ -2193,41 +2376,81 @@ class Puzzles(commands.Cog):
 
         Usage: `!add_mini name`
         Example: `!add_mini hidden word search`
-        Run in any puzzle's channel."""
+        Run in any puzzle's channel. Several at once: `!add_mini One, Two, Three`
+        shows the list back and asks before creating them."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
         name = " ".join(args).strip()
         if not name:
             return await ctx.send(":x: Provide a name: `!add_mini Puzzle Name`")
+        parsed = split_names(name)
+        if parsed.is_list:
+            return await self._mini_list_cmd(ctx, puzzle, parsed)
         # The mini list lives on this puzzle's pin: refresh the channel it was typed in.
         await self._add_mini_to(ctx, puzzle, name,
                                 refresh_pin=lambda: self.info(ctx, update=True))
+
+    async def _mini_list_cmd(self, ctx, parent, parsed: NameList):
+        """`!add_mini A, B, C`: confirm the list (outside the lock, L1), then
+        create each under the parent's lock, taken again."""
+        parent_id = parent.id
+
+        async def prompt_then_create():
+            choice = await self._confirm_name_list(ctx, parsed, noun="mini")
+            if choice is None:
+                return
+            async with self._relock_puzzle(ctx, parent_id) as fresh:
+                if fresh is None:
+                    await ctx.send(":x: This puzzle no longer exists \u2014 nothing created.")
+                    return
+                async def refresh_pin():
+                    await self.info(ctx, update=True)
+                if choice == "one":
+                    return await self._add_mini_to(
+                        ctx, fresh, parsed.raw.strip(), refresh_pin=refresh_pin)
+                await self._create_minis_from_list(
+                    ctx, fresh, parsed.names, refresh_pin=refresh_pin)
+
+        await after_puzzle_unlock(prompt_then_create)
 
     async def _add_mini_to(self, ctx, parent, name, *, refresh_pin):
         """Create a mini of *parent*, refresh its pinned mini list through
         *refresh_pin* (an awaitable factory) and reply. Shared by `!add_mini` and
         the "New mini" choice of `!p` in a mini's thread, so both give the same
         refusals and the same reply."""
+        mini, refusal = await self._create_one_mini(ctx, parent, name)
+        if mini is None:
+            return await ctx.send(f":x: {refusal}")
+        await refresh_pin()  # refresh the minimeta's pinned mini list
+        await ctx.send(f":white_check_mark: Created mini **{mini.name}**. Thread: <#{mini.channel_id}>")
+
+    async def _create_one_mini(self, ctx, parent, name):
+        """Create one mini of *parent*. Returns (mini, None), or (None, why not)
+        as a sentence. Says nothing itself: `!add_mini` and a list report it
+        differently."""
         try:
             mini = await self.service.create_mini(
                 ctx.guild, self.get_hunt(ctx), parent, name
             )
         except RuntimeError as exc:
             if str(exc) == "parent_sheet_missing":
-                return await ctx.send(
-                    ":x: This puzzle has no spreadsheet of its own, so a mini's tab has "
+                return None, (
+                    "This puzzle has no spreadsheet of its own, so a mini's tab has "
                     "nowhere to go. Run `!reconcile apply` to recreate it, then try again.")
             if str(exc) in MINI_REFUSALS:
-                return await ctx.send(f":x: {MINI_REFUSALS[str(exc)]}")
-            return await ctx.send(f":x: Could not create mini-puzzle: {exc}")
+                return None, MINI_REFUSALS[str(exc)]
+            return None, f"Could not create mini-puzzle: {exc}"
         except HttpError:
             logger.exception("!add_mini: sheet creation failed for %s", name)
-            return await ctx.send(
-                ":x: Couldn't create the mini-puzzle's Google sheet tab, so the mini was "
+            return None, (
+                "Couldn't create the mini-puzzle's Google sheet tab, so the mini was "
                 "not created. Please try again shortly.")
-        await refresh_pin()  # refresh the minimeta's pinned mini list
-        await ctx.send(f":white_check_mark: Created mini **{mini.name}**. Thread: <#{mini.channel_id}>")
+        except discord.HTTPException:
+            # The thread failed; create_mini took the half-made mini back.
+            logger.exception("!add_mini: thread creation failed for %s", name)
+            return None, "Discord would not create its thread, so the mini was not created."
+        return mini, None
 
     @commands.command()
     async def list_minis(self, ctx):
@@ -2448,7 +2671,9 @@ class Puzzles(commands.Cog):
 
         async def confirm_then_delete():
             # Confirm outside the lock (L1), as !delete_minis does, then take the
-            # MINI's lock for the delete: the one the dashboard's delete holds.
+            # MINI's lock for the delete, as the dashboard's delete of a mini
+            # does: whatever changes or deletes a mini holds that mini's lock
+            # (user, 2026-12-13; locks.with_minis_lock_ids).
             if not await self._confirm_destructive(
                     ctx, f"Delete mini-puzzle **{name}**, its thread and its sheet tab?"):
                 return
@@ -2839,7 +3064,8 @@ class Puzzles(commands.Cog):
         if target_group.id not in (puzzle.tags or []):
             await ctx.send(f":x: This puzzle isn't in {target_group.name}.")
             return
-        await self.service.untag_from(puzzle, target_group, guild=self.get_guild(ctx))
+        await self.service.untag_from(puzzle, target_group, guild=self.get_guild(ctx),
+                                      rehome=True)
         await ctx.send(
             f":white_check_mark: This puzzle has been removed from {target_group.name}.")
 
@@ -3112,12 +3338,7 @@ class Puzzles(commands.Cog):
           !new_group / !group / !g → Group (no meta puzzle)
         (!round is a hidden legacy alias of !new_group but keeps its old type.)
         """
-        from bot.core.notifier import DiscordNotifier
-        from bot.core.puzzle_service import (
-            GROUP_TYPE_INPUT_ALIASES,
-            default_source_mode_for,
-            meta_puzzle_name_for,
-        )
+        from bot.core.puzzle_service import GROUP_TYPE_INPUT_ALIASES
 
         command_key = command.casefold()
 
@@ -3144,10 +3365,49 @@ class Puzzles(commands.Cog):
         # cog_before_invoke always resolves the hunt. Named because the create
         # lock below is keyed on hunt.id.
         assert hunt is not None
+        parsed = split_names(round_name)
+        if parsed.is_list:
+            # `!mp A, B, C`: shown back and confirmed, then each is made (name lists).
+            await self._group_list_cmd(ctx, hunt, parsed, input_label, group_type)
+            return None, None       # the list said everything itself
 
-        # --- Delegate to service ---
+        new_round, puzzle, code = await self._create_one_group(
+            ctx, hunt, round_name, input_label, group_type)
+        if code == "round_exists":
+            await ctx.send(
+                f":exclamation: **{group_type} {round_name}** already exists in this "
+                "hunt or will lead to a duplicate channel name, please use a "
+                "different name."
+            )
+        elif code == "puzzle_name_clash":
+            await ctx.send(
+                f":exclamation: **{group_type} {round_name}** will cause a puzzle "
+                "name clash within this hunt, please use a different name."
+            )
+        elif code in ("no_category_space", "category_exists"):
+            await ctx.send(
+                ":exclamation: Category creation failed — server may be full or "
+                "the category already exists."
+            )
+        return new_round, puzzle    # (None, None) when it failed: the error was sent above
+
+    # Why a group in a list was not created, by create_tag_group's refusal code.
+    _GROUP_LIST_REASON = {
+        "round_exists": "already exists, or would duplicate a channel name",
+        "puzzle_name_clash": "a puzzle with its target's name already exists",
+        "no_category_space": "its category could not be created (server full?)",
+        "category_exists": "its category already exists",
+        "no_space": "not enough room on the server",
+    }
+
+    async def _create_one_group(self, ctx, hunt, round_name, input_label, group_type):
+        """One group, under the hunt's create lock. Returns (group, target puzzle or
+        None, None), or (None, None, refusal code). Says nothing itself: a single
+        create and a list report it differently."""
+        from bot.core.notifier import DiscordNotifier
+        from bot.core.puzzle_service import default_source_mode_for, meta_puzzle_name_for
+
         meta_puzzle_name = meta_puzzle_name_for(input_label, round_name)
-
         try:
             notifier = DiscordNotifier(self.bot)
             # Same per-hunt create lock as the web /metas route: create_tag_group
@@ -3165,26 +3425,75 @@ class Puzzles(commands.Cog):
             source_mode = default_source_mode_for(group_type)
             if source_mode:
                 await self.service.set_source_mode(hunt, new_round, source_mode)
-            return new_round, puzzle
+            return new_round, puzzle, None
         except RuntimeError as exc:
-            err_code = str(exc)
-            if err_code == "round_exists":
-                await ctx.send(
-                    f":exclamation: **{group_type} {round_name}** already exists in this "
-                    "hunt or will lead to a duplicate channel name, please use a "
-                    "different name."
-                )
-            elif err_code == "puzzle_name_clash":
-                await ctx.send(
-                    f":exclamation: **{group_type} {round_name}** will cause a puzzle "
-                    "name clash within this hunt, please use a different name."
-                )
-            elif err_code in ("no_category_space", "category_exists"):
-                await ctx.send(
-                    ":exclamation: Category creation failed — server may be full or "
-                    "the category already exists."
-                )
-            return None, None  # error already sent, stop further processing
+            return None, None, str(exc)
+
+    def _groups_that_fit(self, guild) -> int:
+        """How many more groups the server has room for, as `!new_group`'s own
+        check counts it: five channels and one category each."""
+        channels = self.MAX_CHANNELS_PER_GUILD - len(guild.channels)
+        categories = self.MAX_CATEGORIES - len(guild.categories)
+        return max(0, min(channels // 5, categories))
+
+    async def _group_list_cmd(self, ctx, hunt, parsed: NameList, input_label, group_type):
+        """`!mp A, B, C` (any of !new_group's aliases): confirm the list, then
+        create each group, one after another. The command holds no puzzle lock
+        (it runs in the hunt's channel), so the prompt needs no hand-off."""
+        from bot.core.puzzle_service import meta_puzzle_name_for
+
+        noun = input_label.lower()
+        notes, skip = {}, set()
+        for name in parsed.names:
+            target_name = meta_puzzle_name_for(input_label, name)
+            if TagGroupJsonDb.check_duplicates_in_hunt(name, hunt):
+                notes[name] = "already exists, will be skipped"
+            elif target_name and PuzzleJsonDb.check_duplicates_in_hunt(target_name, hunt.id):
+                notes[name] = (f"a puzzle named {self._shown(target_name)} already exists, "
+                               "will be skipped")
+            else:
+                continue
+            skip.add(name)
+        wanted = [n for n in parsed.names if n not in skip]
+        fits = self._groups_that_fit(ctx.guild)
+        warning = None
+        if len(wanted) > fits:
+            warning = (f":warning: The server has room for about {fits} more "
+                       f"{'group' if fits == 1 else 'groups'} (five channels and a category "
+                       "each). The rest will not be created.")
+        choice = await self._confirm_name_list(
+            ctx, parsed, noun=noun, notes=notes, skip=skip, warning=warning)
+        if choice is None:
+            return
+        if choice == "one":
+            whole = parsed.raw.strip()
+            if await self.check_available_space(ctx, 5, 1) is False:
+                return await ctx.send(":x: There is not enough enough space on the server to "
+                                      "create a new group, please inform the moderators.")
+            tag_group, puzzle, code = await self._create_one_group(
+                ctx, hunt, whole, input_label, group_type)
+            made = ([self._group_made(whole, puzzle)] if tag_group is not None else [])
+            missed = ([] if tag_group is not None
+                      else [(whole, self._GROUP_LIST_REASON.get(code or "", "could not be created"))])
+            return await ctx.send(self._list_report(noun, made, missed))
+        made, missed = [], []
+        for name in wanted:
+            if await self.check_available_space(ctx, 5, 1) is False:
+                missed.append((name, self._GROUP_LIST_REASON["no_space"]))
+                continue
+            tag_group, puzzle, code = await self._create_one_group(
+                ctx, hunt, name, input_label, group_type)
+            if tag_group is not None:
+                made.append(self._group_made(name, puzzle))
+            else:
+                missed.append((name, self._GROUP_LIST_REASON.get(code or "", "could not be created")))
+        await ctx.send(self._list_report(noun, made, missed))
+
+    def _group_made(self, name, puzzle):
+        """A created group as a list's report shows it: its name, and a link to
+        its target puzzle's channel when it has one."""
+        channel_id = getattr(puzzle, "channel_id", 0) if puzzle is not None else 0
+        return f"{self._shown(name)} <#{channel_id}>" if channel_id else self._shown(name)
 
     # "round" is a legacy alias (bot/help_command.py LEGACY_ALIASES): it still
     # works but !help hides it. The method keeps its name; name= sets the command's.
@@ -3204,13 +3513,16 @@ class Puzzles(commands.Cog):
         • `!cs` / `!capstone name` — a capstone
         • `!ra` / `!runaround name` — a runaround
         Organisers/admins only — creating a group is gated like renaming, deleting
-        and converting one. Adding a puzzle (`!p`) stays open to everyone."""
+        and converting one. Adding a puzzle (`!p`) stays open to everyone.
+        Several at once: `!mp Alpha, Beta, Gamma` shows the list back and asks
+        before creating them (or the whole line as one name)."""
 
         if self.get_channel_type(ctx) != "Hunt":
             await ctx.channel.send(":x: This command must be done from the main Hunt channel")
             return
 
-        if await self.check_available_space(ctx,5,1) is False:
+        # A list checks the room for each group as it goes, and says so up front.
+        if not split_names(arg).is_list and await self.check_available_space(ctx,5,1) is False:
             return await ctx.send(":x: There is not enough enough space on the server to create a new group, please inform the moderators.")
 
         command = ctx.invoked_with
@@ -6297,7 +6609,7 @@ class Puzzles(commands.Cog):
             if not await self._confirm_destructive(
                     ctx, f"Delete puzzle **{puzzle.name}**, its channel and its sheet?"):
                 return
-            async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+            async with self._relock_puzzle(ctx, puzzle_id, with_minis=True) as fresh:
                 if fresh is None:
                     await ctx.send(":x: This puzzle no longer exists — nothing was deleted.")
                     return
