@@ -1384,7 +1384,7 @@ slash commands, which autocomplete as you type.
 | You want to… | Type |
 |---|---|
 | Add a puzzle | `!p Puzzle Name` (in the hunt's main channel, or a group's channel to put it in that group) |
-| Add several puzzles | `!p Alpha, Beta, Gamma`: the bot shows the list and asks before making them. For one puzzle whose name has a comma, press **One puzzle with the whole name** |
+| Add several puzzles | `!p Alpha, Beta, Gamma`: the bot shows the list and asks before making them. For one puzzle whose name has a comma, press **One puzzle with the whole name**, or put the name in quotes: `!p "Hello, World"` |
 | Record the answer | `!s ANSWER` |
 | Record one answer of several | `!partial ANSWER` |
 | Undo a solve | `!unsolve` |

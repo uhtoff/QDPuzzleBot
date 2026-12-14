@@ -1264,6 +1264,12 @@ async def rename_puzzle(puzzle_id):
     # puzzle being renamed so it never clashes with itself.
     if PuzzleJsonDb.check_duplicates_in_hunt(new_name, ctx["hunt"]["id"], exclude_puzzle_id=puzzle_id):
         return jsonify({"error": "duplicate_name"}), 400
+    # A mini only has to differ from the other minis of its puzzle.
+    renamed = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+    rename_cog = puzzles_cog()
+    if (renamed is not None and renamed.mini_of and rename_cog is not None
+            and rename_cog.service.mini_name_taken(renamed.mini_of, new_name, exclude_id=puzzle_id)):
+        return jsonify({"error": "mini_exists", "message": MINI_REFUSALS["mini_exists"]}), 409
 
     async with puzzle_lock(puzzle_id):
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)

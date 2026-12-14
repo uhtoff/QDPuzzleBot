@@ -437,7 +437,8 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
                   </Group>
                 )}
                 {minis.canAdd && addMiniOpen && (
-                  <AddMiniForm parentId={puzzle.id} uid={uid} autoFocus onDone={() => setAddMiniOpen(false)} />
+                  <AddMiniForm parentId={puzzle.id} uid={uid}
+                    existing={(puzzle.mini_puzzles ?? []).map((m) => m.name)} autoFocus onDone={() => setAddMiniOpen(false)} />
                 )}
               </Stack>
             </>

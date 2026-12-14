@@ -48,3 +48,48 @@ def test_too_many_is_over_the_cap_not_at_it():
     over = split_names(", ".join(f"P{i}" for i in range(MAX_NAMES + 1)))
     assert len(at_cap.names) == MAX_NAMES and not at_cap.too_many
     assert over.too_many
+
+
+# --- quotes keep a name together (user, 2026-12-14) ---------------------------------
+
+def test_a_quoted_name_keeps_its_commas_in_a_list():
+    parsed = split_names('"Hello, World", Alpha, "Salt, Pepper, Mustard"')
+    assert parsed.names == ["Hello, World", "Alpha", "Salt, Pepper, Mustard"]
+
+
+def test_one_quoted_name_with_a_comma_is_a_single_name_without_its_quotes():
+    parsed = split_names('"Hello, World"')
+    assert not parsed.is_list
+    assert parsed.single == "Hello, World"
+    assert parsed.raw == '"Hello, World"'
+
+
+def test_curly_quotes_work_as_phones_type_them():
+    assert split_names("\u201cHello, World\u201d, Alpha").names == ["Hello, World", "Alpha"]
+
+
+@pytest.mark.parametrize("text", ['"Heroes"', '"Weird Al" Tribute', "Plain Name", "Alpha,"])
+def test_quotes_that_protect_no_comma_are_ordinary_text(text):
+    """As before lists existed: the name is the line exactly as typed, quotes and all."""
+    parsed = split_names(text)
+    assert not parsed.is_list
+    assert parsed.single == text
+
+
+def test_quotes_with_no_comma_inside_stay_in_the_name_within_a_list():
+    assert split_names('"Heroes", Alpha').names == ['"Heroes"', "Alpha"]
+
+
+def test_an_unclosed_quote_splits_as_plain_text():
+    """The prompt shows the odd pieces, and still offers the whole line as one name."""
+    parsed = split_names('"Hello, World, Alpha')
+    assert parsed.names == ['"Hello', "World", "Alpha"]
+
+
+def test_a_quote_closed_before_more_text_is_not_a_quoted_name():
+    assert split_names('"Hello, World" Tour, Alpha').names == ['"Hello', 'World" Tour', "Alpha"]
+
+
+def test_a_list_keeps_the_whole_line_as_its_single_reading():
+    parsed = split_names('"Hello, World", Alpha')
+    assert parsed.single == parsed.raw == '"Hello, World", Alpha'

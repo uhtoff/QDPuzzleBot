@@ -505,7 +505,7 @@ async def test_bang_add_mini_without_a_parent_file_points_at_reconcile():
     ctx.message.id = 770002
     ctx.send = AsyncMock()
     ctx.env = None
-    await Puzzles.add_mini.callback(cog, ctx, "Tiny")
+    await Puzzles.add_mini.callback(cog, ctx, name="Tiny")
     msg = ctx.send.await_args.args[0]
     assert "!reconcile apply" in msg
 

@@ -1533,7 +1533,42 @@ adding the same puzzle. To check on test: with a mini called "Crossword" under s
 `!p Crossword` creates a puzzle; a second `!p Crossword` is refused; in the mini's thread
 `!rename_puzzle` to an ordinary puzzle's name is accepted.
 
-*Name lists, stage 2 (groups): built 2026-12-13 on branch `name-lists`, not pushed.*
+*Name lists on test, as of 2026-12-14 (staging `743d1ade`).* Tried by the user: the group
+commands with a list ("I've done group commands with a comma"), `!p` with a list (it is how the
+mini name clash was found), all six dashboard checks, and Shift+Enter. NOT tried: `!add_mini`
+with a list in Discord, and `!p` with a list in a mini's thread (stage 1 steps 7 and 8). The
+dashboard's Add mini with several names was tried (check 5). Ship commit `92e3712c` built on
+local main (parents live `7e83dc51` + staging `743d1ade`, tree == staging, no migration).
+
+*Minis of one puzzle have distinct names (user, 2026-12-14; built the same day).* The user made
+One, Two, Three twice under one puzzle: six rows on its table and a tab called "One (2)"
+("Probably shouldn't let this happen! Within one mini"). Minis had no name rule at all. Now a
+mini's name must differ, ignoring case and spacing, from the other minis of the SAME puzzle
+(`PuzzleService.mini_name_taken`): `create_mini` refuses with `mini_exists` before anything is
+made (so `!add_mini`, the dashboard and lists all get it); `!rename_puzzle` and the dashboard's
+rename refuse a sibling's name; a list marks such a name "already exists, will be skipped", in
+Discord and in the dashboard's several-names box. Minis of different puzzles may share a name,
+and a mini may still share one with an ordinary puzzle (ruled 2026-12-13). Existing duplicates
+are left as they are. The dashboard rename's check has no test of its own (the command's has).
+To check on test: under a puzzle with a mini "One", `!add_mini One` is refused;
+`!add_mini One, Four` offers Create 1; renaming another mini of it to "one" is refused; a mini
+"One" under a DIFFERENT puzzle is accepted.
+
+Also tried by the user on test, 2026-12-14: `!add_mini` with a list, a list typed in a mini's
+thread, and quoted names in a list all work.
+
+*Name lists: quotes keep a name together (user, 2026-12-14; built the same day).* The user
+tried `"…"` round a name with a comma and it was split. Now `!p "Hello, World", Alpha` is two
+names and `!p "Hello, World"` one, made at once without the quotes, for `!p`, `!add_mini` and
+the group commands (`split_names`, `NameList.single`). Quotes that protect no comma stay in the
+name as before. `!add_mini` now takes the rest of the line as typed (`*, name`), as `!p` does:
+taken word by word, Discord removed the quotes before a list could see them. Side effect for
+one mini: `!add_mini "Foo" bar` used to make `Foo bar` and now makes `"Foo" bar`, and an
+unclosed quote no longer makes Discord refuse the command. To check on test:
+`!p "Hello, World", Alpha` offers Create 2 with "Hello, World" as one name;
+`!add_mini "Salt, Pepper"` makes one mini, no prompt.
+
+*Name lists, stage 2 (groups): built 2026-12-13, pushed in staging `b2645995`.*
 `!new_group A, B, C` and every alias (`!g`, `!r`, `!mp`, `!cs`, `!ra`): the same confirm, with
 the alias's type and target-puzzle name for each (`!r Alpha, Beta` makes targets "Alpha - meta"
 and "Beta - meta"). A group whose name, or whose target puzzle's name, is taken is marked and

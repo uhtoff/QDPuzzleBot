@@ -100,6 +100,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "A mini can't be tagged into a group.";
     case "mini_of_a_mini":
       return "A mini can't have minis of its own.";
+    case "mini_exists":
+      return "This puzzle already has a mini with that name.";
     case "mini_as_target":
       return "A mini can't be a clue's target. Use the puzzle it belongs to.";
     case "mini_clue_on_parent":

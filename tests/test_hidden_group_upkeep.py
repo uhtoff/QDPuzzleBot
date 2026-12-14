@@ -321,7 +321,7 @@ async def test_bang_add_mini_in_a_mini_reports_the_refusal():
     cog.get_hunt = MagicMock(return_value=make_hunt())
     cog.service.create_mini = AsyncMock(side_effect=RuntimeError("mini_of_a_mini"))
     ctx = make_ctx()
-    await Puzzles.add_mini.callback(cog, ctx, "Tiny")
+    await Puzzles.add_mini.callback(cog, ctx, name="Tiny")
     assert str(ctx.send.await_args.args[0]) == f":x: {MINI_MSG}"
 
 

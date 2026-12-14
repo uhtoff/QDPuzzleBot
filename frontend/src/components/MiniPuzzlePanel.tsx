@@ -18,17 +18,20 @@ interface Props {
 }
 
 /** The name box and Add Mini button: used under a puzzle's row and in its drawer. */
-export function AddMiniForm({ parentId, uid, autoFocus = false, onDone }: {
+export function AddMiniForm({ parentId, uid, existing = [], autoFocus = false, onDone }: {
   parentId: number;
   uid: string;
+  /** The names this puzzle's minis already have: a list marks and skips them. */
+  existing?: string[];
   autoFocus?: boolean;
   /** Called after a mini is created. */
   onDone?: () => void;
 }) {
   const [newName, setNewName] = useState("");
-  // "Add several at once": one name per line. Minis have no duplicate rule.
+  // "Add several at once": one name per line. A name another mini of this
+  // puzzle already has is noted and skipped (the server refuses it too).
   const [several, setSeveral] = useState(false);
-  const plan = planList(newName);
+  const plan = planList(newName, existing);
   const createMini = useCreateMini(uid);
   const submit = () => {
     if (several) {
@@ -121,7 +124,7 @@ export function MiniPuzzlePanel({ parentId, minis, uid, onOpen }: Props) {
           </Group>
         ))}
 
-        <AddMiniForm parentId={parentId} uid={uid} />
+        <AddMiniForm parentId={parentId} uid={uid} existing={minis.map((m) => m.name)} />
       </Stack>
       <SolveModal
         puzzle={minis.find((m) => m.id === solveMini) ?? null}
