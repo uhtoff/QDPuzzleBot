@@ -1,8 +1,11 @@
 import { useState } from "react";
-import { ActionIcon, Anchor, Badge, Box, Button, Group, Indicator, Stack, Text, TextInput, Tooltip } from "@mantine/core";
+import { ActionIcon, Anchor, Badge, Box, Button, Group, Indicator, Stack, Text, Tooltip } from "@mantine/core";
 import { IconCircleCheck, IconCircleX, IconNote } from "@tabler/icons-react";
 import type { MiniPuzzle } from "../types";
 import { useCreateMini } from "../api";
+import { NameListField } from "./NameListField";
+import { createEach, listSummary, planList } from "../lib/nameList";
+import { trackInToast } from "../lib/progressToast";
 import { notifyError } from "../util";
 import { SolveModal } from "./PuzzleEditCells";
 
@@ -23,8 +26,24 @@ export function AddMiniForm({ parentId, uid, autoFocus = false, onDone }: {
   onDone?: () => void;
 }) {
   const [newName, setNewName] = useState("");
+  // "Add several at once": one name per line. Minis have no duplicate rule.
+  const [several, setSeveral] = useState(false);
+  const plan = planList(newName);
   const createMini = useCreateMini(uid);
   const submit = () => {
+    if (several) {
+      const wanted = plan.wanted;
+      if (!wanted.length || plan.tooMany) return;
+      setNewName("");
+      setSeveral(false);
+      void trackInToast({
+        pending: `Making ${wanted.length} minis…`,
+        run: () => createEach(wanted, (name) => createMini.mutateAsync({ puzzleId: parentId, name })),
+        done: (result) => listSummary("mini", result),
+        failed: (reason) => reason,
+      }).then(() => onDone?.());
+      return;
+    }
     if (!newName.trim()) return;
     createMini.mutate(
       { puzzleId: parentId, name: newName.trim() },
@@ -32,18 +51,21 @@ export function AddMiniForm({ parentId, uid, autoFocus = false, onDone }: {
     );
   };
   return (
-    <Group gap="xs">
-      <TextInput
+    <Group gap="xs" align="flex-start">
+      <NameListField
         size="xs"
-        placeholder="New mini name…"
+        placeholder={several ? "New mini names…" : "New mini name…"}
         value={newName}
-        onChange={(e) => setNewName(e.currentTarget.value)}
-        onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
+        onChange={setNewName}
+        several={several}
+        onSeveralChange={setSeveral}
+        onSubmit={submit}
         autoFocus={autoFocus}
-        style={{ flex: 1 }}
+        notes={plan.notes}
       />
-      <Button size="xs" disabled={!newName.trim()} loading={createMini.isPending} onClick={submit}>
-        Add mini
+      <Button size="xs" loading={createMini.isPending} onClick={submit}
+        disabled={several ? !plan.wanted.length || plan.tooMany : !newName.trim()}>
+        {several ? `Add ${plan.wanted.length} ${plan.wanted.length === 1 ? "mini" : "minis"}` : "Add mini"}
       </Button>
     </Group>
   );

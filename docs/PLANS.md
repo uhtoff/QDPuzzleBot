@@ -1492,6 +1492,28 @@ Otherwise not hand-tested: each of the other fixes is a failure path (a failed d
 create) that cannot be produced on the test site by hand. Covered by tests that fail with
 the fix removed; the tag move is tested against the real database.
 
+*Name lists, stage 3 (dashboard): built 2026-12-14 on branch `name-lists`, NOT merged: waiting
+for the user's yes on the before/after pictures.* The New puzzle and New group dialogs and the
+Add mini box keep their one-line name box (Enter still creates); an "Add several at once" link,
+or pasting text with line breaks, swaps in a multi-line box, one name per line (so a comma needs
+no handling). The button then reads "Create 3 puzzles"; names that already exist and names
+listed twice are noted under the box before anything is made; over 20 names the button is off.
+On submit the dialog closes and ONE toast follows the lot, made one after another through the
+existing single-create routes (no server change): green "Created 3 puzzles: …", or yellow with
+"Not created: X (reason)" and a longer stay. A list takes the next free -N channel name without
+asking, as a `!p` list does. `frontend/src/lib/nameList.ts`, `components/NameListField.tsx`.
+Gates: vitest 921 passed (15 new, for the list logic), `tsc` clean. The field itself and the
+three forms' wiring have no test: inspection and the pictures only. Still to do after the yes:
+merge, guide text, and guide picture 16 (the New group dialog now shows the link).
+
+To check on test after the merge: (1) New puzzle, one name, Enter: as before. (2) "Add several at
+once", three names with one that exists: the note names it, the button says "Create 2 puzzles",
+and one toast reports both. (3) Paste three lines into the one-line box: it becomes the
+multi-line box. (4) New Group, several, type Metapuzzle: each gets its target. (5) Add mini
+(under a puzzle's row and in its drawer), several: the minis appear, one toast. (6) A name that
+fails on the server (a group whose name exists but is not on your board): yellow toast naming it,
+the others made.
+
 *The duplicate-name check leaves minis out: built 2026-12-14 on branch `name-lists`, not pushed.*
 Found by the user testing lists: `!p Crossword` was refused because a MINI was called
 Crossword. Ruled (user, 2026-12-13: "duplicate check ignores minis"): the rule stops the same
