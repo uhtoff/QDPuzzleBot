@@ -1,4 +1,4 @@
-import { gidSwitchUrl, parseSheetUrl } from "./lib/sheetUrl.js";
+import { gidSwitchUrl, parseSheetUrl, sheetKeyOf } from "./lib/sheetUrl.js";
 import { pickLinkTab } from "./lib/linkTabs.js";
 import { createRegistry } from "./lib/registry.js";
 import { foldDuplicate } from "./lib/foldTab.js";
@@ -986,19 +986,26 @@ function broadcast(msg) {
   for (const p of ports.keys()) safePost(p, msg);
 }
 
-// A files-mode puzzle's sheet, or the hunt's own spreadsheet (Reference, Meta Matching),
-// already open in another tab: switch there and drop the duplicate, unless the duplicate
-// is its window's only tab. A hunt-sheet link for another of its sheet tabs takes the kept
-// tab there.
+// A files-mode puzzle's sheet, a tabs-hunt puzzle's sheet (same spreadsheet AND gid), or the hunt's
+// own spreadsheet (Reference, Meta Matching), already open in another tab: switch there and drop the
+// duplicate, unless the duplicate is its window's only tab. A hunt-sheet link for another of its sheet
+// tabs takes the kept tab there. A tabs-hunt fold is bound to the sheet both tabs show NOW (their live
+// URLs): the registry can lag a sheet click inside Sheets.
 // `spreadsheetId` is the sheet the fold was queued for: a tab that has since moved to another
 // sheet is the user's, and is left alone.
 async function maybeReuse(tabId, spreadsheetId) {
   const bail = (reason) => debugLog("fold.bail", { tabId, spreadsheetId, reason });
   const entry = registry.get(tabId);
   if (!entry || entry.spreadsheetId !== spreadsheetId) return bail("the tab has moved to another sheet");
-  if (entry.sheet_mode !== "files" && entry.hunt_sheet !== true) return bail("not a files-mode or hunt sheet");
+  const tabsMode = entry.sheet_mode === "tabs" && entry.hunt_sheet !== true;
+  if (entry.sheet_mode !== "files" && entry.hunt_sheet !== true && !tabsMode) return bail("not a files-mode, tabs-mode or hunt sheet");
+  if (tabsMode && (entry.gid === null || entry.gid === undefined)) return bail("a tabs-hunt sheet with no gid");
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) return bail("the tab is gone");
+  // What the fold is bound to: the spreadsheet, or in a tabs hunt the spreadsheet and gid.
+  const key = tabsMode ? `${spreadsheetId}#${entry.gid}` : spreadsheetId;
+  const keyOf = (url) => (tabsMode ? sheetKeyOf(url ?? "") : parseSheetUrl(url ?? "")?.spreadsheetId);
+  if (tabsMode && keyOf(tab.url) !== key) return bail("the tab is on another sheet now");
   const inWindow = await chrome.tabs.query({ windowId: tab.windowId }).catch(() => []);
   const target = registry.reuseTarget(tabId, entry.spreadsheetId, inWindow.length);
   if (target === null) return bail("no other tab to fold into, or the window's only tab");
@@ -1013,20 +1020,20 @@ async function maybeReuse(tabId, spreadsheetId) {
   const folded = await foldDuplicate({
     newTabId: tabId,
     targetId: target,
-    key: entry.spreadsheetId,
+    key,
     switchTo,
     api: {
       focus: () => focusTab(current),
       // Re-check after the awaits: the target may have been closed, or moved to another
       // sheet, and the new tab may no longer reuse it.
-      stillTarget: async (id, spreadsheetId) => {
+      stillTarget: async (id, k) => {
         if (registry.get(id)?.spreadsheetId !== spreadsheetId) return false;
         const kept = await chrome.tabs.get(id).catch(() => null);
         if (!kept) return false;
         // The registry only learns of a navigation via onUpdated; the live tab may already
         // be elsewhere (or heading there), and closing the duplicate would then lose the page.
-        if (parseSheetUrl(kept.url ?? "")?.spreadsheetId !== spreadsheetId) return false;
-        if (kept.pendingUrl && parseSheetUrl(kept.pendingUrl)?.spreadsheetId !== spreadsheetId) return false;
+        if (keyOf(kept.url) !== k) return false;
+        if (kept.pendingUrl && keyOf(kept.pendingUrl) !== k) return false;
         const now = await chrome.tabs.get(tabId).catch(() => null);
         if (!now) return false;
         const count = (await chrome.tabs.query({ windowId: now.windowId }).catch(() => [])).length;
@@ -1034,8 +1041,8 @@ async function maybeReuse(tabId, spreadsheetId) {
       },
       currentSheet: (id) =>
         chrome.tabs.get(id).then((t) => {
-          const ss = parseSheetUrl(t.url ?? "")?.spreadsheetId;
-          if (t.pendingUrl && parseSheetUrl(t.pendingUrl)?.spreadsheetId !== ss) return undefined;
+          const ss = keyOf(t.url);
+          if (t.pendingUrl && keyOf(t.pendingUrl) !== ss) return undefined;
           return ss;
         }),
       remove: (id) => chrome.tabs.remove(id),

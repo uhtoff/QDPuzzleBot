@@ -122,7 +122,9 @@ origin, so it must be listed explicitly in the `web` block of `config.json`:
   through `openPage`). Discord tabs are readable only once `https://discord.com/*` is granted:
   the panel asks on the first Discord click (remembered as `discordTabsAsked`, so a decline is
   not asked again). Smoke test: click each icon twice; the second click switches, not opens.
-- Tabs-mode hunts: only the chat panel applies (it follows the `#gid` of the sheet tab).
+- Tabs-mode hunts: the chat panel follows the `#gid` of the sheet tab. A new tab folds only
+  into a tab already showing the same sheet (spreadsheet and gid, read from both tabs' live
+  URLs); a link to another sheet opens normally.
 - The hunt's own spreadsheet on a tab that is no puzzle's (Reference, Meta Matching) shows
   the hunt's general chat, as the dashboard's hunt board does. The lookup asks for this with
   `hunt_sheets=1` on `/api/puzzles/by-sheet`; the server then answers with the hunt
@@ -145,7 +147,7 @@ origin, so it must be listed explicitly in the `web` block of `config.json`:
   spreadsheet (a Reference or Meta Matching link) when another tab already shows it on a
   non-puzzle tab: that tab is switched to the link's sheet tab (if it names one) and focused.
   A tab showing a tabs-mode puzzle is never reused for such a link, nor such a link folded
-  into it. "Open puzzle as a tab group" reuses a group only
+  into it; a tabs-mode puzzle link folds only into a tab on the same sheet (gid). "Open puzzle as a tab group" reuses a group only
   if it holds that puzzle's remembered hunt page, not merely one with the same name (a
   puzzle group's tab group, often named like its meta, holds the meta's sheet); the sheet moves into
   the new puzzle group.

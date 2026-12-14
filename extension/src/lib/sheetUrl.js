@@ -15,6 +15,13 @@ export function parseSheetUrl(url) {
   return { spreadsheetId: m[1], gid };
 }
 
+// A sheet URL's spreadsheet and gid as one key ("<spreadsheetId>#<gid>"), or null for anything
+// that is not a sheet URL naming a gid. In a tabs hunt this is what a tab is showing right now.
+export function sheetKeyOf(url) {
+  const s = parseSheetUrl(url ?? "");
+  return s && s.gid !== null ? `${s.spreadsheetId}#${s.gid}` : null;
+}
+
 // The URL to send an existing tab of the same spreadsheet to so it shows `newUrl`'s sheet
 // tab, or null when nothing changes (`newUrl` names no gid, or the tab is already on it).
 export function gidSwitchUrl(newUrl, currentGid) {

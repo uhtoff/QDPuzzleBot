@@ -763,8 +763,9 @@ The extension reuses tabs you already have instead of opening duplicates:
   switches to a tab in that window already on the page, and a new tab that duplicates an
   open puzzle page is folded into it.
 
-Folding sheets applies to hunts with one spreadsheet per puzzle. A tab showing a puzzle
-that is a tab of a shared spreadsheet is never taken over this way.
+On a hunt that keeps every puzzle as a tab of one spreadsheet, a new tab is closed only when
+another tab is already on that puzzle's sheet. A link to a different puzzle opens in a new
+tab as usual, so you can keep several puzzles open side by side.
 
 **Close solved tabs** closes, for the hunt whose board you pressed it on:
 

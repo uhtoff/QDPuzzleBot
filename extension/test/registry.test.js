@@ -113,10 +113,35 @@ describe("registry persistence", () => {
       r.set(1, f(10, "s1"));
       expect(r.reuseTarget(1, "s1", 3)).toBeNull();
       expect(r.reuseTarget(9, "nope", 3)).toBeNull();
-      const t = createRegistry();
-      t.set(1, p(10, "s1", null, { sheet_mode: "tabs" }));
-      t.set(2, p(11, "s1", null, { sheet_mode: "tabs" }));
-      expect(t.reuseTarget(2, "s1", 3)).toBeNull();
+    });
+    it("a tabs-mode puzzle folds only into a tab on the same gid", () => {
+      const t = (id, gid) => p(id, "s1", null, { sheet_mode: "tabs", gid });
+      const r = createRegistry();
+      r.set(1, t(10, 7));
+      r.set(2, t(11, 8));
+      r.set(3, t(10, 7));
+      expect(r.reuseTarget(3, "s1", 3)).toBe(1); // same gid
+      r.set(4, t(12, 9));
+      expect(r.reuseTarget(4, "s1", 3)).toBeNull(); // no tab on gid 9
+      r.set(5, t(10, null));
+      expect(r.reuseTarget(5, "s1", 3)).toBeNull(); // no gid: never folds
+      r.set(6, t(13, null));
+      expect(r.reuseTarget(6, "s1", 3)).toBeNull(); // nor into another gid-less tab
+      expect(r.reuseTarget(3, "s1", 1)).toBeNull(); // only tab in its window
+    });
+    it("tabs-mode puzzles and hunt-sheet tabs of one spreadsheet never fold into each other", () => {
+      const r = createRegistry();
+      r.set(1, { spreadsheetId: "s1", gid: 5, hunt_sheet: true });
+      r.set(2, p(10, "s1", null, { sheet_mode: "tabs", gid: 5 }));
+      expect(r.reuseTarget(2, "s1", 3)).toBeNull();
+      r.set(3, { spreadsheetId: "s1", gid: 7, hunt_sheet: true });
+      r.set(4, p(11, "s1", null, { sheet_mode: "tabs", gid: 7 }));
+      expect(r.reuseTarget(3, "s1", 3)).toBe(1); // hunt-sheet into hunt-sheet, as today
+    });
+    it("findTabsTab never picks a puzzle-page tab", () => {
+      const r = createRegistry();
+      r.set(6, { ...p(10, "s1", null, { sheet_mode: "tabs", gid: 7 }), page: true });
+      expect(r.findTabsTab("s1", 7)).toBeNull();
     });
     it("findFilesTab ignores tabs-mode entries and the excluded tab", () => {
       const r = createRegistry();
