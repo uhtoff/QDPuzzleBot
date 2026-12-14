@@ -1533,7 +1533,14 @@ adding the same puzzle. To check on test: with a mini called "Crossword" under s
 `!p Crossword` creates a puzzle; a second `!p Crossword` is refused; in the mini's thread
 `!rename_puzzle` to an ordinary puzzle's name is accepted.
 
-*Name lists, stage 2 (groups): built 2026-12-13 on branch `name-lists`, not pushed.*
+*Name lists on test, as of 2026-12-14 (staging `743d1ade`).* Tried by the user: the group
+commands with a list ("I've done group commands with a comma"), `!p` with a list (it is how the
+mini name clash was found), all six dashboard checks, and Shift+Enter. NOT tried: `!add_mini`
+with a list in Discord, and `!p` with a list in a mini's thread (stage 1 steps 7 and 8). The
+dashboard's Add mini with several names was tried (check 5). Ship commit `92e3712c` built on
+local main (parents live `7e83dc51` + staging `743d1ade`, tree == staging, no migration).
+
+*Name lists, stage 2 (groups): built 2026-12-13, pushed in staging `b2645995`.*
 `!new_group A, B, C` and every alias (`!g`, `!r`, `!mp`, `!cs`, `!ra`): the same confirm, with
 the alias's type and target-puzzle name for each (`!r Alpha, Beta` makes targets "Alpha - meta"
 and "Beta - meta"). A group whose name, or whose target puzzle's name, is taken is marked and
