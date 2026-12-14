@@ -1497,6 +1497,73 @@ describe("background: Puzzle page reuses an open tab on the same page", () => {
   });
 });
 
+describe("background: Close solved in a tabs hunt (user, 2026-12-14)", () => {
+  const pressOn = async () => {
+    fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } });
+    await settle();
+  };
+  const tabsSheetTabs = () => [...fake.tabs.values()].filter((t) => (t.url ?? "").includes(TABS_SS)).map((t) => t.id);
+
+  it("closes a tab on a solved sheet, keeps one on an unsolved sheet", async () => {
+    fake.existing("https://example.com/");
+    const plain = fake.existing(rewritten(TABS_SS, 7));
+    const kid = fake.existing(rewritten(TABS_SS, 8));
+    await start();
+    solvedIds.add(7);
+    await pressOn();
+    expect(fake.tabs.has(plain)).toBe(false);
+    expect(fake.tabs.has(kid)).toBe(true);
+  });
+
+  it("two tabs on the solved sheet: one closes, the more recently used one stays", async () => {
+    fake.existing("https://example.com/");
+    const older = fake.existing(rewritten(TABS_SS, 7), { lastAccessed: 10 });
+    const newer = fake.existing(rewritten(TABS_SS, 7), { lastAccessed: 30 });
+    await start();
+    solvedIds.add(7);
+    await pressOn();
+    expect(fake.tabs.has(older)).toBe(false);
+    expect(fake.tabs.has(newer)).toBe(true);
+  });
+
+  it("keeps one tab of the spreadsheet across windows", async () => {
+    fake.existing("https://example.com/");
+    fake.existing(rewritten(TABS_SS, 7), { lastAccessed: 10 });
+    fake.existing("https://example.org/", { windowId: 2 });
+    fake.existing(rewritten(TABS_SS, 7), { windowId: 2, lastAccessed: 20 });
+    await start();
+    solvedIds.add(7);
+    await pressOn();
+    expect(tabsSheetTabs()).toHaveLength(1);
+  });
+
+  it("switched to an unsolved sheet before closing: kept", async () => {
+    fake.existing("https://example.com/");
+    const t = fake.existing(rewritten(TABS_SS, 7));
+    fake.existing(rewritten(TABS_SS, 8));
+    await start();
+    solvedIds.add(7);
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url) => {
+      const u = new URL(url);
+      if (u.pathname === "/api/puzzles/by-sheet" && u.searchParams.get("spreadsheet") === TABS_SS) fake.tabs.get(t).url = rewritten(TABS_SS, 8);
+      return realFetch(url);
+    });
+    await pressOn();
+    expect(fake.tabs.has(t)).toBe(true);
+  });
+
+  it("never closes a hunt-sheet (REFERENCE) tab of a tabs hunt", async () => {
+    fake.existing("https://example.com/");
+    const ref = fake.existing(rewritten(TABS_SS, 5));
+    fake.existing(rewritten(TABS_SS, 8));
+    await start();
+    solvedIds.add(7);
+    await pressOn();
+    expect(fake.tabs.has(ref)).toBe(true);
+  });
+});
+
 describe("background: Close solved on granted sites", () => {
   const PB = (id) => `https://puzzleboat.com/index.php?f=showPuzzle&id=${id}`;
   const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];
@@ -1732,8 +1799,10 @@ describe("background: Close solved on granted sites", () => {
   });
 
   it("never closes a tabs hunt's spreadsheet, though its puzzle is solved (user, 2026-12-09)", async () => {
-    // The dashboard now shows Close solved on tabs hunts too: there it closes pages, never the
-    // shared sheet. P1SS is a puzzle with no sheet_mode "files"; FILES_SS shows the press worked.
+    // The dashboard now shows Close solved on tabs hunts too. Superseded for tabs-mode puzzle sheets
+    // by the 2026-12-14 design (a tab on a solved sheet closes, but the spreadsheet always keeps a
+    // tab): see "Close solved in a tabs hunt". P1SS has no sheet_mode, so it is not a tabs-mode
+    // entry and stays; FILES_SS shows the press worked.
     fake.permit(SITES);
     keyTableBody = TABLE;
     fake.existing("https://example.com/");

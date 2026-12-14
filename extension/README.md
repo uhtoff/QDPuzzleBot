@@ -139,7 +139,8 @@ origin, so it must be listed explicitly in the `web` block of `config.json`:
   group named after the puzzle, or focuses that group if it is already open), an icon button
   in each group header ("Open group as a tab group", files-mode hunts only; reuses
   already-open tabs and moves them into the group) and "Close solved tabs" in the board
-  header (files-mode only; also closes the hunt pages of solved puzzles that the extension
+  header (files-mode sheets; in a tabs hunt, tabs whose live `#gid` is a solved puzzle's
+  sheet, always leaving one tab of each spreadsheet; also closes the hunt pages of solved puzzles that the extension
   opened from the dashboard — "Open puzzle as a tab group" or the "Puzzle page" link —
   wherever they have moved, but not pages opened from Discord, the sheet, or with a modified
   click). Opening an already-open puzzle sheet switches to that tab and closes the duplicate

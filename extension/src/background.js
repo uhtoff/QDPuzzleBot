@@ -7,7 +7,7 @@ import { bySheetPath, huntChatPath, huntUnreadPath, parseBoardPuzzleId, parseHun
 import { backoffDelay, reconnectVia, resolveAttempt } from "./lib/backoff.js";
 import { invalidateOnNavigate, blankTab, pageEntryValid } from "./lib/tabRefresh.js";
 import { createLookupGen } from "./lib/lookupGen.js";
-import { shouldApplyLookup, canClose, closeVerdict, keylessTable, planWindowClose } from "./lib/closeSolved.js";
+import { shouldApplyLookup, canClose, closeVerdict, keylessTable, planWindowClose, keepOneSheetTab } from "./lib/closeSolved.js";
 import { DEBUG_FLAG, createDebugLog, logUrl } from "./lib/debugLog.js";
 import { createPageTabs, pageTabsFor } from "./lib/pageTabs.js";
 import { chatNotificationId, notificationId, notifyKind, notifyPrefs, parseNotificationId, solvedChannel } from "./lib/notify.js";
@@ -1701,10 +1701,11 @@ async function closeSolved(pressedHunt = null) {
       if (onStored || g.override || g.idKey) keyed.push({ kind: "keyed", tabId: t.id, puzzleId, storedUrl, remembered: !!rem, rememberedUrl: rem?.url ?? null, moved: movedOn(rem, t.url) });
     }
   }
-  // Files mode only; page tabs close through the page pass below.
-  // A board's drawer entry (`drawer`) is a dashboard tab, never a sheet to close.
+  // Files-mode sheets, and tabs-mode puzzle sheets (by gid: the sheet the tab shows); page tabs close
+  // through the page pass below. A board's drawer entry (`drawer`) is a dashboard tab, never a sheet to close.
   const otherHunt = (uid) => !!pressedHunt && !!uid && uid !== pressedHunt;
-  const entries = registry.entries().filter(([, e]) => e.sheet_mode === "files" && !e.page && !e.drawer && !otherHunt(e.hunt_uid));
+  const tabsSheet = (e) => e.sheet_mode === "tabs" && e.hunt_sheet !== true && e.gid !== null && e.gid !== undefined;
+  const entries = registry.entries().filter(([, e]) => (e.sheet_mode === "files" || tabsSheet(e)) && !e.page && !e.drawer && !otherHunt(e.hunt_uid));
   const sheetLookups = entries.map(async ([tabId, entry]) => ({
     kind: "sheet",
     tabId,
@@ -1737,7 +1738,8 @@ async function closeSolved(pressedHunt = null) {
     const current = registry.get(tabId);
     if (!shouldApplyLookup(current, entry.spreadsheetId)) continue;
     registry.set(tabId, { ...current, ...res.puzzle, bridge_enabled: res.bridge_enabled });
-    if (res.puzzle.solved) solved.push({ kind, tabId, spreadsheetId: entry.spreadsheetId });
+    // A tabs-mode sheet carries its gid: it closes only while the tab is still on that sheet.
+    if (res.puzzle.solved) solved.push({ kind, tabId, spreadsheetId: entry.spreadsheetId, ...(tabsSheet(entry) ? { gid: entry.gid } : {}) });
   }
   // A keyed tab remembered or re-linked meanwhile (while we waited) is judged as a remembered page.
   // Otherwise it stands for its tab where the tab has no item of its own, or has moved on: a moved-on
@@ -1765,7 +1767,16 @@ async function closeSolved(pressedHunt = null) {
         }),
       )
     ).filter(Boolean);
-  const tabs = await stillSolved(solved, true);
+  let tabs = await stillSolved(solved, true);
+  // A tabs hunt's spreadsheet is every puzzle's: never close its last tab (user, 2026-12-14).
+  const tabsItems = new Set(solved.filter((s) => s.kind === "sheet" && s.gid !== undefined).map((s) => s.tabId));
+  if (tabsItems.size) {
+    const openSheets = await chrome.tabs.query({ url: "https://docs.google.com/spreadsheets/*" }).catch(() => []);
+    const spared = keepOneSheetTab(tabs.filter((t) => tabsItems.has(t.id)), openSheets);
+    for (const tabId of spared) debugLog("close.item", { kind: "sheet", tabId, verdict: "keep", reason: "last tab of its spreadsheet" });
+    // The window loop below closes only what is in `tabs`.
+    tabs = tabs.filter((t) => !spared.includes(t.id));
+  }
   const closed = []; // what really closed, for the decision log
   for (const windowId of new Set(tabs.map((t) => t.windowId))) {
     // Re-check first (navigated away / dragged elsewhere), then size the window against what really closes.
