@@ -1736,7 +1736,7 @@ async function closeSolved(pressedHunt = null) {
     const { tabId, entry } = r.value;
     // The tab may have closed or moved on while we waited: never re-insert it.
     const current = registry.get(tabId);
-    if (!shouldApplyLookup(current, entry.spreadsheetId)) continue;
+    if (!shouldApplyLookup(current, entry.spreadsheetId, tabsSheet(entry) ? entry.gid : undefined)) continue;
     registry.set(tabId, { ...current, ...res.puzzle, bridge_enabled: res.bridge_enabled });
     // A tabs-mode sheet carries its gid: it closes only while the tab is still on that sheet.
     if (res.puzzle.solved) solved.push({ kind, tabId, spreadsheetId: entry.spreadsheetId, ...(tabsSheet(entry) ? { gid: entry.gid } : {}) });

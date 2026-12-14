@@ -2,9 +2,10 @@ import { parseSheetUrl } from "./sheetUrl.js";
 import { normalisePageUrl, siteOf } from "./pageKeys.js";
 
 // May a lookup result for `spreadsheetId` be written back? Only if the tab is
-// still registered for that same spreadsheet (a closed tab must not be resurrected).
-export function shouldApplyLookup(current, spreadsheetId) {
-  return !!current && current.spreadsheetId === spreadsheetId;
+// still registered for that same spreadsheet (a closed tab must not be resurrected), and, given
+// `gid` (a tabs hunt's sheet, where the gid is the puzzle), still for that same gid.
+export function shouldApplyLookup(current, spreadsheetId, gid = undefined) {
+  return !!current && current.spreadsheetId === spreadsheetId && (gid === undefined || (current.gid ?? null) === gid);
 }
 
 // Is it still safe to close `tab` as the solved puzzle `spreadsheetId`?

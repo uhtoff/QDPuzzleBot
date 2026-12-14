@@ -13,6 +13,14 @@ describe("shouldApplyLookup", () => {
   });
 });
 
+describe("shouldApplyLookup with a gid", () => {
+  it("applies only while the tab is still registered on that gid", () => {
+    expect(shouldApplyLookup({ spreadsheetId: "A", gid: 7 }, "A", 7)).toBe(true);
+    expect(shouldApplyLookup({ spreadsheetId: "A", gid: 8 }, "A", 7)).toBe(false);
+    expect(shouldApplyLookup({ spreadsheetId: "A", gid: 8 }, "A")).toBe(true); // files mode: as before
+  });
+});
+
 describe("shouldCloseTab", () => {
   it("closes only a tab still on the solved spreadsheet", () => {
     expect(shouldCloseTab({ url: url("A") }, "A")).toBe(true);

@@ -1553,6 +1553,31 @@ describe("background: Close solved in a tabs hunt (user, 2026-12-14)", () => {
     expect(fake.tabs.has(t)).toBe(true);
   });
 
+  it("a late Close solved lookup never overwrites the puzzle of a tab that moved to another sheet", async () => {
+    fake.existing("https://example.com/");
+    const t = fake.existing(rewritten(TABS_SS, 7));
+    await start();
+    solvedIds.add(7);
+    const realFetch = globalThis.fetch;
+    let moved = false;
+    vi.stubGlobal("fetch", async (url) => {
+      const u = new URL(url);
+      if (!moved && u.pathname === "/api/puzzles/by-sheet" && u.searchParams.get("spreadsheet") === TABS_SS && u.searchParams.get("gid") === "7") {
+        moved = true; // the solver clicks Kid while Close solved's Plain lookup is in flight
+        fake.navigate(t, rewritten(TABS_SS, 8));
+        await settle(); // the tab's own Kid lookup lands first
+      }
+      return realFetch(url);
+    });
+    await pressOn();
+    await settle(); // the held reply, then the rest of Close solved
+    expect(moved).toBe(true);
+    const entry = new Map(fake.chrome.storage.session.data.registryEntries).get(t);
+    expect(entry.gid).toBe(8);
+    expect(entry.id).toBe(8); // Kid, not Plain
+    expect(fake.tabs.has(t)).toBe(true);
+  });
+
   it("never closes a hunt-sheet (REFERENCE) tab of a tabs hunt", async () => {
     fake.existing("https://example.com/");
     const ref = fake.existing(rewritten(TABS_SS, 5));
