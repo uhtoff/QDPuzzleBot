@@ -112,3 +112,19 @@ export function planList(text: string, existing: Iterable<string> = []): ListPla
   if (repeats.length) notes.push(`Listed twice, kept once: ${repeats.join(", ")}.`);
   return { names, repeats, skipped, wanted, tooMany, notes };
 }
+
+/**
+ * What a key press in the name box does. Shift+Enter is the usual "new line"
+ * key, so in the one-line box it opens the several-names box (user,
+ * 2026-12-14); there it is an ordinary new line, as plain Enter is.
+ * Ctrl/Cmd+Enter always creates. Plain Enter creates only from the one-line box.
+ */
+export function nameKeyAction(
+  e: { key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
+  several: boolean,
+): "submit" | "several" | null {
+  if (e.key !== "Enter") return null;
+  if (e.ctrlKey || e.metaKey) return "submit";
+  if (several) return null;
+  return e.shiftKey ? "several" : "submit";
+}

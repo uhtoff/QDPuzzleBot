@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_NAMES, alreadyThere, createEach, createLabel, listSummary, parseNameLines, planList } from "./nameList";
+import { MAX_NAMES, alreadyThere, createEach, createLabel, listSummary, nameKeyAction, parseNameLines, planList } from "./nameList";
 
 describe("parseNameLines", () => {
   it("keeps the typed order, trims, and drops blank lines", () => {
@@ -112,5 +112,31 @@ describe("planList", () => {
     const over = planList(lines(MAX_NAMES + 1));
     expect(over.tooMany).toBe(true);
     expect(over.notes[0]).toBe(`That is ${MAX_NAMES + 1} names; at most ${MAX_NAMES} can be made at once.`);
+  });
+});
+
+describe("nameKeyAction", () => {
+  const key = (over: Partial<{ key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }> = {}) =>
+    ({ key: "Enter", shiftKey: false, ctrlKey: false, metaKey: false, ...over });
+
+  it("in the one-line box: Enter creates, Shift+Enter opens the several box", () => {
+    expect(nameKeyAction(key(), false)).toBe("submit");
+    expect(nameKeyAction(key({ shiftKey: true }), false)).toBe("several");
+  });
+
+  it("in the several box: Enter and Shift+Enter are new lines", () => {
+    expect(nameKeyAction(key(), true)).toBeNull();
+    expect(nameKeyAction(key({ shiftKey: true }), true)).toBeNull();
+  });
+
+  it("Ctrl+Enter and Cmd+Enter create from either box", () => {
+    for (const several of [false, true]) {
+      expect(nameKeyAction(key({ ctrlKey: true }), several)).toBe("submit");
+      expect(nameKeyAction(key({ metaKey: true }), several)).toBe("submit");
+    }
+  });
+
+  it("ignores every other key", () => {
+    expect(nameKeyAction(key({ key: "a", shiftKey: true }), false)).toBeNull();
   });
 });

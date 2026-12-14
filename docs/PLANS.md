@@ -1506,7 +1506,15 @@ Gates: vitest 921 passed (15 new, for the list logic), `tsc` clean. The field it
 three forms' wiring have no test: inspection and the pictures only. Guide text added; guide pictures 09 and 16
 (the two dialogs, which now show the link) regenerated.
 
-To check on test after the merge: (1) New puzzle, one name, Enter: as before. (2) "Add several at
+**Checked on test 2026-12-14** (staging `8ff9a545`, CI passed): all six checks below pass (user:
+"All 6 passes"). Added afterwards at the user's request (2026-12-14): **Shift+Enter** in the
+one-line box opens the several-names box with the typed name as its first line and the cursor on
+the next; **Ctrl/Cmd+Enter** creates from either box; the link reads "Add several at once
+(Shift+Enter)" (`nameKeyAction` in `lib/nameList.ts`, tested; driven once in a real browser
+against the mocked dashboard: Alpha, Shift+Enter, Beta, Enter, Gamma gave three lines, "Create 3
+puzzles" and the cursor in the box).
+
+The checks: (1) New puzzle, one name, Enter: as before. (2) "Add several at
 once", three names with one that exists: the note names it, the button says "Create 2 puzzles",
 and one toast reports both. (3) Paste three lines into the one-line box: it becomes the
 multi-line box. (4) New Group, several, type Metapuzzle: each gets its target. (5) Add mini

@@ -264,8 +264,8 @@ Discord channel and its sheet and posts a welcome message with all the links. Th
 closes at once, so you can carry on (or add another) while a notice in the corner follows
 each one: "Making puzzle…", then "Created puzzle…" or the reason it failed.
 
-To add several, click **Add several at once** under the name box (or paste a list into it)
-and type one name per line. The button says how many will be made, and a note names any
+To add several, click **Add several at once** under the name box, press **Shift+Enter** in
+it, or paste a list into it, and type one name per line. **Ctrl+Enter** creates from either box. The button says how many will be made, and a note names any
 that already exist (they are skipped). One notice then follows the whole list and says what
 was created and what was not. The same link is in the **New Group** dialog and under the
 **Add mini** box.
