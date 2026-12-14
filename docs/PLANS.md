@@ -1540,6 +1540,17 @@ with a list in Discord, and `!p` with a list in a mini's thread (stage 1 steps 7
 dashboard's Add mini with several names was tried (check 5). Ship commit `92e3712c` built on
 local main (parents live `7e83dc51` + staging `743d1ade`, tree == staging, no migration).
 
+*Name lists: quotes keep a name together (user, 2026-12-14; built the same day).* The user
+tried `"…"` round a name with a comma and it was split. Now `!p "Hello, World", Alpha` is two
+names and `!p "Hello, World"` one, made at once without the quotes, for `!p`, `!add_mini` and
+the group commands (`split_names`, `NameList.single`). Quotes that protect no comma stay in the
+name as before. `!add_mini` now takes the rest of the line as typed (`*, name`), as `!p` does:
+taken word by word, Discord removed the quotes before a list could see them. Side effect for
+one mini: `!add_mini "Foo" bar` used to make `Foo bar` and now makes `"Foo" bar`, and an
+unclosed quote no longer makes Discord refuse the command. To check on test:
+`!p "Hello, World", Alpha` offers Create 2 with "Hello, World" as one name;
+`!add_mini "Salt, Pepper"` makes one mini, no prompt.
+
 *Name lists, stage 2 (groups): built 2026-12-13, pushed in staging `b2645995`.*
 `!new_group A, B, C` and every alias (`!g`, `!r`, `!mp`, `!cs`, `!ra`): the same confirm, with
 the alias's type and target-puzzle name for each (`!r Alpha, Beta` makes targets "Alpha - meta"

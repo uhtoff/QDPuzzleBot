@@ -442,7 +442,7 @@ class TestPinRefresh:
         mini = make_puzzle(id=2, name="Mini A", channel_id=9001)
         cog.service.create_mini = AsyncMock(return_value=mini)
 
-        await Puzzles.add_mini.callback(cog, ctx, "Mini A")
+        await Puzzles.add_mini.callback(cog, ctx, name="Mini A")
 
         cog.info.assert_awaited_once()
         assert cog.info.call_args.kwargs.get("update") is True

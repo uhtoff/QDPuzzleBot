@@ -124,6 +124,27 @@ async def test_the_whole_line_can_be_one_name():
 
 
 @pytest.mark.asyncio
+async def test_quotes_keep_a_name_with_a_comma_together():
+    """User, 2026-12-14. Alone, it is created at once with no prompt and no quotes;
+    in a list it is one of the names."""
+    cog, ctx, _ = _cog()
+    made = await _p(cog, ctx, '"Hello, World"', "list")
+    assert made == []
+    assert _created(cog) == [("Hello, World", "ask")]
+
+    cog, ctx, _ = _cog()
+    await _p(cog, ctx, '"Hello, World", Alpha', "list")
+    assert _created(cog) == [("Hello, World", "suffix"), ("Alpha", "suffix")]
+
+
+@pytest.mark.asyncio
+async def test_a_name_in_quotes_with_no_comma_keeps_its_quotes_as_before():
+    cog, ctx, _ = _cog()
+    await _p(cog, ctx, '"Heroes"', "list")
+    assert _created(cog) == [('"Heroes"', "ask")]
+
+
+@pytest.mark.asyncio
 async def test_cancel_creates_nothing():
     cog, ctx, _ = _cog()
     await _p(cog, ctx, "Alpha, Beta", "cancel")
@@ -277,9 +298,9 @@ async def _add_mini(cog, ctx, parent, text, choice, *, decorated=False):
     with patch("bot.cogs.puzzles.ChoiceView", view_cls), \
          patch("bot.cogs.puzzles.PuzzleJsonDb", MagicMock(**{"get_by_attr.return_value": parent})):
         if decorated:
-            await Puzzles.add_mini(cog, ctx, *text.split(" "))
+            await Puzzles.add_mini(cog, ctx, name=text)
         else:
-            await Puzzles.add_mini.callback(cog, ctx, *text.split(" "))
+            await Puzzles.add_mini.callback(cog, ctx, name=text)
     return made
 
 
@@ -329,6 +350,14 @@ async def test_add_mini_list_cancelled_or_timed_out_makes_nothing(choice):
 async def test_add_mini_whole_line_as_one_name():
     cog, ctx, parent = _parent_channel()
     await _add_mini(cog, ctx, parent, "Salt, Pepper", "one")
+    assert _minis_made(cog) == ["Salt, Pepper"]
+
+
+@pytest.mark.asyncio
+async def test_add_mini_quoted_name_with_a_comma_is_one_mini():
+    cog, ctx, parent = _parent_channel()
+    made = await _add_mini(cog, ctx, parent, '"Salt, Pepper"', "list")
+    assert made == []
     assert _minis_made(cog) == ["Salt, Pepper"]
 
 
@@ -503,6 +532,14 @@ async def test_a_group_that_fails_does_not_stop_the_rest():
     assert report[0].startswith(":white_check_mark: Created 1 metapuzzle: **Alpha** <#")
     assert report[1] == (":x: Not created: **Beta** (already exists, or would duplicate a channel "
                          "name); **Gamma** (not enough room on the server).")
+
+
+@pytest.mark.asyncio
+async def test_a_quoted_group_name_with_a_comma_is_one_group():
+    cog, ctx, hunt = _group_cog()
+    made = await _group(cog, ctx, "g", '"Salt, Pepper"', "list")
+    assert made == []
+    assert _groups_made(cog) == [("Salt, Pepper", "Group", False)]
 
 
 @pytest.mark.asyncio

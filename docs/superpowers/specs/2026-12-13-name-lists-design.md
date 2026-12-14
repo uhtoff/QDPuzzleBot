@@ -29,6 +29,11 @@
    - `!p Hello, World` gets the same three buttons; the middle one makes the single puzzle
      "Hello, World".
    - `!p Alpha` (no comma) creates it at once, exactly as today, with no prompt.
+   - **Quotes keep a name together too** (user, 2026-12-14, after trying it: "Quotation marks
+     don't work to keep a puzzle together"). `!p "Hello, World", Alpha` is two names;
+     `!p "Hello, World"` is one, created at once without its quotes. Quotes only count when
+     they protect a comma and span a whole item: `!p "Heroes"` and `!p "Weird Al" Tribute`
+     keep their quotes in the name, as they always have. Curly quotes from a phone count.
 4. **Duplicates and channel clashes are shown in the confirm message**, before anything is
    made: "already exists, will be skipped"; "its channel will be named `gamma-2`".
 5. **A failure part-way does not stop the rest.** The reply lists what was made and what was

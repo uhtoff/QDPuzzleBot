@@ -1189,6 +1189,9 @@ class Puzzles(commands.Cog):
         round_data = env.get("tag_group") if env else None
         # `!p A, B, C`: a list is shown back and confirmed before anything is made.
         parsed = split_names(arg)
+        if not parsed.is_list:
+            # One name: as typed, or a quoted name with a comma, without its quotes.
+            puzzle_name = parsed.single
 
         # In a mini's thread the new puzzle could be a mini of the same parent or
         # an ordinary puzzle in the group: ask before anything is created.
@@ -2371,7 +2374,7 @@ class Puzzles(commands.Cog):
 
     @commands.command()
     @with_puzzle_mutex(wait=True)
-    async def add_mini(self, ctx, *args):
+    async def add_mini(self, ctx, *, name: str = ""):
         """*Add a mini (its own thread + sheet) to this puzzle.*
 
         Usage: `!add_mini name`
@@ -2381,12 +2384,15 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             return await self.send_not_puzzle_channel(ctx)
-        name = " ".join(args).strip()
+        # The rest of the line as typed, like `!p`: taken word by word, Discord
+        # removed any quotes before a list could see them.
+        name = name.strip()
         if not name:
             return await ctx.send(":x: Provide a name: `!add_mini Puzzle Name`")
         parsed = split_names(name)
         if parsed.is_list:
             return await self._mini_list_cmd(ctx, puzzle, parsed)
+        name = parsed.single        # a quoted name with a comma loses its quotes
         # The mini list lives on this puzzle's pin: refresh the channel it was typed in.
         await self._add_mini_to(ctx, puzzle, name,
                                 refresh_pin=lambda: self.info(ctx, update=True))
@@ -3370,6 +3376,7 @@ class Puzzles(commands.Cog):
             # `!mp A, B, C`: shown back and confirmed, then each is made (name lists).
             await self._group_list_cmd(ctx, hunt, parsed, input_label, group_type)
             return None, None       # the list said everything itself
+        round_name = parsed.single  # a quoted name with a comma loses its quotes
 
         new_round, puzzle, code = await self._create_one_group(
             ctx, hunt, round_name, input_label, group_type)
