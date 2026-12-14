@@ -264,6 +264,12 @@ Discord channel and its sheet and posts a welcome message with all the links. Th
 closes at once, so you can carry on (or add another) while a notice in the corner follows
 each one: "Making puzzle…", then "Created puzzle…" or the reason it failed.
 
+To add several, click **Add several at once** under the name box (or paste a list into it)
+and type one name per line. The button says how many will be made, and a note names any
+that already exist (they are skipped). One notice then follows the whole list and says what
+was created and what was not. The same link is in the **New Group** dialog and under the
+**Add mini** box.
+
 <img src="img/userguide/09-new-puzzle-modal.png" alt="New puzzle" width="500">
 
 Every puzzle gets a channel of its own. If its channel name is already taken in that
@@ -934,6 +940,7 @@ Click the puzzle's row to show its minis: a numbered list with each mini's answe
 is solved. There you can:
 
 - **add a mini:** type a name in the box under the list and press Enter (or **Add mini**);
+  **Add several at once** takes one name per line;
 - **solve a mini:** click its green tick and enter the answer in the
   [solve window](#the-solve-window). A mini can take several answers: the window has
   **Expected answers** for it, as for any puzzle;
