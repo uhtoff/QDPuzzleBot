@@ -1457,7 +1457,8 @@ class Puzzles(commands.Cog):
                     if fresh is None:
                         await ctx.send(":x: This puzzle no longer exists \u2014 nothing created.")
                         return
-                    # Minis have no duplicate rule: every listed name is made.
+                    # A name another mini of this puzzle has is refused by the
+                    # create itself, and the report says so.
                     await self._create_minis_from_list(
                         ctx, fresh, parsed.names,
                         refresh_pin=lambda: self.web_refresh_info(guild, hunt, fresh))
@@ -2402,8 +2403,13 @@ class Puzzles(commands.Cog):
         create each under the parent's lock, taken again."""
         parent_id = parent.id
 
+        # A name another mini of this puzzle already has is shown and skipped.
+        skip = {n for n in parsed.names if self.service.mini_name_taken(parent_id, n)}
+        notes = {n: "already exists, will be skipped" for n in skip}
+
         async def prompt_then_create():
-            choice = await self._confirm_name_list(ctx, parsed, noun="mini")
+            choice = await self._confirm_name_list(
+                ctx, parsed, noun="mini", notes=notes, skip=skip)
             if choice is None:
                 return
             async with self._relock_puzzle(ctx, parent_id) as fresh:
@@ -2416,7 +2422,8 @@ class Puzzles(commands.Cog):
                     return await self._add_mini_to(
                         ctx, fresh, parsed.raw.strip(), refresh_pin=refresh_pin)
                 await self._create_minis_from_list(
-                    ctx, fresh, parsed.names, refresh_pin=refresh_pin)
+                    ctx, fresh, [n for n in parsed.names if n not in skip],
+                    refresh_pin=refresh_pin)
 
         await after_puzzle_unlock(prompt_then_create)
 
@@ -5381,6 +5388,10 @@ class Puzzles(commands.Cog):
                 if PuzzleJsonDb.check_duplicates_in_hunt(puzzle_name, hunt.id, exclude_puzzle_id=puzzle.id):
                     return await ctx.send(
                         f":exclamation: Puzzle **{puzzle_name}** already exists in this hunt, please use a different name")
+                # A mini only has to differ from the other minis of its puzzle.
+                if puzzle.mini_of and self.service.mini_name_taken(
+                        puzzle.mini_of, puzzle_name, exclude_id=puzzle.id):
+                    return await ctx.send(f":exclamation: {MINI_REFUSALS['mini_exists']}")
                 try:
                     await self.service.rename_puzzle(
                         ctx.guild, hunt, puzzle, puzzle_name, on_channel_clash=mode)

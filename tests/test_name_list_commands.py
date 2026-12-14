@@ -55,6 +55,7 @@ def _cog(*, here=None, group=None):
         return make_puzzle(id=next(counter), name=name, channel_id=next(counter), mini_of=parent.id)
     cog.service.create_mini = AsyncMock(side_effect=create_mini)
     cog.service.channel_clash_for = MagicMock(return_value=None)
+    cog.service.mini_name_taken = MagicMock(return_value=False)
     cog.info = AsyncMock()
     cog.web_refresh_info = AsyncMock()
     return cog, ctx, hunt
@@ -359,6 +360,27 @@ async def test_add_mini_quoted_name_with_a_comma_is_one_mini():
     made = await _add_mini(cog, ctx, parent, '"Salt, Pepper"', "list")
     assert made == []
     assert _minis_made(cog) == ["Salt, Pepper"]
+
+
+@pytest.mark.asyncio
+async def test_add_mini_list_marks_and_skips_a_name_a_sibling_already_has():
+    """User, 2026-12-14: two minis called "One" under one puzzle must not happen."""
+    cog, ctx, parent = _parent_channel()
+    cog.service.mini_name_taken = MagicMock(side_effect=lambda pid, name, **kw: name == "Two")
+    made = await _add_mini(cog, ctx, parent, "One, Two, Three", "list")
+    prompt = _sent(ctx)[0]
+    assert prompt.splitlines()[0] == "Create 2 minis?"
+    assert "\u2022 **Two** \u2014 already exists, will be skipped" in prompt
+    assert made[0].choices[0][:2] == ("list", "Create 2")
+    assert _minis_made(cog) == ["One", "Three"]
+
+
+@pytest.mark.asyncio
+async def test_add_mini_with_a_name_a_sibling_has_is_refused_with_the_reason():
+    cog, ctx, parent = _parent_channel()
+    cog.service.create_mini = AsyncMock(side_effect=RuntimeError("mini_exists"))
+    await _add_mini(cog, ctx, parent, "One", "list")
+    assert _sent(ctx)[-1] == ":x: This puzzle already has a mini with that name."
 
 
 @pytest.mark.asyncio

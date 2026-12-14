@@ -224,7 +224,7 @@ that puzzle's channel; numbers come from `!list_minis`.
 
 | Command | Arguments | Does |
 |---|---|---|
-| `!add_mini` | `name` | Add a mini to this puzzle (a thread + its own sheet). Refused in a mini (a mini can't have minis of its own). `!add_mini One, Two, Three` adds several: the list is shown back and confirmed first, as for `!p`. |
+| `!add_mini` | `name` | Add a mini to this puzzle (a thread + its own sheet). Refused in a mini (a mini can't have minis of its own), and for a name another mini of the same puzzle already has. `!add_mini One, Two, Three` adds several: the list is shown back and confirmed first, as for `!p`. |
 | `!list_minis` | — | List minis with numbers and solve state. |
 | `!solve_mini` | `number answer` | Record a mini's answer, as `!solve` does (a mini expecting several answers asks about a short count). |
 | `!unsolve_mini` | `number` | Clear a mini's answer. |

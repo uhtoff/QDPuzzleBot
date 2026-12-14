@@ -4971,6 +4971,16 @@ class PuzzleService:
         """Return ordered list of mini-puzzle PuzzleData for a minimeta."""
         return PuzzleJsonDb.get_minis(minimeta_id)
 
+    def mini_name_taken(self, parent_id, name, exclude_id=None) -> bool:
+        """Whether a mini of *parent_id* (other than *exclude_id*) is already
+        called *name*, ignoring case and spacing. Minis of ONE puzzle may not
+        share a name (user, 2026-12-14: two "One"s under one puzzle gave two rows
+        and a tab called "One (2)" nobody could tell apart). Minis of different
+        puzzles may, and a mini may share a name with an ordinary puzzle."""
+        key = " ".join((name or "").split()).casefold()
+        return any(m.id != exclude_id and " ".join((m.name or "").split()).casefold() == key
+                   for m in self.get_minis(parent_id))
+
     def mini_by_number(self, parent_id, number):
         """The Nth mini (1-indexed, as `!list_minis` prints them) of the puzzle
         *parent_id*. ValueError when there is no such number. `!solve_mini` and
@@ -5107,6 +5117,8 @@ class PuzzleService:
         """
         if minimeta.mini_of:
             raise RuntimeError("mini_of_a_mini")
+        if self.mini_name_taken(minimeta.id, name):
+            raise RuntimeError("mini_exists")
         files_mode = hunt.sheet_mode == "files"
         if files_mode and not minimeta.google_sheet_id:
             raise RuntimeError("parent_sheet_missing")
