@@ -1492,6 +1492,17 @@ Otherwise not hand-tested: each of the other fixes is a failure path (a failed d
 create) that cannot be produced on the test site by hand. Covered by tests that fail with
 the fix removed; the tag move is tested against the real database.
 
+*The duplicate-name check leaves minis out: built 2026-12-14 on branch `name-lists`, not pushed.*
+Found by the user testing lists: `!p Crossword` was refused because a MINI was called
+Crossword. Ruled (user, 2026-12-13: "duplicate check ignores minis"): the rule stops the same
+puzzle being added twice, so it stays between ordinary puzzles and no longer counts minis,
+either way (`check_duplicates_in_hunt`): a mini's name never blocks a create or a rename, and
+a mini being renamed is never blocked. Minis still have no rule among themselves. Dropping the
+rule altogether was considered and not done: it is what refuses the second of two people
+adding the same puzzle. To check on test: with a mini called "Crossword" under some puzzle,
+`!p Crossword` creates a puzzle; a second `!p Crossword` is refused; in the mini's thread
+`!rename_puzzle` to an ordinary puzzle's name is accepted.
+
 *Name lists, stage 2 (groups): built 2026-12-13 on branch `name-lists`, not pushed.*
 `!new_group A, B, C` and every alias (`!g`, `!r`, `!mp`, `!cs`, `!ra`): the same confirm, with
 the alias's type and target-puzzle name for each (`!r Alpha, Beta` makes targets "Alpha - meta"

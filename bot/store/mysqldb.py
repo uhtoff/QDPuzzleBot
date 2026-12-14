@@ -1153,13 +1153,22 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         # name whose clean form equalled another puzzle's stored channel_name,
         # which pre-empted that prompt -- and only sometimes, since a stored
         # channel name may carry a -N suffix or a glyph prefix.
-        query = "SELECT 1 FROM puzzles WHERE puzzles.name = %s AND puzzles.hunt_id = %s"
+        #
+        # Minis are left out, both ways (user, 2026-12-13): the rule exists to
+        # stop two people adding the SAME puzzle twice, and a mini called
+        # "Crossword" inside one puzzle is not a second copy of a puzzle called
+        # "Crossword". So a mini's name never blocks a puzzle's, and a mini being
+        # renamed (exclude_puzzle_id names a mini) is never blocked. Minis have no
+        # duplicate rule among themselves either.
+        query = ("SELECT 1 FROM puzzles WHERE puzzles.name = %s AND puzzles.hunt_id = %s "
+                 f"AND NOT {is_mini_sql('puzzles')}")
         params = [name, hunt_id]
         if exclude_puzzle_id is not None:
             # A rename must not clash with the puzzle being renamed (its own row):
             # adding punctuation/emoji to a name would otherwise look like a duplicate.
-            query += " AND puzzles.id != %s"
-            params.append(exclude_puzzle_id)
+            query += (" AND puzzles.id != %s AND NOT EXISTS (SELECT 1 FROM tags xt "
+                      "WHERE xt.puzzle_id = %s AND xt.edge_type = 'subpuzzle')")
+            params += [exclude_puzzle_id, exclude_puzzle_id]
         query += " LIMIT 1"
         row = self._fetch_one(query, tuple(params))
         return row is not None

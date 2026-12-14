@@ -289,3 +289,33 @@ def test_promoting_a_hidden_group_in_place():
         assert _tag_rows(c2) == {(created.id, SUBPUZZLE_EDGE)}
     finally:
         _cleanup(ids)
+
+
+def test_the_duplicate_name_check_leaves_minis_out_both_ways():
+    """User, 2026-12-13: the rule stops the same PUZZLE being added twice. A
+    mini's name never blocks a puzzle's, and a mini is never blocked on a rename;
+    two ordinary puzzles with one name are still refused."""
+    ids = []
+    stamp = f"{int(time.time() * 1000)}"
+    plain, shared = f"DupPlain{stamp}", f"DupShared{stamp}"
+    try:
+        parent = _puzzle(f"DupParent{stamp}"); ids.append(parent)
+        mini = _puzzle(shared); ids.append(mini)                 # a mini called <shared>
+        other = _puzzle(plain); ids.append(other)                # an ordinary puzzle called <plain>
+        mg = _group(parent, MINIMETA_GROUP_TYPE)
+        _tag(mg, parent, "target")
+        _tag(mg, mini, SUBPUZZLE_EDGE)
+        hunt_id = live_hunt_id()
+        check = PuzzleJsonDb.check_duplicates_in_hunt
+        # A new puzzle: only the ordinary puzzle's name is taken.
+        assert check(shared, hunt_id) is False
+        assert check(plain, hunt_id) is True
+        # Renaming an ORDINARY puzzle: a mini's name is free, another puzzle's is not,
+        # and its own name never clashes with itself.
+        assert check(shared, hunt_id, exclude_puzzle_id=other) is False
+        assert check(plain, hunt_id, exclude_puzzle_id=parent) is True
+        assert check(plain, hunt_id, exclude_puzzle_id=other) is False
+        # Renaming a MINI: never blocked, even onto an ordinary puzzle's name.
+        assert check(plain, hunt_id, exclude_puzzle_id=mini) is False
+    finally:
+        _cleanup(ids)
