@@ -74,8 +74,11 @@ Examples (Scratch 3, Plain solved):
 Rules:
 
 - **Always keep one tab of the hunt spreadsheet**: if every open tab of that spreadsheet (across
-  windows) would close, keep one (my call: the one in the focused window, else the most recently
-  active). Existing rule still applies: a window is never left empty.
+  windows) would close, keep one (my call: the most recently used, by `lastAccessed`, as board
+  reuse already does). Counted per spreadsheet id. Existing rule still applies: a window is never
+  left empty.
+- Supersedes, for tabs-mode puzzle sheets, the 2026-12-09 rule pinned in `backgroundFold.test.js`
+  ("never closes a tabs hunt's spreadsheet"): the spreadsheet itself is still never left without a tab.
 - Re-check before closing, as for files sheets (`shouldCloseTab` / `closeVerdict`), but also on the
   gid: a tab that has moved to another sheet since the lookup is kept.
 - Pressed-hunt scoping and the other-hunt skip are as today.
