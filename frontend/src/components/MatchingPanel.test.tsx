@@ -35,6 +35,12 @@ describe("MatchingPanel (static markup on the spec fixture)", () => {
     }
   });
 
+  it("rows not yet on a meta have no ⋯ menu: a tap does what Also feeds would", () => {
+    // The default Unassigned view lists LIME and the unsolved P6, neither on a meta.
+    expect(html).not.toContain("Actions for LIME");
+    expect(html).not.toContain("Actions for P6");
+  });
+
   it("header shows the hunt totals", () => {
     expect(text).toContain("Still needed 8"); // Fire 1, Water 5, Sun 2 (listed since ruling 1e)
     expect(text).toContain("Unassigned 4");

@@ -3,7 +3,7 @@ import type { BoardGroup, MiniPuzzle, Puzzle } from "../types";
 import {
   applyPending, buildRows, checkExpectedInput, effectiveExpected, expectMinimum, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
   expectEditAction, isOnMeta, isOverfill, listedMetas, memberBadge, miniBadges, metaKind, miniTotal, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection,
-  removeOps, retagParams, tapResult,
+  canAlsoFeed, removeOps, retagParams, selectionHint, tapResult,
   type Selection,
   type MatchRow, type MetaCount, type PendingOp,
 } from "./matching";
@@ -903,5 +903,20 @@ describe("miniBadges: per-puzzle numbers, only for puzzles with minis", () => {
     const b = miniBadges([groupOf([p])]);
     expect(b.get(100)).toEqual(a.get(100));
     expect(miniBadges([groupOf([mk(300, "Plain")], {}, FIRE, 300)]).size).toBe(0);
+  });
+});
+
+// An unassigned row's tap and "Also feeds…" did the same thing (user, 2026-12-15): the
+// menu only appears once a row is on a meta, and the hint says "move" only then.
+describe("rows not yet on a meta", () => {
+  it("only a row already on a meta offers Also feeds", () => {
+    const { puzzles } = setup();
+    expect(canAlsoFeed(rowOf(puzzles, "p:2"))).toBe(true); // on Fire
+    expect(canAlsoFeed(rowOf(puzzles, "p:6"))).toBe(false); // unassigned
+  });
+  it("the hint moves an assigned row and puts an unassigned one on a meta", () => {
+    const { puzzles } = setup();
+    expect(selectionHint(rowOf(puzzles, "p:2"), "P2")).toBe("Now tap a meta to move P2 there");
+    expect(selectionHint(rowOf(puzzles, "p:6"), "P6")).toBe("Now tap a meta to put P6 on it");
   });
 });

@@ -9,7 +9,7 @@ import { PendingQueue, refetchFresh, watchFreshData } from "../lib/pendingQueue"
 import {
   allMatchRows, applyPending, buildRows, checkExpectedInput, expectEditAction, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
   isOnMeta, isOverfill, listedMetas, metaKind, opFor, overfillPrompt, panelPuzzles, reconcileSelection, removeOps, retagParams,
-  tapResult,
+  canAlsoFeed, selectionHint, tapResult,
   type MatchRow, type OpTarget, type PendingOp, type RowFilter, type RowScope, type Selection, type Tap,
 } from "../lib/matching";
 import type { BoardGroup, HuntDetail } from "../types";
@@ -358,8 +358,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
         onClick={() => tapRow(r)}
         {...rowActivate(() => tapRow(r))}
         aria-pressed={isSel}
-        onContextMenu={(e) => { e.preventDefault(); setMenuFor(r.key); }}
-        onTouchStart={() => startPress(r.key)}
+        onContextMenu={canAlsoFeed(r) ? (e) => { e.preventDefault(); setMenuFor(r.key); } : undefined}
+        onTouchStart={canAlsoFeed(r) ? () => startPress(r.key) : undefined}
         onTouchMove={cancelPress}
         onTouchEnd={cancelPress}
         onTouchCancel={cancelPress}
@@ -385,14 +385,14 @@ function MatchingPanelInner({ detail, uid, layout }: {
         </Table.Td>
         <Table.Td ta="right">{r.length ?? ""}</Table.Td>
         <Table.Td w={32} onClick={(e) => e.stopPropagation()}>
-          <Menu position="bottom-end" withinPortal opened={menuFor === r.key} onChange={(o) => setMenuFor(o ? r.key : null)}>
+          {canAlsoFeed(r) && <Menu position="bottom-end" withinPortal opened={menuFor === r.key} onChange={(o) => setMenuFor(o ? r.key : null)}>
             <Menu.Target>
               <ActionIcon variant="subtle" color="gray" size="sm" aria-label={`Actions for ${labelOf(r)}`}>⋯</ActionIcon>
             </Menu.Target>
             <Menu.Dropdown>
               <Menu.Item onClick={() => { setMenuFor(null); setPick(r); }}>Also feeds…</Menu.Item>
             </Menu.Dropdown>
-          </Menu>
+          </Menu>}
         </Table.Td>
       </Table.Tr>
     );
@@ -400,7 +400,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
 
   const targeting = selectedRow !== null;
   const hint = selectedRow
-    ? `Now tap a meta to move ${labelOf(selectedRow)} there`
+    ? selectionHint(selectedRow, labelOf(selectedRow))
     : fillMeta ? "" : "Tap an answer, then a meta";
 
   const filterChips = (

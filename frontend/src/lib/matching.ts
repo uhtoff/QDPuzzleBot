@@ -536,6 +536,18 @@ export function opFor(row: MatchRow, target: OpTarget, puzzles: Puzzle[]): Pendi
   });
 }
 
+/** "Also feeds…" adds a second meta, so it is offered only once a row is on one: before
+ *  that it would do just what tapping a meta does (user, 2026-12-15). */
+export const canAlsoFeed = (row: MatchRow): boolean => row.metaIds.length > 0;
+
+/** The hint once a row is selected: a tap moves a row already on a meta, and puts any
+ *  other row on one. */
+export function selectionHint(row: MatchRow, label: string): string {
+  return row.metaIds.length > 0
+    ? `Now tap a meta to move ${label} there`
+    : `Now tap a meta to put ${label} on it`;
+}
+
 /** Is `row` already on meta `groupId`? A tap there removes it (shown red, asked first). */
 export const isOnMeta = (row: MatchRow, groupId: number): boolean => row.metaIds.includes(groupId);
 

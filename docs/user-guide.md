@@ -881,8 +881,8 @@ answer yet) beside a table of metas showing how many answers each has
   there. Press **Done** or Escape to leave fill mode.
 
   ![Filling The Midway: red rows are already on it, green ones can be added](img/userguide/14c-matching-fill.png)
-- **More than one meta.** A row's **⋯** menu (or right-click, or a long press) has **Also
-  feeds…** for an answer that two metas use.
+- **More than one meta.** Once a row is on a meta, its **⋯** menu (or right-click, or a
+  long press) has **Also feeds…** for an answer that two metas use.
 - **Taking it off a meta.** With a row selected, the metas it is already on show red. Tap a
   red one and confirm to take it off that meta; tapping a green one moves it there instead.
   In fill mode, rows already on the meta show red the same way. Once none of a puzzle's
