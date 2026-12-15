@@ -174,6 +174,8 @@ async def test_retag_default_edge_feeds(web):
     await web.client.post("/api/puzzles/5/meta", json={"group_code": "X", "mode": "add"})
     web.svc.tag_with_edge.assert_called_once()
     assert _edge_of(web.svc.tag_with_edge.call_args) == "feeds"
+    # A first meta brings the channel in, as a drag does (user, 2026-12-15).
+    assert web.svc.tag_with_edge.call_args.kwargs.get("move_channel") is True
 
 
 @pytest.mark.asyncio

@@ -2979,14 +2979,16 @@ class Puzzles(commands.Cog):
     @app_commands.describe(answer="One answer (text or its number); leave empty for the whole puzzle")
     @with_puzzle_mutex(wait=True)
     async def feeds(self, ctx, meta_code, *, answer: str = ""):
-        """*Tag this puzzle as a feeder of a group (adds a "feeds" edge), without moving it.*
+        """*Tag this puzzle as a feeder of a group (adds a "feeds" edge).*
 
         Usage: `!feeds meta_code [answer]`
         Example: `!feeds AB12CD` or `!feeds AB12CD GREY WHALE`
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
         A group name works too, unquoted (quote it only if the bot asks).
         With an answer (its text or number), only that answer is placed on the group.
-        Use `!feeds_only` to also move the channel. Alias: `!add_to_meta`."""
+        If this is the puzzle's first meta, its channel moves into that meta's category;
+        a later meta leaves the channel where it is (`!feeds_only` moves it there).
+        Alias: `!add_to_meta`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
             return
@@ -3000,7 +3002,7 @@ class Puzzles(commands.Cog):
             return await self._place_answer_cmd(ctx, puzzle, target_group, answer, only=False)
         before = await self._feeding_counts_for(ctx, target_group)
         if not await self._tag_or_refuse(ctx, self.service.tag_with_edge(
-                puzzle, target_group, "feeds", guild=self.get_guild(ctx))):
+                puzzle, target_group, "feeds", guild=self.get_guild(ctx), move_channel=True)):
             return
         await ctx.send(
             f":white_check_mark: This puzzle now feeds {target_group.name}. Meta sheets are being updated."

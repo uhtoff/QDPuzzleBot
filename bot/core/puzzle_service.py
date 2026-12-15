@@ -1519,7 +1519,8 @@ class PuzzleService:
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def tag_with_edge(self, puzzle, group, edge, *, refresh_headers=True,
-                            place_answers: bool = True, every_answer: bool = False, guild=None):
+                            place_answers: bool = True, every_answer: bool = False, guild=None,
+                            move_channel: bool = False):
         """Upsert an edge for (puzzle, group) in the DB, then keep in-memory
         ``puzzle.tags`` + ``puzzle.tag_edges`` in sync.
 
@@ -1536,12 +1537,20 @@ class PuzzleService:
 
         Given a *guild*, the group's target channel is re-glyphed: the edge
         can change its derived kind (best-effort; renamed only if it differs).
+
+        ``move_channel`` (with a *guild*): a ``feeds`` tag that gives the puzzle
+        its FIRST meta moves its channel into that meta's category, as an
+        Arrange drag from Unassigned does (user, 2026-12-15); a later meta never
+        moves it. Off by default: tag_edge_only moves the channel itself and
+        passes a glyph-only guild.
         """
         if puzzle.mini_of:
             # A mini's one tag is the hidden subpuzzle tag into its parent's
             # group (written by create_mini / _rehome_minis, never here).
             raise RuntimeError("mini_no_tags")
         fed_before = self._feeds_target_ids(puzzle)
+        first_meta = (move_channel and guild is not None and edge == "feeds"
+                      and (group.target_puzzle_id or 0) > 0 and not self._eligible(puzzle))
         PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, group.id, edge)
         # Pooled exclusivity: 'none' and contributing edges can't coexist.
         if edge in ("feeds", "informs"):
@@ -1572,6 +1581,8 @@ class PuzzleService:
                 place_on_join(puzzle, group.id,
                               self._eligible(puzzle) if is_multi_answer(puzzle) else ())
         PuzzleJsonDb.commit(puzzle)
+        if first_meta:
+            await self._move_channel_to_first_meta(guild, puzzle, group)
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         failed = await self.refresh_targets(hunt, [group])
         if refresh_headers:
@@ -1580,6 +1591,19 @@ class PuzzleService:
             await self._refresh_host_target_glyphs(guild, hunt, [group.id])
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
+
+    async def _move_channel_to_first_meta(self, guild, puzzle, group) -> None:
+        """Best-effort: the tag is already written, so a failed move is logged,
+        not raised (reconcile puts a stray channel right later)."""
+        try:
+            channel = guild.get_channel(puzzle.channel_id) if puzzle.channel_id else None
+            if channel is None:
+                return
+            await category_layout.move_channel_to_owner(
+                guild, group, TagGroupCategoryDb, channel, puzzle.solved)
+        except Exception:
+            logger.exception("Could not move puzzle %s's channel to its first meta %s",
+                             puzzle.id, group.id)
 
     def _eligible(self, puzzle) -> list[int]:
         """The groups an answer of `puzzle` can be placed on: its feeds-edge
@@ -1917,7 +1941,7 @@ class PuzzleService:
             # Placed first so the tag's own commit and refresh carry it.
             try:
                 await self.tag_with_edge(puzzle, group, "feeds", place_answers=False,
-                                         guild=guild)
+                                         guild=guild, move_channel=True)
             except SheetRefreshError as exc:
                 failed.extend(exc.failed_group_ids)
             affected = []

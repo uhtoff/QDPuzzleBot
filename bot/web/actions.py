@@ -1951,7 +1951,9 @@ async def retag_puzzle(puzzle_id):
             elif mode == "add" and only:
                 await cog.service.tag_edge_only(puzzle, target_group, edge, guild)
             elif mode == "add":
-                await cog.service.tag_with_edge(puzzle, target_group, edge, guild=guild)
+                # A first meta brings the channel in, as a drag does (user, 2026-12-15).
+                await cog.service.tag_with_edge(puzzle, target_group, edge, guild=guild,
+                                                move_channel=True)
             elif mode == "remove":
                 await cog.service.untag_from(puzzle, target_group, edge=explicit_edge,
                                              guild=guild, rehome=True)
