@@ -1,6 +1,11 @@
 import datetime
 
-from bot.core.activity_sparkline import squash
+from bot.core.activity_sparkline import (
+    DEFAULT_FULL_CHAT,
+    MIN_SCALE_SAMPLES,
+    hunt_full_chat,
+    squash,
+)
 
 D = datetime.datetime
 M = datetime.timedelta(minutes=1)
@@ -9,7 +14,7 @@ START = D(2026, 11, 1, 12, 0)
 
 def test_three_minute_old_puzzle_gets_one_bar():
     out = squash([(START, 2, False)], START, START + 3 * M)
-    assert out["bars"] == [{"chat": 2, "edited": False}]
+    assert out["bars"] == [{"chat": 2, "peak": 2, "edited": False}]
     assert out["bar_minutes"] == 3
     assert out["last_sheet_edit_at"] is None
 
@@ -55,3 +60,39 @@ def test_slot_before_start_clamps_to_first_bar():
     out = squash([(START, 2, False)], START + 2 * M, START + 60 * M)
     assert out["bars"][0]["chat"] == 2
     assert sum(b["chat"] for b in out["bars"]) == 2
+
+
+# --- busiest five minutes per bar, on the hunt's own scale ---------------------
+
+def test_bar_peak_is_its_busiest_slot_not_its_total():
+    # 30 hours: one bar is 50 minutes, so these three slots share bar 0.
+    slots = [(START, 2, False), (START + 10 * M, 9, False), (START + 20 * M, 3, False)]
+    out = squash(slots, START, START + 30 * 60 * M)
+    assert out["bars"][0]["chat"] == 14
+    assert out["bars"][0]["peak"] == 9
+    assert out["bars"][1]["peak"] == 0
+
+
+def test_hunt_scale_is_the_busiest_tenth_of_its_chat_slots():
+    # 100 slots with chat: 1..100 messages. Nearest rank: the 90th value.
+    assert hunt_full_chat(list(range(1, 101))) == 90
+    # Order does not matter.
+    assert hunt_full_chat(list(range(100, 0, -1))) == 90
+
+
+def test_hunt_scale_ignores_slots_without_chat():
+    counts = [0] * 500 + [4] * 40
+    assert hunt_full_chat(counts) == 4
+
+
+def test_quiet_hunt_scales_below_the_early_default():
+    assert hunt_full_chat([1] * 20 + [3] * 20) == 3
+
+
+def test_too_little_chat_uses_the_early_default():
+    assert hunt_full_chat([40] * (MIN_SCALE_SAMPLES - 1)) == DEFAULT_FULL_CHAT
+    assert hunt_full_chat([]) == DEFAULT_FULL_CHAT
+
+
+def test_scale_never_drops_below_two():
+    assert hunt_full_chat([1] * 100) == 2

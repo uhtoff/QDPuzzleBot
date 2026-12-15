@@ -99,10 +99,13 @@ export function buildFixtures(now = FIXED_NOW) {
       for (let i = 0; i < n; i++) {
         const burst = Math.sin((i / n) * Math.PI * (1.5 + (id % 3))) * 0.5 + 0.5;
         const rate = r() < 0.25 ? 0 : intensity * burst * r();
-        bars.push({ chat: Math.round(rate * barMin), edited: r() < 0.35 });
+        const chat = Math.round(rate * barMin);
+        // busiest 5 minutes of the bar: a burst carries most of a short bar
+        bars.push({ chat, peak: Math.min(chat, Math.round(rate * 5 * (1 + r() * 2))), edited: r() < 0.35 });
       }
       p.activity = {
         bar_minutes: barMin,
+        full_chat: 5,
         bars,
         last_sheet_edit_at: ago(o.sheetEditAgo ?? Math.min(span, 12)),
       };

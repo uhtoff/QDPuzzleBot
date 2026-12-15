@@ -5,7 +5,8 @@ import { barHeight } from "../lib/sparkline";
 const WIDTH = 72;
 const HEIGHT = 16;
 const GAP = 1;
-const EDIT_MIN_PX = 2;
+// Sheet edits with no chat: tall enough to see, short of most chat bars.
+const EDIT_MIN_PX = 4;
 
 function summary(a: PuzzleActivity): string {
   const messages = a.bars.reduce((n, b) => n + b.chat, 0);
@@ -17,7 +18,8 @@ function summary(a: PuzzleActivity): string {
   return `${parts.join(" · ")} · over ${since}`;
 }
 
-/** Whole-life activity: bar height is chat rate; orange bars had sheet edits. */
+/** Whole-life activity: bar height is the bar's busiest 5 minutes of chat on the
+ *  hunt's scale; orange bars had sheet edits. */
 export const ActivitySparkline = memo(function ActivitySparkline({
   activity,
 }: {
@@ -46,7 +48,7 @@ export const ActivitySparkline = memo(function ActivitySparkline({
         strokeWidth={1}
       />
       {activity.bars.map((b, i) => {
-        let h = barHeight(b.chat, activity.bar_minutes) * HEIGHT;
+        let h = barHeight(b.peak, activity.full_chat) * HEIGHT;
         if (b.edited) h = Math.max(h, EDIT_MIN_PX);
         if (h <= 0) return null;
         return (

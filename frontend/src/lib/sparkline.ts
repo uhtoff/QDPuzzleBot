@@ -1,14 +1,12 @@
 // Pure helpers for the puzzle-list activity sparkline (ActivitySparkline.tsx).
 
-// Chat rate (messages per minute) that draws a full-height bar.
-const FULL_RATE = 1.0;
-
-/** Bar height 0–1 from a bar's chat count and length. Rate on a scale shared by
- * every puzzle, square-rooted so a quiet trickle is still visible. */
-export function barHeight(chat: number, barMinutes: number): number {
-  if (chat <= 0) return 0;
-  if (barMinutes <= 0) return 1;
-  return Math.min(1, Math.sqrt(chat / barMinutes / FULL_RATE));
+/** Bar height 0–1 from the bar's busiest 5 minutes of chat, against the hunt's
+ * scale (fullChat: chat in 5 minutes that fills the bar), so puzzles in one hunt
+ * compare. Square-rooted so a message or two is still visible. */
+export function barHeight(peak: number, fullChat: number): number {
+  if (peak <= 0) return 0;
+  if (fullChat <= 0) return 1;
+  return Math.min(1, Math.sqrt(peak / fullChat));
 }
 
 /** The latest of several ISO timestamps, ignoring missing ones. */

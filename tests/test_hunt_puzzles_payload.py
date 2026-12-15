@@ -308,8 +308,10 @@ async def test_unsolved_puzzle_carries_activity_bars():
     assert sum(b["chat"] for b in act["bars"]) == 3  # puzzle 99's slot not mixed in
     assert [i for i, b in enumerate(act["bars"]) if b["edited"]] == [6]
     assert act["last_sheet_edit_at"] == data._iso(edited_at)
+    assert act["full_chat"] == 5  # too little chat yet: the early default
     slots_sql = next(q for q in fake.queries if "puzzle_activity_slots" in q)
-    assert "solved = 0" in slots_sql and f"NOT {is_mini_sql('p')}" in slots_sql
+    assert f"NOT {is_mini_sql('p')}" in slots_sql
+    assert "solved = 0" not in slots_sql  # solved puzzles' chat sets the scale
 
 
 @pytest.mark.asyncio
@@ -321,6 +323,26 @@ async def test_solved_puzzle_has_no_activity():
         slots=[{"puzzle_id": 1, "slot_start": start, "chat_count": 1, "sheet_edited": 0}],
     )
     assert out[0]["activity"] is None
+
+
+@pytest.mark.asyncio
+async def test_solved_puzzles_chat_sets_the_scale_for_unsolved_ones():
+    import datetime
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    start = now - datetime.timedelta(hours=3)
+    solved_slots = [{"puzzle_id": 1, "slot_start": start + datetime.timedelta(minutes=5 * i),
+                     "chat_count": 7 if i < 27 else 20, "sheet_edited": 0} for i in range(30)]
+    out, _ = await _run(
+        main=[_row(id=1, solved=1, start_time=start), _row(id=2, name="Beta", start_time=start)],
+        slots=solved_slots + [{"puzzle_id": 2, "slot_start": start, "chat_count": 3, "sheet_edited": 0}],
+    )
+    by_id = {p["id"]: p for p in out}
+    assert by_id[1]["activity"] is None
+    # 31 slots with chat: 27 of 7 from the solved puzzle, one of 3, three of 20.
+    # Nearest-rank 90th is the 28th: 7. Without the solved puzzle's slots it
+    # would be the early default, 5.
+    assert by_id[2]["activity"]["full_chat"] == 7
+    assert by_id[2]["activity"]["bars"][0]["peak"] == 3
 
 
 @pytest.mark.asyncio

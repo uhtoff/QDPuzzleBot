@@ -18,7 +18,7 @@ from mysql.connector.errors import PoolError
 from bot.core import placements as pl
 from bot.core import sheet_presence, voice_presence
 from bot.core.voice import voice_url
-from bot.core.activity_sparkline import squash
+from bot.core.activity_sparkline import hunt_full_chat, squash
 from bot.core.matching import classify_meta
 from bot.store import is_mini_sql, mini_parent_sql
 from bot.core.sheet_location import (
@@ -723,14 +723,16 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
             puz["rollup_error"] = r["last_error"]
 
     # Activity sparkline: unsolved top-level puzzles only (solved ones have none;
-    # minis are recorded but not drawn). Decoration only: if this query fails the
+    # minis are recorded but not drawn). Solved puzzles' slots are still read:
+    # the whole hunt's chat sets the scale bars are drawn on (hunt_full_chat).
+    # Decoration only: if this query fails the
     # list still loads, with no sparklines (not empty ones, which would read as
     # "nobody has touched it").
     try:
         slot_rows = await fetch_all(
             "SELECT s.puzzle_id, s.slot_start, s.chat_count, s.sheet_edited "
             "FROM puzzle_activity_slots s JOIN puzzles p ON p.id = s.puzzle_id "
-            f"WHERE p.hunt_id = %s AND p.solved = 0 AND NOT {is_mini_sql('p')} "
+            f"WHERE p.hunt_id = %s AND NOT {is_mini_sql('p')} "
             "ORDER BY s.slot_start",
             (hunt_id,),
         )
@@ -741,6 +743,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
     for r in slot_rows or []:
         slots_by_puzzle.setdefault(r["puzzle_id"], []).append(
             (r["slot_start"], int(r["chat_count"]), bool(r["sheet_edited"])))
+    full_chat = hunt_full_chat([int(r["chat_count"]) for r in slot_rows or []])
     now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     for pid, puz in puzzles.items():
         puz["activity"] = None
@@ -752,6 +755,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
             continue
         act = squash(slots, start, now)
         act["last_sheet_edit_at"] = _iso(act["last_sheet_edit_at"])
+        act["full_chat"] = full_chat
         puz["activity"] = act
 
     puzzle_list = list(puzzles.values())
