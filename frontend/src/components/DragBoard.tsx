@@ -508,7 +508,10 @@ const Column = memo(function Column({
       w={slim ? EMPTY_BUCKET_WIDTH : 260}
       style={{
         flex: "0 0 auto",
+        // Drawn inside the column: the board's scroll area clips anything
+        // outside it, which cut the top edge off (and the first column's left).
         outline: isOver ? "2px solid var(--mantine-color-blue-5)" : undefined,
+        outlineOffset: -2,
         opacity: convertingTo !== undefined ? 0.6 : isUnassigned && !isOver ? 0.85 : 1,
         borderLeft: kind ? `4px solid ${kindAccentVar(kind)}` : undefined,
         backgroundColor: group.target_solved ? "var(--mantine-color-green-light)" : undefined,
