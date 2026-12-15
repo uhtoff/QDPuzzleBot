@@ -144,6 +144,88 @@ def test_channel_ok_when_id_resolves_and_in_right_category(monkeypatch):
     assert report == []  # no actions: already correct
 
 
+def _divided_category(*names_positions, cid=500):
+    """A category holding channels at the given (name, position) pairs; one of
+    them may be the solved divider."""
+    cat = _category(cid)
+    cat.channels = [SimpleNamespace(id=900 + i, name=n, position=pos, category=cat,
+                                    mention=f"<#{900 + i}>", edit=AsyncMock())
+                    for i, (n, pos) in enumerate(names_positions)]
+    return cat
+
+
+def _reconcile_one(cat, chan, *, solved, apply=True, home=None):
+    guild = _guild_with(channels=list(cat.channels) + ([] if chan in cat.channels else [chan]),
+                        categories=[cat] + ([home] if home else []))
+    p = _puzzle(channel_id=chan.id, channel_name=chan.name, tags=[10], solved=solved)
+    with patch.object(ps.TagGroupJsonDb, "get_by_attr",
+                      return_value=SimpleNamespace(id=10, category_id=cat.id)):
+        return asyncio.run(_service()._reconcile_channel(guild, _hunt(), p, None, apply=apply))
+
+
+def test_unsolved_channel_below_the_solved_line_is_moved_above_it():
+    cat = _divided_category(("open", 1), (ps.SOLVE_DIVIDER, 2), ("done", 3), ("tide", 4))
+    tide = cat.channels[3]
+    actions = _reconcile_one(cat, tide, solved=False)
+    assert [a.kind for a in actions] == ["channel_reorder"]
+    tide.edit.assert_awaited_once_with(category=cat, position=2)  # the divider's slot
+
+
+def test_solved_channel_above_the_solved_line_is_moved_below_it():
+    cat = _divided_category(("tide", 1), ("open", 2), (ps.SOLVE_DIVIDER, 3), ("done", 4))
+    tide = cat.channels[0]
+    actions = _reconcile_one(cat, tide, solved=True)
+    assert [a.kind for a in actions] == ["channel_reorder"]
+    tide.edit.assert_awaited_once_with(category=cat, position=5)  # past the last channel
+
+
+def test_channels_on_the_right_side_of_the_line_are_left_alone():
+    above = _divided_category(("tide", 1), (ps.SOLVE_DIVIDER, 2), ("done", 3))
+    below = _divided_category(("open", 1), (ps.SOLVE_DIVIDER, 2), ("tide", 3))
+    assert _reconcile_one(above, above.channels[0], solved=False) == []
+    assert _reconcile_one(below, below.channels[2], solved=True) == []
+    above.channels[0].edit.assert_not_awaited()
+    below.channels[2].edit.assert_not_awaited()
+
+
+def test_a_channel_moved_into_its_category_lands_above_the_solved_line():
+    # Without a position Discord keeps the channel's old number, which can
+    # land it anywhere in the new category, below the line included.
+    cat = _divided_category(("open", 10), (ps.SOLVE_DIVIDER, 11), ("done", 12))
+    elsewhere = _category(600)
+    tide = SimpleNamespace(id=999, name="tide", position=40, category=elsewhere,
+                           mention="<#999>", edit=AsyncMock())
+    elsewhere.channels = [tide]
+    actions = _reconcile_one(cat, tide, solved=False, home=elsewhere)
+    assert [a.kind for a in actions] == ["channel_move"]
+    tide.edit.assert_awaited_once_with(category=cat, position=11)
+
+
+def test_a_relinked_channel_lands_above_the_solved_line():
+    cat = _divided_category(("open", 10), (ps.SOLVE_DIVIDER, 11), ("done", 12))
+    other = _category(600)
+    tide = SimpleNamespace(id=999, name="tide", position=40, category=other,
+                           mention="<#999>", edit=AsyncMock())
+    other.channels = [tide]
+    guild = _guild_with(channels=list(cat.channels) + [tide], categories=[cat, other])
+    p = _puzzle(channel_id=None, channel_name="tide", tags=[10], solved=False)
+    with patch.object(ps.TagGroupJsonDb, "get_by_attr",
+                      return_value=SimpleNamespace(id=10, category_id=500)), \
+         patch.object(ps.PuzzleJsonDb, "commit"):
+        actions = asyncio.run(_service()._reconcile_channel(
+            guild, _hunt(), p, None, apply=True, hunt_category_ids={500, 600}))
+    assert [a.kind for a in actions] == ["channel_relink"]
+    tide.edit.assert_awaited_once_with(category=cat, position=11)
+
+
+def test_report_only_names_a_wrong_side_channel_without_moving_it():
+    cat = _divided_category((ps.SOLVE_DIVIDER, 1), ("tide", 2))
+    tide = cat.channels[1]
+    actions = _reconcile_one(cat, tide, solved=False, apply=False)
+    assert [a.kind for a in actions] == ["channel_reorder"]
+    tide.edit.assert_not_awaited()
+
+
 def test_a_channel_home_group_resolves_to_the_channels_parent_category():
     """M3. For an in-place-converted / channel-mode group, category_id names a
     CHANNEL, not a category. PuzzleService._home_category_for_puzzle looked only at

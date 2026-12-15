@@ -708,14 +708,24 @@ class PuzzleService:
         category, home_group = self._home_category_for_puzzle(guild, puzzle)
         want_name = self.desired_channel_name(guild, hunt, puzzle)
 
-        # 1. Stored id resolves to a live channel: fix category/name drift only.
+        # 1. Stored id resolves to a live channel: fix category, solved-line and
+        # name drift. Placing always passes a position: with category= alone
+        # Discord keeps the channel's old position number, which can land it on
+        # either side of the solved line.
         live = guild.get_channel(puzzle.channel_id) if puzzle.channel_id else None
         if live is not None:
-            if category is not None and getattr(live, "category", None) is not category:
-                actions.append(ReconcileAction("channel_move", puzzle.name,
-                                               f"-> category {category.id}"))
-                if apply:
-                    await live.edit(category=category)
+            if category is not None:
+                kind, detail = None, ""
+                if getattr(live, "category", None) is not category:
+                    kind, detail = "channel_move", f"-> category {category.id}"
+                elif self._wrong_side_of_solve_divider(category, live, puzzle.solved):
+                    kind = "channel_reorder"
+                    detail = "-> below the solved line" if puzzle.solved else "-> above the solved line"
+                if kind is not None:
+                    actions.append(ReconcileAction(kind, puzzle.name, detail))
+                    if apply and not await self._place_channel_in_category(
+                            category, live, bool(puzzle.solved)):
+                        raise RuntimeError(f"could not place channel {live.id}")
             if live.name != want_name:
                 actions.append(ReconcileAction("channel_rename", puzzle.name,
                                                f"{live.name} -> {want_name}"))
@@ -736,8 +746,12 @@ class PuzzleService:
             actions.append(ReconcileAction("channel_relink", puzzle.name,
                                            f"-> #{existing.id}"))
             if apply:
-                if category is not None and getattr(existing, "category", None) is not category:
-                    await existing.edit(category=category)
+                if category is not None and (
+                        getattr(existing, "category", None) is not category
+                        or self._wrong_side_of_solve_divider(category, existing, puzzle.solved)):
+                    if not await self._place_channel_in_category(
+                            category, existing, bool(puzzle.solved)):
+                        raise RuntimeError(f"could not place channel {existing.id}")
                 puzzle.channel_id = existing.id
                 puzzle.channel_name = existing.name
                 puzzle.channel_mention = existing.mention
@@ -767,6 +781,15 @@ class PuzzleService:
                     guild, hunt, tag_group=home_group, puzzle=puzzle, channel=text_channel,
                 )
         return actions
+
+    @staticmethod
+    def _wrong_side_of_solve_divider(category, channel, solved):
+        """True when *channel* sits on the wrong side of *category*'s solved line:
+        an unsolved channel below it or a solved one above. False with no line."""
+        divider = solve_divider_position(category)
+        if divider is False or getattr(channel, "name", None) == SOLVE_DIVIDER:
+            return False
+        return channel.position < divider if solved else channel.position > divider
 
     async def _fetch_present_tab_ids(self, hunt):
         """Fetch each of the hunt's spreadsheets' tab ids ONCE, for _reconcile_tabs
