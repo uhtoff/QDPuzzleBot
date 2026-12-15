@@ -130,7 +130,7 @@ describe("sortPuzzles", () => {
     const ps = [
       mk({ name: "chatOld", last_activity: { at: "2026-12-13T10:00:00Z", author: null } }),
       mk({ name: "quiet" }),
-      mk({ name: "sheetNew", activity: { bar_minutes: 5, bars: [], last_sheet_edit_at: "2026-12-13T12:00:00Z" } }),
+      mk({ name: "sheetNew", activity: { bar_minutes: 5, full_chat: 5, bars: [], last_sheet_edit_at: "2026-12-13T12:00:00Z" } }),
       mk({
         name: "liveNewest",
         channel_id: "c1",

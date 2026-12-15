@@ -1540,6 +1540,15 @@ with a list in Discord, and `!p` with a list in a mini's thread (stage 1 steps 7
 dashboard's Add mini with several names was tried (check 5). Ship commit `92e3712c` built on
 local main (parents live `7e83dc51` + staging `743d1ade`, tree == staging, no migration).
 
+*LIVE 2026-12-14, in two pushes by the user, no migration.* Main `92e3712c` (parents `7e83dc51` +
+staging `743d1ade`): the manual-untag channel move (rule 9), the four review fixes with the mini
+lock rule, name lists in Discord and on the dashboard with Shift+Enter, the duplicate-name check
+without minis. Then main `407566ba` (parents `92e3712c` + staging `b8981ec8`): quoted names in a
+list, and distinct names for one puzzle's minis; the user tried both on test first ("Happy with
+that on test and have pushed live"). Nothing from this batch is waiting. Open, unscheduled: the
+cap of 20 names per line is still a guess; a group delete or convert does not hold minis' locks;
+the dashboard's field and form wiring have no automated test.
+
 *Minis of one puzzle have distinct names (user, 2026-12-14; built the same day).* The user made
 One, Two, Three twice under one puzzle: six rows on its table and a tab called "One (2)"
 ("Probably shouldn't let this happen! Within one mini"). Minis had no name rule at all. Now a

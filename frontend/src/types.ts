@@ -111,6 +111,8 @@ export interface Activity {
 
 export interface ActivityBar {
   chat: number;
+  /** Most chat in any one 5-minute slot of the bar: what its height shows. */
+  peak: number;
   edited: boolean;
 }
 
@@ -118,6 +120,8 @@ export interface ActivityBar {
 // bars from unlock to now. Null for solved puzzles.
 export interface PuzzleActivity {
   bar_minutes: number;
+  /** The hunt's scale: chat in one 5-minute slot that draws a full-height bar. */
+  full_chat: number;
   bars: ActivityBar[];
   last_sheet_edit_at: string | null;
 }
