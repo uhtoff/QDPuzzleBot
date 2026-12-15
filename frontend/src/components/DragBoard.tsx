@@ -70,7 +70,10 @@ import { Lingering } from "./Lingering";
 import { useLingering } from "../hooks/useLingering";
 
 /** Stand-in for the Feeds Nothing bucket when the payload has none: an empty
- *  drop column shown only while a card is being dragged. */
+ *  drop column. It is always on the board, slim (see EMPTY_BUCKET_WIDTH): a
+ *  column that arrived when a drag started pushed every group one column to
+ *  the right and pulled the dragged card off the pointer. */
+const EMPTY_BUCKET_WIDTH = 132;
 const FEEDS_NOTHING_EMPTY: BoardGroup = {
   tag_group_id: -1,
   name: "Feeds Nothing",
@@ -458,6 +461,8 @@ const Column = memo(function Column({
   // groups: no rename, no menu). Dropping on Unassigned clears a puzzle from all
   // metas; the drop data carries groupCode null plus the bucket name.
   const isUnassigned = !isRealGroup(group);
+  // The empty Feeds Nothing stand-in is only a drop target: keep it narrow.
+  const slim = group.bucket === "feeds_nothing" && group.puzzles.length === 0;
   const [editing, setEditing] = useState(false);
   const [temp, setTemp] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -500,7 +505,7 @@ const Column = memo(function Column({
       withBorder
       p="xs"
       radius="md"
-      w={260}
+      w={slim ? EMPTY_BUCKET_WIDTH : 260}
       style={{
         flex: "0 0 auto",
         outline: isOver ? "2px solid var(--mantine-color-blue-5)" : undefined,
@@ -553,9 +558,11 @@ const Column = memo(function Column({
           )}
         </Group>
         <Group gap={4} wrap="nowrap">
-          <Text size="xs" c="dimmed">
-            {group.num_solved_feeders}/{group.num_feeders}
-          </Text>
+          {!slim && (
+            <Text size="xs" c="dimmed">
+              {group.num_solved_feeders}/{group.num_feeders}
+            </Text>
+          )}
           {!isUnassigned && (
             !menuOpen ? (
               groupMenuButton
@@ -811,15 +818,15 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
 
   // Columns left to right: Unassigned, Feeds Nothing, then the real groups.
   // Feeds Nothing only exists in the payload while some puzzle feeds nothing;
-  // while a card is being dragged an empty one is shown as a drop target.
+  // otherwise an empty one stands in, so that no column moves when a drag starts.
   const columns = useMemo(() => {
     const unassigned = detail.board.filter((g) => g.bucket === "unassigned");
     let nothing = detail.board.filter((g) => g.bucket === "feeds_nothing");
     const real = detail.board.filter((g) => g.bucket == null);
-    if (nothing.length === 0 && active != null) nothing = [FEEDS_NOTHING_EMPTY];
+    if (nothing.length === 0) nothing = [FEEDS_NOTHING_EMPTY];
     // With the Matching panel open beside the board, those two buckets live in the panel.
     return slideOutOpen ? real : [...unassigned, ...nothing, ...real];
-  }, [detail.board, active, slideOutOpen]);
+  }, [detail.board, slideOutOpen]);
 
   const metas: MetaOption[] = useMemo(
     () =>
