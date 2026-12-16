@@ -32,6 +32,7 @@ import {
 import { imageFromClipboard, notifyError } from "../util";
 import { evidenceTargetOptions, puzzlesById } from "../lib/boardPuzzles";
 import { useOcrReplaceConfirm } from "../hooks/useOcrReplaceConfirm";
+import { compareNames } from "../lib/nameSort";
 import { useLingering } from "../hooks/useLingering";
 import { ConfirmModal } from "./ConfirmModal";
 import { MarkupModal } from "./MarkupModal";
@@ -303,6 +304,10 @@ export function EvidencePanel({ uid, detail }: Props) {
       // sort must compare the same string the cell shows.
       const av = key === "source_puzzle_name" ? sourceLabel(a) : (a[key] ?? "");
       const bv = key === "source_puzzle_name" ? sourceLabel(b) : (b[key] ?? "");
+      // Names skip a leading The/A/An, as every name sort does (nameSort.ts).
+      if (key === "source_puzzle_name" || key === "target_puzzle_name") {
+        return compareNames(String(av), String(bv)) * dir;
+      }
       if (av < bv) return -1 * dir;
       if (av > bv) return 1 * dir;
       return 0;

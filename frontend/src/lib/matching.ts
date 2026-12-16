@@ -1,4 +1,5 @@
 import type { BoardGroup, Puzzle, PuzzleAnswer, PuzzleTagGroup } from "../types";
+import { compareNames } from "./nameSort";
 import { answerState } from "./placements";
 
 // TypeScript mirror of bot/core/matching.py (the counting rule), adapted to the
@@ -490,7 +491,7 @@ export function buildRows(
       if (a.answer == null || b.answer == null) return a.answer == null ? (b.answer == null ? 0 : 1) : -1;
       return a.answer.localeCompare(b.answer) * sign;
     }
-    return a.puzzleName.localeCompare(b.puzzleName) * sign;
+    return compareNames(a.puzzleName, b.puzzleName) * sign;
   };
   rows.sort(cmp);
   return {
