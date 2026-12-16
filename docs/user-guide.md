@@ -1017,6 +1017,9 @@ with no text at all.
 - **Extract text** runs the image through text recognition and offers the result for the
   note, so you don't retype a wall of letters. It asks before replacing anything you have
   already typed. It is a machine reading a picture: expect to correct it.
+  A clue already logged with a picture, here or with `!clue`, has its own **Extract text**
+  under the thumbnail, with the same rule: an empty note is filled, a note with text is
+  only replaced once you say so.
 - **Click a clue's thumbnail** to open it full-screen and
   [mark it up](#marking-up-an-image).
 

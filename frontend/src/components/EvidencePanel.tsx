@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActionIcon,
   Anchor,
@@ -24,6 +24,7 @@ import {
   useEditClueNote,
   useEvidence,
   useOcrEvidenceImage,
+  useOcrStoredMedia,
   useReplaceClueImage,
   useUpdateEvidence,
   useUploadMedia,
@@ -59,6 +60,7 @@ export function EvidencePanel({ uid, detail }: Props) {
   const deleteEvidence = useDeleteEvidence(uid);
   const editClueNote = useEditClueNote(uid);
   const ocrClueImage = useOcrEvidenceImage(uid);
+  const ocrStoredMedia = useOcrStoredMedia();
   const replaceClueImage = useReplaceClueImage(uid);
   const [markupItem, setMarkupItem] = useState<EvidenceItem | null>(null);
   const [deleteItemId, setDeleteItemId] = useState<number | null>(null);
@@ -125,6 +127,43 @@ export function EvidencePanel({ uid, detail }: Props) {
       notifyError(err);
     }
   }
+
+  // Extract text from a clue already logged (user, 2026-12-16): the upload box
+  // was the only place to do it, so a clue logged without it, or from Discord's
+  // !clue, could never get its text. Same replace-or-fill rule as the upload box.
+  const [extractingId, setExtractingId] = useState<number | null>(null);
+  const extractTarget = useRef<number | null>(null);
+  const editClueNoteMutate = editClueNote.mutate;
+  const rowOcrConfirm = useOcrReplaceConfirm(
+    (text) => {
+      const itemId = extractTarget.current;
+      if (itemId !== null) editClueNoteMutate({ itemId, note: text }, { onError: notifyError });
+    },
+    "This will replace the clue's note with the extracted text.",
+  );
+  // The row callback must stay stable for EvidenceRow's memo, so it reads the
+  // latest offerText through a ref rather than closing over it.
+  const offerRowText = useRef(rowOcrConfirm.offerText);
+  offerRowText.current = rowOcrConfirm.offerText;
+  const ocrStoredMediaAsync = ocrStoredMedia.mutateAsync;
+  const onExtractText = useCallback(async (item: EvidenceItem) => {
+    if (item.media_id == null) return;
+    setExtractingId(item.id);
+    try {
+      const { text } = await ocrStoredMediaAsync(item.media_id);
+      const extracted = text.trim();
+      if (!extracted) {
+        notifyError(new Error("No text found in that image."));
+        return;
+      }
+      extractTarget.current = item.id;
+      offerRowText.current(item.note, extracted);
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setExtractingId(null);
+    }
+  }, [ocrStoredMediaAsync]);
 
   const editable = !detail.hunt.archived;
 
@@ -394,12 +433,15 @@ export function EvidencePanel({ uid, detail }: Props) {
                 onRequestDelete={setDeleteItemId}
                 onReplaceImage={onReplaceImage}
                 onMarkup={setMarkupItem}
+                onExtractText={onExtractText}
+                extracting={extractingId === item.id}
               />
             ))}
           </Table.Tbody>
         </Table>
       )}
       {clueOcrConfirm.confirmModal}
+      {rowOcrConfirm.confirmModal}
       {deleteClue.value != null && (
         <ConfirmModal
           opened={deleteClue.opened}
@@ -464,6 +506,8 @@ const EvidenceRow = memo(function EvidenceRow({
   onRequestDelete,
   onReplaceImage,
   onMarkup,
+  onExtractText,
+  extracting,
 }: {
   item: EvidenceItem;
   board: BoardGroup[];
@@ -473,6 +517,8 @@ const EvidenceRow = memo(function EvidenceRow({
   onRequestDelete: (itemId: number) => void;
   onReplaceImage: (itemId: number, file: File) => void;
   onMarkup: (item: EvidenceItem) => void;
+  onExtractText: (item: EvidenceItem) => void;
+  extracting: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -577,20 +623,29 @@ const EvidenceRow = memo(function EvidenceRow({
             )
           ) : null}
           {editable && (
-            // Swapping the picture keeps the note, the target and the row's
-            // place in the table — previously the only way to attach a clearer
-            // version of a clue was to delete the item and log it again.
-            <FileButton
-              onChange={(f) => { if (f) onReplaceImage(item.id, f); }}
-              accept="image/png,image/jpeg,image/gif,image/webp"
-            >
-              {(props) => (
-                <Button {...props} size="compact-xs" variant="subtle"
-                        title="Pick a file, or focus this cell and paste">
-                  {item.media_url ? "Replace" : "Add image"}
+            <Group gap={2} wrap="nowrap">
+              {/* Swapping the picture keeps the note, the target and the row's
+                  place in the table — previously the only way to attach a clearer
+                  version of a clue was to delete the item and log it again. */}
+              <FileButton
+                onChange={(f) => { if (f) onReplaceImage(item.id, f); }}
+                accept="image/png,image/jpeg,image/gif,image/webp"
+              >
+                {(props) => (
+                  <Button {...props} size="compact-xs" variant="subtle"
+                          title="Pick a file, or focus this cell and paste">
+                    {item.media_url ? "Replace" : "Add image"}
+                  </Button>
+                )}
+              </FileButton>
+              {item.media_id != null && (
+                <Button size="compact-xs" variant="subtle" loading={extracting}
+                        onClick={() => onExtractText(item)}
+                        title="Read the text in this picture into the note">
+                  Extract text
                 </Button>
               )}
-            </FileButton>
+            </Group>
           )}
         </Stack>
       </Table.Td>
