@@ -1109,3 +1109,101 @@ async def test_a_meta_feeds_something_again_clears_the_flag_and_places_nothing(p
     m.feeds_nothing = True
     await svc.set_feeds_nothing(m, None, False)
     assert (m.feeds_nothing, a.feeds_nothing, a.placements) == (False, False, [])
+
+
+# ------------------------------------- first meta: the channel moves in (2026-12-15)
+# User decision: when a puzzle feeding no meta yet gets its first one, by any
+# path (matching panel, Add to group, placing an answer, !feeds), its channel
+# moves into that meta's category, as an Arrange drag from Unassigned does. A
+# second or later meta never moves it.
+
+def _guild_holding(p):
+    guild, channel = MagicMock(), MagicMock()
+    guild.get_channel.side_effect = lambda cid: channel if cid == p.channel_id else None
+    return guild, channel
+
+
+def _move_patch():
+    return patch("bot.core.puzzle_service.category_layout.move_channel_to_owner",
+                 new=AsyncMock(return_value=True))
+
+
+@pytest.mark.asyncio
+async def test_first_meta_moves_the_channel_into_its_category(patched):
+    from bot.core.puzzle_service import TagGroupCategoryDb
+    svc, _ = _service()
+    p = _feeding()
+    p.channel_id = 555
+    guild, channel = _guild_holding(p)
+    with _move_patch() as mv:
+        await svc.tag_with_edge(p, GROUPS[G1], "feeds", guild=guild, move_channel=True)
+    mv.assert_awaited_once_with(guild, GROUPS[G1], TagGroupCategoryDb, channel, p.solved)
+
+
+@pytest.mark.asyncio
+async def test_a_second_meta_leaves_the_channel_where_it_is(patched):
+    svc, _ = _service()
+    p = _feeding(G2)
+    p.channel_id = 555
+    guild, _ch = _guild_holding(p)
+    with _move_patch() as mv:
+        await svc.tag_with_edge(p, GROUPS[G1], "feeds", guild=guild, move_channel=True)
+    mv.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_group_without_a_meta_does_not_move_the_channel(patched):
+    svc, _ = _service()
+    p = _feeding()
+    p.channel_id = 555
+    guild, _ch = _guild_holding(p)
+    with _move_patch() as mv:
+        await svc.tag_with_edge(p, GROUPS[BARE], "feeds", guild=guild, move_channel=True)
+    mv.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_tagging_moves_nothing_unless_asked(patched):
+    # tag_edge_only moves the channel itself, then tags with a glyph-only guild.
+    svc, _ = _service()
+    p = _feeding()
+    p.channel_id = 555
+    guild, _ch = _guild_holding(p)
+    with _move_patch() as mv:
+        await svc.tag_with_edge(p, GROUPS[G1], "feeds", guild=guild)
+    mv.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_placing_a_first_answer_moves_the_channel(patched):
+    from bot.core.puzzle_service import TagGroupCategoryDb
+    svc, _ = _service()
+    p = _feeding(answers=[_ans(1, "A")], solved=True)
+    p.channel_id = 555
+    guild, channel = _guild_holding(p)
+    with _move_patch() as mv:
+        await svc.place_answer(p, GROUPS[G1], 1, only=False, guild=guild)
+    mv.assert_awaited_once_with(guild, GROUPS[G1], TagGroupCategoryDb, channel, True)
+
+
+@pytest.mark.asyncio
+async def test_placing_an_answer_on_a_second_meta_leaves_the_channel(patched):
+    svc, _ = _service()
+    p = _feeding(G2, answers=[_ans(1, "A", [G2]), _ans(2, "B")], solved=True)
+    p.channel_id = 555
+    guild, _ch = _guild_holding(p)
+    with _move_patch() as mv:
+        await svc.place_answer(p, GROUPS[G1], 2, only=False, guild=guild)
+    mv.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_first_meta_move_does_not_fail_the_tag(patched):
+    svc, _ = _service()
+    p = _feeding()
+    p.channel_id = 555
+    guild, _ch = _guild_holding(p)
+    with patch("bot.core.puzzle_service.category_layout.move_channel_to_owner",
+               new=AsyncMock(side_effect=RuntimeError("boom"))):
+        await svc.tag_with_edge(p, GROUPS[G1], "feeds", guild=guild, move_channel=True)
+    assert p.has_edge(G1, "feeds")

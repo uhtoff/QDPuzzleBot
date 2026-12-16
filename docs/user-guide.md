@@ -881,8 +881,8 @@ answer yet) beside a table of metas showing how many answers each has
   there. Press **Done** or Escape to leave fill mode.
 
   ![Filling The Midway: red rows are already on it, green ones can be added](img/userguide/14c-matching-fill.png)
-- **More than one meta.** A row's **⋯** menu (or right-click, or a long press) has **Also
-  feeds…** for an answer that two metas use.
+- **More than one meta.** Once a row is on a meta, its **⋯** menu (or right-click, or a
+  long press) has **Also feeds…** for an answer that two metas use.
 - **Taking it off a meta.** With a row selected, the metas it is already on show red. Tap a
   red one and confirm to take it off that meta; tapping a green one moves it there instead.
   In fill mode, rows already on the meta show red the same way. Once none of a puzzle's
@@ -1426,7 +1426,9 @@ just its name (or a unique part of it; the bot lists candidates if it's ambiguou
 
 Give an answer by its text, or by its number as `!remove_answer` takes it. Without an
 answer, `!feeds`, `!feeds_only` and `!remove_from` act on the whole puzzle and on all of
-its answers, overriding any one-by-one placements on that meta. A group's name works
+its answers, overriding any one-by-one placements on that meta. When a puzzle gets its
+first meta, by any of these or from the dashboard, its channel moves into that meta's
+category; a second meta leaves the channel where it is. A group's name works
 unquoted even when an answer follows (`!feeds Ocarina Temple GREY WHALE`); the bot asks for
 quotes only when the words could mean more than one group.
 

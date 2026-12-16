@@ -49,7 +49,7 @@ async def _run(coro):
 async def test_bare_feeds_unchanged():
     cog, p, g, ctx = _setup("GREY WHALE")
     await _run(cog.feeds.callback(cog, ctx, "CODE"))
-    cog.service.tag_with_edge.assert_awaited_once_with(p, g, "feeds", guild="GUILD")
+    cog.service.tag_with_edge.assert_awaited_once_with(p, g, "feeds", guild="GUILD", move_channel=True)
     cog.service.place_answer.assert_not_awaited()
     assert _last(ctx) == ":white_check_mark: This puzzle now feeds Animals. Meta sheets are being updated."
 

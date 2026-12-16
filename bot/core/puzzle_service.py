@@ -708,14 +708,24 @@ class PuzzleService:
         category, home_group = self._home_category_for_puzzle(guild, puzzle)
         want_name = self.desired_channel_name(guild, hunt, puzzle)
 
-        # 1. Stored id resolves to a live channel: fix category/name drift only.
+        # 1. Stored id resolves to a live channel: fix category, solved-line and
+        # name drift. Placing always passes a position: with category= alone
+        # Discord keeps the channel's old position number, which can land it on
+        # either side of the solved line.
         live = guild.get_channel(puzzle.channel_id) if puzzle.channel_id else None
         if live is not None:
-            if category is not None and getattr(live, "category", None) is not category:
-                actions.append(ReconcileAction("channel_move", puzzle.name,
-                                               f"-> category {category.id}"))
-                if apply:
-                    await live.edit(category=category)
+            if category is not None:
+                kind, detail = None, ""
+                if getattr(live, "category", None) is not category:
+                    kind, detail = "channel_move", f"-> category {category.id}"
+                elif self._wrong_side_of_solve_divider(category, live, puzzle.solved):
+                    kind = "channel_reorder"
+                    detail = "-> below the solved line" if puzzle.solved else "-> above the solved line"
+                if kind is not None:
+                    actions.append(ReconcileAction(kind, puzzle.name, detail))
+                    if apply and not await self._place_channel_in_category(
+                            category, live, bool(puzzle.solved)):
+                        raise RuntimeError(f"could not place channel {live.id}")
             if live.name != want_name:
                 actions.append(ReconcileAction("channel_rename", puzzle.name,
                                                f"{live.name} -> {want_name}"))
@@ -736,8 +746,12 @@ class PuzzleService:
             actions.append(ReconcileAction("channel_relink", puzzle.name,
                                            f"-> #{existing.id}"))
             if apply:
-                if category is not None and getattr(existing, "category", None) is not category:
-                    await existing.edit(category=category)
+                if category is not None and (
+                        getattr(existing, "category", None) is not category
+                        or self._wrong_side_of_solve_divider(category, existing, puzzle.solved)):
+                    if not await self._place_channel_in_category(
+                            category, existing, bool(puzzle.solved)):
+                        raise RuntimeError(f"could not place channel {existing.id}")
                 puzzle.channel_id = existing.id
                 puzzle.channel_name = existing.name
                 puzzle.channel_mention = existing.mention
@@ -767,6 +781,15 @@ class PuzzleService:
                     guild, hunt, tag_group=home_group, puzzle=puzzle, channel=text_channel,
                 )
         return actions
+
+    @staticmethod
+    def _wrong_side_of_solve_divider(category, channel, solved):
+        """True when *channel* sits on the wrong side of *category*'s solved line:
+        an unsolved channel below it or a solved one above. False with no line."""
+        divider = solve_divider_position(category)
+        if divider is False or getattr(channel, "name", None) == SOLVE_DIVIDER:
+            return False
+        return channel.position < divider if solved else channel.position > divider
 
     async def _fetch_present_tab_ids(self, hunt):
         """Fetch each of the hunt's spreadsheets' tab ids ONCE, for _reconcile_tabs
@@ -1496,7 +1519,8 @@ class PuzzleService:
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def tag_with_edge(self, puzzle, group, edge, *, refresh_headers=True,
-                            place_answers: bool = True, every_answer: bool = False, guild=None):
+                            place_answers: bool = True, every_answer: bool = False, guild=None,
+                            move_channel: bool = False):
         """Upsert an edge for (puzzle, group) in the DB, then keep in-memory
         ``puzzle.tags`` + ``puzzle.tag_edges`` in sync.
 
@@ -1513,12 +1537,20 @@ class PuzzleService:
 
         Given a *guild*, the group's target channel is re-glyphed: the edge
         can change its derived kind (best-effort; renamed only if it differs).
+
+        ``move_channel`` (with a *guild*): a ``feeds`` tag that gives the puzzle
+        its FIRST meta moves its channel into that meta's category, as an
+        Arrange drag from Unassigned does (user, 2026-12-15); a later meta never
+        moves it. Off by default: tag_edge_only moves the channel itself and
+        passes a glyph-only guild.
         """
         if puzzle.mini_of:
             # A mini's one tag is the hidden subpuzzle tag into its parent's
             # group (written by create_mini / _rehome_minis, never here).
             raise RuntimeError("mini_no_tags")
         fed_before = self._feeds_target_ids(puzzle)
+        first_meta = (move_channel and guild is not None and edge == "feeds"
+                      and (group.target_puzzle_id or 0) > 0 and not self._eligible(puzzle))
         PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, group.id, edge)
         # Pooled exclusivity: 'none' and contributing edges can't coexist.
         if edge in ("feeds", "informs"):
@@ -1549,6 +1581,8 @@ class PuzzleService:
                 place_on_join(puzzle, group.id,
                               self._eligible(puzzle) if is_multi_answer(puzzle) else ())
         PuzzleJsonDb.commit(puzzle)
+        if first_meta:
+            await self._move_channel_to_first_meta(guild, puzzle, group)
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         failed = await self.refresh_targets(hunt, [group])
         if refresh_headers:
@@ -1557,6 +1591,19 @@ class PuzzleService:
             await self._refresh_host_target_glyphs(guild, hunt, [group.id])
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
+
+    async def _move_channel_to_first_meta(self, guild, puzzle, group) -> None:
+        """Best-effort: the tag is already written, so a failed move is logged,
+        not raised (reconcile puts a stray channel right later)."""
+        try:
+            channel = guild.get_channel(puzzle.channel_id) if puzzle.channel_id else None
+            if channel is None:
+                return
+            await category_layout.move_channel_to_owner(
+                guild, group, TagGroupCategoryDb, channel, puzzle.solved)
+        except Exception:
+            logger.exception("Could not move puzzle %s's channel to its first meta %s",
+                             puzzle.id, group.id)
 
     def _eligible(self, puzzle) -> list[int]:
         """The groups an answer of `puzzle` can be placed on: its feeds-edge
@@ -1894,7 +1941,7 @@ class PuzzleService:
             # Placed first so the tag's own commit and refresh carry it.
             try:
                 await self.tag_with_edge(puzzle, group, "feeds", place_answers=False,
-                                         guild=guild)
+                                         guild=guild, move_channel=True)
             except SheetRefreshError as exc:
                 failed.extend(exc.failed_group_ids)
             affected = []
