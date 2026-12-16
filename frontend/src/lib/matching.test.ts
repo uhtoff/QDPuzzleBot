@@ -920,3 +920,11 @@ describe("rows not yet on a meta", () => {
     expect(selectionHint(rowOf(puzzles, "p:6"), "P6")).toBe("Now tap a meta to put P6 on it");
   });
 });
+
+describe("the matching panel's Puzzle column", () => {
+  it("files a name under the word after a leading The, A or An", () => {
+    const puzzles = [mk(1, "Wyvern"), mk(2, "The Withered Lover"), mk(3, "Wheel"), mk(4, "A Torso")];
+    const r = buildRows(puzzles, { filter: { kind: "all" }, find: "", sort: { col: "puzzle", dir: "asc" } });
+    expect(r.unsolved.map((x) => x.puzzleName)).toEqual(["A Torso", "Wheel", "The Withered Lover", "Wyvern"]);
+  });
+});

@@ -2,6 +2,7 @@
 // column the viewer picked. Lives in lib/ (not util.ts) so it is unit-testable
 // without Mantine; util.ts re-exports sortPuzzles.
 import type { Puzzle } from "../types";
+import { compareNames } from "./nameSort";
 import { priorityRank } from "./priority";
 import { latestActivity } from "./sparkline";
 import { foldForSearch } from "./searchText";
@@ -104,6 +105,7 @@ function compareColumn(a: Puzzle, b: Puzzle, column: SortColumn, live?: LiveStam
     return rd || compareText(as, bs);
   }
   if (typeof av === "number" && typeof bv === "number") return av - bv;
+  if (column === "name") return compareNames(String(av), String(bv));
   return compareText(String(av), String(bv));
 }
 

@@ -1793,6 +1793,15 @@ export function useOcrCanvasRegion() {
   });
 }
 
+/** Text from an image already stored (a logged clue's picture), for a clue logged
+ *  without extracting it or from Discord's !clue. Writes nothing. */
+export function useOcrStoredMedia() {
+  return useMutation({
+    mutationFn: (mediaId: number) =>
+      apiSend<{ text: string }>(`/api/media/${mediaId}/ocr`, "POST"),
+  });
+}
+
 export function useOcrEvidenceImage(huntUid: string) {
   return useMutation({
     mutationFn: async (file: File) => {

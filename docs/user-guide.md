@@ -236,6 +236,9 @@ other (tick **Hide solved** to drop them). Puzzles with nothing in that column, 
 answer yet, always go last. **Reset sort** returns to the usual order. Each view remembers
 its own sort for each hunt in your browser.
 
+Sorting by a name skips a leading "The", "A" or "An": *The Withered Lover* sorts under W.
+The same goes for the matching panel and the evidence table's Source and Target columns.
+
 ### The Activity column
 
 The **Activity** column shows each unsolved puzzle's whole life since it was added as a
@@ -1017,6 +1020,9 @@ with no text at all.
 - **Extract text** runs the image through text recognition and offers the result for the
   note, so you don't retype a wall of letters. It asks before replacing anything you have
   already typed. It is a machine reading a picture: expect to correct it.
+  A clue already logged with a picture, here or with `!clue`, has its own **Extract text**
+  under the thumbnail, with the same rule: an empty note is filled, a note with text is
+  only replaced once you say so.
 - **Click a clue's thumbnail** to open it full-screen and
   [mark it up](#marking-up-an-image).
 

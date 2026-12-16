@@ -153,6 +153,11 @@ UNGATED_BY_DECISION = [
     # a query string). Gated by hunt visibility only, like GET /hunts/<uid>/puzzles.
     # Pinned by tests/test_unread_route.py.
     ("POST", "/hunts/<uid>/unread"),
+    # Text from a stored clue image: a READ despite the method (POST so the costly
+    # OCR is never prefetched or cached). Same bar as the evidence OCR preview:
+    # hunt visibility, refused on an archived hunt. Pinned by
+    # tests/test_media_web.py::TestStoredMediaOcr.
+    ("POST", "/media/<int:media_id>/ocr"),
 ]
 
 # Reachable WITHOUT a session, each with the reason. Every other route must carry

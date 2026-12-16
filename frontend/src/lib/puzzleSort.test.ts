@@ -53,6 +53,16 @@ describe("sortPuzzles", () => {
     expect(names(sortPuzzles(ps, null, by("name", "desc")))).toEqual(["cherry", "banana", "Apple"]);
   });
 
+  it("files a name under the word after a leading The, A or An", () => {
+    const ps = [mk({ name: "Wyvern" }), mk({ name: "The Withered Lover" }), mk({ name: "Wheel" }), mk({ name: "A Torso" })];
+    expect(names(sortPuzzles(ps, null, by("name")))).toEqual(["A Torso", "Wheel", "The Withered Lover", "Wyvern"]);
+  });
+
+  it("sorts a solution as written, The included", () => {
+    const ps = [mk({ name: "1", solution: "WHEEL" }), mk({ name: "2", solution: "THE END" })];
+    expect(names(sortPuzzles(ps, null, by("solution")))).toEqual(["2", "1"]);
+  });
+
   it("puts accented names next to their plain spelling", () => {
     const ps = [mk({ name: "Fig" }), mk({ name: "Éclair" }), mk({ name: "Date" }), mk({ name: "Eel" })];
     expect(names(sortPuzzles(ps, null, by("name")))).toEqual(["Date", "Éclair", "Eel", "Fig"]);

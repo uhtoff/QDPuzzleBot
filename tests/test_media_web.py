@@ -576,3 +576,80 @@ class TestEvidenceOcrPreview:
                 files={"file": _file("crop.png", b"\x89PNG\r\n\x1a\np", "image/png")},
             )
         assert resp.status_code == 401
+
+
+class TestStoredMediaOcr:
+    """POST /api/media/<id>/ocr -- extracts text from an image ALREADY stored, so a
+    clue logged without extracting (or from Discord's !clue) can still get its
+    text (user, 2026-12-16). A read: nothing is written. Same bar as the preview:
+    any member who can see an unarchived hunt; same pixel ceiling and bound."""
+
+    @staticmethod
+    def _store_png(tmp_path):
+        (tmp_path / "uploads" / "10" / "a_crop.png").write_bytes(_PNG_1X1)
+
+    async def test_returns_the_text_of_the_stored_image(self, web, tmp_path):
+        app, _, _ = web
+        self._store_png(tmp_path)
+        with patch("bot.core.ocr.extract_text", return_value="HYDROGEN") as extract:
+            resp = await app.test_client().post("/api/media/7/ocr")
+        assert resp.status_code == 200
+        assert (await resp.get_json()) == {"text": "HYDROGEN"}
+        assert extract.call_args.args[0] == _PNG_1X1  # the stored file's bytes
+
+    async def test_the_ocr_runs_under_the_shared_image_bound(self, web, tmp_path):
+        app, _, _ = web
+        self._store_png(tmp_path)
+        bounded = AsyncMock(return_value="HYDROGEN")
+        with patch("bot.core.media_tiling.run_bounded_image_work", bounded):
+            resp = await app.test_client().post("/api/media/7/ocr")
+        assert resp.status_code == 200
+        bounded.assert_awaited_once()
+
+    async def test_a_pixel_bomb_is_refused_before_any_decode(self, web, tmp_path):
+        app, _, _ = web
+        self._store_png(tmp_path)
+        with patch("bot.core.image_tiler.probe_dimensions_bytes", return_value=(40000, 40000)), \
+             patch("bot.core.ocr.extract_text") as extract:
+            resp = await app.test_client().post("/api/media/7/ocr")
+        assert resp.status_code == 400
+        extract.assert_not_called()
+
+    async def test_a_hunt_you_cannot_see_is_refused(self, web, tmp_path):
+        app, _, _ = web
+        self._store_png(tmp_path)
+        with patch("bot.web.api._load_visible_hunt", AsyncMock(return_value=(None, 403))), \
+             patch("bot.core.ocr.extract_text") as extract:
+            resp = await app.test_client().post("/api/media/7/ocr")
+        assert resp.status_code == 403
+        extract.assert_not_called()
+
+    async def test_an_archived_hunt_is_refused(self, web, tmp_path):
+        app, _, _ = web
+        self._store_png(tmp_path)
+        with patch("bot.web.api._load_visible_hunt",
+                   AsyncMock(return_value=(_hunt(archived=True), {}))), \
+             patch("bot.core.ocr.extract_text") as extract:
+            resp = await app.test_client().post("/api/media/7/ocr")
+        assert resp.status_code == 403
+        extract.assert_not_called()
+
+    async def test_a_missing_file_is_404(self, web, tmp_path):
+        app, mdb, _ = web
+        mdb.get_by_id.return_value = None
+        resp = await app.test_client().post("/api/media/7/ocr")
+        assert resp.status_code == 404
+
+    async def test_an_ocr_failure_is_500(self, web, tmp_path):
+        app, _, _ = web
+        self._store_png(tmp_path)
+        with patch("bot.core.ocr.extract_text", side_effect=RuntimeError("boom")):
+            resp = await app.test_client().post("/api/media/7/ocr")
+        assert resp.status_code == 500
+        assert (await resp.get_json())["error"] == "ocr_failed"
+
+    async def test_unauthenticated_request_is_401(self, web):
+        app, _, _ = web
+        with patch("bot.web.auth.session", {}):
+            resp = await app.test_client().post("/api/media/7/ocr")
+        assert resp.status_code == 401

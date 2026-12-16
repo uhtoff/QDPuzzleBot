@@ -945,6 +945,49 @@ async def media_bytes(media_id):
     return resp
 
 
+@api_bp.route("/media/<int:media_id>/ocr", methods=["POST"])
+@login_required
+async def ocr_stored_media(media_id):
+    """Extract text from an image already stored, for a clue logged without
+    extracting it (or from Discord's !clue) (user, 2026-12-16). A read -- POST
+    only because it is expensive and must not be prefetched or cached. Same bar
+    as the evidence OCR preview: visible, unarchived hunt; same pixel ceiling
+    and image-work bound. No byte cap: the file is already ours, and Discord
+    attachments may be bigger than the web upload limit."""
+    from bot.core.image_tiler import exceeds_pixel_limit, probe_dimensions_bytes
+    from bot.core.media_tiling import run_bounded_image_work
+    from bot.core.message_media import media_root
+    from bot.core.ocr import extract_text
+    from bot.store import HuntJsonDb, MediaJsonDb
+    media = MediaJsonDb.get_by_id(media_id)
+    hunt_row = HuntJsonDb.get_by_attr(id=media.hunt_id) if media is not None else None
+    if media is None or hunt_row is None:
+        return jsonify({"error": "not_found"}), 404
+    hunt, guild_or_status = await _load_visible_hunt(hunt_row.uid)
+    if hunt is None:
+        assert isinstance(guild_or_status, int)  # the (None, status) branch
+        return jsonify({"error": "not_found_or_forbidden"}), guild_or_status
+    if hunt["archived"]:
+        return jsonify({"error": "hunt_archived"}), 403
+    path = (media_root() / media.path).resolve()
+    if media_root().resolve() not in path.parents or not path.is_file():
+        return jsonify({"error": "not_found"}), 404
+    raw = await asyncio.to_thread(path.read_bytes)
+    try:
+        width, height = probe_dimensions_bytes(raw)
+    except Exception:
+        logger.exception("could not read dimensions of stored media %s for OCR", media_id)
+        return jsonify({"error": "Not a supported image."}), 400
+    if exceeds_pixel_limit(width, height):
+        return jsonify({"error": "Image too large (too many pixels)."}), 400
+    try:
+        text = await run_bounded_image_work(extract_text, raw)
+    except Exception:
+        logger.exception("OCR failed for stored media %s", media_id)
+        return jsonify({"error": "ocr_failed"}), 500
+    return jsonify({"text": text})
+
+
 @api_bp.route("/media/<int:media_id>/tiles/<int:z>/<int:y>/<int:x>")
 @login_required
 async def media_tile(media_id, z, y, x):
