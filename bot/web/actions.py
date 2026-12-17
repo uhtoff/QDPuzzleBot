@@ -48,9 +48,13 @@ from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids, with_mi
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.answers import (
     MAX_ANSWER_LENGTH, AnswerCountShort, AnswerTooLong, answer_count, is_declared,
-    would_reopen_on_remove,
+    normalize_answer, would_reopen_on_remove,
 )
 from bot.core.errors import ChannelNameClash, SheetRefreshError
+from bot.core.given import (
+    MAX_GIVEN_PER_PASTE, GivenOnMini, TooManyGiven, duplicates, given_key, parse_given,
+    without_duplicates,
+)
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_tiling import run_bounded_image_work, schedule_tiling
 
@@ -806,6 +810,128 @@ async def remove_puzzle_answer(puzzle_id, answer_id):
     return await _answer_write_route(
         puzzle_id, "answer_remove", "removed", write,
         errors=((LookupError, ("answer_not_found", 404)),), precheck=precheck)
+
+
+def _given_payload(puzzle):
+    """The puzzle's given answers in the board payload's item shape, in position order."""
+    rows = sorted(puzzle.given_answers or [], key=lambda a: (a.position, a.id))
+    return [{"id": a.id, "answer": a.answer, "position": a.position,
+             "feeds_nothing": bool(a.feeds_nothing)} for a in rows]
+
+
+async def _given_route(puzzle_id, audit_name, body_fn):
+    """Shared body of the given-answer routes: ctx, lock, load, audit. `body_fn(cog,
+    hunt_obj, puzzle)` returns (response, detail) or (response, None) when nothing
+    was written; it runs inside the puzzle lock on the freshly loaded puzzle. Nothing
+    here touches the puzzle's own answers, its solved state, the sheet or Discord."""
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    from bot.store import PuzzleJsonDb
+
+    async with puzzle_lock(puzzle_id):
+        puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+        if puzzle is None:
+            return jsonify({"error": "puzzle_not_found"}), 404
+        if puzzle.mini_of:
+            return jsonify({"error": "given_on_mini"}), 400
+        try:
+            response, detail = await body_fn(cog, hunt_obj, puzzle)
+        except GivenOnMini:
+            return jsonify({"error": "given_on_mini"}), 400
+        except LookupError:
+            return jsonify({"error": "given_not_found"}), 404
+        if detail is not None:
+            await _audit(audit_name, puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
+                         detail=detail)
+        return response
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/given", methods=["POST"])
+@login_required
+async def add_given(puzzle_id):
+    """Add given answers from a paste. Body: {"text": "...", "duplicates":
+    "ask" | "all" | "skip"} (default ask: duplicates are a 409 and nothing is
+    written; all adds every item typed; skip drops the duplicates)."""
+    body = await request.get_json(silent=True) or {}
+    text = body.get("text")
+    mode = body.get("duplicates", "ask")
+    if mode not in ("ask", "all", "skip"):
+        return jsonify({"error": "bad_given"}), 400
+    try:
+        parsed = parse_given(text) if isinstance(text, str) else []
+    except AnswerTooLong:
+        return jsonify({"error": "answer_too_long", "max": MAX_ANSWER_LENGTH}), 400
+    except TooManyGiven:
+        return jsonify({"error": "too_many_given", "max": MAX_GIVEN_PER_PASTE}), 400
+    if not parsed:
+        return jsonify({"error": "bad_given"}), 400
+    by = _display_name(current_user() or {})
+
+    async def run(cog, hunt_obj, puzzle):
+        current = [a.answer for a in puzzle.given_answers or []]
+        items = parsed
+        if mode == "ask":
+            repeats = duplicates(current, parsed)
+            if repeats:
+                return (jsonify({"error": "given_duplicates", "duplicates": repeats}), 409), None
+        elif mode == "skip":
+            items = without_duplicates(current, parsed)
+            if not items:
+                return jsonify({"added": 0, "given_answers": _given_payload(puzzle)}), None
+        added = await cog.service.add_given_answers(hunt_obj, puzzle, items, by=by)
+        return (jsonify({"added": len(added),
+                         "given_answers": _given_payload(puzzle)}),
+                ", ".join(items))
+
+    return await _given_route(puzzle_id, "given_add", run)
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/given/<int:answer_id>", methods=["PATCH"])
+@login_required
+async def edit_given(puzzle_id, answer_id):
+    """Replace one given answer's text. Body: {"answer": "...", "confirm_duplicate": bool}.
+    New text matching ANOTHER given answer is a 409 unless confirm_duplicate is true."""
+    body = await request.get_json(silent=True) or {}
+    text = body.get("answer")
+    if not isinstance(text, str):
+        return jsonify({"error": "bad_answer"}), 400
+    try:
+        new = normalize_answer(text)
+    except AnswerTooLong:
+        return jsonify({"error": "answer_too_long", "max": MAX_ANSWER_LENGTH}), 400
+    if not new:
+        return jsonify({"error": "bad_answer"}), 400
+    confirmed = body.get("confirm_duplicate") is True
+
+    async def run(cog, hunt_obj, puzzle):
+        others = [a.answer for a in puzzle.given_answers or [] if a.id != answer_id]
+        if not confirmed and given_key(new) in {given_key(t) for t in others}:
+            return (jsonify({"error": "given_duplicate"}), 409), None
+        try:
+            await cog.service.edit_given_answer(hunt_obj, puzzle, answer_id, new)
+        except AnswerTooLong:
+            return (jsonify({"error": "answer_too_long", "max": MAX_ANSWER_LENGTH}), 400), None
+        except GivenOnMini:
+            raise
+        except ValueError:
+            return (jsonify({"error": "bad_answer"}), 400), None
+        return jsonify({"given_answers": _given_payload(puzzle)}), new
+
+    return await _given_route(puzzle_id, "given_edit", run)
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/given/<int:answer_id>", methods=["DELETE"])
+@login_required
+async def remove_given(puzzle_id, answer_id):
+    """Remove one given answer by id."""
+    async def run(cog, hunt_obj, puzzle):
+        removed = await cog.service.remove_given_answer(hunt_obj, puzzle, answer_id)
+        return jsonify({"given_answers": _given_payload(puzzle)}), removed
+
+    return await _given_route(puzzle_id, "given_remove", run)
 
 
 class _PlacementError(Exception):
