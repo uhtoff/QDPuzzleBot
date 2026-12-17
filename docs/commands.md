@@ -36,7 +36,7 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | Tier | Area | Commands |
 |---|---|---|
 | **Anyone** | Create | `!puzzle` (`!p`) · `!add_mini` · `!add_sheet` |
-| | Solve | `!solve` (`!s`) · `!unsolve` (`!u`) · `!mark_as_complete` · `!add_answer` · `!change_solution` · `!partial` (`!ps`) · `!answers` · `!feeders` · `!remove_answer` · `!solve_mini` · `!unsolve_mini` |
+| | Solve | `!solve` (`!s`) · `!unsolve` (`!u`) · `!mark_as_complete` · `!add_answer` · `!change_solution` · `!partial` (`!ps`) · `!answers` · `!feeders` · `!remove_answer` · `!solve_mini` · `!unsolve_mini` · `!add_given` · `!edit_given` · `!remove_given` · `!given` |
 | | Tag | `!feeds` · `!feeds_only` · `!informs` · `!informs_only` · `!groups_with` · `!groups_only_with` · `!remove_from` · `!feeds_nothing` · `!feeds_something` |
 | | Annotate | `!note` · `!erase_note` · `!clue` · `!clues` · `!link` · `!status` · `!priority` · `!type` |
 | | Voice | `!voice` (`!vc`) |
@@ -185,6 +185,10 @@ answer `AC/DC`). For several answers enter each separately, e.g. `!partial AC` t
 | `!answers` *(slash)* | `!expected_answers` | `N` or `N?` | puzzle channel | anyone | Say how many answers the puzzle has (1–50; `N?` records a guess). Meeting the count solves it; raising it above the answers on a solved puzzle reopens it, answers kept. A mini takes several answers like any puzzle. |
 | `!feeders` *(slash)* | | `N`, `N?` or `clear` | metapuzzle's channel | anyone | Say how many answers feed this metapuzzle (1–50; `N?` records a guess; `clear` forgets it). With no argument, reports the answers placed, how many more are on the way and how many are still needed. `!feeds` / `!feeds_only` warn when a confirmed count is overfilled. Refused outside a metapuzzle's own channel. |
 | `!remove_answer` *(slash)* | | `answer` or `position` | puzzle channel | anyone | The partial unsolve: take back one answer. The count stays, so a solved puzzle reopens (sheet restored, channel moved back); when it would, you're asked to confirm first (**Take back and reopen** / Cancel). Removing the last answer is allowed; `!unsolve` clears them all and resets the count. Every metapuzzle the puzzle feeds is told, solved or not. |
+| `!add_given` *(slash)* | | `answers` | puzzle channel | anyone | Add given answers: a list the puzzle hands out (to be sorted onto its minis in a later release). They are never the puzzle's own answers, so they do not solve it. One per line or separated by commas, up to 200 in one go. Asks first (**Add all** / **Add without duplicates** / **Cancel**) if any are already on the list or repeated. Refused in a mini's thread. Example: `!add_given ARIEL, BAKER, CAROL`. |
+| `!edit_given` *(slash)* | | `answer = new answer` (or `position = new answer`) | puzzle channel | anyone | Change one given answer. Asks first (**Change** / **Cancel**) if the new text is already on the list. Example: `!edit_given ARIEL = ARIEL B` or `!edit_given 3 = ARIEL B`. |
+| `!remove_given` *(slash)* | | `answer` or `position` | puzzle channel | anyone | Remove one given answer. Example: `!remove_given ARIEL` or `!remove_given 2`. |
+| `!given` *(slash)* | | — | puzzle channel | anyone | List the puzzle's given answers, numbered in order. Example: `!given`. |
 | `!mark_as_complete` *(slash)* | `!mark_as_solved`, `!complete` | — | unsolved puzzle | anyone | Solve with a ✅ when there's no text answer. |
 | `!unsolve` *(slash)* | `!u` | — | solved puzzle | anyone | Undo a solve; clear solution and partials, move back to unsolved. |
 

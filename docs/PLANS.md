@@ -1649,6 +1649,75 @@ to Cap. Cap's tab now has a row from each mini.
 7. Repeat the setup with a group made by `!r Round B`, minis and clues as above, then convert
    Round B to a bare Group. Cap's tab loses those rows.
 
+**Given answers, stage 1: to check on test.** The setup below has not been run. It was written
+from the code (command names, reply wording and button labels read from `bot/cogs/puzzles.py`
+and `frontend/src/components/GivenAnswersSection.tsx`) and from the header of
+`migrations/081_given_answers.sql`. If a step does not behave as written, note it and say so.
+"Do first" marks checks 3, 4 and 5: they rest on behaviour the automated tests only reach
+through a mocked Discord or a local database, so only a real run proves them.
+
+*Where it stands.* Built on branch `given-answers-1` (not merged, not pushed). Stage 1 covers
+the list only: a puzzle can hold given answers (a pasted list it hands out), which never count
+as its own answers. Sorting them onto minis is stages 2 to 4, still to come. Design:
+`docs/superpowers/specs/2026-12-17-given-answers-design.md`.
+**Fix forward only:** code from before migration 081 reads a given answer as one of the puzzle's
+own answers, so once a site holds any, never roll the code back.
+
+*Order.* Before the push to test: the pre-flight half of check 1. After the push: the post-check
+half of check 1 (before any given answer exists, so it reads 0), then build the setup, then do
+checks 3, 4 and 5 first, then the rest in number order.
+
+*Setup (a scratch hunt on the test site; build it after the push to test).* In the bot channel
+`!hunt Given One:https://example.com, tabs`. In the new hunt's channel `!p Soup Test`. In Soup
+Test's channel `!add_mini Oxtail`. Find the puzzle's id with
+`SELECT id, name FROM puzzles WHERE name IN ('Soup Test','Oxtail')`. Open the dashboard on the
+hunt, and keep a second dashboard tab on it for check 9.
+
+State after the setup: Soup Test is an ordinary unsolved puzzle expecting one answer, with one
+mini, Oxtail, and no given answers.
+
+1. **Pre-flight and post-check queries (the header of `081_given_answers.sql`).** Before the
+   push, on test and on live, run `SHOW COLUMNS FROM puzzle_answers LIKE 'given';`: expect 0
+   rows. After the deploy has finished, on each, run
+   ``SELECT COUNT(*) FROM puzzle_answers WHERE `given` <> 0;``: expect 0 (run it before check 2,
+   or the count will not be 0). After the push `SHOW COLUMNS ...` returns one row.
+2. **Add six.** In Soup Test's channel type `!add_given` followed by six lines: ARIEL, BAKER,
+   CAROL, DELTA, EMBER, FLINT (Shift+Enter between lines). The reply is "Added 6 given
+   answers." `!given` replies "Given answers (6):" then lines like 1. `ARIEL` to 6. `FLINT` in that
+   order.
+3. **Do first. Still unsolved.** With the six given: Soup Test's pinned message, its board card
+   on the dashboard and its sheet header all still read unsolved, 0 of 1 answers, and none shows
+   a given answer.
+4. **Do first. A solve does not touch them.** `!solve PLUM`: the puzzle solves as normal
+   (channel moves to solved, sheet header shows PLUM only). `!given` still lists all six.
+   `!unsolve`: the puzzle reopens. `!given` still lists all six.
+5. **Do first. Own answers and given answers stay apart.** `!add_answer PLUM` (solves it), then
+   `!remove_answer PLUM` and confirm **Take back and reopen**. After each, `!given` still lists
+   the six, and `!answers` never shows a given one (only PLUM, or nothing).
+6. **Duplicates.** Type `!add_given` with the lines ARIEL, BAKER, GOLF. The bot asks "These are
+   already on the list or repeated: `ARIEL`, `BAKER`. Are you sure?" with **Add all**,
+   **Add without duplicates**, **Cancel**. Click **Add without duplicates**: "Added 1 given
+   answer." and `!given` lists seven, GOLF last, ARIEL and BAKER once each.
+7. **Not on a mini.** Open Oxtail's thread and type `!add_given ZULU`. The reply is
+   ":x: Given answers go on the main puzzle, not a mini. Run this in the puzzle's channel." and
+   nothing is added (`!given` in Soup Test's channel still lists seven).
+8. **Dashboard drawer.** Open Soup Test's drawer: a "Given answers (7)" section sits after Minis
+   and before Images, with the seven chips in order (Oxtail's drawer has no such section). Click
+   **Add more**, paste HOTEL, INDIA, JULIET on separate lines and click **Add**: the three chips
+   appear at once (ten). Click the EMBER chip, **Edit**, change it to EMBER TWO and **Change**.
+   Click FLINT, **Remove**. Reload the page and reopen the drawer: the list is as you left it
+   (nine chips: ARIEL, BAKER, CAROL, DELTA, EMBER TWO, GOLF, HOTEL, INDIA, JULIET).
+9. **Second tab.** With the second dashboard tab open on the same hunt, repeat one add, one edit
+   and one remove in the first tab: the second tab's drawer shows each change without a reload.
+10. **Discord edits.** `!remove_given 2` replies "Removed given answer `BAKER`." (position 2 in
+    the current list). `!edit_given ARIEL = ARIEL B` replies "Changed given answer `ARIEL` to
+    `ARIEL B`." `!given` shows both changes, and the dashboard drawer shows them too.
+11. **Never in matching.** On the hunt's dashboard open **Matching** and the Meta Matching tab
+    of the hunt's spreadsheet: no given answer (ARIEL B, CAROL and so on) appears anywhere.
+12. **Delete the puzzle.** Delete Soup Test (**Delete puzzle…** in its drawer): no error, and
+    `SELECT COUNT(*) FROM puzzle_answers WHERE puzzle_id = <Soup Test id>;` is 0 (the post-check
+    count for it).
+
 **Stage 2b: to check on test.** The setup below has not been run. It was written from the code
 (command names, button labels and reply wording read from the source). If a step does not
 behave as written, note it and say so. "Do first" marks the checks that rest on live Sheets or

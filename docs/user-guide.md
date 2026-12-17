@@ -1001,6 +1001,24 @@ In a mini's thread, `!p name` asks
 whether you meant a new mini of the puzzle or a puzzle in its group, with **New mini**,
 **Puzzle in the group** and **Cancel**.
 
+### Given answers
+
+Some puzzles hand you a list of answers to sort onto its minis. Keep that list in the
+puzzle's [drawer](#the-puzzle-drawer), in a **Given answers** section (below Minis, above
+Images). They are not the puzzle's own answers: they never solve it or show in its answers.
+Sorting them onto the minis arrives in a later release.
+
+- **add some:** click **Add given answers** (or **Add more** once there are some), paste
+  the list, one per line or separated by commas, and click **Add**. If any are already on
+  the list or repeated, you're asked: **Add all**, **Add without duplicates** or **Cancel**;
+- **change or remove one:** click its chip, then **Edit** or **Remove**.
+
+A mini has no given answers of its own: the section shows on the puzzle only.
+
+*From Discord:* `!add_given ARIEL, BAKER, CAROL` in the puzzle's channel (not a mini's
+thread); `!given` lists them; `!edit_given ARIEL = ARIEL B` or `!edit_given 3 = ARIEL B`
+changes one; `!remove_given ARIEL` or `!remove_given 2` removes one.
+
 ---
 
 ## Evidence
@@ -1412,7 +1430,8 @@ slash commands, which autocomplete as you type.
 The rest of the answer commands (`!answers`, `!add_answer`, `!remove_answer`,
 `!change_solution`, `!mark_as_complete`) are in the table under
 [More than one answer](#more-than-one-answer-and-fixing-mistakes), and the mini
-commands under [Puzzles with minis](#puzzles-with-minis).
+commands under [Puzzles with minis](#puzzles-with-minis), as are the given-answer commands
+(`!add_given`, `!edit_given`, `!remove_given`, `!given`: see [Given answers](#given-answers)).
 
 ### Tagging and placing answers
 
