@@ -50,6 +50,12 @@ describe("PrivacyPolicy", () => {
     expect(html).toContain("If you decline, each click opens a new tab.");
   });
 
+  it("describes the front-tab puzzle count in the extension section", () => {
+    const html = render({ name: "QD Puzzbot", contact: "ops@example.test", test_instance: false });
+    expect(html).toContain("which puzzles have their sheet or");
+    expect(html).toContain("The board shows only a count, never names.");
+  });
+
   it("describes per-site page matching in the extension section", () => {
     const html = render({ name: "QD Puzzbot", contact: "ops@example.test", test_instance: false });
     expect(html).toContain("After you allow a hunt site, the extension reads the addresses of tabs on that site");

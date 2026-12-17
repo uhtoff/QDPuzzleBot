@@ -83,7 +83,7 @@ docs.google.com/spreadsheets: reads only the address of Google Sheets tabs to te
 | Authentication information | yes | acts with the user's dashboard login session (the browser sends the cookie; the extension cannot read it and stores no credentials) |
 | Personal communications | yes | shows and sends the team's Discord messages |
 | Location | no | |
-| Web history | yes | the Sheets tab's spreadsheet id and sheet (gid), and a page's address and title when the user links a page or corrects a match |
+| Web history | yes | the Sheets tab's spreadsheet id and sheet (gid); which puzzle is in each window's front tab (1.7.0: teammates see a count per puzzle, held in memory only); and a page's address and title when the user links a page or corrects a match |
 | User activity | no | no clicks, keystrokes or mouse position |
 | Website content | no | the form means text, images or links from inside a page; only addresses and titles are handled |
 

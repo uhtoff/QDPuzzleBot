@@ -254,6 +254,22 @@ creation time stands in; and older hunts predate the current group/tag model.
    the rules apply per team), and where Reference and Evidence live (presumably a Reference
    file, as in files mode).
 
+   **Extension tab matching (noted 2026-12-17).** Folding and Close solved choose their rule
+   by the hunt's mode *name*. Files mode (`sheet_mode === "files"`) matches on the
+   spreadsheet id alone. Tabs mode (`sheet_mode === "tabs"`, added 2026-12-14) matches on
+   the spreadsheet id and gid (`registry.findFilesTab` / `findTabsTab` in
+   `extension/src/lib/registry.js`, the `tabsMode` / `tabsSheet` checks in
+   `extension/src/background.js`). A new mode value gets neither rule, so a group hunt would
+   get no folding and no Close solved: safe, but no help. Neither rule fits the whole mode,
+   because one group hunt holds both kinds of file. A group's file holds several puzzles and
+   needs the gid rule; an ungrouped puzzle's own file needs the id-only rule. Proposed fix:
+   decide per puzzle, not per mode. The server's by-sheet lookup would say whether the
+   puzzle shares its spreadsheet with other puzzles (a flag), and the extension would pick
+   the gid rule when it does. Version-gate the flag for older extension copies, which would
+   keep reading `sheet_mode`. A puzzle whose sheet moves into a group's file on its first
+   feed changes kind while a tab is open on it, so an open tab's cached entry must be
+   refreshed when it moves.
+
 Settled and so dropped from this list: converting a puzzle into a target (promoting, rule 1),
 solving (rule 6), gaining a subpuzzle tag later (it can't happen: a subpuzzle is created
 with its tag, which can't be added, removed or changed; subpuzzle design 2026-12-11), deleting a single puzzle (its tab goes, nothing else moves), size, the mode

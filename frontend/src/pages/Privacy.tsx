@@ -99,6 +99,13 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
           </List.Item>
           <List.Item>It shows that puzzle&apos;s chat.</List.Item>
           <List.Item>
+            While you are signed in, it tells this dashboard which puzzles have their sheet or
+            puzzle page in the front tab of your browser windows, so the board can show how many
+            people are working on each puzzle. The board shows only a count, never names. The
+            dashboard keeps this in memory only, and drops it when you close the browser or move
+            to another tab.
+          </List.Item>
+          <List.Item>
             While you are signed in, the extension receives live message notifications for every
             puzzle channel you can see on the dashboard, not just the puzzle open in the panel. It
             uses them only to show chat, the unread count and optional notifications. Message

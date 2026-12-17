@@ -203,4 +203,4 @@ Setup: test site (puzzbot.com) with server tasks deployed; the unpacked extensio
 9. Board refetch check: with the board open, flick between tabs for 30 s → no board reload (network tab shows no `/board` refetch for presence).
 10. Leave the board open on a third browser; Alice opens A (👤 1); restart the test bot; while it is down Alice closes A's tab; once the bot is back, within about 30 s the board shows no badge on A (no ghost count).
 
-This script has not been run.
+Run 2026-12-17 on fedora against test (unpacked build from staging 5fee25ce): all 10 checks passed.

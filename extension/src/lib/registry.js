@@ -35,14 +35,23 @@ export function createRegistry(initial = []) {
       const hit = where((p) => p.spreadsheetId === id && p.hunt_sheet === true && !p.page);
       return hit.find((t) => t !== excludeTabId) ?? null;
     },
+    // A tab holding a tabs-mode puzzle on this spreadsheet AND gid (a tabs hunt's puzzles share one
+    // spreadsheet, so only the same sheet is a duplicate). Never a gid-less entry or a puzzle-page tab.
+    // The registry can lag a sheet click inside Sheets: callers re-check the tab's live URL.
+    findTabsTab(id, gid, excludeTabId) {
+      if (gid === null || gid === undefined) return null;
+      const hit = where((p) => p.spreadsheetId === id && p.sheet_mode === "tabs" && p.gid === gid && !p.page);
+      return hit.find((t) => t !== excludeTabId) ?? null;
+    },
     // The existing tab to switch to instead of `newTabId`, or null to leave it. A files-mode
-    // puzzle folds into its sheet's tab, a hunt-sheet entry into a hunt-sheet tab of the
-    // same spreadsheet; never one kind into the other.
+    // puzzle folds into its sheet's tab, a tabs-mode puzzle into a tab on the same sheet (gid),
+    // a hunt-sheet entry into a hunt-sheet tab of the same spreadsheet; never one kind into another.
     reuseTarget(newTabId, spreadsheetId, windowTabCount) {
       if (windowTabCount <= 1) return null;
       const entry = tabs.get(newTabId);
       if (!entry || entry.page) return null;
       if (entry.hunt_sheet === true) return this.findHuntSheetTab(spreadsheetId, newTabId);
+      if (entry.sheet_mode === "tabs") return this.findTabsTab(spreadsheetId, entry.gid, newTabId);
       if (entry.sheet_mode !== "files") return null;
       return this.findFilesTab(spreadsheetId, newTabId);
     },

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { shouldApplyLookup, shouldCloseTab, planWindowClose, canClose, closeVerdict } from "../src/lib/closeSolved.js";
+import { shouldApplyLookup, shouldCloseTab, planWindowClose, canClose, closeVerdict, keepOneSheetTab, keepsLastTab } from "../src/lib/closeSolved.js";
 
 const url = (id) => "https://docs.google.com/spreadsheets/d/" + id + "/edit#gid=0";
 
@@ -10,6 +10,14 @@ describe("shouldApplyLookup", () => {
   it("skips when the tab now holds another spreadsheet", () => {
     expect(shouldApplyLookup({ spreadsheetId: "B" }, "A")).toBe(false);
     expect(shouldApplyLookup({ spreadsheetId: "A" }, "A")).toBe(true);
+  });
+});
+
+describe("shouldApplyLookup with a gid", () => {
+  it("applies only while the tab is still registered on that gid", () => {
+    expect(shouldApplyLookup({ spreadsheetId: "A", gid: 7 }, "A", 7)).toBe(true);
+    expect(shouldApplyLookup({ spreadsheetId: "A", gid: 8 }, "A", 7)).toBe(false);
+    expect(shouldApplyLookup({ spreadsheetId: "A", gid: 8 }, "A")).toBe(true); // files mode: as before
   });
 });
 
@@ -28,6 +36,55 @@ describe("shouldCloseTab", () => {
     expect(shouldCloseTab({ url: url("A"), pendingUrl: url("B") }, "A")).toBe(false);
     expect(shouldCloseTab({ url: url("A"), pendingUrl: "https://example.com/" }, "A")).toBe(false);
     expect(shouldCloseTab({ url: url("A"), pendingUrl: url("A") }, "A")).toBe(true);
+  });
+});
+
+describe("shouldCloseTab in a tabs hunt", () => {
+  it("with a gid, keeps a tab now on another sheet of the spreadsheet", () => {
+    const g = (ss, gid) => `https://docs.google.com/spreadsheets/d/${ss}/edit#gid=${gid}`;
+    expect(shouldCloseTab({ url: g("A", 7) }, "A", 7)).toBe(true);
+    expect(shouldCloseTab({ url: g("A", 8) }, "A", 7)).toBe(false);
+    expect(shouldCloseTab({ url: g("A", 7), pendingUrl: g("A", 8) }, "A", 7)).toBe(false);
+    expect(shouldCloseTab({ url: g("A", 8) }, "A")).toBe(true); // no gid: files mode, as before
+  });
+});
+
+describe("keepsLastTab", () => {
+  it("guards a tabs hunt's live spreadsheet", () => {
+    expect(keepsLastTab({ kind: "sheet", tabId: 1, spreadsheetId: "A", gid: 5 })).toBe(true);
+    expect(keepsLastTab({ kind: "sheet", tabId: 1, spreadsheetId: "A", gid: 5, onSolvedSheet: false })).toBe(true);
+  });
+  it("lets the solved spreadsheet's last tab close (user, 2026-12-17)", () => {
+    expect(keepsLastTab({ kind: "sheet", tabId: 1, spreadsheetId: "S", gid: 5, onSolvedSheet: true })).toBe(false);
+  });
+  it("never applies to a files-mode sheet (no gid) or a page", () => {
+    expect(keepsLastTab({ kind: "sheet", tabId: 1, spreadsheetId: "F" })).toBe(false);
+    expect(keepsLastTab({ kind: "page", tabId: 1, spreadsheetId: "A", gid: 5 })).toBe(false);
+  });
+});
+
+describe("keepOneSheetTab", () => {
+  const t = (id, ss, lastAccessed) => ({ id, url: `https://docs.google.com/spreadsheets/d/${ss}/edit#gid=1`, lastAccessed });
+  it("spares the most recently used tab when every tab of a spreadsheet would close", () => {
+    const a = t(1, "A", 10), b = t(2, "A", 30);
+    expect(keepOneSheetTab([a, b], [a, b])).toEqual([2]);
+    expect(keepOneSheetTab([b, a], [b, a])).toEqual([2]);
+  });
+  it("spares nothing when another tab of that spreadsheet stays open", () => {
+    const a = t(1, "A", 10), b = t(2, "A", 30);
+    expect(keepOneSheetTab([a], [a, b])).toEqual([]);
+  });
+  it("counts each spreadsheet on its own", () => {
+    const a = t(1, "A", 10), s = t(2, "S", 5), a2 = t(3, "A", 1);
+    expect(keepOneSheetTab([a, s], [a, s, a2])).toEqual([2]);
+  });
+  it("still spares one when the list of open tabs came back empty (a failed query)", () => {
+    const a = t(1, "A", 10), b = t(2, "A", 30);
+    expect(keepOneSheetTab([a, b], [])).toEqual([2]);
+  });
+  it("breaks a tie, or a missing lastAccessed, by the lowest tab id", () => {
+    const a = t(4, "A", undefined), b = t(3, "A", undefined);
+    expect(keepOneSheetTab([a, b], [a, b])).toEqual([3]);
   });
 });
 
