@@ -52,8 +52,8 @@ from bot.core.answers import (
 )
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.given import (
-    MAX_GIVEN_PER_PASTE, GivenOnMini, TooManyGiven, duplicates, given_key, parse_given,
-    without_duplicates,
+    MAX_GIVEN_PER_PASTE, GivenOnMini, GivenTooLong, TooManyGiven, duplicates, given_key,
+    parse_given, without_duplicates,
 )
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_tiling import run_bounded_image_work, schedule_tiling
@@ -812,6 +812,11 @@ async def remove_puzzle_answer(puzzle_id, answer_id):
         errors=((LookupError, ("answer_not_found", 404)),), precheck=precheck)
 
 
+def _audit_detail(text):
+    """*text* cut to fit audit_log.detail (VARCHAR(255)), ending in an ellipsis if cut."""
+    return text if len(text) <= 255 else text[:254] + "\u2026"
+
+
 def _given_payload(puzzle):
     """The puzzle's given answers in the board payload's item shape, in position order."""
     rows = sorted(puzzle.given_answers or [], key=lambda a: (a.position, a.id))
@@ -862,8 +867,9 @@ async def add_given(puzzle_id):
         return jsonify({"error": "bad_given"}), 400
     try:
         parsed = parse_given(text) if isinstance(text, str) else []
-    except AnswerTooLong:
-        return jsonify({"error": "answer_too_long", "max": MAX_ANSWER_LENGTH}), 400
+    except GivenTooLong as exc:
+        return jsonify({"error": "answer_too_long", "max": MAX_ANSWER_LENGTH,
+                        "item": f"{exc.item[:20]}\u2026"}), 400
     except TooManyGiven:
         return jsonify({"error": "too_many_given", "max": MAX_GIVEN_PER_PASTE}), 400
     if not parsed:
@@ -884,7 +890,7 @@ async def add_given(puzzle_id):
         added = await cog.service.add_given_answers(hunt_obj, puzzle, items, by=by)
         return (jsonify({"added": len(added),
                          "given_answers": _given_payload(puzzle)}),
-                ", ".join(items))
+                _audit_detail(f"{len(items)}: " + ", ".join(items)))
 
     return await _given_route(puzzle_id, "given_add", run)
 
@@ -918,7 +924,7 @@ async def edit_given(puzzle_id, answer_id):
             raise
         except ValueError:
             return (jsonify({"error": "bad_answer"}), 400), None
-        return jsonify({"given_answers": _given_payload(puzzle)}), new
+        return jsonify({"given_answers": _given_payload(puzzle)}), _audit_detail(new)
 
     return await _given_route(puzzle_id, "given_edit", run)
 
@@ -929,7 +935,7 @@ async def remove_given(puzzle_id, answer_id):
     """Remove one given answer by id."""
     async def run(cog, hunt_obj, puzzle):
         removed = await cog.service.remove_given_answer(hunt_obj, puzzle, answer_id)
-        return jsonify({"given_answers": _given_payload(puzzle)}), removed
+        return jsonify({"given_answers": _given_payload(puzzle)}), _audit_detail(removed)
 
     return await _given_route(puzzle_id, "given_remove", run)
 

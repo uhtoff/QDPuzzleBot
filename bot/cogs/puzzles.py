@@ -68,7 +68,7 @@ from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYP
 from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.placements import effective_placements
 from bot.core.given import (
-    MAX_GIVEN_PER_PASTE, TooManyGiven, GivenOnMini, parse_given, duplicates,
+    MAX_GIVEN_PER_PASTE, GivenOnMini, GivenTooLong, TooManyGiven, parse_given, duplicates,
     without_duplicates, find_given,
 )
 from bot.core.answers import (
@@ -6131,18 +6131,6 @@ class Puzzles(commands.Cog):
         for message in self._given_list_messages(puzzle):
             await ctx.send(message)
 
-    @staticmethod
-    def _too_long_given_text(text):
-        """The first item of a paste that is over the length limit (as typed),
-        for the refusal's quote; AnswerTooLong itself carries only a length."""
-        for line in text.splitlines():
-            for piece in (line.split(",") if "," in line else [line]):
-                try:
-                    normalize_answer(piece)
-                except AnswerTooLong:
-                    return piece.strip().upper()
-        return ""
-
     async def _given_target(self, ctx, puzzle, ref):
         """The given answer *ref* names, or None after saying why not."""
         try:
@@ -6188,8 +6176,8 @@ class Puzzles(commands.Cog):
             return
         try:
             parsed = parse_given(text)
-        except AnswerTooLong:
-            await ctx.send(f":x: `{self._too_long_given_text(text)[:20]}\u2026` is longer "
+        except GivenTooLong as exc:
+            await ctx.send(f":x: `{exc.item[:20]}\u2026` is longer "
                            "than 250 characters. Nothing added.")
             return
         except TooManyGiven as exc:

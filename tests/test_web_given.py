@@ -121,7 +121,26 @@ async def test_post_too_long_answer(web):
     web.pdb.get_by_attr.return_value = _puzzle()
     status, body = await _post(web, {"text": "X" * 300})
     assert (status, body["error"]) == (400, "answer_too_long")
+    assert body["max"] == 250 and body["item"] == "X" * 20 + "\u2026"
     web.cog.service.add_given_answers.assert_not_awaited()
+
+
+async def test_post_short_add_audit_detail_is_exact(web):
+    web.pdb.get_by_attr.return_value = _puzzle()
+    web.cog.service.add_given_answers.return_value = _given("ARIEL", "BAKER")
+    await _post(web, {"text": "ariel, baker"})
+    assert web.audit.await_args.kwargs["detail"] == "2: ARIEL, BAKER"
+
+
+async def test_post_big_paste_audit_detail_fits_the_column(web):
+    web.pdb.get_by_attr.return_value = _puzzle()
+    items = [f"ANSWER NUMBER {i:02d}" for i in range(45)]
+    web.cog.service.add_given_answers.return_value = _given(*items)
+    status, _ = await _post(web, {"text": "\n".join(items)})
+    detail = web.audit.await_args.kwargs["detail"]
+    assert status == 200
+    assert detail.startswith("45: ANSWER NUMBER 00, ") and len(detail) <= 255
+    assert detail.endswith("\u2026")
 
 
 async def test_post_too_many_carries_max(web):
@@ -181,6 +200,13 @@ async def test_patch_edits(web):
     args = web.cog.service.edit_given_answer.await_args
     assert args.args[2] == 2 and args.args[3] == "CHARLIE"
     assert web.audit.await_args.args[0] == "given_edit"
+
+
+async def test_patch_long_edit_audit_detail_fits_the_column(web):
+    web.pdb.get_by_attr.return_value = _puzzle("A" * 250, "BAKER")
+    resp = await web.client.patch("/api/puzzles/9/given/2", json={"answer": "c" * 250})
+    assert resp.status_code == 200
+    assert len(web.audit.await_args.kwargs["detail"]) <= 255
 
 
 async def test_patch_duplicate_of_another_is_409_unless_confirmed(web):

@@ -87,7 +87,7 @@ async function apiUpload<T>(path: string, form: FormData): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string; have?: number; expected?: number; answer?: string; max?: number }, status: number): string {
+export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string; have?: number; expected?: number; answer?: string; max?: number; item?: string }, status: number): string {
   switch (d.error) {
     case "archived":
       return "This hunt is archived (read-only).";
@@ -237,6 +237,7 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
     case "bad_answer":
       return "Enter the answer text.";
     case "answer_too_long":
+      if (d.item != null && d.max != null) return `"${d.item}" is longer than ${d.max} characters.`;
       return d.max != null
         ? `That answer is too long — an answer can be at most ${d.max} characters.`
         : "That answer is too long.";
@@ -727,15 +728,15 @@ function setGiven(qc: QueryClient, uid: string, puzzleId: number, given: GivenAn
     old?.board ? { ...old, board: withGivenSet(old.board, puzzleId, given) } : old);
 }
 
-/** What a given-answer action does to the cached list at once, the same shape
- *  the three hooks below share: show it, put it back on failure, settle on the
- *  server's list, then refetch. */
 /** Does a failed given-answers action get an error toast? Not when the section
  *  re-asks the question instead (a repeat it asks about); everything else does. */
 export function givenErrorToasts(e: unknown): boolean {
   return !(e instanceof ApiError && (e.slug === "given_duplicates" || e.slug === "given_duplicate"));
 }
 
+/** What a given-answer action does to the cached list at once, the same shape
+ *  the three hooks below share: show it, put it back on failure, settle on the
+ *  server's list, then refetch. */
 function givenOptions<V extends { puzzleId: number }, R extends { given_answers: GivenAnswer[] }>(
   qc: QueryClient, uid: string, send: (v: V) => Promise<R>, show: (list: GivenAnswer[], v: V) => GivenAnswer[],
 ) {

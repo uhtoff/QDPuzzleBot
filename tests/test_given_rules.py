@@ -2,7 +2,7 @@ import pytest
 
 from bot.core.answers import AnswerTooLong
 from bot.core.given import (
-    TooManyGiven, duplicates, find_given, given_key, parse_given, without_duplicates,
+    GivenTooLong, TooManyGiven, duplicates, find_given, given_key, parse_given, without_duplicates,
 )
 from bot.store.answer_data import AnswerData
 from tests.conftest import make_puzzle
@@ -33,6 +33,15 @@ def test_parse_keeps_repeats_for_the_caller_to_ask_about():
 def test_one_item_too_long_refuses_the_paste():
     with pytest.raises(AnswerTooLong):
         parse_given("ARIEL\n" + "X" * 251)
+
+
+def test_too_long_item_is_named_wherever_it_sits():
+    long_item = "x" * 251
+    with pytest.raises(GivenTooLong) as e:
+        parse_given(f"ARIEL\n  {long_item} \nCAROL")
+    assert e.value.item == "X" * 251
+    assert e.value.length == 251
+    assert isinstance(e.value, AnswerTooLong)
 
 
 def test_too_many():

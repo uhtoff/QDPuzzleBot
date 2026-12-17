@@ -1296,6 +1296,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         by_answer = {a.id: a for p in puzzles for a in (*p.answers, *p.given_answers)}
         if not by_answer:
             return
+        # Both kinds of answer are read here on purpose: by_answer holds own and given.
         for row in self._fetch_all(
             "SELECT ap.answer_id, ap.tag_group_id FROM answer_placements ap"
             " JOIN puzzle_answers a ON a.id = ap.answer_id"

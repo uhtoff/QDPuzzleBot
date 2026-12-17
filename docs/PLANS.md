@@ -1706,7 +1706,8 @@ mini, Oxtail, and no given answers.
 8. **Dashboard drawer.** Open Soup Test's drawer: a "Given answers (7)" section sits after Minis
    and before Images, with the seven chips in order (Oxtail's drawer has no such section). Click
    **Add more**, paste HOTEL, INDIA, JULIET on separate lines and click **Add**: the three chips
-   appear at once (ten). Click the EMBER chip (it opens a small menu with **Edit** and **Remove**), click **Edit**, change it to EMBER TWO and **Change**.
+   appear at once (ten). Click the EMBER chip (it opens a small menu with **Edit** and
+   **Remove**), click **Edit**, change it to EMBER TWO and **Change**.
    Click FLINT, **Remove**. Reload the page and reopen the drawer: the list is as you left it
    (nine chips: ARIEL, BAKER, CAROL, DELTA, EMBER TWO, GOLF, HOTEL, INDIA, JULIET).
 9. **Second tab.** With the second dashboard tab open on the same hunt, in the first tab add

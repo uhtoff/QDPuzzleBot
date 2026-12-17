@@ -6,7 +6,7 @@ import re
 import unicodedata
 from typing import Sequence
 
-from bot.core.answers import normalize_answer
+from bot.core.answers import AnswerTooLong, normalize_answer
 from bot.store.answer_data import AnswerData
 from bot.store.puzzle_data import PuzzleData
 
@@ -27,16 +27,27 @@ class GivenOnMini(ValueError):
     """Given answers asked of a mini; only a puzzle that is not a mini holds them."""
 
 
+class GivenTooLong(AnswerTooLong):
+    """An AnswerTooLong from a paste, carrying the offending item (normalised)."""
+
+    def __init__(self, item: str) -> None:
+        super().__init__(len(item))
+        self.item = item
+
+
 def parse_given(text: str) -> list[str]:
     """Split a paste into normalised given answers: one per line, or comma-separated
     within a line. '/' is never a separator and there is no quoting rule. Repeats
-    are kept for the caller to ask about. AnswerTooLong / TooManyGiven refuse the
-    whole paste."""
+    are kept for the caller to ask about. GivenTooLong (an AnswerTooLong naming the
+    item) / TooManyGiven refuse the whole paste."""
     items: list[str] = []
     for line in text.splitlines():
         pieces = line.split(",") if "," in line else [line]
         for piece in pieces:
-            answer = normalize_answer(piece)
+            try:
+                answer = normalize_answer(piece)
+            except AnswerTooLong:
+                raise GivenTooLong(piece.strip().upper()) from None
             if answer:
                 items.append(answer)
     if len(items) > MAX_GIVEN_PER_PASTE:
