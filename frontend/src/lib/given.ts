@@ -76,20 +76,6 @@ export function withoutDuplicates(existing: readonly string[], fresh: readonly s
   return out;
 }
 
-export type AddPlan =
-  | { kind: "empty" }
-  | { kind: "send"; items: string[] }
-  /** The paste repeats the list or itself: ask before anything is sent. */
-  | { kind: "ask"; items: string[]; duplicates: string[] };
-
-/** What to do with a paste against the current list. Throws RangeError (too many). */
-export function planAdd(existing: readonly string[], text: string): AddPlan {
-  const items = parseGiven(text);
-  if (items.length === 0) return { kind: "empty" };
-  const repeats = duplicates(existing, items);
-  return repeats.length ? { kind: "ask", items, duplicates: repeats } : { kind: "send", items };
-}
-
 /** Would changing answer `id` to `text` match a different given answer? */
 export function editRepeats(list: readonly { id: number; answer: string }[], id: number, text: string): boolean {
   const key = givenKey(text);

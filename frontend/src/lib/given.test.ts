@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duplicates, editRepeats, givenKey, parseGiven, planAdd, planAddChoice, planEdit, withoutDuplicates } from "./given";
+import { duplicates, editRepeats, givenKey, parseGiven, planAddChoice, planEdit, withoutDuplicates } from "./given";
 
 // The same cases and values as tests/test_given_rules.py. Length is left to the
 // server; "too many" is a RangeError here where Python raises TooManyGiven.
@@ -50,20 +50,6 @@ describe("withoutDuplicates", () => {
   });
   it("can leave nothing", () => {
     expect(withoutDuplicates(["ARIEL"], ["ARIEL"])).toEqual([]);
-  });
-});
-
-describe("planAdd", () => {
-  it("sends a clean paste as it is", () => {
-    expect(planAdd(["ARIEL"], "baker\ncarol")).toEqual({ kind: "send", items: ["BAKER", "CAROL"] });
-  });
-  it("asks when the paste repeats the list or itself, naming the repeats", () => {
-    expect(planAdd(["ARIEL"], "ariel\nbaker\nbaker")).toEqual({
-      kind: "ask", items: ["ARIEL", "BAKER", "BAKER"], duplicates: ["ARIEL", "BAKER"],
-    });
-  });
-  it("has nothing to do with an empty paste", () => {
-    expect(planAdd(["ARIEL"], " \n,\n")).toEqual({ kind: "empty" });
   });
 });
 

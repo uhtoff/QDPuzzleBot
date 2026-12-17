@@ -730,6 +730,12 @@ function setGiven(qc: QueryClient, uid: string, puzzleId: number, given: GivenAn
 /** What a given-answer action does to the cached list at once, the same shape
  *  the three hooks below share: show it, put it back on failure, settle on the
  *  server's list, then refetch. */
+/** Does a failed given-answers action get an error toast? Not when the section
+ *  re-asks the question instead (a repeat it asks about); everything else does. */
+export function givenErrorToasts(e: unknown): boolean {
+  return !(e instanceof ApiError && (e.slug === "given_duplicates" || e.slug === "given_duplicate"));
+}
+
 function givenOptions<V extends { puzzleId: number }, R extends { given_answers: GivenAnswer[] }>(
   qc: QueryClient, uid: string, send: (v: V) => Promise<R>, show: (list: GivenAnswer[], v: V) => GivenAnswer[],
 ) {
@@ -746,7 +752,7 @@ function givenOptions<V extends { puzzleId: number }, R extends { given_answers:
     // component unmounts first (drawer closed), which would roll back silently.
     onError: (e: unknown, v: V, ctx: { previous: GivenAnswer[] } | undefined) => {
       if (ctx) setGiven(qc, uid, v.puzzleId, ctx.previous);
-      notifyError(e);
+      if (givenErrorToasts(e)) notifyError(e);
     },
     onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   };

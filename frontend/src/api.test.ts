@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deleteRoundBody, friendlyError, withSolveApplied } from "./api";
+import { ApiError, deleteRoundBody, friendlyError, givenErrorToasts, withSolveApplied } from "./api";
 
 describe("friendlyError sheet-mode slugs", () => {
   it("explains each sheet-mode refusal in plain English", () => {
@@ -138,5 +138,18 @@ describe("friendlyError given-answer slugs", () => {
     for (const e of ["given_duplicates", "given_duplicate", "given_not_found", "bad_given"]) {
       expect(friendlyError({ error: e }, 400)).not.toBe(e);
     }
+  });
+});
+
+describe("givenErrorToasts", () => {
+  it("is quiet for the two repeats the section re-asks about", () => {
+    expect(givenErrorToasts(new ApiError("x", "given_duplicates", 409))).toBe(false);
+    expect(givenErrorToasts(new ApiError("x", "given_duplicate", 409))).toBe(false);
+  });
+  it("toasts every other failure", () => {
+    expect(givenErrorToasts(new ApiError("x", "given_not_found", 404))).toBe(true);
+    expect(givenErrorToasts(new ApiError("x", "answer_too_long", 400))).toBe(true);
+    expect(givenErrorToasts(new ApiError("x", "too_many_given", 400))).toBe(true);
+    expect(givenErrorToasts(new TypeError("Failed to fetch"))).toBe(true);
   });
 });
