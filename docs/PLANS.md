@@ -1678,9 +1678,11 @@ mini, Oxtail, and no given answers.
 
 1. **Pre-flight and post-check queries (the header of `081_given_answers.sql`).** Before the
    push, on test and on live, run `SHOW COLUMNS FROM puzzle_answers LIKE 'given';`: expect 0
-   rows. After the deploy has finished, on each, run
+   rows. After the deploy to test has finished, run
    ``SELECT COUNT(*) FROM puzzle_answers WHERE `given` <> 0;``: expect 0 (run it before check 2,
-   or the count will not be 0). After the push `SHOW COLUMNS ...` returns one row.
+   or the count will not be 0). After the push `SHOW COLUMNS ...` returns one row. This script is
+   for the test site: live does not get this branch until it is merged and shipped later, and the
+   same post-check is run on live after that live ship.
 2. **Add six.** In Soup Test's channel type `!add_given` followed by six lines: ARIEL, BAKER,
    CAROL, DELTA, EMBER, FLINT (Shift+Enter between lines). The reply is "Added 6 given
    answers." `!given` replies "Given answers (6):" then lines like 1. `ARIEL` to 6. `FLINT` in that
@@ -1704,16 +1706,19 @@ mini, Oxtail, and no given answers.
 8. **Dashboard drawer.** Open Soup Test's drawer: a "Given answers (7)" section sits after Minis
    and before Images, with the seven chips in order (Oxtail's drawer has no such section). Click
    **Add more**, paste HOTEL, INDIA, JULIET on separate lines and click **Add**: the three chips
-   appear at once (ten). Click the EMBER chip, **Edit**, change it to EMBER TWO and **Change**.
+   appear at once (ten). Click the EMBER chip (it opens a small menu with **Edit** and **Remove**), click **Edit**, change it to EMBER TWO and **Change**.
    Click FLINT, **Remove**. Reload the page and reopen the drawer: the list is as you left it
    (nine chips: ARIEL, BAKER, CAROL, DELTA, EMBER TWO, GOLF, HOTEL, INDIA, JULIET).
-9. **Second tab.** With the second dashboard tab open on the same hunt, repeat one add, one edit
-   and one remove in the first tab: the second tab's drawer shows each change without a reload.
+9. **Second tab.** With the second dashboard tab open on the same hunt, in the first tab add
+   KILO, edit CAROL to CAROL TWO and remove DELTA. The second tab's drawer shows each change
+   without a reload. The list is now nine: ARIEL, BAKER, CAROL TWO, EMBER TWO, GOLF, HOTEL,
+   INDIA, JULIET, KILO.
 10. **Discord edits.** `!remove_given 2` replies "Removed given answer `BAKER`." (position 2 in
     the current list). `!edit_given ARIEL = ARIEL B` replies "Changed given answer `ARIEL` to
-    `ARIEL B`." `!given` shows both changes, and the dashboard drawer shows them too.
+    `ARIEL B`." `!given` shows both changes, and the dashboard drawer shows them too. The list is
+    now eight: ARIEL B, CAROL TWO, EMBER TWO, GOLF, HOTEL, INDIA, JULIET, KILO.
 11. **Never in matching.** On the hunt's dashboard open **Matching** and the Meta Matching tab
-    of the hunt's spreadsheet: no given answer (ARIEL B, CAROL and so on) appears anywhere.
+    of the hunt's spreadsheet: no given answer (ARIEL B, CAROL TWO and so on) appears anywhere.
 12. **Delete the puzzle.** Delete Soup Test (**Delete puzzle…** in its drawer): no error, and
     `SELECT COUNT(*) FROM puzzle_answers WHERE puzzle_id = <Soup Test id>;` is 0 (the post-check
     count for it).
