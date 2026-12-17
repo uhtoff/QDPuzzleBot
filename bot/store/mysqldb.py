@@ -15,7 +15,7 @@ from bot.core.constants import HEADER_STYLES
 from .answer_data import AnswerData
 from .puzzle_data import PuzzleData, MissingPuzzleError, AdditionalSheetData
 from .tag_group_data import TagGroupData, MINIMETA_GROUP_TYPE
-from .subpuzzle_sql import is_mini_sql
+from .subpuzzle_sql import is_mini_sql, mini_parent_sql
 from .tag_group_category_data import TagGroupCategoryData
 from .hunt_category_data import HuntCategoryData
 from .rollup_data import RollupData
@@ -722,6 +722,20 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
             "ORDER BY `id` ASC LIMIT 1", (target_puzzle_id,))
         return TagGroupData.import_dict(row) if row else None
 
+    def get_given_groups(self, parent_id: int) -> dict:
+        """{mini puzzle id: its hidden Minimeta group} for the minis of *parent_id*.
+        A mini with no group of its own is absent; the parent's own group is never
+        returned (its target is the parent, not a mini)."""
+        rows = self._fetch_all(
+            f"SELECT g.* FROM `{self.TABLE_NAME}` g JOIN puzzles m ON m.id = g.target_puzzle_id"
+            f" WHERE g.`type` = 'Minimeta' AND {is_mini_sql('m')}"
+            f" AND {mini_parent_sql('m')} = %s ORDER BY g.`id` ASC",
+            (parent_id,))
+        out: dict = {}
+        for row in rows:
+            out.setdefault(row['target_puzzle_id'], TagGroupData.import_dict(row))
+        return out
+
     def check_duplicates_in_hunt(self, name, hunt_data: HuntData, exclude_group_id=None) -> bool:
         """The base check, blind to hidden Minimeta groups: a parent's hidden group
         carries the parent's name and must not block a visible group of that name."""
@@ -1393,6 +1407,97 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             return cursor.rowcount > 0
         finally:
             cursor.close()
+
+    # --- placements of a given answer (on a mini's hidden group). Direct writers: the
+    # puzzle commit() reconcile only handles the puzzle's own answers. Each statement is
+    # scoped through puzzle_answers on the parent's puzzle_id and `given` = 1.
+
+    def _given_row(self, puzzle_id: int, answer_id: int):
+        """The given answer's feeds_nothing row, or None when it is not a given answer
+        of this puzzle."""
+        return self._fetch_one(
+            "SELECT feeds_nothing FROM puzzle_answers"
+            " WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+            (answer_id, puzzle_id),
+        )
+
+    def _delete_given_placements(self, puzzle_id: int, answer_id: int,
+                                 only_group_id: Optional[int] = None,
+                                 except_group_id: Optional[int] = None) -> int:
+        """Delete placements of one given answer (all, one group, or all but one);
+        returns the rows removed."""
+        sql = ("DELETE FROM answer_placements WHERE answer_id IN"
+               " (SELECT id FROM puzzle_answers WHERE id = %s AND puzzle_id = %s AND `given` = 1)")
+        params: list = [answer_id, puzzle_id]
+        if only_group_id is not None:
+            sql += " AND tag_group_id = %s"
+            params.append(only_group_id)
+        if except_group_id is not None:
+            sql += " AND tag_group_id <> %s"
+            params.append(except_group_id)
+        cursor = self.mydb.cursor()
+        try:
+            cursor.execute(sql, tuple(params))
+            return cursor.rowcount
+        finally:
+            cursor.close()
+
+    def place_given(self, puzzle_id: int, answer_id: int, group_id: int, *, only: bool) -> bool:
+        """Place a given answer on *group_id* (a mini's hidden group); with *only*, drop
+        its other placements. Clears feeds_nothing. True if anything changed; False
+        (nothing written) when it is not a given answer of this puzzle."""
+        row = self._given_row(puzzle_id, answer_id)
+        if row is None:
+            return False
+        changed = False
+        if only and self._delete_given_placements(
+                puzzle_id, answer_id, except_group_id=group_id):
+            changed = True
+        if self._fetch_one(
+            "SELECT 1 FROM answer_placements ap JOIN puzzle_answers a ON a.id = ap.answer_id"
+            " WHERE ap.answer_id = %s AND ap.tag_group_id = %s"
+            " AND a.puzzle_id = %s AND a.`given` = 1",
+            (answer_id, group_id, puzzle_id),
+        ) is None:
+            self._exec(
+                "INSERT INTO answer_placements (answer_id, tag_group_id)"
+                " SELECT id, %s FROM puzzle_answers"
+                " WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+                (group_id, answer_id, puzzle_id),
+            )
+            changed = True
+        if row['feeds_nothing']:
+            self._exec(
+                "UPDATE puzzle_answers SET feeds_nothing = 0"
+                " WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+                (answer_id, puzzle_id),
+            )
+            changed = True
+        return changed
+
+    def unplace_given(self, puzzle_id: int, answer_id: int, group_id: int) -> bool:
+        """Remove one placement of a given answer; False if there was none (or the
+        answer is not a given answer of this puzzle)."""
+        return self._delete_given_placements(puzzle_id, answer_id, only_group_id=group_id) > 0
+
+    def clear_given_placements(self, puzzle_id: int, answer_id: int) -> int:
+        """Remove every placement of a given answer; returns the rows removed."""
+        return self._delete_given_placements(puzzle_id, answer_id)
+
+    def set_given_feeds_nothing(self, puzzle_id: int, answer_id: int, on: bool) -> bool:
+        """Mark a given answer as feeding nothing (which also removes its placements),
+        or unmark it (which restores nothing). False when it is not a given answer of
+        this puzzle."""
+        if self._given_row(puzzle_id, answer_id) is None:
+            return False
+        if on:
+            self._delete_given_placements(puzzle_id, answer_id)
+        self._exec(
+            "UPDATE puzzle_answers SET feeds_nothing = %s"
+            " WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+            (1 if on else 0, answer_id, puzzle_id),
+        )
+        return True
 
     def tag_puzzle_with_edge(self, puzzle_id, tag_group_id, edge_type):
         """Add one membership edge (idempotent). With migration 020's

@@ -151,21 +151,22 @@ test_bang_create_lock.py                 test_bang_edge_atomicity.py
 test_bang_group_lock_atomicity.py        test_bulk_edge_atomicity.py
 test_canvas_toggle_store.py              test_channel_activity_live_db.py
 test_convert_feeder_lock.py              test_expected_feeding_answers_store.py
-test_given_answers_store.py              test_google_link_store.py
-test_header_style_store.py               test_hunt_category_cascade.py
-test_hunt_guild_scoping.py               test_hunt_tab_ids_store.py
-test_is_target_derivation.py             test_media_caption_live_db.py
-test_media_gc.py                         test_message_delete_cascade.py
-test_mini_of_hydration_live_db.py        test_minis_follow_parent_live_db.py
-test_missing_row_update_logs.py          test_multi_team_category_live_db.py
-test_multi_team_live_db.py               test_page_key_rows_live_db.py
-test_parent_rollup_live_db.py            test_puzzle_answers_repair_migration.py
-test_puzzle_answers_store.py             test_puzzle_image_positions.py
-test_puzzle_lookup_live_db.py            test_subpuzzle_rollups_migration.py
-test_tag_edges.py                        test_tag_group_target_ids_store.py
-test_team_access_live_db.py              test_team_invites_live_db.py
-test_template_link_live_db.py            test_unread_counts_live_db.py
-test_voice_store.py                      test_web_mini_reads_live_db.py
+test_given_answers_store.py              test_given_placements_store.py
+test_google_link_store.py                test_header_style_store.py
+test_hunt_category_cascade.py            test_hunt_guild_scoping.py
+test_hunt_tab_ids_store.py               test_is_target_derivation.py
+test_media_caption_live_db.py            test_media_gc.py
+test_message_delete_cascade.py           test_mini_of_hydration_live_db.py
+test_minis_follow_parent_live_db.py      test_missing_row_update_logs.py
+test_multi_team_category_live_db.py      test_multi_team_live_db.py
+test_page_key_rows_live_db.py            test_parent_rollup_live_db.py
+test_puzzle_answers_repair_migration.py  test_puzzle_answers_store.py
+test_puzzle_image_positions.py           test_puzzle_lookup_live_db.py
+test_subpuzzle_rollups_migration.py      test_tag_edges.py
+test_tag_group_target_ids_store.py       test_team_access_live_db.py
+test_team_invites_live_db.py             test_template_link_live_db.py
+test_unread_counts_live_db.py            test_voice_store.py
+test_web_mini_reads_live_db.py
 ```
 
 The convention: `from bot.store import mydb` for a cursor, and `live_hunt_id()` from
