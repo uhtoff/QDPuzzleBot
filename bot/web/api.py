@@ -511,6 +511,9 @@ async def _puzzle_chat_reply(user, found):
             "hunt_uid": hunt["uid"],
             "hunt_archived": bool(hunt["archived"]),
             "sheet_mode": hunt.get("sheet_mode") or "tabs",
+            # The extension's Close solved may close the last tab of the solved
+            # spreadsheet, never of the hunt's live one (tabs hunts).
+            "on_solved_sheet": bool(puzzle["on_solved_sheet"]),
         },
         "bridge_enabled": bool(config.web_bridge_enabled),
     })

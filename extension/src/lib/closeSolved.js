@@ -22,6 +22,14 @@ export function shouldCloseTab(tab, spreadsheetId, gid = undefined) {
   return on(tab.url);
 }
 
+// Does the "never close the last tab of its spreadsheet" rule guard this Close solved item? Only a
+// tabs hunt's puzzle sheet (it carries a gid) on the hunt's live spreadsheet: every puzzle lives there.
+// A sheet on the solved spreadsheet (`onSolvedSheet`, from the lookup) may lose its last tab (user,
+// 2026-12-17); so may a files-mode sheet, which is one puzzle's own file.
+export function keepsLastTab(item) {
+  return item.kind === "sheet" && item.gid !== undefined && item.onSolvedSheet !== true;
+}
+
 // Tabs a tabs-hunt Close solved must spare: for each spreadsheet, when every open tab on it
 // (`openSheetTabs`, every tab on a Google Sheets address) is in `closingTabs`, the most recently
 // used one (`lastAccessed`, missing = 0; a tie goes to the lowest tab id). Returns tab ids.

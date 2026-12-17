@@ -7,7 +7,7 @@ import { bySheetPath, huntChatPath, huntUnreadPath, parseBoardPuzzleId, parseHun
 import { backoffDelay, reconnectVia, resolveAttempt } from "./lib/backoff.js";
 import { invalidateOnNavigate, blankTab, pageEntryValid } from "./lib/tabRefresh.js";
 import { createLookupGen } from "./lib/lookupGen.js";
-import { shouldApplyLookup, canClose, closeVerdict, keylessTable, planWindowClose, keepOneSheetTab } from "./lib/closeSolved.js";
+import { shouldApplyLookup, canClose, closeVerdict, keylessTable, planWindowClose, keepOneSheetTab, keepsLastTab } from "./lib/closeSolved.js";
 import { DEBUG_FLAG, createDebugLog, logUrl } from "./lib/debugLog.js";
 import { createPageTabs, pageTabsFor } from "./lib/pageTabs.js";
 import { chatNotificationId, notificationId, notifyKind, notifyPrefs, parseNotificationId, solvedChannel } from "./lib/notify.js";
@@ -1739,7 +1739,7 @@ async function closeSolved(pressedHunt = null) {
     if (!shouldApplyLookup(current, entry.spreadsheetId, tabsSheet(entry) ? entry.gid : undefined)) continue;
     registry.set(tabId, { ...current, ...res.puzzle, bridge_enabled: res.bridge_enabled });
     // A tabs-mode sheet carries its gid: it closes only while the tab is still on that sheet.
-    if (res.puzzle.solved) solved.push({ kind, tabId, spreadsheetId: entry.spreadsheetId, ...(tabsSheet(entry) ? { gid: entry.gid } : {}) });
+    if (res.puzzle.solved) solved.push({ kind, tabId, spreadsheetId: entry.spreadsheetId, ...(tabsSheet(entry) ? { gid: entry.gid, onSolvedSheet: res.puzzle.on_solved_sheet === true } : {}) });
   }
   // A keyed tab remembered or re-linked meanwhile (while we waited) is judged as a remembered page.
   // Otherwise it stands for its tab where the tab has no item of its own, or has moved on: a moved-on
@@ -1768,8 +1768,9 @@ async function closeSolved(pressedHunt = null) {
       )
     ).filter(Boolean);
   let tabs = await stillSolved(solved, true);
-  // A tabs hunt's spreadsheet is every puzzle's: never close its last tab (user, 2026-12-14).
-  const tabsItems = new Set(solved.filter((s) => s.kind === "sheet" && s.gid !== undefined).map((s) => s.tabId));
+  // A tabs hunt's live spreadsheet is every puzzle's: never close its last tab (user, 2026-12-14).
+  // The solved spreadsheet's last tab may close (user, 2026-12-17).
+  const tabsItems = new Set(solved.filter(keepsLastTab).map((s) => s.tabId));
   if (tabsItems.size) {
     const openSheets = await chrome.tabs.query({ url: "https://docs.google.com/spreadsheets/*" }).catch(() => []);
     const spared = keepOneSheetTab(tabs.filter((t) => tabsItems.has(t.id)), openSheets);

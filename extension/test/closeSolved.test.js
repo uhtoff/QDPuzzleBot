@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { shouldApplyLookup, shouldCloseTab, planWindowClose, canClose, closeVerdict, keepOneSheetTab } from "../src/lib/closeSolved.js";
+import { shouldApplyLookup, shouldCloseTab, planWindowClose, canClose, closeVerdict, keepOneSheetTab, keepsLastTab } from "../src/lib/closeSolved.js";
 
 const url = (id) => "https://docs.google.com/spreadsheets/d/" + id + "/edit#gid=0";
 
@@ -49,6 +49,20 @@ describe("shouldCloseTab in a tabs hunt", () => {
   });
 });
 
+describe("keepsLastTab", () => {
+  it("guards a tabs hunt's live spreadsheet", () => {
+    expect(keepsLastTab({ kind: "sheet", tabId: 1, spreadsheetId: "A", gid: 5 })).toBe(true);
+    expect(keepsLastTab({ kind: "sheet", tabId: 1, spreadsheetId: "A", gid: 5, onSolvedSheet: false })).toBe(true);
+  });
+  it("lets the solved spreadsheet's last tab close (user, 2026-12-17)", () => {
+    expect(keepsLastTab({ kind: "sheet", tabId: 1, spreadsheetId: "S", gid: 5, onSolvedSheet: true })).toBe(false);
+  });
+  it("never applies to a files-mode sheet (no gid) or a page", () => {
+    expect(keepsLastTab({ kind: "sheet", tabId: 1, spreadsheetId: "F" })).toBe(false);
+    expect(keepsLastTab({ kind: "page", tabId: 1, spreadsheetId: "A", gid: 5 })).toBe(false);
+  });
+});
+
 describe("keepOneSheetTab", () => {
   const t = (id, ss, lastAccessed) => ({ id, url: `https://docs.google.com/spreadsheets/d/${ss}/edit#gid=1`, lastAccessed });
   it("spares the most recently used tab when every tab of a spreadsheet would close", () => {
@@ -60,7 +74,7 @@ describe("keepOneSheetTab", () => {
     const a = t(1, "A", 10), b = t(2, "A", 30);
     expect(keepOneSheetTab([a], [a, b])).toEqual([]);
   });
-  it("counts each spreadsheet on its own (live vs solved spreadsheet)", () => {
+  it("counts each spreadsheet on its own", () => {
     const a = t(1, "A", 10), s = t(2, "S", 5), a2 = t(3, "A", 1);
     expect(keepOneSheetTab([a, s], [a, s, a2])).toEqual([2]);
   });

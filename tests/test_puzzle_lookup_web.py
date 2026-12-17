@@ -46,9 +46,17 @@ async def test_lookup_returns_visible_puzzle_and_bridge_flag():
             "discord_url": "https://discord.com/channels/777/555",
             "sheet_url": body["puzzle"]["sheet_url"],
             "page_url": "https://hunt.example/puzzles/cube", "hunt_uid": "huntuid1",
-            "hunt_archived": False, "sheet_mode": "files"}
+            "hunt_archived": False, "sheet_mode": "files", "on_solved_sheet": False}
         assert "LIVE" in body["puzzle"]["sheet_url"] and "gid=123" in body["puzzle"]["sheet_url"]
         c.lookup.assert_awaited_once_with("LIVE", 123)
+
+
+@pytest.mark.asyncio
+async def test_lookup_says_when_the_puzzle_is_on_the_solved_spreadsheet():
+    # Extension Close solved may close the last tab of a solved spreadsheet, never of the live one.
+    async with _client(found=({**PUZZLE, "solved": 1, "on_solved_sheet": 1}, HUNT)) as c:
+        resp = await c.get("/api/puzzles/by-sheet?spreadsheet=SOLVED&gid=123")
+        assert (await resp.get_json())["puzzle"]["on_solved_sheet"] is True
 
 
 @pytest.mark.asyncio
