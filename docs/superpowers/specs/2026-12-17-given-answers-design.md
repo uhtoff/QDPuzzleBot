@@ -1,6 +1,6 @@
 # Given answers: sorting a puzzle's handed-out feeders onto its minis — design
 
-Date: 2026-12-17. Status: draft for approval. Nothing here is built.
+Date: 2026-12-17. Status: design approved by the user 2026-12-17. Nothing here is built.
 
 Replaces `2026-11-29-minimeta-meta-matching-design.md`, which was written before a mini
 became a puzzle with a `subpuzzle` tag (`2026-12-11-subpuzzle-tag-design.md`, live
