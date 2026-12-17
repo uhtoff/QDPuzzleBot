@@ -22,9 +22,11 @@ from googleapiclient.errors import HttpError
 
 from bot.store import SUBPUZZLE_EDGE, PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
 from bot.core.answers import (
-    AnswerCountShort, record_add, record_change, record_edit, record_partial, record_remove,
+    AnswerCountShort, normalize_answer, record_add, record_change, record_edit, record_partial, record_remove,
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
 )
+from bot.core.given import GivenOnMini
+from bot.store.answer_data import AnswerData
 from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, voice
 from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
@@ -4249,6 +4251,47 @@ class PuzzleService:
             record_edit(puzzle, answer_id, text)
             await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
                                             old_solution=old_solution, kind="changed", by=None)
+
+    @pushes_board()
+    async def add_given_answers(self, hunt, puzzle, texts: list[str], *,
+                                by: "str | None" = None) -> list[AnswerData]:
+        """Store *texts* (already normalised, duplicates already settled by the
+        caller) as the puzzle's given answers; returns the new rows. GivenOnMini
+        for a mini. Never touches the puzzle's own answers, solved state or sheet."""
+        if puzzle.mini_of is not None:
+            raise GivenOnMini()
+        if not texts:
+            return []
+        added = PuzzleJsonDb.add_given_answers(puzzle.id, texts, by)
+        puzzle.given_answers = PuzzleJsonDb.get_given_answers(puzzle.id)
+        return added
+
+    @pushes_board()
+    async def edit_given_answer(self, hunt, puzzle, answer_id: int, text: str) -> None:
+        """Replace one given answer's text by id. GivenOnMini for a mini;
+        ValueError (empty text) or AnswerTooLong before any write; LookupError
+        for an unknown id."""
+        if puzzle.mini_of is not None:
+            raise GivenOnMini()
+        answer = normalize_answer(text)
+        if not answer:
+            raise ValueError("A given answer cannot be empty.")
+        if not PuzzleJsonDb.update_given_answer(puzzle.id, answer_id, answer):
+            raise LookupError(answer_id)
+        puzzle.given_answers = PuzzleJsonDb.get_given_answers(puzzle.id)
+
+    @pushes_board()
+    async def remove_given_answer(self, hunt, puzzle, answer_id: int) -> str:
+        """Remove one given answer by id; returns its text. GivenOnMini for a
+        mini; LookupError for an id not among the store's current rows."""
+        if puzzle.mini_of is not None:
+            raise GivenOnMini()
+        current = PuzzleJsonDb.get_given_answers(puzzle.id)
+        text = next((a.answer for a in current if a.id == answer_id), None)
+        if text is None or not PuzzleJsonDb.delete_given_answer(puzzle.id, answer_id):
+            raise LookupError(answer_id)
+        puzzle.given_answers = PuzzleJsonDb.get_given_answers(puzzle.id)
+        return text
 
     @pushes_board()
     async def update_puzzle_field(self, hunt, puzzle, field, value):
