@@ -67,9 +67,13 @@ from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYP
     full_delete_puzzles
 from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.placements import effective_placements
+from bot.core.given import (
+    MAX_GIVEN_PER_PASTE, TooManyGiven, GivenOnMini, parse_given, duplicates,
+    without_duplicates, find_given,
+)
 from bot.core.answers import (
     AnswerCountShort, AnswerTooLong, answer_count, answer_progress, find_answer, is_declared,
-    ordinal,
+    normalize_answer, ordinal,
     parse_expected,
     would_reopen_on_remove,
 )
@@ -6095,6 +6099,267 @@ class Puzzles(commands.Cog):
             sheet_warning = exc
         await self._present_answer_write(ctx, puzzle, was_solved=was_solved, mode="removed",
                                          sheet_warning=sheet_warning)
+
+    # --- Given answers: a pasted list a puzzle hands out, never its own answers.
+
+    _GIVEN_ON_MINI = (":x: Given answers go on the main puzzle, not a mini. "
+                      "Run this in the puzzle's channel.")
+
+    @staticmethod
+    def _given_rows(puzzle):
+        return sorted(puzzle.given_answers or [], key=lambda r: r.position)
+
+    @classmethod
+    def _given_list_messages(cls, puzzle):
+        """!given's listing, split into messages under Discord's 2000 limit."""
+        rows = cls._given_rows(puzzle)
+        if not rows:
+            return ["No given answers. Add them with `!add_given`."]
+        lines = [f"Given answers ({len(rows)}):"]
+        lines += [f"{i}. `{r.answer}`" for i, r in enumerate(rows, start=1)]
+        messages, current = [], ""
+        for line in lines:
+            if current and len(current) + 1 + len(line) > 1900:
+                messages.append(current)
+                current = line
+            else:
+                current = f"{current}\n{line}" if current else line
+        messages.append(current)
+        return messages
+
+    async def _send_given_list(self, ctx, puzzle):
+        for message in self._given_list_messages(puzzle):
+            await ctx.send(message)
+
+    @staticmethod
+    def _too_long_given_text(text):
+        """The first item of a paste that is over the length limit (as typed),
+        for the refusal's quote; AnswerTooLong itself carries only a length."""
+        for line in text.splitlines():
+            for piece in (line.split(",") if "," in line else [line]):
+                try:
+                    normalize_answer(piece)
+                except AnswerTooLong:
+                    return piece.strip().upper()
+        return ""
+
+    async def _given_target(self, ctx, puzzle, ref):
+        """The given answer *ref* names, or None after saying why not."""
+        try:
+            return find_given(puzzle, ref)
+        except ValueError:
+            await ctx.send(f":x: `{ref.strip().upper()}` matches more than one given "
+                           "answer \u2014 give its position instead.")
+        except LookupError:
+            await ctx.send(f":x: No given answer matches `{ref.strip().upper()}`.")
+        await self._send_given_list(ctx, puzzle)
+        return None
+
+    async def _add_given_now(self, ctx, puzzle, items):
+        """!add_given's write, under the puzzle lock."""
+        try:
+            await self.service.add_given_answers(
+                self.get_hunt(ctx), puzzle, items, by=ctx.author.display_name)
+        except GivenOnMini:
+            await ctx.send(self._GIVEN_ON_MINI)
+            return
+        noun = "answer" if len(items) == 1 else "answers"
+        await ctx.send(f"Added {len(items)} given {noun}.")
+
+    @commands.hybrid_command(description="Add given answers: a list the puzzle hands out")
+    @with_puzzle_mutex(wait=False)
+    async def add_given(self, ctx, *, text: str = ""):
+        """*Add given answers: a list the puzzle hands out (not its own answers).*
+
+        Usage: `!add_given` then the answers, one per line or separated by commas
+        Example: `!add_given ARIEL, BAKER, CHARLIE`
+        Asks first if any are already on the list or repeated. Run in the
+        puzzle's channel, not a mini's."""
+        puzzle = self.get_puzzle(ctx)
+        if not puzzle:
+            await self.send_not_puzzle_channel(ctx)
+            return
+        if puzzle.mini_of:
+            await ctx.send(self._GIVEN_ON_MINI)
+            return
+        if not text.strip():
+            await ctx.send(":x: Usage: `!add_given` then the answers, one per line "
+                           "or separated by commas.")
+            return
+        try:
+            parsed = parse_given(text)
+        except AnswerTooLong:
+            await ctx.send(f":x: `{self._too_long_given_text(text)[:20]}\u2026` is longer "
+                           "than 250 characters. Nothing added.")
+            return
+        except TooManyGiven as exc:
+            await ctx.send(f":x: That is {exc.count} answers; the most in one go is "
+                           f"{MAX_GIVEN_PER_PASTE}. Nothing added.")
+            return
+        if not parsed:
+            await ctx.send(":x: Usage: `!add_given` then the answers, one per line "
+                           "or separated by commas.")
+            return
+
+        repeats = duplicates([a.answer for a in puzzle.given_answers or []], parsed)
+        if not repeats:
+            await self._add_given_now(ctx, puzzle, parsed)
+            return
+
+        puzzle_id = puzzle.id
+        shown = ", ".join(f"`{r}`" for r in repeats)
+        if len(shown) > 1500:
+            shown = shown[:1500].rsplit(", ", 1)[0] + ", \u2026"
+
+        async def ask_then_add():
+            view = ChoiceView(ctx.author.id, [
+                ("all", "Add all", discord.ButtonStyle.primary),
+                ("skip", "Add without duplicates", discord.ButtonStyle.success),
+                ("cancel", "Cancel", discord.ButtonStyle.secondary),
+            ])
+            view.message = await ctx.send(
+                f"These are already on the list or repeated: {shown}. Are you sure?",
+                view=view)
+            await view.wait()
+            if view.value not in ("all", "skip"):
+                await ctx.send("Nothing added.")
+                return
+            async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+                if fresh is None:
+                    await ctx.send(":x: This puzzle no longer exists \u2014 nothing added.")
+                    return
+                if fresh.mini_of:
+                    await ctx.send(self._GIVEN_ON_MINI)
+                    return
+                items = parsed if view.value == "all" else without_duplicates(
+                    [a.answer for a in fresh.given_answers or []], parsed)
+                if not items:
+                    await ctx.send("Nothing added: every one is already on the list.")
+                    return
+                await self._add_given_now(ctx, fresh, items)
+
+        await after_puzzle_unlock(ask_then_add)
+
+    @commands.hybrid_command(description="Change one given answer")
+    @with_puzzle_mutex(wait=False)
+    async def edit_given(self, ctx, *, text: str = ""):
+        """*Change one given answer.*
+
+        Usage: `!edit_given answer = new answer` (or a position in place of the answer)
+        Example: `!edit_given ARIEL = ARIEL B` or `!edit_given 3 = ARIEL B`
+        Asks first if the new text is already on the list. Run in the puzzle's
+        channel, not a mini's."""
+        puzzle = self.get_puzzle(ctx)
+        if not puzzle:
+            await self.send_not_puzzle_channel(ctx)
+            return
+        if puzzle.mini_of:
+            await ctx.send(self._GIVEN_ON_MINI)
+            return
+        usage = (":x: Usage: `!edit_given answer = new answer` "
+                 "(or a position in place of the answer).")
+        ref, sep, new_text = text.partition("=")
+        if not sep or not ref.strip() or not new_text.strip():
+            await ctx.send(usage)
+            return
+        try:
+            new = normalize_answer(new_text)
+        except AnswerTooLong:
+            await ctx.send(f":x: `{new_text.strip().upper()[:20]}\u2026` is longer than "
+                           "250 characters. Nothing changed.")
+            return
+        target = await self._given_target(ctx, puzzle, ref)
+        if target is None:
+            return
+        others = [a.answer for a in puzzle.given_answers or [] if a.id != target.id]
+        if not duplicates(others, [new]):
+            await self._edit_given_now(ctx, puzzle, target, new)
+            return
+
+        puzzle_id = puzzle.id
+
+        async def ask_then_change():
+            view = ChoiceView(ctx.author.id, [
+                ("all", "Change", discord.ButtonStyle.primary),
+                ("cancel", "Cancel", discord.ButtonStyle.secondary),
+            ])
+            view.message = await ctx.send(
+                f"`{new}` is already on the list. Are you sure?", view=view)
+            await view.wait()
+            if view.value != "all":
+                await ctx.send("Nothing changed.")
+                return
+            async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+                if fresh is None:
+                    await ctx.send(":x: This puzzle no longer exists \u2014 nothing changed.")
+                    return
+                if fresh.mini_of:
+                    await ctx.send(self._GIVEN_ON_MINI)
+                    return
+                still = next((a for a in fresh.given_answers or []
+                              if a.id == target.id and a.answer == target.answer), None)
+                if still is None:
+                    await ctx.send(":x: The given answers changed while you were "
+                                   "confirming \u2014 nothing changed. Run `!edit_given` again.")
+                    return
+                await self._edit_given_now(ctx, fresh, still, new)
+
+        await after_puzzle_unlock(ask_then_change)
+
+    async def _edit_given_now(self, ctx, puzzle, target, new):
+        """!edit_given's write, under the puzzle lock."""
+        try:
+            await self.service.edit_given_answer(self.get_hunt(ctx), puzzle, target.id, new)
+        except GivenOnMini:
+            await ctx.send(self._GIVEN_ON_MINI)
+            return
+        await ctx.send(f"Changed given answer `{target.answer}` to `{new}`.")
+
+    @commands.hybrid_command(description="Remove one given answer")
+    @with_puzzle_mutex(wait=False)
+    async def remove_given(self, ctx, *, ref: str = ""):
+        """*Remove one given answer.*
+
+        Usage: `!remove_given answer` or `!remove_given position`
+        Example: `!remove_given ARIEL` or `!remove_given 2`
+        Run in the puzzle's channel, not a mini's."""
+        puzzle = self.get_puzzle(ctx)
+        if not puzzle:
+            await self.send_not_puzzle_channel(ctx)
+            return
+        if puzzle.mini_of:
+            await ctx.send(self._GIVEN_ON_MINI)
+            return
+        if not ref.strip():
+            await ctx.send(":x: Usage: `!remove_given answer` or `!remove_given position`")
+            return
+        target = await self._given_target(ctx, puzzle, ref)
+        if target is None:
+            return
+        try:
+            removed = await self.service.remove_given_answer(
+                self.get_hunt(ctx), puzzle, target.id)
+        except GivenOnMini:
+            await ctx.send(self._GIVEN_ON_MINI)
+            return
+        await ctx.send(f"Removed given answer `{removed}`.")
+
+    @commands.hybrid_command(description="List this puzzle's given answers")
+    @with_puzzle_mutex(wait=False)
+    async def given(self, ctx):
+        """*List this puzzle's given answers.*
+
+        Usage: `!given`
+        Example: `!given`
+        Add them with `!add_given`. Run in the puzzle's channel, not a mini's."""
+        puzzle = self.get_puzzle(ctx)
+        if not puzzle:
+            await self.send_not_puzzle_channel(ctx)
+            return
+        if puzzle.mini_of:
+            await ctx.send(self._GIVEN_ON_MINI)
+            return
+        await self._send_given_list(ctx, puzzle)
 
     @commands.hybrid_command(name="mark_as_complete", aliases=["mark_as_solved","complete"], description="Mark this puzzle solved with a tick when there's no text answer")
     @with_puzzle_mutex(wait=False)
