@@ -3,6 +3,7 @@
 No Discord, no database. Callers persist what these return.
 """
 import re
+from dataclasses import dataclass
 import unicodedata
 from typing import Sequence
 
@@ -104,3 +105,49 @@ def find_given(puzzle: PuzzleData, ref: str) -> AnswerData:
     if needle.isdigit() and 1 <= int(needle) <= len(rows):
         return rows[int(needle) - 1]
     raise LookupError(f"no given answer matches {ref!r}")
+
+
+def find_given_by_text(puzzle: PuzzleData, text: str) -> AnswerData:
+    """Find one given answer by its text alone (stripped, upper-cased), never by
+    position. ValueError if two match; LookupError if none."""
+    needle = text.strip().upper()
+    hits = [r for r in puzzle.given_answers or [] if r.answer.strip().upper() == needle]
+    if len(hits) > 1:
+        raise ValueError(f"{text!r} matches more than one given answer")
+    if not hits:
+        raise LookupError(f"no given answer matches {text!r}")
+    return hits[0]
+
+
+@dataclass
+class MiniAndGiven:
+    mini: PuzzleData
+    answer: AnswerData
+
+
+def split_mini_and_given(
+    words: Sequence[str], minis: Sequence[PuzzleData], puzzle: PuzzleData
+) -> MiniAndGiven | None:
+    """Split typed words into 'a mini, then a given answer's exact text'. A mini is
+    matched by name (case and runs of spaces ignored), else, for one all-digit word,
+    by its 1-based number in `minis`. None when no split fits; the longest mini name
+    wins when several do."""
+    best: MiniAndGiven | None = None
+    best_len = -1
+    for cut in range(1, len(words)):
+        run = " ".join(" ".join(words[:cut]).split())
+        rest = " ".join(words[cut:])
+        if not rest.strip():
+            continue
+        mini = next((m for m in minis if " ".join(m.name.split()).casefold() == run.casefold()), None)
+        if mini is None and cut == 1 and run.isdigit() and 1 <= int(run) <= len(minis):
+            mini = minis[int(run) - 1]
+        if mini is None:
+            continue
+        try:
+            answer = find_given_by_text(puzzle, rest)
+        except (ValueError, LookupError):
+            continue
+        if len(run) > best_len:
+            best, best_len = MiniAndGiven(mini, answer), len(run)
+    return best

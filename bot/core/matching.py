@@ -11,6 +11,7 @@ from typing import Literal, Mapping, Sequence
 
 from bot.core import placements as pl
 from bot.core.sheet_location import Link
+from bot.store.answer_data import AnswerData
 from bot.store.puzzle_data import PuzzleData
 from bot.store.tag_group_data import TagGroupData
 
@@ -151,6 +152,17 @@ def group_count(
     expected, confirmed = effective_expected(group, puzzles)
     need = None if expected is None else expected - assigned - pending
     return MetaCount(group.id, assigned, pending, expected, confirmed, need)
+
+
+def given_count(group: TagGroupData | None, given_answers: Sequence[AnswerData]) -> MetaCount:
+    """The count for one mini's hidden group: the given answers placed on it.
+    No group yet is an empty, unconstrained count."""
+    if group is None:
+        return MetaCount(0, 0, 0, None, True, None)
+    assigned = sum(1 for a in given_answers if group.id in a.placements)
+    expected = group.expected_feeding_answers
+    need = None if expected is None else expected - assigned
+    return MetaCount(group.id, assigned, 0, expected, group.expected_feeding_answers_confirmed, need)
 
 
 def is_overfill(before: MetaCount, after: MetaCount) -> bool:

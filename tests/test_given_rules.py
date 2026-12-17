@@ -2,7 +2,7 @@ import pytest
 
 from bot.core.answers import AnswerTooLong
 from bot.core.given import (
-    GivenTooLong, TooManyGiven, duplicates, find_given, given_key, parse_given, without_duplicates,
+    GivenTooLong, TooManyGiven, duplicates, find_given, find_given_by_text, given_key, parse_given, split_mini_and_given, without_duplicates,
 )
 from bot.store.answer_data import AnswerData
 from tests.conftest import make_puzzle
@@ -82,3 +82,46 @@ def test_find_given_ambiguous_and_missing():
         find_given(p, "ZEBRA")
     with pytest.raises(LookupError):
         find_given(p, "9")
+
+
+def _names(result):
+    return (result.mini.name, result.answer.answer)
+
+
+def _minis(*names):
+    return [make_puzzle(id=100 + i, name=n, mini_of=1) for i, n in enumerate(names)]
+
+
+def test_split_by_mini_name_and_by_number():
+    p = _puzzle("ARIEL", "MOCK TURTLE")
+    minis = _minis("Split Pea", "Oxtail")
+    assert _names(split_mini_and_given(["oxtail", "ariel"], minis, p)) == ("Oxtail", "ARIEL")
+    assert _names(split_mini_and_given(["split", "pea", "mock", "turtle"], minis, p)) == ("Split Pea", "MOCK TURTLE")
+    assert _names(split_mini_and_given(["1", "ariel"], minis, p)) == ("Split Pea", "ARIEL")
+
+
+def test_split_needs_both_halves():
+    p = _puzzle("ARIEL", "MOCK TURTLE")
+    minis = _minis("Split Pea", "Oxtail")
+    assert split_mini_and_given(["oxtail", "plum"], minis, p) is None
+    assert split_mini_and_given(["roundx", "ariel"], minis, p) is None
+    assert split_mini_and_given(["oxtail"], minis, p) is None
+
+
+def test_split_a_mini_named_with_a_number_wins_over_the_number():
+    p = _puzzle("ARIEL", "MOCK TURTLE")
+    minis = _minis("2", "Oxtail")
+    assert _names(split_mini_and_given(["2", "ariel"], minis, p)) == ("2", "ARIEL")
+
+
+def test_split_longest_mini_name_wins():
+    p = _puzzle("PEA SOUP", "SOUP")
+    minis = _minis("Split", "Split Pea")
+    assert _names(split_mini_and_given(["split", "pea", "soup"], minis, p)) == ("Split Pea", "SOUP")
+
+
+def test_find_given_by_text_never_reads_a_position():
+    p = _puzzle("ARIEL", "BAKER")
+    with pytest.raises(LookupError):
+        find_given_by_text(p, "1")
+    assert find_given_by_text(p, " baker ").answer == "BAKER"
