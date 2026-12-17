@@ -51,11 +51,12 @@ class _Dispatcher:
     """Answers each of get_hunt_puzzles' six queries by matching its SQL."""
 
     def __init__(self, main=(), sheets=(), minis=(), rollups=(), slots=(), answers=(), placements=(),
-                 images=()):
+                 images=(), given=()):
         self.main, self.sheets, self.minis, self.rollups = main, sheets, minis, rollups
         self.images = images
         self.slots = slots
         self.answers = answers
+        self.given = given
         self.placements = placements
         self.queries = []
 
@@ -67,6 +68,8 @@ class _Dispatcher:
             return list(self.slots)
         if "FROM answer_placements" in sql:
             return list(self.placements)
+        if "FROM puzzle_answers" in sql and "`given` = 1" in sql:
+            return list(self.given)
         if "FROM puzzle_answers" in sql:
             return list(self.answers)
         if "FROM additional_sheets" in sql:
@@ -244,9 +247,10 @@ async def test_the_queries_issued_carry_the_filters_the_payload_depends_on():
     # The minis' image ids are scoped to this hunt's minis.
     image_sql = next(q for q in fake.queries if q.startswith("SELECT pi.puzzle_id, pi.media_id"))
     assert "p.hunt_id = %s" in image_sql and is_mini_sql("p") in image_sql
-    # Eight: main, additional sheets, minis, the minis' images (rows, replacing a
-    # truncating GROUP_CONCAT column), answers, placements, rollups, activity slots.
-    assert len(fake.queries) == 8, fake.queries
+    # Nine: main, additional sheets, minis, the minis' images (rows, replacing a
+    # truncating GROUP_CONCAT column), answers, placements, given answers (081),
+    # rollups, activity slots.
+    assert len(fake.queries) == 9, fake.queries
 
 
 # --- server-built sheet URLs (files mode task 3) ----------------------------

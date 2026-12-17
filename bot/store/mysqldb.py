@@ -942,7 +942,8 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
     # voice_channel_id: written only by set_voice_channel (a stale PuzzleData
     # saved whole must not clear it, or its voice channel is never cleaned up).
     SPECIAL_ATTR = ['tags', 'additional_sheets', 'tag_edges', 'is_target', 'is_minimeta',
-                    'voice_channel_id', 'answers', 'answers_dirty', 'mini_of', 'mini_group_id']
+                    'voice_channel_id', 'answers', 'answers_dirty', 'given_answers', 'mini_of',
+                    'mini_group_id']
 
     def construct_puzzle(self, row):
         return self.construct_puzzles([row])[0]
@@ -1268,12 +1269,15 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
     def _hydrate_answers(self, puzzles):
         """Load puzzle_answers onto every puzzle in one IN (...) query, ordered by
         (position, id). A puzzle with no rows gets [] (never None: None means "not
-        loaded"), and answers_dirty stays False."""
+        loaded"), and answers_dirty stays False. Rows marked `given` (migration 081)
+        go to given_answers, never to answers."""
         by_id = {p.id: p for p in puzzles}
         for puzzle in puzzles:
             puzzle.answers = []
+            puzzle.given_answers = []
         rows = self._fetch_all(
-            "SELECT id, puzzle_id, answer, position, feeds_nothing, created_by, created_at"
+            "SELECT id, puzzle_id, answer, position, feeds_nothing, `given`, created_by,"
+            " created_at"
             " FROM puzzle_answers"
             f" WHERE puzzle_id IN ({self._placeholders(len(by_id))})"
             " ORDER BY position, id",
@@ -1283,12 +1287,13 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             created_at = row['created_at']
             if created_at is not None:
                 created_at = created_at.replace(tzinfo=datetime.timezone.utc)
-            by_id[row['puzzle_id']].answers.append(AnswerData(
+            owner = by_id[row['puzzle_id']]
+            (owner.given_answers if row['given'] else owner.answers).append(AnswerData(
                 id=row['id'], answer=row['answer'], position=row['position'],
                 feeds_nothing=bool(row['feeds_nothing']), created_by=row['created_by'],
                 created_at=created_at,
             ))
-        by_answer = {a.id: a for p in puzzles for a in p.answers}
+        by_answer = {a.id: a for p in puzzles for a in (*p.answers, *p.given_answers)}
         if not by_answer:
             return
         for row in self._fetch_all(
@@ -1303,6 +1308,90 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                 answer.placements.append(row['tag_group_id'])
         for ans in by_answer.values():
             ans.placements.sort()
+
+    # --- given answers (migration 081): rows with `given` = 1, handed out by the
+    # puzzle. Every statement below names `given`, so an own answer can never be read,
+    # rewritten or deleted through these.
+
+    @staticmethod
+    def _answer_from_row(row) -> AnswerData:
+        created_at = row['created_at']
+        if created_at is not None:
+            created_at = created_at.replace(tzinfo=datetime.timezone.utc)
+        return AnswerData(
+            id=row['id'], answer=row['answer'], position=row['position'],
+            feeds_nothing=bool(row['feeds_nothing']), created_by=row['created_by'],
+            created_at=created_at,
+        )
+
+    def get_given_answers(self, puzzle_id: int) -> List[AnswerData]:
+        """The puzzle's given answers, in (position, id) order, without placements."""
+        rows = self._fetch_all(
+            "SELECT id, answer, position, feeds_nothing, created_by, created_at"
+            " FROM puzzle_answers WHERE puzzle_id = %s AND `given` = 1"
+            " ORDER BY position, id",
+            (puzzle_id,),
+        )
+        return [self._answer_from_row(r) for r in rows]
+
+    def add_given_answers(self, puzzle_id: int, texts: List[str],
+                          by: Optional[str]) -> List[AnswerData]:
+        """Append given answers, numbered on from the puzzle's highest GIVEN position
+        (own answers' positions are a separate sequence). Each row is one INSERT ...
+        SELECT, so its position is computed in the same statement that writes it."""
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        ids = []
+        for text in texts:
+            cursor = self.mydb.dict_cursor()
+            try:
+                cursor.execute(
+                    "INSERT INTO puzzle_answers"
+                    " (puzzle_id, answer, position, feeds_nothing, `given`, created_by,"
+                    " created_at)"
+                    " SELECT %s, %s, COALESCE(MAX(position), 0) + 1, 0, 1, %s, %s"
+                    " FROM puzzle_answers WHERE puzzle_id = %s AND `given` = 1",
+                    (puzzle_id, text, by, now, puzzle_id),
+                )
+                ids.append(cursor.lastrowid)
+            finally:
+                cursor.close()
+        if not ids:
+            return []
+        rows = self._fetch_all(
+            "SELECT id, answer, position, feeds_nothing, created_by, created_at"
+            " FROM puzzle_answers"
+            f" WHERE puzzle_id = %s AND `given` = 1 AND id IN ({self._placeholders(len(ids))})"
+            " ORDER BY position, id",
+            (puzzle_id, *ids),
+        )
+        return [self._answer_from_row(r) for r in rows]
+
+    def update_given_answer(self, puzzle_id: int, answer_id: int, text: str) -> bool:
+        """Reword one given answer. False when the row is not a given answer of this
+        puzzle (another puzzle's, an own answer's, or gone); a same-text edit is True."""
+        if self._fetch_one(
+            "SELECT 1 FROM puzzle_answers WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+            (answer_id, puzzle_id),
+        ) is None:
+            return False
+        self._exec(
+            "UPDATE puzzle_answers SET answer = %s"
+            " WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+            (text, answer_id, puzzle_id),
+        )
+        return True
+
+    def delete_given_answer(self, puzzle_id: int, answer_id: int) -> bool:
+        """Delete one given answer; False when it is not a given answer of this puzzle."""
+        cursor = self.mydb.cursor()
+        try:
+            cursor.execute(
+                "DELETE FROM puzzle_answers WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+                (answer_id, puzzle_id),
+            )
+            return cursor.rowcount > 0
+        finally:
+            cursor.close()
 
     def tag_puzzle_with_edge(self, puzzle_id, tag_group_id, edge_type):
         """Add one membership edge (idempotent). With migration 020's
@@ -1447,19 +1536,20 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             keep = [a.id for a in puzzle.answers if a.id > 0]
             if keep:
                 cursor.execute(
-                    "DELETE FROM puzzle_answers WHERE puzzle_id = %s"
+                    "DELETE FROM puzzle_answers WHERE puzzle_id = %s AND `given` = 0"
                     f" AND id NOT IN ({self._placeholders(len(keep))})",
                     (puzzle.id, *keep),
                 )
             else:
                 cursor.execute(
-                    "DELETE FROM puzzle_answers WHERE puzzle_id = %s", (puzzle.id,))
+                    "DELETE FROM puzzle_answers WHERE puzzle_id = %s AND `given` = 0",
+                    (puzzle.id,))
             now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
             for ans in puzzle.answers:
                 if ans.id > 0:
                     cursor.execute(
                         "UPDATE puzzle_answers SET answer = %s, position = %s, feeds_nothing = %s"
-                        " WHERE id = %s AND puzzle_id = %s",
+                        " WHERE id = %s AND puzzle_id = %s AND `given` = 0",
                         (ans.answer, ans.position, ans.feeds_nothing, ans.id, puzzle.id),
                     )
                 else:
@@ -1470,8 +1560,8 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                         created = created.astimezone(datetime.timezone.utc).replace(tzinfo=None)
                     cursor.execute(
                         "INSERT INTO puzzle_answers"
-                        " (puzzle_id, answer, position, feeds_nothing, created_by, created_at)"
-                        " VALUES (%s, %s, %s, %s, %s, %s)",
+                        " (puzzle_id, answer, position, feeds_nothing, `given`, created_by, created_at)"
+                        " VALUES (%s, %s, %s, %s, 0, %s, %s)",
                         (puzzle.id, ans.answer, ans.position, ans.feeds_nothing,
                          ans.created_by, created),
                     )

@@ -142,6 +142,7 @@ _UNSTORED_SETTING_KEYS = {
         "additional_sheets": "Use `!add_sheet` / `!remove_sheet`.",
         "answers": "Use `!solve` / `!partial` / `!add_answer` / `!change_solution` / `!remove_answer`.",
         "answers_dirty": "It's internal bookkeeping for answer writes, not a setting.",
+        "given_answers": "A puzzle's given answers are managed by their own commands, not a setting.",
         "solution": "Use `!solve` / `!partial` / `!add_answer` / `!unsolve`.",
         "solved": "Use `!solve` / `!partial` / `!add_answer` / `!unsolve`.",
         "expected_answers": "Use `!answers N` (or `N?` for a guess).",

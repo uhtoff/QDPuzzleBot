@@ -151,7 +151,8 @@ test_bang_create_lock.py                 test_bang_edge_atomicity.py
 test_bang_group_lock_atomicity.py        test_bulk_edge_atomicity.py
 test_canvas_toggle_store.py              test_channel_activity_live_db.py
 test_convert_feeder_lock.py              test_expected_feeding_answers_store.py
-test_google_link_store.py                test_header_style_store.py
+test_given_answers_store.py              test_google_link_store.py
+test_header_style_store.py
 test_hunt_category_cascade.py            test_hunt_guild_scoping.py
 test_hunt_tab_ids_store.py               test_is_target_derivation.py
 test_media_caption_live_db.py            test_media_gc.py

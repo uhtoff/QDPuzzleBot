@@ -594,6 +594,9 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         puz = puzzles.get(pid)
         if puz is None:
             puz = _puzzle_payload(row, guild_snowflake, hunt_view)
+            # Answers the puzzle hands out (migration 081); top-level puzzles only,
+            # and never part of `answers`.
+            puz["given_answers"] = []
             puzzles[pid] = puz
             start_times[pid] = row.get("start_time")
         if row["tag_group_id"] is not None:
@@ -681,14 +684,14 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
     answer_rows = await fetch_all(
         "SELECT a.id, a.puzzle_id, a.answer, a.position, a.feeds_nothing "
         "FROM puzzle_answers a JOIN puzzles p ON p.id = a.puzzle_id "
-        "WHERE p.hunt_id = %s ORDER BY a.puzzle_id, a.position, a.id",
+        "WHERE p.hunt_id = %s AND a.`given` = 0 ORDER BY a.puzzle_id, a.position, a.id",
         (hunt_id,),
     )
     stored_placements: dict[int, list[int]] = {}
     for r in await fetch_all(
         "SELECT ap.answer_id, ap.tag_group_id "
         "FROM answer_placements ap JOIN puzzle_answers a ON a.id = ap.answer_id "
-        "JOIN puzzles p ON p.id = a.puzzle_id WHERE p.hunt_id = %s "
+        "JOIN puzzles p ON p.id = a.puzzle_id WHERE p.hunt_id = %s AND a.`given` = 0 "
         "ORDER BY ap.answer_id, ap.tag_group_id",
         (hunt_id,),
     ):
@@ -705,6 +708,21 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                 "feeds_nothing": bool(a.get("feeds_nothing")) if top is not None else False,
                 "placements": [g for g in stored_placements.get(a["id"], [])
                                if g in eligible],
+            })
+
+    # Given answers (migration 081), apart from `answers`: a puzzle's own answers
+    # drive its solved state; these are only what it hands out.
+    for g in await fetch_all(
+        "SELECT a.id, a.puzzle_id, a.answer, a.position, a.feeds_nothing "
+        "FROM puzzle_answers a JOIN puzzles p ON p.id = a.puzzle_id "
+        "WHERE p.hunt_id = %s AND a.`given` = 1 ORDER BY a.puzzle_id, a.position, a.id",
+        (hunt_id,),
+    ):
+        top = puzzles.get(g["puzzle_id"])
+        if top is not None:
+            top["given_answers"].append({
+                "id": g["id"], "answer": g["answer"], "position": g["position"],
+                "feeds_nothing": bool(g.get("feeds_nothing")),
             })
 
     # A parent's roll-up on its hidden Minimeta group — excluded from

@@ -85,6 +85,12 @@ class PuzzleData:
     # when True, so an ordinary commit costs no extra queries and a stale object
     # cannot delete answers.
     answers_dirty: bool = False
+    # puzzle_answers rows with `given` = 1 (migration 081): answers the puzzle HANDS
+    # OUT, never its own. They are not in `answers`, so nothing that counts, announces
+    # or solves from `answers` can see them. None means "not loaded"; [] after a load
+    # with none. Written only by the add/update/delete_given_answer store methods --
+    # commit() never touches them.
+    given_answers: Optional[List[AnswerData]] = None
     expected_answers: int = 1
     expected_answers_confirmed: bool = True
     # Puzzle-level "belongs to no meta" flag (migration 070).
