@@ -48,6 +48,7 @@ import { PriorityCell, SolveModal, StatusCell, TypeCell } from "./PuzzleEditCell
 import { ConfirmModal } from "./ConfirmModal";
 import { DiscordMarkdown } from "./DiscordMarkdown";
 import { useChannelClashPrompt } from "./ChannelClashPrompt";
+import { GivenAnswersSection } from "./GivenAnswersSection";
 import { PuzzleImages } from "./PuzzleImages";
 import { PuzzleVoiceControl } from "./PuzzleVoiceControl";
 import { puzzleVoiceCount, voiceCreateNotices, type LiveVoice } from "../lib/voice";
@@ -443,6 +444,11 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
               </Stack>
             </>
           )}
+
+          {/* Keyed: it holds a half-typed paste and an edit target, both of
+              which belong to whichever puzzle was open when they began. A
+              child has none, and the section hides itself without the key. */}
+          {!parent && <GivenAnswersSection key={puzzle.id} puzzle={puzzle} huntUid={uid} editable={editable} />}
 
           <Divider label="Images" labelPosition="left" />
           {/* Keyed for the same reason: it holds the markup target and the

@@ -154,6 +154,14 @@ export interface PuzzleAnswer {
   placements: number[];
 }
 
+/** One of a puzzle's given answers: a pasted list the puzzle hands out, not its own answers. */
+export interface GivenAnswer {
+  id: number;
+  answer: string;
+  position: number;
+  feeds_nothing: boolean;
+}
+
 export interface Puzzle {
   id: number;
   name: string;
@@ -172,6 +180,8 @@ export interface Puzzle {
   on_solved_sheet: boolean;
   solution: string | null;
   answers: PuzzleAnswer[];
+  /** Absent on a mini (and from an older server). */
+  given_answers?: GivenAnswer[];
   expected_answers: number;
   expected_answers_confirmed: boolean;
   priority: string | null;

@@ -130,3 +130,13 @@ describe("withSolveApplied", () => {
     expect(g.puzzles[0].mini_puzzles?.[0]).toMatchObject({ solved: false, solution: "RU", status: "unstarted" });
   });
 });
+
+describe("friendlyError given-answer slugs", () => {
+  it("words each refusal, using max when sent", () => {
+    expect(friendlyError({ error: "too_many_given", max: 200 }, 400)).toMatch(/at most 200/);
+    expect(friendlyError({ error: "given_on_mini" }, 400)).toMatch(/mini/);
+    for (const e of ["given_duplicates", "given_duplicate", "given_not_found", "bad_given"]) {
+      expect(friendlyError({ error: e }, 400)).not.toBe(e);
+    }
+  });
+});

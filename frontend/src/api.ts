@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { subscribeActivity } from "./hooks/activityStream";
 import { applyMarkupChange, mergeFetched, patchMark, pendingMark, pendingToken, replaceMark, settleMark, withMark, withoutMark, type MarkPatch, type MarkPayload, type MarkupChange } from "./lib/markupCache";
 import { onAuthLost } from "./queryClient";
-import type { ActivityEvent, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
+import type { ActivityEvent, GivenAnswer, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
 import type { LoadPanel, LoadServer } from "./lib/loadChart";
 import type { SiteInfo } from "./lib/siteInfo";
 import { cutShortPrompt } from "./lib/answers";
@@ -239,6 +239,20 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return d.max != null
         ? `That answer is too long — an answer can be at most ${d.max} characters.`
         : "That answer is too long.";
+    case "given_duplicates":
+      return "Some of those are already given answers on this puzzle.";
+    case "given_duplicate":
+      return "That is already a given answer on this puzzle.";
+    case "given_on_mini":
+      return "A mini has no given answers; add them to its puzzle.";
+    case "too_many_given":
+      return d.max != null
+        ? `That is too many given answers at once — paste at most ${d.max}.`
+        : "That is too many given answers at once.";
+    case "given_not_found":
+      return "That given answer no longer exists — refresh and try again.";
+    case "bad_given":
+      return "Enter at least one given answer.";
     case "answer_not_found":
       return "That answer no longer exists — refresh and try again.";
     case "no_target":
@@ -685,6 +699,99 @@ export function useRemoveAnswer(uid: string) {
     onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }
+
+type GivenPuzzle = { id: number; given_answers?: GivenAnswer[]; mini_puzzles?: GivenPuzzle[] } & Record<string, unknown>;
+type GivenGroup = { puzzles: GivenPuzzle[] } & Record<string, unknown>;
+
+/** The board with *puzzleId*'s given answers replaced (a puzzle can sit in
+ *  several groups, so every copy is). A mini carries no such key and is left alone. */
+export function withGivenSet<G extends GivenGroup>(board: G[], puzzleId: number, given: GivenAnswer[]): G[] {
+  return board.map((g) => ({
+    ...g,
+    puzzles: g.puzzles.map((p) => (p.id === puzzleId ? { ...p, given_answers: given } : p)),
+  }));
+}
+
+function givenOf(qc: QueryClient, uid: string, puzzleId: number): GivenAnswer[] {
+  const detail = qc.getQueryData<{ board?: GivenGroup[] }>(["hunt", uid]);
+  for (const g of detail?.board ?? []) {
+    const hit = g.puzzles.find((p) => p.id === puzzleId);
+    if (hit) return hit.given_answers ?? [];
+  }
+  return [];
+}
+
+function setGiven(qc: QueryClient, uid: string, puzzleId: number, given: GivenAnswer[]) {
+  qc.setQueryData<{ board?: GivenGroup[] } | undefined>(["hunt", uid], (old) =>
+    old?.board ? { ...old, board: withGivenSet(old.board, puzzleId, given) } : old);
+}
+
+/** What a given-answer action does to the cached list at once, the same shape
+ *  the three hooks below share: show it, put it back on failure, settle on the
+ *  server's list, then refetch. */
+function givenOptions<V extends { puzzleId: number }, R extends { given_answers: GivenAnswer[] }>(
+  qc: QueryClient, uid: string, send: (v: V) => Promise<R>, show: (list: GivenAnswer[], v: V) => GivenAnswer[],
+) {
+  return {
+    mutationFn: send,
+    onMutate: async (v: V) => {
+      await qc.cancelQueries({ queryKey: ["hunt", uid] });
+      const previous = givenOf(qc, uid, v.puzzleId);
+      setGiven(qc, uid, v.puzzleId, show(previous, v));
+      return { previous };
+    },
+    onSuccess: (data: R, v: V) => setGiven(qc, uid, v.puzzleId, data.given_answers),
+    onError: (_e: unknown, v: V, ctx: { previous: GivenAnswer[] } | undefined) => {
+      if (ctx) setGiven(qc, uid, v.puzzleId, ctx.previous);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  };
+}
+
+export type GivenDuplicates = "ask" | "all" | "skip";
+
+/** `shown` is what to show before the server answers (the paste after the
+ *  duplicates rule the person chose); the server repeats the rule itself. */
+export interface AddGivenVars { puzzleId: number; text: string; duplicates: GivenDuplicates; shown: string[] }
+
+export function addGivenOptions(qc: QueryClient, uid: string) {
+  return givenOptions(
+    qc, uid,
+    (v: AddGivenVars) => apiSend<{ added: number; given_answers: GivenAnswer[] }>(
+      `/api/puzzles/${v.puzzleId}/given`, "POST", { text: v.text, duplicates: v.duplicates }),
+    (list, v) => {
+      let next = Math.max(0, ...list.map((g) => g.position));
+      // Negative ids: not the server's, and never matched against a real row.
+      return [...list, ...v.shown.map((answer, i) => ({ id: -(i + 1), answer, position: ++next, feeds_nothing: false }))];
+    },
+  );
+}
+export const useAddGiven = (uid: string) => { const qc = useQueryClient(); return useMutation(addGivenOptions(qc, uid)); };
+
+export interface EditGivenVars { puzzleId: number; answerId: number; answer: string; confirmDuplicate?: boolean }
+
+export function editGivenOptions(qc: QueryClient, uid: string) {
+  return givenOptions(
+    qc, uid,
+    (v: EditGivenVars) => apiSend<{ given_answers: GivenAnswer[] }>(
+      `/api/puzzles/${v.puzzleId}/given/${v.answerId}`, "PATCH",
+      { answer: v.answer, confirm_duplicate: v.confirmDuplicate ?? false }),
+    (list, v) => list.map((g) => (g.id === v.answerId ? { ...g, answer: v.answer.trim().toUpperCase() } : g)),
+  );
+}
+export const useEditGiven = (uid: string) => { const qc = useQueryClient(); return useMutation(editGivenOptions(qc, uid)); };
+
+export interface RemoveGivenVars { puzzleId: number; answerId: number }
+
+export function removeGivenOptions(qc: QueryClient, uid: string) {
+  return givenOptions(
+    qc, uid,
+    (v: RemoveGivenVars) => apiSend<{ given_answers: GivenAnswer[] }>(
+      `/api/puzzles/${v.puzzleId}/given/${v.answerId}`, "DELETE"),
+    (list, v) => list.filter((g) => g.id !== v.answerId),
+  );
+}
+export const useRemoveGiven = (uid: string) => { const qc = useQueryClient(); return useMutation(removeGivenOptions(qc, uid)); };
 
 export function useUnsolvePuzzle(uid: string) {
   const qc = useQueryClient();

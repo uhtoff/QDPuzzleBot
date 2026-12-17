@@ -464,6 +464,8 @@ Run: `timeout 60 pipenv run python -m pytest tests/test_web_given.py -q > /tmp/t
 
 A before and after of the puzzle drawer from the mocked dashboard, served on the LAN (`0.0.0.0`, report the `hostname -I` address): the drawer of a puzzle with none (a single "Add given answers" control), with 45 (a count, the list as chips, edit and remove on each), the paste box open, and the three-way duplicates question. Wait for the user's answer and record it in this file under the step. No Alt+click anywhere; touch works by tap.
 
+  *Answer (user, 2026-12-17): "Looks good", to the section sitting after Minis and before Images, the chips in a capped box that scrolls, "Add more" beneath, and a chip's Edit / Remove menu. Shown from the built, uncommitted section rendered against the mocked API.*
+
 - [ ] **Step 2: Write the failing `given.test.ts`**: the same cases, values and expected results as `tests/test_given_rules.py` for parse, key, `duplicates` and `withoutDuplicates` (throwing `RangeError` where Python raises `TooManyGiven`; length is left to the server).
 
 - [ ] **Step 3: Run, expect failures.** Run: `npx vitest run src/lib/given.test.ts` in `frontend/`.
