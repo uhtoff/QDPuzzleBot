@@ -7,6 +7,7 @@ import type { ActivityEvent, GivenAnswer, BoardGroup, CanvasRegion, ChatMessage,
 import type { LoadPanel, LoadServer } from "./lib/loadChart";
 import type { SiteInfo } from "./lib/siteInfo";
 import { cutShortPrompt } from "./lib/answers";
+import { notifyError } from "./util";
 
 function csrfToken(): string {
   return document.cookie.match(/(?:^|; )csrf_token=([^;]*)/)?.[1] ?? "";
@@ -741,8 +742,11 @@ function givenOptions<V extends { puzzleId: number }, R extends { given_answers:
       return { previous };
     },
     onSuccess: (data: R, v: V) => setGiven(qc, uid, v.puzzleId, data.given_answers),
-    onError: (_e: unknown, v: V, ctx: { previous: GivenAnswer[] } | undefined) => {
+    // Here, not in each mutate() call: a call's callbacks are dropped when the
+    // component unmounts first (drawer closed), which would roll back silently.
+    onError: (e: unknown, v: V, ctx: { previous: GivenAnswer[] } | undefined) => {
       if (ctx) setGiven(qc, uid, v.puzzleId, ctx.previous);
+      notifyError(e);
     },
     onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   };
@@ -754,6 +758,8 @@ export type GivenDuplicates = "ask" | "all" | "skip";
  *  duplicates rule the person chose); the server repeats the rule itself. */
 export interface AddGivenVars { puzzleId: number; text: string; duplicates: GivenDuplicates; shown: string[] }
 
+let tempGivenId = 0;
+
 export function addGivenOptions(qc: QueryClient, uid: string) {
   return givenOptions(
     qc, uid,
@@ -761,8 +767,9 @@ export function addGivenOptions(qc: QueryClient, uid: string) {
       `/api/puzzles/${v.puzzleId}/given`, "POST", { text: v.text, duplicates: v.duplicates }),
     (list, v) => {
       let next = Math.max(0, ...list.map((g) => g.position));
-      // Negative ids: not the server's, and never matched against a real row.
-      return [...list, ...v.shown.map((answer, i) => ({ id: -(i + 1), answer, position: ++next, feeds_nothing: false }))];
+      // Negative ids: not the server's, never matched against a real row, and
+      // never reused, so two adds in flight do not share React keys.
+      return [...list, ...v.shown.map((answer) => ({ id: --tempGivenId, answer, position: ++next, feeds_nothing: false }))];
     },
   );
 }

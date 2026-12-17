@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { addGivenOptions, editGivenOptions, removeGivenOptions } from "../api";
-import { duplicates, editRepeats, planAdd, withoutDuplicates } from "../lib/given";
+import { planAddChoice, planEdit } from "../lib/given";
 import type { GivenAnswer, Puzzle } from "../types";
 import { GivenAnswersSection } from "./GivenAnswersSection";
 
@@ -77,8 +77,9 @@ describe("optimistic given-answer actions", () => {
   it("adds a clean paste at once: chips appear before the request resolves", async () => {
     const { qc, shown } = setup();
     const net = pendingFetch();
-    const done = run(qc, addGivenOptions(qc, "h1"),
-      { puzzleId: 7, text: "carol\ndelta", duplicates: "ask", shown: ["CAROL", "DELTA"] });
+    const d = planAddChoice(LIST.map((x) => x.answer), "carol\ndelta", "first");
+    if (!("send" in d)) throw new Error("expected a send");
+    const done = run(qc, addGivenOptions(qc, "h1"), { puzzleId: 7, ...d.send });
     await tick();
     expect(shown()[0]).toEqual(["ADULTERATING", "ARIEL", "BAKER", "CAROL", "DELTA"]);
     expect(shown()[1]).toEqual(["ADULTERATING", "ARIEL", "BAKER", "CAROL", "DELTA"]); // every column
@@ -87,21 +88,30 @@ describe("optimistic given-answer actions", () => {
     expect(JSON.parse(String(net.calls[0].init.body))).toEqual({ text: "carol\ndelta", duplicates: "ask" });
   });
 
-  it("asks about a paste that repeats the list; 'Add without duplicates' sends duplicates: skip", async () => {
+  it("gives temporary chips from two adds in flight different ids", async () => {
+    const { qc } = setup();
+    pendingFetch();
+    void run(qc, addGivenOptions(qc, "h1"), { puzzleId: 7, text: "x", duplicates: "ask", shown: ["X1", "X2"] }).catch(() => {});
+    await tick();
+    void run(qc, addGivenOptions(qc, "h1"), { puzzleId: 7, text: "y", duplicates: "ask", shown: ["Y1"] }).catch(() => {});
+    await tick();
+    const rows = (qc.getQueryData(["hunt", "h1"]) as { board: { puzzles: Puzzle[] }[] }).board[0].puzzles[0].given_answers!;
+    const ids = rows.map((r) => r.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("'Add without duplicates' sends duplicates: skip with only the new answers shown", async () => {
     const existing = LIST.map((x) => x.answer);
-    const plan = planAdd(existing, "ariel\ncarol");
-    expect(plan).toMatchObject({ kind: "ask", duplicates: ["ARIEL"] });
-    if (plan.kind !== "ask") return;
+    const d = planAddChoice(existing, "ariel\ncarol\ndelta", "skip");
+    if (!("send" in d)) throw new Error("expected a send");
     const { qc, shown } = setup();
     const net = pendingFetch();
-    const done = run(qc, addGivenOptions(qc, "h1"),
-      { puzzleId: 7, text: "ariel\ncarol", duplicates: "skip", shown: withoutDuplicates(existing, plan.items) });
+    const done = run(qc, addGivenOptions(qc, "h1"), { puzzleId: 7, ...d.send });
     await tick();
-    expect(shown()[0]).toEqual(["ADULTERATING", "ARIEL", "BAKER", "CAROL"]);
-    net.ok({ added: 1, given_answers: [...LIST, g(4, "CAROL")] });
+    expect(shown()[0]).toEqual(["ADULTERATING", "ARIEL", "BAKER", "CAROL", "DELTA"]);
+    net.ok({ added: 2, given_answers: [...LIST, g(4, "CAROL"), g(5, "DELTA")] });
     await done;
     expect(JSON.parse(String(net.calls[0].init.body)).duplicates).toBe("skip");
-    expect(duplicates(existing, plan.items)).toEqual(["ARIEL"]);
   });
 
   it("puts the chips back when the request fails", async () => {
@@ -129,12 +139,14 @@ describe("optimistic given-answer actions", () => {
     expect(shown()[0]).toEqual(["ADULTERATING", "ARIEL", "BAKER"]);
   });
 
-  it("asks before an edit that matches another given answer, and sends confirm_duplicate on Change", async () => {
-    expect(editRepeats(LIST, 3, "ariel")).toBe(true);
+  it("an edit confirmed with Change sends confirm_duplicate: true", async () => {
+    expect(planEdit(LIST, 3, "ariel", false)).toEqual({ ask: true });
+    const d = planEdit(LIST, 3, "ariel", true);
+    if (!("send" in d)) throw new Error("expected a send");
     const { qc, shown } = setup();
     const net = pendingFetch();
     const done = run(qc, editGivenOptions(qc, "h1"),
-      { puzzleId: 7, answerId: 3, answer: "ariel", confirmDuplicate: true });
+      { puzzleId: 7, answerId: 3, answer: d.send.answer, confirmDuplicate: d.send.confirm_duplicate });
     await tick();
     expect(shown()[0]).toEqual(["ADULTERATING", "ARIEL", "ARIEL"]);
     net.ok({ given_answers: [LIST[0], LIST[1], g(3, "ARIEL")] });

@@ -1,10 +1,9 @@
 import { useState } from "react";
 import { Box, Button, Divider, Group, Menu, ScrollArea, Stack, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
-import { ApiError, useAddGiven, useEditGiven, useRemoveGiven, type GivenDuplicates } from "../api";
-import { editRepeats, planAdd, withoutDuplicates } from "../lib/given";
+import { ApiError, useAddGiven, useEditGiven, useRemoveGiven } from "../api";
+import { parseGiven, planAddChoice, withoutDuplicates, planEdit, type AddChoice } from "../lib/given";
 import type { GivenAnswer, Puzzle } from "../types";
-import { notifyError } from "../util";
 
 /** A paste waiting on the three-way question. */
 interface Asking { text: string; items: string[]; duplicates: string[] }
@@ -47,10 +46,9 @@ export function GivenAnswersSection({ puzzle, huntUid, editable = true }: {
     setText("");
   }
 
-  function send(pasted: string, items: string[], mode: GivenDuplicates) {
-    const shown = mode === "skip" ? withoutDuplicates(existing, items) : items;
+  function send(pasted: string, items: string[], send: { text: string; duplicates: "ask" | "all" | "skip"; shown: string[] }) {
     closePaste();
-    add.mutate({ puzzleId: puzzle.id, text: pasted, duplicates: mode, shown }, {
+    add.mutate({ puzzleId: puzzle.id, ...send }, {
       onError: (err) => {
         // The list changed meanwhile: ask again with the server's list of repeats.
         if (err instanceof ApiError && err.slug === "given_duplicates") {
@@ -63,51 +61,54 @@ export function GivenAnswersSection({ puzzle, huntUid, editable = true }: {
         // Keep what was pasted, so a refusal does not cost the paste.
         setPasting(true);
         setText(pasted);
-        notifyError(err);
       },
     });
   }
 
-  function submitPaste() {
-    let plan;
+  /** Run a choice through the tested planner and do what it says. */
+  function doAdd(pasted: string, choice: AddChoice) {
+    let decision;
     try {
-      plan = planAdd(existing, text);
+      decision = planAddChoice(existing, pasted, choice);
     } catch (e) {
       setProblem(e instanceof RangeError ? e.message : String(e));
       return;
     }
-    if (plan.kind === "empty") {
+    if ("nothing" in decision) {
       setProblem("Paste at least one given answer.");
       return;
     }
-    if (plan.kind === "ask") {
-      setAsking({ text, items: plan.items, duplicates: plan.duplicates });
+    if ("ask" in decision) {
+      setAsking({ text: pasted, items: decision.items, duplicates: decision.ask });
       return;
     }
-    send(text, plan.items, "ask");
+    send(pasted, parseGiven(pasted), decision.send);
   }
 
-  function sendEdit(e: Editing, confirmDuplicate: boolean) {
+  function sendEdit(e: Editing, body: { answer: string; confirm_duplicate: boolean }) {
     setEditing(null);
-    edit.mutate({ puzzleId: puzzle.id, answerId: e.id, answer: e.text, confirmDuplicate }, {
+    edit.mutate({ puzzleId: puzzle.id, answerId: e.id, answer: body.answer, confirmDuplicate: body.confirm_duplicate }, {
       onError: (err) => {
         if (err instanceof ApiError && err.slug === "given_duplicate") {
           setEditing({ ...e, confirm: true });
           return;
         }
         setEditing(e);
-        notifyError(err);
       },
     });
   }
 
-  function submitEdit() {
-    if (!editing || !editing.text.trim()) return;
-    if (!editing.confirm && editRepeats(sorted, editing.id, editing.text)) {
-      setEditing({ ...editing, confirm: true });
+  function doEdit(e: Editing, confirmed: boolean) {
+    const decision = planEdit(sorted, e.id, e.text, confirmed);
+    if ("unchanged" in decision) {
+      setEditing(null);
       return;
     }
-    sendEdit(editing, editing.confirm);
+    if ("ask" in decision) {
+      setEditing({ ...e, confirm: true });
+      return;
+    }
+    sendEdit(e, decision.send);
   }
 
   const hasList = sorted.length > 0;
@@ -123,7 +124,7 @@ export function GivenAnswersSection({ puzzle, huntUid, editable = true }: {
             {sorted.map((a) => (
               <GivenChip key={a.id} given={a} editable={editable}
                 onEdit={() => setEditing({ id: a.id, text: a.answer, confirm: false })}
-                onRemove={() => remove.mutate({ puzzleId: puzzle.id, answerId: a.id }, { onError: notifyError })} />
+                onRemove={() => remove.mutate({ puzzleId: puzzle.id, answerId: a.id })} />
             ))}
           </Group>
         </ScrollArea.Autosize>
@@ -135,13 +136,13 @@ export function GivenAnswersSection({ puzzle, huntUid, editable = true }: {
             <TextInput size="xs" style={{ flex: 1 }} aria-label="Given answer" value={editing.text}
               onChange={(ev) => setEditing({ ...editing, text: ev.currentTarget.value, confirm: false })}
               onKeyDown={(ev) => {
-                if (ev.key === "Enter") submitEdit();
+                if (ev.key === "Enter" && editing.text.trim()) doEdit(editing, editing.confirm);
                 if (ev.key === "Escape") setEditing(null);
               }}
               data-autofocus autoFocus />
             {!editing.confirm && (
               <>
-                <Button size="xs" onClick={submitEdit}>Change</Button>
+                <Button size="xs" onClick={() => doEdit(editing, editing.confirm)}>Change</Button>
                 <Button size="xs" variant="default" onClick={() => setEditing(null)}>Cancel</Button>
               </>
             )}
@@ -150,7 +151,7 @@ export function GivenAnswersSection({ puzzle, huntUid, editable = true }: {
             <>
               <Text size="xs">Another given answer is already {editing.text.trim().toUpperCase()}. Change it anyway?</Text>
               <Group gap="xs">
-                <Button size="xs" onClick={() => sendEdit(editing, true)}>Change</Button>
+                <Button size="xs" onClick={() => doEdit(editing, true)}>Change</Button>
                 <Button size="xs" variant="default" onClick={() => setEditing(null)}>Cancel</Button>
               </Group>
             </>
@@ -183,10 +184,10 @@ export function GivenAnswersSection({ puzzle, huntUid, editable = true }: {
                 Already given, or repeated in this paste: {asking.duplicates.join(", ")}.
               </Text>
               <Group gap="xs">
-                <Button size="xs" onClick={() => send(asking.text, asking.items, "all")}>Add all</Button>
+                <Button size="xs" onClick={() => doAdd(asking.text, "all")}>Add all</Button>
                 <Button size="xs" variant="light"
                   disabled={withoutDuplicates(existing, asking.items).length === 0}
-                  onClick={() => send(asking.text, asking.items, "skip")}>
+                  onClick={() => doAdd(asking.text, "skip")}>
                   Add without duplicates
                 </Button>
                 <Button size="xs" variant="default" onClick={closePaste}>Cancel</Button>
@@ -194,7 +195,7 @@ export function GivenAnswersSection({ puzzle, huntUid, editable = true }: {
             </Stack>
           ) : (
             <Group gap="xs">
-              <Button size="xs" onClick={submitPaste} disabled={!text.trim()}>Add</Button>
+              <Button size="xs" onClick={() => doAdd(text, "first")} disabled={!text.trim()}>Add</Button>
               <Button size="xs" variant="default" onClick={closePaste}>Cancel</Button>
             </Group>
           )}
