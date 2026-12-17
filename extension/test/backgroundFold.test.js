@@ -7,6 +7,8 @@ import { targetChannel } from "../src/lib/panelState.js";
 const ORIGIN = "https://puzzbot.example";
 const HUNT_SS = "HUNTSS";
 const FILES_SS = "FILESS";
+// A tabs hunt's spreadsheet: gid 7 is Plain, gid 8 is Kid, any other gid is the hunt's own sheet.
+const TABS_SS = "TABSSS";
 const sheet = (ss, gid) => `https://docs.google.com/spreadsheets/d/${ss}/edit#gid=${gid}`;
 // Sheets rewrites the URL as it loads (history.replaceState): the gid moves into the query too.
 const rewritten = (ss, gid) => `https://docs.google.com/spreadsheets/d/${ss}/edit?gid=${gid}#gid=${gid}`;
@@ -265,7 +267,8 @@ function connectPanel(windowId = 1) {
 const lastPuzzle = (sent) => [...sent].reverse().find((m) => m.type === "puzzle");
 
 // The dashboard's by-sheet answers: the hunt's own spreadsheet is a `hunt_sheet` (the hunt's
-// general chat, no id or sheet_mode) on any gid; FILES_SS is a files-mode puzzle.
+// general chat, no id or sheet_mode) on any gid; FILES_SS is a files-mode puzzle; TABS_SS is a tabs
+// hunt's spreadsheet (gid 7 Plain, gid 8 Kid, any other gid its own sheet).
 function fakeFetch() {
   return vi.fn(async (url) => {
     const u = new URL(url);
@@ -305,6 +308,13 @@ function fakeFetch() {
       const ss = u.searchParams.get("spreadsheet");
       if (ss === HUNT_SS)
         return json(200, { puzzle: { id: null, name: "Hunt (general)", solved: false, channel_id: "9", hunt_uid: "h1", hunt_archived: false, hunt_chat: true, hunt_sheet: true }, bridge_enabled: true });
+      if (ss === TABS_SS) {
+        const gid = u.searchParams.get("gid");
+        const tabsPuzzle = { 7: "Plain", 8: "Kid" }[gid];
+        if (tabsPuzzle)
+          return json(200, { puzzle: { id: Number(gid), name: tabsPuzzle, solved: solvedIds.has(Number(gid)), channel_id: String(20 + Number(gid)), hunt_uid: "h1", sheet_mode: "tabs" }, bridge_enabled: true });
+        return json(200, { puzzle: { id: null, name: "Hunt (general)", solved: false, channel_id: "9", hunt_uid: "h1", hunt_archived: false, hunt_chat: true, hunt_sheet: true }, bridge_enabled: true });
+      }
       if (ss === FILES_SS)
         return json(200, { puzzle: { id: 5, name: "P", solved: solvedIds.has(5), channel_id: "10", hunt_uid: "h1", sheet_mode: "files" }, bridge_enabled: true });
       return json(404, { error: "not_found_or_forbidden" });
@@ -379,6 +389,58 @@ describe("background: folding a new tab into an open one (real background.js)", 
     expect(fake.tabs.has(dup)).toBe(false);
     expect(fake.tabs.get(ref).active).toBe(true);
     expect(fake.tabs.get(ref).url).toBe(rewritten(HUNT_SS, 7));
+  });
+
+  it("folds a tabs-hunt link onto a tab already showing that sheet", async () => {
+    const kept = fake.existing(rewritten(TABS_SS, 7));
+    fake.existing("https://example.com/");
+    await start();
+    const dup = fake.clickLink(sheet(TABS_SS, 7), rewritten(TABS_SS, 7));
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(false);
+    expect(fake.tabs.get(kept).active).toBe(true);
+    expect(fake.tabs.get(kept).url).toBe(rewritten(TABS_SS, 7));
+  });
+
+  it("opens a tabs-hunt link to another sheet as a new tab", async () => {
+    const other = fake.existing(rewritten(TABS_SS, 8));
+    fake.existing("https://example.com/");
+    await start();
+    const dup = fake.clickLink(sheet(TABS_SS, 7), rewritten(TABS_SS, 7));
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(true);
+    expect(fake.tabs.get(other).url).toBe(rewritten(TABS_SS, 8));
+    expect(fake.log.filter(([op]) => op === "remove")).toEqual([]);
+  });
+
+  it("kept tab moved to another sheet in Sheets: a link to its old sheet is not folded", async () => {
+    const t1 = fake.existing(rewritten(TABS_SS, 7), { windowId: 2, active: true });
+    fake.existing("https://example.org/", { windowId: 2 });
+    fake.existing("https://example.com/");
+    await start();
+    const origUpdate = fake.chrome.tabs.update;
+    let moved = false;
+    fake.chrome.tabs.update = async (id, props) => {
+      if (id === t1 && props.active && !moved) {
+        moved = true; // the solver clicked Kid in Sheets; the registry has not heard yet
+        fake.tabs.get(t1).url = rewritten(TABS_SS, 8);
+      }
+      return origUpdate(id, props);
+    };
+    const dup = fake.clickLink(sheet(TABS_SS, 7), rewritten(TABS_SS, 7));
+    await settle();
+    expect(fake.tabs.has(dup)).toBe(true);
+    expect(fake.tabs.get(t1).url).toBe(rewritten(TABS_SS, 8));
+  });
+
+  it("a REFERENCE link in a tabs hunt never folds into a puzzle tab", async () => {
+    const puzzle = fake.existing(rewritten(TABS_SS, 7));
+    fake.existing("https://example.com/");
+    await start();
+    const ref = fake.clickLink(sheet(TABS_SS, 5), rewritten(TABS_SS, 5));
+    await settle();
+    expect(fake.tabs.has(ref)).toBe(true);
+    expect(fake.tabs.get(puzzle).url).toBe(rewritten(TABS_SS, 7));
   });
 
   it("folds a files-mode puzzle's sheet opened twice", async () => {
@@ -1435,6 +1497,98 @@ describe("background: Puzzle page reuses an open tab on the same page", () => {
   });
 });
 
+describe("background: Close solved in a tabs hunt (user, 2026-12-14)", () => {
+  const pressOn = async () => {
+    fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, { id: "ext", url: ORIGIN + "/hunts/h1", tab: { id: 1, windowId: 1, index: 0 } });
+    await settle();
+  };
+  const tabsSheetTabs = () => [...fake.tabs.values()].filter((t) => (t.url ?? "").includes(TABS_SS)).map((t) => t.id);
+
+  it("closes a tab on a solved sheet, keeps one on an unsolved sheet", async () => {
+    fake.existing("https://example.com/");
+    const plain = fake.existing(rewritten(TABS_SS, 7));
+    const kid = fake.existing(rewritten(TABS_SS, 8));
+    await start();
+    solvedIds.add(7);
+    await pressOn();
+    expect(fake.tabs.has(plain)).toBe(false);
+    expect(fake.tabs.has(kid)).toBe(true);
+  });
+
+  it("two tabs on the solved sheet: one closes, the more recently used one stays", async () => {
+    fake.existing("https://example.com/");
+    const older = fake.existing(rewritten(TABS_SS, 7), { lastAccessed: 10 });
+    const newer = fake.existing(rewritten(TABS_SS, 7), { lastAccessed: 30 });
+    await start();
+    solvedIds.add(7);
+    await pressOn();
+    expect(fake.tabs.has(older)).toBe(false);
+    expect(fake.tabs.has(newer)).toBe(true);
+  });
+
+  it("keeps one tab of the spreadsheet across windows", async () => {
+    fake.existing("https://example.com/");
+    fake.existing(rewritten(TABS_SS, 7), { lastAccessed: 10 });
+    fake.existing("https://example.org/", { windowId: 2 });
+    fake.existing(rewritten(TABS_SS, 7), { windowId: 2, lastAccessed: 20 });
+    await start();
+    solvedIds.add(7);
+    await pressOn();
+    expect(tabsSheetTabs()).toHaveLength(1);
+  });
+
+  it("switched to an unsolved sheet before closing: kept", async () => {
+    fake.existing("https://example.com/");
+    const t = fake.existing(rewritten(TABS_SS, 7));
+    fake.existing(rewritten(TABS_SS, 8));
+    await start();
+    solvedIds.add(7);
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url) => {
+      const u = new URL(url);
+      if (u.pathname === "/api/puzzles/by-sheet" && u.searchParams.get("spreadsheet") === TABS_SS) fake.tabs.get(t).url = rewritten(TABS_SS, 8);
+      return realFetch(url);
+    });
+    await pressOn();
+    expect(fake.tabs.has(t)).toBe(true);
+  });
+
+  it("a late Close solved lookup never overwrites the puzzle of a tab that moved to another sheet", async () => {
+    fake.existing("https://example.com/");
+    const t = fake.existing(rewritten(TABS_SS, 7));
+    await start();
+    solvedIds.add(7);
+    const realFetch = globalThis.fetch;
+    let moved = false;
+    vi.stubGlobal("fetch", async (url) => {
+      const u = new URL(url);
+      if (!moved && u.pathname === "/api/puzzles/by-sheet" && u.searchParams.get("spreadsheet") === TABS_SS && u.searchParams.get("gid") === "7") {
+        moved = true; // the solver clicks Kid while Close solved's Plain lookup is in flight
+        fake.navigate(t, rewritten(TABS_SS, 8));
+        await settle(); // the tab's own Kid lookup lands first
+      }
+      return realFetch(url);
+    });
+    await pressOn();
+    await settle(); // the held reply, then the rest of Close solved
+    expect(moved).toBe(true);
+    const entry = new Map(fake.chrome.storage.session.data.registryEntries).get(t);
+    expect(entry.gid).toBe(8);
+    expect(entry.id).toBe(8); // Kid, not Plain
+    expect(fake.tabs.has(t)).toBe(true);
+  });
+
+  it("never closes a hunt-sheet (REFERENCE) tab of a tabs hunt", async () => {
+    fake.existing("https://example.com/");
+    const ref = fake.existing(rewritten(TABS_SS, 5));
+    fake.existing(rewritten(TABS_SS, 8));
+    await start();
+    solvedIds.add(7);
+    await pressOn();
+    expect(fake.tabs.has(ref)).toBe(true);
+  });
+});
+
 describe("background: Close solved on granted sites", () => {
   const PB = (id) => `https://puzzleboat.com/index.php?f=showPuzzle&id=${id}`;
   const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];
@@ -1670,8 +1824,10 @@ describe("background: Close solved on granted sites", () => {
   });
 
   it("never closes a tabs hunt's spreadsheet, though its puzzle is solved (user, 2026-12-09)", async () => {
-    // The dashboard now shows Close solved on tabs hunts too: there it closes pages, never the
-    // shared sheet. P1SS is a puzzle with no sheet_mode "files"; FILES_SS shows the press worked.
+    // The dashboard now shows Close solved on tabs hunts too. Superseded for tabs-mode puzzle sheets
+    // by the 2026-12-14 design (a tab on a solved sheet closes, but the spreadsheet always keeps a
+    // tab): see "Close solved in a tabs hunt". P1SS has no sheet_mode, so it is not a tabs-mode
+    // entry and stays; FILES_SS shows the press worked.
     fake.permit(SITES);
     keyTableBody = TABLE;
     fake.existing("https://example.com/");

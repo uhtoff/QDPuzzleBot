@@ -651,8 +651,8 @@ These appear on the dashboard only while the extension is installed.
 
 **Open group as a tab group** needs a hunt with one spreadsheet per puzzle (the usual
 kind). On a hunt that keeps every puzzle as a tab of one spreadsheet it is absent, and the
-chat panel follows the sheet tab you are on. **Close solved tabs** still works there, but
-closes only solved puzzles' pages, never the shared spreadsheet.
+chat panel follows the sheet tab you are on. **Close solved tabs** works there too, and
+always leaves you one tab of the shared spreadsheet.
 
 **Chrome:** Chrome hides saved, closed tab groups from extensions, so reopen a closed
 group's tabs from Chrome's saved-groups bar rather than the dashboard, or you'll get a
@@ -766,12 +766,16 @@ The extension reuses tabs you already have instead of opening duplicates:
   switches to a tab in that window already on the page, and a new tab that duplicates an
   open puzzle page is folded into it.
 
-Folding sheets applies to hunts with one spreadsheet per puzzle. A tab showing a puzzle
-that is a tab of a shared spreadsheet is never taken over this way.
+On a hunt that keeps every puzzle as a tab of one spreadsheet, a new tab is closed only when
+another tab is already on that puzzle's sheet. A link to a different puzzle opens in a new
+tab as usual, so you can keep several puzzles open side by side.
 
 **Close solved tabs** closes, for the hunt whose board you pressed it on:
 
 - the sheets of solved puzzles, in a hunt with one spreadsheet per puzzle;
+- in a hunt that keeps every puzzle as a tab of one spreadsheet, the tabs that are showing a
+  solved puzzle's sheet when you press it (a tab you have since moved to another puzzle
+  stays, and you always keep one tab of the spreadsheet);
 - the hunt pages of solved puzzles that you opened from the dashboard (with **Open puzzle
   as a tab group** or the **Puzzle page** icon), even if you moved them to another window;
 - on a hunt site you have allowed, solved puzzles' pages that you opened by hand as well,

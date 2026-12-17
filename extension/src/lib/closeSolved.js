@@ -2,18 +2,42 @@ import { parseSheetUrl } from "./sheetUrl.js";
 import { normalisePageUrl, siteOf } from "./pageKeys.js";
 
 // May a lookup result for `spreadsheetId` be written back? Only if the tab is
-// still registered for that same spreadsheet (a closed tab must not be resurrected).
-export function shouldApplyLookup(current, spreadsheetId) {
-  return !!current && current.spreadsheetId === spreadsheetId;
+// still registered for that same spreadsheet (a closed tab must not be resurrected), and, given
+// `gid` (a tabs hunt's sheet, where the gid is the puzzle), still for that same gid.
+export function shouldApplyLookup(current, spreadsheetId, gid = undefined) {
+  return !!current && current.spreadsheetId === spreadsheetId && (gid === undefined || (current.gid ?? null) === gid);
 }
 
 // Is it still safe to close `tab` as the solved puzzle `spreadsheetId`?
 // A tab still loading, or about to navigate (pendingUrl) anywhere but the same
-// spreadsheet, is not safe to close.
-export function shouldCloseTab(tab, spreadsheetId) {
+// spreadsheet, is not safe to close. With `gid` (a tabs hunt's puzzle, one sheet of a shared
+// spreadsheet) the tab must also be on, and staying on, that sheet.
+export function shouldCloseTab(tab, spreadsheetId, gid = undefined) {
   if (!tab || tab.status === "loading") return false;
-  if (tab.pendingUrl && parseSheetUrl(tab.pendingUrl)?.spreadsheetId !== spreadsheetId) return false;
-  return parseSheetUrl(tab.url ?? "")?.spreadsheetId === spreadsheetId;
+  const on = (u) => {
+    const s = parseSheetUrl(u ?? "");
+    return s?.spreadsheetId === spreadsheetId && (gid === undefined || s.gid === gid);
+  };
+  if (tab.pendingUrl && !on(tab.pendingUrl)) return false;
+  return on(tab.url);
+}
+
+// Tabs a tabs-hunt Close solved must spare: for each spreadsheet, when every open tab on it
+// (`openSheetTabs`, every tab on a Google Sheets address) is in `closingTabs`, the most recently
+// used one (`lastAccessed`, missing = 0; a tie goes to the lowest tab id). Returns tab ids.
+export function keepOneSheetTab(closingTabs, openSheetTabs) {
+  const ssOf = (t) => parseSheetUrl(t.url ?? "")?.spreadsheetId ?? null;
+  const closing = new Set(closingTabs.map((t) => t.id));
+  const spare = [];
+  for (const ss of new Set(closingTabs.map(ssOf).filter(Boolean))) {
+    // The closing tabs are open too: a failed or partial query can never close the last one.
+    const byId = new Map([...openSheetTabs, ...closingTabs].filter((t) => ssOf(t) === ss).map((t) => [t.id, t]));
+    const open = [...byId.values()];
+    if (!open.every((t) => closing.has(t.id))) continue;
+    const keep = [...open].sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0) || a.id - b.id)[0];
+    if (keep) spare.push(keep.id);
+  }
+  return spare;
 }
 
 // Which of the freshly re-checked `candidates` to close in `windowId`, and whether
@@ -85,7 +109,7 @@ export function closeVerdict(item, tab, isBoardUrl = () => false, judge = () => 
     }
     return g?.puzzleId === item.puzzleId ? close("on its puzzle's stored link") : keep("matches another puzzle");
   }
-  return shouldCloseTab(tab, item.spreadsheetId) ? close("its solved puzzle's sheet") : keep(unsettled() ?? "no longer on its puzzle's sheet");
+  return shouldCloseTab(tab, item.spreadsheetId, item.gid ?? undefined) ? close("its solved puzzle's sheet") : keep(unsettled() ?? "no longer on its puzzle's sheet");
 }
 
 // The key table Close solved judges pages with after its refetch failed: nothing in it can name a

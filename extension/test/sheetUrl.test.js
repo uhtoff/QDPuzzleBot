@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { gidSwitchUrl, parseSheetUrl } from "../src/lib/sheetUrl.js";
+import { gidSwitchUrl, parseSheetUrl, sheetKeyOf } from "../src/lib/sheetUrl.js";
 
 describe("parseSheetUrl", () => {
   it("parses a files-mode URL without gid", () => {
@@ -43,5 +43,13 @@ describe("gidSwitchUrl", () => {
     expect(gidSwitchUrl(base, 11)).toBeNull();
     expect(gidSwitchUrl("https://example.com/#gid=3", 1)).toBeNull();
     expect(gidSwitchUrl(undefined, 1)).toBeNull();
+  });
+});
+
+describe("sheetKeyOf", () => {
+  it("sheetKeyOf keys a sheet URL by spreadsheet and gid", () => {
+    expect(sheetKeyOf("https://docs.google.com/spreadsheets/d/AAA/edit?gid=7#gid=7")).toBe("AAA#7");
+    expect(sheetKeyOf("https://docs.google.com/spreadsheets/d/AAA/edit")).toBeNull();
+    expect(sheetKeyOf("https://example.com/")).toBeNull();
   });
 });
