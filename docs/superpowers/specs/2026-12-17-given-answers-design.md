@@ -50,7 +50,8 @@ cases".
   ordinary placements.
 - Each mini shows Assigned / Expected / Need for the given answers placed on it, by the
   counting rule the hunt's Matching uses.
-- A matching view for the one puzzle: on its sheet tab, and on the dashboard.
+- A matching view for the one puzzle: its own sheet tab beside the puzzle's, and a
+  dashboard panel.
 - Discord and dashboard parity for every action. Dashboard actions show at once and work in
   the background.
 
@@ -260,39 +261,48 @@ rule):
   dashboard.
 - **`!feeders N`**, `N?`, `clear`, in a mini's thread: sets that mini's expected count,
   making its hidden group if need be. Bare `!feeders` there reports it.
-- **`!rebuild_matching`** in the parent's channel rebuilds the puzzle's matching view (in
+- **`!rebuild_matching`** in the parent's channel rebuilds the puzzle's matching tab (in
   any other channel it rebuilds the hunt's tab, as today).
 
-## The matching view on the puzzle's tab
+## The puzzle's matching tab
 
-Same tab as the puzzle's roll-up table (user decision, 2026-11-29).
+Its own tab, like the hunt's Meta Matching tab, holding only this puzzle's given answers
+and minis (user decision, 2026-12-17; replaces the 2026-11-29 "same tab as the roll-up",
+which was made before the hunt's tab existed).
 
-- Two more Tables, of the shapes the hunt's Meta Matching tab has as built
-  (`MATCHING_METAS_HEADER`, `MATCHING_FEEDERS_HEADER` in `bot/cogs/puzzles_gsheet.py`):
-  - **Minis**: Mini (linked to the mini's tab), Answer (the mini's own answer once solved),
-    Assigned, Expected, Need, Notes. One row per mini; solved ones stay.
-  - **Given answers**: Answer, Length, Assigned to (mini names), Notes. One row per given
-    answer, keyed by its id, never removed when it is placed.
-  - The hunt tab's Unsolved and "Target of" columns have no meaning here and are left out.
-- The same reconciler and renderer as the hunt tab, given the scope and where the Tables
-  sit: not a copy. Native Tables; a solver's own columns inside a Table are kept; row
-  operations span the Table's full width; a note stays with its row for the row's life.
-- No bot-set filter (the Sheets API cannot set one on a Table). The tip text the hunt tab
-  carries about filtering "Assigned to" is written here too, and the totals (still needed,
-  unplaced) are sheet formulas over a key column, written once, not Table references.
-- The Tables must not collide with the roll-up table, with each other, or with what solvers
-  have typed, as any of them grows. Where they go on the tab is the builder's call, within
-  what was learned live on 2026-11-29: Tables stacked on one tab work only if the upper
-  ones grow and shrink by whole sheet rows; two bot Tables can sit in separate column
-  bands.
-- **When the parent's tab moves** (to the solved-puzzles spreadsheet, or by any route
-  that moves or copies the tab), the two Tables go with it, are renamed for the new page
-  as the roll-up table is (`move_puzzle_sheet`), and keep refreshing there.
-- Made on the first `!add_given`. Removed by the last `!remove_given` (the agent's call;
-  notes typed in them go with them, as with the roll-up table when the last mini goes).
+- **Same layout and the same code as the hunt's tab** (`ensure_matching_tab`, the Metas
+  and Feeders Tables, the row 1 counts, the hidden key column, the tip line), given a
+  scope: the minis are the rows of the upper Table and the given answers the rows of the
+  lower. Not a copy of the code.
+  - Upper Table: Mini (linked to the mini's tab), Answer (the mini's own answer once
+    solved), Assigned, Expected, Need, Notes. One row per mini; solved ones stay.
+  - Lower Table: Answer, Length, Assigned to (mini names), Notes. One row per given
+    answer, keyed by its id.
+  - The hunt tab's Unsolved and "Target of" columns mean nothing here. Whether they are
+    dropped or left blank is the builder's call; the row 1 formulas name columns by letter
+    and must stay right either way.
+- **Greyed like the hunt's tab**: a placed answer's row turns grey and italic by the same
+  conditional format rule. A row is never removed for being placed, and **the tab stays
+  when everything is matched**, all grey.
+- **Where it sits**: directly after the puzzle's own tab, in the same file (files hunt) or
+  spreadsheet (tabs hunt), before its minis' tabs. Named after the puzzle (suggested:
+  "<puzzle name> matching").
+- **It belongs to the puzzle**: recorded as one of the puzzle's extra sheets, so it is
+  renamed, moved (to the solved-puzzles spreadsheet or anywhere else the puzzle's tabs go)
+  and deleted with the puzzle by the code that already does that for extra sheets. After a
+  move the Tables are renamed for the new page if their names carry the page id, as the
+  roll-up table is, and the tab keeps refreshing where it now is.
+- Native Tables; a solver's own columns after Notes are kept; row operations span the
+  Table's full width; a note stays with its row for the row's life. No bot-set filter (the
+  Sheets API cannot set one on a Table).
+- Made on the first `!add_given`. It is deleted only with the puzzle (the agent's call:
+  removing the last given answer leaves an empty tab, so no typed notes are lost).
+- Linked from the puzzle's pin and its drawer, beside the link to its own tab.
+- The puzzle's own tab is unchanged: its roll-up table still lists the minis' answers.
 - Refreshed after each write that changes it (given answers, placements, expected counts,
   a mini made, renamed, solved, unsolved or deleted), batched as the hunt tab is: 45
   placements must not be 45 sets of Sheets calls.
+- `!rebuild_matching` in the puzzle's channel rebuilds this tab, row 1 included.
 
 ## Dashboard
 
@@ -317,7 +327,7 @@ Each a reviewable stage, pushed to staging and tried on the test site before the
    `!add_given`, `!edit_given`, `!remove_given`, `!given` and the dashboard box.
 2. A mini's hidden group, placing and expected counts through the service, the scoped
    count (Python and TypeScript), the Discord placing forms.
-3. The matching view on the puzzle's tab.
+3. The puzzle's matching tab.
 4. The dashboard Matching panel for a puzzle.
 
 ## Constraints
@@ -358,5 +368,5 @@ Each a reviewable stage, pushed to staging and tried on the test site before the
   writes), column and index names, and the API payload and route shapes.
 - Whether the scoped count is new functions or the existing ones fed scoped inputs; the
   counting rule itself must not fork.
-- Where the two Tables sit on the tab and where their table ids are stored.
+- Where the matching tab's page id and table ids are stored, and the tab's exact name.
 - The exact parsing of a pasted list, and any cap on its length.
