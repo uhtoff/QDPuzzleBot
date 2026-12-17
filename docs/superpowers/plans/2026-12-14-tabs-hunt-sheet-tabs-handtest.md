@@ -3,8 +3,12 @@
 Spec: `docs/superpowers/specs/2026-12-14-tabs-hunt-sheet-tabs-design.md`.
 Plan: `docs/superpowers/plans/2026-12-14-tabs-hunt-sheet-tabs.md`.
 
-**Not yet run.** This script was written from the code and has not been executed: if a step
-misbehaves, suspect the script before the build.
+**Run 2026-12-17 on fedora (Chrome, unpacked build from staging 5fee25ce): all 7 checks passed.**
+Check 7: when a solve moved the sheet to the solved spreadsheet, the extension saw that the open tab
+now showed another puzzle. One puzzle page once failed to close and then closed on a retry; cause
+unknown (probably opened before the build was reloaded). Ruled the same day: the "keep the last tab"
+rule stays for the hunt's live spreadsheet, but the solved spreadsheet's last tab may close
+(follow-up commit, not in the build tested).
 
 ## Setup
 
