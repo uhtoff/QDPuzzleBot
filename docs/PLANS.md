@@ -1885,7 +1885,8 @@ it can be checked by the automated suite, which fakes Google Sheets, so every ch
 on a real spreadsheet. Run it after the stage 1 and stage 2 scripts. If a step does not behave as
 written, note it and say so; where the code leaves a thing open (timing, what Sheets itself does),
 the step says so rather than guessing, and the cell-by-cell states below are what the code
-should produce, worked out check by check.
+should produce, worked out check by check. A bot restart in the few seconds while a tab is being
+made can leave a blank "Matching (…)" tab with no record: if one is seen, delete it by hand.
 
 *Where it stands.* Branch `given-answers-3`, stacked on `given-answers-2` (not merged, not pushed).
 **Migration 082** adds `additional_sheets.given_matching` (see check 0). In it: a puzzle that holds
@@ -1900,8 +1901,8 @@ needed:", C1 its total, D1 "Unplaced:", E1 its count, G1 the filter warning (bla
 Row 2: B2 is the tip line. Row 4 is the upper table's header (B to G: Mini, Answer, Assigned,
 Expected, Need, Notes); the lower table (B to E: Given answer, Length, Assigned to, Notes) is
 below it. The code lets the lower table slide down as the upper one grows, so **do not rely on a
-row number for the lower table**; whether a blank row or two separates the tables is not
-something the code settles. Placed rows are grey and italic. "Answers still needed" adds the
+fixed row number for the lower table**: two blank sheet rows always sit between the upper table's
+last row and the lower table's header (see check 2). Placed rows are grey and italic. "Answers still needed" adds the
 positive Need values only (a guess such as `4?` counts as its number). "Unplaced" counts lower
 rows whose Assigned to is empty ("Feeds nothing" is not empty). The refresh runs in the
 background a few seconds after each change, one run at a time with at most one trailing run, so
@@ -1910,16 +1911,17 @@ not retried: the tab catches up on the next change, or `!rebuild_matching` in th
 channel repairs it.
 
 *Order.* The state builds from one check to the next: run them in number order. **Do first**
-marks the checks that rest on live Sheets behaviour nothing else exercises: 2, 6, 10, 11 and 14.
+marks the checks that rest on live Sheets behaviour nothing else exercises: 2, 6, 10, 11, 12
+and 15.
 
 *Setup (a scratch hunt on the test site; start fresh, do not reuse the stage 2 hunt: its
 script ends with the minis deleted).* In the bot channel `!hunt Given Three:https://example.com, tabs`.
-In the new hunt's channel `!use_solved_sheet` (a tabs hunt with a solved spreadsheet, for check 14),
+In the new hunt's channel `!use_solved_sheet` (a tabs hunt with a solved spreadsheet, for check 15),
 then `!p Soup Test`. In Soup Test's channel `!add_mini Split Pea`, then `!add_mini Oxtail` (Split
 Pea is mini 1, Oxtail mini 2; `!list_minis` shows them). Find ids with
 `SELECT id, name FROM puzzles WHERE name IN ('Soup Test','Split Pea','Oxtail')` (write down Soup
 Test's). You need an organiser or admin for `!rebuild_matching`, `!rename_puzzle`, `!remove_sheet`
-and the deletes. Open the hunt's spreadsheet in a browser and keep it open. **Part B** (check 18)
+and the deletes. Open the hunt's spreadsheet in a browser and keep it open. **Part B** (check 19)
 repeats the short core in a FILES-mode hunt.
 
 State after the setup. Soup Test: unsolved, no given answers; Split Pea and Oxtail: nothing. The
@@ -1929,7 +1931,11 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
    on test and on live, run `SHOW COLUMNS FROM additional_sheets LIKE 'given_matching';`: expect 0
    rows. After the deploy to test has finished (before check 2), run
    ``SELECT COUNT(*) FROM additional_sheets WHERE given_matching <> 0;``: expect 0 (it stays 0 until
-   someone adds given answers; run it after check 2 and it reads 1). After the push the `SHOW
+   someone adds given answers; run it after check 2 and it reads 1). These counts hold only if no
+   other puzzle on the test site holds given answers; if one may, use the per-hunt form beside it,
+   with the hunt's id from ``SELECT id FROM hunts WHERE name = 'Given Three';``:
+   ``SELECT COUNT(*) FROM additional_sheets s JOIN puzzles p ON p.id = s.puzzle_id WHERE
+   s.given_matching <> 0 AND p.hunt_id = <hunt id>;`` (0 before check 2, 1 after). After the push the `SHOW
    COLUMNS` returns one row. Live gets this branch only when it is merged and shipped later; the
    same post-check is run there then. This branch also carries stage 1's migration 081: its
    pre-flight (in the stage 1 script) is run at the same time.
@@ -1947,6 +1953,13 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
      columns after Notes, never between the bot's columns.";
    - the upper table (header on row 4), Split Pea first, then Oxtail (mini order); the lower
      table lists the six in order. Nothing is grey. `!list_sheets` now lists one sheet, Matching.
+   - two blank sheet rows sit between the tables. With N minis the upper table's data rows are 5
+     to 4+N, rows 5+N and 6+N are blank, the lower table's header is row 7+N and its data starts
+     at row 8+N: here (N = 2) upper data on rows 5-6, rows 7-8 blank, the lower header on row 9,
+     data from row 10. Note anything different;
+   - within a few seconds of the tab appearing, Soup Test's pinned message shows it under "Extra
+     sheets", and the dashboard drawer lists it under **Sheets** (no reload needed; if either
+     needs `!info` or a reload, note it).
 
    Upper table:
 
@@ -2118,8 +2131,9 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
     error line: "background refresh_given_matching_tab for hunt <id>, puzzle <id>: the
     GivenAnswers N table is missing from the matching tab". Nothing is said in Discord.
     a. `!rebuild_matching` in Soup Test's channel: ":warning: Matching tab for Soup Test only
-       partly reconciled: the GivenAnswers N table is missing from the matching tab". The lower
-       table is still not updated.
+       partly reconciled: the GivenAnswers N table is missing from the matching tab", and on a
+       second line "If a table was deleted, delete the tab and it will be made again (notes typed
+       on it are lost)." The lower table is still not updated.
     b. Rename the lower table back to exactly `GivenAnswers N`, then type "oops" over C1, then
        `!rebuild_matching`: ":white_check_mark: Matching tab for Soup Test reconciled." ARIEL now
        reads Oxtail (grey), and C1 is the formula again (0) (this command rewrites rows 1-2; an
@@ -2127,6 +2141,17 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
     c. Rename the lower table to `GivenAnswers 1` (the same pattern, another number) and run
        `!rebuild_matching`: the same ":white_check_mark: ... reconciled." reply and the table is
        named `GivenAnswers N` again (the bot renames it back).
+    d. Delete the lower table outright (its table menu, delete; not a rename), then
+       `!rebuild_matching`: still ":warning: Matching tab for Soup Test only partly reconciled:
+       the GivenAnswers N table is missing from the matching tab", with the second line as in
+       (a). Then delete the matching tab by hand and place an answer, `!feeds Split Pea GOLF`: the
+       tab is made again (a new gid, every row, no notes and no "Mine" column). Then
+       `!remove_from Split Pea GOLF` (":white_check_mark: `GOLF` is off Split Pea."), and type
+       "needs stew" in Oxtail's Notes and "ask Bob" in BAKER TWO's Notes again, so check 11 can
+       see them go. (N below is now the new gid.)
+
+    The tables below are the state after (c); after (d) they are the same with the re-typed
+    notes and without the "Mine" column.
 
     Upper (C1 0):
 
@@ -2149,8 +2174,8 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
     Then `!feeds Split Pea FLINT` (":white_check_mark: `FLINT` is now on Split Pea."). Within a few
     seconds (about a dozen calls, and other commands on Soup Test may wait meanwhile) the tab is
     **made again**, with the same title, directly after Soup Test's tab, column A hidden, row 1 and
-    the tip as in check 2, with every row. **Your notes are gone** ("needs stew", "ask Bob"), and
-    so are your "Mine" column and its cells: a new tab starts clean. `!list_sheets` still lists
+    the tip as in check 2, with every row. **Your notes are gone** ("needs stew", "ask Bob"; the "Mine"
+    column already went in check 10d): a new tab starts clean. `!list_sheets` still lists
     exactly one sheet. Its tables carry a new number (the new gid).
 
     Upper (C1 0, E1 1):
@@ -2170,34 +2195,47 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
     | EMBER | 5 | Split Pea | |
     | FLINT | 5 | Split Pea | |
     | GOLF | 4 | | |
-12. **It cannot be removed.** `!list_sheets` lists "Matching" as sheet 1 (it is the only one).
+12. **Do first. Both tables lost, their cells left.** Turn both tables back into plain cells
+    (each table's menu, convert to range; if Sheets offers only a delete that keeps the cells, use
+    that; if neither keeps the cells, say so and skip this check). Then `!feeds Split Pea GOLF`
+    (":white_check_mark: `GOLF` is now on Split Pea."). Nothing on the tab is overwritten: no
+    header is rewritten, no table is added, GOLF's row is unchanged. The log has
+    "background refresh_given_matching_tab for hunt <id>, puzzle <id>: the matching tab has lost
+    its tables". `!rebuild_matching`: ":warning: Matching tab for Soup Test only partly
+    reconciled: the matching tab has lost its tables", with the second line as in check 10a, and
+    still nothing is written. Then delete the matching tab by hand and `!remove_from Split Pea
+    GOLF` (":white_check_mark: `GOLF` is off Split Pea."): the tab is made again, as in check 11,
+    GOLF blank. State as after check 11.
+13. **It cannot be removed.** `!list_sheets` lists "Matching" as sheet 1 (it is the only one).
     `!remove_sheet 1`: ":x: The matching tab belongs to this puzzle's given answers and can't be
     removed." The tab is still there. On the dashboard open Soup Test's drawer: its **Sheets**
     section lists Matching (a link) with no remove control beside it.
-13. **Solve a mini.** `!solve_mini 2 STEW` ("Solved mini #2: **STEW**"): the upper table's Oxtail
+14. **Solve a mini.** `!solve_mini 2 STEW` ("Solved mini #2: **STEW**"): the upper table's Oxtail
     row shows STEW in Answer; nothing else changes (placements, counts and grey rows as in
-    check 11).
-14. **Do first. Solve and unsolve Soup Test (tabs hunt, solved spreadsheet).** In Soup Test's
+    checks 11 and 12).
+15. **Do first. Solve and unsolve Soup Test (tabs hunt, solved spreadsheet).** In Soup Test's
     channel `!solve PLUM`. Soup Test expects one answer, so it solves (if the bot asks Solve / Just
     add / Cancel, choose Solve; if it refuses because of the unsolved mini, say so). Then:
     a. Soup Test's own tab **and** the matching tab move to the **solved spreadsheet**, each with
        a new gid, and both tabs turn green. The matching tab's rows 1-2 are untouched: B1 still
        reads "Answers still needed:", no "Solved" or answer text is written over row 1, and the
        formulas still work. Its tables carry the new gid in their names (check the lower table's
-       name against the address bar's gid).
+       name against the address bar's gid). On the solved spreadsheet the code copies the extras
+       BEFORE the main tab, so the matching tab may sit just before Soup Test's own tab there:
+       note which is seen.
     b. The puzzle's channel is now in the solved category but can be used. `!feeds Split Pea GOLF`
        (":white_check_mark: `GOLF` is now on Split Pea."): the tab **in the solved spreadsheet**
        updates (GOLF reads Split Pea, grey; Split Pea Assigned 3; E1 0). The code does not refuse
        a placement on a solved puzzle; if the channel cannot be used, say so and skip this line.
     c. `!unsolve`: both tabs come back to the hunt's live spreadsheet (new gids again), their
-       green colour gone, row 1 still untouched, tables renamed for the new gid. Where the
-       matching tab sits after the move back (right after Soup Test's tab, or at the end) is
-       not something the code states: write it down. Then `!remove_from Split Pea GOLF`
+       green colour gone, row 1 still untouched, tables renamed for the new gid. The matching tab is
+       expected directly after Soup Test's own tab (the code moves each extra to the restore
+       index and the main tab last): note if not. Then `!remove_from Split Pea GOLF`
        (":white_check_mark: `GOLF` is off Split Pea."): the tab, now back in the live spreadsheet,
        updates (GOLF blank; E1 1).
 
-    State after 14: as check 13 (Oxtail's Answer STEW), with Soup Test unsolved.
-15. **Delete a mini.** First type "stays" in Oxtail's Notes cell. As an organiser, in Soup Test's
+    State after 15: as check 14 (Oxtail's Answer STEW), with Soup Test unsolved.
+16. **Delete a mini.** First type "stays" in Oxtail's Notes cell. As an organiser, in Soup Test's
     channel `!delete_mini 1` (Split Pea): confirm with **Confirm delete** (":white_check_mark:
     Deleted mini-puzzle **Split Pea**."). In a few seconds Split Pea's row leaves the upper table
     and "Split Pea" leaves "Assigned to": EMBER and FLINT are blank again and no longer grey
@@ -2225,7 +2263,7 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
     Sheets'; write down what you see); the lower table keeps all six answers, every Assigned to
     blank except CAROL's "Feeds nothing" (that is a mark on the answer, not a placement); E1 5,
     C1 0. The tab itself stays.
-16. **Ten placements as fast as possible.** First `!edit_given BAKER TWO = BAKER` ("Changed given
+17. **Ten placements as fast as possible.** First `!edit_given BAKER TWO = BAKER` ("Changed given
     answer `BAKER TWO` to `BAKER`."), then `!add_mini Split Pea` and `!add_mini Oxtail` again
     (`!list_minis` gives the numbers; the steps below assume Split Pea 1, Oxtail 2). Wait until the
     upper table shows both new minis (Assigned 0, nothing else) and the sheet is quiet. Note the
@@ -2262,13 +2300,14 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
     `ops/monitoring/INSTALL.md`; 9101 is live), before the ten and after, and subtract the lines
     labelled `api="sheets"` (the root-only Load page shows the same counts). I could not read from
     the code exactly how many to expect: design says a run is 3 reads and up to 2 writes and that the ten
-    collapse into one running run plus at most one trailing run after about three seconds, so
-    expect single digits to the low tens, **not about fifty**. A count near fifty would mean no
+    collapse into at most one running and one trailing at any moment (a trailing one about
+    three seconds after the run before it), so expect single digits to the low tens of calls,
+    **not about fifty**. A count near fifty would mean no
     collapsing. Also look: no "retrying your change" notice ("⏳ Google Sheets returned
     a temporary error; retrying your change"; whether a background refresh can send it is not something I could
     settle from the code) in the channel, and no "background refresh_given_matching_tab"
     line in the log.
-17. **Delete the puzzle.** `!delete_puzzle` in Soup Test's channel and confirm (or **Delete
+18. **Delete the puzzle.** `!delete_puzzle` in Soup Test's channel and confirm (or **Delete
     puzzle…** in its drawer). The matching tab goes with it: no `Matching (Soup Test)` tab is left
     in the spreadsheet. ``SELECT COUNT(*) FROM additional_sheets WHERE puzzle_id = <Soup Test id>;``
     returns 0. No "background refresh_given_matching_tab failed" line is logged afterwards (a
@@ -2278,7 +2317,7 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
 `, tabs`: new hunts are one spreadsheet per puzzle), then in the hunt's channel `!p Soup Test`,
 `!add_mini Split Pea`, `!add_mini Oxtail`. Soup Test now has its own spreadsheet file; open it.
 
-18. In that file, repeating the short form of:
+19. In that file, repeating the short form of:
     a. (2) `!add_given` the same six lines: the tab `Matching (Soup Test)` appears **in Soup
        Test's own file**, directly after its main tab and before any tab that came after the main
        tab (the code puts it at "the main tab's index + 1"); same cells as check 2.
@@ -2291,7 +2330,7 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
        in the same file, with every row and no note. (The code also has the file poller drop the
        extra's row when its tab is gone; either way the next refresh makes a new tab and row:
        if you see two tabs, or two entries in `!list_sheets`, say so.)
-    f. (14) `!solve PLUM`: in files mode the **file** moves to the hunt's Solved folder (same file,
+    f. (15) `!solve PLUM`: in files mode the **file** moves to the hunt's Solved folder (same file,
        same link); the matching tab **stays in it** with the same gid and its tables unchanged,
        turns green, and its rows 1-2 are untouched. `!feeds Split Pea EMBER` from the puzzle's
        channel still updates it there. `!unsolve`: the file moves back to the hunt's folder; the
@@ -2300,11 +2339,14 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
        `!list_sheets` still shows **one** "Matching" and the drawer's Sheets section shows it once,
        with no remove control: the matching tab is not listed as a solver's tab. (A tab a solver
        adds to the file would be.)
-    Delete the Part B hunt's Soup Test when done (the same as check 17).
-19. **After the run, on the server (run by the user as root, `sudo -i`; never an agent).** The
+    Delete the Part B hunt's Soup Test when done (the same as check 18).
+20. **After the run, on the server (run by the user as root, `sudo -i`; never an agent).** The
     migration post-check, with the Part B puzzle gone:
     ``SELECT COUNT(*) FROM additional_sheets WHERE given_matching <> 0;`` reads 0 (it read 1 while a
-    puzzle held a matching tab), and `ops/subpuzzle/check-2a.sh post puzzbot_new_test`: every
+    puzzle held a matching tab; this holds only if no other puzzle on the test site holds given
+    answers, else use the per-hunt form, once for each of Given Three and Given Four:
+    ``SELECT COUNT(*) FROM additional_sheets s JOIN puzzles p ON p.id = s.puzzle_id WHERE
+    s.given_matching <> 0 AND p.hunt_id = <hunt id>;``, reading 0), and `ops/subpuzzle/check-2a.sh post puzzbot_new_test`: every
     "must be empty" query is empty. This script has not been run against this branch on test.
 
 **Stage 2b: to check on test.** The setup below has not been run. It was written from the code
