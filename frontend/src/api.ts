@@ -776,7 +776,7 @@ export function addGivenOptions(qc: QueryClient, uid: string) {
       let next = Math.max(0, ...list.map((g) => g.position));
       // Negative ids: not the server's, never matched against a real row, and
       // never reused, so two adds in flight do not share React keys.
-      return [...list, ...v.shown.map((answer) => ({ id: --tempGivenId, answer, position: ++next, feeds_nothing: false }))];
+      return [...list, ...v.shown.map((answer) => ({ id: --tempGivenId, answer, position: ++next, feeds_nothing: false, placed_on: [] }))];
     },
   );
 }

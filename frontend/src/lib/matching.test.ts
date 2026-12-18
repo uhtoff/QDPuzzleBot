@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { BoardGroup, MiniPuzzle, Puzzle } from "../types";
+import type { BoardGroup, GivenAnswer, MiniPuzzle, Puzzle } from "../types";
 import {
-  applyPending, buildRows, checkExpectedInput, effectiveExpected, expectMinimum, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
+  applyPending, buildRows, givenCount, checkExpectedInput, effectiveExpected, expectMinimum, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
   expectEditAction, isOnMeta, isOverfill, listedMetas, memberBadge, miniBadges, metaKind, miniTotal, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection,
   canAlsoFeed, removeOps, retagParams, selectionHint, tapResult,
   type Selection,
@@ -926,5 +926,28 @@ describe("the matching panel's Puzzle column", () => {
     const puzzles = [mk(1, "Wyvern"), mk(2, "The Withered Lover"), mk(3, "Wheel"), mk(4, "A Torso")];
     const r = buildRows(puzzles, { filter: { kind: "all" }, find: "", sort: { col: "puzzle", dir: "asc" } });
     expect(r.unsolved.map((x) => x.puzzleName)).toEqual(["A Torso", "Wheel", "The Withered Lover", "Wyvern"]);
+  });
+});
+
+describe("givenCount (mirrors tests/test_given_matching.py)", () => {
+  const given = (): GivenAnswer[] =>
+    ([["ARIEL", [11]], ["BAKER", [11, 12]], ["CAROL", [12]], ["DELTA", []]] as [string, number[]][])
+      .map(([answer, placed_on], i) => ({ id: i + 1, answer, position: i + 1, feeds_nothing: false, placed_on }));
+  const mini = (id: number, o: Partial<MiniPuzzle> = {}) => ({ ...mk(id, `M${id}`), image_media_ids: [], ...o }) as MiniPuzzle;
+
+  it("counts only this mini's placements", () => {
+    expect(givenCount(mini(11, { given_expected: 3, given_expected_confirmed: true }), given()))
+      .toEqual({ groupId: 11, assigned: 2, pending: 0, expected: 3, confirmed: true, need: 1 });
+    expect(givenCount(mini(12, { given_expected: null, given_expected_confirmed: true }), given()))
+      .toEqual({ groupId: 12, assigned: 2, pending: 0, expected: null, confirmed: true, need: null });
+  });
+  it("over, and a guess", () => {
+    expect(givenCount(mini(11, { given_expected: 1, given_expected_confirmed: false }), given()))
+      .toEqual({ groupId: 11, assigned: 2, pending: 0, expected: 1, confirmed: false, need: -1 });
+  });
+  it("an unset expected count (older server) is unconstrained; no placed_on counts nowhere", () => {
+    expect(givenCount(mini(11), given())).toMatchObject({ assigned: 2, expected: null, confirmed: true, need: null });
+    const bare = [{ id: 1, answer: "X", position: 1, feeds_nothing: false }];
+    expect(givenCount(mini(11), bare).assigned).toBe(0);
   });
 });

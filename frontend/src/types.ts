@@ -160,6 +160,8 @@ export interface GivenAnswer {
   answer: string;
   position: number;
   feeds_nothing: boolean;
+  /** Ids of the minis this answer is placed on, in mini order. Absent from an older server. */
+  placed_on?: number[];
 }
 
 export interface Puzzle {
@@ -209,6 +211,10 @@ export interface Puzzle {
 export interface MiniPuzzle extends Puzzle {
   /** Media ids of the mini's own images (it has no board row to carry them). */
   image_media_ids: number[];
+  /** How many given answers the mini expects (null: not set). Absent from an older server. */
+  given_expected?: number | null;
+  /** False when `given_expected` is a guess. Absent from an older server. */
+  given_expected_confirmed?: boolean;
 }
 
 export interface BoardGroup {

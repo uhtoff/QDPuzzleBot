@@ -1,4 +1,4 @@
-import type { BoardGroup, Puzzle, PuzzleAnswer, PuzzleTagGroup } from "../types";
+import type { BoardGroup, GivenAnswer, MiniPuzzle, Puzzle, PuzzleAnswer, PuzzleTagGroup } from "../types";
 import { compareNames } from "./nameSort";
 import { answerState } from "./placements";
 
@@ -103,6 +103,18 @@ export function effectiveExpected(g: BoardGroup, puzzles: Puzzle[]): { expected:
   return {
     expected: counted.reduce((n, p) => n + ownCount(p), 0),
     confirmed: counted.every((p) => p.expected_answers_confirmed),
+  };
+}
+
+/** The count for one mini: the given answers placed on it (mirrors given_count in
+ *  bot/core/matching.py). No expected count set is unconstrained. */
+export function givenCount(mini: MiniPuzzle, givenAnswers: GivenAnswer[]): MetaCount {
+  const assigned = givenAnswers.filter((a) => (a.placed_on ?? []).includes(mini.id)).length;
+  const expected = mini.given_expected ?? null;
+  return {
+    groupId: mini.id, assigned, pending: 0, expected,
+    confirmed: expected === null ? true : (mini.given_expected_confirmed ?? true),
+    need: expected === null ? null : expected - assigned,
   };
 }
 

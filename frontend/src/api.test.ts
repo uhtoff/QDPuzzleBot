@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, deleteRoundBody, friendlyError, givenErrorToasts, withSolveApplied } from "./api";
+import { QueryClient } from "@tanstack/react-query";
+import { ApiError, addGivenOptions, editGivenOptions, deleteRoundBody, friendlyError, givenErrorToasts, withSolveApplied } from "./api";
 
 describe("friendlyError sheet-mode slugs", () => {
   it("explains each sheet-mode refusal in plain English", () => {
@@ -156,5 +157,28 @@ describe("givenErrorToasts", () => {
     expect(givenErrorToasts(new ApiError("x", "answer_too_long", 400))).toBe(true);
     expect(givenErrorToasts(new ApiError("x", "too_many_given", 400))).toBe(true);
     expect(givenErrorToasts(new TypeError("Failed to fetch"))).toBe(true);
+  });
+});
+
+describe("given-answer optimistic writes keep where each answer is placed", () => {
+  const seed = () => {
+    const qc = new QueryClient();
+    const given = [
+      { id: 1, answer: "ARIEL", position: 1, feeds_nothing: false, placed_on: [11] },
+      { id: 2, answer: "BAKER", position: 2, feeds_nothing: false, placed_on: [] as number[] },
+    ];
+    qc.setQueryData(["hunt", "u"], { board: [{ puzzles: [{ id: 5, given_answers: given }] }] });
+    const read = () => (qc.getQueryData(["hunt", "u"]) as any).board[0].puzzles[0].given_answers;
+    return { qc, read };
+  };
+  it("an optimistic edit keeps placed_on on every answer", async () => {
+    const { qc, read } = seed();
+    await editGivenOptions(qc, "u").onMutate({ puzzleId: 5, answerId: 1, answer: "ariel2" });
+    expect(read().map((g: any) => [g.answer, g.placed_on])).toEqual([["ARIEL2", [11]], ["BAKER", []]]);
+  });
+  it("an optimistic add gives the new items placed_on: [] and leaves the rest", async () => {
+    const { qc, read } = seed();
+    await addGivenOptions(qc, "u").onMutate({ puzzleId: 5, text: "x\ny", duplicates: "ask", shown: ["CAROL", "DELTA"] });
+    expect(read().map((g: any) => [g.answer, g.placed_on])).toEqual([["ARIEL", [11]], ["BAKER", []], ["CAROL", []], ["DELTA", []]]);
   });
 });
