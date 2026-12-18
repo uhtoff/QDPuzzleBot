@@ -69,7 +69,7 @@ from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.placements import effective_placements
 from bot.core.given import (
     MAX_GIVEN_PER_PASTE, GivenOnMini, GivenTooLong, TooManyGiven, parse_given, duplicates,
-    without_duplicates, find_given,
+    without_duplicates, find_given, find_given_by_text, split_mini_and_given,
 )
 from bot.core.answers import (
     AnswerCountShort, AnswerTooLong, answer_count, answer_progress, find_answer, is_declared,
@@ -2993,6 +2993,7 @@ class Puzzles(commands.Cog):
         With an answer (its text or number), only that answer is placed on the group.
         If this is the puzzle's first meta, its channel moves into that meta's category;
         a later meta leaves the channel where it is (`!feeds_only` moves it there).
+        Given answers: `!feeds mini answer` places one of this puzzle's given answers on a mini.
         Alias: `!add_to_meta`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
@@ -3000,6 +3001,9 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return await self.send_not_puzzle_channel(ctx)
+        split = self._given_split(ctx, puzzle, meta_code, answer)
+        if split is not None:
+            return await self._place_given_cmd(ctx, puzzle, split, only=False)
         target_group, answer = await self.resolve_group_and_answer(ctx, meta_code, answer)
         if not target_group:
             return
@@ -3029,13 +3033,17 @@ class Puzzles(commands.Cog):
         Run in the feeder puzzle's channel; `meta_code` is the target group's 6-char code.
         A group name works too, unquoted (quote it only if the bot asks).
         With an answer (its text or number), only that answer moves to the group; the channel stays.
-        Use `!feeds` to add without moving. Alias: `!move_to_meta`."""
+        Use `!feeds` to add without moving. Alias: `!move_to_meta`.
+        Given answers: `!feeds_only mini answer` places one on that mini alone."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
             return
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return await self.send_not_puzzle_channel(ctx)
+        split = self._given_split(ctx, puzzle, meta_code, answer)
+        if split is not None:
+            return await self._place_given_cmd(ctx, puzzle, split, only=True)
         target_group, answer = await self.resolve_group_and_answer(ctx, meta_code, answer)
         if not target_group:
             return
@@ -3066,6 +3074,7 @@ class Puzzles(commands.Cog):
         A group name works too, unquoted (quote it only if the bot asks).
         With an answer (its text or number), only that answer leaves the group; the puzzle
         leaves it too once none of its answers is there.
+        Given answers: `!remove_from mini answer` takes one off that mini.
         Alias: `!remove_from_meta`."""
         if self.get_channel_type(ctx) == "Hunt":
             await self.send_not_puzzle_channel(ctx)
@@ -3073,6 +3082,9 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return await self.send_not_puzzle_channel(ctx)
+        split = self._given_split(ctx, puzzle, meta_code, answer)
+        if split is not None:
+            return await self._unplace_given_cmd(ctx, puzzle, split)
         target_group, answer = await self.resolve_group_and_answer(ctx, meta_code, answer)
         if not target_group:
             return
@@ -3180,6 +3192,88 @@ class Puzzles(commands.Cog):
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
             return await self.send_not_puzzle_channel(ctx)
+        text = answer.strip()
+        if text and not text.isdigit() and not puzzle.mini_of and puzzle.given_answers:
+            try:
+                given_row = find_given_by_text(puzzle, text)
+            except LookupError:
+                given_row = None
+            except ValueError:
+                await ctx.send(f":x: `{text.upper()}` matches more than one given "
+                               "answer. Nothing changed.")
+                return
+            if given_row is not None:
+                if not self._is_own_answer(puzzle, text):
+                    return await self._given_feeds_nothing_cmd(ctx, puzzle, given_row, on)
+                return await self._feeds_nothing_which(ctx, puzzle, given_row, answer, on)
+        await self._feeds_nothing_own(ctx, puzzle, answer, on)
+
+    @staticmethod
+    def _is_own_answer(puzzle, text):
+        """Whether *text* names one of the puzzle's own answers (by text; a
+        text two of them share counts)."""
+        if not (puzzle.answers or []):
+            return False
+        try:
+            find_answer(puzzle, text)
+        except LookupError:
+            return False
+        except ValueError:
+            return True
+        return True
+
+    async def _feeds_nothing_which(self, ctx, puzzle, given_row, answer, on):
+        """The text is both an own and a given answer: ask which (outside any
+        lock), then act on the one chosen."""
+        puzzle_id, answer_id = puzzle.id, given_row.id
+        text = answer.strip().upper()
+
+        async def ask_then_act():
+            view = ChoiceView(ctx.author.id, [
+                ("own", "Own answer", discord.ButtonStyle.primary),
+                ("given", "Given answer", discord.ButtonStyle.primary),
+                ("cancel", "Cancel", discord.ButtonStyle.secondary),
+            ])
+            view.message = await ctx.send(
+                f"Is `{text}` this puzzle's own answer, or the given answer?", view=view)
+            await view.wait()
+            if view.value == "own":
+                async with self._relock_puzzle(ctx, puzzle_id) as fresh:
+                    if fresh is None:
+                        await ctx.send(":x: This puzzle no longer exists \u2014 nothing changed.")
+                        return
+                    await self._feeds_nothing_own(ctx, fresh, answer, on)
+            elif view.value == "given":
+                await self._given_under_lock(
+                    ctx, puzzle_id, answer_id, self._given_feeds_nothing_act(ctx, on))
+            else:
+                await ctx.send("Nothing changed.")
+
+        await after_puzzle_unlock(ask_then_act)
+
+    async def _given_feeds_nothing_cmd(self, ctx, puzzle, given_row, on):
+        await after_puzzle_unlock(lambda: self._given_under_lock(
+            ctx, puzzle.id, given_row.id, self._given_feeds_nothing_act(ctx, on)))
+
+    def _given_feeds_nothing_act(self, ctx, on):
+        async def act(fresh, mini, answer):
+            try:
+                await self.service.set_given_feeds_nothing(
+                    self.get_hunt(ctx), fresh, answer.id, on)
+            except GivenOnMini:
+                await ctx.send(self._GIVEN_ON_MINI)
+                return
+            except LookupError:
+                await ctx.send(self._GIVEN_GONE)
+                return
+            if on:
+                await ctx.send(f":white_check_mark: Given answer `{answer.answer}` feeds nothing.")
+            else:
+                await ctx.send(f":white_check_mark: Given answer `{answer.answer}` "
+                               "can be placed again.")
+        return act
+
+    async def _feeds_nothing_own(self, ctx, puzzle, answer, on):
         row = None
         if answer.strip():
             row = await self._resolve_answer(ctx, puzzle, answer)
@@ -3215,6 +3309,7 @@ class Puzzles(commands.Cog):
         Usage: `!feeds_nothing [answer]`
         Example: `!feeds_nothing` or `!feeds_nothing GREY WHALE`
         The whole-puzzle form drops its feeds tags. Undo with `!feeds_something`.
+        A given answer works too: `!feeds_nothing ARIEL` (asks if it is also an own answer).
         Alias: `!no_meta`."""
         await self._feeds_nothing_cmd(ctx, answer, True)
 
@@ -3229,7 +3324,8 @@ class Puzzles(commands.Cog):
 
         Usage: `!feeds_something [answer]`
         Example: `!feeds_something` or `!feeds_something GREY WHALE`
-        It places nothing; assign with `!feeds`."""
+        It places nothing; assign with `!feeds`. A given answer works too:
+        `!feeds_something ARIEL`; place it on a mini with `!feeds mini ARIEL`."""
         await self._feeds_nothing_cmd(ctx, answer, False)
 
     @commands.hybrid_command(
@@ -5943,12 +6039,18 @@ class Puzzles(commands.Cog):
         Usage: `!feeders` to report, `!feeders N` (or `N?` for a guess), `!feeders clear`; N from 1 to 50
         Example: `!feeders 6`
         Shows the answers placed, how many more are on the way and how many are still needed.
-        Run in a metapuzzle's own channel."""
+        Run in a metapuzzle's own channel. In a mini's thread, when its puzzle has given
+        answers, it is that mini's given-answer count instead (N from 1 to 200)."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             await self.send_not_puzzle_channel(ctx)
             return
         hunt = self.get_hunt(ctx)
+        if puzzle.mini_of:
+            parent = PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
+            if parent is not None and parent.given_answers:
+                await self._feeders_given(ctx, hunt, puzzle, parent, count.strip())
+                return
         group, kind = self.service.target_group_kind(hunt, puzzle)
         if group is None or not matching.takes_feeding_answers(kind):
             await ctx.send(self._feeders_refusal(kind))
@@ -5998,6 +6100,52 @@ class Puzzles(commands.Cog):
             return
         await ctx.send(f":white_check_mark: {group.name} now expects "
                        f"{matching.format_expected(n, confirmed)} feeding answers.")
+
+    async def _feeders_given(self, ctx, hunt, mini, parent, text):
+        """`!feeders` in a mini's thread: the given answers placed on this mini and
+        how many it expects. Runs under the mini's lock, already held."""
+        usage = (":x: Give a number from 1 to 200, optionally with a ? for a guess, "
+                 "or clear.")
+        if not text:
+            c = self._given_count_of(hunt, parent, mini.id)
+            if c is None:
+                await ctx.send(f":x: {mini.name} isn't a mini of its puzzle any more.")
+                return
+            noun = "given answer" if c.assigned == 1 else "given answers"
+            head = f"{mini.name}: {c.assigned} {noun} placed"
+            if c.expected is None:
+                await ctx.send(f"{head}, no expected count set.")
+                return
+            expected = matching.format_expected(c.expected, c.confirmed)
+            if c.need is None or c.need > 0:
+                need = f"{c.need} still needed"
+            elif c.need == 0:
+                need = "all placed"
+            else:
+                need = f"{-c.need} over"
+            await ctx.send(f"{head}, expecting {expected} \u2014 {need}.")
+            return
+        if text.lower() == "clear":
+            count, confirmed = None, True
+        else:
+            raw = text[:-1].strip() if text.endswith("?") else text
+            if not raw.isdigit() or not 1 <= int(raw) <= 200:
+                await ctx.send(usage)
+                return
+            count, confirmed = int(raw), not text.endswith("?")
+        try:
+            await self.service.set_given_expected(hunt, mini, count, confirmed=confirmed)
+        except ValueError as exc:
+            if str(exc) == "bad count":
+                await ctx.send(usage)
+            else:
+                await ctx.send(f":x: {mini.name}'s puzzle has no given answers. Nothing changed.")
+            return
+        if count is None:
+            await ctx.send(f":white_check_mark: {mini.name}'s expected count is cleared.")
+        else:
+            await ctx.send(f":white_check_mark: {mini.name} now expects "
+                           f"{matching.format_expected(count, confirmed)} given answers.")
 
     def _feeders_refusal(self, kind, hunt=None, group=None):
         """The one-line refusal for `!feeders`: a target that takes no count, or
@@ -6105,18 +6253,120 @@ class Puzzles(commands.Cog):
     _GIVEN_ON_MINI = (":x: Given answers go on the main puzzle, not a mini. "
                       "Run this in the puzzle's channel.")
 
+    _GIVEN_GONE = ":x: That mini or given answer is no longer there. Nothing changed."
+
+    def _given_split(self, ctx, puzzle, meta_code, answer):
+        """`!feeds`-style words read as "a mini, then a given answer": a
+        MiniAndGiven, or None (the command's ordinary path). Only a puzzle that
+        is not a mini, holds given answers and has minis tries it. A slash
+        invocation's fields are already separate, so only the one split is tried."""
+        if puzzle.mini_of or not puzzle.given_answers:
+            return None
+        minis = self.service.get_minis(puzzle.id)
+        if not minis:
+            return None
+        words = ([meta_code, answer] if ctx.interaction is not None
+                 else [meta_code, *answer.split()])
+        return split_mini_and_given(words, minis, puzzle)
+
+    async def _given_under_lock(self, ctx, parent_id, answer_id, act, mini_id=None):
+        """Run a given-answer write under the parent's lock and every mini's (one
+        acquisition), on objects re-read under it: the parent, the mini by id,
+        the given answer by id. If any has gone, say so and write nothing.
+        *act(fresh_parent, mini_or_None, answer)* does the write."""
+        async with self._relock_puzzle(ctx, parent_id, with_minis=True) as fresh:
+            mini = None
+            answer = None
+            if fresh is not None:
+                answer = next((a for a in fresh.given_answers or []
+                               if a.id == answer_id), None)
+                if mini_id is not None:
+                    mini = next((m for m in self.service.get_minis(fresh.id)
+                                 if m.id == mini_id), None)
+            if fresh is None or answer is None or (mini_id is not None and mini is None):
+                await ctx.send(self._GIVEN_GONE)
+                return
+            await act(fresh, mini, answer)
+
+    def _given_count_of(self, hunt, parent, mini_id):
+        for mini, count in self.service.given_counts(hunt, parent):
+            if mini.id == mini_id:
+                return count
+        return None
+
+    async def _place_given_cmd(self, ctx, puzzle, split, *, only):
+        async def act(fresh, mini, answer):
+            hunt = self.get_hunt(ctx)
+            before = self._given_count_of(hunt, fresh, mini.id)
+            try:
+                changed = await self.service.place_given_answer(
+                    hunt, fresh, mini, answer.id, only=only)
+            except GivenOnMini:
+                await ctx.send(self._GIVEN_ON_MINI)
+                return
+            except (LookupError, ValueError):
+                await ctx.send(self._GIVEN_GONE)
+                return
+            tail = " only" if only else ""
+            if not changed:
+                await ctx.send(f":information_source: `{answer.answer}` is already on "
+                               f"{mini.name}{tail}.")
+                return
+            line = f":white_check_mark: `{answer.answer}` is now on {mini.name}{tail}."
+            after = self._given_count_of(hunt, fresh, mini.id)
+            if before is not None and after is not None and matching.is_overfill(before, after):
+                line += (f"\n\u26a0 {mini.name} now has {after.assigned} "
+                         f"of an expected {after.expected}.")
+            await ctx.send(line)
+
+        await after_puzzle_unlock(lambda: self._given_under_lock(
+            ctx, puzzle.id, split.answer.id, act, mini_id=split.mini.id))
+
+    async def _unplace_given_cmd(self, ctx, puzzle, split):
+        async def act(fresh, mini, answer):
+            try:
+                await self.service.unplace_given_answer(
+                    self.get_hunt(ctx), fresh, mini, answer.id)
+            except GivenOnMini:
+                await ctx.send(self._GIVEN_ON_MINI)
+                return
+            except ValueError as exc:
+                if str(exc) == "not placed":
+                    await ctx.send(f":x: `{answer.answer}` isn't on {mini.name}.")
+                else:
+                    await ctx.send(self._GIVEN_GONE)
+                return
+            except LookupError:
+                await ctx.send(self._GIVEN_GONE)
+                return
+            await ctx.send(f":white_check_mark: `{answer.answer}` is off {mini.name}.")
+
+        await after_puzzle_unlock(lambda: self._given_under_lock(
+            ctx, puzzle.id, split.answer.id, act, mini_id=split.mini.id))
+
     @staticmethod
     def _given_rows(puzzle):
         return sorted(puzzle.given_answers or [], key=lambda r: r.position)
 
     @classmethod
-    def _given_list_messages(cls, puzzle):
-        """!given's listing, split into messages under Discord's 2000 limit."""
+    def _given_list_messages(cls, puzzle, placed=None, mini_names=None):
+        """!given's listing, split into messages under Discord's 2000 limit.
+        *placed*: {answer id: mini ids, in mini-number order}; *mini_names*:
+        {mini id: name}."""
         rows = cls._given_rows(puzzle)
         if not rows:
             return ["No given answers. Add them with `!add_given`."]
         lines = [f"Given answers ({len(rows)}):"]
-        lines += [f"{i}. `{r.answer}`" for i, r in enumerate(rows, start=1)]
+        for i, r in enumerate(rows, start=1):
+            line = f"{i}. `{r.answer}`"
+            if r.feeds_nothing:
+                line += " (feeds nothing)"
+            else:
+                known = mini_names or {}
+                names = [known[m] for m in (placed or {}).get(r.id) or [] if m in known]
+                if names:
+                    line += " \u2192 " + ", ".join(names)
+            lines.append(line)
         messages, current = [], ""
         for line in lines:
             if current and len(current) + 1 + len(line) > 1900:
@@ -6128,7 +6378,13 @@ class Puzzles(commands.Cog):
         return messages
 
     async def _send_given_list(self, ctx, puzzle):
-        for message in self._given_list_messages(puzzle):
+        placed = mini_names = None
+        if not puzzle.mini_of and puzzle.given_answers:
+            minis = list(self.service.get_minis(puzzle.id))
+            if minis:
+                placed = self.service.given_placed_on(puzzle)
+                mini_names = {m.id: m.name for m in minis}
+        for message in self._given_list_messages(puzzle, placed, mini_names):
             await ctx.send(message)
 
     async def _given_target(self, ctx, puzzle, ref):
@@ -6339,7 +6595,8 @@ class Puzzles(commands.Cog):
 
         Usage: `!given`
         Example: `!given`
-        Add them with `!add_given`. Run in the puzzle's channel, not a mini's."""
+        Add them with `!add_given`; place one on a mini with `!feeds mini answer`.
+        Run in the puzzle's channel, not a mini's."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             await self.send_not_puzzle_channel(ctx)
