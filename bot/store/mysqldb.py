@@ -1340,14 +1340,30 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         )
 
     def get_given_answers(self, puzzle_id: int) -> List[AnswerData]:
-        """The puzzle's given answers, in (position, id) order, without placements."""
+        """The puzzle's given answers, in (position, id) order, each WITH its placements
+        (hidden group ids, sorted, as _hydrate_answers fills them). One query more
+        than the answers: the placements, scoped through the same given rows."""
         rows = self._fetch_all(
             "SELECT id, answer, position, feeds_nothing, created_by, created_at"
             " FROM puzzle_answers WHERE puzzle_id = %s AND `given` = 1"
             " ORDER BY position, id",
             (puzzle_id,),
         )
-        return [self._answer_from_row(r) for r in rows]
+        answers = [self._answer_from_row(r) for r in rows]
+        if answers:
+            by_id = {a.id: a for a in answers}
+            for row in self._fetch_all(
+                "SELECT ap.answer_id, ap.tag_group_id FROM answer_placements ap"
+                " JOIN puzzle_answers a ON a.id = ap.answer_id"
+                " WHERE a.puzzle_id = %s AND a.`given` = 1",
+                (puzzle_id,),
+            ):
+                answer = by_id.get(row['answer_id'])
+                if answer is not None:
+                    answer.placements.append(row['tag_group_id'])
+            for a in answers:
+                a.placements.sort()
+        return answers
 
     def add_given_answers(self, puzzle_id: int, texts: List[str],
                           by: Optional[str]) -> List[AnswerData]:

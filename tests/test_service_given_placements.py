@@ -59,6 +59,7 @@ def db(soup):
         m.set_given_feeds_nothing.return_value = True
         m.get_minis.side_effect = lambda pid: [soup.split_pea, soup.oxtail] if pid == 1 else []
         m.get_by_attr.side_effect = lambda id: {1: soup.parent}.get(id)
+        m.get_given_answers.side_effect = lambda pid: list(soup.parent.given_answers)
         yield m
 
 
@@ -151,12 +152,12 @@ async def test_place_refuses_a_parent_that_is_itself_a_mini(service, soup, db, g
 
 
 async def test_place_reloads_the_given_answers_with_their_placements(service, soup, db):
-    fresh = make_puzzle(id=1)
-    fresh.given_answers = _given([SPLIT_GROUP], [SPLIT_GROUP], [NEW_GROUP])
-    db.get_by_attr.side_effect = lambda id: fresh if id == 1 else None
+    fresh = _given([SPLIT_GROUP], [SPLIT_GROUP], [NEW_GROUP])
+    db.get_given_answers.side_effect = lambda pid: fresh if pid == 1 else []
     await service.place_given_answer(soup.hunt, soup.parent, soup.oxtail, soup.carol.id,
                                      only=False)
-    assert soup.parent.given_answers is fresh.given_answers
+    assert soup.parent.given_answers is fresh
+    db.get_by_attr.assert_not_called()
 
 
 # --- unplace ----------------------------------------------------------------

@@ -186,3 +186,16 @@ def test_get_given_groups_is_keyed_by_mini_and_leaves_the_parents_group_out():
         assert {m: g.id for m, g in TagGroupJsonDb.get_given_groups(f.P).items()} == {
             f.M1: f.G1, f.M2: f.G2}
         assert TagGroupJsonDb.get_given_groups(f.OTHER) == {}
+
+
+def test_get_given_answers_carries_the_placements_and_never_an_own_answers():
+    with _fixture() as f:
+        PuzzleJsonDb.place_given(f.P, f.ariel, f.G2, only=False)
+        PuzzleJsonDb.place_given(f.P, f.ariel, f.G1, only=False)
+        # an own answer placed on a group: its placement must not show up here
+        _exec("INSERT INTO answer_placements (answer_id, tag_group_id) VALUES (%s, %s)",
+              (f.plum, f.G1))
+        got = PuzzleJsonDb.get_given_answers(f.P)
+        assert [(a.answer, a.placements) for a in got] == [
+            ("ARIEL", sorted([f.G1, f.G2])), ("BAKER", [])]
+        assert PuzzleJsonDb.get_given_answers(f.OTHER) == []

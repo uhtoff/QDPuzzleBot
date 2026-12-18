@@ -458,3 +458,30 @@ async def test_group_checks_still_report_a_bad_mini_group():
         assert problems == ["hidden group out of step", "more than one Minimeta group"]
     finally:
         _cleanup(h)
+
+
+# --- a given-answer write keeps what is placed -------------------------------
+
+async def test_given_writes_keep_the_placements_the_response_reports():
+    """edit / add / remove of a given answer reload the parent's given answers; the
+    reload must carry the placements, or given_placed_on reads everything as unplaced."""
+    h = _new_hunt()
+    try:
+        svc = _service()
+        s = await _build(svc, h, minis=("Oxtail",), given=("ARIEL", "BAKER"),
+                         place=False)
+        oxtail = PuzzleJsonDb.get_by_attr(id=s["minis"][0])
+        parent = PuzzleJsonDb.get_by_attr(id=s["p"])
+        ariel, baker = s["answers"]["ARIEL"], s["answers"]["BAKER"]
+        await svc.place_given_answer(_hunt(h), parent, oxtail, ariel, only=False)
+        want = {ariel: [oxtail.id], baker: []}
+        assert svc.given_placed_on(parent) == want
+
+        await svc.edit_given_answer(_hunt(h), parent, baker, "BAKERY")
+        assert svc.given_placed_on(parent) == want
+        added = await svc.add_given_answers(_hunt(h), parent, ["CAROL"])
+        assert svc.given_placed_on(parent) == {**want, added[0].id: []}
+        await svc.remove_given_answer(_hunt(h), parent, baker)
+        assert svc.given_placed_on(parent) == {ariel: [oxtail.id], added[0].id: []}
+    finally:
+        _cleanup(h)

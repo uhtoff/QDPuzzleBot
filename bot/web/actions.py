@@ -826,12 +826,12 @@ def _given_payload(puzzle, placed_on):
              "placed_on": list(placed_on.get(a.id, []))} for a in rows]
 
 
-def _given_minis_payload(minis):
+def _given_minis_payload(parent_id, minis):
     """[{"id", "given_expected", "given_expected_confirmed"}] for *minis*, read from
     their hidden groups (null and true for a mini with none). Mini ids only."""
     from bot.store import TagGroupJsonDb
 
-    groups = TagGroupJsonDb.get_given_groups(minis[0].mini_of) if minis else {}
+    groups = TagGroupJsonDb.get_given_groups(parent_id) if minis else {}
     out = []
     for m in minis:
         g = groups.get(m.id)
@@ -846,7 +846,7 @@ def _given_state(cog, puzzle):
     """The placement routes' response: the given answers with where each is placed,
     and each mini's expected count."""
     return {"given_answers": _given_payload(puzzle, cog.service.given_placed_on(puzzle)),
-            "minis": _given_minis_payload(cog.service.get_minis(puzzle.id))}
+            "minis": _given_minis_payload(puzzle.id, cog.service.get_minis(puzzle.id))}
 
 
 async def _given_route(puzzle_id, audit_name, body_fn, *, with_minis=False):

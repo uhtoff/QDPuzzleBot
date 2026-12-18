@@ -4323,10 +4323,9 @@ class PuzzleService:
 
     @staticmethod
     def _reload_given(parent) -> None:
-        """Re-read *parent*'s given answers WITH their placements (get_given_answers
-        reads them without)."""
-        fresh = PuzzleJsonDb.get_by_attr(id=parent.id)
-        parent.given_answers = fresh.given_answers if fresh is not None else []
+        """Re-read *parent*'s given answers, placements included, through the one
+        reader (get_given_answers)."""
+        parent.given_answers = PuzzleJsonDb.get_given_answers(parent.id)
 
     @pushes_board()
     async def place_given_answer(self, hunt, parent, mini, answer_id: int, *,
