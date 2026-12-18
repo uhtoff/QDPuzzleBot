@@ -111,14 +111,20 @@ describe("optimistic given-answer actions", () => {
 
   it("gives temporary chips from two adds in flight different ids", async () => {
     const { qc } = setup();
-    pendingFetch();
-    void run(qc, addGivenOptions(qc, "h1"), { puzzleId: 7, text: "x", duplicates: "ask", shown: ["X1", "X2"] }).catch(() => {});
+    // Both are settled at the end: a given write counts as in flight until it
+    // settles (api.ts, givenInFlight), and that count outlives a test.
+    const settles: ((r: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => { settles.push(r); })));
+    const first = run(qc, addGivenOptions(qc, "h1"), { puzzleId: 7, text: "x", duplicates: "ask", shown: ["X1", "X2"] }).catch(() => {});
     await tick();
-    void run(qc, addGivenOptions(qc, "h1"), { puzzleId: 7, text: "y", duplicates: "ask", shown: ["Y1"] }).catch(() => {});
+    const second = run(qc, addGivenOptions(qc, "h1"), { puzzleId: 7, text: "y", duplicates: "ask", shown: ["Y1"] }).catch(() => {});
     await tick();
     const rows = (qc.getQueryData(["hunt", "h1"]) as { board: { puzzles: Puzzle[] }[] }).board[0].puzzles[0].given_answers!;
     const ids = rows.map((r) => r.id);
     expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(LIST.length + 3);
+    for (const settle of settles) settle(new Response("{}", { status: 500 }));
+    await Promise.all([first, second]);
   });
 
   it("'Add without duplicates' sends duplicates: skip with only the new answers shown", async () => {

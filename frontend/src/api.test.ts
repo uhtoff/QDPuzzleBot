@@ -179,13 +179,19 @@ describe("given-answer optimistic writes keep where each answer is placed", () =
   };
   it("an optimistic edit keeps placed_on on every answer", async () => {
     const { qc, read } = seed();
-    await editGivenOptions(qc, "u").onMutate({ puzzleId: 5, answerId: 1, answer: "ariel2" });
+    const o = editGivenOptions(qc, "u");
+    const v = { puzzleId: 5, answerId: 1, answer: "ariel2" };
+    await o.onMutate(v);
     expect(read().map((g: any) => [g.answer, g.placed_on])).toEqual([["ARIEL2", [11]], ["BAKER", []]]);
+    o.onSettled(undefined, null, v);
   });
   it("an optimistic add gives the new items placed_on: [] and leaves the rest", async () => {
     const { qc, read } = seed();
-    await addGivenOptions(qc, "u").onMutate({ puzzleId: 5, text: "x\ny", duplicates: "ask", shown: ["CAROL", "DELTA"] });
+    const o = addGivenOptions(qc, "u");
+    const v = { puzzleId: 5, text: "x\ny", duplicates: "ask" as const, shown: ["CAROL", "DELTA"] };
+    await o.onMutate(v);
     expect(read().map((g: any) => [g.answer, g.placed_on])).toEqual([["ARIEL", [11]], ["BAKER", []], ["CAROL", []], ["DELTA", []]]);
+    o.onSettled(undefined, null, v);
   });
 });
 
@@ -435,6 +441,43 @@ describe("givenWritesInFlight", () => {
     f.onSettled(undefined, null, fv);
     expect(givenWritesInFlight("u")).toBe(false);
     expect(refetch).toHaveBeenCalledTimes(1);
+  });
+  it("an edit in flight with a later placement: its reply does not take the placement off, one refetch at the end", async () => {
+    const { qc, refetch } = seed();
+    const e = editGivenOptions(qc, "u");
+    const o = placeGivenOptions(qc, "u");
+    const shown = () => (qc.getQueryData(["hunt", "u"]) as any).board[0].puzzles[0].given_answers.map((g: any) => [g.answer, g.placed_on]);
+    const ev = { puzzleId: 5, answerId: 1, answer: "one" };
+    const pv = { ...place(5, 2, 11), shown: [{ ...ga(1), answer: "ONE" }, ga(2, [11])] };
+    await e.onMutate(ev);
+    expect(givenWritesInFlight("u")).toBe(true);
+    await o.onMutate(pv);
+    e.onSuccess({ given_answers: [{ ...ga(1), answer: "ONE" }, ga(2)] }, ev);
+    e.onSettled(undefined, null, ev);
+    expect(shown()).toEqual([["ONE", []], [ga(2).answer, [11]]]);
+    expect(refetch).not.toHaveBeenCalled();
+    o.onSettled(undefined, null, pv);
+    expect(givenWritesInFlight("u")).toBe(false);
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+  it("an edit that fails alone is put back; one that fails under a later placement leaves the placement shown", async () => {
+    const { qc } = seed();
+    const e = editGivenOptions(qc, "u");
+    const o = placeGivenOptions(qc, "u");
+    const shown = () => (qc.getQueryData(["hunt", "u"]) as any).board[0].puzzles[0].given_answers.map((g: any) => [g.answer, g.placed_on]);
+    const before = shown();
+    const ev = { puzzleId: 5, answerId: 1, answer: "one" };
+    const c1 = await e.onMutate(ev);
+    e.onError(new ApiError("x", "bad_answer", 400), ev, c1);
+    e.onSettled(undefined, null, ev);
+    expect(shown()).toEqual(before);
+    const c2 = await e.onMutate(ev);
+    const pv = { ...place(5, 2, 11), shown: [{ ...ga(1), answer: "ONE" }, ga(2, [11])] };
+    await o.onMutate(pv);
+    e.onError(new ApiError("x", "bad_answer", 400), ev, c2);
+    e.onSettled(undefined, null, ev);
+    expect(shown()[1]).toEqual([ga(2).answer, [11]]);
+    o.onSettled(undefined, null, pv);
   });
   it("a placement that fails while an expected count is in flight is still put back", async () => {
     const { qc, refetch } = seed();

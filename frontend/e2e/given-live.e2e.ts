@@ -92,6 +92,40 @@ test("M. two placements in flight: the first reply's board push leaves the secon
   ]);
 });
 
+test("M2. a Remove in flight, then a placement: the Remove's reply and push leave the placement shown", async ({ page, api }) => {
+  await openPanel(page);
+  await setFilter(page, "All");
+  const boardGets = () => api.requests.filter((r) => r.method === "GET" && r.path === `/api/hunts/${HUNT_UID}`).length;
+  const removal = api.hold("remove");
+  const placing = api.hold("placement");
+  await menuButton(page, "SPOKE").click();
+  await page.getByRole("menuitem", { name: "Remove" }).click();
+  await removal.arrived;
+  await expect(answerRow(page, "SPOKE")).toHaveCount(0);
+  await answerRow(page, "LANTERN").click();
+  await miniRow(page, "The Hermit").click();
+  await placing.arrived;
+  await expect(onCell(page, "LANTERN")).toHaveText("The Hermit");
+  // The Remove's reply and its board push: neither puts the server's list (LANTERN unplaced)
+  // on screen, and the board is not refetched while the placement is still in flight.
+  const gets = boardGets();
+  const heard = page.waitForResponse((r) => r.url().includes("/api/evidence?"));
+  removal.release();
+  await heard;
+  await quiet(page);
+  expect(boardGets()).toBe(gets);
+  await expect(onCell(page, "LANTERN")).toHaveText("The Hermit");
+  await expect(answerRow(page, "SPOKE")).toHaveCount(0);
+  const refetched = page.waitForResponse((r) => r.url().endsWith(`/api/hunts/${HUNT_UID}`));
+  placing.release();
+  await refetched;
+  await quiet(page);
+  expect(boardGets()).toBe(gets + 1);
+  await expect(onCell(page, "LANTERN")).toHaveText("The Hermit");
+  await expect(answerRow(page, "SPOKE")).toHaveCount(0);
+  expect(api.given(ID.LANTERN)?.placed_on).toEqual([HERMIT]);
+});
+
 test.describe("N. another solver's changes", () => {
   test("the selected answer is deleted: the selection clears, a mini tap starts a fill", async ({ page, api }) => {
     await openPanel(page);

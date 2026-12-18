@@ -746,6 +746,36 @@ export function givenErrorToasts(e: unknown): boolean {
   return !(e instanceof ApiError && (e.slug === "given_duplicates" || e.slug === "given_duplicate"));
 }
 
+// Given mutations in flight per (hunt, puzzle). With several at once, a response
+// that does not yet include the later ones must not overwrite their optimistic
+// state, and a failure must not restore a snapshot that predates them.
+const givenInFlight = new Map<string, number>();
+// A placement counts under its puzzle's id. A mini's expected count counts under
+// its own key (`expectedFlight`): it holds off board refetches like the rest, but
+// must not stop a lone placement on that puzzle applying its reply or rolling back.
+type FlightId = number | string;
+const expectedFlight = (parentId: number): FlightId => `expected-${parentId}`;
+const flightKey = (uid: string, puzzleId: FlightId) => `${uid}:${puzzleId}`;
+const flightCount = (uid: string, puzzleId: FlightId) => givenInFlight.get(flightKey(uid, puzzleId)) ?? 0;
+function flightStart(uid: string, puzzleId: FlightId) { givenInFlight.set(flightKey(uid, puzzleId), flightCount(uid, puzzleId) + 1); }
+function flightEnd(uid: string, puzzleId: FlightId) {
+  const n = flightCount(uid, puzzleId) - 1;
+  if (n > 0) givenInFlight.set(flightKey(uid, puzzleId), n); else givenInFlight.delete(flightKey(uid, puzzleId));
+}
+/** Is a given write (add, edit, remove, a placement, feeds-nothing, a mini's
+ *  expected count) still in flight for this hunt, in this tab? While one is, the board must not
+ *  be refetched: the server's copy lacks the later writes, and would take their
+ *  shown state off the screen until their own replies land. The last to settle
+ *  refetches (`flightSettled`), so a change skipped meanwhile is shown then. */
+export function givenWritesInFlight(uid: string): boolean {
+  for (const key of givenInFlight.keys()) if (key.startsWith(`${uid}:`)) return true;
+  return false;
+}
+function flightSettled(qc: QueryClient, uid: string, puzzleId: FlightId) {
+  flightEnd(uid, puzzleId);
+  if (!givenWritesInFlight(uid)) return qc.invalidateQueries({ queryKey: ["hunt", uid] });
+}
+
 /** What a given-answer action does to the cached list at once, the same shape
  *  the three hooks below share: show it, put it back on failure, settle on the
  *  server's list, then refetch. */
@@ -755,19 +785,24 @@ function givenOptions<V extends { puzzleId: number }, R extends { given_answers:
   return {
     mutationFn: send,
     onMutate: async (v: V) => {
+      flightStart(uid, v.puzzleId);
       await qc.cancelQueries({ queryKey: ["hunt", uid] });
       const previous = givenOf(qc, uid, v.puzzleId);
       setGiven(qc, uid, v.puzzleId, show(previous, v));
       return { previous };
     },
-    onSuccess: (data: R, v: V) => setGiven(qc, uid, v.puzzleId, data.given_answers),
+    // Counted with the placements on the same puzzle (see `placementOptions`):
+    // a reply or a rollback is applied only when it is the last in flight.
+    onSuccess: (data: R, v: V) => {
+      if (flightCount(uid, v.puzzleId) <= 1) setGiven(qc, uid, v.puzzleId, data.given_answers);
+    },
     // Here, not in each mutate() call: a call's callbacks are dropped when the
     // component unmounts first (drawer closed), which would roll back silently.
     onError: (e: unknown, v: V, ctx: { previous: GivenAnswer[] } | undefined) => {
-      if (ctx) setGiven(qc, uid, v.puzzleId, ctx.previous);
+      if (ctx && flightCount(uid, v.puzzleId) <= 1) setGiven(qc, uid, v.puzzleId, ctx.previous);
       if (givenErrorToasts(e)) notifyError(e);
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+    onSettled: (_d: unknown, _e: unknown, v: V) => flightSettled(qc, uid, v.puzzleId),
   };
 }
 
@@ -846,36 +881,6 @@ export function withGivenState<G extends GivenGroup>(
 function setGivenState(qc: QueryClient, uid: string, puzzleId: number, given: GivenAnswer[], minis?: MiniGivenState[]) {
   qc.setQueryData<{ board?: GivenGroup[] } | undefined>(["hunt", uid], (old) =>
     old?.board ? { ...old, board: withGivenState(old.board, puzzleId, given, minis) } : old);
-}
-
-// Given mutations in flight per (hunt, puzzle). With several at once, a response
-// that does not yet include the later ones must not overwrite their optimistic
-// state, and a failure must not restore a snapshot that predates them.
-const givenInFlight = new Map<string, number>();
-// A placement counts under its puzzle's id. A mini's expected count counts under
-// its own key (`expectedFlight`): it holds off board refetches like the rest, but
-// must not stop a lone placement on that puzzle applying its reply or rolling back.
-type FlightId = number | string;
-const expectedFlight = (parentId: number): FlightId => `expected-${parentId}`;
-const flightKey = (uid: string, puzzleId: FlightId) => `${uid}:${puzzleId}`;
-const flightCount = (uid: string, puzzleId: FlightId) => givenInFlight.get(flightKey(uid, puzzleId)) ?? 0;
-function flightStart(uid: string, puzzleId: FlightId) { givenInFlight.set(flightKey(uid, puzzleId), flightCount(uid, puzzleId) + 1); }
-function flightEnd(uid: string, puzzleId: FlightId) {
-  const n = flightCount(uid, puzzleId) - 1;
-  if (n > 0) givenInFlight.set(flightKey(uid, puzzleId), n); else givenInFlight.delete(flightKey(uid, puzzleId));
-}
-/** Is a counted given write (a placement, feeds-nothing, a mini's expected count)
- *  still in flight for this hunt, in this tab? While one is, the board must not
- *  be refetched: the server's copy lacks the later writes, and would take their
- *  shown state off the screen until their own replies land. The last to settle
- *  refetches (`flightSettled`), so a change skipped meanwhile is shown then. */
-export function givenWritesInFlight(uid: string): boolean {
-  for (const key of givenInFlight.keys()) if (key.startsWith(`${uid}:`)) return true;
-  return false;
-}
-function flightSettled(qc: QueryClient, uid: string, puzzleId: FlightId) {
-  flightEnd(uid, puzzleId);
-  if (!givenWritesInFlight(uid)) return qc.invalidateQueries({ queryKey: ["hunt", uid] });
 }
 
 export interface GivenStateReply { given_answers: GivenAnswer[]; minis: MiniGivenState[] }

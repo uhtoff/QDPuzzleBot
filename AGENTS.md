@@ -308,16 +308,19 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   Discord, the sheet and a real phone still need the hand-test in `docs/PLANS.md`. Escape layering: Mantine's modals
   listen for Escape on `window` in the CAPTURE phase, so the panel's own Escape listener is a capture listener too
   (a bubble one, added by the re-render a closing menu or question causes mid-event, also ran). Tap-then-tap only, no drag.
-- **Optimistic hooks** (`frontend/src/api.ts`): `usePlaceGiven`, `useGivenFeedsNothing` and `useSetGivenExpected`
-  write the shown state into the cached board at once, and all three count as writes in flight per
-  `(hunt, puzzle)` (`givenInFlight`, `flightStart`/`flightSettled`; set-expected counts under its own key, `expectedFlight`, so it never changes which placement is "last"). In
-  the two placement hooks (`placementOptions`) a response is applied, and a failure rolls back, only when it is
-  the last in flight on its puzzle. The board is refetched once, when the hunt's last write settles. While
-  `givenWritesInFlight(uid)` is true, `HuntBoard`'s board-event handler skips its hunt refetch (the server's
-  push after each write, below, would otherwise replace the cached board and take the later taps' shown state
-  off the screen until their own replies landed: `frontend/e2e/given-live.e2e.ts`, test M). So a teammate's
-  change arriving mid-write is shown when the write settles. The handler's other refetches (evidence, canvases,
-  puzzle images) are not skipped. Add / edit / remove of a given answer (`givenOptions`) are NOT counted.
+- **Optimistic hooks** (`frontend/src/api.ts`): every given-answer write (`useAddGiven`, `useEditGiven`,
+  `useRemoveGiven`, `usePlaceGiven`, `useGivenFeedsNothing`, `useSetGivenExpected`) writes its shown state into
+  the cached board at once and counts as in flight (`givenInFlight`, `flightStart`/`flightSettled`). The first
+  five count per `(hunt, puzzle)`: a response is applied, and a failure rolls back, only when it is the last
+  in flight on its puzzle (`givenOptions`, `placementOptions`), so quick taps never overwrite each other.
+  Set-expected counts under its own key (`expectedFlight`), so it never changes which of those is "last".
+  The board is refetched once, when the hunt's last write settles. While `givenWritesInFlight(uid)` is true,
+  `HuntBoard`'s board-event handler skips its hunt refetch (the server's push after each write, below, would
+  otherwise replace the cached board and take the later taps' shown state off the screen until their own
+  replies landed: `frontend/e2e/given-live.e2e.ts`, tests M and M2). So a teammate's change arriving mid-write
+  is shown when the write settles, and a request that hangs holds off that tab's board refreshes for the hunt
+  until it ends. The handler's other refetches (evidence, canvases, puzzle images) are not skipped. A test
+  that starts one of these writes must settle it: the count is module state and outlives the test.
 - **Rebuild route** `POST /api/puzzles/<id>/given_matching/rebuild` (organisers; `rebuild_given_matching` in
   `bot/web/actions.py`) AWAITS `refresh_given_matching_tab` and takes NO puzzle lock, as `!rebuild_matching`
   does: the refresh holds the roll-up lock and takes the puzzle's own inside it (`bot/core/locks.py`). It
