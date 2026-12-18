@@ -1023,7 +1023,7 @@ thread); `!given` lists them; `!edit_given ARIEL = ARIEL B` or `!edit_given 3 = 
 changes one; `!remove_given ARIEL` or `!remove_given 2` removes one.
 
 **Sorting them onto the minis.** Once the puzzle has given answers and at least one mini, the section shows a **Sort onto minis**
-button. (With given answers but no minis it says *Add minis to sort these onto.* instead.) Click
+button. (With given answers but no minis it says *Add minis to sort these onto.* instead. On an archived hunt the button is not shown at all.) Click
 the button to open a **Matching: Puzzle name** window with two tables side by side: the given
 answers on the left, the minis on the right. On a phone the window fills the screen and the two
 tables are two tabs, **Answers** and **Minis**.

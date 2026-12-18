@@ -2375,6 +2375,11 @@ team role, unless a check says organiser. Keep Discord (Soup Test's channel) and
 to compare: after each of checks 3 to 9, wait about five seconds and make sure the two tables on the sheet and
 `!given` agree with the "State after" line (the sheet is refreshed a few seconds after each change).
 
+*The filter.* The window **always opens on the Unplaced filter** (it is mounted only while open, so every
+reopen resets it). Unplaced hides a row the moment it is placed or flagged. Every time a check opens or
+reopens the window, set the filter to **All** before looking at placed or flagged rows; the checks say so
+where they reopen it.
+
 *Order and what to do first.* The state builds from one check to the next, so run them in number order. **Do
 first** (nothing automated covers them): 3, 4, 5, 6, 7, 9, 11, 13, 14 and 16. The others can wait.
 
@@ -2411,11 +2416,11 @@ counts as its number; an over-filled mini subtracts nothing).
    selected it lists all eight, in list order, with Len 5, 5, 5, 5, 5, 5, 4, 14 (spaces are not counted) and
    an empty On column. The minis table: 1 Split Pea, 2 Oxtail, 3 Mock Turtle, each Assigned 0, Expect `–`,
    Need blank; then **Feeds nothing** with 0. Then: click **All** (still eight rows); click **Feeds nothing**
-   (one row: "No given answers match."); click **All** again. Type `turtle` in the box: only MOCK TURTLE SOUP
+   (the list shows the message "No given answers match."; it is not an answer row); click **All** again. Type `turtle` in the box: only MOCK TURTLE SOUP
    shows; clear the box. Leave **All** selected for the checks that follow (so a placed answer stays in view).
 
    State after 2: unchanged.
-3. **Do first. Place, deselect, switch.** (Filter **All**.)
+3. **Do first. Place, deselect, switch.** (Set the filter to **All** first if the window was reopened.)
    a. Tap ARIEL: its row turns blue, the mini rows and the Feeds nothing row go green, the hint reads "Now
       tap a mini for ARIEL." Tap ARIEL again: the blue goes, the hint returns to the default.
    b. Tap ARIEL, then BAKER: BAKER is blue and ARIEL is not; the hint reads "Now tap a mini for BAKER."
@@ -2488,16 +2493,30 @@ counts as its number; an over-filled mini subtracts nothing).
 9. **Do first. Over-fill.**
    a. Tap EMBER, then Mock Turtle (full: 2 of a confirmed 2). Nothing is placed yet; a window titled **Over
       the expected count** says "Mock Turtle expects 2 given answers and already has 2. Place EMBER there
-      anyway?" with one button, **Place anyway**. Close it with the X (and again with Escape, and by clicking
-      outside it: note which of these work): EMBER is still unplaced and nothing is selected.
+      anyway?" with one button, **Place anyway**. Close it with the X: EMBER is still unplaced and nothing is
+      selected. Tap EMBER and Mock Turtle again to bring the question back and close it with Escape; tap them
+      again and close it by clicking outside it. Note which of the three work. After each, EMBER is still
+      unplaced and nothing is selected.
    b. Tap EMBER, then Mock Turtle again, and click **Place anyway**: EMBER is on Mock Turtle; Mock Turtle
       Assigned 3, Need `1 over` (orange, bold); `Still needed 2` (an over-filled mini subtracts nothing).
    c. No count: tap FLINT, then Split Pea (no Expect): placed with no question. Set Split Pea's Expect to
       `1?`: Assigned 2 (DELTA, FLINT), Need `1 over?`. A guess: tap GOLF, then Split Pea: placed, **no
       question**. Split Pea Assigned 3, Need `2 over?`.
    d. Fill mode asks too: not tested here (a confirmed-full mini is needed); skip, or do it by hand on Oxtail.
+   e. **The question closes by itself when its answer is deleted.** Open the dashboard in a second browser tab
+      (B) on Soup Test (the window need not be open there). In the first tab (A) tap MOCK TURTLE SOUP, then
+      Mock Turtle (over its count): the question opens. In B open the drawer's Given answers chips, click
+      MOCK TURTLE SOUP's chip, **Remove**. In A the question closes by itself, nothing is selected, nothing is
+      placed and no message is shown. Then in Soup Test's channel `!add_given MOCK TURTLE SOUP`: it is back,
+      last in the list, unplaced.
+   f. **A confirmed placement never takes off** (two tabs). In A tap the **Mock Turtle** row (fill mode), then
+      MOCK TURTLE SOUP: the question opens (Mock Turtle is over its count). In B (window open, filter All) tap
+      MOCK TURTLE SOUP, then Mock Turtle, **Place anyway**: it is on Mock Turtle in both tabs. In A click
+      **Place anyway**: MOCK TURTLE SOUP **stays** on Mock Turtle (before this fix it came off), and a
+      neutral message reads "Nothing to place: that answer or mini has changed." Still in fill mode in A, tap
+      MOCK TURTLE SOUP once: it comes off (no question); click **Done**. Close tab B.
 
-   State after 9: ARIEL, BAKER and EMBER on Mock Turtle (Assigned 3, Expect 2, Need `1 over`); DELTA, FLINT
+   State after 9 (e and f leave it as c does; MOCK TURTLE SOUP is unplaced again): ARIEL, BAKER and EMBER on Mock Turtle (Assigned 3, Expect 2, Need `1 over`); DELTA, FLINT
    and GOLF on Split Pea (Assigned 3, Expect `1?`, Need `2 over?`); Oxtail 0, Expect 2, Need 2; CAROL feeds
    nothing; MOCK TURTLE SOUP unplaced. `Still needed 2`, `Unplaced 1`.
 10. **Edit and Remove from the row menu.**
@@ -2508,8 +2527,9 @@ counts as its number; an over-filled mini subtracts nothing).
        already FLINT. Change it anyway?" and nothing is sent. Click **Cancel** (or edit the text: the question
        goes). GOLF is unchanged. (Whether Enter in the box also asks is the same code path; try it.)
     c. GOLF's **⋯**, **Remove**: GOLF vanishes at once (there is no question); Split Pea Assigned 2, Need
-       `1 over?`. In the drawer's Given answers section click **Add more**, paste `GOLF`, **Add**: GOLF is
-       back, unplaced, in the last row.
+       `1 over?`. The window covers the drawer, so close the window, then in the drawer's Given
+       answers section click **Add more**, paste `GOLF`, **Add**. Reopen the window (**Sort onto minis**) and
+       set the filter to **All**: GOLF is back, unplaced, in the last row.
 
     State after 10: ARIEL, BAKER, EMBER on Mock Turtle; DELTA, FLINT on Split Pea (Assigned 2, Need `1 over?`);
     CAROL feeds nothing; MOCK TURTLE SOUP and GOLF unplaced (list order: ARIEL, BAKER, CAROL, DELTA, EMBER,
@@ -2519,7 +2539,7 @@ counts as its number; an over-filled mini subtracts nothing).
     nested modals and Escape cannot be settled from the code):
     a. Tap an answer (selected). Press Escape: the selection clears and the window **stays open**.
     b. With nothing selected, press Escape: the window closes and the puzzle's drawer **stays open**. (Whether
-       the drawer also closes is Mantine's call; note it.) Reopen the window.
+       the drawer also closes is Mantine's call; note it.) Reopen the window and set the filter to **All**.
     c. Open an answer's **⋯** menu, press Escape: only the menu closes; the window stays.
     d. Cause the over-fill question (tap GOLF, then Mock Turtle, which is over its count; the question
        reads "Mock Turtle expects 2 given answers and already has 3. Place GOLF there anyway?") and press
@@ -2536,23 +2556,29 @@ counts as its number; an over-filled mini subtracts nothing).
     box (Enter) do not also activate the row.
 
     State after 12: unchanged from 10.
-13. **Do first. A failed request.** The test bot is a systemd user service: `systemctl --user stop puzzbot`
-    (the unit `ops/monitoring/INSTALL.md` and the README name; run by the user on the test host, never an
-    agent). Just before tapping, with the window open: tap GOLF, then Oxtail. The row shows GOLF on Oxtail for
-    a moment, then goes back to unplaced, and a **red** message appears. Its wording depends on how the dead
-    server answers (a network error or a gateway error): write down what it says. Then
-    `systemctl --user start puzzbot`; wait for the bot, reload the dashboard and reopen the window.
+13. **Do first. A failed request.** Set the filter to **All** first (under Unplaced the tapped row would
+    vanish at once and come back on rollback; the steps below assume All). This stops the **test** bot, so
+    do it only on the test host. The README's deployment table gives the unit as "`--user puzzbot` (as
+    `puzzbot`)" for live and "`--user puzzbot` (as `puzzbot-test`)" for test: **the unit has the same name
+    for both sites and only the system user tells them apart.** Run `systemctl --user stop puzzbot` **as the
+    test site's user, `puzzbot-test`, and never as the live user `puzzbot`** (run by the user, never an
+    agent); check first with `whoami`. Just before tapping, with the window open: tap GOLF, then Oxtail. The
+    row shows GOLF on Oxtail for a moment, then goes back to unplaced, and a **red** message appears. Its
+    wording depends on how the dead server answers (a network error or a gateway error): write down what it
+    says. Then **straight away** `systemctl --user start puzzbot` as that same user (`puzzbot-test`); wait
+    for the bot, reload the dashboard, reopen the window and set the filter to **All**.
 
     State after 13: unchanged from 10 (GOLF unplaced).
 14. **Do first. Two browser tabs.** Open the dashboard in two browser tabs (A, B) on Soup Test, each with the
-    window open (filter All).
+    window open (set the filter to All in each).
     a. In A tap GOLF, then Oxtail. Within a moment B shows GOLF on Oxtail and its counts (Oxtail 1, Need 1).
     b. In B tap MOCK TURTLE SOUP (selected, blue). In A, in the window, click that row's **⋯**, **Remove**.
        In B the answer disappears, the selection clears (the hint returns to the default) and no request is
        sent for it (network tab: no placement POST). Then in B tap a mini: it starts fill mode (no error).
        Click **Done**.
-    c. In A re-add it: drawer **Add more**, `MOCK TURTLE SOUP`, **Add**: it is in the last row, unplaced, in
-       both tabs.
+    c. In A close the window (it covers the drawer), re-add it: drawer **Add more**, `MOCK TURTLE SOUP`,
+       **Add**; reopen the window and set **All**: it is in the last row, unplaced, in both tabs (B follows
+       by itself).
 
     State after 14: ARIEL, BAKER, EMBER on Mock Turtle; DELTA, FLINT on Split Pea; GOLF on Oxtail (Assigned
     1, Expect 2, Need 1); CAROL feeds nothing; MOCK TURTLE SOUP unplaced (list order ARIEL, BAKER, CAROL,
@@ -2576,6 +2602,10 @@ counts as its number; an over-filled mini subtracts nothing).
     c. Open the Minis tab, tap **Split Pea**: fill mode starts and the view switches to the Answers tab.
        Tap **Done**.
     d. ⋯ buttons are large enough to tap.
+    e. **A half-open Expect edit does not stick.** On the Minis tab click Oxtail's Expect cell (the box opens;
+       type nothing). Switch to the Answers tab, then press Escape (a hardware keyboard; whether a phone's
+       back gesture maps to Escape I cannot know from the code, so note what it does). The window closes: it
+       is not stuck "busy" with an input that is no longer on screen. Reopen it and set the filter to **All**.
 
     State after 16: ARIEL, BAKER, EMBER on Mock Turtle (Assigned 3, Need `1 over`); DELTA, FLINT on Split Pea
     (2, `1 over?`); GOLF and MOCK TURTLE SOUP on Oxtail (Assigned 2, Expect 2, Need 0); CAROL feeds nothing.
@@ -2622,12 +2652,15 @@ counts as its number; an over-filled mini subtracts nothing).
     *The load.* Each placement is one board event, and every open dashboard tab refetches the whole board
     for each one; nothing coalesces these yet. To see what the burst did: (1) before and after the ten, on
     the test host, `curl -s 127.0.0.1:9102/metrics | grep puzzbot_web_requests_total` (9102 is the test
-    bot's metrics port, per `ops/monitoring/INSTALL.md`) and subtract: the board's `GET` count moves by about
-    ten for each dashboard tab open; (2) and the same for `grep puzzbot_google_requests_total` (the matching
+    bot's metrics port, per `ops/monitoring/INSTALL.md`) and subtract. The metric has the labels `guild`,
+    `hunt`, `route` and `status` (no method label). Watch two lines: the one whose `route` is the hunt
+    board's, `/api/hunts/<uid>` (it moves by about ten for each dashboard tab open), and the one whose
+    `route` is the placement route, `/api/puzzles/<int:puzzle_id>/given/<int:answer_id>/placement` (it
+    moves by ten); (2) the same for `grep puzzbot_google_requests_total` (the matching
     tab's refresh is debounced, so the Sheets count should rise by a handful, not by ten times three); (3) the
-    root-only Load page (`/root/load`, range 1h, hunt view for this hunt) shows the dashboard requests and
-    Google calls over the burst. Open the window in three tabs to feel the multiplication. I could not read
-    the exact label names on the requests metric from the code; note which lines move.
+    dashboard's Load page (`/root/load`, range 1h, hunt view for this hunt; **visible to root users only**,
+    its menu entry is shown only to them) shows the dashboard requests and Google calls over the burst. Open
+    the window in three tabs to feel the multiplication.
 
     Then delete Spare Two (`!delete_mini 4`, confirm): its placements go. State after 19: as after 16.
 20. **The hunt's own panels are untouched.** On the hunt's board open the **Matching** view and the
