@@ -304,3 +304,10 @@ async def test_edit_given_too_long():
     ctx.send.assert_awaited_with(
         ":x: `YYYYYYYYYYYYYYYYYYYY…` is longer than 250 characters. Nothing changed.")
     cog.service.edit_given_answer.assert_not_awaited()
+
+
+def test_givens_is_an_alias_of_given_and_of_nothing_else():
+    from bot.cogs.puzzles import Puzzles
+    assert Puzzles.given.aliases == ["givens"]
+    taken = [c.name for c in Puzzles.__cog_commands__ if "givens" in (c.name, *c.aliases)]
+    assert taken == ["given"]

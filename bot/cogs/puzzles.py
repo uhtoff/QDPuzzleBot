@@ -6646,7 +6646,7 @@ class Puzzles(commands.Cog):
             return
         await ctx.send(f"Removed given answer `{removed}`.")
 
-    @commands.hybrid_command(description="List this puzzle's given answers")
+    @commands.hybrid_command(aliases=["givens"], description="List this puzzle's given answers")
     @with_puzzle_mutex(wait=False)
     async def given(self, ctx):
         """*List this puzzle's given answers.*
@@ -6654,7 +6654,8 @@ class Puzzles(commands.Cog):
         Usage: `!given`
         Example: `!given`
         Add them with `!add_given`; place one on a mini with `!feeds mini answer`.
-        Run in the puzzle's channel, not a mini's."""
+        Run in the puzzle's channel, not a mini's.
+        Alias: `!givens`."""
         puzzle = self.get_puzzle(ctx)
         if not puzzle:
             await self.send_not_puzzle_channel(ctx)
