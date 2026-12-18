@@ -187,6 +187,21 @@ production breakage the tests were reporting. So:
   production. Migration 038's header is the standard to match: verify against prod, or say
   plainly that you could not and ship a pre-flight query in the header (as 040 does).
 
+### Frontend tests
+
+- `cd frontend && npm test` — vitest, in node (no jsdom): pure functions in `src/lib/` and rendered markup.
+- `cd frontend && timeout 600 npm run e2e > /tmp/e2e.log 2>&1` — Playwright in a real Chromium (local only, not in
+  CI yet). It builds the SPA itself (`vite build` into the gitignored `frontend/.e2e-dist`, from
+  `e2e/global-setup.ts`) and serves it by request interception on `https://dashboard.example`, with a stateful fake
+  API (`e2e/fakeApi.ts`, built on `ops/guide-screenshots/fixtures.mjs`); no server, port or network. Unmocked `/api`
+  calls fail the test. Two projects: `desktop` (1280×900) and `phone` (390×844, tests tagged `@phone`). Type-check
+  the tests with `npx tsc -p e2e`.
+- `@playwright/test` is pinned to **1.61.1** because its `browsers.json` wants chromium revision **1228**, the one
+  cached in `~/.cache/ms-playwright`: nothing is downloaded. Bumping it needs `npx playwright install chromium`.
+- Name browser tests `*.e2e.ts` (vitest collects only `*.test.*` / `*.spec.*`). Locate by role, label and text.
+- The given-answers dialog's interaction (taps, row menu, Escape layering, the over-fill question, failures, live
+  updates, the phone sheet) is covered in `frontend/e2e/given-*.e2e.ts`.
+
 ## Linting
 
 ```bash
@@ -284,9 +299,11 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   (`givenRows`, `givenTotals`, `givenTap`, `reconcileGivenSelection`, `applyGivenOps`, `givenOverfill`,
   `givenOverfillPrompt`, `checkGivenExpectedInput`, `givenHint`, `confirmedOps`, `reconcileGivenPanel`,
   `givenPanelBusy`, `givenCanUnplace`, `givenAlsoOnMinis`, `givenExpectUnchanged`); a confirmed over-fill
-  re-derives its ops on the current data (`confirmedOps`) and only ever places, never takes off; the component only forwards them, because there is no jsdom, so
-  its clicks, Escape handling, row menu, phone sheet and dialogs are covered by the hand-test in
-  `docs/PLANS.md` only (the tests cover the pure functions and the rendered markup). Tap-then-tap only, no drag.
+  re-derives its ops on the current data (`confirmedOps`) and only ever places, never takes off; the component only forwards them. Its clicks, Escape handling, row menu, phone sheet and dialogs are
+  covered in a real browser by `frontend/e2e/given-*.e2e.ts` (`npm run e2e`, see "Frontend tests"); a real server,
+  Discord, the sheet and a real phone still need the hand-test in `docs/PLANS.md`. Escape layering: Mantine's modals
+  listen for Escape on `window` in the CAPTURE phase, so the panel's own Escape listener is a capture listener too
+  (a bubble one, added by the re-render a closing menu or question causes mid-event, also ran). Tap-then-tap only, no drag.
 - **Optimistic hooks** (`frontend/src/api.ts`): `usePlaceGiven`, `useGivenFeedsNothing` and `useSetGivenExpected`
   write the shown list into the cached board at once. The first two share `placementOptions`, which counts
   mutations in flight per `(hunt, puzzle)` (`givenInFlight`, `flightStart`/`flightEnd`): a response is applied,
