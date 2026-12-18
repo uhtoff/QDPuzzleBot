@@ -13,11 +13,11 @@ const LIST = [g(1, "ADULTERATING"), g(2, "ARIEL"), g(3, "BAKER")];
 const puzzle = (given?: GivenAnswer[]) =>
   ({ id: 7, name: "P", ...(given ? { given_answers: given } : {}) }) as unknown as Puzzle;
 
-function render(p: Puzzle): string {
+function render(p: Puzzle, onSortOntoMinis?: () => void): string {
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <MantineProvider>
-        <GivenAnswersSection puzzle={p} huntUid="h1" editable />
+        <GivenAnswersSection puzzle={p} huntUid="h1" editable onSortOntoMinis={onSortOntoMinis} />
       </MantineProvider>
     </QueryClientProvider>,
   ).replace(/<style[^>]*>.*?<\/style>/g, "");
@@ -39,6 +39,27 @@ describe("GivenAnswersSection markup", () => {
     expect(html).toContain("Given answers (3)");
     for (const a of LIST) expect(html).toContain(a.answer);
     expect(html).not.toContain("Add given answers");
+  });
+});
+
+describe("the Sort onto minis button", () => {
+  const withMinis = (given: GivenAnswer[], minis: number) =>
+    ({ ...puzzle(given), mini_puzzles: Array.from({ length: minis }, (_, i) => ({ id: 100 + i, name: `M${i}` })) }) as unknown as Puzzle;
+  const open = () => {};
+  it("is offered with given answers and at least one mini", () => {
+    const html = render(withMinis(LIST, 2), open);
+    expect(html).toContain("Sort onto minis");
+    expect(html).not.toContain("Add minis to sort these onto.");
+  });
+  it("is replaced by a hint when there are given answers but no minis", () => {
+    const html = render(withMinis(LIST, 0), open);
+    expect(html).not.toContain("Sort onto minis");
+    expect(html).toContain("Add minis to sort these onto.");
+  });
+  it("is absent, with no hint, when there are no given answers", () => {
+    const html = render(withMinis([], 2), open);
+    expect(html).not.toContain("Sort onto minis");
+    expect(html).not.toContain("Add minis to sort these onto.");
   });
 });
 

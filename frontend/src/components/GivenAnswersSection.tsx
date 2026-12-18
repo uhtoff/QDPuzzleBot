@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Box, Button, Divider, Group, Menu, ScrollArea, Stack, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
-import { IconPlus } from "@tabler/icons-react";
+import { IconArrowsShuffle, IconPlus } from "@tabler/icons-react";
 import { ApiError, useAddGiven, useEditGiven, useRemoveGiven } from "../api";
 import { parseGiven, planAddChoice, withoutDuplicates, planEdit, type AddChoice } from "../lib/given";
 import type { GivenAnswer, Puzzle } from "../types";
@@ -12,14 +12,17 @@ interface Editing { id: number; text: string; confirm: boolean }
 
 /**
  * A puzzle's given answers: a pasted list the puzzle hands out (not its own
- * answers). Added, edited and removed here; placing them on minis comes later.
+ * answers). Added, edited and removed here; sorted onto the minis in the panel
+ * the "Sort onto minis" button opens (GivenMatchingPanel).
  * Everything shows at once and is put back, with a toast, if the server refuses.
  * Absent for a mini, whose payload has no `given_answers`.
  */
-export function GivenAnswersSection({ puzzle, huntUid, editable = true }: {
+export function GivenAnswersSection({ puzzle, huntUid, editable = true, onSortOntoMinis }: {
   puzzle: Puzzle;
   huntUid: string;
   editable?: boolean;
+  /** Opens the panel that sorts the given answers onto the minis. Without it there is no button. */
+  onSortOntoMinis?: () => void;
 }) {
   const [pasting, setPasting] = useState(false);
   const [text, setText] = useState("");
@@ -113,6 +116,7 @@ export function GivenAnswersSection({ puzzle, huntUid, editable = true }: {
 
   const hasList = sorted.length > 0;
   if (!editable && !hasList) return null;
+  const hasMinis = (puzzle.mini_puzzles?.length ?? 0) > 0;
 
   return (
     <Stack gap="xs">
@@ -160,10 +164,18 @@ export function GivenAnswersSection({ puzzle, huntUid, editable = true }: {
       )}
 
       {editable && !pasting && (
-        <Group>
+        <Group gap="xs">
           <Button variant="subtle" size="xs" leftSection={<IconPlus size={14} />} onClick={openPaste}>
             {hasList ? "Add more" : "Add given answers"}
           </Button>
+          {hasList && onSortOntoMinis && hasMinis && (
+            <Button variant="light" size="xs" leftSection={<IconArrowsShuffle size={14} />} onClick={onSortOntoMinis}>
+              Sort onto minis
+            </Button>
+          )}
+          {hasList && onSortOntoMinis && !hasMinis && (
+            <Text size="xs" c="dimmed">Add minis to sort these onto.</Text>
+          )}
         </Group>
       )}
 
