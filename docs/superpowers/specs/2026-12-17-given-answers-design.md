@@ -1,6 +1,11 @@
 # Given answers: sorting a puzzle's handed-out feeders onto its minis — design
 
-Date: 2026-12-17. Status: design approved by the user 2026-12-17. Nothing here is built.
+Date: 2026-12-17. Status: design approved by the user 2026-12-17. All four build stages are built
+(2026-12-17 and 18, branches `given-answers-1` to `-4`); none is merged, pushed or hand-tested yet. Where a
+stage's plan made a call this document left open, or departed from it, the plan's "Decisions made in this
+plan" section and `docs/PLANS.md` record it: the matching tab is its own tab titled "Matching (<puzzle>)";
+the dashboard panel is two tables worked by tap-then-tap in a dialog, with no drag and no chips (user,
+2026-12-18: "really just a modal version of the matching panel which is great").
 
 Replaces `2026-11-29-minimeta-meta-matching-design.md`, which was written before a mini
 became a puzzle with a `subpuzzle` tag (`2026-12-11-subpuzzle-tag-design.md`, live
