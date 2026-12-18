@@ -48,7 +48,7 @@ test.describe("L. a failed request", () => {
   });
 });
 
-test("M. two placements in flight: the first reply's board push hides the second until its reply; nothing lost", async ({ page, api }) => {
+test("M. two placements in flight: the first reply's board push leaves the second in place; the board is refetched when both are done", async ({ page, api }) => {
   await openPanel(page);
   await setFilter(page, "All");
   const first = api.hold("placement");
@@ -61,25 +61,28 @@ test("M. two placements in flight: the first reply's board push hides the second
   await second.arrived;
   await expect(onCell(page, "SEVEN SWORDS")).toHaveText("The Wheel");
   await expect(onCell(page, "LANTERN")).toHaveText("The Hermit");
-  // The first reply, and the board event the server pushes with it, whose refetch returns the
-  // server's state: SEVEN SWORDS placed, LANTERN not yet (its request is still held).
+  // The first reply, and the board event the server pushes with it. The page hears the event
+  // (it refetches the hunt's evidence) but does not refetch the board, whose server copy has
+  // SEVEN SWORDS placed and LANTERN not yet (its request is still held).
+  const boardGets = () => api.requests.filter((r) => r.method === "GET" && r.path === `/api/hunts/${HUNT_UID}`).length;
   const pushes = api.boardPushes;
-  const refetched = page.waitForResponse((r) => r.url().endsWith(`/api/hunts/${HUNT_UID}`));
+  const gets = boardGets();
+  const heard = page.waitForResponse((r) => r.url().includes("/api/evidence?"));
   first.release();
-  await refetched;
+  await heard;
   expect(api.boardPushes).toBe(pushes + 1);
   await quiet(page);
+  expect(boardGets()).toBe(gets);
   await expect(onCell(page, "SEVEN SWORDS")).toHaveText("The Wheel");
-  // OBSERVED: the echo's refetch replaces the cached board with the server's, so LANTERN's
-  // optimistic placement is gone (On empty, counted as unplaced again) until its own reply
-  // lands. The in-flight counting in api.ts keeps a REPLY from overwriting a later tap, but not
-  // the board push's refetch.
-  await expect(onCell(page, "LANTERN")).toHaveText("");
-  await expect(badge(page, "Unplaced")).toHaveText("Unplaced 4");
-  const refetchedAgain = page.waitForResponse((r) => r.url().endsWith(`/api/hunts/${HUNT_UID}`));
+  await expect(onCell(page, "LANTERN")).toHaveText("The Hermit");
+  await expect(badge(page, "Unplaced")).toHaveText("Unplaced 3");
+  // The second reply: the last write to settle refetches the board, once (its own push comes
+  // before the reply, while the write still counts as in flight, and is skipped like the first).
+  const refetched = page.waitForResponse((r) => r.url().endsWith(`/api/hunts/${HUNT_UID}`));
   second.release();
-  await refetchedAgain;
+  await refetched;
   await quiet(page);
+  expect(boardGets()).toBe(gets + 1);
   await expect(onCell(page, "SEVEN SWORDS")).toHaveText("The Wheel");
   await expect(onCell(page, "LANTERN")).toHaveText("The Hermit");
   await expect(badge(page, "Unplaced")).toHaveText("Unplaced 3");

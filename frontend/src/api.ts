@@ -852,12 +852,30 @@ function setGivenState(qc: QueryClient, uid: string, puzzleId: number, given: Gi
 // that does not yet include the later ones must not overwrite their optimistic
 // state, and a failure must not restore a snapshot that predates them.
 const givenInFlight = new Map<string, number>();
-const flightKey = (uid: string, puzzleId: number) => `${uid}:${puzzleId}`;
-const flightCount = (uid: string, puzzleId: number) => givenInFlight.get(flightKey(uid, puzzleId)) ?? 0;
-function flightStart(uid: string, puzzleId: number) { givenInFlight.set(flightKey(uid, puzzleId), flightCount(uid, puzzleId) + 1); }
-function flightEnd(uid: string, puzzleId: number) {
+// A placement counts under its puzzle's id. A mini's expected count counts under
+// its own key (`expectedFlight`): it holds off board refetches like the rest, but
+// must not stop a lone placement on that puzzle applying its reply or rolling back.
+type FlightId = number | string;
+const expectedFlight = (parentId: number): FlightId => `expected-${parentId}`;
+const flightKey = (uid: string, puzzleId: FlightId) => `${uid}:${puzzleId}`;
+const flightCount = (uid: string, puzzleId: FlightId) => givenInFlight.get(flightKey(uid, puzzleId)) ?? 0;
+function flightStart(uid: string, puzzleId: FlightId) { givenInFlight.set(flightKey(uid, puzzleId), flightCount(uid, puzzleId) + 1); }
+function flightEnd(uid: string, puzzleId: FlightId) {
   const n = flightCount(uid, puzzleId) - 1;
   if (n > 0) givenInFlight.set(flightKey(uid, puzzleId), n); else givenInFlight.delete(flightKey(uid, puzzleId));
+}
+/** Is a counted given write (a placement, feeds-nothing, a mini's expected count)
+ *  still in flight for this hunt, in this tab? While one is, the board must not
+ *  be refetched: the server's copy lacks the later writes, and would take their
+ *  shown state off the screen until their own replies land. The last to settle
+ *  refetches (`flightSettled`), so a change skipped meanwhile is shown then. */
+export function givenWritesInFlight(uid: string): boolean {
+  for (const key of givenInFlight.keys()) if (key.startsWith(`${uid}:`)) return true;
+  return false;
+}
+function flightSettled(qc: QueryClient, uid: string, puzzleId: FlightId) {
+  flightEnd(uid, puzzleId);
+  if (!givenWritesInFlight(uid)) return qc.invalidateQueries({ queryKey: ["hunt", uid] });
 }
 
 export interface GivenStateReply { given_answers: GivenAnswer[]; minis: MiniGivenState[] }
@@ -884,11 +902,8 @@ function placementOptions<V extends { puzzleId: number; shown: GivenAnswer[] }>(
       if (ctx && flightCount(uid, v.puzzleId) <= 1) setGiven(qc, uid, v.puzzleId, ctx.previous);
       if (givenErrorToasts(e)) notifyError(e);
     },
-    onSettled: (_d: unknown, _e: unknown, v: V) => {
-      flightEnd(uid, v.puzzleId);
-      // Refetch once the last one is done, so a refetch cannot land between two.
-      if (flightCount(uid, v.puzzleId) === 0) return qc.invalidateQueries({ queryKey: ["hunt", uid] });
-    },
+    // Refetch once the last one is done, so a refetch cannot land between two.
+    onSettled: (_d: unknown, _e: unknown, v: V) => flightSettled(qc, uid, v.puzzleId),
   };
 }
 
@@ -941,6 +956,7 @@ export function setGivenExpectedOptions(qc: QueryClient, uid: string) {
     mutationFn: (v: SetGivenExpectedVars) =>
       apiSend<ExpectedPair>(`/api/puzzles/${v.miniId}/given_expected`, "POST", { count: v.count, guess: v.guess }),
     onMutate: async (v: SetGivenExpectedVars) => {
+      flightStart(uid, expectedFlight(v.parentId));
       await qc.cancelQueries({ queryKey: ["hunt", uid] });
       const previous = miniPair(qc, uid, v.parentId, v.miniId);
       setMiniPair(qc, uid, v.parentId, v.miniId, { given_expected: v.count, given_expected_confirmed: v.count === null ? true : !v.guess });
@@ -952,7 +968,7 @@ export function setGivenExpectedOptions(qc: QueryClient, uid: string) {
       if (ctx?.previous) setMiniPair(qc, uid, v.parentId, v.miniId, ctx.previous);
       notifyError(e);
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+    onSettled: (_d: unknown, _e: unknown, v: SetGivenExpectedVars) => flightSettled(qc, uid, expectedFlight(v.parentId)),
   };
 }
 export const useSetGivenExpected = (uid: string) => { const qc = useQueryClient(); return useMutation(setGivenExpectedOptions(qc, uid)); };

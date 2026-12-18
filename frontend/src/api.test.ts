@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import {
   ApiError, addGivenOptions, editGivenOptions, deleteRoundBody, friendlyError, givenErrorToasts, withSolveApplied,
-  givenFeedsNothingOptions, placeGivenOptions, rebuildGivenMatchingOptions, setGivenExpectedOptions, withGivenState,
+  givenFeedsNothingOptions, givenWritesInFlight, placeGivenOptions, rebuildGivenMatchingOptions, setGivenExpectedOptions, withGivenState,
 } from "./api";
 import { notifyError } from "./util";
 
@@ -349,10 +349,13 @@ describe("setGivenExpectedOptions", () => {
   it("shows a guess as unconfirmed on every copy, and a null as confirmed", async () => {
     const { qc, pairs } = seed();
     const o = setGivenExpectedOptions(qc, "u");
-    await o.onMutate({ parentId: 5, miniId: 10, count: 3, guess: true });
+    const a = { parentId: 5, miniId: 10, count: 3, guess: true };
+    const b = { parentId: 5, miniId: 11, count: null, guess: true };
+    await o.onMutate(a);
     expect(pairs()).toEqual([[[3, false], [null, true]], [[3, false], [null, true]]]);
-    await o.onMutate({ parentId: 5, miniId: 11, count: null, guess: true });
+    await o.onMutate(b);
     expect(pairs()[0][1]).toEqual([null, true]);
+    o.onSettled(undefined, null, a); o.onSettled(undefined, null, b);
   });
   it("writes the returned pair, and restores the previous one with a toast on failure", async () => {
     const { qc, pairs } = seed();
@@ -360,14 +363,95 @@ describe("setGivenExpectedOptions", () => {
     const v = { parentId: 5, miniId: 10, count: 3, guess: false };
     const ctx = await o.onMutate(v);
     o.onSuccess({ given_expected: 4, given_expected_confirmed: true }, v);
+    o.onSettled(undefined, null, v);
     expect(pairs()[1][0]).toEqual([4, true]);
     const w = { parentId: 5, miniId: 11, count: 9, guess: true };
     const cw = await o.onMutate(w);
     o.onError(new ApiError("x", "bad_count", 400), w, cw);
+    o.onSettled(undefined, null, w);
     expect(pairs()[0][1]).toEqual([null, true]);
     expect(pairs()[0][0]).toEqual([4, true]);
     expect(notifyError).toHaveBeenCalledTimes(1);
     expect(ctx).toBeDefined();
+  });
+});
+
+describe("givenWritesInFlight", () => {
+  const seed = () => {
+    const qc = new QueryClient();
+    const board = () => ({ board: [{ puzzles: [
+      { id: 5, given_answers: [ga(1), ga(2)], mini_puzzles: [mini(10), mini(11)] },
+      { id: 6, given_answers: [ga(3)], mini_puzzles: [mini(20)] },
+    ] }] });
+    qc.setQueryData(["hunt", "u"], board());
+    qc.setQueryData(["hunt", "other"], board());
+    const refetch = vi.spyOn(qc, "invalidateQueries");
+    return { qc, refetch };
+  };
+  const place = (puzzleId: number, answerId: number, miniId: number) =>
+    ({ puzzleId, op: { kind: "place" as const, answerId, miniId, mode: "add" as const }, shown: [] });
+
+  it("is true for the hunt from a write's start to the last one settling, and never for another hunt", async () => {
+    const { qc, refetch } = seed();
+    const o = placeGivenOptions(qc, "u");
+    expect(givenWritesInFlight("u")).toBe(false);
+    const a = place(5, 1, 10), b = place(5, 2, 11);
+    await o.onMutate(a); await o.onMutate(b);
+    expect(givenWritesInFlight("u")).toBe(true);
+    expect(givenWritesInFlight("other")).toBe(false);
+    o.onSettled(undefined, null, a);
+    expect(givenWritesInFlight("u")).toBe(true);
+    expect(refetch).not.toHaveBeenCalled();
+    o.onSettled(undefined, null, b);
+    expect(givenWritesInFlight("u")).toBe(false);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(refetch).toHaveBeenCalledWith({ queryKey: ["hunt", "u"] });
+  });
+  it("writes on two puzzles of one hunt: the board is refetched only when both are done", async () => {
+    const { qc, refetch } = seed();
+    const o = placeGivenOptions(qc, "u");
+    const a = place(5, 1, 10), b = place(6, 3, 20);
+    await o.onMutate(a); await o.onMutate(b);
+    o.onSettled(undefined, null, a);
+    expect(givenWritesInFlight("u")).toBe(true);
+    expect(refetch).not.toHaveBeenCalled();
+    o.onSettled(undefined, null, b);
+    expect(givenWritesInFlight("u")).toBe(false);
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+  it("a mini's expected count and feeds-nothing count too; a failure also ends the flight", async () => {
+    const { qc, refetch } = seed();
+    const e = setGivenExpectedOptions(qc, "u");
+    const f = givenFeedsNothingOptions(qc, "u");
+    const ev = { parentId: 5, miniId: 10, count: 3, guess: false };
+    const fv = { puzzleId: 5, answerId: 2, on: true, shown: [] };
+    const ce = await e.onMutate(ev);
+    expect(givenWritesInFlight("u")).toBe(true);
+    await f.onMutate(fv);
+    e.onError(new ApiError("x", "bad_count", 400), ev, ce);
+    e.onSettled(undefined, null, ev);
+    expect(givenWritesInFlight("u")).toBe(true);
+    expect(refetch).not.toHaveBeenCalled();
+    f.onSettled(undefined, null, fv);
+    expect(givenWritesInFlight("u")).toBe(false);
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+  it("a placement that fails while an expected count is in flight is still put back", async () => {
+    const { qc, refetch } = seed();
+    const e = setGivenExpectedOptions(qc, "u");
+    const o = placeGivenOptions(qc, "u");
+    const placed = () => (qc.getQueryData(["hunt", "u"]) as any).board[0].puzzles[0].given_answers.map((g: any) => g.placed_on);
+    const ev = { parentId: 5, miniId: 10, count: 3, guess: false };
+    const pv = { ...place(5, 1, 10), shown: [ga(1, [10]), ga(2)] };
+    await e.onMutate(ev);
+    const cp = await o.onMutate(pv);
+    expect(placed()).toEqual([[10], []]);
+    o.onError(new ApiError("x", "bad_mini", 400), pv, cp);
+    o.onSettled(undefined, null, pv);
+    expect(placed()).toEqual([[], []]);
+    expect(refetch).not.toHaveBeenCalled();
+    e.onSettled(undefined, null, ev);
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 });
 

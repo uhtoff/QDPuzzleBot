@@ -309,12 +309,15 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   listen for Escape on `window` in the CAPTURE phase, so the panel's own Escape listener is a capture listener too
   (a bubble one, added by the re-render a closing menu or question causes mid-event, also ran). Tap-then-tap only, no drag.
 - **Optimistic hooks** (`frontend/src/api.ts`): `usePlaceGiven`, `useGivenFeedsNothing` and `useSetGivenExpected`
-  write the shown list into the cached board at once. The first two share `placementOptions`, which counts
-  mutations in flight per `(hunt, puzzle)` (`givenInFlight`, `flightStart`/`flightEnd`): a response is applied,
-  and a failure rolls back, only when it is the last in flight, and the board is refetched once the count
-  reaches 0, so quick taps never overwrite each other (the newest change can flicker before settling). But the server's board push after each write (below) triggers a refetch that is not counted: with two
-  placements in flight, the first one's push replaces the cached board and the second's optimistic placement
-  disappears until its own reply lands (seen in `frontend/e2e/given-live.e2e.ts`, test M; not yet decided).
+  write the shown state into the cached board at once, and all three count as writes in flight per
+  `(hunt, puzzle)` (`givenInFlight`, `flightStart`/`flightSettled`; set-expected counts under its own key, `expectedFlight`, so it never changes which placement is "last"). In
+  the two placement hooks (`placementOptions`) a response is applied, and a failure rolls back, only when it is
+  the last in flight on its puzzle. The board is refetched once, when the hunt's last write settles. While
+  `givenWritesInFlight(uid)` is true, `HuntBoard`'s board-event handler skips its hunt refetch (the server's
+  push after each write, below, would otherwise replace the cached board and take the later taps' shown state
+  off the screen until their own replies landed: `frontend/e2e/given-live.e2e.ts`, test M). So a teammate's
+  change arriving mid-write is shown when the write settles. The handler's other refetches (evidence, canvases,
+  puzzle images) are not skipped. Add / edit / remove of a given answer (`givenOptions`) are NOT counted.
 - **Rebuild route** `POST /api/puzzles/<id>/given_matching/rebuild` (organisers; `rebuild_given_matching` in
   `bot/web/actions.py`) AWAITS `refresh_given_matching_tab` and takes NO puzzle lock, as `!rebuild_matching`
   does: the refresh holds the roll-up lock and takes the puzzle's own inside it (`bot/core/locks.py`). It

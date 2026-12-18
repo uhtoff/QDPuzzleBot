@@ -19,7 +19,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { notifications } from "@mantine/notifications";
 import { IconArrowLeft, IconBrowserX } from "@tabler/icons-react";
-import { useEvidence, useHunt } from "../api";
+import { givenWritesInFlight, useEvidence, useHunt } from "../api";
 import { boardLinkFromMessage, closeSolved, extensionSupports } from "../lib/extension";
 import { boardViews, type BoardView } from "../lib/boardViews";
 import { boardGroupRows, filterActive, type PuzzleFilter } from "../lib/puzzleFilter";
@@ -233,7 +233,10 @@ export default function HuntBoard() {
   const qc = useQueryClient();
   const live = useActivityFeed((u) => {
     if (u === uid) {
-      qc.invalidateQueries({ queryKey: ["hunt", uid] });
+      // Not while this tab has a given-answer write in flight: the refetch would
+      // take the later taps' shown state off the screen. The last write to
+      // settle refetches the board itself (api.ts, givenWritesInFlight).
+      if (!givenWritesInFlight(uid)) qc.invalidateQueries({ queryKey: ["hunt", uid] });
       qc.invalidateQueries({ queryKey: ["evidence", uid] });
       qc.invalidateQueries({ queryKey: ["canvases", uid] });
       // Puzzle images are keyed by puzzle id, not by hunt, so they need a

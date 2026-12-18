@@ -2656,8 +2656,8 @@ counts as its number; an over-filled mini subtracts nothing).
     (fill mode), then tap as fast as you can, in this order, ten times: ARIEL, BAKER, DELTA, EMBER, FLINT, GOLF,
     MOCK TURTLE SOUP (seven adds), then ARIEL, BAKER, DELTA (three take-offs). Expect the panel to end with
     Spare Two Assigned 4: EMBER, FLINT, GOLF, MOCK TURTLE SOUP on it, whatever else they were on kept;
-    ARIEL, BAKER and DELTA not on it. Note any flicker (a row appearing, vanishing and appearing again): the
-    code says the newest change can flicker for a moment before settling and the final state is right. Wait ten
+    ARIEL, BAKER and DELTA not on it. There should be no flicker (a row appearing, vanishing and appearing
+    again): the page does not refetch the board while its own placements are in flight. Note any you see. Wait ten
     seconds; the sheet's tables and `!given` must agree (the `!given` lines for EMBER, FLINT, GOLF and MOCK
     TURTLE SOUP now also name Spare Two, in mini order).
 
@@ -2666,7 +2666,7 @@ counts as its number; an over-filled mini subtracts nothing).
     the test host, `curl -s 127.0.0.1:9102/metrics | grep puzzbot_web_requests_total` (9102 is the test
     bot's metrics port, per `ops/monitoring/INSTALL.md`) and subtract. The metric has the labels `guild`,
     `hunt`, `route` and `status` (no method label). Watch two lines: the one whose `route` is the hunt
-    board's, `/api/hunts/<uid>` (it moves by about ten for each dashboard tab open), and the one whose
+    board's, `/api/hunts/<uid>` (it moves by about ten for each OTHER dashboard tab open; the tab doing the tapping skips the board refetch while its own placements overlap, so it adds fewer, down to one for the whole burst), and the one whose
     `route` is the placement route, `/api/puzzles/<int:puzzle_id>/given/<int:answer_id>/placement` (it
     moves by ten); (2) the same for `grep puzzbot_google_requests_total` (the matching
     tab's refresh is debounced, so the Sheets count should rise by a handful, not by ten times three); (3) the
