@@ -1802,7 +1802,8 @@ E1. **It cannot be removed.** `!list_sheets` lists "Matching" as sheet 1. `!remo
     remove control.
 E2. **A table renamed by hand.** Rename the matching tab's lower table to "My answers". `!remove_from 2 DELTA`:
     the upper table updates (Oxtail Assigned 2) and the lower one does not; nothing is said in Discord. In the
-    dialog click **Rebuild tab** (organiser): a yellow message naming the missing table; write down its wording.
+    dialog click **Rebuild tab** (organiser): a yellow message, "the GivenAnswers N table is missing from the
+    matching tab" (seen on test 2026-12-18: the same line as Discord's, with no second line saying what to do).
     `!rebuild_matching`: ":warning: Matching tab for Soup Test only partly reconciled: the GivenAnswers N table is
     missing from the matching tab", and a second line about deleting the tab. Rename the table back to exactly
     `GivenAnswers N`, type "oops" over C1, and click **Rebuild tab**: green "Matching tab rebuilt."; DELTA's row
