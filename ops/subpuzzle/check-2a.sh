@@ -16,6 +16,9 @@
 # that compared it with the tag are tag-only: a mini is a puzzle with a `subpuzzle` tag, and
 # the 078 CHECK is "no puzzle holds more than one". To check a database that still has the
 # column (before 080), use this script from the commit before 080.
+# Given answers stage 2: a mini may be the target of a hidden group with no members (it
+# holds its parent's given answers), so "no subpuzzle tag" skips a group whose target is
+# itself a mini; the group's other checks (and 079's name/status/solve-time) still apply.
 set -u
 mode="${1:-}"; db="${2:-}"
 if [ -z "$mode" ] || [ -z "$db" ]; then sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2; fi
@@ -46,6 +49,7 @@ WHERE t.edge_type = 'subpuzzle' GROUP BY t.puzzle_id HAVING COUNT(*) > 1;"
 
 GROUP_CHECK_078="SELECT 'no subpuzzle tag' AS problem, g.id AS group_id, g.target_puzzle_id FROM tag_group g
 WHERE g.type = 'Minimeta' AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.tag_group_id = g.id AND t.edge_type = 'subpuzzle')
+AND NOT EXISTS (SELECT 1 FROM tags mt WHERE mt.puzzle_id = g.target_puzzle_id AND mt.edge_type = 'subpuzzle')
 UNION ALL
 SELECT 'no target puzzle', g.id, g.target_puzzle_id FROM tag_group g LEFT JOIN puzzles p ON p.id = g.target_puzzle_id
 WHERE g.type = 'Minimeta' AND p.id IS NULL

@@ -2890,9 +2890,13 @@ class PuzzleService:
         sheet-refresh error after the delete). Best-effort; never raises."""
         try:
             if PuzzleJsonDb.get_by_attr(id=mini.id) is None:
+                # Its row went in delete_puzzle, which may have failed before
+                # dropping the mini's own hidden group.
+                self._drop_given_group(mini.id)
                 return
             clue_targets |= self._clue_target_ids(hunt, mini)
             PuzzleJsonDb.delete(mini.id)
+            self._drop_given_group(mini.id)
             if guild is not None and mini.channel_id:
                 await self._safe_delete_channel(guild, mini.channel_id)
         except Exception:
@@ -3608,6 +3612,7 @@ class PuzzleService:
         # refresh below can raise. Every mini delete passes through here
         # (delete_mini, delete_minis, !delete_puzzle in its thread).
         if puzzle.mini_of:
+            self._drop_given_group(puzzle.id)
             self._shift_hand_set_expected(mini_group, -(puzzle.expected_answers or 1))
             self._drop_empty_minimeta_group(puzzle.mini_of)
         failed = await self.refresh_targets(hunt, target_groups)
@@ -3820,6 +3825,8 @@ class PuzzleService:
         for puzzle in to_delete:
             if not puzzle.mini_of:
                 self._drop_empty_minimeta_group(puzzle.id)
+            else:
+                self._drop_given_group(puzzle.id)
 
         # A deleted puzzle may also feed an UNRELATED tag group's target (this
         # round's own tag_group is excluded above); refresh those so their
@@ -4292,6 +4299,115 @@ class PuzzleService:
             raise LookupError(answer_id)
         puzzle.given_answers = PuzzleJsonDb.get_given_answers(puzzle.id)
         return text
+
+    # --- placing given answers on a mini's hidden group (stage 2). A given answer is
+    # only ever placed on the hidden Minimeta group of a mini of the puzzle that holds
+    # it (target = the mini, no members). Placing adds no tag to anything, announces
+    # nothing and refreshes no sheet. Every refusal is raised before any write.
+
+    @staticmethod
+    def _given_of(parent, answer_id: int) -> AnswerData:
+        """*parent*'s given answer *answer_id* (as in hand). GivenOnMini when
+        *parent* is itself a mini; LookupError when it holds no such answer."""
+        if parent.mini_of is not None:
+            raise GivenOnMini()
+        answer = next((a for a in (parent.given_answers or []) if a.id == answer_id), None)
+        if answer is None:
+            raise LookupError(answer_id)
+        return answer
+
+    @staticmethod
+    def _check_mini_of(parent, mini) -> None:
+        if mini.mini_of is None or mini.mini_of != parent.id:
+            raise ValueError("not a mini")
+
+    @staticmethod
+    def _reload_given(parent) -> None:
+        """Re-read *parent*'s given answers WITH their placements (get_given_answers
+        reads them without)."""
+        fresh = PuzzleJsonDb.get_by_attr(id=parent.id)
+        parent.given_answers = fresh.given_answers if fresh is not None else []
+
+    @pushes_board()
+    async def place_given_answer(self, hunt, parent, mini, answer_id: int, *,
+                                 only: bool) -> bool:
+        """Place *parent*'s given answer on *mini*'s hidden group, made on first use;
+        with *only*, drop its other placements. True if anything changed.
+        GivenOnMini, ValueError("not a mini") (not a mini of *parent*), LookupError."""
+        self._check_mini_of(parent, mini)
+        self._given_of(parent, answer_id)
+        group = self._hidden_group_for(hunt, mini)
+        changed = PuzzleJsonDb.place_given(parent.id, answer_id, group.id, only=only)
+        self._reload_given(parent)
+        return changed
+
+    @pushes_board()
+    async def unplace_given_answer(self, hunt, parent, mini, answer_id: int) -> None:
+        """Take *parent*'s given answer off *mini*'s hidden group (never made here).
+        GivenOnMini, ValueError("not a mini"), LookupError, ValueError("not placed")."""
+        self._check_mini_of(parent, mini)
+        answer = self._given_of(parent, answer_id)
+        group = TagGroupJsonDb.get_minimeta_group(mini.id)
+        if group is None or group.id not in answer.placements:
+            raise ValueError("not placed")
+        if not PuzzleJsonDb.unplace_given(parent.id, answer_id, group.id):
+            raise ValueError("not placed")
+        self._reload_given(parent)
+
+    @pushes_board()
+    async def clear_given_placements(self, hunt, parent, answer_id: int) -> None:
+        """Take *parent*'s given answer off every mini. GivenOnMini, LookupError."""
+        self._given_of(parent, answer_id)
+        PuzzleJsonDb.clear_given_placements(parent.id, answer_id)
+        self._reload_given(parent)
+
+    @pushes_board()
+    async def set_given_feeds_nothing(self, hunt, parent, answer_id: int, on: bool) -> None:
+        """Mark *parent*'s given answer as feeding nothing (its placements go), or
+        unmark it. GivenOnMini, LookupError."""
+        self._given_of(parent, answer_id)
+        if not PuzzleJsonDb.set_given_feeds_nothing(parent.id, answer_id, on):
+            raise LookupError(answer_id)
+        self._reload_given(parent)
+
+    @pushes_board()
+    async def set_given_expected(self, hunt, mini, count: "int | None", *,
+                                 confirmed: bool) -> None:
+        """How many of its parent's given answers *mini* expects (1..200), on its
+        hidden group, made on first use; None clears it (confirmed), and makes no
+        group. ValueError: "not a mini", "no given answers" (its parent holds none),
+        "bad count"."""
+        if mini.mini_of is None:
+            raise ValueError("not a mini")
+        parent = PuzzleJsonDb.get_by_attr(id=mini.mini_of)
+        if parent is None or not parent.given_answers:
+            raise ValueError("no given answers")
+        if count is not None and not 1 <= count <= 200:
+            raise ValueError("bad count")
+        if count is None:
+            group = TagGroupJsonDb.get_minimeta_group(mini.id)
+            if group is None:
+                return
+            confirmed = True
+        else:
+            group = self._hidden_group_for(hunt, mini)
+        TagGroupJsonDb.set_expected_feeding_answers(group.id, count, confirmed)
+
+    def given_counts(self, hunt, parent) -> "list[tuple[PuzzleData, matching.MetaCount]]":
+        """One (mini, count of the given answers placed on it) per mini of *parent*,
+        in mini-number order."""
+        groups = TagGroupJsonDb.get_given_groups(parent.id)
+        given = parent.given_answers or []
+        return [(mini, matching.given_count(groups.get(mini.id), given))
+                for mini in self.get_minis(parent.id)]
+
+    def given_placed_on(self, parent) -> dict[int, list[int]]:
+        """{given answer id: ids of the minis of *parent* it is placed on, in
+        mini-number order}. A placement on any other group is not listed."""
+        groups = TagGroupJsonDb.get_given_groups(parent.id)
+        minis = [(m.id, groups[m.id].id) for m in self.get_minis(parent.id) if m.id in groups]
+        return {a.id: [mid for mid, gid in minis if gid in a.placements]
+                for a in (parent.given_answers or [])}
 
     @pushes_board()
     async def update_puzzle_field(self, hunt, puzzle, field, value):
@@ -5181,6 +5297,16 @@ class PuzzleService:
         into it. A visible group is never touched (only get_minimeta_group is read)."""
         group = TagGroupJsonDb.get_minimeta_group(parent_id)
         if group is not None and PuzzleJsonDb.count_subpuzzles(group.id) == 0:
+            TagGroupJsonDb.delete(group.id)
+
+    @staticmethod
+    def _drop_given_group(mini_id: int) -> None:
+        """Delete the hidden Minimeta group targeting the mini *mini_id* (the one
+        holding its parent's given answers), if any; its placements go by cascade.
+        Called wherever a mini's row is deleted: tag_group.target_puzzle_id has no
+        foreign key, so nothing else would."""
+        group = TagGroupJsonDb.get_minimeta_group(mini_id)
+        if group is not None:
             TagGroupJsonDb.delete(group.id)
 
 
@@ -7285,6 +7411,11 @@ class PuzzleService:
             minimeta_group = TagGroupJsonDb.get_minimeta_group(parent_id)
             if minimeta_group is not None:
                 TagGroupJsonDb.delete(minimeta_group.id)
+        # And a mini's own (its parent's given answers). The hunt row's delete below
+        # would cascade it too (tag_group.hunt_id); dropped here like the parents'.
+        for mini in puzzles:
+            if mini.mini_of:
+                self._drop_given_group(mini.id)
 
         # Delete each group's category + DB row
         tag_groups = TagGroupJsonDb.get_all(hunt.id)

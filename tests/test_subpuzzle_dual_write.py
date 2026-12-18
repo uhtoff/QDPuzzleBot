@@ -93,7 +93,8 @@ async def _delete_mini_via_service(count):
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         pdb.get_by_attr.return_value = parent
         pdb.get_minis.return_value = []
-        gdb.get_minimeta_group.return_value = make_round(id=70)
+        # By id: the mini (9) is also asked for its own hidden group (given answers).
+        gdb.get_minimeta_group.side_effect = lambda pid: make_round(id=70) if pid == 3 else None
         pdb.count_subpuzzles.return_value = count
         await svc.delete_mini(guild, make_hunt(), mini)
     return gdb
@@ -118,7 +119,7 @@ async def test_remove_minimeta_and_parent_delete_drop_the_group():
          patch("bot.core.puzzle_service.RollupsJsonDb") as rdb:
         rdb.get_by_attr.return_value = None
         pdb.get_minis.return_value = []
-        gdb.get_minimeta_group.return_value = make_round(id=70)
+        gdb.get_minimeta_group.side_effect = lambda pid: make_round(id=70) if pid == 3 else None
         pdb.count_subpuzzles.return_value = 0
         await svc.delete_minis(None, make_hunt(), parent)
         gdb.delete.assert_called_once_with(70)
@@ -193,7 +194,9 @@ async def test_delete_hunt_drops_minimeta_groups():
         gdb.get_minimeta_group.side_effect = minimeta_of
         await svc.delete_hunt(None, hunt)
 
-    assert sorted(c.args for c in gdb.get_minimeta_group.call_args_list) == [(3,), (4,)]
+    # 3 and 4 as parents; 9 and 10 for their own hidden groups (given answers).
+    assert sorted(c.args for c in gdb.get_minimeta_group.call_args_list) == [
+        (3,), (4,), (9,), (10,)]
     assert sorted(c.args for c in gdb.delete.call_args_list) == [(5,), (70,)]
 
 
@@ -208,7 +211,8 @@ async def _delete_mini_directly(count, refresh_raises=False):
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
         pdb.get_minis.return_value = []
-        gdb.get_minimeta_group.return_value = make_round(id=70)
+        # By id: the mini (9) is also asked for its own hidden group (given answers).
+        gdb.get_minimeta_group.side_effect = lambda pid: make_round(id=70) if pid == 3 else None
         pdb.count_subpuzzles.return_value = count
         try:
             await svc.delete_puzzle(None, make_hunt(), mini)
@@ -219,7 +223,8 @@ async def _delete_mini_directly(count, refresh_raises=False):
 
 async def test_delete_puzzle_on_a_mini_drops_the_parents_group():
     gdb, pdb = await _delete_mini_directly(0)
-    gdb.get_minimeta_group.assert_called_once_with(3)
+    # The mini's own hidden group (given answers), then its parent's.
+    assert [c.args for c in gdb.get_minimeta_group.call_args_list] == [(9,), (3,)]
     gdb.delete.assert_called_once_with(70)
     gdb, _ = await _delete_mini_directly(1)
     gdb.delete.assert_not_called()
@@ -234,7 +239,7 @@ async def test_full_round_delete_drops_a_deleted_parents_hidden_group():
     """delete_round deletes puzzles directly, not through delete_puzzle (F2). Member 2
     is a parent with mini 3 and hidden group 70; the target 1 has no hidden group.
     Only 70 is dropped (and the round's own group 5 is deleted as before); the mini
-    is never looked up as a parent."""
+    is looked up once, for its own hidden group (given answers), never as a parent."""
     from bot.core.puzzle_service import PuzzleService
     bot = MagicMock()
     bot.get_cog.return_value = None
@@ -267,5 +272,5 @@ async def test_full_round_delete_drops_a_deleted_parents_hidden_group():
         await svc.delete_round(guild, make_hunt(category_id=500), tag_group, keep_puzzles=False)
 
     assert sorted(c.args[0] for c in pdb.delete.call_args_list) == [1, 2, 3]
-    assert sorted(c.args[0] for c in gdb.get_minimeta_group.call_args_list) == [1, 2]
+    assert sorted(c.args[0] for c in gdb.get_minimeta_group.call_args_list) == [1, 2, 3]
     assert [c.args for c in gdb.delete.call_args_list] == [(70,), (5,)]
