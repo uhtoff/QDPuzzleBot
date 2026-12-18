@@ -45,6 +45,24 @@ def contribution_table_name(page_id):
     return f"Contributions {page_id}"
 
 
+def given_minis_table_name(page_id):
+    """The name of the upper (minis) Table on a puzzle's given-answers matching tab."""
+    return f"GivenMinis {page_id}"
+
+
+def given_answers_table_name(page_id):
+    """The name of the lower (given answers) Table on a puzzle's matching tab."""
+    return f"GivenAnswers {page_id}"
+
+
+def page_table_renames(old_page, new_page):
+    """Old name -> new name for every Table name derived from a page id, for a tab
+    whose page id changes (its Tables must follow, or lookup by name misses)."""
+    return {fn(old_page): fn(new_page)
+            for fn in (contribution_table_name, given_minis_table_name,
+                       given_answers_table_name)}
+
+
 def select_table(tables, name=None):
     """The bot's Table among `tables` (a Sheet's `tables` list), or None.
 
