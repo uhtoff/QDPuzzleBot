@@ -17,6 +17,7 @@ import pytest
 from bot.cogs.puzzles_gsheet import GoogleSheets
 from bot.core import locks
 from bot.core.matching import given_mini_rows
+from bot.core.table_reconcile import place_in_order, plan_rows
 from bot.store.answer_data import AnswerData
 from bot.store.puzzle_data import AdditionalSheetData, PuzzleData
 from tests.conftest import make_hunt, make_puzzle, make_round
@@ -36,12 +37,18 @@ def _given():
 
 def test_rows_are_the_answers_placed_on_this_mini_in_list_order():
     assert given_mini_rows(_given(), make_round(id=21, target_puzzle_id=11)) == \
-        [["a:1", "ARIEL"], ["a:3", "CAROL"]]
+        [["a:1", "ARIEL", 5], ["a:3", "CAROL", 5]]
 
 
 def test_an_answer_on_two_minis_has_a_row_in_each_and_an_unplaced_one_in_neither():
     assert given_mini_rows(_given(), make_round(id=22, target_puzzle_id=12)) == \
-        [["a:1", "ARIEL"], ["a:2", "BAKER"]]
+        [["a:1", "ARIEL", 5], ["a:2", "BAKER", 5]]
+
+
+def test_length_counts_letters_not_spaces():
+    given = [AnswerData(id=9, answer="mock turtle", position=1, placements=[21])]
+    assert given_mini_rows(given, make_round(id=21, target_puzzle_id=11)) == \
+        [["a:9", "MOCK TURTLE", 10]]
 
 
 def test_a_mini_with_no_group_or_nothing_placed_has_no_rows():
@@ -80,16 +87,18 @@ def _header_names(calls):
             hdr["range"])
 
 
-def test_a_minis_table_is_key_and_answer_under_the_contribution_name():
+def test_a_minis_table_fills_the_band_under_the_contribution_name():
     cog = _cog()
     calls = _capture_batch(cog)
     asyncio.run(cog._add_contribution_table(511, header_row=3, **cog._own_table_kw(_mini(True))))
     add = next(r["addTable"]["table"] for b in calls for r in b["requests"] if "addTable" in r)
     assert add["name"] == "Contributions 511"
-    assert (add["range"]["startColumnIndex"], add["range"]["endColumnIndex"]) == (0, 2)
+    # The whole four-column band: nothing in it is outside the Table.
+    assert (add["range"]["startColumnIndex"], add["range"]["endColumnIndex"]) == (0, 4) \
+        == (0, cog.CONTRIBUTION_WIDTH)
     names, rng = _header_names(calls)
-    assert names == ["key", "Answer"]
-    assert (rng["startColumnIndex"], rng["endColumnIndex"], rng["startRowIndex"]) == (0, 2, 3)
+    assert names == ["key", "Answer", "Length", "Notes"]
+    assert (rng["startColumnIndex"], rng["endColumnIndex"], rng["startRowIndex"]) == (0, 4, 3)
 
 
 def test_a_puzzle_that_is_not_a_mini_keeps_the_four_column_table():
@@ -115,7 +124,7 @@ def test_a_ready_minis_new_tab_is_made_in_the_target_layout_and_a_plain_minis_is
         assert cog.generate_puzzle_tab.await_args.kwargs["is_target"] is ready
 
 
-def test_a_ready_minis_generated_tab_carries_the_two_column_table_below_the_header():
+def test_a_ready_minis_generated_tab_carries_its_table_below_the_header():
     cog = _cog()
     calls = _capture_batch(cog)
     cog.create_blank_tab = lambda spreadsheet_id, name, index=None: 511
@@ -129,11 +138,11 @@ def test_a_ready_minis_generated_tab_carries_the_two_column_table_below_the_head
     asyncio.run(cog.generate_puzzle_tab(mini, is_target=True))
     add = next(r["addTable"]["table"] for b in calls for r in b["requests"] if "addTable" in r)
     assert (add["range"]["startColumnIndex"], add["range"]["endColumnIndex"],
-            add["range"]["startRowIndex"]) == (0, 2, 3)
-    assert _header_names(calls)[0] == ["key", "Answer"]
+            add["range"]["startRowIndex"]) == (0, 4, 3)
+    assert _header_names(calls)[0] == ["key", "Answer", "Length", "Notes"]
 
 
-def test_render_lays_the_tab_out_then_reconciles_two_columns_within_the_table():
+def test_render_reconciles_the_bots_three_columns_in_list_order_within_the_table():
     cog = _cog()
     order = []
     cog.spreadsheet_of = lambda p: "SS"
@@ -143,11 +152,14 @@ def test_render_lays_the_tab_out_then_reconciles_two_columns_within_the_table():
         return ["snap"]
     cog._ensure_contribution_table = ensure
     cog.reconcile_table = AsyncMock(return_value=True)
-    rows = [["a:5", "ARIEL"]]
+    rows = [["a:5", "ARIEL", 5]]
     assert asyncio.run(cog.render_given_table(_mini(True), rows)) is True
     assert order == [("ensure", 11, "SS")]
     kw = cog.reconcile_table.await_args.kwargs
-    assert kw == {"page_id": "511", "desired_rows": rows, "data_col_count": 2,
+    # Three of the four columns are the bot's (Notes is not written); new rows
+    # go in at their place in the list; the cells under the Table are greyed.
+    assert kw == {"page_id": "511", "desired_rows": rows, "data_col_count": 3,
+                  "numeric_cols": (2,), "grey_below": True, "in_order": True,
                   "table_name": "Contributions 511", "sheet_snapshot": ["snap"],
                   "spreadsheet_id": "SS", "skip_unchanged": True}
     # No whole_rows: a removed row must not take the solvers' cells beside it.
@@ -192,7 +204,7 @@ def test_a_ready_compact_mini_that_lost_its_table_gets_it_back_without_more_colu
     kinds = [next(iter(r)) for b in calls for r in b["requests"]]
     assert "insertDimension" not in kinds and "cutPaste" not in kinds
     assert kinds.count("addTable") == 1
-    assert _header_names(calls)[0] == ["key", "Answer"]
+    assert _header_names(calls)[0] == ["key", "Answer", "Length", "Notes"]
 
 
 def test_a_plain_compact_minis_tab_is_promoted_once_with_the_minis_header():
@@ -213,7 +225,7 @@ def test_a_plain_compact_minis_tab_is_promoted_once_with_the_minis_header():
     kinds = [next(iter(r)) for r in calls[0]["requests"]]
     assert kinds.index("insertDimension") < kinds.index("addTable")
     add = next(r["addTable"]["table"]["range"] for r in calls[0]["requests"] if "addTable" in r)
-    assert (add["startColumnIndex"], add["endColumnIndex"]) == (0, 2)
+    assert (add["startColumnIndex"], add["endColumnIndex"]) == (0, 4)
 
 
 def test_a_plain_minis_tab_is_promoted_with_the_minis_header():
@@ -237,7 +249,107 @@ def test_a_plain_minis_tab_is_promoted_with_the_minis_header():
     insert = next(r["insertDimension"]["range"] for b in calls for r in b["requests"]
                   if "insertDimension" in r)
     assert (insert["startIndex"], insert["endIndex"]) == (0, 4)   # the target band, unchanged
-    assert _header_names(calls)[0] == ["key", "Answer"]
+    assert _header_names(calls)[0] == ["key", "Answer", "Length", "Notes"]
+
+
+# --- rows go in at their place in the list, and nothing is written over -------
+
+LIST = [["a:1", "ARIEL", 5], ["a:2", "BAKER", 5], ["a:3", "CAROL", 5], ["a:4", "DELTA", 5]]
+
+
+def test_a_new_row_goes_above_the_first_kept_row_that_follows_it_in_the_list():
+    assert place_in_order(["a:2", "a:4"], LIST, [LIST[2], LIST[0]]) == [(0, LIST[0]), (2, LIST[2])]
+    assert place_in_order(["a:1"], LIST, [LIST[3], LIST[1]]) == [(1, LIST[1]), (2, LIST[3])]
+    assert place_in_order([], LIST, [LIST[1], LIST[0]]) == [(0, LIST[0]), (1, LIST[1])]
+
+
+def test_kept_rows_are_never_moved_even_when_a_solver_has_sorted_them_another_way():
+    # DELTA above ARIEL by the solver's own sort; a note row with no key between.
+    assert place_in_order(["a:4", "", "a:1"], LIST, [LIST[1]]) == [(0, LIST[1])]
+    assert place_in_order(["a:4", "", "a:1"], LIST, [LIST[2]]) == [(0, LIST[2])]
+
+
+def test_the_planner_reports_the_rows_that_stay_in_order_after_rekeys_and_deletes():
+    rows = [(4, ["a:2", "BAKER", "5", "note"]), (5, ["", "", "", "stranded note"]),
+            (6, ["a:9", "GONE", "4", ""]), (7, ["a:4", "DELTA", "5", ""])]
+    plan = plan_rows(rows, [LIST[1], LIST[3]], header_row=3)
+    assert plan.kept_keys == ["a:2", "", "a:4"]
+    assert plan.deletes == [6]
+
+
+def _reconcile_mini(values, desired, table_rows):
+    """Reconcile a mini's Table (header at grid row 3, the band A-D) whose
+    values read back as *values*; returns the requests sent."""
+    cog = _cog()
+    cog.get_spreadsheet_id = lambda: "SS"
+    cog.sheet_list = AsyncMock(return_value={"sheets": [{
+        "properties": {"sheetId": 511, "title": "Split Pea", "index": 0,
+                       "gridProperties": {"rowCount": 1000}},
+        "tables": [{"tableId": "T1", "name": "Contributions 511",
+                    "range": {"sheetId": 511, "startRowIndex": 3, "endRowIndex": 4 + table_rows,
+                              "startColumnIndex": 0, "endColumnIndex": 4}}]}]})
+    cog._values_get = AsyncMock(return_value={"values": values})
+    sent = []
+
+    async def batch(body, spreadsheet_id=None, retry_ambiguous=True):
+        sent.append((body["requests"], retry_ambiguous))
+    cog.batch_update = batch
+    cog.spreadsheet_of = lambda p: "SS"
+    assert asyncio.run(cog.render_given_table(_mini(True), desired, skip_unchanged=False)) is True
+    return sent
+
+
+HEAD = [["", "Puzzle Title:"], [], [], ["key", "Answer", "Length", "Notes"]]
+
+
+def test_an_answer_placed_later_is_inserted_above_the_one_that_follows_it_in_the_list():
+    # BAKER is there with a note; a solver has typed under the Table in column B.
+    values = HEAD + [["a:2", "BAKER", "5", "anagram?"], ["", "my working"]]
+    sent = _reconcile_mini(values, [LIST[0], LIST[1]], table_rows=1)
+    reqs, retry = sent[0]
+    kinds = [next(iter(r)) for r in reqs]
+    ins = next(r["insertRange"] for r in reqs if "insertRange" in r)
+    # Room is made at BAKER's row across the Table's full width: BAKER, its note
+    # and the solver's cell below all move down one; nothing is written over.
+    assert ins == {"range": {"sheetId": "511", "startRowIndex": 4, "endRowIndex": 5,
+                             "startColumnIndex": 0, "endColumnIndex": 4},
+                   "shiftDimension": "ROWS"}
+    writes = [r["updateCells"] for r in reqs if "updateCells" in r]
+    new = [w for w in writes if w["rows"][0]["values"][1] == {"userEnteredValue": {"stringValue": "ARIEL"}}]
+    assert len(new) == 1
+    assert (new[0]["range"]["startRowIndex"], new[0]["range"]["endRowIndex"],
+            new[0]["range"]["endColumnIndex"]) == (4, 5, 3)        # Notes is not written
+    assert new[0]["rows"][0]["values"][2] == {"userEnteredValue": {"numberValue": 5}}
+    # The insert comes before the write into the row it opened.
+    assert kinds.index("insertRange") < reqs.index({"updateCells": new[0]})
+    # No write lands on the solver's row (grid row 5 before the insert, 6 after).
+    assert all(w["range"]["endRowIndex"] <= 6 for w in writes)
+    assert not any(w["range"]["startRowIndex"] == 5 and w is not new[0]
+                   and w["rows"][0]["values"][1].get("userEnteredValue", {}).get("stringValue") == "ARIEL"
+                   for w in writes)
+    table = next(r["updateTable"]["table"]["range"] for r in reqs if "updateTable" in r)
+    assert (table["startRowIndex"], table["endRowIndex"], table["endColumnIndex"]) == (3, 6, 4)
+    assert retry is False       # inserting by row index is not safe to replay
+
+
+def test_an_answer_that_comes_last_is_inserted_at_the_end_not_written_over_the_cell_below():
+    values = HEAD + [["a:1", "ARIEL", "5", ""], ["", "my working"]]
+    reqs, _ = _reconcile_mini(values, [LIST[0], LIST[1]], table_rows=1)[0]
+    ins = next(r["insertRange"]["range"] for r in reqs if "insertRange" in r)
+    assert (ins["startRowIndex"], ins["endRowIndex"]) == (5, 6)     # the solver's row moves down
+    assert (ins["startColumnIndex"], ins["endColumnIndex"]) == (0, 4)
+    baker = [r["updateCells"] for r in reqs if "updateCells" in r
+             and r["updateCells"]["rows"][0]["values"][1] == {"userEnteredValue": {"stringValue": "BAKER"}}]
+    assert [w["range"]["startRowIndex"] for w in baker] == [5]
+
+
+def test_a_removed_answer_takes_its_note_with_it_across_the_table_only():
+    values = HEAD + [["a:1", "ARIEL", "5", "note"], ["a:2", "BAKER", "5", ""]]
+    reqs, _ = _reconcile_mini(values, [LIST[1]], table_rows=2)[0]
+    gone = next(r["deleteRange"] for r in reqs if "deleteRange" in r)
+    assert gone["range"] == {"sheetId": "511", "startRowIndex": 4, "endRowIndex": 5,
+                             "startColumnIndex": 0, "endColumnIndex": 4}
+    assert not any("deleteDimension" in r or "insertRange" in r for r in reqs)
 
 
 # --- the service -------------------------------------------------------------
@@ -324,7 +436,7 @@ async def test_minis_first_the_first_refresh_lays_each_mini_out_under_its_lock_t
     # Laid out under the mini's lock while still not ready; rows written once ready.
     assert g.events == [("ensure", 11, True, False), ("render", 11, True),
                         ("ensure", 12, True, False), ("render", 12, True)]
-    assert _renders(g) == [(11, [["a:5", "ARIEL"]], {"skip_unchanged": True}),
+    assert _renders(g) == [(11, [["a:5", "ARIEL", 5]], {"skip_unchanged": True}),
                            (12, [], {"skip_unchanged": True})]
     assert soup.marked == [11, 12]
     # The Feeds line the layout cleared is written back, per mini, after the flag.
@@ -405,7 +517,7 @@ async def test_a_ready_mini_is_kept_in_step_without_being_saved_again():
     g = _gsheet()
     problems, svc = await _refresh(soup, g)
     assert problems == []
-    assert _renders(g) == [(11, [["a:5", "ARIEL"]], {"skip_unchanged": True}),
+    assert _renders(g) == [(11, [["a:5", "ARIEL", 5]], {"skip_unchanged": True}),
                            (12, [], {"skip_unchanged": True})]
     assert g.events == [("render", 11, True), ("render", 12, True)]   # no second layout
     assert soup.marked == []

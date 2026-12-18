@@ -2363,12 +2363,12 @@ reads in 13, and a real phone for 16.
 **Given answers, stage 5: to check on test.** Written from the code (`bot/core/puzzle_service.py`,
 `bot/cogs/puzzles_gsheet.py`, `bot/core/matching.py`) and the header of `migrations/083_given_ready.sql`, and
 **not run**. Nothing in it can be checked by the automated suite, which fakes Google Sheets: whether Sheets accepts
-a two-column Table in the four-column band, and what a mini's tab looks like after it is laid out, are first-hand
-only. If a step does not behave as written, note it; it may be the script. Run it on a tabs hunt first, then repeat
+an `insertRange` across a Table's width (how a new row is put in at its place), and what a mini's tab looks like
+after it is laid out, are first-hand only. If a step does not behave as written, note it; it may be the script. Run it on a tabs hunt first, then repeat
 checks 1 to 4 on a files hunt and on a hunt whose header style is full (`compact` is the default).
 
 *What it is.* Each mini of a puzzle that has given answers carries, on its own tab, a table of the given answers
-placed on it: one column, **Answer**, in the place a target puzzle's roll-up table sits. Design: the last section of
+placed on it, with columns **Answer**, **Length** and **Notes**, in the place a target puzzle's roll-up table sits. Design: the last section of
 `docs/superpowers/specs/2026-12-17-given-answers-design.md`. **Migration 083** adds `puzzles.given_ready`.
 
 *Setup A, givens first (the normal order).* In a hunt on the test site:
@@ -2376,13 +2376,16 @@ placed on it: one column, **Answer**, in the place a target puzzle's roll-up tab
 `!add_mini Split Pea`.
 
 1. **A mini made after the givens is ready from the start.** Open Oxtail's tab. Expect: its header (title, link,
-   status) starts in column B, column A is hidden, and below the header there is a table with one visible column,
-   **Answer**, and no rows. Nothing was typed in the tab before, so nothing has moved. Split Pea's tab is the same.
+   status) starts in column B, column A is hidden, and below the header there is a table with three visible columns,
+   **Answer**, **Length** and **Notes**, and no rows; the cells under it in those columns are grey. Nothing was typed in the tab before, so nothing has moved. Split Pea's tab is the same.
    On the test host: `SELECT name, given_ready FROM puzzles WHERE name IN ('Oxtail','Split Pea') ORDER BY id DESC LIMIT 2;`
    gives 1 and 1.
-2. **Place.** In Soup Five's channel `!feeds Oxtail BAKER`, then `!feeds Oxtail ARIEL`. Within a few seconds Oxtail's
-   table reads ARIEL, BAKER, in that order (the list's order, not the order placed). Split Pea's table is empty.
-   Type a note in the cell to the right of BAKER (column C).
+2. **Place, one at a time.** In Soup Five's channel `!feeds Oxtail BAKER`. Wait until BAKER (Length 5) is in
+   Oxtail's table, type a note in its Notes cell, and type something in the grey cell directly under BAKER. Then
+   `!feeds Oxtail ARIEL`. Expect ARIEL above BAKER (the list's order, not the order placed), BAKER's note still
+   beside BAKER, and what you typed under the table moved down one row, not overwritten. Split Pea's table is
+   empty. **This is the check that rests on Sheets accepting an insert inside a table: if the table does not
+   change, look in `discord.log` for a 400 from Sheets.**
 3. **Move.** `!feeds_only "Split Pea" ARIEL`. Oxtail's table reads BAKER only, with its note still beside it; Split
    Pea's reads ARIEL.
 4. **Two minis, then emptied.** `!feeds "Split Pea" BAKER`: BAKER is in both tables. `!remove_from Oxtail BAKER`:
@@ -2403,7 +2406,7 @@ the grid below the header and a formula that refers to one of them (for example 
 9. **The givens arrive.** In Soup Six's channel `!add_given echo, foxtrot`. Within a few seconds both minis' tabs
    gain the columns at the left: Leek's typed values and its formula are four columns to the right of where they
    were and the formula still gives the same result; the header is in column B with the title, link and the line
-   naming Soup Six all present; the empty **Answer** table is below it. This happens once: `!add_given golf`
+   naming Soup Six all present; the empty table (Answer, Length, Notes) is below it. This happens once: `!add_given golf`
    moves nothing further.
 10. **A puzzle with no given answers is untouched.** A puzzle with minis and no given answers anywhere in the hunt:
     its minis' tabs are exactly as before the deploy.

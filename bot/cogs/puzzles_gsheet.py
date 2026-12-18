@@ -1628,9 +1628,12 @@ class GoogleSheets(commands.Cog):
     # A mini's own Table (given answers stage 5): the given answers placed on it.
     # It sits where a target's contribution Table sits, in the same four-column
     # band and under the same name (contribution_table_name), so the code that
-    # promotes, finds, renames and moves a target's tab serves it unchanged; it
-    # is two columns of that band wide, and the other two are the solvers'.
-    GIVEN_TABLE_HEADER = ["key", "Answer"]
+    # promotes, finds, renames and moves a target's tab serves it unchanged. It
+    # fills the band, so a solver's note (the Notes column) is inside the Table
+    # and moves with its answer; the cells under it in those columns are the
+    # bot's, greyed as under a target's Table.
+    GIVEN_TABLE_HEADER = ["key", "Answer", "Length", "Notes"]
+    GIVEN_TABLE_BOT_COLS = 3    # key, Answer, Length: Notes is the solvers'
     # Evidence tab columns — all bot-owned. Column A (id) is the hidden key the
     # reconcile diffs on (the evidence item id; Source Puzzle names are not unique).
     EVIDENCE_HEADER = ["id", "Source Puzzle", "Note", "Target Puzzle", "Logged At"]
@@ -1910,7 +1913,8 @@ class GoogleSheets(commands.Cog):
                               spreadsheet_id: str | None = None,
                               whole_rows: bool = False,
                               skip_unchanged: bool = False,
-                              rows_for_header=None) -> bool:
+                              rows_for_header=None,
+                              in_order: bool = False) -> bool:
         """Incrementally reconcile the native Table on `page_id` against the FULL
         `desired_rows` (the single source of truth — callers pass the whole desired
         set, not a pre-diff).
@@ -1961,6 +1965,13 @@ class GoogleSheets(commands.Cog):
         new rows. `grey_below` is ignored. No Table found -> logs and writes
         nothing. Default (False) behaviour is unchanged.
 
+        `in_order=True` (a mini's Table of its given answers, which sits on a
+        tab solvers work in) places each new row where `desired_rows`' order puts
+        it (bot.core.table_reconcile.place_in_order) and makes room for it with
+        an `insertRange` across the Table's full width, so the cells below move
+        down: nothing is ever written over. Needs a Table; ignored with
+        `whole_rows`. Default (False) appends below the Table, as always.
+
         `skip_unchanged=True` (the Meta Matching tab, refreshed on every
         assignment) leaves out a row whose cells already read back as wanted AND
         which this process last wrote with the same values -- the second check
@@ -1972,7 +1983,7 @@ class GoogleSheets(commands.Cog):
         Returns True when the reconcile ran (whether or not anything needed
         writing), False when it refused: the page is gone, or the Table it was
         asked for is not on it. Callers that report to a person name the False."""
-        from bot.core.table_reconcile import plan_rows
+        from bot.core.table_reconcile import place_in_order, plan_rows
         # The spreadsheet holding `page_id`: None -> live (the hunt-level
         # Meta Matching/Evidence tabs); a puzzle's render passes spreadsheet_of.
         spreadsheet_id = spreadsheet_id or self.get_spreadsheet_id()
@@ -2157,7 +2168,23 @@ class GoogleSheets(commands.Cog):
                     }})
             next_row = (max(keyed) + 1) if keyed else header_row + 1
         appends = plan.appends
-        if appends:
+        if appends and in_order and table_id is not None and not whole_rows:
+            # One row at a time, top-down: open the row across the Table's full
+            # width (what is below moves down), then write the bot's columns.
+            for offset, row in place_in_order(plan.kept_keys, norm_rows, appends):
+                at = header_row + 1 + offset
+                requests.append({"insertRange": {
+                    "range": {"sheetId": page_id, "startRowIndex": at,
+                              "endRowIndex": at + 1, "startColumnIndex": key_col,
+                              "endColumnIndex": end_col},
+                    "shiftDimension": "ROWS"}})
+                requests.append({"updateCells": {
+                    "range": {"sheetId": page_id, "startRowIndex": at,
+                              "endRowIndex": at + 1, "startColumnIndex": key_col,
+                              "endColumnIndex": key_col + data_col_count},
+                    "fields": "userEnteredValue,textFormatRuns",
+                    "rows": [{"values": _row_cells(row)}]}})
+        elif appends:
             requests.append({"updateCells": {
                 "range": {"sheetId": page_id, "startRowIndex": next_row,
                           "endRowIndex": next_row + len(appends), "startColumnIndex": key_col,
@@ -2222,7 +2249,8 @@ class GoogleSheets(commands.Cog):
             # as read, which the cache may no longer describe.
             written.pop(cache_key, None)
             deletes = any("deleteRange" in r or "deleteDimension" in r
-                          or "insertDimension" in r for r in requests)
+                          or "insertDimension" in r or "insertRange" in r
+                          for r in requests)
             if deletes:
                 # Deleting by row index is not safe to replay on an ambiguous
                 # failure: the rows would have shifted under the indices.
@@ -2846,15 +2874,20 @@ class GoogleSheets(commands.Cog):
     async def render_given_table(self, mini, rows, *, skip_unchanged=True) -> bool:
         """Reconcile the Table on a READY *mini*'s own tab against *rows* (one
         [key, ANSWER] per given answer placed on it, bot.core.matching.given_mini_rows).
-        A Table deleted by hand is put back first. Rows are removed over the
-        Table's own width only (never the whole sheet row): the solvers' work is
-        beside it. False when the Table could not be found after all."""
+        A Table deleted by hand is put back first. A new answer is INSERTED at
+        its place in the list (in_order), never written over what is there, and
+        a row is removed over the Table's own width only (never the whole sheet
+        row): the solvers' work is beside it. False when the Table could not be
+        found after all."""
         spreadsheet_id = self.spreadsheet_of(mini)
         snapshot = await self._ensure_contribution_table(mini, spreadsheet_id=spreadsheet_id)
         return await self.reconcile_table(
             page_id=mini.google_page_id,
             desired_rows=rows,
-            data_col_count=len(self.GIVEN_TABLE_HEADER),
+            data_col_count=self.GIVEN_TABLE_BOT_COLS,
+            numeric_cols=(2,),
+            grey_below=True,
+            in_order=True,
             table_name=contribution_table_name(mini.google_page_id),
             sheet_snapshot=snapshot,
             spreadsheet_id=spreadsheet_id,

@@ -296,8 +296,11 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
 - **A mini's own table** (stage 5, migration 083 `puzzles.given_ready`): each mini of a puzzle that has
   given answers carries a Table of the given answers placed on it (`matching.given_mini_rows`, written by
   `GoogleSheets.render_given_table`). It is the tab's own Table, under `contribution_table_name(page)` and in
-  the four-column band a target's tab has, but two columns wide (`GIVEN_TABLE_HEADER`: key, Answer); the
-  header is chosen per puzzle by `_own_table_header` / `_own_table_kw` (a mini's own Table is only ever
+  the four-column band a target's tab has, which it fills (`GIVEN_TABLE_HEADER`: key, Answer, Length,
+  Notes; the bot writes the first three, Notes is the solvers'). New rows go in at their place in the given
+  list by `reconcile_table(in_order=True)`: an `insertRange` across the Table's width per new row
+  (`table_reconcile.place_in_order`), never a write over the cells below, because solvers work in this tab.
+  The header is chosen per puzzle by `_own_table_header` / `_own_table_kw` (a mini's own Table is only ever
   this one), so promote, find, rename-on-move and archive are the target code, unforked. `given_ready` is
   the stored truth that the mini's tab is laid out that way: `_header_shift` reads it, it is set as soon
   as the tab has been laid out (before any row is written), and it is never cleared. `commit()` does not

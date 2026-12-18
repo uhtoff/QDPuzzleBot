@@ -408,9 +408,16 @@ say, just the answer really."
   - A mini made while its parent has given answers is ready from the start: its tab is
     made in that layout, and nothing ever moves.
   - A mini whose parent has no given answers is as today: no table, nothing moved.
-- **The table**: a native Table in the place a target puzzle's roll-up table sits, with
-  one column a solver sees, **Answer**, and the hidden key column (the given answer's id).
+- **The table**: a native Table in the place a target puzzle's roll-up table sits, filling
+  the columns opened for it: the hidden key column (the given answer's id), **Answer**,
+  **Length** and **Notes** (user, 2026-12-18, after the Codex review of that day:
+  "answer length and notes please"; it was first built as Answer alone, which left a
+  solver's note outside the table). Notes is the solvers'; the bot never writes it.
   One row per given answer placed on this mini, in the given list's order.
+- **A new row is inserted at its place in the list**, making room across the table's
+  width, and is never written over what is there. Rows already in the table are never
+  moved, so a table a solver has sorted their own way keeps their order. The cells under
+  the table in its columns are the bot's, greyed as under a target puzzle's table.
 - **Kept in step** with the same writes that refresh the parent's matching tab, in the
   same batched, debounced refresh: a placement, a move, a take-off, a given answer edited
   or removed, a mini renamed or deleted. A move leaves no trace on the mini the answer
@@ -418,8 +425,8 @@ say, just the answer really."
 - **It stays.** Taking every answer off a mini leaves its table, empty. Removing the
   parent's last given answer leaves the minis ready (the agent's call, as for the matching
   tab: a solver's added columns are not thrown away, and nothing moves back).
-- A solver's own columns beside Answer are kept; a note stays with its row for the row's
-  life; row operations span the Table's full width.
+- A note stays with its row for the row's life and goes with it when the answer is taken
+  off; row operations span the Table's full width and never the whole sheet row.
 - The tab is still the mini's: it is renamed, moved to the solved spreadsheet and deleted
   with the mini by the code that already does that. The mini is still not a target puzzle
   anywhere a user can see, and `is_target` stays false for it.
