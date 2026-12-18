@@ -97,6 +97,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Minis share their minimeta's voice channel.";
     case "no_hunt_category":
       return "Can't find the hunt's category to copy permissions from.";
+    case "matching_sheet":
+      return "The matching tab belongs to this puzzle's given answers and can't be removed.";
     case "mini_no_tags":
       return "A mini can't be tagged into a group.";
     case "mini_of_a_mini":

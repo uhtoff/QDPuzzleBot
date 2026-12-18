@@ -483,7 +483,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
                     </Text>
                   )}
                   {/* Organiser-tier on the server: it deletes the Google tab. */}
-                  {editable && canManage && !s.manual && (
+                  {editable && canManage && !s.manual && !s.matching && (
                     <ActionIcon
                       variant="subtle"
                       color="red"

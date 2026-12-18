@@ -134,6 +134,8 @@ export interface AdditionalSheet {
   url: string | null;
   /** A tab a solver made by hand in the puzzle's file: listed, never removed from here. */
   manual: boolean;
+  /** The puzzle's given-answers matching tab: listed, never removed from here. */
+  matching?: boolean;
 }
 
 /** A working sheet belonging to the hunt rather than to any one puzzle. */

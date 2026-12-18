@@ -1544,6 +1544,28 @@ class Puzzles(commands.Cog):
         if hunt is None:
             await ctx.send(":x: I can't tell which hunt this is — run this in a hunt channel.")
             return
+        # No with_puzzle_mutex on this command, on purpose: the given-answers
+        # refresh takes its own roll-up lock and then the puzzle's, so awaiting it
+        # under the puzzle's lock would deadlock.
+        puzzle = self.get_puzzle(ctx)
+        if (puzzle is not None and not puzzle.mini_of
+                and (puzzle.given_answers
+                     or any(sh.given_matching for sh in puzzle.additional_sheets))):
+            try:
+                problems = await self.service.refresh_given_matching_tab(
+                    hunt, puzzle, rewrite_header_rows=True)
+            except Exception:
+                logger.exception("rebuild_matching failed for puzzle %s", puzzle.id)
+                await ctx.send(
+                    f":warning: Failed to reconcile the matching tab for {puzzle.name}. "
+                    "Run `!rebuild_matching` again to finish.")
+                return
+            if problems:
+                await ctx.send(f":warning: Matching tab for {puzzle.name} only partly "
+                               "reconciled: " + "; ".join(problems))
+            else:
+                await ctx.send(f":white_check_mark: Matching tab for {puzzle.name} reconciled.")
+            return
         repairs: list[str] = []
         try:
             problems = await self.service.refresh_matching_tab(
@@ -2215,7 +2237,14 @@ class Puzzles(commands.Cog):
         if number < 1 or number > len(puzzle.additional_sheets):
             return await ctx.send(f":x: No additional sheet #{number}. Use !list_sheets to see them.")
         sheet = puzzle.additional_sheets[number - 1]
-        await self.service.remove_sheet_by_index(hunt, puzzle, number)
+        try:
+            await self.service.remove_sheet_by_index(hunt, puzzle, number)
+        except RuntimeError as exc:
+            if str(exc) != "matching_sheet":
+                raise
+            return await ctx.send(
+                ":x: The matching tab belongs to this puzzle's given answers "
+                "and can't be removed.")
         await self.info(ctx, update=True)
         kept = " (its tab stays in the sheet)" if sheet.solver_tab else ""
         return await ctx.send(f":white_check_mark: Removed sheet {sheet.puzzle_name} from puzzle{kept}.")

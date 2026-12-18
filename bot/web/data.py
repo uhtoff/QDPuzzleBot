@@ -661,7 +661,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
 
     sheet_rows = await fetch_all(
         "SELECT s.id, s.puzzle_id, s.puzzle_name, s.google_page_id, "
-        "s.google_sheet_id, s.on_solved_sheet, s.solver_tab "
+        "s.google_sheet_id, s.on_solved_sheet, s.solver_tab, s.given_matching "
         "FROM additional_sheets s JOIN puzzles ON puzzles.id = s.puzzle_id "
         "WHERE puzzles.hunt_id = %s",
         (hunt_id,),
@@ -678,6 +678,8 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                 # A tab a solver made in the puzzle's file (migration 074): the drawer
                 # offers no remove for it (user, 2026-12-09).
                 "manual": bool(s["solver_tab"]),
+                # The given answers' matching tab (migration 082): no remove either.
+                "matching": bool(s["given_matching"]),
             })
 
     # Every answer of the hunt, in position order, for top-level puzzles and minis.
