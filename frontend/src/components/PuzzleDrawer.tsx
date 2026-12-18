@@ -468,6 +468,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
             size="72rem"
             fullScreen={isNarrow}
             title={`Matching: ${puzzle.name}`}
+            closeButtonProps={{ "aria-label": "Close" }}
             styles={{ body: { padding: 0 }, title: { fontWeight: 700 } }}
           >
             {/* Rendered from the drawer's live copy of the puzzle, so another solver's

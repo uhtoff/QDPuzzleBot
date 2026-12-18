@@ -435,6 +435,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
             // empty), so the content is told to hug its rows.
             styles={{ content: { height: "auto" } }}
             title={selRow ? `Place ${selRow.answer}` : ""}
+            closeButtonProps={{ "aria-label": "Close" }}
           >
             <Stack gap={0}>
               {minis.map((m) => (
@@ -486,7 +487,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
         confirmLabel={confirm?.confirmLabel ?? "Place anyway"}
       />
 
-      <Modal opened={alsoFor !== null} onClose={() => setAlsoFor(null)} size="xs" centered
+      <Modal opened={alsoFor !== null} onClose={() => setAlsoFor(null)} size="xs" centered closeButtonProps={{ "aria-label": "Close" }}
         title={alsoFor !== null ? `Also put ${answerText(alsoFor)} on` : ""}>
         <Stack gap={0}>
           {alsoFor !== null && givenAlsoOnMinis(puzzle, alsoFor).map((m) => (
@@ -505,7 +506,8 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
         </Stack>
       </Modal>
 
-      <Modal opened={editing !== null} onClose={() => setEditing(null)} size="sm" centered title="Edit given answer">
+      <Modal opened={editing !== null} onClose={() => setEditing(null)} size="sm" centered title="Edit given answer"
+        closeButtonProps={{ "aria-label": "Close" }}>
         {editing && (
           <Stack gap="xs">
             <TextInput size="sm" aria-label="Given answer" value={editing.text} data-autofocus
