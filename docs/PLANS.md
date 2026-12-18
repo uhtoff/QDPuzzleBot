@@ -1649,6 +1649,251 @@ to Cap. Cap's tab now has a row from each mini.
 7. Repeat the setup with a group made by `!r Round B`, minis and clues as above, then convert
    Round B to a bare Group. Cap's tab loses those rows.
 
+**Given answers: what is left to check on test, in one run (2026-12-18).** This replaces the five per-stage
+scripts below for the purpose of finishing the hand-test: it takes out what has passed, folds the rest
+into one order with one main setup, and is written for the code as it is on staging f8da88b1. Like the scripts it
+is built from, it was **written from the code and has not been run**: a step that misbehaves may be the script.
+Where the code leaves a thing open (what Sheets itself does, timing) the check says so: write down what you see.
+
+*Already passed (user, 2026-12-18), so not repeated:* all of stage 1; stage 2 checks 1 to 11; and, from stage 5,
+that minis get their tables and that a rebuild lays out existing minis. *Left out because the browser tests now
+cover it:* the dialog's own behaviour in stage 4 (taps, menus, Escape layering, Expect entry, the keyboard, the
+over-fill question's wording). What stays is what needs the real server, Discord, a real spreadsheet, two real
+tabs or a real phone.
+
+*Reading the sheet.* The matching tab `Matching (<puzzle>)` has C1 "Answers still needed" and E1 "Unplaced", an
+upper table of minis (Mini, Answer, Assigned, Expected, Need, Notes) and a lower table of given answers (Given
+answer, Length, Assigned to, Notes). A mini's own tab has, under its header, a table Answer, Length, Notes, with
+grey cells below it. Sheets are refreshed in the background a few seconds after each change: **wait about five
+seconds before reading one.**
+
+*Do first:* A2, B2, B3, E3 and G2. They rest on what Google Sheets itself does and nothing automated covers them.
+
+**Part A. Setup, givens first.** In the bot channel `!hunt Given Final:https://example.com, tabs`. In the new
+hunt's channel `!use_solved_sheet`, then `!p Soup Test`. Open the hunt's spreadsheet and keep it open. You need an
+organiser or admin for the rebuilds, renames and deletes.
+
+A1. **Before any given answer.** In Soup Test's channel `!list_sheets`: ":x: No additional sheets found!". No tab
+    named `Matching (Soup Test)`.
+A2. **The matching tab appears.** `!add_given` followed by eight lines (Shift+Enter between them): ARIEL, BAKER,
+    CAROL, DELTA, EMBER, FLINT, GOLF, MOCK TURTLE SOUP. Reply "Added 8 given answers." Within a few seconds a tab
+    `Matching (Soup Test)` appears directly after Soup Test's own tab: column A hidden; C1 0, E1 8; the lower
+    table lists the eight in order with lengths 5, 5, 5, 5, 5, 5, 4, 14; nothing grey; the upper table has no mini
+    rows yet. Soup Test's pinned message lists it under "Extra sheets" and its dashboard drawer under **Sheets**,
+    with no reload (note it if either needs one). `!givens` gives the same reply as `!given` (the new alias).
+A3. **Minis made after the givens are ready from the start.** `!add_mini Split Pea`, `!add_mini Oxtail`,
+    `!add_mini Mock Turtle` (minis 1, 2, 3). Each mini's tab: header (title, link) starting in column B, column A
+    hidden, and under the header an empty table Answer, Length, Notes with grey cells below it. The matching tab's
+    upper table now lists the three in that order, Assigned 0, and their names are links to their tabs. The
+    drawer, left open, gains the **Sort onto minis** button without a reload (note it if it needs one).
+
+**Part B. Placing from Discord, watching the matching tab and the minis' own tabs.** All in Soup Test's channel
+unless it says otherwise.
+
+B1. **A first answer.** `!feeds Oxtail BAKER` (":white_check_mark: `BAKER` is now on Oxtail."). Matching tab:
+    BAKER's Assigned to reads Oxtail and its row is grey and italic; Oxtail Assigned 1; E1 7. Oxtail's own tab:
+    one row, BAKER, 5. Now type "anagram?" in BAKER's Notes cell on Oxtail's tab, and type "mine" in the grey cell
+    directly under BAKER.
+B2. **Do first. A later answer that sorts above it.** `!feeds Oxtail ARIEL`. Oxtail's tab reads ARIEL then BAKER
+    (the list's order, not the order placed); "anagram?" is still beside BAKER; "mine" has moved down one row and
+    was not overwritten. If the table does not change, look in `discord.log` for a 400 from Sheets.
+B3. **Do first. Move, then two minis.** `!feeds_only "Split Pea" ARIEL` (":white_check_mark: `ARIEL` is now on
+    Split Pea only."): Oxtail's tab reads BAKER only, its note still beside it; Split Pea's reads ARIEL. Then
+    `!feeds 1 BAKER`: Split Pea's tab reads ARIEL, BAKER; Oxtail's still BAKER; the matching tab's BAKER row
+    reads "Split Pea, Oxtail" (mini order). Delete your "mine" cell now.
+B4. **Expected counts and over-fill.** In Oxtail's thread `!feeders 2` (":white_check_mark: Oxtail now expects 2
+    given answers."): Oxtail Expected 2, Need 1; C1 1. `!feeders 3?`: Expected `3?`, Need 2; C1 2 (a guess
+    counts). `!feeders 2` again. In Soup Test's channel `!feeds Oxtail DELTA`: Oxtail Assigned 2, Need 0; C1 0;
+    Oxtail's tab reads BAKER, DELTA. `!feeds Oxtail EMBER`: two lines, the second "⚠ Oxtail now has 3 of an
+    expected 2."; Need -1; C1 stays 0. `!remove_from Oxtail EMBER` (":white_check_mark: `EMBER` is off Oxtail."):
+    Oxtail's tab is BAKER, DELTA again.
+B5. **Feeds nothing.** `!feeds_nothing CAROL`: CAROL's Assigned to reads "Feeds nothing", grey; E1 4. CAROL is in
+    no mini's own table.
+B6. **`!given` and the sheet agree.** `!given` replies:
+    ```
+    Given answers (8):
+    1. `ARIEL` → Split Pea
+    2. `BAKER` → Split Pea, Oxtail
+    3. `CAROL` (feeds nothing)
+    4. `DELTA` → Oxtail
+    5. `EMBER`
+    6. `FLINT`
+    7. `GOLF`
+    8. `MOCK TURTLE SOUP`
+    ```
+    Matching tab: Split Pea Assigned 2; Oxtail 2, Expected 2, Need 0; Mock Turtle 0; C1 0, E1 4.
+B7. **An answer on the list twice (new reply).** `!add_given BAKER`: the bot says BAKER is already on the list
+    and offers **Add all**, **Add without duplicates**, **Cancel**. Click **Add all**. Then `!feeds 3 BAKER`:
+    the reply names BAKER as being on the list more than once, says nothing changed and points to the dashboard
+    or `!remove_given`; it must not complain about a group. `!given` shows the second BAKER as number 9. Remove
+    it: `!remove_given 9` (if the bot asks which, it is the unplaced one). `!given` is as in B6 again.
+
+**Part C. Notes, edits and the filter on the matching tab.**
+
+C1. **Notes stay beside their row.** On the matching tab type "ask Bob" in the Notes cell of BAKER's row (lower
+    table) and "needs stew" in Oxtail's Notes (upper). Add a column of your own to the right of Notes in the lower
+    table, headed "Mine", with "x1" in BAKER's row and "x2" in CAROL's (watch that it does not shift the upper
+    table's Notes column; if Sheets will not let you add it, say so). Then, waiting a few seconds after each, and
+    checking each time that every note is still beside the same answer:
+    a. `!edit_given BAKER = BAKER TWO` ("Changed given answer `BAKER` to `BAKER TWO`."): the row reads BAKER
+       TWO, length 8. On Split Pea's and Oxtail's own tabs the row reads BAKER TWO, 8, in the same place, and
+       "anagram?" is still beside it on Oxtail's.
+    b. `!remove_given FLINT` ("Removed given answer `FLINT`."): its row goes and the rows below move up.
+    c. `!add_given HOTEL` ("Added 1 given answer."): a new last row, HOTEL, 5, blank. E1 4.
+C2. **The filter and its warning.** In the lower table filter "Assigned to" by condition, Is empty: EMBER, GOLF,
+    MOCK TURTLE SOUP and HOTEL show. `!feeds 3 EMBER`: EMBER reads Mock Turtle and turns grey (whether Sheets
+    hides it at once is Sheets' to decide: note which); G1 stays blank. `!remove_from 1 ARIEL`: ARIEL is now
+    unplaced but hidden, so G1 should read "⚠ 1 unassigned hidden by a filter - reapply it" (if it stays blank,
+    note it). Reapply the filter: ARIEL shows, G1 blank. Clear the filter. Then `!feeds 1 ARIEL`: on Split Pea's
+    own tab ARIEL goes back in **above** BAKER TWO.
+
+    State after Part C. List: ARIEL, BAKER TWO, CAROL, DELTA, EMBER, GOLF, MOCK TURTLE SOUP, HOTEL. ARIEL on
+    Split Pea; BAKER TWO on Split Pea and Oxtail; CAROL feeds nothing; DELTA on Oxtail; EMBER on Mock Turtle;
+    GOLF, MOCK TURTLE SOUP and HOTEL unplaced. Split Pea 2; Oxtail 2 (Expected 2, Need 0); Mock Turtle 1.
+    C1 0, E1 3.
+
+**Part D. The dashboard dialog on the real server.** As an ordinary member (the team role, not an organiser)
+unless it says otherwise. Open Soup Test's drawer and click **Sort onto minis**. The dialog always opens on the
+**Unplaced** filter: set it to **All** each time you open it.
+
+D1. **It agrees with the sheet.** Badges `Still needed 0`, `Unplaced 3`. The On column matches the state above;
+    minis: Split Pea 2, Oxtail 2 (Expect 2, Need 0), Mock Turtle 1; the Feeds nothing row says 1. There is an
+    **Open matching tab** link and no **Rebuild tab** button.
+D2. **Place and move, with the sheets following.** Tap GOLF, then Mock Turtle: it shows at once. Within a few
+    seconds the matching tab agrees and Mock Turtle's own tab reads EMBER, GOLF. Tap GOLF, then Split Pea: GOLF
+    moved (not added); Mock Turtle's tab reads EMBER; Split Pea's reads ARIEL, BAKER TWO, GOLF.
+D3. **Over-fill.** Tap MOCK TURTLE SOUP, then Oxtail (2 of a confirmed 2): a question "Oxtail expects 2 given
+    answers and already has 2. Place MOCK TURTLE SOUP there anyway?". Close it with the X: nothing placed. Tap
+    them again and click **Place anyway**: Oxtail Assigned 3, Need `1 over`; Oxtail's tab reads BAKER TWO, DELTA,
+    MOCK TURTLE SOUP (14).
+D4. **Expect from the dashboard.** Click Mock Turtle's Expect cell, type `2?`, Enter: Expect `2?`, Need `1?`,
+    `Still needed 1`. The matching tab shows `2?` and C1 1 after a few seconds.
+D5. **Escape, as it feels.** Tap an answer and press Escape: the selection clears and the dialog stays. Press
+    Escape again: the dialog closes and the drawer stays open. Note anything else.
+D6. **Two browser tabs.** Open the dashboard in two tabs, A and B, each with the dialog open on **All**.
+    a. In A tap HOTEL, then Mock Turtle. Within a moment B shows it, with Mock Turtle Assigned 2.
+    b. In B tap HOTEL (selected). In A click HOTEL's **⋯**, **Remove**. In B the row disappears and the selection
+       clears, with no error. In A close the dialog, and in the drawer **Add more**, `HOTEL`, **Add**. Reopen the
+       dialog (All): HOTEL is back, last, unplaced, in both tabs. Close B.
+D7. **Ten placements as fast as you can.** As an organiser in Soup Test's channel `!add_mini Spare` (mini 4; its
+    tab has the empty table from the start). In the dialog tap the **Spare** row (fill mode), then tap as fast as
+    you can: ARIEL, BAKER TWO, DELTA, EMBER, GOLF, MOCK TURTLE SOUP, HOTEL (seven adds), then ARIEL, BAKER TWO,
+    DELTA again (three take-offs). There should be **no flicker** (a row appearing, vanishing and appearing
+    again): note any. Spare ends with Assigned 4. Click **Done**. Wait ten seconds: Spare's own tab reads EMBER,
+    GOLF, MOCK TURTLE SOUP, HOTEL in that order with no blank or doubled row, and the matching tab and `!given`
+    agree. Then `!delete_mini 4`, **Confirm delete**: Spare's row and tab go and nothing else changes.
+D8. **A phone.** On a real phone open the dialog: it fills the screen, with tabs `Answers` and `Minis`. Set
+    **All**, tap HOTEL: a panel slides up titled "Place HOTEL" listing the minis and **Feeds nothing**. Tap
+    Split Pea: placed, the panel closes. The ⋯ buttons are big enough to tap. Note what the back gesture does
+    with the dialog open.
+D9. **A failed request (optional; it stops the test bot).** Only on the test host, as the test site's user
+    `puzzbot-test` and never the live user (check with `whoami`): `systemctl --user stop puzzbot`. In the dialog
+    (All) tap GOLF, then Oxtail: it shows for a moment, goes back, and a red message appears. Write down what it
+    says. Then straight away `systemctl --user start puzzbot`, wait for the bot and reload the dashboard.
+
+    State after Part D (if D8 was done; without it HOTEL is unplaced and Split Pea has 3). ARIEL, BAKER TWO,
+    GOLF and HOTEL on Split Pea (4); BAKER TWO, DELTA and MOCK TURTLE SOUP on Oxtail (3, Expect 2, `1 over`);
+    EMBER on Mock Turtle (1, Expect `2?`); CAROL feeds nothing.
+
+**Part E. Repairs.** As an organiser. Note the matching tab's id: the number after `gid=` with the tab open (N).
+
+E1. **It cannot be removed.** `!list_sheets` lists "Matching" as sheet 1. `!remove_sheet 1`: ":x: The matching
+    tab belongs to this puzzle's given answers and can't be removed." The drawer's **Sheets** entry for it has no
+    remove control.
+E2. **A table renamed by hand.** Rename the matching tab's lower table to "My answers". `!remove_from 2 DELTA`:
+    the upper table updates (Oxtail Assigned 2) and the lower one does not; nothing is said in Discord. In the
+    dialog click **Rebuild tab** (organiser): a yellow message naming the missing table; write down its wording.
+    `!rebuild_matching`: ":warning: Matching tab for Soup Test only partly reconciled: the GivenAnswers N table is
+    missing from the matching tab", and a second line about deleting the tab. Rename the table back to exactly
+    `GivenAnswers N`, type "oops" over C1, and click **Rebuild tab**: green "Matching tab rebuilt."; DELTA's row
+    is right and C1 is a formula again. A non-organiser must not see **Rebuild tab**.
+E3. **Do first. The matching tab's tables lost, the minis still served (new behaviour).** Turn both tables on the
+    matching tab back into plain cells (each table's menu, convert to range; if Sheets offers nothing that keeps
+    the cells, skip to E4). `!feeds 2 DELTA`: nothing on the matching tab is overwritten, **but Oxtail's own tab
+    still gains DELTA**, in order (BAKER TWO, DELTA, MOCK TURTLE SOUP). `!rebuild_matching`: ":warning: Matching
+    tab for Soup Test only partly reconciled: the matching tab has lost its tables".
+E4. **The tab deleted by hand.** Delete the matching tab (right-click, Delete). `!feeds 3 GOLF`: within a few
+    seconds the tab is made again directly after Soup Test's tab, with every row and no notes; `!list_sheets`
+    still lists exactly one sheet. Then `!remove_from 3 GOLF`.
+E5. **A mini's own table repaired.** On Split Pea's tab delete one row of its table by hand, then
+    `!rebuild_matching`: ":white_check_mark: Matching tab for Soup Test reconciled." and the row is back in its
+    place.
+
+**Part F. Renames, solving and moving.**
+
+F1. **Rename a mini.** In Oxtail's thread `!rename_puzzle Oxtail Broth`: the matching tab's Oxtail row and the
+    "Assigned to" cells read Oxtail Broth; on the mini's own tab the title in the header changes **in its own
+    cell** (column B side, nothing written into column A) and its table is untouched. `!rename_puzzle Oxtail`.
+F2. **Rename the puzzle.** In Soup Test's channel `!rename_puzzle Big Soup`: the matching tab's title becomes
+    `Matching (Big Soup)`; its content is unchanged. `!rename_puzzle Soup Test`.
+F3. **Solve and unsolve a ready mini.** `!solve_mini 2 STEW` (":white_check_mark: Solved mini #2: **STEW**"):
+    the matching tab's Oxtail row shows STEW under Answer. On Oxtail's own tab the answer and the solved colour
+    are in the header where they belong, one column right of a plain puzzle's, with nothing in column A; note
+    whether the tab moved to the solved spreadsheet. Its table is still there with its three rows. Then
+    `!remove_from 2 DELTA`: Oxtail's table loses DELTA wherever the tab now is. `!unsolve_mini 2`
+    (":white_check_mark: Mini #2 unmarked as solved."): the header goes back, the table is intact.
+F4. **Solve and unsolve the puzzle.** `!solve PLUM` (if the bot asks, choose Solve; if it refuses because of
+    unsolved minis, say so). Soup Test's own tab and the matching tab move to the solved spreadsheet and turn
+    green; the matching tab's rows 1 and 2 are untouched and its tables carry the new gid in their names. Note
+    where the minis' tabs are. `!feeds 3 GOLF` from the channel: the matching tab in the solved spreadsheet and
+    Mock Turtle's own tab both update. `!unsolve`: the tabs come back, the green goes, and `!remove_from 3 GOLF`
+    still updates both.
+
+**Part G. Minis first.** In the same hunt `!p Leek Test`, then in its channel `!add_mini Leek One` and
+`!add_mini Leek Two`. In Leek One's tab type a few values in the grid below the header and a formula that refers
+to one of them (for example `=B8&"!"` in C8).
+
+G1. **Before any givens, nothing has changed.** Leek One's header is in column A and there is no table.
+G2. **Do first. The givens arrive.** In Leek Test's channel `!add_given echo, foxtrot`. Within a few seconds
+    both minis' tabs gain the columns at the left: Leek One's values and formula are four columns to the right
+    and the formula gives the same result; the header is in column B with the title, the link and the line
+    naming Leek Test all present; the empty table is under it. `!add_given golf` moves nothing further.
+G3. **Full header style.** In the hunt's channel `!update_settings header_style full`, then `!p Chard Test`,
+    two minis, type in one mini's tab as above, then `!add_given india, juliet` in Chard Test's channel. The
+    same as G2, with the full header: check the title, the link and the line naming Chard Test are all still
+    there after the shift, one column right. Then `!feeds 1 INDIA`: the mini's table gains INDIA. Put the style
+    back: `!update_settings header_style compact`.
+G4. **A puzzle with no given answers is untouched.** Any puzzle with minis and no given answers: its minis'
+    tabs have no table and the header in column A.
+
+**Part H. A files hunt (one spreadsheet per puzzle), the short core.** `!hunt Given Files:https://example.com`,
+then in its channel `!p Soup Test`. In Soup Test's channel `!add_given ariel, baker, carol`, then
+`!add_mini Split Pea` and `!add_mini Oxtail`. Open Soup Test's own file.
+
+H1. **Where things are.** `Matching (Soup Test)` is in Soup Test's own file directly after its main tab; the two
+    minis' tabs are in the same file, each with the empty table.
+H2. **Place, note, move.** `!feeds Oxtail BAKER`, then `!feeds Oxtail ARIEL`: Oxtail's tab reads ARIEL, BAKER.
+    Type "ask Bob" in BAKER's Notes on the matching tab, then `!feeds_only 1 BAKER`: the note is still beside
+    BAKER on the matching tab; Oxtail's tab reads ARIEL; Split Pea's reads BAKER.
+H3. **The tab deleted by hand.** Delete the matching tab, then `!feeds 1 CAROL`: it is made again in the same
+    file. If you see two matching tabs, or two entries in `!list_sheets`, say so.
+H4. **Solve.** `!solve PLUM`: the file moves to the hunt's Solved folder (same file, same link); the matching tab
+    stays in it and turns green. `!feeds 2 CAROL` still updates it and Oxtail's tab. `!unsolve`: the file moves
+    back.
+H5. **The file poller.** Wait five minutes, then `!list_sheets`: still one "Matching", and the drawer's Sheets
+    section shows it once with no remove control. The minis' tabs are not listed as solvers' tabs.
+
+**Part I. Deleting, and the server checks.** Back in the tabs hunt, Given Final.
+
+I1. **Delete a mini.** Type "stays" in Oxtail's Notes on the matching tab. `!delete_mini 1`, **Confirm delete**
+    (":white_check_mark: Deleted mini-puzzle **Split Pea**."): Split Pea's row and tab go; the answers that were
+    only on it are blank and no longer grey; "stays" is still beside Oxtail.
+I2. **Delete them all.** `!delete_minis`, **Confirm delete**: the upper table has no mini rows; the lower table
+    keeps every answer, every Assigned to blank except CAROL's "Feeds nothing"; `!given` shows none with an
+    arrow. The matching tab stays.
+I3. **On the server (you, as root, never an agent).** `ops/subpuzzle/check-2a.sh post puzzbot_new_test`: every
+    "must be empty" query is empty.
+I4. **Delete the puzzles.** `!delete_puzzle` and confirm for Soup Test (both hunts), Leek Test and Chard Test.
+    No `Matching (...)` tab is left in the tabs hunt's spreadsheet. Then on the server
+    ``SELECT COUNT(*) FROM additional_sheets WHERE given_matching <> 0;`` reads 0 (unless another puzzle on the
+    test site holds given answers), and no "background refresh_given_matching_tab" line follows in
+    `discord.log`.
+
+*Optional, the load.* Around D7, on the test host: `curl -s 127.0.0.1:9102/metrics | grep
+puzzbot_web_requests_total` before and after, and the same for `puzzbot_google_requests_total`. The placement
+route should move by ten; the hunt board's route by about ten for each OTHER dashboard tab open and by very
+few for the tab doing the tapping; the Sheets count by a handful, not by tens.
+
 **Given answers, stage 1: to check on test.** The setup below has not been run. It was written
 from the code (command names, reply wording and button labels read from `bot/cogs/puzzles.py`
 and `frontend/src/components/GivenAnswersSection.tsx`) and from the header of
