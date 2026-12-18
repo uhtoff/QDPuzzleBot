@@ -3,16 +3,17 @@ import {
   TextInput, UnstyledButton,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
+import { useIsMutating } from "@tanstack/react-query";
 import { IconExternalLink, IconRefresh } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ApiError, useEditGiven, useGivenFeedsNothing, usePlaceGiven, useRebuildGivenMatching, useRemoveGiven, useSetGivenExpected,
+  ApiError, rebuildGivenMatchingKey, useEditGiven, useGivenFeedsNothing, usePlaceGiven, useRebuildGivenMatching, useRemoveGiven, useSetGivenExpected,
 } from "../api";
 import { planEdit } from "../lib/given";
 import {
-  applyGivenOps, checkGivenExpectedInput, givenHint, givenOverfill, givenOverfillPrompt, givenRows, givenTap, givenTotals,
-  reconcileGivenSelection,
-  type GivenFilter, type GivenOp, type GivenRow, type GivenSelection, type GivenTap,
+  applyGivenOps, checkGivenExpectedInput, confirmedOps, givenAlsoOnMinis, givenCanUnplace, givenExpectUnchanged, givenHint,
+  givenOverfill, givenOverfillPrompt, givenPanelBusy, givenRows, givenTap, givenTotals, reconcileGivenPanel,
+  type GivenFilter, type GivenOp, type GivenPanelState, type GivenPending, type GivenRow, type GivenSelection, type GivenTap,
 } from "../lib/givenMatching";
 import { formatExpected, formatNeed, givenCount } from "../lib/matching";
 import { rowActivate } from "../lib/rowActivate";
@@ -36,7 +37,8 @@ const rowBg = (kind: "sel" | "target" | "remove" | null) =>
 /** A pane's most height inside the modal (it shrinks to its rows): the viewport less the modal's chrome. */
 const paneH = (phone: boolean) => (phone ? "max(300px, calc(100dvh - 250px))" : "max(320px, calc(100vh - 300px))");
 
-interface Confirming { title: string; message: string; confirmLabel: string; run: () => void }
+/** The over-fill question: what was asked for, not the ops, so a confirm re-derives them on the data then. */
+interface Confirming { title: string; message: string; confirmLabel: string; pending: GivenPending }
 interface Editing { id: number; text: string; confirm: boolean }
 
 export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "unplaced", onBusyChange }: {
@@ -67,7 +69,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
   const [confirm, setConfirm] = useState<Confirming | null>(null);
   const [editingExpect, setEditingExpect] = useState<number | null>(null);
   const [menuFor, setMenuFor] = useState<number | null>(null);
-  const [alsoFor, setAlsoFor] = useState<GivenRow | null>(null);
+  const [alsoFor, setAlsoFor] = useState<number | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
 
   const given = puzzle.given_answers ?? [];
@@ -78,29 +80,47 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
   const totals = useMemo(() => givenTotals(puzzle), [puzzle]);
   const matchingSheet = puzzle.sheets?.find((s) => s.matching && s.url) ?? null;
 
-  // Another solver's change arrived: the selected answer or the mini being filled may be gone.
-  useEffect(() => {
-    setSel((prev) => reconcileGivenSelection(prev, puzzle));
-  }, [puzzle]);
+  const rowIds = useMemo(() => rows.map((r) => r.id), [rows]);
+  const panel: GivenPanelState = {
+    sel, menuFor, sheetOpen, editingExpect, confirmOpen: confirm !== null, alsoFor, editing: editing?.id ?? null,
+  };
 
+  // Another solver's change arrived (or the filter changed): drop whatever it left stale, the
+  // selection, a menu on a row no longer listed, the sheet, an edit of something gone.
   useEffect(() => {
-    if (sel.kind === "none") return;
+    const r = reconcileGivenPanel(panel, puzzle, rowIds);
+    if (r === panel) return;
+    if (r.sel !== sel) setSel(r.sel);
+    if (r.menuFor !== menuFor) setMenuFor(r.menuFor);
+    if (r.sheetOpen !== sheetOpen) setSheetOpen(r.sheetOpen);
+    if (r.editingExpect !== editingExpect) setEditingExpect(r.editingExpect);
+    if (r.alsoFor !== alsoFor) setAlsoFor(r.alsoFor);
+    if (r.editing === null && editing !== null) setEditing(null);
+  }); // every render: it only sets what changed, so it settles at once
+
+  // Escape clears the selection, but not when it is closing a question, list or menu instead.
+  const escapeBlocked = confirm !== null || alsoFor !== null || editing !== null || menuFor !== null || editingExpect !== null;
+  useEffect(() => {
+    if (sel.kind === "none" || escapeBlocked) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setSel(NONE);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [sel]);
+  }, [sel, escapeBlocked]);
 
-  const busy = sel.kind !== "none" || confirm !== null || editingExpect !== null || menuFor !== null
-    || alsoFor !== null || editing !== null || sheetOpen;
+  const busy = givenPanelBusy(panel, puzzle, rowIds);
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   const selRow = sel.kind === "answer" ? allRows.find((r) => r.id === sel.id) ?? null : null;
   const fillMini = sel.kind === "fill" ? minis.find((m) => m.id === sel.miniId) ?? null : null;
   const answerText = (id: number) => given.find((a) => a.id === id)?.answer ?? "";
-  const canUnplace = selRow !== null && (selRow.on.length > 0 || selRow.feedsNothing);
+  const canUnplace = givenCanUnplace(sel, puzzle);
+  const rebuilding = useIsMutating({
+    mutationKey: rebuildGivenMatchingKey(uid),
+    predicate: (m) => (m.state.variables as { puzzleId?: number } | undefined)?.puzzleId === puzzle.id,
+  }) > 0;
 
   /** Send each op through its hook, `shown` being the list after it and every op before it. */
   function dispatch(ops: GivenOp[]) {
@@ -112,15 +132,16 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
     });
   }
 
-  /** Dispatch, asking first when a placement over-fills a mini past a confirmed count. */
-  function commit(ops: GivenOp[]) {
+  /** Dispatch, asking first when a placement over-fills a mini past a confirmed count. *pending*
+   *  is what was asked for: a confirm works the ops out again from it, on the data then. */
+  function commit(ops: GivenOp[], pending: GivenPending) {
     if (ops.length === 0) return;
     for (let i = 0; i < ops.length; i++) {
       const before = { ...puzzle, given_answers: applyGivenOps(puzzle, ops.slice(0, i)).given_answers };
       const over = givenOverfill(before, ops[i]);
       if (over) {
         const prompt = givenOverfillPrompt(over.mini, over.before, answerText(ops[i].answerId));
-        setConfirm({ ...prompt, run: () => dispatch(ops) });
+        setConfirm({ ...prompt, pending });
         return;
       }
     }
@@ -130,7 +151,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
   function tap(t: GivenTap) {
     const result = givenTap(sel, t, puzzle);
     setSel(result.sel);
-    commit(result.ops);
+    commit(result.ops, { kind: "tap", sel, tap: t });
     if (t.kind === "answer") {
       if (phone && result.sel.kind === "answer") setSheetOpen(true);
     } else {
@@ -146,8 +167,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
       notifications.show({ color: "red", message: parsed.message });
       return;
     }
-    const c = givenCount(m, given);
-    if (parsed.count === c.expected && (parsed.count === null || parsed.guess === !c.confirmed)) return; // unchanged
+    if (givenExpectUnchanged(m, parsed)) return;
     setExpected.mutate({ parentId: puzzle.id, miniId: m.id, count: parsed.count, guess: parsed.guess });
   }
 
@@ -184,7 +204,6 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
 
   const renderAnswer = (r: GivenRow) => {
     const isSel = sel.kind === "answer" && sel.id === r.id;
-    const notOn = minis.filter((m) => !r.on.some((o) => o.id === m.id));
     const cells = (
       <>
         <Table.Td style={{ wordBreak: "break-word" }}>
@@ -221,11 +240,11 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
               <ActionIcon variant="subtle" color="gray" size={phone ? "lg" : "sm"} aria-label={`Actions for ${r.answer}`}>⋯</ActionIcon>
             </Menu.Target>
             <Menu.Dropdown>
-              {r.on.length > 0 && notOn.length > 0 && (
-                <Menu.Item onClick={() => setAlsoFor(r)}>Also on…</Menu.Item>
+              {givenAlsoOnMinis(puzzle, r.id).length > 0 && (
+                <Menu.Item onClick={() => setAlsoFor(r.id)}>Also on…</Menu.Item>
               )}
               {r.on.map((m) => (
-                <Menu.Item key={m.id} onClick={() => commit([{ kind: "remove", answerId: r.id, miniId: m.id }])}>
+                <Menu.Item key={m.id} onClick={() => dispatch([{ kind: "remove", answerId: r.id, miniId: m.id }])}>
                   {`Take off ${m.name}`}
                 </Menu.Item>
               ))}
@@ -371,7 +390,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
           )}
           {detail.hunt.can_manage && (
             <Button size="compact-xs" variant="default" leftSection={<IconRefresh size={12} />}
-              loading={rebuild.isPending} onClick={doRebuild}>
+              loading={rebuilding} onClick={doRebuild}>
               Rebuild tab
             </Button>
           )}
@@ -446,21 +465,25 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
       <ConfirmModal
         opened={confirm !== null}
         onClose={() => setConfirm(null)}
-        onConfirm={() => { confirm?.run(); setConfirm(null); }}
+        onConfirm={() => {
+          // Worked out again on the data now; nothing is sent if the answer or mini has gone.
+          if (confirm) dispatch(confirmedOps(confirm.pending, puzzle));
+          setConfirm(null);
+        }}
         title={confirm?.title ?? ""}
         message={confirm?.message ?? ""}
         confirmLabel={confirm?.confirmLabel ?? "Place anyway"}
       />
 
       <Modal opened={alsoFor !== null} onClose={() => setAlsoFor(null)} size="xs" centered
-        title={alsoFor ? `Also put ${alsoFor.answer} on` : ""}>
+        title={alsoFor !== null ? `Also put ${answerText(alsoFor)} on` : ""}>
         <Stack gap={0}>
-          {alsoFor && minis.filter((m) => !alsoFor.on.some((o) => o.id === m.id)).map((m) => (
+          {alsoFor !== null && givenAlsoOnMinis(puzzle, alsoFor).map((m) => (
             <UnstyledButton key={m.id} py={10} px="xs" style={{ borderBottom: "1px solid var(--mantine-color-gray-2)" }}
               onClick={() => {
-                const row = alsoFor;
+                const pending: GivenPending = { kind: "add", answerId: alsoFor, miniId: m.id };
                 setAlsoFor(null);
-                commit([{ kind: "place", answerId: row.id, miniId: m.id, mode: "add" }]);
+                commit(confirmedOps(pending, puzzle), pending);
               }}>
               <Group justify="space-between" wrap="nowrap">
                 <Text size="sm">{m.name}</Text>

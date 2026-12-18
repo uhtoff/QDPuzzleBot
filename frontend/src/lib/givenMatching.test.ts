@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyGivenOps, checkGivenExpectedInput, givenHint, givenOverfill, givenOverfillPrompt, givenRows,
-  givenTap, givenTotals, reconcileGivenSelection, type GivenSelection,
+  applyGivenOps, checkGivenExpectedInput, confirmedOps, givenAlsoOnMinis, givenCanUnplace, givenExpectUnchanged, givenHint,
+  givenOverfill, givenOverfillPrompt, givenPanelBusy, givenRows, givenTap, givenTotals, reconcileGivenPanel,
+  reconcileGivenSelection, type GivenPanelState, type GivenSelection,
 } from "./givenMatching";
 import {
-  ARIEL, BAKER, CAROL, DELTA, givenFixture, MOCK_SOUP, MOCK_TURTLE, OXTAIL, SPLIT_PEA,
+  ARIEL, BAKER, CAROL, DELTA, given, givenFixture, MOCK_SOUP, MOCK_TURTLE, OXTAIL, SPLIT_PEA,
 } from "./givenMatchingFixture";
 import { givenCount } from "./matching";
 
@@ -278,5 +279,148 @@ describe("givenHint", () => {
   it("vanished selection: the none hint", () => {
     expect(givenHint(ans(999), fx)).toBe(givenHint(NONE, fx));
     expect(givenHint(fill(999), fx)).toBe(givenHint(NONE, fx));
+  });
+});
+
+describe("givenTap: fill mode with a vanished mini", () => {
+  it("fill + answer when the filled mini is gone: selection unchanged, no ops", () => {
+    const fx = givenFixture();
+    expect(givenTap(fill(999), { kind: "answer", id: DELTA }, fx)).toEqual({ sel: fill(999), ops: [] });
+  });
+});
+
+/** The fixture with some answers' placements replaced, as a teammate's change would arrive. */
+const withPlaced = (changes: Record<number, number[]>) => {
+  const fx = givenFixture();
+  return { ...fx, given_answers: fx.given_answers!.map((a) => (a.id in changes ? { ...a, placed_on: changes[a.id] } : a)) };
+};
+
+describe("confirmedOps: what a confirmed over-fill sends, worked out on the data now", () => {
+  const tapDeltaOntoSplitPea = { kind: "tap" as const, sel: ans(DELTA), tap: { kind: "mini" as const, id: SPLIT_PEA } };
+  it("the ordinary case: the same op the tap gave", () => {
+    const fx = givenFixture();
+    expect(confirmedOps(tapDeltaOntoSplitPea, fx)).toEqual(givenTap(ans(DELTA), { kind: "mini", id: SPLIT_PEA }, fx).ops);
+    expect(confirmedOps(tapDeltaOntoSplitPea, fx)).toEqual([{ kind: "place", answerId: DELTA, miniId: SPLIT_PEA, mode: "add" }]);
+  });
+  it("a teammate put the answer on another mini meanwhile: now a move (only), not an add", () => {
+    expect(confirmedOps(tapDeltaOntoSplitPea, withPlaced({ [DELTA]: [OXTAIL] }))).toEqual([
+      { kind: "place", answerId: DELTA, miniId: SPLIT_PEA, mode: "only" },
+    ]);
+  });
+  it("the answer is gone: nothing", () => {
+    const fx = givenFixture();
+    expect(confirmedOps(tapDeltaOntoSplitPea, { ...fx, given_answers: fx.given_answers!.filter((a) => a.id !== DELTA) })).toEqual([]);
+  });
+  it("the mini is gone: nothing", () => {
+    const fx = givenFixture();
+    expect(confirmedOps(tapDeltaOntoSplitPea, { ...fx, mini_puzzles: fx.mini_puzzles.filter((m) => m.id !== SPLIT_PEA) })).toEqual([]);
+  });
+  it("fill mode: re-derived too (an answer someone else already put there is taken off, not added twice)", () => {
+    const pending = { kind: "tap" as const, sel: fill(SPLIT_PEA), tap: { kind: "answer" as const, id: DELTA } };
+    expect(confirmedOps(pending, givenFixture())).toEqual([{ kind: "place", answerId: DELTA, miniId: SPLIT_PEA, mode: "add" }]);
+    expect(confirmedOps(pending, withPlaced({ [DELTA]: [SPLIT_PEA] }))).toEqual([{ kind: "remove", answerId: DELTA, miniId: SPLIT_PEA }]);
+  });
+  it("an explicit Also on: a place add while the answer and mini exist and it is not already there", () => {
+    const pending = { kind: "add" as const, answerId: ARIEL, miniId: OXTAIL };
+    expect(confirmedOps(pending, givenFixture())).toEqual([{ kind: "place", answerId: ARIEL, miniId: OXTAIL, mode: "add" }]);
+    expect(confirmedOps(pending, withPlaced({ [ARIEL]: [SPLIT_PEA, OXTAIL] }))).toEqual([]);
+    const fx = givenFixture();
+    expect(confirmedOps(pending, { ...fx, given_answers: fx.given_answers!.filter((a) => a.id !== ARIEL) })).toEqual([]);
+    expect(confirmedOps(pending, { ...fx, mini_puzzles: fx.mini_puzzles.filter((m) => m.id !== OXTAIL) })).toEqual([]);
+  });
+});
+
+const IDLE: GivenPanelState = {
+  sel: NONE, menuFor: null, sheetOpen: false, editingExpect: null, confirmOpen: false, alsoFor: null, editing: null,
+};
+const ALL_IDS = [ARIEL, BAKER, CAROL, DELTA, MOCK_SOUP];
+
+describe("givenPanelBusy: something on screen that Escape should clear first", () => {
+  const fx = givenFixture();
+  it("idle: not busy", () => expect(givenPanelBusy(IDLE, fx, ALL_IDS)).toBe(false));
+  it("each real case is busy", () => {
+    expect(givenPanelBusy({ ...IDLE, sel: ans(DELTA) }, fx, ALL_IDS)).toBe(true);
+    expect(givenPanelBusy({ ...IDLE, sel: fill(OXTAIL) }, fx, ALL_IDS)).toBe(true);
+    expect(givenPanelBusy({ ...IDLE, menuFor: DELTA }, fx, ALL_IDS)).toBe(true);
+    expect(givenPanelBusy({ ...IDLE, sel: ans(DELTA), sheetOpen: true }, fx, ALL_IDS)).toBe(true);
+    expect(givenPanelBusy({ ...IDLE, editingExpect: OXTAIL }, fx, ALL_IDS)).toBe(true);
+    expect(givenPanelBusy({ ...IDLE, confirmOpen: true }, fx, ALL_IDS)).toBe(true);
+    expect(givenPanelBusy({ ...IDLE, alsoFor: ARIEL }, fx, ALL_IDS)).toBe(true);
+    expect(givenPanelBusy({ ...IDLE, editing: ARIEL }, fx, ALL_IDS)).toBe(true);
+  });
+  it("a menu whose row is no longer listed is not busy", () =>
+    expect(givenPanelBusy({ ...IDLE, menuFor: DELTA }, fx, [ARIEL, BAKER])).toBe(false));
+  it("an open sheet with no selected answer is not busy", () => {
+    expect(givenPanelBusy({ ...IDLE, sheetOpen: true }, fx, ALL_IDS)).toBe(false);
+    expect(givenPanelBusy({ ...IDLE, sel: ans(999), sheetOpen: true }, fx, ALL_IDS)).toBe(false);
+  });
+  it("an expected-count edit on a vanished mini is not busy", () =>
+    expect(givenPanelBusy({ ...IDLE, editingExpect: 999 }, fx, ALL_IDS)).toBe(false));
+  it("a selection, Also on list or edit for a vanished answer is not busy", () => {
+    expect(givenPanelBusy({ ...IDLE, sel: ans(999) }, fx, ALL_IDS)).toBe(false);
+    expect(givenPanelBusy({ ...IDLE, alsoFor: 999 }, fx, ALL_IDS)).toBe(false);
+    expect(givenPanelBusy({ ...IDLE, editing: 999 }, fx, ALL_IDS)).toBe(false);
+  });
+});
+
+describe("reconcileGivenPanel: stale pieces of panel state are dropped", () => {
+  const fx = givenFixture();
+  it("keeps what is still there", () => {
+    const s: GivenPanelState = { sel: ans(DELTA), menuFor: DELTA, sheetOpen: true, editingExpect: OXTAIL, confirmOpen: true, alsoFor: ARIEL, editing: BAKER };
+    expect(reconcileGivenPanel(s, fx, ALL_IDS)).toEqual(s);
+  });
+  it("drops what has gone", () => {
+    const s: GivenPanelState = { sel: ans(999), menuFor: DELTA, sheetOpen: true, editingExpect: 999, confirmOpen: true, alsoFor: 998, editing: 997 };
+    expect(reconcileGivenPanel(s, fx, [ARIEL])).toEqual({ ...IDLE, confirmOpen: true });
+  });
+  it("returns the same object when nothing changed", () => {
+    expect(reconcileGivenPanel(IDLE, fx, ALL_IDS)).toBe(IDLE);
+  });
+});
+
+describe("givenCanUnplace: when Back to unplaced is offered", () => {
+  const fx = givenFixture();
+  it("a placed or flagged selected answer", () => {
+    expect(givenCanUnplace(ans(ARIEL), fx)).toBe(true);
+    expect(givenCanUnplace(ans(CAROL), fx)).toBe(true);
+  });
+  it("not an unplaced one, a fill, nothing, or a vanished answer", () => {
+    expect(givenCanUnplace(ans(DELTA), fx)).toBe(false);
+    expect(givenCanUnplace(fill(OXTAIL), fx)).toBe(false);
+    expect(givenCanUnplace(NONE, fx)).toBe(false);
+    expect(givenCanUnplace(ans(999), fx)).toBe(false);
+  });
+});
+
+describe("givenAlsoOnMinis: the minis Also on… offers", () => {
+  const fx = givenFixture();
+  it("the minis a placed answer is not on, in mini order", () => {
+    expect(givenAlsoOnMinis(fx, ARIEL).map((m) => m.id)).toEqual([OXTAIL, MOCK_TURTLE]);
+    expect(givenAlsoOnMinis(fx, BAKER).map((m) => m.id)).toEqual([MOCK_TURTLE]);
+  });
+  it("none for an unplaced, flagged, temporary or vanished answer, or one on every mini", () => {
+    expect(givenAlsoOnMinis(fx, DELTA)).toEqual([]);
+    expect(givenAlsoOnMinis(fx, CAROL)).toEqual([]);
+    expect(givenAlsoOnMinis(fx, 999)).toEqual([]);
+    const temp = { ...fx, given_answers: [...fx.given_answers!, given(-1, "TEMP", 9, [SPLIT_PEA])] };
+    expect(givenAlsoOnMinis(temp, -1)).toEqual([]);
+    expect(givenAlsoOnMinis(withPlaced({ [ARIEL]: [SPLIT_PEA, OXTAIL, MOCK_TURTLE] }), ARIEL)).toEqual([]);
+  });
+});
+
+describe("givenExpectUnchanged: an expected-count edit that changes nothing", () => {
+  const fx = givenFixture();
+  const [splitPea, oxtail, mockTurtle] = fx.mini_puzzles;
+  it("the same count and flag", () => {
+    expect(givenExpectUnchanged(splitPea, { count: 2, guess: false })).toBe(true);
+    expect(givenExpectUnchanged(oxtail, { count: 1, guess: true })).toBe(true);
+    expect(givenExpectUnchanged(mockTurtle, { count: null, guess: false })).toBe(true);
+  });
+  it("a different count, or the guess flag flipped", () => {
+    expect(givenExpectUnchanged(splitPea, { count: 3, guess: false })).toBe(false);
+    expect(givenExpectUnchanged(splitPea, { count: 2, guess: true })).toBe(false);
+    expect(givenExpectUnchanged(oxtail, { count: 1, guess: false })).toBe(false);
+    expect(givenExpectUnchanged(mockTurtle, { count: 2, guess: false })).toBe(false);
+    expect(givenExpectUnchanged(splitPea, { count: null, guess: false })).toBe(false);
   });
 });

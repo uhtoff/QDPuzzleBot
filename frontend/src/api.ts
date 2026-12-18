@@ -959,8 +959,11 @@ export const useSetGivenExpected = (uid: string) => { const qc = useQueryClient(
 
 export const REBUILD_FAILED = "The matching tab could not be rebuilt. Try again.";
 
+export const rebuildGivenMatchingKey = (uid: string) => ["given-matching-rebuild", uid];
+
 export function rebuildGivenMatchingOptions(qc: QueryClient, uid: string) {
   return {
+    mutationKey: rebuildGivenMatchingKey(uid),
     mutationFn: async ({ puzzleId }: { puzzleId: number }) => {
       const r = await apiSend<{ ok: boolean; problems?: string[]; error?: string }>(
         `/api/puzzles/${puzzleId}/given_matching/rebuild`, "POST");

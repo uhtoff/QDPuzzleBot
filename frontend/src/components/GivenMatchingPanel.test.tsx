@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AdditionalSheet, HuntDetail, Puzzle } from "../types";
 import { givenCount, formatExpected, formatNeed } from "../lib/matching";
 import type { GivenFilter } from "../lib/givenMatching";
-import { givenFixture } from "../lib/givenMatchingFixture";
+import { given, givenFixture } from "../lib/givenMatchingFixture";
 import { GivenMatchingPanel } from "./GivenMatchingPanel";
 
 /** Visible text: tags and React's text-node separators removed, whitespace collapsed. */
@@ -113,6 +113,27 @@ describe("GivenMatchingPanel (static markup on the given fixture)", () => {
     const text = textOf(render({ ...fx, given_answers: [], mini_puzzles: [] }));
     expect(text).toContain("No given answers match.");
     expect(text).toContain("No minis.");
+  });
+
+  it("a temporary (not yet saved) answer's row is dimmed and not a button", () => {
+    const p = givenFixture({ given_answers: [...fx.given_answers!, given(-1, "PENDING", 6)] });
+    const html = render(p);
+    const row = html.match(/<tr[^>]*>(?:(?!<\/tr>).)*PENDING(?:(?!<\/tr>).)*<\/tr>/)?.[0] ?? "";
+    expect(row).toContain("PENDING");
+    const tag = row.match(/^<tr[^>]*>/)![0];
+    expect(tag).toContain("opacity:0.5");
+    expect(tag).not.toContain("role=");
+    expect(tag).not.toContain("aria-pressed");
+    expect(tag).not.toContain("tabindex");
+    expect(row).not.toContain("Actions for PENDING");
+  });
+
+  it("a solved mini shows its answer as a badge by its name", () => {
+    const p = givenFixture({ mini_puzzles: fx.mini_puzzles.map((m, i) => (i === 1 ? { ...m, solved: true, solution: "BROTH" } : m)) });
+    const rows = rowsOf(render(p), "given-minis-table");
+    expect(rows[1][1]).toBe("Oxtail BROTH");
+    expect(rows[0][1]).toBe("Split Pea");
+    expect(render(p)).toMatch(/mantine-Badge-root[^>]*>(?:(?!<\/span>).)*BROTH/);
   });
 
   it("phone layout shows the two tabs", () => {

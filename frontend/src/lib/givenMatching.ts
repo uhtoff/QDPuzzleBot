@@ -70,6 +70,7 @@ export function givenTap(sel: GivenSelection, tap: GivenTap, p: Puzzle): { sel: 
     const a = findAnswer(p, tap.id);
     if (!a || a.id < 0) return same;
     if (sel.kind === "fill") {
+      if (!findMini(p, sel.miniId)) return same; // the mini being filled has gone
       const op: GivenOp = onIds(p, a).includes(sel.miniId)
         ? { kind: "remove", answerId: a.id, miniId: sel.miniId }
         : { kind: "place", answerId: a.id, miniId: sel.miniId, mode: "add" };
@@ -172,4 +173,83 @@ export function givenHint(sel: GivenSelection, p: Puzzle): string {
   if (s.kind === "answer") return `Now tap a mini for ${findAnswer(p, s.id)!.answer}.`;
   if (s.kind === "fill") return `Filling ${findMini(p, s.miniId)!.name}: tap answers to add or take off.`;
   return "Tap an answer, then a mini. Or tap a mini to fill it.";
+}
+
+/** What the person asked for when the over-fill question opened: a tap (with the selection it
+ *  was made in) or an explicit "Also on" add. Kept instead of the ops, so a confirm acts on the
+ *  data as it is then, not as it was when the question opened. */
+export type GivenPending =
+  | { kind: "tap"; sel: GivenSelection; tap: GivenTap }
+  | { kind: "add"; answerId: number; miniId: number };
+
+/** The ops a confirmed over-fill sends, worked out on *p* now: the tap re-run (so an answer a
+ *  teammate placed meanwhile is moved, not added), or the add rebuilt; nothing when the answer
+ *  or the mini has gone (or, for an add, it is already there). */
+export function confirmedOps(pending: GivenPending, p: Puzzle): GivenOp[] {
+  if (pending.kind === "tap") return givenTap(pending.sel, pending.tap, p).ops;
+  const a = findAnswer(p, pending.answerId);
+  if (!a || a.id < 0 || !findMini(p, pending.miniId) || onIds(p, a).includes(pending.miniId)) return [];
+  return [{ kind: "place", answerId: a.id, miniId: pending.miniId, mode: "add" }];
+}
+
+/** The panel's transient state that Escape (or a teammate's change) can leave stale. Ids, not rows. */
+export interface GivenPanelState {
+  sel: GivenSelection;
+  /** The answer whose ⋯ menu is open. */
+  menuFor: number | null;
+  /** The phone's bottom sheet for the selected answer. */
+  sheetOpen: boolean;
+  /** The mini whose expected count is being edited. */
+  editingExpect: number | null;
+  confirmOpen: boolean;
+  /** The answer the "Also on…" list is open for. */
+  alsoFor: number | null;
+  /** The answer being edited. */
+  editing: number | null;
+}
+
+/** *s* with every piece that no longer matches *p* (or the listed rows) dropped; the same object
+ *  when nothing changed. A menu belongs to a listed row, the sheet to a selected answer. */
+export function reconcileGivenPanel(s: GivenPanelState, p: Puzzle, visibleRowIds: readonly number[]): GivenPanelState {
+  const sel = reconcileGivenSelection(s.sel, p);
+  const menuFor = s.menuFor !== null && visibleRowIds.includes(s.menuFor) ? s.menuFor : null;
+  const sheetOpen = s.sheetOpen && sel.kind === "answer";
+  const editingExpect = s.editingExpect !== null && findMini(p, s.editingExpect) ? s.editingExpect : null;
+  const alsoFor = s.alsoFor !== null && findAnswer(p, s.alsoFor) ? s.alsoFor : null;
+  const editing = s.editing !== null && findAnswer(p, s.editing) ? s.editing : null;
+  if (sel === s.sel && menuFor === s.menuFor && sheetOpen === s.sheetOpen && editingExpect === s.editingExpect
+    && alsoFor === s.alsoFor && editing === s.editing) return s;
+  return { ...s, sel, menuFor, sheetOpen, editingExpect, alsoFor, editing };
+}
+
+/** Is the panel holding something on screen that Escape should clear before the dialog closes? */
+export function givenPanelBusy(s: GivenPanelState, p: Puzzle, visibleRowIds: readonly number[]): boolean {
+  const r = reconcileGivenPanel(s, p, visibleRowIds);
+  return r.sel.kind !== "none" || r.menuFor !== null || r.sheetOpen || r.editingExpect !== null
+    || r.confirmOpen || r.alsoFor !== null || r.editing !== null;
+}
+
+/** "Back to unplaced" is offered for a selected answer that is on a mini or flagged. */
+export function givenCanUnplace(sel: GivenSelection, p: Puzzle): boolean {
+  const s = reconcileGivenSelection(sel, p);
+  if (s.kind !== "answer") return false;
+  const a = findAnswer(p, s.id)!;
+  return a.feeds_nothing || onIds(p, a).length > 0;
+}
+
+/** The minis "Also on…" offers for an answer: those it is not on, in mini order; none unless it
+ *  is a saved answer already on at least one mini (else a plain tap does the same). */
+export function givenAlsoOnMinis(p: Puzzle, answerId: number): MiniPuzzle[] {
+  const a = findAnswer(p, answerId);
+  if (!a || a.id < 0) return [];
+  const on = onIds(p, a);
+  if (on.length === 0) return [];
+  return p.mini_puzzles.filter((m) => !on.includes(m.id));
+}
+
+/** Would saving this expected count change nothing on *mini*? */
+export function givenExpectUnchanged(mini: MiniPuzzle, parsed: { count: number | null; guess: boolean }): boolean {
+  const c = givenCount(mini, []);
+  if (parsed.count !== c.expected) return false;
+  return parsed.count === null || parsed.guess === !c.confirmed;
 }
