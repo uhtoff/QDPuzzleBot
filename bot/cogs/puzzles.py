@@ -1563,10 +1563,9 @@ class Puzzles(commands.Cog):
                     "Run `!rebuild_matching` again to finish.")
                 return
             if problems:
+                # Each line is a whole sentence that says what to do.
                 await ctx.send(f":warning: Matching tab for {puzzle.name} only partly "
-                               "reconciled: " + "; ".join(problems) + "\n"
-                               "If a table was deleted, delete the tab and it will be made "
-                               "again (notes typed on it are lost).")
+                               "reconciled.\n" + "\n".join(problems))
             else:
                 await ctx.send(f":white_check_mark: Matching tab for {puzzle.name} reconciled.")
             return

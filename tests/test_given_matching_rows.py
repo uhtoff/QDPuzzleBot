@@ -69,3 +69,12 @@ def test_given_answers_rows_in_position_order_with_mini_names_in_mini_order():
 def test_given_rows_with_no_minis_and_no_answers():
     assert given_minis_rows([], {}, _given(), None) == []
     assert given_answers_rows([], list(_minis()), {}) == []
+
+
+def test_a_missing_table_is_named_in_the_solvers_words_with_what_to_do():
+    from bot.core.matching import given_table_problem
+    assert given_table_problem("GivenAnswers 1028591054") == (
+        "The matching tab's answers table has been renamed or deleted, so it wasn't updated. "
+        "Rename it back to GivenAnswers 1028591054, or delete the tab and it will be made again "
+        "(notes typed on it are lost).")
+    assert given_table_problem("GivenMinis 7").startswith("The matching tab's minis table ")

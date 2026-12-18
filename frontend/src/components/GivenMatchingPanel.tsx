@@ -179,7 +179,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
     rebuild.mutateAsync({ puzzleId: puzzle.id }).then(
       (r) => {
         if (r.problems.length === 0) notifications.show({ color: "green", message: "Matching tab rebuilt." });
-        else notifications.show({ color: "yellow", message: r.problems.join("; "), autoClose: 10000 });
+        else notifications.show({ color: "yellow", message: r.problems.join(" "), autoClose: 15000 });
       },
       notifyError, // the hook does not toast its own failures
     );

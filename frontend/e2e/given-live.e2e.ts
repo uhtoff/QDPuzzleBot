@@ -190,10 +190,11 @@ test.describe("O. the organiser's controls", () => {
   });
 
   test("Rebuild tab: problems are listed", async ({ page, api }) => {
-    api.rebuildReply = { ok: true, problems: ["The table Given_31 was renamed", "Row 4 is missing"] };
+    // Each problem is a whole sentence from the server; they are shown one after another.
+    api.rebuildReply = { ok: true, problems: ["The table Given_31 was renamed.", "Row 4 is missing."] };
     await openPanel(page);
     await page.getByRole("button", { name: "Rebuild tab" }).click();
-    await expect(toasts(page)).toHaveText("The table Given_31 was renamed; Row 4 is missing");
+    await expect(toasts(page)).toHaveText("The table Given_31 was renamed. Row 4 is missing.");
     expect(api.mutations()).toEqual([rebuild]);
   });
 

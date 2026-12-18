@@ -1802,17 +1802,20 @@ E1. **It cannot be removed.** `!list_sheets` lists "Matching" as sheet 1. `!remo
     remove control.
 E2. **A table renamed by hand.** Rename the matching tab's lower table to "My answers". `!remove_from 2 DELTA`:
     the upper table updates (Oxtail Assigned 2) and the lower one does not; nothing is said in Discord. In the
-    dialog click **Rebuild tab** (organiser): a yellow message, "the GivenAnswers N table is missing from the
-    matching tab" (seen on test 2026-12-18: the same line as Discord's, with no second line saying what to do).
-    `!rebuild_matching`: ":warning: Matching tab for Soup Test only partly reconciled: the GivenAnswers N table is
-    missing from the matching tab", and a second line about deleting the tab. Rename the table back to exactly
+    dialog click **Rebuild tab** (organiser): a yellow message, "The matching tab's answers table has been renamed
+    or deleted, so it wasn't updated. Rename it back to GivenAnswers N, or delete the tab and it will be made again
+    (notes typed on it are lost)." (reworded 2026-12-18 after the first wording was seen on test).
+    `!rebuild_matching`: ":warning: Matching tab for Soup Test only partly reconciled." and the same sentence on
+    the next line. Rename the table back to exactly
     `GivenAnswers N`, type "oops" over C1, and click **Rebuild tab**: green "Matching tab rebuilt."; DELTA's row
     is right and C1 is a formula again. A non-organiser must not see **Rebuild tab**.
 E3. **Do first. The matching tab's tables lost, the minis still served (new behaviour).** Turn both tables on the
     matching tab back into plain cells (each table's menu, convert to range; if Sheets offers nothing that keeps
     the cells, skip to E4). `!feeds 2 DELTA`: nothing on the matching tab is overwritten, **but Oxtail's own tab
     still gains DELTA**, in order (BAKER TWO, DELTA, MOCK TURTLE SOUP). `!rebuild_matching`: ":warning: Matching
-    tab for Soup Test only partly reconciled: the matching tab has lost its tables".
+    tab for Soup Test only partly reconciled." and, on the next line, "The matching tab has lost its tables, so
+    nothing on it was updated. To start it again, delete the tab and it will be made again (notes typed on it
+    are lost)."
 E4. **The tab deleted by hand.** Delete the matching tab (right-click, Delete). `!feeds 3 GOLF`: within a few
     seconds the tab is made again directly after Soup Test's tab, with every row and no notes; `!list_sheets`
     still lists exactly one sheet. Then `!remove_from 3 GOLF`.

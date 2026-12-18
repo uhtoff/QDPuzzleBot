@@ -16,6 +16,10 @@ from bot.store.puzzle_data import AdditionalSheetData
 from tests.conftest import make_hunt, make_puzzle, make_round
 
 LOWER, UPPER = "GivenAnswers 42", "GivenMinis 42"
+# Spelled out, not built from the code's helper: the wording is what a person reads.
+MINIS_TABLE_PROBLEM = ("The matching tab's minis table has been renamed or deleted, so it wasn't updated. "
+                       "Rename it back to GivenMinis 42, or delete the tab and it will be made again "
+                       "(notes typed on it are lost).")
 
 
 def _tables(*names):
@@ -316,7 +320,7 @@ async def test_a_tab_whose_tables_are_gone_but_whose_cells_remain_is_left_alone(
     g = _gsheet([[_tab(42, tables=[])], [_tab(42)]])
     g._values_get.return_value = {"values": [["key", "Mini"], [], ["m:11", "Split Pea"]]}
     problems, sdb = await _refresh(soup, g)
-    assert problems == ["the matching tab has lost its tables"]
+    assert problems == ["The matching tab has lost its tables, so nothing on it was updated. To start it again, delete the tab and it will be made again (notes typed on it are lost)."]
     g._values_get.assert_awaited_once_with("SS", "'Matching (Soup Test)'!A4:H60")
     g.ensure_matching_tab.assert_not_awaited()
     g.write_matching_header_rows.assert_not_awaited()
@@ -339,7 +343,7 @@ async def test_one_table_missing_is_a_problem_line_and_the_other_is_still_reconc
     soup.extra = _matching_extra()
     g = _gsheet([[_tab(42, tables=_tables(LOWER))]])
     problems, _sdb = await _refresh(soup, g)
-    assert problems == [f"the {UPPER} table is missing from the matching tab"]
+    assert problems == [MINIS_TABLE_PROBLEM]
     assert [c.kwargs["table_name"] for c in g.reconcile_table.await_args_list] == [LOWER]
     g.ensure_matching_tab.assert_not_awaited()
 
@@ -378,7 +382,7 @@ async def test_a_reconcile_that_finds_no_table_is_a_problem_line():
     g = _gsheet([[_tab(42)]])
     g.reconcile_table.side_effect = [True, False]
     problems, _sdb = await _refresh(soup, g)
-    assert problems == [f"the {UPPER} table was not found, so it was not updated"]
+    assert problems == [MINIS_TABLE_PROBLEM]
 
 
 async def test_the_extra_on_the_solved_spreadsheet_is_refreshed_there():
@@ -575,7 +579,7 @@ async def test_a_notifier_failure_never_fails_the_refresh(caplog):
     svc = _notifying_svc(g, board=AsyncMock(side_effect=RuntimeError("redis down")),
                          pin=AsyncMock(side_effect=RuntimeError("discord down")))
     problems, _sdb, _find = await _refresh_with(svc, soup)
-    assert problems == [f"the {UPPER} table was not found, so it was not updated"]
+    assert problems == [MINIS_TABLE_PROBLEM]
     svc.notifier.board_changed.assert_awaited_once()
     svc.notifier.refresh_info.assert_awaited_once()
     assert "board push failed" in caplog.text and "pin refresh failed" in caplog.text

@@ -450,7 +450,7 @@ async def test_a_layout_that_fails_saves_no_flag_and_the_other_mini_is_still_don
     g = _gsheet()
     g.ensure_given_table = AsyncMock(side_effect=[RuntimeError("Sheets 500"), None])
     problems, svc = await _refresh(soup, g)
-    assert problems == ["the table on Split Pea's tab could not be updated"]
+    assert problems == ["The table on Split Pea's own tab could not be updated. Try the rebuild again."]
     assert soup.marked == [12]
     assert soup.split_pea.given_ready is False
     assert [r[0] for r in _renders(g)] == [12]
@@ -463,7 +463,7 @@ async def test_rows_that_fail_after_the_layout_leave_the_flag_saved():
     g = _gsheet()
     g.render_given_table = AsyncMock(side_effect=[RuntimeError("Sheets 429"), True])
     problems, svc = await _refresh(soup, g)
-    assert problems == ["the table on Split Pea's tab could not be updated"]
+    assert problems == ["The table on Split Pea's own tab could not be updated. Try the rebuild again."]
     assert soup.marked == [11, 12]
     assert [c.args[1][0].id for c in svc.refresh_header_links.await_args_list] == [11, 12]
 
@@ -476,7 +476,7 @@ async def test_the_minis_are_done_when_the_matching_tab_has_lost_its_tables():
         {"properties": {"sheetId": 42, "title": "Matching (Soup Test)", "index": 5}, "tables": []}]})
     g._values_get = AsyncMock(return_value={"values": [["a solver's cells"]]})
     problems, _ = await _refresh(soup, g)
-    assert problems == ["the matching tab has lost its tables"]
+    assert problems == ["The matching tab has lost its tables, so nothing on it was updated. To start it again, delete the tab and it will be made again (notes typed on it are lost)."]
     assert [r[0] for r in _renders(g)] == [11, 12]
 
 
@@ -542,7 +542,7 @@ async def test_a_mini_with_no_tab_is_skipped_and_a_lost_table_is_a_line():
     g.render_given_table = AsyncMock(return_value=False)
     problems, _ = await _refresh(soup, g)
     assert [r[0] for r in _renders(g)] == [12]
-    assert problems == ["the table on Oxtail's tab was not found, so it was not updated"]
+    assert problems == ["The table on Oxtail's own tab was not found, so it wasn't updated."]
 
 
 async def test_a_rebuild_rewrites_the_minis_tables_whether_or_not_they_changed():

@@ -275,6 +275,24 @@ def given_answers_rows(given_answers: Sequence[AnswerData], minis: Sequence[Puzz
     return rows
 
 
+GIVEN_TAB_REMAKE = ("delete the tab and it will be made again "
+                    "(notes typed on it are lost)")
+
+
+def given_table_problem(name: str) -> str:
+    """What a person is told when one of a matching tab's two Tables (*name*,
+    "GivenAnswers <page>" or "GivenMinis <page>") is not on the tab: which table
+    in their words, and what to do. Shown as it is in Discord and on the
+    dashboard, so it is a whole sentence."""
+    which = "answers" if name.startswith("GivenAnswers") else "minis"
+    return (f"The matching tab's {which} table has been renamed or deleted, so it wasn't "
+            f"updated. Rename it back to {name}, or {GIVEN_TAB_REMAKE}.")
+
+
+GIVEN_TAB_LOST_TABLES = ("The matching tab has lost its tables, so nothing on it was updated. "
+                         f"To start it again, {GIVEN_TAB_REMAKE}.")
+
+
 def given_mini_rows(given_answers: Sequence[AnswerData],
                     group: "TagGroupData | None") -> list[list]:
     """Rows for the Table on a mini's own tab: one [key, ANSWER, length] per given answer

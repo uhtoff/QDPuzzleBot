@@ -7146,7 +7146,7 @@ class PuzzleService:
                 # when nothing is left where the rows were: a solver who
                 # deleted the Tables or made them ranges keeps their cells.
                 if not await self._given_tab_is_empty(gsheet_cog, tab, spreadsheet):
-                    return ["the matching tab has lost its tables"]
+                    return [matching.GIVEN_TAB_LOST_TABLES]
                 await self._prepare_given_matching_tab(gsheet_cog, page, spreadsheet)
                 prepared = True
                 sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
@@ -7168,7 +7168,7 @@ class PuzzleService:
                     numeric_cols=numeric, table_name=name, whole_rows=True,
                     sheet_snapshot=sheets, spreadsheet_id=spreadsheet,
                     skip_unchanged=not rewrite_header_rows):
-                problems[name] = f"the {name} table was not found, so it was not updated"
+                problems[name] = matching.given_table_problem(name)
         return [problems[name] for name in (lower, upper) if name in problems]
 
     async def _refresh_given_mini_tables(self, hunt, gsheet_cog, minis, groups_by_mini, given,
@@ -7211,11 +7211,12 @@ class PuzzleService:
                             await self.refresh_header_links(hunt, [mini])   # never raises
                 if not await gsheet_cog.render_given_table(
                         mini, rows, skip_unchanged=skip_unchanged):
-                    problems.append(f"the table on {mini.name}'s tab was not found, "
-                                    "so it was not updated")
+                    problems.append(f"The table on {mini.name}'s own tab was not found, "
+                                    "so it wasn't updated.")
             except Exception:
                 logger.exception("given answers: the table on mini %s's tab failed", mini.id)
-                problems.append(f"the table on {mini.name}'s tab could not be updated")
+                problems.append(f"The table on {mini.name}'s own tab could not be updated. "
+                                "Try the rebuild again.")
         return problems
 
     @staticmethod
@@ -7324,7 +7325,7 @@ class PuzzleService:
                           if (m := self._GIVEN_TABLE_NAME.match(t.get("name") or ""))
                           and m.group(1) == kind and m.group(2) != str(page)), None)
             if stray is None:
-                problems[name] = f"the {name} table is missing from the matching tab"
+                problems[name] = matching.given_table_problem(name)
                 continue
             requests.append({"updateTable": {"table": {"tableId": stray["tableId"], "name": name},
                                              "fields": "name"}})
