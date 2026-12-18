@@ -82,7 +82,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
 
   const rowIds = useMemo(() => rows.map((r) => r.id), [rows]);
   const panel: GivenPanelState = {
-    sel, menuFor, sheetOpen, editingExpect, confirmOpen: confirm !== null, alsoFor, editing: editing?.id ?? null,
+    sel, menuFor, sheetOpen, editingExpect, pending: confirm?.pending ?? null, alsoFor, editing: editing?.id ?? null,
   };
 
   // Another solver's change arrived (or the filter changed): drop whatever it left stale, the
@@ -94,6 +94,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
     if (r.menuFor !== menuFor) setMenuFor(r.menuFor);
     if (r.sheetOpen !== sheetOpen) setSheetOpen(r.sheetOpen);
     if (r.editingExpect !== editingExpect) setEditingExpect(r.editingExpect);
+    if (r.pending === null && confirm !== null) setConfirm(null);
     if (r.alsoFor !== alsoFor) setAlsoFor(r.alsoFor);
     if (r.editing === null && editing !== null) setEditing(null);
   }); // every render: it only sets what changed, so it settles at once
@@ -412,7 +413,10 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
             size="xs"
             m="xs"
             value={tab}
-            onChange={(v) => setTab(v as "answers" | "minis")}
+            onChange={(v) => {
+              setTab(v as "answers" | "minis");
+              setEditingExpect(null); // the expect input lives on the Minis tab only
+            }}
             data={[
               { value: "answers", label: `Answers · ${rows.length}` },
               { value: "minis", label: `Minis · need ${totals.stillNeeded}` },
@@ -466,8 +470,12 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
         opened={confirm !== null}
         onClose={() => setConfirm(null)}
         onConfirm={() => {
-          // Worked out again on the data now; nothing is sent if the answer or mini has gone.
-          if (confirm) dispatch(confirmedOps(confirm.pending, puzzle));
+          // Worked out again on the data now; nothing is sent if the answer or mini has changed.
+          if (confirm) {
+            const ops = confirmedOps(confirm.pending, puzzle);
+            if (ops.length === 0) notifications.show({ message: "Nothing to place: that answer or mini has changed." });
+            else dispatch(ops);
+          }
           setConfirm(null);
         }}
         title={confirm?.title ?? ""}

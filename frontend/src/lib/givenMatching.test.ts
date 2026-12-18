@@ -315,10 +315,10 @@ describe("confirmedOps: what a confirmed over-fill sends, worked out on the data
     const fx = givenFixture();
     expect(confirmedOps(tapDeltaOntoSplitPea, { ...fx, mini_puzzles: fx.mini_puzzles.filter((m) => m.id !== SPLIT_PEA) })).toEqual([]);
   });
-  it("fill mode: re-derived too (an answer someone else already put there is taken off, not added twice)", () => {
+  it("fill mode: re-derived; an answer a teammate already put there gives nothing (a confirmed placement never takes off)", () => {
     const pending = { kind: "tap" as const, sel: fill(SPLIT_PEA), tap: { kind: "answer" as const, id: DELTA } };
     expect(confirmedOps(pending, givenFixture())).toEqual([{ kind: "place", answerId: DELTA, miniId: SPLIT_PEA, mode: "add" }]);
-    expect(confirmedOps(pending, withPlaced({ [DELTA]: [SPLIT_PEA] }))).toEqual([{ kind: "remove", answerId: DELTA, miniId: SPLIT_PEA }]);
+    expect(confirmedOps(pending, withPlaced({ [DELTA]: [SPLIT_PEA] }))).toEqual([]);
   });
   it("an explicit Also on: a place add while the answer and mini exist and it is not already there", () => {
     const pending = { kind: "add" as const, answerId: ARIEL, miniId: OXTAIL };
@@ -331,9 +331,10 @@ describe("confirmedOps: what a confirmed over-fill sends, worked out on the data
 });
 
 const IDLE: GivenPanelState = {
-  sel: NONE, menuFor: null, sheetOpen: false, editingExpect: null, confirmOpen: false, alsoFor: null, editing: null,
+  sel: NONE, menuFor: null, sheetOpen: false, editingExpect: null, pending: null, alsoFor: null, editing: null,
 };
 const ALL_IDS = [ARIEL, BAKER, CAROL, DELTA, MOCK_SOUP];
+const PEND_DELTA = { kind: "tap" as const, sel: ans(DELTA), tap: { kind: "mini" as const, id: SPLIT_PEA } };
 
 describe("givenPanelBusy: something on screen that Escape should clear first", () => {
   const fx = givenFixture();
@@ -344,7 +345,7 @@ describe("givenPanelBusy: something on screen that Escape should clear first", (
     expect(givenPanelBusy({ ...IDLE, menuFor: DELTA }, fx, ALL_IDS)).toBe(true);
     expect(givenPanelBusy({ ...IDLE, sel: ans(DELTA), sheetOpen: true }, fx, ALL_IDS)).toBe(true);
     expect(givenPanelBusy({ ...IDLE, editingExpect: OXTAIL }, fx, ALL_IDS)).toBe(true);
-    expect(givenPanelBusy({ ...IDLE, confirmOpen: true }, fx, ALL_IDS)).toBe(true);
+    expect(givenPanelBusy({ ...IDLE, pending: PEND_DELTA }, fx, ALL_IDS)).toBe(true);
     expect(givenPanelBusy({ ...IDLE, alsoFor: ARIEL }, fx, ALL_IDS)).toBe(true);
     expect(givenPanelBusy({ ...IDLE, editing: ARIEL }, fx, ALL_IDS)).toBe(true);
   });
@@ -366,15 +367,34 @@ describe("givenPanelBusy: something on screen that Escape should clear first", (
 describe("reconcileGivenPanel: stale pieces of panel state are dropped", () => {
   const fx = givenFixture();
   it("keeps what is still there", () => {
-    const s: GivenPanelState = { sel: ans(DELTA), menuFor: DELTA, sheetOpen: true, editingExpect: OXTAIL, confirmOpen: true, alsoFor: ARIEL, editing: BAKER };
+    const s: GivenPanelState = { sel: ans(DELTA), menuFor: DELTA, sheetOpen: true, editingExpect: OXTAIL, pending: PEND_DELTA, alsoFor: ARIEL, editing: BAKER };
     expect(reconcileGivenPanel(s, fx, ALL_IDS)).toEqual(s);
   });
   it("drops what has gone", () => {
-    const s: GivenPanelState = { sel: ans(999), menuFor: DELTA, sheetOpen: true, editingExpect: 999, confirmOpen: true, alsoFor: 998, editing: 997 };
-    expect(reconcileGivenPanel(s, fx, [ARIEL])).toEqual({ ...IDLE, confirmOpen: true });
+    const s: GivenPanelState = { sel: ans(999), menuFor: DELTA, sheetOpen: true, editingExpect: 999, pending: PEND_DELTA, alsoFor: 998, editing: 997 };
+    expect(reconcileGivenPanel(s, fx, [ARIEL])).toEqual({ ...IDLE, pending: PEND_DELTA });
   });
   it("returns the same object when nothing changed", () => {
     expect(reconcileGivenPanel(IDLE, fx, ALL_IDS)).toBe(IDLE);
+  });
+  it("closes an over-fill question whose answer has vanished (a tap, then an Also on)", () => {
+    const gone = { ...fx, given_answers: fx.given_answers!.filter((a) => a.id !== DELTA) };
+    expect(reconcileGivenPanel({ ...IDLE, pending: PEND_DELTA }, gone, ALL_IDS).pending).toBeNull();
+    const add = { kind: "add" as const, answerId: DELTA, miniId: SPLIT_PEA };
+    expect(reconcileGivenPanel({ ...IDLE, pending: add }, gone, ALL_IDS).pending).toBeNull();
+    expect(givenPanelBusy({ ...IDLE, pending: PEND_DELTA }, gone, ALL_IDS)).toBe(false);
+  });
+  it("closes an over-fill question whose mini has vanished (fill mode too)", () => {
+    const gone = { ...fx, mini_puzzles: fx.mini_puzzles.filter((m) => m.id !== SPLIT_PEA) };
+    expect(reconcileGivenPanel({ ...IDLE, pending: PEND_DELTA }, gone, ALL_IDS).pending).toBeNull();
+    const fillTap = { kind: "tap" as const, sel: fill(SPLIT_PEA), tap: { kind: "answer" as const, id: DELTA } };
+    expect(reconcileGivenPanel({ ...IDLE, pending: fillTap }, gone, ALL_IDS).pending).toBeNull();
+    expect(givenPanelBusy({ ...IDLE, pending: PEND_DELTA }, gone, ALL_IDS)).toBe(false);
+  });
+  it("keeps a question that is still valid", () => {
+    const fillTap = { kind: "tap" as const, sel: fill(SPLIT_PEA), tap: { kind: "answer" as const, id: DELTA } };
+    expect(reconcileGivenPanel({ ...IDLE, pending: fillTap }, fx, ALL_IDS).pending).toBe(fillTap);
+    expect(reconcileGivenPanel({ ...IDLE, pending: PEND_DELTA }, fx, ALL_IDS).pending).toBe(PEND_DELTA);
   });
 });
 

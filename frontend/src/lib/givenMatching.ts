@@ -184,9 +184,14 @@ export type GivenPending =
 
 /** The ops a confirmed over-fill sends, worked out on *p* now: the tap re-run (so an answer a
  *  teammate placed meanwhile is moved, not added), or the add rebuilt; nothing when the answer
- *  or the mini has gone (or, for an add, it is already there). */
+ *  or the mini has gone (or, for an add, it is already there), and never a take-off. */
 export function confirmedOps(pending: GivenPending, p: Puzzle): GivenOp[] {
-  if (pending.kind === "tap") return givenTap(pending.sel, pending.tap, p).ops;
+  if (pending.kind === "tap") {
+    // Only a place can have over-filled a mini, so only a place is confirmed: if a teammate's
+    // change turned the re-run into a take-off, the answer stays where it is.
+    const ops = givenTap(pending.sel, pending.tap, p).ops;
+    return ops.every((op) => op.kind === "place") ? ops : [];
+  }
   const a = findAnswer(p, pending.answerId);
   if (!a || a.id < 0 || !findMini(p, pending.miniId) || onIds(p, a).includes(pending.miniId)) return [];
   return [{ kind: "place", answerId: a.id, miniId: pending.miniId, mode: "add" }];
@@ -201,11 +206,20 @@ export interface GivenPanelState {
   sheetOpen: boolean;
   /** The mini whose expected count is being edited. */
   editingExpect: number | null;
-  confirmOpen: boolean;
+  /** The open over-fill question, if any. */
+  pending: GivenPending | null;
   /** The answer the "Also on…" list is open for. */
   alsoFor: number | null;
   /** The answer being edited. */
   editing: number | null;
+}
+
+/** The answer and mini an over-fill question is about. */
+function pendingIds(pd: GivenPending): { answerId: number | null; miniId: number | null } {
+  if (pd.kind === "add") return { answerId: pd.answerId, miniId: pd.miniId };
+  const answerId = pd.tap.kind === "answer" ? pd.tap.id : pd.sel.kind === "answer" ? pd.sel.id : null;
+  const miniId = pd.tap.kind === "mini" ? pd.tap.id : pd.sel.kind === "fill" ? pd.sel.miniId : null;
+  return { answerId, miniId };
 }
 
 /** *s* with every piece that no longer matches *p* (or the listed rows) dropped; the same object
@@ -217,16 +231,21 @@ export function reconcileGivenPanel(s: GivenPanelState, p: Puzzle, visibleRowIds
   const editingExpect = s.editingExpect !== null && findMini(p, s.editingExpect) ? s.editingExpect : null;
   const alsoFor = s.alsoFor !== null && findAnswer(p, s.alsoFor) ? s.alsoFor : null;
   const editing = s.editing !== null && findAnswer(p, s.editing) ? s.editing : null;
-  if (sel === s.sel && menuFor === s.menuFor && sheetOpen === s.sheetOpen && editingExpect === s.editingExpect
+  let pending = s.pending;
+  if (pending) {
+    const ids = pendingIds(pending);
+    if (ids.answerId === null || ids.miniId === null || !findAnswer(p, ids.answerId) || !findMini(p, ids.miniId)) pending = null;
+  }
+  if (pending === s.pending && sel === s.sel && menuFor === s.menuFor && sheetOpen === s.sheetOpen && editingExpect === s.editingExpect
     && alsoFor === s.alsoFor && editing === s.editing) return s;
-  return { ...s, sel, menuFor, sheetOpen, editingExpect, alsoFor, editing };
+  return { ...s, sel, menuFor, sheetOpen, editingExpect, alsoFor, editing, pending };
 }
 
 /** Is the panel holding something on screen that Escape should clear before the dialog closes? */
 export function givenPanelBusy(s: GivenPanelState, p: Puzzle, visibleRowIds: readonly number[]): boolean {
   const r = reconcileGivenPanel(s, p, visibleRowIds);
   return r.sel.kind !== "none" || r.menuFor !== null || r.sheetOpen || r.editingExpect !== null
-    || r.confirmOpen || r.alsoFor !== null || r.editing !== null;
+    || r.pending !== null || r.alsoFor !== null || r.editing !== null;
 }
 
 /** "Back to unplaced" is offered for a selected answer that is on a mini or flagged. */
