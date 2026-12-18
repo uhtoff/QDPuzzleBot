@@ -239,12 +239,45 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   `subpuzzle` tag only when its target is itself a mini. It is made on the first placement or expected
   count (`_hidden_group_for`) and deleted with its mini (`_drop_given_group`, from every route that
   deletes a mini: `tag_group.target_puzzle_id` has no foreign key). A placement is an
-  `answer_placements` row onto it. Placing adds no tag, announces nothing and refreshes no sheet. The
+  `answer_placements` row onto it. Placing adds no tag and announces nothing; it only schedules the puzzle's matching tab (below). The
   group is made under that mini's lock (or under its parent's and all its minis', as a placement
   does) and deleted under that mini's lock or its parent's (`delete_round` and
   `_teardown_group_target` hold the group members' and target's locks); a placement holds the parent's lock and all
   its minis' in one acquisition (`_given_under_lock`, `with_minis=True`). A given answer is placed on a
   parent's minis only, never on any other group.
+- A puzzle's given answers get a **matching tab** (stage 3, migration 082), the one tab for both
+  tables: `GIVEN_LAYOUT` in `bot/core/matching.py` (rows rendered by `given_minis_rows` /
+  `given_answers_rows`). It is an `additional_sheets` row with `given_matching = 1`; nothing else is
+  stored. Its Tables are `given_minis_table_name(page)` / `given_answers_table_name(page)`
+  (`bot/core/sheet_tables.py`), named from the tab's page id and found by name, never by position.
+  `page_table_renames(old, new)` is the one list of page-derived Table names a move to or from the
+  solved spreadsheet must rename (`_moved_table_renames`); add any new page-named Table there.
+  `MatchingLayout` is how the hunt's tab and a puzzle's share `ensure_matching_tab` /
+  `write_matching_header_rows` (`puzzles_gsheet.py`); the solve/unsolve/update header writers skip
+  a `given_matching` extra (`_extra_takes_header`), as they skip a solver's tab, because its rows
+  1-2 are formulas. It follows the puzzle (rename: `rename_extra_tabs`; solve: moves with the
+  puzzle's tabs, so its page id changes) and is deleted with it. Never removable:
+  `remove_sheet` raises `RuntimeError("matching_sheet")` (bang refusal line, web 400
+  `matching_sheet`, no remove control in the drawer: `sheets[].matching` in the payload).
+- **Refresh** (`refresh_given_matching_tab`): scheduled, never awaited, by `schedule_given_matching`
+  from the given seams (`add_given_answers`, `edit_`/`remove_given_answer`, place / unplace /
+  clear / `set_given_feeds_nothing`, `set_given_expected`), `refresh_parent_rollup`,
+  `_after_minis_removed` and `rename_puzzle`. It runs through `refresh_given_matching_safe`:
+  debounced per puzzle, at most one running and one trailing run (after `MATCHING_RERUN_DELAY`).
+  A failed background refresh is logged (`logger.error` for a Table it could not update,
+  `logger.exception` for a raise) and **not retried**: the tab catches up on the next change, or
+  `!rebuild_matching` in the puzzle's channel repairs it (`rewrite_header_rows=True`).
+- **Lock rule.** `refresh_given_matching_tab` holds `rollup_lock(("given_matching", parent.id))` and,
+  only while it has to MAKE the tab (`_make_given_matching_tab`), takes `puzzle_lock(parent.id)`
+  inside it: the reverse of the usual order. So nothing may ever await that refresh while holding
+  that puzzle's lock (or a `puzzles_lock` that includes it): schedule it, as every trigger does.
+  `!rebuild_matching` is the one awaiting caller and therefore has no `with_puzzle_mutex`. Making
+  the tab blocks other commands on that puzzle for a few seconds, once per puzzle. (The list of
+  deliberate lock-order exceptions in the `bot/core/locks.py` docstring does not yet name this one.)
+- **Cost.** A steady refresh is 3 Sheets reads and up to 2 writes; making the tab about a dozen
+  calls, once. A tab deleted by hand is made again by the next refresh (its row updated; notes
+  gone). A Table renamed by hand is reported, not guessed at (`_heal_given_table_names`), unless its
+  name is the same pattern for another page id: then it is renamed back.
 
 ## Architecture notes
 

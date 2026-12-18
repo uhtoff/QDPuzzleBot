@@ -1034,9 +1034,46 @@ is on the list:
   (`!feeders 4?` for a guess, `!feeders clear` to forget it, `!feeders` to see where it
   stands). If you put more on it than a confirmed count, the bot warns you.
 
-Putting an answer on a mini changes nothing else: no message, no sheet change, and the puzzle
-itself is untouched. Deleting a mini takes its given answers back off it; they stay on the list.
-The sheet tab and the dashboard panel for sorting arrive in a later release.
+Putting an answer on a mini sends no message and does not touch the puzzle itself; it only
+updates the puzzle's matching tab (below). Deleting a mini takes its given answers back off it;
+they stay on the list. For now you sort from Discord and the sheet shows the result; a dashboard
+panel for sorting arrives in a later release.
+
+**The matching tab.** A puzzle that holds given answers gets its own sheet tab for sorting them,
+called **Matching (Puzzle name)**. It sits right after the puzzle's own tab, in the same file. You
+do not make it: it appears a few seconds after the first given answer is added, and the bot keeps
+it up to date from then on. It has two tables, one above the other:
+
+- **Minis** (top): one row per mini. *Mini* is its name, a link to its tab; *Answer* is its answer
+  once it is solved; *Assigned* is how many given answers are on it; *Expected* is the count set
+  with `!feeders` (`4?` if that was a guess); *Need* is Expected minus Assigned (blank until there
+  is an Expected, negative when there are too many).
+- **Given answers** (bottom): one row per given answer, in the order of the list. *Length* counts
+  the letters (spaces are not counted). *Assigned to* names the minis it is on, or says
+  **Feeds nothing**; blank means it is not placed yet.
+
+A row that is placed turns grey and italic. It is never removed, so the list stays complete.
+At the top of the tab, **Answers still needed:** adds up the minis that still need answers (a mini
+with too many does not take anything off it), and **Unplaced:** counts the given answers that are
+neither on a mini nor marked as feeding nothing.
+
+The **Notes** column at the end of each table is yours: a note stays beside its row when answers
+are placed, moved, edited, added or removed. You can add your own columns, but only **after**
+Notes, never between the bot's columns.
+
+To see only the unplaced answers, filter **Assigned to** by condition, then **Is empty** (do not
+tick Blanks). If a filter hides an unplaced row (an answer was taken off its last mini while the
+filter was on), a warning appears at the top right of the tab: turn the filter off and on again.
+
+The tab follows the puzzle: when you rename the puzzle its title follows, when the puzzle is solved
+it moves with the puzzle's own tab, and it comes back if the puzzle is unsolved. It stays, with
+every row, when everything is placed. Please do not rename its two tables (the bot finds them by
+name; one it cannot find is not updated). It cannot be removed, from Discord or from the dashboard:
+it goes when its puzzle is deleted. If you delete the tab by hand the bot makes a new one at the
+next change, without your notes.
+
+The bot updates the tab in the background, a few seconds after each change. If it ever looks out of
+date, make another change or ask an organiser to type `!rebuild_matching` in the puzzle's channel.
 
 ---
 
