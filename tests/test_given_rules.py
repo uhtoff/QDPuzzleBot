@@ -131,3 +131,26 @@ def test_find_given_by_text_never_reads_a_position():
     with pytest.raises(LookupError):
         find_given_by_text(p, "1")
     assert find_given_by_text(p, " baker ").answer == "BAKER"
+
+
+def test_split_raises_when_the_text_after_a_mini_is_on_the_list_twice():
+    from bot.core.given import DuplicateGiven
+    p = _puzzle("ARIEL", "ARIEL", "BAKER")
+    minis = _minis("Split Pea", "Oxtail")
+    with pytest.raises(DuplicateGiven) as e:
+        split_mini_and_given(["oxtail", "ariel"], minis, p)
+    assert e.value.text == "ARIEL"
+    with pytest.raises(DuplicateGiven):
+        split_mini_and_given(["2", "ariel"], minis, p)
+    # Still an ordinary split for an answer that is there once, and still None
+    # (the group path) when no mini is named or nothing matches at all.
+    assert _names(split_mini_and_given(["oxtail", "baker"], minis, p)) == ("Oxtail", "BAKER")
+    assert split_mini_and_given(["roundx", "ariel"], minis, p) is None
+    assert split_mini_and_given(["oxtail", "plum"], minis, p) is None
+
+
+def test_a_split_that_fits_wins_over_a_duplicate_reading():
+    # "Split" + "PEA SOUP" is a duplicate reading; "Split Pea" + "SOUP" fits.
+    p = _puzzle("PEA SOUP", "PEA SOUP", "SOUP")
+    minis = _minis("Split", "Split Pea")
+    assert _names(split_mini_and_given(["split", "pea", "soup"], minis, p)) == ("Split Pea", "SOUP")

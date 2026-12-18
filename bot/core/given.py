@@ -125,15 +125,27 @@ class MiniAndGiven:
     answer: AnswerData
 
 
+class DuplicateGiven(ValueError):
+    """The words name a mini and then text that is on the given list more than
+    once, so no one answer is meant. `text` is that answer, upper-cased."""
+
+    def __init__(self, text: str):
+        super().__init__(f"{text!r} is on the given list more than once")
+        self.text = text
+
+
 def split_mini_and_given(
     words: Sequence[str], minis: Sequence[PuzzleData], puzzle: PuzzleData
 ) -> MiniAndGiven | None:
     """Split typed words into 'a mini, then a given answer's exact text'. A mini is
     matched by name (case and runs of spaces ignored), else, for one all-digit word,
     by its 1-based number in `minis`. None when no split fits; the longest mini name
-    wins when several do."""
+    wins when several do. Raises DuplicateGiven when no split fits only because
+    the text after a mini is on the list more than once: the words can mean
+    nothing else, so the caller says so rather than trying them as a group."""
     best: MiniAndGiven | None = None
     best_len = -1
+    duplicate: str | None = None
     for cut in range(1, len(words)):
         run = " ".join(" ".join(words[:cut]).split())
         rest = " ".join(words[cut:])
@@ -146,8 +158,13 @@ def split_mini_and_given(
             continue
         try:
             answer = find_given_by_text(puzzle, rest)
-        except (ValueError, LookupError):
+        except ValueError:
+            duplicate = duplicate or rest.strip().upper()
+            continue
+        except LookupError:
             continue
         if len(run) > best_len:
             best, best_len = MiniAndGiven(mini, answer), len(run)
+    if best is None and duplicate is not None:
+        raise DuplicateGiven(duplicate)
     return best

@@ -472,3 +472,24 @@ async def test_feeders_outside_a_mini_is_unchanged_even_with_given_answers():
     await cog.feeders.callback(cog, ctx, count="9")
     cog.service.set_given_expected.assert_not_awaited()
     assert _sent(ctx) == [":x: `!feeders` runs in a metapuzzle's own channel."]
+
+
+async def test_an_answer_on_the_list_twice_is_named_and_never_tried_as_a_group():
+    # "Add all" let ARIEL in twice. Discord names a given answer by its text, so
+    # it cannot say which: each placing form says so and writes nothing.
+    said = (":x: **ARIEL** is on the given list more than once, so I can't tell which you "
+            "mean. Nothing changed. Place it from the dashboard (**Sort onto minis**), or "
+            "take the extra one off the list with `!remove_given` and its number from `!given`.")
+    for command, kwargs in (("feeds", {}), ("feeds_only", {}), ("remove_from", {})):
+        cog, ctx, puzzle, fresh, fresh_minis, hunt = _setup(given=("ARIEL", "ARIEL", "BAKER"))
+        await getattr(cog, command).callback(cog, ctx, "Oxtail", answer="ariel", **kwargs)
+        assert _sent(ctx) == [said], command
+        cog.resolve_target_group.assert_not_awaited()
+        for name in ("place_given_answer", "unplace_given_answer", "place_answer",
+                     "tag_with_edge", "tag_edge_only", "untag_from", "unplace_answer"):
+            getattr(cog.service, name).assert_not_awaited()
+    # The answer that is there once is still placed as before.
+    cog, ctx, puzzle, fresh, fresh_minis, hunt = _setup(given=("ARIEL", "ARIEL", "BAKER"))
+    with _Locked(cog, fresh):
+        await cog.feeds.callback(cog, ctx, "Oxtail", answer="BAKER")
+    cog.service.place_given_answer.assert_awaited_once()

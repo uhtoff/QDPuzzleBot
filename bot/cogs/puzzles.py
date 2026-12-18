@@ -69,7 +69,7 @@ from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.placements import effective_placements
 from bot.core.given import (
     MAX_GIVEN_PER_PASTE, GivenOnMini, GivenTooLong, TooManyGiven, parse_given, duplicates,
-    without_duplicates, find_given, find_given_by_text, split_mini_and_given,
+    DuplicateGiven, without_duplicates, find_given, find_given_by_text, split_mini_and_given,
 )
 from bot.core.answers import (
     AnswerCountShort, AnswerTooLong, answer_count, answer_progress, find_answer, is_declared,
@@ -6302,7 +6302,24 @@ class Puzzles(commands.Cog):
             return None
         words = ([meta_code, answer] if ctx.interaction is not None
                  else [meta_code, *answer.split()])
-        return split_mini_and_given(words, minis, puzzle)
+        try:
+            return split_mini_and_given(words, minis, puzzle)
+        except DuplicateGiven as dup:
+            # Handed on as the split: _place_given_cmd / _unplace_given_cmd say
+            # so (_given_twice) and write nothing. Never the group path.
+            return dup
+
+    async def _given_twice(self, ctx, split) -> bool:
+        """True, after saying so, when *split* is a DuplicateGiven: the answer is
+        on the list more than once and Discord names a given answer by its text."""
+        if not isinstance(split, DuplicateGiven):
+            return False
+        await ctx.send(
+            f":x: **{discord.utils.escape_markdown(split.text)}** is on the given list more "
+            "than once, so I can't tell which you mean. Nothing changed. Place it from the "
+            "dashboard (**Sort onto minis**), or take the extra one off the list with "
+            "`!remove_given` and its number from `!given`.")
+        return True
 
     async def _given_under_lock(self, ctx, parent_id, answer_id, act, mini_id=None):
         """Run a given-answer write under the parent's lock and every mini's (one
@@ -6330,6 +6347,9 @@ class Puzzles(commands.Cog):
         return None
 
     async def _place_given_cmd(self, ctx, puzzle, split, *, only):
+        if await self._given_twice(ctx, split):
+            return
+
         async def act(fresh, mini, answer):
             hunt = self.get_hunt(ctx)
             before = self._given_count_of(hunt, fresh, mini.id)
@@ -6358,6 +6378,9 @@ class Puzzles(commands.Cog):
             ctx, puzzle.id, split.answer.id, act, mini_id=split.mini.id))
 
     async def _unplace_given_cmd(self, ctx, puzzle, split):
+        if await self._given_twice(ctx, split):
+            return
+
         async def act(fresh, mini, answer):
             try:
                 await self.service.unplace_given_answer(
