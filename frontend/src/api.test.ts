@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import {
-  ApiError, addGivenOptions, editGivenOptions, deleteRoundBody, friendlyError, givenErrorToasts, withSolveApplied,
+  ApiError, addGivenOptions, editGivenOptions, deleteRoundBody, fetchHuntBoard, friendlyError, givenErrorToasts, withSolveApplied,
   givenFeedsNothingOptions, givenWritesInFlight, placeGivenOptions, rebuildGivenMatchingOptions, setGivenExpectedOptions, withGivenState,
 } from "./api";
 import { notifyError } from "./util";
@@ -478,6 +478,25 @@ describe("givenWritesInFlight", () => {
     e.onSettled(undefined, null, ev);
     expect(shown()[1]).toEqual([ga(2).answer, [11]]);
     o.onSettled(undefined, null, pv);
+  });
+  it("a board response that arrives during a write is dropped; one that arrives after is used", async () => {
+    const { qc } = seed();
+    const server = { board: [{ puzzles: [{ id: 5, given_answers: [ga(1), ga(2)], mini_puzzles: [] }] }] };
+    vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, json: async () => server }));
+    try {
+      const o = placeGivenOptions(qc, "u");
+      const pv = { ...place(5, 1, 10), shown: [ga(1, [10]), ga(2)] };
+      await o.onMutate(pv);
+      const shown = qc.getQueryData(["hunt", "u"]);
+      // Whatever asked for it (the poll, a push): the board in hand is kept, as it is.
+      expect(await fetchHuntBoard(qc, "u")).toBe(shown);
+      // Another hunt's board is not held back by this hunt's write.
+      expect(await fetchHuntBoard(qc, "other")).toBe(server);
+      o.onSettled(undefined, null, pv);
+      expect(await fetchHuntBoard(qc, "u")).toBe(server);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it("a placement that fails while an expected count is in flight is still put back", async () => {
     const { qc, refetch } = seed();

@@ -385,10 +385,25 @@ export function useHunts() {
   });
 }
 
+/** Fetch a hunt's board for the cache. THE one place the rule "while this tab
+ *  has a given-answer write in flight for a hunt, nothing replaces that hunt's
+ *  board on screen" is enforced: a response that arrives during such a write is
+ *  dropped and the board in hand kept, whatever asked for it (the 30 s poll, a
+ *  board push, another action's refetch). The server's copy lacks the later
+ *  taps, and the last write to settle refetches (`flightSettled`). */
+export async function fetchHuntBoard(qc: QueryClient, uid: string): Promise<HuntDetail> {
+  const fresh = await apiGet<HuntDetail>(`/api/hunts/${uid}`);
+  if (givenWritesInFlight(uid)) {
+    const held = qc.getQueryData<HuntDetail>(["hunt", uid]);
+    if (held) return held;
+  }
+  return fresh;
+}
+
 export function useHunt(uid: string | undefined) {
   return useQuery({
     queryKey: ["hunt", uid],
-    queryFn: () => apiGet<HuntDetail>(`/api/hunts/${uid}`),
+    queryFn: ({ client }) => fetchHuntBoard(client, uid as string),
     enabled: !!uid,
     refetchInterval: 30_000,
   });

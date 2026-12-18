@@ -126,6 +126,31 @@ test("M2. a Remove in flight, then a placement: the Remove's reply and push leav
   expect(api.given(ID.LANTERN)?.placed_on).toEqual([HERMIT]);
 });
 
+test("M3. the 30 second board poll during a placement leaves the placement shown", async ({ page, api }) => {
+  await page.clock.install();
+  await openPanel(page);
+  await setFilter(page, "All");
+  const boardGets = () => api.requests.filter((r) => r.method === "GET" && r.path === `/api/hunts/${HUNT_UID}`).length;
+  const placing = api.hold("placement");
+  await answerRow(page, "LANTERN").click();
+  await miniRow(page, "The Hermit").click();
+  await placing.arrived;
+  await expect(onCell(page, "LANTERN")).toHaveText("The Hermit");
+  // The poll fires while the write is held: the server still says LANTERN is unplaced.
+  const gets = boardGets();
+  const polled = page.waitForResponse((r) => r.url().endsWith(`/api/hunts/${HUNT_UID}`));
+  await page.clock.fastForward(31_000);
+  await polled;
+  expect(boardGets()).toBe(gets + 1);
+  expect(api.given(ID.LANTERN)?.placed_on).toEqual([]);
+  await quiet(page);
+  await expect(onCell(page, "LANTERN")).toHaveText("The Hermit");
+  placing.release();
+  await expect.poll(() => api.given(ID.LANTERN)?.placed_on).toEqual([HERMIT]);
+  await quiet(page);
+  await expect(onCell(page, "LANTERN")).toHaveText("The Hermit");
+});
+
 test.describe("N. another solver's changes", () => {
   test("the selected answer is deleted: the selection clears, a mini tap starts a fill", async ({ page, api }) => {
     await openPanel(page);

@@ -331,6 +331,11 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   five count per `(hunt, puzzle)`: a response is applied, and a failure rolls back, only when it is the last
   in flight on its puzzle (`givenOptions`, `placementOptions`), so quick taps never overwrite each other.
   Set-expected counts under its own key (`expectedFlight`), so it never changes which of those is "last".
+  **The rule, enforced in one place:** while this tab has a given write in flight for a hunt, nothing
+  replaces that hunt's board on screen. `fetchHuntBoard` (the hunt query's `queryFn`) drops a response that
+  arrives during such a write and keeps the board in hand, whatever asked for it (the 30 s poll, a board
+  push, another action's refetch). Do not add per-trigger guards for this: three were needed before the rule
+  was put there (2026-12-18).
   The board is refetched once, when the hunt's last write settles. While `givenWritesInFlight(uid)` is true,
   `HuntBoard`'s board-event handler skips its hunt refetch (the server's push after each write, below, would
   otherwise replace the cached board and take the later taps' shown state off the screen until their own
