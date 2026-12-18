@@ -3,7 +3,7 @@
 // requests sent.
 import { FORTUNE, ID, MOON, SWORD, TOWER, WHEEL, type FakeApi } from "./fakeApi";
 import {
-  answerRow, badge, expect, hint, matchingDialog, menuButton, miniCell, miniRow, onCell, openBoard, openDrawer, openPanel,
+  answerRow, badge, expect, expectPanelOpen, hint, menuButton, miniCell, miniRow, onCell, openBoard, openDrawer, openPanel,
   pressed, setFilter, test, toasts,
 } from "./helpers";
 
@@ -282,7 +282,7 @@ test.describe("H. expected count", () => {
     await box.press("Escape");
     await expect(box).toHaveCount(0);
     await expect(miniCell(page, "The Star", "expect")).toHaveText("4");
-    await expect(matchingDialog(page)).toBeVisible();
+    await expectPanelOpen(page); // still open once any exit transition is over, not merely fading
     expect(api.mutations()).toEqual([]);
   });
 });

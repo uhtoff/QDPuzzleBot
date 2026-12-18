@@ -86,11 +86,15 @@ export async function escape(page: Page) {
 }
 
 /** Wait until nothing on the page is animating: two frames (so a transition that the last event
- *  started has begun), then every running animation or CSS transition finished, then two more
- *  frames (Mantine unmounts a closed Modal/Drawer when its exit transition ends). */
+ *  started has begun), then every running animation or CSS transition with a finite end finished,
+ *  then two more frames (Mantine unmounts a closed Modal/Drawer when its exit transition ends).
+ *  An infinite animation (a spinner, `iterations: Infinity`) is skipped: its `finished` never
+ *  resolves and would hang the wait. */
 export async function quiet(page: Page) {
   await settle(page);
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))));
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+    .map((a) => a.finished.catch(() => undefined))));
   await settle(page);
 }
 

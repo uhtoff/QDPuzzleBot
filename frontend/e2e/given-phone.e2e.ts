@@ -47,7 +47,7 @@ test.describe("P. phone @phone", () => {
     await s.getByRole("button", { name: "Close", exact: true }).click();
     await expect(s).toBeHidden();
     await expect(pressed(page)).toHaveCount(0);
-    await expect(matchingDialog(page)).toBeVisible();
+    await expectPanelOpen(page);
     expect(api.mutations()).toEqual([]);
   });
 
