@@ -278,6 +278,25 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   calls, once. A tab deleted by hand is made again by the next refresh (its row updated; notes
   gone). A Table renamed by hand is reported, not guessed at (`_heal_given_table_names`), unless its
   name is the same pattern for another page id: then it is renamed back.
+- **Dashboard panel** (stage 4, no migration): `GivenAnswersSection` shows **Sort onto minis** (drawer, puzzles
+  with given answers and minis, not archived) and `PuzzleDrawer` opens it in a modal around
+  `GivenMatchingPanel`. Every decision is a tested pure function in `frontend/src/lib/givenMatching.ts`
+  (`givenRows`, `givenTotals`, `givenTap`, `applyGivenOps`, `givenOverfill`, `checkGivenExpectedInput`,
+  `givenHint`, `reconcileGivenSelection`); the component only forwards them, because there is no jsdom, so
+  its clicks, Escape handling, row menu, phone sheet and dialogs are covered by the hand-test in
+  `docs/PLANS.md` only (the tests cover the pure functions and the rendered markup). Tap-then-tap only, no drag.
+- **Optimistic hooks** (`frontend/src/api.ts`): `usePlaceGiven`, `useGivenFeedsNothing` and `useSetGivenExpected`
+  write the shown list into the cached board at once. The first two share `placementOptions`, which counts
+  mutations in flight per `(hunt, puzzle)` (`givenInFlight`, `flightStart`/`flightEnd`): a response is applied,
+  and a failure rolls back, only when it is the last in flight, and the board is refetched once the count
+  reaches 0, so quick taps never overwrite each other (the newest change can flicker before settling).
+- **Rebuild route** `POST /api/puzzles/<id>/given_matching/rebuild` (organisers; `rebuild_given_matching` in
+  `bot/web/actions.py`) AWAITS `refresh_given_matching_tab` and takes NO puzzle lock, as `!rebuild_matching`
+  does: the refresh holds the roll-up lock and takes the puzzle's own inside it (`bot/core/locks.py`). It
+  returns 200 `{ok, problems}`; an exception is 200 `{ok: false}`.
+- **Load.** Each placement is one board-invalidation event (`_notify_board` in `bot/web/actions.py`) and every open dashboard tab refetches the whole board;
+  nothing coalesces these yet. Sorting a long list quickly is the heaviest thing a solver can do to the server.
+  The sheet's matching tab follows a few seconds later (debounced); the panel does not wait for it.
 
 ## Architecture notes
 

@@ -2349,6 +2349,299 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
     s.given_matching <> 0 AND p.hunt_id = <hunt id>;``, reading 0), and `ops/subpuzzle/check-2a.sh post puzzbot_new_test`: every
     "must be empty" query is empty. This script has not been run against this branch on test.
 
+**Given answers, stage 4: to check on test.** Written from the code (`frontend/src/components/GivenMatchingPanel.tsx`,
+`GivenAnswersSection.tsx`, `PuzzleDrawer.tsx`, `frontend/src/lib/givenMatching.ts`, `frontend/src/api.ts`,
+`bot/web/actions.py`; labels and messages are the code's) and **not run**. The automated tests cover the
+panel's decisions (pure functions in `givenMatching.ts`) and its rendered markup; **nothing but this script
+clicks through the panel** (the project has no browser test tooling), so Escape, the row menu, the phone
+sheet, the dialogs, focus and timing are first-hand checks. Run it after the stage 1 to 3 scripts. Where the
+code leaves a thing open (what Mantine does with Escape or focus, timing, the wording a dead server gives)
+the check says so: write down what you see.
+
+*Where it stands.* Branch `given-answers-4`, stacked on `given-answers-3` (not merged, not pushed). **No
+migration in this stage.** In it: the **Sort onto minis** button in a puzzle's Given answers section, and the
+**Matching: <puzzle>** window it opens (two tables worked by tap-then-tap, no dragging), with the organiser's
+**Rebuild tab** (`POST /api/puzzles/<id>/given_matching/rebuild`). Not in it: screenshots of the panel in
+the user guide (**owed**: `ops/guide-screenshots` does not yet have a shot of it, so the guide's pictures
+do not show it). Design: `docs/superpowers/specs/2026-12-17-given-answers-design.md`, "Dashboard"; plan:
+`docs/superpowers/plans/2026-12-18-given-answers-stage-4.md`.
+
+*Setup.* A scratch hunt on the test site: in the bot channel `!hunt Given Four Panel:https://example.com, tabs`
+(tabs mode is fine). In its channel `!p Soup Test` and `!p Plain Test`. In Soup Test's channel `!add_given`
+followed by eight lines (Shift+Enter between them): ARIEL, BAKER, CAROL, DELTA, EMBER, FLINT, GOLF, MOCK
+TURTLE SOUP (reply "Added 8 given answers."). **Do not add the minis yet**: check 1 needs the puzzle with no
+minis. Do the checks in the dashboard as an ordinary member, signed in with a Discord account that holds the
+team role, unless a check says organiser. Keep Discord (Soup Test's channel) and the sheet's matching tab open
+to compare: after each of checks 3 to 9, wait about five seconds and make sure the two tables on the sheet and
+`!given` agree with the "State after" line (the sheet is refreshed a few seconds after each change).
+
+*Order and what to do first.* The state builds from one check to the next, so run them in number order. **Do
+first** (nothing automated covers them): 3, 4, 5, 6, 7, 9, 11, 13, 14 and 16. The others can wait.
+
+*Reading the screen.* The window's two badges read `Still needed N` and `Unplaced N`; the hint line beside
+them reads one of "Tap an answer, then a mini. Or tap a mini to fill it." (nothing selected), "Now tap a mini
+for ARIEL." (an answer selected) or "Filling Oxtail: tap answers to add or take off." (a mini selected). The
+answers table has columns Answer, Len, On, and a ⋯ button; the minis table has #, Mini, Assigned, Expect,
+Need, then two extra rows: **Feeds nothing** (its Assigned cell is how many answers are marked so) and, only
+while a selected answer is placed or marked, **Back to unplaced**. A selected answer's row is blue; while an
+answer is selected the mini rows and the Feeds nothing row are green; while a mini is being filled its row is
+blue, the answers not on it are green and those on it are red. Expect shows `–` when empty, `2` when confirmed
+and `2?` for a guess; Need is blank with no Expect, a number, `N over` when too many (orange, bold), and gets
+a `?` after it for a guess (`1 over?`). **Still needed** adds up the positive Need values of the minis (a guess
+counts as its number; an over-filled mini subtracts nothing).
+
+**State after the setup.** Soup Test: unsolved, no minis, eight given answers, none placed. Plain Test: none.
+
+1. **The button.**
+   a. Open Plain Test's drawer (no given answers): its Given answers section shows **Add given answers** and
+      no **Sort onto minis**.
+   b. Open Soup Test's drawer (eight given answers, no minis): the section shows the chips and **Add more**,
+      and the small grey text **Add minis to sort these onto.** There is no button.
+   c. In Soup Test's channel `!add_mini Split Pea`, then `!add_mini Oxtail`, then `!add_mini Mock Turtle`
+      (minis 1, 2, 3). The drawer, still open, now shows the **Sort onto minis** button in place of the text
+      (it may take a moment to arrive; note any need to reload).
+   d. Open Split Pea's own drawer (from Soup Test's Minis row): it has no Given answers section and no button.
+
+   State after 1: Soup Test has minis Split Pea, Oxtail, Mock Turtle; all eight answers unplaced.
+2. **Opening.** In Soup Test's drawer click **Sort onto minis**. A window titled **Matching: Soup Test**
+   opens (wide on a desktop). Badges `Still needed 0` and `Unplaced 8`; hint "Tap an answer, then a mini. Or
+   tap a mini to fill it."; the link **Open matching tab** (once the sheet's tab exists; if absent, note it);
+   no **Rebuild tab** button (you are not an organiser). The answers table shows three filter chips,
+   **Unplaced** (selected), **All**, **Feeds nothing**, and the box *Find a given answer*. With Unplaced
+   selected it lists all eight, in list order, with Len 5, 5, 5, 5, 5, 5, 4, 14 (spaces are not counted) and
+   an empty On column. The minis table: 1 Split Pea, 2 Oxtail, 3 Mock Turtle, each Assigned 0, Expect `–`,
+   Need blank; then **Feeds nothing** with 0. Then: click **All** (still eight rows); click **Feeds nothing**
+   (one row: "No given answers match."); click **All** again. Type `turtle` in the box: only MOCK TURTLE SOUP
+   shows; clear the box. Leave **All** selected for the checks that follow (so a placed answer stays in view).
+
+   State after 2: unchanged.
+3. **Do first. Place, deselect, switch.** (Filter **All**.)
+   a. Tap ARIEL: its row turns blue, the mini rows and the Feeds nothing row go green, the hint reads "Now
+      tap a mini for ARIEL." Tap ARIEL again: the blue goes, the hint returns to the default.
+   b. Tap ARIEL, then BAKER: BAKER is blue and ARIEL is not; the hint reads "Now tap a mini for BAKER."
+   c. Tap ARIEL (selecting it again), then Split Pea: ARIEL's On reads Split Pea, Split Pea's Assigned 1,
+      Unplaced 7, nothing selected.
+   d. Tap ARIEL, then Split Pea again (it is only on that mini): nothing changes and the selection clears.
+   e. Tap BAKER, then Oxtail: BAKER's On reads Oxtail; Oxtail Assigned 1; Unplaced 6.
+
+   The change shows at once, before the save finishes. Sheet and `!given` agree after a few seconds.
+
+   State after 3: ARIEL on Split Pea; BAKER on Oxtail; the other six unplaced. Split Pea 1, Oxtail 1,
+   Mock Turtle 0 (Assigned); no Expect anywhere; `Still needed 0`, `Unplaced 6`.
+4. **Do first. Move.** Tap BAKER (on Oxtail), then Mock Turtle: BAKER's On reads Mock Turtle only (it moved,
+   it was not added); Oxtail Assigned 0; Mock Turtle 1.
+
+   State after 4: ARIEL on Split Pea; BAKER on Mock Turtle; six unplaced. Split Pea 1, Oxtail 0, Mock Turtle 1.
+5. **Do first. "Also on…" and "Take off".**
+   a. Click ARIEL's **⋯** (the row is not selected by this click): the menu lists **Also on…**, **Take off
+      Split Pea**, a divider, **Edit**, **Remove**. Choose **Also on…**: a small window **Also put ARIEL on**
+      lists Oxtail and Mock Turtle (not Split Pea), each with its Need text (blank, as there is no Expect).
+      Choose Oxtail: the window closes and ARIEL's On reads "Split Pea, Oxtail" (mini order); Oxtail 1.
+   b. ARIEL's **⋯** now offers **Take off Split Pea** and **Take off Oxtail**. Choose **Take off Split Pea**:
+      ARIEL's On reads Oxtail; Split Pea 0.
+   c. **⋯** then **Also on…**, choose Split Pea: ARIEL on "Split Pea, Oxtail". Tap ARIEL, then Mock Turtle:
+      ARIEL moves to Mock Turtle only (it left both).
+
+   State after 5: ARIEL on Mock Turtle; BAKER on Mock Turtle; six unplaced. Split Pea 0, Oxtail 0, Mock
+   Turtle 2. `Unplaced 6`.
+6. **Do first. Fill mode.**
+   a. Tap the **Split Pea** row: it turns blue; a yellow bar reads "Filling Split Pea — tap each answer that
+      belongs to it" with a **Done** button; the hint reads "Filling Split Pea: tap answers to add or take
+      off."; every answer row is green (none is on Split Pea).
+   b. Tap CAROL: On reads Split Pea and the row turns red. Tap DELTA: likewise. Tap CAROL again: it is taken
+      off (On empties, green again). Split Pea ends at 1.
+   c. Tap the **Oxtail** row while filling Split Pea: the bar now says Filling Oxtail (the fill moves; nothing
+      is placed). Tap the **Oxtail** row again: fill mode ends (bar and hint back to default). Tap **Split
+      Pea** again, then click **Done**: fill mode ends the same way.
+
+   State after 6: ARIEL on Mock Turtle; BAKER on Mock Turtle; DELTA on Split Pea; CAROL, EMBER, FLINT, GOLF,
+   MOCK TURTLE SOUP unplaced. Split Pea 1, Oxtail 0, Mock Turtle 2. `Unplaced 5`.
+7. **Do first. Feeds nothing and Back to unplaced.**
+   a. With nothing selected, tap the **Feeds nothing** row: nothing happens.
+   b. Tap CAROL, then the **Feeds nothing** row: CAROL's On reads *Feeds nothing* (italic, grey); the minis
+      table's Feeds nothing row says 1; `Unplaced 4`. Click the **Feeds nothing** chip: CAROL alone is listed.
+      Click **All**.
+   c. Tap CAROL: a **Back to unplaced** row appears under Feeds nothing. Tap it: CAROL's On empties,
+      Feeds nothing row 0, `Unplaced 5`; nothing is selected.
+   d. Tap EMBER (unplaced): **Back to unplaced** is absent. Tap EMBER again to deselect.
+   e. Tap ARIEL (on Mock Turtle): **Back to unplaced** appears. Tap it: ARIEL's On empties (taken off every
+      mini); Mock Turtle 1; `Unplaced 6`. Tap ARIEL, then Mock Turtle: ARIEL is back on Mock Turtle.
+   f. Tap CAROL, then **Feeds nothing**: CAROL feeds nothing again.
+
+   State after 7: ARIEL on Mock Turtle; BAKER on Mock Turtle; CAROL feeds nothing; DELTA on Split Pea; EMBER,
+   FLINT, GOLF, MOCK TURTLE SOUP unplaced. Split Pea 1, Oxtail 0, Mock Turtle 2; Feeds nothing 1. `Unplaced 4`.
+8. **Expect.**
+   a. Click the `–` in Oxtail's Expect cell (its tooltip is "Edit"): a small box opens, empty and focused. Type
+      `2`, press Enter: Oxtail Expect `2`, Need `2`; `Still needed 2`.
+   b. On Split Pea type `2?`, Enter: Expect `2?`, Assigned 1, Need `1?`; `Still needed 3` (a guess counts).
+      Click the Expect cell again: the box holds `2?`. Clear it, press Enter: Expect `–`, Need blank;
+      `Still needed 2`.
+   c. Bad entries, one at a time on Split Pea (open the cell, type, press Enter): `0`, `201`, `abc`. Each
+      closes the box and shows a red message: "Enter a number from 1 to 200, a number followed by ? for a
+      guess, or leave empty." Expect stays `–`; nothing is sent (open the browser's network tab if you want
+      to be sure). Also try Escape in the box: it closes the box without saving. Whether clicking elsewhere
+      saves the text (the code saves on blur unless Escape was pressed) is worth noting.
+   d. Set Mock Turtle's Expect to `2` (Assigned 2, Need `0`, shown green).
+
+   State after 8: placements as after 7. Oxtail Expect 2 (Need 2); Mock Turtle Expect 2 (Need 0); Split Pea
+   no Expect. `Still needed 2`, `Unplaced 4`.
+9. **Do first. Over-fill.**
+   a. Tap EMBER, then Mock Turtle (full: 2 of a confirmed 2). Nothing is placed yet; a window titled **Over
+      the expected count** says "Mock Turtle expects 2 given answers and already has 2. Place EMBER there
+      anyway?" with one button, **Place anyway**. Close it with the X (and again with Escape, and by clicking
+      outside it: note which of these work): EMBER is still unplaced and nothing is selected.
+   b. Tap EMBER, then Mock Turtle again, and click **Place anyway**: EMBER is on Mock Turtle; Mock Turtle
+      Assigned 3, Need `1 over` (orange, bold); `Still needed 2` (an over-filled mini subtracts nothing).
+   c. No count: tap FLINT, then Split Pea (no Expect): placed with no question. Set Split Pea's Expect to
+      `1?`: Assigned 2 (DELTA, FLINT), Need `1 over?`. A guess: tap GOLF, then Split Pea: placed, **no
+      question**. Split Pea Assigned 3, Need `2 over?`.
+   d. Fill mode asks too: not tested here (a confirmed-full mini is needed); skip, or do it by hand on Oxtail.
+
+   State after 9: ARIEL, BAKER and EMBER on Mock Turtle (Assigned 3, Expect 2, Need `1 over`); DELTA, FLINT
+   and GOLF on Split Pea (Assigned 3, Expect `1?`, Need `2 over?`); Oxtail 0, Expect 2, Need 2; CAROL feeds
+   nothing; MOCK TURTLE SOUP unplaced. `Still needed 2`, `Unplaced 1`.
+10. **Edit and Remove from the row menu.**
+    a. MOCK TURTLE SOUP's **⋯**, **Edit**: a window **Edit given answer** with a box holding the answer.
+       Change it to `TURTLE SOUP` and click **Change**: the row reads TURTLE SOUP, Len 10. Edit it back to
+       `MOCK TURTLE SOUP`.
+    b. GOLF's **⋯**, **Edit**, type `FLINT`, click **Change**: the window shows "Another given answer is
+       already FLINT. Change it anyway?" and nothing is sent. Click **Cancel** (or edit the text: the question
+       goes). GOLF is unchanged. (Whether Enter in the box also asks is the same code path; try it.)
+    c. GOLF's **⋯**, **Remove**: GOLF vanishes at once (there is no question); Split Pea Assigned 2, Need
+       `1 over?`. In the drawer's Given answers section click **Add more**, paste `GOLF`, **Add**: GOLF is
+       back, unplaced, in the last row.
+
+    State after 10: ARIEL, BAKER, EMBER on Mock Turtle; DELTA, FLINT on Split Pea (Assigned 2, Need `1 over?`);
+    CAROL feeds nothing; MOCK TURTLE SOUP and GOLF unplaced (list order: ARIEL, BAKER, CAROL, DELTA, EMBER,
+    FLINT, MOCK TURTLE SOUP, GOLF; if the order differs, note it). Oxtail 0 (Expect 2, Need 2); Mock Turtle
+    3 (Need `1 over`). `Still needed 2`, `Unplaced 2`.
+11. **Do first. Escape.** What the code intends (write down anything different; what Mantine does with
+    nested modals and Escape cannot be settled from the code):
+    a. Tap an answer (selected). Press Escape: the selection clears and the window **stays open**.
+    b. With nothing selected, press Escape: the window closes and the puzzle's drawer **stays open**. (Whether
+       the drawer also closes is Mantine's call; note it.) Reopen the window.
+    c. Open an answer's **⋯** menu, press Escape: only the menu closes; the window stays.
+    d. Cause the over-fill question (tap GOLF, then Mock Turtle, which is over its count; the question
+       reads "Mock Turtle expects 2 given answers and already has 3. Place GOLF there anyway?") and press
+       Escape: only the question closes; GOLF stays unplaced; the window stays.
+    e. Open an Expect box and press Escape: only the box closes, nothing saved; the window stays.
+    f. Open **Edit** on an answer and press Escape: only that window closes; the panel stays.
+    g. Open **Also on…** and press Escape: only that small window closes.
+
+    State after 11: unchanged from 10.
+12. **Keyboard.** Click in an empty part of the window, then press Tab until an answer row has focus.
+    Enter selects it (blue); Enter again deselects it; Space selects it as well (the page must not scroll).
+    Tab on to the row's **⋯** button: Enter or Space opens the menu and does **not** also select the row;
+    Escape closes it. On a mini row, Enter starts fill mode and Enter again ends it. Keys typed in an Expect
+    box (Enter) do not also activate the row.
+
+    State after 12: unchanged from 10.
+13. **Do first. A failed request.** The test bot is a systemd user service: `systemctl --user stop puzzbot`
+    (the unit `ops/monitoring/INSTALL.md` and the README name; run by the user on the test host, never an
+    agent). Just before tapping, with the window open: tap GOLF, then Oxtail. The row shows GOLF on Oxtail for
+    a moment, then goes back to unplaced, and a **red** message appears. Its wording depends on how the dead
+    server answers (a network error or a gateway error): write down what it says. Then
+    `systemctl --user start puzzbot`; wait for the bot, reload the dashboard and reopen the window.
+
+    State after 13: unchanged from 10 (GOLF unplaced).
+14. **Do first. Two browser tabs.** Open the dashboard in two browser tabs (A, B) on Soup Test, each with the
+    window open (filter All).
+    a. In A tap GOLF, then Oxtail. Within a moment B shows GOLF on Oxtail and its counts (Oxtail 1, Need 1).
+    b. In B tap MOCK TURTLE SOUP (selected, blue). In A, in the window, click that row's **⋯**, **Remove**.
+       In B the answer disappears, the selection clears (the hint returns to the default) and no request is
+       sent for it (network tab: no placement POST). Then in B tap a mini: it starts fill mode (no error).
+       Click **Done**.
+    c. In A re-add it: drawer **Add more**, `MOCK TURTLE SOUP`, **Add**: it is in the last row, unplaced, in
+       both tabs.
+
+    State after 14: ARIEL, BAKER, EMBER on Mock Turtle; DELTA, FLINT on Split Pea; GOLF on Oxtail (Assigned
+    1, Expect 2, Need 1); CAROL feeds nothing; MOCK TURTLE SOUP unplaced (list order ARIEL, BAKER, CAROL,
+    DELTA, EMBER, FLINT, GOLF, MOCK TURTLE SOUP). `Still needed 1`, `Unplaced 1`.
+15. **The mini being filled is deleted.** As an organiser in Soup Test's channel `!add_mini Spare` (mini 4;
+    it has no answers). In tab A tap the **Spare** row (fill mode: "Filling Spare"). In tab B (or Discord)
+    delete it: `!delete_mini 4`, **Confirm delete**. In A the fill bar and the Spare row go, the hint
+    returns to the default, nothing is sent. Nothing else changes.
+
+    State after 15: as after 14. Close tab B.
+16. **Do first. A phone.** On a phone, or a browser window narrower than 768 px (the dialog switches
+    at that width; reopen the window after resizing), open the window. It fills the screen. Badges and the
+    hint line (below them); two tabs: `Answers · N` (N = the rows shown by the filter: with Unplaced 1) and
+    `Minis · need 1`. The Answers tab has the box and chips; the Minis tab the minis table.
+    a. Set the filter to **All**. Tap MOCK TURTLE SOUP: a panel slides up from the bottom, **not** full
+       height, titled "Place MOCK TURTLE SOUP", listing Split Pea, Oxtail, Mock Turtle (each with its Need
+       text), **Feeds nothing**, no **Back to unplaced**. Tap **Oxtail**: the answer is placed and the panel
+       closes.
+    b. Tap ARIEL: the panel lists "Mock Turtle  (on it)", **Feeds nothing** and **Back to unplaced**. Close
+       the panel with its X (or by tapping outside it): the row is no longer blue (the selection clears).
+    c. Open the Minis tab, tap **Split Pea**: fill mode starts and the view switches to the Answers tab.
+       Tap **Done**.
+    d. ⋯ buttons are large enough to tap.
+
+    State after 16: ARIEL, BAKER, EMBER on Mock Turtle (Assigned 3, Need `1 over`); DELTA, FLINT on Split Pea
+    (2, `1 over?`); GOLF and MOCK TURTLE SOUP on Oxtail (Assigned 2, Expect 2, Need 0); CAROL feeds nothing.
+    `Still needed 0`, `Unplaced 0`.
+17. **Organiser: Rebuild tab.** Sign in as an organiser (an account with the organiser role). The window now
+    shows **Rebuild tab** beside **Open matching tab**. A non-organiser must not see it (confirm with the
+    other account).
+    a. Click **Rebuild tab**: the button spins, then a green message "Matching tab rebuilt." (and the sheet's
+       first two rows are rewritten).
+    b. In the sheet, rename the lower table (the given answers one) to "My answers". Click **Rebuild tab**:
+       a yellow message whose text is the problem line(s) the bot reports, joined with "; " (for the Discord
+       command it is "the GivenAnswers N table is missing from the matching tab"; the dashboard's text is the
+       same list, but I could not confirm its exact wording), and it stays about ten seconds.
+    c. Rename the table back to exactly its old name `GivenAnswers N` (N is the tab's gid) and click
+       **Rebuild tab** again: green.
+
+    State after 17: unchanged from 16.
+18. **Open matching tab; agreement.** Click **Open matching tab**: the sheet's `Matching (Soup Test)` tab
+    opens in a new browser tab. Compare with the panel (the state after 16): upper table rows Split Pea (Assigned
+    2, Expect `1?`, Need `-1`, or `-1?`), Oxtail (2, 2, 0), Mock Turtle (3, 2, `-1`); C1 0 and E1 0; the lower table's
+    eight rows, every one grey, with Assigned to as above and CAROL "Feeds nothing". `!given` in Discord:
+    ```
+    Given answers (8):
+    1. `ARIEL` → Mock Turtle
+    2. `BAKER` → Mock Turtle
+    3. `CAROL` (feeds nothing)
+    4. `DELTA` → Split Pea
+    5. `EMBER` → Mock Turtle
+    6. `FLINT` → Split Pea
+    7. `GOLF` → Oxtail
+    8. `MOCK TURTLE SOUP` → Oxtail
+    ```
+    (How the sheet writes a guess's Need is the stage 3 code's; compare against its check 4b.)
+19. **Ten placements as fast as possible.** As an organiser in Soup Test's channel `!add_mini Spare Two`
+    (mini 4, no Expect, so no question can interrupt). Open the window (filter All), tap the **Spare Two** row
+    (fill mode), then tap as fast as you can, in this order, ten times: ARIEL, BAKER, DELTA, EMBER, FLINT, GOLF,
+    MOCK TURTLE SOUP (seven adds), then ARIEL, BAKER, DELTA (three take-offs). Expect the panel to end with
+    Spare Two Assigned 4: EMBER, FLINT, GOLF, MOCK TURTLE SOUP on it, whatever else they were on kept;
+    ARIEL, BAKER and DELTA not on it. Note any flicker (a row appearing, vanishing and appearing again): the
+    code says the newest change can flicker for a moment before settling and the final state is right. Wait ten
+    seconds; the sheet's tables and `!given` must agree (the `!given` lines for EMBER, FLINT, GOLF and MOCK
+    TURTLE SOUP now also name Spare Two, in mini order).
+
+    *The load.* Each placement is one board event, and every open dashboard tab refetches the whole board
+    for each one; nothing coalesces these yet. To see what the burst did: (1) before and after the ten, on
+    the test host, `curl -s 127.0.0.1:9102/metrics | grep puzzbot_web_requests_total` (9102 is the test
+    bot's metrics port, per `ops/monitoring/INSTALL.md`) and subtract: the board's `GET` count moves by about
+    ten for each dashboard tab open; (2) and the same for `grep puzzbot_google_requests_total` (the matching
+    tab's refresh is debounced, so the Sheets count should rise by a handful, not by ten times three); (3) the
+    root-only Load page (`/root/load`, range 1h, hunt view for this hunt) shows the dashboard requests and
+    Google calls over the burst. Open the window in three tabs to feel the multiplication. I could not read
+    the exact label names on the requests metric from the code; note which lines move.
+
+    Then delete Spare Two (`!delete_mini 4`, confirm): its placements go. State after 19: as after 16.
+20. **The hunt's own panels are untouched.** On the hunt's board open the **Matching** view and the
+    **Arrange** view (organiser). For an ordinary puzzle (make `!p Plain Test` a feeder of a group if there is
+    none: `!make_target` / `!feeds`, as in the earlier stage's script) place one answer in each (a tap pair in
+    Matching, a drag in Arrange) and watch it work as it did before. Neither shows any of Soup Test's given
+    answers or minis.
+
+    State after 20: the given answers' state is as after 16.
+
+When done: delete the scratch hunt's Soup Test and Plain Test (`!delete_puzzle`, confirm) and stop any
+extra browser tabs. If a check misbehaves, say which check and what you saw: this script has not been run, so a
+step that fails may be a script error as much as a bug.
+
 **Stage 2b: to check on test.** The setup below has not been run. It was written from the code
 (command names, button labels and reply wording read from the source). If a step does not
 behave as written, note it and say so. "Do first" marks the checks that rest on live Sheets or

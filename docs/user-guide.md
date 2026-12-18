@@ -1009,6 +1009,8 @@ Images). They are not the puzzle's own answers: they never solve it or show in i
 Sorting them means putting each one on the mini it belongs to, so you can see which mini
 still needs answers.
 
+**Keeping the list.**
+
 - **add some:** click **Add given answers** (or **Add more** once there are some), paste
   the list, one per line or separated by commas, and click **Add**. If any are already on
   the list or repeated, you're asked: **Add all**, **Add without duplicates** or **Cancel**;
@@ -1020,9 +1022,61 @@ A mini has no given answers of its own: the section shows on the puzzle only.
 thread); `!given` lists them; `!edit_given ARIEL = ARIEL B` or `!edit_given 3 = ARIEL B`
 changes one; `!remove_given ARIEL` or `!remove_given 2` removes one.
 
-*Sorting them onto minis, from Discord.* Type these in the puzzle's channel. Name the mini by
-its name or its number (`!list_minis` shows the numbers), then the given answer, spelled as it
-is on the list:
+**Sorting them onto the minis.** Once the puzzle has given answers and at least one mini, the section shows a **Sort onto minis**
+button. (With given answers but no minis it says *Add minis to sort these onto.* instead.) Click
+the button to open a **Matching: Puzzle name** window with two tables side by side: the given
+answers on the left, the minis on the right. On a phone the window fills the screen and the two
+tables are two tabs, **Answers** and **Minis**.
+
+At the top are two counts. **Still needed** adds up what the minis still need (a mini with too
+many does not take anything off it). **Unplaced** counts the given answers that are neither on a
+mini nor marked as feeding nothing. A line beside them always says what the next tap does.
+
+The answers table starts on **Unplaced**, so it only shows what is left to do. The chips above it
+switch to **All** or **Feeds nothing**, and the box *Find a given answer* narrows it by text. Each
+answer shows its length (spaces not counted) and the minis it is on. The minis table shows, for each
+mini, how many are **Assigned**, the count it **Expect**s and what it still **Need**s. Under the minis
+are two extra rows: **Feeds nothing**, and, while an answer that is placed or marked is selected,
+**Back to unplaced**.
+
+You work it by tapping, never dragging:
+
+- **Put an answer on a mini:** tap the answer, then the mini. An answer that is on no mini goes on
+  that one. An answer that is already on other minis *moves* to that mini alone. Tap the answer
+  again to let go of it, or tap another answer to pick that one instead.
+- **Fill one mini:** tap the mini first. The window says *Filling Mini name*, and each answer you
+  tap is added to it, or taken off if it was already on it. Click **Done** (or tap the mini again)
+  to stop.
+- **Put an answer on a second mini:** click the **⋯** at the end of its row and choose **Also on…**,
+  then the mini. The same menu has **Take off Mini name** for each mini it is on, and **Edit** and
+  **Remove** for the answer itself.
+- **Feeds nothing:** tap the answer, then the **Feeds nothing** row, if it belongs on no mini.
+  **Back to unplaced** undoes that, or takes a placed answer off all its minis.
+- **Set how many a mini expects:** tap the number in its **Expect** column, type it and press
+  Enter. `2` is a count you are sure of; `2?` is a guess; leave it empty to forget it. It must be
+  from 1 to 200.
+- **Too many:** if you put an answer on a mini that has a confirmed count and is already full, you
+  are asked first (**Place anyway**). A guess, or no count, never asks.
+
+On a phone, tap an answer and a panel slides up from the bottom listing the minis, *Feeds nothing*
+and (when it applies) *Back to unplaced*. Choose one to place the answer. Closing the panel lets
+go of the answer.
+
+Press Escape to let go of a selected answer; press it again, with nothing selected, to close the
+window.
+
+What you do shows on screen at once and is saved in the background. If the save fails, the row
+goes back as it was and a red message says why. If you tap very fast, the newest change may flicker
+for a moment before it settles; the end result is right. Every change reaches everyone else's open
+dashboard, and the sheet's matching tab follows a few seconds later; the window does not wait for
+it. Sorting a long list in a hurry is about the heaviest thing you can ask of the server, so go at
+a steady pace on a big hunt.
+
+The window has **Open matching tab** (the sheet's tab, in a new browser tab) and, for organisers,
+**Rebuild tab**, which repairs the sheet's tab as `!rebuild_matching` does (see below).
+
+*From Discord:* type these in the puzzle's channel. Name the mini by its name or its number
+(`!list_minis` shows the numbers), then the given answer, spelled as it is on the list:
 
 - `!feeds Oxtail ARIEL` puts ARIEL on Oxtail. One answer can be on several minis.
 - `!feeds_only Oxtail ARIEL` puts it on Oxtail and takes it off every other mini.
@@ -1036,8 +1090,8 @@ is on the list:
 
 Putting an answer on a mini sends no message and does not touch the puzzle itself; it only
 updates the puzzle's matching tab (below). Deleting a mini takes its given answers back off it;
-they stay on the list. For now you sort from Discord and the sheet shows the result; a dashboard
-panel for sorting arrives in a later release.
+they stay on the list. The dashboard window and the Discord commands do the same thing and can be
+mixed freely.
 
 **The matching tab.** A puzzle that holds given answers gets its own sheet tab for sorting them,
 called **Matching (Puzzle name)**. It sits right after the puzzle's own tab, in the same file. You
@@ -1073,7 +1127,8 @@ it goes when its puzzle is deleted. If you delete the tab by hand the bot makes 
 next change, without your notes.
 
 The bot updates the tab in the background, a few seconds after each change. If it ever looks out of
-date, make another change or ask an organiser to type `!rebuild_matching` in the puzzle's channel.
+date, make another change or ask an organiser to type `!rebuild_matching` in the puzzle's channel (or
+to click **Rebuild tab** in the puzzle's sorting window).
 If a table was deleted, delete the tab and it will be made again (notes typed on it are lost).
 
 ---
