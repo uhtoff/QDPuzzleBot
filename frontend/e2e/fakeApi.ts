@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
 import { buildFixtures, FIXED_NOW, HUNT_UID, ORIGIN } from "../../ops/guide-screenshots/fixtures.mjs";
+import { givenKey } from "../src/lib/given";
 import type { GivenAnswer, HuntDetail, MiniPuzzle, Puzzle } from "../src/types";
 import { DIST } from "./global-setup";
 
@@ -39,6 +40,9 @@ type Reply = { status: number; body: unknown };
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o)) as T;
 const json = (body: unknown, status = 200): Reply => ({ status, body });
 const normalise = (s: string) => s.trim().replace(/\s+/g, " ").toUpperCase();
+/** The routes whose service seam is `@pushes_board()` on the server: a success publishes one
+ *  board event, even when nothing changed. */
+const PUSHES_BOARD: ReadonlySet<RouteKey> = new Set(["placement", "feeds_nothing", "given_expected", "edit", "remove"]);
 
 export class FakeApi {
   readonly detail: HuntDetail;
@@ -47,6 +51,8 @@ export class FakeApi {
   /** /api requests nothing here answers: a test fails if any is left at its end. */
   readonly unmocked: string[] = [];
   rebuildReply: unknown = { ok: true, problems: [] };
+  /** Board events sent: the page's own writes echoed, and `fromOutside` pushes. */
+  boardPushes = 0;
   private failures = new Map<RouteKey, Failure[]>();
   private holds: Hold[] = [];
   private ws: WebSocketRoute | null = null;
@@ -106,6 +112,7 @@ export class FakeApi {
   /** The board event the server publishes after a change (`{"type": "board", "uid"}`). */
   async pushBoard() {
     if (!this.ws) throw new Error("the page has not opened the activity socket");
+    this.boardPushes++;
     this.ws.send(JSON.stringify({ type: "board", uid: HUNT_UID }));
   }
 
@@ -155,6 +162,10 @@ export class FakeApi {
     try { body = req.postData() ? JSON.parse(req.postData()!) : null; } catch { body = req.postData(); }
     this.requests.push({ method: req.method(), path: url.pathname, body });
     const reply = await this.answer(req.method(), url.pathname, body as Record<string, unknown> | null);
+    // As the server does: the service call publishes the board event (WebNotifier, via
+    // `@pushes_board()`) before the route returns, so it reaches the page around the reply.
+    const key = routeKey(req.method(), url.pathname);
+    if (key && PUSHES_BOARD.has(key) && reply.status < 300 && this.ws) await this.pushBoard();
     return r.fulfill({ status: reply.status, contentType: "application/json", body: JSON.stringify(reply.body) });
   }
 
@@ -213,6 +224,12 @@ export class FakeApi {
         return json({ error: "bad_count", max: 200 }, 400);
       }
       const confirmed = b.guess !== true;
+      const parent = this.detail.board.flatMap((g) => g.puzzles).find((pz) => pz.mini_puzzles.some((mm) => mm.id === +m![1]));
+      if (!parent) {
+        const any = this.detail.board.flatMap((g) => g.puzzles).some((pz) => pz.id === +m![1]);
+        return any ? json({ error: "not_a_mini" }, 400) : json({ error: "puzzle_not_found" }, 404);
+      }
+      if ((parent.given_answers ?? []).length === 0) return json({ error: "no_given_answers" }, 400);
       let found = false;
       for (const g of this.detail.board) for (const pz of g.puzzles) for (const mm of pz.mini_puzzles) {
         if (mm.id !== +m[1]) continue;
@@ -231,13 +248,15 @@ export class FakeApi {
       } else {
         if (typeof b.answer !== "string" || !normalise(b.answer)) return json({ error: "bad_answer" }, 400);
         const text = normalise(b.answer);
-        const others = this.puzzle(pid).given_answers!.filter((a) => a.id !== id).map((a) => a.answer);
-        if (b.confirm_duplicate !== true && others.includes(text)) return json({ error: "given_duplicate" }, 409);
+        const others = this.puzzle(pid).given_answers!.filter((a) => a.id !== id).map((a) => givenKey(a.answer));
+        if (b.confirm_duplicate !== true && others.includes(givenKey(text))) return json({ error: "given_duplicate" }, 409);
         this.eachCopy(pid, (pz) => { pz.given_answers!.find((a) => a.id === id)!.answer = text; });
       }
       return json({ given_answers: clone(this.puzzle(pid).given_answers) });
     }
     if ((m = p.match(/^\/api\/puzzles\/(\d+)\/given_matching\/rebuild$/)) && method === "POST") {
+      if (!this.detail.hunt.can_manage) return json({ error: "forbidden" }, 403);
+      if ((this.puzzle(+m[1]).given_answers ?? []).length === 0) return json({ error: "no_given_answers" }, 400);
       return json(this.rebuildReply);
     }
     return null;

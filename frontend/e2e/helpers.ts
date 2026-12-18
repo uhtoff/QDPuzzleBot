@@ -84,3 +84,35 @@ export async function escape(page: Page) {
   await settle(page);
   await page.keyboard.press("Escape");
 }
+
+/** Wait until nothing on the page is animating: two frames (so a transition that the last event
+ *  started has begun), then every running animation or CSS transition finished, then two more
+ *  frames (Mantine unmounts a closed Modal/Drawer when its exit transition ends). */
+export async function quiet(page: Page) {
+  await settle(page);
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))));
+  await settle(page);
+}
+
+/** *dialog* is still open, not merely still on screen while it fades out: checked once every
+ *  transition has finished (a Mantine Modal or Drawer stays mounted, and "visible" to Playwright,
+ *  through its exit transition), at full opacity, and *control* inside it can take a click. */
+export async function expectOpen(page: Page, dialog: Locator, control: Locator) {
+  await quiet(page);
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveCSS("opacity", "1");
+  await control.click({ trial: true, timeout: 2000 });
+}
+
+/** *dialog* has closed (unmounted once its exit transition is over). */
+export async function expectClosed(page: Page, dialog: Locator) {
+  await quiet(page);
+  await expect(dialog).toHaveCount(0);
+}
+
+/** The matching dialog is open and usable (its Find box takes a click). */
+export const expectPanelOpen = (page: Page) =>
+  expectOpen(page, matchingDialog(page), page.getByRole("textbox", { name: "Find a given answer" }));
+/** The puzzle's drawer is open and usable (its Sort onto minis button takes a click). */
+export const expectDrawerOpen = (page: Page, name = "Fortune Teller's Cards") =>
+  expectOpen(page, page.getByRole("dialog", { name, exact: true }), page.getByRole("button", { name: "Sort onto minis" }));

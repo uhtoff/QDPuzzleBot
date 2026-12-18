@@ -2,7 +2,10 @@
 // bottom sheet for placing the selected answer.
 import type { Page } from "@playwright/test";
 import { FORTUNE, ID, STAR, WHEEL } from "./fakeApi";
-import { answerRow, escape, expect, matchingDialog, miniCell, miniRow, openPanel, pressed, test } from "./helpers";
+import {
+  answerRow, escape, expect, expectClosed, expectDrawerOpen, expectOpen, expectPanelOpen, matchingDialog, miniCell, miniRow, openPanel,
+  pressed, test,
+} from "./helpers";
 
 const rounded = async (b: Promise<{ x: number; y: number; width: number; height: number } | null>) => {
   const v = await b;
@@ -41,11 +44,25 @@ test.describe("P. phone @phone", () => {
     await answerRow(page, "LANTERN").click();
     const s = sheet(page, "LANTERN");
     await expect(s).toBeVisible();
-    // OBSERVED: as in every Mantine Modal/Drawer here, the X has no accessible name.
-    await s.getByRole("button").first().click();
+    await s.getByRole("button", { name: "Close", exact: true }).click();
     await expect(s).toBeHidden();
     await expect(pressed(page)).toHaveCount(0);
     await expect(matchingDialog(page)).toBeVisible();
+    expect(api.mutations()).toEqual([]);
+  });
+
+  test("Escape with the sheet open closes the sheet and clears the selection; the next closes the dialog", async ({ page, api }) => {
+    await openPanel(page);
+    await answerRow(page, "LANTERN").click();
+    const s = sheet(page, "LANTERN");
+    await expectOpen(page, s, s.getByRole("button", { name: /^The Wheel/ }));
+    await escape(page);
+    await expectClosed(page, s);
+    await expect(pressed(page)).toHaveCount(0);
+    await expectPanelOpen(page);
+    await escape(page);
+    await expectClosed(page, matchingDialog(page));
+    await expectDrawerOpen(page);
     expect(api.mutations()).toEqual([]);
   });
 

@@ -64,6 +64,7 @@ test("B. place: an answer, then a mini, sends one add", async ({ page, api }) =>
   await expect(onCell(page, "SEVEN SWORDS")).toHaveText("The Wheel");
   await expect(pressed(page)).toHaveCount(0);
   expect(api.given(ID["SEVEN SWORDS"])?.placed_on).toEqual([WHEEL]);
+  expect(api.boardPushes).toBe(1); // the server's echo of the page's own write, refetched: no change
 });
 
 test.describe("C. deselect and reselect", () => {

@@ -194,8 +194,12 @@ production breakage the tests were reporting. So:
   CI yet). It builds the SPA itself (`vite build` into the gitignored `frontend/.e2e-dist`, from
   `e2e/global-setup.ts`) and serves it by request interception on `https://dashboard.example`, with a stateful fake
   API (`e2e/fakeApi.ts`, built on `ops/guide-screenshots/fixtures.mjs`); no server, port or network. Unmocked `/api`
-  calls fail the test. Two projects: `desktop` (1280×900) and `phone` (390×844, tests tagged `@phone`). Type-check
-  the tests with `npx tsc -p e2e`.
+  calls fail the test. Like the server (`@pushes_board()`), the fake pushes a board event on the activity socket
+  after each successful given-answer write. Two projects: `desktop` (1280×900) and `phone` (390×844, tests tagged
+  `@phone`; desktop Chromium at phone width, no touch emulation). Type-check the tests with `npx tsc -p e2e`.
+- A Mantine Modal or Drawer stays mounted, and "visible" to Playwright, through its ~200 ms exit transition: to
+  assert that something is STILL open after a key press, use `expectOpen` / `expectPanelOpen` / `expectDrawerOpen`
+  (`e2e/helpers.ts`), which first wait for every running animation to finish; never a bare `toBeVisible()`.
 - `@playwright/test` is pinned to **1.61.1** because its `browsers.json` wants chromium revision **1228**, the one
   cached in `~/.cache/ms-playwright`: nothing is downloaded. Bumping it needs `npx playwright install chromium`.
 - Name browser tests `*.e2e.ts` (vitest collects only `*.test.*` / `*.spec.*`). Locate by role, label and text.
@@ -308,7 +312,9 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   write the shown list into the cached board at once. The first two share `placementOptions`, which counts
   mutations in flight per `(hunt, puzzle)` (`givenInFlight`, `flightStart`/`flightEnd`): a response is applied,
   and a failure rolls back, only when it is the last in flight, and the board is refetched once the count
-  reaches 0, so quick taps never overwrite each other (the newest change can flicker before settling).
+  reaches 0, so quick taps never overwrite each other (the newest change can flicker before settling). But the server's board push after each write (below) triggers a refetch that is not counted: with two
+  placements in flight, the first one's push replaces the cached board and the second's optimistic placement
+  disappears until its own reply lands (seen in `frontend/e2e/given-live.e2e.ts`, test M; not yet decided).
 - **Rebuild route** `POST /api/puzzles/<id>/given_matching/rebuild` (organisers; `rebuild_given_matching` in
   `bot/web/actions.py`) AWAITS `refresh_given_matching_tab` and takes NO puzzle lock, as `!rebuild_matching`
   does: the refresh holds the roll-up lock and takes the puzzle's own inside it (`bot/core/locks.py`). It
