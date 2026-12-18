@@ -16,10 +16,11 @@ from bot.utils import config
 from bot.store import PuzzleData
 from bot.cogs.sheet_layout import COMPACT_EXTRA_GEOMETRY, COMPACT_GEOMETRY, HeaderGeometry
 from bot.core.constants import HEADER_COMPACT, HEADER_FULL
+from bot.core.matching import HUNT_LAYOUT, MatchingLayout
 from bot.core.sheet_location import Link, spreadsheet_for
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
-    contribution_table_name, select_table,
+    contribution_table_name, page_table_renames, select_table,
 )
 from bot.utils.gsheets import get_sheet, get_drive, execute_with_retry, _is_retryable
 
@@ -713,27 +714,35 @@ class GoogleSheets(commands.Cog):
 
     @staticmethod
     def _moved_table_renames(dest_sheets, old_page, new_page) -> list:
-        """The updateTable that renames a moved tab's contribution Table for its
-        new page id; [] when the tab has none.
+        """The updateTables that rename a moved tab's page-derived bot Tables
+        (`page_table_renames`: the contribution Table, and a puzzle matching
+        tab's two) for its new page id; [] when the tab has none.
 
         copyTo keeps a native Table and its NAME -- "Contributions <old page id>",
         or that plus "_2" when the destination already holds the name (probed
-        live 2026-12-11). The bot finds its Table by contribution_table_name of
-        the tab's CURRENT page id, so without this the next roll-up render misses
-        it, tries to add a second Table over it and fails with a 400. Only the
-        bot's own Table is touched: a solver's Table keeps its name."""
-        old_name = contribution_table_name(old_page)
+        live 2026-12-11). The bot finds its Table by the name of the tab's
+        CURRENT page id, so without this the next roll-up render misses it,
+        tries to add a second Table over it and fails with a 400. Only the
+        bot's own Tables on the moved tab are touched, at most one per name: a
+        solver's Table keeps its name."""
+        renames = page_table_renames(old_page, new_page)
+        out = []
+        done = set()
         for s in dest_sheets:
             if str(s["properties"]["sheetId"]) != str(new_page):
                 continue
             for t in s.get("tables") or []:
                 name = t.get("name") or ""
-                if name == old_name or name.startswith(old_name + "_"):
-                    return [{"updateTable": {
-                        "table": {"tableId": t["tableId"],
-                                  "name": contribution_table_name(new_page)},
-                        "fields": "name"}}]
-        return []
+                for old_name, new_name in renames.items():
+                    if old_name in done:
+                        continue
+                    if name == old_name or name.startswith(old_name + "_"):
+                        done.add(old_name)
+                        out.append({"updateTable": {
+                            "table": {"tableId": t["tableId"], "name": new_name},
+                            "fields": "name"}})
+                        break
+        return out
 
     @staticmethod
     def _files_placement(puzzle_data, hunt) -> tuple[bool, bool]:
@@ -796,7 +805,8 @@ class GoogleSheets(commands.Cog):
                     current_name = await self.get_page_name_by_id(sheet.google_page_id, self.get_solved_sheet_id())
                     sheet.google_page_id = await self.move_puzzle_sheet(False, sheet.google_page_id, current_name)
                     sheet.on_solved_sheet = False
-                # A solver tab's cells are theirs: colour and place only.
+                # A solver tab's cells are theirs, a matching tab's rows are
+                # formulas: colour and place only.
                 requests.extend([*self._extra_header_requests(
                                 puzzle_data, sheet, self._unsolve_header_requests),
                             *move(sheet.google_page_id),
@@ -819,10 +829,18 @@ class GoogleSheets(commands.Cog):
             await self._move_puzzle_file(puzzle_data, hunt.drive_folder_id, hunt.solved_folder_id)
 
 
+    @staticmethod
+    def _extra_takes_header(sheet) -> bool:
+        """Does the bot write header cells into this extra sheet? Not into a
+        solver tab, whose cells are theirs (user, 2026-12-08), nor into a
+        puzzle's matching tab (given_matching), whose rows 1-2 are formulas.
+        Both still move and change colour with the puzzle."""
+        return not sheet.solver_tab and not sheet.given_matching
+
     def _extra_header_requests(self, puzzle_data, sheet, header_requests):
         """*header_requests* (the solve or unsolve header) for an extra sheet; none
-        for a solver tab, whose cells the bot never writes (user, 2026-12-08)."""
-        if sheet.solver_tab:
+        for one that takes no header (`_extra_takes_header`)."""
+        if not self._extra_takes_header(sheet):
             return []
         geom = self._header_geometry(puzzle_data, sheet.google_page_id)
         return header_requests(puzzle_data, sheet.google_page_id, 0, geom, own_tab=False)
@@ -849,7 +867,7 @@ class GoogleSheets(commands.Cog):
         # tab is in, which can differ from the main tab's.
         by_sheet = {self.spreadsheet_of(puzzle_data): requests}
         for sheet in puzzle_data.additional_sheets:
-            if len(sheet.google_page_id) > 0 and not sheet.solver_tab:
+            if len(sheet.google_page_id) > 0 and self._extra_takes_header(sheet):
                 extra_geom = self._header_geometry(puzzle_data, sheet.google_page_id)
                 by_sheet.setdefault(self.spreadsheet_of(sheet), []).append(
                     self.update_cell(text, self.get_row(extra_geom.status_a1),
@@ -1679,12 +1697,18 @@ class GoogleSheets(commands.Cog):
         'IF(REGEXMATCH(k&"","^[ap]:"),SUBTOTAL(103,p)*(a=""),0)))),'
         'IF(h>0,"\u26a0 "&h&" unassigned hidden by a filter - reapply it","")),"")')
 
-    async def ensure_matching_tab(self, page_id, spreadsheet_id: str | None = None):
-        """Prepare the Meta Matching tab in one batch: pin it far left, write rows 1-2
-        and both header rows, create the two native Tables (Metas above Feeders), hide
-        the key column, and add the grey rule for assigned feeder rows.
+    async def ensure_matching_tab(self, page_id, spreadsheet_id: str | None = None, *,
+                                  layout: MatchingLayout = HUNT_LAYOUT,
+                                  upper_name: str = MATCHING_METAS_TABLE_NAME,
+                                  lower_name: str = MATCHING_FEEDERS_TABLE_NAME):
+        """Prepare a matching tab in one batch: pin it far left (only when
+        `layout.pin_first`), write both header rows, create the two native Tables
+        (upper above lower, named *upper_name* / *lower_name*), hide the key
+        column, and add the grey rule for assigned lower-Table rows; then rows 1-2.
+        The defaults are the hunt's Meta Matching tab; a puzzle's given-answers
+        tab passes GIVEN_LAYOUT and its own Table names.
 
-        Returns (metas_table_id, feeders_table_id). Unlike the old tab, failure
+        Returns (upper_table_id, lower_table_id). Unlike the old tab, failure
         propagates: the tab cannot work without its Tables, and the caller stores
         nothing so the next refresh retries.
         """
@@ -1711,14 +1735,12 @@ class GoogleSheets(commands.Cog):
                           "startColumnIndex": 0, "endColumnIndex": len(header)},
             }}}
 
-        requests = [
-            self._sheet_props_request(page_id, "index", 0),
-            cells(self.MATCHING_METAS_ROW, 0, [text(h) for h in self.MATCHING_METAS_HEADER]),
-            cells(self.MATCHING_FEEDERS_ROW, 0, [text(h) for h in self.MATCHING_FEEDERS_HEADER]),
-            table(MATCHING_METAS_TABLE_NAME, self.MATCHING_METAS_HEADER,
-                  self.MATCHING_METAS_ROW),
-            table(MATCHING_FEEDERS_TABLE_NAME, self.MATCHING_FEEDERS_HEADER,
-                  self.MATCHING_FEEDERS_ROW),
+        requests = [self._sheet_props_request(page_id, "index", 0)] if layout.pin_first else []
+        requests += [
+            cells(layout.upper_row, 0, [text(h) for h in layout.upper_header]),
+            cells(layout.lower_row, 0, [text(h) for h in layout.lower_header]),
+            table(upper_name, layout.upper_header, layout.upper_row),
+            table(lower_name, layout.lower_header, layout.lower_row),
             {"updateDimensionProperties": {
                 "range": {"sheetId": page_id, "dimension": "COLUMNS",
                           "startIndex": 0, "endIndex": 1},
@@ -1727,12 +1749,12 @@ class GoogleSheets(commands.Cog):
             }},
             {"addConditionalFormatRule": {"index": 0, "rule": {
                 "ranges": [{"sheetId": page_id,
-                            "startRowIndex": self.MATCHING_FEEDERS_ROW + 1,
+                            "startRowIndex": layout.lower_row + 1,
                             "startColumnIndex": 0,
-                            "endColumnIndex": len(self.MATCHING_FEEDERS_HEADER)}],
+                            "endColumnIndex": len(layout.lower_header)}],
                 "booleanRule": {
                     "condition": {"type": "CUSTOM_FORMULA",
-                                  "values": [{"userEnteredValue": "=$E8<>\"\""}]},
+                                  "values": [{"userEnteredValue": layout.grey_rule_formula()}]},
                     "format": {"textFormat": {"italic": True, "foregroundColorStyle": {
                         "rgbColor": {"red": 0.6, "green": 0.6, "blue": 0.6}}}},
                 },
@@ -1741,24 +1763,23 @@ class GoogleSheets(commands.Cog):
         result = await self.batch_update({"requests": requests}, spreadsheet_id)
         table_ids = [r["addTable"]["table"]["tableId"]
                      for r in result["replies"] if "addTable" in r]
-        await self.write_matching_header_rows(page_id, spreadsheet_id)
+        await self.write_matching_header_rows(page_id, spreadsheet_id, layout=layout)
         return table_ids[0], table_ids[1]
 
-    async def write_matching_header_rows(self, page_id, spreadsheet_id: str | None = None):
-        """(Re)write the Meta Matching tab's rows 1-2: the counts, the hidden-row
-        warning and the tip. Typed (USER_ENTERED) so the formulas are parsed as
-        formulas; a batchUpdate formulaValue showed #ERROR! live. Run at creation
-        and by !rebuild_matching, which repairs a row 1 that was broken or edited."""
+    async def write_matching_header_rows(self, page_id, spreadsheet_id: str | None = None, *,
+                                         layout: MatchingLayout = HUNT_LAYOUT):
+        """(Re)write a matching tab's rows 1-2 (`layout.header_rows()`): the counts,
+        the hidden-row warning and the tip. Typed (USER_ENTERED) so the formulas are
+        parsed as formulas; a batchUpdate formulaValue showed #ERROR! live. Run at
+        creation and by !rebuild_matching, which repairs a row 1 that was broken or
+        edited. The default layout is the hunt's Meta Matching tab."""
         spreadsheet_id = spreadsheet_id or self.get_spreadsheet_id()
         tab_name = await self.get_page_name_by_id(page_id, spreadsheet_id)
         if tab_name is None:
             return
         await self._values_update_user_entered(
             spreadsheet_id, f"'{tab_name.replace(chr(39), chr(39) * 2)}'!B1:G2",
-            [["Answers still needed:", self.MATCHING_NEEDED_FORMULA,
-              "Unassigned:", self.MATCHING_UNASSIGNED_FORMULA,
-              "", self.MATCHING_WARNING_FORMULA],
-             [self.MATCHING_FILTER_TIP, "", "", "", "", ""]])
+            layout.header_rows())
 
     # --- Task 6: contribution Table create --------------------------------
 

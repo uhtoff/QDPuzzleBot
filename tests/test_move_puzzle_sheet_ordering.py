@@ -158,3 +158,49 @@ async def test_a_tab_with_no_contribution_table_gets_only_the_tab_rename():
         body = get_sheet.return_value.batchUpdate.call_args.kwargs["body"]
 
     assert body["requests"] == [{"title": "Alpha", "page": 777}]
+
+
+@pytest.mark.asyncio
+async def test_a_moved_matching_tabs_tables_are_renamed_for_the_new_page():
+    """A puzzle's matching tab carries two page-derived Tables ("GivenMinis
+    <page>", "GivenAnswers <page>"); both follow the new page id, one with the
+    "_2" copyTo adds on a clash. A solver's Table, the same names on another
+    tab and a longer page id sharing the prefix are left alone."""
+    cog = make_sheets_cog()
+    calls = []
+    dest = [
+        _tab(6, "Other", ("T6", "GivenMinis 900")),
+        _tab(777, "Copy of Matching", ("S1", "Solver notes"), ("T9", "GivenAnswers 9000"),
+             ("T1", "GivenMinis 900"), ("T2", "GivenAnswers 900_2")),
+    ]
+    p1, p2, p3, p4, p5, p6, p7 = _harness(cog, calls, dest_sheets=dest)
+    with p1 as get_sheet, p2, p3, p4, p5, p6, p7:
+        new_id = await cog.move_puzzle_sheet(True, "900", "Matching")
+        body = get_sheet.return_value.batchUpdate.call_args.kwargs["body"]
+
+    assert new_id == 777
+    assert calls == ["copy", "rename", "delete"], calls
+    renames = {r["updateTable"]["table"]["tableId"]: r["updateTable"]["table"]["name"]
+               for r in body["requests"] if "updateTable" in r}
+    assert renames == {"T1": "GivenMinis 777", "T2": "GivenAnswers 777"}
+    assert body["requests"][0] == {"title": "Matching", "page": 777}
+    assert all(r["updateTable"]["fields"] == "name"
+               for r in body["requests"] if "updateTable" in r)
+
+
+@pytest.mark.asyncio
+async def test_every_page_derived_table_on_the_tab_is_renamed_once():
+    """A contribution Table and both matching Tables on one tab are each renamed
+    once, in the tab's Table order."""
+    cog = make_sheets_cog()
+    calls = []
+    dest = [_tab(777, "Copy", ("T2", "GivenAnswers 41"), ("T0", "Contributions 41_2"),
+                 ("T1", "GivenMinis 41"))]
+    p1, p2, p3, p4, p5, p6, p7 = _harness(cog, calls, dest_sheets=dest)
+    with p1 as get_sheet, p2, p3, p4, p5, p6, p7:
+        await cog.move_puzzle_sheet(True, "41", "Alpha")
+        body = get_sheet.return_value.batchUpdate.call_args.kwargs["body"]
+
+    assert [(r["updateTable"]["table"]["tableId"], r["updateTable"]["table"]["name"])
+            for r in body["requests"][1:]] == [
+        ("T2", "GivenAnswers 777"), ("T0", "Contributions 777"), ("T1", "GivenMinis 777")]
