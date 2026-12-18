@@ -108,6 +108,12 @@ def test_split_needs_both_halves():
     assert split_mini_and_given(["oxtail"], minis, p) is None
 
 
+def test_split_ignores_a_non_ascii_digit_instead_of_raising():
+    p = _puzzle("ARIEL", "MOCK TURTLE")
+    minis = _minis("Split Pea", "Oxtail")
+    assert split_mini_and_given(["\u00b2", "ariel"], minis, p) is None
+
+
 def test_split_a_mini_named_with_a_number_wins_over_the_number():
     p = _puzzle("ARIEL", "MOCK TURTLE")
     minis = _minis("2", "Oxtail")

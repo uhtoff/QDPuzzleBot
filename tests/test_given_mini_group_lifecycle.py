@@ -460,6 +460,20 @@ async def test_group_checks_still_report_a_bad_mini_group():
         _cleanup(h)
 
 
+async def test_group_checks_still_report_a_parents_group_with_no_subpuzzle_tag():
+    """The "no subpuzzle tag" exclusion is for a group whose target is itself a mini; a
+    hidden group of an ordinary puzzle with no subpuzzle member is still reported."""
+    h = _new_hunt()
+    try:
+        ordinary = _puzzle(h, "Plain")
+        g = TagGroupJsonDb.create_minimeta_group("Plain", h, ordinary)
+        _tag(g.id, ordinary, "target")
+        found = _check_rows({ordinary}, {g.id})
+        assert [r[0] for r in found["GROUP_CHECK_078"]] == ["no subpuzzle tag"]
+    finally:
+        _cleanup(h)
+
+
 # --- a given-answer write keeps what is placed -------------------------------
 
 async def test_given_writes_keep_the_placements_the_response_reports():

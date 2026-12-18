@@ -440,11 +440,18 @@ async def test_feeders_sets_and_clears_in_a_minis_thread():
 async def test_feeders_bad_counts_in_a_minis_thread_say_usage():
     usage = (":x: Give a number from 1 to 200, optionally with a ? for a guess, "
              "or clear.")
-    for text in ("0", "201", "lots", "-3", "9??"):
+    for text in ("0", "201", "lots", "-3", "9??", "\u00b2", "\u00b2?"):
         cog, ctx, mini, parent = _feeders_setup(_mc(0))
         await _feeders(cog, ctx, parent, text)
         assert _sent(ctx) == [usage], text
         cog.service.set_given_expected.assert_not_awaited()
+
+
+async def test_feeders_in_a_minis_thread_says_so_when_the_mini_is_gone():
+    cog, ctx, mini, parent = _feeders_setup(_mc(0))
+    cog.service.set_given_expected = AsyncMock(side_effect=ValueError("not a mini"))
+    await _feeders(cog, ctx, parent, "9")
+    assert _sent(ctx) == [":x: That mini is no longer there. Nothing changed."]
 
 
 async def test_feeders_in_a_minis_thread_whose_parent_has_no_given_answers_is_unchanged():

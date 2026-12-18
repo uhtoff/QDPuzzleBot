@@ -1761,15 +1761,16 @@ Below, "Placed:" is the state after the check: which given answers are on which 
    `ARIEL` is now on Oxtail." Then `!feeds 1 BAKER`: ":white_check_mark: `BAKER` is now on Split
    Pea." Then `!feeds Oxtail ARIEL` again: ":information_source: `ARIEL` is already on Oxtail." and
    nothing changes. Placed: Split Pea: BAKER. Oxtail: ARIEL.
-2. **Two minis, then move.** `!feeds Split Pea ARIEL` (no quotes needed): "`ARIEL` is now on Split
-   Pea." Placed: Split Pea: ARIEL, BAKER. Oxtail: ARIEL. Then `!feeds_only Split Pea ARIEL`:
+2. **Two minis, then move.** `!feeds Split Pea ARIEL` (no quotes needed): ":white_check_mark: `ARIEL` is now on
+   Split Pea." Placed: Split Pea: ARIEL, BAKER. Oxtail: ARIEL. Then `!feeds_only Split Pea ARIEL`:
    ":white_check_mark: `ARIEL` is now on Split Pea only." Placed: Split Pea: ARIEL, BAKER. Oxtail:
-   nothing. Then move it back with `!feeds_only Oxtail ARIEL`: "`ARIEL` is now on Oxtail only."
+   nothing. Then move it back with `!feeds_only Oxtail ARIEL`: ":white_check_mark: `ARIEL` is now on Oxtail
+   only."
    Placed: Split Pea: BAKER. Oxtail: ARIEL.
 3. **Take off.** `!remove_from 1 BAKER`: ":white_check_mark: `BAKER` is off Split Pea." Placed: Split Pea:
    nothing. Oxtail: ARIEL. Run it again: ":x: `BAKER` isn't on Split Pea." and nothing changes. Put
    it back with `!feeds Split Pea BAKER`. Placed: Split Pea: BAKER. Oxtail: ARIEL.
-4. **`!given` shows placements.** `!feeds Oxtail BAKER` ("`BAKER` is now on Oxtail."). Placed: Split
+4. **`!given` shows placements.** `!feeds Oxtail BAKER` (":white_check_mark: `BAKER` is now on Oxtail."). Placed: Split
    Pea: BAKER. Oxtail: ARIEL, BAKER. Then `!given` replies, as one message:
    ```
    Given answers (6):
@@ -1791,13 +1792,13 @@ Below, "Placed:" is the state after the check: which given answers are on which 
       "no expected count set." again.
    e. `!feeders 0`, `!feeders 201` and `!feeders many`: each ":x: Give a number from 1 to 200,
       optionally with a ? for a guess, or clear." and nothing changes.
-   f. `!feeders 3`: "Oxtail now expects 3 given answers." `!feeders`: "Oxtail: 2 given answers
+   f. `!feeders 3`: ":white_check_mark: Oxtail now expects 3 given answers." `!feeders`: "Oxtail: 2 given answers
       placed, expecting 3 — 1 still needed." Then `!feeders 2` (a confirmed 2).
    g. Back in Soup Test's channel `!feeds Oxtail DELTA`: two lines in one message: ":white_check_mark:
       `DELTA` is now on Oxtail." and "⚠ Oxtail now has 3 of an expected 2." Placed: Split Pea:
       BAKER. Oxtail: ARIEL, BAKER, DELTA. `!feeders` in the thread: "Oxtail: 3 given answers placed,
       expecting 2 — 1 over."
-   h. `!remove_from Oxtail DELTA`: "`DELTA` is off Oxtail." Placed: Split Pea: BAKER. Oxtail: ARIEL,
+   h. `!remove_from Oxtail DELTA`: ":white_check_mark: `DELTA` is off Oxtail." Placed: Split Pea: BAKER. Oxtail: ARIEL,
       BAKER (Oxtail expects 2, confirmed).
 6. **Do first. Feeds nothing, and the both-kinds question.**
    a. `!feeds_nothing CAROL`: ":white_check_mark: Given answer `CAROL` feeds nothing." `!given` now
@@ -1806,17 +1807,20 @@ Below, "Placed:" is the state after the check: which given answers are on which 
    b. `!feeds_nothing ARIEL` (it is on Oxtail): the same reply for ARIEL, and ARIEL comes off
       Oxtail: `!given` reads "1. `ARIEL` (feeds nothing)". Placed: Split Pea: BAKER. Oxtail: BAKER.
       `!feeds_something ARIEL` puts nothing back: `!given` reads "1. `ARIEL`" with no arrow.
-      Then `!feeds Oxtail ARIEL` ("`ARIEL` is now on Oxtail."). Placed: Split Pea: BAKER. Oxtail:
-      ARIEL, BAKER.
+      Then `!feeds Oxtail ARIEL` (":white_check_mark: `ARIEL` is now on Oxtail."). Placed: Split Pea: BAKER.
+      Oxtail: ARIEL, BAKER.
    c. The text is both kinds. `!add_given PLUM` ("Added 1 given answer."), then `!partial PLUM`: PLUM
       is now also one of the puzzle's own answers, and the puzzle stays unsolved (a fresh puzzle's
       count is not a declared one, so a partial only raises its expected count, to 2?). `!given`
-      lists seven, "7. `PLUM`"; `!answers` lists PLUM once. Placed: unchanged.
+      lists seven, "7. `PLUM`"; `!remove_answer NOSUCH` (it matches nothing, so removes nothing)
+      replies ":x: No answer matches `NOSUCH`." and then "The answers are:" with one line,
+      "1. `PLUM`". Placed: unchanged.
    d. `!feeds_nothing PLUM`: the bot asks "Is `PLUM` this puzzle's own answer, or the given answer?"
       with **Own answer**, **Given answer**, **Cancel**. Click **Cancel**: "Nothing changed." Run it
-      again and click **Own answer**: "`PLUM` feeds nothing, so it's out of the Meta Matching tab's
-      unassigned list." (the own answer; `!given` still reads "7. `PLUM`"). `!feeds_something PLUM`,
-      **Own answer**: "`PLUM` is back in the Meta Matching tab's unassigned list." Now
+      again and click **Own answer**: ":white_check_mark: `PLUM` feeds nothing, so it's out of the
+      Meta Matching tab's unassigned list." (the own answer; `!given` still reads "7. `PLUM`"). `!feeds_something PLUM`,
+      **Own answer**: ":white_check_mark: `PLUM` is back in the Meta Matching tab's unassigned
+      list." Now
       `!feeds_nothing PLUM`, **Given answer**: ":white_check_mark: Given answer `PLUM` feeds nothing."
       and `!given` reads "7. `PLUM` (feeds nothing)". `!feeds_something PLUM`, **Given answer**:
       ":white_check_mark: Given answer `PLUM` can be placed again." and `!given` reads "7. `PLUM`".
@@ -1824,7 +1828,8 @@ Below, "Placed:" is the state after the check: which given answers are on which 
 7. **The puzzle itself is untouched.** With the above done: Soup Test's pinned message, its board
    card on the dashboard and its sheet header read unsolved, with PLUM as its only answer (and no
    given answer anywhere); the roll-up table on its sheet tab has rows for Split Pea and Oxtail
-   only, with no answer in either; `!answers` never shows a given answer. Placed: unchanged.
+   only, with no answer in either; `!remove_answer NOSUCH` lists only "1. `PLUM`" under "The
+   answers are:", never a given answer. Placed: unchanged.
 8. **Do first. Solve a mini.** In Soup Test's channel `!solve_mini 2 STEW`: "Solved mini #2:
    **STEW**". STEW appears in Soup Test's roll-up table against Oxtail, as for any mini; Oxtail's
    thread is archived. `!given` is as before (ARIEL, BAKER on Oxtail; BAKER on Split Pea). In Oxtail's
@@ -1837,8 +1842,8 @@ Below, "Placed:" is the state after the check: which given answers are on which 
    of the hunt's spreadsheet: neither Split Pea nor Oxtail is offered as a destination, and no given
    answer (ARIEL, BAKER and so on) appears anywhere. Placed: unchanged.
 10. **Do first. Two at once.** Two people, each in Soup Test's channel, type at the same moment
-    `!feeds Split Pea DELTA` (person A) and `!feeds Split Pea EMBER` (person B). Each gets "`DELTA` is
-    now on Split Pea." / "`EMBER` is now on Split Pea." (one may wait a moment for the other's lock),
+    `!feeds Split Pea DELTA` (person A) and `!feeds Split Pea EMBER` (person B). Each gets ":white_check_mark: `DELTA`
+    is now on Split Pea." / ":white_check_mark: `EMBER` is now on Split Pea." (one may wait a moment for the other's lock),
     and neither is lost: `!given` reads
     ```
     Given answers (7):
@@ -1852,16 +1857,18 @@ Below, "Placed:" is the state after the check: which given answers are on which 
     ```
     Placed: Split Pea: BAKER, DELTA, EMBER. Oxtail: ARIEL, BAKER. Then run
     `ops/subpuzzle/check-2a.sh post <database>` once now (see check 13): two mini groups exist.
-11. **Do first. Delete a mini.** As an organiser, in Soup Test's channel `!delete_mini 1`. The bot asks
-    "Delete mini-puzzle **Split Pea**, its thread and its sheet tab?" with **Confirm delete** and
-    **Cancel**; click **Confirm delete**: ":white_check_mark: Deleted mini-puzzle **Split Pea**." Oxtail is
+11. **Do first. Delete a mini.** As an organiser, in Soup Test's channel `!delete_mini 1`. The bot posts an
+    embed titled "Confirm deletion" (warning sign), whose text is "Delete mini-puzzle **Split Pea**,
+    its thread and its sheet tab?" followed by a line "**Google sheets will be permanently deleted
+    (not recoverable).**", with **Confirm delete** and **Cancel** buttons; click **Confirm delete**: ":white_check_mark: Deleted mini-puzzle **Split Pea**." Oxtail is
     now **mini 1** (numbers close up; `!list_minis` shows it). `!given` reads the same seven, with
     BAKER now "→ Oxtail" only and DELTA and EMBER with no arrow. Placed: Oxtail: ARIEL, BAKER.
     Split Pea is gone, with its placements: `SELECT id FROM tag_group WHERE type = 'Minimeta' AND
-    target_puzzle_id = <Split Pea's id>` returns no rows, and `SELECT COUNT(*) FROM answer_placements
-    ap LEFT JOIN tag_group g ON g.id = ap.tag_group_id WHERE g.id IS NULL` is 0.
-12. **Delete them all.** `!delete_minis`: the bot asks "Delete all 1 mini of **Soup Test** (threads and
-    sheet tabs)? This can't be undone." with **Confirm delete**; click it: ":white_check_mark: Deleted 1
+    target_puzzle_id = <Split Pea's id>` returns no rows (a group's placements go with it: the
+    foreign key cascades).
+12. **Delete them all.** `!delete_minis`: the bot posts an embed titled "Confirm
+    deletion" whose text is "Delete all 1 mini of **Soup Test** (threads and sheet tabs)? This
+    can't be undone." followed by the same Google-sheets line, with **Confirm delete**; click it: ":white_check_mark: Deleted 1
     mini of **Soup Test**." `!given` reads the seven answers, none with an arrow (none placed).
     Placed: nothing. Oxtail's group is gone too (same query, with Oxtail's id).
 13. **Post-check on the server (run by the user as root, `sudo -i`; never an agent).**

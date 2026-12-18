@@ -4334,6 +4334,11 @@ class PuzzleService:
         with *only*, drop its other placements. True if anything changed.
         GivenOnMini, ValueError("not a mini") (not a mini of *parent*), LookupError."""
         self._check_mini_of(parent, mini)
+        # *mini* may be stale (deleted by a path that does not hold its lock): re-read
+        # it, so a group is never made for a mini that is gone.
+        mini = PuzzleJsonDb.get_by_attr(id=mini.id)
+        if mini is None or mini.mini_of != parent.id:
+            raise ValueError("not a mini")
         self._given_of(parent, answer_id)
         group = self._hidden_group_for(hunt, mini)
         changed = PuzzleJsonDb.place_given(parent.id, answer_id, group.id, only=only)
@@ -4376,7 +4381,9 @@ class PuzzleService:
         hidden group, made on first use; None clears it (confirmed), and makes no
         group. ValueError: "not a mini", "no given answers" (its parent holds none),
         "bad count"."""
-        if mini.mini_of is None:
+        # *mini* may be stale (deleted by a path that does not hold its lock): re-read it.
+        mini = PuzzleJsonDb.get_by_attr(id=mini.id) if mini.mini_of is not None else None
+        if mini is None or mini.mini_of is None:
             raise ValueError("not a mini")
         parent = PuzzleJsonDb.get_by_attr(id=mini.mini_of)
         if parent is None or not parent.given_answers:

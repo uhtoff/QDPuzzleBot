@@ -58,7 +58,8 @@ def db(soup):
         m.clear_given_placements.return_value = 1
         m.set_given_feeds_nothing.return_value = True
         m.get_minis.side_effect = lambda pid: [soup.split_pea, soup.oxtail] if pid == 1 else []
-        m.get_by_attr.side_effect = lambda id: {1: soup.parent}.get(id)
+        m.get_by_attr.side_effect = lambda id: {1: soup.parent, 11: soup.split_pea,
+                                                 12: soup.oxtail}.get(id)
         m.get_given_answers.side_effect = lambda pid: list(soup.parent.given_answers)
         yield m
 
@@ -157,7 +158,8 @@ async def test_place_reloads_the_given_answers_with_their_placements(service, so
     await service.place_given_answer(soup.hunt, soup.parent, soup.oxtail, soup.carol.id,
                                      only=False)
     assert soup.parent.given_answers is fresh
-    db.get_by_attr.assert_not_called()
+    # Only the mini is re-read (the stale-mini guard); the parent never is.
+    assert [c.kwargs for c in db.get_by_attr.call_args_list] == [{"id": 12}]
 
 
 # --- unplace ----------------------------------------------------------------
@@ -320,3 +322,32 @@ async def test_a_refused_seam_pushes_nothing(service, soup, notifier):
     with pytest.raises(LookupError):
         await service.place_given_answer(soup.hunt, soup.parent, soup.oxtail, 4242, only=False)
     notifier.board_changed.assert_not_awaited()
+
+
+# --- a stale mini: its row went while the caller held it --------------------
+
+@pytest.mark.parametrize("gone", ["deleted", "no longer a mini of the parent"])
+async def test_place_refuses_a_stale_mini_and_makes_no_group(service, soup, db, groups, gone):
+    if gone == "deleted":
+        db.get_by_attr.side_effect = lambda id: {1: soup.parent}.get(id)
+    else:
+        soup.oxtail.mini_of = 99
+    with pytest.raises(ValueError, match="not a mini"):
+        await service.place_given_answer(soup.hunt, soup.parent, MagicMock(id=12, mini_of=1),
+                                         soup.ariel.id, only=False)
+    groups.create_minimeta_group.assert_not_called()
+    db.place_given.assert_not_called()
+
+
+@pytest.mark.parametrize("gone", ["deleted", "no longer a mini"])
+async def test_set_expected_refuses_a_stale_mini_and_makes_no_group(service, soup, db, groups,
+                                                                   gone):
+    if gone == "deleted":
+        db.get_by_attr.side_effect = lambda id: {1: soup.parent}.get(id)
+    else:
+        soup.oxtail.mini_of = None
+    with pytest.raises(ValueError, match="not a mini"):
+        await service.set_given_expected(soup.hunt, MagicMock(id=12, mini_of=1), 3,
+                                         confirmed=True)
+    groups.create_minimeta_group.assert_not_called()
+    groups.set_expected_feeding_answers.assert_not_called()

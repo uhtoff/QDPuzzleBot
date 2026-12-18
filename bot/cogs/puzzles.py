@@ -6129,7 +6129,7 @@ class Puzzles(commands.Cog):
             count, confirmed = None, True
         else:
             raw = text[:-1].strip() if text.endswith("?") else text
-            if not raw.isdigit() or not 1 <= int(raw) <= 200:
+            if not (raw.isascii() and raw.isdigit()) or not 1 <= int(raw) <= 200:
                 await ctx.send(usage)
                 return
             count, confirmed = int(raw), not text.endswith("?")
@@ -6138,6 +6138,8 @@ class Puzzles(commands.Cog):
         except ValueError as exc:
             if str(exc) == "bad count":
                 await ctx.send(usage)
+            elif str(exc) == "not a mini":
+                await ctx.send(":x: That mini is no longer there. Nothing changed.")
             else:
                 await ctx.send(f":x: {mini.name}'s puzzle has no given answers. Nothing changed.")
             return

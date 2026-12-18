@@ -140,7 +140,7 @@ def split_mini_and_given(
         if not rest.strip():
             continue
         mini = next((m for m in minis if " ".join(m.name.split()).casefold() == run.casefold()), None)
-        if mini is None and cut == 1 and run.isdigit() and 1 <= int(run) <= len(minis):
+        if mini is None and cut == 1 and run.isascii() and run.isdigit() and 1 <= int(run) <= len(minis):
             mini = minis[int(run) - 1]
         if mini is None:
             continue
