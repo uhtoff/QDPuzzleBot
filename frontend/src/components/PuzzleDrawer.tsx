@@ -456,8 +456,10 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
 
           {/* Keyed: it holds a half-typed paste and an edit target, both of
               which belong to whichever puzzle was open when they began. A
-              child has none, and the section hides itself without the key. */}
-          {!parent && <GivenAnswersSection key={puzzle.id} puzzle={puzzle} huntUid={uid} editable={editable}
+              child has none, and the section hides itself without the key.
+              Not the bare puzzle id: PuzzleImages below is a sibling keyed by
+              it, and two siblings with one key are duplicated on re-render. */}
+          {!parent && <GivenAnswersSection key={`given-${puzzle.id}`} puzzle={puzzle} huntUid={uid} editable={editable}
             onSortOntoMinis={() => setMatchingFor(puzzle.id)} />}
           <Modal
             opened={matchingOpen}
