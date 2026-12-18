@@ -77,6 +77,9 @@ def _with_sheet(reqs, sid):
 
 def _assert_header_only_on_plain(requests):
     got = _by_sheet(requests)
+    # A request whose sheet could not be located is filed under None: an
+    # unrecognised request shape fails here instead of passing silently.
+    assert None not in got
     plain_header, plain_place = got[str(PLAIN)]
     match_header, match_place = got[str(MATCHING)]
     solver_header, solver_place = got[str(SOLVER)]

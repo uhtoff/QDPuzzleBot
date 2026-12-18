@@ -56,7 +56,9 @@ async def test_puzzle_branch_reports_problems():
     cog.service.refresh_given_matching_tab.return_value = ["a one", "b two"]
     await Puzzles.rebuild_matching.callback(cog, ctx)
     assert ctx.send.await_args.args[0] == (
-        ":warning: Matching tab for Soup Test only partly reconciled: a one; b two")
+        ":warning: Matching tab for Soup Test only partly reconciled: a one; b two\n"
+        "If a table was deleted, delete the tab and it will be made again "
+        "(notes typed on it are lost).")
 
 
 async def test_puzzle_branch_reports_an_exception():

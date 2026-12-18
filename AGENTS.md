@@ -272,8 +272,8 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   inside it: the reverse of the usual order. So nothing may ever await that refresh while holding
   that puzzle's lock (or a `puzzles_lock` that includes it): schedule it, as every trigger does.
   `!rebuild_matching` is the one awaiting caller and therefore has no `with_puzzle_mutex`. Making
-  the tab blocks other commands on that puzzle for a few seconds, once per puzzle. (The list of
-  deliberate lock-order exceptions in the `bot/core/locks.py` docstring does not yet name this one.)
+  the tab blocks other commands on that puzzle for a few seconds, once per puzzle. It is listed
+  among the deliberate lock-order exceptions in the `bot/core/locks.py` docstring.
 - **Cost.** A steady refresh is 3 Sheets reads and up to 2 writes; making the tab about a dozen
   calls, once. A tab deleted by hand is made again by the next refresh (its row updated; notes
   gone). A Table renamed by hand is reported, not guessed at (`_heal_given_table_names`), unless its

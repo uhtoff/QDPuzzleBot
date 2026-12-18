@@ -3151,6 +3151,7 @@ class PuzzleService:
         PuzzleJsonDb.commit(puzzle)
         for sheet in puzzle.additional_sheets:
             SheetsJsonDb.commit(sheet)
+        self._schedule_own_matching_after_move(hunt, puzzle)
 
         # Every roll-up, now that the tab's post-move location is committed (a
         # failed move leaves the live tab in place, still linkable). Failure
@@ -3176,6 +3177,14 @@ class PuzzleService:
 
         await self._refresh_links_to_moved(hunt, puzzle, moved_from)
         return failed_group_ids, failed_puzzle_ids
+
+    def _schedule_own_matching_after_move(self, hunt, puzzle):
+        """A solve or unsolve has moved *puzzle*'s tabs (its matching tab among
+        them) and committed their new page ids: a refresh in flight may have
+        written to the old page, and a solved puzzle seldom gets another
+        trigger, so schedule one now. Never for a mini."""
+        if puzzle.mini_of is None and self._wants_given_matching(puzzle):
+            self.schedule_given_matching(hunt, puzzle.id)
 
     async def _leave_solved(self, guild, hunt, puzzle, after_commit=None):
         """Side effects of leaving the solved state: restore the sheet, commit,
@@ -3228,6 +3237,7 @@ class PuzzleService:
         PuzzleJsonDb.commit(puzzle)
         for sheet in puzzle.additional_sheets:
             SheetsJsonDb.commit(sheet)
+        self._schedule_own_matching_after_move(hunt, puzzle)
         if after_commit is not None:
             await after_commit()
 
@@ -4317,8 +4327,9 @@ class PuzzleService:
 
     # --- placing given answers on a mini's hidden group (stage 2). A given answer is
     # only ever placed on the hidden Minimeta group of a mini of the puzzle that holds
-    # it (target = the mini, no members). Placing adds no tag to anything, announces
-    # nothing and refreshes no sheet. Every refusal is raised before any write.
+    # it (target = the mini, no members). Placing adds no tag to anything and
+    # announces nothing; it schedules the puzzle's matching tab (stage 3). Every
+    # refusal is raised before any write.
 
     @staticmethod
     def _given_of(parent, answer_id: int) -> AnswerData:
@@ -6998,7 +7009,11 @@ class PuzzleService:
 
     GIVEN_MATCHING_NAME = "Matching"
     # A Table named for the given tab's pattern; group 1 is its page id.
-    _GIVEN_TABLE_NAME = re.compile(r"^(GivenMinis|GivenAnswers) (\d+)$")
+    # A "_<digits>" suffix (what Sheets appends on a name clash) is accepted.
+    _GIVEN_TABLE_NAME = re.compile(r"^(GivenMinis|GivenAnswers) (\d+)(?:_\d+)?$")
+    # Where a matching tab's old rows would be (below rows 1-2's formulas), read
+    # only when its Tables are gone: a tab with values there is not re-prepared.
+    _GIVEN_LEFTOVER_RANGE = "A4:H60"
 
     @staticmethod
     def _wants_given_matching(puzzle) -> bool:
@@ -7030,11 +7045,42 @@ class PuzzleService:
         Holds rollup_lock(("given_matching", id)) throughout and, while making
         the tab, the puzzle's lock (so the files-mode tab poller, which holds it,
         never sees the tab before its row): callers must not hold the puzzle's
-        lock. Announces nothing.
+        lock (bot/core/locks.py). When it made a tab (its extra row new or
+        changed), it then pushes the board and refreshes the puzzle's pin, after
+        both locks are released, best effort.
         """
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
             return []
+        announce: list = []
+        try:
+            return await self._refresh_given_matching_locked(
+                hunt, parent, gsheet_cog, rewrite_header_rows, announce)
+        finally:
+            # A tab made and recorded is shown even when a later step raised.
+            if announce:
+                await self._announce_given_matching_tab(hunt, announce[0])
+
+    async def _announce_given_matching_tab(self, hunt, parent_id):
+        """A matching tab was made: its extra shows in the pin's "Extra sheets"
+        and the drawer's Sheets list, so push the board and refresh the pin.
+        Takes no lock; a failure of either is logged, never raised."""
+        try:
+            await self.notifier.board_changed(hunt)
+        except Exception:
+            logger.exception("matching tab of puzzle %s: board push failed", parent_id)
+        try:
+            puzzle = PuzzleJsonDb.get_by_attr(id=parent_id)
+            guild = voice._guild_for_hunt(self.bot, hunt) if puzzle is not None else None
+            if guild is not None:
+                await self.notifier.refresh_info(guild, hunt, puzzle)
+        except Exception:
+            logger.exception("matching tab of puzzle %s: pin refresh failed", parent_id)
+
+    async def _refresh_given_matching_locked(self, hunt, parent, gsheet_cog,
+                                             rewrite_header_rows, announce) -> list[str]:
+        """refresh_given_matching_tab's body, under its rollup lock; appends the
+        puzzle's id to *announce* when it made the tab."""
         async with rollup_lock(("given_matching", parent.id)):
             fresh = PuzzleJsonDb.get_by_attr(id=parent.id)
             if fresh is None or fresh.mini_of is not None:
@@ -7055,6 +7101,8 @@ class PuzzleService:
                 if made is None:
                     return []
                 page, spreadsheet, prepared = made
+                if prepared:
+                    announce.append(parent.id)
                 sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
                 tab = self._tab_by_page(sheets, page)
             assert page is not None
@@ -7063,7 +7111,11 @@ class PuzzleService:
             if tab is not None and not prepared:
                 tables = tab.get("tables") or []
                 if not tables:
-                    # Neither Table, and no Table of anyone's: prepare it again.
+                    # Neither Table, and no Table of anyone's. Prepared again only
+                    # when nothing is left where the rows were: a solver who
+                    # deleted the Tables or made them ranges keeps their cells.
+                    if not await self._given_tab_is_empty(gsheet_cog, tab, spreadsheet):
+                        return ["the matching tab has lost its tables"]
                     await self._prepare_given_matching_tab(gsheet_cog, page, spreadsheet)
                     prepared = True
                     sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
@@ -7097,6 +7149,13 @@ class PuzzleService:
         return next((sh for sh in sheets
                      if sh.get("properties", {}).get("sheetId") == page), None)
 
+    async def _given_tab_is_empty(self, gsheet_cog, tab, spreadsheet) -> bool:
+        """Whether *tab* holds no value below its rows 1-2 (one values read)."""
+        safe = tab["properties"]["title"].replace("'", "''")
+        resp = await gsheet_cog._values_get(spreadsheet,
+                                            f"'{safe}'!{self._GIVEN_LEFTOVER_RANGE}")
+        return not any(str(v).strip() for row in (resp or {}).get("values") or [] for v in row)
+
     async def _prepare_given_matching_tab(self, gsheet_cog, page, spreadsheet):
         await gsheet_cog.ensure_matching_tab(
             page, spreadsheet, layout=matching.GIVEN_LAYOUT,
@@ -7113,21 +7172,31 @@ class PuzzleService:
         (which holds it) may have moved the tab and not yet saved its new page
         when the caller looked. Returns (page id, spreadsheet, True) for a tab
         made, (page id, spreadsheet, False) when the extra's tab is there after
-        all, or None when the puzzle went meanwhile."""
+        all, or None when the puzzle went meanwhile.
+
+        One sheet-list read under the lock serves the re-check and the new tab's
+        index and title (a second only when the extra's spreadsheet is not the
+        puzzle's), so other commands on the puzzle wait as little as may be."""
         async with puzzle_lock(parent.id):
             current = PuzzleJsonDb.get_by_attr(id=parent.id)
             if current is None:
                 return None
+            spreadsheet = gsheet_cog.spreadsheet_of(current)
+            sheets = None
             extra = SheetsJsonDb.get_given_matching(current.id)
             if extra is not None and extra.google_page_id:
                 where = gsheet_cog.spreadsheet_of(extra)
-                if self._tab_by_page((await gsheet_cog.sheet_list(where))["sheets"],
-                                     int(extra.google_page_id)) is not None:
+                found = (await gsheet_cog.sheet_list(where))["sheets"]
+                if self._tab_by_page(found, int(extra.google_page_id)) is not None:
                     return int(extra.google_page_id), where, False
-            spreadsheet = gsheet_cog.spreadsheet_of(current)
-            index = await gsheet_cog.get_puzzle_sheet_index(current, spreadsheet)
-            title = await gsheet_cog.get_unique_tab_name(
-                gsheet_cog._extra_tab_title(self.GIVEN_MATCHING_NAME, current.name), spreadsheet)
+                if where == spreadsheet:
+                    sheets = found
+            if sheets is None:
+                sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+            index = gsheet_cog._sheet_index_of(current.name, sheets)
+            title = gsheet_cog._unique_name(
+                gsheet_cog._extra_tab_title(self.GIVEN_MATCHING_NAME, current.name),
+                [s["properties"]["title"] for s in sheets])
             page = await gsheet_cog.create_blank_tab(spreadsheet, title, index + 1)
             try:
                 await self._prepare_given_matching_tab(gsheet_cog, page, spreadsheet)
@@ -7153,7 +7222,16 @@ class PuzzleService:
             sheet.tab_title = title
             sheet.solver_tab = False
             sheet.given_matching = True
-            SheetsJsonDb.commit(sheet)
+            try:
+                SheetsJsonDb.commit(sheet)
+            except Exception:
+                # As a failed preparation: no tab without its row.
+                try:
+                    await gsheet_cog.delete_sheet(page, spreadsheet)
+                except Exception:
+                    logger.exception("matching tab of puzzle %s: could not delete the "
+                                     "unrecorded tab %s", current.id, page)
+                raise
             return page, spreadsheet, True
 
     async def _heal_given_table_names(self, gsheet_cog, page, tables, spreadsheet) -> dict:

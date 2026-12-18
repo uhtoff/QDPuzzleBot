@@ -58,7 +58,7 @@ function render(sheets: unknown[]): string {
   ).replace(/<style[^>]*>.*?<\/style>/g, "");
 }
 
-// The markup of one sheet's row, from its name to the next sheet's (or the end).
+// How many remove controls the whole sheets list renders.
 const removeCount = (html: string) => (html.match(/aria-label="Remove sheet"/g) ?? []).length;
 
 describe("PuzzleDrawer sheets list", () => {

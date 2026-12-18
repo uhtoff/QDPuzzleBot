@@ -204,3 +204,24 @@ async def test_every_page_derived_table_on_the_tab_is_renamed_once():
     assert [(r["updateTable"]["table"]["tableId"], r["updateTable"]["table"]["name"])
             for r in body["requests"][1:]] == [
         ("T2", "GivenAnswers 777"), ("T0", "Contributions 777"), ("T1", "GivenMinis 777")]
+
+
+@pytest.mark.asyncio
+async def test_a_solvers_table_sharing_the_prefix_with_a_non_numeric_suffix_is_left_alone():
+    """Only the exact page-derived name, or that plus "_<digits>" (what copyTo
+    appends on a clash), is the bot's. A solver's "GivenMinis 900_notes",
+    listed BEFORE the bot's "GivenMinis 900", keeps its name, and the bot's
+    Table is the one renamed."""
+    cog = make_sheets_cog()
+    calls = []
+    dest = [_tab(777, "Copy of Matching", ("S1", "GivenMinis 900_notes"),
+                 ("T1", "GivenMinis 900"), ("S2", "GivenAnswers 900_2b"),
+                 ("T2", "GivenAnswers 900"))]
+    p1, p2, p3, p4, p5, p6, p7 = _harness(cog, calls, dest_sheets=dest)
+    with p1 as get_sheet, p2, p3, p4, p5, p6, p7:
+        await cog.move_puzzle_sheet(True, "900", "Matching")
+        body = get_sheet.return_value.batchUpdate.call_args.kwargs["body"]
+
+    assert [(r["updateTable"]["table"]["tableId"], r["updateTable"]["table"]["name"])
+            for r in body["requests"] if "updateTable" in r] == [
+        ("T1", "GivenMinis 777"), ("T2", "GivenAnswers 777")]

@@ -1562,7 +1562,9 @@ class Puzzles(commands.Cog):
                 return
             if problems:
                 await ctx.send(f":warning: Matching tab for {puzzle.name} only partly "
-                               "reconciled: " + "; ".join(problems))
+                               "reconciled: " + "; ".join(problems) + "\n"
+                               "If a table was deleted, delete the tab and it will be made "
+                               "again (notes typed on it are lost).")
             else:
                 await ctx.send(f":white_check_mark: Matching tab for {puzzle.name} reconciled.")
             return

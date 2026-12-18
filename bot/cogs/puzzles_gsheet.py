@@ -51,6 +51,13 @@ def _formula_string(value: str) -> str:
     return (value or "").replace('"', '""')
 
 
+def _is_clash_suffixed(name: str, base: str) -> bool:
+    """Whether *name* is *base* plus the "_<digits>" Sheets appends to a Table
+    name that clashes (a copyTo onto a spreadsheet already holding *base*)."""
+    rest = name[len(base) + 1:] if name.startswith(base + "_") else ""
+    return rest.isdigit() and rest.isascii()
+
+
 class GoogleSheets(commands.Cog):
     STRING_INPUT = "stringValue"
     FORMULA_INPUT = "formulaValue"
@@ -193,12 +200,17 @@ class GoogleSheets(commands.Cog):
         """The index of the tab titled like `puzzle`. Not found: INITIAL_OFFSET,
         but never past the last tab, so the caller's index + 1 is still a
         position Sheets accepts (it refuses one past the end)."""
-        name = puzzle.name
-        sheets = (await self.sheet_list(spreadsheet_id))["sheets"]
+        return self._sheet_index_of(puzzle.name,
+                                    (await self.sheet_list(spreadsheet_id))["sheets"])
+
+    @classmethod
+    def _sheet_index_of(cls, name, sheets) -> int:
+        """get_puzzle_sheet_index's rule on a sheet list already read: the index
+        of the tab titled *name*, else INITIAL_OFFSET but never past the last tab."""
         for sheet in sheets:
             if (sheet['properties']['title']) == name:
                 return sheet['properties']['index']
-        return max(0, min(self.INITIAL_OFFSET, len(sheets) - 1))
+        return max(0, min(cls.INITIAL_OFFSET, len(sheets) - 1))
 
     def get_row(self, ref):
         return int(ref[1]) - 1
@@ -724,7 +736,9 @@ class GoogleSheets(commands.Cog):
         CURRENT page id, so without this the next roll-up render misses it,
         tries to add a second Table over it and fails with a 400. Only the
         bot's own Tables on the moved tab are touched, at most one per name: a
-        solver's Table keeps its name."""
+        Table matches only when its name is exactly the page-derived name or
+        that plus "_<digits>" (a solver's "GivenMinis 900_notes" is not ours), so
+        a solver's Table keeps its name."""
         renames = page_table_renames(old_page, new_page)
         out = []
         done = set()
@@ -736,7 +750,7 @@ class GoogleSheets(commands.Cog):
                 for old_name, new_name in renames.items():
                     if old_name in done:
                         continue
-                    if name == old_name or name.startswith(old_name + "_"):
+                    if name == old_name or _is_clash_suffixed(name, old_name):
                         done.add(old_name)
                         out.append({"updateTable": {
                             "table": {"tableId": t["tableId"], "name": new_name},

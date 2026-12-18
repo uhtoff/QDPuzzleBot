@@ -334,3 +334,80 @@ async def test_each_run_uses_the_hunt_as_stored_now():
         svc.schedule_given_matching(stale, 1)
         await _drain(svc)
     assert seen == [fresh]
+
+
+# -- The puzzle's OWN solve / unsolve moves its matching tab: one refresh after --
+
+
+def _solve_log(service):
+    """Patch SheetsJsonDb so each extra's commit, and each schedule, is logged
+    in one list; returns (patcher, log)."""
+    log = []
+    service.schedule_given_matching.side_effect = lambda hunt, pid: log.append(("schedule", pid))
+    sdb = MagicMock()
+    sdb.commit.side_effect = lambda sheet: log.append(("commit", sheet.id))
+    return patch("bot.core.puzzle_service.SheetsJsonDb", sdb), log
+
+
+def _with_matching_extra(puzzle):
+    puzzle.additional_sheets = [
+        AdditionalSheetData(id=77, puzzle_id=puzzle.id, puzzle_name="Matching",
+                            google_page_id="42", given_matching=True),
+        AdditionalSheetData(id=78, puzzle_id=puzzle.id, puzzle_name="Scratch",
+                            google_page_id="43")]
+
+
+@pytest.mark.parametrize("leave", [False, True], ids=["solve", "unsolve"])
+async def test_the_parents_own_solve_or_unsolve_schedules_one_refresh_after_the_extras_commits(
+        leave, service, soup):
+    soup.parent.given_answers = []      # the matching extra alone is enough
+    _with_matching_extra(soup.parent)
+    patcher, log = _solve_log(service)
+    with patcher:
+        if leave:
+            await service._leave_solved(None, soup.hunt, soup.parent)
+        else:
+            await service._enter_solved(None, soup.hunt, soup.parent)
+    assert log == [("commit", 77), ("commit", 78), ("schedule", 1)]
+    service.schedule_given_matching.assert_called_once_with(soup.hunt, 1)
+
+
+@pytest.mark.parametrize("leave", [False, True], ids=["solve", "unsolve"])
+async def test_a_parent_with_given_answers_and_no_tab_yet_schedules_one(leave, service, soup):
+    soup.parent.additional_sheets = []
+    patcher, _log = _solve_log(service)
+    with patcher:
+        if leave:
+            await service._leave_solved(None, soup.hunt, soup.parent)
+        else:
+            await service._enter_solved(None, soup.hunt, soup.parent)
+    service.schedule_given_matching.assert_called_once_with(soup.hunt, 1)
+
+
+@pytest.mark.parametrize("leave", [False, True], ids=["solve", "unsolve"])
+async def test_a_puzzle_with_neither_given_answers_nor_a_matching_tab_schedules_none(
+        leave, service, soup):
+    plain = make_puzzle(id=2, name="Plain")
+    plain.given_answers = []
+    plain.additional_sheets = [AdditionalSheetData(id=78, puzzle_id=2, puzzle_name="Scratch",
+                                                   google_page_id="43")]
+    patcher, log = _solve_log(service)
+    with patcher:
+        if leave:
+            await service._leave_solved(None, soup.hunt, plain)
+        else:
+            await service._enter_solved(None, soup.hunt, plain)
+    assert log == [("commit", 78)]
+    service.schedule_given_matching.assert_not_called()
+
+
+@pytest.mark.parametrize("leave", [False, True], ids=["solve", "unsolve"])
+async def test_a_minis_solve_or_unsolve_does_not_schedule_for_the_mini(leave, service, soup):
+    _with_matching_extra(soup.split_pea)
+    patcher, _log = _solve_log(service)
+    with patcher:
+        if leave:
+            await service._leave_solved(None, soup.hunt, soup.split_pea)
+        else:
+            await service._enter_solved(None, soup.hunt, soup.split_pea)
+    assert all(c.args[1] != 11 for c in service.schedule_given_matching.call_args_list)

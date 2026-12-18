@@ -1074,6 +1074,7 @@ next change, without your notes.
 
 The bot updates the tab in the background, a few seconds after each change. If it ever looks out of
 date, make another change or ask an organiser to type `!rebuild_matching` in the puzzle's channel.
+If a table was deleted, delete the tab and it will be made again (notes typed on it are lost).
 
 ---
 
