@@ -6,6 +6,8 @@ stage's plan made a call this document left open, or departed from it, the plan'
 plan" section and `docs/PLANS.md` record it: the matching tab is its own tab titled "Matching (<puzzle>)";
 the dashboard panel is two tables worked by tap-then-tap in a dialog, with no drag and no chips (user,
 2026-12-18: "really just a modal version of the matching panel which is great").
+Stages 1 to 4 were merged to staging and deployed to the test site 2026-12-18 (d869e18f). Stage 5 (a mini's own
+table of its given answers) was added the same day, after the user's first try on the test site: see the last section.
 
 Replaces `2026-11-29-minimeta-meta-matching-design.md`, which was written before a mini
 became a puzzle with a `subpuzzle` tag (`2026-12-11-subpuzzle-tag-design.md`, live
@@ -334,6 +336,7 @@ Each a reviewable stage, pushed to staging and tried on the test site before the
    count (Python and TypeScript), the Discord placing forms.
 3. The puzzle's matching tab.
 4. The dashboard Matching panel for a puzzle.
+5. A mini's own table of the given answers placed on it (added 2026-12-18; the last section).
 
 ## Constraints
 
@@ -375,3 +378,77 @@ Each a reviewable stage, pushed to staging and tried on the test site before the
   counting rule itself must not fork.
 - Where the matching tab's page id and table ids are stored, and the tab's exact name.
 - The exact parsing of a pasted list, and any cap on its length.
+
+## Stage 5: a mini's own table of its given answers (added 2026-12-18)
+
+Not in the design above, which left a mini's tab untouched. The user's first try on the test
+site, 2026-12-18: "The minis aren't getting tables with the matched givens", and then "The
+givens with a roll up table like thing. The format would be different as there's less to
+say, just the answer really."
+
+### How this works in real life
+
+- Solvers work a mini in the mini's own tab, and want the answers sorted onto it in front
+  of them there, as a target puzzle has its feeders' answers. (User, 2026-12-18.)
+- The given list almost always arrives in alphabetical order. (User.)
+- An answer on two minis is allowed but not the norm: "I've never seen that". (User.)
+- The table needs room at the left of the tab, and making room moves the solvers' own work
+  four columns right. That must not happen in the middle of sorting. (User: "Can we start
+  these puzzles expecting givens? Once there are givens make the minis givens ready?")
+- A rebuild is a repair for a table a solver broke or a refresh that failed with no later
+  write; it is not part of ordinary use.
+
+### Rules
+
+- **A mini is made ready for given answers as soon as its parent has any.** Ready means its
+  tab is in the layout a target puzzle's tab has (the columns opened at the left) and holds
+  the table, empty until something is placed.
+  - The parent's first given answer (`!add_given`, or the dashboard box) makes every mini
+    it already has ready, then.
+  - A mini made while its parent has given answers is ready from the start: its tab is
+    made in that layout, and nothing ever moves.
+  - A mini whose parent has no given answers is as today: no table, nothing moved.
+- **The table**: a native Table in the place a target puzzle's roll-up table sits, with
+  one column a solver sees, **Answer**, and the hidden key column (the given answer's id).
+  One row per given answer placed on this mini, in the given list's order.
+- **Kept in step** with the same writes that refresh the parent's matching tab, in the
+  same batched, debounced refresh: a placement, a move, a take-off, a given answer edited
+  or removed, a mini renamed or deleted. A move leaves no trace on the mini the answer
+  left. An answer on two minis has a row in each.
+- **It stays.** Taking every answer off a mini leaves its table, empty. Removing the
+  parent's last given answer leaves the minis ready (the agent's call, as for the matching
+  tab: a solver's added columns are not thrown away, and nothing moves back).
+- A solver's own columns beside Answer are kept; a note stays with its row for the row's
+  life; row operations span the Table's full width.
+- The tab is still the mini's: it is renamed, moved to the solved spreadsheet and deleted
+  with the mini by the code that already does that. The mini is still not a target puzzle
+  anywhere a user can see, and `is_target` stays false for it.
+- `!rebuild_matching` in the parent's channel, and the dashboard's "Rebuild tab", rebuild
+  the minis' tables as well as the matching tab.
+- The parent's matching tab and its roll-up table of the minis' answers are unchanged.
+
+### Examples
+
+Pure Meta Soup (P), minis Oxtail and Split Pea.
+
+- **J. Givens first.** `!add_given` on P with 45 lines, then `!add_mini Oxtail`. Oxtail's
+  tab is made ready: the table is there, empty. Nothing in it ever moves.
+- **K. Minis first.** Oxtail and Split Pea exist and solvers have typed in both tabs. Then
+  `!add_given` on P. Both tabs get the columns at the left and an empty table, once, now;
+  the solvers' work moves four columns right and their formulas follow.
+- **L. Place.** ARIEL and BAKER are placed on Oxtail (either order). Oxtail's table reads
+  ARIEL, BAKER. Split Pea's is empty.
+- **M. Move.** ARIEL is moved to Split Pea. Oxtail's table reads BAKER; Split Pea's reads
+  ARIEL.
+- **N. Two minis.** BAKER is also placed on Split Pea. It has a row in both tables.
+- **O. Emptied.** BAKER is taken off Oxtail. Oxtail's table stays, with no rows.
+- **P. No givens.** A puzzle with minis and no given answers: its minis' tabs are exactly
+  as they are today.
+
+### Left to the builder
+
+- How "ready" is recorded and detected (the tab's own layout, as a target's is, or a
+  stored flag), and the Table's name.
+- Whether the tab keeps the four-column band of a target's tab with a narrower Table in
+  it, or a narrower band. The promote, demote, move and archive code must not fork.
+- What a compact-header tab and a files-hunt mini need.
