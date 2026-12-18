@@ -265,7 +265,7 @@ async def test_expected_null_clears_and_confirmed_is_the_default(web):
                                   {"count": "3"}, {"count": 2.5}])
 async def test_expected_bad_count(web, body):
     web.pdb.get_by_attr.return_value = OXTAIL
-    assert await _expected(web, body) == (400, {"error": "bad_count"})
+    assert await _expected(web, body) == (400, {"error": "bad_count", "max": 200})
     web.svc.set_given_expected.assert_not_awaited()
 
 

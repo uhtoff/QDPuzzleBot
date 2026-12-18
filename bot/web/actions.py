@@ -1055,11 +1055,11 @@ async def set_given_expected(mini_id):
     1..200 | null, "guess": bool}; null clears, guess true means not confirmed."""
     body = await request.get_json(silent=True) or {}
     if "count" not in body:
-        return jsonify({"error": "bad_count"}), 400
+        return jsonify({"error": "bad_count", "max": 200}), 400
     count = body["count"]
     if count is not None and (isinstance(count, bool) or not isinstance(count, int)
                               or not 1 <= count <= 200):
-        return jsonify({"error": "bad_count"}), 400
+        return jsonify({"error": "bad_count", "max": 200}), 400
     confirmed = body.get("guess") is not True
 
     ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(mini_id))
@@ -1080,7 +1080,7 @@ async def set_given_expected(mini_id):
         except ValueError as exc:
             slug = {"not a mini": "not_a_mini", "no given answers": "no_given_answers"
                     }.get(str(exc), "bad_count")
-            return jsonify({"error": slug}), 400
+            return jsonify({"error": slug, **({"max": 200} if slug == "bad_count" else {})}), 400
         shown = "cleared" if count is None else f"{count}" + ("" if confirmed else "?")
         await _audit("given_expected", puzzle_id=mini.id, hunt_uid=ctx["hunt"]["uid"],
                      detail=_audit_detail(f"{mini.name}: {shown}"))
@@ -1089,6 +1089,41 @@ async def set_given_expected(mini_id):
             "given_expected": group.expected_feeding_answers if group else None,
             "given_expected_confirmed": bool(group.expected_feeding_answers_confirmed)
             if group else True})
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/given_matching/rebuild", methods=["POST"])
+@login_required
+async def rebuild_given_matching(puzzle_id):
+    """Rebuild one puzzle's matching tab (the dashboard's `!rebuild_matching` in the
+    puzzle's channel). Organiser-only. Takes NO puzzle lock, on purpose: the refresh
+    holds a roll-up lock and takes the puzzle's own inside it (bot/core/locks.py).
+    Problems the refresh reports are not an error: 200 with them listed."""
+    ctx, hunt_obj, cog, _guild, err = await _route_ctx(
+        _visible_hunt_for_puzzle(puzzle_id), tier="organiser")
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    from bot.store import PuzzleJsonDb
+
+    puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+    if puzzle is None:
+        return jsonify({"error": "puzzle_not_found"}), 404
+    if puzzle.mini_of or not (puzzle.given_answers
+                              or any(sh.given_matching for sh in puzzle.additional_sheets)):
+        return jsonify({"error": "no_given_answers"}), 400
+    try:
+        problems = await cog.service.refresh_given_matching_tab(
+            hunt_obj, puzzle, rewrite_header_rows=True)
+    except Exception:
+        # As rebuild_rollup: a 200 with ok false, so the SPA toasts and can retry.
+        logger.exception("rebuild_given_matching failed for puzzle %s", puzzle_id)
+        return jsonify({"ok": False, "error": "internal_error"})
+    await _audit("given_matching_rebuild", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
+                 detail=_audit_detail(f"{puzzle.name}: "
+                                      + (f"{len(problems)} problem{'' if len(problems) == 1 else 's'}"
+                                         if problems else "ok")))
+    return jsonify({"ok": True, "problems": list(problems)})
 
 
 class _PlacementError(Exception):

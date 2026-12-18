@@ -92,6 +92,7 @@ EXPECTED = {
     # --- organiser: maintenance ---------------------------------------------
     ("POST", "/hunts/<uid>/reconcile"): "organiser",
     ("POST", "/rollups/<int:tag_group_id>/rebuild"): "organiser",
+    ("POST", "/puzzles/<int:puzzle_id>/given_matching/rebuild"): "organiser",
     ("GET", "/hunts/<uid>/media/stats"): "organiser",
     ("POST", "/hunts/<uid>/media/sweep"): "organiser",
 }
