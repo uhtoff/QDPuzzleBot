@@ -1724,6 +1724,153 @@ mini, Oxtail, and no given answers.
     `SELECT COUNT(*) FROM puzzle_answers WHERE puzzle_id = <Soup Test id>;` is 0 (the post-check
     count for it).
 
+**Given answers, stage 2: to check on test.** Written from the code (command names, reply wording
+and button labels read from `bot/cogs/puzzles.py`; the replies are the ones
+`tests/test_given_placement_commands.py` asserts) and **not run**. Stages 2 to 4 are being built
+before any of them is hand-tested (user's choice, 2026-12-17), so this script runs after stage 1's.
+If a step does not behave as written, note it and say so.
+
+*Where it stands.* Branch `given-answers-2`, stacked on `given-answers-1` (not merged, not pushed).
+No migration in this stage (stage 1's 081 already added the columns). Not in it: the sheet tab
+(stage 3) and the dashboard panel for sorting (stage 4); the drawer's Given answers section is
+unchanged, so every placing step here is a Discord command. Design:
+`docs/superpowers/specs/2026-12-17-given-answers-design.md`, examples B to E, H and I.
+
+*Order.* The state builds from one check to the next, so run them in number order. **Do first**
+marks 5, 6, 8, 10 and 11, the ones that rest on real Discord threads, locks and buttons that the
+automated tests only mock: do not skip those. 7 and 9 only look, and can be done any time before 11.
+
+*Setup (a scratch hunt on the test site; after the push to test).* In the bot channel
+`!hunt Given Two:https://example.com, tabs`. In the new hunt's channel `!p Soup Test`. In Soup
+Test's channel `!add_mini Split Pea`, then `!add_mini Oxtail` (so Split Pea is mini 1 and Oxtail is
+mini 2; `!list_minis` shows them). Then `!add_given` followed by six lines: ARIEL, BAKER, CAROL,
+DELTA, EMBER, FLINT (Shift+Enter between lines); the reply is "Added 6 given answers." Do not solve
+anything: Soup Test's own answers stay empty and it stays unsolved. Find the ids with
+`SELECT id, name FROM puzzles WHERE name IN ('Soup Test','Split Pea','Oxtail')` (write down Split
+Pea's and Oxtail's). You need two people in the channel for check 10, and an organiser or admin
+for checks 11 and 12.
+
+State after the setup. Soup Test: unsolved, no own answers, six given answers, none placed.
+Split Pea: nothing. Oxtail: nothing, no expected count. (The first placement or expected count on
+a mini makes that mini's hidden group; nothing shows it.)
+
+Below, "Placed:" is the state after the check: which given answers are on which mini
+(`!given` lists them in the order of the list, a mini's name after the arrow, minis in number order).
+
+1. **Place by name and by number.** In Soup Test's channel `!feeds Oxtail ARIEL`: ":white_check_mark:
+   `ARIEL` is now on Oxtail." Then `!feeds 1 BAKER`: ":white_check_mark: `BAKER` is now on Split
+   Pea." Then `!feeds Oxtail ARIEL` again: ":information_source: `ARIEL` is already on Oxtail." and
+   nothing changes. Placed: Split Pea: BAKER. Oxtail: ARIEL.
+2. **Two minis, then move.** `!feeds Split Pea ARIEL` (no quotes needed): "`ARIEL` is now on Split
+   Pea." Placed: Split Pea: ARIEL, BAKER. Oxtail: ARIEL. Then `!feeds_only Split Pea ARIEL`:
+   ":white_check_mark: `ARIEL` is now on Split Pea only." Placed: Split Pea: ARIEL, BAKER. Oxtail:
+   nothing. Then move it back with `!feeds_only Oxtail ARIEL`: "`ARIEL` is now on Oxtail only."
+   Placed: Split Pea: BAKER. Oxtail: ARIEL.
+3. **Take off.** `!remove_from 1 BAKER`: ":white_check_mark: `BAKER` is off Split Pea." Placed: Split Pea:
+   nothing. Oxtail: ARIEL. Run it again: ":x: `BAKER` isn't on Split Pea." and nothing changes. Put
+   it back with `!feeds Split Pea BAKER`. Placed: Split Pea: BAKER. Oxtail: ARIEL.
+4. **`!given` shows placements.** `!feeds Oxtail BAKER` ("`BAKER` is now on Oxtail."). Placed: Split
+   Pea: BAKER. Oxtail: ARIEL, BAKER. Then `!given` replies, as one message:
+   ```
+   Given answers (6):
+   1. `ARIEL` → Oxtail
+   2. `BAKER` → Split Pea, Oxtail
+   3. `CAROL`
+   4. `DELTA`
+   5. `EMBER`
+   6. `FLINT`
+   ```
+5. **Do first. Expected count in a mini's thread, and the over-fill line.** Open Oxtail's thread
+   and type, one after another (each reply is in the thread):
+   a. `!feeders`: "Oxtail: 2 given answers placed, no expected count set."
+   b. `!feeders 2`: ":white_check_mark: Oxtail now expects 2 given answers." Then `!feeders`:
+      "Oxtail: 2 given answers placed, expecting 2 — all placed."
+   c. `!feeders 2?`: ":white_check_mark: Oxtail now expects 2? given answers." (a guess); `!feeders`
+      then reads "expecting 2? — all placed."
+   d. `!feeders clear`: ":white_check_mark: Oxtail's expected count is cleared." `!feeders` reads
+      "no expected count set." again.
+   e. `!feeders 0`, `!feeders 201` and `!feeders many`: each ":x: Give a number from 1 to 200,
+      optionally with a ? for a guess, or clear." and nothing changes.
+   f. `!feeders 3`: "Oxtail now expects 3 given answers." `!feeders`: "Oxtail: 2 given answers
+      placed, expecting 3 — 1 still needed." Then `!feeders 2` (a confirmed 2).
+   g. Back in Soup Test's channel `!feeds Oxtail DELTA`: two lines in one message: ":white_check_mark:
+      `DELTA` is now on Oxtail." and "⚠ Oxtail now has 3 of an expected 2." Placed: Split Pea:
+      BAKER. Oxtail: ARIEL, BAKER, DELTA. `!feeders` in the thread: "Oxtail: 3 given answers placed,
+      expecting 2 — 1 over."
+   h. `!remove_from Oxtail DELTA`: "`DELTA` is off Oxtail." Placed: Split Pea: BAKER. Oxtail: ARIEL,
+      BAKER (Oxtail expects 2, confirmed).
+6. **Do first. Feeds nothing, and the both-kinds question.**
+   a. `!feeds_nothing CAROL`: ":white_check_mark: Given answer `CAROL` feeds nothing." `!given` now
+      reads "3. `CAROL` (feeds nothing)". Then `!feeds_something CAROL`: ":white_check_mark: Given
+      answer `CAROL` can be placed again." `!given` reads "3. `CAROL`". Placed: unchanged.
+   b. `!feeds_nothing ARIEL` (it is on Oxtail): the same reply for ARIEL, and ARIEL comes off
+      Oxtail: `!given` reads "1. `ARIEL` (feeds nothing)". Placed: Split Pea: BAKER. Oxtail: BAKER.
+      `!feeds_something ARIEL` puts nothing back: `!given` reads "1. `ARIEL`" with no arrow.
+      Then `!feeds Oxtail ARIEL` ("`ARIEL` is now on Oxtail."). Placed: Split Pea: BAKER. Oxtail:
+      ARIEL, BAKER.
+   c. The text is both kinds. `!add_given PLUM` ("Added 1 given answer."), then `!partial PLUM`: PLUM
+      is now also one of the puzzle's own answers, and the puzzle stays unsolved (a fresh puzzle's
+      count is not a declared one, so a partial only raises its expected count, to 2?). `!given`
+      lists seven, "7. `PLUM`"; `!answers` lists PLUM once. Placed: unchanged.
+   d. `!feeds_nothing PLUM`: the bot asks "Is `PLUM` this puzzle's own answer, or the given answer?"
+      with **Own answer**, **Given answer**, **Cancel**. Click **Cancel**: "Nothing changed." Run it
+      again and click **Own answer**: "`PLUM` feeds nothing, so it's out of the Meta Matching tab's
+      unassigned list." (the own answer; `!given` still reads "7. `PLUM`"). `!feeds_something PLUM`,
+      **Own answer**: "`PLUM` is back in the Meta Matching tab's unassigned list." Now
+      `!feeds_nothing PLUM`, **Given answer**: ":white_check_mark: Given answer `PLUM` feeds nothing."
+      and `!given` reads "7. `PLUM` (feeds nothing)". `!feeds_something PLUM`, **Given answer**:
+      ":white_check_mark: Given answer `PLUM` can be placed again." and `!given` reads "7. `PLUM`".
+      Placed: Split Pea: BAKER. Oxtail: ARIEL, BAKER.
+7. **The puzzle itself is untouched.** With the above done: Soup Test's pinned message, its board
+   card on the dashboard and its sheet header read unsolved, with PLUM as its only answer (and no
+   given answer anywhere); the roll-up table on its sheet tab has rows for Split Pea and Oxtail
+   only, with no answer in either; `!answers` never shows a given answer. Placed: unchanged.
+8. **Do first. Solve a mini.** In Soup Test's channel `!solve_mini 2 STEW`: "Solved mini #2:
+   **STEW**". STEW appears in Soup Test's roll-up table against Oxtail, as for any mini; Oxtail's
+   thread is archived. `!given` is as before (ARIEL, BAKER on Oxtail; BAKER on Split Pea). In Oxtail's
+   thread `!feeders`: "Oxtail: 2 given answers placed, expecting 2 — all placed." (the code does not
+   look at whether the mini is solved; if the archived thread cannot be used, or the bot does not
+   answer there, say so and skip this line). `!feeds Oxtail DELTA` still places on a solved mini:
+   the two lines of 5g; then `!remove_from Oxtail DELTA`. Placed: Split Pea: BAKER. Oxtail: ARIEL,
+   BAKER.
+9. **Never in matching.** On the hunt's dashboard open **Matching**, and open the Meta Matching tab
+   of the hunt's spreadsheet: neither Split Pea nor Oxtail is offered as a destination, and no given
+   answer (ARIEL, BAKER and so on) appears anywhere. Placed: unchanged.
+10. **Do first. Two at once.** Two people, each in Soup Test's channel, type at the same moment
+    `!feeds Split Pea DELTA` (person A) and `!feeds Split Pea EMBER` (person B). Each gets "`DELTA` is
+    now on Split Pea." / "`EMBER` is now on Split Pea." (one may wait a moment for the other's lock),
+    and neither is lost: `!given` reads
+    ```
+    Given answers (7):
+    1. `ARIEL` → Oxtail
+    2. `BAKER` → Split Pea, Oxtail
+    3. `CAROL`
+    4. `DELTA` → Split Pea
+    5. `EMBER` → Split Pea
+    6. `FLINT`
+    7. `PLUM`
+    ```
+    Placed: Split Pea: BAKER, DELTA, EMBER. Oxtail: ARIEL, BAKER. Then run
+    `ops/subpuzzle/check-2a.sh post <database>` once now (see check 13): two mini groups exist.
+11. **Do first. Delete a mini.** As an organiser, in Soup Test's channel `!delete_mini 1`. The bot asks
+    "Delete mini-puzzle **Split Pea**, its thread and its sheet tab?" with **Confirm delete** and
+    **Cancel**; click **Confirm delete**: ":white_check_mark: Deleted mini-puzzle **Split Pea**." Oxtail is
+    now **mini 1** (numbers close up; `!list_minis` shows it). `!given` reads the same seven, with
+    BAKER now "→ Oxtail" only and DELTA and EMBER with no arrow. Placed: Oxtail: ARIEL, BAKER.
+    Split Pea is gone, with its placements: `SELECT id FROM tag_group WHERE type = 'Minimeta' AND
+    target_puzzle_id = <Split Pea's id>` returns no rows, and `SELECT COUNT(*) FROM answer_placements
+    ap LEFT JOIN tag_group g ON g.id = ap.tag_group_id WHERE g.id IS NULL` is 0.
+12. **Delete them all.** `!delete_minis`: the bot asks "Delete all 1 mini of **Soup Test** (threads and
+    sheet tabs)? This can't be undone." with **Confirm delete**; click it: ":white_check_mark: Deleted 1
+    mini of **Soup Test**." `!given` reads the seven answers, none with an arrow (none placed).
+    Placed: nothing. Oxtail's group is gone too (same query, with Oxtail's id).
+13. **Post-check on the server (run by the user as root, `sudo -i`; never an agent).**
+    `ops/subpuzzle/check-2a.sh post puzzbot_new_test`: every "must be empty" query is empty. It is
+    run once at the end of check 10 (the point with two mini groups, which the old rule would have
+    reported as having no `subpuzzle` tag) and once here, after the run. A mini's hidden group is
+    allowed; any other `Minimeta` group with no `subpuzzle` tag is still reported. This script has
+    not been run against this branch on test.
+
 **Stage 2b: to check on test.** The setup below has not been run. It was written from the code
 (command names, button labels and reply wording read from the source). If a step does not
 behave as written, note it and say so. "Do first" marks the checks that rest on live Sheets or
@@ -1905,7 +2052,7 @@ organiser. Database queries are run as root on the server (`sudo -i`), logging i
 `puzzbot_new_test`, live is `puzzbot_new`. `ops/subpuzzle/check-2a.sh` runs checks 1 and 2 and
 shows one puzzle's groups, tags, minis and roll-up records
 (`check-2a.sh pre|post <database>`, `check-2a.sh state <database> <puzzle id>`); it uses that
-login by itself on the server. It is read-only. Ids are
+login by itself on the server. It is read-only. (Since given answers stage 2, `pre`'s note-only query (d), "empty hidden groups the migration will remove", also lists the hidden groups of minis; they are not a fault.) Ids are
 the numbers in the `id` column of `puzzles`, `tag_group` and `rollups`. A parent's hidden group
 is found with
 `SELECT id, name, status FROM tag_group WHERE type = 'Minimeta' AND target_puzzle_id = <parent id>`.

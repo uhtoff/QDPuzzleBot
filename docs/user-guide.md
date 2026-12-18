@@ -1006,7 +1006,8 @@ whether you meant a new mini of the puzzle or a puzzle in its group, with **New 
 Some puzzles hand you a list of answers to sort onto its minis. Keep that list in the
 puzzle's [drawer](#the-puzzle-drawer), in a **Given answers** section (below Minis, above
 Images). They are not the puzzle's own answers: they never solve it or show in its answers.
-Sorting them onto the minis arrives in a later release.
+Sorting them means putting each one on the mini it belongs to, so you can see which mini
+still needs answers.
 
 - **add some:** click **Add given answers** (or **Add more** once there are some), paste
   the list, one per line or separated by commas, and click **Add**. If any are already on
@@ -1018,6 +1019,24 @@ A mini has no given answers of its own: the section shows on the puzzle only.
 *From Discord:* `!add_given ARIEL, BAKER, CAROL` in the puzzle's channel (not a mini's
 thread); `!given` lists them; `!edit_given ARIEL = ARIEL B` or `!edit_given 3 = ARIEL B`
 changes one; `!remove_given ARIEL` or `!remove_given 2` removes one.
+
+*Sorting them onto minis, from Discord.* Type these in the puzzle's channel. Name the mini by
+its name or its number (`!list_minis` shows the numbers), then the given answer, spelled as it
+is on the list:
+
+- `!feeds Oxtail ARIEL` puts ARIEL on Oxtail. One answer can be on several minis.
+- `!feeds_only Oxtail ARIEL` puts it on Oxtail and takes it off every other mini.
+- `!remove_from Oxtail ARIEL` takes it off Oxtail.
+- `!feeds_nothing CAROL` says CAROL belongs on no mini; `!feeds_something CAROL` undoes that.
+  If CAROL is also one of the puzzle's own answers, the bot asks which one you mean.
+- `!given` lists the answers and shows where each is placed.
+- In a mini's own thread, `!feeders 4` says how many given answers that mini expects
+  (`!feeders 4?` for a guess, `!feeders clear` to forget it, `!feeders` to see where it
+  stands). If you put more on it than a confirmed count, the bot warns you.
+
+Putting an answer on a mini changes nothing else: no message, no sheet change, and the puzzle
+itself is untouched. Deleting a mini takes its given answers back off it; they stay on the list.
+The sheet tab and the dashboard panel for sorting arrive in a later release.
 
 ---
 
