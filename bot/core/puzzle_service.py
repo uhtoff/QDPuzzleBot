@@ -5395,6 +5395,12 @@ class PuzzleService:
         if files_mode:
             mini.google_sheet_id = minimeta.google_sheet_id
         mini.header_layout = self._header_layout_for(hunt)
+        # A puzzle that already has given answers makes its minis ready for them
+        # from the start: the tab is made in the target layout with its (empty)
+        # Table, so nothing on it ever moves (given answers stage 5). Set only
+        # when a tab is about to be made in that layout.
+        mini.given_ready = bool(self._gsheet_cog(hunt) is not None
+                                and (minimeta.given_answers or []))
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
@@ -5410,6 +5416,8 @@ class PuzzleService:
                 **self._header_links_kw(self._links_to_safe(hunt, [minimeta])))
 
         PuzzleJsonDb.commit(mini)
+        if mini.given_ready:
+            PuzzleJsonDb.mark_given_ready(mini.id)    # commit() does not write it
         group = self._subpuzzle_group_for(hunt, minimeta)
         PuzzleJsonDb.tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)
         mini.mini_of = minimeta.id
@@ -7087,60 +7095,128 @@ class PuzzleService:
                 return []
             parent = fresh
             given = parent.given_answers or []
-            extra = SheetsJsonDb.get_given_matching(parent.id)
-            if not given and extra is None:
-                return []
-            spreadsheet = gsheet_cog.spreadsheet_of(extra if extra is not None else parent)
-            sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
-            page = (int(extra.google_page_id)
-                    if extra is not None and extra.google_page_id else None)
-            tab = self._tab_by_page(sheets, page)
-            prepared = False
-            if tab is None:
-                made = await self._make_given_matching_tab(gsheet_cog, parent)
-                if made is None:
-                    return []
-                page, spreadsheet, prepared = made
-                if prepared:
-                    announce.append(parent.id)
-                sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
-                tab = self._tab_by_page(sheets, page)
-            assert page is not None
-            upper, lower = given_minis_table_name(page), given_answers_table_name(page)
-            problems: dict[str, str] = {}
-            if tab is not None and not prepared:
-                tables = tab.get("tables") or []
-                if not tables:
-                    # Neither Table, and no Table of anyone's. Prepared again only
-                    # when nothing is left where the rows were: a solver who
-                    # deleted the Tables or made them ranges keeps their cells.
-                    if not await self._given_tab_is_empty(gsheet_cog, tab, spreadsheet):
-                        return ["the matching tab has lost its tables"]
-                    await self._prepare_given_matching_tab(gsheet_cog, page, spreadsheet)
-                    prepared = True
-                    sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
-                else:
-                    problems = await self._heal_given_table_names(
-                        gsheet_cog, page, tables, spreadsheet)
-            if rewrite_header_rows and not prepared:
-                await gsheet_cog.write_matching_header_rows(
-                    page, spreadsheet, layout=matching.GIVEN_LAYOUT)
-
             minis = self.get_minis(parent.id)
             groups_by_mini = TagGroupJsonDb.get_given_groups(parent.id)
-            for name, rows, width, numeric in (
-                    (lower, matching.given_answers_rows(given, minis, groups_by_mini), 4, (2,)),
-                    (upper, matching.given_minis_rows(minis, groups_by_mini, given,
-                                                      self._sheet_link_for(hunt)), 6, (3, 5))):
-                if name in problems:
-                    continue
-                if not await gsheet_cog.reconcile_table(
-                        page_id=page, desired_rows=rows, data_col_count=width,
-                        numeric_cols=numeric, table_name=name, whole_rows=True,
-                        sheet_snapshot=sheets, spreadsheet_id=spreadsheet,
-                        skip_unchanged=not rewrite_header_rows):
-                    problems[name] = f"the {name} table was not found, so it was not updated"
-            return [problems[name] for name in (lower, upper) if name in problems]
+            # The minis' own Tables are done whatever became of the matching tab
+            # (lost Tables, a failed make, a Sheets error): one must not stop the
+            # other. The tab's error, if any, is raised once the minis are done.
+            error = None
+            try:
+                out = await self._refresh_given_tab(
+                    hunt, parent, gsheet_cog, given, minis, groups_by_mini,
+                    rewrite_header_rows, announce)
+            except Exception as e:  # noqa: BLE001 - re-raised below
+                error, out = e, []
+            out += await self._refresh_given_mini_tables(
+                hunt, gsheet_cog, minis, groups_by_mini, given,
+                skip_unchanged=not rewrite_header_rows)
+            if error is not None:
+                raise error
+            return out
+
+    async def _refresh_given_tab(self, hunt, parent, gsheet_cog, given, minis, groups_by_mini,
+                                 rewrite_header_rows, announce) -> list[str]:
+        """The matching tab itself (its two Tables), under the rollup lock. No
+        Sheets call for a puzzle with no given answers and no matching extra."""
+        extra = SheetsJsonDb.get_given_matching(parent.id)
+        if not given and extra is None:
+            return []
+        spreadsheet = gsheet_cog.spreadsheet_of(extra if extra is not None else parent)
+        sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+        page = (int(extra.google_page_id)
+                if extra is not None and extra.google_page_id else None)
+        tab = self._tab_by_page(sheets, page)
+        prepared = False
+        if tab is None:
+            made = await self._make_given_matching_tab(gsheet_cog, parent)
+            if made is None:
+                return []
+            page, spreadsheet, prepared = made
+            if prepared:
+                announce.append(parent.id)
+            sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+            tab = self._tab_by_page(sheets, page)
+        assert page is not None
+        upper, lower = given_minis_table_name(page), given_answers_table_name(page)
+        problems: dict[str, str] = {}
+        if tab is not None and not prepared:
+            tables = tab.get("tables") or []
+            if not tables:
+                # Neither Table, and no Table of anyone's. Prepared again only
+                # when nothing is left where the rows were: a solver who
+                # deleted the Tables or made them ranges keeps their cells.
+                if not await self._given_tab_is_empty(gsheet_cog, tab, spreadsheet):
+                    return ["the matching tab has lost its tables"]
+                await self._prepare_given_matching_tab(gsheet_cog, page, spreadsheet)
+                prepared = True
+                sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+            else:
+                problems = await self._heal_given_table_names(
+                    gsheet_cog, page, tables, spreadsheet)
+        if rewrite_header_rows and not prepared:
+            await gsheet_cog.write_matching_header_rows(
+                page, spreadsheet, layout=matching.GIVEN_LAYOUT)
+
+        for name, rows, width, numeric in (
+                (lower, matching.given_answers_rows(given, minis, groups_by_mini), 4, (2,)),
+                (upper, matching.given_minis_rows(minis, groups_by_mini, given,
+                                                  self._sheet_link_for(hunt)), 6, (3, 5))):
+            if name in problems:
+                continue
+            if not await gsheet_cog.reconcile_table(
+                    page_id=page, desired_rows=rows, data_col_count=width,
+                    numeric_cols=numeric, table_name=name, whole_rows=True,
+                    sheet_snapshot=sheets, spreadsheet_id=spreadsheet,
+                    skip_unchanged=not rewrite_header_rows):
+                problems[name] = f"the {name} table was not found, so it was not updated"
+        return [problems[name] for name in (lower, upper) if name in problems]
+
+    async def _refresh_given_mini_tables(self, hunt, gsheet_cog, minis, groups_by_mini, given,
+                                         *, skip_unchanged=True) -> list[str]:
+        """Each mini's own Table of the given answers placed on it (stage 5),
+        under refresh_given_matching_tab's rollup lock.
+
+        A mini is made ready the first time its parent has given answers: its
+        tab is laid out as a target's with the Table added (ensure_given_table),
+        then given_ready is saved at once, before any row is written, so a tab
+        whose header has moved is never left with the flag unset by a later
+        failure; then the Feeds line the layout cleared is written back. A ready
+        mini is reconciled whether or not any given answers are left, so its
+        Table empties and stays.
+
+        Making a mini ready moves its tab's header, so it is done under the
+        MINI's lock, and decided again under it: the mini's own header writers
+        (solve, unsolve, rename) hold that lock and read the flag
+        (GoogleSheets._header_shift). Callers therefore hold no mini's lock
+        (bot/core/locks.py). A Feeds rewrite started from another puzzle takes
+        no lock and may, in that moment, land at the old column; the write-back
+        here is last, so the line itself ends right. One mini's failure is
+        logged and reported as a line; the others are still done."""
+        problems = []
+        for mini in minis:
+            if not mini.google_page_id or not (mini.given_ready or given):
+                continue
+            rows = matching.given_mini_rows(given, groups_by_mini.get(mini.id))
+            try:
+                if not mini.given_ready:
+                    async with puzzle_lock(mini.id):
+                        fresh = PuzzleJsonDb.get_by_attr(id=mini.id)
+                        if fresh is None or not fresh.google_page_id:
+                            continue
+                        mini = fresh
+                        if not mini.given_ready:
+                            await gsheet_cog.ensure_given_table(mini)
+                            mini.given_ready = True
+                            PuzzleJsonDb.mark_given_ready(mini.id)
+                            await self.refresh_header_links(hunt, [mini])   # never raises
+                if not await gsheet_cog.render_given_table(
+                        mini, rows, skip_unchanged=skip_unchanged):
+                    problems.append(f"the table on {mini.name}'s tab was not found, "
+                                    "so it was not updated")
+            except Exception:
+                logger.exception("given answers: the table on mini %s's tab failed", mini.id)
+                problems.append(f"the table on {mini.name}'s tab could not be updated")
+        return problems
 
     @staticmethod
     def _tab_by_page(sheets, page):

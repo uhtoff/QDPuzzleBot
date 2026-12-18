@@ -153,6 +153,8 @@ _UNSTORED_SETTING_KEYS = {
         "expected_answers_confirmed": "Use `!answers N` (or `N?` for a guess).",
         "voice_channel_id": "The bot manages voice channels: use `!voice` (`!vc`) and "
                             "`!voice_cleanup`.",
+        "given_ready": "The bot sets it when it lays a mini's tab out for given answers; "
+                       "it isn't a setting.",
         "header_layout": "It's fixed when the puzzle is created, from the hunt's "
                          "`header_style` (`!update_settings header_style full|compact`); "
                          "an existing tab isn't converted.",

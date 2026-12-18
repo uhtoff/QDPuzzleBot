@@ -43,7 +43,10 @@ permanently -- no error, no timeout, just a wedged event loop until restart:
     the background task schedule_given_matching starts (refresh_given_matching_safe)
     and !rebuild_matching (no with_puzzle_mutex, on purpose). A web route that
     wants it must call it after its `async with puzzle_lock(...)` block, or
-    schedule it.
+    schedule it. The same holds, inside the same rollup lock, for each MINI of
+    that puzzle it makes ready for given answers (_refresh_given_mini_tables
+    takes puzzle_lock(mini.id) while it lays the mini's tab out): nothing that
+    holds a mini's lock, or a puzzles_lock containing one, may await it.
 
 The bang edge also re-reads under the lock (with_puzzle_mutex ->
 Puzzles._refresh_environment), which takes no lock of its own.

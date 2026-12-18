@@ -62,6 +62,13 @@ class PuzzleData:
     google_sheet_id: str = ""
     # Header layout this puzzle's sheet was created with (migration 060).
     header_layout: str = "full"
+    # A mini whose own tab has been made ready for its parent's given answers
+    # (migration 083): the tab is in the target layout and holds the table of the
+    # given answers placed on it. Read by the sheet code's header shift; set only
+    # once the tab has been laid out, never cleared. Not written by commit():
+    # only PuzzleJsonDb.mark_given_ready sets it, so a stale copy saved whole
+    # cannot clear it.
+    given_ready: bool = False
     additional_sheets: List[AdditionalSheetData] = field(default_factory=list)
     status: str = ""
     solved: bool = False
@@ -121,6 +128,9 @@ class PuzzleData:
                     utc_date = db_date.replace(tzinfo=datetime.timezone.utc)
                     setattr(puz,attr,utc_date)
             elif attr == "feeds_nothing":
+                setattr(puz, attr, bool(puzzle_data.get(attr)))
+            elif attr == "given_ready":
+                # A TINYINT comes back as an int; the sheet code tests `is True`.
                 setattr(puz, attr, bool(puzzle_data.get(attr)))
             elif attr in puzzle_data:
                 setattr(puz, attr, puzzle_data.get(attr))

@@ -75,6 +75,8 @@ def _gsheet(lists):
     g.ensure_matching_tab = AsyncMock(return_value=(7, 8))
     g.write_matching_header_rows = AsyncMock()
     g.reconcile_table = AsyncMock(return_value=True)
+    # The minis' own Tables (stage 5) are tests/test_given_mini_tables.py's.
+    g.render_given_table = AsyncMock(return_value=True)
     g.batch_update = AsyncMock()
     g.delete_sheet = AsyncMock()
     return g

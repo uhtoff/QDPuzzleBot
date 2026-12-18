@@ -293,6 +293,20 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   `!rebuild_matching` is the one awaiting caller and therefore has no `with_puzzle_mutex`. Making
   the tab blocks other commands on that puzzle for a few seconds, once per puzzle. It is listed
   among the deliberate lock-order exceptions in the `bot/core/locks.py` docstring.
+- **A mini's own table** (stage 5, migration 083 `puzzles.given_ready`): each mini of a puzzle that has
+  given answers carries a Table of the given answers placed on it (`matching.given_mini_rows`, written by
+  `GoogleSheets.render_given_table`). It is the tab's own Table, under `contribution_table_name(page)` and in
+  the four-column band a target's tab has, but two columns wide (`GIVEN_TABLE_HEADER`: key, Answer); the
+  header is chosen per puzzle by `_own_table_header` / `_own_table_kw` (a mini's own Table is only ever
+  this one), so promote, find, rename-on-move and archive are the target code, unforked. `given_ready` is
+  the stored truth that the mini's tab is laid out that way: `_header_shift` reads it, it is set as soon
+  as the tab has been laid out (before any row is written), and it is never cleared. `commit()` does not
+  write it (`SPECIAL_ATTR`): only `PuzzleJsonDb.mark_given_ready` does, so a stale copy saved whole cannot
+  put it back. The minis' tables are done even when the matching tab itself fails or has lost its Tables. A mini is made ready by `create_mini` when its parent
+  already has given answers (the tab is generated in the target layout), or by the first refresh after the
+  parent gets some (`_refresh_given_mini_tables`, the last step of `refresh_given_matching_tab`: a promote
+  under the MINI's lock, then the flag, then the Feeds line written back). So the lock rule above extends
+  to the minis: nothing that holds a mini's lock may await that refresh.
 - **Cost.** A steady refresh is 3 Sheets reads and up to 2 writes; making the tab about a dozen
   calls, once. A tab deleted by hand is made again by the next refresh (its row updated; notes
   gone). A Table renamed by hand is reported, not guessed at (`_heal_given_table_names`), unless its

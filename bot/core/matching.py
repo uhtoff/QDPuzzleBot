@@ -275,6 +275,20 @@ def given_answers_rows(given_answers: Sequence[AnswerData], minis: Sequence[Puzz
     return rows
 
 
+def given_mini_rows(given_answers: Sequence[AnswerData],
+                    group: "TagGroupData | None") -> list[list]:
+    """Rows for the Table on a mini's own tab: one [key, ANSWER] per given answer
+    placed on the mini's hidden group, in the given list's order. [] for a mini
+    with no group yet (nothing has been placed on it). The key is the row's on
+    the parent's matching tab ("a:<id>"), so an answer keeps its row, and a
+    solver's note beside it, for as long as it stays placed here."""
+    if group is None:
+        return []
+    return [[f"a:{a.id}", a.answer.upper()]
+            for a in sorted(given_answers, key=lambda a: a.position)
+            if group.id in a.placements]
+
+
 def is_overfill(before: MetaCount, after: MetaCount) -> bool:
     """Confirmed count, now over, and worse than before."""
     if not after.confirmed or before.need is None or after.need is None:

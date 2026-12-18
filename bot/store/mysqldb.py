@@ -973,7 +973,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
     # saved whole must not clear it, or its voice channel is never cleaned up).
     SPECIAL_ATTR = ['tags', 'additional_sheets', 'tag_edges', 'is_target', 'is_minimeta',
                     'voice_channel_id', 'answers', 'answers_dirty', 'given_answers', 'mini_of',
-                    'mini_group_id']
+                    'mini_group_id', 'given_ready']
 
     def construct_puzzle(self, row):
         return self.construct_puzzles([row])[0]
@@ -1032,6 +1032,13 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                 return self.construct_puzzle(row)
             logger.info(f"Unable to find puzzle for {keyword} - {value}")
             return None
+
+    def mark_given_ready(self, puzzle_id):
+        """Record that a mini's own tab is laid out for given answers (migration
+        083). The only writer of `given_ready`, and it only ever sets it: commit()
+        skips the column (SPECIAL_ATTR), so a stale PuzzleData saved whole cannot
+        put it back to 0 and send header writes to the wrong column."""
+        self._exec("UPDATE `puzzles` SET `given_ready` = 1 WHERE `id` = %s", (puzzle_id,))
 
     def set_voice_channel(self, puzzle_id, channel_id):
         """Store (or clear, with None) a puzzle's voice channel. A single narrow

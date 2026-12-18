@@ -234,11 +234,33 @@ class GoogleSheets(commands.Cog):
         tag_group target, so it must be caught here too — otherwise solution/progress
         writes land one column left of the shifted header."""
         is_shifted_tab = getattr(puzzle, "is_target", False) \
-            or getattr(puzzle, "is_minimeta", False)
+            or getattr(puzzle, "is_minimeta", False) \
+            or self._given_ready(puzzle)
         if not is_shifted_tab or page_id is None \
                 or int(page_id) != int(puzzle.google_page_id or 0):
             return 0
         return self.TARGET_HEADER_SHIFT
+
+    @staticmethod
+    def _given_ready(puzzle) -> bool:
+        """A mini whose tab is laid out for its parent's given answers (the
+        stored flag, migration 083). `is True`-safe for a mocked puzzle."""
+        return getattr(puzzle, "given_ready", False) is True
+
+    def _own_table_header(self, puzzle) -> list:
+        """The header of the Table on *puzzle*'s own tab: a mini's only ever
+        lists the given answers placed on it (GIVEN_TABLE_HEADER); every other
+        puzzle's is the contribution Table."""
+        if getattr(puzzle, "mini_of", None):
+            return self.GIVEN_TABLE_HEADER
+        return self.CONTRIBUTION_HEADER
+
+    def _own_table_kw(self, puzzle) -> dict:
+        """_own_table_header as the `header=` keyword of _add_contribution_table,
+        passed only for a mini, so every other puzzle's call keeps its shape."""
+        if getattr(puzzle, "mini_of", None):
+            return {"header": self.GIVEN_TABLE_HEADER}
+        return {}
 
     # --- Tab formatting (replaces the styling the old template tab carried) -----
     HEADER_FONT = "JetBrains Mono"
@@ -604,8 +626,11 @@ class GoogleSheets(commands.Cog):
 
     async def add_new_puzzle_sheet(self, puzzle: PuzzleData, index = INITIAL_OFFSET,
                                    header_links=None):
-        await self.generate_puzzle_tab(puzzle, is_target=puzzle.is_target, index=index,
-                                       header_links=header_links)
+        # A mini made ready for given answers (its creator set given_ready) gets
+        # the target layout from the start, so nothing on its tab ever moves.
+        await self.generate_puzzle_tab(
+            puzzle, is_target=puzzle.is_target or self._given_ready(puzzle), index=index,
+            header_links=header_links)
 
 
     async def create_blank_tab(self, spreadsheet_id: str, name: str, index: Optional[int] = None) -> int:
@@ -1600,6 +1625,12 @@ class GoogleSheets(commands.Cog):
 
 
     CONTRIBUTION_HEADER = ["key", "Source", "Type", "Content"]
+    # A mini's own Table (given answers stage 5): the given answers placed on it.
+    # It sits where a target's contribution Table sits, in the same four-column
+    # band and under the same name (contribution_table_name), so the code that
+    # promotes, finds, renames and moves a target's tab serves it unchanged; it
+    # is two columns of that band wide, and the other two are the solvers'.
+    GIVEN_TABLE_HEADER = ["key", "Answer"]
     # Evidence tab columns — all bot-owned. Column A (id) is the hidden key the
     # reconcile diffs on (the evidence item id; Source Puzzle names are not unique).
     EVIDENCE_HEADER = ["id", "Source Puzzle", "Note", "Target Puzzle", "Logged At"]
@@ -1798,7 +1829,8 @@ class GoogleSheets(commands.Cog):
     # --- Task 6: contribution Table create --------------------------------
 
     async def _add_contribution_table(self, page_id, header_row=0,
-                                      spreadsheet_id: str | None = None):
+                                      spreadsheet_id: str | None = None,
+                                      header: list | None = None):
         """Create the unified contribution native Table on a target's tab.
 
         Columns: A key (hidden), B Source, C Type, D Content. The table range
@@ -1820,7 +1852,7 @@ class GoogleSheets(commands.Cog):
         it exactly (bot/core/sheet_tables.py), so creation and lookup must both
         go through contribution_table_name."""
         table_id = page_id
-        body = {"requests": self._contribution_table_requests(page_id, header_row)}
+        body = {"requests": self._contribution_table_requests(page_id, header_row, header)}
         result = await self.batch_update(body, spreadsheet_id=spreadsheet_id)
         try:
             add_reply = next(r for r in result.get("replies", []) if "addTable" in r)
@@ -1832,9 +1864,11 @@ class GoogleSheets(commands.Cog):
                                 spreadsheet_id=spreadsheet_id)
         return table_id
 
-    def _contribution_table_requests(self, page_id, header_row) -> list:
-        """The [updateCells(CONTRIBUTION_HEADER), addTable] pair that creates the
-        contribution Table at `header_row`."""
+    def _contribution_table_requests(self, page_id, header_row, header=None) -> list:
+        """The [updateCells(header), addTable] pair that creates the tab's own
+        Table at `header_row`. `header` is CONTRIBUTION_HEADER unless given (a
+        mini's is GIVEN_TABLE_HEADER, see _own_table_header)."""
+        header = header or self.CONTRIBUTION_HEADER
         # Google rejects Table names that contain '-' or apostrophes (spaces are
         # fine) — and the !round path suffixes its meta name with " - meta", so a
         # tab-derived name breaks addTable and the rollup is silently deferred
@@ -1845,7 +1879,7 @@ class GoogleSheets(commands.Cog):
             "startRowIndex": header_row,
             "endRowIndex": header_row + 1,
             "startColumnIndex": 0,
-            "endColumnIndex": len(self.CONTRIBUTION_HEADER),
+            "endColumnIndex": len(header),
         }
         return [
             {"updateCells": {
@@ -1853,7 +1887,7 @@ class GoogleSheets(commands.Cog):
                 "fields": "userEnteredValue",
                 "rows": [{"values": [
                     {"userEnteredValue": {"stringValue": n}}
-                    for n in self.CONTRIBUTION_HEADER]}],
+                    for n in header]}],
             }},
             {"addTable": {"table": {"name": table_name, "range": header_range}}},
         ]
@@ -2438,7 +2472,8 @@ class GoogleSheets(commands.Cog):
         compact_target = is_target \
             and self._header_geometry(puzzle, page_id).layout == HEADER_COMPACT
         if compact_target:
-            requests += self._contribution_table_requests(page_id, sheet_layout.COMPACT_TABLE_ROW)
+            requests += self._contribution_table_requests(
+                page_id, sheet_layout.COMPACT_TABLE_ROW, self._own_table_header(puzzle))
             requests.append(self._hide_key_column_request(page_id))
         requests += extra_requests or []
         if requests:
@@ -2453,7 +2488,8 @@ class GoogleSheets(commands.Cog):
         if is_target and not compact_target:
             try:
                 await self._add_contribution_table(page_id, header_row=sheet_layout.FROZEN_ROWS,
-                                                   spreadsheet_id=spreadsheet_id)
+                                                   spreadsheet_id=spreadsheet_id,
+                                                   **self._own_table_kw(puzzle))
             except Exception:
                 logger.exception(
                     "generate_puzzle_tab: contribution Table deferred for page %s "
@@ -2554,7 +2590,8 @@ class GoogleSheets(commands.Cog):
         if header_links is not None:
             reqs.append(self.header_links_request(
                 page_id, shift, header_links, sheet_layout.COMPACT_GEOMETRY))
-        reqs += self._contribution_table_requests(page_id, sheet_layout.COMPACT_TABLE_ROW)
+        reqs += self._contribution_table_requests(
+            page_id, sheet_layout.COMPACT_TABLE_ROW, self._own_table_header(puzzle))
         reqs.append(self._hide_key_column_request(page_id))
         await self.batch_update({"requests": reqs}, spreadsheet_id=spreadsheet_id)
 
@@ -2630,7 +2667,8 @@ class GoogleSheets(commands.Cog):
                     "target layout; adding the Table without shifting it. Its header "
                     "may need stamping by hand.", tab_name, page_id)
             await self._add_contribution_table(page_id, header_row=sheet_layout.FROZEN_ROWS,
-                                               spreadsheet_id=spreadsheet_id)
+                                               spreadsheet_id=spreadsheet_id,
+                                               **self._own_table_kw(puzzle))
             return
 
         # 1. Save at-risk values BEFORE the insert: flavour is user-owned; progress
@@ -2681,7 +2719,8 @@ class GoogleSheets(commands.Cog):
 
         # 4. Add the contribution Table at A4 (below the frozen header).
         await self._add_contribution_table(page_id, header_row=sheet_layout.FROZEN_ROWS,
-                                           spreadsheet_id=spreadsheet_id)
+                                           spreadsheet_id=spreadsheet_id,
+                                           **self._own_table_kw(puzzle))
 
     # --- Task 10: render contribution table from service -------------------
 
@@ -2728,12 +2767,22 @@ class GoogleSheets(commands.Cog):
                 if select_table(s.get("tables"), contribution_table_name(page_id)):
                     return sheets
                 break
+        header_kw = self._own_table_kw(puzzle)
         tab_name = await self.get_page_name_by_id(page_id, spreadsheet_id)
         if tab_name is None:
             await self._add_contribution_table(page_id, header_row=sheet_layout.FROZEN_ROWS,
-                                               spreadsheet_id=spreadsheet_id)
+                                               spreadsheet_id=spreadsheet_id, **header_kw)
             return None
         if getattr(puzzle, "header_layout", None) == HEADER_COMPACT:
+            if self._given_ready(puzzle):
+                # A ready mini's tab is already laid out (the flag is saved only
+                # once it is), so a missing Table was deleted by hand: put the
+                # Table back where it was, and open no more columns.
+                await self.batch_update({"requests": [
+                    *self._contribution_table_requests(
+                        page_id, sheet_layout.COMPACT_TABLE_ROW, self._own_table_header(puzzle)),
+                    self._hide_key_column_request(page_id)]}, spreadsheet_id=spreadsheet_id)
+                return None
             # Tableless compact tab: by the atomic-create invariant its header is
             # still in column A, so promote without probing.
             await self._promote_compact(puzzle, spreadsheet_id, known_tableless=True)
@@ -2745,7 +2794,7 @@ class GoogleSheets(commands.Cog):
             await self.promote_tab_to_target(puzzle)
             return None
         await self._add_contribution_table(page_id, header_row=sheet_layout.FROZEN_ROWS,
-                                           spreadsheet_id=spreadsheet_id)
+                                           spreadsheet_id=spreadsheet_id, **header_kw)
         return None
 
     async def render_contribution(self, target_puzzle, tag_group_id, members, evidence,
@@ -2782,6 +2831,34 @@ class GoogleSheets(commands.Cog):
             table_name=contribution_table_name(target_puzzle.google_page_id),
             sheet_snapshot=snapshot,
             spreadsheet_id=spreadsheet_id,
+        )
+
+
+    async def ensure_given_table(self, mini):
+        """Lay *mini*'s own tab out for given answers, if it is not already: a
+        plain tab is promoted to the target layout (the four columns opened at
+        the left, the header one column right) with the Table added; a tab
+        already in that layout only gains a missing Table
+        (_ensure_contribution_table). Raises when the tab could not be laid out.
+        The caller saves the mini's given_ready as soon as this returns."""
+        await self._ensure_contribution_table(mini, spreadsheet_id=self.spreadsheet_of(mini))
+
+    async def render_given_table(self, mini, rows, *, skip_unchanged=True) -> bool:
+        """Reconcile the Table on a READY *mini*'s own tab against *rows* (one
+        [key, ANSWER] per given answer placed on it, bot.core.matching.given_mini_rows).
+        A Table deleted by hand is put back first. Rows are removed over the
+        Table's own width only (never the whole sheet row): the solvers' work is
+        beside it. False when the Table could not be found after all."""
+        spreadsheet_id = self.spreadsheet_of(mini)
+        snapshot = await self._ensure_contribution_table(mini, spreadsheet_id=spreadsheet_id)
+        return await self.reconcile_table(
+            page_id=mini.google_page_id,
+            desired_rows=rows,
+            data_col_count=len(self.GIVEN_TABLE_HEADER),
+            table_name=contribution_table_name(mini.google_page_id),
+            sheet_snapshot=snapshot,
+            spreadsheet_id=spreadsheet_id,
+            skip_unchanged=skip_unchanged,
         )
 
 
