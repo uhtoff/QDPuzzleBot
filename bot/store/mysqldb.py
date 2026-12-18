@@ -887,6 +887,22 @@ class MySQLAdditionalSheetsDb(_MySQLBaseDb):
             sheets.append(sheet)
         return sheets
 
+    def get_given_matching(self, puzzle_id):
+        """Return the puzzle's given-answers matching tab (the extra sheet flagged
+        given_matching, lowest id if several), or None (migration 082)."""
+        row = self._fetch_one(
+            "SELECT * FROM additional_sheets"
+            " WHERE puzzle_id = %s AND given_matching = 1 ORDER BY id ASC LIMIT 1",
+            (puzzle_id,),
+        )
+        if row is None:
+            return None
+        sheet = AdditionalSheetData()
+        for attr in sheet.__dict__:
+            if attr in row:
+                setattr(sheet, attr, row[attr])
+        return sheet
+
     def get_by_page_id(self, page_id):
         """Return the additional sheet occupying this tab, or None.
 
