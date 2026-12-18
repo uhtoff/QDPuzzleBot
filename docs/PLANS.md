@@ -2349,20 +2349,24 @@ spreadsheet holds Soup Test's tab and the two minis' tabs, no matching tab.
     s.given_matching <> 0 AND p.hunt_id = <hunt id>;``, reading 0), and `ops/subpuzzle/check-2a.sh post puzzbot_new_test`: every
     "must be empty" query is empty. This script has not been run against this branch on test.
 
-*Now covered by `npm run e2e`* (`frontend/e2e/given-*.e2e.ts`, a real Chromium against a fake API; 2026-12-18):
-checks 1b and 1d, 2, 3 (not 3d), 4, 5, 6, 7 (not 7a), 8, 9 (a to f; e and f with the other tab played by the fake
-API and a board event), 10, 11, 12, 13 (with a faked 500, not a stopped bot), 15, 16 (a, b, c, e), 17 (faked replies),
-the link in 18, and 20 (a smoke check that no given answer shows). **Still for a person:** a real server and Discord
+*Now covered by `npm run e2e`* (`frontend/e2e/given-*.e2e.ts`: desktop Chromium against a fake API that echoes the
+server's board push after each write; 2026-12-18): checks 1b and 1d, 2, 3 (not 3d), 4, 5, 6, 7 (not 7a), 8, 9 (a to
+f; e and f with the other tab played by the fake API and a board event), 10, 11, 12, 13 (with a faked 500, not a
+stopped bot), 15, 17 (faked replies), the link in 18, and 20 (the views render and no given answer shows). Check 16
+runs in the same desktop Chromium at 390 × 844 with **no touch emulation**: the phone layout and tapping by mouse
+click at phone width are covered (16 a, b, c, and e's tab switch followed by Escape on a keyboard); touch itself,
+thumb reach and tap size (16d) and the back gesture (16e) are not. **Still for a person:** a real server and Discord
 (1c's minis arriving live, 14's two real tabs, 19's ten fast placements and the load they cause), the sheet's
-matching tab (the "State after" comparisons, 17's real problem wording, 18's agreement), what a stopped bot's
-error reads in 13, and a real phone (16d's tap size, the back gesture in 16e).
+matching tab (the "State after" comparisons, 17's real problem wording, 18's agreement), what a stopped bot's error
+reads in 13, and a real phone for 16.
 
 **Given answers, stage 4: to check on test.** Written from the code (`frontend/src/components/GivenMatchingPanel.tsx`,
 `GivenAnswersSection.tsx`, `PuzzleDrawer.tsx`, `frontend/src/lib/givenMatching.ts`, `frontend/src/api.ts`,
-`bot/web/actions.py`; labels and messages are the code's) and **not run**. The automated tests cover the
-panel's decisions (pure functions in `givenMatching.ts`) and its rendered markup; **nothing but this script
-clicks through the panel** (the project has no browser test tooling), so Escape, the row menu, the phone
-sheet, the dialogs, focus and timing are first-hand checks. Run it after the stage 1 to 3 scripts. Where the
+`bot/web/actions.py`; labels and messages are the code's) and **not run**. The vitest tests cover the panel's
+decisions (pure functions in `givenMatching.ts`) and its rendered markup; the Playwright tests (note above) click
+through the panel in a browser against a fake server. What only this script can check is everything that needs the
+real server, Discord, the sheet, two real tabs or a real phone, and what Mantine's Escape, focus and timing feel like
+to a person. Run it after the stage 1 to 3 scripts. Where the
 code leaves a thing open (what Mantine does with Escape or focus, timing, the wording a dead server gives)
 the check says so: write down what you see.
 
