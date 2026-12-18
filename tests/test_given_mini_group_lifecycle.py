@@ -350,10 +350,16 @@ async def test_a_mini_with_a_given_group_solves_exactly_as_one_without():
     h = _new_hunt()
     try:
         svc = _service()
+        # The parent's own matching tab (stage 3) is refreshed in the background,
+        # and only for the setup holding given answers: recorded as a schedule
+        # (never run, so it cannot land in the mocks below) and compared apart.
+        given_schedule = MagicMock()
+        svc.schedule_given_matching = given_schedule   # type: ignore[method-assign]
         with_group = await _build(svc, h, given=("ARIEL",), minis=("Oxtail",))
         without = await _build(svc, h, given=(), minis=("Oxtail",), place=False)
         assert with_group["groups"][0] is not None and without["groups"][0] is None
         recorded = []
+        given_runs = []
         for s in (with_group, without):
             guild, thread, gsheet, notifier = _recorder()
             svc.notifier = notifier
@@ -363,6 +369,7 @@ async def test_a_mini_with_a_given_group_solves_exactly_as_one_without():
             # in the other setup's mocks.
             matching_refresh = AsyncMock()
             svc.refresh_matching_tab_safe = matching_refresh   # type: ignore[method-assign]
+            given_schedule.reset_mock()
             mini = PuzzleJsonDb.get_by_attr(id=s["minis"][0])
             assert await svc.solve(guild, _hunt(h), mini, "STEW") is True
             await asyncio.sleep(0)
@@ -381,11 +388,13 @@ async def test_a_mini_with_a_given_group_solves_exactly_as_one_without():
                 notifier=_normalised(notifier.mock_calls, ids),
                 matching=matching_refresh.await_count,
                 said=[_normalised([("text", (t,), {})], ids) for t in said]))
+            given_runs.append([c.args[1] for c in given_schedule.call_args_list])
         a, b = recorded
         assert a["guild"] and a["gsheet"] and a["said"], \
             "the solve made Discord and Sheets calls and announced"
         assert a["said"] == [[("text", ["✅ <#M_CHANNEL> solved: `STEW`"], {})]]
         assert a == b
+        assert given_runs == [[with_group["p"]], []]
     finally:
         _cleanup(h)
 

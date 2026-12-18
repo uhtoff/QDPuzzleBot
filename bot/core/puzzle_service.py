@@ -42,7 +42,7 @@ from bot.core.team_name import clean_team_name
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
-    contribution_table_name, select_table,
+    contribution_table_name, given_answers_table_name, given_minis_table_name, select_table,
 )
 from bot.utils import config, urls
 from bot.core.discord_channels import (
@@ -481,6 +481,10 @@ class PuzzleService:
         self._rename_tasks: set = set()
         # Per-hunt coalescing state for refresh_matching_tab_safe.
         self._matching_refresh: dict = {}
+        # Per-puzzle coalescing state for refresh_given_matching_safe, and the
+        # scheduled tasks (held so they are not garbage-collected mid-run).
+        self._given_matching_refresh: dict = {}
+        self._given_matching_tasks: set = set()
 
     async def safe_rename(self, channel, name, ctx=None):
         """Rename a Discord channel without waiting out its rename limit.
@@ -1350,7 +1354,11 @@ class PuzzleService:
         tagged into -- the visible group targeting it, else its hidden Minimeta
         group -- through refresh_target, which lists the minis first. No such
         group: nothing to render. Raises what refresh_target raises; each caller
-        keeps its own best-effort catch."""
+        keeps its own best-effort catch. Schedules *parent*'s given-answers
+        matching tab too, when it may have one: every change to a mini that
+        redraws this table changes that tab."""
+        if self._wants_given_matching(parent):
+            self.schedule_given_matching(hunt, parent.id)
         group = (TagGroupJsonDb.get_by_attr(target_puzzle_id=parent.id)
                  or TagGroupJsonDb.get_minimeta_group(parent.id))
         if group is None:
@@ -3715,6 +3723,9 @@ class PuzzleService:
         except Exception:
             logger.exception("minis removed: could not settle parent %s", parent.id)
             return None
+        if no_minis_left and self._wants_given_matching(parent):
+            # The table below is not redrawn (refresh_parent_rollup schedules it).
+            self.schedule_given_matching(hunt, parent.id)
         try:
             if no_minis_left:
                 await self._demote_tab_if_promoted(hunt, parent)
@@ -4271,6 +4282,8 @@ class PuzzleService:
             return []
         added = PuzzleJsonDb.add_given_answers(puzzle.id, texts, by)
         puzzle.given_answers = PuzzleJsonDb.get_given_answers(puzzle.id)
+        if added:
+            self.schedule_given_matching(hunt, puzzle.id)
         return added
 
     @pushes_board()
@@ -4286,6 +4299,7 @@ class PuzzleService:
         if not PuzzleJsonDb.update_given_answer(puzzle.id, answer_id, answer):
             raise LookupError(answer_id)
         puzzle.given_answers = PuzzleJsonDb.get_given_answers(puzzle.id)
+        self.schedule_given_matching(hunt, puzzle.id)
 
     @pushes_board()
     async def remove_given_answer(self, hunt, puzzle, answer_id: int) -> str:
@@ -4298,6 +4312,7 @@ class PuzzleService:
         if text is None or not PuzzleJsonDb.delete_given_answer(puzzle.id, answer_id):
             raise LookupError(answer_id)
         puzzle.given_answers = PuzzleJsonDb.get_given_answers(puzzle.id)
+        self.schedule_given_matching(hunt, puzzle.id)
         return text
 
     # --- placing given answers on a mini's hidden group (stage 2). A given answer is
@@ -4343,6 +4358,8 @@ class PuzzleService:
         group = self._hidden_group_for(hunt, mini)
         changed = PuzzleJsonDb.place_given(parent.id, answer_id, group.id, only=only)
         self._reload_given(parent)
+        if changed:
+            self.schedule_given_matching(hunt, parent.id)
         return changed
 
     @pushes_board()
@@ -4357,6 +4374,7 @@ class PuzzleService:
         if not PuzzleJsonDb.unplace_given(parent.id, answer_id, group.id):
             raise ValueError("not placed")
         self._reload_given(parent)
+        self.schedule_given_matching(hunt, parent.id)
 
     @pushes_board()
     async def clear_given_placements(self, hunt, parent, answer_id: int) -> None:
@@ -4364,6 +4382,7 @@ class PuzzleService:
         self._given_of(parent, answer_id)
         PuzzleJsonDb.clear_given_placements(parent.id, answer_id)
         self._reload_given(parent)
+        self.schedule_given_matching(hunt, parent.id)
 
     @pushes_board()
     async def set_given_feeds_nothing(self, hunt, parent, answer_id: int, on: bool) -> None:
@@ -4373,6 +4392,7 @@ class PuzzleService:
         if not PuzzleJsonDb.set_given_feeds_nothing(parent.id, answer_id, on):
             raise LookupError(answer_id)
         self._reload_given(parent)
+        self.schedule_given_matching(hunt, parent.id)
 
     @pushes_board()
     async def set_given_expected(self, hunt, mini, count: "int | None", *,
@@ -4398,6 +4418,7 @@ class PuzzleService:
         else:
             group = self._hidden_group_for(hunt, mini)
         TagGroupJsonDb.set_expected_feeding_answers(group.id, count, confirmed)
+        self.schedule_given_matching(hunt, mini.mini_of)
 
     def given_counts(self, hunt, parent) -> "list[tuple[PuzzleData, matching.MetaCount]]":
         """One (mini, count of the given answers placed on it) per mini of *parent*,
@@ -5120,6 +5141,10 @@ class PuzzleService:
                 except Exception:
                     logger.exception("rename_puzzle: could not rename extra tabs of puzzle %s",
                                      puzzle.id)
+        # Its matching tab, retitled above (a mini's parent's is scheduled by
+        # refresh_parent_rollup below).
+        if puzzle.mini_of is None and self._has_matching_extra(puzzle):
+            self.schedule_given_matching(hunt, puzzle.id)
 
         # Refresh metas this puzzle feeds to (same failure-isolation as solve).
         failed = []
@@ -5460,6 +5485,9 @@ class PuzzleService:
         sheet = next((s for s in puzzle.additional_sheets if s.id == sheet_id), None)
         if sheet is None:
             raise RuntimeError("sheet_not_found")
+        if isinstance(sheet, AdditionalSheetData) and sheet.given_matching:
+            # The given answers' matching tab goes only with its puzzle.
+            raise RuntimeError("matching_sheet")
         await self._delete_additional_sheet(hunt, puzzle, sheet)
     async def remove_sheet_by_index(self, hunt, puzzle, index):
         """Remove an additional sheet by 1-based index. Raises IndexError if out of bounds.
@@ -6965,6 +6993,250 @@ class PuzzleService:
                 await asyncio.sleep(self.MATCHING_RERUN_DELAY)
         finally:
             st["running"] = False
+
+    # -- A puzzle's given-answers matching tab (stage 3) -----------------------
+
+    GIVEN_MATCHING_NAME = "Matching"
+    # A Table named for the given tab's pattern; group 1 is its page id.
+    _GIVEN_TABLE_NAME = re.compile(r"^(GivenMinis|GivenAnswers) (\d+)$")
+
+    @staticmethod
+    def _wants_given_matching(puzzle) -> bool:
+        """Whether *puzzle* may need its matching tab refreshed: it holds given
+        answers, or has the matching extra. In memory only (a loaded puzzle has
+        both hydrated), so a trigger costs no query."""
+        given = getattr(puzzle, "given_answers", None)
+        return (isinstance(given, list) and bool(given)) or PuzzleService._has_matching_extra(puzzle)
+
+    @staticmethod
+    def _has_matching_extra(puzzle) -> bool:
+        """Whether *puzzle*'s loaded extras include its matching tab."""
+        sheets = getattr(puzzle, "additional_sheets", None)
+        return isinstance(sheets, list) and any(
+            isinstance(s, AdditionalSheetData) and s.given_matching for s in sheets)
+
+    async def refresh_given_matching_tab(self, hunt, parent, *,
+                                         rewrite_header_rows: bool = False) -> list[str]:
+        """Reconcile *parent*'s own matching tab (its given answers against its
+        minis): the GivenAnswers Table, then the GivenMinis one.
+
+        Returns one line per Table that could not be updated; Sheets errors
+        raise. Nothing for a mini, nor for a puzzle with no given answers and no
+        matching extra (no Sheets call). Made lazily beside the puzzle's own tab
+        and recorded as an extra sheet flagged given_matching; a tab deleted by
+        hand is made again and its row updated. The given answers going does
+        not remove the tab: its lower Table empties.
+
+        Holds rollup_lock(("given_matching", id)) throughout and, while making
+        the tab, the puzzle's lock (so the files-mode tab poller, which holds it,
+        never sees the tab before its row): callers must not hold the puzzle's
+        lock. Announces nothing.
+        """
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None:
+            return []
+        async with rollup_lock(("given_matching", parent.id)):
+            fresh = PuzzleJsonDb.get_by_attr(id=parent.id)
+            if fresh is None or fresh.mini_of is not None:
+                return []
+            parent = fresh
+            given = parent.given_answers or []
+            extra = SheetsJsonDb.get_given_matching(parent.id)
+            if not given and extra is None:
+                return []
+            spreadsheet = gsheet_cog.spreadsheet_of(extra if extra is not None else parent)
+            sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+            page = (int(extra.google_page_id)
+                    if extra is not None and extra.google_page_id else None)
+            tab = self._tab_by_page(sheets, page)
+            prepared = False
+            if tab is None:
+                made = await self._make_given_matching_tab(gsheet_cog, parent)
+                if made is None:
+                    return []
+                page, spreadsheet, prepared = made
+                sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+                tab = self._tab_by_page(sheets, page)
+            assert page is not None
+            upper, lower = given_minis_table_name(page), given_answers_table_name(page)
+            problems: dict[str, str] = {}
+            if tab is not None and not prepared:
+                tables = tab.get("tables") or []
+                if not tables:
+                    # Neither Table, and no Table of anyone's: prepare it again.
+                    await self._prepare_given_matching_tab(gsheet_cog, page, spreadsheet)
+                    prepared = True
+                    sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+                else:
+                    problems = await self._heal_given_table_names(
+                        gsheet_cog, page, tables, spreadsheet)
+            if rewrite_header_rows and not prepared:
+                await gsheet_cog.write_matching_header_rows(
+                    page, spreadsheet, layout=matching.GIVEN_LAYOUT)
+
+            minis = self.get_minis(parent.id)
+            groups_by_mini = TagGroupJsonDb.get_given_groups(parent.id)
+            for name, rows, width, numeric in (
+                    (lower, matching.given_answers_rows(given, minis, groups_by_mini), 4, (2,)),
+                    (upper, matching.given_minis_rows(minis, groups_by_mini, given,
+                                                      self._sheet_link_for(hunt)), 6, (3, 5))):
+                if name in problems:
+                    continue
+                if not await gsheet_cog.reconcile_table(
+                        page_id=page, desired_rows=rows, data_col_count=width,
+                        numeric_cols=numeric, table_name=name, whole_rows=True,
+                        sheet_snapshot=sheets, spreadsheet_id=spreadsheet,
+                        skip_unchanged=not rewrite_header_rows):
+                    problems[name] = f"the {name} table was not found, so it was not updated"
+            return [problems[name] for name in (lower, upper) if name in problems]
+
+    @staticmethod
+    def _tab_by_page(sheets, page):
+        if page is None:
+            return None
+        return next((sh for sh in sheets
+                     if sh.get("properties", {}).get("sheetId") == page), None)
+
+    async def _prepare_given_matching_tab(self, gsheet_cog, page, spreadsheet):
+        await gsheet_cog.ensure_matching_tab(
+            page, spreadsheet, layout=matching.GIVEN_LAYOUT,
+            upper_name=given_minis_table_name(page), lower_name=given_answers_table_name(page))
+
+    async def _make_given_matching_tab(self, gsheet_cog, parent):
+        """Make the matching tab beside *parent*'s own and record it: the
+        existing extra's row updated (its tab was deleted by hand), a solver-tab
+        row the poller made for the new page taken over, else a new row. The row
+        is committed only once the tab is prepared; a failed preparation deletes
+        the blank tab (best effort) and raises.
+
+        Under the puzzle's lock, and decided again under it: a solve or unsolve
+        (which holds it) may have moved the tab and not yet saved its new page
+        when the caller looked. Returns (page id, spreadsheet, True) for a tab
+        made, (page id, spreadsheet, False) when the extra's tab is there after
+        all, or None when the puzzle went meanwhile."""
+        async with puzzle_lock(parent.id):
+            current = PuzzleJsonDb.get_by_attr(id=parent.id)
+            if current is None:
+                return None
+            extra = SheetsJsonDb.get_given_matching(current.id)
+            if extra is not None and extra.google_page_id:
+                where = gsheet_cog.spreadsheet_of(extra)
+                if self._tab_by_page((await gsheet_cog.sheet_list(where))["sheets"],
+                                     int(extra.google_page_id)) is not None:
+                    return int(extra.google_page_id), where, False
+            spreadsheet = gsheet_cog.spreadsheet_of(current)
+            index = await gsheet_cog.get_puzzle_sheet_index(current, spreadsheet)
+            title = await gsheet_cog.get_unique_tab_name(
+                gsheet_cog._extra_tab_title(self.GIVEN_MATCHING_NAME, current.name), spreadsheet)
+            page = await gsheet_cog.create_blank_tab(spreadsheet, title, index + 1)
+            try:
+                await self._prepare_given_matching_tab(gsheet_cog, page, spreadsheet)
+            except Exception:
+                try:
+                    await gsheet_cog.delete_sheet(page, spreadsheet)
+                except Exception:
+                    logger.exception("matching tab of puzzle %s: could not delete the "
+                                     "unprepared tab %s", current.id, page)
+                raise
+            # Defensive: the poller holds this lock too, so it should never have
+            # registered the new tab as a solver's; if it did, that row becomes ours.
+            after = PuzzleJsonDb.get_by_attr(id=current.id) or current
+            taken = next((s for s in after.additional_sheets or []
+                          if s.solver_tab and str(s.google_page_id) == str(page)), None)
+            if taken is not None and extra is not None and extra.id != taken.id:
+                SheetsJsonDb.delete(extra.id)
+            sheet = taken or extra or AdditionalSheetData(puzzle_id=current.id)
+            sheet.puzzle_name = self.GIVEN_MATCHING_NAME
+            sheet.google_page_id = str(page)
+            sheet.google_sheet_id = current.google_sheet_id or ""
+            sheet.on_solved_sheet = current.on_solved_sheet
+            sheet.tab_title = title
+            sheet.solver_tab = False
+            sheet.given_matching = True
+            SheetsJsonDb.commit(sheet)
+            return page, spreadsheet, True
+
+    async def _heal_given_table_names(self, gsheet_cog, page, tables, spreadsheet) -> dict:
+        """For each of the tab's two Tables not found by its page's name: a Table
+        of the same kind named for another page (a move whose rename was missed)
+        is renamed, in place in *tables* too; otherwise {name: problem line}."""
+        problems: dict[str, str] = {}
+        requests, fixes = [], []
+        for name in (given_answers_table_name(page), given_minis_table_name(page)):
+            if select_table(tables, name) is not None:
+                continue
+            kind = name.split(" ")[0]
+            stray = next((t for t in tables
+                          if (m := self._GIVEN_TABLE_NAME.match(t.get("name") or ""))
+                          and m.group(1) == kind and m.group(2) != str(page)), None)
+            if stray is None:
+                problems[name] = f"the {name} table is missing from the matching tab"
+                continue
+            requests.append({"updateTable": {"table": {"tableId": stray["tableId"], "name": name},
+                                             "fields": "name"}})
+            fixes.append((stray, name))
+        if requests:
+            await gsheet_cog.batch_update({"requests": requests}, spreadsheet)
+            for stray, name in fixes:
+                stray["name"] = name
+        return problems
+
+    async def refresh_given_matching_safe(self, hunt, parent_id: int) -> None:
+        """Fire-and-forget, coalesced wrapper for refresh_given_matching_tab, per
+        puzzle, shaped like refresh_matching_tab_safe: never raises (failures
+        are logged with hunt and puzzle ids); while a run is going, requests only
+        set "queued", so a burst is one run plus at most one trailing re-run
+        after MATCHING_RERUN_DELAY. Each run reloads the puzzle (gone: stop)."""
+        st = self._given_matching_refresh.setdefault(
+            parent_id, {"running": False, "queued": False})
+        if st["running"]:
+            st["queued"] = True
+            return
+        st["running"] = True
+        try:
+            while True:
+                st["queued"] = False
+                parent = PuzzleJsonDb.get_by_attr(id=parent_id)
+                if parent is None:
+                    break
+                # The caller's hunt may be stale (a solved spreadsheet made since).
+                hunt = HuntJsonDb.get_by_attr(id=hunt.id) or hunt
+                try:
+                    problems = await self.refresh_given_matching_tab(hunt, parent)
+                    if problems:
+                        logger.error("background refresh_given_matching_tab for hunt %s, "
+                                     "puzzle %s: %s", hunt.id, parent_id, "; ".join(problems))
+                except Exception:
+                    logger.exception("background refresh_given_matching_tab failed for hunt %s, "
+                                     "puzzle %s", hunt.id, parent_id)
+                if not st["queued"]:
+                    break
+                await asyncio.sleep(self.MATCHING_RERUN_DELAY)
+        except Exception:
+            logger.exception("background refresh_given_matching_tab failed for hunt %s, "
+                             "puzzle %s", getattr(hunt, "id", None), parent_id)
+        finally:
+            st["running"] = False
+            if not st["queued"] and self._given_matching_refresh.get(parent_id) is st:
+                del self._given_matching_refresh[parent_id]
+
+    def schedule_given_matching(self, hunt, parent_id: "int | None") -> None:
+        """Start refresh_given_matching_safe for *parent_id* in the background.
+        Nothing for None, nor without a running event loop; never raises, never
+        awaits."""
+        if parent_id is None or hunt is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        try:
+            task = loop.create_task(self.refresh_given_matching_safe(hunt, parent_id))
+        except Exception:
+            logger.exception("could not schedule the matching tab of puzzle %s", parent_id)
+            return
+        self._given_matching_tasks.add(task)
+        task.add_done_callback(self._given_matching_tasks.discard)
 
     # -- Hunt create / delete ------------------------------------------
 
