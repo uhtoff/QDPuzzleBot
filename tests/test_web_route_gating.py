@@ -115,6 +115,9 @@ UNGATED_BY_DECISION = [
     ("POST", "/puzzles/<int:puzzle_id>/given"),
     ("PATCH", "/puzzles/<int:puzzle_id>/given/<int:answer_id>"),
     ("DELETE", "/puzzles/<int:puzzle_id>/given/<int:answer_id>"),
+    ("POST", "/puzzles/<int:puzzle_id>/given/<int:answer_id>/placement"),
+    ("POST", "/puzzles/<int:puzzle_id>/given/<int:answer_id>/feeds_nothing"),
+    ("POST", "/puzzles/<int:mini_id>/given_expected"),
     # Placement is Tag-area, open like retag (/puzzles/<id>/meta).
     ("POST", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>/placement"),
     ("POST", "/puzzles/<int:puzzle_id>/feeds_nothing"),

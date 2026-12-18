@@ -329,7 +329,8 @@ async def test_payload_answers_leave_given_rows_out():
     puzzle = by_id[1]
     assert [a["answer"] for a in puzzle["answers"]] == ["PLUM"]
     assert [a["answer"] for a in puzzle["given_answers"]] == ["ARIEL", "BAKER"]
-    assert set(puzzle["given_answers"][0]) == {"id", "answer", "position", "feeds_nothing"}
+    assert set(puzzle["given_answers"][0]) == {
+        "id", "answer", "position", "feeds_nothing", "placed_on"}
     assert "given_answers" not in by_id[2]["mini_puzzles"][0]
     own_sql = next(q for q in fake.queries
                    if "FROM puzzle_answers" in q and "`given` = 1" not in q

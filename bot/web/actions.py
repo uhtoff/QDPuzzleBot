@@ -817,14 +817,39 @@ def _audit_detail(text):
     return text if len(text) <= 255 else text[:254] + "\u2026"
 
 
-def _given_payload(puzzle):
-    """The puzzle's given answers in the board payload's item shape, in position order."""
+def _given_payload(puzzle, placed_on):
+    """The puzzle's given answers in the board payload's item shape, in position order.
+    *placed_on* is {answer id: mini puzzle ids} (service.given_placed_on)."""
     rows = sorted(puzzle.given_answers or [], key=lambda a: (a.position, a.id))
     return [{"id": a.id, "answer": a.answer, "position": a.position,
-             "feeds_nothing": bool(a.feeds_nothing)} for a in rows]
+             "feeds_nothing": bool(a.feeds_nothing),
+             "placed_on": list(placed_on.get(a.id, []))} for a in rows]
 
 
-async def _given_route(puzzle_id, audit_name, body_fn):
+def _given_minis_payload(minis):
+    """[{"id", "given_expected", "given_expected_confirmed"}] for *minis*, read from
+    their hidden groups (null and true for a mini with none). Mini ids only."""
+    from bot.store import TagGroupJsonDb
+
+    groups = TagGroupJsonDb.get_given_groups(minis[0].mini_of) if minis else {}
+    out = []
+    for m in minis:
+        g = groups.get(m.id)
+        out.append({"id": m.id,
+                    "given_expected": g.expected_feeding_answers if g else None,
+                    "given_expected_confirmed": bool(g.expected_feeding_answers_confirmed)
+                    if g else True})
+    return out
+
+
+def _given_state(cog, puzzle):
+    """The placement routes' response: the given answers with where each is placed,
+    and each mini's expected count."""
+    return {"given_answers": _given_payload(puzzle, cog.service.given_placed_on(puzzle)),
+            "minis": _given_minis_payload(cog.service.get_minis(puzzle.id))}
+
+
+async def _given_route(puzzle_id, audit_name, body_fn, *, with_minis=False):
     """Shared body of the given-answer routes: ctx, lock, load, audit. `body_fn(cog,
     hunt_obj, puzzle)` returns (response, detail) or (response, None) when nothing
     was written; it runs inside the puzzle lock on the freshly loaded puzzle. Nothing
@@ -836,7 +861,9 @@ async def _given_route(puzzle_id, audit_name, body_fn):
 
     from bot.store import PuzzleJsonDb
 
-    async with puzzle_lock(puzzle_id):
+    # with_minis: the puzzle's lock and every mini's, in one acquisition.
+    async with (puzzles_lock(with_minis_lock_ids(puzzle_id)) if with_minis
+                else puzzle_lock(puzzle_id)):
         puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
         if puzzle is None:
             return jsonify({"error": "puzzle_not_found"}), 404
@@ -886,10 +913,11 @@ async def add_given(puzzle_id):
         elif mode == "skip":
             items = without_duplicates(current, parsed)
             if not items:
-                return jsonify({"added": 0, "given_answers": _given_payload(puzzle)}), None
+                return jsonify({"added": 0, "given_answers": _given_payload(puzzle, cog.service.given_placed_on(puzzle))}), None
         added = await cog.service.add_given_answers(hunt_obj, puzzle, items, by=by)
         return (jsonify({"added": len(added),
-                         "given_answers": _given_payload(puzzle)}),
+                         "given_answers": _given_payload(
+                             puzzle, cog.service.given_placed_on(puzzle))}),
                 _audit_detail(f"{len(items)}: " + ", ".join(items)))
 
     return await _given_route(puzzle_id, "given_add", run)
@@ -924,7 +952,8 @@ async def edit_given(puzzle_id, answer_id):
             raise
         except ValueError:
             return (jsonify({"error": "bad_answer"}), 400), None
-        return jsonify({"given_answers": _given_payload(puzzle)}), _audit_detail(new)
+        return (jsonify({"given_answers": _given_payload(
+            puzzle, cog.service.given_placed_on(puzzle))}), _audit_detail(new))
 
     return await _given_route(puzzle_id, "given_edit", run)
 
@@ -935,9 +964,128 @@ async def remove_given(puzzle_id, answer_id):
     """Remove one given answer by id."""
     async def run(cog, hunt_obj, puzzle):
         removed = await cog.service.remove_given_answer(hunt_obj, puzzle, answer_id)
-        return jsonify({"given_answers": _given_payload(puzzle)}), _audit_detail(removed)
+        return (jsonify({"given_answers": _given_payload(
+            puzzle, cog.service.given_placed_on(puzzle))}), _audit_detail(removed))
 
     return await _given_route(puzzle_id, "given_remove", run)
+
+
+def _given_text(puzzle, answer_id):
+    """The text of *puzzle*'s given answer *answer_id*, for the audit line."""
+    return next((a.answer for a in puzzle.given_answers or [] if a.id == answer_id),
+                str(answer_id))
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/given/<int:answer_id>/placement",
+                  methods=["POST"])
+@login_required
+async def place_given(puzzle_id, answer_id):
+    """Place / unplace one given answer on a mini of the puzzle. Ungated, like retag.
+
+    Body: {"mini_id": int, "mode": "add"|"only"|"remove"|"clear"}; "clear" takes
+    the answer off every mini and needs no mini_id."""
+    body = await request.get_json(silent=True) or {}
+    mode = body.get("mode")
+    if mode not in ("add", "only", "remove", "clear"):
+        return jsonify({"error": "bad_mode"}), 400
+    mini_id = body.get("mini_id")
+    if mode != "clear" and (isinstance(mini_id, bool) or not isinstance(mini_id, int)):
+        return jsonify({"error": "bad_mini"}), 400
+
+    async def run(cog, hunt_obj, puzzle):
+        # The service trusts the objects it is handed: the minis are read here,
+        # inside the lock, never before it.
+        mini = None
+        if mode != "clear":
+            mini = next((m for m in cog.service.get_minis(puzzle.id) if m.id == mini_id), None)
+            if mini is None:
+                return (jsonify({"error": "bad_mini"}), 400), None
+        text = _given_text(puzzle, answer_id)
+        changed = True
+        try:
+            if mode == "add":
+                changed = await cog.service.place_given_answer(
+                    hunt_obj, puzzle, mini, answer_id, only=False)
+            elif mode == "only":
+                changed = await cog.service.place_given_answer(
+                    hunt_obj, puzzle, mini, answer_id, only=True)
+            elif mode == "remove":
+                await cog.service.unplace_given_answer(hunt_obj, puzzle, mini, answer_id)
+            else:
+                await cog.service.clear_given_placements(hunt_obj, puzzle, answer_id)
+        except GivenOnMini:
+            raise
+        except ValueError as exc:
+            slug = "not_placed" if str(exc) == "not placed" else "bad_mini"
+            return (jsonify({"error": slug}), 400), None
+        detail = f"{mode} {text}" + (f" -> {mini.name}" if mini is not None else "")
+        return (jsonify(_given_state(cog, puzzle)),
+                _audit_detail(detail) if changed else None)
+
+    return await _given_route(puzzle_id, "given_placement", run, with_minis=True)
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/given/<int:answer_id>/feeds_nothing",
+                  methods=["POST"])
+@login_required
+async def set_given_feeds_nothing(puzzle_id, answer_id):
+    """Feeds nothing on/off for one given answer (placing it elsewhere is cleared).
+    Body: {"on": bool}."""
+    body = await request.get_json(silent=True) or {}
+    on = body.get("on")
+    if not isinstance(on, bool):
+        return jsonify({"error": "bad_request"}), 400
+
+    async def run(cog, hunt_obj, puzzle):
+        text = _given_text(puzzle, answer_id)
+        await cog.service.set_given_feeds_nothing(hunt_obj, puzzle, answer_id, on)
+        return (jsonify(_given_state(cog, puzzle)),
+                _audit_detail(f"{'on' if on else 'off'} {text}"))
+
+    return await _given_route(puzzle_id, "given_feeds_nothing", run, with_minis=True)
+
+
+@actions_bp.route("/puzzles/<int:mini_id>/given_expected", methods=["POST"])
+@login_required
+async def set_given_expected(mini_id):
+    """How many of its parent's given answers a mini expects. Body: {"count":
+    1..200 | null, "guess": bool}; null clears, guess true means not confirmed."""
+    body = await request.get_json(silent=True) or {}
+    if "count" not in body:
+        return jsonify({"error": "bad_count"}), 400
+    count = body["count"]
+    if count is not None and (isinstance(count, bool) or not isinstance(count, int)
+                              or not 1 <= count <= 200):
+        return jsonify({"error": "bad_count"}), 400
+    confirmed = body.get("guess") is not True
+
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(mini_id))
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    from bot.store import PuzzleJsonDb, TagGroupJsonDb
+
+    async with puzzle_lock(mini_id):
+        mini = PuzzleJsonDb.get_by_attr(id=mini_id)
+        if mini is None:
+            return jsonify({"error": "puzzle_not_found"}), 404
+        if not mini.mini_of:
+            return jsonify({"error": "not_a_mini"}), 400
+        try:
+            await cog.service.set_given_expected(hunt_obj, mini, count, confirmed=confirmed)
+        except ValueError as exc:
+            slug = {"not a mini": "not_a_mini", "no given answers": "no_given_answers"
+                    }.get(str(exc), "bad_count")
+            return jsonify({"error": slug}), 400
+        shown = "cleared" if count is None else f"{count}" + ("" if confirmed else "?")
+        await _audit("given_expected", puzzle_id=mini.id, hunt_uid=ctx["hunt"]["uid"],
+                     detail=_audit_detail(f"{mini.name}: {shown}"))
+        group = TagGroupJsonDb.get_minimeta_group(mini.id)
+        return jsonify({
+            "given_expected": group.expected_feeding_answers if group else None,
+            "given_expected_confirmed": bool(group.expected_feeding_answers_confirmed)
+            if group else True})
 
 
 class _PlacementError(Exception):

@@ -51,12 +51,14 @@ class _Dispatcher:
     """Answers each of get_hunt_puzzles' six queries by matching its SQL."""
 
     def __init__(self, main=(), sheets=(), minis=(), rollups=(), slots=(), answers=(), placements=(),
-                 images=(), given=()):
+                 images=(), given=(), given_placements=(), hidden_groups=()):
         self.main, self.sheets, self.minis, self.rollups = main, sheets, minis, rollups
         self.images = images
         self.slots = slots
         self.answers = answers
         self.given = given
+        self.given_placements = given_placements
+        self.hidden_groups = hidden_groups
         self.placements = placements
         self.queries = []
 
@@ -66,6 +68,10 @@ class _Dispatcher:
             return list(self.images)
         if "FROM puzzle_activity_slots" in sql:
             return list(self.slots)
+        if "FROM answer_placements" in sql and "`given` = 1" in sql:
+            return list(self.given_placements)
+        if "FROM tag_group g WHERE" in sql:
+            return list(self.hidden_groups)
         if "FROM answer_placements" in sql:
             return list(self.placements)
         if "FROM puzzle_answers" in sql and "`given` = 1" in sql:
@@ -247,10 +253,10 @@ async def test_the_queries_issued_carry_the_filters_the_payload_depends_on():
     # The minis' image ids are scoped to this hunt's minis.
     image_sql = next(q for q in fake.queries if q.startswith("SELECT pi.puzzle_id, pi.media_id"))
     assert "p.hunt_id = %s" in image_sql and is_mini_sql("p") in image_sql
-    # Nine: main, additional sheets, minis, the minis' images (rows, replacing a
+    # Eleven: main, additional sheets, minis, the minis' images (rows, replacing a
     # truncating GROUP_CONCAT column), answers, placements, given answers (081),
-    # rollups, activity slots.
-    assert len(fake.queries) == 9, fake.queries
+    # the minis' hidden groups, the given answers' placements, rollups, activity slots.
+    assert len(fake.queries) == 11, fake.queries
 
 
 # --- server-built sheet URLs (files mode task 3) ----------------------------

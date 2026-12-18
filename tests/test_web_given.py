@@ -23,6 +23,7 @@ def web():
     cog = MagicMock()
     for name in ("add_given_answers", "edit_given_answer", "remove_given_answer"):
         setattr(cog.service, name, AsyncMock())
+    cog.service.given_placed_on.return_value = {}
     app = make_web_app("actions", cog=cog)
     hdb = MagicMock()
     hdb.get_by_attr.return_value = SimpleNamespace(id=10, uid="U1")
@@ -65,7 +66,8 @@ async def test_post_adds_and_returns_the_list(web):
     status, body = await _post(web, {"text": "baker, charlie"})
     assert status == 200 and body["added"] == 2
     assert [g["answer"] for g in body["given_answers"]] == ["ARIEL", "BAKER", "CHARLIE"]
-    assert set(body["given_answers"][0]) == {"id", "answer", "position", "feeds_nothing"}
+    assert set(body["given_answers"][0]) == {
+        "id", "answer", "position", "feeds_nothing", "placed_on"}
     args = web.cog.service.add_given_answers.await_args
     assert args.args[2] == ["BAKER", "CHARLIE"] and args.kwargs["by"] == "t"
     assert web.audit.await_args.args[0] == "given_add"
