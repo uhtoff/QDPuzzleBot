@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
-import { ApiError, addGivenOptions, editGivenOptions, deleteRoundBody, friendlyError, givenErrorToasts, withSolveApplied } from "./api";
+import {
+  ApiError, addGivenOptions, editGivenOptions, deleteRoundBody, friendlyError, givenErrorToasts, withSolveApplied,
+  givenFeedsNothingOptions, placeGivenOptions, rebuildGivenMatchingOptions, setGivenExpectedOptions, withGivenState,
+} from "./api";
+import { notifyError } from "./util";
+
+vi.mock("./util", async (orig) => ({ ...(await orig<typeof import("./util")>()), notifyError: vi.fn() }));
 
 describe("friendlyError sheet-mode slugs", () => {
   it("explains each sheet-mode refusal in plain English", () => {
@@ -180,5 +186,206 @@ describe("given-answer optimistic writes keep where each answer is placed", () =
     const { qc, read } = seed();
     await addGivenOptions(qc, "u").onMutate({ puzzleId: 5, text: "x\ny", duplicates: "ask", shown: ["CAROL", "DELTA"] });
     expect(read().map((g: any) => [g.answer, g.placed_on])).toEqual([["ARIEL", [11]], ["BAKER", []], ["CAROL", []], ["DELTA", []]]);
+  });
+});
+
+describe("friendlyError given-matching slugs", () => {
+  it("words each refusal", () => {
+    expect(friendlyError({ error: "bad_mini" }, 400)).toBe("That mini is no longer part of this puzzle — refresh and try again.");
+    expect(friendlyError({ error: "bad_mode" }, 400)).toBe("That request wasn't understood — refresh and try again.");
+    expect(friendlyError({ error: "bad_request" }, 400)).toBe("That request wasn't understood — refresh and try again.");
+    expect(friendlyError({ error: "not_a_mini" }, 400)).toBe("That is not a mini.");
+    expect(friendlyError({ error: "no_given_answers" }, 400)).toBe("This puzzle has no given answers.");
+  });
+  it("bad_count uses max when present and keeps the old sentence otherwise", () => {
+    expect(friendlyError({ error: "bad_count", max: 200 }, 400)).toBe("The number must be between 1 and 200.");
+    expect(friendlyError({ error: "bad_count" }, 400)).toBe("The number of answers must be between 1 and 50.");
+  });
+});
+
+const ga = (id: number, placed: number[] = []) => ({ id, answer: `A${id}`, position: id, feeds_nothing: false, placed_on: placed });
+const mini = (id: number) => ({ id, name: `m${id}`, given_expected: null, given_expected_confirmed: true });
+
+describe("withGivenState", () => {
+  const board = () => [
+    { puzzles: [{ id: 5, given_answers: [ga(1)], mini_puzzles: [mini(10), mini(11)] }, { id: 6, given_answers: [ga(2)], mini_puzzles: [mini(10), mini(12)] }] },
+    { puzzles: [{ id: 5, given_answers: [ga(1)], mini_puzzles: [mini(10), mini(11)] }] },
+  ];
+  it("updates every copy of the puzzle and only the named minis; other puzzles are untouched", () => {
+    const b = board();
+    const before = JSON.stringify(b);
+    const out = withGivenState(b as any, 5, [ga(1, [10])], [{ id: 10, given_expected: 3, given_expected_confirmed: false }]) as any;
+    expect(JSON.stringify(b)).toBe(before);
+    for (const p of [out[0].puzzles[0], out[1].puzzles[0]]) {
+      expect(p.given_answers[0].placed_on).toEqual([10]);
+      expect(p.mini_puzzles.map((m: any) => [m.given_expected, m.given_expected_confirmed])).toEqual([[3, false], [null, true]]);
+    }
+    expect(out[0].puzzles[1].given_answers[0].id).toBe(2);
+    expect(out[0].puzzles[1].mini_puzzles.map((m: any) => m.given_expected)).toEqual([null, null]);
+  });
+  it("leaves the minis alone when none are passed", () => {
+    const out = withGivenState(board() as any, 5, [], undefined) as any;
+    expect(out[0].puzzles[0].given_answers).toEqual([]);
+    expect(out[0].puzzles[0].mini_puzzles[0].given_expected).toBeNull();
+  });
+});
+
+describe("placement hooks", () => {
+  const seed = () => {
+    const qc = new QueryClient();
+    qc.setQueryData(["hunt", "u"], { board: [{ puzzles: [{ id: 5, given_answers: [ga(1), ga(2)], mini_puzzles: [mini(10), mini(11)] }] }] });
+    const puzzle = () => (qc.getQueryData(["hunt", "u"]) as any).board[0].puzzles[0];
+    const placed = () => puzzle().given_answers.map((g: any) => g.placed_on);
+    return { qc, puzzle, placed };
+  };
+  const opts = (qc: QueryClient) => placeGivenOptions(qc, "u");
+  const vars = (answerId: number, miniId: number, shown: any[]) => ({ puzzleId: 5, op: { kind: "place" as const, answerId, miniId, mode: "add" as const }, shown });
+  beforeEach(() => { vi.mocked(notifyError).mockClear(); });
+
+  it("shows the list at once, then the server's list and minis", async () => {
+    const { qc, puzzle, placed } = seed();
+    const o = opts(qc);
+    const v = vars(1, 10, [ga(1, [10]), ga(2)]);
+    await o.onMutate(v);
+    expect(placed()).toEqual([[10], []]);
+    o.onSuccess({ given_answers: [ga(1, [10]), ga(2)], minis: [{ id: 10, given_expected: 2, given_expected_confirmed: true }] }, v);
+    expect(puzzle().mini_puzzles[0].given_expected).toBe(2);
+    expect(puzzle().mini_puzzles[1].given_expected).toBeNull();
+    o.onSettled(undefined, null, v);
+  });
+  it("a failure restores the list and toasts once", async () => {
+    const { qc, placed } = seed();
+    const o = opts(qc);
+    const v = vars(1, 10, [ga(1, [10]), ga(2)]);
+    const ctx = await o.onMutate(v);
+    o.onError(new ApiError("That answer isn't assigned there.", "not_placed", 400), v, ctx);
+    o.onSettled(undefined, null, v);
+    expect(placed()).toEqual([[], []]);
+    expect(notifyError).toHaveBeenCalledTimes(1);
+  });
+  it("the request body is the placement, a remove, a clear and the feeds-nothing flag", async () => {
+    const calls: [string, any][] = [];
+    vi.stubGlobal("document", { cookie: "" });
+    vi.stubGlobal("fetch", async (url: string, init: any) => { calls.push([url, JSON.parse(init.body)]); return { ok: true, status: 200, json: async () => ({}) }; });
+    const qc = seed().qc;
+    await placeGivenOptions(qc, "u").mutationFn(vars(1, 10, []));
+    await placeGivenOptions(qc, "u").mutationFn({ puzzleId: 5, op: { kind: "remove", answerId: 1, miniId: 10 }, shown: [] });
+    await placeGivenOptions(qc, "u").mutationFn({ puzzleId: 5, op: { kind: "clear", answerId: 1 }, shown: [] });
+    await givenFeedsNothingOptions(qc, "u").mutationFn({ puzzleId: 5, answerId: 2, on: true, shown: [] });
+    vi.unstubAllGlobals();
+    expect(calls).toEqual([
+      ["/api/puzzles/5/given/1/placement", { mini_id: 10, mode: "add" }],
+      ["/api/puzzles/5/given/1/placement", { mini_id: 10, mode: "remove" }],
+      ["/api/puzzles/5/given/1/placement", { mode: "clear" }],
+      ["/api/puzzles/5/given/2/feeds_nothing", { on: true }],
+    ]);
+  });
+
+  it("two placements in flight: the first response does not wipe the second's placement", async () => {
+    const { qc, placed } = seed();
+    const o = opts(qc);
+    const a = vars(1, 10, [ga(1, [10]), ga(2)]);
+    const b = vars(2, 11, [ga(1, [10]), ga(2, [11])]);
+    const ca = await o.onMutate(a);
+    const cb = await o.onMutate(b);
+    expect(placed()).toEqual([[10], [11]]);
+    o.onSuccess({ given_answers: [ga(1, [10]), ga(2)], minis: [] }, a);
+    expect(placed()).toEqual([[10], [11]]);
+    o.onSettled(undefined, null, a);
+    expect(placed()).toEqual([[10], [11]]);
+    o.onSuccess({ given_answers: [ga(1, [10]), ga(2, [11])], minis: [] }, b);
+    o.onSettled(undefined, null, b);
+    expect(placed()).toEqual([[10], [11]]);
+    expect(ca).toBeDefined(); expect(cb).toBeDefined();
+  });
+  it("the first fails while the second is in flight: the second stays shown, one toast", async () => {
+    const { qc, placed } = seed();
+    const o = opts(qc);
+    const a = vars(1, 10, [ga(1, [10]), ga(2)]);
+    const b = vars(2, 11, [ga(1, [10]), ga(2, [11])]);
+    const ca = await o.onMutate(a);
+    await o.onMutate(b);
+    o.onError(new ApiError("x", "bad_mini", 400), a, ca);
+    o.onSettled(undefined, null, a);
+    expect(placed()).toEqual([[10], [11]]);
+    expect(notifyError).toHaveBeenCalledTimes(1);
+    o.onSuccess({ given_answers: [ga(1), ga(2, [11])], minis: [] }, b);
+    o.onSettled(undefined, null, b);
+    expect(placed()).toEqual([[], [11]]);
+  });
+  it("counts return to zero: a later mutation behaves as a single one", async () => {
+    const { qc, placed } = seed();
+    const o = opts(qc);
+    const a = vars(1, 10, [ga(1, [10]), ga(2)]);
+    const b = vars(2, 11, [ga(1, [10]), ga(2, [11])]);
+    await o.onMutate(a); await o.onMutate(b);
+    o.onSettled(undefined, null, a); o.onSettled(undefined, null, b);
+    const c = vars(1, 11, [ga(1, [11]), ga(2)]);
+    const cc = await o.onMutate(c);
+    o.onSuccess({ given_answers: [ga(1, [11]), ga(2, [])], minis: [] }, c);
+    expect(placed()).toEqual([[11], []]);
+    const d = vars(2, 10, [ga(1, [11]), ga(2, [10])]);
+    const cd = await o.onMutate(d);
+    o.onSettled(undefined, null, c);
+    o.onError(new ApiError("x", "not_placed", 400), d, cd);
+    o.onSettled(undefined, null, d);
+    expect(placed()).toEqual([[11], []]);
+    expect(cc).toBeDefined();
+  });
+});
+
+describe("setGivenExpectedOptions", () => {
+  const seed = () => {
+    const qc = new QueryClient();
+    qc.setQueryData(["hunt", "u"], { board: [
+      { puzzles: [{ id: 5, given_answers: [], mini_puzzles: [mini(10), mini(11)] }] },
+      { puzzles: [{ id: 5, given_answers: [], mini_puzzles: [mini(10), mini(11)] }] },
+    ] });
+    const pairs = () => ((qc.getQueryData(["hunt", "u"]) as any).board as any[]).map((g) =>
+      g.puzzles[0].mini_puzzles.map((m: any) => [m.given_expected, m.given_expected_confirmed]));
+    return { qc, pairs };
+  };
+  beforeEach(() => { vi.mocked(notifyError).mockClear(); });
+  it("shows a guess as unconfirmed on every copy, and a null as confirmed", async () => {
+    const { qc, pairs } = seed();
+    const o = setGivenExpectedOptions(qc, "u");
+    await o.onMutate({ parentId: 5, miniId: 10, count: 3, guess: true });
+    expect(pairs()).toEqual([[[3, false], [null, true]], [[3, false], [null, true]]]);
+    await o.onMutate({ parentId: 5, miniId: 11, count: null, guess: true });
+    expect(pairs()[0][1]).toEqual([null, true]);
+  });
+  it("writes the returned pair, and restores the previous one with a toast on failure", async () => {
+    const { qc, pairs } = seed();
+    const o = setGivenExpectedOptions(qc, "u");
+    const v = { parentId: 5, miniId: 10, count: 3, guess: false };
+    const ctx = await o.onMutate(v);
+    o.onSuccess({ given_expected: 4, given_expected_confirmed: true }, v);
+    expect(pairs()[1][0]).toEqual([4, true]);
+    const w = { parentId: 5, miniId: 11, count: 9, guess: true };
+    const cw = await o.onMutate(w);
+    o.onError(new ApiError("x", "bad_count", 400), w, cw);
+    expect(pairs()[0][1]).toEqual([null, true]);
+    expect(pairs()[0][0]).toEqual([4, true]);
+    expect(notifyError).toHaveBeenCalledTimes(1);
+    expect(ctx).toBeDefined();
+  });
+});
+
+describe("rebuildGivenMatchingOptions", () => {
+  const withFetch = (body: unknown) => {
+    vi.stubGlobal("document", { cookie: "" });
+    vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, json: async () => body }));
+  };
+  it("resolves to the problems", async () => {
+    withFetch({ ok: true, problems: ["x"] });
+    const o = rebuildGivenMatchingOptions(new QueryClient(), "u");
+    expect(await o.mutationFn({ puzzleId: 5 })).toEqual({ ok: true, problems: ["x"] });
+    vi.unstubAllGlobals();
+  });
+  it("rejects a 200 that says ok: false", async () => {
+    withFetch({ ok: false, error: "internal_error" });
+    const o = rebuildGivenMatchingOptions(new QueryClient(), "u");
+    await expect(o.mutationFn({ puzzleId: 5 })).rejects.toThrow("The matching tab could not be rebuilt. Try again.");
+    vi.unstubAllGlobals();
   });
 });
