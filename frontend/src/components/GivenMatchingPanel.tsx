@@ -106,8 +106,11 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setSel(NONE);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // Capture, as Mantine's own Escape listeners are. A menu or question closed by this same
+    // Escape re-renders the panel before the event bubbles back to the window, adding this
+    // listener mid-event; a bubble listener added then still runs and clears the selection too.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [sel, escapeBlocked]);
 
   const busy = givenPanelBusy(panel, puzzle, rowIds);
