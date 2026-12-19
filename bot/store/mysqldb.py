@@ -2007,6 +2007,21 @@ class MySQLEvidenceDb(_MySQLBaseDb):
             cursor.close()
         return EvidenceData.import_dict(row) if row else None
 
+    def set_used(self, item_id: int, used: Optional[bool]):
+        """Mark an evidence item used (True), not used (False) or undecided (None).
+        Returns the updated EvidenceData, or None if the item does not exist."""
+        cursor = self.mydb.dict_cursor()
+        try:
+            cursor.execute(
+                "UPDATE evidence_items SET used = %s WHERE id = %s",
+                (None if used is None else int(used), item_id),
+            )
+            cursor.execute("SELECT * FROM evidence_items WHERE id = %s", (item_id,))
+            row = cursor.fetchone()
+        finally:
+            cursor.close()
+        return EvidenceData.import_dict(row) if row else None
+
     def update_media(self, item_id: int, media_id):
         """Point an evidence item at a different image. Returns it, or None.
 

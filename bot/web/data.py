@@ -1170,6 +1170,7 @@ def get_evidence(hunt_id, source_puzzle_id=None, target_puzzle_id=None):
             "note": i.note,
             "media_id": i.media_id,
             "media_url": f"/api/media/{i.media_id}" if i.media_id else None,
+            "used": i.used,
             "created_at": i.created_at.isoformat() if i.created_at else None,
         }
         for i in items

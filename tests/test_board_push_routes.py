@@ -192,7 +192,7 @@ def evidence_web():
     # the edge-less item whose edits and deletion fire no @pushes_board service
     # call at all, so the route is the only thing that can push.
     item = SimpleNamespace(id=5, hunt_id=10, source_puzzle_id=1,
-                           target_puzzle_id=None, note="old", media_id=None)
+                           target_puzzle_id=None, note="old", media_id=None, used=None)
     edb = MagicMock()
     edb.get_by_id.return_value = item
     edb.update_note.return_value = item

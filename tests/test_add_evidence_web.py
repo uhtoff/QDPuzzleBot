@@ -198,7 +198,7 @@ class TestEvidenceSheetSourceSerialisation:
     def test_serialises_the_sheet_source(self):
         from bot.web import data
         items = [SimpleNamespace(id=1, source_puzzle_id=None, source_sheet_id=4,
-                                 target_puzzle_id=None, note="n", media_id=None,
+                                 target_puzzle_id=None, note="n", media_id=None, used=None,
                                  created_at=None)]
         edb = MagicMock()
         edb.get_all.return_value = items
@@ -213,7 +213,7 @@ class TestEvidenceSheetSourceSerialisation:
     def test_a_puzzle_sourced_item_has_no_sheet_source(self):
         from bot.web import data
         items = [SimpleNamespace(id=1, source_puzzle_id=5, source_sheet_id=None,
-                                 target_puzzle_id=None, note="n", media_id=None,
+                                 target_puzzle_id=None, note="n", media_id=None, used=None,
                                  created_at=None)]
         edb = MagicMock()
         edb.get_all.return_value = items

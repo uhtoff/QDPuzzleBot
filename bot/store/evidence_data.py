@@ -21,6 +21,9 @@ class EvidenceData:
     target_puzzle_id: Optional[int] = None
     note: str = ""
     media_id: Optional[int] = None
+    # None = nobody has said (follow the default), True = marked used, False = marked
+    # not used. The column is TINYINT(1) NULL, so import_dict coerces 0/1 to a bool.
+    used: Optional[bool] = None
     created_at: Optional[datetime.datetime] = None
 
     @classmethod
@@ -32,6 +35,8 @@ class EvidenceData:
         # created_at is stored naive UTC (like every other timestamp column); reattach
         # tzinfo so downstream serialization/comparisons match the rest of the codebase's
         # aware datetimes (see PuzzleData.import_dict for the same pattern).
+        if e.used is not None:
+            e.used = bool(e.used)
         if e.created_at is not None:
             e.created_at = e.created_at.replace(tzinfo=datetime.timezone.utc)
         return e

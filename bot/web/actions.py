@@ -4093,7 +4093,16 @@ async def update_evidence(item_id):
             if code is not None:
                 return jsonify({"error": code, "message": MINI_REFUSALS[code]}), 409
 
+    # JSON true/false/null only: `1`, `"yes"` etc. are refused (and `1 == True`
+    # in Python, so this is an identity check, not a membership test). Checked
+    # before any write so a bad value cannot leave a half-applied edit.
+    if "used" in body and not any(body["used"] is ok for ok in (True, False, None)):
+        return jsonify({"error": "bad_used"}), 400
+
     item = old
+    # Marking used changes nothing the sheet or pins show, so a body that carries
+    # only `used` skips those refreshes (still notifies the board, below).
+    used_only = set(body) == {"used"}
 
     # Apply note edit if provided
     note = (body.get("note") or "").strip()
@@ -4112,6 +4121,9 @@ async def update_evidence(item_id):
             if err:
                 return err
         item = EvidenceJsonDb.update_media(item_id, new_media_id) or item
+
+    if "used" in body:
+        item = EvidenceJsonDb.set_used(item_id, body["used"]) or item
 
     # Apply target reassignment if the key is present (value may be None to clear)
     cog = puzzles_cog()
@@ -4133,7 +4145,7 @@ async def update_evidence(item_id):
             if item.target_puzzle_id:
                 asyncio.create_task(cog.service.refresh_target_for_puzzle(hunt_obj, item.target_puzzle_id))
 
-    if cog is not None and hunt_obj is not None:
+    if cog is not None and hunt_obj is not None and not used_only:
         # A note-only edit must still refresh the current target so the edited
         # text shows in its contribution table (target unchanged here).
         if not target_changed and item.target_puzzle_id:
@@ -4154,12 +4166,13 @@ async def update_evidence(item_id):
     # so an image swap or a note edit on an item that has/had an image changes
     # it. A target-only change does not: the pin follows the SOURCE.
     if (item.source_puzzle_id and (old.media_id or item.media_id)
-            and ("media_id" in body or note)):
+            and not used_only and ("media_id" in body or note)):
         await refresh_pins_for_puzzles(old.hunt_id, ctx["guild_snowflake"],
                                        [item.source_puzzle_id])
     await _audit("update_evidence", puzzle_id=item.source_puzzle_id, hunt_uid=ctx["hunt"]["uid"])
     return jsonify({"id": item.id, "target_puzzle_id": item.target_puzzle_id,
-                    "note": item.note, "media_id": item.media_id})
+                    "note": item.note, "media_id": item.media_id,
+                    "used": item.used})
 
 
 @actions_bp.route("/evidence/<int:item_id>", methods=["DELETE"])
