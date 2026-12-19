@@ -37,6 +37,7 @@ import { useLingering } from "../hooks/useLingering";
 import { ConfirmModal } from "./ConfirmModal";
 import { MarkupModal } from "./MarkupModal";
 import { postDestination } from "../lib/postToDiscord";
+import { evidenceSourceLabel } from "../lib/stripItems";
 import { DiscordMarkdown } from "./DiscordMarkdown";
 
 interface Props {
@@ -46,12 +47,6 @@ interface Props {
 
 type SortKey = "source_puzzle_name" | "note" | "target_puzzle_name" | "created_at";
 type SortDirection = "asc" | "desc";
-
-/** The one thing a row's Source column shows: a puzzle, a hunt sheet, a canvas
- *  region, or nothing. The three sources are mutually exclusive server-side. */
-function sourceLabel(item: EvidenceItem): string {
-  return item.source_puzzle_name ?? item.source_sheet_name ?? item.source_region_name ?? "—";
-}
 
 export function EvidencePanel({ uid, detail }: Props) {
   const { data: items = [], isLoading, error } = useEvidence(uid);
@@ -302,8 +297,8 @@ export function EvidencePanel({ uid, detail }: Props) {
     return [...filtered].sort((a, b) => {
       // The Source column can hold a puzzle name OR a hunt sheet name, so the
       // sort must compare the same string the cell shows.
-      const av = key === "source_puzzle_name" ? sourceLabel(a) : (a[key] ?? "");
-      const bv = key === "source_puzzle_name" ? sourceLabel(b) : (b[key] ?? "");
+      const av = key === "source_puzzle_name" ? evidenceSourceLabel(a) : (a[key] ?? "");
+      const bv = key === "source_puzzle_name" ? evidenceSourceLabel(b) : (b[key] ?? "");
       // Names skip a leading The/A/An, as every name sort does (nameSort.ts).
       if (key === "source_puzzle_name" || key === "target_puzzle_name") {
         return compareNames(String(av), String(bv)) * dir;
@@ -574,7 +569,7 @@ const EvidenceRow = memo(function EvidenceRow({
 
   return (
     <Table.Tr>
-      <Table.Td>{sourceLabel(item)}</Table.Td>
+      <Table.Td>{evidenceSourceLabel(item)}</Table.Td>
       <Table.Td>
         {/* Focus this cell (click the blank space beside the thumbnail, or Tab
             to it) and Ctrl+V to swap the picture. A paste fires only at the

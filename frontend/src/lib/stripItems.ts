@@ -5,8 +5,15 @@ export type StripItem =
   | { kind: "own"; image: PuzzleImage }
   | { kind: "evidence"; item: EvidenceItem };
 
-/** Own images by position, then evidence that came FROM this puzzle and has an
- *  image, oldest first. */
+/** The one thing an evidence row's source shows: a puzzle, a hunt sheet, a
+ *  canvas region, or nothing. The three sources are mutually exclusive
+ *  server-side. */
+export function evidenceSourceLabel(item: EvidenceItem): string {
+  return item.source_puzzle_name ?? item.source_sheet_name ?? item.source_region_name ?? "—";
+}
+
+/** Own images by position, then evidence that came FROM this puzzle or is
+ *  attached TO it and has an image, oldest first. Each item appears once. */
 export function stripItems(
   own: PuzzleImage[],
   evidence: EvidenceItem[],
@@ -16,7 +23,7 @@ export function stripItems(
     .sort((a, b) => a.position - b.position)
     .map((image) => ({ kind: "own", image }));
   const evItems: StripItem[] = evidence
-    .filter((e) => e.source_puzzle_id === puzzleId && e.media_id != null)
+    .filter((e) => (e.source_puzzle_id === puzzleId || e.target_puzzle_id === puzzleId) && e.media_id != null)
     .sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""))
     .map((item) => ({ kind: "evidence", item }));
   return [...ownItems, ...evItems];

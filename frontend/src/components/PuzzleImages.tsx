@@ -39,7 +39,7 @@ import {
   useUploadMedia,
 } from "../api";
 import { imageFromClipboard, isTextEntryTarget, notifyError } from "../util";
-import { ARCHIVED_NOTICE, resolveDeepLink, stripItems } from "../lib/stripItems";
+import { ARCHIVED_NOTICE, evidenceSourceLabel, resolveDeepLink, stripItems } from "../lib/stripItems";
 import { ConfirmModal } from "./ConfirmModal";
 import { MarkupModal } from "./MarkupModal";
 import { OverlayModal } from "./overlay/OverlayModal";
@@ -62,11 +62,13 @@ interface Props {
  *  sortable and deliberately outside the SortableContext. */
 function EvidenceThumb({
   item,
+  puzzleId,
   editable,
   onOpen,
   onRemove,
 }: {
   item: EvidenceItem;
+  puzzleId: number;
   editable: boolean;
   onOpen: (item: EvidenceItem) => void;
   onRemove: (item: EvidenceItem) => void;
@@ -74,10 +76,20 @@ function EvidenceThumb({
   const thumb = (
     <Image src={item.media_url ?? undefined} alt={item.note} h={64} w={64} fit="cover" radius="sm" />
   );
+  // A piece attached from another puzzle is that puzzle's evidence: it can be
+  // marked up here, but removing it from this strip would delete it there.
+  const attached = item.source_puzzle_id !== puzzleId;
+  const attachedTitle = `Evidence from ${evidenceSourceLabel(item)}`;
   return (
-    <Box style={{ position: "relative" }} title={item.note || undefined}>
+    <Box
+      style={{ position: "relative" }}
+      title={attached ? attachedTitle : item.note || undefined}
+    >
       {editable ? (
-        <UnstyledButton onClick={() => onOpen(item)} title={item.note || "Mark up"}>
+        <UnstyledButton
+          onClick={() => onOpen(item)}
+          title={attached ? attachedTitle : item.note || "Mark up"}
+        >
           {thumb}
         </UnstyledButton>
       ) : (
@@ -93,7 +105,7 @@ function EvidenceThumb({
       >
         Evidence
       </Badge>
-      {editable && (
+      {editable && !attached && (
         <ActionIcon
           size="xs"
           variant="filled"
@@ -229,7 +241,7 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
     [images, evidence, puzzleId],
   );
   // The overlay's picker offers the same images as the strip: own, then evidence.
-  const overlayImages = useMemo(() => pickerImages(images, evidenceItems), [images, evidenceItems]);
+  const overlayImages = useMemo(() => pickerImages(images, evidenceItems, puzzleId), [images, evidenceItems, puzzleId]);
 
   /** What the open editor posts as, derived from which strip item owns the
    *  media — so a deep-linked open gets it too. */
@@ -348,6 +360,7 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
             <EvidenceThumb
               key={`ev-${item.id}`}
               item={item}
+              puzzleId={puzzleId}
               editable={editable}
               onOpen={(e) => setMarkupMediaId(e.media_id)}
               onRemove={setEvidenceTarget}
