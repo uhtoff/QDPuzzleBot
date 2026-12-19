@@ -357,6 +357,20 @@ export function useMe() {
   });
 }
 
+/** The server's per-upload size cap, or null while unknown (loading or failed). */
+export function useUploadMaxBytes(): number | null {
+  const { data } = useQuery({
+    queryKey: ["upload-max-bytes"],
+    queryFn: async () => {
+      const res = await apiGet<{ upload_max_bytes?: number }>("/api/auth/me");
+      return res.upload_max_bytes ?? null;
+    },
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  return data ?? null;
+}
+
 export function useRootLoad(view: string, id: string | null, range: string) {
   const q = new URLSearchParams({ view, range });
   if (id) q.set("id", id);

@@ -17,6 +17,7 @@ from quart import Blueprint, jsonify, redirect, request, session
 
 from .typed_app import bot_app
 
+from bot.core.media_store import max_upload_bytes
 from bot.utils import config
 from bot.core.constants import ADMIN_ROLES, ORGANISER_ROLE_NAMES, ORGANISER_ROLES  # noqa: F401  # ADMIN_ROLES re-exported via bot.web.auth
 from bot.core import role_gate
@@ -142,7 +143,13 @@ async def me():
         "google_revoke_pending": google_revoke_pending,
         "is_root": is_root(user),
     }
-    return jsonify({"authenticated": True, "user": payload})
+    # The dashboard checks a PNG against this before uploading: an oversized
+    # body gets a proxy 502, never the route's own too_large answer.
+    return jsonify({
+        "authenticated": True,
+        "user": payload,
+        "upload_max_bytes": max_upload_bytes(),
+    })
 
 
 async def _exchange_code(code):

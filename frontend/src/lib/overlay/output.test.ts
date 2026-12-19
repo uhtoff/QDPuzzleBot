@@ -181,6 +181,7 @@ describe("uploadSharpest", () => {
       3,
       async (k) => { rendered.push(k); return blobOf(k); },
       async (b) => `id-${await scaleOf(b)}`,
+      null,
     );
     expect(out).toEqual({ result: "id-3", scale: 3 });
     expect(rendered).toEqual([3]);
@@ -197,6 +198,7 @@ describe("uploadSharpest", () => {
         if (k > 1) throw new ApiError("too large", "too_large", 413);
         return `id-${k}`;
       },
+      null,
     );
     expect(out).toEqual({ result: "id-1", scale: 1 });
     expect(tried).toEqual([4, 1]);
@@ -213,6 +215,7 @@ describe("uploadSharpest", () => {
         if (k > 1) throw new ApiError("413", undefined, 413);
         return `id-${k}`;
       },
+      null,
     );
     expect(out).toEqual({ result: "id-1", scale: 1 });
     expect(tried).toEqual([2, 1]);
@@ -226,6 +229,7 @@ describe("uploadSharpest", () => {
         3,
         async (k) => blobOf(k),
         async (b) => { tried.push(await scaleOf(b)); throw err; },
+        null,
       )).rejects.toBe(err);
       expect(tried).toEqual([3]);
     }
@@ -237,6 +241,7 @@ describe("uploadSharpest", () => {
       1,
       async (k) => blobOf(k),
       async () => { tries++; throw new Error("offline"); },
+      null,
     )).rejects.toThrow("offline");
     expect(tries).toBe(1);
   });
@@ -246,6 +251,58 @@ describe("uploadSharpest", () => {
       2,
       async (k) => blobOf(k),
       async (b) => { throw new ApiError(`refused at ${await scaleOf(b)}`, "too_large", 413); },
+      null,
     )).rejects.toThrow("refused at 1");
+  });
+
+  describe("with a known upload cap", () => {
+    const MB = 1024 * 1024;
+    const sizes: Record<number, number> = {};
+    const render = (rendered: number[]) => async (k: number) => {
+      rendered.push(k);
+      return new Blob([new Uint8Array(sizes[k])]);
+    };
+
+    it("re-renders at 1x without uploading a sharp export over the cap", async () => {
+      sizes[2] = 30 * MB; sizes[1] = 5 * MB;
+      const rendered: number[] = [];
+      const uploaded: number[] = [];
+      const out = await uploadSharpest(2, render(rendered),
+        async (b) => { uploaded.push(b.size); return "id"; }, 25 * MB);
+      expect(out).toEqual({ result: "id", scale: 1 });
+      expect(rendered).toEqual([2, 1]);
+      expect(uploaded).toEqual([5 * MB]);
+    });
+
+    it("refuses without uploading when even 1x is over the cap", async () => {
+      sizes[2] = 90 * MB; sizes[1] = 64 * MB;
+      const rendered: number[] = [];
+      const upload = vi.fn(async () => "id");
+      await expect(uploadSharpest(2, render(rendered), upload, 25 * MB))
+        .rejects.toThrow("Too large to save (64 MB; the limit is 25 MB)");
+      expect(rendered).toEqual([2, 1]);
+      expect(upload).not.toHaveBeenCalled();
+    });
+
+    it("refuses a 1x export over the cap without re-rendering", async () => {
+      sizes[1] = 30 * MB;
+      const rendered: number[] = [];
+      const upload = vi.fn(async () => "id");
+      await expect(uploadSharpest(1, render(rendered), upload, 25 * MB))
+        .rejects.toThrow("Too large to save (30 MB; the limit is 25 MB)");
+      expect(rendered).toEqual([1]);
+      expect(upload).not.toHaveBeenCalled();
+    });
+
+    it("uploads the sharp export when it is under the cap", async () => {
+      sizes[2] = 10 * MB; sizes[1] = 3 * MB;
+      const rendered: number[] = [];
+      const uploaded: number[] = [];
+      const out = await uploadSharpest(2, render(rendered),
+        async (b) => { uploaded.push(b.size); return "id"; }, 25 * MB);
+      expect(out).toEqual({ result: "id", scale: 2 });
+      expect(rendered).toEqual([2]);
+      expect(uploaded).toEqual([10 * MB]);
+    });
   });
 });

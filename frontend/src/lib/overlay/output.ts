@@ -126,24 +126,39 @@ export function downloadPng(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
 }
 
+const mb = (n: number) => Math.round(n / (1024 * 1024));
+
 /**
- * Upload the export at `scale`; if that is refused and it was sharper than
- * 1×, try once more at 1×. A sharp export has up to 16× the pixels, so it
- * can pass the upload size limit where the plain one fits. Resolves with the
- * scale that went up; rejects with the last failure.
+ * Upload the export at `scale`, sized against the server's upload cap first.
+ * A sharp export has up to 16× the pixels, so it can pass where the plain one
+ * fits: when the sharp PNG is over `maxBytes` it is dropped unsent and 1× is
+ * rendered instead (the server answers an oversized body with a proxy 502, not
+ * a clean 413, so the check has to happen here). When the cap is unknown
+ * (`null`), or a refusal still comes back as 413/too_large, one retry at 1×.
+ * Resolves with the scale that went up; rejects with the last failure.
  */
 export async function uploadSharpest<T>(
   scale: number,
   render: (scale: number) => Promise<Blob>,
   upload: (png: Blob) => Promise<T>,
+  maxBytes: number | null,
 ): Promise<{ result: T; scale: number }> {
+  let png = await render(scale);
+  let used = scale;
+  if (maxBytes != null && png.size > maxBytes && scale > 1) {
+    png = await render(1);
+    used = 1;
+  }
+  if (maxBytes != null && png.size > maxBytes) {
+    throw new Error(`Too large to save (${mb(png.size)} MB; the limit is ${mb(maxBytes)} MB)`);
+  }
   try {
-    return { result: await upload(await render(scale)), scale };
+    return { result: await upload(png), scale: used };
   } catch (err) {
     // Only a size refusal: a bare 413 (the body-size guard) or the upload
     // route's too_large slug. Anything else would fail at 1× too.
     const tooLarge = err instanceof ApiError && (err.status === 413 || err.slug === "too_large");
-    if (scale <= 1 || !tooLarge) throw err;
+    if (used <= 1 || !tooLarge) throw err;
     return { result: await upload(await render(1)), scale: 1 };
   }
 }

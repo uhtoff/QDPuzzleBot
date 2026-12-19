@@ -5,7 +5,7 @@
 import { Box, Button, Divider, Modal } from "@mantine/core";
 import { IconCopy, IconDeviceFloppy, IconDownload } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useAttachPuzzleImage, useUploadMedia } from "../../api";
+import { useAttachPuzzleImage, useUploadMaxBytes, useUploadMedia } from "../../api";
 import type { OverlayAction, OverlayState } from "../../lib/overlay/state";
 import { keyScope, type KeyTargetLike } from "../../lib/overlay/load";
 import type { PickerImage } from "../../lib/overlay/pickerImages";
@@ -35,6 +35,7 @@ function OverlayToolbar({ state, dispatch, images, puzzleId, uid }: {
 }) {
   const { mutateAsync: upload } = useUploadMedia(uid);
   const { mutateAsync: attach } = useAttachPuzzleImage(puzzleId);
+  const uploadMaxBytes = useUploadMaxBytes();
   const [saving, setSaving] = useState(false);
   const sceneNow = useRef(state.scene);
   sceneNow.current = state.scene;
@@ -55,6 +56,7 @@ function OverlayToolbar({ state, dispatch, images, puzzleId, uid }: {
         out.scale,
         (k) => renderExport(scene, images, out.bounds, k),
         (png) => upload(new File([png], OVERLAY_FILENAME, { type: "image/png" })),
+        uploadMaxBytes,
       );
       await attach(media.id);
       notifySuccess(scale < out.scale

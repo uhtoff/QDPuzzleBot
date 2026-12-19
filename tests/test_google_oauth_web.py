@@ -42,6 +42,24 @@ async def _login_session(client, user_id: int = 12345, csrf: str = "tok-csrf"):
         sess["csrf_token"] = csrf
 
 
+async def test_me_reports_the_upload_size_cap(monkeypatch):
+    app, _ = _make_app(monkeypatch, google_enabled=False)
+    monkeypatch.setattr(config, "web_attachment_max_bytes", 12345, raising=False)
+    client = app.test_client()
+    await _login_session(client)
+
+    body = await (await client.get("/api/auth/me")).get_json()
+    assert body["upload_max_bytes"] == 12345
+    assert "upload_max_bytes" not in body["user"]
+
+
+async def test_me_unauthenticated_has_no_upload_cap(monkeypatch):
+    app, _ = _make_app(monkeypatch, google_enabled=False)
+    resp = await app.test_client().get("/api/auth/me")
+    assert resp.status_code == 401
+    assert "upload_max_bytes" not in await resp.get_json()
+
+
 async def test_me_and_link_when_google_oauth_disabled(monkeypatch):
     app, _ = _make_app(monkeypatch, google_enabled=False)
     client = app.test_client()
