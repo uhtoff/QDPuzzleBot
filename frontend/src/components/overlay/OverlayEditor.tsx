@@ -126,7 +126,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     lastClick.current = null; // the click chain is in screen px
     const bg = stateRef.current.scene.background;
     const { w, h } = sizeNow.current;
-    if (bg && w > 0 && h > 0) setView(fitView(bg, w, h));
+    if (bg && w > 0 && h > 0) setView(fitView(bg, w, h, stateRef.current.scene.layers));
   }, []);
 
   // Fit once per background (first load, and after "Use as background").
@@ -141,7 +141,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   useEffect(() => {
     if (!bg || width <= 0 || height <= 0 || fittedFor.current === bg.id) return;
     fittedFor.current = bg.id;
-    setView(fitView(bg, width, height));
+    setView(fitView(bg, width, height, state.scene.layers));
   }, [bg, width, height]);
 
   /** Store a prepared source and add it to the scene (background if none yet). */

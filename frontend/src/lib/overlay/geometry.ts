@@ -110,20 +110,34 @@ export function initialPlacement(
   return { cx: at.x, cy: at.y, sx: s, sy: s };
 }
 
-/** Fit the background plus FRAME on each side into the viewport, centred. */
+/**
+ * Fit the framed background and every visible layer into the viewport,
+ * centred on their union.
+ */
 export function fitView(
   bg: Background,
   frameW: number,
   frameH: number,
+  layers: Layer[] = [],
 ): ViewTransform {
-  const totalW = bg.w * (1 + 2 * FRAME);
-  const totalH = bg.h * (1 + 2 * FRAME);
-  const scale = Math.min(frameW / totalW, frameH / totalH);
+  let x0 = -FRAME * bg.w;
+  let y0 = -FRAME * bg.h;
+  let x1 = bg.w * (1 + FRAME);
+  let y1 = bg.h * (1 + FRAME);
+  for (const l of layers) {
+    if (!l.visible) continue;
+    const b = layerBounds(l);
+    x0 = Math.min(x0, b.x);
+    y0 = Math.min(y0, b.y);
+    x1 = Math.max(x1, b.x + b.w);
+    y1 = Math.max(y1, b.y + b.h);
+  }
+  const scale = Math.min(frameW / (x1 - x0), frameH / (y1 - y0));
   return {
     scale,
     offset: {
-      x: frameW / 2 - (bg.w / 2) * scale,
-      y: frameH / 2 - (bg.h / 2) * scale,
+      x: frameW / 2 - ((x0 + x1) / 2) * scale,
+      y: frameH / 2 - ((y0 + y1) / 2) * scale,
     },
   };
 }

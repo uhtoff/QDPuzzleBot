@@ -4,6 +4,7 @@ import {
   fitCanvasLimits,
   fitView,
   initialPlacement,
+  layerBounds,
   layerCorners,
   layerToBg,
   bgToLayer,
@@ -190,6 +191,30 @@ describe("fitView", () => {
     const v = fitView(mkBg(200, 100), 300, 300);
     expect(v.scale).toBeCloseTo(1, 9);
     expectPt({ x: 0 * v.scale + v.offset.x, y: 0 * v.scale + v.offset.y }, 50, 100);
+  });
+  it("fit with no layers is unchanged", () => {
+    const s = Math.min(800 / 1500, 600 / 750);
+    const expected = { scale: s, offset: { x: 400 - 500 * s, y: 300 - 250 * s } };
+    expect(fitView(mkBg(1000, 500), 800, 600, [])).toEqual(expected);
+    expect(fitView(mkBg(1000, 500), 800, 600)).toEqual(expected);
+  });
+  it("hidden layers do not widen the fit", () => {
+    const bg = mkBg(1000, 500);
+    expect(fitView(bg, 800, 600, [mk({ cx: 5000, visible: false })])).toEqual(
+      fitView(bg, 800, 600, []),
+    );
+  });
+  it("a layer beyond the frame widens the fit", () => {
+    const bg = mkBg(1000, 500);
+    const base = fitView(bg, 800, 600, []);
+    const l = mk({ cx: 3000 });
+    const v = fitView(bg, 800, 600, [l]);
+    expect(v.scale).toBeLessThan(base.scale);
+    const b = layerBounds(l);
+    const right = (b.x + b.w) * v.scale + v.offset.x;
+    const left = -250 * v.scale + v.offset.x;
+    expect(right).toBeLessThanOrEqual(800);
+    expect(left).toBeGreaterThanOrEqual(0);
   });
 });
 
