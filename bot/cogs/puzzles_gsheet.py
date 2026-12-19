@@ -2573,6 +2573,7 @@ class GoogleSheets(commands.Cog):
             if not table or not title:
                 return self.CONTRIBUTION_WIDTH
             row = table.get("range", {}).get("startRowIndex", sheet_layout.FROZEN_ROWS)
+            # A..F: the bot's Tables always start at column A (the hidden key column).
             safe_name = title.replace("'", "''")
             resp = await self._values_get(spreadsheet_id,
                                           f"'{safe_name}'!A{row + 1}:F{row + 1}")
@@ -2723,7 +2724,7 @@ class GoogleSheets(commands.Cog):
         contribution Table at A4.
 
         Insert blank columns (the width of the header about to be laid down) at the left so the solver grid
-        rides clear to the right (cols E+), then unmerge + clear the frozen
+        rides clear to the right of the bot's band (whose width follows the Table), then unmerge + clear the frozen
         header rows and re-stamp the canonical target header at offset 1 (the
         insert pushes the old header to offset 4, whose merges would otherwise
         collide with the new ones). Finally add the Table at A4. The user's
@@ -2895,8 +2896,8 @@ class GoogleSheets(commands.Cog):
     async def _upgrade_contribution_image_column(self, puzzle, spreadsheet_id,
                                                  snapshot, has_image: bool) -> bool:
         """Give a four-column roll-up the Image column, in place, on the first
-        render that has an image to show (`has_image`: an evidence item with a
-        non-empty image_url). Without one: False, nothing read or sent, and the
+        render that has an image to show (`has_image`: a row about to be written
+        carries an image link; evidence with no row does not count). Without one: False, nothing read or sent, and the
         Table is NOT recorded as decided, so the next render with an image still
         upgrades. Once added the column stays (rows_for_header keeps writing
         five cells, Image blank, after the image is removed).
@@ -2904,12 +2905,18 @@ class GoogleSheets(commands.Cog):
         Only when the Table's header row starts with exactly
         LEGACY_CONTRIBUTION_HEADER and does not already show Image after Content
         (a mini's given-answers Table, or one already upgraded, is left alone).
-        One batch: insertRange of ONE column at key_col+4 from the Table's
-        header row to the bottom of the tab (shifting COLUMNS), so solver work
-        beside and below the roll-up moves right as one block while the bot's
-        frozen header rows above the Table stay where the bot writes them; the
-        "Image" header cell; and an updateTable widening the Table by one column
-        (harmless if Sheets already widened it).
+        One batch: insertRange of ONE column at key_col+4 down to the bottom of
+        the tab (shifting COLUMNS), so solver work beside and below the roll-up
+        moves right as one block; the "Image" header cell; and an updateTable
+        widening the Table by one column (harmless if Sheets already widened it).
+        Where the insert starts depends on the header layout:
+          * full: at the Table's header row. Rows above it are the bot's header
+            band (B..R), written at fixed cells, so they must not move.
+          * compact: at the top row. The header is one column (B1:B3) and the
+            solver grid runs from the top row right of it, above the Table too;
+            starting lower would tear that grid (rows below shift, rows above
+            not), and _demote_compact's header cut would then land on solver
+            cells. No bot cell sits at key_col+4 or beyond in those rows.
 
         `snapshot` is _ensure_contribution_table's sheet list; None (the Table
         was just created or promoted, so already has the new header) skips.
@@ -2958,11 +2965,13 @@ class GoogleSheets(commands.Cog):
                 decided.add(memo_key)
                 return False
             image_col = key_col + len(legacy)
+            compact = self._header_geometry(puzzle, page_id).layout == HEADER_COMPACT
+            insert_from = 0 if compact else header_row
             widened = dict(rng, sheetId=int(page_id), endColumnIndex=end_col + 1)
             await self.batch_update({"requests": [
                 {"insertRange": {
                     "range": {"sheetId": int(page_id),
-                              "startRowIndex": header_row, "endRowIndex": row_count,
+                              "startRowIndex": insert_from, "endRowIndex": row_count,
                               "startColumnIndex": image_col,
                               "endColumnIndex": image_col + 1},
                     "shiftDimension": "COLUMNS"}},
@@ -3000,13 +3009,6 @@ class GoogleSheets(commands.Cog):
         spreadsheet_id = self.spreadsheet_of(target_puzzle)
         snapshot = await self._ensure_contribution_table(target_puzzle,
                                                          spreadsheet_id=spreadsheet_id)
-        # A Table made before the Image column gains it in place (no-op otherwise).
-        # Before the reconcile, so it reads the new header; the snapshot taken
-        # before the insert no longer shows the Table's range, so refetch.
-        has_image = any(e.get("image_url") for e in evidence)
-        if await self._upgrade_contribution_image_column(target_puzzle, spreadsheet_id,
-                                                         snapshot, has_image):
-            snapshot = None
         # The target's own row is excluded — a meta is not a contribution of itself.
         # Its self-edge is 'target', so select_rollup_members already drops it from
         # every mode (round wants feeds/informs, explicit wants 'none', subtree skips
@@ -3020,6 +3022,17 @@ class GoogleSheets(commands.Cog):
             or p.edges_for(tag_group_id) & {"feeds", "informs"}
         ]
         rows = contribution_rows(tag_group_id, contributing, evidence, link_for=link_for)
+        # A Table made before the Image column gains it in place (no-op otherwise).
+        # Before the reconcile, so it reads the new header; the snapshot taken
+        # before the insert no longer shows the Table's range, so refetch.
+        # Decided from the rows that will be shown, not the evidence handed in:
+        # an item with no row (its source is not a member) shows no image, so
+        # it must not move the solvers' work.
+        has_image = any(len(r) > 4 and isinstance(r[4], Link) and r[4].text and r[4].uri
+                        for r in rows)
+        if await self._upgrade_contribution_image_column(target_puzzle, spreadsheet_id,
+                                                         snapshot, has_image):
+            snapshot = None
 
         def legacy_layout(header):
             # A Table made before the Image column keeps its four columns.

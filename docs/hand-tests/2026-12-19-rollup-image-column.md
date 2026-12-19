@@ -15,8 +15,8 @@ On **test** (puzzbot.com, deployed from `staging`), never live.
 
 ## Setup
 
-1. In a test hunt, pick a target puzzle whose roll-up Table was made **before** this
-   change: its Table header reads `key | Source | Type | Content` (key hidden), with
+1. In a test hunt, pick a **full-header** target puzzle (header labels across rows
+   1-3) whose roll-up Table was made **before** this change: its Table header reads `key | Source | Type | Content` (key hidden), with
    no Image column.
 2. Inside the Table, add a solver column `Theory` straight after `Content` (extend
    the Table so the column is part of it). Type some text in `Theory` on two
@@ -34,7 +34,8 @@ On **test** (puzzbot.com, deployed from `staging`), never live.
 
 ## Checks, in order
 
-Do checks 1 and 2 first: they rest on Sheets behaviour the automated suite only fakes.
+Do checks 1 and 2 (and 8 and 9 on a compact target) first: they rest on Sheets
+behaviour the automated suite only fakes.
 
 1. After the image evidence from setup step 6 (if it did not refresh, edit an evidence
    note). Then:
@@ -59,7 +60,39 @@ Do checks 1 and 2 first: they rest on Sheets behaviour the automated suite only 
 7. Evidence view: solve the target, and its pieces hide; "Show used" shows them
    dimmed; "Mark not used" brings one back while the target is still solved.
 
-If check 1 or 2 fails: stop and report it. The agreed fallback is new-tables-only:
+## Compact target (separate setup)
+
+The default header style is compact (one header column, B1:B3 on a target). There the
+insert starts at the top row, not at the Table, because the solvers' grid runs from row
+1 to the right of the header.
+
+Setup:
+
+C1. In a hunt whose header style is compact, take a puzzle made **before** this change,
+    with its header in A1:A3. Type solver text in its top rows to the right of the
+    header (e.g. `top` in B1 and `mid` in D3) and below where the Table will go (e.g.
+    `low` in B10).
+C2. Make it a target (tag a feeder onto it) so it promotes: header moves to B1:B3, the
+    Table appears at A5 with `key | Source | Type | Content`, and the solver text moves
+    four columns right (`top` in F1, `mid` in H3, `low` in F10). (Promote happened before
+    this change on old tabs; doing it here gives the same state.)
+C3. Attach a piece of evidence with an image to it, from a feeder that is tagged onto it,
+    and let it refresh.
+
+Checks:
+
+8. After C3: the Table reads `key | Source | Type | Content | Image`; the header is
+   still in B1:B3 and still updates on solve; **all** the solver text moved one column
+   right together: `top` in G1, `mid` in I3, `low` in G10. Nothing in rows 1-4 stayed
+   behind.
+9. Remove the tag so the tab demotes. The header is back in A1:A3, the bot's five
+   columns are gone, and the solver text is exactly where it was in C1: `top` in B1,
+   `mid` in D3, `low` in B10. No solver text is overwritten by the header.
+10. Image evidence whose source is **not** tagged onto the target (so it has no row on
+    the roll-up) does not add the Image column: set up a second compact target as in
+    C1-C2, attach only such evidence, refresh, and nothing moves.
+
+If check 1, 2, 8 or 9 fails: stop and report it. The agreed fallback is new-tables-only:
 drop the upgrade call from `render_contribution`, so existing roll-ups stay on four
 columns.
 

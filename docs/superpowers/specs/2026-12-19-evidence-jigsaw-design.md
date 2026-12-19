@@ -127,9 +127,16 @@ Examples:
   `["key", "Source", "Type", "Content", "Image"]` appears only by upgrade (above).
 - A four-column table that now has an image to show is **upgraded in place on that
   refresh** (user, 2026-12-19, option B): one column is inserted right after Content
-  from the Table's header row to the bottom of the sheet (not the bot's frozen header rows
-  above it, whose cells the bot writes at fixed positions), the header cell is set to "Image", and the Table's range grows by one
-  column. Everything to the right of Content, from the Table down, moves one column right as a
+  down to the bottom of the sheet, the header cell is set to "Image", and the Table's range
+  grows by one column. Where the insert starts depends on the tab's header layout:
+  - **full header**: at the Table's header row. The rows above are the bot's header band
+    (B..R), whose cells the bot writes at fixed positions, so they must not move.
+  - **compact header** (the default since migration 060): at the **top row**. The header
+    is one column (B1:B3 on a target), and the solvers' grid runs from the top row to the
+    right of it, above the Table too. Starting at the Table's header row would tear that
+    grid (rows from the Table down shift, rows above it do not), and demote's header cut
+    would later land on solver cells. No bot cell sits at or beyond the inserted column in
+    those top rows, so nothing of the bot's moves. *(Final review, 2026-12-19.)* Everything to the right of Content, from the Table down, moves one column right as a
   block, so the solvers' grid (which sits to the right of the roll-up on every row,
   including the roll-up's own rows) is never split. *(Superseded 2026-12-19: the first
   version inserted cells in the Table's rows only, which would have torn the solver grid —
@@ -148,7 +155,9 @@ Example: Plum Meta's roll-up is key | Source | Type | Content | Theory (a solver
 inside the Table), with the solvers' grid from column F on every row. After the refresh:
 key | Source | Type | Content | Image | Theory, each row's Theory text still on that row,
 and the whole grid one column further right, beside and below the Table alike; the bot's
-header rows above the Table do not move.
+header rows above the Table do not move. On a compact Plum Meta, a solver note at F1 (right
+of the B1:B3 header, above the Table) moves to G1 with the rest; demoting the tab later
+puts it back where it was before promote.
 
 ### Must be checked live before it ships
 

@@ -2235,3 +2235,185 @@ def test_an_upgraded_roll_up_keeps_five_cells_once_the_image_is_removed():
     writes = _row_writes(sent)
     assert [len(v) for v in writes] == [5]
     assert writes[0][4] == {"userEnteredValue": {"stringValue": ""}}
+
+
+# --- Final review: compact targets upgrade from the top row ----------------
+
+def _compact_target():
+    from bot.core.constants import HEADER_COMPACT
+    meta = _target_puzzle()
+    meta.header_layout = HEADER_COMPACT
+    return meta
+
+
+def test_compact_upgrade_inserts_from_the_top_row():
+    cog, sent, _ = _upgrade_cog(["key", "Source", "Type", "Content"])
+    snap = _upgrade_snapshot(row_count=1000)
+    snap[0]["tables"][0]["range"]["startRowIndex"] = sheet_layout.COMPACT_TABLE_ROW
+    did = asyncio.run(cog._upgrade_contribution_image_column(
+        _compact_target(), "LIVE", snap, has_image=True))
+    assert did is True
+    ins = sent[0]["requests"][0]["insertRange"]
+    assert ins["range"] == {"sheetId": 900, "startRowIndex": 0, "endRowIndex": 1000,
+                            "startColumnIndex": 4, "endColumnIndex": 5}
+    # The header cell still goes on the Table's own header row.
+    cell = sent[0]["requests"][1]["updateCells"]
+    assert cell["range"]["startRowIndex"] == sheet_layout.COMPACT_TABLE_ROW
+
+
+def test_full_upgrade_inserts_from_the_tables_header_row():
+    cog, sent, _ = _upgrade_cog(["key", "Source", "Type", "Content"])
+    did = asyncio.run(cog._upgrade_contribution_image_column(
+        _target_puzzle(), "LIVE", _upgrade_snapshot(row_count=1000), has_image=True))
+    assert did is True
+    assert sent[0]["requests"][0]["insertRange"]["range"]["startRowIndex"] == 3
+
+
+class _FakeGrid:
+    """Just enough of a Sheets tab to replay promote/upgrade/demote batches:
+    values by (row, col), the column-moving requests, cutPaste and updateCells.
+    Formatting requests are ignored."""
+
+    def __init__(self, cells, rows=40):
+        self.cells = dict(cells)
+        self.rows = rows
+        self.table = None
+
+    def _shift_right(self, start_col, n, r0, r1):
+        moved = {}
+        for (r, c), v in self.cells.items():
+            if r0 <= r < r1 and c >= start_col:
+                moved[(r, c + n)] = v
+            else:
+                moved[(r, c)] = v
+        self.cells = moved
+
+    def apply(self, req):
+        kind, body = next(iter(req.items()))
+        if kind == "insertDimension":
+            rng = body["range"]
+            assert rng["dimension"] == "COLUMNS"
+            self._shift_right(rng["startIndex"], rng["endIndex"] - rng["startIndex"],
+                              0, self.rows)
+        elif kind == "insertRange":
+            rng = body["range"]
+            assert body["shiftDimension"] == "COLUMNS"
+            self._shift_right(rng["startColumnIndex"],
+                              rng["endColumnIndex"] - rng["startColumnIndex"],
+                              rng["startRowIndex"], min(rng["endRowIndex"], self.rows))
+        elif kind == "deleteDimension":
+            rng = body["range"]
+            a, b = rng["startIndex"], rng["endIndex"]
+            self.cells = {(r, c - (b - a) if c >= b else c): v
+                          for (r, c), v in self.cells.items() if not a <= c < b}
+        elif kind == "cutPaste":
+            src, dst = body["source"], body["destination"]
+            block = {(r, c): self.cells.pop((r, c))
+                     for r in range(src["startRowIndex"], src["endRowIndex"])
+                     for c in range(src["startColumnIndex"], src["endColumnIndex"])
+                     if (r, c) in self.cells}
+            dr = dst["rowIndex"] - src["startRowIndex"]
+            dc = dst["columnIndex"] - src["startColumnIndex"]
+            for r in range(src["startRowIndex"], src["endRowIndex"]):
+                for c in range(src["startColumnIndex"], src["endColumnIndex"]):
+                    self.cells.pop((r + dr, c + dc), None)
+            for (r, c), v in block.items():
+                self.cells[(r + dr, c + dc)] = v
+        elif kind == "updateCells" and body.get("rows"):
+            rng = body["range"]
+            for i, row in enumerate(body["rows"]):
+                for j, v in enumerate(row["values"]):
+                    text = v.get("userEnteredValue", {}).get("stringValue")
+                    if text is not None:
+                        self.cells[(rng["startRowIndex"] + i, rng["startColumnIndex"] + j)] = text
+        elif kind == "addTable":
+            self.table = dict(body["table"]["range"])
+        elif kind == "updateTable":
+            self.table = dict(body["table"]["range"])
+
+    def row_values(self, row, c0, c1):
+        return [self.cells.get((row, c), "") for c in range(c0, c1)]
+
+
+def _col_index(letters):
+    n = 0
+    for ch in letters:
+        n = n * 26 + (ord(ch) - 64)
+    return n - 1
+
+
+def test_a_compact_upgrade_then_demote_leaves_the_solver_grid_where_it_was():
+    import re
+    grid = _FakeGrid({
+        (0, 0): "Meta", (1, 0): "Unsolved", (2, 0): "No links",   # compact header A1:A3
+        (0, 1): "top note",      # B1: solver text in the top rows, right of the header
+        (2, 3): "D3 work",       # D3
+        (9, 1): "below",         # B10: solver text below where the Table goes
+    })
+    cog = _cog()
+    cog.get_spreadsheet_id = lambda: "LIVE"
+    puzzle = _compact_target()
+
+    async def fake_batch(body, spreadsheet_id=None, retry_ambiguous=True):
+        for r in body["requests"]:
+            grid.apply(r)
+        return {}
+    cog.batch_update = fake_batch
+
+    def snapshot():
+        tables = []
+        if grid.table:
+            tables = [{"tableId": "T1", "name": contribution_table_name(900),
+                       "range": dict(grid.table)}]
+        return [{"properties": {"sheetId": 900, "title": "Meta",
+                                "gridProperties": {"rowCount": grid.rows}},
+                 "tables": tables}]
+
+    async def fake_sheet_list(spreadsheet_id=None):
+        return {"sheets": snapshot()}
+    cog.sheet_list = fake_sheet_list
+
+    async def fake_values_get(spreadsheet_id, a1_range):
+        m = re.fullmatch(r"'Meta'!([A-Z]+)(\d+):([A-Z]+)(\d+)", a1_range)
+        assert m and m.group(2) == m.group(4)
+        return {"values": [grid.row_values(int(m.group(2)) - 1, _col_index(m.group(1)),
+                                           _col_index(m.group(3)) + 1)]}
+    cog._values_get = fake_values_get
+
+    asyncio.run(cog._promote_compact(puzzle, "LIVE", known_tableless=True))
+    # Promote: four bot columns at A, header in B1:B3, solver grid four right.
+    assert grid.row_values(0, 0, 2) == ["", "Meta"]
+    assert grid.cells[(0, 5)] == "top note"          # F1
+    assert grid.cells[(2, 7)] == "D3 work"           # H3
+    assert grid.cells[(9, 5)] == "below"             # F10
+    assert grid.row_values(sheet_layout.COMPACT_TABLE_ROW, 0, 4) == \
+        ["key", "Source", "Type", "Content"]
+
+    did = asyncio.run(cog._upgrade_contribution_image_column(
+        puzzle, "LIVE", snapshot(), has_image=True))
+    assert did is True
+    # Upgrade: the whole solver grid moves one right, the top rows included.
+    assert grid.cells[(0, 6)] == "top note"          # G1
+    assert grid.cells[(2, 8)] == "D3 work"           # I3
+    assert grid.cells[(9, 6)] == "below"             # G10
+    assert grid.row_values(sheet_layout.COMPACT_TABLE_ROW, 0, 5) == \
+        ["key", "Source", "Type", "Content", "Image"]
+    assert grid.row_values(0, 0, 2) == ["", "Meta"]  # header untouched
+
+    asyncio.run(cog._demote_compact(puzzle, "LIVE"))
+    # Demote (w=5): header back in A1:A3, solver cells exactly where they started.
+    assert grid.cells == {
+        (0, 0): "Meta", (1, 0): "Unsolved", (2, 0): "No links",
+        (0, 1): "top note", (2, 3): "D3 work", (9, 1): "below",
+    }
+
+
+def test_image_evidence_with_no_rendered_row_does_not_upgrade():
+    cog, sent, state = _live_render_cog(["key", "Source", "Type", "Content"])
+    # Source 7 is not a member of the group: the item has no row on this roll-up.
+    ev = [{"id": 9, "source_puzzle_id": 7, "content": "blue\nhttp://u/1",
+           "note": "blue", "image_url": "http://u/1"}]
+    _render(cog, ev)
+    assert state["header_reads"] == 0
+    assert not any("insertRange" in r for body in sent for r in body["requests"])
+    assert all(len(v) == 4 for v in _row_writes(sent))

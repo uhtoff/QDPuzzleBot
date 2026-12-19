@@ -32,11 +32,11 @@ class EvidenceData:
         for attr in e.__dict__:
             if attr in row:
                 setattr(e, attr, row[attr])
+        if e.used is not None:
+            e.used = bool(e.used)
         # created_at is stored naive UTC (like every other timestamp column); reattach
         # tzinfo so downstream serialization/comparisons match the rest of the codebase's
         # aware datetimes (see PuzzleData.import_dict for the same pattern).
-        if e.used is not None:
-            e.used = bool(e.used)
         if e.created_at is not None:
             e.created_at = e.created_at.replace(tzinfo=datetime.timezone.utc)
         return e
