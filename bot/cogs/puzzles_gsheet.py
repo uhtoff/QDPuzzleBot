@@ -2878,6 +2878,82 @@ class GoogleSheets(commands.Cog):
                                            spreadsheet_id=spreadsheet_id, **header_kw)
         return None
 
+    async def _upgrade_contribution_image_column(self, puzzle, spreadsheet_id,
+                                                 snapshot) -> bool:
+        """Give a roll-up made before the Image column that column, in place.
+
+        Only when the Table's header row starts with exactly
+        LEGACY_CONTRIBUTION_HEADER and does not already show Image after Content
+        (a mini's given-answers Table, or one already upgraded, is left alone).
+        One batch: insertRange of ONE column at key_col+4 from the Table's
+        header row to the bottom of the tab (shifting COLUMNS), so solver work
+        beside and below the roll-up moves right as one block while the bot's
+        frozen header rows above the Table stay where the bot writes them; the
+        "Image" header cell; and an updateTable widening the Table by one column
+        (harmless if Sheets already widened it).
+
+        `snapshot` is _ensure_contribution_table's sheet list; None (the Table
+        was just created or promoted, so already has the new header) skips.
+        Returns True when the upgrade was sent. Any failure is logged and
+        returns False: the render goes on in the legacy layout.
+
+        Known limit: a solver column literally named "Image" right after
+        Content on a legacy Table reads as already upgraded."""
+        from bot.core.contribution import contribution_has_image
+        if snapshot is None or getattr(puzzle, "mini_of", None):
+            return False
+        page_id = puzzle.google_page_id
+        try:
+            sheet = next((s for s in snapshot
+                          if s["properties"]["sheetId"] == int(page_id)), None)
+            if sheet is None:
+                return False
+            table = select_table(sheet.get("tables"), contribution_table_name(page_id))
+            if table is None:
+                return False
+            rng = table.get("range", {})
+            header_row = rng.get("startRowIndex", 0)
+            key_col = rng.get("startColumnIndex", 0)
+            end_col = rng.get("endColumnIndex", key_col + len(self.LEGACY_CONTRIBUTION_HEADER))
+            row_count = sheet["properties"]["gridProperties"]["rowCount"]
+            safe_name = sheet["properties"]["title"].replace("'", "''")
+            last_col = max(end_col, key_col + len(self.CONTRIBUTION_HEADER)) - 1
+            resp = await self._values_get(
+                spreadsheet_id,
+                f"'{safe_name}'!{self._col_letter(key_col)}{header_row + 1}:"
+                f"{self._col_letter(last_col)}{header_row + 1}")
+            vals = resp.get("values") or []
+            header = [str(c) for c in (vals[0] if vals else [])]
+            legacy = self.LEGACY_CONTRIBUTION_HEADER
+            if header[:len(legacy)] != legacy or contribution_has_image(header):
+                return False
+            image_col = key_col + len(legacy)
+            widened = dict(rng, sheetId=int(page_id), endColumnIndex=end_col + 1)
+            await self.batch_update({"requests": [
+                {"insertRange": {
+                    "range": {"sheetId": int(page_id),
+                              "startRowIndex": header_row, "endRowIndex": row_count,
+                              "startColumnIndex": image_col,
+                              "endColumnIndex": image_col + 1},
+                    "shiftDimension": "COLUMNS"}},
+                {"updateCells": {
+                    "range": {"sheetId": int(page_id),
+                              "startRowIndex": header_row, "endRowIndex": header_row + 1,
+                              "startColumnIndex": image_col,
+                              "endColumnIndex": image_col + 1},
+                    "fields": "userEnteredValue",
+                    "rows": [{"values": [{"userEnteredValue": {
+                        "stringValue": self.CONTRIBUTION_HEADER[len(legacy)]}}]}]}},
+                {"updateTable": {
+                    "table": {"tableId": table.get("tableId"), "range": widened},
+                    "fields": "range"}},
+            ]}, spreadsheet_id=spreadsheet_id)
+            return True
+        except Exception:
+            logger.exception("_upgrade_contribution_image_column: could not add the "
+                             "Image column on page %s; keeping the legacy layout", page_id)
+            return False
+
     async def render_contribution(self, target_puzzle, tag_group_id, members, evidence,
                                   link_for=None):
         """Render the unified contribution table on the target's tab.
@@ -2891,6 +2967,12 @@ class GoogleSheets(commands.Cog):
         spreadsheet_id = self.spreadsheet_of(target_puzzle)
         snapshot = await self._ensure_contribution_table(target_puzzle,
                                                          spreadsheet_id=spreadsheet_id)
+        # A Table made before the Image column gains it in place (no-op otherwise).
+        # Before the reconcile, so it reads the new header; the snapshot taken
+        # before the insert no longer shows the Table's range, so refetch.
+        if await self._upgrade_contribution_image_column(target_puzzle, spreadsheet_id,
+                                                         snapshot):
+            snapshot = None
         # The target's own row is excluded — a meta is not a contribution of itself.
         # Its self-edge is 'target', so select_rollup_members already drops it from
         # every mode (round wants feeds/informs, explicit wants 'none', subtree skips

@@ -1866,3 +1866,167 @@ def test_render_contribution_legacy_table_keeps_four_cell_rows():
     assert chosen == ([["informs:2:9", "Inf", "Information", "blue\nhttp://u/1"]], 4)
     assert captured["rows_for_header"](
         ["key", "Source", "Type", "Content", "Image"]) is None
+
+
+# --- Evidence jigsaw Task 6: upgrade a legacy roll-up with the Image column --
+
+def _upgrade_snapshot(row_count=1000):
+    """A target tab whose own Table sits at A4 (header row index 3), legacy
+    four bot columns plus a solver's Theory column inside it (A..E)."""
+    return [{"properties": {"sheetId": 900, "title": "Meta",
+                            "gridProperties": {"rowCount": row_count}},
+             "tables": [{"tableId": "T1", "name": contribution_table_name(900),
+                         "range": {"sheetId": 900, "startRowIndex": 3, "endRowIndex": 6,
+                                   "startColumnIndex": 0, "endColumnIndex": 5}}]}]
+
+
+def _upgrade_cog(header, fail=False):
+    cog = _cog()
+    cog.get_spreadsheet_id = lambda: "LIVE"
+    reads = []
+
+    async def fake_values_get(spreadsheet_id, a1_range):
+        reads.append(a1_range)
+        return {"values": [header]}
+    cog._values_get = fake_values_get
+    sent = []
+
+    async def fake_batch(body, spreadsheet_id=None, retry_ambiguous=True):
+        if fail:
+            raise RuntimeError("sheets 500")
+        sent.append(body)
+        return {}
+    cog.batch_update = fake_batch
+    return cog, sent, reads
+
+
+def _target_puzzle():
+    meta = PuzzleData()
+    meta.id, meta.name, meta.google_page_id = 1, "Meta", 900
+    return meta
+
+
+def test_upgrade_inserts_one_column_from_the_header_row_to_the_bottom():
+    cog, sent, _ = _upgrade_cog(["key", "Source", "Type", "Content", "Theory"])
+    did = asyncio.run(cog._upgrade_contribution_image_column(
+        _target_puzzle(), "LIVE", _upgrade_snapshot(row_count=1000)))
+    assert did is True
+    assert len(sent) == 1
+    reqs = sent[0]["requests"]
+    kinds = [next(iter(r)) for r in reqs]
+    assert "insertDimension" not in kinds
+    # The insert comes first, then the header cell.
+    assert kinds[0] == "insertRange"
+    ins = reqs[0]["insertRange"]
+    assert ins["shiftDimension"] == "COLUMNS"
+    assert ins["range"] == {"sheetId": 900, "startRowIndex": 3, "endRowIndex": 1000,
+                            "startColumnIndex": 4, "endColumnIndex": 5}
+    cell = reqs[1]["updateCells"]
+    assert cell["range"] == {"sheetId": 900, "startRowIndex": 3, "endRowIndex": 4,
+                             "startColumnIndex": 4, "endColumnIndex": 5}
+    assert cell["rows"] == [{"values": [{"userEnteredValue": {"stringValue": "Image"}}]}]
+    assert cell["fields"] == "userEnteredValue"
+    # The Table is widened by one column (same rows), so Image is inside it.
+    upd = next(r["updateTable"] for r in reqs if "updateTable" in r)
+    assert upd["table"]["tableId"] == "T1"
+    assert upd["table"]["range"] == {"sheetId": 900, "startRowIndex": 3, "endRowIndex": 6,
+                                     "startColumnIndex": 0, "endColumnIndex": 6}
+    assert upd["fields"] == "range"
+
+
+def test_upgrade_leaves_a_table_that_already_has_image():
+    cog, sent, _ = _upgrade_cog(["key", "Source", "Type", "Content", "Image"])
+    did = asyncio.run(cog._upgrade_contribution_image_column(
+        _target_puzzle(), "LIVE", _upgrade_snapshot()))
+    assert did is False
+    assert sent == []
+
+
+def test_upgrade_leaves_a_given_answers_table():
+    cog, sent, _ = _upgrade_cog(["key", "Answer", "Length", "Notes"])
+    did = asyncio.run(cog._upgrade_contribution_image_column(
+        _target_puzzle(), "LIVE", _upgrade_snapshot()))
+    assert did is False
+    assert sent == []
+
+
+def test_upgrade_skips_without_a_snapshot():
+    cog, sent, reads = _upgrade_cog(["key", "Source", "Type", "Content"])
+    did = asyncio.run(cog._upgrade_contribution_image_column(
+        _target_puzzle(), "LIVE", None))
+    assert did is False
+    assert sent == [] and reads == []
+
+
+def test_upgrade_failure_returns_false_and_the_render_writes_four_cells():
+    cog = _cog()
+    cog.get_spreadsheet_id = lambda: "LIVE"
+    cog.spreadsheet_of = lambda p: "LIVE"
+    legacy = ["key", "Source", "Type", "Content"]
+
+    async def fake_ensure(puzzle, spreadsheet_id=None):
+        return _upgrade_snapshot()
+    cog._ensure_contribution_table = fake_ensure
+
+    async def fake_sheet_list(spreadsheet_id=None):
+        return {"sheets": _upgrade_snapshot()}
+    cog.sheet_list = fake_sheet_list
+
+    async def fake_values_get(spreadsheet_id, a1_range):
+        if a1_range.endswith("4"):  # the upgrade's header-row read
+            return {"values": [legacy]}
+        return {"values": [[], [], [], legacy]}  # reconcile: header only
+    cog._values_get = fake_values_get
+    sent = []
+    attempts = []
+
+    async def fake_batch(body, spreadsheet_id=None, retry_ambiguous=True):
+        reqs = body["requests"]
+        if any("insertRange" in r and r["insertRange"]["shiftDimension"] == "COLUMNS"
+               and r["insertRange"]["range"].get("endRowIndex") == 1000 for r in reqs):
+            attempts.append(body)
+            raise RuntimeError("sheets 500")
+        sent.append(body)
+        return {}
+    cog.batch_update = fake_batch
+
+    did = asyncio.run(cog._upgrade_contribution_image_column(
+        _target_puzzle(), "LIVE", _upgrade_snapshot()))
+    assert did is False
+
+    inf = PuzzleData()
+    inf.id, inf.name = 2, "Inf"
+    inf.tag_edges = {5: {"informs"}}
+    ev = [{"id": 9, "source_puzzle_id": 2, "content": "blue\nhttp://u/1",
+           "note": "blue", "image_url": "http://u/1"}]
+    asyncio.run(cog.render_contribution(_target_puzzle(), tag_group_id=5,
+                                        members=[inf], evidence=ev))
+    assert len(attempts) == 2  # the direct call and the render's call
+    writes = [r["updateCells"] for body in sent for r in body["requests"]
+              if "updateCells" in r and r["updateCells"].get("rows")
+              and r["updateCells"]["range"]["startRowIndex"] == 4]
+    assert writes
+    assert len(writes[0]["rows"][0]["values"]) == 4
+
+
+def test_render_upgrades_then_reconciles_with_a_fresh_snapshot():
+    cog = _cog()
+    cog.spreadsheet_of = lambda p: "LIVE"
+    order = []
+
+    async def fake_ensure(puzzle, spreadsheet_id=None):
+        return _upgrade_snapshot()
+    cog._ensure_contribution_table = fake_ensure
+
+    async def fake_upgrade(puzzle, spreadsheet_id, snapshot):
+        order.append(("upgrade", snapshot is not None))
+        return True
+    cog._upgrade_contribution_image_column = fake_upgrade
+
+    async def fake_reconcile(**kw):
+        order.append(("reconcile", kw["sheet_snapshot"]))
+    cog.reconcile_table = fake_reconcile
+
+    asyncio.run(cog.render_contribution(_target_puzzle(), 5, [], []))
+    # Upgrade first; the snapshot taken before it is not reused afterwards.
+    assert order == [("upgrade", True), ("reconcile", None)]
