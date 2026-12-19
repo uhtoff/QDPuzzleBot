@@ -112,9 +112,10 @@ The hunt-level Evidence tab is unchanged (it keeps `evidence_cell_content`).
 - `CONTRIBUTION_HEADER` becomes `["key", "Source", "Type", "Content", "Image"]`, so new
   tables are created with it.
 - An existing table (header has no "Image" after Content) is **upgraded in place on its
-  next refresh** (user, 2026-12-19, option B): one **whole sheet column** is inserted right
-  after Content, the header cell is set to "Image", and the Table's range grows by one
-  column. Everything to the right of Content, on every row, moves one column right as a
+  next refresh** (user, 2026-12-19, option B): one column is inserted right after Content
+  from the Table's header row to the bottom of the sheet (not the bot's frozen header rows
+  above it, whose cells the bot writes at fixed positions), the header cell is set to "Image", and the Table's range grows by one
+  column. Everything to the right of Content, from the Table down, moves one column right as a
   block, so the solvers' grid (which sits to the right of the roll-up on every row,
   including the roll-up's own rows) is never split. *(Superseded 2026-12-19: the first
   version inserted cells in the Table's rows only, which would have torn the solver grid —
@@ -132,7 +133,8 @@ The hunt-level Evidence tab is unchanged (it keeps `evidence_cell_content`).
 Example: Plum Meta's roll-up is key | Source | Type | Content | Theory (a solver column
 inside the Table), with the solvers' grid from column F on every row. After the refresh:
 key | Source | Type | Content | Image | Theory, each row's Theory text still on that row,
-and the whole grid one column further right, rows above, beside and below the Table alike.
+and the whole grid one column further right, beside and below the Table alike; the bot's
+header rows above the Table do not move.
 
 ### Must be checked live before it ships
 
