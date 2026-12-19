@@ -74,12 +74,18 @@ export function exportCheck(scene: Scene): ExportCheck {
   };
 }
 
-/** Render `bounds` at `scale` output px per background px (see exportScale). */
+export type ExportFormat = "png" | "jpeg";
+/** Photos as PNG are huge; at this quality a JPEG keeps text legible. */
+export const JPEG_QUALITY = 0.92;
+
+/** Render `bounds` at `scale` output px per background px (see exportScale).
+ *  "jpeg" has no transparency, so empty areas come out white, not black. */
 export function renderExport(
   scene: Scene,
   images: Map<string, CanvasImageSource>,
   bounds: Bounds,
   scale: number,
+  format: ExportFormat = "png",
 ): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = Math.ceil(bounds.w * scale);
@@ -91,10 +97,21 @@ export function renderExport(
     w: canvas.width,
     h: canvas.height,
   });
+  if (format === "jpeg") {
+    // Behind what is drawn (drawScene clears first, so a fill before it would
+    // be wiped): white wherever the canvas is still transparent.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "destination-over";
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  const mime = format === "jpeg" ? "image/jpeg" : "image/png";
   return new Promise((resolve, reject) =>
     canvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error("PNG encoding failed"))),
-      "image/png",
+      (b) => (b ? resolve(b) : reject(new Error(`${format.toUpperCase()} encoding failed`))),
+      mime,
+      format === "jpeg" ? JPEG_QUALITY : undefined,
     ),
   );
 }
@@ -127,38 +144,49 @@ export function downloadPng(blob: Blob, filename: string): void {
 }
 
 const mb = (n: number) => Math.round(n / (1024 * 1024));
+const MAX_STEP_DOWNS = 3;
 
 /**
- * Upload the export at `scale`, sized against the server's upload cap first.
- * A sharp export has up to 16× the pixels, so it can pass where the plain one
- * fits: when the sharp PNG is over `maxBytes` it is dropped unsent and 1× is
- * rendered instead (the server answers an oversized body with a proxy 502, not
- * a clean 413, so the check has to happen here). When the cap is unknown
- * (`null`), or a refusal still comes back as 413/too_large, one retry at 1×.
- * Resolves with the scale that went up; rejects with the last failure.
+ * Upload the export at `scale`, keeping the text as sharp as the server's
+ * upload cap `maxBytes` allows. The server answers an oversized body with a
+ * proxy 502, not a clean 413, so the size is checked here and nothing over
+ * the cap is ever sent. Ladder: PNG at `scale`; else JPEG at `scale`; else
+ * JPEG at up to three smaller scales sized from the last attempt; else a
+ * "Too large" error. With `maxBytes` null (cap unknown) it uploads the PNG
+ * and, on a 413/too_large refusal, retries once at 1×.
+ * Resolves with the scale and format that went up.
  */
 export async function uploadSharpest<T>(
   scale: number,
-  render: (scale: number) => Promise<Blob>,
-  upload: (png: Blob) => Promise<T>,
+  render: (scale: number, format: ExportFormat) => Promise<Blob>,
+  upload: (blob: Blob, format: ExportFormat) => Promise<T>,
   maxBytes: number | null,
-): Promise<{ result: T; scale: number }> {
-  let png = await render(scale);
+): Promise<{ result: T; scale: number; format: ExportFormat }> {
+  if (maxBytes == null) {
+    try {
+      return { result: await upload(await render(scale, "png"), "png"), scale, format: "png" };
+    } catch (err) {
+      // Only a size refusal: a bare 413 (the body-size guard) or the upload
+      // route's too_large slug. Anything else would fail at 1× too.
+      const tooLarge = err instanceof ApiError && (err.status === 413 || err.slug === "too_large");
+      if (scale <= 1 || !tooLarge) throw err;
+      return { result: await upload(await render(1, "png"), "png"), scale: 1, format: "png" };
+    }
+  }
+  let blob = await render(scale, "png");
   let used = scale;
-  if (maxBytes != null && png.size > maxBytes && scale > 1) {
-    png = await render(1);
-    used = 1;
+  let format: ExportFormat = "png";
+  if (blob.size > maxBytes) {
+    format = "jpeg";
+    blob = await render(scale, "jpeg");
+    for (let i = 0; i < MAX_STEP_DOWNS && blob.size > maxBytes && used > 1; i++) {
+      const next = Math.max(1, used * Math.sqrt((maxBytes * 0.9) / blob.size));
+      used = next < used ? next : 1;
+      blob = await render(used, "jpeg");
+    }
   }
-  if (maxBytes != null && png.size > maxBytes) {
-    throw new Error(`Too large to save (${mb(png.size)} MB; the limit is ${mb(maxBytes)} MB)`);
+  if (blob.size > maxBytes) {
+    throw new Error(`Too large to save (${mb(blob.size)} MB; the limit is ${mb(maxBytes)} MB)`);
   }
-  try {
-    return { result: await upload(png), scale: used };
-  } catch (err) {
-    // Only a size refusal: a bare 413 (the body-size guard) or the upload
-    // route's too_large slug. Anything else would fail at 1× too.
-    const tooLarge = err instanceof ApiError && (err.status === 413 || err.slug === "too_large");
-    if (used <= 1 || !tooLarge) throw err;
-    return { result: await upload(await render(1)), scale: 1 };
-  }
+  return { result: await upload(blob, format), scale: used, format };
 }

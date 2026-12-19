@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api";
-import { copyPng, EXPORT_SCALE_MAX, exportCheck, exportScale, uploadSharpest } from "./output";
+import {
+  copyPng, EXPORT_SCALE_MAX, exportCheck, exportScale, JPEG_QUALITY, renderExport, uploadSharpest,
+  type ExportFormat,
+} from "./output";
 import { exportBounds, MAX_AREA, MAX_SIDE } from "./geometry";
 import type { Background, Layer, Scene } from "./types";
 
@@ -183,7 +186,7 @@ describe("uploadSharpest", () => {
       async (b) => `id-${await scaleOf(b)}`,
       null,
     );
-    expect(out).toEqual({ result: "id-3", scale: 3 });
+    expect(out).toEqual({ result: "id-3", scale: 3, format: "png" });
     expect(rendered).toEqual([3]);
   });
 
@@ -200,7 +203,7 @@ describe("uploadSharpest", () => {
       },
       null,
     );
-    expect(out).toEqual({ result: "id-1", scale: 1 });
+    expect(out).toEqual({ result: "id-1", scale: 1, format: "png" });
     expect(tried).toEqual([4, 1]);
   });
 
@@ -217,7 +220,7 @@ describe("uploadSharpest", () => {
       },
       null,
     );
-    expect(out).toEqual({ result: "id-1", scale: 1 });
+    expect(out).toEqual({ result: "id-1", scale: 1, format: "png" });
     expect(tried).toEqual([2, 1]);
   });
 
@@ -257,52 +260,107 @@ describe("uploadSharpest", () => {
 
   describe("with a known upload cap", () => {
     const MB = 1024 * 1024;
-    const sizes: Record<number, number> = {};
-    const render = (rendered: number[]) => async (k: number) => {
-      rendered.push(k);
-      return new Blob([new Uint8Array(sizes[k])]);
+    const CAP = 25 * MB;
+    // sizeOf(scale, format) -> bytes; records each render.
+    const harness = (sizeOf: (k: number, f: ExportFormat) => number) => {
+      const rendered: string[] = [];
+      const uploaded: { size: number; format: ExportFormat }[] = [];
+      return {
+        rendered,
+        uploaded,
+        render: async (k: number, f: ExportFormat) => {
+          rendered.push(`${f}@${k}`);
+          return new Blob([new Uint8Array(sizeOf(k, f))]);
+        },
+        upload: async (b: Blob, f: ExportFormat) => { uploaded.push({ size: b.size, format: f }); return "id"; },
+      };
     };
 
-    it("re-renders at 1x without uploading a sharp export over the cap", async () => {
-      sizes[2] = 30 * MB; sizes[1] = 5 * MB;
-      const rendered: number[] = [];
-      const uploaded: number[] = [];
-      const out = await uploadSharpest(2, render(rendered),
-        async (b) => { uploaded.push(b.size); return "id"; }, 25 * MB);
-      expect(out).toEqual({ result: "id", scale: 1 });
-      expect(rendered).toEqual([2, 1]);
-      expect(uploaded).toEqual([5 * MB]);
+    it("uploads the PNG when it fits", async () => {
+      const h = harness(() => 10 * MB);
+      const out = await uploadSharpest(2, h.render, h.upload, CAP);
+      expect(out).toEqual({ result: "id", scale: 2, format: "png" });
+      expect(h.rendered).toEqual(["png@2"]);
+      expect(h.uploaded).toEqual([{ size: 10 * MB, format: "png" }]);
     });
 
-    it("refuses without uploading when even 1x is over the cap", async () => {
-      sizes[2] = 90 * MB; sizes[1] = 64 * MB;
-      const rendered: number[] = [];
-      const upload = vi.fn(async () => "id");
-      await expect(uploadSharpest(2, render(rendered), upload, 25 * MB))
+    it("uploads a full-scale JPEG when only the PNG is over the cap", async () => {
+      const h = harness((_k, f) => (f === "png" ? 64 * MB : 8 * MB));
+      const out = await uploadSharpest(2, h.render, h.upload, CAP);
+      expect(out).toEqual({ result: "id", scale: 2, format: "jpeg" });
+      expect(h.rendered).toEqual(["png@2", "jpeg@2"]);
+      expect(h.uploaded).toEqual([{ size: 8 * MB, format: "jpeg" }]);
+    });
+
+    it("steps the JPEG scale down, between 1 and full, when full scale is still over", async () => {
+      // JPEG size grows with scale squared: 40 MB at 3 -> 4.4 MB per unit scale^2.
+      const h = harness((k, f) => (f === "png" ? 90 * MB : Math.round(40 * MB * (k / 3) ** 2)));
+      const out = await uploadSharpest(3, h.render, h.upload, CAP);
+      expect(out.format).toBe("jpeg");
+      expect(out.scale).toBeLessThan(3);
+      expect(out.scale).toBeGreaterThan(1);
+      expect(h.uploaded).toHaveLength(1);
+      expect(h.uploaded[0].size).toBeLessThanOrEqual(CAP);
+    });
+
+    it("never uploads and gives up when every attempt is over the cap", async () => {
+      const h = harness(() => 64 * MB);
+      const upload = vi.fn(h.upload);
+      await expect(uploadSharpest(4, h.render, upload, CAP))
         .rejects.toThrow("Too large to save (64 MB; the limit is 25 MB)");
-      expect(rendered).toEqual([2, 1]);
       expect(upload).not.toHaveBeenCalled();
+      expect(h.rendered.length).toBeLessThanOrEqual(5);
+      expect(h.rendered[h.rendered.length - 1]).toBe("jpeg@1");
     });
 
-    it("refuses a 1x export over the cap without re-rendering", async () => {
-      sizes[1] = 30 * MB;
-      const rendered: number[] = [];
-      const upload = vi.fn(async () => "id");
-      await expect(uploadSharpest(1, render(rendered), upload, 25 * MB))
-        .rejects.toThrow("Too large to save (30 MB; the limit is 25 MB)");
-      expect(rendered).toEqual([1]);
+    it("at scale 1 tries PNG then JPEG only, with no step-down", async () => {
+      const over = harness(() => 64 * MB);
+      const upload = vi.fn(over.upload);
+      await expect(uploadSharpest(1, over.render, upload, CAP))
+        .rejects.toThrow("Too large to save (64 MB; the limit is 25 MB)");
+      expect(over.rendered).toEqual(["png@1", "jpeg@1"]);
       expect(upload).not.toHaveBeenCalled();
-    });
 
-    it("uploads the sharp export when it is under the cap", async () => {
-      sizes[2] = 10 * MB; sizes[1] = 3 * MB;
-      const rendered: number[] = [];
-      const uploaded: number[] = [];
-      const out = await uploadSharpest(2, render(rendered),
-        async (b) => { uploaded.push(b.size); return "id"; }, 25 * MB);
-      expect(out).toEqual({ result: "id", scale: 2 });
-      expect(rendered).toEqual([2]);
-      expect(uploaded).toEqual([10 * MB]);
+      const fits = harness((_k, f) => (f === "png" ? 30 * MB : 6 * MB));
+      const out = await uploadSharpest(1, fits.render, fits.upload, CAP);
+      expect(out).toEqual({ result: "id", scale: 1, format: "jpeg" });
+      expect(fits.rendered).toEqual(["png@1", "jpeg@1"]);
     });
+  });
+});
+
+describe("renderExport jpeg", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const run = async (format?: "png" | "jpeg") => {
+    const calls: unknown[][] = [];
+    const rec = (op: string) => (...a: unknown[]) => { calls.push([op, ...a]); };
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (t, k: string) => (k in t ? t[k] : rec(k)),
+      set: (t, k: string, v) => { t[k] = v; calls.push(["set " + k, v]); return true; },
+    });
+    const toBlob = vi.fn((cb: (b: Blob | null) => void) => cb(new Blob(["x"])));
+    const canvas = { width: 0, height: 0, getContext: () => ctx, toBlob };
+    vi.stubGlobal("document", { createElement: () => canvas });
+    const scene: Scene = { background: null, layers: [] };
+    await renderExport(scene, new Map(), { x: 0, y: 0, w: 10, h: 5 }, 2, format);
+    return { calls, toBlob };
+  };
+
+  it("fills the empty areas white and encodes image/jpeg at JPEG_QUALITY", async () => {
+    const { calls, toBlob } = await run("jpeg");
+    expect(JPEG_QUALITY).toBe(0.92);
+    const fillAt = calls.findIndex((c) => c[0] === "fillRect");
+    expect(calls[fillAt]).toEqual(["fillRect", 0, 0, 20, 10]);
+    const before = calls.slice(0, fillAt);
+    expect(before).toContainEqual(["set fillStyle", "#ffffff"]);
+    expect(before).toContainEqual(["set globalCompositeOperation", "destination-over"]);
+    expect(toBlob.mock.calls[0].slice(1)).toEqual(["image/jpeg", 0.92]);
+  });
+
+  it("leaves a PNG export unfilled", async () => {
+    const { calls, toBlob } = await run();
+    expect(calls.some((c) => c[0] === "fillRect")).toBe(false);
+    expect(toBlob.mock.calls[0].slice(1)).toEqual(["image/png", undefined]);
   });
 });

@@ -54,13 +54,15 @@ function OverlayToolbar({ state, dispatch, images, puzzleId, uid }: {
       if (!out) return;
       const { result: media, scale } = await uploadSharpest(
         out.scale,
-        (k) => renderExport(scene, images, out.bounds, k),
-        (png) => upload(new File([png], OVERLAY_FILENAME, { type: "image/png" })),
+        (k, fmt) => renderExport(scene, images, out.bounds, k, fmt),
+        (blob, fmt) => upload(fmt === "jpeg"
+          ? new File([blob], "overlay.jpg", { type: "image/jpeg" })
+          : new File([blob], OVERLAY_FILENAME, { type: "image/png" })),
         uploadMaxBytes,
       );
       await attach(media.id);
       notifySuccess(scale < out.scale
-        ? "Saved to puzzle images at normal size (the sharper copy was too large)"
+        ? "Saved to puzzle images at reduced sharpness (the full-size copy was too large)"
         : "Saved to puzzle images");
       // Edits made while the upload ran are still unsaved.
       if (sceneNow.current === scene) dispatch({ type: "markSaved" });
