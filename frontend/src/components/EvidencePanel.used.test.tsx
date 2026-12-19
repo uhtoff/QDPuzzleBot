@@ -59,6 +59,20 @@ describe("EvidencePanel used rows", () => {
     expect(html).not.toContain("Mark not used"); // those rows are hidden
     expect(html.match(/aria-label="Follow puzzle solved"/g)?.length).toBe(1);
   });
+  it("says every clue is used when all of them are hidden for being used", () => {
+    const c = new QueryClient();
+    c.setQueryData(["evidence", "h1"], [ITEMS[0], ITEMS[2]]);
+    const html = render(c);
+    expect(html).toContain("Every clue is used. Switch on Show used to see them.");
+    expect(html).not.toContain("No clues logged yet");
+  });
+  it("says no clues are logged only when there are none", () => {
+    const c = new QueryClient();
+    c.setQueryData(["evidence", "h1"], []);
+    const html = render(c);
+    expect(html).toContain("No clues logged yet");
+    expect(html).not.toContain("Every clue is used");
+  });
 });
 
 describe("useSetEvidenceUsed", () => {

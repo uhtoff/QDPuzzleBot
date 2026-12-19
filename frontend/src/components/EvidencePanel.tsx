@@ -278,7 +278,8 @@ export function EvidencePanel({ uid, detail }: Props) {
   // the way by default; the switch brings it back, dimmed.
   const solvedIds = useMemo(() => solvedPuzzleIds(detail.board), [detail.board]);
 
-  const filtered = useMemo(() => {
+  // The items the filters let through, before used ones are hidden.
+  const matching = useMemo(() => {
     const text = filterText.trim().toLowerCase();
     return items
       .filter((i) => {
@@ -296,9 +297,13 @@ export function EvidencePanel({ uid, detail }: Props) {
         if (filterTarget === "unassigned") return i.target_puzzle_id == null;
         return String(i.target_puzzle_id) === filterTarget;
       })
-      .filter((i) => !text || i.note.toLowerCase().includes(text))
-      .filter((i) => showUsed || !isEvidenceUsed(i, solvedIds));
-  }, [items, filterSource, filterTarget, filterText, showUsed, solvedIds]);
+      .filter((i) => !text || i.note.toLowerCase().includes(text));
+  }, [items, filterSource, filterTarget, filterText]);
+
+  const filtered = useMemo(
+    () => matching.filter((i) => showUsed || !isEvidenceUsed(i, solvedIds)),
+    [matching, showUsed, solvedIds],
+  );
 
   const sorted = useMemo(() => {
     if (!sort) return filtered;
@@ -424,8 +429,11 @@ export function EvidencePanel({ uid, detail }: Props) {
       {filtered.length === 0 ? (
         <Box p="md">
           <Text size="sm" c="dimmed">
-            {items.length > 0 && !showUsed && filterSource == null && filterTarget == null && !filterText.trim()
-              ? "Every clue is marked used. Switch on Show used to see them."
+            {/* Nothing shown but the filters let something through: those are
+                all hidden because they are used. Otherwise (no clues, or the
+                filters match none) the copy is as before used-hiding. */}
+            {matching.length > 0
+              ? "Every clue is used. Switch on Show used to see them."
               : <>No clues logged yet. Use <code>!clue</code> or <code>!clues</code> in any puzzle channel.</>}
           </Text>
         </Box>

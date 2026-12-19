@@ -8,7 +8,7 @@ import path from "node:path";
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
 import { buildFixtures, FIXED_NOW, HUNT_UID, ORIGIN } from "../../ops/guide-screenshots/fixtures.mjs";
 import { givenKey } from "../src/lib/given";
-import type { GivenAnswer, HuntDetail, MiniPuzzle, Puzzle } from "../src/types";
+import type { EvidenceItem, GivenAnswer, HuntDetail, MiniPuzzle, Puzzle } from "../src/types";
 import { DIST } from "./global-setup";
 
 export { HUNT_UID, ORIGIN };
@@ -30,8 +30,32 @@ const EXPECTED: Record<number, [number | null, boolean]> = {
 };
 export const MATCHING_URL = "https://docs.google.com/spreadsheets/d/carnival-31/edit#gid=77";
 
+/** Puzzles the evidence items use: The Big Top is solved, The Midway is not. */
+export const BIG_TOP = 102, MIDWAY = 101, COTTON_CANDY = 3, GUESS_WEIGHT = 4, DUCK_POND = 5;
+/** A 1x1 image, so a thumbnail loads without a request. */
+const PIXEL = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>";
+const evidenceItem = (id: number, note: string, source: [number, string], target: [number, string],
+  over: Partial<EvidenceItem> = {}): EvidenceItem => ({
+  id, note, source_puzzle_id: source[0], source_puzzle_name: source[1], source_sheet_id: null,
+  source_sheet_name: null, source_region_id: null, source_region_name: null,
+  target_puzzle_id: target[0], target_puzzle_name: target[1], media_id: null, media_url: null,
+  created_at: `2026-12-19T1${id % 10}:00:00Z`, used: null, ...over,
+});
+/** The hunt's evidence: ids 4001 + index. None has a target that is a given-answers puzzle. */
+export const EVIDENCE: EvidenceItem[] = [
+  // Its target is solved, so it is used without a mark.
+  evidenceItem(4001, "RED CLUE", [COTTON_CANDY, "Cotton Candy Colours"], [BIG_TOP, "The Big Top"]),
+  // Its target is open: shown.
+  evidenceItem(4002, "BLUE CLUE", [DUCK_POND, "Duck Pond"], [MIDWAY, "The Midway"]),
+  // Target solved too: used, until someone marks it not used.
+  evidenceItem(4003, "GREEN CLUE", [GUESS_WEIGHT, "Guess Your Weight"], [BIG_TOP, "The Big Top"]),
+  // A piece with an image, attached from Cotton Candy Colours to The Midway.
+  evidenceItem(4004, "PIECE", [COTTON_CANDY, "Cotton Candy Colours"], [MIDWAY, "The Midway"],
+    { media_id: 7001, media_url: PIXEL }),
+];
+
 /** The routes a test can fail or hold. */
-export type RouteKey = "placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild";
+export type RouteKey = "placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence";
 export interface Sent { method: string; path: string; body: unknown }
 interface Failure { status: number; body: unknown }
 interface Hold { key: RouteKey; arrived: Promise<void>; release: () => void; markArrived: () => void; gate: Promise<void> }
@@ -42,10 +66,14 @@ const json = (body: unknown, status = 200): Reply => ({ status, body });
 const normalise = (s: string) => s.trim().replace(/\s+/g, " ").toUpperCase();
 /** The routes whose service seam is `@pushes_board()` on the server: a success publishes one
  *  board event, even when nothing changed. */
-const PUSHES_BOARD: ReadonlySet<RouteKey> = new Set(["placement", "feeds_nothing", "given_expected", "edit", "remove"]);
+const PUSHES_BOARD: ReadonlySet<RouteKey> = new Set(["placement", "feeds_nothing", "given_expected", "edit", "remove",
+  // PATCH /api/evidence/<id> notifies the board unconditionally (update_evidence's _notify_board).
+  "evidence"]);
 
 export class FakeApi {
   readonly detail: HuntDetail;
+  /** The hunt's evidence, as GET /api/evidence returns it; PATCH changes it. */
+  readonly evidence: EvidenceItem[] = clone(EVIDENCE);
   /** Every /api request, in order. */
   readonly requests: Sent[] = [];
   /** /api requests nothing here answers: a test fails if any is left at its end. */
@@ -196,7 +224,7 @@ export class FakeApi {
       if (p === "/api/hunts") return json(fx.hunts);
       if (p === `/api/hunts/${HUNT_UID}`) return json(this.detail);
       if (p === "/api/guilds") return json({ guilds: fx.guilds });
-      if (p === "/api/evidence") return json([]);
+      if (p === "/api/evidence") return json(clone(this.evidence));
       if (/^\/api\/hunts\/[^/]+\/canvases$/.test(p)) return json({ canvases: [] });
       if (/^\/api\/puzzles\/\d+\/images$/.test(p)) return json([]);
       if (/^\/api\/channels\/\d+\/messages$/.test(p)) return json({ messages: [] });
@@ -253,6 +281,15 @@ export class FakeApi {
         this.eachCopy(pid, (pz) => { pz.given_answers!.find((a) => a.id === id)!.answer = text; });
       }
       return json({ given_answers: clone(this.puzzle(pid).given_answers) });
+    }
+    if ((m = p.match(/^\/api\/evidence\/(\d+)$/)) && method === "PATCH") {
+      // update_evidence, for the `used` mark only: true / false / null, anything else refused.
+      const item = this.evidence.find((e) => e.id === +m![1]);
+      if (!item) return json({ error: "not_found" }, 404);
+      if (Object.keys(b).some((k) => k !== "used")) return null; // only `used` is faked
+      if (!("used" in b) || (b.used !== true && b.used !== false && b.used !== null)) return json({ error: "bad_used" }, 400);
+      item.used = b.used as boolean | null;
+      return json({ id: item.id, target_puzzle_id: item.target_puzzle_id, note: item.note, media_id: item.media_id, used: item.used });
     }
     if ((m = p.match(/^\/api\/puzzles\/(\d+)\/given_matching\/rebuild$/)) && method === "POST") {
       if (!this.detail.hunt.can_manage) return json({ error: "forbidden" }, 403);
@@ -311,5 +348,6 @@ function routeKey(method: string, p: string): RouteKey | null {
   if (/\/given_expected$/.test(p)) return "given_expected";
   if (/\/given_matching\/rebuild$/.test(p)) return "rebuild";
   if (/\/given\/\d+$/.test(p)) return method === "DELETE" ? "remove" : "edit";
+  if (/^\/api\/evidence\/\d+$/.test(p) && method === "PATCH") return "evidence";
   return null;
 }
