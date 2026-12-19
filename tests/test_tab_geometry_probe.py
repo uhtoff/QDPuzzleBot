@@ -124,8 +124,9 @@ async def test_promote_on_a_plain_tab_inserts_exactly_once():
 
     inserts = _dim_requests(bu, "insertDimension")
     assert len(inserts) == 1, inserts
-    # A non-mini target's Table is five columns wide (Image), so five are opened.
-    assert inserts[0]["range"]["endIndex"] == len(cog.CONTRIBUTION_HEADER) == 5
+    # A non-mini target's Table is created at four columns (Image comes later,
+    # with the first image), so four are opened.
+    assert inserts[0]["range"]["endIndex"] == len(cog.LEGACY_CONTRIBUTION_HEADER) == 4
     add.assert_awaited_once()
 
 

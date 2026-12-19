@@ -261,10 +261,12 @@ class GoogleSheets(commands.Cog):
     def _own_table_header(self, puzzle) -> list:
         """The header of the Table on *puzzle*'s own tab: a mini's only ever
         lists the given answers placed on it (GIVEN_TABLE_HEADER); every other
-        puzzle's is the contribution Table."""
+        puzzle's is the contribution Table, created at its four legacy columns:
+        the Image column is added only once the roll-up has an image to show
+        (_upgrade_contribution_image_column)."""
         if getattr(puzzle, "mini_of", None):
             return self.GIVEN_TABLE_HEADER
-        return self.CONTRIBUTION_HEADER
+        return self.LEGACY_CONTRIBUTION_HEADER
 
     def _own_table_kw(self, puzzle) -> dict:
         """_own_table_header as the `header=` keyword of _add_contribution_table,
@@ -1638,8 +1640,8 @@ class GoogleSheets(commands.Cog):
 
 
     CONTRIBUTION_HEADER = ["key", "Source", "Type", "Content", "Image"]
-    # Tables made before the Image column keep this layout (note and image URL in
-    # one Content cell) until upgraded.
+    # Every roll-up is created in this layout (note and image URL in one Content
+    # cell) and keeps it until its first image upgrades it to CONTRIBUTION_HEADER.
     LEGACY_CONTRIBUTION_HEADER = ["key", "Source", "Type", "Content"]
     # A mini's own Table (given answers stage 5): the given answers placed on it.
     # It sits where a target's contribution Table sits, in the same four-column
@@ -1885,9 +1887,10 @@ class GoogleSheets(commands.Cog):
 
     def _contribution_table_requests(self, page_id, header_row, header=None) -> list:
         """The [updateCells(header), addTable] pair that creates the tab's own
-        Table at `header_row`. `header` is CONTRIBUTION_HEADER unless given (a
-        mini's is GIVEN_TABLE_HEADER, see _own_table_header)."""
-        header = header or self.CONTRIBUTION_HEADER
+        Table at `header_row`. `header` is LEGACY_CONTRIBUTION_HEADER unless
+        given (a mini's is GIVEN_TABLE_HEADER, see _own_table_header); the
+        five-name CONTRIBUTION_HEADER is only reached by upgrade."""
+        header = header or self.LEGACY_CONTRIBUTION_HEADER
         # Google rejects Table names that contain '-' or apostrophes (spaces are
         # fine) — and the !round path suffixes its meta name with " - meta", so a
         # tab-derived name breaks addTable and the rollup is silently deferred
@@ -2890,8 +2893,13 @@ class GoogleSheets(commands.Cog):
         return None
 
     async def _upgrade_contribution_image_column(self, puzzle, spreadsheet_id,
-                                                 snapshot) -> bool:
-        """Give a roll-up made before the Image column that column, in place.
+                                                 snapshot, has_image: bool) -> bool:
+        """Give a four-column roll-up the Image column, in place, on the first
+        render that has an image to show (`has_image`: an evidence item with a
+        non-empty image_url). Without one: False, nothing read or sent, and the
+        Table is NOT recorded as decided, so the next render with an image still
+        upgrades. Once added the column stays (rows_for_header keeps writing
+        five cells, Image blank, after the image is removed).
 
         Only when the Table's header row starts with exactly
         LEGACY_CONTRIBUTION_HEADER and does not already show Image after Content
@@ -2916,7 +2924,7 @@ class GoogleSheets(commands.Cog):
         Known limit: a solver column literally named "Image" right after
         Content on a legacy Table reads as already upgraded."""
         from bot.core.contribution import contribution_has_image
-        if snapshot is None or getattr(puzzle, "mini_of", None):
+        if not has_image or snapshot is None or getattr(puzzle, "mini_of", None):
             return False
         page_id = puzzle.google_page_id
         decided = self._image_upgrade_decided()
@@ -2995,8 +3003,9 @@ class GoogleSheets(commands.Cog):
         # A Table made before the Image column gains it in place (no-op otherwise).
         # Before the reconcile, so it reads the new header; the snapshot taken
         # before the insert no longer shows the Table's range, so refetch.
+        has_image = any(e.get("image_url") for e in evidence)
         if await self._upgrade_contribution_image_column(target_puzzle, spreadsheet_id,
-                                                         snapshot):
+                                                         snapshot, has_image):
             snapshot = None
         # The target's own row is excluded — a meta is not a contribution of itself.
         # Its self-edge is 'target', so select_rollup_members already drops it from

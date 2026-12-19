@@ -722,7 +722,7 @@ def test_compact_promote_is_one_atomic_batch_moving_only_the_three_cells():
     assert (_index(reqs, "insertDimension") < _index(reqs, "repeatCell")
             < _index(reqs, "cutPaste") < _index(reqs, "addTable"))
     clear = reqs[_index(reqs, "repeatCell")]["repeatCell"]
-    assert clear["range"] == _rng(0, 3, 0, 5)
+    assert clear["range"] == _rng(0, 3, 0, 4)
     assert "fontFamily" not in clear["fields"]
     cut = reqs[_index(reqs, "cutPaste")]["cutPaste"]
     assert cut["pasteType"] == "PASTE_NORMAL"
@@ -732,12 +732,13 @@ def test_compact_promote_is_one_atomic_batch_moving_only_the_three_cells():
                for w in widths)
     assert any(w["range"]["startIndex"] == 0 and w["properties"] == {"hiddenByUser": True}
                for w in widths)
-    assert cut["source"] == _rng(0, 3, 5, 6)
+    assert cut["source"] == _rng(0, 3, 4, 5)
     assert cut["destination"] == {"sheetId": P, "rowIndex": 0, "columnIndex": 1}
+    # A new roll-up is four columns (Image comes later, with the first image).
     assert reqs[_index(reqs, "insertDimension")]["insertDimension"]["range"] == {
-        "sheetId": P, "dimension": "COLUMNS", "startIndex": 0, "endIndex": 5}
+        "sheetId": P, "dimension": "COLUMNS", "startIndex": 0, "endIndex": 4}
     table = reqs[_index(reqs, "addTable")]["addTable"]["table"]["range"]
-    assert (table["startColumnIndex"], table["endColumnIndex"]) == (0, 5)
+    assert (table["startColumnIndex"], table["endColumnIndex"]) == (0, 4)
     # Promote leaves the same spacer row as a freshly made compact target.
     assert reqs[_index(reqs, "addTable")]["addTable"]["table"]["range"]["startRowIndex"] == 4
     assert not any("unmergeCells" in r for r in reqs)
