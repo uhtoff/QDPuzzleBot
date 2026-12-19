@@ -223,6 +223,16 @@ def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=No
     return decorator
 
 
+def evidence_image_url(item) -> str:
+    """The dashboard media URL of an evidence item's image, or "" when it has no
+    image or no web_frontend_url is configured."""
+    media_id = getattr(item, "media_id", None)
+    base = (config.web_frontend_url or "").rstrip("/")
+    if not media_id or not base:
+        return ""
+    return f"{base}/api/media/{media_id}"
+
+
 def evidence_cell_content(item) -> str:
     """Text for one evidence datum in a rendered sheet cell.
 
@@ -237,10 +247,9 @@ def evidence_cell_content(item) -> str:
     media_id = getattr(item, "media_id", None)
     if not media_id:
         return note
-    base = (config.web_frontend_url or "").rstrip("/")
-    if not base:
+    url = evidence_image_url(item)
+    if not url:
         return note or "[image]"
-    url = f"{base}/api/media/{media_id}"
     return f"{note}\n{url}" if note else url
 
 
@@ -1481,6 +1490,8 @@ class PuzzleService:
                                  if e.source_puzzle_id in mini_names
                                  else evidence_source_label(e, sheet_names, region_names)),
                 "content": evidence_cell_content(e),
+                "note": e.note or "",
+                "image_url": evidence_image_url(e),
             }
             for e in raw_evidence
         ]

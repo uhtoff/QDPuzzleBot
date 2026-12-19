@@ -105,7 +105,7 @@ def test_a_puzzle_that_is_not_a_mini_keeps_the_four_column_table():
     cog = _cog()
     assert cog._own_table_kw(make_puzzle(id=1, name="Soup Test")) == {}
     assert cog._own_table_header(make_puzzle(id=1, name="Soup Test")) == \
-        ["key", "Source", "Type", "Content"]
+        ["key", "Source", "Type", "Content", "Image"]
 
 
 def test_header_writes_shift_only_on_a_ready_minis_own_tab():

@@ -100,7 +100,7 @@ class TestRefreshMetaFires:
         gsheet.render_contribution.assert_awaited_once_with(
             metapuzzle, 5, [informer],
             evidence=[{"id": 11, "source_puzzle_id": 2, "source_label": "",
-                      "content": "is blue"}],
+                      "content": "is blue", "note": "is blue", "image_url": ""}],
             link_for=ANY)
         edb.get_all.assert_called_once_with(10, target_puzzle_id=1)
 

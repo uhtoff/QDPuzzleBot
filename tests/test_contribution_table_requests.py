@@ -76,11 +76,11 @@ def test_add_contribution_table_covers_header_and_hides_key_col():
     # found again by exactly this name — see bot/core/sheet_tables.select_table.
     assert add["name"] == "Contributions 900"
     assert add["range"]["sheetId"] == 900
-    # 4 columns A-D
+    # 5 columns A-E (the Image column is on new Tables by design)
     assert add["range"]["startColumnIndex"] == 0
-    assert add["range"]["endColumnIndex"] == 4
+    assert add["range"]["endColumnIndex"] == 5
     # The header NAMES are written into the header-row cells (A-D) BEFORE the
-    # addTable in the same batch, so the Table anchors to exactly these 4 columns.
+    # addTable in the same batch, so the Table anchors to exactly these 5 columns.
     # (An empty header row + columnProperties let Sheets pad the table with phantom
     # "Column N" columns and shift our names right — live-test bug.)
     add_body = next(b for b in calls if any("addTable" in r for r in b["requests"]))
@@ -88,8 +88,8 @@ def test_add_contribution_table_covers_header_and_hides_key_col():
     assert kinds.index("updateCells") < kinds.index("addTable")
     hdr = next(r["updateCells"] for r in add_body["requests"] if "updateCells" in r)
     names = [next(iter(v["userEnteredValue"].values())) for v in hdr["rows"][0]["values"]]
-    assert names == ["key", "Source", "Type", "Content"]
-    assert hdr["range"]["startColumnIndex"] == 0 and hdr["range"]["endColumnIndex"] == 4
+    assert names == ["key", "Source", "Type", "Content", "Image"]
+    assert hdr["range"]["startColumnIndex"] == 0 and hdr["range"]["endColumnIndex"] == 5
     # A hidden-column request is issued (key column hidden)
     hide = [r for body in calls for r in body["requests"]
             if "updateDimensionProperties" in r]
@@ -716,7 +716,8 @@ def test_render_contribution_builds_rows_and_reconciles():
 
     async def fake_reconcile(page_id, desired_rows, data_col_count,
                              numeric_cols=(), grey_below=False, table_name=None,
-                             sheet_snapshot=None, spreadsheet_id=None):
+                             sheet_snapshot=None, spreadsheet_id=None,
+                             rows_for_header=None):
         captured["page_id"] = page_id
         captured["rows"] = desired_rows
         captured["cols"] = data_col_count
@@ -742,9 +743,9 @@ def test_render_contribution_builds_rows_and_reconciles():
     asyncio.run(cog.render_contribution(meta, tag_group_id=5,
                                         members=[meta, feeder], evidence=[]))
     assert captured["page_id"] == 900
-    assert captured["cols"] == 4
-    # the meta's own row is not a contribution of itself; columns key/source/type/content
-    assert captured["rows"] == [["feeds:2", "Alpha", "Feeder", "WORD"]]
+    assert captured["cols"] == 5
+    # the meta's own row is not a contribution of itself; columns key/source/type/content/image
+    assert captured["rows"] == [["feeds:2", "Alpha", "Feeder", "WORD", ""]]
     # the contribution table greys its columns below the data (social contract)
     assert captured["grey_below"] is True
 
@@ -757,7 +758,8 @@ def test_render_contribution_includes_self_feeding_target():
 
     async def fake_reconcile(page_id, desired_rows, data_col_count,
                              numeric_cols=(), grey_below=False, table_name=None,
-                             sheet_snapshot=None, spreadsheet_id=None):
+                             sheet_snapshot=None, spreadsheet_id=None,
+                             rows_for_header=None):
         captured["rows"] = desired_rows
 
     cog.reconcile_table = fake_reconcile
@@ -776,7 +778,7 @@ def test_render_contribution_includes_self_feeding_target():
 
     asyncio.run(cog.render_contribution(meta, tag_group_id=5,
                                         members=[meta], evidence=[]))
-    assert captured["rows"] == [["feeds:1", "Meta", "Feeder", "LOOP"]]
+    assert captured["rows"] == [["feeds:1", "Meta", "Feeder", "LOOP", ""]]
 
 
 def _reconcile_with_table(grey_below):
@@ -1225,7 +1227,8 @@ def test_render_contribution_creates_missing_table_then_reconciles():
     reconciled = []
 
     async def fake_reconcile(page_id, desired_rows, data_col_count, numeric_cols=(),
-                             grey_below=False, table_name=None, sheet_snapshot=None, spreadsheet_id=None):
+                             grey_below=False, table_name=None, sheet_snapshot=None, spreadsheet_id=None,
+                             rows_for_header=None):
         reconciled.append(page_id)
 
     cog._add_contribution_table = fake_add
@@ -1269,7 +1272,8 @@ def test_render_contribution_promotes_never_promoted_legacy_tab():
     reconciled = []
 
     async def fake_reconcile(page_id, desired_rows, data_col_count, numeric_cols=(),
-                             grey_below=False, table_name=None, sheet_snapshot=None, spreadsheet_id=None):
+                             grey_below=False, table_name=None, sheet_snapshot=None, spreadsheet_id=None,
+                             rows_for_header=None):
         reconciled.append(page_id)
 
     cog.promote_tab_to_target = fake_promote
@@ -1306,7 +1310,8 @@ def test_render_contribution_skips_write_when_table_uncreatable():
     reconciled = []
 
     async def fake_reconcile(page_id, desired_rows, data_col_count, numeric_cols=(),
-                             grey_below=False, table_name=None, sheet_snapshot=None, spreadsheet_id=None):
+                             grey_below=False, table_name=None, sheet_snapshot=None, spreadsheet_id=None,
+                             rows_for_header=None):
         reconciled.append(page_id)
 
     cog._add_contribution_table = boom
@@ -1361,6 +1366,9 @@ class TestRollupEvidenceContent:
         assert "three anchors" in evidence[0]["content"]
         assert "https://puzzweb.example/api/media/7" in evidence[0]["content"]
         assert "=HYPERLINK" not in evidence[0]["content"]
+        # The Image-column layout gets the note and the URL separately.
+        assert evidence[0]["note"] == "three anchors"
+        assert evidence[0]["image_url"] == "https://puzzweb.example/api/media/7"
 
     async def test_text_evidence_content_is_unchanged(self):
         from types import SimpleNamespace
@@ -1825,3 +1833,36 @@ def test_render_contribution_forwards_link_for_to_contribution_rows():
         asyncio.run(cog.render_contribution(meta, 5, [], [], link_for=link_for))
     assert captured["link_for"] is link_for
     assert captured["rows"] == [["feeds:2", "A", "Feeder", ""]]
+
+
+def test_render_contribution_legacy_table_keeps_four_cell_rows():
+    """A Table whose header lacks the Image column is written in the old layout:
+    rows_for_header swaps in 4-cell rows (note and URL in one cell) and width 4;
+    a Table with the Image column is left on the 5-column default (None)."""
+    cog = _cog()
+    captured = {}
+
+    async def fake_reconcile(**kw):
+        captured.update(kw)
+
+    cog.reconcile_table = fake_reconcile
+
+    async def fake_ensure(page_id, spreadsheet_id=None):
+        return True
+
+    cog._ensure_contribution_table = fake_ensure
+    meta = PuzzleData()
+    meta.id, meta.name, meta.google_page_id = 1, "Meta", 900
+    inf = PuzzleData()
+    inf.id, inf.name = 2, "Inf"
+    inf.tag_edges = {5: {"informs"}}
+    ev = [{"id": 9, "source_puzzle_id": 2, "content": "blue\nhttp://u/1",
+           "note": "blue", "image_url": "http://u/1"}]
+    asyncio.run(cog.render_contribution(meta, tag_group_id=5, members=[meta, inf],
+                                        evidence=ev))
+    assert captured["data_col_count"] == 5
+    assert len(captured["desired_rows"][0]) == 5
+    chosen = captured["rows_for_header"](["key", "Source", "Type", "Content"])
+    assert chosen == ([["informs:2:9", "Inf", "Information", "blue\nhttp://u/1"]], 4)
+    assert captured["rows_for_header"](
+        ["key", "Source", "Type", "Content", "Image"]) is None

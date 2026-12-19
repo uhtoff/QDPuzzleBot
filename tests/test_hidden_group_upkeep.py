@@ -571,7 +571,7 @@ async def test_evidence_from_a_mini_renders_under_its_parent():
     assert got[9]["source_puzzle_id"] == F_ID
     assert got[10]["source_puzzle_id"] == 22
     rows = contribution_rows(GT_ID, [parent], [got[7]])
-    assert rows == [[f"informs:{P_ID}:7", "Parent", "Information", got[7]["content"]]]
+    assert rows == [[f"informs:{P_ID}:7", "Parent", "Information", got[7]["note"], ""]]
 
 
 @pytest.mark.asyncio
@@ -583,7 +583,7 @@ async def test_evidence_from_a_mini_on_its_own_parent_is_a_free_row_named_for_th
                         target_id=P_ID, group_id=70)
     assert (got[8]["source_puzzle_id"], got[8]["source_label"]) == (None, "Mini Two")
     rows = contribution_rows(70, [], [got[8]])
-    assert rows == [["informs:free:8", "Mini Two", "Information", got[8]["content"]]]
+    assert rows == [["informs:free:8", "Mini Two", "Information", got[8]["note"], ""]]
 
 
 @pytest.mark.asyncio
@@ -599,7 +599,7 @@ async def test_a_minis_clue_is_a_free_row_while_its_parent_holds_no_informs_tag(
         got = await _render([_evidence(7, M2_ID)], members, puzzles)
         assert (got[7]["source_puzzle_id"], got[7]["source_label"]) == (None, "Mini Two")
         rows = [r for r in contribution_rows(GT_ID, members, [got[7]]) if r[0].endswith(":7")]
-        assert rows == [["informs:free:7", "Mini Two", "Information", got[7]["content"]]]
+        assert rows == [["informs:free:7", "Mini Two", "Information", got[7]["note"], ""]]
 
 
 @pytest.mark.asyncio
@@ -610,10 +610,10 @@ async def test_a_minis_clue_is_a_free_row_when_its_parent_cannot_be_loaded():
     got = await _render([_evidence(7, M2_ID)], [], puzzles)
     assert (got[7]["source_puzzle_id"], got[7]["source_label"]) == (None, "Mini Two")
     assert contribution_rows(GT_ID, [], [got[7]]) == [
-        ["informs:free:7", "Mini Two", "Information", got[7]["content"]]]
+        ["informs:free:7", "Mini Two", "Information", got[7]["note"], ""]]
 
 
 def test_a_mini_evidence_entry_yields_the_free_row_named_for_the_mini():
     from bot.core.contribution import contribution_rows
-    entry = {"id": 7, "source_puzzle_id": None, "source_label": "M", "content": "n7"}
-    assert contribution_rows(1, [], [entry]) == [["informs:free:7", "M", "Information", "n7"]]
+    entry = {"id": 7, "source_puzzle_id": None, "source_label": "M", "content": "n7", "note": "n7", "image_url": ""}
+    assert contribution_rows(1, [], [entry]) == [["informs:free:7", "M", "Information", "n7", ""]]

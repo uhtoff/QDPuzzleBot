@@ -1624,7 +1624,10 @@ class GoogleSheets(commands.Cog):
         return await execute_with_retry(req, on_retry=self._notify_retry)
 
 
-    CONTRIBUTION_HEADER = ["key", "Source", "Type", "Content"]
+    CONTRIBUTION_HEADER = ["key", "Source", "Type", "Content", "Image"]
+    # Tables made before the Image column keep this layout (note and image URL in
+    # one Content cell) until upgraded.
+    LEGACY_CONTRIBUTION_HEADER = ["key", "Source", "Type", "Content"]
     # A mini's own Table (given answers stage 5): the given answers placed on it.
     # It sits where a target's contribution Table sits, in the same four-column
     # band and under the same name (contribution_table_name), so the code that
@@ -2831,7 +2834,7 @@ class GoogleSheets(commands.Cog):
 
         Excludes the target's own row, builds desired rows from edges/evidence,
         and reconciles the native Table on the target's page."""
-        from bot.core.contribution import contribution_rows
+        from bot.core.contribution import contribution_has_image, contribution_rows
         # Self-heal: creates/promotes the Table if it's missing (see
         # _ensure_contribution_table); raises if it still can't be made, which
         # refresh_target/!rebuild badge and report rather than silently no-op.
@@ -2851,6 +2854,15 @@ class GoogleSheets(commands.Cog):
             or p.edges_for(tag_group_id) & {"feeds", "informs"}
         ]
         rows = contribution_rows(tag_group_id, contributing, evidence, link_for=link_for)
+
+        def legacy_layout(header):
+            # A Table made before the Image column keeps its four columns.
+            if contribution_has_image(header):
+                return None
+            return (contribution_rows(tag_group_id, contributing, evidence,
+                                      link_for=link_for, image_column=False),
+                    len(self.LEGACY_CONTRIBUTION_HEADER))
+
         await self.reconcile_table(
             page_id=target_puzzle.google_page_id,
             desired_rows=rows,
@@ -2859,6 +2871,7 @@ class GoogleSheets(commands.Cog):
             table_name=contribution_table_name(target_puzzle.google_page_id),
             sheet_snapshot=snapshot,
             spreadsheet_id=spreadsheet_id,
+            rows_for_header=legacy_layout,
         )
 
 
