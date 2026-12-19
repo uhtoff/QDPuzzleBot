@@ -7,6 +7,7 @@ import type { GivenOp } from "./lib/givenMatching";
 import type { ActivityEvent, GivenAnswer, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
 import type { LoadPanel, LoadServer } from "./lib/loadChart";
 import type { SiteInfo } from "./lib/siteInfo";
+import { withEvidenceUsed } from "./lib/evidenceUsed";
 import { cutShortPrompt } from "./lib/answers";
 import { notifyError } from "./util";
 
@@ -1367,6 +1368,29 @@ export function useUpdateEvidence(huntUid: string) {
     mutationFn: ({ itemId, targetPuzzleId }: { itemId: number; targetPuzzleId: number | null }) =>
       apiSend<EvidenceItem>(`/api/evidence/${itemId}`, "PATCH", { target_puzzle_id: targetPuzzleId }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["evidence", huntUid] }),
+  });
+}
+
+/** Mark evidence used / not used, or `null` to follow its target's solved state.
+ *  Optimistic: the row moves at once, and rolls back if the server refuses. */
+export function useSetEvidenceUsed(huntUid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ itemId, used }: { itemId: number; used: boolean | null }) =>
+      apiSend<EvidenceItem>(`/api/evidence/${itemId}`, "PATCH", { used }),
+    onMutate: async ({ itemId, used }) => {
+      await qc.cancelQueries({ queryKey: ["evidence", huntUid] });
+      const previous = qc.getQueryData<EvidenceItem[]>(["evidence", huntUid]);
+      if (previous) {
+        qc.setQueryData(["evidence", huntUid], withEvidenceUsed(previous, itemId, used));
+      }
+      return { previous };
+    },
+    onError: (e, _v, ctx) => {
+      if (ctx?.previous) qc.setQueryData(["evidence", huntUid], ctx.previous);
+      notifyError(e);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["evidence", huntUid] }),
   });
 }
 

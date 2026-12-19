@@ -27,6 +27,7 @@ function ev(
     media_id: mediaId,
     media_url: mediaId == null ? null : `/m/${mediaId}`,
     created_at: createdAt,
+    used: null,
   };
 }
 

@@ -451,6 +451,8 @@ export interface EvidenceItem {
   media_id: number | null;
   media_url: string | null;
   created_at: string | null;
+  /** Explicit used mark; null follows the target puzzle being solved. */
+  used: boolean | null;
 }
 
 export interface TeamHuntSummary {

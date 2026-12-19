@@ -10,7 +10,7 @@ const ev = (
 ): EvidenceItem => ({
   id, source_puzzle_id: sourceId, source_puzzle_name: sourceName, source_sheet_id: null, source_sheet_name: null,
   source_region_id: null, source_region_name: null, target_puzzle_id: null, target_puzzle_name: null,
-  note: "", media_id: mediaId, media_url: mediaId == null ? null : `/m/${mediaId}`, created_at: null,
+  note: "", media_id: mediaId, media_url: mediaId == null ? null : `/m/${mediaId}`, created_at: null, used: null,
 });
 
 describe("pickerImages", () => {
