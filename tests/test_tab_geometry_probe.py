@@ -124,7 +124,8 @@ async def test_promote_on_a_plain_tab_inserts_exactly_once():
 
     inserts = _dim_requests(bu, "insertDimension")
     assert len(inserts) == 1, inserts
-    assert inserts[0]["range"]["endIndex"] == cog.CONTRIBUTION_WIDTH
+    # A non-mini target's Table is five columns wide (Image), so five are opened.
+    assert inserts[0]["range"]["endIndex"] == len(cog.CONTRIBUTION_HEADER) == 5
     add.assert_awaited_once()
 
 
@@ -187,3 +188,54 @@ async def test_demote_on_a_target_tab_deletes_exactly_once():
     deletes = _dim_requests(bu, "deleteDimension")
     assert len(deletes) == 1, deletes
     assert deletes[0]["range"]["endIndex"] == cog.CONTRIBUTION_WIDTH
+
+
+# ---------------------------------------------------------------------------
+# Demote removes the width of the Table actually on the tab (4 or 5)
+# ---------------------------------------------------------------------------
+
+async def _demote_deleting(header, unreadable=False):
+    """endIndex of the column delete when a target tab's own Table header row
+    reads `header`."""
+    from tests.conftest import make_puzzle
+    cog = make_sheets_cog()
+    puzzle = make_puzzle()
+    puzzle.google_page_id = 77
+
+    async def values_get(spreadsheet_id, a1_range):
+        if a1_range.endswith("!A1:B1"):
+            return _values_response(["", LABEL])
+        if a1_range.endswith("!A4:F4"):
+            if unreadable:
+                raise RuntimeError("boom")
+            return {"values": [header]} if header else {}
+        return {}
+
+    p = _demote_patches(cog, ["", LABEL])
+    with p[0], p[1], patch.object(cog, "_values_get", new=values_get), \
+            p[3] as bu, p[4], p[5], \
+            patch.object(cog, "sheet_list", new=AsyncMock(return_value={"sheets": [{
+                "properties": {"sheetId": 77, "title": "Tab"},
+                "tables": [{"tableId": "T", "name": "Contributions 77",
+                            "range": {"startRowIndex": 3}}]}]})):
+        await cog.demote_tab_to_puzzle(puzzle)
+    deletes = _dim_requests(bu, "deleteDimension")
+    assert len(deletes) == 1, deletes
+    assert deletes[0]["range"]["startIndex"] == 0
+    return deletes[0]["range"]["endIndex"]
+
+
+@pytest.mark.asyncio
+async def test_demote_removes_five_columns_when_the_table_has_image():
+    assert await _demote_deleting(["key", "Source", "Type", "Content", "Image"]) == 5
+
+
+@pytest.mark.asyncio
+async def test_demote_removes_four_columns_for_a_legacy_table():
+    assert await _demote_deleting(["key", "Source", "Type", "Content"]) == 4
+
+
+@pytest.mark.asyncio
+async def test_demote_removes_no_more_than_four_when_the_table_cannot_be_read():
+    assert await _demote_deleting([], unreadable=True) == 4
+    assert await _demote_deleting([]) == 4

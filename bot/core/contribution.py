@@ -1,6 +1,8 @@
 """Pure helpers for the unified contribution table (Milestone D).
 
-One table per target group. Each row is [key, source_name, type, content]:
+One table per target group. Each row is [key, source_name, type, content, image]
+(4 cells, no image, for a Table made before the Image column; see image_column).
+The `content` shown below is the note for an evidence row; its image link is the 5th cell:
   feeds:<pid>            member name   Feeder       placeholder: blank if unsolved, the
                                                     completion mark for a complete no-answer
                                                     puzzle; blank for an unsolved puzzle with
@@ -107,7 +109,8 @@ def contribution_rows(tag_group_id, members, evidence, link_for=None,
                any other group yields no row). The target's
                own 'target' self-edge matches no branch below and yields no row (the
                target heads the table, it is not a contribution of itself).
-    evidence : list of dicts {"id","source_puzzle_id","content"} routed to this
+    evidence : list of dicts {"id","source_puzzle_id","note","image_url","content"}
+               ("content" is note + URL in one string, for the 4-cell layout) routed to this
                target (may be empty). Used only for informs members. An item
                with source_puzzle_id None belongs to the hunt rather than to
                any one puzzle (optionally carrying a "source_label") and is

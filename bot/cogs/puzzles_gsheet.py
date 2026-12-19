@@ -1439,8 +1439,8 @@ class GoogleSheets(commands.Cog):
         inverse of promote_tab_to_target.
 
         Save the user flavour + bot progress/solution from the target (offset 1)
-        header, delete the contribution Table and its CONTRIBUTION_WIDTH left
-        columns (the solver grid slides back to column A), then regenerate the
+        header, delete the contribution Table and its bot columns
+        at the left (4, or 5 with the Image column) (the solver grid slides back to column A), then regenerate the
         plain puzzle header at offset 0 and restore the saved values. The header
         is regenerated rather than shifted because promote now lands it at offset
         1, so the column delete removes it instead of sliding it back.
@@ -1487,12 +1487,14 @@ class GoogleSheets(commands.Cog):
                 if vals and vals[0]:
                     saved[label] = (vals[0][0], row, col)
 
-        # 2. Delete the contribution columns (solver grid slides back to column A).
+        # 2. Delete the bot's columns (solver grid slides back to column A): the
+        #    width of the Table actually on the tab, read before it goes.
         if in_target_layout:
+            band = await self._own_band_width(page_id, spreadsheet_id)
             await self.batch_update({"requests": [{
                 "deleteDimension": {
                     "range": {"sheetId": page_id, "dimension": "COLUMNS",
-                              "startIndex": 0, "endIndex": self.CONTRIBUTION_WIDTH},
+                              "startIndex": 0, "endIndex": band},
                 }
             }]}, spreadsheet_id=spreadsheet_id)
 
@@ -2529,7 +2531,56 @@ class GoogleSheets(commands.Cog):
 
     # --- Task 9: in-place promotion ----------------------------------------
 
-    CONTRIBUTION_WIDTH = 4   # cols A-D
+    # The width of the LEGACY bot band (cols A-D): a roll-up made before the Image
+    # column, and the most a demote removes without positive evidence of more. The
+    # band follows the Table: promote opens len(_own_table_header(puzzle)) columns
+    # and demote removes _own_band_width (5 only when the Table has Image).
+    CONTRIBUTION_WIDTH = 4
+
+    async def _own_table(self, page_id, spreadsheet_id):
+        """(table, tab title) of `page_id`'s own contribution Table from one
+        sheet_list read; (None, None) when the tab has none."""
+        for sh in (await self.sheet_list(spreadsheet_id))["sheets"]:
+            if sh["properties"]["sheetId"] == int(page_id):
+                table = select_table(sh.get("tables"), contribution_table_name(page_id))
+                return (table, sh["properties"].get("title")) if table else (None, None)
+        return None, None
+
+    async def _band_width_of(self, table, title, page_id, spreadsheet_id) -> int:
+        """How many columns at the left of the tab are the bot's: the width of
+        its own `table`. 5 only when the Table's header row positively shows the
+        Image column after Content; otherwise (legacy header, a mini's given
+        table, a Table or header that cannot be read) CONTRIBUTION_WIDTH. Never
+        more than that without evidence -- deleting too many columns eats
+        solver work."""
+        from bot.cogs import sheet_layout
+        from bot.core.contribution import contribution_has_image
+        try:
+            if not table or not title:
+                return self.CONTRIBUTION_WIDTH
+            row = table.get("range", {}).get("startRowIndex", sheet_layout.FROZEN_ROWS)
+            safe_name = title.replace("'", "''")
+            resp = await self._values_get(spreadsheet_id,
+                                          f"'{safe_name}'!A{row + 1}:F{row + 1}")
+            vals = resp.get("values") or []
+            header = [str(c) for c in (vals[0] if vals else [])]
+            return (len(self.CONTRIBUTION_HEADER) if contribution_has_image(header)
+                    else self.CONTRIBUTION_WIDTH)
+        except Exception:
+            logger.exception("_band_width_of: could not read the Table header of page %s; "
+                             "assuming the legacy %d-column band", page_id,
+                             self.CONTRIBUTION_WIDTH)
+            return self.CONTRIBUTION_WIDTH
+
+    async def _own_band_width(self, page_id, spreadsheet_id) -> int:
+        """_band_width_of for the Table currently on `page_id` (one sheet_list
+        read, one header read); CONTRIBUTION_WIDTH when it cannot be read."""
+        try:
+            table, title = await self._own_table(page_id, spreadsheet_id)
+        except Exception:
+            logger.exception("_own_band_width: sheet_list failed for page %s", page_id)
+            return self.CONTRIBUTION_WIDTH
+        return await self._band_width_of(table, title, page_id, spreadsheet_id)
 
     # The header layouts a contribution tab can be in. Telling them apart needs
     # A1 AND B1: a live probe against a scratch spreadsheet (D7, 2026-08-31)
@@ -2572,11 +2623,7 @@ class GoogleSheets(commands.Cog):
 
     async def _own_table_present(self, page_id, spreadsheet_id) -> bool:
         """Whether `page_id` carries its own contribution Table. One sheet_list read."""
-        sheets = (await self.sheet_list(spreadsheet_id))["sheets"]
-        for s in sheets:
-            if s["properties"]["sheetId"] == int(page_id):
-                return bool(select_table(s.get("tables"), contribution_table_name(page_id)))
-        return False
+        return (await self._own_table(page_id, spreadsheet_id))[0] is not None
 
     def _header_cut(self, page_id, from_col, to_col) -> dict:
         """cutPaste of the three header cells (rows 1-3) between two columns."""
@@ -2588,7 +2635,7 @@ class GoogleSheets(commands.Cog):
 
     async def _promote_compact(self, puzzle, spreadsheet_id, header_links=None, *,
                                known_tableless=False) -> None:
-        """Compact promote: ONE batch that opens CONTRIBUTION_WIDTH columns at A,
+        """Compact promote: ONE batch that opens the Table's width of columns at A,
         moves the three header cells from the pushed-right column to
         TARGET_HEADER_SHIFT, and adds the Table. Idempotent: a tab that already
         has its own Table is left alone (unless the caller just proved it has none)."""
@@ -2598,7 +2645,7 @@ class GoogleSheets(commands.Cog):
         # by hand while the header is in B would be re-promoted.
         if not known_tableless and await self._own_table_present(page_id, spreadsheet_id):
             return
-        w, shift = self.CONTRIBUTION_WIDTH, self.TARGET_HEADER_SHIFT
+        w, shift = len(self._own_table_header(puzzle)), self.TARGET_HEADER_SHIFT
         reqs = [
             {"insertDimension": {
                 "range": {"sheetId": page_id, "dimension": "COLUMNS",
@@ -2628,15 +2675,17 @@ class GoogleSheets(commands.Cog):
 
     async def _demote_compact(self, puzzle, spreadsheet_id, header_links=None) -> None:
         """Compact demote: ONE batch that moves the header cells back to where
-        promote's cut left the originals, then deletes the CONTRIBUTION_WIDTH
-        columns. A tab with no own Table is already demoted: nothing to do."""
+        promote's cut left the originals, then deletes the bot's columns
+        (_own_band_width: the width of the Table actually on the tab). A tab with no own Table is already demoted: nothing to do."""
         from bot.cogs import sheet_layout
         page_id = puzzle.google_page_id
-        if not await self._own_table_present(page_id, spreadsheet_id):
+        table, title = await self._own_table(page_id, spreadsheet_id)
+        if table is None:
             logger.warning("demote_tab_to_puzzle: compact tab %s has no contribution "
                            "Table; already demoted, nothing to do", page_id)
             return
-        w, shift = self.CONTRIBUTION_WIDTH, self.TARGET_HEADER_SHIFT
+        w = await self._band_width_of(table, title, page_id, spreadsheet_id)
+        shift = self.TARGET_HEADER_SHIFT
         reqs = [
             self._header_cut(page_id, shift, w),
             {"deleteDimension": {"range": {
@@ -2659,7 +2708,7 @@ class GoogleSheets(commands.Cog):
         the SAME geometry as a freshly generated target: header at offset 1, the
         contribution Table at A4.
 
-        Insert CONTRIBUTION_WIDTH blank columns at the left so the solver grid
+        Insert blank columns (the width of the header about to be laid down) at the left so the solver grid
         rides clear to the right (cols E+), then unmerge + clear the frozen
         header rows and re-stamp the canonical target header at offset 1 (the
         insert pushes the old header to offset 4, whose merges would otherwise
@@ -2717,11 +2766,12 @@ class GoogleSheets(commands.Cog):
             if vals and vals[0]:
                 saved[label] = (vals[0][0], self.get_row(ref), self.get_column(ref))
 
-        # 2. Insert contribution-width columns at column A (solver grid -> E+).
+        # 2. Insert the Table's width of columns at column A (solver grid clear of it).
         await self.batch_update({"requests": [{
             "insertDimension": {
                 "range": {"sheetId": page_id, "dimension": "COLUMNS",
-                          "startIndex": 0, "endIndex": self.CONTRIBUTION_WIDTH},
+                          "startIndex": 0,
+                          "endIndex": len(self._own_table_header(puzzle))},
                 "inheritFromBefore": False,
             }
         }]}, spreadsheet_id=spreadsheet_id)
