@@ -107,12 +107,26 @@ Image blank.
 
 The hunt-level Evidence tab is unchanged (it keeps `evidence_cell_content`).
 
+### When a roll-up gets the column (user, 2026-12-19 — supersedes "every roll-up")
+
+A roll-up gets the Image column **the first time it would show an image link** — i.e. a
+render of that roll-up includes an evidence row with an image — and never before. Roll-ups
+are created at four columns, as before this feature. Once added, the column stays.
+
+Examples:
+- Plum Meta has no evidence → its roll-up stays four columns.
+- Someone attaches a screenshot to Plum Meta → on that refresh the column is inserted and
+  the link fills it.
+- Evidence with a note but no image → stays four columns.
+- The screenshot is later removed → the column stays (taking it out would move the
+  solvers' work back).
+
 ### New and existing tables
 
-- `CONTRIBUTION_HEADER` becomes `["key", "Source", "Type", "Content", "Image"]`, so new
-  tables are created with it.
-- An existing table (header has no "Image" after Content) is **upgraded in place on its
-  next refresh** (user, 2026-12-19, option B): one column is inserted right after Content
+- New tables are created with the four legacy columns; the five-column header
+  `["key", "Source", "Type", "Content", "Image"]` appears only by upgrade (above).
+- A four-column table that now has an image to show is **upgraded in place on that
+  refresh** (user, 2026-12-19, option B): one column is inserted right after Content
   from the Table's header row to the bottom of the sheet (not the bot's frozen header rows
   above it, whose cells the bot writes at fixed positions), the header cell is set to "Image", and the Table's range grows by one
   column. Everything to the right of Content, from the Table down, moves one column right as a
