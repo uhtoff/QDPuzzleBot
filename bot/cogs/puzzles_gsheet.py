@@ -80,6 +80,17 @@ class GoogleSheets(commands.Cog):
             cache = self._written_rows = {}
         return cache
 
+    def _image_upgrade_decided(self) -> set:
+        """{(spreadsheet, page, tableId)} of roll-up Tables whose Image-column
+        upgrade is settled in this process: the header was not legacy, or the
+        upgrade was sent, or it failed (tried once per process; a deploy
+        restarts the bot, which retries it). Saves the header read on every
+        later render (one service account shares the Sheets quota)."""
+        decided = self.__dict__.get("_image_upgrade_done")
+        if decided is None:   # built without __init__ (tests)
+            decided = self._image_upgrade_done = set()
+        return decided
+
     @commands.Cog.listener()
     async def on_ready(self):
         print(f"{type(self).__name__} Cog ready.")
@@ -2897,12 +2908,19 @@ class GoogleSheets(commands.Cog):
         Returns True when the upgrade was sent. Any failure is logged and
         returns False: the render goes on in the legacy layout.
 
+        Each Table is decided once per process (_image_upgrade_decided): a
+        settled Table costs no read on later renders. The batch is sent with
+        retry_ambiguous=False: replaying an insert Google already applied would
+        insert a second column and set a stale Table range.
+
         Known limit: a solver column literally named "Image" right after
         Content on a legacy Table reads as already upgraded."""
         from bot.core.contribution import contribution_has_image
         if snapshot is None or getattr(puzzle, "mini_of", None):
             return False
         page_id = puzzle.google_page_id
+        decided = self._image_upgrade_decided()
+        memo_key = None
         try:
             sheet = next((s for s in snapshot
                           if s["properties"]["sheetId"] == int(page_id)), None)
@@ -2910,6 +2928,9 @@ class GoogleSheets(commands.Cog):
                 return False
             table = select_table(sheet.get("tables"), contribution_table_name(page_id))
             if table is None:
+                return False
+            memo_key = (spreadsheet_id, int(page_id), table.get("tableId"))
+            if memo_key in decided:
                 return False
             rng = table.get("range", {})
             header_row = rng.get("startRowIndex", 0)
@@ -2926,6 +2947,7 @@ class GoogleSheets(commands.Cog):
             header = [str(c) for c in (vals[0] if vals else [])]
             legacy = self.LEGACY_CONTRIBUTION_HEADER
             if header[:len(legacy)] != legacy or contribution_has_image(header):
+                decided.add(memo_key)
                 return False
             image_col = key_col + len(legacy)
             widened = dict(rng, sheetId=int(page_id), endColumnIndex=end_col + 1)
@@ -2947,9 +2969,12 @@ class GoogleSheets(commands.Cog):
                 {"updateTable": {
                     "table": {"tableId": table.get("tableId"), "range": widened},
                     "fields": "range"}},
-            ]}, spreadsheet_id=spreadsheet_id)
+            ]}, spreadsheet_id=spreadsheet_id, retry_ambiguous=False)
+            decided.add(memo_key)
             return True
         except Exception:
+            if memo_key is not None:
+                decided.add(memo_key)
             logger.exception("_upgrade_contribution_image_column: could not add the "
                              "Image column on page %s; keeping the legacy layout", page_id)
             return False

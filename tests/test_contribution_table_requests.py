@@ -726,7 +726,7 @@ def test_render_contribution_builds_rows_and_reconciles():
     cog.reconcile_table = fake_reconcile
 
     async def fake_ensure(page_id, spreadsheet_id=None):
-        return True
+        return None  # Table just created: no snapshot (the real contract)
 
     cog._ensure_contribution_table = fake_ensure
 
@@ -765,7 +765,7 @@ def test_render_contribution_includes_self_feeding_target():
     cog.reconcile_table = fake_reconcile
 
     async def fake_ensure(page_id, spreadsheet_id=None):
-        return True
+        return None  # Table just created: no snapshot (the real contract)
 
     cog._ensure_contribution_table = fake_ensure
 
@@ -1848,7 +1848,7 @@ def test_render_contribution_legacy_table_keeps_four_cell_rows():
     cog.reconcile_table = fake_reconcile
 
     async def fake_ensure(page_id, spreadsheet_id=None):
-        return True
+        return None  # Table just created: no snapshot (the real contract)
 
     cog._ensure_contribution_table = fake_ensure
     meta = PuzzleData()
@@ -1894,7 +1894,7 @@ def _upgrade_cog(header, fail=False):
     async def fake_batch(body, spreadsheet_id=None, retry_ambiguous=True):
         if fail:
             raise RuntimeError("sheets 500")
-        sent.append(body)
+        sent.append(dict(body, _retry_ambiguous=retry_ambiguous))
         return {}
     cog.batch_update = fake_batch
     return cog, sent, reads
@@ -2001,7 +2001,8 @@ def test_upgrade_failure_returns_false_and_the_render_writes_four_cells():
            "note": "blue", "image_url": "http://u/1"}]
     asyncio.run(cog.render_contribution(_target_puzzle(), tag_group_id=5,
                                         members=[inf], evidence=ev))
-    assert len(attempts) == 2  # the direct call and the render's call
+    # Tried once per process: the render does not retry the failed upgrade.
+    assert len(attempts) == 1
     writes = [r["updateCells"] for body in sent for r in body["requests"]
               if "updateCells" in r and r["updateCells"].get("rows")
               and r["updateCells"]["range"]["startRowIndex"] == 4]
@@ -2030,3 +2031,92 @@ def test_render_upgrades_then_reconciles_with_a_fresh_snapshot():
     asyncio.run(cog.render_contribution(_target_puzzle(), 5, [], []))
     # Upgrade first; the snapshot taken before it is not reused afterwards.
     assert order == [("upgrade", True), ("reconcile", None)]
+
+
+def test_upgrade_batch_is_never_replayed_on_an_ambiguous_failure():
+    cog, sent, _ = _upgrade_cog(["key", "Source", "Type", "Content"])
+    asyncio.run(cog._upgrade_contribution_image_column(
+        _target_puzzle(), "LIVE", _upgrade_snapshot()))
+    assert sent[0]["_retry_ambiguous"] is False
+
+
+@pytest.mark.parametrize("header", [
+    ["key", "Source", "Type", "Content"],            # upgraded on the first call
+    ["key", "Source", "Type", "Content", "Image"],   # already upgraded
+    ["key", "Answer", "Length", "Notes"],            # not a legacy roll-up
+])
+def test_a_decided_table_costs_no_header_read_on_the_next_render(header):
+    cog, sent, reads = _upgrade_cog(header)
+    for _ in range(2):
+        asyncio.run(cog._upgrade_contribution_image_column(
+            _target_puzzle(), "LIVE", _upgrade_snapshot()))
+    assert len(reads) == 1
+    assert len(sent) == (1 if header[-1] == "Content" else 0)
+
+
+def test_a_failed_upgrade_is_not_retried_on_the_next_render():
+    cog, _, reads = _upgrade_cog(["key", "Source", "Type", "Content"], fail=True)
+    results = [asyncio.run(cog._upgrade_contribution_image_column(
+        _target_puzzle(), "LIVE", _upgrade_snapshot())) for _ in range(2)]
+    assert results == [False, False]
+    assert len(reads) == 1
+
+
+def test_a_different_table_on_the_same_tab_is_still_checked():
+    cog, sent, reads = _upgrade_cog(["key", "Source", "Type", "Content"])
+    snap = _upgrade_snapshot()
+    asyncio.run(cog._upgrade_contribution_image_column(_target_puzzle(), "LIVE", snap))
+    snap = _upgrade_snapshot()
+    snap[0]["tables"][0]["tableId"] = "T2"  # the Table was deleted and remade
+    asyncio.run(cog._upgrade_contribution_image_column(_target_puzzle(), "LIVE", snap))
+    assert len(reads) == 2
+    assert len(sent) == 2
+
+
+def test_after_an_upgrade_the_real_reconcile_writes_five_cells():
+    cog = _cog()
+    cog.get_spreadsheet_id = lambda: "LIVE"
+    cog.spreadsheet_of = lambda p: "LIVE"
+    legacy = ["key", "Source", "Type", "Content", "Theory"]
+    upgraded = ["key", "Source", "Type", "Content", "Image", "Theory"]
+    state = {"upgraded": False}
+
+    async def fake_ensure(puzzle, spreadsheet_id=None):
+        return _upgrade_snapshot()  # pre-upgrade: Table A..E
+    cog._ensure_contribution_table = fake_ensure
+
+    async def fake_sheet_list(spreadsheet_id=None):
+        snap = _upgrade_snapshot()
+        if state["upgraded"]:
+            snap[0]["tables"][0]["range"]["endColumnIndex"] = 6
+        return {"sheets": snap}
+    cog.sheet_list = fake_sheet_list
+
+    async def fake_values_get(spreadsheet_id, a1_range):
+        header = upgraded if state["upgraded"] else legacy
+        if a1_range.endswith("4"):  # the upgrade's header-row read
+            return {"values": [header]}
+        return {"values": [[], [], [], header]}
+    cog._values_get = fake_values_get
+    sent = []
+
+    async def fake_batch(body, spreadsheet_id=None, retry_ambiguous=True):
+        if any("updateTable" in r for r in body["requests"]) and not state["upgraded"]:
+            state["upgraded"] = True
+        sent.append(body)
+        return {}
+    cog.batch_update = fake_batch
+
+    inf = PuzzleData()
+    inf.id, inf.name = 2, "Inf"
+    inf.tag_edges = {5: {"informs"}}
+    ev = [{"id": 9, "source_puzzle_id": 2, "content": "blue\nhttp://u/1",
+           "note": "blue", "image_url": "http://u/1"}]
+    asyncio.run(cog.render_contribution(_target_puzzle(), tag_group_id=5,
+                                        members=[inf], evidence=ev))
+    assert state["upgraded"]
+    writes = [r["updateCells"] for body in sent for r in body["requests"]
+              if "updateCells" in r and r["updateCells"].get("rows")
+              and r["updateCells"]["range"]["startRowIndex"] == 4]
+    assert writes
+    assert len(writes[0]["rows"][0]["values"]) == 5
