@@ -112,22 +112,32 @@ The hunt-level Evidence tab is unchanged (it keeps `evidence_cell_content`).
 - `CONTRIBUTION_HEADER` becomes `["key", "Source", "Type", "Content", "Image"]`, so new
   tables are created with it.
 - An existing table (header has no "Image" after Content) is **upgraded in place on its
-  next refresh** (user, 2026-12-19, option B): cells are inserted in the table's own rows
-  at the column after Content (shift right, not a whole sheet column), the header cell
-  is set to "Image", and the Table's range grows by one column. Solver columns inside the
-  table move one place right, contents intact; nothing outside the table's rows moves.
+  next refresh** (user, 2026-12-19, option B): one **whole sheet column** is inserted right
+  after Content, the header cell is set to "Image", and the Table's range grows by one
+  column. Everything to the right of Content, on every row, moves one column right as a
+  block, so the solvers' grid (which sits to the right of the roll-up on every row,
+  including the roll-up's own rows) is never split. *(Superseded 2026-12-19: the first
+  version inserted cells in the Table's rows only, which would have torn the solver grid —
+  rows beside the Table shifted, rows above and below not. User chose the whole column.)*
+- **The bot's column band follows the Table.** A target tab's bot band (the columns opened
+  at the left on promote, removed on demote) is as wide as the bot's own columns: 5 for a
+  roll-up with Image, 4 for a legacy roll-up or a mini's given-answers table. Promote opens
+  the width of the header it is about to lay down; demote removes the width the Table on
+  the tab actually has, so a tab promoted under the old 4-wide band never loses a column
+  of solver work.
 - Until upgraded, or if an upgrade fails, the table is written in its old 4-column layout
   (combined Content cell) via `reconcile_table`'s `rows_for_header`, so a failed upgrade
   never writes five columns into four.
 
-Example: Plum Meta's roll-up is key | Source | Type | Content | Theory (a solver column).
-After the refresh: key | Source | Type | Content | Image | Theory, each row's Theory text
-still on that row.
+Example: Plum Meta's roll-up is key | Source | Type | Content | Theory (a solver column
+inside the Table), with the solvers' grid from column F on every row. After the refresh:
+key | Source | Type | Content | Image | Theory, each row's Theory text still on that row,
+and the whole grid one column further right, rows above, beside and below the Table alike.
 
 ### Must be checked live before it ships
 
-The test suite fakes the Sheets API, so how Sheets treats a cell insert in the middle of a
-native Table is unproven. Before this reaches live: on the test server, a target with a
+The test suite fakes the Sheets API, so how Sheets treats a whole-column insert in the
+middle of a native Table is unproven. Before this reaches live: on the test server, a target with a
 solver column inside its roll-up, refresh, and check the result matches the example above.
 If Sheets mishandles it, fall back to option A (new tables only) and say so.
 
@@ -136,8 +146,9 @@ If Sheets mishandles it, fall back to option A (new tables only) and say so.
 - **Used:** a tri-state column (chosen). Rejected: filtering on solved state alone (no way
   to mark by hand); a plain boolean set on solve (can't tell "marked not used" from "never
   touched", and every solve/unsolve must write evidence).
-- **Image column:** B, new tables plus upgrade in place (chosen, so the current hunt gets
-  it). Rejected: A, new tables only (safe, but the hunt in progress never gets it); keeping
+- **Image column:** B, new tables plus upgrade in place by a whole-column insert (chosen, so
+  the current hunt gets it). Rejected: inserting cells in the Table's rows only (tears the
+  solver grid). Rejected: A, new tables only (safe, but the hunt in progress never gets it); keeping
   one cell with a rich link (not what was asked).
 
 ## Left to the builder

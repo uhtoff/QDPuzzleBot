@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-19-evidence-jigsaw-design.md`
 
+> **Amended 2026-12-19 (after Task 5 review):** the in-place upgrade inserts a whole sheet column, and the bot's column band (promote/demote) follows the Table's width — see the spec's "New and existing tables". Task 5 carries the band fix; Task 6 the whole-column upgrade.
+
 ## Global Constraints
 
 - Branch work lands on **`staging`** (not `main`). Base: local `staging` (`3f3a6944` or later).
@@ -162,17 +164,17 @@
 
 **Interfaces:**
 - Consumes: `contribution_has_image`, `CONTRIBUTION_HEADER`, `LEGACY_CONTRIBUTION_HEADER` (Task 5); `select_table`, `contribution_table_name`.
-- Produces: `async def _upgrade_contribution_image_column(self, puzzle, spreadsheet_id, snapshot) -> bool` — True if it sent an upgrade. Returns False, sending nothing, unless the Table's header row starts with exactly `LEGACY_CONTRIBUTION_HEADER` and `contribution_has_image` is false. When upgrading, one `batch_update` with, in order: `insertRange` over the Table's rows (`startRowIndex = header_row`, `endRowIndex = table_end`) × columns `key_col+4 .. key_col+5`, `shiftDimension: "COLUMNS"`; an `updateCells` writing `"Image"` at `(header_row, key_col+4)` in the header style the header row uses; an `updateTable` widening the Table's range by one column if Sheets did not (the live check settles whether it is needed — keep it unless the check shows it errors). Any exception: log with `logger.exception`, return False; the render goes on (and `rows_for_header` writes 4 columns, because the header still reads legacy).
+- Produces: `async def _upgrade_contribution_image_column(self, puzzle, spreadsheet_id, snapshot) -> bool` — True if it sent an upgrade. Returns False, sending nothing, unless the Table's header row starts with exactly `LEGACY_CONTRIBUTION_HEADER` and `contribution_has_image` is false. When upgrading, one `batch_update` with, in order: `insertDimension` of ONE whole sheet column (`dimension: "COLUMNS"`, `startIndex = key_col+4`, `endIndex = key_col+5`, `inheritFromBefore: true`) — never `insertRange` over the Table's rows only, which would tear the solver grid that sits right of the roll-up on every row (spec, superseded note, 2026-12-19); an `updateCells` writing `"Image"` at `(header_row, key_col+4)` in the header style the header row uses; an `updateTable` widening the Table's range by one column if Sheets did not (the live check settles whether it is needed — keep it unless the check shows it errors). Any exception: log with `logger.exception`, return False; the render goes on (and `rows_for_header` writes 4 columns, because the header still reads legacy).
 - When `snapshot` is None (Table just created/promoted), skip — a just-created Table already has the new header.
 
 - [ ] **Step 1: Failing tests** (fake Sheets, the file's existing harness):
-  - legacy header `["key","Source","Type","Content","Theory"]` at row 4 → requests are `insertRange` at column index `key_col+4` with `shiftDimension "COLUMNS"` spanning only the Table's rows, then the header cell `"Image"`.
+  - legacy header `["key","Source","Type","Content","Theory"]` at row 4 → requests are one `insertDimension` COLUMNS at `startIndex key_col+4`, `endIndex key_col+5` (whole column, no row bounds), then the header cell `"Image"`; assert no `insertRange` is sent.
   - header already has Image → no request.
   - given header `["key","Answer","Length","Notes"]` → no request.
   - batch_update raises → method returns False, no exception, and the following reconcile writes 4-cell rows (assert the written row width).
 - [ ] **Step 2: Run**; FAIL. **Step 3: Implement.** **Step 4: Run** the requests + reconcile test files; PASS. Mutation: shift the insert index by one → first test red; restore.
 - [ ] **Step 5: Hand-test script** at `docs/hand-tests/2026-12-19-rollup-image-column.md`, marked "not yet run". Setup on **test** (puzzbot.com, staging deploy): a target puzzle with an existing 4-column roll-up; add a solver column "Theory" inside the Table with text on two rows; log two pieces of evidence attached to it, one with an image. Checks, in order (first two rest on behaviour the suite only fakes):
-  1. Trigger a refresh (edit an evidence note) → the Table shows key | Source | Type | Content | Image | Theory; each Theory text is still on its own row.
+  1. Trigger a refresh (edit an evidence note) → the Table shows key | Source | Type | Content | Image | Theory; each Theory text is still on its own row; solver work right of the Table (put some in a row above, beside and below the Table first) has all moved one column right together.
   2. The Table's filter/banding covers the Image column (it is inside the Table, not beside it).
   3. The image row's Image cell reads "image" and opens the image; the other row's Image cell is blank; Content holds only the note.
   4. A second refresh changes nothing (no second insert).
