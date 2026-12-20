@@ -39,6 +39,9 @@ class AdditionalSheetData:
     # A tab a solver made in the puzzle's own file, registered by the tab poller
     # (migration 074): the bot never writes its cells, only its colour and place.
     solver_tab: bool = False
+    # The bot's matching tab for the puzzle's given answers (migration 082); a
+    # hunt-level sheet never has it.
+    given_matching: bool = False
     # A hunt-level sheet's discussion thread off the hunt's general channel
     # (migration 076); None for puzzle extras and hunt sheets made before it.
     thread_id: Optional[int] = None
@@ -59,6 +62,13 @@ class PuzzleData:
     google_sheet_id: str = ""
     # Header layout this puzzle's sheet was created with (migration 060).
     header_layout: str = "full"
+    # A mini whose own tab has been made ready for its parent's given answers
+    # (migration 083): the tab is in the target layout and holds the table of the
+    # given answers placed on it. Read by the sheet code's header shift; set only
+    # once the tab has been laid out, never cleared. Not written by commit():
+    # only PuzzleJsonDb.mark_given_ready sets it, so a stale copy saved whole
+    # cannot clear it.
+    given_ready: bool = False
     additional_sheets: List[AdditionalSheetData] = field(default_factory=list)
     status: str = ""
     solved: bool = False
@@ -85,6 +95,12 @@ class PuzzleData:
     # when True, so an ordinary commit costs no extra queries and a stale object
     # cannot delete answers.
     answers_dirty: bool = False
+    # puzzle_answers rows with `given` = 1 (migration 081): answers the puzzle HANDS
+    # OUT, never its own. They are not in `answers`, so nothing that counts, announces
+    # or solves from `answers` can see them. None means "not loaded"; [] after a load
+    # with none. Written only by the add/update/delete_given_answer store methods --
+    # commit() never touches them.
+    given_answers: Optional[List[AnswerData]] = None
     expected_answers: int = 1
     expected_answers_confirmed: bool = True
     # Puzzle-level "belongs to no meta" flag (migration 070).
@@ -112,6 +128,9 @@ class PuzzleData:
                     utc_date = db_date.replace(tzinfo=datetime.timezone.utc)
                     setattr(puz,attr,utc_date)
             elif attr == "feeds_nothing":
+                setattr(puz, attr, bool(puzzle_data.get(attr)))
+            elif attr == "given_ready":
+                # A TINYINT comes back as an int; the sheet code tests `is True`.
                 setattr(puz, attr, bool(puzzle_data.get(attr)))
             elif attr in puzzle_data:
                 setattr(puz, attr, puzzle_data.get(attr))

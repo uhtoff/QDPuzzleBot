@@ -42,6 +42,10 @@ def _setup(PuzzleDb, TagGroupDb, groups, *, move_error=None, failing_group_ids=(
             raise move_error
     gsheet_cog.move_puzzle_to_solved_sheet = AsyncMock(side_effect=move)
 
+    async def mark(puzzle):
+        log.append(("mark", puzzle.id))
+    gsheet_cog.mark_solved_in_place = AsyncMock(side_effect=mark)
+
     bot = MagicMock()
     bot.get_cog.return_value = gsheet_cog
     svc = PuzzleService(bot)
@@ -147,15 +151,20 @@ def test_a_metas_group_is_stamped_solved_even_when_its_own_table_fails(PuzzleDb,
 @patch("bot.core.puzzle_service.SheetsJsonDb")
 @patch("bot.core.puzzle_service.TagGroupJsonDb")
 @patch("bot.core.puzzle_service.PuzzleJsonDb")
-def test_a_solved_mini_rolls_up_onto_its_minimeta_after_the_move(PuzzleDb, TagGroupDb, SheetsDb):
+def test_a_solved_mini_rolls_up_onto_its_minimeta_after_its_tab_is_marked(PuzzleDb, TagGroupDb, SheetsDb):
+    # Was "after the move" with ("move", 7) first: a mini's tab no longer crosses
+    # to the solved spreadsheet on its own (user, 2026-12-20), it is marked where
+    # it is. The order the test is for is unchanged: the sheet write, then the
+    # commits, then the roll-ups.
     mini = make_puzzle(id=7, tags=[5], mini_of=3)
     parent = make_puzzle(id=3)
-    svc, log, _ = _setup(PuzzleDb, TagGroupDb, [_group(5, 100)])
+    svc, log, cog = _setup(PuzzleDb, TagGroupDb, [_group(5, 100)])
     PuzzleDb.get_by_attr.return_value = parent
 
     asyncio.run(svc.solve(None, make_hunt(), mini, "ANSWER"))
 
-    assert log == [("move", 7), ("target", 5, 2), ("minimeta", 3, 2)]
+    assert log == [("mark", 7), ("target", 5, 2), ("minimeta", 3, 2)]
+    cog.move_puzzle_to_solved_sheet.assert_not_awaited()
 
 
 @patch("bot.core.puzzle_service.SheetsJsonDb")

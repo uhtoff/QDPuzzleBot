@@ -151,21 +151,23 @@ test_bang_create_lock.py                 test_bang_edge_atomicity.py
 test_bang_group_lock_atomicity.py        test_bulk_edge_atomicity.py
 test_canvas_toggle_store.py              test_channel_activity_live_db.py
 test_convert_feeder_lock.py              test_expected_feeding_answers_store.py
-test_google_link_store.py                test_header_style_store.py
-test_hunt_category_cascade.py            test_hunt_guild_scoping.py
-test_hunt_tab_ids_store.py               test_is_target_derivation.py
-test_media_caption_live_db.py            test_media_gc.py
-test_message_delete_cascade.py           test_mini_of_hydration_live_db.py
-test_minis_follow_parent_live_db.py      test_missing_row_update_logs.py
-test_multi_team_category_live_db.py      test_multi_team_live_db.py
-test_page_key_rows_live_db.py            test_parent_rollup_live_db.py
-test_puzzle_answers_repair_migration.py  test_puzzle_answers_store.py
-test_puzzle_image_positions.py           test_puzzle_lookup_live_db.py
-test_subpuzzle_rollups_migration.py      test_tag_edges.py
-test_tag_group_target_ids_store.py       test_team_access_live_db.py
-test_team_invites_live_db.py             test_template_link_live_db.py
-test_unread_counts_live_db.py            test_voice_store.py
-test_web_mini_reads_live_db.py
+test_given_answers_store.py              test_given_hunt_matching_unchanged.py
+test_given_matching_sheet_store.py       test_given_mini_group_lifecycle.py
+test_given_placements_store.py           test_google_link_store.py
+test_header_style_store.py               test_hunt_category_cascade.py
+test_hunt_guild_scoping.py               test_hunt_tab_ids_store.py
+test_is_target_derivation.py             test_media_caption_live_db.py
+test_media_gc.py                         test_message_delete_cascade.py
+test_mini_of_hydration_live_db.py        test_minis_follow_parent_live_db.py
+test_missing_row_update_logs.py          test_multi_team_category_live_db.py
+test_multi_team_live_db.py               test_page_key_rows_live_db.py
+test_parent_rollup_live_db.py            test_puzzle_answers_repair_migration.py
+test_puzzle_answers_store.py             test_puzzle_image_positions.py
+test_puzzle_lookup_live_db.py            test_subpuzzle_rollups_migration.py
+test_tag_edges.py                        test_tag_group_target_ids_store.py
+test_team_access_live_db.py              test_team_invites_live_db.py
+test_template_link_live_db.py            test_unread_counts_live_db.py
+test_voice_store.py                      test_web_mini_reads_live_db.py
 ```
 
 The convention: `from bot.store import mydb` for a cursor, and `live_hunt_id()` from
@@ -184,6 +186,25 @@ production breakage the tests were reporting. So:
 - `puzzlebot_test` is small (single-digit hunts), so "no duplicates here" says little about
   production. Migration 038's header is the standard to match: verify against prod, or say
   plainly that you could not and ship a pre-flight query in the header (as 040 does).
+
+### Frontend tests
+
+- `cd frontend && npm test` — vitest, in node (no jsdom): pure functions in `src/lib/` and rendered markup.
+- `cd frontend && timeout 600 npm run e2e > /tmp/e2e.log 2>&1` — Playwright in a real Chromium (local only, not in
+  CI yet). It builds the SPA itself (`vite build` into the gitignored `frontend/.e2e-dist`, from
+  `e2e/global-setup.ts`) and serves it by request interception on `https://dashboard.example`, with a stateful fake
+  API (`e2e/fakeApi.ts`, built on `ops/guide-screenshots/fixtures.mjs`); no server, port or network. Unmocked `/api`
+  calls fail the test. Like the server (`@pushes_board()`), the fake pushes a board event on the activity socket
+  after each successful given-answer write. Two projects: `desktop` (1280×900) and `phone` (390×844, tests tagged
+  `@phone`; desktop Chromium at phone width, no touch emulation). Type-check the tests with `npx tsc -p e2e`.
+- A Mantine Modal or Drawer stays mounted, and "visible" to Playwright, through its ~200 ms exit transition: to
+  assert that something is STILL open after a key press, use `expectOpen` / `expectPanelOpen` / `expectDrawerOpen`
+  (`e2e/helpers.ts`), which first wait for every running animation to finish; never a bare `toBeVisible()`.
+- `@playwright/test` is pinned to **1.61.1** because its `browsers.json` wants chromium revision **1228**, the one
+  cached in `~/.cache/ms-playwright`: nothing is downloaded. Bumping it needs `npx playwright install chromium`.
+- Name browser tests `*.e2e.ts` (vitest collects only `*.test.*` / `*.spec.*`). Locate by role, label and text.
+- The given-answers dialog's interaction (taps, row menu, Escape layering, the over-fill question, failures, live
+  updates, the phone sheet) is covered in `frontend/e2e/given-*.e2e.ts`.
 
 ## Linting
 
@@ -229,6 +250,124 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
 - A mini's parent is `PuzzleData.mini_of`, read from the mini's hidden `subpuzzle` tag. The column
   `puzzles.parent_puzzle_id` is only written (by `create_mini`) until stage 3 drops it; read
   `mini_of`, never the column.
+- A puzzle's given answers (`puzzle_answers.given = 1`) load into `PuzzleData.given_answers`, never
+  `answers`. Any SQL on `puzzle_answers` must say which it wants. Code from before migration 081
+  reads them as the puzzle's own answers: once a site holds given answers, fix forward, never roll back.
+- A mini can be the target puzzle of a hidden `Minimeta` group that holds its parent's given answers
+  and nothing else: no members other than its own `target` row, no `subpuzzle` tag, so `check-2a.sh` allows a `Minimeta` group with no
+  `subpuzzle` tag only when its target is itself a mini. It is made on the first placement or expected
+  count (`_hidden_group_for`) and deleted with its mini (`_drop_given_group`, from every route that
+  deletes a mini: `tag_group.target_puzzle_id` has no foreign key). A placement is an
+  `answer_placements` row onto it. Placing adds no tag and announces nothing; it only schedules the puzzle's matching tab (below). The
+  group is made under that mini's lock (or under its parent's and all its minis', as a placement
+  does) and deleted under that mini's lock or its parent's (`delete_round` and
+  `_teardown_group_target` hold the group members' and target's locks); a placement holds the parent's lock and all
+  its minis' in one acquisition (`_given_under_lock`, `with_minis=True`). A given answer is placed on a
+  parent's minis only, never on any other group.
+- A puzzle's given answers get a **matching tab** (stage 3, migration 082), the one tab for both
+  tables: `GIVEN_LAYOUT` in `bot/core/matching.py` (rows rendered by `given_minis_rows` /
+  `given_answers_rows`). It is an `additional_sheets` row with `given_matching = 1`; nothing else is
+  stored. Its Tables are `given_minis_table_name(page)` / `given_answers_table_name(page)`
+  (`bot/core/sheet_tables.py`), named from the tab's page id and found by name, never by position.
+  `page_table_renames(old, new)` is the one list of page-derived Table names a move to or from the
+  solved spreadsheet must rename (`_moved_table_renames`); add any new page-named Table there.
+  `MatchingLayout` is how the hunt's tab and a puzzle's share `ensure_matching_tab` /
+  `write_matching_header_rows` (`puzzles_gsheet.py`); the solve/unsolve/update header writers skip
+  a `given_matching` extra (`_extra_takes_header`), as they skip a solver's tab, because its rows
+  1-2 are formulas. It follows the puzzle (rename: `rename_extra_tabs`; solve: moves with the
+  puzzle's tabs, so its page id changes) and is deleted with it. Never removable:
+  `remove_sheet` raises `RuntimeError("matching_sheet")` (bang refusal line, web 400
+  `matching_sheet`, no remove control in the drawer: `sheets[].matching` in the payload).
+- **Refresh** (`refresh_given_matching_tab`): scheduled, never awaited, by `schedule_given_matching`
+  from the given seams (`add_given_answers`, `edit_`/`remove_given_answer`, place / unplace /
+  clear / `set_given_feeds_nothing`, `set_given_expected`), `refresh_parent_rollup`,
+  `_after_minis_removed` and `rename_puzzle`. It runs through `refresh_given_matching_safe`:
+  debounced per puzzle, at most one running and one trailing run (after `MATCHING_RERUN_DELAY`).
+  A failed background refresh is logged (`logger.error` for a Table it could not update,
+  `logger.exception` for a raise) and **not retried**: the tab catches up on the next change, or
+  `!rebuild_matching` in the puzzle's channel repairs it (`rewrite_header_rows=True`).
+- **Lock rule.** `refresh_given_matching_tab` holds `rollup_lock(("given_matching", parent.id))` and,
+  only while it has to MAKE the tab (`_make_given_matching_tab`), takes `puzzle_lock(parent.id)`
+  inside it: the reverse of the usual order. So nothing may ever await that refresh while holding
+  that puzzle's lock (or a `puzzles_lock` that includes it): schedule it, as every trigger does.
+  `!rebuild_matching` is the one awaiting caller and therefore has no `with_puzzle_mutex`. Making
+  the tab blocks other commands on that puzzle for a few seconds, once per puzzle. It is listed
+  among the deliberate lock-order exceptions in the `bot/core/locks.py` docstring.
+- **A puzzle and its minis stay together** (user, 2026-12-20), in a tabs hunt as in a files hunt's one
+  file. A mini's tab lives in whichever spreadsheet its parent's tab is in. So in a tabs hunt a mini's solve
+  or unsolve is written on its tab where it is (`mark_solved_in_place` / `mark_unsolved_in_place`, chosen
+  by `_mini_marks_in_place`); it is the PARENT's solve or unsolve that carries every mini's tab across
+  (`sync_minis_side`, scheduled after the commit by `_schedule_minis_side_after`, one mini's lock at a time,
+  never awaited under a puzzle lock). The rule is the state, not the event: a mini moves whenever its side
+  differs from its parent's, which also heals minis that crossed alone before this rule (at the next solve
+  or unsolve in that family). **A block is never split, and its order is: main tab, matching tab, unsolved
+  minis, solved minis.** A new mini's tab is made by `mini_insert_index` in both kinds of hunt; a solved
+  mini's goes to `mini_block_end_index`; and `compute_insert_index` anchors a new puzzle's tab after whole
+  blocks (`_zone_tabs`: a mini's tabs and a matching tab count in their owner's zone, a solved mini still
+  counts, a tab on the other spreadsheet does not). A solver's own tab in a file is not part of the block.
+  An extra sheet is recorded on its puzzle's side (`add_sheet`), since an unsolved mini can now be on the
+  solved spreadsheet.
+- **A mini's own table** (stage 5, migration 083 `puzzles.given_ready`): each mini of a puzzle that has
+  given answers carries a Table of the given answers placed on it (`matching.given_mini_rows`, written by
+  `GoogleSheets.render_given_table`). It is the tab's own Table, under `contribution_table_name(page)` and in
+  the four-column band a target's tab has, which it fills (`GIVEN_TABLE_HEADER`: key, Answer, Length,
+  Notes; the bot writes the first three, Notes is the solvers'). New rows go in at their place in the given
+  list by `reconcile_table(in_order=True)`: an `insertRange` across the Table's width per new row
+  (`table_reconcile.place_in_order`), never a write over the cells below, because solvers work in this tab.
+  The header is chosen per puzzle by `_own_table_header` / `_own_table_kw` (a mini's own Table is only ever
+  this one), so promote, find, rename-on-move and archive are the target code, unforked. `given_ready` is
+  the stored truth that the mini's tab is laid out that way: `_header_shift` reads it, it is set as soon
+  as the tab has been laid out (before any row is written), and it is never cleared. `commit()` does not
+  write it (`SPECIAL_ATTR`): only `PuzzleJsonDb.mark_given_ready` does, so a stale copy saved whole cannot
+  put it back. The minis' tables are done even when the matching tab itself fails or has lost its Tables. A mini is made ready by `create_mini` when its parent
+  already has given answers (the tab is generated in the target layout), or by the first refresh after the
+  parent gets some (`_refresh_given_mini_tables`, the last step of `refresh_given_matching_tab`: a promote
+  under the MINI's lock, then the flag, then the Feeds line written back). So the lock rule above extends
+  to the minis: nothing that holds a mini's lock may await that refresh.
+- **Cost.** A steady refresh is 3 Sheets reads and up to 2 writes; making the tab about a dozen
+  calls, once. A tab deleted by hand is made again by the next refresh (its row updated; notes
+  gone). A Table renamed by hand is reported, not guessed at (`_heal_given_table_names`), unless its
+  name is the same pattern for another page id: then it is renamed back.
+- **Dashboard panel** (stage 4, no migration): `GivenAnswersSection` shows **Sort onto minis** (drawer, puzzles
+  with given answers and minis, not archived) and `PuzzleDrawer` opens it in a modal around
+  `GivenMatchingPanel`. Every decision is a tested pure function in `frontend/src/lib/givenMatching.ts`
+  (`givenRows`, `givenTotals`, `givenTap`, `reconcileGivenSelection`, `applyGivenOps`, `givenOverfill`,
+  `givenOverfillPrompt`, `checkGivenExpectedInput`, `givenHint`, `confirmedOps`, `reconcileGivenPanel`,
+  `givenPanelBusy`, `givenCanUnplace`, `givenAlsoOnMinis`, `givenExpectUnchanged`); a confirmed over-fill
+  re-derives its ops on the current data (`confirmedOps`) and only ever places, never takes off; the component only forwards them. Its clicks, Escape handling, row menu, phone sheet and dialogs are
+  covered in a real browser by `frontend/e2e/given-*.e2e.ts` (`npm run e2e`, see "Frontend tests"); a real server,
+  Discord, the sheet and a real phone still need the hand-test in `docs/PLANS.md`. Escape layering: Mantine's modals
+  listen for Escape on `window` in the CAPTURE phase, so the panel's own Escape listener is a capture listener too
+  (a bubble one, added by the re-render a closing menu or question causes mid-event, also ran). Tap-then-tap only, no drag.
+- **Optimistic hooks** (`frontend/src/api.ts`): every given-answer write (`useAddGiven`, `useEditGiven`,
+  `useRemoveGiven`, `usePlaceGiven`, `useGivenFeedsNothing`, `useSetGivenExpected`) writes its shown state into
+  the cached board at once and counts as in flight (`givenInFlight`, `flightStart`/`flightSettled`). The first
+  five count per `(hunt, puzzle)`: a response is applied, and a failure rolls back, only when it is the last
+  in flight on its puzzle (`givenOptions`, `placementOptions`), so quick taps never overwrite each other.
+  Set-expected counts under its own key (`expectedFlight`), so it never changes which of those is "last".
+  **The rule, enforced in one place:** while this tab has a given write in flight for a hunt, nothing
+  replaces that hunt's board on screen. `fetchHuntBoard` (the hunt query's `queryFn`) drops a response that
+  arrives during such a write and keeps the board in hand, whatever asked for it (the 30 s poll, a board
+  push, another action's refetch). Do not add per-trigger guards for this: three were needed before the rule
+  was put there (2026-12-18).
+  The board is refetched once, when the hunt's last write settles. While `givenWritesInFlight(uid)` is true,
+  `HuntBoard`'s board-event handler skips its hunt refetch (the server's push after each write, below, would
+  otherwise replace the cached board and take the later taps' shown state off the screen until their own
+  replies landed: `frontend/e2e/given-live.e2e.ts`, tests M and M2). So a teammate's change arriving mid-write
+  is shown when the write settles, and a request that hangs holds off that tab's board refreshes for the hunt
+  until it ends. The handler's other refetches (evidence, canvases, puzzle images) are not skipped. A test
+  that starts one of these writes must settle it: the count is module state and outlives the test.
+- **Rebuild route** `POST /api/puzzles/<id>/given_matching/rebuild` (organisers; `rebuild_given_matching` in
+  `bot/web/actions.py`) AWAITS `refresh_given_matching_tab` and takes NO puzzle lock, as `!rebuild_matching`
+  does: the refresh holds the roll-up lock and takes the puzzle's own inside it (`bot/core/locks.py`). It
+  returns 200 `{ok, problems}`; an exception is 200 `{ok: false}`.
+- **Load.** Each placement call (`place_given_answer`, `unplace_given_answer`, `clear_given_placements`,
+  `set_given_feeds_nothing` in `bot/core/puzzle_service.py`, each `@pushes_board()`) makes the decorator call
+  `WebNotifier.board_changed` (`bot/web/notifier.py`), which publishes one `{"type": "board"}` event via
+  `events.publish`; it fires once per call even when nothing changed, nothing coalesces the events, and every
+  open dashboard tab refetches the whole board on each (the activity-feed handler in
+  `frontend/src/pages/HuntBoard.tsx`). Sorting a long list quickly is the heaviest thing a solver can do to the server.
+  The sheet's matching tab follows a few seconds later (debounced); the panel does not wait for it.
 
 ## Architecture notes
 

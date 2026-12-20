@@ -15,7 +15,7 @@ from bot.core.constants import HEADER_STYLES
 from .answer_data import AnswerData
 from .puzzle_data import PuzzleData, MissingPuzzleError, AdditionalSheetData
 from .tag_group_data import TagGroupData, MINIMETA_GROUP_TYPE
-from .subpuzzle_sql import is_mini_sql
+from .subpuzzle_sql import is_mini_sql, mini_parent_sql
 from .tag_group_category_data import TagGroupCategoryData
 from .hunt_category_data import HuntCategoryData
 from .rollup_data import RollupData
@@ -722,6 +722,20 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
             "ORDER BY `id` ASC LIMIT 1", (target_puzzle_id,))
         return TagGroupData.import_dict(row) if row else None
 
+    def get_given_groups(self, parent_id: int) -> dict:
+        """{mini puzzle id: its hidden Minimeta group} for the minis of *parent_id*.
+        A mini with no group of its own is absent; the parent's own group is never
+        returned (its target is the parent, not a mini)."""
+        rows = self._fetch_all(
+            f"SELECT g.* FROM `{self.TABLE_NAME}` g JOIN puzzles m ON m.id = g.target_puzzle_id"
+            f" WHERE g.`type` = 'Minimeta' AND {is_mini_sql('m')}"
+            f" AND {mini_parent_sql('m')} = %s ORDER BY g.`id` ASC",
+            (parent_id,))
+        out: dict = {}
+        for row in rows:
+            out.setdefault(row['target_puzzle_id'], TagGroupData.import_dict(row))
+        return out
+
     def check_duplicates_in_hunt(self, name, hunt_data: HuntData, exclude_group_id=None) -> bool:
         """The base check, blind to hidden Minimeta groups: a parent's hidden group
         carries the parent's name and must not block a visible group of that name."""
@@ -866,12 +880,37 @@ class MySQLAdditionalSheetsDb(_MySQLBaseDb):
         )
         sheets = []
         for row in rows:
-            sheet = AdditionalSheetData()
-            for attr in sheet.__dict__:
-                if attr in row:
-                    setattr(sheet, attr, row[attr])
-            sheets.append(sheet)
+            sheets.append(self._sheet_from_row(row))
         return sheets
+
+    _SHEET_FLAGS = ("on_solved_sheet", "solver_tab", "given_matching")
+
+    @classmethod
+    def _sheet_from_row(cls, row, *, every_attr=False) -> AdditionalSheetData:
+        """An AdditionalSheetData from an additional_sheets row. Its flag columns
+        are TINYINTs and arrive as ints: they are made bools here, the one place
+        rows become sheets, so `sheet.given_matching is True` and a mock-safe
+        `getattr(...) is True` both hold for a row read from the database.
+        `every_attr` sets attributes the row lacks to None (the puzzle hydrator's
+        old behaviour); otherwise they keep the dataclass default."""
+        sheet = AdditionalSheetData()
+        for attr in list(sheet.__dict__):
+            if attr in row or every_attr:
+                value = row.get(attr)
+                setattr(sheet, attr, bool(value) if attr in cls._SHEET_FLAGS else value)
+        return sheet
+
+    def get_given_matching(self, puzzle_id):
+        """Return the puzzle's given-answers matching tab (the extra sheet flagged
+        given_matching, lowest id if several), or None (migration 082)."""
+        row = self._fetch_one(
+            "SELECT * FROM additional_sheets"
+            " WHERE puzzle_id = %s AND given_matching = 1 ORDER BY id ASC LIMIT 1",
+            (puzzle_id,),
+        )
+        if row is None:
+            return None
+        return self._sheet_from_row(row)
 
     def get_by_page_id(self, page_id):
         """Return the additional sheet occupying this tab, or None.
@@ -942,7 +981,8 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
     # voice_channel_id: written only by set_voice_channel (a stale PuzzleData
     # saved whole must not clear it, or its voice channel is never cleaned up).
     SPECIAL_ATTR = ['tags', 'additional_sheets', 'tag_edges', 'is_target', 'is_minimeta',
-                    'voice_channel_id', 'answers', 'answers_dirty', 'mini_of', 'mini_group_id']
+                    'voice_channel_id', 'answers', 'answers_dirty', 'given_answers', 'mini_of',
+                    'mini_group_id', 'given_ready']
 
     def construct_puzzle(self, row):
         return self.construct_puzzles([row])[0]
@@ -1001,6 +1041,13 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                 return self.construct_puzzle(row)
             logger.info(f"Unable to find puzzle for {keyword} - {value}")
             return None
+
+    def mark_given_ready(self, puzzle_id):
+        """Record that a mini's own tab is laid out for given answers (migration
+        083). The only writer of `given_ready`, and it only ever sets it: commit()
+        skips the column (SPECIAL_ATTR), so a stale PuzzleData saved whole cannot
+        put it back to 0 and send header writes to the wrong column."""
+        self._exec("UPDATE `puzzles` SET `given_ready` = 1 WHERE `id` = %s", (puzzle_id,))
 
     def set_voice_channel(self, puzzle_id, channel_id):
         """Store (or clear, with None) a puzzle's voice channel. A single narrow
@@ -1210,10 +1257,8 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             tuple(by_id),
         )
         for row in rows:
-            sheet = AdditionalSheetData()
-            for attr in list(sheet.__dict__):
-                setattr(sheet, attr, row.get(attr, None))
-            by_id[row['puzzle_id']].additional_sheets.append(sheet)
+            by_id[row['puzzle_id']].additional_sheets.append(
+                MySQLAdditionalSheetsDb._sheet_from_row(row, every_attr=True))
 
     def _hydrate_is_target(self, puzzles):
         """Derive is-target: True iff some tag_group targets this puzzle.
@@ -1268,12 +1313,15 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
     def _hydrate_answers(self, puzzles):
         """Load puzzle_answers onto every puzzle in one IN (...) query, ordered by
         (position, id). A puzzle with no rows gets [] (never None: None means "not
-        loaded"), and answers_dirty stays False."""
+        loaded"), and answers_dirty stays False. Rows marked `given` (migration 081)
+        go to given_answers, never to answers."""
         by_id = {p.id: p for p in puzzles}
         for puzzle in puzzles:
             puzzle.answers = []
+            puzzle.given_answers = []
         rows = self._fetch_all(
-            "SELECT id, puzzle_id, answer, position, feeds_nothing, created_by, created_at"
+            "SELECT id, puzzle_id, answer, position, feeds_nothing, `given`, created_by,"
+            " created_at"
             " FROM puzzle_answers"
             f" WHERE puzzle_id IN ({self._placeholders(len(by_id))})"
             " ORDER BY position, id",
@@ -1283,14 +1331,16 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             created_at = row['created_at']
             if created_at is not None:
                 created_at = created_at.replace(tzinfo=datetime.timezone.utc)
-            by_id[row['puzzle_id']].answers.append(AnswerData(
+            owner = by_id[row['puzzle_id']]
+            (owner.given_answers if row['given'] else owner.answers).append(AnswerData(
                 id=row['id'], answer=row['answer'], position=row['position'],
                 feeds_nothing=bool(row['feeds_nothing']), created_by=row['created_by'],
                 created_at=created_at,
             ))
-        by_answer = {a.id: a for p in puzzles for a in p.answers}
+        by_answer = {a.id: a for p in puzzles for a in (*p.answers, *p.given_answers)}
         if not by_answer:
             return
+        # Both kinds of answer are read here on purpose: by_answer holds own and given.
         for row in self._fetch_all(
             "SELECT ap.answer_id, ap.tag_group_id FROM answer_placements ap"
             " JOIN puzzle_answers a ON a.id = ap.answer_id"
@@ -1303,6 +1353,197 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                 answer.placements.append(row['tag_group_id'])
         for ans in by_answer.values():
             ans.placements.sort()
+
+    # --- given answers (migration 081): rows with `given` = 1, handed out by the
+    # puzzle. Every statement below names `given`, so an own answer can never be read,
+    # rewritten or deleted through these.
+
+    @staticmethod
+    def _answer_from_row(row) -> AnswerData:
+        created_at = row['created_at']
+        if created_at is not None:
+            created_at = created_at.replace(tzinfo=datetime.timezone.utc)
+        return AnswerData(
+            id=row['id'], answer=row['answer'], position=row['position'],
+            feeds_nothing=bool(row['feeds_nothing']), created_by=row['created_by'],
+            created_at=created_at,
+        )
+
+    def get_given_answers(self, puzzle_id: int) -> List[AnswerData]:
+        """The puzzle's given answers, in (position, id) order, each WITH its placements
+        (hidden group ids, sorted, as _hydrate_answers fills them). One query more
+        than the answers: the placements, scoped through the same given rows."""
+        rows = self._fetch_all(
+            "SELECT id, answer, position, feeds_nothing, created_by, created_at"
+            " FROM puzzle_answers WHERE puzzle_id = %s AND `given` = 1"
+            " ORDER BY position, id",
+            (puzzle_id,),
+        )
+        answers = [self._answer_from_row(r) for r in rows]
+        if answers:
+            by_id = {a.id: a for a in answers}
+            for row in self._fetch_all(
+                "SELECT ap.answer_id, ap.tag_group_id FROM answer_placements ap"
+                " JOIN puzzle_answers a ON a.id = ap.answer_id"
+                " WHERE a.puzzle_id = %s AND a.`given` = 1",
+                (puzzle_id,),
+            ):
+                answer = by_id.get(row['answer_id'])
+                if answer is not None:
+                    answer.placements.append(row['tag_group_id'])
+            for a in answers:
+                a.placements.sort()
+        return answers
+
+    def add_given_answers(self, puzzle_id: int, texts: List[str],
+                          by: Optional[str]) -> List[AnswerData]:
+        """Append given answers, numbered on from the puzzle's highest GIVEN position
+        (own answers' positions are a separate sequence). Each row is one INSERT ...
+        SELECT, so its position is computed in the same statement that writes it."""
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        ids = []
+        for text in texts:
+            cursor = self.mydb.dict_cursor()
+            try:
+                cursor.execute(
+                    "INSERT INTO puzzle_answers"
+                    " (puzzle_id, answer, position, feeds_nothing, `given`, created_by,"
+                    " created_at)"
+                    " SELECT %s, %s, COALESCE(MAX(position), 0) + 1, 0, 1, %s, %s"
+                    " FROM puzzle_answers WHERE puzzle_id = %s AND `given` = 1",
+                    (puzzle_id, text, by, now, puzzle_id),
+                )
+                ids.append(cursor.lastrowid)
+            finally:
+                cursor.close()
+        if not ids:
+            return []
+        rows = self._fetch_all(
+            "SELECT id, answer, position, feeds_nothing, created_by, created_at"
+            " FROM puzzle_answers"
+            f" WHERE puzzle_id = %s AND `given` = 1 AND id IN ({self._placeholders(len(ids))})"
+            " ORDER BY position, id",
+            (puzzle_id, *ids),
+        )
+        return [self._answer_from_row(r) for r in rows]
+
+    def update_given_answer(self, puzzle_id: int, answer_id: int, text: str) -> bool:
+        """Reword one given answer. False when the row is not a given answer of this
+        puzzle (another puzzle's, an own answer's, or gone); a same-text edit is True."""
+        if self._fetch_one(
+            "SELECT 1 FROM puzzle_answers WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+            (answer_id, puzzle_id),
+        ) is None:
+            return False
+        self._exec(
+            "UPDATE puzzle_answers SET answer = %s"
+            " WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+            (text, answer_id, puzzle_id),
+        )
+        return True
+
+    def delete_given_answer(self, puzzle_id: int, answer_id: int) -> bool:
+        """Delete one given answer; False when it is not a given answer of this puzzle."""
+        cursor = self.mydb.cursor()
+        try:
+            cursor.execute(
+                "DELETE FROM puzzle_answers WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+                (answer_id, puzzle_id),
+            )
+            return cursor.rowcount > 0
+        finally:
+            cursor.close()
+
+    # --- placements of a given answer (on a mini's hidden group). Direct writers: the
+    # puzzle commit() reconcile only handles the puzzle's own answers. Each statement is
+    # scoped through puzzle_answers on the parent's puzzle_id and `given` = 1.
+
+    def _given_row(self, puzzle_id: int, answer_id: int):
+        """The given answer's feeds_nothing row, or None when it is not a given answer
+        of this puzzle."""
+        return self._fetch_one(
+            "SELECT feeds_nothing FROM puzzle_answers"
+            " WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+            (answer_id, puzzle_id),
+        )
+
+    def _delete_given_placements(self, puzzle_id: int, answer_id: int,
+                                 only_group_id: Optional[int] = None,
+                                 except_group_id: Optional[int] = None) -> int:
+        """Delete placements of one given answer (all, one group, or all but one);
+        returns the rows removed."""
+        sql = ("DELETE FROM answer_placements WHERE answer_id IN"
+               " (SELECT id FROM puzzle_answers WHERE id = %s AND puzzle_id = %s AND `given` = 1)")
+        params: list = [answer_id, puzzle_id]
+        if only_group_id is not None:
+            sql += " AND tag_group_id = %s"
+            params.append(only_group_id)
+        if except_group_id is not None:
+            sql += " AND tag_group_id <> %s"
+            params.append(except_group_id)
+        cursor = self.mydb.cursor()
+        try:
+            cursor.execute(sql, tuple(params))
+            return cursor.rowcount
+        finally:
+            cursor.close()
+
+    def place_given(self, puzzle_id: int, answer_id: int, group_id: int, *, only: bool) -> bool:
+        """Place a given answer on *group_id* (a mini's hidden group); with *only*, drop
+        its other placements. Clears feeds_nothing. True if anything changed; False
+        (nothing written) when it is not a given answer of this puzzle."""
+        row = self._given_row(puzzle_id, answer_id)
+        if row is None:
+            return False
+        changed = False
+        if only and self._delete_given_placements(
+                puzzle_id, answer_id, except_group_id=group_id):
+            changed = True
+        if self._fetch_one(
+            "SELECT 1 FROM answer_placements ap JOIN puzzle_answers a ON a.id = ap.answer_id"
+            " WHERE ap.answer_id = %s AND ap.tag_group_id = %s"
+            " AND a.puzzle_id = %s AND a.`given` = 1",
+            (answer_id, group_id, puzzle_id),
+        ) is None:
+            self._exec(
+                "INSERT INTO answer_placements (answer_id, tag_group_id)"
+                " SELECT id, %s FROM puzzle_answers"
+                " WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+                (group_id, answer_id, puzzle_id),
+            )
+            changed = True
+        if row['feeds_nothing']:
+            self._exec(
+                "UPDATE puzzle_answers SET feeds_nothing = 0"
+                " WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+                (answer_id, puzzle_id),
+            )
+            changed = True
+        return changed
+
+    def unplace_given(self, puzzle_id: int, answer_id: int, group_id: int) -> bool:
+        """Remove one placement of a given answer; False if there was none (or the
+        answer is not a given answer of this puzzle)."""
+        return self._delete_given_placements(puzzle_id, answer_id, only_group_id=group_id) > 0
+
+    def clear_given_placements(self, puzzle_id: int, answer_id: int) -> int:
+        """Remove every placement of a given answer; returns the rows removed."""
+        return self._delete_given_placements(puzzle_id, answer_id)
+
+    def set_given_feeds_nothing(self, puzzle_id: int, answer_id: int, on: bool) -> bool:
+        """Mark a given answer as feeding nothing (which also removes its placements),
+        or unmark it (which restores nothing). False when it is not a given answer of
+        this puzzle."""
+        if self._given_row(puzzle_id, answer_id) is None:
+            return False
+        if on:
+            self._delete_given_placements(puzzle_id, answer_id)
+        self._exec(
+            "UPDATE puzzle_answers SET feeds_nothing = %s"
+            " WHERE id = %s AND puzzle_id = %s AND `given` = 1",
+            (1 if on else 0, answer_id, puzzle_id),
+        )
+        return True
 
     def tag_puzzle_with_edge(self, puzzle_id, tag_group_id, edge_type):
         """Add one membership edge (idempotent). With migration 020's
@@ -1447,19 +1688,20 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             keep = [a.id for a in puzzle.answers if a.id > 0]
             if keep:
                 cursor.execute(
-                    "DELETE FROM puzzle_answers WHERE puzzle_id = %s"
+                    "DELETE FROM puzzle_answers WHERE puzzle_id = %s AND `given` = 0"
                     f" AND id NOT IN ({self._placeholders(len(keep))})",
                     (puzzle.id, *keep),
                 )
             else:
                 cursor.execute(
-                    "DELETE FROM puzzle_answers WHERE puzzle_id = %s", (puzzle.id,))
+                    "DELETE FROM puzzle_answers WHERE puzzle_id = %s AND `given` = 0",
+                    (puzzle.id,))
             now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
             for ans in puzzle.answers:
                 if ans.id > 0:
                     cursor.execute(
                         "UPDATE puzzle_answers SET answer = %s, position = %s, feeds_nothing = %s"
-                        " WHERE id = %s AND puzzle_id = %s",
+                        " WHERE id = %s AND puzzle_id = %s AND `given` = 0",
                         (ans.answer, ans.position, ans.feeds_nothing, ans.id, puzzle.id),
                     )
                 else:
@@ -1470,8 +1712,8 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
                         created = created.astimezone(datetime.timezone.utc).replace(tzinfo=None)
                     cursor.execute(
                         "INSERT INTO puzzle_answers"
-                        " (puzzle_id, answer, position, feeds_nothing, created_by, created_at)"
-                        " VALUES (%s, %s, %s, %s, %s, %s)",
+                        " (puzzle_id, answer, position, feeds_nothing, `given`, created_by, created_at)"
+                        " VALUES (%s, %s, %s, %s, 0, %s, %s)",
                         (puzzle.id, ans.answer, ans.position, ans.feeds_nothing,
                          ans.created_by, created),
                     )
@@ -1765,6 +2007,21 @@ class MySQLEvidenceDb(_MySQLBaseDb):
             cursor.execute(
                 "UPDATE evidence_items SET note = %s WHERE id = %s",
                 (note, item_id),
+            )
+            cursor.execute("SELECT * FROM evidence_items WHERE id = %s", (item_id,))
+            row = cursor.fetchone()
+        finally:
+            cursor.close()
+        return EvidenceData.import_dict(row) if row else None
+
+    def set_used(self, item_id: int, used: Optional[bool]):
+        """Mark an evidence item used (True), not used (False) or undecided (None).
+        Returns the updated EvidenceData, or None if the item does not exist."""
+        cursor = self.mydb.dict_cursor()
+        try:
+            cursor.execute(
+                "UPDATE evidence_items SET used = %s WHERE id = %s",
+                (None if used is None else int(used), item_id),
             )
             cursor.execute("SELECT * FROM evidence_items WHERE id = %s", (item_id,))
             row = cursor.fetchone()

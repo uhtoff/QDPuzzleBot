@@ -1,6 +1,8 @@
 """Pure helpers for the unified contribution table (Milestone D).
 
-One table per target group. Each row is [key, source_name, type, content]:
+One table per target group. Each row is [key, source_name, type, content, image]
+(4 cells, no image, for a Table made before the Image column; see image_column).
+The `content` shown below is the note for an evidence row; its image link is the 5th cell:
   feeds:<pid>            member name   Feeder       placeholder: blank if unsolved, the
                                                     completion mark for a complete no-answer
                                                     puzzle; blank for an unsolved puzzle with
@@ -87,7 +89,18 @@ def _feeder_rows(puzzle, name, tag_group_id, subtree, prefix="feeds", label="Fee
     return rows
 
 
-def contribution_rows(tag_group_id, members, evidence, link_for=None):
+def contribution_has_image(header):
+    """True when a Table header has the "Image" column right after "Content"
+    (the 5-column layout); older Tables stop at "Content"."""
+    try:
+        i = header.index("Content")
+    except ValueError:
+        return False
+    return len(header) > i + 1 and header[i + 1] == "Image"
+
+
+def contribution_rows(tag_group_id, members, evidence, link_for=None,
+                      image_column=True):
     """Build the desired contribution rows for one target group.
 
     members  : PuzzleData list (everything tagged into tag_group_id), each with
@@ -96,7 +109,8 @@ def contribution_rows(tag_group_id, members, evidence, link_for=None):
                any other group yields no row). The target's
                own 'target' self-edge matches no branch below and yields no row (the
                target heads the table, it is not a contribution of itself).
-    evidence : list of dicts {"id","source_puzzle_id","content"} routed to this
+    evidence : list of dicts {"id","source_puzzle_id","note","image_url","content"}
+               ("content" is note + URL in one string, for the 4-cell layout) routed to this
                target (may be empty). Used only for informs members. An item
                with source_puzzle_id None belongs to the hunt rather than to
                any one puzzle (optionally carrying a "source_label") and is
@@ -105,6 +119,10 @@ def contribution_rows(tag_group_id, members, evidence, link_for=None):
     link_for : optional callable PuzzleData -> url | None. When given, each member
                name cell becomes a Link(name, url); sourceless evidence labels stay
                plain. When None, name cells are plain strings.
+    image_column : True (new Tables) gives every row 5 cells: evidence rows carry
+               e["note"] in Content and Link("image", e["image_url"]) (or "") in
+               Image; all other rows "" in Image. False is the older 4-cell layout,
+               with e["content"] (note and image URL in one cell).
     Order: members in the given order; informs evidence in the given order;
            sourceless evidence last, in the given order.
     """
@@ -116,7 +134,12 @@ def contribution_rows(tag_group_id, members, evidence, link_for=None):
         else:
             ev_by_source.setdefault(e["source_puzzle_id"], []).append(e)
 
-    # Column order: key (hidden), Source (member name), Type, Content.
+    def evidence_cells(e):
+        if not image_column:
+            return [e["content"]]
+        return [e["note"], Link("image", e["image_url"]) if e["image_url"] else ""]
+
+    # Column order: key (hidden), Source (member name), Type, Content[, Image].
     rows = []
     for p in members:
         name = Link(p.name, link_for(p)) if link_for is not None else p.name
@@ -149,7 +172,7 @@ def contribution_rows(tag_group_id, members, evidence, link_for=None):
             else:
                 for e in data:
                     rows.append([f"informs:{p.id}:{e['id']}", name,
-                                 "Information", e["content"]])
+                                 "Information", *evidence_cells(e)])
 
     # Evidence with no source puzzle has no member row to hang from — a fact
     # that belongs to the hunt, or (Plan B) one carved out of a canvas image.
@@ -159,5 +182,8 @@ def contribution_rows(tag_group_id, members, evidence, link_for=None):
     # or a bare observation is not one.
     for e in sourceless:
         rows.append([f"informs:free:{e['id']}", e.get("source_label") or "—",
-                     "Information", e["content"]])
+                     "Information", *evidence_cells(e)])
+    if image_column:
+        # Every other row gets the blank Image cell (evidence rows already have it).
+        rows = [r if len(r) == 5 else r + [""] for r in rows]
     return rows

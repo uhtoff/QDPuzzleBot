@@ -11,6 +11,7 @@ from typing import Literal, Mapping, Sequence
 
 from bot.core import placements as pl
 from bot.core.sheet_location import Link
+from bot.store.answer_data import AnswerData
 from bot.store.puzzle_data import PuzzleData
 from bot.store.tag_group_data import TagGroupData
 
@@ -151,6 +152,159 @@ def group_count(
     expected, confirmed = effective_expected(group, puzzles)
     need = None if expected is None else expected - assigned - pending
     return MetaCount(group.id, assigned, pending, expected, confirmed, need)
+
+
+def given_count(group: TagGroupData | None, given_answers: Sequence[AnswerData]) -> MetaCount:
+    """The count for one mini's hidden group: the given answers placed on it.
+    No group yet is an empty, unconstrained count."""
+    if group is None:
+        return MetaCount(0, 0, 0, None, True, None)
+    assigned = sum(1 for a in given_answers if group.id in a.placements)
+    expected = group.expected_feeding_answers
+    need = None if expected is None else expected - assigned
+    return MetaCount(group.id, assigned, 0, expected, group.expected_feeding_answers_confirmed, need)
+
+
+@dataclass(frozen=True)
+class MatchingLayout:
+    """One matching tab's shape: two stacked Tables under two header rows. Rows 1-2
+    are written at B1:G2; the formulas are generated from the columns so the hunt
+    tab and a puzzle's given-answers tab cannot drift apart. Ranges are open-ended
+    from row 3 and every count goes by the hidden key in column A."""
+    upper_header: tuple[str, ...]
+    lower_header: tuple[str, ...]
+    upper_row: int            # 0-based sheet row of the upper header
+    lower_row: int
+    need_col: str             # column letter of Need in the upper Table
+    name_col: str             # column letter of the name cell in the lower Table
+    assigned_col: str         # column letter of "Assigned to" in the lower Table
+    lower_key_prefixes: tuple[str, ...]  # lower-Table key prefixes, e.g. ("a", "p")
+    labels: tuple[str, str]   # ("Answers still needed:", "Unassigned:")
+    tip: str
+    pin_first: bool           # move the tab to index 0
+
+    @property
+    def lower_key_pattern(self) -> str:
+        """Regex for the lower Table's keys, e.g. "^[ap]:"."""
+        if len(self.lower_key_prefixes) == 1:
+            return f"^{self.lower_key_prefixes[0]}:"
+        return f"^[{''.join(self.lower_key_prefixes)}]:"
+
+    def needed_formula(self) -> str:
+        c = self.need_col
+        return f'=SUMIFS({c}3:{c},A3:A,"m:*",{c}3:{c},">0")'
+
+    def unassigned_formula(self) -> str:
+        c = self.assigned_col
+        return "=" + "+".join(f'COUNTIFS(A3:A,"{p}:*",{c}3:{c},"")'
+                              for p in self.lower_key_prefixes)
+
+    def warning_formula(self) -> str:
+        n, a = self.name_col, self.assigned_col
+        return (f'=IFERROR(LET(h,E1-SUM(MAP(A3:A,{n}3:{n},{a}3:{a},LAMBDA(k,p,a,'
+                f'IF(REGEXMATCH(k&"","{self.lower_key_pattern}"),SUBTOTAL(103,p)*(a=""),0)))),'
+                'IF(h>0,"\u26a0 "&h&" unassigned hidden by a filter - reapply it","")),"")')
+
+    def grey_rule_formula(self) -> str:
+        return f'=${self.assigned_col}{self.lower_row + 2}<>""'
+
+    def header_rows(self) -> list[list[str]]:
+        return [[self.labels[0], self.needed_formula(), self.labels[1],
+                 self.unassigned_formula(), "", self.warning_formula()],
+                [self.tip, "", "", "", "", ""]]
+
+
+# Written out here, not read from the cog's MATCHING_* constants, because the cog
+# imports this module; tests/test_matching_layout.py compares the two.
+_HUNT_TIP = ('To hide assigned rows: filter "Assigned to" by condition '
+             '\u2192 Is empty (not by ticking Blanks). Add your own columns '
+             'after Notes, never between the bot\'s columns.')
+
+HUNT_LAYOUT = MatchingLayout(
+    upper_header=("key", "Meta", "Answer", "Assigned", "Unsolved", "Expected", "Need", "Notes"),
+    lower_header=("key", "Puzzle", "Answer", "Length", "Assigned to", "Target of", "Notes"),
+    upper_row=3, lower_row=6, need_col="G", name_col="B", assigned_col="E",
+    lower_key_prefixes=("a", "p"), labels=("Answers still needed:", "Unassigned:"),
+    tip=_HUNT_TIP, pin_first=True)
+
+GIVEN_LAYOUT = MatchingLayout(
+    upper_header=("key", "Mini", "Answer", "Assigned", "Expected", "Need", "Notes"),
+    lower_header=("key", "Given answer", "Length", "Assigned to", "Notes"),
+    upper_row=3, lower_row=6, need_col="F", name_col="B", assigned_col="D",
+    lower_key_prefixes=("a",), labels=("Answers still needed:", "Unplaced:"),
+    tip=('To hide placed rows: filter "Assigned to" by condition \u2192 Is empty '
+         '(not by ticking Blanks). Add your own columns after Notes, never between '
+         'the bot\'s columns.'),
+    pin_first=False)
+
+
+def _mini_answer(mini: PuzzleData) -> str:
+    """A mini's own answer cell: its answers once solved, else blank."""
+    if not mini.solved:
+        return ""
+    if mini.answers:
+        return ", ".join(a.answer.upper() for a in sorted(mini.answers, key=lambda a: a.position))
+    return mini.solution.upper() if mini.solution else ""
+
+
+def given_minis_rows(minis: Sequence[PuzzleData], groups_by_mini: Mapping[int, TagGroupData],
+                     given_answers: Sequence[AnswerData], link_for) -> list[list]:
+    """Rows for a puzzle's given-answers tab, upper Table: one per mini, in order."""
+    rows = []
+    for m in minis:
+        c = given_count(groups_by_mini.get(m.id), given_answers)
+        rows.append([
+            f"m:{m.id}", Link(m.name, link_for(m) if link_for is not None else None),
+            _mini_answer(m), c.assigned, format_expected(c.expected, c.confirmed),
+            "" if c.need is None else c.need,
+        ])
+    return rows
+
+
+def given_answers_rows(given_answers: Sequence[AnswerData], minis: Sequence[PuzzleData],
+                       groups_by_mini: Mapping[int, TagGroupData]) -> list[list]:
+    """Rows for the lower Table: one per given answer by position; "Assigned to"
+    names the minis it is placed on (in mini order), or "Feeds nothing"."""
+    rows = []
+    for a in sorted(given_answers, key=lambda a: a.position):
+        text = a.answer.upper()
+        on = [m.name for m in minis
+              if (g := groups_by_mini.get(m.id)) is not None and g.id in a.placements]
+        rows.append([f"a:{a.id}", text, len(text.replace(" ", "")),
+                     ", ".join(on) if on else ("Feeds nothing" if a.feeds_nothing else "")])
+    return rows
+
+
+GIVEN_TAB_REMAKE = ("delete the tab and it will be made again "
+                    "(notes typed on it are lost)")
+
+
+def given_table_problem(name: str) -> str:
+    """What a person is told when one of a matching tab's two Tables (*name*,
+    "GivenAnswers <page>" or "GivenMinis <page>") is not on the tab: which table
+    in their words, and what to do. Shown as it is in Discord and on the
+    dashboard, so it is a whole sentence."""
+    which = "answers" if name.startswith("GivenAnswers") else "minis"
+    return (f"The matching tab's {which} table has been renamed or deleted, so it wasn't "
+            f"updated. Rename it back to {name}, or {GIVEN_TAB_REMAKE}.")
+
+
+GIVEN_TAB_LOST_TABLES = ("The matching tab has lost its tables, so nothing on it was updated. "
+                         f"To start it again, {GIVEN_TAB_REMAKE}.")
+
+
+def given_mini_rows(given_answers: Sequence[AnswerData],
+                    group: "TagGroupData | None") -> list[list]:
+    """Rows for the Table on a mini's own tab: one [key, ANSWER, length] per given answer
+    placed on the mini's hidden group, in the given list's order. [] for a mini
+    with no group yet (nothing has been placed on it). The key is the row's on
+    the parent's matching tab ("a:<id>"), so an answer keeps its row, and a
+    solver's note beside it, for as long as it stays placed here."""
+    if group is None:
+        return []
+    return [[f"a:{a.id}", a.answer.upper(), len(a.answer.replace(" ", ""))]
+            for a in sorted(given_answers, key=lambda a: a.position)
+            if group.id in a.placements]
 
 
 def is_overfill(before: MetaCount, after: MetaCount) -> bool:

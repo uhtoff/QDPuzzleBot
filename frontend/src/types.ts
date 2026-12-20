@@ -134,6 +134,8 @@ export interface AdditionalSheet {
   url: string | null;
   /** A tab a solver made by hand in the puzzle's file: listed, never removed from here. */
   manual: boolean;
+  /** The puzzle's given-answers matching tab: listed, never removed from here. */
+  matching?: boolean;
 }
 
 /** A working sheet belonging to the hunt rather than to any one puzzle. */
@@ -154,6 +156,16 @@ export interface PuzzleAnswer {
   placements: number[];
 }
 
+/** One of a puzzle's given answers: a pasted list the puzzle hands out, not its own answers. */
+export interface GivenAnswer {
+  id: number;
+  answer: string;
+  position: number;
+  feeds_nothing: boolean;
+  /** Ids of the minis this answer is placed on, in mini order. Absent from an older server. */
+  placed_on?: number[];
+}
+
 export interface Puzzle {
   id: number;
   name: string;
@@ -172,6 +184,8 @@ export interface Puzzle {
   on_solved_sheet: boolean;
   solution: string | null;
   answers: PuzzleAnswer[];
+  /** Absent on a mini (and from an older server). */
+  given_answers?: GivenAnswer[];
   expected_answers: number;
   expected_answers_confirmed: boolean;
   priority: string | null;
@@ -199,6 +213,10 @@ export interface Puzzle {
 export interface MiniPuzzle extends Puzzle {
   /** Media ids of the mini's own images (it has no board row to carry them). */
   image_media_ids: number[];
+  /** How many given answers the mini expects (null: not set). Absent from an older server. */
+  given_expected?: number | null;
+  /** False when `given_expected` is a guess. Absent from an older server. */
+  given_expected_confirmed?: boolean;
 }
 
 export interface BoardGroup {
@@ -433,6 +451,8 @@ export interface EvidenceItem {
   media_id: number | null;
   media_url: string | null;
   created_at: string | null;
+  /** Explicit used mark; null follows the target puzzle being solved. */
+  used: boolean | null;
 }
 
 export interface TeamHuntSummary {

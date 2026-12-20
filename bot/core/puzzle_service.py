@@ -22,9 +22,11 @@ from googleapiclient.errors import HttpError
 
 from bot.store import SUBPUZZLE_EDGE, PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
 from bot.core.answers import (
-    AnswerCountShort, record_add, record_change, record_edit, record_partial, record_remove,
+    AnswerCountShort, normalize_answer, record_add, record_change, record_edit, record_partial, record_remove,
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
 )
+from bot.core.given import GivenOnMini
+from bot.store.answer_data import AnswerData
 from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, voice
 from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
@@ -40,7 +42,7 @@ from bot.core.team_name import clean_team_name
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
-    contribution_table_name, select_table,
+    contribution_table_name, given_answers_table_name, given_minis_table_name, select_table,
 )
 from bot.utils import config, urls
 from bot.core.discord_channels import (
@@ -221,6 +223,16 @@ def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=No
     return decorator
 
 
+def evidence_image_url(item) -> str:
+    """The dashboard media URL of an evidence item's image, or "" when it has no
+    image or no web_frontend_url is configured."""
+    media_id = getattr(item, "media_id", None)
+    base = (config.web_frontend_url or "").rstrip("/")
+    if not media_id or not base:
+        return ""
+    return f"{base}/api/media/{media_id}"
+
+
 def evidence_cell_content(item) -> str:
     """Text for one evidence datum in a rendered sheet cell.
 
@@ -235,10 +247,9 @@ def evidence_cell_content(item) -> str:
     media_id = getattr(item, "media_id", None)
     if not media_id:
         return note
-    base = (config.web_frontend_url or "").rstrip("/")
-    if not base:
+    url = evidence_image_url(item)
+    if not url:
         return note or "[image]"
-    url = f"{base}/api/media/{media_id}"
     return f"{note}\n{url}" if note else url
 
 
@@ -479,6 +490,10 @@ class PuzzleService:
         self._rename_tasks: set = set()
         # Per-hunt coalescing state for refresh_matching_tab_safe.
         self._matching_refresh: dict = {}
+        # Per-puzzle coalescing state for refresh_given_matching_safe, and the
+        # scheduled tasks (held so they are not garbage-collected mid-run).
+        self._given_matching_refresh: dict = {}
+        self._given_matching_tasks: set = set()
 
     async def safe_rename(self, channel, name, ctx=None):
         """Rename a Discord channel without waiting out its rename limit.
@@ -1348,7 +1363,11 @@ class PuzzleService:
         tagged into -- the visible group targeting it, else its hidden Minimeta
         group -- through refresh_target, which lists the minis first. No such
         group: nothing to render. Raises what refresh_target raises; each caller
-        keeps its own best-effort catch."""
+        keeps its own best-effort catch. Schedules *parent*'s given-answers
+        matching tab too, when it may have one: every change to a mini that
+        redraws this table changes that tab."""
+        if self._wants_given_matching(parent):
+            self.schedule_given_matching(hunt, parent.id)
         group = (TagGroupJsonDb.get_by_attr(target_puzzle_id=parent.id)
                  or TagGroupJsonDb.get_minimeta_group(parent.id))
         if group is None:
@@ -1471,6 +1490,8 @@ class PuzzleService:
                                  if e.source_puzzle_id in mini_names
                                  else evidence_source_label(e, sheet_names, region_names)),
                 "content": evidence_cell_content(e),
+                "note": e.note or "",
+                "image_url": evidence_image_url(e),
             }
             for e in raw_evidence
         ]
@@ -2888,9 +2909,13 @@ class PuzzleService:
         sheet-refresh error after the delete). Best-effort; never raises."""
         try:
             if PuzzleJsonDb.get_by_attr(id=mini.id) is None:
+                # Its row went in delete_puzzle, which may have failed before
+                # dropping the mini's own hidden group.
+                self._drop_given_group(mini.id)
                 return
             clue_targets |= self._clue_target_ids(hunt, mini)
             PuzzleJsonDb.delete(mini.id)
+            self._drop_given_group(mini.id)
             if guild is not None and mini.channel_id:
                 await self._safe_delete_channel(guild, mini.channel_id)
         except Exception:
@@ -3127,9 +3152,16 @@ class PuzzleService:
             # uncaught raise here would incorrectly present it as failed while
             # leaving the DB out of sync with what did/didn't move to the archive.
             try:
-                # Files hunt: the cog needs the hunt's folders. Passed only
-                # then, so a tab hunt's call keeps its old shape.
-                await gsheet_cog.move_puzzle_to_solved_sheet(puzzle, **self._files_hunt_kw(hunt))
+                if self._mini_marks_in_place(hunt, puzzle):
+                    # A mini's tab stays beside its parent's (see sync_minis_side),
+                    # after the minis still unsolved.
+                    await gsheet_cog.mark_solved_in_place(
+                        puzzle, **await self._mini_block_index(gsheet_cog, puzzle, solved=True))
+                else:
+                    # Files hunt: the cog needs the hunt's folders. Passed only
+                    # then, so a tab hunt's call keeps its old shape.
+                    await gsheet_cog.move_puzzle_to_solved_sheet(
+                        puzzle, **self._files_hunt_kw(hunt))
             except Exception:
                 logger.exception("solve: failed to archive spreadsheet for puzzle %s", puzzle.id)
                 failed_puzzle_ids.append(puzzle.id)
@@ -3137,6 +3169,8 @@ class PuzzleService:
         PuzzleJsonDb.commit(puzzle)
         for sheet in puzzle.additional_sheets:
             SheetsJsonDb.commit(sheet)
+        self._schedule_own_matching_after_move(hunt, puzzle)
+        self._schedule_minis_side_after(hunt, puzzle)
 
         # Every roll-up, now that the tab's post-move location is committed (a
         # failed move leaves the live tab in place, still linkable). Failure
@@ -3162,6 +3196,163 @@ class PuzzleService:
 
         await self._refresh_links_to_moved(hunt, puzzle, moved_from)
         return failed_group_ids, failed_puzzle_ids
+
+    # -- A mini's tabs stay with its parent's (tabs hunts) ----------------------
+
+    def _mini_marks_in_place(self, hunt, puzzle) -> bool:
+        """Is *puzzle* a mini of a tabs hunt? Its solve or unsolve is then
+        written on its tab where it is: the tab does not cross to the solved
+        spreadsheet on its own, it goes with its parent's (sync_minis_side). A
+        files hunt already keeps a mini in its parent's file."""
+        return puzzle.mini_of is not None and not self._files_hunt_kw(hunt)
+
+    async def _mini_block_index(self, gsheet_cog, mini, *, solved: bool) -> dict:
+        """`index=` for a mini's tab within its parent's block, as a keyword dict:
+        the end of the block for a solved mini, before the first solved mini
+        for an unsolved one (the files-hunt order). {} when the mini is not
+        beside its parent yet (no parent, or on the other side: sync_minis_side
+        places it when it carries it over), so the call keeps its plain shape."""
+        parent = PuzzleJsonDb.get_by_attr(id=mini.mini_of)
+        if (parent is None or not parent.google_page_id
+                or bool(parent.on_solved_sheet) != bool(mini.on_solved_sheet)):
+            return {}
+        beside = [m for m in self.get_minis(parent.id)
+                  if m.id != mini.id and bool(m.on_solved_sheet) == bool(parent.on_solved_sheet)]
+        if solved:
+            index = await gsheet_cog.mini_block_end_index(parent, [*beside, mini])
+        else:
+            index = await gsheet_cog.mini_insert_index(parent, beside)
+        return {} if index is None else {"index": index}
+
+    def _schedule_minis_side_after(self, hunt, puzzle) -> None:
+        """A solve or unsolve of *puzzle* is committed: put its minis' tabs (or,
+        for a mini, its own and its siblings') on the parent's side."""
+        if self._files_hunt_kw(hunt):
+            return
+        if puzzle.mini_of is not None:
+            self.schedule_minis_side(hunt, puzzle.mini_of)
+        elif puzzle.is_minimeta or TagGroupJsonDb.get_minimeta_group(puzzle.id) is not None:
+            self.schedule_minis_side(hunt, puzzle.id)
+
+    def schedule_minis_side(self, hunt, parent_id: "int | None") -> None:
+        """Start sync_minis_side for *parent_id* in the background. Nothing for
+        None, nor without a running event loop; never raises, never awaits."""
+        if parent_id is None or hunt is None:
+            return
+        try:
+            task = asyncio.get_running_loop().create_task(
+                self.sync_minis_side(hunt, parent_id))
+        except RuntimeError:
+            return
+        except Exception:
+            logger.exception("could not schedule the minis of puzzle %s", parent_id)
+            return
+        self._given_matching_tasks.add(task)
+        task.add_done_callback(self._given_matching_tasks.discard)
+
+    async def sync_minis_side(self, hunt, parent_id: int) -> list:
+        """Tabs hunt: put every mini's tab (and its extras) in the spreadsheet its
+        parent's tab is in, so a puzzle and its minis are always together, as
+        they are in a files hunt's one file (user, 2026-12-20).
+
+        The rule is the state, not the event: a mini is moved when its side
+        differs from its parent's, whatever caused that (the parent solved or
+        unsolved; a mini made under a solved parent; a mini whose tab crossed on
+        its own before this rule). Nothing on a moved tab is rewritten.
+
+        Runs after the solve or unsolve has committed and released its lock,
+        taking one mini's lock at a time and deciding again under it, so it
+        never holds two puzzle locks: schedule it (schedule_minis_side), do not
+        await it while holding a puzzle's lock. A mini that fails is logged and
+        the rest are still done; whatever did move is committed either way.
+        Then the parent's roll-up (its links to the minis' tabs), the board and
+        the moved minis' pins are refreshed, best effort. Never raises. Returns
+        the minis that moved."""
+        moved: list = []
+        try:
+            gsheet_cog = self._gsheet_cog(hunt)
+            if gsheet_cog is None or self._files_hunt_kw(hunt):
+                return moved
+            # Unsolved minis first, so the solved ones end after them on the
+            # side they arrive at (the order within a block).
+            for mini in sorted(self.get_minis(parent_id), key=lambda m: (bool(m.solved), m.id)):
+                try:
+                    async with puzzle_lock(mini.id):
+                        parent = PuzzleJsonDb.get_by_attr(id=parent_id)
+                        fresh = PuzzleJsonDb.get_by_attr(id=mini.id)
+                        if (parent is None or fresh is None or fresh.mini_of != parent_id
+                                or not fresh.google_page_id):
+                            continue
+                        to_solved = bool(parent.on_solved_sheet)
+                        tabs = [fresh, *[s for s in fresh.additional_sheets
+                                         if len(s.google_page_id) > 0]]
+                        if all(bool(t.on_solved_sheet) == to_solved for t in tabs):
+                            continue
+                        index = None
+                        if not to_solved:
+                            # Back beside the parent: after the minis already
+                            # there, a solved one at the end of the block.
+                            back = [m for m in self.get_minis(parent_id)
+                                    if m.id != fresh.id and not m.on_solved_sheet]
+                            index = (await gsheet_cog.mini_block_end_index(parent, back)
+                                     if fresh.solved
+                                     else await gsheet_cog.mini_insert_index(parent, back))
+                        before = [(t.google_page_id, bool(t.on_solved_sheet)) for t in tabs]
+                        try:
+                            await gsheet_cog.move_tabs_to_side(fresh, to_solved, index)
+                        finally:
+                            # Each move sets its tab's new id as it lands: save
+                            # what landed even when a later one failed, and
+                            # refresh for it too (its links have changed).
+                            PuzzleJsonDb.commit(fresh)
+                            for sheet in fresh.additional_sheets:
+                                SheetsJsonDb.commit(sheet)
+                            if before != [(t.google_page_id, bool(t.on_solved_sheet))
+                                          for t in tabs]:
+                                moved.append(fresh)
+                except Exception:
+                    logger.exception("minis of puzzle %s: could not move mini %s to its "
+                                     "parent's spreadsheet", parent_id, mini.id)
+            if moved:
+                await self._after_minis_moved(hunt, parent_id, moved)
+        except Exception:
+            logger.exception("minis of puzzle %s: sync_minis_side failed", parent_id)
+        return moved
+
+    async def _after_minis_moved(self, hunt, parent_id, moved) -> None:
+        """Minis' tabs have new page ids: the parent's roll-up links to them
+        (and that refresh schedules its matching tab), the board carries their
+        sheet links, and each mini's pin has one. Best effort, each on its own."""
+        parent = PuzzleJsonDb.get_by_attr(id=parent_id)
+        # Each moved mini's Feeds line names its parent's tab. The parent's own
+        # move rewrote those lines while the minis were still being carried, so
+        # the write may have landed on a tab that has since been replaced by
+        # its copy: write them again, on the tabs as they are now. Never raises.
+        await self.refresh_header_links(hunt, moved, reload=True)
+        if parent is not None:
+            try:
+                await self.refresh_parent_rollup(hunt, parent)
+            except Exception:
+                logger.exception("minis of puzzle %s: roll-up refresh failed", parent_id)
+        try:
+            await self.notifier.board_changed(hunt)
+        except Exception:
+            logger.exception("minis of puzzle %s: board push failed", parent_id)
+        try:
+            guild = voice._guild_for_hunt(self.bot, hunt)
+            if guild is not None:
+                for mini in moved:
+                    await self.notifier.refresh_info(guild, hunt, mini)
+        except Exception:
+            logger.exception("minis of puzzle %s: pin refresh failed", parent_id)
+
+    def _schedule_own_matching_after_move(self, hunt, puzzle):
+        """A solve or unsolve has moved *puzzle*'s tabs (its matching tab among
+        them) and committed their new page ids: a refresh in flight may have
+        written to the old page, and a solved puzzle seldom gets another
+        trigger, so schedule one now. Never for a mini."""
+        if puzzle.mini_of is None and self._wants_given_matching(puzzle):
+            self.schedule_given_matching(hunt, puzzle.id)
 
     async def _leave_solved(self, guild, hunt, puzzle, after_commit=None):
         """Side effects of leaving the solved state: restore the sheet, commit,
@@ -3198,9 +3389,17 @@ class PuzzleService:
             # at the wrong position.
             existing = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.id != puzzle.id]
             try:
-                # Where the tab lands, not where it is: the live spreadsheet (None).
-                restore_idx = await gsheet_cog.compute_insert_index(puzzle.is_target, existing)
-                await gsheet_cog.restore_puzzle_from_solved_sheet(puzzle, restore_index=restore_idx)
+                if self._mini_marks_in_place(hunt, puzzle):
+                    # A mini's tab stays beside its parent's (see sync_minis_side),
+                    # back before the solved minis.
+                    await gsheet_cog.mark_unsolved_in_place(
+                        puzzle, **await self._mini_block_index(gsheet_cog, puzzle, solved=False))
+                else:
+                    # Where the tab lands, not where it is: the live spreadsheet (None).
+                    restore_idx = await gsheet_cog.compute_insert_index(
+                        puzzle.is_target, existing)
+                    await gsheet_cog.restore_puzzle_from_solved_sheet(
+                        puzzle, restore_index=restore_idx)
             except Exception:
                 # As the files branch: a failed restore (e.g. a Sheets quota
                 # 429) is badged, not fatal -- the DB state below is still
@@ -3214,6 +3413,8 @@ class PuzzleService:
         PuzzleJsonDb.commit(puzzle)
         for sheet in puzzle.additional_sheets:
             SheetsJsonDb.commit(sheet)
+        self._schedule_own_matching_after_move(hunt, puzzle)
+        self._schedule_minis_side_after(hunt, puzzle)
         if after_commit is not None:
             await after_commit()
 
@@ -3606,6 +3807,7 @@ class PuzzleService:
         # refresh below can raise. Every mini delete passes through here
         # (delete_mini, delete_minis, !delete_puzzle in its thread).
         if puzzle.mini_of:
+            self._drop_given_group(puzzle.id)
             self._shift_hand_set_expected(mini_group, -(puzzle.expected_answers or 1))
             self._drop_empty_minimeta_group(puzzle.mini_of)
         failed = await self.refresh_targets(hunt, target_groups)
@@ -3708,6 +3910,9 @@ class PuzzleService:
         except Exception:
             logger.exception("minis removed: could not settle parent %s", parent.id)
             return None
+        if no_minis_left and self._wants_given_matching(parent):
+            # The table below is not redrawn (refresh_parent_rollup schedules it).
+            self.schedule_given_matching(hunt, parent.id)
         try:
             if no_minis_left:
                 await self._demote_tab_if_promoted(hunt, parent)
@@ -3818,6 +4023,8 @@ class PuzzleService:
         for puzzle in to_delete:
             if not puzzle.mini_of:
                 self._drop_empty_minimeta_group(puzzle.id)
+            else:
+                self._drop_given_group(puzzle.id)
 
         # A deleted puzzle may also feed an UNRELATED tag group's target (this
         # round's own tag_group is excluded above); refresh those so their
@@ -4249,6 +4456,173 @@ class PuzzleService:
             record_edit(puzzle, answer_id, text)
             await self._finish_answer_write(guild, hunt, puzzle, was_solved=was_solved,
                                             old_solution=old_solution, kind="changed", by=None)
+
+    @pushes_board()
+    async def add_given_answers(self, hunt, puzzle, texts: list[str], *,
+                                by: "str | None" = None) -> list[AnswerData]:
+        """Store *texts* (already normalised, duplicates already settled by the
+        caller) as the puzzle's given answers; returns the new rows. GivenOnMini
+        for a mini. Never touches the puzzle's own answers, solved state or sheet."""
+        if puzzle.mini_of is not None:
+            raise GivenOnMini()
+        if not texts:
+            return []
+        added = PuzzleJsonDb.add_given_answers(puzzle.id, texts, by)
+        puzzle.given_answers = PuzzleJsonDb.get_given_answers(puzzle.id)
+        if added:
+            self.schedule_given_matching(hunt, puzzle.id)
+        return added
+
+    @pushes_board()
+    async def edit_given_answer(self, hunt, puzzle, answer_id: int, text: str) -> None:
+        """Replace one given answer's text by id. GivenOnMini for a mini;
+        ValueError (empty text) or AnswerTooLong before any write; LookupError
+        for an unknown id."""
+        if puzzle.mini_of is not None:
+            raise GivenOnMini()
+        answer = normalize_answer(text)
+        if not answer:
+            raise ValueError("A given answer cannot be empty.")
+        if not PuzzleJsonDb.update_given_answer(puzzle.id, answer_id, answer):
+            raise LookupError(answer_id)
+        puzzle.given_answers = PuzzleJsonDb.get_given_answers(puzzle.id)
+        self.schedule_given_matching(hunt, puzzle.id)
+
+    @pushes_board()
+    async def remove_given_answer(self, hunt, puzzle, answer_id: int) -> str:
+        """Remove one given answer by id; returns its text. GivenOnMini for a
+        mini; LookupError for an id not among the store's current rows."""
+        if puzzle.mini_of is not None:
+            raise GivenOnMini()
+        current = PuzzleJsonDb.get_given_answers(puzzle.id)
+        text = next((a.answer for a in current if a.id == answer_id), None)
+        if text is None or not PuzzleJsonDb.delete_given_answer(puzzle.id, answer_id):
+            raise LookupError(answer_id)
+        puzzle.given_answers = PuzzleJsonDb.get_given_answers(puzzle.id)
+        self.schedule_given_matching(hunt, puzzle.id)
+        return text
+
+    # --- placing given answers on a mini's hidden group (stage 2). A given answer is
+    # only ever placed on the hidden Minimeta group of a mini of the puzzle that holds
+    # it (target = the mini, no members). Placing adds no tag to anything and
+    # announces nothing; it schedules the puzzle's matching tab (stage 3). Every
+    # refusal is raised before any write.
+
+    @staticmethod
+    def _given_of(parent, answer_id: int) -> AnswerData:
+        """*parent*'s given answer *answer_id* (as in hand). GivenOnMini when
+        *parent* is itself a mini; LookupError when it holds no such answer."""
+        if parent.mini_of is not None:
+            raise GivenOnMini()
+        answer = next((a for a in (parent.given_answers or []) if a.id == answer_id), None)
+        if answer is None:
+            raise LookupError(answer_id)
+        return answer
+
+    @staticmethod
+    def _check_mini_of(parent, mini) -> None:
+        if mini.mini_of is None or mini.mini_of != parent.id:
+            raise ValueError("not a mini")
+
+    @staticmethod
+    def _reload_given(parent) -> None:
+        """Re-read *parent*'s given answers, placements included, through the one
+        reader (get_given_answers)."""
+        parent.given_answers = PuzzleJsonDb.get_given_answers(parent.id)
+
+    @pushes_board()
+    async def place_given_answer(self, hunt, parent, mini, answer_id: int, *,
+                                 only: bool) -> bool:
+        """Place *parent*'s given answer on *mini*'s hidden group, made on first use;
+        with *only*, drop its other placements. True if anything changed.
+        GivenOnMini, ValueError("not a mini") (not a mini of *parent*), LookupError."""
+        self._check_mini_of(parent, mini)
+        # *mini* may be stale (deleted by a path that does not hold its lock): re-read
+        # it, so a group is never made for a mini that is gone.
+        mini = PuzzleJsonDb.get_by_attr(id=mini.id)
+        if mini is None or mini.mini_of != parent.id:
+            raise ValueError("not a mini")
+        self._given_of(parent, answer_id)
+        group = self._hidden_group_for(hunt, mini)
+        changed = PuzzleJsonDb.place_given(parent.id, answer_id, group.id, only=only)
+        self._reload_given(parent)
+        if changed:
+            self.schedule_given_matching(hunt, parent.id)
+        return changed
+
+    @pushes_board()
+    async def unplace_given_answer(self, hunt, parent, mini, answer_id: int) -> None:
+        """Take *parent*'s given answer off *mini*'s hidden group (never made here).
+        GivenOnMini, ValueError("not a mini"), LookupError, ValueError("not placed")."""
+        self._check_mini_of(parent, mini)
+        answer = self._given_of(parent, answer_id)
+        group = TagGroupJsonDb.get_minimeta_group(mini.id)
+        if group is None or group.id not in answer.placements:
+            raise ValueError("not placed")
+        if not PuzzleJsonDb.unplace_given(parent.id, answer_id, group.id):
+            raise ValueError("not placed")
+        self._reload_given(parent)
+        self.schedule_given_matching(hunt, parent.id)
+
+    @pushes_board()
+    async def clear_given_placements(self, hunt, parent, answer_id: int) -> None:
+        """Take *parent*'s given answer off every mini. GivenOnMini, LookupError."""
+        self._given_of(parent, answer_id)
+        PuzzleJsonDb.clear_given_placements(parent.id, answer_id)
+        self._reload_given(parent)
+        self.schedule_given_matching(hunt, parent.id)
+
+    @pushes_board()
+    async def set_given_feeds_nothing(self, hunt, parent, answer_id: int, on: bool) -> None:
+        """Mark *parent*'s given answer as feeding nothing (its placements go), or
+        unmark it. GivenOnMini, LookupError."""
+        self._given_of(parent, answer_id)
+        if not PuzzleJsonDb.set_given_feeds_nothing(parent.id, answer_id, on):
+            raise LookupError(answer_id)
+        self._reload_given(parent)
+        self.schedule_given_matching(hunt, parent.id)
+
+    @pushes_board()
+    async def set_given_expected(self, hunt, mini, count: "int | None", *,
+                                 confirmed: bool) -> None:
+        """How many of its parent's given answers *mini* expects (1..200), on its
+        hidden group, made on first use; None clears it (confirmed), and makes no
+        group. ValueError: "not a mini", "no given answers" (its parent holds none),
+        "bad count"."""
+        # *mini* may be stale (deleted by a path that does not hold its lock): re-read it.
+        mini = PuzzleJsonDb.get_by_attr(id=mini.id) if mini.mini_of is not None else None
+        if mini is None or mini.mini_of is None:
+            raise ValueError("not a mini")
+        parent = PuzzleJsonDb.get_by_attr(id=mini.mini_of)
+        if parent is None or not parent.given_answers:
+            raise ValueError("no given answers")
+        if count is not None and not 1 <= count <= 200:
+            raise ValueError("bad count")
+        if count is None:
+            group = TagGroupJsonDb.get_minimeta_group(mini.id)
+            if group is None:
+                return
+            confirmed = True
+        else:
+            group = self._hidden_group_for(hunt, mini)
+        TagGroupJsonDb.set_expected_feeding_answers(group.id, count, confirmed)
+        self.schedule_given_matching(hunt, mini.mini_of)
+
+    def given_counts(self, hunt, parent) -> "list[tuple[PuzzleData, matching.MetaCount]]":
+        """One (mini, count of the given answers placed on it) per mini of *parent*,
+        in mini-number order."""
+        groups = TagGroupJsonDb.get_given_groups(parent.id)
+        given = parent.given_answers or []
+        return [(mini, matching.given_count(groups.get(mini.id), given))
+                for mini in self.get_minis(parent.id)]
+
+    def given_placed_on(self, parent) -> dict[int, list[int]]:
+        """{given answer id: ids of the minis of *parent* it is placed on, in
+        mini-number order}. A placement on any other group is not listed."""
+        groups = TagGroupJsonDb.get_given_groups(parent.id)
+        minis = [(m.id, groups[m.id].id) for m in self.get_minis(parent.id) if m.id in groups]
+        return {a.id: [mid for mid, gid in minis if gid in a.placements]
+                for a in (parent.given_answers or [])}
 
     @pushes_board()
     async def update_puzzle_field(self, hunt, puzzle, field, value):
@@ -4955,6 +5329,10 @@ class PuzzleService:
                 except Exception:
                     logger.exception("rename_puzzle: could not rename extra tabs of puzzle %s",
                                      puzzle.id)
+        # Its matching tab, retitled above (a mini's parent's is scheduled by
+        # refresh_parent_rollup below).
+        if puzzle.mini_of is None and self._has_matching_extra(puzzle):
+            self.schedule_given_matching(hunt, puzzle.id)
 
         # Refresh metas this puzzle feeds to (same failure-isolation as solve).
         failed = []
@@ -5140,6 +5518,16 @@ class PuzzleService:
         if group is not None and PuzzleJsonDb.count_subpuzzles(group.id) == 0:
             TagGroupJsonDb.delete(group.id)
 
+    @staticmethod
+    def _drop_given_group(mini_id: int) -> None:
+        """Delete the hidden Minimeta group targeting the mini *mini_id* (the one
+        holding its parent's given answers), if any; its placements go by cascade.
+        Called wherever a mini's row is deleted: tag_group.target_puzzle_id has no
+        foreign key, so nothing else would."""
+        group = TagGroupJsonDb.get_minimeta_group(mini_id)
+        if group is not None:
+            TagGroupJsonDb.delete(group.id)
+
 
     @staticmethod
     def _header_layout_for(hunt) -> str:
@@ -5184,13 +5572,24 @@ class PuzzleService:
         if files_mode:
             mini.google_sheet_id = minimeta.google_sheet_id
         mini.header_layout = self._header_layout_for(hunt)
+        # A puzzle that already has given answers makes its minis ready for them
+        # from the start: the tab is made in the target layout with its (empty)
+        # Table, so nothing on it ever moves (given answers stage 5). Set only
+        # when a tab is about to be made in that layout.
+        mini.given_ready = bool(self._gsheet_cog(hunt) is not None
+                                and (minimeta.given_answers or []))
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
-            if files_mode:
+            if files_mode or (minimeta.google_page_id and not minimeta.on_solved_sheet):
+                # Beside its parent, in either kind of hunt: after the parent's
+                # tab, its matching tab and its other minis there.
                 insert_idx = await gsheet_cog.mini_insert_index(
-                    minimeta, self.get_minis(minimeta.id))
+                    minimeta, [m for m in self.get_minis(minimeta.id) if not m.on_solved_sheet])
             else:
+                # A tabs hunt whose parent's tab is on the solved spreadsheet (or
+                # has none): made on the live one as any puzzle is, then carried
+                # to its parent's side (sync_minis_side, scheduled below).
                 existing = PuzzleJsonDb.get_all_from_hunt(hunt.id)
                 insert_idx = await gsheet_cog.compute_insert_index(  # minis are regular
                     False, existing, spreadsheet_id=gsheet_cog.spreadsheet_of(mini))
@@ -5199,6 +5598,8 @@ class PuzzleService:
                 **self._header_links_kw(self._links_to_safe(hunt, [minimeta])))
 
         PuzzleJsonDb.commit(mini)
+        if mini.given_ready:
+            PuzzleJsonDb.mark_given_ready(mini.id)    # commit() does not write it
         group = self._subpuzzle_group_for(hunt, minimeta)
         PuzzleJsonDb.tag_puzzle_with_edge(mini.id, group.id, SUBPUZZLE_EDGE)
         mini.mini_of = minimeta.id
@@ -5251,6 +5652,8 @@ class PuzzleService:
         # promote just laid out.
         if gsheet_cog is not None and len(self.get_minis(minimeta.id)) == 1:
             await self.refresh_header_links(hunt, [minimeta], reload=True)
+        if not files_mode and minimeta.on_solved_sheet:
+            self.schedule_minis_side(hunt, minimeta.id)
         return mini
 
     @pushes_board()
@@ -5267,6 +5670,10 @@ class PuzzleService:
             # Beside its puzzle's tab: in a files hunt that is the puzzle's own
             # file (or a mini's minimeta file); "" for a tab puzzle.
             google_sheet_id=puzzle.google_sheet_id or "",
+            # On its puzzle's side: an unsolved mini's tab can be on the solved
+            # spreadsheet (carried there with its solved parent), and the new
+            # tab is made beside it.
+            on_solved_sheet=bool(puzzle.on_solved_sheet),
         )
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
@@ -5285,6 +5692,9 @@ class PuzzleService:
         sheet = next((s for s in puzzle.additional_sheets if s.id == sheet_id), None)
         if sheet is None:
             raise RuntimeError("sheet_not_found")
+        if isinstance(sheet, AdditionalSheetData) and sheet.given_matching:
+            # The given answers' matching tab goes only with its puzzle.
+            raise RuntimeError("matching_sheet")
         await self._delete_additional_sheet(hunt, puzzle, sheet)
     async def remove_sheet_by_index(self, hunt, puzzle, index):
         """Remove an additional sheet by 1-based index. Raises IndexError if out of bounds.
@@ -6791,6 +7201,386 @@ class PuzzleService:
         finally:
             st["running"] = False
 
+    # -- A puzzle's given-answers matching tab (stage 3) -----------------------
+
+    GIVEN_MATCHING_NAME = "Matching"
+    # A Table named for the given tab's pattern; group 1 is its page id.
+    # A "_<digits>" suffix (what Sheets appends on a name clash) is accepted.
+    _GIVEN_TABLE_NAME = re.compile(r"^(GivenMinis|GivenAnswers) (\d+)(?:_\d+)?$")
+    # Where a matching tab's old rows would be (below rows 1-2's formulas), read
+    # only when its Tables are gone: a tab with values there is not re-prepared.
+    _GIVEN_LEFTOVER_RANGE = "A4:H60"
+
+    @staticmethod
+    def _wants_given_matching(puzzle) -> bool:
+        """Whether *puzzle* may need its matching tab refreshed: it holds given
+        answers, or has the matching extra. In memory only (a loaded puzzle has
+        both hydrated), so a trigger costs no query."""
+        given = getattr(puzzle, "given_answers", None)
+        return (isinstance(given, list) and bool(given)) or PuzzleService._has_matching_extra(puzzle)
+
+    @staticmethod
+    def _has_matching_extra(puzzle) -> bool:
+        """Whether *puzzle*'s loaded extras include its matching tab."""
+        sheets = getattr(puzzle, "additional_sheets", None)
+        return isinstance(sheets, list) and any(
+            isinstance(s, AdditionalSheetData) and s.given_matching for s in sheets)
+
+    async def refresh_given_matching_tab(self, hunt, parent, *,
+                                         rewrite_header_rows: bool = False) -> list[str]:
+        """Reconcile *parent*'s own matching tab (its given answers against its
+        minis): the GivenAnswers Table, then the GivenMinis one.
+
+        Returns one line per Table that could not be updated; Sheets errors
+        raise. Nothing for a mini, nor for a puzzle with no given answers and no
+        matching extra (no Sheets call). Made lazily beside the puzzle's own tab
+        and recorded as an extra sheet flagged given_matching; a tab deleted by
+        hand is made again and its row updated. The given answers going does
+        not remove the tab: its lower Table empties.
+
+        Holds rollup_lock(("given_matching", id)) throughout and, while making
+        the tab, the puzzle's lock (so the files-mode tab poller, which holds it,
+        never sees the tab before its row): callers must not hold the puzzle's
+        lock (bot/core/locks.py). When it made a tab (its extra row new or
+        changed), it then pushes the board and refreshes the puzzle's pin, after
+        both locks are released, best effort.
+        """
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None:
+            return []
+        announce: list = []
+        try:
+            return await self._refresh_given_matching_locked(
+                hunt, parent, gsheet_cog, rewrite_header_rows, announce)
+        finally:
+            # A tab made and recorded is shown even when a later step raised.
+            if announce:
+                await self._announce_given_matching_tab(hunt, announce[0])
+
+    async def _announce_given_matching_tab(self, hunt, parent_id):
+        """A matching tab was made: its extra shows in the pin's "Extra sheets"
+        and the drawer's Sheets list, so push the board and refresh the pin.
+        Takes no lock; a failure of either is logged, never raised."""
+        try:
+            await self.notifier.board_changed(hunt)
+        except Exception:
+            logger.exception("matching tab of puzzle %s: board push failed", parent_id)
+        try:
+            puzzle = PuzzleJsonDb.get_by_attr(id=parent_id)
+            guild = voice._guild_for_hunt(self.bot, hunt) if puzzle is not None else None
+            if guild is not None:
+                await self.notifier.refresh_info(guild, hunt, puzzle)
+        except Exception:
+            logger.exception("matching tab of puzzle %s: pin refresh failed", parent_id)
+
+    async def _refresh_given_matching_locked(self, hunt, parent, gsheet_cog,
+                                             rewrite_header_rows, announce) -> list[str]:
+        """refresh_given_matching_tab's body, under its rollup lock; appends the
+        puzzle's id to *announce* when it made the tab."""
+        async with rollup_lock(("given_matching", parent.id)):
+            fresh = PuzzleJsonDb.get_by_attr(id=parent.id)
+            if fresh is None or fresh.mini_of is not None:
+                return []
+            parent = fresh
+            given = parent.given_answers or []
+            minis = self.get_minis(parent.id)
+            groups_by_mini = TagGroupJsonDb.get_given_groups(parent.id)
+            # The minis' own Tables are done whatever became of the matching tab
+            # (lost Tables, a failed make, a Sheets error): one must not stop the
+            # other. The tab's error, if any, is raised once the minis are done.
+            error = None
+            try:
+                out = await self._refresh_given_tab(
+                    hunt, parent, gsheet_cog, given, minis, groups_by_mini,
+                    rewrite_header_rows, announce)
+            except Exception as e:  # noqa: BLE001 - re-raised below
+                error, out = e, []
+            out += await self._refresh_given_mini_tables(
+                hunt, gsheet_cog, minis, groups_by_mini, given,
+                skip_unchanged=not rewrite_header_rows)
+            if error is not None:
+                raise error
+            return out
+
+    async def _refresh_given_tab(self, hunt, parent, gsheet_cog, given, minis, groups_by_mini,
+                                 rewrite_header_rows, announce) -> list[str]:
+        """The matching tab itself (its two Tables), under the rollup lock. No
+        Sheets call for a puzzle with no given answers and no matching extra."""
+        extra = SheetsJsonDb.get_given_matching(parent.id)
+        if not given and extra is None:
+            return []
+        spreadsheet = gsheet_cog.spreadsheet_of(extra if extra is not None else parent)
+        sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+        page = (int(extra.google_page_id)
+                if extra is not None and extra.google_page_id else None)
+        tab = self._tab_by_page(sheets, page)
+        prepared = False
+        if tab is None:
+            made = await self._make_given_matching_tab(gsheet_cog, parent)
+            if made is None:
+                return []
+            page, spreadsheet, prepared = made
+            if prepared:
+                announce.append(parent.id)
+            sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+            tab = self._tab_by_page(sheets, page)
+        assert page is not None
+        upper, lower = given_minis_table_name(page), given_answers_table_name(page)
+        problems: dict[str, str] = {}
+        if tab is not None and not prepared:
+            tables = tab.get("tables") or []
+            if not tables:
+                # Neither Table, and no Table of anyone's. Prepared again only
+                # when nothing is left where the rows were: a solver who
+                # deleted the Tables or made them ranges keeps their cells.
+                if not await self._given_tab_is_empty(gsheet_cog, tab, spreadsheet):
+                    return [matching.GIVEN_TAB_LOST_TABLES]
+                await self._prepare_given_matching_tab(gsheet_cog, page, spreadsheet)
+                prepared = True
+                sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+            else:
+                problems = await self._heal_given_table_names(
+                    gsheet_cog, page, tables, spreadsheet)
+        if rewrite_header_rows and not prepared:
+            await gsheet_cog.write_matching_header_rows(
+                page, spreadsheet, layout=matching.GIVEN_LAYOUT)
+
+        for name, rows, width, numeric in (
+                (lower, matching.given_answers_rows(given, minis, groups_by_mini), 4, (2,)),
+                (upper, matching.given_minis_rows(minis, groups_by_mini, given,
+                                                  self._sheet_link_for(hunt)), 6, (3, 5))):
+            if name in problems:
+                continue
+            if not await gsheet_cog.reconcile_table(
+                    page_id=page, desired_rows=rows, data_col_count=width,
+                    numeric_cols=numeric, table_name=name, whole_rows=True,
+                    sheet_snapshot=sheets, spreadsheet_id=spreadsheet,
+                    skip_unchanged=not rewrite_header_rows):
+                problems[name] = matching.given_table_problem(name)
+        return [problems[name] for name in (lower, upper) if name in problems]
+
+    async def _refresh_given_mini_tables(self, hunt, gsheet_cog, minis, groups_by_mini, given,
+                                         *, skip_unchanged=True) -> list[str]:
+        """Each mini's own Table of the given answers placed on it (stage 5),
+        under refresh_given_matching_tab's rollup lock.
+
+        A mini is made ready the first time its parent has given answers: its
+        tab is laid out as a target's with the Table added (ensure_given_table),
+        then given_ready is saved at once, before any row is written, so a tab
+        whose header has moved is never left with the flag unset by a later
+        failure; then the Feeds line the layout cleared is written back. A ready
+        mini is reconciled whether or not any given answers are left, so its
+        Table empties and stays.
+
+        Making a mini ready moves its tab's header, so it is done under the
+        MINI's lock, and decided again under it: the mini's own header writers
+        (solve, unsolve, rename) hold that lock and read the flag
+        (GoogleSheets._header_shift). Callers therefore hold no mini's lock
+        (bot/core/locks.py). A Feeds rewrite started from another puzzle takes
+        no lock and may, in that moment, land at the old column; the write-back
+        here is last, so the line itself ends right. One mini's failure is
+        logged and reported as a line; the others are still done."""
+        problems = []
+        for mini in minis:
+            if not mini.google_page_id or not (mini.given_ready or given):
+                continue
+            rows = matching.given_mini_rows(given, groups_by_mini.get(mini.id))
+            try:
+                if not mini.given_ready:
+                    async with puzzle_lock(mini.id):
+                        fresh = PuzzleJsonDb.get_by_attr(id=mini.id)
+                        if fresh is None or not fresh.google_page_id:
+                            continue
+                        mini = fresh
+                        if not mini.given_ready:
+                            await gsheet_cog.ensure_given_table(mini)
+                            mini.given_ready = True
+                            PuzzleJsonDb.mark_given_ready(mini.id)
+                            await self.refresh_header_links(hunt, [mini])   # never raises
+                if not await gsheet_cog.render_given_table(
+                        mini, rows, skip_unchanged=skip_unchanged):
+                    problems.append(f"The table on {mini.name}'s own tab was not found, "
+                                    "so it wasn't updated.")
+            except Exception:
+                logger.exception("given answers: the table on mini %s's tab failed", mini.id)
+                problems.append(f"The table on {mini.name}'s own tab could not be updated. "
+                                "Try the rebuild again.")
+        return problems
+
+    @staticmethod
+    def _tab_by_page(sheets, page):
+        if page is None:
+            return None
+        return next((sh for sh in sheets
+                     if sh.get("properties", {}).get("sheetId") == page), None)
+
+    async def _given_tab_is_empty(self, gsheet_cog, tab, spreadsheet) -> bool:
+        """Whether *tab* holds no value below its rows 1-2 (one values read)."""
+        safe = tab["properties"]["title"].replace("'", "''")
+        resp = await gsheet_cog._values_get(spreadsheet,
+                                            f"'{safe}'!{self._GIVEN_LEFTOVER_RANGE}")
+        return not any(str(v).strip() for row in (resp or {}).get("values") or [] for v in row)
+
+    async def _prepare_given_matching_tab(self, gsheet_cog, page, spreadsheet):
+        await gsheet_cog.ensure_matching_tab(
+            page, spreadsheet, layout=matching.GIVEN_LAYOUT,
+            upper_name=given_minis_table_name(page), lower_name=given_answers_table_name(page))
+
+    async def _make_given_matching_tab(self, gsheet_cog, parent):
+        """Make the matching tab beside *parent*'s own and record it: the
+        existing extra's row updated (its tab was deleted by hand), a solver-tab
+        row the poller made for the new page taken over, else a new row. The row
+        is committed only once the tab is prepared; a failed preparation deletes
+        the blank tab (best effort) and raises.
+
+        Under the puzzle's lock, and decided again under it: a solve or unsolve
+        (which holds it) may have moved the tab and not yet saved its new page
+        when the caller looked. Returns (page id, spreadsheet, True) for a tab
+        made, (page id, spreadsheet, False) when the extra's tab is there after
+        all, or None when the puzzle went meanwhile.
+
+        One sheet-list read under the lock serves the re-check and the new tab's
+        index and title (a second only when the extra's spreadsheet is not the
+        puzzle's), so other commands on the puzzle wait as little as may be."""
+        async with puzzle_lock(parent.id):
+            current = PuzzleJsonDb.get_by_attr(id=parent.id)
+            if current is None:
+                return None
+            spreadsheet = gsheet_cog.spreadsheet_of(current)
+            sheets = None
+            extra = SheetsJsonDb.get_given_matching(current.id)
+            if extra is not None and extra.google_page_id:
+                where = gsheet_cog.spreadsheet_of(extra)
+                found = (await gsheet_cog.sheet_list(where))["sheets"]
+                if self._tab_by_page(found, int(extra.google_page_id)) is not None:
+                    return int(extra.google_page_id), where, False
+                if where == spreadsheet:
+                    sheets = found
+            if sheets is None:
+                sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+            index = gsheet_cog._sheet_index_of(current.name, sheets)
+            title = gsheet_cog._unique_name(
+                gsheet_cog._extra_tab_title(self.GIVEN_MATCHING_NAME, current.name),
+                [s["properties"]["title"] for s in sheets])
+            page = await gsheet_cog.create_blank_tab(spreadsheet, title, index + 1)
+            try:
+                await self._prepare_given_matching_tab(gsheet_cog, page, spreadsheet)
+            except Exception:
+                try:
+                    await gsheet_cog.delete_sheet(page, spreadsheet)
+                except Exception:
+                    logger.exception("matching tab of puzzle %s: could not delete the "
+                                     "unprepared tab %s", current.id, page)
+                raise
+            # Defensive: the poller holds this lock too, so it should never have
+            # registered the new tab as a solver's; if it did, that row becomes ours.
+            after = PuzzleJsonDb.get_by_attr(id=current.id) or current
+            taken = next((s for s in after.additional_sheets or []
+                          if s.solver_tab and str(s.google_page_id) == str(page)), None)
+            if taken is not None and extra is not None and extra.id != taken.id:
+                SheetsJsonDb.delete(extra.id)
+            sheet = taken or extra or AdditionalSheetData(puzzle_id=current.id)
+            sheet.puzzle_name = self.GIVEN_MATCHING_NAME
+            sheet.google_page_id = str(page)
+            sheet.google_sheet_id = current.google_sheet_id or ""
+            sheet.on_solved_sheet = current.on_solved_sheet
+            sheet.tab_title = title
+            sheet.solver_tab = False
+            sheet.given_matching = True
+            try:
+                SheetsJsonDb.commit(sheet)
+            except Exception:
+                # As a failed preparation: no tab without its row.
+                try:
+                    await gsheet_cog.delete_sheet(page, spreadsheet)
+                except Exception:
+                    logger.exception("matching tab of puzzle %s: could not delete the "
+                                     "unrecorded tab %s", current.id, page)
+                raise
+            return page, spreadsheet, True
+
+    async def _heal_given_table_names(self, gsheet_cog, page, tables, spreadsheet) -> dict:
+        """For each of the tab's two Tables not found by its page's name: a Table
+        of the same kind named for another page (a move whose rename was missed)
+        is renamed, in place in *tables* too; otherwise {name: problem line}."""
+        problems: dict[str, str] = {}
+        requests, fixes = [], []
+        for name in (given_answers_table_name(page), given_minis_table_name(page)):
+            if select_table(tables, name) is not None:
+                continue
+            kind = name.split(" ")[0]
+            stray = next((t for t in tables
+                          if (m := self._GIVEN_TABLE_NAME.match(t.get("name") or ""))
+                          and m.group(1) == kind and m.group(2) != str(page)), None)
+            if stray is None:
+                problems[name] = matching.given_table_problem(name)
+                continue
+            requests.append({"updateTable": {"table": {"tableId": stray["tableId"], "name": name},
+                                             "fields": "name"}})
+            fixes.append((stray, name))
+        if requests:
+            await gsheet_cog.batch_update({"requests": requests}, spreadsheet)
+            for stray, name in fixes:
+                stray["name"] = name
+        return problems
+
+    async def refresh_given_matching_safe(self, hunt, parent_id: int) -> None:
+        """Fire-and-forget, coalesced wrapper for refresh_given_matching_tab, per
+        puzzle, shaped like refresh_matching_tab_safe: never raises (failures
+        are logged with hunt and puzzle ids); while a run is going, requests only
+        set "queued", so a burst is one run plus at most one trailing re-run
+        after MATCHING_RERUN_DELAY. Each run reloads the puzzle (gone: stop)."""
+        st = self._given_matching_refresh.setdefault(
+            parent_id, {"running": False, "queued": False})
+        if st["running"]:
+            st["queued"] = True
+            return
+        st["running"] = True
+        try:
+            while True:
+                st["queued"] = False
+                parent = PuzzleJsonDb.get_by_attr(id=parent_id)
+                if parent is None:
+                    break
+                # The caller's hunt may be stale (a solved spreadsheet made since).
+                hunt = HuntJsonDb.get_by_attr(id=hunt.id) or hunt
+                try:
+                    problems = await self.refresh_given_matching_tab(hunt, parent)
+                    if problems:
+                        logger.error("background refresh_given_matching_tab for hunt %s, "
+                                     "puzzle %s: %s", hunt.id, parent_id, "; ".join(problems))
+                except Exception:
+                    logger.exception("background refresh_given_matching_tab failed for hunt %s, "
+                                     "puzzle %s", hunt.id, parent_id)
+                if not st["queued"]:
+                    break
+                await asyncio.sleep(self.MATCHING_RERUN_DELAY)
+        except Exception:
+            logger.exception("background refresh_given_matching_tab failed for hunt %s, "
+                             "puzzle %s", getattr(hunt, "id", None), parent_id)
+        finally:
+            st["running"] = False
+            if not st["queued"] and self._given_matching_refresh.get(parent_id) is st:
+                del self._given_matching_refresh[parent_id]
+
+    def schedule_given_matching(self, hunt, parent_id: "int | None") -> None:
+        """Start refresh_given_matching_safe for *parent_id* in the background.
+        Nothing for None, nor without a running event loop; never raises, never
+        awaits."""
+        if parent_id is None or hunt is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        try:
+            task = loop.create_task(self.refresh_given_matching_safe(hunt, parent_id))
+        except Exception:
+            logger.exception("could not schedule the matching tab of puzzle %s", parent_id)
+            return
+        self._given_matching_tasks.add(task)
+        task.add_done_callback(self._given_matching_tasks.discard)
+
     # -- Hunt create / delete ------------------------------------------
 
     def _gating_overwrites(self, guild, team_role):
@@ -7242,6 +8032,11 @@ class PuzzleService:
             minimeta_group = TagGroupJsonDb.get_minimeta_group(parent_id)
             if minimeta_group is not None:
                 TagGroupJsonDb.delete(minimeta_group.id)
+        # And a mini's own (its parent's given answers). The hunt row's delete below
+        # would cascade it too (tag_group.hunt_id); dropped here like the parents'.
+        for mini in puzzles:
+            if mini.mini_of:
+                self._drop_given_group(mini.id)
 
         # Delete each group's category + DB row
         tag_groups = TagGroupJsonDb.get_all(hunt.id)

@@ -193,6 +193,8 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   /** The clipping viewport. Task 10 anchors zoom on it; declared here because
    *  the frame Box below already needs the ref. */
   const frameRef = useRef<HTMLDivElement>(null);
+  /** The margin box, which carries the zoom/pan transform. */
+  const marginRef = useRef<HTMLDivElement>(null);
   const drawing = useRef(false);
   /** Whether the eraser is being dragged, and which marks it has already taken
    *  during this drag — the circle sweeps over a mark for many pointer events,
@@ -249,7 +251,13 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
 
   /** Zoom about an anchor in frame-local pixels, keeping whatever is under the
    *  anchor fixed. Same arithmetic as CanvasView.zoomAt. */
-  const zoomAt = useCallback((factor: number, ax: number, ay: number) => {
+  const zoomAt = useCallback((factor: number, fx: number, fy: number) => {
+    // The transform's origin is the margin box's own top-left, which the
+    // frame's flex centring puts at (offsetLeft, offsetTop), not at the
+    // frame's (0,0). Anchoring in frame pixels zoomed about a point that far
+    // right of and below the cursor. offsetLeft/Top are untransformed layout.
+    const ax = fx - (marginRef.current?.offsetLeft ?? 0);
+    const ay = fy - (marginRef.current?.offsetTop ?? 0);
     // Both updaters must stay pure. Calling setPan from inside the setZoom
     // updater made that updater a side effect, and React invokes updaters twice
     // under StrictMode -- so the pan was queued twice and the second update
@@ -738,7 +746,8 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
         onPointerLeave={() => setEraserAt(null)}
         onDoubleClick={onDoubleClick}
       >
-       <div style={{ display: "inline-block", lineHeight: 0,
+       <div ref={marginRef}
+            style={{ display: "inline-block", lineHeight: 0,
                      padding: `${imgH * MARKUP_MARGIN}px ${imgW * MARKUP_MARGIN}px`,
                      // Scheme-aware: the app follows the OS light/dark setting.
                      background: "light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5))",

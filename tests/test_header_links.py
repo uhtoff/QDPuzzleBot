@@ -398,6 +398,7 @@ async def test_new_round_feeder_gets_its_links_at_tab_generation():
     gsheet = MagicMock()
     gsheet.create_puzzle_spreadsheet = AsyncMock()
     gsheet.compute_insert_index = AsyncMock(return_value=0)
+    gsheet.mini_insert_index = AsyncMock(return_value=0)   # a mini's tab goes beside its parent
     gsheet.write_header_links = AsyncMock()
     bot = MagicMock()
     bot.get_cog.return_value = gsheet
@@ -430,6 +431,7 @@ async def test_new_mini_gets_a_link_to_its_parent_at_tab_generation():
     svc, gsheet = _service_with_cog()
     gsheet.create_puzzle_spreadsheet = AsyncMock()
     gsheet.compute_insert_index = AsyncMock(return_value=0)
+    gsheet.mini_insert_index = AsyncMock(return_value=0)   # a mini's tab goes beside its parent
     svc.refresh_parent_rollup = AsyncMock()
     guild = MagicMock()
     channel = MagicMock()
@@ -465,6 +467,7 @@ async def test_first_mini_rewrites_the_minimetas_feeds_line(mini_count, rewritte
     svc, gsheet = _service_with_cog()
     gsheet.create_puzzle_spreadsheet = AsyncMock()
     gsheet.compute_insert_index = AsyncMock(return_value=0)
+    gsheet.mini_insert_index = AsyncMock(return_value=0)   # a mini's tab goes beside its parent
     svc.refresh_parent_rollup = AsyncMock()
     guild = MagicMock()
     channel = MagicMock()
@@ -622,6 +625,7 @@ async def test_a_minimetas_move_rewrites_its_minis_links_to_the_new_tab(action):
     gsheet.move_puzzle_to_solved_sheet = AsyncMock(side_effect=move)
     gsheet.restore_puzzle_from_solved_sheet = AsyncMock(side_effect=restore)
     gsheet.compute_insert_index = AsyncMock(return_value=0)
+    gsheet.mini_insert_index = AsyncMock(return_value=0)   # a mini's tab goes beside its parent
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
         _wire(mpdb, mtdb, {40: minimeta, 41: mini}, {})
@@ -659,6 +663,7 @@ async def test_a_target_puzzles_move_rewrites_its_feeders_links_to_the_new_tab(a
     gsheet.move_puzzle_to_solved_sheet = AsyncMock(side_effect=move)
     gsheet.restore_puzzle_from_solved_sheet = AsyncMock(side_effect=restore)
     gsheet.compute_insert_index = AsyncMock(return_value=0)
+    gsheet.mini_insert_index = AsyncMock(return_value=0)   # a mini's tab goes beside its parent
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
         _wire(mpdb, mtdb, {21: meta, 7: f1, 9: pooled}, {1: group},

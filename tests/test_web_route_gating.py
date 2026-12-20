@@ -92,6 +92,7 @@ EXPECTED = {
     # --- organiser: maintenance ---------------------------------------------
     ("POST", "/hunts/<uid>/reconcile"): "organiser",
     ("POST", "/rollups/<int:tag_group_id>/rebuild"): "organiser",
+    ("POST", "/puzzles/<int:puzzle_id>/given_matching/rebuild"): "organiser",
     ("GET", "/hunts/<uid>/media/stats"): "organiser",
     ("POST", "/hunts/<uid>/media/sweep"): "organiser",
 }
@@ -112,6 +113,12 @@ UNGATED_BY_DECISION = [
     ("POST", "/tag_groups/<int:tag_group_id>/expected_feeding_answers"),
     ("PATCH", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>"),
     ("DELETE", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>"),
+    ("POST", "/puzzles/<int:puzzle_id>/given"),
+    ("PATCH", "/puzzles/<int:puzzle_id>/given/<int:answer_id>"),
+    ("DELETE", "/puzzles/<int:puzzle_id>/given/<int:answer_id>"),
+    ("POST", "/puzzles/<int:puzzle_id>/given/<int:answer_id>/placement"),
+    ("POST", "/puzzles/<int:puzzle_id>/given/<int:answer_id>/feeds_nothing"),
+    ("POST", "/puzzles/<int:mini_id>/given_expected"),
     # Placement is Tag-area, open like retag (/puzzles/<id>/meta).
     ("POST", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>/placement"),
     ("POST", "/puzzles/<int:puzzle_id>/feeds_nothing"),

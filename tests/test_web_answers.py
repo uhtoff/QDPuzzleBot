@@ -310,3 +310,37 @@ async def test_expected_route_accepts_a_mini(web):
     assert resp.status_code == 200
     args = web.cog.service.set_expected_answers.await_args
     assert args.args[2].id == 9 and args.args[3] == 3
+
+
+# --- given answers (migration 081): the payload keeps them apart from `answers`.
+
+@pytest.mark.asyncio
+async def test_payload_answers_leave_given_rows_out():
+    out, fake = await _runner(
+        main=[_row(id=1), _row(id=2, name="Beta")],
+        minis=[{"id": 7, "name": "Mini", "solved": 0, "solution": None, "channel_id": 5,
+                "mini_of": 2, "expected_answers": 1, "expected_answers_confirmed": 1}],
+        # the own-answers query is filtered in SQL, so the fake hands over own rows only
+        answers=[{"id": 11, "puzzle_id": 1, "answer": "PLUM", "position": 1}],
+        given=[{"id": 21, "puzzle_id": 1, "answer": "ARIEL", "position": 1},
+               {"id": 22, "puzzle_id": 1, "answer": "BAKER", "position": 2}],
+    )
+    by_id = {p["id"]: p for p in out}
+    puzzle = by_id[1]
+    assert [a["answer"] for a in puzzle["answers"]] == ["PLUM"]
+    assert [a["answer"] for a in puzzle["given_answers"]] == ["ARIEL", "BAKER"]
+    assert set(puzzle["given_answers"][0]) == {
+        "id", "answer", "position", "feeds_nothing", "placed_on"}
+    assert "given_answers" not in by_id[2]["mini_puzzles"][0]
+    own_sql = next(q for q in fake.queries
+                   if "FROM puzzle_answers" in q and "`given` = 1" not in q
+                   and "answer_placements" not in q)
+    placements_sql = next(q for q in fake.queries if "FROM answer_placements" in q)
+    assert "a.`given` = 0" in own_sql
+    assert "a.`given` = 0" in placements_sql
+
+
+@pytest.mark.asyncio
+async def test_payload_given_answers_is_empty_without_any():
+    out, _ = await _runner(main=[_row(id=1), _row(id=2, name="Beta")])
+    assert [p["given_answers"] for p in out] == [[], []]

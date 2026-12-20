@@ -3,11 +3,19 @@
 Tasks 3 + 4 of docs/superpowers/plans/2026-06-25-milestone-d-sheet-generation.md.
 No Google, no DB — contribution_rows is a pure function. Authored test-first (Opus); implementation lands separately.
 """
-from bot.core.contribution import contribution_rows
+from bot.core.contribution import contribution_has_image
+from bot.core.contribution import contribution_rows as _contribution_rows
 from bot.core.sheet_location import Link
 from bot.store.answer_data import AnswerData
 from bot.store.puzzle_data import PuzzleData
 from bot.core.table_reconcile import plan_rows
+
+
+def contribution_rows(*args, **kwargs):
+    """The pre-Image-column layout (4 cells, evidence "content"): every test
+    below that predates the Image column keeps its exact expectations."""
+    kwargs.setdefault("image_column", False)
+    return _contribution_rows(*args, **kwargs)
 
 
 def _p(id, name, solution=None, tag_edges=None):
@@ -428,3 +436,57 @@ def test_old_mini_rows_are_rekeyed_in_place():
     assert plan.updates == [(5, a11), (6, n)]
     assert plan.deletes == []
     assert plan.appends == [a12]
+
+
+# --- Image column (evidence note and image link in separate cells) ----------
+
+def test_image_column_evidence_row_has_note_and_link():
+    inf = _p(4, "Gamma", tag_edges={5: {"informs"}})
+    ev = [{"id": 11, "source_puzzle_id": 4, "content": "is blue\nhttp://x/api/media/3",
+           "note": "is blue", "image_url": "http://x/api/media/3"}]
+    rows = _contribution_rows(tag_group_id=5, members=[inf], evidence=ev)
+    assert rows == [["informs:4:11", "Gamma", "Information", "is blue",
+                     Link("image", "http://x/api/media/3")]]
+
+
+def test_image_column_evidence_without_image_has_blank_fifth_cell():
+    inf = _p(4, "Gamma", tag_edges={5: {"informs"}})
+    ev = [{"id": 12, "source_puzzle_id": 4, "content": "near water",
+           "note": "near water", "image_url": ""}]
+    rows = _contribution_rows(tag_group_id=5, members=[inf], evidence=ev)
+    assert rows == [["informs:4:12", "Gamma", "Information", "near water", ""]]
+
+
+def test_image_column_sourceless_evidence_row_has_link():
+    ev = [{"id": 9, "source_puzzle_id": None, "source_label": "Harbour map",
+           "content": "x", "note": "three anchors", "image_url": "http://x/api/media/7"}]
+    rows = _contribution_rows(tag_group_id=5, members=[], evidence=ev)
+    assert rows == [["informs:free:9", "Harbour map", "Information", "three anchors",
+                     Link("image", "http://x/api/media/7")]]
+
+
+def test_image_column_other_rows_are_five_cells_blank_at_index_four():
+    feeder = _p(2, "Alpha", solution="WORD", tag_edges={5: {"feeds"}})
+    grp = _p(3, "Beta", tag_edges={5: {"none"}})
+    bare = _p(4, "Gamma", tag_edges={5: {"informs"}})
+    rows = _contribution_rows(tag_group_id=5, members=[feeder, grp, bare], evidence=[])
+    assert rows == [["feeds:2", "Alpha", "Feeder", "WORD", ""],
+                    ["none:3", "Beta", "Group", "", ""],
+                    ["informs:4", "Gamma", "Information", "", ""]]
+
+
+def test_legacy_layout_keeps_four_cells_and_content():
+    inf = _p(4, "Gamma", tag_edges={5: {"informs"}})
+    ev = [{"id": 11, "source_puzzle_id": 4, "content": "is blue\nhttp://x/api/media/3",
+           "note": "is blue", "image_url": "http://x/api/media/3"}]
+    rows = _contribution_rows(tag_group_id=5, members=[inf], evidence=ev,
+                              image_column=False)
+    assert rows == [["informs:4:11", "Gamma", "Information",
+                     "is blue\nhttp://x/api/media/3"]]
+
+
+def test_contribution_has_image():
+    assert contribution_has_image(["key", "Source", "Type", "Content", "Image", "Theory"])
+    assert not contribution_has_image(["key", "Source", "Type", "Content", "Theory"])
+    assert not contribution_has_image(["key", "Answer", "Length", "Notes"])
+    assert not contribution_has_image(["key", "Source", "Type", "Content"])

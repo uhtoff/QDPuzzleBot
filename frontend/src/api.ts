@@ -3,10 +3,13 @@ import { useEffect } from "react";
 import { subscribeActivity } from "./hooks/activityStream";
 import { applyMarkupChange, mergeFetched, patchMark, pendingMark, pendingToken, replaceMark, settleMark, withMark, withoutMark, type MarkPatch, type MarkPayload, type MarkupChange } from "./lib/markupCache";
 import { onAuthLost } from "./queryClient";
-import type { ActivityEvent, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
+import type { GivenOp } from "./lib/givenMatching";
+import type { ActivityEvent, GivenAnswer, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
 import type { LoadPanel, LoadServer } from "./lib/loadChart";
 import type { SiteInfo } from "./lib/siteInfo";
+import { withEvidenceUsed } from "./lib/evidenceUsed";
 import { cutShortPrompt } from "./lib/answers";
+import { notifyError } from "./util";
 
 function csrfToken(): string {
   return document.cookie.match(/(?:^|; )csrf_token=([^;]*)/)?.[1] ?? "";
@@ -86,7 +89,7 @@ async function apiUpload<T>(path: string, form: FormData): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string; have?: number; expected?: number; answer?: string; max?: number }, status: number): string {
+export function friendlyError(d: { error?: string; retry_after?: number; detail?: string; message?: string; have?: number; expected?: number; answer?: string; max?: number; item?: string }, status: number): string {
   switch (d.error) {
     case "archived":
       return "This hunt is archived (read-only).";
@@ -96,6 +99,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Minis share their minimeta's voice channel.";
     case "no_hunt_category":
       return "Can't find the hunt's category to copy permissions from.";
+    case "matching_sheet":
+      return "The matching tab belongs to this puzzle's given answers and can't be removed.";
     case "mini_no_tags":
       return "A mini can't be tagged into a group.";
     case "mini_of_a_mini":
@@ -232,13 +237,37 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
         ? cutShortPrompt(d.have, d.expected)
         : "Fewer answers than expected so far — add the rest, or solve anyway.";
     case "bad_count":
-      return "The number of answers must be between 1 and 50.";
+      return d.max != null ? `The number must be between 1 and ${d.max}.` : "The number of answers must be between 1 and 50.";
+    case "bad_mini":
+      return "That mini is no longer part of this puzzle — refresh and try again.";
+    case "bad_mode":
+    case "bad_request":
+      return "That request wasn't understood — refresh and try again.";
+    case "not_a_mini":
+      return "That is not a mini.";
+    case "no_given_answers":
+      return "This puzzle has no given answers.";
     case "bad_answer":
       return "Enter the answer text.";
     case "answer_too_long":
+      if (d.item != null && d.max != null) return `"${d.item}" is longer than ${d.max} characters.`;
       return d.max != null
         ? `That answer is too long — an answer can be at most ${d.max} characters.`
         : "That answer is too long.";
+    case "given_duplicates":
+      return "Some of those are already given answers on this puzzle.";
+    case "given_duplicate":
+      return "That is already a given answer on this puzzle.";
+    case "given_on_mini":
+      return "A mini has no given answers; add them to its puzzle.";
+    case "too_many_given":
+      return d.max != null
+        ? `That is too many given answers at once — paste at most ${d.max}.`
+        : "That is too many given answers at once.";
+    case "given_not_found":
+      return "That given answer no longer exists — refresh and try again.";
+    case "bad_given":
+      return "Enter at least one given answer.";
     case "answer_not_found":
       return "That answer no longer exists — refresh and try again.";
     case "no_target":
@@ -328,6 +357,20 @@ export function useMe() {
   });
 }
 
+/** The server's per-upload size cap, or null while unknown (loading or failed). */
+export function useUploadMaxBytes(): number | null {
+  const { data } = useQuery({
+    queryKey: ["upload-max-bytes"],
+    queryFn: async () => {
+      const res = await apiGet<{ upload_max_bytes?: number }>("/api/auth/me");
+      return res.upload_max_bytes ?? null;
+    },
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  return data ?? null;
+}
+
 export function useRootLoad(view: string, id: string | null, range: string) {
   const q = new URLSearchParams({ view, range });
   if (id) q.set("id", id);
@@ -357,10 +400,25 @@ export function useHunts() {
   });
 }
 
+/** Fetch a hunt's board for the cache. THE one place the rule "while this tab
+ *  has a given-answer write in flight for a hunt, nothing replaces that hunt's
+ *  board on screen" is enforced: a response that arrives during such a write is
+ *  dropped and the board in hand kept, whatever asked for it (the 30 s poll, a
+ *  board push, another action's refetch). The server's copy lacks the later
+ *  taps, and the last write to settle refetches (`flightSettled`). */
+export async function fetchHuntBoard(qc: QueryClient, uid: string): Promise<HuntDetail> {
+  const fresh = await apiGet<HuntDetail>(`/api/hunts/${uid}`);
+  if (givenWritesInFlight(uid)) {
+    const held = qc.getQueryData<HuntDetail>(["hunt", uid]);
+    if (held) return held;
+  }
+  return fresh;
+}
+
 export function useHunt(uid: string | undefined) {
   return useQuery({
     queryKey: ["hunt", uid],
-    queryFn: () => apiGet<HuntDetail>(`/api/hunts/${uid}`),
+    queryFn: ({ client }) => fetchHuntBoard(client, uid as string),
     enabled: !!uid,
     refetchInterval: 30_000,
   });
@@ -685,6 +743,289 @@ export function useRemoveAnswer(uid: string) {
     onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }
+
+type GivenPuzzle = { id: number; given_answers?: GivenAnswer[]; mini_puzzles?: GivenPuzzle[] } & Record<string, unknown>;
+type GivenGroup = { puzzles: GivenPuzzle[] } & Record<string, unknown>;
+
+/** The board with *puzzleId*'s given answers replaced (a puzzle can sit in
+ *  several groups, so every copy is). A mini carries no such key and is left alone. */
+export function withGivenSet<G extends GivenGroup>(board: G[], puzzleId: number, given: GivenAnswer[]): G[] {
+  return board.map((g) => ({
+    ...g,
+    puzzles: g.puzzles.map((p) => (p.id === puzzleId ? { ...p, given_answers: given } : p)),
+  }));
+}
+
+function givenOf(qc: QueryClient, uid: string, puzzleId: number): GivenAnswer[] {
+  const detail = qc.getQueryData<{ board?: GivenGroup[] }>(["hunt", uid]);
+  for (const g of detail?.board ?? []) {
+    const hit = g.puzzles.find((p) => p.id === puzzleId);
+    if (hit) return hit.given_answers ?? [];
+  }
+  return [];
+}
+
+function setGiven(qc: QueryClient, uid: string, puzzleId: number, given: GivenAnswer[]) {
+  qc.setQueryData<{ board?: GivenGroup[] } | undefined>(["hunt", uid], (old) =>
+    old?.board ? { ...old, board: withGivenSet(old.board, puzzleId, given) } : old);
+}
+
+/** Does a failed given-answers action get an error toast? Not when the section
+ *  re-asks the question instead (a repeat it asks about); everything else does. */
+export function givenErrorToasts(e: unknown): boolean {
+  return !(e instanceof ApiError && (e.slug === "given_duplicates" || e.slug === "given_duplicate"));
+}
+
+// Given mutations in flight per (hunt, puzzle). With several at once, a response
+// that does not yet include the later ones must not overwrite their optimistic
+// state, and a failure must not restore a snapshot that predates them.
+const givenInFlight = new Map<string, number>();
+// A placement counts under its puzzle's id. A mini's expected count counts under
+// its own key (`expectedFlight`): it holds off board refetches like the rest, but
+// must not stop a lone placement on that puzzle applying its reply or rolling back.
+type FlightId = number | string;
+const expectedFlight = (parentId: number): FlightId => `expected-${parentId}`;
+const flightKey = (uid: string, puzzleId: FlightId) => `${uid}:${puzzleId}`;
+const flightCount = (uid: string, puzzleId: FlightId) => givenInFlight.get(flightKey(uid, puzzleId)) ?? 0;
+function flightStart(uid: string, puzzleId: FlightId) { givenInFlight.set(flightKey(uid, puzzleId), flightCount(uid, puzzleId) + 1); }
+function flightEnd(uid: string, puzzleId: FlightId) {
+  const n = flightCount(uid, puzzleId) - 1;
+  if (n > 0) givenInFlight.set(flightKey(uid, puzzleId), n); else givenInFlight.delete(flightKey(uid, puzzleId));
+}
+/** Is a given write (add, edit, remove, a placement, feeds-nothing, a mini's
+ *  expected count) still in flight for this hunt, in this tab? While one is, the board must not
+ *  be refetched: the server's copy lacks the later writes, and would take their
+ *  shown state off the screen until their own replies land. The last to settle
+ *  refetches (`flightSettled`), so a change skipped meanwhile is shown then. */
+export function givenWritesInFlight(uid: string): boolean {
+  for (const key of givenInFlight.keys()) if (key.startsWith(`${uid}:`)) return true;
+  return false;
+}
+function flightSettled(qc: QueryClient, uid: string, puzzleId: FlightId) {
+  flightEnd(uid, puzzleId);
+  if (!givenWritesInFlight(uid)) return qc.invalidateQueries({ queryKey: ["hunt", uid] });
+}
+
+/** What a given-answer action does to the cached list at once, the same shape
+ *  the three hooks below share: show it, put it back on failure, settle on the
+ *  server's list, then refetch. */
+function givenOptions<V extends { puzzleId: number }, R extends { given_answers: GivenAnswer[] }>(
+  qc: QueryClient, uid: string, send: (v: V) => Promise<R>, show: (list: GivenAnswer[], v: V) => GivenAnswer[],
+) {
+  return {
+    mutationFn: send,
+    onMutate: async (v: V) => {
+      flightStart(uid, v.puzzleId);
+      await qc.cancelQueries({ queryKey: ["hunt", uid] });
+      const previous = givenOf(qc, uid, v.puzzleId);
+      setGiven(qc, uid, v.puzzleId, show(previous, v));
+      return { previous };
+    },
+    // Counted with the placements on the same puzzle (see `placementOptions`):
+    // a reply or a rollback is applied only when it is the last in flight.
+    onSuccess: (data: R, v: V) => {
+      if (flightCount(uid, v.puzzleId) <= 1) setGiven(qc, uid, v.puzzleId, data.given_answers);
+    },
+    // Here, not in each mutate() call: a call's callbacks are dropped when the
+    // component unmounts first (drawer closed), which would roll back silently.
+    onError: (e: unknown, v: V, ctx: { previous: GivenAnswer[] } | undefined) => {
+      if (ctx && flightCount(uid, v.puzzleId) <= 1) setGiven(qc, uid, v.puzzleId, ctx.previous);
+      if (givenErrorToasts(e)) notifyError(e);
+    },
+    onSettled: (_d: unknown, _e: unknown, v: V) => flightSettled(qc, uid, v.puzzleId),
+  };
+}
+
+export type GivenDuplicates = "ask" | "all" | "skip";
+
+/** `shown` is what to show before the server answers (the paste after the
+ *  duplicates rule the person chose); the server repeats the rule itself. */
+export interface AddGivenVars { puzzleId: number; text: string; duplicates: GivenDuplicates; shown: string[] }
+
+let tempGivenId = 0;
+
+export function addGivenOptions(qc: QueryClient, uid: string) {
+  return givenOptions(
+    qc, uid,
+    (v: AddGivenVars) => apiSend<{ added: number; given_answers: GivenAnswer[] }>(
+      `/api/puzzles/${v.puzzleId}/given`, "POST", { text: v.text, duplicates: v.duplicates }),
+    (list, v) => {
+      let next = Math.max(0, ...list.map((g) => g.position));
+      // Negative ids: not the server's, never matched against a real row, and
+      // never reused, so two adds in flight do not share React keys.
+      return [...list, ...v.shown.map((answer) => ({ id: --tempGivenId, answer, position: ++next, feeds_nothing: false, placed_on: [] }))];
+    },
+  );
+}
+export const useAddGiven = (uid: string) => { const qc = useQueryClient(); return useMutation(addGivenOptions(qc, uid)); };
+
+export interface EditGivenVars { puzzleId: number; answerId: number; answer: string; confirmDuplicate?: boolean }
+
+export function editGivenOptions(qc: QueryClient, uid: string) {
+  return givenOptions(
+    qc, uid,
+    (v: EditGivenVars) => apiSend<{ given_answers: GivenAnswer[] }>(
+      `/api/puzzles/${v.puzzleId}/given/${v.answerId}`, "PATCH",
+      { answer: v.answer, confirm_duplicate: v.confirmDuplicate ?? false }),
+    (list, v) => list.map((g) => (g.id === v.answerId ? { ...g, answer: v.answer.trim().toUpperCase() } : g)),
+  );
+}
+export const useEditGiven = (uid: string) => { const qc = useQueryClient(); return useMutation(editGivenOptions(qc, uid)); };
+
+export interface RemoveGivenVars { puzzleId: number; answerId: number }
+
+export function removeGivenOptions(qc: QueryClient, uid: string) {
+  return givenOptions(
+    qc, uid,
+    (v: RemoveGivenVars) => apiSend<{ given_answers: GivenAnswer[] }>(
+      `/api/puzzles/${v.puzzleId}/given/${v.answerId}`, "DELETE"),
+    (list, v) => list.filter((g) => g.id !== v.answerId),
+  );
+}
+export const useRemoveGiven = (uid: string) => { const qc = useQueryClient(); return useMutation(removeGivenOptions(qc, uid)); };
+
+export interface MiniGivenState { id: number; given_expected: number | null; given_expected_confirmed: boolean }
+
+/** `withGivenSet` plus, when *minis* is given, the expected count and its
+ *  confirmed flag on each of the puzzle's minis the list names. Every copy of
+ *  the puzzle is updated; nothing else is touched. */
+export function withGivenState<G extends GivenGroup>(
+  board: G[], puzzleId: number, given: GivenAnswer[], minis?: MiniGivenState[],
+): G[] {
+  return board.map((g) => ({
+    ...g,
+    puzzles: g.puzzles.map((p) => {
+      if (p.id !== puzzleId) return p;
+      const next: GivenPuzzle = { ...p, given_answers: given };
+      if (minis && p.mini_puzzles) {
+        next.mini_puzzles = p.mini_puzzles.map((m) => {
+          const hit = minis.find((x) => x.id === m.id);
+          return hit ? { ...m, given_expected: hit.given_expected, given_expected_confirmed: hit.given_expected_confirmed } : m;
+        });
+      }
+      return next;
+    }),
+  }));
+}
+
+function setGivenState(qc: QueryClient, uid: string, puzzleId: number, given: GivenAnswer[], minis?: MiniGivenState[]) {
+  qc.setQueryData<{ board?: GivenGroup[] } | undefined>(["hunt", uid], (old) =>
+    old?.board ? { ...old, board: withGivenState(old.board, puzzleId, given, minis) } : old);
+}
+
+export interface GivenStateReply { given_answers: GivenAnswer[]; minis: MiniGivenState[] }
+
+/** Like `givenOptions` for the placement hooks: the caller supplies the list to
+ *  show (`shown`), the response also carries the minis' expected counts, and
+ *  overlapping requests on one puzzle do not overwrite each other. */
+function placementOptions<V extends { puzzleId: number; shown: GivenAnswer[] }>(
+  qc: QueryClient, uid: string, send: (v: V) => Promise<GivenStateReply>,
+) {
+  return {
+    mutationFn: send,
+    onMutate: async (v: V) => {
+      flightStart(uid, v.puzzleId);
+      await qc.cancelQueries({ queryKey: ["hunt", uid] });
+      const previous = givenOf(qc, uid, v.puzzleId);
+      setGiven(qc, uid, v.puzzleId, v.shown);
+      return { previous };
+    },
+    onSuccess: (data: GivenStateReply, v: V) => {
+      if (flightCount(uid, v.puzzleId) <= 1) setGivenState(qc, uid, v.puzzleId, data.given_answers, data.minis);
+    },
+    onError: (e: unknown, v: V, ctx: { previous: GivenAnswer[] } | undefined) => {
+      if (ctx && flightCount(uid, v.puzzleId) <= 1) setGiven(qc, uid, v.puzzleId, ctx.previous);
+      if (givenErrorToasts(e)) notifyError(e);
+    },
+    // Refetch once the last one is done, so a refetch cannot land between two.
+    onSettled: (_d: unknown, _e: unknown, v: V) => flightSettled(qc, uid, v.puzzleId),
+  };
+}
+
+export interface PlaceGivenVars { puzzleId: number; op: Extract<GivenOp, { kind: "place" | "remove" | "clear" }>; shown: GivenAnswer[] }
+
+export function placeGivenOptions(qc: QueryClient, uid: string) {
+  return placementOptions(qc, uid, (v: PlaceGivenVars) => {
+    const body = v.op.kind === "clear" ? { mode: "clear" }
+      : { mini_id: v.op.miniId, mode: v.op.kind === "remove" ? "remove" : v.op.mode };
+    return apiSend<GivenStateReply>(`/api/puzzles/${v.puzzleId}/given/${v.op.answerId}/placement`, "POST", body);
+  });
+}
+export const usePlaceGiven = (uid: string) => { const qc = useQueryClient(); return useMutation(placeGivenOptions(qc, uid)); };
+
+export interface GivenFeedsNothingVars { puzzleId: number; answerId: number; on: boolean; shown: GivenAnswer[] }
+
+export function givenFeedsNothingOptions(qc: QueryClient, uid: string) {
+  return placementOptions(qc, uid, (v: GivenFeedsNothingVars) =>
+    apiSend<GivenStateReply>(`/api/puzzles/${v.puzzleId}/given/${v.answerId}/feeds_nothing`, "POST", { on: v.on }));
+}
+export const useGivenFeedsNothing = (uid: string) => { const qc = useQueryClient(); return useMutation(givenFeedsNothingOptions(qc, uid)); };
+
+export interface SetGivenExpectedVars { parentId: number; miniId: number; count: number | null; guess: boolean }
+interface ExpectedPair { given_expected: number | null; given_expected_confirmed: boolean }
+
+function miniPair(qc: QueryClient, uid: string, parentId: number, miniId: number): ExpectedPair | undefined {
+  const detail = qc.getQueryData<{ board?: GivenGroup[] }>(["hunt", uid]);
+  for (const g of detail?.board ?? []) {
+    const m = g.puzzles.find((p) => p.id === parentId)?.mini_puzzles?.find((x) => x.id === miniId);
+    if (m) return { given_expected: (m.given_expected as number | null | undefined) ?? null, given_expected_confirmed: (m.given_expected_confirmed as boolean | undefined) ?? true };
+  }
+  return undefined;
+}
+
+function setMiniPair(qc: QueryClient, uid: string, parentId: number, miniId: number, pair: ExpectedPair) {
+  qc.setQueryData<{ board?: GivenGroup[] } | undefined>(["hunt", uid], (old) => old?.board ? {
+    ...old,
+    board: old.board.map((g) => ({
+      ...g,
+      puzzles: g.puzzles.map((p) => p.id !== parentId || !p.mini_puzzles ? p : {
+        ...p,
+        mini_puzzles: p.mini_puzzles.map((m) => (m.id === miniId ? { ...m, ...pair } : m)),
+      }),
+    })),
+  } : old);
+}
+
+export function setGivenExpectedOptions(qc: QueryClient, uid: string) {
+  return {
+    mutationFn: (v: SetGivenExpectedVars) =>
+      apiSend<ExpectedPair>(`/api/puzzles/${v.miniId}/given_expected`, "POST", { count: v.count, guess: v.guess }),
+    onMutate: async (v: SetGivenExpectedVars) => {
+      flightStart(uid, expectedFlight(v.parentId));
+      await qc.cancelQueries({ queryKey: ["hunt", uid] });
+      const previous = miniPair(qc, uid, v.parentId, v.miniId);
+      setMiniPair(qc, uid, v.parentId, v.miniId, { given_expected: v.count, given_expected_confirmed: v.count === null ? true : !v.guess });
+      return { previous };
+    },
+    onSuccess: (data: ExpectedPair, v: SetGivenExpectedVars) =>
+      setMiniPair(qc, uid, v.parentId, v.miniId, { given_expected: data.given_expected, given_expected_confirmed: data.given_expected_confirmed }),
+    onError: (e: unknown, v: SetGivenExpectedVars, ctx: { previous: ExpectedPair | undefined } | undefined) => {
+      if (ctx?.previous) setMiniPair(qc, uid, v.parentId, v.miniId, ctx.previous);
+      notifyError(e);
+    },
+    onSettled: (_d: unknown, _e: unknown, v: SetGivenExpectedVars) => flightSettled(qc, uid, expectedFlight(v.parentId)),
+  };
+}
+export const useSetGivenExpected = (uid: string) => { const qc = useQueryClient(); return useMutation(setGivenExpectedOptions(qc, uid)); };
+
+export const REBUILD_FAILED = "The matching tab could not be rebuilt. Try again.";
+
+export const rebuildGivenMatchingKey = (uid: string) => ["given-matching-rebuild", uid];
+
+export function rebuildGivenMatchingOptions(qc: QueryClient, uid: string) {
+  return {
+    mutationKey: rebuildGivenMatchingKey(uid),
+    mutationFn: async ({ puzzleId }: { puzzleId: number }) => {
+      const r = await apiSend<{ ok: boolean; problems?: string[]; error?: string }>(
+        `/api/puzzles/${puzzleId}/given_matching/rebuild`, "POST");
+      if (!r.ok) throw new Error(REBUILD_FAILED);
+      return { ok: true as const, problems: r.problems ?? [] };
+    },
+    // A rebuilt or remade tab can change the puzzle's sheets list.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  };
+}
+export const useRebuildGivenMatching = (uid: string) => { const qc = useQueryClient(); return useMutation(rebuildGivenMatchingOptions(qc, uid)); };
 
 export function useUnsolvePuzzle(uid: string) {
   const qc = useQueryClient();
@@ -1041,6 +1382,29 @@ export function useUpdateEvidence(huntUid: string) {
     mutationFn: ({ itemId, targetPuzzleId }: { itemId: number; targetPuzzleId: number | null }) =>
       apiSend<EvidenceItem>(`/api/evidence/${itemId}`, "PATCH", { target_puzzle_id: targetPuzzleId }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["evidence", huntUid] }),
+  });
+}
+
+/** Mark evidence used / not used, or `null` to follow its target's solved state.
+ *  Optimistic: the row moves at once, and rolls back if the server refuses. */
+export function useSetEvidenceUsed(huntUid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ itemId, used }: { itemId: number; used: boolean | null }) =>
+      apiSend<EvidenceItem>(`/api/evidence/${itemId}`, "PATCH", { used }),
+    onMutate: async ({ itemId, used }) => {
+      await qc.cancelQueries({ queryKey: ["evidence", huntUid] });
+      const previous = qc.getQueryData<EvidenceItem[]>(["evidence", huntUid]);
+      if (previous) {
+        qc.setQueryData(["evidence", huntUid], withEvidenceUsed(previous, itemId, used));
+      }
+      return { previous };
+    },
+    onError: (e, _v, ctx) => {
+      if (ctx?.previous) qc.setQueryData(["evidence", huntUid], ctx.previous);
+      notifyError(e);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["evidence", huntUid] }),
   });
 }
 

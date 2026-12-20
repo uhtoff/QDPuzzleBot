@@ -10,13 +10,14 @@ import {
   Image,
   Select,
   Stack,
+  Switch,
   Table,
   Text,
   TextInput,
   Textarea,
   UnstyledButton,
 } from "@mantine/core";
-import { IconArrowDown, IconArrowsSort, IconArrowUp, IconTrash } from "@tabler/icons-react";
+import { IconArrowBackUp, IconArrowDown, IconArrowsSort, IconArrowUp, IconCheck, IconTrash } from "@tabler/icons-react";
 import type { BoardGroup, EvidenceItem, HuntDetail } from "../types";
 import {
   useAddEvidence,
@@ -26,6 +27,7 @@ import {
   useOcrEvidenceImage,
   useOcrStoredMedia,
   useReplaceClueImage,
+  useSetEvidenceUsed,
   useUpdateEvidence,
   useUploadMedia,
 } from "../api";
@@ -37,6 +39,8 @@ import { useLingering } from "../hooks/useLingering";
 import { ConfirmModal } from "./ConfirmModal";
 import { MarkupModal } from "./MarkupModal";
 import { postDestination } from "../lib/postToDiscord";
+import { isEvidenceUsed, solvedPuzzleIds } from "../lib/evidenceUsed";
+import { evidenceSourceLabel } from "../lib/stripItems";
 import { DiscordMarkdown } from "./DiscordMarkdown";
 
 interface Props {
@@ -47,15 +51,10 @@ interface Props {
 type SortKey = "source_puzzle_name" | "note" | "target_puzzle_name" | "created_at";
 type SortDirection = "asc" | "desc";
 
-/** The one thing a row's Source column shows: a puzzle, a hunt sheet, a canvas
- *  region, or nothing. The three sources are mutually exclusive server-side. */
-function sourceLabel(item: EvidenceItem): string {
-  return item.source_puzzle_name ?? item.source_sheet_name ?? item.source_region_name ?? "—";
-}
-
 export function EvidencePanel({ uid, detail }: Props) {
   const { data: items = [], isLoading, error } = useEvidence(uid);
   const updateEvidence = useUpdateEvidence(uid);
+  const setUsed = useSetEvidenceUsed(uid);
   const uploadMedia = useUploadMedia(uid);
   const addEvidence = useAddEvidence(uid);
   const deleteEvidence = useDeleteEvidence(uid);
@@ -69,6 +68,7 @@ export function EvidencePanel({ uid, detail }: Props) {
   const [filterSource, setFilterSource] = useState<string | null>(null);
   const [filterTarget, setFilterTarget] = useState<string | null>(null);
   const [filterText, setFilterText] = useState("");
+  const [showUsed, setShowUsed] = useState(false);
   const [sort, setSort] = useState<{ key: SortKey; direction: SortDirection } | null>(null);
 
   function toggleSort(key: SortKey) {
@@ -274,7 +274,12 @@ export function EvidencePanel({ uid, detail }: Props) {
     ];
   }, [items]);
 
-  const filtered = useMemo(() => {
+  // Evidence whose target is solved (or that someone marked used) is out of
+  // the way by default; the switch brings it back, dimmed.
+  const solvedIds = useMemo(() => solvedPuzzleIds(detail.board), [detail.board]);
+
+  // The items the filters let through, before used ones are hidden.
+  const matching = useMemo(() => {
     const text = filterText.trim().toLowerCase();
     return items
       .filter((i) => {
@@ -295,6 +300,11 @@ export function EvidencePanel({ uid, detail }: Props) {
       .filter((i) => !text || i.note.toLowerCase().includes(text));
   }, [items, filterSource, filterTarget, filterText]);
 
+  const filtered = useMemo(
+    () => matching.filter((i) => showUsed || !isEvidenceUsed(i, solvedIds)),
+    [matching, showUsed, solvedIds],
+  );
+
   const sorted = useMemo(() => {
     if (!sort) return filtered;
     const { key, direction } = sort;
@@ -302,8 +312,8 @@ export function EvidencePanel({ uid, detail }: Props) {
     return [...filtered].sort((a, b) => {
       // The Source column can hold a puzzle name OR a hunt sheet name, so the
       // sort must compare the same string the cell shows.
-      const av = key === "source_puzzle_name" ? sourceLabel(a) : (a[key] ?? "");
-      const bv = key === "source_puzzle_name" ? sourceLabel(b) : (b[key] ?? "");
+      const av = key === "source_puzzle_name" ? evidenceSourceLabel(a) : (a[key] ?? "");
+      const bv = key === "source_puzzle_name" ? evidenceSourceLabel(b) : (b[key] ?? "");
       // Names skip a leading The/A/An, as every name sort does (nameSort.ts).
       if (key === "source_puzzle_name" || key === "target_puzzle_name") {
         return compareNames(String(av), String(bv)) * dir;
@@ -346,6 +356,12 @@ export function EvidencePanel({ uid, detail }: Props) {
           value={filterText}
           onChange={(e) => setFilterText(e.currentTarget.value)}
           w={200}
+        />
+        <Switch
+          size="xs"
+          label="Show used"
+          checked={showUsed}
+          onChange={(e) => setShowUsed(e.currentTarget.checked)}
         />
         <Text size="xs" c="dimmed">{filtered.length} item{filtered.length !== 1 ? "s" : ""}</Text>
       </Group>
@@ -412,7 +428,14 @@ export function EvidencePanel({ uid, detail }: Props) {
 
       {filtered.length === 0 ? (
         <Box p="md">
-          <Text size="sm" c="dimmed">No clues logged yet. Use <code>!clue</code> or <code>!clues</code> in any puzzle channel.</Text>
+          <Text size="sm" c="dimmed">
+            {/* Nothing shown but the filters let something through: those are
+                all hidden because they are used. Otherwise (no clues, or the
+                filters match none) the copy is as before used-hiding. */}
+            {matching.length > 0
+              ? "Every clue is used. Switch on Show used to see them."
+              : <>No clues logged yet. Use <code>!clue</code> or <code>!clues</code> in any puzzle channel.</>}
+          </Text>
         </Box>
       ) : (
         <Table striped highlightOnHover withTableBorder withColumnBorders fz="sm">
@@ -423,7 +446,7 @@ export function EvidencePanel({ uid, detail }: Props) {
               <SortableTh sortKey="note" sort={sort} onSort={toggleSort}>Note</SortableTh>
               <SortableTh sortKey="target_puzzle_name" sort={sort} onSort={toggleSort}>Target Puzzle</SortableTh>
               <SortableTh sortKey="created_at" sort={sort} onSort={toggleSort}>Logged At</SortableTh>
-              {editable && <Table.Th w={40} />}
+              {editable && <Table.Th w={96} />}
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -433,7 +456,9 @@ export function EvidencePanel({ uid, detail }: Props) {
                 item={item}
                 board={detail.board}
                 editable={editable}
+                used={isEvidenceUsed(item, solvedIds)}
                 updateEvidenceMutate={updateEvidence.mutate}
+                setUsedMutate={setUsed.mutate}
                 editClueNoteMutate={editClueNote.mutate}
                 onRequestDelete={setDeleteItemId}
                 onReplaceImage={onReplaceImage}
@@ -506,7 +531,9 @@ const EvidenceRow = memo(function EvidenceRow({
   item,
   board,
   editable,
+  used,
   updateEvidenceMutate,
+  setUsedMutate,
   editClueNoteMutate,
   onRequestDelete,
   onReplaceImage,
@@ -517,7 +544,10 @@ const EvidenceRow = memo(function EvidenceRow({
   item: EvidenceItem;
   board: BoardGroup[];
   editable: boolean;
+  /** Effective used state (the mark, else the target's solved state). */
+  used: boolean;
   updateEvidenceMutate: ReturnType<typeof useUpdateEvidence>["mutate"];
+  setUsedMutate: ReturnType<typeof useSetEvidenceUsed>["mutate"];
   editClueNoteMutate: ReturnType<typeof useEditClueNote>["mutate"];
   onRequestDelete: (itemId: number) => void;
   onReplaceImage: (itemId: number, file: File) => void;
@@ -550,6 +580,10 @@ const EvidenceRow = memo(function EvidenceRow({
       updateEvidenceMutate({ itemId, targetPuzzleId: targetId }, { onError: notifyError }),
     [updateEvidenceMutate, itemId]
   );
+  const onSetUsed = useCallback(
+    (next: boolean | null) => setUsedMutate({ itemId, used: next }),
+    [setUsedMutate, itemId]
+  );
   const onEditNote = useCallback(
     (note: string) => editClueNoteMutate({ itemId, note }, { onError: notifyError }),
     [editClueNoteMutate, itemId]
@@ -573,8 +607,8 @@ const EvidenceRow = memo(function EvidenceRow({
   }
 
   return (
-    <Table.Tr>
-      <Table.Td>{sourceLabel(item)}</Table.Td>
+    <Table.Tr style={used ? { opacity: 0.55 } : undefined}>
+      <Table.Td>{evidenceSourceLabel(item)}</Table.Td>
       <Table.Td>
         {/* Focus this cell (click the blank space beside the thumbnail, or Tab
             to it) and Ctrl+V to swap the picture. A paste fires only at the
@@ -746,6 +780,29 @@ const EvidenceRow = memo(function EvidenceRow({
       <Table.Td>{loggedAt}</Table.Td>
       {editable && (
         <Table.Td>
+          <Group gap={2} wrap="nowrap">
+          <ActionIcon
+            variant={used ? "filled" : "subtle"}
+            size="sm"
+            onClick={() => onSetUsed(!used)}
+            aria-label={used ? "Mark not used" : "Mark used"}
+            title={used ? "Mark not used" : "Mark used"}
+          >
+            <IconCheck size={14} />
+          </ActionIcon>
+          {/* An explicit mark overrides the target's solved state; this hands
+              the decision back to it. */}
+          {item.used !== null && (
+            <ActionIcon
+              variant="subtle"
+              size="sm"
+              onClick={() => onSetUsed(null)}
+              aria-label="Follow puzzle solved"
+              title="Follow puzzle solved"
+            >
+              <IconArrowBackUp size={14} />
+            </ActionIcon>
+          )}
           <ActionIcon
             variant="subtle"
             color="red"
@@ -755,6 +812,7 @@ const EvidenceRow = memo(function EvidenceRow({
           >
             <IconTrash size={14} />
           </ActionIcon>
+          </Group>
         </Table.Td>
       )}
     </Table.Tr>

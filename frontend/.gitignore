@@ -8,3 +8,8 @@ dist
 public/guide.html
 public/commands.html
 public/guide/
+
+# Playwright browser tests (npm run e2e): the built SPA and the run output
+.e2e-dist
+test-results/
+playwright-report/

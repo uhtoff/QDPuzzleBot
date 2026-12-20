@@ -1001,6 +1001,136 @@ In a mini's thread, `!p name` asks
 whether you meant a new mini of the puzzle or a puzzle in its group, with **New mini**,
 **Puzzle in the group** and **Cancel**.
 
+### Given answers
+
+Some puzzles hand you a list of answers to sort onto its minis. Keep that list in the
+puzzle's [drawer](#the-puzzle-drawer), in a **Given answers** section (below Minis, above
+Images). They are not the puzzle's own answers: they never solve it or show in its answers.
+Sorting them means putting each one on the mini it belongs to, so you can see which mini
+still needs answers.
+
+**Keeping the list.**
+
+- **add some:** click **Add given answers** (or **Add more** once there are some), paste
+  the list, one per line or separated by commas, and click **Add**. If any are already on
+  the list or repeated, you're asked: **Add all**, **Add without duplicates** or **Cancel**;
+- **change or remove one:** click its chip, then **Edit** or **Remove**.
+
+A mini has no given answers of its own: the section shows on the puzzle only.
+
+*From Discord:* `!add_given ARIEL, BAKER, CAROL` in the puzzle's channel (not a mini's
+thread); `!given` lists them; `!edit_given ARIEL = ARIEL B` or `!edit_given 3 = ARIEL B`
+changes one; `!remove_given ARIEL` or `!remove_given 2` removes one.
+
+**Sorting them onto the minis.** Once the puzzle has given answers and at least one mini, the section shows a **Sort onto minis**
+button. (With given answers but no minis it says *Add minis to sort these onto.* instead. On an archived hunt the button is not shown at all.) Click
+the button to open a **Matching: Puzzle name** window with two tables side by side: the given
+answers on the left, the minis on the right. On a phone the window fills the screen and the two
+tables are two tabs, **Answers** and **Minis**.
+
+At the top are two counts. **Still needed** adds up what the minis still need (a mini with too
+many does not take anything off it). **Unplaced** counts the given answers that are neither on a
+mini nor marked as feeding nothing. A line beside them always says what the next tap does.
+
+The answers table starts on **Unplaced**, so it only shows what is left to do. The chips above it
+switch to **All** or **Feeds nothing**, and the box *Find a given answer* narrows it by text. Each
+answer shows its length (spaces not counted) and the minis it is on. The minis table shows, for each
+mini, how many are **Assigned**, the count it **Expect**s and what it still **Need**s. Under the minis
+are two extra rows: **Feeds nothing**, and, while an answer that is placed or marked is selected,
+**Back to unplaced**.
+
+You work it by tapping, never dragging:
+
+- **Put an answer on a mini:** tap the answer, then the mini. An answer that is on no mini goes on
+  that one. An answer that is already on other minis *moves* to that mini alone. Tap the answer
+  again to let go of it, or tap another answer to pick that one instead.
+- **Fill one mini:** tap the mini first. The window says *Filling Mini name*, and each answer you
+  tap is added to it, or taken off if it was already on it. Click **Done** (or tap the mini again)
+  to stop.
+- **Put an answer on a second mini:** click the **⋯** at the end of its row and choose **Also on…**,
+  then the mini. The same menu has **Take off Mini name** for each mini it is on, and **Edit** and
+  **Remove** for the answer itself.
+- **Feeds nothing:** tap the answer, then the **Feeds nothing** row, if it belongs on no mini.
+  **Back to unplaced** undoes that, or takes a placed answer off all its minis.
+- **Set how many a mini expects:** tap the number in its **Expect** column, type it and press
+  Enter. `2` is a count you are sure of; `2?` is a guess; leave it empty to forget it. It must be
+  from 1 to 200.
+- **Too many:** if you put an answer on a mini that has a confirmed count and is already full, you
+  are asked first (**Place anyway**). A guess, or no count, never asks.
+
+On a phone, tap an answer and a panel slides up from the bottom listing the minis, *Feeds nothing*
+and (when it applies) *Back to unplaced*. Choose one to place the answer. Closing the panel lets
+go of the answer.
+
+Press Escape to let go of a selected answer; press it again, with nothing selected, to close the
+window.
+
+What you do shows on screen at once and is saved in the background. If the save fails, the row
+goes back as it was and a red message says why. If you tap very fast, the newest change may flicker
+for a moment before it settles; the end result is right. Every change reaches everyone else's open
+dashboard, and the sheet's matching tab follows a few seconds later; the window does not wait for
+it. Sorting a long list in a hurry is about the heaviest thing you can ask of the server, so go at
+a steady pace on a big hunt.
+
+The window has **Open matching tab** (the sheet's tab, in a new browser tab) and, for organisers,
+**Rebuild tab**, which repairs the sheet's tab as `!rebuild_matching` does (see below).
+
+*From Discord:* type these in the puzzle's channel. Name the mini by its name or its number
+(`!list_minis` shows the numbers), then the given answer, spelled as it is on the list:
+
+- `!feeds Oxtail ARIEL` puts ARIEL on Oxtail. One answer can be on several minis.
+- `!feeds_only Oxtail ARIEL` puts it on Oxtail and takes it off every other mini.
+- `!remove_from Oxtail ARIEL` takes it off Oxtail.
+- `!feeds_nothing CAROL` says CAROL belongs on no mini; `!feeds_something CAROL` undoes that.
+  If CAROL is also one of the puzzle's own answers, the bot asks which one you mean.
+- `!given` lists the answers and shows where each is placed.
+- In a mini's own thread, `!feeders 4` says how many given answers that mini expects
+  (`!feeders 4?` for a guess, `!feeders clear` to forget it, `!feeders` to see where it
+  stands). If you put more on it than a confirmed count, the bot warns you.
+
+Putting an answer on a mini sends no message and does not touch the puzzle itself; it only
+updates the puzzle's matching tab (below). Deleting a mini takes its given answers back off it;
+they stay on the list. The dashboard window and the Discord commands do the same thing and can be
+mixed freely.
+
+**The matching tab.** A puzzle that holds given answers gets its own sheet tab for sorting them,
+called **Matching (Puzzle name)**. It sits right after the puzzle's own tab, in the same file. You
+do not make it: it appears a few seconds after the first given answer is added, and the bot keeps
+it up to date from then on. It has two tables, one above the other:
+
+- **Minis** (top): one row per mini. *Mini* is its name, a link to its tab; *Answer* is its answer
+  once it is solved; *Assigned* is how many given answers are on it; *Expected* is the count set
+  with `!feeders` (`4?` if that was a guess); *Need* is Expected minus Assigned (blank until there
+  is an Expected, negative when there are too many).
+- **Given answers** (bottom): one row per given answer, in the order of the list. *Length* counts
+  the letters (spaces are not counted). *Assigned to* names the minis it is on, or says
+  **Feeds nothing**; blank means it is not placed yet.
+
+A row that is placed turns grey and italic. It is never removed, so the list stays complete.
+At the top of the tab, **Answers still needed:** adds up the minis that still need answers (a mini
+with too many does not take anything off it), and **Unplaced:** counts the given answers that are
+neither on a mini nor marked as feeding nothing.
+
+The **Notes** column at the end of each table is yours: a note stays beside its row when answers
+are placed, moved, edited, added or removed. You can add your own columns, but only **after**
+Notes, never between the bot's columns.
+
+To see only the unplaced answers, filter **Assigned to** by condition, then **Is empty** (do not
+tick Blanks). If a filter hides an unplaced row (an answer was taken off its last mini while the
+filter was on), a warning appears at the top right of the tab: turn the filter off and on again.
+
+The tab follows the puzzle: when you rename the puzzle its title follows, when the puzzle is solved
+it moves with the puzzle's own tab, and it comes back if the puzzle is unsolved. It stays, with
+every row, when everything is placed. Please do not rename its two tables (the bot finds them by
+name; one it cannot find is not updated). It cannot be removed, from Discord or from the dashboard:
+it goes when its puzzle is deleted. If you delete the tab by hand the bot makes a new one at the
+next change, without your notes.
+
+The bot updates the tab in the background, a few seconds after each change. If it ever looks out of
+date, make another change or ask an organiser to type `!rebuild_matching` in the puzzle's channel (or
+to click **Rebuild tab** in the puzzle's sorting window).
+If a table was deleted, delete the tab and it will be made again (notes typed on it are lost).
+
 ---
 
 ## Evidence
@@ -1049,6 +1179,21 @@ Outside a puzzle channel, `!clue` logs a hunt-wide fact with no source puzzle.
 The **Source** column says where a clue came from: a puzzle, a sheet, or a **canvas**
 region, so a clue carved off a hunt sheet still says which part of which sheet it was.
 
+### Marking clues as used
+
+Once a clue has done its job it is clutter, so the Evidence view hides **used** clues. A
+clue counts as used once the puzzle it is assigned to is **solved**, so solving a meta
+tidies its clues away by itself. Unsolving the puzzle brings them back.
+
+You can also decide for yourself, for anyone on the team: each row's tick button marks the
+clue **used** (it disappears) or **not used** (it stays, even when its puzzle is solved).
+A clue you have marked shows a second button, a curved arrow (**Follow puzzle solved**),
+to hand the decision back to the puzzle. A clue with no target puzzle is only used if someone marks it.
+
+Switch on **Show used** above the table to see used clues again, dimmed. Hiding is only
+for this table: used clues still appear in their puzzle's image strip, in the
+[overlay](#overlaying-images) chooser and in the meta's roll-up, and nothing is deleted.
+
 ---
 
 ## Images
@@ -1067,7 +1212,11 @@ Three things put an image there:
 - drawing a box round the puzzle on a [canvas](#canvas) and linking it as that puzzle,
   which crops that part of the sheet automatically;
 - logging a picture clue about the puzzle: it appears in the strip with an *Evidence*
-  badge.
+  badge;
+- a picture clue from somewhere else that is **assigned to** this puzzle (its target):
+  it appears with the *Evidence* badge too, and hovering over it says where it came from
+  ("Evidence from Feeder Two"). It has no remove button here, because removing it would
+  delete another puzzle's clue; manage it in [Evidence](#evidence).
 
 Click any of them to open it full-screen and mark it up. Drag the thumbnails to reorder
 them — useful when a puzzle is spread across several bits of a sheet and you want them in
@@ -1147,7 +1296,8 @@ to spot the difference. It is a mouse-and-keyboard tool for a desktop browser.
 ![Overlaying images](img/userguide/17-overlay.png)
 
 If the puzzle already has pictures, it opens on a chooser showing the puzzle's own images
-and then the images on its evidence. Pick one as the **background** and tick any others as
+and then the images on its evidence: clues taken from this puzzle, and picture clues from
+other puzzles assigned to it (labelled "Evidence from …"). Pick one as the **background** and tick any others as
 **layers**; a picture with mark-up offers **Include mark-up** (ticked by default), which
 brings it in with its mark-up drawn on. **Skip** starts empty. Either way you can add more
 at any time: **paste** (Ctrl/⌘+V), drop files onto the window, or use **Add images**. The
@@ -1176,12 +1326,19 @@ Keys, when you are not typing in a field: **arrows** nudge (with **Shift**, furt
 undoes and **Ctrl/⌘+Shift+Z** redoes. **Ctrl+scroll** zooms and **Space+drag** pans.
 **Escape** leaves crop mode, then deselects.
 
+**Jigsaws.** To piece several pictures together, park them anywhere: layers can sit off the
+background's edge, and **Fit** (**F**) zooms out far enough to show every visible piece.
+Pictures assigned to the puzzle as clues are already in the chooser, so a jigsaw of clue
+screenshots needs no copying and pasting.
+
 When it looks right, **Copy** puts the result on the clipboard, **Save to puzzle** adds it
 to the puzzle's images, and **Download** saves a file. The result grows to take in layers
 that hang over the background's edge, hidden layers are left out, and small layers are
-kept sharp. If the sharp version is too large to save, it is saved at normal size and the
-notice says so. The arrangement itself is not kept: closing the tool asks first if you
-have unsaved changes.
+kept sharp. **Save to puzzle** keeps the text as sharp as the upload limit allows: if the
+picture is too big as a PNG (photos usually are), it is saved as a high-quality JPEG at full
+sharpness; only if that is still too big is it saved a little less sharp, and the notice
+says so. If nothing fits, it says so straight away; **Download** always gives the full PNG.
+The arrangement itself is not kept: closing the tool asks first if you have unsaved changes.
 
 ### Canvas
 
@@ -1285,13 +1442,21 @@ many answers it has, the count allows for one more to come and is marked as a gu
 there yet, has a blank row waiting for one, named "(? of 3)" for a puzzle with several
 answers. A solved puzzle with none of its answers on the meta has no row there.
 
+**Pictures in the roll-up.** A clue's note goes in **Content**. The first time a clue
+*with a picture* reaches the table, the bot adds an **Image** column straight after
+Content, holding an "image" link that opens the picture; until then the table stays four
+columns. When the column goes in, everything to its right moves one column right together
+(your own columns and any work beside or below the table), so nothing comes apart. The
+column then stays, even if the picture is later removed.
+
 **Working notes on a roll-up:** add your own columns *inside* the table, to the right of
-**Content** (right-click the Content column → *Insert 1 column right*), rather than typing
-in loose cells beside it. A column inside the table belongs to its row, so your note stays
-with that puzzle as the bot updates the table. When a puzzle leaves the table, its row
-(your columns included) is removed and the rows below move up. Don't put columns between
-Source, Type and Content: the bot rewrites those columns, and anything inserted among them
-will be overwritten.
+**Content** (or of **Image**, once there is one; right-click that column → *Insert 1
+column right*), rather than typing in loose cells beside it. A column inside the table
+belongs to its row, so your note stays with that puzzle as the bot updates the table. When
+a puzzle leaves the table, its row (your columns included) is removed and the rows below
+move up. Don't put columns between Source, Type, Content and Image: the bot rewrites
+those columns, and anything inserted among them will be overwritten. Don't name a column
+of your own "Image" directly after Content either: the bot would take it for its own.
 
 **Don't rename a roll-up table.** Google Sheets shows a small toolbar at a table's top-left
 corner, with a menu that can rename the table. The bot finds its table by that name
@@ -1412,7 +1577,8 @@ slash commands, which autocomplete as you type.
 The rest of the answer commands (`!answers`, `!add_answer`, `!remove_answer`,
 `!change_solution`, `!mark_as_complete`) are in the table under
 [More than one answer](#more-than-one-answer-and-fixing-mistakes), and the mini
-commands under [Puzzles with minis](#puzzles-with-minis).
+commands under [Puzzles with minis](#puzzles-with-minis), as are the given-answer commands
+(`!add_given`, `!edit_given`, `!remove_given`, `!given`: see [Given answers](#given-answers)).
 
 ### Tagging and placing answers
 

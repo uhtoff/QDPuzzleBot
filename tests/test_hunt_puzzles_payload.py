@@ -51,11 +51,14 @@ class _Dispatcher:
     """Answers each of get_hunt_puzzles' six queries by matching its SQL."""
 
     def __init__(self, main=(), sheets=(), minis=(), rollups=(), slots=(), answers=(), placements=(),
-                 images=()):
+                 images=(), given=(), given_placements=(), hidden_groups=()):
         self.main, self.sheets, self.minis, self.rollups = main, sheets, minis, rollups
         self.images = images
         self.slots = slots
         self.answers = answers
+        self.given = given
+        self.given_placements = given_placements
+        self.hidden_groups = hidden_groups
         self.placements = placements
         self.queries = []
 
@@ -65,8 +68,14 @@ class _Dispatcher:
             return list(self.images)
         if "FROM puzzle_activity_slots" in sql:
             return list(self.slots)
+        if "FROM answer_placements" in sql and "`given` = 1" in sql:
+            return list(self.given_placements)
+        if "FROM tag_group g WHERE" in sql:
+            return list(self.hidden_groups)
         if "FROM answer_placements" in sql:
             return list(self.placements)
+        if "FROM puzzle_answers" in sql and "`given` = 1" in sql:
+            return list(self.given)
         if "FROM puzzle_answers" in sql:
             return list(self.answers)
         if "FROM additional_sheets" in sql:
@@ -163,7 +172,7 @@ async def test_additional_sheets_attach_to_their_own_puzzle():
     out, _ = await _run(
         main=[_row(id=1, name="Alpha"), _row(id=2, name="Beta")],
         sheets=[{"id": 7, "puzzle_id": 2, "puzzle_name": "grid", "google_page_id": "P9",
-                "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0}],
+                "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0}],
     )
 
     by_id = {p["id"]: p for p in out}
@@ -178,12 +187,30 @@ async def test_a_tab_a_solver_made_is_marked_manual():
     out, fake = await _run(
         main=[_row(id=1, name="Alpha")],
         sheets=[{"id": 7, "puzzle_id": 1, "puzzle_name": "grid", "google_page_id": "P9",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0},
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0},
                 {"id": 8, "puzzle_id": 1, "puzzle_name": "Scratch", "google_page_id": "P10",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 1}],
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 1, "given_matching": 0}],
     )
     assert [(s["name"], s["manual"]) for s in out[0]["sheets"]] == [("grid", False), ("Scratch", True)]
     assert any("s.solver_tab" in q for q in fake.queries)
+
+
+@pytest.mark.asyncio
+async def test_the_given_matching_tab_is_flagged_and_only_it():
+    """Three tabs: ordinary, solver-made, matching. A flag read from solver_tab
+    (or always set) disagrees; manual stays false for the matching tab."""
+    out, fake = await _run(
+        main=[_row(id=1, name="Alpha")],
+        sheets=[{"id": 7, "puzzle_id": 1, "puzzle_name": "grid", "google_page_id": "P9",
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0},
+                {"id": 8, "puzzle_id": 1, "puzzle_name": "Scratch", "google_page_id": "P10",
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 1, "given_matching": 0},
+                {"id": 9, "puzzle_id": 1, "puzzle_name": "Matching", "google_page_id": "P11",
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 1}],
+    )
+    assert [(s["name"], s["matching"], s["manual"]) for s in out[0]["sheets"]] == [
+        ("grid", False, False), ("Scratch", False, True), ("Matching", True, False)]
+    assert any("s.given_matching" in q for q in fake.queries)
 
 
 @pytest.mark.asyncio
@@ -211,7 +238,7 @@ async def test_a_row_referencing_an_absent_puzzle_is_ignored():
         minis=[{"id": 2, "name": "Orphan", "solved": 0, "solution": None,
                 "channel_id": None, "mini_of": 999}],
         sheets=[{"id": 7, "puzzle_id": 999, "puzzle_name": "x", "google_page_id": "P",
-                "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0}],
+                "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0}],
         rollups=[{"target_puzzle_id": 999, "last_ok": 0, "last_error": "e"}],
     )
 
@@ -244,9 +271,10 @@ async def test_the_queries_issued_carry_the_filters_the_payload_depends_on():
     # The minis' image ids are scoped to this hunt's minis.
     image_sql = next(q for q in fake.queries if q.startswith("SELECT pi.puzzle_id, pi.media_id"))
     assert "p.hunt_id = %s" in image_sql and is_mini_sql("p") in image_sql
-    # Eight: main, additional sheets, minis, the minis' images (rows, replacing a
-    # truncating GROUP_CONCAT column), answers, placements, rollups, activity slots.
-    assert len(fake.queries) == 8, fake.queries
+    # Eleven: main, additional sheets, minis, the minis' images (rows, replacing a
+    # truncating GROUP_CONCAT column), answers, placements, given answers (081),
+    # the minis' hidden groups, the given answers' placements, rollups, activity slots.
+    assert len(fake.queries) == 11, fake.queries
 
 
 # --- server-built sheet URLs (files mode task 3) ----------------------------
@@ -278,9 +306,9 @@ async def test_an_extra_sheet_uses_its_own_solved_flag_not_its_puzzles():
         main=[_row(id=1), _row(id=2, on_solved_sheet=1)],
         sheets=[
             {"id": 7, "puzzle_id": 1, "puzzle_name": "a", "google_page_id": "X1",
-             "google_sheet_id": "", "on_solved_sheet": 1, "solver_tab": 0},
+             "google_sheet_id": "", "on_solved_sheet": 1, "solver_tab": 0, "given_matching": 0},
             {"id": 8, "puzzle_id": 2, "puzzle_name": "b", "google_page_id": "X2",
-             "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0},
+             "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0},
         ],
     )
     by_id = {p["id"]: p for p in out}
@@ -490,9 +518,9 @@ async def test_an_extra_sheet_attaches_to_the_child_it_belongs_to():
         main=[_row(id=1, name="Parent")],
         minis=[_child(id=2, name="One"), _child(id=3, name="Two")],
         sheets=[{"id": 7, "puzzle_id": 1, "puzzle_name": "parent scratch", "google_page_id": "P9",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0},
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0},
                 {"id": 8, "puzzle_id": 3, "puzzle_name": "child scratch", "google_page_id": "P10",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0}],
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0}],
     )
     one, two = out[0]["mini_puzzles"]
     assert [s["name"] for s in out[0]["sheets"]] == ["parent scratch"]

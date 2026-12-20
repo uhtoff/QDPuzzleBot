@@ -20,7 +20,7 @@ row). Any member id below the target id then wedged convert and delete against e
 other forever. Group-wide mutations now all go through one `puzzles_lock` over
 `convert_lock_ids(...)`, so every task acquires in the same global order.
 
-There are two DELIBERATE exceptions inside PuzzleService, each safe only because of
+There are DELIBERATE exceptions inside PuzzleService, each safe only because of
 who calls it. Adding a caller that already holds the relevant lock deadlocks the bot
 permanently -- no error, no timeout, just a wedged event loop until restart:
 
@@ -35,6 +35,18 @@ permanently -- no error, no timeout, just a wedged event loop until restart:
     adjacent trap: !clue/!clues already call refresh_informs_targets from INSIDE
     with_puzzle_mutex, so routing a bang command through the link path instead would
     hang on the source puzzle's own lock.
+  - refresh_given_matching_tab takes puzzle_lock(parent.id) INSIDE
+    rollup_lock(("given_matching", parent.id)), and only while it makes the
+    puzzle's matching tab (_make_given_matching_tab): the reverse of the usual
+    puzzle-lock-first order. It must only ever be awaited by something that holds
+    neither that puzzle's lock nor a puzzles_lock containing it. Its awaiters are
+    the background task schedule_given_matching starts (refresh_given_matching_safe)
+    and !rebuild_matching (no with_puzzle_mutex, on purpose). A web route that
+    wants it must call it after its `async with puzzle_lock(...)` block, or
+    schedule it. The same holds, inside the same rollup lock, for each MINI of
+    that puzzle it makes ready for given answers (_refresh_given_mini_tables
+    takes puzzle_lock(mini.id) while it lays the mini's tab out): nothing that
+    holds a mini's lock, or a puzzles_lock containing one, may await it.
 
 The bang edge also re-reads under the lock (with_puzzle_mutex ->
 Puzzles._refresh_environment), which takes no lock of its own.
@@ -271,6 +283,13 @@ async def rollup_lock(round_id):
     the fan-out callers refresh metas one at a time, so at most one rollup lock is
     held per task, on a key space (round id) disjoint from the puzzle lock's. The
     lock wraps the DB read as well as the render, so each holder renders
-    post-commit state (no lost update against a concurrent rebuild)."""
+    post-commit state (no lost update against a concurrent rebuild).
+
+    One holder does not fit that argument: refresh_given_matching_tab keys it
+    ("given_matching", puzzle id) -- still disjoint from round ids, a tuple never
+    equals an int -- but takes a puzzle lock INSIDE it while making the tab. It is
+    safe only because nothing holding that puzzle's lock awaits it, and because
+    no puzzle-lock holder takes a ("given_matching", ...) rollup lock (see the
+    exception list at the top of this module)."""
     async with _ROLLUP_LOCKS[round_id]:
         yield

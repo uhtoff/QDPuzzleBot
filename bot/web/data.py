@@ -594,6 +594,9 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         puz = puzzles.get(pid)
         if puz is None:
             puz = _puzzle_payload(row, guild_snowflake, hunt_view)
+            # Answers the puzzle hands out (migration 081); top-level puzzles only,
+            # and never part of `answers`.
+            puz["given_answers"] = []
             puzzles[pid] = puz
             start_times[pid] = row.get("start_time")
         if row["tag_group_id"] is not None:
@@ -658,7 +661,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
 
     sheet_rows = await fetch_all(
         "SELECT s.id, s.puzzle_id, s.puzzle_name, s.google_page_id, "
-        "s.google_sheet_id, s.on_solved_sheet, s.solver_tab "
+        "s.google_sheet_id, s.on_solved_sheet, s.solver_tab, s.given_matching "
         "FROM additional_sheets s JOIN puzzles ON puzzles.id = s.puzzle_id "
         "WHERE puzzles.hunt_id = %s",
         (hunt_id,),
@@ -675,20 +678,22 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                 # A tab a solver made in the puzzle's file (migration 074): the drawer
                 # offers no remove for it (user, 2026-12-09).
                 "manual": bool(s["solver_tab"]),
+                # The given answers' matching tab (migration 082): no remove either.
+                "matching": bool(s["given_matching"]),
             })
 
     # Every answer of the hunt, in position order, for top-level puzzles and minis.
     answer_rows = await fetch_all(
         "SELECT a.id, a.puzzle_id, a.answer, a.position, a.feeds_nothing "
         "FROM puzzle_answers a JOIN puzzles p ON p.id = a.puzzle_id "
-        "WHERE p.hunt_id = %s ORDER BY a.puzzle_id, a.position, a.id",
+        "WHERE p.hunt_id = %s AND a.`given` = 0 ORDER BY a.puzzle_id, a.position, a.id",
         (hunt_id,),
     )
     stored_placements: dict[int, list[int]] = {}
     for r in await fetch_all(
         "SELECT ap.answer_id, ap.tag_group_id "
         "FROM answer_placements ap JOIN puzzle_answers a ON a.id = ap.answer_id "
-        "JOIN puzzles p ON p.id = a.puzzle_id WHERE p.hunt_id = %s "
+        "JOIN puzzles p ON p.id = a.puzzle_id WHERE p.hunt_id = %s AND a.`given` = 0 "
         "ORDER BY ap.answer_id, ap.tag_group_id",
         (hunt_id,),
     ):
@@ -705,6 +710,55 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                 "feeds_nothing": bool(a.get("feeds_nothing")) if top is not None else False,
                 "placements": [g for g in stored_placements.get(a["id"], [])
                                if g in eligible],
+            })
+
+    # Given answers (migration 081), apart from `answers`: a puzzle's own answers
+    # drive its solved state; these are only what it hands out.
+    given_rows = await fetch_all(
+        "SELECT a.id, a.puzzle_id, a.answer, a.position, a.feeds_nothing "
+        "FROM puzzle_answers a JOIN puzzles p ON p.id = a.puzzle_id "
+        "WHERE p.hunt_id = %s AND a.`given` = 1 ORDER BY a.puzzle_id, a.position, a.id",
+        (hunt_id,),
+    )
+    # Where each given answer is placed: on a mini, through the mini's hidden
+    # Minimeta group. The dashboard is told mini puzzle ids, never the group ids,
+    # and the hidden groups appear nowhere else in the payload.
+    hidden_group_mini: dict[int, int] = {}  # hidden group id -> its mini's puzzle id
+    for h in await fetch_all(
+        "SELECT g.id, g.target_puzzle_id, g.expected_feeding_answers, "
+        "g.expected_feeding_answers_confirmed "
+        "FROM tag_group g WHERE g.hunt_id = %s AND g.type = 'Minimeta' ORDER BY g.id",
+        (hunt_id,),
+    ):
+        mini = minis_by_id.get(h["target_puzzle_id"])
+        # The first group of a mini is its own (as the store's get_given_groups reads it).
+        if mini is not None and "given_expected" not in mini:
+            hidden_group_mini[h["id"]] = h["target_puzzle_id"]
+            mini["given_expected"] = h["expected_feeding_answers"]
+            mini["given_expected_confirmed"] = bool(h["expected_feeding_answers_confirmed"])
+    for mini in minis_by_id.values():
+        mini.setdefault("given_expected", None)
+        mini.setdefault("given_expected_confirmed", True)
+    placed_minis: dict[int, set[int]] = {}  # given answer id -> mini ids
+    for r in await fetch_all(
+        "SELECT ap.answer_id, ap.tag_group_id "
+        "FROM answer_placements ap JOIN puzzle_answers a ON a.id = ap.answer_id "
+        "JOIN puzzles p ON p.id = a.puzzle_id WHERE p.hunt_id = %s AND a.`given` = 1 "
+        "ORDER BY ap.answer_id, ap.tag_group_id",
+        (hunt_id,),
+    ):
+        mid = hidden_group_mini.get(r["tag_group_id"])
+        if mid is not None:
+            placed_minis.setdefault(r["answer_id"], set()).add(mid)
+    for g in given_rows:
+        top = puzzles.get(g["puzzle_id"])
+        if top is not None:
+            on = placed_minis.get(g["id"], set())
+            top["given_answers"].append({
+                "id": g["id"], "answer": g["answer"], "position": g["position"],
+                "feeds_nothing": bool(g.get("feeds_nothing")),
+                # In the order the parent's mini_puzzles are listed.
+                "placed_on": [m["id"] for m in top["mini_puzzles"] if m["id"] in on],
             })
 
     # A parent's roll-up on its hidden Minimeta group — excluded from
@@ -1116,6 +1170,7 @@ def get_evidence(hunt_id, source_puzzle_id=None, target_puzzle_id=None):
             "note": i.note,
             "media_id": i.media_id,
             "media_url": f"/api/media/{i.media_id}" if i.media_id else None,
+            "used": i.used,
             "created_at": i.created_at.isoformat() if i.created_at else None,
         }
         for i in items

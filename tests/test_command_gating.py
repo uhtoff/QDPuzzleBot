@@ -171,6 +171,10 @@ EXPECTED = [
     ("answers", "anyone"),
     ("feeders", "anyone"),
     ("add_answer", "anyone"),          # was add_solution (now an alias)
+    ("add_given", "anyone"),
+    ("edit_given", "anyone"),
+    ("remove_given", "anyone"),
+    ("given", "anyone"),
     ("canvas", "anyone"),
     ("change_solution", "anyone"),
     ("clue", "anyone"),

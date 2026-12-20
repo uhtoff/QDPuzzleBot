@@ -136,7 +136,9 @@ async def test_compact_tab_create_budget(is_target):
 
 @pytest.mark.asyncio
 async def test_compact_promote_and_demote_budgets():
-    """Each is 1 sheet_list read + 1 batch_update, with no tab-name or A1:B1 probe."""
+    """Each is 1 sheet_list read + 1 batch_update, with no tab-name or A1:B1 probe.
+    Demote also reads the Table's header row once, to know how wide the bot band
+    is (4 or 5): the only addition, and it reuses the sheet_list's tab title."""
     cog = make_sheets_cog()
     puzzle = make_puzzle(name="Alpha", is_target=True)
     puzzle.header_layout = "compact"
@@ -159,4 +161,4 @@ async def test_compact_promote_and_demote_budgets():
     assert cog.sheet_list.await_count == 1
     assert cog.batch_update.await_count == 1
     cog.get_page_name_by_id.assert_not_awaited()
-    cog._values_get.assert_not_awaited()
+    cog._values_get.assert_awaited_once()

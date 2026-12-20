@@ -734,12 +734,29 @@ def test_compact_promote_is_one_atomic_batch_moving_only_the_three_cells():
                for w in widths)
     assert cut["source"] == _rng(0, 3, 4, 5)
     assert cut["destination"] == {"sheetId": P, "rowIndex": 0, "columnIndex": 1}
+    # A new roll-up is four columns (Image comes later, with the first image).
+    assert reqs[_index(reqs, "insertDimension")]["insertDimension"]["range"] == {
+        "sheetId": P, "dimension": "COLUMNS", "startIndex": 0, "endIndex": 4}
+    table = reqs[_index(reqs, "addTable")]["addTable"]["table"]["range"]
+    assert (table["startColumnIndex"], table["endColumnIndex"]) == (0, 4)
     # Promote leaves the same spacer row as a freshly made compact target.
     assert reqs[_index(reqs, "addTable")]["addTable"]["table"]["range"]["startRowIndex"] == 4
     assert not any("unmergeCells" in r for r in reqs)
     assert not any("updateCells" in r and "rows" not in r["updateCells"] for r in reqs)
     cog._values_get.assert_not_awaited()
     cog._tab_layout.assert_not_awaited()
+
+
+def test_compact_promote_of_a_mini_opens_only_the_four_column_given_band():
+    cog = _promo_cog()
+    mini = _paged(_compact(mini_of=1))
+    asyncio.run(cog.promote_tab_to_target(mini))
+    reqs = _bodies(cog)[0]
+    assert reqs[_index(reqs, "insertDimension")]["insertDimension"]["range"] == {
+        "sheetId": P, "dimension": "COLUMNS", "startIndex": 0, "endIndex": 4}
+    assert reqs[_index(reqs, "cutPaste")]["cutPaste"]["source"] == _rng(0, 3, 4, 5)
+    table = reqs[_index(reqs, "addTable")]["addTable"]["table"]["range"]
+    assert (table["startColumnIndex"], table["endColumnIndex"]) == (0, 4)
 
 
 def test_compact_promote_is_a_no_op_when_the_table_exists():
@@ -797,6 +814,40 @@ def test_compact_demote_moves_b_back_before_deleting_columns():
         "sheetId": P, "dimension": "COLUMNS", "startIndex": 0, "endIndex": 4}
     assert not any("unmergeCells" in r for r in reqs)
     cog._tab_layout.assert_not_awaited()
+
+
+def _demote_end(header, unreadable=False):
+    """endIndex of the compact demote's column delete, for a Table whose header
+    row reads `header` (a list of cell texts)."""
+    cog = _promo_cog(tables=[{"tableId": "T", "name": "Contributions 900",
+                              "range": {"startRowIndex": 3}}])
+    if unreadable:
+        cog._values_get = AsyncMock(side_effect=RuntimeError("boom"))
+    else:
+        cog._values_get = AsyncMock(return_value={"values": [header]})
+    asyncio.run(cog.demote_tab_to_puzzle(_paged(_compact())))
+    reqs = _bodies(cog)[0]
+    rng = reqs[_index(reqs, "deleteDimension")]["deleteDimension"]["range"]
+    assert rng["startIndex"] == 0
+    return rng["endIndex"], reqs, cog
+
+
+def test_compact_demote_removes_five_columns_when_the_table_has_image():
+    end, reqs, cog = _demote_end(["key", "Source", "Type", "Content", "Image"])
+    assert end == 5
+    # The header cells are cut back from where they were pushed: the same width.
+    assert reqs[_index(reqs, "cutPaste")]["cutPaste"]["destination"] == {
+        "sheetId": P, "rowIndex": 0, "columnIndex": 5}
+    assert cog._values_get.await_args.args[1] == "'Alpha'!A4:F4"
+
+
+def test_compact_demote_removes_four_columns_for_a_legacy_header():
+    assert _demote_end(["key", "Source", "Type", "Content"])[0] == 4
+
+
+def test_compact_demote_removes_at_most_four_when_the_header_cannot_be_read():
+    assert _demote_end([], unreadable=True)[0] == 4
+    assert _demote_end([])[0] == 4
 
 
 def test_compact_demote_without_a_table_does_nothing():

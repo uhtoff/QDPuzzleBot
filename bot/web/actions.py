@@ -48,9 +48,13 @@ from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids, with_mi
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.answers import (
     MAX_ANSWER_LENGTH, AnswerCountShort, AnswerTooLong, answer_count, is_declared,
-    would_reopen_on_remove,
+    normalize_answer, would_reopen_on_remove,
 )
 from bot.core.errors import ChannelNameClash, SheetRefreshError
+from bot.core.given import (
+    MAX_GIVEN_PER_PASTE, GivenOnMini, GivenTooLong, TooManyGiven, duplicates, given_key,
+    parse_given, without_duplicates,
+)
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_tiling import run_bounded_image_work, schedule_tiling
 
@@ -515,6 +519,9 @@ async def remove_sheet(puzzle_id, sheet_id):
             await _audit("remove_sheet", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             await cog.web_refresh_info(guild, hunt_obj, puzzle)
         except RuntimeError as exc:
+            if str(exc) == "matching_sheet":
+                # The given answers' matching tab goes only with its puzzle.
+                return jsonify({"error": "matching_sheet"}), 400
             return jsonify({"error": _error_slug(exc)}), 404
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
@@ -806,6 +813,317 @@ async def remove_puzzle_answer(puzzle_id, answer_id):
     return await _answer_write_route(
         puzzle_id, "answer_remove", "removed", write,
         errors=((LookupError, ("answer_not_found", 404)),), precheck=precheck)
+
+
+def _audit_detail(text):
+    """*text* cut to fit audit_log.detail (VARCHAR(255)), ending in an ellipsis if cut."""
+    return text if len(text) <= 255 else text[:254] + "\u2026"
+
+
+def _given_payload(puzzle, placed_on):
+    """The puzzle's given answers in the board payload's item shape, in position order.
+    *placed_on* is {answer id: mini puzzle ids} (service.given_placed_on)."""
+    rows = sorted(puzzle.given_answers or [], key=lambda a: (a.position, a.id))
+    return [{"id": a.id, "answer": a.answer, "position": a.position,
+             "feeds_nothing": bool(a.feeds_nothing),
+             "placed_on": list(placed_on.get(a.id, []))} for a in rows]
+
+
+def _given_minis_payload(parent_id, minis):
+    """[{"id", "given_expected", "given_expected_confirmed"}] for *minis*, read from
+    their hidden groups (null and true for a mini with none). Mini ids only."""
+    from bot.store import TagGroupJsonDb
+
+    groups = TagGroupJsonDb.get_given_groups(parent_id) if minis else {}
+    out = []
+    for m in minis:
+        g = groups.get(m.id)
+        out.append({"id": m.id,
+                    "given_expected": g.expected_feeding_answers if g else None,
+                    "given_expected_confirmed": bool(g.expected_feeding_answers_confirmed)
+                    if g else True})
+    return out
+
+
+def _given_state(cog, puzzle):
+    """The placement routes' response: the given answers with where each is placed,
+    and each mini's expected count."""
+    return {"given_answers": _given_payload(puzzle, cog.service.given_placed_on(puzzle)),
+            "minis": _given_minis_payload(puzzle.id, cog.service.get_minis(puzzle.id))}
+
+
+async def _given_route(puzzle_id, audit_name, body_fn, *, with_minis=False):
+    """Shared body of the given-answer routes: ctx, lock, load, audit. `body_fn(cog,
+    hunt_obj, puzzle)` returns (response, detail) or (response, None) when nothing
+    was written; it runs inside the puzzle lock on the freshly loaded puzzle. Nothing
+    here touches the puzzle's own answers, its solved state, the sheet or Discord."""
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    from bot.store import PuzzleJsonDb
+
+    # with_minis: the puzzle's lock and every mini's, in one acquisition.
+    async with (puzzles_lock(with_minis_lock_ids(puzzle_id)) if with_minis
+                else puzzle_lock(puzzle_id)):
+        puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+        if puzzle is None:
+            return jsonify({"error": "puzzle_not_found"}), 404
+        if puzzle.mini_of:
+            return jsonify({"error": "given_on_mini"}), 400
+        try:
+            response, detail = await body_fn(cog, hunt_obj, puzzle)
+        except GivenOnMini:
+            return jsonify({"error": "given_on_mini"}), 400
+        except LookupError:
+            return jsonify({"error": "given_not_found"}), 404
+        if detail is not None:
+            await _audit(audit_name, puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
+                         detail=detail)
+        return response
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/given", methods=["POST"])
+@login_required
+async def add_given(puzzle_id):
+    """Add given answers from a paste. Body: {"text": "...", "duplicates":
+    "ask" | "all" | "skip"} (default ask: duplicates are a 409 and nothing is
+    written; all adds every item typed; skip drops the duplicates)."""
+    body = await request.get_json(silent=True) or {}
+    text = body.get("text")
+    mode = body.get("duplicates", "ask")
+    if mode not in ("ask", "all", "skip"):
+        return jsonify({"error": "bad_given"}), 400
+    try:
+        parsed = parse_given(text) if isinstance(text, str) else []
+    except GivenTooLong as exc:
+        return jsonify({"error": "answer_too_long", "max": MAX_ANSWER_LENGTH,
+                        "item": f"{exc.item[:20]}\u2026"}), 400
+    except TooManyGiven:
+        return jsonify({"error": "too_many_given", "max": MAX_GIVEN_PER_PASTE}), 400
+    if not parsed:
+        return jsonify({"error": "bad_given"}), 400
+    by = _display_name(current_user() or {})
+
+    async def run(cog, hunt_obj, puzzle):
+        current = [a.answer for a in puzzle.given_answers or []]
+        items = parsed
+        if mode == "ask":
+            repeats = duplicates(current, parsed)
+            if repeats:
+                return (jsonify({"error": "given_duplicates", "duplicates": repeats}), 409), None
+        elif mode == "skip":
+            items = without_duplicates(current, parsed)
+            if not items:
+                return jsonify({"added": 0, "given_answers": _given_payload(puzzle, cog.service.given_placed_on(puzzle))}), None
+        added = await cog.service.add_given_answers(hunt_obj, puzzle, items, by=by)
+        return (jsonify({"added": len(added),
+                         "given_answers": _given_payload(
+                             puzzle, cog.service.given_placed_on(puzzle))}),
+                _audit_detail(f"{len(items)}: " + ", ".join(items)))
+
+    return await _given_route(puzzle_id, "given_add", run)
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/given/<int:answer_id>", methods=["PATCH"])
+@login_required
+async def edit_given(puzzle_id, answer_id):
+    """Replace one given answer's text. Body: {"answer": "...", "confirm_duplicate": bool}.
+    New text matching ANOTHER given answer is a 409 unless confirm_duplicate is true."""
+    body = await request.get_json(silent=True) or {}
+    text = body.get("answer")
+    if not isinstance(text, str):
+        return jsonify({"error": "bad_answer"}), 400
+    try:
+        new = normalize_answer(text)
+    except AnswerTooLong:
+        return jsonify({"error": "answer_too_long", "max": MAX_ANSWER_LENGTH}), 400
+    if not new:
+        return jsonify({"error": "bad_answer"}), 400
+    confirmed = body.get("confirm_duplicate") is True
+
+    async def run(cog, hunt_obj, puzzle):
+        others = [a.answer for a in puzzle.given_answers or [] if a.id != answer_id]
+        if not confirmed and given_key(new) in {given_key(t) for t in others}:
+            return (jsonify({"error": "given_duplicate"}), 409), None
+        try:
+            await cog.service.edit_given_answer(hunt_obj, puzzle, answer_id, new)
+        except AnswerTooLong:
+            return (jsonify({"error": "answer_too_long", "max": MAX_ANSWER_LENGTH}), 400), None
+        except GivenOnMini:
+            raise
+        except ValueError:
+            return (jsonify({"error": "bad_answer"}), 400), None
+        return (jsonify({"given_answers": _given_payload(
+            puzzle, cog.service.given_placed_on(puzzle))}), _audit_detail(new))
+
+    return await _given_route(puzzle_id, "given_edit", run)
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/given/<int:answer_id>", methods=["DELETE"])
+@login_required
+async def remove_given(puzzle_id, answer_id):
+    """Remove one given answer by id."""
+    async def run(cog, hunt_obj, puzzle):
+        removed = await cog.service.remove_given_answer(hunt_obj, puzzle, answer_id)
+        return (jsonify({"given_answers": _given_payload(
+            puzzle, cog.service.given_placed_on(puzzle))}), _audit_detail(removed))
+
+    return await _given_route(puzzle_id, "given_remove", run)
+
+
+def _given_text(puzzle, answer_id):
+    """The text of *puzzle*'s given answer *answer_id*, for the audit line."""
+    return next((a.answer for a in puzzle.given_answers or [] if a.id == answer_id),
+                str(answer_id))
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/given/<int:answer_id>/placement",
+                  methods=["POST"])
+@login_required
+async def place_given(puzzle_id, answer_id):
+    """Place / unplace one given answer on a mini of the puzzle. Ungated, like retag.
+
+    Body: {"mini_id": int, "mode": "add"|"only"|"remove"|"clear"}; "clear" takes
+    the answer off every mini and needs no mini_id."""
+    body = await request.get_json(silent=True) or {}
+    mode = body.get("mode")
+    if mode not in ("add", "only", "remove", "clear"):
+        return jsonify({"error": "bad_mode"}), 400
+    mini_id = body.get("mini_id")
+    if mode != "clear" and (isinstance(mini_id, bool) or not isinstance(mini_id, int)):
+        return jsonify({"error": "bad_mini"}), 400
+
+    async def run(cog, hunt_obj, puzzle):
+        # The service trusts the objects it is handed: the minis are read here,
+        # inside the lock, never before it.
+        mini = None
+        if mode != "clear":
+            mini = next((m for m in cog.service.get_minis(puzzle.id) if m.id == mini_id), None)
+            if mini is None:
+                return (jsonify({"error": "bad_mini"}), 400), None
+        text = _given_text(puzzle, answer_id)
+        changed = True
+        try:
+            if mode == "add":
+                changed = await cog.service.place_given_answer(
+                    hunt_obj, puzzle, mini, answer_id, only=False)
+            elif mode == "only":
+                changed = await cog.service.place_given_answer(
+                    hunt_obj, puzzle, mini, answer_id, only=True)
+            elif mode == "remove":
+                await cog.service.unplace_given_answer(hunt_obj, puzzle, mini, answer_id)
+            else:
+                await cog.service.clear_given_placements(hunt_obj, puzzle, answer_id)
+        except GivenOnMini:
+            raise
+        except ValueError as exc:
+            slug = "not_placed" if str(exc) == "not placed" else "bad_mini"
+            return (jsonify({"error": slug}), 400), None
+        detail = f"{mode} {text}" + (f" -> {mini.name}" if mini is not None else "")
+        return (jsonify(_given_state(cog, puzzle)),
+                _audit_detail(detail) if changed else None)
+
+    return await _given_route(puzzle_id, "given_placement", run, with_minis=True)
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/given/<int:answer_id>/feeds_nothing",
+                  methods=["POST"])
+@login_required
+async def set_given_feeds_nothing(puzzle_id, answer_id):
+    """Feeds nothing on/off for one given answer (placing it elsewhere is cleared).
+    Body: {"on": bool}."""
+    body = await request.get_json(silent=True) or {}
+    on = body.get("on")
+    if not isinstance(on, bool):
+        return jsonify({"error": "bad_request"}), 400
+
+    async def run(cog, hunt_obj, puzzle):
+        text = _given_text(puzzle, answer_id)
+        await cog.service.set_given_feeds_nothing(hunt_obj, puzzle, answer_id, on)
+        return (jsonify(_given_state(cog, puzzle)),
+                _audit_detail(f"{'on' if on else 'off'} {text}"))
+
+    return await _given_route(puzzle_id, "given_feeds_nothing", run, with_minis=True)
+
+
+@actions_bp.route("/puzzles/<int:mini_id>/given_expected", methods=["POST"])
+@login_required
+async def set_given_expected(mini_id):
+    """How many of its parent's given answers a mini expects. Body: {"count":
+    1..200 | null, "guess": bool}; null clears, guess true means not confirmed."""
+    body = await request.get_json(silent=True) or {}
+    if "count" not in body:
+        return jsonify({"error": "bad_count", "max": 200}), 400
+    count = body["count"]
+    if count is not None and (isinstance(count, bool) or not isinstance(count, int)
+                              or not 1 <= count <= 200):
+        return jsonify({"error": "bad_count", "max": 200}), 400
+    confirmed = body.get("guess") is not True
+
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(mini_id))
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    from bot.store import PuzzleJsonDb, TagGroupJsonDb
+
+    async with puzzle_lock(mini_id):
+        mini = PuzzleJsonDb.get_by_attr(id=mini_id)
+        if mini is None:
+            return jsonify({"error": "puzzle_not_found"}), 404
+        if not mini.mini_of:
+            return jsonify({"error": "not_a_mini"}), 400
+        try:
+            await cog.service.set_given_expected(hunt_obj, mini, count, confirmed=confirmed)
+        except ValueError as exc:
+            slug = {"not a mini": "not_a_mini", "no given answers": "no_given_answers"
+                    }.get(str(exc), "bad_count")
+            return jsonify({"error": slug, **({"max": 200} if slug == "bad_count" else {})}), 400
+        shown = "cleared" if count is None else f"{count}" + ("" if confirmed else "?")
+        await _audit("given_expected", puzzle_id=mini.id, hunt_uid=ctx["hunt"]["uid"],
+                     detail=_audit_detail(f"{mini.name}: {shown}"))
+        group = TagGroupJsonDb.get_minimeta_group(mini.id)
+        return jsonify({
+            "given_expected": group.expected_feeding_answers if group else None,
+            "given_expected_confirmed": bool(group.expected_feeding_answers_confirmed)
+            if group else True})
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/given_matching/rebuild", methods=["POST"])
+@login_required
+async def rebuild_given_matching(puzzle_id):
+    """Rebuild one puzzle's matching tab (the dashboard's `!rebuild_matching` in the
+    puzzle's channel). Organiser-only. Takes NO puzzle lock, on purpose: the refresh
+    holds a roll-up lock and takes the puzzle's own inside it (bot/core/locks.py).
+    Problems the refresh reports are not an error: 200 with them listed."""
+    ctx, hunt_obj, cog, _guild, err = await _route_ctx(
+        _visible_hunt_for_puzzle(puzzle_id), tier="organiser")
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    from bot.store import PuzzleJsonDb
+
+    puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+    if puzzle is None:
+        return jsonify({"error": "puzzle_not_found"}), 404
+    if puzzle.mini_of or not (puzzle.given_answers
+                              or any(sh.given_matching for sh in puzzle.additional_sheets)):
+        return jsonify({"error": "no_given_answers"}), 400
+    try:
+        problems = await cog.service.refresh_given_matching_tab(
+            hunt_obj, puzzle, rewrite_header_rows=True)
+    except Exception:
+        # As rebuild_rollup: a 200 with ok false, so the SPA toasts and can retry.
+        logger.exception("rebuild_given_matching failed for puzzle %s", puzzle_id)
+        return jsonify({"ok": False, "error": "internal_error"})
+    await _audit("given_matching_rebuild", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"],
+                 detail=_audit_detail(f"{puzzle.name}: "
+                                      + (f"{len(problems)} problem{'' if len(problems) == 1 else 's'}"
+                                         if problems else "ok")))
+    return jsonify({"ok": True, "problems": list(problems)})
 
 
 class _PlacementError(Exception):
@@ -3775,7 +4093,16 @@ async def update_evidence(item_id):
             if code is not None:
                 return jsonify({"error": code, "message": MINI_REFUSALS[code]}), 409
 
+    # JSON true/false/null only: `1`, `"yes"` etc. are refused (and `1 == True`
+    # in Python, so this is an identity check, not a membership test). Checked
+    # before any write so a bad value cannot leave a half-applied edit.
+    if "used" in body and not any(body["used"] is ok for ok in (True, False, None)):
+        return jsonify({"error": "bad_used"}), 400
+
     item = old
+    # Marking used changes nothing the sheet or pins show, so a body that carries
+    # only `used` skips those refreshes (still notifies the board, below).
+    used_only = set(body) == {"used"}
 
     # Apply note edit if provided
     note = (body.get("note") or "").strip()
@@ -3794,6 +4121,9 @@ async def update_evidence(item_id):
             if err:
                 return err
         item = EvidenceJsonDb.update_media(item_id, new_media_id) or item
+
+    if "used" in body:
+        item = EvidenceJsonDb.set_used(item_id, body["used"]) or item
 
     # Apply target reassignment if the key is present (value may be None to clear)
     cog = puzzles_cog()
@@ -3815,7 +4145,7 @@ async def update_evidence(item_id):
             if item.target_puzzle_id:
                 asyncio.create_task(cog.service.refresh_target_for_puzzle(hunt_obj, item.target_puzzle_id))
 
-    if cog is not None and hunt_obj is not None:
+    if cog is not None and hunt_obj is not None and not used_only:
         # A note-only edit must still refresh the current target so the edited
         # text shows in its contribution table (target unchanged here).
         if not target_changed and item.target_puzzle_id:
@@ -3836,12 +4166,13 @@ async def update_evidence(item_id):
     # so an image swap or a note edit on an item that has/had an image changes
     # it. A target-only change does not: the pin follows the SOURCE.
     if (item.source_puzzle_id and (old.media_id or item.media_id)
-            and ("media_id" in body or note)):
+            and not used_only and ("media_id" in body or note)):
         await refresh_pins_for_puzzles(old.hunt_id, ctx["guild_snowflake"],
                                        [item.source_puzzle_id])
     await _audit("update_evidence", puzzle_id=item.source_puzzle_id, hunt_uid=ctx["hunt"]["uid"])
     return jsonify({"id": item.id, "target_puzzle_id": item.target_puzzle_id,
-                    "note": item.note, "media_id": item.media_id})
+                    "note": item.note, "media_id": item.media_id,
+                    "used": item.used})
 
 
 @actions_bp.route("/evidence/<int:item_id>", methods=["DELETE"])

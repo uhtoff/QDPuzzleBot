@@ -35,7 +35,7 @@ def web():
 
     # Evidence item id=5 lives in hunt 10, sourced from puzzle 1.
     item = SimpleNamespace(id=5, hunt_id=10, source_puzzle_id=1, target_puzzle_id=None,
-                           note="old", media_id=None)
+                           note="old", media_id=None, used=None)
 
     edb = MagicMock()
     edb.get_by_id.return_value = item
@@ -149,7 +149,7 @@ async def test_target_change_refreshes_old_and_new(web):
     the row) and the new target (gains it)."""
     web.item.target_puzzle_id = 11  # old target
     moved = SimpleNamespace(id=5, hunt_id=10, source_puzzle_id=1, target_puzzle_id=22,
-                            note="old", media_id=None)
+                            note="old", media_id=None, used=None)
     web.edb.set_target.return_value = moved
 
     resp = await web.client.patch("/api/evidence/5", json={"target_puzzle_id": 22})
@@ -188,10 +188,10 @@ class TestGetEvidenceNullSource:
 
         sourced = SimpleNamespace(id=5, source_puzzle_id=1, source_sheet_id=None,
                                   target_puzzle_id=2,
-                                  note="a clue", media_id=None, created_at=None)
+                                  note="a clue", media_id=None, used=None, created_at=None)
         sourceless = SimpleNamespace(id=9, source_puzzle_id=None, source_sheet_id=None,
                                      target_puzzle_id=None,
-                                     note="a fact", media_id=None, created_at=None)
+                                     note="a fact", media_id=None, used=None, created_at=None)
         with patch("bot.store.EvidenceJsonDb") as edb, \
              patch("bot.core.puzzle_service.resolve_puzzle_names") as resolve:
             edb.get_all.return_value = [sourced, sourceless]
@@ -216,7 +216,7 @@ class TestGetEvidenceNullSource:
 
         item = SimpleNamespace(id=9, source_puzzle_id=None, source_sheet_id=None,
                                target_puzzle_id=None,
-                               note="", media_id=7, created_at=None)
+                               note="", media_id=7, used=None, created_at=None)
         with patch("bot.store.EvidenceJsonDb") as edb, \
              patch("bot.core.puzzle_service.resolve_puzzle_names", return_value={}):
             edb.get_all.return_value = [item]
@@ -233,7 +233,7 @@ class TestGetEvidenceRegionSource:
         from types import SimpleNamespace
         base = dict(id=1, source_puzzle_id=None, source_sheet_id=None,
                     source_region_id=None, target_puzzle_id=None,
-                    note="", media_id=None, created_at=None)
+                    note="", media_id=None, used=None, created_at=None)
         base.update(kw)
         return SimpleNamespace(**base)
 
@@ -325,7 +325,7 @@ async def test_patch_replaces_the_media_and_keeps_the_old_row(web):
     collects media (deleting an item leaves its file too), and a replacement
     must never destroy the only copy of an image."""
     swapped = SimpleNamespace(id=5, hunt_id=10, source_puzzle_id=1,
-                              target_puzzle_id=None, note="old", media_id=77)
+                              target_puzzle_id=None, note="old", media_id=77, used=None)
     web.edb.update_media.return_value = swapped
     media = SimpleNamespace(id=77, hunt_id=10)
 
@@ -367,7 +367,7 @@ async def test_patch_can_detach_the_image_without_a_lookup(web):
     """An explicit null detaches, leaving a text-only item. There is no media to
     validate in that case, so it must not 400 on a missing row."""
     detached = SimpleNamespace(id=5, hunt_id=10, source_puzzle_id=1,
-                               target_puzzle_id=None, note="old", media_id=None)
+                               target_puzzle_id=None, note="old", media_id=None, used=None)
     web.edb.update_media.return_value = detached
 
     with patch("bot.store.MediaJsonDb") as mdb:
@@ -459,3 +459,87 @@ async def test_patch_resending_the_stored_mini_target_is_not_a_new_assignment(we
         "/api/evidence/5", json={"target_puzzle_id": 9, "note": "edited"})
 
     assert resp.status_code == 200
+
+
+# --- "used" marking (migration 084) ------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent", [True, False, None])
+async def test_used_is_stored_and_echoed(web, sent):
+    web.edb.set_used.return_value = SimpleNamespace(
+        id=5, hunt_id=10, source_puzzle_id=1, target_puzzle_id=None,
+        note="old", media_id=None, used=sent)
+
+    resp = await web.client.patch("/api/evidence/5", json={"used": sent})
+
+    assert resp.status_code == 200
+    assert (await resp.get_json())["used"] is sent
+    web.edb.set_used.assert_called_once_with(5, sent)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", ["yes", 1, 0, "true", [], {}])
+async def test_a_non_boolean_used_is_refused_before_any_write(web, bad):
+    resp = await web.client.patch(
+        "/api/evidence/5", json={"used": bad, "note": "should not land"})
+
+    assert resp.status_code == 400
+    assert (await resp.get_json())["error"] == "bad_used"
+    web.edb.set_used.assert_not_called()
+    web.edb.update_note.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_used_only_patch_refreshes_nothing_but_still_notifies(web):
+    web.edb.set_used.return_value = web.item
+    web.item.target_puzzle_id = 7
+    web.item.media_id = 3
+    notify = MagicMock()
+    pins = AsyncMock()
+    with patch("bot.web.actions._notify_board", notify), \
+         patch("bot.web.actions.refresh_pins_for_puzzles", pins):
+        resp = await web.client.patch("/api/evidence/5", json={"used": True})
+
+    assert resp.status_code == 200
+    web.svc.refresh_target_for_puzzle.assert_not_awaited()
+    web.svc.refresh_evidence_safe.assert_not_awaited()
+    pins.assert_not_awaited()
+    notify.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_used_with_a_note_edit_still_refreshes_and_sets_both(web):
+    web.item.target_puzzle_id = 7
+    web.edb.set_used.return_value = web.item
+    notify = MagicMock()
+    with patch("bot.web.actions._notify_board", notify):
+        resp = await web.client.patch(
+            "/api/evidence/5", json={"used": False, "note": "fresh"})
+
+    assert resp.status_code == 200
+    web.edb.update_note.assert_called_once_with(5, "fresh")
+    web.edb.set_used.assert_called_once_with(5, False)
+    web.svc.refresh_target_for_puzzle.assert_awaited()
+    web.svc.refresh_evidence_safe.assert_awaited()
+    notify.assert_called_once()
+
+
+def test_the_evidence_payload_carries_used_per_item():
+    """True, False and None on three items: a constant or a swapped field would
+    give the wrong value on at least one."""
+    from types import SimpleNamespace
+    from bot.web import data
+
+    def mk(i, used):
+        return SimpleNamespace(id=i, source_puzzle_id=None, source_sheet_id=None,
+                               source_region_id=None, target_puzzle_id=None,
+                               note="", media_id=None, used=used, created_at=None)
+
+    with patch("bot.store.EvidenceJsonDb") as edb, \
+         patch("bot.core.puzzle_service.resolve_puzzle_names", return_value={}), \
+         patch("bot.core.puzzle_service.resolve_sheet_names", return_value={}), \
+         patch("bot.core.puzzle_service.resolve_region_names", return_value={}):
+        edb.get_all.return_value = [mk(1, True), mk(2, False), mk(3, None)]
+        out = data.get_evidence(10)
+
+    assert {o["id"]: o["used"] for o in out} == {1: True, 2: False, 3: None}

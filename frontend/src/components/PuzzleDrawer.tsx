@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useDisclosure } from "@mantine/hooks";
+import { useDisclosure, useMediaQuery } from "@mantine/hooks";
 import {
   ActionIcon,
   Anchor,
@@ -9,6 +9,7 @@ import {
   Divider,
   Drawer,
   Group,
+  Modal,
   Popover,
   ScrollArea,
   Stack,
@@ -48,6 +49,8 @@ import { PriorityCell, SolveModal, StatusCell, TypeCell } from "./PuzzleEditCell
 import { ConfirmModal } from "./ConfirmModal";
 import { DiscordMarkdown } from "./DiscordMarkdown";
 import { useChannelClashPrompt } from "./ChannelClashPrompt";
+import { GivenAnswersSection } from "./GivenAnswersSection";
+import { GivenMatchingPanel } from "./GivenMatchingPanel";
 import { PuzzleImages } from "./PuzzleImages";
 import { PuzzleVoiceControl } from "./PuzzleVoiceControl";
 import { puzzleVoiceCount, voiceCreateNotices, type LiveVoice } from "../lib/voice";
@@ -89,6 +92,13 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
   // A full-screen modal opened from the images strip: Esc there must not also
   // close the drawer (Mantine's Esc listeners all sit on the window).
   const [childModalOpen, setChildModalOpen] = useState(false);
+  // The given-answers matching panel, opened for one puzzle: a different puzzle (or none) closes it.
+  const [matchingFor, setMatchingFor] = useState<number | null>(null);
+  // The panel is holding a selection or a question: Esc clears that before it closes the panel.
+  const [matchingBusy, setMatchingBusy] = useState(false);
+  const isNarrow = useMediaQuery("(max-width: 768px)") ?? false;
+  const matchingOpen = puzzle !== null && parent === null && matchingFor === puzzle.id;
+  useEffect(() => { setMatchingFor(null); }, [puzzle?.id]);
   const [text, setText] = useState("");
   const [sheetName, setSheetName] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
@@ -234,7 +244,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
     <Drawer
       opened={puzzle !== null}
       onClose={onClose}
-      closeOnEscape={!childModalOpen}
+      closeOnEscape={!childModalOpen && !matchingOpen}
       position="right"
       size="md"
       title={
@@ -444,6 +454,31 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
             </>
           )}
 
+          {/* Keyed: it holds a half-typed paste and an edit target, both of
+              which belong to whichever puzzle was open when they began. A
+              child has none, and the section hides itself without the key.
+              Not the bare puzzle id: PuzzleImages below is a sibling keyed by
+              it, and two siblings with one key are duplicated on re-render. */}
+          {!parent && <GivenAnswersSection key={`given-${puzzle.id}`} puzzle={puzzle} huntUid={uid} editable={editable}
+            onSortOntoMinis={() => setMatchingFor(puzzle.id)} />}
+          <Modal
+            opened={matchingOpen}
+            onClose={() => setMatchingFor(null)}
+            closeOnEscape={!matchingBusy}
+            size="72rem"
+            fullScreen={isNarrow}
+            title={`Matching: ${puzzle.name}`}
+            closeButtonProps={{ "aria-label": "Close" }}
+            styles={{ body: { padding: 0 }, title: { fontWeight: 700 } }}
+          >
+            {/* Rendered from the drawer's live copy of the puzzle, so another solver's
+                changes show; mounted only while open, so it starts afresh each time. */}
+            {matchingOpen && (
+              <GivenMatchingPanel puzzle={puzzle} detail={detail} layout={isNarrow ? "phone" : "desktop"}
+                onBusyChange={setMatchingBusy} />
+            )}
+          </Modal>
+
           <Divider label="Images" labelPosition="left" />
           {/* Keyed for the same reason: it holds the markup target and the
               remove-confirmation target, both of which are images belonging to
@@ -477,7 +512,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
                     </Text>
                   )}
                   {/* Organiser-tier on the server: it deletes the Google tab. */}
-                  {editable && canManage && !s.manual && (
+                  {editable && canManage && !s.manual && !s.matching && (
                     <ActionIcon
                       variant="subtle"
                       color="red"

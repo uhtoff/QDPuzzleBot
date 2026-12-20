@@ -62,6 +62,12 @@ cd .claude/worktrees/<name>
 pipenv install --dev
 ```
 
+**Frontend:** give `frontend/` its own `npm ci` if you will run the browser tests (`npm run e2e`). A
+`frontend/node_modules` symlinked to another checkout only works while that checkout has installed the same
+`package-lock.json` (it must already have `@playwright/test` 1.61.1); never `npm install` through the link, which
+changes the other checkout. Replace it with `rm frontend/node_modules && (cd frontend && npm ci)` (it is a link,
+gitignored).
+
 ## 3. Copy the gitignored secrets into the worktree
 
 Two **gitignored** credential files do not come across with a worktree, and each

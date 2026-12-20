@@ -92,7 +92,7 @@ def ev():
         setattr(cog.service, name, AsyncMock())
     app = make_web_app("actions", cog=cog)
     item = SimpleNamespace(id=5, hunt_id=10, source_puzzle_id=1, target_puzzle_id=None,
-                           note="old", media_id=7)
+                           note="old", media_id=7, used=None)
     edb, hdb, pdb, mdb = MagicMock(), MagicMock(), MagicMock(), MagicMock()
     edb.get_by_id.return_value = item
     edb.update_note.return_value = item

@@ -1,5 +1,8 @@
 # Meta matching inside a minimeta (given feeders) — design
 
+> **Superseded 2026-12-17** by `2026-12-17-given-answers-design.md` (a mini is now a puzzle with a
+> `subpuzzle` tag; `parent_puzzle_id` is gone). Kept as the record of the 2026-11-29 decisions.
+
 Date: 2026-11-29. Status: draft for approval. Builds on
 `2026-11-25-multiple-answers-design.md` (stages 1–4, on staging). Supersedes the parked
 `meta-matching` branch's feeder-pool design (`2026-08-12-feeder-pool-design.md`: claims,
