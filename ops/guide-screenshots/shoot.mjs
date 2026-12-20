@@ -43,7 +43,7 @@ async function renderSvg(id, { svg, w, h }) {
   await ctx.close();
   media.set(id, { buf, w, h });
 }
-const MEDIA = { grid: 1, sugar: 2, letters: 3, map: 4, sheet: 5, mark: 6, overlayBg: 7, overlayFg: 8 };
+const MEDIA = { grid: 1, sugar: 2, letters: 3, map: 4, sheet: 5, mark: 6, overlayBg: 7, overlayFg: 8, board: 9 };
 await renderSvg(MEDIA.grid, A.colourGridSvg());
 await renderSvg(MEDIA.sugar, A.spunSugarSvg());
 await renderSvg(MEDIA.letters, A.letterGridSvg());
@@ -52,6 +52,7 @@ await renderSvg(MEDIA.sheet, A.bigSheetSvg());
 await renderSvg(MEDIA.mark, A.carnivalMapSvg(900, 600));
 await renderSvg(MEDIA.overlayBg, A.carnivalMapSvg(900, 600));
 await renderSvg(MEDIA.overlayFg, A.letterGridSvg(900, 600));
+await renderSvg(MEDIA.board, { w: 900, h: 600, svg: '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="#dee2e6"/></svg>' });
 
 // ---- the mocked API --------------------------------------------------------
 const unmocked = new Set();
@@ -512,6 +513,37 @@ shots["12"] = async () => {
   await page.waitForTimeout(600);
   if (process.env.DEBUG) console.log(await page.evaluate(() => { return JSON.stringify([...document.querySelectorAll("img")].map((i) => { const r = i.getBoundingClientRect(); return [i.src.slice(-14), i.naturalWidth, Math.round(r.width), Math.round(r.height), i.parentElement.parentElement.style.transform]; })); }));
   await save(page, "12-markup.png");
+  await ctx.close();
+};
+
+// 27: a jigsaw board (a plain grey picture) in mark-up with four pieces, one selected.
+shots["27"] = async () => {
+  const piece = (id, media, cx, cy, w, ar, rot = 0, locked = false) =>
+    ({ id, media_id: MEDIA.board, kind: "piece", shape: { points: [[cx, cy]], media, w, ar, rot, locked }, style: {}, text: null });
+  const pieces = [
+    piece(1, MEDIA.grid, 0.27, 0.32, 0.30, 0.75, -4),
+    piece(2, MEDIA.sugar, 0.68, 0.27, 0.28, 0.6, 3, true),
+    piece(3, MEDIA.letters, 0.30, 0.74, 0.26, 0.75, 2),
+    piece(4, MEDIA.map, 0.70, 0.70, 0.30, 0.667, -2),
+  ];
+  const imgs = { 3: [
+    { id: 1, media_id: MEDIA.grid, media_url: "/api/media/1", source_region_id: null, position: 0, caption: "The colour grid as printed" },
+    { id: 3, media_id: MEDIA.board, media_url: "/api/media/9", source_region_id: null, position: 1, caption: "Jigsaw" },
+  ] };
+  const state = { images: imgs, captions: { 1: "The colour grid as printed", 9: "Jigsaw" }, marks: { [MEDIA.board]: pieces } };
+  const { page, ctx } = await openPage(`/hunts/${HUNT_UID}?puzzle=3`, { h: 900, state });
+  await page.getByText("Cotton Candy Colours").first().waitFor();
+  await page.waitForTimeout(800);
+  await page.getByTitle("Mark up").nth(1).click();
+  await page.waitForTimeout(1200);
+  await page.getByRole("button", { name: "Fit" }).click();
+  await page.getByRole("button", { name: "Move", exact: true }).last().click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(745, 608);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForTimeout(800);
+  await save(page, "27-jigsaw-board.png");
   await ctx.close();
 };
 

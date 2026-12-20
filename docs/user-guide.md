@@ -1342,6 +1342,8 @@ evidence shown there) has an **Add pieces** button. Choose pictures (**Select al
 them all) and each becomes a piece on that picture. It is not offered when mark-up is
 opened from the hunt board or from the Evidence view.
 
+![A jigsaw board with four pieces, one selected](img/userguide/27-jigsaw-board.png)
+
 With the **Move** tool selected:
 
 - **Drag** a piece to move it.
