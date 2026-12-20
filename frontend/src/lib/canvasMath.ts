@@ -6,6 +6,7 @@
  */
 
 import type { MediaMark } from "../types";
+import { pieceHit } from "./pieces";
 
 /** Zoom limits. Below 0.02 a big sheet is a smudge; above 4 the tiles are
  *  being upscaled past their own resolution. */
@@ -146,6 +147,7 @@ export function markHit(
   imgW: number, imgH: number,
   cx: number, cy: number, r: number,
 ): boolean {
+  if (mark.kind === "piece") return false; // pieces are picked by topMarkAt, never erased
   if (mark.kind === "stamp") {
     // A stamp is a square glyph of side size*imgH centred on its point; its
     // circumscribed disc is a fair grab area for every symbol.
@@ -172,8 +174,13 @@ export function topMarkAt(
   imgW: number, imgH: number,
   cx: number, cy: number, r: number,
 ): MediaMark | null {
+  // Pieces paint beneath every other mark, so non-pieces are tried first, then
+  // pieces topmost-first (locked ones too: the editor selects but won't drag).
   for (let i = marks.length - 1; i >= 0; i--) {
     if (markHit(marks[i], imgW, imgH, cx, cy, r)) return marks[i];
+  }
+  for (let i = marks.length - 1; i >= 0; i--) {
+    if (marks[i].kind === "piece" && pieceHit(marks[i], imgW, imgH, cx, cy)) return marks[i];
   }
   return null;
 }
