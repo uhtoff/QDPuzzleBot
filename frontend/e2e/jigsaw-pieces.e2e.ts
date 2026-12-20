@@ -23,7 +23,8 @@ function seed(api: FakeApi) {
 
 const editor = (page: Page) => page.getByRole("dialog").filter({ has: page.locator(`img[src="/api/media/${BOARD}"][draggable=false]`) });
 const boardImg = (page: Page) => editor(page).locator(`img[src="/api/media/${BOARD}"][draggable=false]`).first();
-const pieceEl = (page: Page, id: number) => page.locator(`[data-piece="${id}"]`);
+// The editor's pieces, not the copies on the strip's board thumbnail behind it.
+const pieceEl = (page: Page, id: number) => page.locator(`[data-piece="${id}"]:not([data-board-thumb] *)`);
 
 async function openEditor(page: Page) {
   await openBoard(page);
@@ -416,4 +417,32 @@ test("the overlay says it is loading the picture, not that nothing was chosen, u
   await expect(dialog.getByText("Loading the picture…")).toHaveCount(0);
   await expect(dialog.getByText("Paste, drop or choose an image for the background")).toHaveCount(0);
   await expect(dialog.getByText("Puzzle image 1")).toBeVisible(); // the background is in the layer list
+});
+
+// ---- Strip thumbnail --------------------------------------------------------------------------
+
+test("after New jigsaw the strip's board thumbnail shows the board with its pieces on it", async ({ page, api }) => {
+  api.media.set(WIDE, png(200, 100, { x: 10, y: 10, s: 20 }, [0x74, 0xc0, 0xfc]));
+  api.media.set(TALL, png(100, 200, { x: 10, y: 10, s: 20 }, [0xff, 0xd4, 0x3b]));
+  api.puzzleImages.set(DUCK_POND, [WIDE, TALL].map((media_id, i) => ({
+    id: 900 + i, media_id, media_url: `/api/media/${media_id}`, source_region_id: null, position: i, caption: null,
+  })));
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  await page.getByRole("button", { name: "New jigsaw" }).click();
+  const dialog = page.getByRole("dialog", { name: "New jigsaw" });
+  await dialog.getByRole("checkbox", { name: "Select all" }).check();
+  await dialog.getByRole("button", { name: "Create with 2 pieces" }).click();
+  await expect.poll(() => api.marksOn(9900).length).toBe(2);
+  await expect(page.locator(`img[src="/api/media/9900"][draggable=false]`).first()).toBeVisible();
+  // Close the editor: the strip is behind it.
+  await page.keyboard.press("Escape");
+  const thumb = page.locator("[data-board-thumb]");
+  await expect(thumb).toHaveCount(1);
+  await expect(thumb.locator('img[src="/api/media/9900"]')).toHaveCount(1);
+  await expect(thumb.locator('[data-piece] img')).toHaveCount(2);
+  const sources = await thumb.locator('[data-piece] img').evaluateAll((els) => els.map((e) => e.getAttribute("src")));
+  expect(sources).toEqual([`/api/media/${WIDE}`, `/api/media/${TALL}`]);
+  // The plain pictures stay plain.
+  await expect(page.getByTitle("Mark up")).toHaveCount(3);
 });

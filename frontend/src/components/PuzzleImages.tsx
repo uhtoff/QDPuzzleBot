@@ -40,6 +40,7 @@ import {
 } from "../api";
 import { imageFromClipboard, isTextEntryTarget, notifyError } from "../util";
 import { ARCHIVED_NOTICE, evidenceSourceLabel, resolveDeepLink, stripItems } from "../lib/stripItems";
+import { BoardThumb } from "./BoardThumb";
 import { ConfirmModal } from "./ConfirmModal";
 import { MarkupModal } from "./MarkupModal";
 import { NewJigsawModal } from "./NewJigsawModal";
@@ -148,9 +149,7 @@ function SortableThumb({
     opacity: isDragging ? 0.4 : 1,
   };
 
-  const thumb = (
-    <Image src={image.media_url} alt="" h={64} w={64} fit="cover" radius="sm" />
-  );
+  const thumb = <BoardThumb mediaId={image.media_id} src={image.media_url} />;
 
   return (
     <Box
