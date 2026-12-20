@@ -1293,9 +1293,12 @@ The tools are what you would expect: **Pen**, **Line**, **Arrow**, **Highlight**
 - The **size** slider sets line thickness, text size, and how wide the eraser bites.
 - **Text**: click where you want it, type, then **Ctrl/⌘+Enter**.
 - You can draw in the blank margin around the picture, for notes beside it.
-- **Ctrl+scroll** zooms about the pointer (or use **+** and **−**), and **holding Ctrl**
-  turns any tool into a drag to pan — the **Pan** button does the same without the key.
-  **Fit** returns to the whole picture.
+- **Zoom and pan** work the same here and in the [overlay](#overlaying-images). **Ctrl+scroll**
+  (or a trackpad pinch) zooms about the pointer; so do the **+** and **−** buttons.
+  **Fit** (key **F**) returns to the whole picture. The plain scroll wheel pans, and
+  **Shift+scroll** pans sideways. To pan by dragging, hold **Space**, **Ctrl** or the
+  middle button while you drag; the **Pan** button does the same without a key. You can
+  zoom out to half of Fit and in to 8×.
 - **Erase** is a circle, shown around the pointer: it takes every mark it touches, and
   you can drag it across several. Make it bigger or smaller with the size slider.
 - **Undo** (**Ctrl/⌘+Z**) removes what you just drew, most recent first.
@@ -1322,6 +1325,42 @@ a clue, and never turns into one. Marks belong to the image you drew them on, so
 clue's picture does not appear on the puzzle's picture, even when the two came from the
 same sheet.
 
+### Jigsaw boards
+
+When a puzzle is several screenshots that have to be fitted together, build the jigsaw
+where the whole team can see it. Everyone sees the same board live, and anyone can come
+back later and carry on.
+
+**New jigsaw.** The **New jigsaw** button beside the puzzle's pictures asks for a board
+colour (white, light grey or dark grey) and which of the puzzle's pictures to start with
+(**Select all** ticks every one, including pictures from its evidence). **Create** makes a
+plain board, adds it to the puzzle's pictures captioned "Jigsaw", lays the pieces out in a
+grid on it, and opens it in mark-up.
+
+**Add pieces.** Any picture opened in mark-up *from a puzzle's pictures* has an **Add
+pieces** button. Choose pictures (**Select all** ticks them all) and each becomes a piece
+on that picture. It is not offered when mark-up is opened from the hunt board or from
+evidence.
+
+With the **Move** tool selected:
+
+- **Drag** a piece to move it.
+- The **corner** handles resize it, keeping its shape. The handle above it **rotates** it
+  (hold **Shift** for 15° steps).
+- Under a selected piece, **Lock** pins it where it is and **Remove** takes it off the
+  board.
+
+A **locked** piece cannot be moved, resized, rotated or removed by anyone until somebody
+unlocks it, so a piece you have fitted stays fitted. Pieces sit *under* lines, text and
+stamps, and the **Erase** tool never touches them. **Undo** removes pieces you added, but
+does not undo moving, resizing, rotating or locking. A piece keeps its picture stored even
+if the picture is later removed from the puzzle. If its picture can no longer be loaded,
+the piece shows "Image removed" and can still be removed. **Post to Discord** includes the
+pieces.
+
+Two limits: a board's size is fixed when it is made, and a jigsaw board used as a picture
+in the [overlay](#overlaying-images) shows without its pieces.
+
 ### Captions and posting to Discord
 
 **Captions.** A picture can carry a caption, written in the same Discord formatting as
@@ -1347,7 +1386,7 @@ If the puzzle already has pictures, it opens on a chooser showing the puzzle's o
 and then the images on its evidence: clues taken from this puzzle, and picture clues from
 other puzzles assigned to it (labelled "Evidence from …"). Pick one as the **background** and tick any others as
 **layers**; a picture with mark-up offers **Include mark-up** (ticked by default), which
-brings it in with its mark-up drawn on. **Skip** starts empty. Either way you can add more
+brings it in with its mark-up drawn on. **Select all** ticks every picture except the background. **Skip** starts empty. Either way you can add more
 at any time: **paste** (Ctrl/⌘+V), drop files onto the window, or use **Add images**. The
 first picture in is the background; every later one is a layer.
 
@@ -1371,8 +1410,13 @@ cropped:
 Keys, when you are not typing in a field: **arrows** nudge (with **Shift**, further),
 **+ / −** resize, **[ / ]** rotate, **0–9** set opacity (1 = 10% … 9 = 90%, 0 = 100%),
 **H** hides or shows, **Delete** removes the layer, **F** fits the view, **Ctrl/⌘+Z**
-undoes and **Ctrl/⌘+Shift+Z** redoes. **Ctrl+scroll** zooms and **Space+drag** pans.
-**Escape** leaves crop mode, then deselects.
+undoes and **Ctrl/⌘+Shift+Z** redoes. **Escape** leaves crop mode, then deselects.
+
+Zoom and pan work as they do in [mark-up](#marking-up-an-image): **Ctrl+scroll** or a
+trackpad pinch zooms about the pointer, the **+ / − / Fit** buttons do the same, the plain
+wheel pans (**Shift+wheel** sideways), and dragging with **Space** held, the middle button
+or **Ctrl** pans. You can zoom from half of Fit to 8×. With a layer selected, the **+** and
+**−** *keys* still resize the layer; the buttons zoom the view.
 
 **Jigsaws.** To piece several pictures together, park them anywhere: layers can sit off the
 background's edge, and **Fit** (**F**) zooms out far enough to show every visible piece.

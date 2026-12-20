@@ -1,0 +1,51 @@
+# Hand-test: jigsaw boards
+
+**Status: not yet run.** Written from the spec and the code; the setup has never been
+executed. If a step misbehaves, suspect the script first.
+
+Spec: `docs/superpowers/specs/2026-12-20-jigsaw-boards-design.md`.
+
+## Where
+
+On **test** (puzzbot.com, deployed from `staging`), never live. Migration 085 must have
+been applied there. Two people (or two browsers/profiles, A and B) on the same hunt team,
+both able to edit puzzles. Windows machine (stetson) for checks 8 and 9.
+
+## Setup
+
+1. In a test hunt make a puzzle "Plum Meta" and add four pictures: Screenshot 1 to
+   Screenshot 4 (caption each). Any four different images will do.
+2. A is signed in on one browser, B on another (not two tabs of one browser).
+3. A clicks **New jigsaw** beside Plum Meta's pictures, picks **Dark grey**, **Select all**,
+   **Create**. A "Jigsaw" picture appears and opens in mark-up with four pieces in a grid.
+   Close it. B opens the same "Jigsaw" picture in mark-up (Move tool, key 7).
+
+## Checks, in order
+
+Do 1 to 5 first: they rest on live sync, locks and the media sweep, which the suite only
+fakes.
+
+1. A drags Screenshot 1 to a new spot. B sees it move without reloading.
+2. A selects Screenshot 1, clicks **Lock**. B sees the lock badge appear live.
+3. B tries to drag, resize, rotate Screenshot 1 and to Remove it. Nothing changes, for A
+   or B.
+4. B selects Screenshot 1 and clicks **Unlock**. A sees the badge go. B can now move it.
+5. Remove Screenshot 3 from Plum Meta's pictures (A). The piece still shows on the board.
+   **Come back a day later** (after the clean-up has run) and reload: it still shows.
+6. A clicks **Post to Discord** on the board (and separately **Copy**, pasted somewhere):
+   the picture shows the board with all pieces, in position, under any ink.
+7. Draw a line over a piece and use the **Erase** tool across a piece: the line goes, the
+   piece stays. **Undo** after **Add pieces** (Screenshot 2 again) removes only the newly
+   added piece, not a move you made.
+8. On stetson, in mark-up: trackpad pinch zooms about the pointer; **Space**+drag pans;
+   plain wheel pans; **Shift+wheel** pans sideways; **Fit** and **F** return to the whole
+   board; zoom stops at about half of Fit and 8x.
+9. Same on stetson in the **Overlay** (Overlay button, two pictures): pinch, Space+drag,
+   middle-button drag, wheel pan. With a layer selected, the **+** key resizes the layer
+   and the **+** button zooms the view.
+10. In the overlay picker, **Select all** ticks every picture except the one chosen as
+    background.
+11. Open the board's mark-up from the hunt board or Evidence view (not from the puzzle's
+    pictures): there is no **Add pieces** button.
+12. Use the "Jigsaw" picture as an overlay layer: it shows without its pieces (the known
+    limit).
