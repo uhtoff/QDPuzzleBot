@@ -2082,13 +2082,13 @@ export function useMediaInfo(mediaId: number | null) {
   });
 }
 
-/** Set (or, with "", clear) a picture's caption. The drawer's image lists carry
- *  captions too, so those refetch. */
 /** The caption request on its own, for a caller whose media id is not known until after render. */
 export function updateCaptionRequest(mediaId: number, caption: string) {
   return apiSend<MediaInfo>(`/api/media/${mediaId}`, "PATCH", { caption });
 }
 
+/** Set (or, with "", clear) a picture's caption. The drawer's image lists carry
+ *  captions too, so those refetch. */
 export function useUpdateCaption(mediaId: number) {
   const qc = useQueryClient();
   return useMutation({

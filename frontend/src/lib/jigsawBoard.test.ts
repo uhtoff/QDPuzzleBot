@@ -56,4 +56,31 @@ describe("boardLayout", () => {
     expect(placed[2].cy).toBeGreaterThan(placed[0].cy);
     expect(placed[2].cx).toBeLessThan(placed[3].cx);
   });
+
+  it("keeps a tiny piece beside a big one at a width the server accepts, inside the board", () => {
+    const sizes = [{ w: 4000, h: 3000 }, { w: 15, h: 15 }];
+    const { boardW, boardH, placed } = boardLayout(sizes);
+    expect(placed[1].w).toBeGreaterThanOrEqual(0.005);
+    expect(placed[1].w).toBeLessThanOrEqual(2);
+    const r = box(placed[1], 1, boardW, boardH);
+    expect(r.l).toBeGreaterThanOrEqual(0);
+    expect(r.r).toBeLessThanOrEqual(boardW);
+    expect(r.t).toBeGreaterThanOrEqual(0);
+    expect(r.b).toBeLessThanOrEqual(boardH);
+  });
+
+  it("lays five mixed sizes out without overlap, in row order", () => {
+    const sizes = [{ w: 900, h: 300 }, { w: 120, h: 800 }, { w: 15, h: 15 }, { w: 700, h: 700 }, { w: 300, h: 200 }];
+    const { boardW, boardH, placed } = boardLayout(sizes);
+    const boxes = placed.map((p, i) => box(p, sizes[i].h / sizes[i].w, boardW, boardH));
+    for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) {
+      const a = boxes[i], b = boxes[j];
+      expect(a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t).toBe(true);
+    }
+    // 3 columns: pieces 0-2 on the first row, left to right; 3-4 on the second.
+    expect(placed[0].cx).toBeLessThan(placed[1].cx);
+    expect(placed[1].cx).toBeLessThan(placed[2].cx);
+    expect(placed[3].cy).toBeGreaterThan(placed[0].cy);
+    expect(placed[3].cx).toBeLessThan(placed[4].cx);
+  });
 });

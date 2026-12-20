@@ -336,3 +336,23 @@ test("a piece that fails to save shows an error and the board is still opened", 
   expect(api.marksOn(9900)).toHaveLength(0);
   await expect(toasts(page)).toHaveCount(1);
 });
+
+test("one piece failing to save does not drop the others", async ({ page, api }) => {
+  const ids = [WIDE, TALL, 9204];
+  api.media.set(WIDE, png(200, 100, { x: 10, y: 10, s: 20 }, [0x74, 0xc0, 0xfc]));
+  api.media.set(TALL, png(100, 200, { x: 10, y: 10, s: 20 }, [0xff, 0xd4, 0x3b]));
+  api.media.set(9204, png(120, 120, { x: 10, y: 10, s: 20 }, [0x69, 0xdb, 0x7c]));
+  api.puzzleImages.set(DUCK_POND, ids.map((media_id, i) => ({
+    id: 900 + i, media_id, media_url: `/api/media/${media_id}`, source_region_id: null, position: i, caption: null,
+  })));
+  api.failNext("mark_create", 500, { error: "boom" }); // the first piece only
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  await page.getByRole("button", { name: "New jigsaw" }).click();
+  const dialog = page.getByRole("dialog", { name: "New jigsaw" });
+  await dialog.getByRole("checkbox", { name: "Select all" }).check();
+  await dialog.getByRole("button", { name: "Create with 3 pieces" }).click();
+  await expect.poll(() => api.marksOn(9900).length).toBe(2);
+  expect(api.marksOn(9900).map((m) => (m.shape as { media: number }).media)).toEqual([TALL, 9204]);
+  await expect(toasts(page)).toHaveText("One piece couldn't be added to the board.");
+});

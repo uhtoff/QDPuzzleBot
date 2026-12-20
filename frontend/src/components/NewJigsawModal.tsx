@@ -63,14 +63,23 @@ export function NewJigsawModal({ opened, onClose, puzzleId, uid, images, onCreat
       await attach(media.id);
       await updateCaptionRequest(media.id, JIGSAW_CAPTION);
       qc.invalidateQueries({ queryKey: ["puzzle-images"] });
+      let failed = 0;
       for (let i = 0; i < ok.length; i++) {
         const { c, s } = ok[i];
         const ar = Math.min(100, Math.max(0.01, Math.round((s.h / s.w) * 10000) / 10000));
         const p = placed[i];
-        await createMarkRequest(media.id, {
-          kind: "piece", points: [[Math.round(p.cx * 10000) / 10000, Math.round(p.cy * 10000) / 10000]],
-          media: c.mediaId, w: Math.round(p.w * 10000) / 10000, ar, rot: 0, locked: false,
-        }, {});
+        try {
+          await createMarkRequest(media.id, {
+            kind: "piece", points: [[Math.round(p.cx * 10000) / 10000, Math.round(p.cy * 10000) / 10000]],
+            media: c.mediaId, w: Math.round(p.w * 10000) / 10000, ar, rot: 0, locked: false,
+          }, {});
+        } catch {
+          failed++;
+        }
+      }
+      if (failed > 0) {
+        notifyError(failed === 1 ? "One piece couldn't be added to the board."
+          : `${failed} pieces couldn't be added to the board.`);
       }
     } catch (err) {
       notifyError(err);

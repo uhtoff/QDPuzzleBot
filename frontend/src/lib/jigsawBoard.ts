@@ -1,3 +1,5 @@
+import { PIECE_W_MAX, PIECE_W_MIN } from "./pieceEdit";
+
 /** The plain board a new jigsaw is built on: its size, and where each piece starts. */
 
 export const BOARD_MIN_W = 2000;
@@ -44,7 +46,8 @@ export function boardLayout(pieces: { w: number; h: number }[]): {
   const placed = pieces.map((p, i) => ({
     cx: (x0 + (i % cols) * cellW + cellW / 2) / boardW,
     cy: (y0 + Math.floor(i / cols) * cellH + cellH / 2) / boardH,
-    w: (p.w * k) / (boardW * k),
+    // The server refuses a width outside its range (a tiny picture beside a huge one).
+    w: Math.min(PIECE_W_MAX, Math.max(PIECE_W_MIN, p.w / boardW)),
   }));
   boardW = Math.max(1, Math.round(boardW * k));
   boardH = Math.max(1, Math.round(boardH * k));
