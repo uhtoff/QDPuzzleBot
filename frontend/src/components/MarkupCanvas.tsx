@@ -67,7 +67,6 @@ const TEXT_MAX = 0.06;
 const ERASER_MIN = 0.015;
 const ERASER_MAX = 0.06;
 
-/** Slider position → eraser radius as a fraction of the image's height. */
 /** Decode each distinct piece source once, in parallel. A source that fails
  *  to load is left out of the map (its piece is then not drawn) rather than
  *  failing the whole snapshot. The caller releases the sources. */
@@ -82,6 +81,7 @@ async function loadPieceSources(marks: MediaMark[]): Promise<Map<number, CanvasI
   return out;
 }
 
+/** Slider position → eraser radius as a fraction of the image's height. */
 function eraserRadiusFor(width: number): number {
   const t = (width - WIDTH_MIN) / (WIDTH_MAX - WIDTH_MIN);
   return ERASER_MIN + Math.min(1, Math.max(0, t)) * (ERASER_MAX - ERASER_MIN);
