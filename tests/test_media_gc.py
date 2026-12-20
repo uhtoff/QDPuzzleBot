@@ -108,6 +108,26 @@ def _insert_region(canvas_id, crop_media_id=None):
     mydb.commit()
 
 
+def _insert_markup(media_id, piece_media_id=None, kind="pen"):
+    cur = mydb.cursor()
+    cur.execute(
+        "INSERT INTO media_markup (media_id, piece_media_id, kind, shape, style,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s)",
+        (media_id, piece_media_id, kind, "{}", "{}", OLD),
+    )
+    mid = cur.lastrowid
+    cur.close()
+    mydb.commit()
+    return mid
+
+
+def _delete_markup(mark_id):
+    cur = mydb.cursor()
+    cur.execute("DELETE FROM media_markup WHERE id = %s", (mark_id,))
+    cur.close()
+    mydb.commit()
+
+
 def _orphan_ids(hunt_id=None):
     return {m.id for m in media_gc.orphaned_media(hunt_id or live_hunt_id())}
 
@@ -156,6 +176,61 @@ def test_canvas_reference_protects_media():
         assert media_id not in _orphan_ids()
     finally:
         _delete_media(media_id)           # cascades the canvas
+
+
+def test_a_piece_protects_its_source_media():
+    board = _insert_media()
+    source = _insert_media()
+    try:
+        _insert_markup(board, piece_media_id=source)
+        ids = _orphan_ids()
+        assert source not in ids
+        assert board in ids   # keyed on piece_media_id, not media_id
+    finally:
+        _delete_media(board)      # cascades the mark
+        _delete_media(source)
+
+
+def test_a_piece_blocks_the_race_guard_delete():
+    board = _insert_media()
+    source = _insert_media()
+    try:
+        _insert_markup(board, piece_media_id=source)
+        assert MediaJsonDb.delete_if_still_orphaned(source) == 0
+    finally:
+        _delete_media(board)
+        _delete_media(source)
+
+
+def test_removing_the_piece_frees_its_source():
+    board = _insert_media()
+    source = _insert_media()
+    try:
+        mark = _insert_markup(board, piece_media_id=source)
+        assert source not in _orphan_ids()
+        _delete_markup(mark)
+        assert source in _orphan_ids()
+    finally:
+        _delete_media(board)
+        _delete_media(source)
+
+
+def test_store_create_writes_piece_media_id():
+    from bot.store import MediaMarkupJsonDb
+    board = _insert_media()
+    source = _insert_media()
+    try:
+        m = MediaMarkupJsonDb.create(board, "pen", "{}", "{}", piece_media_id=source)
+        mydb.commit()
+        cur = mydb.cursor()
+        cur.execute("SELECT piece_media_id FROM media_markup WHERE id = %s", (m.id,))
+        row = cur.fetchone()
+        cur.close()
+        assert row[0] == source
+        assert m.piece_media_id == source
+    finally:
+        _delete_media(board)
+        _delete_media(source)
 
 
 def test_puzzle_image_reference_protects_media():
