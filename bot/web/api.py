@@ -945,6 +945,10 @@ async def media_bytes(media_id):
     # content_type above is used verbatim and never re-derived from the
     # extension or from anything the client sent.
     resp.headers["X-Content-Type-Options"] = "nosniff"
+    # A stored file is never rewritten: its path carries a uuid minted at
+    # ingest and nothing updates media.path (only tile_status/caption change).
+    # Success only -- 403/404 never reach here, so an error is never cached.
+    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
     return resp
 
 

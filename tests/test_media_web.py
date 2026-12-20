@@ -137,6 +137,23 @@ async def test_sets_nosniff(web):
     assert resp.headers["X-Content-Type-Options"] == "nosniff"
 
 
+async def test_success_is_cached_immutably_but_errors_are_not(web):
+    """A stored file never changes, so browsers may keep it; an error must not
+    be cached (the picture may appear, or access be granted, later)."""
+    app, mdb, _ = web
+    client = app.test_client()
+    ok = await client.get("/api/media/7")
+    assert ok.headers["Cache-Control"] == "private, max-age=31536000, immutable"
+    with patch("bot.web.api._load_visible_hunt", AsyncMock(return_value=(None, 403))):
+        denied = await client.get("/api/media/7")
+    assert denied.status_code == 403
+    assert "immutable" not in denied.headers.get("Cache-Control", "")
+    mdb.get_by_id.return_value = None
+    missing = await client.get("/api/media/7")
+    assert missing.status_code == 404
+    assert "immutable" not in missing.headers.get("Cache-Control", "")
+
+
 async def test_serves_the_stored_content_type_verbatim(web):
     """Never re-derived from the file extension or from anything the client
     sent — the sniffed type recorded at upload is the only source of truth."""
