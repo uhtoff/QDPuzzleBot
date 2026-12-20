@@ -47,6 +47,9 @@ export function usePieceEditor({
   /** The piece mid-drag, as previewed. Cleared when its save settles, not on release:
    *  the cache takes the new geometry a few microtasks later (see `moving` in MarkupCanvas). */
   const [live, setLive] = useState<null | { id: number; g: PieceGeometry }>(null);
+  /** Whether the pointer is down on a moving drag: the cursor's "grabbing". Ends on release,
+   *  ahead of `live`, which stays until the save settles so the piece does not jump back. */
+  const [held, setHeld] = useState(false);
   const drag = useRef<Drag | null>(null);
 
   /** The marks as drawn: the piece being dragged at its previewed geometry. */
@@ -108,6 +111,7 @@ export function usePieceEditor({
     const now = marks.find((m) => m.id === d.id);
     if (now && !now.shape.locked) return false;
     drag.current = null;
+    setHeld(false);
     setLive(null);
     if (!now) setSelectedId(null);
     return true;
@@ -122,6 +126,7 @@ export function usePieceEditor({
     if (!v) return true;
     d.g = dragPiece(d.start, boardW, boardH, d.handle, d.from, toBoard(v, e), e.shiftKey);
     setLive({ id: d.id, g: d.g });
+    setHeld(true);
     return true;
   };
 
@@ -131,6 +136,7 @@ export function usePieceEditor({
     if (!d) return false;
     if (dropIfGone(d)) return true;
     drag.current = null;
+    setHeld(false);
     const patch = d.g ? piecePatch(d.start, d.handle, d.g) : null;
     if (!patch) { setLive(null); return true; }
     updateMark.mutate({ markId: d.id, ...patch }, {
@@ -143,6 +149,7 @@ export function usePieceEditor({
   const cancel = () => {
     if (!drag.current) return;
     drag.current = null;
+    setHeld(false);
     setLive(null);
   };
 
@@ -187,6 +194,6 @@ export function usePieceEditor({
 
   return {
     shown, selected, deselect, pressHandle, pressPiece, move, release, cancel, toggleLock, remove, addPieces,
-    dragging: live != null,
+    dragging: held,
   };
 }

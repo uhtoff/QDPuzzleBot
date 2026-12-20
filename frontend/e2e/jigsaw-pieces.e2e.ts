@@ -187,6 +187,32 @@ test("a corner resizes and the rotate handle turns; Escape lets go of the piece,
   await expectOpen(page, editor(page), page.getByRole("button", { name: "Add pieces" }));
 });
 
+test("the cursor is grab again on release, while the save is still in flight and the piece stays put", async ({ page, api }) => {
+  seed(api);
+  await openEditor(page);
+  const [, b] = await addBoth(page, api);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const frame = pieceEl(page, b.id).locator('xpath=ancestor::div[contains(@style,"touch-action")]').first();
+  const cursor = () => frame.evaluate((el) => getComputedStyle(el).cursor);
+  const start = await centreOf(pieceEl(page, b.id));
+  const held = api.hold("mark_edit");
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 30, start.y + 15, { steps: 4 });
+  await page.mouse.move(start.x + 60, start.y + 30, { steps: 4 });
+  await expect.poll(cursor).toBe("grabbing");
+  await page.mouse.up();
+  await held.arrived;
+  // The PATCH is still unanswered: the cursor has gone back, the piece has not.
+  await expect.poll(cursor).toBe("grab");
+  const there = await centreOf(pieceEl(page, b.id));
+  expect(there.x).toBeGreaterThan(start.x + 50);
+  held.release();
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === b.id)!.shape.points[0][0])
+    .toBeGreaterThan(b.shape.points[0][0]);
+  expect(await cursor()).toBe("grab");
+});
+
 test("a refused move snaps the piece back with a toast", async ({ page, api }) => {
   seed(api);
   await openEditor(page);
