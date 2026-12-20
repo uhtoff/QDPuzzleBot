@@ -198,3 +198,34 @@ export function clampMove(
 export function translatePoints(points: [number, number][], dx: number, dy: number): [number, number][] {
   return points.map(([x, y]) => [x + dx, y + dy]);
 }
+
+/** How far a wheel event pans, in screen px. Line and page modes are scaled to
+ *  px; Shift turns the vertical wheel into a horizontal pan (some browsers
+ *  already do that, so take whichever of deltaY / deltaX is set). */
+export function wheelPanDelta(
+  e: { deltaX: number; deltaY: number; deltaMode: number; shiftKey: boolean },
+  pageHeight: number,
+): { dx: number; dy: number } {
+  const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? pageHeight : 1;
+  const dx = (e.shiftKey ? e.deltaY || e.deltaX : e.deltaX) * k;
+  const dy = (e.shiftKey ? 0 : e.deltaY) * k;
+  return { dx, dy };
+}
+
+/** Whether a pointer press starts a pan: the middle button, or the left button
+ *  with Space held or Ctrl down. The same in both editors. */
+export function isPanPress(e: { button: number; ctrlKey: boolean }, spaceHeld: boolean): boolean {
+  return e.button === 1 || (e.button === 0 && (spaceHeld || e.ctrlKey));
+}
+
+/** Zoom limits relative to Fit: half of Fit out, eight times Fit in. */
+export function clampFitZoom(scale: number, fitScale: number): number {
+  return Math.min(8 * fitScale, Math.max(0.5 * fitScale, scale));
+}
+
+/** Whether keys aimed at this target are text being typed. */
+export function isTypingTarget(t: EventTarget | null): boolean {
+  if (!t) return false;
+  const el = t as { tagName?: string; isContentEditable?: boolean };
+  return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable === true;
+}

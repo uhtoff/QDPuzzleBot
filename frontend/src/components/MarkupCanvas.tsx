@@ -8,13 +8,13 @@ import {
 import type { MarkKind, MarkStyle, MediaMark, PostTarget } from "../types";
 import { useCreateMark, useDeleteMark, useMarkup, useMediaInfo, usePostImage, useUpdateMark } from "../api";
 import {
-  MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT, clampMove, markHit, normPoint,
+  MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT, clampMove, isPanPress, markHit, normPoint,
   topMarkAt, translatePoints,
 } from "../lib/canvasMath";
 import { StampGlyph } from "./StampGlyph";
 import { STAMP_SYMBOLS, isStampSymbol, type StampSymbol } from "../lib/stamps";
 import { cycleIndex } from "../lib/cycleIndex";
-import { useWheelZoom } from "../hooks/useZoomPan";
+import { useSpaceHeld, useWheelPan, useWheelZoom } from "../hooks/useZoomPan";
 import { encodeSnapshot, flattenMarkup, snapshotScale } from "../lib/markupSnapshot";
 import { buildPostForm } from "../lib/postToDiscord";
 import { isPendingMark, nextPendingId, type MarkPayload } from "../lib/markupCache";
@@ -265,7 +265,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     // zoomRef carries the current zoom instead, leaving setPan a pure function
     // of the previous pan.
     const z = zoomRef.current;
-    const next = Math.min(8, Math.max(1, z * factor));
+    const next = Math.min(8, Math.max(0.5, z * factor));
     zoomRef.current = next;
     setZoom(next);
     setPan((p) => ({
@@ -278,10 +278,17 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   // The hook hands back a callback ref so attachment follows the element rather
   // than this component's mount — see useWheelZoom.
   const wheelRef = useWheelZoom(zoomAt);
-  const frameRefs = useMergedRef(frameRef, frameSizeRef, wheelRef);
+  // Plain wheel pans, the same as in the overlay editor.
+  const panBy = useCallback((dx: number, dy: number) => {
+    setPan((p) => ({ x: p.x - dx, y: p.y - dy }));
+  }, []);
+  const wheelPanRef = useWheelPan(panBy);
+  const { spaceHeld, spaceRef } = useSpaceHeld();
+  const frameRefs = useMergedRef(frameRef, frameSizeRef, wheelRef, wheelPanRef);
 
   // The buttons anchor on the viewport centre, not (0,0): zooming about a
   // corner walks the image away from whatever is being looked at.
+  const fitView = useCallback(() => { zoomRef.current = 1; setZoom(1); setPan({ x: 0, y: 0 }); }, []);
   const zoomBy = (factor: number) => {
     const rect = frameRef.current?.getBoundingClientRect();
     zoomAt(factor, (rect?.width ?? 0) / 2, (rect?.height ?? 0) / 2);
@@ -362,9 +369,10 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     // Ctrl is the "move the image" modifier throughout: ctrl+wheel zooms,
     // ctrl+drag pans, whatever tool is selected. Saves a round trip to the Pan
     // button between every stroke.
-    if (!tool || e.ctrlKey) {
+    if (!tool || isPanPress(e, spaceRef.current)) {
       const rect = frameRef.current?.getBoundingClientRect();
       if (!rect) return;
+      if (e.button === 1) e.preventDefault(); // no browser autoscroll
       panning.current = { sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
       (e.target as Element).setPointerCapture?.(e.pointerId);
       return;
@@ -594,6 +602,11 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget()) return;
+      if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        fitView();
+        return;
+      }
       const digit = Number(e.key);
       if (Number.isInteger(digit) && digit >= 1 && digit <= TOOLS.length
           && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -608,7 +621,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo]);
+  }, [undo, fitView]);
 
   /* Tab cycles the drawing colour, Shift+Tab goes back.
    *
@@ -677,7 +690,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
         <Button size="xs" variant="default" onClick={() => zoomBy(1.4)}>+</Button>
         <Button size="xs" variant="default" onClick={() => zoomBy(1 / 1.4)}>−</Button>
         <Button size="xs" variant="default"
-                onClick={() => { zoomRef.current = 1; setZoom(1); setPan({ x: 0, y: 0 }); }}>Fit</Button>
+                onClick={fitView}>Fit (F)</Button>
         {/* withShadow alone was too subtle to answer "which colour am I drawing
             in?" at a glance, which is the question the toolbar exists to answer.
             The ring is the actual indicator; the shadow just lifts it. */}
@@ -736,7 +749,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                  touchAction: "none",
                  // The eraser draws its own circular cursor below, so the
                  // system cursor gets out of the way.
-                 cursor: tool === null || ctrlHeld
+                 cursor: tool === null || ctrlHeld || spaceHeld
                    ? "grab" : tool === "eraser" ? "none"
                    : tool === "move" ? (moving ? "grabbing" : "grab") : "crosshair" }}
         onPointerDown={onPointerDown}

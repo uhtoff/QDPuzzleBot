@@ -1,75 +1,14 @@
 // Ctrl+wheel zoom keeps the picture point under the pointer where it was, in the mark-up
 // editor and the overlay editor, at display scaling 1 and 1.5. A user on Windows reported
 // the zoom centring "somewhere off to the right" (2026-12-20).
-import zlib from "node:zlib";
-import type { Locator, Page } from "@playwright/test";
-import { expect, openBoard, openDrawer, test } from "./helpers";
-
-// White, 400x300, with one red 4x4 square at (300,100)-(304,104): the overlay editor draws
-// to canvases, so the square is how the test finds a picture point on screen there. A PNG,
-// not an SVG: the overlay decodes with createImageBitmap, which refuses SVG.
-function png(w: number, h: number, red: { x: number; y: number; s: number }): Buffer {
-  const raw = Buffer.alloc((w * 3 + 1) * h, 0xff);
-  for (let y = 0; y < h; y++) {
-    raw[y * (w * 3 + 1)] = 0; // filter: none
-    for (let x = red.x; x < red.x + red.s && y >= red.y && y < red.y + red.s; x++) {
-      const i = y * (w * 3 + 1) + 1 + x * 3;
-      raw[i + 1] = 0;
-      raw[i + 2] = 0;
-    }
-  }
-  const chunk = (type: string, data: Buffer) => {
-    const len = Buffer.alloc(4);
-    len.writeUInt32BE(data.length);
-    const td = Buffer.concat([Buffer.from(type), data]);
-    const crc = Buffer.alloc(4);
-    crc.writeUInt32BE(zlib.crc32(td));
-    return Buffer.concat([len, td, crc]);
-  };
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(w, 0);
-  ihdr.writeUInt32BE(h, 4);
-  ihdr.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0)),
-  ]);
-}
-const PNG = png(400, 300, { x: 300, y: 100, s: 4 });
-const MEDIA_ID = 9101;
-const PUZZLE = "Duck Pond";
-
-async function withImage(page: Page) {
-  await page.route(/\/api\/puzzles\/\d+\/images$/, (r) => r.fulfill({
-    json: [{ id: 1, media_id: MEDIA_ID, media_url: `/api/media/${MEDIA_ID}`, source_region_id: null, position: 0, caption: null }],
-  }));
-  await page.route(new RegExp(`/api/media/${MEDIA_ID}(/.*)?$`), (r) => {
-    const p = new URL(r.request().url()).pathname;
-    if (p.endsWith("/markup")) return r.fulfill({ json: [] });
-    if (p.endsWith("/info")) return r.fulfill({ json: { id: MEDIA_ID, caption: null } });
-    return r.fulfill({ contentType: "image/png", body: PNG });
-  });
-  await openBoard(page);
-  await openDrawer(page, PUZZLE);
-}
+import type { Page } from "@playwright/test";
+import { MEDIA_ID, expect, still, test, withImage } from "./helpers";
 
 async function ctrlWheel(page: Page, x: number, y: number, deltaY: number) {
   await page.mouse.move(x, y);
   await page.keyboard.down("Control");
   await page.mouse.wheel(0, deltaY);
   await page.keyboard.up("Control");
-}
-
-/** Until the element stops moving: the modal's opening transition slides it, and a box
- *  read mid-slide would be measured against a different layout from the zoom's. */
-async function still(el: Locator) {
-  await expect.poll(() => el.evaluate((e) => new Promise<boolean>((done) => {
-    const a = e.getBoundingClientRect();
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      const b = e.getBoundingClientRect();
-      done(a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
-    }));
-  }))).toBe(true);
 }
 
 for (const dpr of [1, 1.5]) {
