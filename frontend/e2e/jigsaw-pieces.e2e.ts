@@ -84,12 +84,12 @@ test("add, move, lock, erase over, unlock and remove pieces", async ({ page, api
   await page.screenshot({ path: `${SHOTS}/task7-a-toolbar.png`, clip: { x: 0, y: 0, width: 1280, height: 140 } });
 
   const [a, b] = await addBoth(page, api, true);
-  // Each from its source's shape, the second offset from the first, both in the stored order picked.
+  // Each from its source's shape and relative size (wide 2:1 is twice the tall 1:2's width), laid in a row in the order picked.
   expect([a.shape.media, b.shape.media]).toEqual([WIDE, TALL]);
   expect([a.shape.ar, b.shape.ar]).toEqual([0.5, 2]);
-  expect([a.shape.w, b.shape.w, a.shape.rot, b.shape.rot, a.shape.locked, b.shape.locked]).toEqual([0.25, 0.25, 0, 0, false, false]);
-  expect(b.shape.points[0][0] - a.shape.points[0][0]).toBeCloseTo(0.03);
-  expect(b.shape.points[0][1] - a.shape.points[0][1]).toBeCloseTo(0.03);
+  expect([a.shape.w, b.shape.w, a.shape.rot, b.shape.rot, a.shape.locked, b.shape.locked]).toEqual([0.25, 0.125, 0, 0, false, false]);
+  expect(b.shape.points[0][0] - a.shape.points[0][0]).toBeCloseTo(0.25 / 2 + 0.01 + 0.125 / 2, 3);
+  expect(b.shape.points[0][1]).toBeCloseTo(a.shape.points[0][1], 3);
 
   // Move: drag the top piece; one PATCH, of its points.
   await page.getByRole("button", { name: "Move", exact: true }).click();
@@ -168,10 +168,10 @@ test("a corner resizes and the rotate handle turns; Escape lets go of the piece,
   const c = await centreOf(pieceEl(page, b.id));
   await page.mouse.click(c.x, c.y);
   const se = (await editor(page).locator("[data-handle=se]").boundingBox())!;
-  // Out along the diagonal, to half as far again from the centre: 1.5 times as wide.
+  // Out along the diagonal, to half as far again from the centre: 1.5 times as wide (0.125 to 0.1875).
   const sx = se.x + se.width / 2, sy = se.y + se.height / 2;
   await drag(page, { x: sx, y: sy }, (sx - c.x) / 2, (sy - c.y) / 2);
-  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === b.id)!.shape.w).toBeCloseTo(0.375, 2);
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === b.id)!.shape.w).toBeCloseTo(0.1875, 2);
   expect(Object.keys(api.mutations().at(-1)!.body as object)).toEqual(["piece"]);
 
   const rot = (await editor(page).locator("[data-handle=rotate]").boundingBox())!;
