@@ -32,7 +32,7 @@ TypeScript + Mantine + TanStack Query (vitest, Playwright 1.61.1).
 - Board size: longest side ≤ **4096 px**; minimum **2000×1500**.
 - Zoom range in both editors: **0.5× to 8× of Fit**.
 - User-facing copy says "piece", "jigsaw", "lock"; never "mark kind".
-- Layout changes (Tasks 7, 9) are shown to the user as a mock-up on the LAN before commit.
+- Layout changes (Tasks 7, 9) are shown to the user as screenshots before the branch lands on staging.
 - Each task ends with its own commit; message ends with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
@@ -223,7 +223,8 @@ unless style `{}` needs care). Tests: `tests/test_markup_shape.py`, `tests/test_
 - `pieceHit(m: MediaMark, boardW: number, boardH: number, x: number, y: number): boolean` — point in the rotated rect.
 - `piecesUnder(marks: MediaMark[]): MediaMark[]` / `marksOver(marks)` — split, stored order kept.
 - `markHit` returns false for pieces (so the **Eraser** skips them). `topMarkAt` tries
-  non-piece marks first, then pieces topmost-first, **skipping locked pieces** for Move.
+  non-piece marks first, then pieces topmost-first (locked ones included — the editor
+  selects a locked piece but refuses to drag it).
 - The editor uses `handleAt` / `dragLayer` from `lib/overlay/geometry.ts` on `pieceToLayer(…)`
   with a `ViewTransform` built from the board image's client rect
   (`{scale: rect.width / boardW, offset: {x: rect.left, y: rect.top}}`, client px), then
@@ -232,7 +233,7 @@ unless style `{}` needs care). Tests: `tests/test_markup_shape.py`, `tests/test_
 - [ ] **Step 1: Failing tests:** `layerToPiece(pieceToLayer(m))` round-trips for two pieces
   with different centre/w/rot; `pieceHit` true inside a 45°-rotated piece's centre and false
   at its unrotated corner; `markHit` on a piece is false (eraser); `topMarkAt` with a stroke
-  over a piece returns the stroke, on bare piece returns the piece, on a locked piece returns null;
+  over a piece returns the stroke, on bare piece returns the piece, on a locked piece returns that piece;
   `dragLayer` on corner `se` after `pieceToLayer` keeps aspect via `layerToPiece` (w changes, ar unchanged).
 - [ ] **Step 2–4:** FAIL → implement → pass.
 - [ ] **Step 5: Commit** `feat(markup): piece geometry and hit-testing`.
@@ -253,10 +254,9 @@ Create `frontend/src/components/PiecePicker.tsx`, `frontend/src/components/Marku
   height `w*boardW*ar`) **between the base image and the SVG layer**; a failed load shows a
   bordered box with "Image removed". Locked pieces show a small lock icon badge.
 
-- [ ] **Step 1: Mock-up first.** Build the toolbar button, the PiecePicker and a selected piece
-  (handles, Lock toggle, Remove) against the mocked dashboard
-  (`ops/guide-screenshots` fixtures); serve on `0.0.0.0` and send the user the LAN URL with
-  before/after. **Wait for OK before Step 2's commit.**
+- [ ] **Step 1: Screenshots for the user.** Capture the toolbar button, the PiecePicker and a
+  selected piece (handles, Lock toggle, Remove) from the e2e fake dashboard as PNGs in the
+  task report. (Controller shows them to the user before the branch lands on staging.)
 - [ ] **Step 2: Behaviour:**
   - **Add pieces** (toolbar, only with `pieceSources`): each chosen image → one `create` with
     `{kind:"piece", points:[[centre of view]], media, w: 0.25, ar: naturalH/naturalW (load the
@@ -318,7 +318,7 @@ Modify `frontend/src/components/PuzzleImages.tsx`.
   800×600 pieces → both inside the board, not overlapping, distinct centres; one 6000×4000
   piece → board longest side ≤ 4096 and the piece fits inside it; order kept (piece 0 left of piece 1).
 - [ ] **Step 2–4:** FAIL → implement → pass.
-- [ ] **Step 5: Mock-up** of the button and dialog to the user on the LAN; wait for OK.
+- [ ] **Step 5: Screenshots** of the button and dialog as PNGs in the task report (as Task 7).
 - [ ] **Step 6: Browser test** in `jigsaw-pieces.e2e.ts`: New jigsaw → dark grey → Select all →
   Create → a "Jigsaw" image appears on the strip and mark-up opens with the pieces.
 - [ ] **Step 7: Commit** `feat(markup): New jigsaw — a plain board to build on`.
