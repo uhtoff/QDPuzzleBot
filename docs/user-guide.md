@@ -445,6 +445,9 @@ If the hunt has one spreadsheet per puzzle, the puzzle's file moves to the hunt'
 **Solved** folder (its link stays the same). With Puzzle Chat, **Close solved tabs** on
 the board then shuts the tabs you no longer need.
 
+A [puzzle with minis](#puzzles-with-minis) takes its minis' sheets with it when it is
+solved, and solving a mini leaves its sheet beside its puzzle.
+
 ### More than one answer, and fixing mistakes
 
 Most puzzles have one answer and you never need this table.
@@ -964,6 +967,16 @@ Each mini gets its own sheet and a thread in the puzzle's Discord channel, and i
 goes on the puzzle's roll-up table as it is solved. A mini's own answers show only there
 and in its own answers box.
 
+**A puzzle and its minis stay together.** A mini's sheet is a tab right beside its puzzle's:
+the puzzle's own tab first, then its matching tab if it has [given answers](#given-answers),
+then the minis still unsolved, then the solved ones. Solving a mini turns its tab green and
+drops it to the end of that group of tabs; it does not go anywhere else. When the *puzzle*
+is solved, all of its tabs go together, the unsolved minis included, and they come back
+together if it is unsolved. So you never have to hunt for one of a puzzle's minis: they are
+wherever the puzzle is. (In a hunt with one spreadsheet per puzzle that is the puzzle's own
+file; in a tabs hunt with a solved-puzzles spreadsheet, the minis follow the puzzle there a
+few seconds after it moves.)
+
 **From the puzzle's drawer.** A puzzle's [drawer](#the-puzzle-drawer) has a **Minis** row:
 "2 of 5 solved" (or "No minis"), and **Add mini**, which asks for a name. Organisers with
 minis to remove also get **Delete all minis…**: type the puzzle's name to confirm. The
@@ -1009,6 +1022,8 @@ Images). They are not the puzzle's own answers: they never solve it or show in i
 Sorting them means putting each one on the mini it belongs to, so you can see which mini
 still needs answers.
 
+<img src="img/userguide/10b-given-answers.png" alt="The Given answers section of a puzzle's drawer" width="440">
+
 **Keeping the list.**
 
 - **add some:** click **Add given answers** (or **Add more** once there are some), paste
@@ -1019,14 +1034,16 @@ still needs answers.
 A mini has no given answers of its own: the section shows on the puzzle only.
 
 *From Discord:* `!add_given ARIEL, BAKER, CAROL` in the puzzle's channel (not a mini's
-thread); `!given` lists them; `!edit_given ARIEL = ARIEL B` or `!edit_given 3 = ARIEL B`
-changes one; `!remove_given ARIEL` or `!remove_given 2` removes one.
+thread); `!given` (or `!givens`) lists them; `!edit_given ARIEL = ARIEL B` or
+`!edit_given 3 = ARIEL B` changes one; `!remove_given ARIEL` or `!remove_given 2` removes one.
 
 **Sorting them onto the minis.** Once the puzzle has given answers and at least one mini, the section shows a **Sort onto minis**
 button. (With given answers but no minis it says *Add minis to sort these onto.* instead. On an archived hunt the button is not shown at all.) Click
 the button to open a **Matching: Puzzle name** window with two tables side by side: the given
 answers on the left, the minis on the right. On a phone the window fills the screen and the two
 tables are two tabs, **Answers** and **Minis**.
+
+![Sorting given answers onto minis: LANTERN is picked, and the minis it can go on are green](img/userguide/10c-given-sorting.png)
 
 At the top are two counts. **Still needed** adds up what the minis still need (a mini with too
 many does not take anything off it). **Unplaced** counts the given answers that are neither on a
@@ -1065,11 +1082,10 @@ go of the answer.
 Press Escape to let go of a selected answer; press it again, with nothing selected, to close the
 window.
 
-What you do shows on screen at once and is saved in the background. If the save fails, the row
-goes back as it was and a red message says why. If you tap very fast, the newest change may flicker
-for a moment before it settles; the end result is right. Every change reaches everyone else's open
-dashboard, and the sheet's matching tab follows a few seconds later; the window does not wait for
-it. Sorting a long list in a hurry is about the heaviest thing you can ask of the server, so go at
+What you do shows on screen at once and is saved in the background, and it stays put however fast
+you tap. If a save fails, the row goes back as it was and a red message says why. Every change
+reaches everyone else's open dashboard, and the sheet's matching tab and the minis' own tables
+follow a few seconds later; the window does not wait for them. Sorting a long list in a hurry is about the heaviest thing you can ask of the server, so go at
 a steady pace on a big hunt.
 
 The window has **Open matching tab** (the sheet's tab, in a new browser tab) and, for organisers,
@@ -1084,18 +1100,22 @@ The window has **Open matching tab** (the sheet's tab, in a new browser tab) and
 - `!feeds_nothing CAROL` says CAROL belongs on no mini; `!feeds_something CAROL` undoes that.
   If CAROL is also one of the puzzle's own answers, the bot asks which one you mean.
 - `!given` lists the answers and shows where each is placed.
+- If the same answer is on the list twice (you chose **Add all**), Discord cannot tell which
+  one you mean, since it names a given answer by its text. The bot says so and changes
+  nothing: place that one from the dashboard window, or take the extra off the list with
+  `!remove_given` and its number from `!given`.
 - In a mini's own thread, `!feeders 4` says how many given answers that mini expects
   (`!feeders 4?` for a guess, `!feeders clear` to forget it, `!feeders` to see where it
   stands). If you put more on it than a confirmed count, the bot warns you.
 
 Putting an answer on a mini sends no message and does not touch the puzzle itself; it only
-updates the puzzle's matching tab (below). Deleting a mini takes its given answers back off it;
+updates the puzzle's matching tab and that mini's own table (both below). Deleting a mini takes its given answers back off it;
 they stay on the list. The dashboard window and the Discord commands do the same thing and can be
 mixed freely.
 
 **The matching tab.** A puzzle that holds given answers gets its own sheet tab for sorting them,
-called **Matching (Puzzle name)**. It sits right after the puzzle's own tab, in the same file. You
-do not make it: it appears a few seconds after the first given answer is added, and the bot keeps
+called **Matching (Puzzle name)**. It sits right after the puzzle's own tab, before its minis'
+tabs, in the same spreadsheet. You do not make it: it appears a few seconds after the first given answer is added, and the bot keeps
 it up to date from then on. It has two tables, one above the other:
 
 - **Minis** (top): one row per mini. *Mini* is its name, a link to its tab; *Answer* is its answer
@@ -1128,8 +1148,36 @@ next change, without your notes.
 
 The bot updates the tab in the background, a few seconds after each change. If it ever looks out of
 date, make another change or ask an organiser to type `!rebuild_matching` in the puzzle's channel (or
-to click **Rebuild tab** in the puzzle's sorting window).
-If a table was deleted, delete the tab and it will be made again (notes typed on it are lost).
+to click **Rebuild tab** in the puzzle's sorting window). If something is in the way, the reply
+(a yellow message on the dashboard) says which table and what to do: usually to rename a table
+back to the name it gives, or to delete the tab so that it is made again (notes typed on it are
+lost). The same rebuild repairs the minis' own tables.
+
+**Each mini's own table.** The answers sorted onto a mini also appear on that mini's own tab, so
+whoever is working the mini has them in front of them. Under the header there is a small table:
+
+- **Answer**: each given answer placed on this mini, in the order of the puzzle's list;
+- **Length**: its letters, spaces not counted;
+- **Notes**: yours. A note stays beside its answer, and goes with it if the answer is taken off.
+
+The bot keeps it in step as answers are placed, moved and taken off, on the dashboard or in
+Discord. A new answer goes in at its place in the list, and what is below moves down; an answer on
+two minis is in both tables. The table stays when the mini has nothing on it.
+
+The table sits in a few columns of its own at the left of the tab, with your working space to the
+right of it, exactly as a meta's roll-up table does. The grey cells underneath it, in those
+columns, are the bot's: rows move up and down there as answers come and go, so keep your own work
+to the right. Please don't rename the table.
+
+A mini is given its table when its puzzle has given answers:
+
+- a mini made *after* the given answers were added has the table from the start;
+- a mini that already existed gets it when the first given answers are added. Its tab gains the
+  columns at the left at that moment, and whatever was already typed there moves four columns to
+  the right, formulas and all. It happens once. To avoid it, add the given answers before making
+  the minis.
+
+A puzzle with no given answers leaves its minis' tabs as they are.
 
 ---
 
@@ -1410,8 +1458,13 @@ New hunts give every puzzle its own Google spreadsheet. What goes where:
 
 The older arrangement, **tabs mode**, keeps the whole hunt in one spreadsheet with a tab
 per puzzle; an admin chooses it when creating the hunt. A tabs hunt can also have a second,
-**solved puzzles** spreadsheet that solved feeders' tabs move to, which keeps the main one
-fast. A hunt's mode can only be changed while it has no puzzles or groups.
+**solved puzzles** spreadsheet that solved puzzles' tabs move to, which keeps the main one
+fast. A puzzle's tabs are kept side by side there as everywhere: its own tab, its matching
+tab, then its minis. A solved mini stays beside its unsolved puzzle, and the whole group
+moves to the solved-puzzles spreadsheet only when the puzzle itself is solved (see
+[Puzzles with minis](#puzzles-with-minis)). A new puzzle's tab is never put in the middle
+of another puzzle's group. A hunt's mode can only be changed while it has no puzzles or
+groups.
 
 ### The top of a puzzle's sheet
 
@@ -1419,7 +1472,8 @@ The bot keeps a small header at the top of every puzzle sheet up to date:
 
 - **Compact header** (the default): cell A1 is the puzzle's name, linked to its page; A2
   its status, or its answer once solved; A3 a **Feeds:** line linking to the sheets of the
-  metas it feeds. A meta's sheet has its header in column B, and extra sheets carry A1 and
+  metas it feeds. A meta's sheet has its header in column B, as does a mini's once it has
+  [its own table](#given-answers) of given answers, and extra sheets carry A1 and
   A2 only (not tabs added by hand, which the bot never writes in).
 - **Full header:** the original labelled layout, with the **Feeds:** line under
   **Solution**.

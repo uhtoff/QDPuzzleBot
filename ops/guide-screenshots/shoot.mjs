@@ -116,15 +116,17 @@ async function openPage(urlPath, { w = 1200, h = 780, scale = 2, loggedOut = fal
     try { for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v); } catch { /* ignore */ }
   }, storage);
   // What the Puzzle Chat content script (extension/src/dashboard.js) sets before the SPA mounts.
-  if (extension) await ctx.addInitScript(() => {
+  // The CURRENT release (extension/manifest.json), so no "Puzzle Chat x.y.z is available"
+  // banner sits on top of every picture and moves each time a version comes out.
+  if (extension) await ctx.addInitScript((version) => {
     const set = () => {
       const d = document.documentElement.dataset;
       d.puzzbotExtension = "1";
       d.puzzbotActions = "work openPuzzle openPage openRound closeSolved";
-      d.puzzbotVersion = "1.5.0";
+      d.puzzbotVersion = version;
     };
     if (document.documentElement) set(); else document.addEventListener("DOMContentLoaded", set);
-  });
+  }, EXTENSION_VERSION);
   const fxState = { loggedOut, ...state };
   await ctx.route("**/*", async (r) => {
     const req = r.request();
@@ -163,6 +165,8 @@ async function save(page, name, { clip, locator, pad = 16, full = false } = {}) 
   results.push(`${name}: ${kb} KB`);
   console.log(`saved ${name} (${kb} KB)`);
 }
+const EXTENSION_VERSION = JSON.parse(fs.readFileSync(
+  new URL("../../extension/manifest.json", import.meta.url), "utf8")).version;
 const wanted = (id) => only.length === 0 || only.includes(id);
 const waitBoard = async (page) => { await page.getByText("Midnight Carnival Hunt").first().waitFor(); await page.waitForTimeout(500); };
 
@@ -263,6 +267,65 @@ shots["10"] = async () => {
   await page.waitForTimeout(600);
   await scrollToTabs(page);
   await save(page, "10-minimeta-board.png");
+  await ctx.close();
+};
+
+// Fortune Teller's Cards (31) with a list of given answers, some sorted onto its minis:
+// [answer, the minis it is on, feeds nothing]. Minis: The Tower 311 ... The Hermit 315.
+const GIVEN = [
+  ["SEVEN SWORDS", []], ["CHARIOT", [311]], ["LIGHTNING", [311, 313]], ["FALLING STONE", [311]],
+  ["CRESCENT", [312]], ["TIDE", [312, 314]], ["LANTERN", []], ["NORTH", [313]], ["FORTUNE", [314]],
+  ["HOURGLASS", [], true], ["STAFF OF THE HERMIT", []], ["SPOKE", []], ["CANDLE", [315]], ["WISHING WELL", []],
+];
+const GIVEN_EXPECTED = { 311: [3, true], 312: [4, false], 313: [4, true], 314: [null, true], 315: [null, true] };
+function withGivenAnswers() {
+  const d = clone(fx.detail);
+  d.board.forEach((g) => g.puzzles.forEach((p) => {
+    if (p.id !== 31) return;
+    p.given_answers = GIVEN.map(([answer, placed_on, fn], i) => (
+      { id: 2000 + i, answer, position: i + 1, feeds_nothing: !!fn, placed_on: [...placed_on] }));
+    p.sheets = [...(p.sheets ?? []), { id: 520, name: "Matching", page_id: "77",
+      url: "https://docs.google.com/spreadsheets/d/carnival-31/edit#gid=77", manual: false, matching: true }];
+    for (const m of p.mini_puzzles) [m.given_expected, m.given_expected_confirmed] = GIVEN_EXPECTED[m.id];
+  }));
+  return d;
+}
+async function openFortuneDrawer(page) {
+  await waitBoard(page);
+  await rowOf(page, "Fortune Teller's Cards").getByLabel("Notes").click();
+  const drawer = page.getByRole("dialog").filter({ hasText: "Fortune Teller's Cards" }).first();
+  await drawer.waitFor();
+  await page.waitForTimeout(500);
+  return drawer;
+}
+
+shots["10b"] = async () => {
+  const { page, ctx } = await openPage(`/hunts/${HUNT_UID}`, { h: 1100, state: { detail: withGivenAnswers() } });
+  const drawer = await openFortuneDrawer(page);
+  const button = drawer.getByRole("button", { name: "Sort onto minis" });
+  await button.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  // The section: from its "Given answers (14)" divider to the buttons under the chips.
+  const top = await drawer.getByText(/^Given answers \(\d+\)$/).first().boundingBox();
+  const bottom = await button.boundingBox();
+  const side = await drawer.boundingBox();
+  await save(page, "10b-given-answers.png", { clip: {
+    x: side.x, y: top.y - 14, width: side.width, height: bottom.y + bottom.height + 16 - (top.y - 14) } });
+  await ctx.close();
+};
+
+shots["10c"] = async () => {
+  const { page, ctx } = await openPage(`/hunts/${HUNT_UID}`, { w: 1280, h: 900, state: { detail: withGivenAnswers() } });
+  const drawer = await openFortuneDrawer(page);
+  await drawer.getByRole("button", { name: "Sort onto minis" }).click();
+  const dlg = page.getByRole("dialog", { name: /^Matching: / });
+  await dlg.waitFor();
+  await page.getByTestId("given-matching-panel").waitFor();
+  await dlg.getByText("All", { exact: true }).click();
+  // An answer selected: the minis it can go on are offered, and the hint says what a tap does.
+  await page.getByTestId("given-answers-table").getByRole("button", { name: /LANTERN/ }).first().click();
+  await page.waitForTimeout(500);
+  await save(page, "10c-given-sorting.png", { locator: dlg, pad: 20 });
   await ctx.close();
 };
 
