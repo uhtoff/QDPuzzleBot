@@ -5,6 +5,7 @@ import { Button, Card, Checkbox, Group, Image, Radio, ScrollArea, Stack, Text } 
 import { useCallback, useEffect, useState } from "react";
 import { useMarkup } from "../../api";
 import type { PickerImage } from "../../lib/overlay/pickerImages";
+import { allLayerIds, selectAllState } from "../../lib/overlay/selectAll";
 import type { MediaMark } from "../../types";
 
 export type OverlayStart = { id: string; label: string; url: string; marks?: MediaMark[] }[];
@@ -85,6 +86,10 @@ export function OverlayPicker({ images, onStart, onSkip }: Props) {
   ];
   const waiting = picked.some((im) => !markup.get(im.key)?.settled);
 
+  const keys = images.map((im) => im.key);
+  const selectAll = selectAllState(keys, bgId, layerIds);
+  const layerCount = allLayerIds(keys, bgId).size;
+
   const start = () => {
     onStart(picked.map((im) => {
       const marks = markup.get(im.key)?.marks ?? [];
@@ -100,6 +105,13 @@ export function OverlayPicker({ images, onStart, onSkip }: Props) {
   return (
     <Stack style={{ flex: 1, minHeight: 0 }}>
       <Text size="sm">Choose the background, and tick any images to lay over it.</Text>
+      <Checkbox
+        label="Select all"
+        checked={selectAll === "all"}
+        indeterminate={selectAll === "some"}
+        disabled={layerCount === 0}
+        onChange={(e) => setLayerIds(e.currentTarget.checked ? allLayerIds(keys, bgId) : new Set())}
+      />
       <ScrollArea style={{ flex: 1, minHeight: 0 }}>
         <Group gap="sm" align="flex-start">
           {images.map((im) => (
