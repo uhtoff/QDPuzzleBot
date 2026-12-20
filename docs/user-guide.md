@@ -1179,6 +1179,21 @@ Outside a puzzle channel, `!clue` logs a hunt-wide fact with no source puzzle.
 The **Source** column says where a clue came from: a puzzle, a sheet, or a **canvas**
 region, so a clue carved off a hunt sheet still says which part of which sheet it was.
 
+### Marking clues as used
+
+Once a clue has done its job it is clutter, so the Evidence view hides **used** clues. A
+clue counts as used once the puzzle it is assigned to is **solved**, so solving a meta
+tidies its clues away by itself. Unsolving the puzzle brings them back.
+
+You can also decide for yourself, for anyone on the team: each row's tick button marks the
+clue **used** (it disappears) or **not used** (it stays, even when its puzzle is solved).
+A clue you have marked shows a second button, a curved arrow (**Follow puzzle solved**),
+to hand the decision back to the puzzle. A clue with no target puzzle is only used if someone marks it.
+
+Switch on **Show used** above the table to see used clues again, dimmed. Hiding is only
+for this table: used clues still appear in their puzzle's image strip, in the
+[overlay](#overlaying-images) chooser and in the meta's roll-up, and nothing is deleted.
+
 ---
 
 ## Images
@@ -1197,7 +1212,11 @@ Three things put an image there:
 - drawing a box round the puzzle on a [canvas](#canvas) and linking it as that puzzle,
   which crops that part of the sheet automatically;
 - logging a picture clue about the puzzle: it appears in the strip with an *Evidence*
-  badge.
+  badge;
+- a picture clue from somewhere else that is **assigned to** this puzzle (its target):
+  it appears with the *Evidence* badge too, and hovering over it says where it came from
+  ("Evidence from Feeder Two"). It has no remove button here, because removing it would
+  delete another puzzle's clue; manage it in [Evidence](#evidence).
 
 Click any of them to open it full-screen and mark it up. Drag the thumbnails to reorder
 them — useful when a puzzle is spread across several bits of a sheet and you want them in
@@ -1277,7 +1296,8 @@ to spot the difference. It is a mouse-and-keyboard tool for a desktop browser.
 ![Overlaying images](img/userguide/17-overlay.png)
 
 If the puzzle already has pictures, it opens on a chooser showing the puzzle's own images
-and then the images on its evidence. Pick one as the **background** and tick any others as
+and then the images on its evidence: clues taken from this puzzle, and picture clues from
+other puzzles assigned to it (labelled "Evidence from …"). Pick one as the **background** and tick any others as
 **layers**; a picture with mark-up offers **Include mark-up** (ticked by default), which
 brings it in with its mark-up drawn on. **Skip** starts empty. Either way you can add more
 at any time: **paste** (Ctrl/⌘+V), drop files onto the window, or use **Add images**. The
@@ -1306,12 +1326,19 @@ Keys, when you are not typing in a field: **arrows** nudge (with **Shift**, furt
 undoes and **Ctrl/⌘+Shift+Z** redoes. **Ctrl+scroll** zooms and **Space+drag** pans.
 **Escape** leaves crop mode, then deselects.
 
+**Jigsaws.** To piece several pictures together, park them anywhere: layers can sit off the
+background's edge, and **Fit** (**F**) zooms out far enough to show every visible piece.
+Pictures assigned to the puzzle as clues are already in the chooser, so a jigsaw of clue
+screenshots needs no copying and pasting.
+
 When it looks right, **Copy** puts the result on the clipboard, **Save to puzzle** adds it
 to the puzzle's images, and **Download** saves a file. The result grows to take in layers
 that hang over the background's edge, hidden layers are left out, and small layers are
-kept sharp. If the sharp version is too large to save, it is saved at normal size and the
-notice says so. The arrangement itself is not kept: closing the tool asks first if you
-have unsaved changes.
+kept sharp. **Save to puzzle** keeps the text as sharp as the upload limit allows: if the
+picture is too big as a PNG (photos usually are), it is saved as a high-quality JPEG at full
+sharpness; only if that is still too big is it saved a little less sharp, and the notice
+says so. If nothing fits, it says so straight away; **Download** always gives the full PNG.
+The arrangement itself is not kept: closing the tool asks first if you have unsaved changes.
 
 ### Canvas
 
@@ -1415,13 +1442,21 @@ many answers it has, the count allows for one more to come and is marked as a gu
 there yet, has a blank row waiting for one, named "(? of 3)" for a puzzle with several
 answers. A solved puzzle with none of its answers on the meta has no row there.
 
+**Pictures in the roll-up.** A clue's note goes in **Content**. The first time a clue
+*with a picture* reaches the table, the bot adds an **Image** column straight after
+Content, holding an "image" link that opens the picture; until then the table stays four
+columns. When the column goes in, everything to its right moves one column right together
+(your own columns and any work beside or below the table), so nothing comes apart. The
+column then stays, even if the picture is later removed.
+
 **Working notes on a roll-up:** add your own columns *inside* the table, to the right of
-**Content** (right-click the Content column → *Insert 1 column right*), rather than typing
-in loose cells beside it. A column inside the table belongs to its row, so your note stays
-with that puzzle as the bot updates the table. When a puzzle leaves the table, its row
-(your columns included) is removed and the rows below move up. Don't put columns between
-Source, Type and Content: the bot rewrites those columns, and anything inserted among them
-will be overwritten.
+**Content** (or of **Image**, once there is one; right-click that column → *Insert 1
+column right*), rather than typing in loose cells beside it. A column inside the table
+belongs to its row, so your note stays with that puzzle as the bot updates the table. When
+a puzzle leaves the table, its row (your columns included) is removed and the rows below
+move up. Don't put columns between Source, Type, Content and Image: the bot rewrites
+those columns, and anything inserted among them will be overwritten. Don't name a column
+of your own "Image" directly after Content either: the bot would take it for its own.
 
 **Don't rename a roll-up table.** Google Sheets shows a small toolbar at a table's top-left
 corner, with a menu that can rename the table. The bot finds its table by that name
