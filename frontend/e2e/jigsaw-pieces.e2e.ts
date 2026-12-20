@@ -274,3 +274,65 @@ test("Ctrl-drag pans the board with its pieces and writes nothing", async ({ pag
   expect(api.mutations().length).toBe(sent);
   expect(api.marksOn(BOARD).map((m) => m.shape.points)).toEqual([a.shape.points, b.shape.points]);
 });
+
+// ---- New jigsaw -------------------------------------------------------------------------------
+
+test("New jigsaw makes a dark grey board captioned Jigsaw, with the ticked pictures placed on it", async ({ page, api }) => {
+  api.media.set(WIDE, png(200, 100, { x: 10, y: 10, s: 20 }, [0x74, 0xc0, 0xfc]));
+  api.media.set(TALL, png(100, 200, { x: 10, y: 10, s: 20 }, [0xff, 0xd4, 0x3b]));
+  api.puzzleImages.set(DUCK_POND, [WIDE, TALL].map((media_id, i) => ({
+    id: 900 + i, media_id, media_url: `/api/media/${media_id}`, source_region_id: null, position: i, caption: null,
+  })));
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  const button = page.getByRole("button", { name: "New jigsaw" });
+  await expect(button).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/task9-a-button.png` });
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: "New jigsaw" });
+  await dialog.getByRole("radio", { name: "Dark grey" }).click();
+  await dialog.getByRole("checkbox", { name: "Select all" }).check();
+  await expect(dialog.getByRole("button", { name: "Create with 2 pieces" })).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/task9-b-dialog.png` });
+  await dialog.getByRole("button", { name: "Create with 2 pieces" }).click();
+
+  // The board is the first upload, and it is on the puzzle's strip with its caption.
+  const BOARD_NEW = 9900;
+  await expect.poll(() => api.marksOn(BOARD_NEW).length).toBe(2);
+  expect(api.captions.get(BOARD_NEW)).toBe("Jigsaw");
+  expect(api.puzzleImages.get(DUCK_POND)!.map((i) => i.media_id)).toEqual([WIDE, TALL, BOARD_NEW]);
+  const sources = api.marksOn(BOARD_NEW).map((m) => (m.shape as { media: number }).media);
+  expect(sources).toEqual([WIDE, TALL]);
+
+  // Mark-up opens on the new board with both pieces drawn on it, in the chosen colour.
+  const board = page.locator(`img[src="/api/media/${BOARD_NEW}"][draggable=false]`).first();
+  await expect(board).toBeVisible();
+  await expect.poll(() => board.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBeGreaterThanOrEqual(2000);
+  const px = await board.evaluate((el: HTMLImageElement) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 1;
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(el, 0, 0);
+    return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+  });
+  expect(px).toEqual([0x3a, 0x3a, 0x3a, 255]);
+  for (const m of api.marksOn(BOARD_NEW)) await expect(pieceEl(page, m.id)).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/task9-c-opened.png` });
+});
+
+test("a piece that fails to save shows an error and the board is still opened", async ({ page, api }) => {
+  api.media.set(WIDE, png(200, 100, { x: 10, y: 10, s: 20 }, [0x74, 0xc0, 0xfc]));
+  api.puzzleImages.set(DUCK_POND, [{
+    id: 900, media_id: WIDE, media_url: `/api/media/${WIDE}`, source_region_id: null, position: 0, caption: null,
+  }]);
+  api.failNext("mark_create", 500, { error: "boom" });
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  await page.getByRole("button", { name: "New jigsaw" }).click();
+  const dialog = page.getByRole("dialog", { name: "New jigsaw" });
+  await dialog.getByRole("checkbox", { name: "Select all" }).check();
+  await dialog.getByRole("button", { name: "Create with 1 piece" }).click();
+  await expect(page.locator(`img[src="/api/media/9900"][draggable=false]`).first()).toBeVisible();
+  expect(api.marksOn(9900)).toHaveLength(0);
+  await expect(toasts(page)).toHaveCount(1);
+});

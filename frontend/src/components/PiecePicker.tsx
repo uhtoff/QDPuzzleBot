@@ -10,9 +10,14 @@ type Props = {
   /** The ticked pictures, in list order. */
   onAdd: (chosen: PickerImage[]) => void;
   onCancel: () => void;
+  /** Make the list's action something other than "Add N pieces" (New jigsaw's Create). With
+   *  `allowEmpty`, it can be pressed with nothing ticked, and with no pictures at all. */
+  action?: { label: (n: number) => string; allowEmpty?: boolean; busy?: boolean };
+  /** The line above the list. */
+  intro?: string;
 };
 
-export function PiecePicker({ images, onAdd, onCancel }: Props) {
+export function PiecePicker({ images, onAdd, onCancel, action, intro }: Props) {
   const [ticked, setTicked] = useState<Set<string>>(() => new Set());
   const keys = images.map((im) => im.key);
   const all = selectAllState(keys, null, ticked);
@@ -24,7 +29,10 @@ export function PiecePicker({ images, onAdd, onCancel }: Props) {
     return next;
   });
 
-  if (images.length === 0) {
+  const busy = action?.busy === true;
+  const label = action ? action.label(chosen.length)
+    : chosen.length === 0 ? "Add" : `Add ${chosen.length} ${chosen.length === 1 ? "piece" : "pieces"}`;
+  if (images.length === 0 && !action?.allowEmpty) {
     return (
       <Stack>
         <Text size="sm">There are no other pictures on this puzzle to use as pieces.</Text>
@@ -34,9 +42,10 @@ export function PiecePicker({ images, onAdd, onCancel }: Props) {
   }
   return (
     <Stack style={{ minHeight: 0 }}>
-      <Text size="sm">Tick the pictures to place on this one as jigsaw pieces.</Text>
-      <Checkbox label="Select all" checked={all === "all"} indeterminate={all === "some"}
-                onChange={(e) => setTicked(e.currentTarget.checked ? allLayerIds(keys, null) : new Set())} />
+      <Text size="sm">{intro ?? "Tick the pictures to place on this one as jigsaw pieces."}</Text>
+      {images.length === 0 && <Text size="sm" c="dimmed">There are no pictures on this puzzle yet, so the board will be empty.</Text>}
+      {images.length > 0 && <Checkbox label="Select all" checked={all === "all"} indeterminate={all === "some"}
+                onChange={(e) => setTicked(e.currentTarget.checked ? allLayerIds(keys, null) : new Set())} />}
       <ScrollArea.Autosize mah="60vh">
         <Group gap="sm" align="flex-start">
           {images.map((im) => (
@@ -51,9 +60,9 @@ export function PiecePicker({ images, onAdd, onCancel }: Props) {
         </Group>
       </ScrollArea.Autosize>
       <Group justify="flex-end">
-        <Button variant="default" onClick={onCancel}>Cancel</Button>
-        <Button disabled={chosen.length === 0} onClick={() => onAdd(chosen)}>
-          {chosen.length === 0 ? "Add" : `Add ${chosen.length} ${chosen.length === 1 ? "piece" : "pieces"}`}
+        <Button variant="default" disabled={busy} onClick={onCancel}>Cancel</Button>
+        <Button disabled={busy || (!action?.allowEmpty && chosen.length === 0)} onClick={() => onAdd(chosen)}>
+          {label}
         </Button>
       </Group>
     </Stack>

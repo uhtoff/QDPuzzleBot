@@ -93,6 +93,10 @@ export class FakeApi {
   readonly marks = new Map<number, MediaMark[]>();
   private markSeq = new Map<number, number>();
   private nextMarkId = 60001;
+  private nextMediaId = 9900;
+  private nextImageId = 950;
+  /** Each picture's caption, as PATCH /api/media/<id> set it. */
+  readonly captions = new Map<number, string>();
 
   constructor() {
     const fx = buildFixtures();
@@ -226,7 +230,8 @@ export class FakeApi {
     let body: unknown = null;
     try { body = req.postData() ? JSON.parse(req.postData()!) : null; } catch { body = req.postData(); }
     this.requests.push({ method: req.method(), path: url.pathname, body });
-    const reply = await this.answer(req.method(), url.pathname, body as Record<string, unknown> | null);
+    const upload = req.method() === "POST" && url.pathname === `/api/hunts/${HUNT_UID}/media`;
+    const reply = upload ? this.upload(req.postDataBuffer()) : await this.answer(req.method(), url.pathname, body as Record<string, unknown> | null);
     // As the server does: the service call publishes the board event (WebNotifier, via
     // `@pushes_board()`) before the route returns, so it reaches the page around the reply.
     const key = routeKey(req.method(), url.pathname);
@@ -234,6 +239,17 @@ export class FakeApi {
     if (reply.png) return r.fulfill({ status: reply.status, contentType: "image/png", body: reply.png });
     return r.fulfill({ status: reply.status, contentType: "application/json", headers: reply.headers,
       body: JSON.stringify(reply.body) });
+  }
+
+  /** POST /api/hunts/<uid>/media: keep the PNG out of the multipart body and serve it from then on. */
+  private upload(raw: Buffer | null): Reply {
+    const start = raw ? raw.indexOf(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) : -1;
+    const iend = raw ? raw.indexOf("IEND") : -1;
+    if (!raw || start < 0 || iend < 0) return json({ error: "bad_upload" }, 400);
+    const bytes = Buffer.from(raw.subarray(start, iend + 8));
+    const id = this.nextMediaId++;
+    this.media.set(id, bytes);
+    return json({ id, url: `/api/media/${id}`, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), tile_status: "none" }, 201);
   }
 
   private async answer(method: string, p: string, body: Record<string, unknown> | null): Promise<Reply> {
@@ -269,12 +285,28 @@ export class FakeApi {
       if ((m = p.match(/^\/api\/media\/(\d+)\/markup$/)) && this.media.has(+m[1])) {
         return { status: 200, body: this.marksOn(+m[1]), headers: { "X-Markup-Seq": String(this.markSeq.get(+m[1]) ?? 0) } };
       }
-      if ((m = p.match(/^\/api\/media\/(\d+)\/info$/)) && this.media.has(+m[1])) return json({ id: +m[1], caption: null });
+      if ((m = p.match(/^\/api\/media\/(\d+)\/info$/)) && this.media.has(+m[1])) return json({ id: +m[1], caption: this.captions.get(+m[1]) ?? null });
       if ((m = p.match(/^\/api\/media\/(\d+)$/)) && this.media.has(+m[1])) return { status: 200, body: null, png: this.media.get(+m[1]) };
       if (/^\/api\/channels\/\d+\/messages$/.test(p)) return json({ messages: [] });
       if (/^\/api\/rollups\/\d+\/answers$/.test(p)) return json({ mode: "round", answers: [] });
       if (/^\/api\/avatars\/\w+\.svg$/.test(p)) return { status: 404, body: {} };
       return null;
+    }
+    if (method === "POST" && (m = p.match(/^\/api\/puzzles\/(\d+)\/images$/)) && typeof b.media_id === "number" && this.media.has(b.media_id)) {
+      const list = this.puzzleImages.get(+m[1]) ?? [];
+      this.puzzleImages.set(+m[1], list);
+      const image: PuzzleImage = {
+        id: this.nextImageId++, media_id: b.media_id, media_url: `/api/media/${b.media_id}`,
+        source_region_id: null, position: list.length, caption: null,
+      };
+      list.push(image);
+      return json(clone(image), 201);
+    }
+    if (method === "PATCH" && (m = p.match(/^\/api\/media\/(\d+)$/)) && this.media.has(+m[1]) && typeof b.caption === "string") {
+      const caption = b.caption.trim();
+      if (caption) this.captions.set(+m[1], caption); else this.captions.delete(+m[1]);
+      for (const list of this.puzzleImages.values()) for (const im of list) if (im.media_id === +m[1]) im.caption = caption || null;
+      return json({ id: +m[1], caption: caption || null });
     }
     if ((m = p.match(/^\/api\/media\/(\d+)\/markup(?:\/(\d+))?$/)) && this.media.has(+m[1])) {
       return this.markup(method, +m[1], m[2] == null ? null : +m[2], b);

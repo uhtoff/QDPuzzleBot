@@ -11,6 +11,7 @@ import { MARKUP_MARGIN, isTypingTarget, normPoint, type ViewTransform } from "..
 import {
   PIECE_W, dragPiece, newPiecePoints, pieceHandleAt, piecePatch, type PieceGeometry, type PieceHandle,
 } from "../lib/pieceEdit";
+import { naturalSize } from "../lib/jigsawBoard";
 import type { MarkPayload } from "../lib/markupCache";
 import type { PickerImage } from "../lib/overlay/pickerImages";
 import type { useDeleteMark, useUpdateMark } from "../api";
@@ -38,16 +39,6 @@ type Args = {
 };
 
 type Drag = { id: number; handle: PieceHandle; start: MediaMark; from: Point; g: PieceGeometry | null };
-
-/** Natural size of an image, or null if it will not load. */
-function naturalSize(url: string): Promise<{ w: number; h: number } | null> {
-  return new Promise((done) => {
-    const im = new Image();
-    im.onload = () => done(im.naturalWidth && im.naturalHeight ? { w: im.naturalWidth, h: im.naturalHeight } : null);
-    im.onerror = () => done(null);
-    im.src = url;
-  });
-}
 
 export function usePieceEditor({
   marks, imgRef, frameRef, boardW, boardH, create, updateMark, deleteMark, forget, escapeTaken,

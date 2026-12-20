@@ -25,7 +25,7 @@ import {
   UnstyledButton,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconLayersSubtract, IconMessage, IconPlus, IconTrash, IconVectorTriangle } from "@tabler/icons-react";
+import { IconLayersSubtract, IconMessage, IconPlus, IconPuzzle, IconTrash, IconVectorTriangle } from "@tabler/icons-react";
 import { DiscordMarkdown } from "./DiscordMarkdown";
 import type { EvidenceItem, PostTarget, PuzzleImage } from "../types";
 import { postDestination } from "../lib/postToDiscord";
@@ -42,6 +42,7 @@ import { imageFromClipboard, isTextEntryTarget, notifyError } from "../util";
 import { ARCHIVED_NOTICE, evidenceSourceLabel, resolveDeepLink, stripItems } from "../lib/stripItems";
 import { ConfirmModal } from "./ConfirmModal";
 import { MarkupModal } from "./MarkupModal";
+import { NewJigsawModal } from "./NewJigsawModal";
 import { OverlayModal } from "./overlay/OverlayModal";
 import { pickerImages } from "../lib/overlay/pickerImages";
 
@@ -228,8 +229,9 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceItem | null>(null);
   const [removeTarget, setRemoveTarget] = useState<PuzzleImage | null>(null);
   const [overlayOpen, setOverlayOpen] = useState(false);
+  const [jigsawOpen, setJigsawOpen] = useState(false);
 
-  const modalOpen = overlayOpen || markupMediaId != null;
+  const modalOpen = overlayOpen || jigsawOpen || markupMediaId != null;
   useEffect(() => {
     onModalOpenChange?.(modalOpen);
   }, [modalOpen, onModalOpenChange]);
@@ -386,6 +388,19 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
             </FileButton>
           )}
           {editable && (
+            <Tooltip label="New jigsaw">
+              <ActionIcon
+                size={64}
+                variant="light"
+                radius="sm"
+                aria-label="New jigsaw"
+                onClick={() => setJigsawOpen(true)}
+              >
+                <IconPuzzle size={20} />
+              </ActionIcon>
+            </Tooltip>
+          )}
+          {editable && (
             <Tooltip label="Overlay">
               <ActionIcon
                 size={64}
@@ -409,6 +424,17 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
         postDestination={postTarget ? postDestination(postTarget, true) : undefined}
         pieceSources={pieceSources}
       />
+
+      {editable && (
+        <NewJigsawModal
+          opened={jigsawOpen}
+          onClose={() => setJigsawOpen(false)}
+          puzzleId={puzzleId}
+          uid={uid}
+          images={overlayImages}
+          onCreated={setMarkupMediaId}
+        />
+      )}
 
       {editable && (
         <OverlayModal
