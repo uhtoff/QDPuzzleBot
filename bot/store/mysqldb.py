@@ -1172,6 +1172,22 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         puzzles = self.construct_puzzles(rows)
         return puzzles[0] if puzzles else None
 
+    def get_stranded_mini_parents(self) -> list:
+        """[(hunt id, parent id)] of every puzzle that has a mini whose tab is in
+        the other spreadsheet from its own: tabs hunts only (neither has a file
+        of its own), hunts that have a solved spreadsheet and are not archived.
+        What sync_stranded_minis puts right when the bot starts. Oldest first."""
+        rows = self._fetch_all(
+            "SELECT DISTINCT p.hunt_id AS hunt_id, p.id AS parent_id"
+            f" FROM puzzles m JOIN puzzles p ON p.id = {mini_parent_sql('m')}"
+            " JOIN hunts h ON h.id = p.hunt_id"
+            " WHERE COALESCE(m.google_page_id, '') <> '' AND COALESCE(p.google_page_id, '') <> ''"
+            " AND COALESCE(m.google_sheet_id, '') = '' AND COALESCE(p.google_sheet_id, '') = ''"
+            " AND COALESCE(m.on_solved_sheet, 0) <> COALESCE(p.on_solved_sheet, 0)"
+            " AND COALESCE(h.solved_sheet_id, '') <> '' AND COALESCE(h.archived, 0) = 0"
+            " ORDER BY p.hunt_id ASC, p.id ASC")
+        return [(row['hunt_id'], row['parent_id']) for row in rows]
+
     def get_minis(self, parent_id: int):
         """The minis of *parent_id*: puzzles `subpuzzle`-tagged into any group that
         targets it."""

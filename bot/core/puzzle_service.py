@@ -3319,6 +3319,29 @@ class PuzzleService:
             logger.exception("minis of puzzle %s: sync_minis_side failed", parent_id)
         return moved
 
+    async def sync_stranded_minis(self) -> int:
+        """When the bot starts: carry home every mini whose tab is in the other
+        spreadsheet from its parent's. sync_minis_side runs as a background task
+        after a solve or unsolve, so a restart in the middle of one (every push
+        restarts the bot) leaves the rest of the minis behind with nothing to
+        pick them up; this is that pick-up. It also brings back minis that
+        crossed alone before the keep-together rule. One parent at a time; never
+        raises. Returns how many minis moved."""
+        moved = 0
+        try:
+            for hunt_id, parent_id in PuzzleJsonDb.get_stranded_mini_parents():
+                hunt = HuntJsonDb.get_by_attr(id=hunt_id)
+                if hunt is None:
+                    continue
+                carried = await self.sync_minis_side(hunt, parent_id)
+                if carried:
+                    logger.info("start-up: carried %d mini tab(s) of puzzle %s back to "
+                                "their parent's spreadsheet", len(carried), parent_id)
+                moved += len(carried)
+        except Exception:
+            logger.exception("start-up: the check for minis away from their parent failed")
+        return moved
+
     async def _after_minis_moved(self, hunt, parent_id, moved) -> None:
         """Minis' tabs have new page ids: the parent's roll-up links to them
         (and that refresh schedules its matching tab), the board carries their

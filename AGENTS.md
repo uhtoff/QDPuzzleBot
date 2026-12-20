@@ -300,7 +300,9 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   (`sync_minis_side`, scheduled after the commit by `_schedule_minis_side_after`, one mini's lock at a time,
   never awaited under a puzzle lock). The rule is the state, not the event: a mini moves whenever its side
   differs from its parent's, which also heals minis that crossed alone before this rule (at the next solve
-  or unsolve in that family). **A block is never split, and its order is: main tab, matching tab, unsolved
+  or unsolve in that family). When the bot starts, `sync_stranded_minis` (scheduled once from the Puzzles cog's `on_ready`) carries
+  home any mini left on the other side, because a restart mid-carry, which every push causes, would
+  otherwise strand it (`PuzzleJsonDb.get_stranded_mini_parents`). **A block is never split, and its order is: main tab, matching tab, unsolved
   minis, solved minis.** A new mini's tab is made by `mini_insert_index` in both kinds of hunt; a solved
   mini's goes to `mini_block_end_index`; and `compute_insert_index` anchors a new puzzle's tab after whole
   blocks (`_zone_tabs`: a mini's tabs and a matching tab count in their owner's zone, a solved mini still
