@@ -8,7 +8,7 @@ import {
 import type { MarkKind, MarkStyle, MediaMark, PostTarget } from "../types";
 import { useCreateMark, useDeleteMark, useMarkup, useMediaInfo, usePostImage, useUpdateMark } from "../api";
 import {
-  MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT, clampMove, isPanPress, markHit, normPoint,
+  MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT, clampMove, isPanPress, isTypingTarget as isTypingEl, markHit, normPoint,
   topMarkAt, translatePoints,
 } from "../lib/canvasMath";
 import { StampGlyph } from "./StampGlyph";
@@ -274,7 +274,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     }));
   }, []);
 
-  // Ctrl+wheel zooms about the cursor; a plain scroll still scrolls the modal.
+  // Ctrl+wheel zooms about the cursor; the plain wheel pans (see useWheelPan).
   // The hook hands back a callback ref so attachment follows the element rather
   // than this component's mount — see useWheelZoom.
   const wheelRef = useWheelZoom(zoomAt);
@@ -284,6 +284,19 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   }, []);
   const wheelPanRef = useWheelPan(panBy);
   const { spaceHeld, spaceRef } = useSpaceHeld();
+  // Space is the pan key here: it must neither click a focused toolbar button
+  // on keyup nor scroll the modal. Typing targets keep their own Space.
+  useEffect(() => {
+    const swallow = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !isTypingEl(e.target)) e.preventDefault();
+    };
+    window.addEventListener("keydown", swallow, true);
+    window.addEventListener("keyup", swallow, true);
+    return () => {
+      window.removeEventListener("keydown", swallow, true);
+      window.removeEventListener("keyup", swallow, true);
+    };
+  }, []);
   const frameRefs = useMergedRef(frameRef, frameSizeRef, wheelRef, wheelPanRef);
 
   // The buttons anchor on the viewport centre, not (0,0): zooming about a
@@ -753,6 +766,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                    ? "grab" : tool === "eraser" ? "none"
                    : tool === "move" ? (moving ? "grabbing" : "grab") : "crosshair" }}
         onPointerDown={onPointerDown}
+        onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
