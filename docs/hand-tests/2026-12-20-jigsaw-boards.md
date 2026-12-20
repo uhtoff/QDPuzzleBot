@@ -32,8 +32,9 @@ fakes.
 4. B selects Screenshot 1 and clicks **Unlock**. A sees the badge go. B can now move it.
 5. Remove Screenshot 3 from Plum Meta's pictures (A). The piece still shows on the board.
    **Come back a day later** (after the clean-up has run) and reload: it still shows.
-6. A clicks **Post to Discord** on the board (and separately **Copy**, pasted somewhere):
-   the picture shows the board with all pieces, in position, under any ink.
+6. A clicks **Post to Discord** on the board. It lands in Plum Meta's own Discord channel
+   (the puzzle's channel). The posted picture shows the board with all pieces, in
+   position, under any ink.
 7. Draw a line over a piece and use the **Erase** tool across a piece: the line goes, the
    piece stays. **Undo** after **Add pieces** (Screenshot 2 again) removes only the newly
    added piece, not a move you made.
@@ -45,7 +46,8 @@ fakes.
    and the **+** button zooms the view.
 10. In the overlay picker, **Select all** ticks every picture except the one chosen as
     background.
-11. Open the board's mark-up from the hunt board or Evidence view (not from the puzzle's
-    pictures): there is no **Add pieces** button.
-12. Use the "Jigsaw" picture as an overlay layer: it shows without its pieces (the known
-    limit).
+11. Open an evidence image's mark-up from the Evidence view (not from the puzzle's
+    pictures): there is no **Add pieces** button. Evidence opened from the puzzle's own
+    picture strip does offer **Add pieces**.
+12. Use the "Jigsaw" picture as an overlay layer (Overlay button, with another picture as
+    background): it shows with its pieces, in position.

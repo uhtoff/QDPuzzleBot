@@ -1337,10 +1337,10 @@ colour (white, light grey or dark grey) and which of the puzzle's pictures to st
 plain board, adds it to the puzzle's pictures captioned "Jigsaw", lays the pieces out in a
 grid on it, and opens it in mark-up.
 
-**Add pieces.** Any picture opened in mark-up *from a puzzle's pictures* has an **Add
-pieces** button. Choose pictures (**Select all** ticks them all) and each becomes a piece
-on that picture. It is not offered when mark-up is opened from the hunt board or from
-evidence.
+**Add pieces.** Any picture opened in mark-up *from a puzzle's pictures* (including
+evidence shown there) has an **Add pieces** button. Choose pictures (**Select all** ticks
+them all) and each becomes a piece on that picture. It is not offered when mark-up is
+opened from the hunt board or from the Evidence view.
 
 With the **Move** tool selected:
 
@@ -1358,8 +1358,8 @@ if the picture is later removed from the puzzle. If its picture can no longer be
 the piece shows "Image removed" and can still be removed. **Post to Discord** includes the
 pieces.
 
-Two limits: a board's size is fixed when it is made, and a jigsaw board used as a picture
-in the [overlay](#overlaying-images) shows without its pieces.
+One limit: a board's size is fixed when it is made. A jigsaw board used as a picture in
+the [overlay](#overlaying-images) shows with its pieces.
 
 ### Captions and posting to Discord
 
