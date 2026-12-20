@@ -4,6 +4,8 @@
  *  exception and takes a real canvas). */
 import { isStyledMark, type MediaMark, type StyledMark } from "../types";
 import { MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT } from "./canvasMath";
+import { layerCorners } from "./overlay/geometry";
+import { pieceToLayer } from "./pieces";
 import { STAMP_GEOMETRY, isStampSymbol, resolvePaint } from "./stamps";
 
 export type SnapshotCtx = Pick<
@@ -91,7 +93,11 @@ export function snapshotBounds(
     maxX = Math.max(maxX, x1); maxY = Math.max(maxY, y1);
   };
   for (const m of marks) {
-    if (!isStyledMark(m)) continue; // a piece draws nothing here yet
+    if (!isStyledMark(m)) {
+      // A piece reaching into the margin grows the export by its rotated rect.
+      for (const c of layerCorners(pieceToLayer(m, imgW, imgH))) grow(c.x, c.y, c.x, c.y);
+      continue;
+    }
     if (m.kind === "text") {
       const [x, y] = m.shape.points[0];
       const { fs, lines } = layoutText(ctx, m, imgW, imgH, opts);
@@ -112,6 +118,24 @@ export function snapshotBounds(
   const snap = (v: number) => Math.round(v * 1e6) / 1e6;
   const x = Math.floor(snap(minX)), y = Math.floor(snap(minY));
   return { x, y, w: Math.ceil(snap(maxX)) - x, h: Math.ceil(snap(maxY)) - y };
+}
+
+/** A piece: its source image centred on the piece's point, turned by rot,
+ *  in board pixels. A piece whose source did not load is skipped. */
+function drawPiece(
+  ctx: SnapshotCtx, m: MediaMark, imgW: number, imgH: number,
+  sources: Map<number, CanvasImageSource>,
+): void {
+  const src = m.shape.media == null ? undefined : sources.get(m.shape.media);
+  if (!src) return;
+  const [[x, y]] = m.shape.points;
+  const w = (m.shape.w ?? 0) * imgW;
+  const h = w * (m.shape.ar ?? 1);
+  ctx.save();
+  ctx.translate(x * imgW, y * imgH);
+  ctx.rotate(((m.shape.rot ?? 0) * Math.PI) / 180);
+  ctx.drawImage(src, -w / 2, -h / 2, w, h);
+  ctx.restore();
 }
 
 function drawStroke(ctx: SnapshotCtx, m: StyledMark): void {
@@ -199,7 +223,8 @@ function drawStamp(ctx: SnapshotCtx, m: StyledMark, imgW: number, imgH: number):
   ctx.restore();
 }
 
-/** Draw `img` at (0,0,imgW,imgH), then all strokes, then all text and stamps. Strokes are
+/** Draw `img` at (0,0,imgW,imgH), then pieces (stored order, only those with a
+ *  source in `pieces`), then all strokes, then all text and stamps. Strokes are
  *  drawn in normalised space under scale(imgW, imgH), exactly as the editor's
  *  viewBox="0 0 1 1" preserveAspectRatio="none" SVG scales them, so stroke
  *  thickness is non-uniform on a non-square image. `rightEdge` is the right
@@ -218,8 +243,10 @@ export function drawMarkup(
   imgW: number,
   imgH: number,
   opts: TextOpts,
+  pieces?: Map<number, CanvasImageSource>,
 ): void {
   ctx.drawImage(img, 0, 0, imgW, imgH);
+  if (pieces) for (const m of marks) if (!isStyledMark(m)) drawPiece(ctx, m, imgW, imgH, pieces);
   ctx.save();
   ctx.scale(imgW, imgH);
   for (const m of marks) if (isStyledMark(m) && m.kind !== "text" && m.kind !== "stamp") drawStroke(ctx, m);
@@ -236,6 +263,8 @@ export type FlattenOpts = {
   fontFamily: string;
   /** Scale applied to the natural-size bounds (snapshotScale caps the longest side). */
   scaleFor: (w: number, h: number) => number;
+  /** Decoded piece sources by media id; a piece with no entry is not drawn. */
+  pieces?: Map<number, CanvasImageSource>;
 };
 
 /** Pure core of flattenMarkup: canvas creation is injected so it runs without
@@ -262,7 +291,7 @@ export function flattenInto<C>(
   if (!ctx) throw new Error("Canvas isn't available in this browser.");
   ctx.scale(s, s);
   ctx.translate(-b.x, -b.y);
-  drawMarkup(ctx, img, marks, imgW, imgH, textOpts);
+  drawMarkup(ctx, img, marks, imgW, imgH, textOpts, opts.pieces);
   return canvas;
 }
 

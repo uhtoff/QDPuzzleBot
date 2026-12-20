@@ -25,6 +25,7 @@ import { PiecePicker } from "./PiecePicker";
 import { PieceSelection } from "./PieceSelection";
 import { usePieceEditor } from "../hooks/usePieceEditor";
 import type { PickerImage } from "../lib/overlay/pickerImages";
+import { fetchBlob, loadSource, releaseSource } from "../lib/overlay/load";
 
 type Tool = "pen" | "line" | "arrow" | "highlighter" | "text" | "eraser" | "move" | "stamp" | null;
 
@@ -67,6 +68,20 @@ const ERASER_MIN = 0.015;
 const ERASER_MAX = 0.06;
 
 /** Slider position → eraser radius as a fraction of the image's height. */
+/** Decode each distinct piece source once, in parallel. A source that fails
+ *  to load is left out of the map (its piece is then not drawn) rather than
+ *  failing the whole snapshot. The caller releases the sources. */
+async function loadPieceSources(marks: MediaMark[]): Promise<Map<number, CanvasImageSource>> {
+  const ids = [...new Set(marks.filter((m) => m.kind === "piece" && m.shape.media != null).map((m) => m.shape.media as number))];
+  const out = new Map<number, CanvasImageSource>();
+  await Promise.all(ids.map(async (id) => {
+    try {
+      out.set(id, (await loadSource(await fetchBlob(`/api/media/${id}`), undefined)).source);
+    } catch { /* skipped: the piece is left out of the snapshot */ }
+  }));
+  return out;
+}
+
 function eraserRadiusFor(width: number): number {
   const t = (width - WIDTH_MIN) / (WIDTH_MAX - WIDTH_MIN);
   return ERASER_MIN + Math.min(1, Math.max(0, t)) * (ERASER_MAX - ERASER_MIN);
@@ -622,7 +637,14 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     const w = img.naturalWidth, h = img.naturalHeight;
     const fontFamily = textLayerRef.current
       ? getComputedStyle(textLayerRef.current).fontFamily : "sans-serif";
-    const canvas = flattenMarkup(img, marks.data ?? [], w, h, { fontFamily, scaleFor: snapshotScale });
+    const all = marks.data ?? [];
+    const pieces = await loadPieceSources(all);
+    let canvas: HTMLCanvasElement;
+    try {
+      canvas = flattenMarkup(img, all, w, h, { fontFamily, scaleFor: snapshotScale, pieces });
+    } finally {
+      for (const src of pieces.values()) releaseSource(src);
+    }
     const enc = await encodeSnapshot(canvas);
     if ("error" in enc) throw enc;
     await postImage.mutateAsync(buildPostForm(enc.blob, enc.ext, content, postTarget));

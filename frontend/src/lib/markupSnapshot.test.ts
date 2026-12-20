@@ -260,28 +260,71 @@ describe("flattenInto", () => {
 });
 
 describe("pieces in a snapshot", () => {
-  const piece = mark({
-    id: 9, kind: "piece", style: {},
-    shape: { points: [[3, 3]], media: 9, w: 0.2, ar: 1, rot: 0, locked: false },
+  const mk = (id: number, media: number, cx: number, cy: number, rot = 0) => mark({
+    id, kind: "piece", style: {},
+    shape: { points: [[cx, cy]], media, w: 0.2, ar: 1, rot, locked: false },
   });
-  const stroke = mark({ shape: { points: [[-0.1, 0.1], [0.5, 0.5]] } });
+  const piece = mk(9, 9, 0.5, 0.5);
+  const stroke = mark({ shape: { points: [[0.1, 0.1], [0.5, 0.5]] } });
+  const srcA = { n: "A" } as unknown as CanvasImageSource;
+  const srcB = { n: "B" } as unknown as CanvasImageSource;
 
-  it("add nothing to the bounds, and make no NaN", () => {
+  it("that sit inside the board add nothing to the bounds, and make no NaN", () => {
     const withPiece = snapshotBounds(fakeCtx().ctx, [stroke, piece], 1000, 500, opts);
     expect(withPiece).toEqual(snapshotBounds(fakeCtx().ctx, [stroke], 1000, 500, opts));
     expect(Object.values(withPiece).some(Number.isNaN)).toBe(false);
   });
 
-  it("are not drawn", () => {
-    const { ctx, calls } = fakeCtx();
-    drawMarkup(ctx, {} as CanvasImageSource, [piece], 1000, 500, opts);
-    expect(calls.filter((c) => c.op !== "drawImage" && c.op !== "save" && c.op !== "restore" && c.op !== "scale")).toEqual([]);
-    expect(calls.some((c) => c.op === "stroke" || c.state.strokeStyle !== undefined)).toBe(false);
+  it("sticking out past the right edge grow the bounds to their far corner", () => {
+    // centre x = 1100, 200 px wide, unrotated: far edge at 1200.
+    const b = snapshotBounds(fakeCtx().ctx, [mk(1, 1, 1.1, 0.5)], 1000, 500, opts);
+    expect(b).toEqual({ x: 0, y: 0, w: 1200, h: 500 });
   });
 
-  it("do not stop a stroke beside them being drawn", () => {
+  it("grow the bounds by their rotated rect", () => {
+    // 200x200 square turned 45 degrees reaches 100*sqrt2 from its centre.
+    const b = snapshotBounds(fakeCtx().ctx, [mk(1, 1, 1.1, 0.5, 45)], 1000, 500, opts);
+    expect(b.w).toBe(Math.ceil(1100 + 100 * Math.SQRT2));
+  });
+
+  it("are drawn after the base image and before strokes, in stored order", () => {
     const { ctx, calls } = fakeCtx();
-    drawMarkup(ctx, {} as CanvasImageSource, [piece, stroke], 1000, 500, opts);
+    const pieces = new Map([[1, srcA], [2, srcB]]);
+    drawMarkup(ctx, {} as CanvasImageSource, [stroke, mk(1, 1, 0.3, 0.3), mk(2, 2, 0.6, 0.6)], 1000, 500, opts, pieces);
+    const order = calls.filter((c) => c.op === "drawImage" || c.op === "stroke")
+      .map((c) => (c.op === "stroke" ? "stroke" : (c.args[0] as { n?: string }).n ?? "base"));
+    expect(order).toEqual(["base", "A", "B", "stroke"]);
+  });
+
+  it("are drawn centred, in board pixels, turned by rot in radians", () => {
+    const { ctx, calls } = fakeCtx();
+    drawMarkup(ctx, {} as CanvasImageSource, [mk(1, 1, 0.3, 0.4, 90)], 1000, 500, opts, new Map([[1, srcA]]));
+    const i = calls.findIndex((c) => c.op === "drawImage" && c.args[0] === srcA);
+    expect(calls[i].args).toEqual([srcA, -100, -100, 200, 200]);
+    const before = calls.slice(0, i);
+    expect(before.filter((c) => c.op === "translate").pop()!.args).toEqual([300, 200]);
+    expect(before.filter((c) => c.op === "rotate").pop()!.args[0]).toBeCloseTo(Math.PI / 2);
+  });
+
+  it("with no source in the map are skipped, and the stroke is still drawn", () => {
+    const { ctx, calls } = fakeCtx();
+    drawMarkup(ctx, {} as CanvasImageSource, [mk(1, 1, 0.3, 0.3), stroke], 1000, 500, opts, new Map());
+    expect(calls.filter((c) => c.op === "drawImage")).toHaveLength(1);
+    expect(calls.filter((c) => c.op === "rotate")).toHaveLength(0);
     expect(calls.filter((c) => c.op === "stroke")).toHaveLength(1);
+  });
+
+  it("are not drawn when no map is given", () => {
+    const { ctx, calls } = fakeCtx();
+    drawMarkup(ctx, {} as CanvasImageSource, [piece], 1000, 500, opts);
+    expect(calls.filter((c) => c.op === "drawImage")).toHaveLength(1);
+  });
+
+  it("flattenInto passes the map through to drawing", () => {
+    const { ctx, calls } = fakeCtx();
+    flattenInto(() => ({ canvas: {}, ctx }), fakeCtx().ctx, {} as CanvasImageSource,
+      [mk(1, 1, 0.3, 0.3)], 1000, 500,
+      { fontFamily: "Arial", scaleFor: () => 1, pieces: new Map([[1, srcA]]) });
+    expect(calls.some((c) => c.op === "drawImage" && c.args[0] === srcA)).toBe(true);
   });
 });
