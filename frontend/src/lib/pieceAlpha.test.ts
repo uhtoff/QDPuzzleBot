@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MediaMark } from "../types";
 import { topMarkAt } from "./canvasMath";
-import { alphaAt, isSolidAt, type Sample } from "./pieceAlpha";
+import { alphaAt, isSolidAt, pieceIsSolid, setAlphaStateForTest, type Sample } from "./pieceAlpha";
 
 // 4x4, row-major, every pixel a different alpha so a transposed index is caught.
 const sample: Sample = { w: 4, h: 4, alpha: Uint8ClampedArray.from([
@@ -54,5 +54,17 @@ describe("topMarkAt with see-through pieces", () => {
     expect(topMarkAt([lower, rot], 1000, 1000, 650, 350, 1, clearTopLeft)?.id).toBe(1);
     // The unrotated top-left of the board is now the piece's own bottom-left: solid.
     expect(topMarkAt([lower, rot], 1000, 1000, 350, 350, 1, clearTopLeft)?.id).toBe(2);
+  });
+});
+
+describe("pieceIsSolid cache states", () => {
+  const m = (media: number) => ({ id: 1, kind: "piece", shape: { points: [[0.5, 0.5]], media, w: 0.5, ar: 1 }, style: {} }) as unknown as MediaMark;
+  it("is solid while missing or pending, and follows the sample once ready", () => {
+    setAlphaStateForTest(51, "pending");
+    expect(pieceIsSolid(m(51), 0, 0)).toBe(true);
+    setAlphaStateForTest(51, sample);
+    expect(pieceIsSolid(m(51), 0, 0)).toBe(false); // alpha 0
+    expect(pieceIsSolid(m(51), 0.99, 0.99)).toBe(true);
+    setAlphaStateForTest(51, undefined);
   });
 });

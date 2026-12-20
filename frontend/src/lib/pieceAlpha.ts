@@ -19,7 +19,7 @@ export function alphaAt(s: Sample, u: number, v: number): number {
 
 export const isSolidAt = (s: Sample, u: number, v: number): boolean => alphaAt(s, u, v) > SOLID_ALPHA;
 
-const samples = new Map<number, Sample | "pending" | "failed">();
+const samples = new Map<number, Sample | "pending">();
 
 /** The cached state of a media id: undefined if never requested. */
 export const alphaState = (mediaId: number) => samples.get(mediaId);
@@ -33,30 +33,34 @@ export function requestAlphaSample(mediaId: number, url = `/api/media/${mediaId}
   if (started) return started;
   samples.set(mediaId, "pending");
   const p = (async () => {
+    let full: ImageBitmap | undefined, bmp: ImageBitmap | undefined;
     try {
       const res = await fetch(url);
       if (!res.ok) throw new Error(String(res.status));
       const blob = await res.blob();
-      const full = await createImageBitmap(blob);
+      full = await createImageBitmap(blob);
       const w = Math.min(SAMPLE_WIDTH, full.width);
       const h = Math.max(1, Math.round((full.height * w) / full.width));
-      const bmp = await createImageBitmap(full, { resizeWidth: w, resizeHeight: h });
-      full.close();
+      bmp = await createImageBitmap(full, { resizeWidth: w, resizeHeight: h });
       const ctx = typeof OffscreenCanvas !== "undefined"
         ? new OffscreenCanvas(w, h).getContext("2d")
         : Object.assign(document.createElement("canvas"), { width: w, height: h }).getContext("2d");
       if (!ctx) throw new Error("no canvas");
       (ctx as CanvasRenderingContext2D).drawImage(bmp, 0, 0);
-      bmp.close();
       const data = (ctx as CanvasRenderingContext2D).getImageData(0, 0, w, h).data;
       const alpha = new Uint8ClampedArray(w * h);
       for (let i = 0; i < alpha.length; i++) alpha[i] = data[i * 4 + 3];
       samples.set(mediaId, { w, h, alpha });
     } catch {
-      samples.set(mediaId, "failed");
+      // Not cached: the next request (a render, a press) tries again, once per call.
+      samples.delete(mediaId);
+      loading.delete(mediaId);
+    } finally {
+      full?.close();
+      bmp?.close();
     }
   })();
-  loading.set(mediaId, p);
+  if (samples.get(mediaId) === "pending") loading.set(mediaId, p);
   return p;
 }
 
@@ -67,6 +71,11 @@ export function pieceIsSolid(m: MediaMark, u: number, v: number): boolean {
   if (media == null) return true;
   const s = samples.get(media);
   if (s === undefined) { void requestAlphaSample(media); return true; }
-  if (s === "pending" || s === "failed") return true;
+  if (s === "pending") return true;
   return isSolidAt(s, u, v);
+}
+
+/** Test seam: put a state straight into the cache (undefined clears it). */
+export function setAlphaStateForTest(mediaId: number, state: Sample | "pending" | undefined): void {
+  if (state === undefined) { samples.delete(mediaId); loading.delete(mediaId); } else samples.set(mediaId, state);
 }
