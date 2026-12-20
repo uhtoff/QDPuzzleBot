@@ -10,8 +10,6 @@ import type { MediaMark } from "../types";
 
 /** A new piece's width, as a fraction of the board's width. */
 export const PIECE_W = 0.25;
-/** How far each further new piece sits from the one before, so none stack exactly. */
-export const PIECE_OFFSET = 0.03;
 /** The width range the server accepts (bot/core/markup_shape.py). */
 export const PIECE_W_MIN = 0.005;
 export const PIECE_W_MAX = 2;
@@ -79,14 +77,6 @@ export function piecePatch(m: MediaMark, handle: PieceHandle, g: PieceGeometry):
     return w === m.shape.w ? null : { piece: { w } };
   }
   return null;
-}
-
-/** Centres for `n` new pieces: the first at `centre`, each next one offset down and right. */
-export function newPiecePoints(centre: [number, number], n: number): [number, number][] {
-  return Array.from({ length: n }, (_, i) => [
-    round(clampMargin(centre[0] + i * PIECE_OFFSET), 4),
-    round(clampMargin(centre[1] + i * PIECE_OFFSET), 4),
-  ]);
 }
 
 type Box = { x: number; y: number; w: number; h: number };

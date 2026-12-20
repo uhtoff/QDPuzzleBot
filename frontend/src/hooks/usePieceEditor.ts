@@ -7,12 +7,12 @@
  *  toast. Created pieces join the editor's undo stack; moves, resizes, turns and
  *  locks are not undone, as moves of other marks are not. */
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { MARKUP_MARGIN, isTypingTarget, normPoint, type ViewTransform } from "../lib/canvasMath";
+import { isTypingTarget, type ViewTransform } from "../lib/canvasMath";
 import {
   dragPiece, pieceHandleAt, piecePatch, type PieceGeometry, type PieceHandle,
 } from "../lib/pieceEdit";
 import { naturalSize } from "../lib/jigsawBoard";
-import { batchPieceWidths, pieceRowPoints } from "../lib/pieceLayout";
+import { layoutPieceBatch } from "../lib/pieceLayout";
 import type { MarkPayload } from "../lib/markupCache";
 import type { PickerImage } from "../lib/overlay/pickerImages";
 import type { useDeleteMark, useUpdateMark } from "../api";
@@ -173,18 +173,18 @@ export function usePieceEditor({
     const img = imgRef.current?.getBoundingClientRect();
     const frame = frameRef.current?.getBoundingClientRect();
     if (!img || !frame || chosen.length === 0) return;
-    // Read now: the view may move while the sources load.
-    const centre = normPoint(frame.left + frame.width / 2, frame.top + frame.height / 2, img, MARKUP_MARGIN);
-    if (!centre) return;
+    // Read now: the view may move while the sources load. As normalised board coordinates.
+    const view = {
+      left: (frame.left - img.left) / img.width, right: (frame.right - img.left) / img.width,
+      top: (frame.top - img.top) / img.height, bottom: (frame.bottom - img.top) / img.height,
+    };
     const sizes = await Promise.all(chosen.map((c) => naturalSize(c.url)));
     const ok = chosen.flatMap((c, i) => {
       const s = sizes[i];
       return s ? [{ c, s, ar: Math.min(100, Math.max(0.01, Math.round((s.h / s.w) * 10000) / 10000)) }] : [];
     });
-    // Relative scale kept: one scale for the batch, laid out as a row that fits the view.
-    const viewW = (frame.width * boardW) / img.width;
-    const widths = batchPieceWidths(ok.map((o) => o.s), viewW, boardW).map((w) => Math.round(w * 10000) / 10000);
-    const points = pieceRowPoints(centre, widths);
+    // Relative scale kept: one scale and a grid fitted to the view, inside the server's margin.
+    const { widths, points } = layoutPieceBatch(ok.map((o) => o.s), view, boardW, boardH);
     ok.forEach(({ c, ar }, i) => {
       create({ kind: "piece", points: [points[i]], media: c.mediaId, w: widths[i], ar, rot: 0, locked: false }, {});
     });

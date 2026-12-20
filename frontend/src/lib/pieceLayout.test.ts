@@ -1,41 +1,55 @@
 import { describe, expect, it } from "vitest";
+import { MARKUP_MARGIN } from "./canvasMath";
 import { PIECE_W, PIECE_W_MIN } from "./pieceEdit";
-import { batchPieceWidths, pieceRowPoints, PIECE_GAP } from "./pieceLayout";
+import { layoutPieceBatch } from "./pieceLayout";
 
-describe("batchPieceWidths", () => {
-  it("keeps the ratio between pieces: 400 and 800 wide come out 1:2", () => {
-    const [a, b] = batchPieceWidths([{ w: 400, h: 300 }, { w: 800, h: 600 }], 5000, 1000);
-    expect(b / a).toBeCloseTo(2, 6);
-    expect(b).toBeCloseTo(PIECE_W, 6);
+const BW = 2000, BH = 1500;
+const whole = { left: 0, top: 0, right: 1, bottom: 1 };
+const rects = (sizes: { w: number; h: number }[], r: ReturnType<typeof layoutPieceBatch>) =>
+  sizes.map((s, i) => {
+    const w = r.widths[i] * BW, h = w * (s.h / s.w);
+    return { l: r.points[i][0] * BW - w / 2, t: r.points[i][1] * BH - h / 2, r: r.points[i][0] * BW + w / 2, b: r.points[i][1] * BH + h / 2 };
   });
-  it("one piece is today's size when it fits", () => {
-    expect(batchPieceWidths([{ w: 123, h: 50 }], 1000, 1000)).toEqual([PIECE_W]);
-  });
-  it("a small batch is never bigger than the widest at PIECE_W, whatever the pixel size", () => {
-    const [a, b] = batchPieceWidths([{ w: 4000, h: 10 }, { w: 1000, h: 10 }], 5000, 1000);
-    expect(a).toBeCloseTo(PIECE_W, 6);
-    expect(b).toBeCloseTo(PIECE_W / 4, 6);
-  });
-  it("30 pieces share the visible width, in order, none under the minimum", () => {
-    const sizes = Array.from({ length: 30 }, (_, i) => ({ w: 100 + i * 10, h: 100 }));
-    const ws = batchPieceWidths(sizes, 800, 1000);
-    expect(ws).toHaveLength(30);
-    expect(ws.reduce((s, w) => s + w, 0) * 1000 + PIECE_GAP * 1000 * 29).toBeLessThanOrEqual(800 + 1e-6);
-    ws.forEach((w) => expect(w).toBeGreaterThanOrEqual(PIECE_W_MIN));
-    for (let i = 1; i < 30; i++) expect(ws[i]).toBeGreaterThan(ws[i - 1]);
-  });
-  it("empty batch", () => expect(batchPieceWidths([], 800, 1000)).toEqual([]));
-});
+const overlap = (a: { l: number; t: number; r: number; b: number }, b: { l: number; t: number; r: number; b: number }) =>
+  a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
 
-describe("pieceRowPoints", () => {
-  it("a row centred on the point, in order, with a gap and no overlap", () => {
-    const pts = pieceRowPoints([0.5, 0.4], [0.1, 0.2]);
-    expect(pts[0][1]).toBe(0.4);
-    const total = 0.3 + PIECE_GAP;
-    expect(pts[0][0]).toBeCloseTo(0.5 - total / 2 + 0.05, 3);
-    expect(pts[1][0] - pts[0][0]).toBeCloseTo(0.05 + PIECE_GAP + 0.1, 3);
+describe("layoutPieceBatch", () => {
+  it("keeps the ratio between pieces: 400 and 800 wide come out 1:2, the widest at PIECE_W", () => {
+    const { widths } = layoutPieceBatch([{ w: 400, h: 300 }, { w: 800, h: 600 }], whole, BW, BH);
+    expect(widths[1] / widths[0]).toBeCloseTo(2, 2);
+    expect(widths[1]).toBeCloseTo(PIECE_W, 3);
   });
-  it("one piece sits on the centre", () => {
-    expect(pieceRowPoints([0.3, 0.6], [0.25])).toEqual([[0.3, 0.6]]);
+  it("one piece is PIECE_W and sits in the middle of the view", () => {
+    const r = layoutPieceBatch([{ w: 123, h: 50 }], { left: 0.2, top: 0.2, right: 0.6, bottom: 0.8 }, BW, BH);
+    expect(r.widths).toEqual([PIECE_W]);
+    expect(r.points).toEqual([[0.4, 0.5]]);
   });
+  const similar = Array.from({ length: 30 }, (_, i) => ({ w: 800 + (i % 3) * 100, h: 600 }));
+  it("30 pieces: a usable size, ratios kept, inside the view, none overlapping, in order", () => {
+    const view = { left: 0.2, top: 0.2, right: 0.7, bottom: 0.7 };
+    const r = layoutPieceBatch(similar, view, BW, BH);
+    expect(Math.min(...r.widths)).toBeGreaterThan(0.03);
+    expect(Math.max(...r.widths)).toBeLessThanOrEqual(PIECE_W + 1e-9);
+    expect(r.widths[1] / r.widths[0]).toBeCloseTo(900 / 800, 2);
+    const rs = rects(similar, r);
+    rs.forEach((q) => {
+      expect(q.l).toBeGreaterThanOrEqual(view.left * BW - 1); expect(q.r).toBeLessThanOrEqual(view.right * BW + 1);
+      expect(q.t).toBeGreaterThanOrEqual(view.top * BH - 1); expect(q.b).toBeLessThanOrEqual(view.bottom * BH + 1);
+    });
+    for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) expect(overlap(rs[i], rs[j])).toBe(false);
+    // Row order: left to right, then down.
+    expect(r.points[1][0]).toBeGreaterThan(r.points[0][0]);
+    expect(r.points[6][1]).toBeGreaterThan(r.points[0][1]);
+    r.widths.forEach((w) => expect(w).toBeGreaterThan(PIECE_W_MIN));
+  });
+  it("a view wider than board plus margin keeps every centre within the margin", () => {
+    const r = layoutPieceBatch(similar, { left: -3, top: -2, right: 4, bottom: 3 }, BW, BH);
+    r.points.forEach(([x, y]) => {
+      expect(x).toBeGreaterThanOrEqual(-MARKUP_MARGIN); expect(x).toBeLessThanOrEqual(1 + MARKUP_MARGIN);
+      expect(y).toBeGreaterThanOrEqual(-MARKUP_MARGIN); expect(y).toBeLessThanOrEqual(1 + MARKUP_MARGIN);
+    });
+    const rs = rects(similar, r);
+    for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) expect(overlap(rs[i], rs[j])).toBe(false);
+  });
+  it("empty batch", () => expect(layoutPieceBatch([], whole, BW, BH)).toEqual({ widths: [], points: [] }));
 });

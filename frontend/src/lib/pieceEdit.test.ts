@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MARKUP_MARGIN, type ViewTransform } from "./canvasMath";
 import {
-  PIECE_OFFSET, PIECE_W, PIECE_W_MAX, PIECE_W_MIN, dragPiece, newPiecePoints, pieceHandleAt, pieceHandleSpots, piecePatch, placePieceBar,
+  PIECE_W_MAX, PIECE_W_MIN, dragPiece, pieceHandleAt, pieceHandleSpots, piecePatch, placePieceBar,
 } from "./pieceEdit";
 import type { MediaMark } from "../types";
 
@@ -101,18 +101,6 @@ describe("piecePatch", () => {
     expect(piecePatch(m, "body", { points: [[0.5, 0.5]], w: 0.2, rot: 10 })).toBeNull();
     expect(piecePatch(m, "sw", { points: [[0.5, 0.5]], w: 0.2, rot: 10 })).toBeNull();
     expect(piecePatch(m, "rotate", { points: [[0.5, 0.5]], w: 0.2, rot: 10 })).toBeNull();
-  });
-});
-
-describe("newPiecePoints", () => {
-  it("first at the centre, each next one offset so none stack exactly", () => {
-    expect(newPiecePoints([0.4, 0.3], 3)).toEqual([[0.4, 0.3], [0.43, 0.33], [0.46, 0.36]]);
-    expect(PIECE_OFFSET).toBe(0.03);
-    expect(PIECE_W).toBe(0.25);
-  });
-  it("kept inside the margin", () => {
-    const pts = newPiecePoints([1.24, 1.24], 2);
-    expect(pts[1]).toEqual([1 + MARKUP_MARGIN, 1 + MARKUP_MARGIN]);
   });
 });
 
