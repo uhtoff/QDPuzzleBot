@@ -5,8 +5,9 @@
  *  The pieces take no pointer events: the editor's frame hit-tests presses
  *  itself (topMarkAt, pieceHandleAt), the same way it does for ink, so a stroke
  *  drawn over a piece is still the thing a press on it grabs. */
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { IconLock } from "@tabler/icons-react";
+import { requestAlphaSample } from "../lib/pieceAlpha";
 import { piecesUnder } from "../lib/pieces";
 import type { MediaMark } from "../types";
 
@@ -44,8 +45,17 @@ export function PieceBox({ mark, boardW, boardH, selected, failed, onFailed }: {
   const w = (mark.shape.w ?? 0) * boardW;
   const h = w * (mark.shape.ar ?? 1);
   const media = mark.shape.media ?? 0;
+  // Sample the picture's alpha so a press on a see-through part reaches what is beneath.
+  // data-alpha-ready lets a test wait for it.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!media) return;
+    let live = true;
+    void requestAlphaSample(media).then(() => { if (live) setReady(true); });
+    return () => { live = false; };
+  }, [media]);
   return (
-    <div data-piece={mark.id} data-selected={selected ? "true" : undefined}
+    <div data-piece={mark.id} data-alpha-ready={ready ? "true" : undefined} data-selected={selected ? "true" : undefined}
          style={{
            position: "absolute", left: 0, top: 0, width: `${w}px`, height: `${h}px`,
            transform: `translate(${x * boardW - w / 2}px, ${y * boardH - h / 2}px) rotate(${mark.shape.rot ?? 0}deg)`,

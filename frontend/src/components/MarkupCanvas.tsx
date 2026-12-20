@@ -20,6 +20,7 @@ import { buildPostForm } from "../lib/postToDiscord";
 import { isPendingMark, nextPendingId, type MarkPayload } from "../lib/markupCache";
 import { notifyError, notifySuccess } from "../util";
 import { PostToDiscordModal } from "./PostToDiscordModal";
+import { pieceIsSolid } from "../lib/pieceAlpha";
 import { MarkupPieces } from "./MarkupPieces";
 import { PiecePicker } from "./PiecePicker";
 import { PieceSelection } from "./PieceSelection";
@@ -443,7 +444,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       if (pieces.pressHandle(e)) return;
       // Empty space does nothing: Move never creates a mark.
       const m = topMarkAt((marks.data ?? []).filter((x) => !isPendingMark(x)), imgBox.w, imgBox.h,
-        at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom);
+        at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom, pieceIsSolid);
       if (m?.kind === "piece") { pieces.pressPiece(e, m); return; }
       pieces.deselect();
       if (!m) return;

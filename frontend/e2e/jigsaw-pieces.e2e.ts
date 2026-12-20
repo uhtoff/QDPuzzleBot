@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { zipSync } from "fflate";
 import type { Locator, Page } from "@playwright/test";
 import { DUCK_POND, HUNT_UID, type FakeApi } from "./fakeApi";
@@ -556,4 +557,56 @@ test("the dialog cannot be closed while pieces upload", async ({ page, api }) =>
   await expect(dialog).toBeVisible();
   release.release();
   await expect.poll(() => api.marksOn(9902).length).toBe(2);
+});
+
+// ---- Clicks go through a piece's see-through parts ---------------------------------------------
+
+/** A w x h RGBA PNG, solid blue except the top-left quadrant, which is fully transparent. */
+function pngClearTopLeft(w: number, h: number): Buffer {
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * (w * 4 + 1) + 1 + x * 4;
+      const clear = x < w / 2 && y < h / 2;
+      raw.set(clear ? [0, 0, 0, 0] : [0x22, 0x66, 0xdd, 0xff], i);
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(td));
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+test("a click on an upper piece's transparent part selects the piece beneath; on its solid part, the upper", async ({ page, api }) => {
+  seed(api);
+  const LOWER = 9301, UPPER = 9302;
+  api.media.set(LOWER, png(100, 100, { x: 10, y: 10, s: 20 }, [0xff, 0xd4, 0x3b]));
+  api.media.set(UPPER, pngClearTopLeft(100, 100));
+  const mk = (id: number, media: number) => ({
+    id, media_id: BOARD, kind: "piece" as const, text: null, style: {},
+    shape: { points: [[0.5, 0.5]] as [number, number][], media, w: 0.4, ar: 1, rot: 0, locked: false },
+  });
+  api.marks.set(BOARD, [mk(7001, LOWER), mk(7002, UPPER)]);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const lower = pieceEl(page, 7001), upper = pieceEl(page, 7002);
+  // Both pieces' alpha samples are ready: no sleep, the page says so.
+  await expect(lower).toHaveAttribute("data-alpha-ready", "true");
+  await expect(upper).toHaveAttribute("data-alpha-ready", "true");
+  const box = (await upper.boundingBox())!;
+
+  // The upper's transparent top-left quadrant: the lower piece is what is selected.
+  await page.mouse.click(box.x + box.width * 0.25, box.y + box.height * 0.25);
+  await expect(lower).toHaveAttribute("data-selected", "true");
+  await expect(upper).not.toHaveAttribute("data-selected", "true");
+
+  // Its opaque bottom-right quadrant: the upper. (The lower's handles are outside this point.)
+  await page.mouse.click(box.x + box.width * 0.75, box.y + box.height * 0.75);
+  await expect(upper).toHaveAttribute("data-selected", "true");
+  await expect(lower).not.toHaveAttribute("data-selected", "true");
 });

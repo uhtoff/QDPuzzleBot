@@ -30,8 +30,9 @@ export function layerToPiece(
   return { points: [[l.cx / boardW, l.cy / boardH]], w: (l.sx * SRC_W) / boardW, rot: l.rot };
 }
 
-/** Is the board-pixel point (x, y) inside the piece's rotated rectangle? */
-export function pieceHit(m: MediaMark, boardW: number, boardH: number, x: number, y: number): boolean {
+/** The board-pixel point (x, y) in the piece's own box as u, v in 0..1 (0,0 the
+ *  top-left of the unrotated image), or null when it lies outside the rotated rectangle. */
+export function pieceLocal(m: MediaMark, boardW: number, boardH: number, x: number, y: number): [number, number] | null {
   const [[px, py]] = m.shape.points;
   const w = (m.shape.w ?? 0) * boardW;
   const h = w * (m.shape.ar ?? 1);
@@ -40,7 +41,13 @@ export function pieceHit(m: MediaMark, boardW: number, boardH: number, x: number
   // Rotate the offset by -rot to get it in the piece's own axes.
   const lx = dx * Math.cos(a) + dy * Math.sin(a);
   const ly = -dx * Math.sin(a) + dy * Math.cos(a);
-  return Math.abs(lx) <= w / 2 && Math.abs(ly) <= h / 2;
+  if (Math.abs(lx) > w / 2 || Math.abs(ly) > h / 2) return null;
+  return [(lx + w / 2) / w, (ly + h / 2) / h];
+}
+
+/** Is the board-pixel point (x, y) inside the piece's rotated rectangle? */
+export function pieceHit(m: MediaMark, boardW: number, boardH: number, x: number, y: number): boolean {
+  return pieceLocal(m, boardW, boardH, x, y) !== null;
 }
 
 /** Pieces paint beneath the pen/text/stamp marks; stored order is kept. */

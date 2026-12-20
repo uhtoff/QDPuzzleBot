@@ -6,7 +6,7 @@
  */
 
 import type { MediaMark } from "../types";
-import { pieceHit } from "./pieces";
+import { pieceLocal } from "./pieces";
 
 /** Zoom limits. Below 0.02 a big sheet is a smudge; above 4 the tiles are
  *  being upscaled past their own resolution. */
@@ -173,14 +173,19 @@ export function topMarkAt(
   marks: MediaMark[],
   imgW: number, imgH: number,
   cx: number, cy: number, r: number,
+  isSolid: (m: MediaMark, u: number, v: number) => boolean = () => true,
 ): MediaMark | null {
   // Pieces paint beneath every other mark, so non-pieces are tried first, then
-  // pieces topmost-first (locked ones too: the editor selects but won't drag).
+  // pieces topmost-first (locked ones too: the editor selects but won't drag), skipping
+  // pixels isSolid says are see-through.
   for (let i = marks.length - 1; i >= 0; i--) {
     if (markHit(marks[i], imgW, imgH, cx, cy, r)) return marks[i];
   }
   for (let i = marks.length - 1; i >= 0; i--) {
-    if (marks[i].kind === "piece" && pieceHit(marks[i], imgW, imgH, cx, cy)) return marks[i];
+    if (marks[i].kind !== "piece") continue;
+    // A see-through part of a piece is not the piece: the click goes to what is beneath.
+    const uv = pieceLocal(marks[i], imgW, imgH, cx, cy);
+    if (uv && isSolid(marks[i], uv[0], uv[1])) return marks[i];
   }
   return null;
 }
