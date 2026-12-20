@@ -1997,8 +1997,8 @@ export function updateMarkOptions(qc: QueryClient, mediaId: number) {
   const key = markupKey(mediaId);
   return {
     mutationKey: key,
-    mutationFn: ({ markId, style, text, points }: UpdateMarkVars) =>
-      apiSend<MediaMark>(`/api/media/${mediaId}/markup/${markId}`, "PATCH", { style, text, points }),
+    mutationFn: ({ markId, style, text, points, piece }: UpdateMarkVars) =>
+      apiSend<MediaMark>(`/api/media/${mediaId}/markup/${markId}`, "PATCH", { style, text, points, piece }),
     onMutate: async ({ markId, ...patch }: UpdateMarkVars) => {
       const before = qc.getQueryData<MarkCache>(key)?.find((m) => m.id === markId);
       qc.setQueryData<MarkCache>(key, (old) => patchMark(old, markId, patch));

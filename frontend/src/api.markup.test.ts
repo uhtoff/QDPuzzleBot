@@ -326,3 +326,75 @@ describe("numbered changes", () => {
     expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual(["GET /api/media/7/markup"]);
   });
 });
+
+const piece = (id: number, over: Record<string, unknown> = {}): MediaMark => ({
+  id, media_id: 7, kind: "piece",
+  shape: { points: [[0.5, 0.5]], media: 9, w: 0.2, ar: 1.5, rot: 0, locked: false, ...over },
+  style: {},
+  text: null,
+});
+
+describe("pieces", () => {
+  it("a new piece's POST sends the piece fields in mark, and no style fields", async () => {
+    const qc = client([]);
+    const obs = new MutationObserver(qc, createMarkOptions(qc, 7));
+    const done = obs.mutate({
+      mark: { kind: "piece", points: [[0.5, 0.5]], media: 9, w: 0.2, ar: 1.5, rot: 0, locked: false },
+      style: {}, pendingId: -1,
+    });
+    await flush();
+    const body = JSON.parse(requests[0].body as string);
+    expect(body.mark).toEqual({ kind: "piece", points: [[0.5, 0.5]], media: 9, w: 0.2, ar: 1.5, rot: 0, locked: false });
+    expect(body.style).toEqual({});
+    requests[0].resolve(201, piece(5));
+    await done;
+    expect(ids(qc)).toEqual([5]);
+  });
+
+  it("a pen's POST sends no piece fields", async () => {
+    const qc = client([]);
+    const obs = new MutationObserver(qc, createMarkOptions(qc, 7));
+    const done = obs.mutate({ mark: { kind: "pen", points: [[0.1, 0.1], [0.2, 0.2]] }, style: {}, pendingId: -1 });
+    await flush();
+    expect(Object.keys(JSON.parse(requests[0].body as string).mark).sort()).toEqual(["kind", "points"]);
+    requests[0].resolve(201, mark(5));
+    await done;
+  });
+
+  it("a PATCH body carries piece, and the cache shows it at once", async () => {
+    const qc = client([piece(1), piece(2)]);
+    const obs = new MutationObserver(qc, updateMarkOptions(qc, 7));
+    const done = obs.mutate({ markId: 2, piece: { locked: true } });
+    await flush();
+    expect(JSON.parse(requests[0].body as string).piece).toEqual({ locked: true });
+    const list = qc.getQueryData<MediaMark[]>(markupKey(7))!;
+    expect(list[1].shape.locked).toBe(true);
+    expect(list[0].shape.locked).toBe(false);
+    requests[0].resolve(200, piece(2, { locked: true }));
+    await done;
+  });
+
+  it("a 409 on PATCH restores the previous shape", async () => {
+    const qc = client([piece(1), piece(2)]);
+    const obs = new MutationObserver(qc, updateMarkOptions(qc, 7));
+    const done = obs.mutate({ markId: 2, points: [[0.9, 0.9]], piece: { w: 0.5 } }).catch((e) => e);
+    await flush();
+    expect(qc.getQueryData<MediaMark[]>(markupKey(7))![1].shape.w).toBe(0.5);
+    requests[0].resolve(409, { error: "That piece is locked." });
+    const err = await done;
+    expect((err as Error).message).toBe("That piece is locked.");
+    expect(qc.getQueryData<MediaMark[]>(markupKey(7))![1]).toEqual(piece(2));
+  });
+
+  it("a 409 on DELETE puts the piece back in its place", async () => {
+    const qc = client([piece(1), piece(2, { locked: true }), piece(3)]);
+    const obs = new MutationObserver(qc, deleteMarkOptions(qc, 7));
+    const done = obs.mutate(2).catch((e) => e);
+    await flush();
+    expect(ids(qc)).toEqual([1, 3]);
+    requests[0].resolve(409, { error: "That piece is locked." });
+    const err = await done;
+    expect((err as Error).message).toBe("That piece is locked.");
+    expect(ids(qc)).toEqual([1, 2, 3]);
+  });
+});
