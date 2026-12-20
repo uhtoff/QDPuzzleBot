@@ -86,6 +86,7 @@ export function snapshotBounds(
   imgW: number,
   imgH: number,
   opts: TextOpts,
+  pieces?: Map<number, CanvasImageSource>,
 ): { x: number; y: number; w: number; h: number } {
   let minX = 0, minY = 0, maxX = imgW, maxY = imgH;
   const grow = (x0: number, y0: number, x1: number, y1: number) => {
@@ -95,6 +96,9 @@ export function snapshotBounds(
   for (const m of marks) {
     if (!isStyledMark(m)) {
       // A piece reaching into the margin grows the export by its rotated rect.
+      // With a pieces map, one whose source didn't load is not drawn, so it
+      // must not leave an empty margin behind.
+      if (pieces && !(m.shape.media != null && pieces.has(m.shape.media))) continue;
       for (const c of layerCorners(pieceToLayer(m, imgW, imgH))) grow(c.x, c.y, c.x, c.y);
       continue;
     }
@@ -285,7 +289,7 @@ export function flattenInto<C>(
     fontFamily: opts.fontFamily,
   };
   if (!measureCtx) throw new Error("Canvas isn't available in this browser.");
-  const b = snapshotBounds(measureCtx, marks, imgW, imgH, textOpts);
+  const b = snapshotBounds(measureCtx, marks, imgW, imgH, textOpts, opts.pieces);
   const s = opts.scaleFor(b.w, b.h);
   const { canvas, ctx } = makeCanvas(Math.ceil(b.w * s), Math.ceil(b.h * s));
   if (!ctx) throw new Error("Canvas isn't available in this browser.");

@@ -281,6 +281,12 @@ describe("pieces in a snapshot", () => {
     expect(b).toEqual({ x: 0, y: 0, w: 1200, h: 500 });
   });
 
+  it("whose source is missing from a given map do not grow the bounds", () => {
+    const out = mk(1, 1, 1.1, 0.5);
+    expect(snapshotBounds(fakeCtx().ctx, [out], 1000, 500, opts, new Map())).toEqual({ x: 0, y: 0, w: 1000, h: 500 });
+    expect(snapshotBounds(fakeCtx().ctx, [out], 1000, 500, opts, new Map([[1, srcA]]))).toEqual({ x: 0, y: 0, w: 1200, h: 500 });
+  });
+
   it("grow the bounds by their rotated rect", () => {
     // 200x200 square turned 45 degrees reaches 100*sqrt2 from its centre.
     const b = snapshotBounds(fakeCtx().ctx, [mk(1, 1, 1.1, 0.5, 45)], 1000, 500, opts);
