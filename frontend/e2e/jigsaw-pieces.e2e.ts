@@ -148,6 +148,17 @@ test("add, move, lock, erase over, unlock and remove pieces", async ({ page, api
   expect(api.mutations().at(-1)!.method).toBe("DELETE");
 });
 
+test("Space activates a button in the Add pieces picker (the pan swallow stops at the editor)", async ({ page, api }) => {
+  seed(api);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Add pieces" }).click();
+  const picker = page.getByRole("dialog", { name: "Add pieces" });
+  await expect(picker.getByRole("checkbox", { name: "Puzzle image 2" })).toBeVisible();
+  await picker.getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.press("Space");
+  await expect(picker).toHaveCount(0);
+});
+
 test("a corner resizes and the rotate handle turns; Escape lets go of the piece, not the editor", async ({ page, api }) => {
   seed(api);
   await openEditor(page);

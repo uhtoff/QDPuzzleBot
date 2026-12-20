@@ -298,9 +298,17 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const { spaceHeld, spaceRef } = useSpaceHeld();
   // Space is the pan key here: it must neither click a focused toolbar button
   // on keyup nor scroll the modal. Typing targets keep their own Space.
+  // Only inside this editor (its toolbar and canvas, or with nothing focused):
+  // dialogs opened over it (Post to Discord, Add pieces) are portalled out and
+  // keep Space-activation of their own buttons.
+  const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const swallow = (e: KeyboardEvent) => {
-      if (e.code === "Space" && !isTypingEl(e.target)) e.preventDefault();
+      if (e.code !== "Space" || isTypingEl(e.target)) return;
+      const t = e.target as Node | null;
+      const inEditor = !t || t === document.body || t === document.documentElement
+        || !!rootRef.current?.contains(t);
+      if (inEditor) e.preventDefault();
     };
     window.addEventListener("keydown", swallow, true);
     window.addEventListener("keyup", swallow, true);
@@ -709,7 +717,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   // See Task 7 for why the server does not send dimensions.
 
   return (
-    <Stack gap="xs" style={{ flex: 1, minHeight: 0 }}>
+    <Stack ref={rootRef} gap="xs" style={{ flex: 1, minHeight: 0 }}>
       <Group gap="xs">
         {TOOLS.map((t, i) => (
           <Tooltip key={t.tool} label={`${t.label} (${i + 1})`}>
