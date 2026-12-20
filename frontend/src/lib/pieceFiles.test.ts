@@ -1,6 +1,6 @@
 import { zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { filesFromDrop, filesFromZip, isImageName, naturalCompare, sortedImages, uploadPieceFiles } from "./pieceFiles";
+import { ZIP_MAX_BYTES, ZIP_MAX_PICTURES, ZIP_TOO_BIG, filesFromDrop, filesFromZip, isImageName, naturalCompare, sortedImages, uploadPieceFiles } from "./pieceFiles";
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 const file = (name: string) => new File([name], name, { type: "image/png" });
@@ -63,18 +63,20 @@ describe("uploadPieceFiles", () => {
 });
 
 describe("zip limits and repeats", () => {
-  it("refuses a zip with more than 200 pictures, adding nothing", async () => {
-    const entries: Record<string, Uint8Array> = {};
-    for (let i = 0; i < 201; i++) entries[`p${i}.png`] = bytes("x");
-    await expect(filesFromZip(zipSync(entries))).rejects.toThrow("That zip is too big — at most 200 pictures / 300 MB.");
-    delete entries["p200.png"];
-    expect(await filesFromZip(zipSync(entries))).toHaveLength(200);
+  it("the default limits are 200 pictures and 300 MB", () => {
+    expect(ZIP_MAX_PICTURES).toBe(200);
+    expect(ZIP_MAX_BYTES).toBe(300 * 1024 * 1024);
   });
-  it("refuses a zip whose pictures inflate past 300 MB, judged before inflating", async () => {
-    const big = new Uint8Array(160 * 1024 * 1024);
-    // Stored, not deflated: building it is quick, and the directory carries the sizes.
-    await expect(filesFromZip(zipSync({ "a.png": big, "b.png": big }, { level: 0 }))).rejects.toThrow(/too big/);
-  }, 30000);
+  it("refuses a zip with more pictures than the limit, adding nothing", async () => {
+    const three = zipSync({ "a.png": bytes("a"), "b.png": bytes("b"), "c.png": bytes("c") });
+    await expect(filesFromZip(three, { maxEntries: 2 })).rejects.toThrow(ZIP_TOO_BIG);
+    expect(await filesFromZip(three, { maxEntries: 3 })).toHaveLength(3);
+  });
+  it("refuses a zip that would inflate past the byte limit, judged from its directory", async () => {
+    const two = zipSync({ "a.png": new Uint8Array(600), "b.png": new Uint8Array(600) }, { level: 0 });
+    await expect(filesFromZip(two, { maxBytes: 1000 })).rejects.toThrow(ZIP_TOO_BIG);
+    expect(await filesFromZip(two, { maxBytes: 1200 })).toHaveLength(2);
+  });
   it("lists the same picture once (path, size, modified time)", () => {
     const a = new File(["abc"], "a.png", { lastModified: 5 });
     const same = new File(["abc"], "a.png", { lastModified: 5 });

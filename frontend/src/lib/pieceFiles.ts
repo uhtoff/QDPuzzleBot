@@ -53,7 +53,9 @@ function withPath(data: Uint8Array<ArrayBuffer>, path: string): File {
 }
 
 /** The pictures inside a zip, as Files, in natural order of their full paths. */
-export function filesFromZip(data: Uint8Array): Promise<File[]> {
+export function filesFromZip(
+  data: Uint8Array, { maxEntries = ZIP_MAX_PICTURES, maxBytes = ZIP_MAX_BYTES }: { maxEntries?: number; maxBytes?: number } = {},
+): Promise<File[]> {
   return new Promise((done, fail) => {
     // Judged from the zip's directory, before anything is inflated.
     let count = 0, total = 0, tooBig = false;
@@ -61,7 +63,7 @@ export function filesFromZip(data: Uint8Array): Promise<File[]> {
       if (!isImageName(e.name)) return false;
       count++;
       total += e.originalSize;
-      if (count > ZIP_MAX_PICTURES || total > ZIP_MAX_BYTES) tooBig = true;
+      if (count > maxEntries || total > maxBytes) tooBig = true;
       return !tooBig;
     };
     unzip(data, { filter }, (err, out) => {
