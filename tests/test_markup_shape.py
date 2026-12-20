@@ -143,3 +143,51 @@ def test_a_huge_integer_is_rejected_not_an_overflow():
 def test_a_colour_with_a_trailing_newline_is_rejected():
     with pytest.raises(MarkupRejected):
         parse_style({"colour": "#e03131\n", "width": 0.004})
+
+
+# --- piece: another picture placed on this one (jigsaw boards) ---
+
+def _piece(**kw):
+    p = {"kind": "piece", "points": [[0.5, 0.5]], "media": 3, "w": 0.2, "ar": 1.5, "rot": 10}
+    p.update(kw)
+    return p
+
+
+def test_a_piece_round_trips_every_field_under_its_own_key():
+    """Two pieces with different values everywhere, so a swapped key (w/ar,
+    media/rot) comes back wrong."""
+    _, a, text = parse_mark(_piece())
+    _, b, _ = parse_mark(_piece(points=[[0.1, 0.9]], media=8, w=0.4, ar=0.5, rot=-45, locked=True))
+    assert text is None
+    assert json.loads(a) == {"points": [[0.5, 0.5]], "media": 3, "w": 0.2, "ar": 1.5,
+                             "rot": 10, "locked": False}
+    assert json.loads(b) == {"points": [[0.1, 0.9]], "media": 8, "w": 0.4, "ar": 0.5,
+                             "rot": -45, "locked": True}
+
+
+@pytest.mark.parametrize("bad", [
+    {"media": None}, {"media": "3"}, {"media": True}, {"media": 0},
+    {"w": 0}, {"w": 3}, {"w": True}, {"ar": 0}, {"ar": 101}, {"ar": True},
+    {"points": [[0.1, 0.1], [0.2, 0.2]]}, {"points": [[9, 9]]},
+    {"rot": float("nan")}, {"rot": float("inf")}, {"rot": True}, {"rot": "5"},
+    {"locked": "yes"}, {"locked": 1},
+])
+def test_a_malformed_piece_is_rejected(bad):
+    with pytest.raises(MarkupRejected):
+        parse_mark(_piece(**bad))
+
+
+def test_a_piece_without_media_is_rejected():
+    p = _piece()
+    del p["media"]
+    with pytest.raises(MarkupRejected):
+        parse_mark(p)
+
+
+@pytest.mark.parametrize("given, stored", [
+    (270, -90), (180, 180), (-180, 180), (190, -170), (-190, 170), (360, 0), (0, 0),
+    (725, 5), (-90, -90),
+])
+def test_a_pieces_rotation_is_stored_within_minus_180_to_180(given, stored):
+    _, shape, _ = parse_mark(_piece(rot=given))
+    assert json.loads(shape)["rot"] == stored

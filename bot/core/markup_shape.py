@@ -13,6 +13,7 @@ there to accommodate ink would put the crop path one refactor away from a bug.
 Duplicating a six-line _coord is the cheaper mistake.
 """
 import json
+import math
 import re
 
 PEN = "pen"
@@ -22,7 +23,11 @@ TEXT = "text"
 #: X to rule a cell out, a Star Battle star...). Drawn by the dashboard from its
 #: symbol name, sized like text: a fraction of the image's height.
 STAMP = "stamp"
-KINDS = (PEN, LINE, TEXT, STAMP)
+#: Another picture of the same hunt placed on this one (a jigsaw piece): centred
+#: on one point, `w` wide as a fraction of this image's width, `ar` the piece's
+#: width/height, `rot` degrees. Carries no style; `locked` pins it in place.
+PIECE = "piece"
+KINDS = (PEN, LINE, TEXT, STAMP, PIECE)
 #: MUST match STAMP_SYMBOLS in frontend/src/lib/stamps.ts.
 STAMP_SYMBOLS = ("circle-white", "circle-black", "square", "cross", "dot", "star", "tick")
 
@@ -87,6 +92,17 @@ def _points(raw, least, most):
     return out
 
 
+def _rotation(value):
+    """A finite number of degrees, normalised to (-180, 180]."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise MarkupRejected("Rotation must be a number.")
+    out = _float(value, "Rotation is out of range.")
+    if not math.isfinite(out):
+        raise MarkupRejected("Rotation must be a number.")
+    out = (out + 180.0) % 360.0 - 180.0
+    return 180.0 if out == -180.0 else out
+
+
 def parse_mark(payload) -> tuple[str, str, str | None]:
     """Validate a mark and return (kind, shape JSON ready to store, text).
 
@@ -106,6 +122,19 @@ def parse_mark(payload) -> tuple[str, str, str | None]:
         if not text:
             raise MarkupRejected("A text box needs some text.")
         return kind, json.dumps({"points": points, "size": size}), text
+    if kind == PIECE:
+        points = _points(payload.get("points"), 1, 1)
+        media = payload.get("media")
+        if isinstance(media, bool) or not isinstance(media, int) or media < 1:
+            raise MarkupRejected("A piece needs the picture it shows.")
+        locked = payload.get("locked", False)
+        if not isinstance(locked, bool):
+            raise MarkupRejected("Locked must be true or false.")
+        return kind, json.dumps({
+            "points": points, "media": media,
+            "w": _number(payload.get("w"), "Piece width", 0.005, 2.0),
+            "ar": _number(payload.get("ar"), "Piece shape", 0.01, 100.0),
+            "rot": _rotation(payload.get("rot")), "locked": locked}), None
     if kind == STAMP:
         points = _points(payload.get("points"), 1, 1)
         size = _number(payload.get("size"), "Stamp size", 0.001, 1.0)
