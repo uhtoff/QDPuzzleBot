@@ -71,11 +71,12 @@ image appears on Plum Meta's strip and opens in mark-up with the six pieces in a
 
 ## 2. Pieces in mark-up
 
-**Storage.** A new mark kind, `piece`, in the existing `media_markup` table. `kind` is a
-VARCHAR and `shape` is JSON text, so **no schema change is expected**. Shape:
+**Storage.** A new mark kind, `piece`, in the existing `media_markup` table. Shape:
 `{"points": [[cx, cy]], "media": <source media id>, "w": <width as a fraction of the board
-width>, "rot": <degrees>, "locked": false}`. The height follows from the source image's
-aspect ratio. Validated in `bot/core/markup_shape.py` like the other kinds: the centre within
+width>, "ar": <source height / source width>, "rot": <degrees>, "locked": false}`. The
+height follows from `ar`. *Revised while planning:* one migration adds a nullable,
+indexed `piece_media_id` column (FK to `media`, ON DELETE CASCADE) written for piece marks
+only, so the media sweep can protect sources with an indexed join rather than a JSON scan. Validated in `bot/core/markup_shape.py` like the other kinds: the centre within
 the margin, `w` and `rot` in range, `media` an integer. A piece has **no style**: the
 `piece` kind skips `parse_style` and stores an empty style (`{}`), and the frontend type
 allows that. *My call.*
@@ -115,7 +116,9 @@ allows that. *My call.*
   selected to unlock it.
 - Pieces draw **under** every other mark (lines, text, stamps go on top), in creation
   order. *My call.* No bring-to-front for now.
-- Undo covers add, move, resize, rotate, lock and remove, as for other marks.
+- Undo removes pieces you added, as it removes other marks you added. Moving, resizing,
+  rotating and locking are not undone, as moving other marks is not today. *(Corrected
+  while planning: the first draft said undo covered moves, which mark-up does not do.)*
 - Pieces are part of mark-up, so Copy / Post to Discord / snapshots (`markupSnapshot.ts`)
   must draw them, loading each source image the way the overlay loads images.
 - Live sync and the optimistic "on screen at once, saved in the background" behaviour are
