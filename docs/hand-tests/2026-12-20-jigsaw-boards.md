@@ -51,3 +51,12 @@ fakes.
     picture strip does offer **Add pieces**.
 12. Use the "Jigsaw" picture as an overlay layer (Overlay button, with another picture as
     background): it shows with its pieces, in position.
+13. Pieces from a real computer (not run yet; the e2e suite cannot read a folder's bytes):
+    on a folder of about 10 piece pictures (a few PNGs with transparent corners, names like
+    `piece1.png` ... `piece10.png`, plus a `notes.txt`), and the same folder as a zip made on
+    your own machine (Windows Explorer's "Send to > Compressed folder" or macOS Compress, which
+    adds `__MACOSX`): **New jigsaw > Choose a folder…**, then again with **Choose a zip…**. Each
+    lists the pictures only, in order `piece1`, `piece2` ... `piece10`, all ticked; **Create**
+    shows "Uploading n of N…", the dialog will not close meanwhile, the board opens with the
+    pieces in that order at their relative sizes, and none appears in the puzzle's picture strip.
+    Repeat with **Add pieces** on an existing board, and drag the folder onto the box instead.

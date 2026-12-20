@@ -16,6 +16,7 @@ import { layoutPieceBatch } from "../lib/pieceLayout";
 import type { MarkPayload } from "../lib/markupCache";
 import type { PickerImage } from "../lib/overlay/pickerImages";
 import type { useDeleteMark, useUpdateMark } from "../api";
+import type { UploadedPiece } from "./usePieceUploads";
 import type { MarkStyle, MediaMark } from "../types";
 import { notifyError } from "../util";
 
@@ -167,28 +168,28 @@ export function usePieceEditor({
     setSelectedId(null);
   };
 
-  /** One new piece per chosen image, in the middle of what is on screen. Each source is
-   *  loaded first for its shape; one that will not load is left out, with one toast. */
-  const addPieces = async (chosen: PickerImage[]) => {
+  /** One new piece per chosen picture of the puzzle and per picture already uploaded from the
+   *  computer, in the middle of what is on screen. Each puzzle picture is loaded first for its
+   *  shape; one that will not load is left out, with one toast. */
+  const addPieces = async (chosen: PickerImage[], uploaded: UploadedPiece[] = []) => {
     const img = imgRef.current?.getBoundingClientRect();
     const frame = frameRef.current?.getBoundingClientRect();
-    if (!img || !frame || chosen.length === 0) return;
+    if (!img || !frame || chosen.length + uploaded.length === 0) return;
     // Read now: the view may move while the sources load. As normalised board coordinates.
     const view = {
       left: (frame.left - img.left) / img.width, right: (frame.right - img.left) / img.width,
       top: (frame.top - img.top) / img.height, bottom: (frame.bottom - img.top) / img.height,
     };
     const sizes = await Promise.all(chosen.map((c) => naturalSize(c.url)));
-    const ok = chosen.flatMap((c, i) => {
-      const s = sizes[i];
-      return s ? [{ c, s, ar: Math.min(100, Math.max(0.01, Math.round((s.h / s.w) * 10000) / 10000)) }] : [];
-    });
+    const fromPuzzle = chosen.flatMap((c, i) => (sizes[i] ? [{ mediaId: c.mediaId, s: sizes[i] as { w: number; h: number } }] : []));
+    const ok = [...fromPuzzle, ...uploaded.map((u) => ({ mediaId: u.mediaId, s: u.size }))].map((o) => (
+      { ...o, ar: Math.min(100, Math.max(0.01, Math.round((o.s.h / o.s.w) * 10000) / 10000)) }));
     // Relative scale kept: one scale and a grid fitted to the view, inside the server's margin.
     const { widths, points } = layoutPieceBatch(ok.map((o) => o.s), view, boardW, boardH);
-    ok.forEach(({ c, ar }, i) => {
-      create({ kind: "piece", points: [points[i]], media: c.mediaId, w: widths[i], ar, rot: 0, locked: false }, {});
+    ok.forEach(({ mediaId, ar }, i) => {
+      create({ kind: "piece", points: [points[i]], media: mediaId, w: widths[i], ar, rot: 0, locked: false }, {});
     });
-    const skipped = chosen.length - ok.length;
+    const skipped = chosen.length - fromPuzzle.length;
     if (skipped > 0) {
       notifyError(skipped === 1
         ? "One picture couldn't be loaded, so it wasn't added."

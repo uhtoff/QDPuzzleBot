@@ -2,9 +2,12 @@
 // being marked up; the Move tool drags, and a piece can be locked (drags and Remove refused,
 // the Eraser never takes it) and unlocked. The fake answers the markup routes as the server
 // does, pushing each write's "markup" event and refusing changes to a locked piece with a 409.
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { zipSync } from "fflate";
 import type { Locator, Page } from "@playwright/test";
-import { DUCK_POND, type FakeApi } from "./fakeApi";
+import { DUCK_POND, HUNT_UID, type FakeApi } from "./fakeApi";
 import { expect, expectOpen, openBoard, openDrawer, png, still, test, toasts } from "./helpers";
 
 const BOARD = 9201, WIDE = 9202, TALL = 9203;
@@ -460,4 +463,97 @@ test("an evidence picture with pieces on it shows its board in the strip; one wi
   await expect(thumb).toHaveCount(1);
   await expect(thumb.locator('[data-piece] img')).toHaveCount(1);
   await expect(thumb.locator('[data-piece] img')).toHaveAttribute("src", `/api/media/${WIDE}`);
+});
+
+// ---- Pieces from the computer -----------------------------------------------------------------
+
+const pieceWidth = (api: FakeApi, mark: { shape: unknown }) => api.media.get((mark.shape as { media: number }).media)!.readUInt32BE(16);
+const upload = (name: string, data: Buffer) => ({ name, mimeType: name.endsWith(".png") ? "image/png" : "text/plain", buffer: data });
+const piecePng = (w: number) => png(w, 80, { x: 4, y: 4, s: 8 }, [0x74, 0xc0, 0xfc]);
+
+test("New jigsaw from a zip: the pictures are pieces in filename order, a text file is skipped silently, none join the strip", async ({ page, api }) => {
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  await page.getByRole("button", { name: "New jigsaw" }).click();
+  const dialog = page.getByRole("dialog", { name: "New jigsaw" });
+  const zip = Buffer.from(zipSync({
+    "set/piece10.png": piecePng(300), "set/piece2.png": piecePng(200), "set/piece1.png": piecePng(100),
+    "set/notes.txt": Buffer.from("hello"), "__MACOSX/set/._piece1.png": Buffer.from("junk"),
+  }));
+  await dialog.getByLabel("Piece zip", { exact: true }).setInputFiles(upload("pieces.zip", zip));
+  await expect(dialog.getByText(/^piece\d+\.png$/)).toHaveText(["piece1.png", "piece2.png", "piece10.png"]);
+  await dialog.getByRole("button", { name: "Create with 3 pieces" }).click();
+
+  // Three pieces then the board (9903); the pieces are in natural order and not on the puzzle.
+  await expect.poll(() => api.marksOn(9903).length).toBe(3);
+  expect(api.marksOn(9903).map((m) => pieceWidth(api, m))).toEqual([100, 200, 300]);
+  expect(api.puzzleImages.get(DUCK_POND)!.map((i) => i.media_id)).toEqual([9903]);
+  await expect(page.locator(`img[src="/api/media/9903"][draggable=false]`).first()).toBeVisible();
+  await expect(toasts(page)).toHaveCount(0);
+});
+
+test("a folder chosen on the computer lists its pictures in natural order of their paths, skipping the rest", async ({ page, api }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pieces-"));
+  fs.mkdirSync(path.join(dir, "sub"));
+  fs.writeFileSync(path.join(dir, "piece2.png"), piecePng(200));
+  fs.writeFileSync(path.join(dir, "piece10.png"), piecePng(300));
+  fs.writeFileSync(path.join(dir, "sub", "a.png"), piecePng(100));
+  fs.writeFileSync(path.join(dir, "readme.txt"), "x");
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  await page.getByRole("button", { name: "New jigsaw" }).click();
+  const dialog = page.getByRole("dialog", { name: "New jigsaw" });
+  await dialog.getByLabel("Piece folder", { exact: true }).setInputFiles(dir);
+  await expect(dialog.getByText(/^(piece\d+|a)\.png$/)).toHaveText(["piece2.png", "piece10.png", "a.png"]);
+  // Not created here: Chromium sends a directory input's files from disk, which Playwright's
+  // route cannot read back (the fake sees an empty body), so the upload of a folder's files is
+  // covered by the same code path in the files and zip tests; this one covers the folder reading.
+  await expect(dialog.getByRole("button", { name: "Create with 3 pieces" })).toBeEnabled();
+  expect(api.requests.some((r) => r.method === "POST")).toBe(false);
+});
+
+test("Add pieces from two chosen files places them on the board and not on the puzzle", async ({ page, api }) => {
+  seed(api);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Add pieces" }).click();
+  const picker = page.getByRole("dialog", { name: "Add pieces" });
+  await picker.getByLabel("Piece files", { exact: true }).setInputFiles([upload("b.png", piecePng(200)), upload("a.png", piecePng(100))]);
+  await picker.getByRole("button", { name: "Add 2 pieces" }).click();
+  await expect.poll(() => api.marksOn(BOARD).length).toBe(2);
+  expect(api.marksOn(BOARD).map((m) => pieceWidth(api, m))).toEqual([100, 200]); // natural order, not the order picked
+  expect(api.puzzleImages.get(DUCK_POND)!.map((i) => i.media_id)).toEqual([BOARD, WIDE, TALL]);
+  await expect(picker).toBeHidden();
+  for (const m of api.marksOn(BOARD)) await expect(pieceEl(page, m.id)).toBeVisible();
+});
+
+test("a file over the upload limit is named once, and the rest are still added", async ({ page, api }) => {
+  const small = piecePng(100), big = png(1500, 1500, { x: 4, y: 4, s: 8 }, [0x10, 0x20, 0x30]);
+  api.uploadMaxBytes = Math.round((small.length + big.length) / 2);
+  expect(big.length).toBeGreaterThan(small.length);
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  await page.getByRole("button", { name: "New jigsaw" }).click();
+  const dialog = page.getByRole("dialog", { name: "New jigsaw" });
+  await dialog.getByLabel("Piece files", { exact: true }).setInputFiles([upload("small.png", small), upload("huge.png", big)]);
+  await dialog.getByRole("button", { name: "Create with 2 pieces" }).click();
+  await expect.poll(() => api.marksOn(9901).length).toBe(1);
+  await expect(toasts(page)).toHaveCount(1);
+  await expect(toasts(page)).toContainText("huge.png");
+  expect(api.requests.filter((r) => r.method === "POST" && r.path === `/api/hunts/${HUNT_UID}/media`)).toHaveLength(2);
+});
+
+test("the dialog cannot be closed while pieces upload", async ({ page, api }) => {
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  await page.getByRole("button", { name: "New jigsaw" }).click();
+  const dialog = page.getByRole("dialog", { name: "New jigsaw" });
+  await dialog.getByLabel("Piece files", { exact: true }).setInputFiles([upload("a.png", piecePng(100)), upload("b.png", piecePng(120))]);
+  const release = api.hold("media_upload");
+  await dialog.getByRole("button", { name: "Create with 2 pieces" }).click();
+  await release.arrived;
+  await expect(dialog.getByRole("status")).toContainText("Uploading");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  release.release();
+  await expect.poll(() => api.marksOn(9902).length).toBe(2);
 });

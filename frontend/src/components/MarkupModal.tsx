@@ -15,12 +15,14 @@ type Props = {
   postDestination?: string;
   /** Pictures that can be added as jigsaw pieces; only a surface that knows the puzzle passes it. */
   pieceSources?: PickerImage[];
+  /** The hunt the puzzle is in: lets pieces be added from the computer. */
+  huntUid?: string;
 };
 
 /** Full-screen wrapper so a marked-up image gets the whole window. Everything
  *  else lives in MarkupCanvas, which is reused by any surface that has a
  *  media id. */
-export function MarkupModal({ mediaId, alt, onClose, postTarget, postDestination, pieceSources }: Props) {
+export function MarkupModal({ mediaId, alt, onClose, postTarget, postDestination, pieceSources, huntUid }: Props) {
   /** Escape is the editor's while it holds a selected piece or the piece picker. */
   const [escapeHeld, setEscapeHeld] = useState(false);
   return (
@@ -41,7 +43,7 @@ export function MarkupModal({ mediaId, alt, onClose, postTarget, postDestination
       {mediaId != null && (
         <MarkupCanvas mediaId={mediaId} alt={alt} onSave={onClose}
                       postTarget={postTarget} postDestination={postDestination}
-                      pieceSources={pieceSources} onHoldEscape={setEscapeHeld} />
+                      pieceSources={pieceSources} huntUid={huntUid} onHoldEscape={setEscapeHeld} />
       )}
     </Modal>
   );

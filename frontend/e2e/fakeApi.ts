@@ -56,7 +56,7 @@ export const EVIDENCE: EvidenceItem[] = [
 
 /** The routes a test can fail or hold. */
 export type RouteKey = "placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence"
-  | "mark_create" | "mark_edit" | "mark_delete";
+  | "mark_create" | "mark_edit" | "mark_delete" | "media_upload";
 export interface Sent { method: string; path: string; body: unknown }
 interface Failure { status: number; body: unknown }
 interface Hold { key: RouteKey; arrived: Promise<void>; release: () => void; markArrived: () => void; gate: Promise<void> }
@@ -95,6 +95,8 @@ export class FakeApi {
   private markSeq = new Map<number, number>();
   private nextMarkId = 60001;
   private nextMediaId = 9900;
+  /** The upload limit /api/auth/me reports (as the server does); null leaves it out. */
+  uploadMaxBytes: number | null = null;
   private nextImageId = 950;
   /** Each picture's caption, as PATCH /api/media/<id> set it. */
   readonly captions = new Map<number, string>();
@@ -248,6 +250,7 @@ export class FakeApi {
       await held.gate;
     }
     const upload = req.method() === "POST" && url.pathname === `/api/hunts/${HUNT_UID}/media`;
+    if (upload) await this.waitHold("media_upload");
     const reply = upload ? this.upload(req.postDataBuffer()) : await this.answer(req.method(), url.pathname, body as Record<string, unknown> | null);
     // As the server does: the service call publishes the board event (WebNotifier, via
     // `@pushes_board()`) before the route returns, so it reaches the page around the reply.
@@ -269,15 +272,19 @@ export class FakeApi {
     return json({ id, url: `/api/media/${id}`, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), tile_status: "none" }, 201);
   }
 
+  private async waitHold(key: RouteKey) {
+    const i = this.holds.findIndex((h) => h.key === key);
+    if (i > -1) {
+      const [h] = this.holds.splice(i, 1);
+      h.markArrived();
+      await h.gate;
+    }
+  }
+
   private async answer(method: string, p: string, body: Record<string, unknown> | null): Promise<Reply> {
     const key = routeKey(method, p);
     if (key) {
-      const i = this.holds.findIndex((h) => h.key === key);
-      if (i > -1) {
-        const [h] = this.holds.splice(i, 1);
-        h.markArrived();
-        await h.gate;
-      }
+      await this.waitHold(key);
       const f = this.failures.get(key)?.shift();
       if (f) return json(f.body, f.status);
     }
@@ -299,7 +306,7 @@ export class FakeApi {
     let m: RegExpMatchArray | null;
     if (method === "GET") {
       if (p === "/api/auth/site") return json({ name: "Puzzbot", test_instance: false, contact: "" });
-      if (p === "/api/auth/me") return json({ authenticated: true, user: fx.me });
+      if (p === "/api/auth/me") return json({ authenticated: true, user: fx.me, ...(this.uploadMaxBytes != null ? { upload_max_bytes: this.uploadMaxBytes } : {}) });
       if (p === "/api/hunts") return json(fx.hunts);
       if (p === `/api/hunts/${HUNT_UID}`) return json(this.detail);
       if (p === "/api/guilds") return json({ guilds: fx.guilds });
@@ -491,6 +498,7 @@ export class FakeApi {
 
 function routeKey(method: string, p: string): RouteKey | null {
   if (method === "GET") return null;
+  if (method === "POST" && /^\/api\/hunts\/[^/]+\/media$/.test(p)) return "media_upload";
   if (/\/given\/\d+\/placement$/.test(p)) return "placement";
   if (/\/given\/\d+\/feeds_nothing$/.test(p)) return "feeds_nothing";
   if (/\/given_expected$/.test(p)) return "given_expected";

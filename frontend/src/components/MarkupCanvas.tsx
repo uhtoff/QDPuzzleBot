@@ -24,6 +24,7 @@ import { MarkupPieces } from "./MarkupPieces";
 import { PiecePicker } from "./PiecePicker";
 import { PieceSelection } from "./PieceSelection";
 import { usePieceEditor } from "../hooks/usePieceEditor";
+import { usePieceUploads } from "../hooks/usePieceUploads";
 import type { PickerImage } from "../lib/overlay/pickerImages";
 import { loadPieceSources, releaseSource } from "../lib/overlay/load";
 
@@ -144,12 +145,14 @@ type Props = {
   /** The pictures that can be added as jigsaw pieces. Only a surface that knows the
    *  puzzle passes it; without it there is no Add pieces. */
   pieceSources?: PickerImage[];
+  /** The hunt the pictures belong to: with it, pieces can be added from the computer. */
+  huntUid?: string;
   /** Told whether Escape is the editor's own just now (a piece selected, the piece
    *  picker open), so the surface around it does not close on that Escape. */
   onHoldEscape?: (held: boolean) => void;
 };
 
-export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination, pieceSources, onHoldEscape }: Props) {
+export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination, pieceSources, huntUid, onHoldEscape }: Props) {
   const marks = useMarkup(mediaId);
   const createMark = useCreateMark(mediaId);
   const deleteMark = useDeleteMark(mediaId);
@@ -353,6 +356,9 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   }, [createMark]);
 
   const [pickerOpen, setPickerOpen] = useState(false);
+  const uploadPieces = usePieceUploads(huntUid ?? "");
+  const [adding, setAdding] = useState(false);
+  const [addProgress, setAddProgress] = useState<{ done: number; total: number } | null>(null);
   const pieces = usePieceEditor({
     marks: marks.data ?? [], imgRef, frameRef, boardW: imgBox.w, boardH: imgBox.h, create, updateMark, deleteMark,
     forget: (id) => { mine.current = mine.current.filter((e) => e.id !== id); },
@@ -1003,9 +1009,19 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       </Box>
 
       {pieceSources && (
-        <Modal opened={pickerOpen} onClose={() => setPickerOpen(false)} title="Add pieces" size="xl">
+        <Modal opened={pickerOpen} onClose={() => { if (!adding) setPickerOpen(false); }} title="Add pieces" size="xl"
+               closeOnClickOutside={!adding} closeOnEscape={!adding} withCloseButton={!adding}>
           <PiecePicker images={pieceSources} onCancel={() => setPickerOpen(false)}
-                       onAdd={(chosen) => { setPickerOpen(false); void pieces.addPieces(chosen); }} />
+                       fromComputer={huntUid != null} busy={adding} progress={addProgress}
+                       onAdd={(chosen, files) => {
+                         if (files.length === 0) { setPickerOpen(false); void pieces.addPieces(chosen); return; }
+                         // Files go up first, with the picker held open; then everything is placed together.
+                         setAdding(true);
+                         void uploadPieces(files, (done, total) => setAddProgress({ done, total }))
+                           .then((uploaded) => pieces.addPieces(chosen, uploaded))
+                           .catch((err) => notifyError(err))
+                           .finally(() => { setAdding(false); setAddProgress(null); setPickerOpen(false); });
+                       }} />
         </Modal>
       )}
 

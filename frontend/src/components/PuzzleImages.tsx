@@ -424,6 +424,7 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
         postTarget={postTarget}
         postDestination={postTarget ? postDestination(postTarget, true) : undefined}
         pieceSources={pieceSources}
+        huntUid={uid}
       />
 
       {editable && (

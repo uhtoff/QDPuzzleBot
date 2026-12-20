@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createMarkRequest, updateCaptionRequest, useAttachPuzzleImage, useUploadMedia } from "../api";
 import { BOARD_COLOURS, boardLayout, naturalSize } from "../lib/jigsawBoard";
 import type { PickerImage } from "../lib/overlay/pickerImages";
+import { usePieceUploads } from "../hooks/usePieceUploads";
 import { notifyError } from "../util";
 import { PiecePicker } from "./PiecePicker";
 
@@ -38,24 +39,32 @@ export function NewJigsawModal({ opened, onClose, puzzleId, uid, images, onCreat
   const { mutateAsync: upload } = useUploadMedia(uid);
   const { mutateAsync: attach } = useAttachPuzzleImage(puzzleId);
   const [colour, setColour] = useState<string>(BOARD_COLOURS[2].value);
+  const uploadPieces = usePieceUploads(uid);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   // A ref too: a second click before the re-render must not start a second board.
   const running = useRef(false);
 
-  const create = async (chosen: PickerImage[]) => {
+  const create = async (chosen: PickerImage[], files: File[]) => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     let boardId: number | null = null;
     try {
       const sizes = await Promise.all(chosen.map((c) => naturalSize(c.url)));
-      const ok = chosen.flatMap((c, i) => (sizes[i] ? [{ c, s: sizes[i] as { w: number; h: number } }] : []));
-      const skipped = chosen.length - ok.length;
+      const fromPuzzle = chosen.flatMap((c, i) => (sizes[i] ? [{ mediaId: c.mediaId, s: sizes[i] as { w: number; h: number } }] : []));
+      const skipped = chosen.length - fromPuzzle.length;
       if (skipped > 0) {
         notifyError(skipped === 1
           ? "One picture couldn't be loaded, so it wasn't added."
           : `${skipped} pictures couldn't be loaded, so they weren't added.`);
       }
+      // Pictures from the computer go up first (as media of their own, not the puzzle's).
+      const uploaded = files.length > 0 ? await uploadPieces(files, (done, total) => setProgress({ done, total })) : [];
+      setProgress(null);
+      const ok = [...fromPuzzle, ...uploaded.map((u) => ({ mediaId: u.mediaId, s: u.size }))];
+      // Files were chosen but none could be used: no empty board, the toast says why.
+      if (files.length > 0 && ok.length === 0) return;
       const { boardW, boardH, placed } = boardLayout(ok.map((o) => o.s));
       const blob = await drawBoard(boardW, boardH, colour);
       const media = await upload(new File([blob], "jigsaw.png", { type: "image/png" }));
@@ -65,13 +74,13 @@ export function NewJigsawModal({ opened, onClose, puzzleId, uid, images, onCreat
       qc.invalidateQueries({ queryKey: ["puzzle-images"] });
       let failed = 0;
       for (let i = 0; i < ok.length; i++) {
-        const { c, s } = ok[i];
+        const { mediaId, s } = ok[i];
         const ar = Math.min(100, Math.max(0.01, Math.round((s.h / s.w) * 10000) / 10000));
         const p = placed[i];
         try {
           await createMarkRequest(media.id, {
             kind: "piece", points: [[Math.round(p.cx * 10000) / 10000, Math.round(p.cy * 10000) / 10000]],
-            media: c.mediaId, w: Math.round(p.w * 10000) / 10000, ar, rot: 0, locked: false,
+            media: mediaId, w: Math.round(p.w * 10000) / 10000, ar, rot: 0, locked: false,
           }, {});
         } catch {
           failed++;
@@ -85,6 +94,7 @@ export function NewJigsawModal({ opened, onClose, puzzleId, uid, images, onCreat
       notifyError(err);
     } finally {
       running.current = false;
+      setProgress(null);
       setBusy(false);
     }
     // Whatever was made is opened, so a part-made jigsaw is not left orphaned out of sight.
@@ -110,7 +120,8 @@ export function NewJigsawModal({ opened, onClose, puzzleId, uid, images, onCreat
             ))}
           </Group>
         </div>
-        <PiecePicker images={images} onAdd={(chosen) => void create(chosen)} onCancel={onClose}
+        <PiecePicker images={images} onAdd={(chosen, files) => void create(chosen, files)} onCancel={onClose}
+                     fromComputer progress={progress}
                      intro="Tick the pictures to start on the board as jigsaw pieces."
                      action={{ label: (n) => (busy ? "Creating…" : n === 0 ? "Create" : `Create with ${n} ${n === 1 ? "piece" : "pieces"}`), allowEmpty: true, busy }} />
       </Stack>
