@@ -110,10 +110,23 @@ export function usePieceEditor({
     begin(e, m, "body", v);
   };
 
+  /** Drop a drag whose piece a teammate has locked or removed meanwhile (their change
+   *  arrived live): it goes back to its saved place, quietly, with nothing sent.
+   *  True when the drag was dropped. */
+  const dropIfGone = (d: Drag): boolean => {
+    const now = marks.find((m) => m.id === d.id);
+    if (now && !now.shape.locked) return false;
+    drag.current = null;
+    setLive(null);
+    if (!now) setSelectedId(null);
+    return true;
+  };
+
   /** True when the move belonged to a piece drag. */
   const move = (e: React.PointerEvent): boolean => {
     const d = drag.current;
     if (!d) return false;
+    if (dropIfGone(d)) return true;
     const v = view();
     if (!v) return true;
     d.g = dragPiece(d.start, boardW, boardH, d.handle, d.from, toBoard(v, e), e.shiftKey);
@@ -125,6 +138,7 @@ export function usePieceEditor({
   const release = (): boolean => {
     const d = drag.current;
     if (!d) return false;
+    if (dropIfGone(d)) return true;
     drag.current = null;
     const patch = d.g ? piecePatch(d.start, d.handle, d.g) : null;
     if (!patch) { setLive(null); return true; }

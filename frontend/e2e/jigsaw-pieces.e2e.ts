@@ -64,6 +64,13 @@ async function drag(page: Page, from: { x: number; y: number }, dx: number, dy: 
   await page.mouse.up();
 }
 
+/** A request made after everything the page has already sent, answered: once it is back, a
+ *  write the last gesture made (a PATCH on pointer-up) has reached the fake. Without this an
+ *  "and nothing was sent" check can run before the request it is meant to catch. */
+async function fence(page: Page) {
+  await page.evaluate(() => fetch("/api/auth/site").then((r) => r.text()));
+}
+
 /** Where a stored centre is on screen, from the board image's box. */
 async function screenOf(page: Page, [x, y]: [number, number]) {
   const r = (await boardImg(page).boundingBox())!;
@@ -196,4 +203,74 @@ test("undoing a piece someone has since locked is refused once, and that undo is
   await expect(pieceEl(page, a.id)).toHaveCount(0);
   await expect.poll(() => api.marksOn(BOARD).map((m) => m.id)).toEqual([b.id]);
   await expect(toasts(page)).toHaveCount(1);
+});
+
+test.describe("a teammate's change arrives mid-drag", () => {
+  test("locked: the drag is dropped, the piece goes back, nothing is sent and no toast", async ({ page, api }) => {
+    seed(api);
+    await openEditor(page);
+    const [, b] = await addBoth(page, api);
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    const start = await centreOf(pieceEl(page, b.id));
+    const sent = api.mutations().length;
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 40, start.y + 20, { steps: 4 });
+    await expect.poll(async () => (await centreOf(pieceEl(page, b.id))).x).toBeGreaterThan(start.x + 30);
+    await api.changeMarkFromOutside(BOARD, b.id, (m) => { m.shape.locked = true; });
+    await expect(pieceEl(page, b.id).getByRole("img", { name: "Locked" })).toBeVisible();
+    await page.mouse.move(start.x + 80, start.y + 40, { steps: 4 });
+    await page.mouse.up();
+    await fence(page);
+    await expect.poll(() => centreOf(pieceEl(page, b.id))).toEqual(start);
+    expect(api.mutations().length).toBe(sent);
+    await expect(toasts(page)).toHaveCount(0);
+    // Still selected (it is there, just locked): Unlock is offered.
+    await expect(editor(page).getByRole("button", { name: "Unlock" })).toBeVisible();
+  });
+
+  test("removed: the drag is dropped quietly and the selection cleared", async ({ page, api }) => {
+    seed(api);
+    await openEditor(page);
+    const [a, b] = await addBoth(page, api);
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    const start = await centreOf(pieceEl(page, b.id));
+    const sent = api.mutations().length;
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 40, start.y + 20, { steps: 4 });
+    await expect(editor(page).getByRole("button", { name: "Lock", exact: true })).toBeVisible();
+    await api.removeMarkFromOutside(BOARD, b.id);
+    await expect(pieceEl(page, b.id)).toHaveCount(0);
+    await page.mouse.move(start.x + 80, start.y + 40, { steps: 4 });
+    await page.mouse.up();
+    await fence(page);
+    expect(api.mutations().length).toBe(sent);
+    await expect(toasts(page)).toHaveCount(0);
+    await expect(editor(page).getByRole("button", { name: "Lock", exact: true })).toHaveCount(0);
+    await expect(pieceEl(page, a.id)).toBeVisible();
+  });
+});
+
+test("Ctrl-drag pans the board with its pieces and writes nothing", async ({ page, api }) => {
+  seed(api);
+  await openEditor(page);
+  const [a, b] = await addBoth(page, api);
+  const before = [await centreOf(pieceEl(page, a.id)), await centreOf(pieceEl(page, b.id))];
+  const board = await centreOf(boardImg(page));
+  const sent = api.mutations().length;
+  // Pressed on a piece, with the Move tool out: Ctrl still pans rather than moving it.
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await page.keyboard.down("Control");
+  await drag(page, before[1], -90, 50);
+  await page.keyboard.up("Control");
+  await fence(page);
+  const after = [await centreOf(pieceEl(page, a.id)), await centreOf(pieceEl(page, b.id))];
+  const boardAfter = await centreOf(boardImg(page));
+  for (const [p, q] of [[before[0], after[0]], [before[1], after[1]], [board, boardAfter]]) {
+    expect(q.x - p.x).toBeCloseTo(-90, 0);
+    expect(q.y - p.y).toBeCloseTo(50, 0);
+  }
+  expect(api.mutations().length).toBe(sent);
+  expect(api.marksOn(BOARD).map((m) => m.shape.points)).toEqual([a.shape.points, b.shape.points]);
 });

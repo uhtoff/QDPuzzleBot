@@ -164,6 +164,14 @@ export class FakeApi {
     change(m);
     this.pushMarkup(mediaId, { op: "upsert", mark: clone(m) });
   }
+  /** Remove a mark the way another solver would, and push it as the server does. */
+  async removeMarkFromOutside(mediaId: number, markId: number) {
+    const list = this.marks.get(mediaId) ?? [];
+    const at = list.findIndex((x) => x.id === markId);
+    if (at < 0) throw new Error(`no mark ${markId}`);
+    list.splice(at, 1);
+    this.pushMarkup(mediaId, { op: "delete", mark_id: markId });
+  }
   /** The "markup" event the server publishes after each write (actions._notify_markup):
    *  numbered per picture, the change itself in the event. */
   private pushMarkup(mediaId: number, change: Record<string, unknown>) {
