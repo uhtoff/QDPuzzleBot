@@ -5,7 +5,7 @@ import {
   IconArrowsMove, IconArrowUpRight, IconDeviceFloppy, IconEraser, IconHighlight, IconLine,
   IconPencil, IconStar, IconTextSize, IconArrowBackUp, IconBrandDiscord,
 } from "@tabler/icons-react";
-import type { MarkKind, MarkStyle, MediaMark, PostTarget } from "../types";
+import { isStyledMark, type MarkKind, type MarkStyle, type MediaMark, type PostTarget, type StyledMark } from "../types";
 import { useCreateMark, useDeleteMark, useMarkup, useMediaInfo, usePostImage, useUpdateMark } from "../api";
 import {
   MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT, clampMove, isPanPress, isTypingTarget as isTypingEl, markHit, normPoint,
@@ -807,7 +807,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
               </marker>
             ))}
           </defs>
-          {(marks.data ?? []).filter((m) => m.kind === "pen" || m.kind === "line").map((m) => (
+          {(marks.data ?? []).filter((m): m is StyledMark => isStyledMark(m) && (m.kind === "pen" || m.kind === "line")).map((m) => (
             <MarkShape key={m.id} mark={m} points={pointsOf(m)} />
           ))}
           {stroke.length > 1 && (
@@ -839,9 +839,9 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
               were made (as the snapshot draws them), so a number typed after a
               circle sits on top of it. Stamps anchor on their CENTRE, text on
               its top-left. */}
-          {(marks.data ?? []).filter((m) =>
+          {(marks.data ?? []).filter((m): m is StyledMark => isStyledMark(m) && (
             (m.kind === "text" && m.id !== editingId)
-            || (m.kind === "stamp" && isStampSymbol(m.shape.symbol))).map((m) => {
+            || (m.kind === "stamp" && isStampSymbol(m.shape.symbol)))).map((m) => {
             const [[x, y]] = pointsOf(m);
             if (m.kind === "stamp") {
               return (
@@ -951,7 +951,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   );
 }
 
-function MarkShape({ mark, points }: { mark: MediaMark; points: [number, number][] }) {
+function MarkShape({ mark, points }: { mark: StyledMark; points: [number, number][] }) {
   const { colour, width, opacity, arrow } = mark.style;
   // Erasing is hit-tested geometrically by the frame (polylineHitsCircle), not
   // by the browser against the painted stroke: the eraser is an area, and a

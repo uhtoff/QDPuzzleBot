@@ -116,11 +116,9 @@ export function patchMark(list: MediaMark[] | undefined, id: number, patch: Mark
     if (m.id !== id) return m;
     return {
       ...m,
-      shape: {
-        ...m.shape,
-        ...(patch.points ? { points: patch.points } : {}),
-        ...(patch.piece ?? {}),
-      },
+      shape: patch.points || patch.piece
+        ? { ...m.shape, ...(patch.points ? { points: patch.points } : {}), ...(patch.piece ?? {}) }
+        : m.shape,
       style: patch.style && m.kind !== "piece" ? fullStyle(patch.style, m.style as MarkStyle) : m.style,
       text: patch.text !== undefined ? patch.text.trim() : m.text,
     };

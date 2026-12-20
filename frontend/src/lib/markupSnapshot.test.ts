@@ -258,3 +258,30 @@ describe("flattenInto", () => {
       .toThrow("Canvas isn't available in this browser.");
   });
 });
+
+describe("pieces in a snapshot", () => {
+  const piece = mark({
+    id: 9, kind: "piece", style: {},
+    shape: { points: [[3, 3]], media: 9, w: 0.2, ar: 1, rot: 0, locked: false },
+  });
+  const stroke = mark({ shape: { points: [[-0.1, 0.1], [0.5, 0.5]] } });
+
+  it("add nothing to the bounds, and make no NaN", () => {
+    const withPiece = snapshotBounds(fakeCtx().ctx, [stroke, piece], 1000, 500, opts);
+    expect(withPiece).toEqual(snapshotBounds(fakeCtx().ctx, [stroke], 1000, 500, opts));
+    expect(Object.values(withPiece).some(Number.isNaN)).toBe(false);
+  });
+
+  it("are not drawn", () => {
+    const { ctx, calls } = fakeCtx();
+    drawMarkup(ctx, {} as CanvasImageSource, [piece], 1000, 500, opts);
+    expect(calls.filter((c) => c.op !== "drawImage" && c.op !== "save" && c.op !== "restore" && c.op !== "scale")).toEqual([]);
+    expect(calls.some((c) => c.op === "stroke" || c.state.strokeStyle !== undefined)).toBe(false);
+  });
+
+  it("do not stop a stroke beside them being drawn", () => {
+    const { ctx, calls } = fakeCtx();
+    drawMarkup(ctx, {} as CanvasImageSource, [piece, stroke], 1000, 500, opts);
+    expect(calls.filter((c) => c.op === "stroke")).toHaveLength(1);
+  });
+});

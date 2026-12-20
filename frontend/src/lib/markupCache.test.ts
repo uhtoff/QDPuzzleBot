@@ -203,4 +203,9 @@ describe("pieces", () => {
   it("patchMark leaves a piece's empty style alone", () => {
     expect(patchMark([piece(1)], 1, { piece: { w: 0.4 } })[0].style).toEqual({});
   });
+
+  it("patchMark keeps a mark's shape object when the patch doesn't touch it", () => {
+    const list = [piece(1)];
+    expect(patchMark(list, 1, { text: "x" })[0].shape).toBe(list[0].shape);
+  });
 });

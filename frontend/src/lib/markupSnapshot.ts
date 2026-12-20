@@ -2,7 +2,7 @@
  *  MarkupCanvas shows on screen. Pure: it only talks to the context it is
  *  handed, so it is testable without a DOM (encodeSnapshot is the one
  *  exception and takes a real canvas). */
-import type { MediaMark } from "../types";
+import { isStyledMark, type MediaMark, type StyledMark } from "../types";
 import { MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT } from "./canvasMath";
 import { STAMP_GEOMETRY, isStampSymbol, resolvePaint } from "./stamps";
 
@@ -91,6 +91,7 @@ export function snapshotBounds(
     maxX = Math.max(maxX, x1); maxY = Math.max(maxY, y1);
   };
   for (const m of marks) {
+    if (!isStyledMark(m)) continue; // a piece draws nothing here yet
     if (m.kind === "text") {
       const [x, y] = m.shape.points[0];
       const { fs, lines } = layoutText(ctx, m, imgW, imgH, opts);
@@ -113,7 +114,7 @@ export function snapshotBounds(
   return { x, y, w: Math.ceil(snap(maxX)) - x, h: Math.ceil(snap(maxY)) - y };
 }
 
-function drawStroke(ctx: SnapshotCtx, m: MediaMark): void {
+function drawStroke(ctx: SnapshotCtx, m: StyledMark): void {
   const pts = m.shape.points;
   if (pts.length < 2) return; // the editor's polyline draws nothing for one point
   const { colour, width, opacity, arrow } = m.style;
@@ -153,7 +154,7 @@ function drawStroke(ctx: SnapshotCtx, m: MediaMark): void {
 }
 
 function drawText(
-  ctx: SnapshotCtx, m: MediaMark, imgW: number, imgH: number, opts: TextOpts,
+  ctx: SnapshotCtx, m: StyledMark, imgW: number, imgH: number, opts: TextOpts,
 ): void {
   const [x, y] = m.shape.points[0];
   ctx.save();
@@ -170,7 +171,7 @@ function drawText(
 /** A stamp: the shared 0..100 glyph, scaled to a square of side size*imgH
  *  centred on its point. Drawn in pixel space, so it is not stretched on a
  *  non-square image (the editor's HTML layer does the same). */
-function drawStamp(ctx: SnapshotCtx, m: MediaMark, imgW: number, imgH: number): void {
+function drawStamp(ctx: SnapshotCtx, m: StyledMark, imgW: number, imgH: number): void {
   const symbol = m.shape.symbol;
   if (!isStampSymbol(symbol) || m.shape.points.length < 1) return;
   const [x, y] = m.shape.points[0];
@@ -221,10 +222,11 @@ export function drawMarkup(
   ctx.drawImage(img, 0, 0, imgW, imgH);
   ctx.save();
   ctx.scale(imgW, imgH);
-  for (const m of marks) if (m.kind !== "text" && m.kind !== "stamp") drawStroke(ctx, m);
+  for (const m of marks) if (isStyledMark(m) && m.kind !== "text" && m.kind !== "stamp") drawStroke(ctx, m);
   ctx.restore();
   // Text and stamps share the editor's HTML layer, so they interleave in stored order.
   for (const m of marks) {
+    if (!isStyledMark(m)) continue;
     if (m.kind === "text") drawText(ctx, m, imgW, imgH, opts);
     else if (m.kind === "stamp") drawStamp(ctx, m, imgW, imgH);
   }
