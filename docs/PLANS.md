@@ -1877,6 +1877,37 @@ H4. **Solve.** `!solve PLUM`: the file moves to the hunt's Solved folder (same f
 H5. **The file poller.** Wait five minutes, then `!list_sheets`: still one "Matching", and the drawer's Sheets
     section shows it once with no remove control. The minis' tabs are not listed as solvers' tabs.
 
+**Part J. A puzzle and its minis stay together (added 2026-12-20; do it before Part I).** Written from the code
+and not run. In the tabs hunt, Given Final (it has a solved spreadsheet): `!p Stew Test`, then in its channel
+`!add_given kilo, lima`, `!add_mini Stew One`, `!add_mini Stew Two`, `!add_mini Stew Three`.
+
+J1. **Where new tabs go.** In the live spreadsheet the order is Stew Test, `Matching (Stew Test)`, Stew One, Stew
+    Two, Stew Three: the matching tab directly after the main tab, the minis after it, all beside their parent
+    and not at the far end of the spreadsheet.
+J2. **Solve a mini first.** `!solve_mini 1 ONE`: Stew One's tab turns green and shows its answer in the header,
+    and **stays in the live spreadsheet** with Stew Test, moving only to the end of the block: Stew Test,
+    `Matching (Stew Test)`, Stew Two, Stew Three, Stew One. It is not in the solved spreadsheet. Then `!p Next
+    Test` in the hunt's channel: its tab goes after Stew One, not in among Stew Test's tabs. `!unsolve_mini 1`
+    puts Stew One back before any solved mini; `!solve_mini 1 ONE` again for the checks below.
+J3. **Solve the puzzle.** `!solve PLUM` in Stew Test's channel. Stew Test's tab and the matching tab move to the
+    solved spreadsheet at once; within a few seconds all three minis' tabs follow, after it, the unsolved ones
+    first. Stew One is still green there; Stew Two and Stew Three keep their normal colour (they are not solved). None is left in the live
+    spreadsheet. The links to the minis in the matching tab's upper table, on the dashboard and in each mini's
+    pinned message open the tabs in the solved spreadsheet.
+J4. **Work on a mini while it is over there.** `!feeds 2 KILO`: Stew Two's own table, now in the solved
+    spreadsheet, gains KILO. In Stew Three's thread `!add_sheet Scratch`: the new tab is made in the solved
+    spreadsheet beside Stew Three, and its link in `!list_sheets` opens. `!solve_mini 2 TWO`: its tab turns
+    green there. Each mini's header still has the line naming Stew Test, and its link opens Stew Test's tab.
+J5. **Unsolve the puzzle.** `!unsolve`: Stew Test's tab and the matching tab come back to the live spreadsheet,
+    and within a few seconds all three minis' tabs come back beside it, with their colours and tables as they
+    were (Stew One and Stew Two green, Stew Three plain).
+J6. **A mini made while the puzzle is solved.** `!solve PLUM` again, wait for the minis to follow, then
+    `!add_mini Stew Four`: its tab appears in the live spreadsheet for a moment and then joins the others in the
+    solved one. `!unsolve` brings all four back.
+J7. **Files hunt, unchanged.** In Given Files, a puzzle with minis: solve a mini (its tab goes to the end of the
+    file, green), solve the puzzle (the whole file moves to the Solved folder). The same as before this change.
+    New here: with given answers on the puzzle, a new mini's tab is made after `Matching (...)`, not before it.
+
 **Part I. Deleting, and the server checks.** Back in the tabs hunt, Given Final.
 
 I1. **Delete a mini.** Type "stays" in Oxtail's Notes on the matching tab. `!delete_mini 1`, **Confirm delete**

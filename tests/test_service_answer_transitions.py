@@ -16,6 +16,8 @@ def _gsheet():
     cog = MagicMock()
     cog.move_puzzle_to_solved_sheet = AsyncMock()
     cog.restore_puzzle_from_solved_sheet = AsyncMock()
+    cog.mark_solved_in_place = AsyncMock()
+    cog.mark_unsolved_in_place = AsyncMock()
     cog.update_solution = AsyncMock()
     cog.compute_insert_index = AsyncMock(return_value=0)
     cog.mini_insert_index = AsyncMock(return_value=0)

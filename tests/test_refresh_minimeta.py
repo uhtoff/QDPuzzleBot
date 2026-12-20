@@ -29,6 +29,8 @@ def _svc_with_sheets():
     gsheet.render_contribution = AsyncMock()
     gsheet.move_puzzle_to_solved_sheet = AsyncMock()
     gsheet.restore_puzzle_from_solved_sheet = AsyncMock()
+    gsheet.mark_solved_in_place = AsyncMock()
+    gsheet.mark_unsolved_in_place = AsyncMock()
     gsheet.stamp_rollup_metadata = AsyncMock(return_value=(None, None))
     gsheet.compute_insert_index = AsyncMock(return_value=0)
     bot = MagicMock()

@@ -3152,9 +3152,16 @@ class PuzzleService:
             # uncaught raise here would incorrectly present it as failed while
             # leaving the DB out of sync with what did/didn't move to the archive.
             try:
-                # Files hunt: the cog needs the hunt's folders. Passed only
-                # then, so a tab hunt's call keeps its old shape.
-                await gsheet_cog.move_puzzle_to_solved_sheet(puzzle, **self._files_hunt_kw(hunt))
+                if self._mini_marks_in_place(hunt, puzzle):
+                    # A mini's tab stays beside its parent's (see sync_minis_side),
+                    # after the minis still unsolved.
+                    await gsheet_cog.mark_solved_in_place(
+                        puzzle, **await self._mini_block_index(gsheet_cog, puzzle, solved=True))
+                else:
+                    # Files hunt: the cog needs the hunt's folders. Passed only
+                    # then, so a tab hunt's call keeps its old shape.
+                    await gsheet_cog.move_puzzle_to_solved_sheet(
+                        puzzle, **self._files_hunt_kw(hunt))
             except Exception:
                 logger.exception("solve: failed to archive spreadsheet for puzzle %s", puzzle.id)
                 failed_puzzle_ids.append(puzzle.id)
@@ -3163,6 +3170,7 @@ class PuzzleService:
         for sheet in puzzle.additional_sheets:
             SheetsJsonDb.commit(sheet)
         self._schedule_own_matching_after_move(hunt, puzzle)
+        self._schedule_minis_side_after(hunt, puzzle)
 
         # Every roll-up, now that the tab's post-move location is committed (a
         # failed move leaves the live tab in place, still linkable). Failure
@@ -3188,6 +3196,155 @@ class PuzzleService:
 
         await self._refresh_links_to_moved(hunt, puzzle, moved_from)
         return failed_group_ids, failed_puzzle_ids
+
+    # -- A mini's tabs stay with its parent's (tabs hunts) ----------------------
+
+    def _mini_marks_in_place(self, hunt, puzzle) -> bool:
+        """Is *puzzle* a mini of a tabs hunt? Its solve or unsolve is then
+        written on its tab where it is: the tab does not cross to the solved
+        spreadsheet on its own, it goes with its parent's (sync_minis_side). A
+        files hunt already keeps a mini in its parent's file."""
+        return puzzle.mini_of is not None and not self._files_hunt_kw(hunt)
+
+    async def _mini_block_index(self, gsheet_cog, mini, *, solved: bool) -> dict:
+        """`index=` for a mini's tab within its parent's block, as a keyword dict:
+        the end of the block for a solved mini, before the first solved mini
+        for an unsolved one (the files-hunt order). {} when the mini is not
+        beside its parent yet (no parent, or on the other side: sync_minis_side
+        places it when it carries it over), so the call keeps its plain shape."""
+        parent = PuzzleJsonDb.get_by_attr(id=mini.mini_of)
+        if (parent is None or not parent.google_page_id
+                or bool(parent.on_solved_sheet) != bool(mini.on_solved_sheet)):
+            return {}
+        beside = [m for m in self.get_minis(parent.id)
+                  if m.id != mini.id and bool(m.on_solved_sheet) == bool(parent.on_solved_sheet)]
+        if solved:
+            index = await gsheet_cog.mini_block_end_index(parent, [*beside, mini])
+        else:
+            index = await gsheet_cog.mini_insert_index(parent, beside)
+        return {} if index is None else {"index": index}
+
+    def _schedule_minis_side_after(self, hunt, puzzle) -> None:
+        """A solve or unsolve of *puzzle* is committed: put its minis' tabs (or,
+        for a mini, its own and its siblings') on the parent's side."""
+        if self._files_hunt_kw(hunt):
+            return
+        if puzzle.mini_of is not None:
+            self.schedule_minis_side(hunt, puzzle.mini_of)
+        elif puzzle.is_minimeta or TagGroupJsonDb.get_minimeta_group(puzzle.id) is not None:
+            self.schedule_minis_side(hunt, puzzle.id)
+
+    def schedule_minis_side(self, hunt, parent_id: "int | None") -> None:
+        """Start sync_minis_side for *parent_id* in the background. Nothing for
+        None, nor without a running event loop; never raises, never awaits."""
+        if parent_id is None or hunt is None:
+            return
+        try:
+            task = asyncio.get_running_loop().create_task(
+                self.sync_minis_side(hunt, parent_id))
+        except RuntimeError:
+            return
+        except Exception:
+            logger.exception("could not schedule the minis of puzzle %s", parent_id)
+            return
+        self._given_matching_tasks.add(task)
+        task.add_done_callback(self._given_matching_tasks.discard)
+
+    async def sync_minis_side(self, hunt, parent_id: int) -> list:
+        """Tabs hunt: put every mini's tab (and its extras) in the spreadsheet its
+        parent's tab is in, so a puzzle and its minis are always together, as
+        they are in a files hunt's one file (user, 2026-12-20).
+
+        The rule is the state, not the event: a mini is moved when its side
+        differs from its parent's, whatever caused that (the parent solved or
+        unsolved; a mini made under a solved parent; a mini whose tab crossed on
+        its own before this rule). Nothing on a moved tab is rewritten.
+
+        Runs after the solve or unsolve has committed and released its lock,
+        taking one mini's lock at a time and deciding again under it, so it
+        never holds two puzzle locks: schedule it (schedule_minis_side), do not
+        await it while holding a puzzle's lock. A mini that fails is logged and
+        the rest are still done; whatever did move is committed either way.
+        Then the parent's roll-up (its links to the minis' tabs), the board and
+        the moved minis' pins are refreshed, best effort. Never raises. Returns
+        the minis that moved."""
+        moved: list = []
+        try:
+            gsheet_cog = self._gsheet_cog(hunt)
+            if gsheet_cog is None or self._files_hunt_kw(hunt):
+                return moved
+            # Unsolved minis first, so the solved ones end after them on the
+            # side they arrive at (the order within a block).
+            for mini in sorted(self.get_minis(parent_id), key=lambda m: (bool(m.solved), m.id)):
+                try:
+                    async with puzzle_lock(mini.id):
+                        parent = PuzzleJsonDb.get_by_attr(id=parent_id)
+                        fresh = PuzzleJsonDb.get_by_attr(id=mini.id)
+                        if (parent is None or fresh is None or fresh.mini_of != parent_id
+                                or not fresh.google_page_id):
+                            continue
+                        to_solved = bool(parent.on_solved_sheet)
+                        tabs = [fresh, *[s for s in fresh.additional_sheets
+                                         if len(s.google_page_id) > 0]]
+                        if all(bool(t.on_solved_sheet) == to_solved for t in tabs):
+                            continue
+                        index = None
+                        if not to_solved:
+                            # Back beside the parent: after the minis already
+                            # there, a solved one at the end of the block.
+                            back = [m for m in self.get_minis(parent_id)
+                                    if m.id != fresh.id and not m.on_solved_sheet]
+                            index = (await gsheet_cog.mini_block_end_index(parent, back)
+                                     if fresh.solved
+                                     else await gsheet_cog.mini_insert_index(parent, back))
+                        before = [(t.google_page_id, bool(t.on_solved_sheet)) for t in tabs]
+                        try:
+                            await gsheet_cog.move_tabs_to_side(fresh, to_solved, index)
+                        finally:
+                            # Each move sets its tab's new id as it lands: save
+                            # what landed even when a later one failed, and
+                            # refresh for it too (its links have changed).
+                            PuzzleJsonDb.commit(fresh)
+                            for sheet in fresh.additional_sheets:
+                                SheetsJsonDb.commit(sheet)
+                            if before != [(t.google_page_id, bool(t.on_solved_sheet))
+                                          for t in tabs]:
+                                moved.append(fresh)
+                except Exception:
+                    logger.exception("minis of puzzle %s: could not move mini %s to its "
+                                     "parent's spreadsheet", parent_id, mini.id)
+            if moved:
+                await self._after_minis_moved(hunt, parent_id, moved)
+        except Exception:
+            logger.exception("minis of puzzle %s: sync_minis_side failed", parent_id)
+        return moved
+
+    async def _after_minis_moved(self, hunt, parent_id, moved) -> None:
+        """Minis' tabs have new page ids: the parent's roll-up links to them
+        (and that refresh schedules its matching tab), the board carries their
+        sheet links, and each mini's pin has one. Best effort, each on its own."""
+        parent = PuzzleJsonDb.get_by_attr(id=parent_id)
+        # Each moved mini's Feeds line names its parent's tab. The parent's own
+        # move rewrote those lines while the minis were still being carried, so
+        # the write may have landed on a tab that has since been replaced by
+        # its copy: write them again, on the tabs as they are now. Never raises.
+        await self.refresh_header_links(hunt, moved, reload=True)
+        if parent is not None:
+            try:
+                await self.refresh_parent_rollup(hunt, parent)
+            except Exception:
+                logger.exception("minis of puzzle %s: roll-up refresh failed", parent_id)
+        try:
+            await self.notifier.board_changed(hunt)
+        except Exception:
+            logger.exception("minis of puzzle %s: board push failed", parent_id)
+        try:
+            guild = voice._guild_for_hunt(self.bot, hunt)
+            if guild is not None:
+                for mini in moved:
+                    await self.notifier.refresh_info(guild, hunt, mini)
+        except Exception:
+            logger.exception("minis of puzzle %s: pin refresh failed", parent_id)
 
     def _schedule_own_matching_after_move(self, hunt, puzzle):
         """A solve or unsolve has moved *puzzle*'s tabs (its matching tab among
@@ -3232,9 +3389,17 @@ class PuzzleService:
             # at the wrong position.
             existing = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.id != puzzle.id]
             try:
-                # Where the tab lands, not where it is: the live spreadsheet (None).
-                restore_idx = await gsheet_cog.compute_insert_index(puzzle.is_target, existing)
-                await gsheet_cog.restore_puzzle_from_solved_sheet(puzzle, restore_index=restore_idx)
+                if self._mini_marks_in_place(hunt, puzzle):
+                    # A mini's tab stays beside its parent's (see sync_minis_side),
+                    # back before the solved minis.
+                    await gsheet_cog.mark_unsolved_in_place(
+                        puzzle, **await self._mini_block_index(gsheet_cog, puzzle, solved=False))
+                else:
+                    # Where the tab lands, not where it is: the live spreadsheet (None).
+                    restore_idx = await gsheet_cog.compute_insert_index(
+                        puzzle.is_target, existing)
+                    await gsheet_cog.restore_puzzle_from_solved_sheet(
+                        puzzle, restore_index=restore_idx)
             except Exception:
                 # As the files branch: a failed restore (e.g. a Sheets quota
                 # 429) is badged, not fatal -- the DB state below is still
@@ -3249,6 +3414,7 @@ class PuzzleService:
         for sheet in puzzle.additional_sheets:
             SheetsJsonDb.commit(sheet)
         self._schedule_own_matching_after_move(hunt, puzzle)
+        self._schedule_minis_side_after(hunt, puzzle)
         if after_commit is not None:
             await after_commit()
 
@@ -5415,10 +5581,15 @@ class PuzzleService:
 
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
-            if files_mode:
+            if files_mode or (minimeta.google_page_id and not minimeta.on_solved_sheet):
+                # Beside its parent, in either kind of hunt: after the parent's
+                # tab, its matching tab and its other minis there.
                 insert_idx = await gsheet_cog.mini_insert_index(
-                    minimeta, self.get_minis(minimeta.id))
+                    minimeta, [m for m in self.get_minis(minimeta.id) if not m.on_solved_sheet])
             else:
+                # A tabs hunt whose parent's tab is on the solved spreadsheet (or
+                # has none): made on the live one as any puzzle is, then carried
+                # to its parent's side (sync_minis_side, scheduled below).
                 existing = PuzzleJsonDb.get_all_from_hunt(hunt.id)
                 insert_idx = await gsheet_cog.compute_insert_index(  # minis are regular
                     False, existing, spreadsheet_id=gsheet_cog.spreadsheet_of(mini))
@@ -5481,6 +5652,8 @@ class PuzzleService:
         # promote just laid out.
         if gsheet_cog is not None and len(self.get_minis(minimeta.id)) == 1:
             await self.refresh_header_links(hunt, [minimeta], reload=True)
+        if not files_mode and minimeta.on_solved_sheet:
+            self.schedule_minis_side(hunt, minimeta.id)
         return mini
 
     @pushes_board()
@@ -5497,6 +5670,10 @@ class PuzzleService:
             # Beside its puzzle's tab: in a files hunt that is the puzzle's own
             # file (or a mini's minimeta file); "" for a tab puzzle.
             google_sheet_id=puzzle.google_sheet_id or "",
+            # On its puzzle's side: an unsolved mini's tab can be on the solved
+            # spreadsheet (carried there with its solved parent), and the new
+            # tab is made beside it.
+            on_solved_sheet=bool(puzzle.on_solved_sheet),
         )
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:

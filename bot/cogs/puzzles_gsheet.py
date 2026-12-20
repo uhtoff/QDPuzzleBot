@@ -596,14 +596,7 @@ class GoogleSheets(commands.Cog):
         no unsolved puzzle tabs exist yet, or to the end of a spreadsheet with
         fewer tabs than that.
         """
-        target_ids = {
-            str(p.google_page_id) for p in puzzles
-            if getattr(p, 'is_target', False) and not p.solved and p.google_page_id
-        }
-        regular_ids = {
-            str(p.google_page_id) for p in puzzles
-            if not getattr(p, 'is_target', False) and not p.solved and p.google_page_id
-        }
+        target_ids, regular_ids = self._zone_tabs(puzzles, spreadsheet_id)
         last_target_idx = None
         last_regular_idx = None
         sheets = (await self.sheet_list(spreadsheet_id))["sheets"]
@@ -630,6 +623,35 @@ class GoogleSheets(commands.Cog):
         if last_target_idx is not None:
             return last_target_idx + 1
         return fallback
+
+    def _zone_tabs(self, puzzles, spreadsheet_id=None) -> tuple[set, set]:
+        """The tabs a new puzzle's tab must come after, as (target zone, regular
+        zone) sets of page ids in `spreadsheet_id` (None -> live).
+
+        A puzzle's tabs are one BLOCK: its main tab, its matching tab and its
+        minis' tabs, kept together (user, 2026-12-20), so a new tab never goes
+        between them. The block is in its OWNER's zone (a mini's owner is its
+        parent). An unsolved puzzle anchors with its whole block; a solved one
+        anchors nothing, but a solved MINI still does, because its tab stays in
+        its parent's block. Only tabs that are in this spreadsheet count: an
+        unsolved mini carried to the solved spreadsheet with its parent has a
+        page id of that one."""
+        here = spreadsheet_id or self.get_spreadsheet_id() or ""
+        by_id = {p.id: p for p in puzzles}
+        target_ids: set = set()
+        regular_ids: set = set()
+        for p in puzzles:
+            parent = by_id.get(getattr(p, 'mini_of', None))
+            if p.solved and parent is None:
+                continue
+            owner = parent if parent is not None else p
+            zone = target_ids if getattr(owner, 'is_target', False) else regular_ids
+            block = [p, *[s for s in (getattr(p, 'additional_sheets', None) or [])
+                          if getattr(s, 'given_matching', False) is True]]
+            for tab in block:
+                if tab.google_page_id and (self.spreadsheet_of(tab) or "") == here:
+                    zone.add(str(tab.google_page_id))
+        return target_ids, regular_ids
 
     def revert_tab_colour(self, sheet_id):
         return self._sheet_props_request(sheet_id, 'tabColor', None)
@@ -988,6 +1010,95 @@ class GoogleSheets(commands.Cog):
             puzzle_data.google_page_id = await self.move_puzzle_sheet(True, puzzle_data.google_page_id, puzzle_data.name)
             puzzle_data.on_solved_sheet = True
 
+    # --- A mini's tabs stay with its parent's (tabs hunts) ---------------------
+    #
+    # In a tabs hunt a mini's tab lives in whichever spreadsheet its parent's tab
+    # is in, as it always has in a files hunt (one file). So solving or unsolving
+    # a mini marks its tab where it is, and it is the PARENT's solve or unsolve
+    # that carries every mini's tab across (PuzzleService.sync_minis_side).
+
+    async def _mark_in_place(self, puzzle_data, header_requests, colour, index=None) -> None:
+        """Write a solve or unsolve onto *puzzle_data*'s own tab and its extras
+        in the spreadsheet each one is in: the header cells and the tab colour.
+        Nothing crosses spreadsheets; with *index*, the main tab moves to it
+        within its own (its place in its parent's block). One batch per
+        spreadsheet (a tab and its extras can be on different sides)."""
+        page = puzzle_data.google_page_id
+        offset = self._header_shift(puzzle_data, page)
+        geom = self._header_geometry(puzzle_data, page)
+        by_sheet: dict = {}
+        by_sheet.setdefault(self.spreadsheet_of(puzzle_data), []).extend(
+            [*header_requests(puzzle_data, page, offset, geom, own_tab=True), colour(page),
+             *([] if index is None else [self.move_sheet_to_index(page, index)])])
+        for sheet in puzzle_data.additional_sheets:
+            if len(sheet.google_page_id) > 0:
+                by_sheet.setdefault(self.spreadsheet_of(sheet), []).extend(
+                    [*self._extra_header_requests(puzzle_data, sheet, header_requests),
+                     colour(sheet.google_page_id)])
+        for spreadsheet_id, requests in by_sheet.items():
+            await self.batch_update({'requests': requests}, spreadsheet_id=spreadsheet_id)
+
+    async def mark_solved_in_place(self, puzzle_data: PuzzleData, index=None) -> None:
+        """Solve placement for a mini in a tabs hunt: the answer, "Solved" and
+        the green, in the spreadsheet its tab is in. It does not leave its
+        parent; *index* (mini_block_end_index) puts it after the unsolved minis."""
+        await self._mark_in_place(puzzle_data, self._solve_header_requests,
+                                  lambda page: self.change_tab_colour('green', page), index)
+
+    async def mark_unsolved_in_place(self, puzzle_data: PuzzleData, index=None) -> None:
+        """Unsolve placement for a mini in a tabs hunt: the header cleared and
+        the tab's colour gone, in the spreadsheet its tab is in; *index*
+        (mini_insert_index) puts it back before the first solved mini."""
+        await self._mark_in_place(puzzle_data, self._unsolve_header_requests,
+                                  self.revert_tab_colour, index)
+
+    async def move_tabs_to_side(self, puzzle_data: PuzzleData, to_solved: bool,
+                                index=None) -> bool:
+        """Carry *puzzle_data*'s own tab and its extras to the solved spreadsheet
+        (*to_solved*) or back to the live one, changing nothing on them: no
+        header write, no colour. Only tabs on the other side move, each under
+        its own flag, extras first and the main tab last (as a solve does). Back
+        on the live spreadsheet the main tab goes to *index* when given. Sets
+        google_page_id and on_solved_sheet on the objects as each move lands;
+        the caller commits them, whether or not this raises. True when anything
+        moved; False with no solved spreadsheet."""
+        if not self.get_solved_sheet_id():
+            return False
+        source = self.get_spreadsheet_id() if to_solved else self.get_solved_sheet_id()
+        moved = False
+        back = []           # extras now on the live spreadsheet, to place by the main tab
+        for sheet in puzzle_data.additional_sheets:
+            if len(sheet.google_page_id) > 0 and bool(sheet.on_solved_sheet) != to_solved:
+                try:
+                    name = await self.get_page_name_by_id(sheet.google_page_id, source)
+                    sheet.google_page_id = await self.move_puzzle_sheet(
+                        to_solved, sheet.google_page_id, name)
+                except Exception:
+                    # An extra whose tab has gone must not keep the main tab from
+                    # following its parent: it is left as it was, and logged.
+                    logger.exception("move_tabs_to_side: extra sheet %s of puzzle %s did "
+                                     "not move", sheet.id, puzzle_data.id)
+                    continue
+                sheet.on_solved_sheet = to_solved
+                moved = True
+                back.append(sheet.google_page_id)
+        if puzzle_data.google_page_id and bool(puzzle_data.on_solved_sheet) != to_solved:
+            # The tab's own title, not the puzzle's name: it may carry a suffix.
+            name = (await self.get_page_name_by_id(puzzle_data.google_page_id, source)
+                    or puzzle_data.name)
+            puzzle_data.google_page_id = await self.move_puzzle_sheet(
+                to_solved, puzzle_data.google_page_id, name)
+            puzzle_data.on_solved_sheet = to_solved
+            moved = True
+            if not to_solved and index is not None:
+                # Each lands at *index* in turn, so the main tab, sent last, ends
+                # there with its extras after it (as an unsolve places them).
+                await self.batch_update(
+                    {'requests': [self.move_sheet_to_index(page, index)
+                                  for page in (*back, puzzle_data.google_page_id)]},
+                    spreadsheet_id=self.get_spreadsheet_id())
+        return moved
+
     async def create_hunt_spreadsheet(self, hunt_name):
         permission = {
             'type': 'anyone',
@@ -1342,16 +1453,22 @@ class GoogleSheets(commands.Cog):
         return trim
 
     async def mini_insert_index(self, minimeta, minis) -> int:
-        """Where a new mini's tab goes in its minimeta's file (files mode):
-        after the minimeta's main tab and the unsolved minis, before the first
-        solved mini -- e.g. main, m1, m2, solved m3 -> 3. Solved is the DB flag,
-        not the tab colour. One read of the minimeta's file."""
+        """Where an UNSOLVED mini's tab goes beside its parent (either kind of
+        hunt): after the parent's main tab, its matching tab (which sits
+        directly after the main tab) and the unsolved minis, before the first
+        solved mini -- e.g. main, matching, m1, m2, solved m3 -> 4. Solved is the DB flag, not the tab colour. One read of
+        the spreadsheet the parent's tab is in."""
         solved = {str(m.google_page_id) for m in minis if m.solved and m.google_page_id}
         open_ = {str(m.google_page_id) for m in minis
                  if not m.solved and m.google_page_id}
         if minimeta.google_page_id:
             open_.add(str(minimeta.google_page_id))
-        sheets = (await self.sheet_list(self.spreadsheet_of(minimeta)))["sheets"]
+        home = self.spreadsheet_of(minimeta)
+        # The parent's matching tab stays between it and its minis (a solver's
+        # own tab in the file does not count: minis go before those, as they
+        # always have). Only in the same spreadsheet: page ids are per spreadsheet.
+        open_ |= self._matching_pages(minimeta, home)
+        sheets = (await self.sheet_list(home))["sheets"]
         first_solved = last_open = None
         for sheet in sheets:
             props = sheet["properties"]
@@ -1365,6 +1482,31 @@ class GoogleSheets(commands.Cog):
         if last_open is not None:
             return last_open + 1
         return len(sheets)
+
+    def _matching_pages(self, parent, home) -> set:
+        """Page ids of *parent*'s matching tab(s) that are in spreadsheet *home*."""
+        return {str(s.google_page_id) for s in (parent.additional_sheets or [])
+                if s.google_page_id and getattr(s, 'given_matching', False) is True
+                and self.spreadsheet_of(s) == home}
+
+    async def mini_block_end_index(self, parent, minis):
+        """Where a SOLVED mini's tab goes in a tabs hunt: the end of its parent's
+        block (after the parent's main tab, its matching tab and every mini's tab
+        that is in the same spreadsheet), as a solved mini's tab goes to the end
+        of the file in a files hunt. None when the parent's tab is not found.
+        One read of the spreadsheet the parent's tab is in."""
+        home = self.spreadsheet_of(parent)
+        block = self._matching_pages(parent, home)
+        if parent.google_page_id:
+            block.add(str(parent.google_page_id))
+        block |= {str(m.google_page_id) for m in minis
+                  if m.google_page_id and self.spreadsheet_of(m) == home}
+        last = None
+        for sheet in (await self.sheet_list(home))["sheets"]:
+            props = sheet["properties"]
+            if str(props["sheetId"]) in block and (last is None or props["index"] > last):
+                last = props["index"]
+        return None if last is None else last + 1
 
     _EXTRA_TAB_UNNAMED = "Extra Sheet for "
 

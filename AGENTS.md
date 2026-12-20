@@ -293,6 +293,20 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   `!rebuild_matching` is the one awaiting caller and therefore has no `with_puzzle_mutex`. Making
   the tab blocks other commands on that puzzle for a few seconds, once per puzzle. It is listed
   among the deliberate lock-order exceptions in the `bot/core/locks.py` docstring.
+- **A puzzle and its minis stay together** (user, 2026-12-20), in a tabs hunt as in a files hunt's one
+  file. A mini's tab lives in whichever spreadsheet its parent's tab is in. So in a tabs hunt a mini's solve
+  or unsolve is written on its tab where it is (`mark_solved_in_place` / `mark_unsolved_in_place`, chosen
+  by `_mini_marks_in_place`); it is the PARENT's solve or unsolve that carries every mini's tab across
+  (`sync_minis_side`, scheduled after the commit by `_schedule_minis_side_after`, one mini's lock at a time,
+  never awaited under a puzzle lock). The rule is the state, not the event: a mini moves whenever its side
+  differs from its parent's, which also heals minis that crossed alone before this rule (at the next solve
+  or unsolve in that family). **A block is never split, and its order is: main tab, matching tab, unsolved
+  minis, solved minis.** A new mini's tab is made by `mini_insert_index` in both kinds of hunt; a solved
+  mini's goes to `mini_block_end_index`; and `compute_insert_index` anchors a new puzzle's tab after whole
+  blocks (`_zone_tabs`: a mini's tabs and a matching tab count in their owner's zone, a solved mini still
+  counts, a tab on the other spreadsheet does not). A solver's own tab in a file is not part of the block.
+  An extra sheet is recorded on its puzzle's side (`add_sheet`), since an unsolved mini can now be on the
+  solved spreadsheet.
 - **A mini's own table** (stage 5, migration 083 `puzzles.given_ready`): each mini of a puzzle that has
   given answers carries a Table of the given answers placed on it (`matching.given_mini_rows`, written by
   `GoogleSheets.render_given_table`). It is the tab's own Table, under `contribution_table_name(page)` and in

@@ -898,16 +898,40 @@ async def test_files_mini_with_no_minimeta_file_is_refused_before_any_side_effec
 
 
 @pytest.mark.asyncio
-async def test_tabs_mini_keeps_todays_index_and_no_file_id():
+async def test_tabs_mini_goes_beside_its_parent_and_has_no_file_id():
+    # Was "keeps today's index" (compute_insert_index, after the last unsolved
+    # puzzle's tab): a mini's tab is now made beside its parent's in a tabs hunt
+    # too (user, 2026-12-20), by the rule a files hunt already used.
     svc, gsheet, guild, _hunt, minimeta = _files_mini_setup()
     hunt = make_hunt(id=10)
     minimeta.google_sheet_id = ""
+    minimeta.google_page_id = "500"
     gsheet.compute_insert_index = AsyncMock(return_value=8)
+    gsheet.mini_insert_index = AsyncMock(return_value=3)
     with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as tgdb:
         tgdb.get_by_attr.return_value.expected_feeding_answers = None  # nothing hand-set
         mini = await svc.create_mini(guild, hunt, minimeta, "Tiny")
     assert mini.google_sheet_id == ""
-    gsheet.compute_insert_index.assert_awaited_once()
-    gsheet.mini_insert_index.assert_not_awaited()
+    gsheet.mini_insert_index.assert_awaited_once()
+    assert gsheet.mini_insert_index.await_args.args[0] is minimeta
+    gsheet.compute_insert_index.assert_not_awaited()
+    assert gsheet.create_puzzle_spreadsheet.await_args.kwargs["index"] == 3
+
+
+async def test_tabs_mini_of_a_parent_on_the_solved_spreadsheet_is_made_live_then_sent_after_it():
+    svc, gsheet, guild, _hunt, minimeta = _files_mini_setup()
+    hunt = make_hunt(id=10)
+    minimeta.google_sheet_id = ""
+    minimeta.google_page_id = "900"
+    minimeta.on_solved_sheet = True
+    gsheet.compute_insert_index = AsyncMock(return_value=8)
+    gsheet.mini_insert_index = AsyncMock(return_value=3)
+    svc.schedule_minis_side = MagicMock()
+    with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as tgdb:
+        tgdb.get_by_attr.return_value.expected_feeding_answers = None
+        await svc.create_mini(guild, hunt, minimeta, "Tiny")
+    gsheet.mini_insert_index.assert_not_awaited()     # that index is for the other spreadsheet
     assert gsheet.create_puzzle_spreadsheet.await_args.kwargs["index"] == 8
+    svc.schedule_minis_side.assert_called_once_with(hunt, minimeta.id)
