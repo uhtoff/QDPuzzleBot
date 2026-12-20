@@ -286,3 +286,32 @@ def test_a_locked_piece_that_is_not_found_on_this_image_still_says_not_found(db)
     db.get_by_id.return_value = _piece_row(locked=True, media_id=99)
     with pytest.raises(markup.MarkNotFound):
         markup.delete_mark(mark_id=9, media_id=7)
+
+
+def test_a_piece_change_cannot_alter_its_picture_or_shape(db):
+    db.get_by_id.return_value = _piece_row()
+    markup.update_mark(mark_id=9, media_id=7, piece={"media": 5, "ar": 9, "w": 0.3})
+    shape = json.loads(db.update.call_args.kwargs["shape"])
+    assert (shape["media"], shape["ar"], shape["w"]) == (3, 1.5, 0.3)
+
+
+@pytest.mark.parametrize("kind, shape", [
+    ("pen", None),
+    ("stamp", {"points": [[0.1, 0.1]], "size": 0.05, "symbol": "star"}),
+])
+def test_a_piece_change_on_another_kind_changes_nothing(db, kind, shape):
+    existing = _mark(kind=kind)
+    if shape:
+        existing.shape = json.dumps(shape)
+    db.get_by_id.return_value = existing
+    markup.update_mark(mark_id=9, media_id=7, piece={"w": 0.3, "locked": True})
+    assert db.update.call_args.kwargs["shape"] is None
+
+
+@pytest.mark.parametrize("bad", ["x", [], 5])
+@pytest.mark.parametrize("kind", ["piece", "pen"])
+def test_a_piece_change_that_is_not_an_object_is_rejected(db, bad, kind):
+    db.get_by_id.return_value = _piece_row() if kind == "piece" else _mark()
+    with pytest.raises(MarkupRejected, match="A piece change must be an object."):
+        markup.update_mark(mark_id=9, media_id=7, piece=bad)
+    db.update.assert_not_called()

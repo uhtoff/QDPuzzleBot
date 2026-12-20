@@ -75,6 +75,8 @@ def update_mark(mark_id: int, media_id: int, style=None, text=None, points=None,
     size and text, a stamp its size and symbol.
     """
     existing = _owned(mark_id, media_id)
+    if piece is not None and not isinstance(piece, dict):
+        raise MarkupRejected("A piece change must be an object.")
     if existing.kind == PIECE:
         return _update_piece(existing, points, piece)
     new_style = existing.style if style is None else parse_style(style)
@@ -105,7 +107,7 @@ def _update_piece(existing, points, piece):
     carry other changes too), so it can't be nudged by a stray drag.
     """
     old = _piece_shape(existing)
-    change = piece if isinstance(piece, dict) else {}
+    change = piece or {}
     if old.get("locked") and change.get("locked") is not False:
         raise MarkLocked("That piece is locked.")
     merged = {**old, "kind": PIECE}

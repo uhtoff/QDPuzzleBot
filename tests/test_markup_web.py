@@ -371,3 +371,13 @@ async def test_unlocking_a_piece_is_a_200_and_is_pushed(web):
     assert resp.status_code == 200
     assert service.update_mark.call_args.kwargs["piece"] == {"locked": False}
     pub.assert_called_once()
+
+
+async def test_a_piece_change_that_is_not_an_object_is_a_400(web):
+    from bot.core.markup_shape import MarkupRejected
+    app, service, *_ = web
+    service.update_mark.side_effect = MarkupRejected("A piece change must be an object.")
+    resp = await app.test_client().patch("/api/media/7/markup/9", json={"piece": "x"})
+    assert resp.status_code == 400
+    assert service.update_mark.call_args.kwargs["piece"] == "x"
+    assert await resp.get_json() == {"error": "A piece change must be an object."}
