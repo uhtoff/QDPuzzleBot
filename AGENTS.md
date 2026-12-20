@@ -381,6 +381,10 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   them, don't redefine.
 - `bot/cogs/puzzles.py` is a ~2,700-line god-cog and a contention magnet; keep edits
   focused and prefer moving logic into `bot/core/`.
+- **A stored picture's bytes never change** once its media row exists: every upload, crop or
+  re-encode makes a new media row/path. `/api/media/<id>` relies on this and is served
+  `Cache-Control: private, max-age=31536000, immutable` (tiles `max-age=86400, immutable`). If
+  bytes for an id ever had to change, the id must change too, or browsers keep the old picture for a year.
 - **The master sheet template** (`config.master_spreadsheet`) holds only the REFERENCE tab
   and the spreadsheet's named functions. Every tab the bot makes (puzzle, meta, extra,
   Meta Matching, Evidence) is built in code, and new spreadsheets are Drive copies of the
