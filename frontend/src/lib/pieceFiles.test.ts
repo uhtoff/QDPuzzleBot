@@ -1,6 +1,6 @@
 import { zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { filesFromZip, isImageName, naturalCompare, uploadPieceFiles } from "./pieceFiles";
+import { filesFromDrop, filesFromZip, isImageName, naturalCompare, sortedImages, uploadPieceFiles } from "./pieceFiles";
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 const file = (name: string) => new File([name], name, { type: "image/png" });
@@ -59,5 +59,51 @@ describe("uploadPieceFiles", () => {
       return { id: 1 };
     }, () => {});
     expect(peak).toBe(3);
+  });
+});
+
+describe("zip limits and repeats", () => {
+  it("refuses a zip with more than 200 pictures, adding nothing", async () => {
+    const entries: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 201; i++) entries[`p${i}.png`] = bytes("x");
+    await expect(filesFromZip(zipSync(entries))).rejects.toThrow("That zip is too big — at most 200 pictures / 300 MB.");
+    delete entries["p200.png"];
+    expect(await filesFromZip(zipSync(entries))).toHaveLength(200);
+  });
+  it("refuses a zip whose pictures inflate past 300 MB, judged before inflating", async () => {
+    const big = new Uint8Array(160 * 1024 * 1024);
+    // Stored, not deflated: building it is quick, and the directory carries the sizes.
+    await expect(filesFromZip(zipSync({ "a.png": big, "b.png": big }, { level: 0 }))).rejects.toThrow(/too big/);
+  }, 30000);
+  it("lists the same picture once (path, size, modified time)", () => {
+    const a = new File(["abc"], "a.png", { lastModified: 5 });
+    const same = new File(["abc"], "a.png", { lastModified: 5 });
+    const later = new File(["abc"], "a.png", { lastModified: 6 });
+    expect(sortedImages([a, same, later])).toEqual([a, later]);
+  });
+});
+
+// Hand-built entries, as the browser's drop hands them over.
+const fileEntry = (name: string, data: Uint8Array | string): FileSystemEntry => ({
+  isFile: true, isDirectory: false, name,
+  file: (ok: (f: File) => void) => ok(new File([data as BlobPart], name)),
+}) as unknown as FileSystemEntry;
+const dirEntry = (name: string, ...batches: FileSystemEntry[][]): FileSystemEntry => ({
+  isFile: false, isDirectory: true, name,
+  createReader: () => { const left = [...batches]; return { readEntries: (ok: (e: FileSystemEntry[]) => void) => ok(left.shift() ?? []) }; },
+}) as unknown as FileSystemEntry;
+const drop = (...entries: FileSystemEntry[]) =>
+  entries.map((e) => ({ kind: "file", webkitGetAsEntry: () => e })) as unknown as DataTransferItemList;
+
+describe("filesFromDrop", () => {
+  it("reads nested folders, every readEntries batch, a zip inside, and skips junk, in natural order", async () => {
+    const zip = zipSync({ "z/zip10.png": bytes("z10"), "z/zip2.png": bytes("z2"), "z/readme.txt": bytes("t") });
+    const top = dirEntry("set",
+      [fileEntry("piece10.png", "p10"), dirEntry("sub", [fileEntry("deep.png", "d")], [fileEntry("deep2.PNG", "d2")])],
+      [fileEntry("piece2.png", "p2"), fileEntry(".DS_Store", "x"), fileEntry("notes.txt", "n"), fileEntry("more.zip", zip)],
+    );
+    const files = await filesFromDrop(drop(top));
+    expect(files.map((f) => f.name)).toEqual(["piece2.png", "piece10.png", "deep.png", "deep2.PNG", "zip2.png", "zip10.png"]);
+    expect(await files[0].text()).toBe("p2");
   });
 });

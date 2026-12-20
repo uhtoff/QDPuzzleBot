@@ -2,7 +2,7 @@
  *  and Select all. Every picture is a candidate (there is no background here). */
 import { Box, Button, Card, Checkbox, Group, Image, ScrollArea, Stack, Text } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
-import { expandFile, filesFromDrop, pathOf, sortedImages } from "../lib/pieceFiles";
+import { dedupeFiles, expandFile, fileKey, filesFromDrop, pathOf, sortedImages } from "../lib/pieceFiles";
 import { notifyError } from "../util";
 import type { PickerImage } from "../lib/overlay/pickerImages";
 import { allLayerIds, selectAllState } from "../lib/overlay/selectAll";
@@ -53,7 +53,8 @@ export function PiecePicker({ images, onAdd, onCancel, action, intro, fromComput
     setReading(true);
     try {
       const files = await read();
-      const fresh = files.map((file) => {
+      // Not twice: the same picture picked again (or in two places) is listed once.
+      const fresh = dedupeFiles(files, new Set(picked.map((p) => fileKey(p.file)))).map((file) => {
         const url = URL.createObjectURL(file);
         urls.current.push(url);
         return { id: ++pickedId, file, url };
@@ -69,8 +70,9 @@ export function PiecePicker({ images, onAdd, onCancel, action, intro, fromComput
     const list = [...(e.currentTarget.files ?? [])];
     e.currentTarget.value = "";
     void take(async () => {
-      if (mode === "zip") return (await Promise.all(list.map(expandFile))).flat();
-      return sortedImages(list);
+      // Zips are opened whichever way they came, folder included.
+      if (mode === "files") return sortedImages(list);
+      return sortedImages((await Promise.all(list.map(expandFile))).flat());
     });
   };
   const chosenFiles = picked.filter((f) => !off.has(f.id)).map((f) => f.file);
@@ -90,7 +92,7 @@ export function PiecePicker({ images, onAdd, onCancel, action, intro, fromComput
   return (
     <Stack style={{ minHeight: 0 }}>
       <Text size="sm">{intro ?? "Tick the pictures to place on this one as jigsaw pieces."}</Text>
-      {images.length === 0 && picked.length === 0 && <Text size="sm" c="dimmed">There are no pictures on this puzzle yet, so the board will be empty.</Text>}
+      {action?.allowEmpty && images.length === 0 && picked.length === 0 && <Text size="sm" c="dimmed">There are no pictures on this puzzle yet, so the board will be empty.</Text>}
       {images.length > 0 && <Checkbox label="Select all" checked={all === "all"} indeterminate={all === "some"}
                 onChange={(e) => setTicked(e.currentTarget.checked ? allLayerIds(keys, null) : new Set())} />}
       {fromComputer && (
@@ -147,7 +149,7 @@ export function PiecePicker({ images, onAdd, onCancel, action, intro, fromComput
           </Stack>
         </Box>
       )}
-      {progress && <Text size="sm" role="status">Uploading {progress.done} of {progress.total}…</Text>}
+      {progress && <Text size="sm" role="status">Uploading {Math.min(progress.done + 1, progress.total)} of {progress.total}…</Text>}
       <ScrollArea.Autosize mah="60vh">
         <Group gap="sm" align="flex-start">
           {images.map((im) => (

@@ -23,10 +23,27 @@ export function isImageName(name: string): boolean {
 /** Where a file sits (its folder path when it came from a folder or a zip), else its name. */
 export const pathOf = (f: File): string => f.webkitRelativePath || f.name;
 
-/** The files, images only, in natural order of their paths. */
-export function sortedImages(files: File[]): File[] {
-  return files.filter((f) => isImageName(pathOf(f))).sort((a, b) => naturalCompare(pathOf(a), pathOf(b)));
+/** The same picture picked twice: same path (or name), size and modified time. */
+export const fileKey = (f: File): string => `${pathOf(f)}|${f.size}|${f.lastModified}`;
+
+/** The files without repeats, first one kept. */
+export function dedupeFiles(files: File[], seen: Set<string> = new Set()): File[] {
+  return files.filter((f) => {
+    const k = fileKey(f);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
+
+/** The files, images only, without repeats, in natural order of their paths. */
+export function sortedImages(files: File[]): File[] {
+  return dedupeFiles(files.filter((f) => isImageName(pathOf(f)))).sort((a, b) => naturalCompare(pathOf(a), pathOf(b)));
+}
+
+export const ZIP_MAX_PICTURES = 200;
+export const ZIP_MAX_BYTES = 300 * 1024 * 1024;
+export const ZIP_TOO_BIG = "That zip is too big — at most 200 pictures / 300 MB.";
 
 function withPath(data: Uint8Array<ArrayBuffer>, path: string): File {
   const name = path.split("/").pop() ?? path;
@@ -38,7 +55,17 @@ function withPath(data: Uint8Array<ArrayBuffer>, path: string): File {
 /** The pictures inside a zip, as Files, in natural order of their full paths. */
 export function filesFromZip(data: Uint8Array): Promise<File[]> {
   return new Promise((done, fail) => {
-    unzip(data, { filter: (e) => isImageName(e.name) }, (err, out) => {
+    // Judged from the zip's directory, before anything is inflated.
+    let count = 0, total = 0, tooBig = false;
+    const filter = (e: { name: string; originalSize: number }) => {
+      if (!isImageName(e.name)) return false;
+      count++;
+      total += e.originalSize;
+      if (count > ZIP_MAX_PICTURES || total > ZIP_MAX_BYTES) tooBig = true;
+      return !tooBig;
+    };
+    unzip(data, { filter }, (err, out) => {
+      if (tooBig) return fail(new Error(ZIP_TOO_BIG));
       if (err) return fail(err);
       done(sortedImages(Object.entries(out).map(([path, bytes]) => withPath(new Uint8Array(bytes), path))));
     });
