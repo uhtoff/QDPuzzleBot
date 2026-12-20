@@ -2,10 +2,11 @@
  *  editor's zoomed box in board px. Both are divided by the zoom so they stay
  *  the same size on screen; the handle hits are worked out by pieceHandleAt
  *  from the same geometry, so what is drawn is what a press grabs. */
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Button, Group, Paper, Tooltip } from "@mantine/core";
 import { IconLock, IconLockOpen, IconTrash } from "@tabler/icons-react";
 import { HANDLE_PX, layerBounds } from "../lib/overlay/geometry";
-import { pieceHandleSpots } from "../lib/pieceEdit";
+import { pieceHandleSpots, placePieceBar } from "../lib/pieceEdit";
 import { pieceToLayer } from "../lib/pieces";
 import type { MediaMark } from "../types";
 
@@ -15,6 +16,9 @@ type Props = {
   boardH: number;
   /** Screen px per board px. */
   zoom: number;
+  /** The board <img> and the clipping frame: the bar is kept inside the frame on screen. */
+  imgRef: RefObject<HTMLImageElement | null>;
+  frameRef: RefObject<HTMLDivElement | null>;
   onToggleLock: () => void;
   onRemove: () => void;
 };
@@ -22,10 +26,28 @@ type Props = {
 const HANDLE_FILL = "var(--mantine-color-body)";
 const HANDLE_LINE = "var(--mantine-color-blue-6)";
 
-export function PieceSelection({ mark, boardW, boardH, zoom, onToggleLock, onRemove }: Props) {
+export function PieceSelection({ mark, boardW, boardH, zoom, imgRef, frameRef, onToggleLock, onRemove }: Props) {
+  const barRef = useRef<HTMLDivElement>(null);
+  /** The bar's top-left in board px, once measured; until then just below the piece. */
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const locked = !!mark.shape.locked;
   const spots = pieceHandleSpots(mark, boardW, boardH, zoom);
   const b = layerBounds(pieceToLayer(mark, boardW, boardH));
+  // Measured after every render, so a pan, zoom or drag moves it in the same frame the transform
+  // lands. It settles: the state only changes when the position does.
+  useLayoutEffect(() => {
+    const img = imgRef.current?.getBoundingClientRect();
+    const frame = frameRef.current?.getBoundingClientRect();
+    const bar = barRef.current;
+    if (!img || !frame || !bar || !img.width) return;
+    const k = img.width / boardW; // screen px per board px
+    const p = placePieceBar(
+      { x: img.left - frame.left + b.x * k, y: img.top - frame.top + b.y * k, w: b.w * k, h: b.h * k },
+      { w: frame.width, h: frame.height }, { w: bar.offsetWidth, h: bar.offsetHeight },
+    );
+    const x = (frame.left + p.left - img.left) / k, y = (frame.top + p.top - img.top) / k;
+    setAt((o) => (o && Math.abs(o.x - x) < 0.01 && Math.abs(o.y - y) < 0.01 ? o : { x, y }));
+  });
   const side = (HANDLE_PX * 1.25) / zoom;
   const dot = (x: number, y: number, round: boolean, name: string) => (
     <div key={name} data-handle={name} style={{
@@ -47,14 +69,15 @@ export function PieceSelection({ mark, boardW, boardH, zoom, onToggleLock, onRem
           {dot(spots.rotate.x, spots.rotate.y, true, "rotate")}
         </>
       )}
-      {/* Below the piece, at a constant size on screen. Presses here are the buttons'
-          own: the frame must not take them as a press on the board. */}
-      <Paper shadow="sm" p={4} withBorder
+      {/* Below the piece (above it, or pinned inside the frame, when there is no room), at a
+          constant size on screen. Presses here are the buttons' own: the frame must not take
+          them as a press on the board. */}
+      <Paper ref={barRef} shadow="sm" p={4} withBorder
              onPointerDown={(e) => e.stopPropagation()}
              onDoubleClick={(e) => e.stopPropagation()}
              style={{
-               position: "absolute", left: b.x + b.w / 2, top: b.y + b.h + 10 / zoom,
-               transform: `scale(${1 / zoom}) translateX(-50%)`, transformOrigin: "0 0",
+               position: "absolute", left: at ? at.x : b.x + b.w / 2, top: at ? at.y : b.y + b.h + 10 / zoom,
+               transform: `scale(${1 / zoom})${at ? "" : " translateX(-50%)"}`, transformOrigin: "0 0",
                lineHeight: "normal", pointerEvents: "auto", zIndex: 3, whiteSpace: "nowrap",
              }}>
         <Group gap={4} wrap="nowrap">

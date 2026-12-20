@@ -88,3 +88,20 @@ export function newPiecePoints(centre: [number, number], n: number): [number, nu
     round(clampMargin(centre[1] + i * PIECE_OFFSET), 4),
   ]);
 }
+
+type Box = { x: number; y: number; w: number; h: number };
+
+/** Where the Lock / Remove bar goes, all in screen px relative to the frame's top-left.
+ *  Centred under the piece's on-screen box; with no room below inside the frame it goes
+ *  above; with room for neither (a piece as tall as the view) it is pinned inside the
+ *  frame's bottom edge. Always clamped inside the frame horizontally. */
+export function placePieceBar(
+  box: Box, frame: { w: number; h: number }, bar: { w: number; h: number }, gap = 10,
+): { left: number; top: number; placement: "below" | "above" | "pinned" } {
+  const left = Math.max(0, Math.min(frame.w - bar.w, box.x + box.w / 2 - bar.w / 2));
+  const below = box.y + box.h + gap;
+  if (below + bar.h <= frame.h) return { left, top: below, placement: "below" };
+  const above = box.y - gap - bar.h;
+  if (above >= 0) return { left, top: above, placement: "above" };
+  return { left, top: Math.max(0, frame.h - bar.h), placement: "pinned" };
+}

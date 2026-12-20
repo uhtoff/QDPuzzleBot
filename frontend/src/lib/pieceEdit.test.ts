@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MARKUP_MARGIN, type ViewTransform } from "./canvasMath";
 import {
-  PIECE_OFFSET, PIECE_W, PIECE_W_MAX, PIECE_W_MIN, dragPiece, newPiecePoints, pieceHandleAt, pieceHandleSpots, piecePatch,
+  PIECE_OFFSET, PIECE_W, PIECE_W_MAX, PIECE_W_MIN, dragPiece, newPiecePoints, pieceHandleAt, pieceHandleSpots, piecePatch, placePieceBar,
 } from "./pieceEdit";
 import type { MediaMark } from "../types";
 
@@ -113,5 +113,25 @@ describe("newPiecePoints", () => {
   it("kept inside the margin", () => {
     const pts = newPiecePoints([1.24, 1.24], 2);
     expect(pts[1]).toEqual([1 + MARKUP_MARGIN, 1 + MARKUP_MARGIN]);
+  });
+});
+
+describe("placePieceBar", () => {
+  const frame = { w: 800, h: 600 }, bar = { w: 200, h: 40 };
+  it("goes below the piece when there is room", () => {
+    expect(placePieceBar({ x: 300, y: 100, w: 100, h: 100 }, frame, bar))
+      .toEqual({ left: 250, top: 210, placement: "below" });
+  });
+  it("goes above when there is no room below but room above", () => {
+    expect(placePieceBar({ x: 300, y: 400, w: 100, h: 180 }, frame, bar))
+      .toEqual({ left: 250, top: 350, placement: "above" });
+  });
+  it("is pinned inside the bottom edge when neither fits", () => {
+    expect(placePieceBar({ x: 300, y: 20, w: 100, h: 570 }, frame, bar))
+      .toEqual({ left: 250, top: 560, placement: "pinned" });
+  });
+  it("is clamped inside the frame at the left and right edges", () => {
+    expect(placePieceBar({ x: 0, y: 100, w: 50, h: 50 }, frame, bar).left).toBe(0);
+    expect(placePieceBar({ x: 760, y: 100, w: 40, h: 50 }, frame, bar).left).toBe(600);
   });
 });
