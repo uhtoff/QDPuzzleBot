@@ -1,0 +1,42 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-12-18-given-answers-stage-3.md
+Worktree: /home/russ/projects/puzzbot/.claude/worktrees/given-answers-1 (branch given-answers-3, stacked on given-answers-2 @ 69100bc1)
+Spec: docs/superpowers/specs/2026-12-17-given-answers-design.md
+Env: PY=~/.local/share/virtualenvs/subpuzzle-stage-3-_PzkyRwr/bin/python ; `$PY -m pytest`, `$PY -m ruff check`, `basedpyright --pythonpath $PY bot/`. frontend/node_modules is a symlink to the main checkout.
+
+## Pre-flight scan
+| Tasks | Produces / consumes | Found |
+|---|---|---|
+| 1 -> 3, 4, 5 | AdditionalSheetData.given_matching, SheetsJsonDb.get_given_matching | agree |
+| 2 -> 3, 4 | MatchingLayout, HUNT_LAYOUT, GIVEN_LAYOUT, given_minis_rows, given_answers_rows, table name functions, page_table_renames | agree |
+| 3 -> 4 | ensure_matching_tab(page, ss, *, layout, upper_name, lower_name), write_matching_header_rows(..., layout=) | agree |
+| 4 -> 5 | refresh_given_matching_tab(hunt, parent, *, rewrite_header_rows), RuntimeError("matching_sheet") | agree |
+| 2 | test_given_minis_rows example leaves BAKER's placement as "..." | the brief's example is incomplete; the dispatch gives the full fixture |
+| 1..6 | each task's own text | consistent |
+
+Ruling: the tab is titled "Matching (<puzzle name>)" (the extras pattern) rather than the spec's suggested "<puzzle name> matching" — the existing rename code then retitles it with no new code — costs a rename of the title if the user prefers the other.
+Ruling: the tab's layout drops the hunt tab's "Unsolved", "Puzzle" and "Target of" columns (spec: builder's call) — they mean nothing for one puzzle's given answers — the row-1 formulas are generated per layout, so a later change is one layout object.
+Ruling: nothing but the extra-sheet row is stored; the two Tables are named from the page id and found by name (as the roll-up table is) — table ids change on a move — a Table renamed by hand is healed only by name pattern, else reported.
+
+## Tasks
+Task 1: complete (commits 4ae7475..c633675, review clean; full suite 6056 passed, 0 skipped). Task 1: minor (deferred): get_given_matching returns the flag as int 1, not bool (coerce on read); the row-to-dataclass loop is written three times in mysqldb.py.
+Task 2: built (commit c633675..af4910d), 65 passed in the 5 files; under review.
+Task 2: complete (commits c633675..af4910d, review clean; HUNT_LAYOUT equals the cog's constants, checked by running). Task 2: minor (deferred): the `labels` comment names only the hunt labels; a redundant substring assert in test_matching_layout.py.
+Task 3: built (commit af4910d..ad80a43; full suite 6081 passed, 0 skipped); snapshot of the hunt tab's requests captured from the unchanged code first; under review. puzzle_service.py untouched.
+Task 3: complete (commits af4910d..ad80a43, review clean). Task 3: minor (deferred): _moved_table_renames' prefix match is first-wins (a solver Table "GivenMinis 900_notes" listed first would take the rename; same quirk as the contribution Table) — prefer exact, or ^name(_\d+)?$; the header test helper files unrecognised requests under None (add `assert None not in got`); write_matching_header_rows still has the literal range B1:G2 (derive from the layout); Sheets' clash suffix for the two new names is assumed to be the probed `_2` form.
+Task 4: built (commit ad80a43..2a65525; full suite 6128 passed, 2 warnings as before); under review. Implementer's flags: creation re-decides under puzzle_lock(parent.id) while holding the rollup lock; one pre-existing test (lifecycle solve-equivalence) now stubs schedule_given_matching; steady state 3 Sheets calls, creation about 9.
+Task 4: complete (commits ad80a43..2a65525, review clean). No deadlock reachable; debounce correct; steady state 3 reads + 0-2 writes; creation ~13 calls once.
+Ruling: the refresh takes puzzle_lock(parent) INSIDE rollup_lock(("given_matching", parent)) while it makes the tab (the reverse of the documented order) — it guards two real races (a solve moving the tab mid-creation; the files-hunt poller adopting the new tab as a solver's) — nothing may ever await refresh_given_matching_tab while holding that puzzle's lock; the puzzle is blocked for a few seconds once per puzzle, longer under a 429.
+Task 4: minor (deferred, for the final fix wave): (1) document the nesting in bot/core/locks.py; (2) two avoidable sheet_list reads inside the puzzle lock (get_puzzle_sheet_index, get_unique_tab_name) — compute both from the one read under the lock; (3) no refresh is scheduled after the PARENT's own solve/unsolve moves its tabs (a write racing the move can be lost) — schedule after the move commits; (4) a commit failure after the tab is made leaves an orphan tab (delete it best-effort); (5) background runs inherit the command's retry-notice channel; (6) seams in mocked tests can start real background runs (an autouse fixture stubbing schedule_given_matching).
+Task 5: built (commit 2a65525..4405020; full suite 6141 passed 0 skipped; npm test 985; build ok); under review.
+Task 5: complete (commits 2a65525..4405020, review clean). Task 5: minor (deferred): the no-puzzle-lock check is a structural proxy (`__wrapped__` absent); a stale comment in PuzzleDrawer.sheets.test.tsx.
+Task 6: built (commit 4405020..015c1a6): gates pytest 6141 passed, ruff clean, basedpyright 0, npm test 985, build ok, guide build ok. Hand-test script unrun; unconfirmed by check number in its report (2 row gap, 6 Sheets UI, 7 filter/warning, 14 unsolve position, 16 call count via the puzzbot_google_requests_total metric). locks.py does not yet document the reversed nesting.
+Task 6 review: Approved (cell map, every table and total after each check, replies and AGENTS.md claims match the code). Minor: post-check counts assume no other puzzle on test holds given answers; the code DOES settle the gap (two blank rows between the Tables) and the tab's position after unsolve (right after the puzzle's tab); "one running plus one trailing" is at a time, not across a long burst; the comment above place_given_answer still says "refreshes no sheet".
+FINAL REVIEW (opus, 4ae7475..015c1a6): Ready after fixes. No Critical. Important: (1) the tab is not linked from the pin/drawer when it is made (no board push or pin refresh after creation); (2) locks.py does not list the reversed nesting; (3) no refresh scheduled after the parent's own solve/unsolve; (4) parity: !rebuild_matching's puzzle branch has no dashboard equivalent.
+Ruling: parity item (4) goes to stage 4 (a "Rebuild matching tab" action in the puzzle's Matching panel, which must not await the refresh under the puzzle lock) — the dashboard has no place for it until that panel exists — until then only Discord can force a rebuild.
+Ruling: left as they are — get_given_matching returns int 1; the literal range B1:G2; background runs inherit the retry-notice channel (as the hunt tab's do); no autouse stub for schedule_given_matching in tests; refresh_parent_rollups skips a parent with given answers and no minis; a restart mid-creation leaves an unrecorded tab (hand-test note); a files hunt whose file was recreated by reconcile leaves the extra pointing at the old file (same as ordinary extras) — rare or matching existing behaviour.
+FIX WAVE (one fixer), FIX_BASE 015c1a6a.
+FINAL FIX WAVE: complete (commits 015c1a6..4a49c12; scoped re-review clean, 10/10 addressed, no new breakage). Gates at 4a49c129: pytest 6165 passed (2 warnings as before, no task warnings); ruff clean; basedpyright 0; npm test 985; build ok; guide build ok.
+Ruling: the "tab was made" announce (board push + pin refresh) runs in a finally, so a tab that was made is announced even if a later reconcile raises — the tab exists and should be linked — none.
+Out of scope, logged by the re-review: _announce_given_matching_tab does not test `self.notifier is not None`; a same-page clash name (GivenAnswers 777_2 on page 777) is reported, not renamed; the lost-tables check reads only A4:H60; docs/commands.md has two "If a table was deleted" sentences (hunt tab and puzzle tab) that differ.
+STAGE 3 COMPLETE. Branch given-answers-3 = given-answers-2 (69100bc1) + plan + 8 commits, head 4a49c129. Migration 082. Not merged, not pushed.
+FOR STAGE 4 (from the final review): a web "Rebuild matching tab" action is owed for parity and must NOT await the refresh under the puzzle lock; placing needs nothing new for the sheet (seams schedule); mini order = get_minis id order; `sheets[].matching` gives the tab's link.
