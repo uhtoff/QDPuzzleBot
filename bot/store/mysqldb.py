@@ -880,12 +880,25 @@ class MySQLAdditionalSheetsDb(_MySQLBaseDb):
         )
         sheets = []
         for row in rows:
-            sheet = AdditionalSheetData()
-            for attr in sheet.__dict__:
-                if attr in row:
-                    setattr(sheet, attr, row[attr])
-            sheets.append(sheet)
+            sheets.append(self._sheet_from_row(row))
         return sheets
+
+    _SHEET_FLAGS = ("on_solved_sheet", "solver_tab", "given_matching")
+
+    @classmethod
+    def _sheet_from_row(cls, row, *, every_attr=False) -> AdditionalSheetData:
+        """An AdditionalSheetData from an additional_sheets row. Its flag columns
+        are TINYINTs and arrive as ints: they are made bools here, the one place
+        rows become sheets, so `sheet.given_matching is True` and a mock-safe
+        `getattr(...) is True` both hold for a row read from the database.
+        `every_attr` sets attributes the row lacks to None (the puzzle hydrator's
+        old behaviour); otherwise they keep the dataclass default."""
+        sheet = AdditionalSheetData()
+        for attr in list(sheet.__dict__):
+            if attr in row or every_attr:
+                value = row.get(attr)
+                setattr(sheet, attr, bool(value) if attr in cls._SHEET_FLAGS else value)
+        return sheet
 
     def get_given_matching(self, puzzle_id):
         """Return the puzzle's given-answers matching tab (the extra sheet flagged
@@ -897,11 +910,7 @@ class MySQLAdditionalSheetsDb(_MySQLBaseDb):
         )
         if row is None:
             return None
-        sheet = AdditionalSheetData()
-        for attr in sheet.__dict__:
-            if attr in row:
-                setattr(sheet, attr, row[attr])
-        return sheet
+        return self._sheet_from_row(row)
 
     def get_by_page_id(self, page_id):
         """Return the additional sheet occupying this tab, or None.
@@ -1248,10 +1257,8 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
             tuple(by_id),
         )
         for row in rows:
-            sheet = AdditionalSheetData()
-            for attr in list(sheet.__dict__):
-                setattr(sheet, attr, row.get(attr, None))
-            by_id[row['puzzle_id']].additional_sheets.append(sheet)
+            by_id[row['puzzle_id']].additional_sheets.append(
+                MySQLAdditionalSheetsDb._sheet_from_row(row, every_attr=True))
 
     def _hydrate_is_target(self, puzzles):
         """Derive is-target: True iff some tag_group targets this puzzle.

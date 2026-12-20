@@ -80,3 +80,38 @@ def test_deleting_the_puzzle_deletes_the_row():
         _delete_puzzle(pid)
     assert _count_sheets(pid) == 0
     assert SheetsJsonDb.get_given_matching(pid) is None
+
+
+def test_a_matching_tab_read_from_the_database_is_seen_by_the_sheet_codes_placement_rules():
+    """The fault seen on test 2026-12-20: a new mini's tab was made BEFORE its
+    parent's matching tab, because the flag came back from MySQL as the int 1 and
+    the placement code asked `is True`. The flags are bools wherever a row
+    becomes a sheet; this goes from the real store to the real rule."""
+    import asyncio
+    from unittest.mock import AsyncMock
+    from bot.cogs.puzzles_gsheet import GoogleSheets
+
+    pid = _insert_puzzle()
+    try:
+        _add_sheet(pid, "Scratch")
+        matching = _add_sheet(pid, "Matching", flag=True)
+        parent = PuzzleJsonDb.get_by_attr(id=pid)
+        parent.google_page_id = "500"
+        flags = {s.puzzle_name: (s.given_matching, s.solver_tab, s.on_solved_sheet)
+                 for s in parent.additional_sheets}
+        assert flags == {"Scratch": (False, False, False), "Matching": (True, False, False)}
+        assert all(type(v) is bool for vs in flags.values() for v in vs)
+        assert SheetsJsonDb.get_given_matching(pid).given_matching is True
+
+        cog = GoogleSheets.__new__(GoogleSheets)
+        cog.spreadsheet_of = lambda o: "LIVE"
+
+        def sheet(page, index):
+            return {"properties": {"sheetId": page, "title": str(page), "index": index}}
+        cog.sheet_list = AsyncMock(return_value={"sheets": [
+            sheet("500", 3), sheet(matching.google_page_id, 4), sheet("900", 5)]})
+        # After the parent's tab AND its matching tab: 5, not 4.
+        assert asyncio.run(cog.mini_insert_index(parent, [])) == 5
+        assert cog._matching_pages(parent, "LIVE") == {matching.google_page_id}
+    finally:
+        _delete_puzzle(pid)
