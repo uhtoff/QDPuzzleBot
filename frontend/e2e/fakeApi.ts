@@ -287,6 +287,13 @@ export class FakeApi {
     return json({ error: "not_mocked" }, 404);
   }
 
+  /** A picture the fake hunt holds: given bytes, or named by an evidence item or puzzle image. */
+  private knownMedia(id: number): boolean {
+    return this.media.has(id)
+      || this.evidence.some((e) => e.media_id === id)
+      || [...this.puzzleImages.values()].some((list) => list.some((im) => im.media_id === id));
+  }
+
   private route(method: string, p: string, b: Record<string, unknown>): Reply | null {
     const fx = buildFixtures();
     let m: RegExpMatchArray | null;
@@ -299,7 +306,9 @@ export class FakeApi {
       if (p === "/api/evidence") return json(clone(this.evidence));
       if (/^\/api\/hunts\/[^/]+\/canvases$/.test(p)) return json({ canvases: [] });
       if ((m = p.match(/^\/api\/puzzles\/(\d+)\/images$/))) return json(clone(this.puzzleImages.get(+m[1]) ?? []));
-      if ((m = p.match(/^\/api\/media\/(\d+)\/markup$/)) && this.media.has(+m[1])) {
+      // As the server: any picture the hunt holds has a mark-up list (often empty), including
+      // evidence and puzzle images a test never gave bytes to — strip thumbnails ask for it.
+      if ((m = p.match(/^\/api\/media\/(\d+)\/markup$/)) && this.knownMedia(+m[1])) {
         return { status: 200, body: this.marksOn(+m[1]), headers: { "X-Markup-Seq": String(this.markSeq.get(+m[1]) ?? 0) } };
       }
       if ((m = p.match(/^\/api\/media\/(\d+)\/info$/)) && this.media.has(+m[1])) return json({ id: +m[1], caption: this.captions.get(+m[1]) ?? null });
