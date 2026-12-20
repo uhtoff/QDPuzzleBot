@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  controlKeyAction, cursorFor, keyScope, modifierAction, movedPastSlop, releaseClick, releaseSource, scaledCtx,
+  controlKeyAction, cursorFor, keyScope, loadPiecesWith, pieceMediaIds, modifierAction, movedPastSlop, releaseClick, releaseSource, scaledCtx,
   strayControlsFocus,
 } from "./load";
 
@@ -224,5 +224,32 @@ describe("releaseSource", () => {
     expect(closed).toBe(1);
     expect(bitmap.width).toBe(800); // a bitmap's size is read-only; close() frees it
     expect([canvas.width, canvas.height]).toEqual([0, 0]);
+  });
+});
+
+describe("piece sources for a flatten", () => {
+  const piece = (id: number, media: number) => ({
+    id, kind: "piece", style: {}, shape: { points: [[0.5, 0.5]], media, w: 0.2, ar: 1, rot: 0, locked: false },
+  }) as unknown as import("../../types").MediaMark;
+  const stroke = { id: 5, kind: "pen", style: {}, shape: { points: [[0, 0], [1, 1]] } } as unknown as import("../../types").MediaMark;
+
+  it("lists each piece's media once, ignoring strokes", () => {
+    expect(pieceMediaIds([piece(1, 11), stroke, piece(2, 22), piece(3, 11)])).toEqual([11, 22]);
+  });
+  it("maps each media id to its own source (a swap would show)", async () => {
+    const srcs: Record<number, CanvasImageSource> = {
+      11: { n: "A" } as unknown as CanvasImageSource, 22: { n: "B" } as unknown as CanvasImageSource,
+    };
+    const m = await loadPiecesWith([piece(1, 11), piece(2, 22)], async (id) => srcs[id]);
+    expect(m.size).toBe(2);
+    expect(m.get(11)).toBe(srcs[11]);
+    expect(m.get(22)).toBe(srcs[22]);
+  });
+  it("leaves out a source that fails to load", async () => {
+    const m = await loadPiecesWith([piece(1, 11), piece(2, 22)], async (id) => {
+      if (id === 11) throw new Error("x");
+      return {} as CanvasImageSource;
+    });
+    expect([...m.keys()]).toEqual([22]);
   });
 });

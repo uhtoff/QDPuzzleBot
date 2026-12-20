@@ -25,7 +25,7 @@ import { PiecePicker } from "./PiecePicker";
 import { PieceSelection } from "./PieceSelection";
 import { usePieceEditor } from "../hooks/usePieceEditor";
 import type { PickerImage } from "../lib/overlay/pickerImages";
-import { fetchBlob, loadSource, releaseSource } from "../lib/overlay/load";
+import { loadPieceSources, releaseSource } from "../lib/overlay/load";
 
 type Tool = "pen" | "line" | "arrow" | "highlighter" | "text" | "eraser" | "move" | "stamp" | null;
 
@@ -66,20 +66,6 @@ const TEXT_MAX = 0.06;
  *  unusable. */
 const ERASER_MIN = 0.015;
 const ERASER_MAX = 0.06;
-
-/** Decode each distinct piece source once, in parallel. A source that fails
- *  to load is left out of the map (its piece is then not drawn) rather than
- *  failing the whole snapshot. The caller releases the sources. */
-async function loadPieceSources(marks: MediaMark[]): Promise<Map<number, CanvasImageSource>> {
-  const ids = [...new Set(marks.filter((m) => m.kind === "piece" && m.shape.media != null).map((m) => m.shape.media as number))];
-  const out = new Map<number, CanvasImageSource>();
-  await Promise.all(ids.map(async (id) => {
-    try {
-      out.set(id, (await loadSource(await fetchBlob(`/api/media/${id}`), undefined)).source);
-    } catch { /* skipped: the piece is left out of the snapshot */ }
-  }));
-  return out;
-}
 
 /** Slider position → eraser radius as a fraction of the image's height. */
 function eraserRadiusFor(width: number): number {

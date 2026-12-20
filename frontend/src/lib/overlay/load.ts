@@ -192,6 +192,32 @@ export async function fetchBlob(url: string): Promise<Blob> {
   return r.blob();
 }
 
+/** The distinct media ids of the pieces among `marks`, in first-seen order. */
+export function pieceMediaIds(marks: MediaMark[]): number[] {
+  return [...new Set(marks.filter((m) => m.kind === "piece" && m.shape.media != null).map((m) => m.shape.media as number))];
+}
+
+/** Load each distinct piece source once, in parallel, with `loadOne`. A source
+ *  that fails to load is left out of the map (its piece is then not drawn)
+ *  rather than failing the whole flatten. The caller releases the sources. */
+export async function loadPiecesWith(
+  marks: MediaMark[],
+  loadOne: (id: number) => Promise<CanvasImageSource>,
+): Promise<Map<number, CanvasImageSource>> {
+  const out = new Map<number, CanvasImageSource>();
+  await Promise.all(pieceMediaIds(marks).map(async (id) => {
+    try {
+      out.set(id, await loadOne(id));
+    } catch { /* skipped: the piece is left out */ }
+  }));
+  return out;
+}
+
+/** Decode each piece's source (without its own mark-up) from the media API. */
+export function loadPieceSources(marks: MediaMark[]): Promise<Map<number, CanvasImageSource>> {
+  return loadPiecesWith(marks, async (id) => (await loadSource(await fetchBlob(`/api/media/${id}`), undefined)).source);
+}
+
 /**
  * Decode an image and prepare the source the editor stores. With mark-up it
  * is flattened first (the snapshot grows to take in margin mark-up); a source
@@ -204,11 +230,18 @@ export async function loadSource(
   const bitmap = await createImageBitmap(blob);
   if (marks && marks.length > 0) {
     let k = 1;
-    const canvas = flattenMarkup(bitmap, marks, bitmap.width, bitmap.height, {
-      fontFamily: getComputedStyle(document.body).fontFamily,
-      scaleFor: (w, h) => (k = fitCanvasLimits(w, h).w / w),
-    });
-    bitmap.close();
+    const pieces = await loadPieceSources(marks);
+    let canvas: HTMLCanvasElement;
+    try {
+      canvas = flattenMarkup(bitmap, marks, bitmap.width, bitmap.height, {
+        fontFamily: getComputedStyle(document.body).fontFamily,
+        scaleFor: (w, h) => (k = fitCanvasLimits(w, h).w / w),
+        pieces,
+      });
+    } finally {
+      for (const src of pieces.values()) releaseSource(src);
+      bitmap.close();
+    }
     return { source: canvas, w: canvas.width, h: canvas.height, reduced: k < 1 };
   }
   const lim = fitCanvasLimits(bitmap.width, bitmap.height);
