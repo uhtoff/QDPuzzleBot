@@ -7,7 +7,7 @@
  *  drawn over a piece is still the thing a press on it grabs. */
 import { useCallback, useEffect, useState } from "react";
 import { IconLock } from "@tabler/icons-react";
-import { requestAlphaSample } from "../lib/pieceAlpha";
+import { alphaState, requestAlphaSample } from "../lib/pieceAlpha";
 import { piecesUnder } from "../lib/pieces";
 import type { MediaMark } from "../types";
 
@@ -51,7 +51,7 @@ export function PieceBox({ mark, boardW, boardH, selected, failed, onFailed }: {
   useEffect(() => {
     if (!media) return;
     let live = true;
-    void requestAlphaSample(media).then(() => { if (live) setReady(true); });
+    void requestAlphaSample(media).then(() => { if (live) setReady(typeof alphaState(media) === "object"); });
     return () => { live = false; };
   }, [media]);
   return (

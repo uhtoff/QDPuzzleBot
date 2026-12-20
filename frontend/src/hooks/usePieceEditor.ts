@@ -175,6 +175,10 @@ export function usePieceEditor({
     const img = imgRef.current?.getBoundingClientRect();
     const frame = frameRef.current?.getBoundingClientRect();
     if (!img || !frame || chosen.length + uploaded.length === 0) return;
+    if (!(img.width > 0 && img.height > 0 && boardW > 0 && boardH > 0)) {
+      notifyError("The picture is still loading — try again in a moment.");
+      return;
+    }
     // Read now: the view may move while the sources load. As normalised board coordinates.
     const view = {
       left: (frame.left - img.left) / img.width, right: (frame.right - img.left) / img.width,

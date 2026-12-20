@@ -54,12 +54,14 @@ export function PiecePicker({ images, onAdd, onCancel, action, intro, fromComput
     try {
       const files = await read();
       // Not twice: the same picture picked again (or in two places) is listed once.
-      const fresh = dedupeFiles(files, new Set(picked.map((p) => fileKey(p.file)))).map((file) => {
-        const url = URL.createObjectURL(file);
-        urls.current.push(url);
-        return { id: ++pickedId, file, url };
+      setPicked((p) => {
+        const fresh = dedupeFiles(files, new Set(p.map((q) => fileKey(q.file)))).map((file) => {
+          const url = URL.createObjectURL(file);
+          urls.current.push(url);
+          return { id: ++pickedId, file, url };
+        });
+        return fresh.length ? [...p, ...fresh] : p;
       });
-      setPicked((p) => [...p, ...fresh]);
     } catch (err) {
       notifyError(err);
     } finally {
@@ -79,6 +81,7 @@ export function PiecePicker({ images, onAdd, onCancel, action, intro, fromComput
   const count = chosen.length + chosenFiles.length;
 
   const busy = busyProp === true || action?.busy === true;
+  const locked = busy || reading;
   const label = action ? action.label(count)
     : count === 0 ? "Add" : `Add ${count} ${count === 1 ? "piece" : "pieces"}`;
   if (images.length === 0 && !action?.allowEmpty && !fromComputer) {
@@ -98,12 +101,12 @@ export function PiecePicker({ images, onAdd, onCancel, action, intro, fromComput
       {fromComputer && (
         <Box
           data-testid="piece-drop" p="sm"
-          onDragOver={(e) => { if (!busy) { e.preventDefault(); setOver(true); } }}
+          onDragOver={(e) => { if (!locked) { e.preventDefault(); setOver(true); } }}
           onDragLeave={() => setOver(false)}
           onDrop={(e) => {
             e.preventDefault();
             setOver(false);
-            if (busy) return;
+            if (locked) return;
             const items = e.dataTransfer.items;
             void take(() => filesFromDrop(items));
           }}
@@ -112,9 +115,9 @@ export function PiecePicker({ images, onAdd, onCancel, action, intro, fromComput
           <Stack gap="xs">
             <Text size="sm" fw={500}>From your computer</Text>
             <Group gap="xs">
-              <Button variant="default" size="xs" disabled={busy} onClick={() => filesIn.current?.click()}>Choose files…</Button>
-              <Button variant="default" size="xs" disabled={busy} onClick={() => dirIn.current?.click()}>Choose a folder…</Button>
-              <Button variant="default" size="xs" disabled={busy} onClick={() => zipIn.current?.click()}>Choose a zip…</Button>
+              <Button variant="default" size="xs" disabled={locked} onClick={() => filesIn.current?.click()}>Choose files…</Button>
+              <Button variant="default" size="xs" disabled={locked} onClick={() => dirIn.current?.click()}>Choose a folder…</Button>
+              <Button variant="default" size="xs" disabled={locked} onClick={() => zipIn.current?.click()}>Choose a zip…</Button>
             </Group>
             <Text size="xs" c="dimmed">Or drop files, a folder or a zip here. They are used as pieces only; they are not added to the puzzle.</Text>
             <input ref={filesIn} type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp" hidden

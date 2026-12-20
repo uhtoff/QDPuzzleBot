@@ -14,6 +14,18 @@ const overlap = (a: { l: number; t: number; r: number; b: number }, b: { l: numb
   a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
 
 describe("layoutPieceBatch", () => {
+  it("a NaN or zero-width view falls back to the board: every centre finite and near the board", () => {
+    const two = [{ w: 400, h: 300 }, { w: 800, h: 600 }];
+    const views = [
+      { left: NaN, top: NaN, right: NaN, bottom: NaN },
+      { left: 0.3, top: 0.2, right: 0.3, bottom: 0.8 },
+    ];
+    for (const v of views) {
+      const r = layoutPieceBatch(two, v, BW, BH);
+      r.widths.forEach((w) => expect(Number.isFinite(w)).toBe(true));
+      r.points.flat().forEach((n) => { expect(Number.isFinite(n)).toBe(true); expect(n).toBeGreaterThanOrEqual(-0.25); expect(n).toBeLessThanOrEqual(1.25); });
+    }
+  });
   it("keeps the ratio between pieces: 400 and 800 wide come out 1:2, the widest at PIECE_W", () => {
     const { widths } = layoutPieceBatch([{ w: 400, h: 300 }, { w: 800, h: 600 }], whole, BW, BH);
     expect(widths[1] / widths[0]).toBeCloseTo(2, 2);

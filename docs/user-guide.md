@@ -1337,6 +1337,12 @@ colour (white, light grey or dark grey) and which of the puzzle's pictures to st
 plain board, adds it to the puzzle's pictures captioned "Jigsaw", lays the pieces out in a
 grid on it, and opens it in mark-up.
 
+**Add pieces.** Any picture opened in mark-up *from a puzzle's pictures* (including
+evidence shown there) has an **Add pieces** button. Choose pictures (**Select all** ticks
+them all) and each becomes a piece on that picture. It is not offered when mark-up is
+opened from the hunt board or from the Evidence view. Add pieces keeps the pieces' sizes
+relative to each other and fits the batch to what is on screen, wherever you have zoomed to.
+
 **Pieces from your computer.** Both dialogs also have a **From your computer** box: **Choose
 files…**, **Choose a folder…** or **Choose a zip…** (or drop any of them onto the box). The
 pictures are listed in filename order (`piece2` before `piece10`), ticked, and used as pieces
@@ -1344,12 +1350,9 @@ at their natural sizes relative to each other; they are *not* added to the puzzl
 Anything that is not a picture, or is over the upload limit, is left out, and the ones that
 were refused are named once at the end. About 30 pieces at a time is comfortable.
 
-**Add pieces.** Any picture opened in mark-up *from a puzzle's pictures* (including
-evidence shown there) has an **Add pieces** button. Choose pictures (**Select all** ticks
-them all) and each becomes a piece on that picture. It is not offered when mark-up is
-opened from the hunt board or from the Evidence view.
-
 ![A jigsaw board with four pieces, one selected](img/userguide/27-jigsaw-board.png)
+
+Clicking a see-through part of a piece (a transparent corner, say) reaches the piece beneath it.
 
 With the **Move** tool selected:
 

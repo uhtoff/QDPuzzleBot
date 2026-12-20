@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MediaMark } from "../types";
 import { topMarkAt } from "./canvasMath";
-import { alphaAt, isSolidAt, pieceIsSolid, setAlphaStateForTest, type Sample } from "./pieceAlpha";
+import { alphaAt, alphaState, isSolidAt, pieceIsSolid, requestAlphaSample, setAlphaStateForTest, type Sample } from "./pieceAlpha";
 
 // 4x4, row-major, every pixel a different alpha so a transposed index is caught.
 const sample: Sample = { w: 4, h: 4, alpha: Uint8ClampedArray.from([
@@ -66,5 +66,29 @@ describe("pieceIsSolid cache states", () => {
     expect(pieceIsSolid(m(51), 0, 0)).toBe(false); // alpha 0
     expect(pieceIsSolid(m(51), 0.99, 0.99)).toBe(true);
     setAlphaStateForTest(51, undefined);
+  });
+});
+
+describe("requestAlphaSample retry", () => {
+  afterEach(() => { vi.unstubAllGlobals(); setAlphaStateForTest(77, undefined); });
+  it("a failed attempt leaves nothing cached, and the next call tries again and stores a Sample", async () => {
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValue({ ok: true, blob: async () => new Blob(["x"]) });
+    vi.stubGlobal("fetch", fetchMock);
+    const bitmap = { width: 2, height: 2, close: vi.fn() };
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => bitmap));
+    const data = new Uint8ClampedArray(2 * 2 * 4);
+    [0, 255, 0, 255].forEach((a, i) => { data[i * 4 + 3] = a; });
+    vi.stubGlobal("OffscreenCanvas", class {
+      getContext() { return { drawImage() {}, getImageData: () => ({ data }) }; }
+    });
+    await requestAlphaSample(77, "/x");
+    expect(alphaState(77)).toBeUndefined();
+    await requestAlphaSample(77, "/x");
+    const s = alphaState(77);
+    expect(typeof s).toBe("object");
+    expect(Array.from((s as Sample).alpha)).toEqual([0, 255, 0, 255]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

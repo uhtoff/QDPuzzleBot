@@ -60,3 +60,12 @@ fakes.
     shows "Uploading n of N…", the dialog will not close meanwhile, the board opens with the
     pieces in that order at their relative sizes, and none appears in the puzzle's picture strip.
     Repeat with **Add pieces** on an existing board, and drag the folder onto the box instead.
+14. See-through click (not yet run, on the real server): on a board with two pieces that
+    have transparent corners, overlap them so one piece's transparent corner covers part of
+    the other. With **Move**, press and drag on that covered part: the piece beneath is
+    selected and moves, not the one on top. Press on a solid part of the top piece: the top
+    piece moves.
+15. Add pieces at a zoomed-in view (not yet run, on the real server): zoom the board in to a
+    small area, **Add pieces** with two pictures of clearly different sizes (say 400 and 800
+    px wide). Both land inside what is on screen, none overlapping, and the larger is twice
+    the width of the smaller. Fit to the whole board to confirm the ratio.
