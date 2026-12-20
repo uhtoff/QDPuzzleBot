@@ -75,7 +75,9 @@ function EvidenceThumb({
   onOpen: (item: EvidenceItem) => void;
   onRemove: (item: EvidenceItem) => void;
 }) {
-  const thumb = (
+  const thumb = item.media_id != null && item.media_url ? (
+    <BoardThumb mediaId={item.media_id} src={item.media_url} alt={item.note} />
+  ) : (
     <Image src={item.media_url ?? undefined} alt={item.note} h={64} w={64} fit="cover" radius="sm" />
   );
   // A piece attached from another puzzle is that puzzle's evidence: it can be

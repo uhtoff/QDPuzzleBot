@@ -11,22 +11,22 @@ import { MarkupPieces } from "./MarkupPieces";
 
 export const THUMB = 64;
 
-export function BoardThumb({ mediaId, src }: { mediaId: number; src: string }) {
+export function BoardThumb({ mediaId, src, alt = "" }: { mediaId: number; src: string; alt?: string }) {
   const { data: marks = [] } = useMarkup(mediaId);
-  return <BoardThumbView src={src} marks={marks} />;
+  return <BoardThumbView src={src} marks={marks} alt={alt} />;
 }
 
 /** The thumbnail for given marks. `natural` is the picture's own size: until it
  *  is known (or while no piece is on it) the plain crop is shown. */
-export function BoardThumbView({ src, marks, natural: given = null }: {
-  src: string; marks: MediaMark[]; natural?: { w: number; h: number } | null;
+export function BoardThumbView({ src, marks, natural: given = null, alt = "" }: {
+  src: string; marks: MediaMark[]; natural?: { w: number; h: number } | null; alt?: string;
 }) {
   const [loaded, setLoaded] = useState<{ w: number; h: number } | null>(null);
   const natural = given ?? loaded;
   const pieces = piecesUnder(marks);
   if (pieces.length === 0 || !natural || natural.w <= 0 || natural.h <= 0) {
     return (
-      <Image src={src} alt="" h={THUMB} w={THUMB} fit="cover" radius="sm"
+      <Image src={src} alt={alt} h={THUMB} w={THUMB} fit="cover" radius="sm"
              onLoad={(e) => setLoaded({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
     );
   }
@@ -41,7 +41,7 @@ export function BoardThumbView({ src, marks, natural: given = null }: {
         position: "absolute", left: (THUMB - bw) / 2, top: (THUMB - bh) / 2, width: bw, height: bh,
         overflow: "hidden",
       }}>
-        <img src={src} alt="" style={{ display: "block", width: "100%", height: "100%" }} />
+        <img src={src} alt={alt} style={{ display: "block", width: "100%", height: "100%" }} />
         <MarkupPieces marks={pieces} boardW={bw} boardH={bh} selectedId={null} />
       </div>
     </Box>

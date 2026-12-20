@@ -446,3 +446,18 @@ test("after New jigsaw the strip's board thumbnail shows the board with its piec
   // The plain pictures stay plain.
   await expect(page.getByTitle("Mark up")).toHaveCount(3);
 });
+
+test("an evidence picture with pieces on it shows its board in the strip; one without stays plain", async ({ page, api }) => {
+  api.media.set(WIDE, png(200, 100, { x: 10, y: 10, s: 20 }, [0x74, 0xc0, 0xfc]));
+  api.media.set(7001, png(100, 100, { x: 10, y: 10, s: 4 }, [0xf1, 0xf3, 0xf5]));
+  api.marks.set(7001, [{
+    id: 5001, media_id: 7001, kind: "piece", text: null, style: {},
+    shape: { points: [[0.5, 0.5]], media: WIDE, w: 0.4, ar: 2, rot: 0, locked: false },
+  }]);
+  await openBoard(page);
+  await openDrawer(page, "Cotton Candy Colours");
+  const thumb = page.locator("[data-board-thumb]");
+  await expect(thumb).toHaveCount(1);
+  await expect(thumb.locator('[data-piece] img')).toHaveCount(1);
+  await expect(thumb.locator('[data-piece] img')).toHaveAttribute("src", `/api/media/${WIDE}`);
+});
