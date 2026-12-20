@@ -8,6 +8,9 @@ import { PIECE_W, PIECE_W_MAX, PIECE_W_MIN } from "./pieceEdit";
 /** Free space between cells, as a fraction of the biggest piece (as boardLayout's). */
 const GAP = 0.1;
 
+/** The smallest usable view, as a fraction of the board, either way. */
+const MIN_VIEW = 0.05;
+
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
 
 /** The visible area as normalised board coordinates (0..1 is the board), any zoom. */
@@ -20,11 +23,13 @@ export function layoutPieceBatch(
 ): { widths: number[]; points: [number, number][] } {
   if (sizes.length === 0) return { widths: [], points: [] };
   const lo = -MARKUP_MARGIN, hi = 1 + MARKUP_MARGIN;
-  const a = {
-    left: Math.max(lo, Math.min(hi, view.left)), right: Math.max(lo, Math.min(hi, view.right)),
-    top: Math.max(lo, Math.min(hi, view.top)), bottom: Math.max(lo, Math.min(hi, view.bottom)),
-  };
+  const c = (v: number) => Math.max(lo, Math.min(hi, v));
+  let a = { left: c(view.left), right: c(view.right), top: c(view.top), bottom: c(view.bottom) };
+  // A sliver, an inverted or a wholly off-board view is no place to lay pieces: use the board.
+  if (a.right - a.left < MIN_VIEW || a.bottom - a.top < MIN_VIEW) a = { left: 0, top: 0, right: 1, bottom: 1 };
   const areaW = (a.right - a.left) * boardW, areaH = (a.bottom - a.top) * boardH;
+  // Sizes are floored so a zero or negative one cannot make the scale NaN or Infinity.
+  sizes = sizes.map((s) => ({ w: Math.max(1, s.w), h: Math.max(1, s.h) }));
   const n = sizes.length;
   const cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
   const maxW = Math.max(...sizes.map((s) => s.w)), maxH = Math.max(...sizes.map((s) => s.h));

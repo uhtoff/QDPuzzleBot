@@ -52,4 +52,29 @@ describe("layoutPieceBatch", () => {
     for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) expect(overlap(rs[i], rs[j])).toBe(false);
   });
   it("empty batch", () => expect(layoutPieceBatch([], whole, BW, BH)).toEqual({ widths: [], points: [] }));
+  it("a tall narrow view: height is the binding limit, the grid stays inside it", () => {
+    const tall = [{ w: 100, h: 800 }, { w: 100, h: 800 }, { w: 100, h: 800 }, { w: 100, h: 800 }];
+    const view = { left: 0.4, top: 0, right: 0.6, bottom: 1 };
+    const r = layoutPieceBatch(tall, view, BW, BH);
+    rects(tall, r).forEach((q) => {
+      expect(q.b).toBeLessThanOrEqual(view.bottom * BH + 1); expect(q.t).toBeGreaterThanOrEqual(view.top * BH - 1);
+      expect(q.l).toBeGreaterThanOrEqual(view.left * BW - 1); expect(q.r).toBeLessThanOrEqual(view.right * BW + 1);
+    });
+  });
+  it("a degenerate or inverted view falls back to the whole board", () => {
+    const sizes = [{ w: 400, h: 300 }, { w: 800, h: 600 }, { w: 500, h: 500 }];
+    const want = layoutPieceBatch(sizes, whole, BW, BH);
+    for (const v of [
+      { left: 0.5, top: 0.2, right: 0.51, bottom: 0.9 },
+      { left: 0.2, top: 0.5, right: 0.9, bottom: 0.52 },
+      { left: 0.8, top: 0.2, right: 0.3, bottom: 0.9 },
+      { left: 3, top: 3, right: 4, bottom: 4 },
+    ]) expect(layoutPieceBatch(sizes, v, BW, BH)).toEqual(want);
+  });
+  it("zero or negative sizes do not give NaN or Infinity", () => {
+    const r = layoutPieceBatch([{ w: 0, h: 0 }, { w: -5, h: 10 }, { w: 400, h: 300 }], whole, BW, BH);
+    [...r.widths, ...r.points.flat()].forEach((n) => expect(Number.isFinite(n)).toBe(true));
+    const z = layoutPieceBatch([{ w: 0, h: 0 }, { w: -1, h: -1 }], whole, BW, BH);
+    [...z.widths, ...z.points.flat()].forEach((n) => expect(Number.isFinite(n)).toBe(true));
+  });
 });
