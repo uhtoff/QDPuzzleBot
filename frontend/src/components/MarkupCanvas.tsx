@@ -632,7 +632,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     const fontFamily = textLayerRef.current
       ? getComputedStyle(textLayerRef.current).fontFamily : "sans-serif";
     const all = marks.data ?? [];
-    const pieces = await loadPieceSources(all);
+    const pieces = await loadPieceSources(all, w, snapshotScale(w, h));
     let canvas: HTMLCanvasElement;
     try {
       canvas = flattenMarkup(img, all, w, h, { fontFamily, scaleFor: snapshotScale, pieces });
