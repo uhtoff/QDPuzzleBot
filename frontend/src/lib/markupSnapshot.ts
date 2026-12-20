@@ -2,8 +2,10 @@
  *  MarkupCanvas shows on screen. Pure: it only talks to the context it is
  *  handed, so it is testable without a DOM (encodeSnapshot is the one
  *  exception and takes a real canvas). */
-import type { MediaMark } from "../types";
+import { isStyledMark, type MediaMark, type StyledMark } from "../types";
 import { MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT } from "./canvasMath";
+import { layerCorners } from "./overlay/geometry";
+import { pieceToLayer } from "./pieces";
 import { STAMP_GEOMETRY, isStampSymbol, resolvePaint } from "./stamps";
 
 export type SnapshotCtx = Pick<
@@ -84,6 +86,7 @@ export function snapshotBounds(
   imgW: number,
   imgH: number,
   opts: TextOpts,
+  pieces?: Map<number, CanvasImageSource>,
 ): { x: number; y: number; w: number; h: number } {
   let minX = 0, minY = 0, maxX = imgW, maxY = imgH;
   const grow = (x0: number, y0: number, x1: number, y1: number) => {
@@ -91,6 +94,14 @@ export function snapshotBounds(
     maxX = Math.max(maxX, x1); maxY = Math.max(maxY, y1);
   };
   for (const m of marks) {
+    if (!isStyledMark(m)) {
+      // A piece reaching into the margin grows the export by its rotated rect.
+      // With a pieces map, one whose source didn't load is not drawn, so it
+      // must not leave an empty margin behind.
+      if (pieces && !(m.shape.media != null && pieces.has(m.shape.media))) continue;
+      for (const c of layerCorners(pieceToLayer(m, imgW, imgH))) grow(c.x, c.y, c.x, c.y);
+      continue;
+    }
     if (m.kind === "text") {
       const [x, y] = m.shape.points[0];
       const { fs, lines } = layoutText(ctx, m, imgW, imgH, opts);
@@ -113,7 +124,25 @@ export function snapshotBounds(
   return { x, y, w: Math.ceil(snap(maxX)) - x, h: Math.ceil(snap(maxY)) - y };
 }
 
-function drawStroke(ctx: SnapshotCtx, m: MediaMark): void {
+/** A piece: its source image centred on the piece's point, turned by rot,
+ *  in board pixels. A piece whose source did not load is skipped. */
+function drawPiece(
+  ctx: SnapshotCtx, m: MediaMark, imgW: number, imgH: number,
+  sources: Map<number, CanvasImageSource>,
+): void {
+  const src = m.shape.media == null ? undefined : sources.get(m.shape.media);
+  if (!src) return;
+  const [[x, y]] = m.shape.points;
+  const w = (m.shape.w ?? 0) * imgW;
+  const h = w * (m.shape.ar ?? 1);
+  ctx.save();
+  ctx.translate(x * imgW, y * imgH);
+  ctx.rotate(((m.shape.rot ?? 0) * Math.PI) / 180);
+  ctx.drawImage(src, -w / 2, -h / 2, w, h);
+  ctx.restore();
+}
+
+function drawStroke(ctx: SnapshotCtx, m: StyledMark): void {
   const pts = m.shape.points;
   if (pts.length < 2) return; // the editor's polyline draws nothing for one point
   const { colour, width, opacity, arrow } = m.style;
@@ -153,7 +182,7 @@ function drawStroke(ctx: SnapshotCtx, m: MediaMark): void {
 }
 
 function drawText(
-  ctx: SnapshotCtx, m: MediaMark, imgW: number, imgH: number, opts: TextOpts,
+  ctx: SnapshotCtx, m: StyledMark, imgW: number, imgH: number, opts: TextOpts,
 ): void {
   const [x, y] = m.shape.points[0];
   ctx.save();
@@ -170,7 +199,7 @@ function drawText(
 /** A stamp: the shared 0..100 glyph, scaled to a square of side size*imgH
  *  centred on its point. Drawn in pixel space, so it is not stretched on a
  *  non-square image (the editor's HTML layer does the same). */
-function drawStamp(ctx: SnapshotCtx, m: MediaMark, imgW: number, imgH: number): void {
+function drawStamp(ctx: SnapshotCtx, m: StyledMark, imgW: number, imgH: number): void {
   const symbol = m.shape.symbol;
   if (!isStampSymbol(symbol) || m.shape.points.length < 1) return;
   const [x, y] = m.shape.points[0];
@@ -198,7 +227,8 @@ function drawStamp(ctx: SnapshotCtx, m: MediaMark, imgW: number, imgH: number): 
   ctx.restore();
 }
 
-/** Draw `img` at (0,0,imgW,imgH), then all strokes, then all text and stamps. Strokes are
+/** Draw `img` at (0,0,imgW,imgH), then pieces (stored order, only those with a
+ *  source in `pieces`), then all strokes, then all text and stamps. Strokes are
  *  drawn in normalised space under scale(imgW, imgH), exactly as the editor's
  *  viewBox="0 0 1 1" preserveAspectRatio="none" SVG scales them, so stroke
  *  thickness is non-uniform on a non-square image. `rightEdge` is the right
@@ -217,14 +247,17 @@ export function drawMarkup(
   imgW: number,
   imgH: number,
   opts: TextOpts,
+  pieces?: Map<number, CanvasImageSource>,
 ): void {
   ctx.drawImage(img, 0, 0, imgW, imgH);
+  if (pieces) for (const m of marks) if (!isStyledMark(m)) drawPiece(ctx, m, imgW, imgH, pieces);
   ctx.save();
   ctx.scale(imgW, imgH);
-  for (const m of marks) if (m.kind !== "text" && m.kind !== "stamp") drawStroke(ctx, m);
+  for (const m of marks) if (isStyledMark(m) && m.kind !== "text" && m.kind !== "stamp") drawStroke(ctx, m);
   ctx.restore();
   // Text and stamps share the editor's HTML layer, so they interleave in stored order.
   for (const m of marks) {
+    if (!isStyledMark(m)) continue;
     if (m.kind === "text") drawText(ctx, m, imgW, imgH, opts);
     else if (m.kind === "stamp") drawStamp(ctx, m, imgW, imgH);
   }
@@ -234,6 +267,8 @@ export type FlattenOpts = {
   fontFamily: string;
   /** Scale applied to the natural-size bounds (snapshotScale caps the longest side). */
   scaleFor: (w: number, h: number) => number;
+  /** Decoded piece sources by media id; a piece with no entry is not drawn. */
+  pieces?: Map<number, CanvasImageSource>;
 };
 
 /** Pure core of flattenMarkup: canvas creation is injected so it runs without
@@ -254,13 +289,13 @@ export function flattenInto<C>(
     fontFamily: opts.fontFamily,
   };
   if (!measureCtx) throw new Error("Canvas isn't available in this browser.");
-  const b = snapshotBounds(measureCtx, marks, imgW, imgH, textOpts);
+  const b = snapshotBounds(measureCtx, marks, imgW, imgH, textOpts, opts.pieces);
   const s = opts.scaleFor(b.w, b.h);
   const { canvas, ctx } = makeCanvas(Math.ceil(b.w * s), Math.ceil(b.h * s));
   if (!ctx) throw new Error("Canvas isn't available in this browser.");
   ctx.scale(s, s);
   ctx.translate(-b.x, -b.y);
-  drawMarkup(ctx, img, marks, imgW, imgH, textOpts);
+  drawMarkup(ctx, img, marks, imgW, imgH, textOpts, opts.pieces);
   return canvas;
 }
 

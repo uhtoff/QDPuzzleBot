@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { isTypingTarget, wheelPanDelta } from "../lib/canvasMath";
 
 /** Wires up ctrl+wheel (trackpad pinch is reported by browsers as a wheel
  *  event with ctrlKey set) to zoom about the cursor. A raw DOM listener, NOT
@@ -43,5 +44,56 @@ export function useWheelZoom(
     return () => el.removeEventListener("wheel", onWheel);
   }, [el, zoomAt]);
 
+  return setEl;
+}
+
+/** Whether Space is held, for "Space+drag pans". Window-level, ignored while
+ *  typing, and cleared on blur so an alt-tab cannot leave it stuck. `spaceRef`
+ *  is for event handlers that must read it without waiting for a render. */
+export function useSpaceHeld(): { spaceHeld: boolean; spaceRef: React.MutableRefObject<boolean> } {
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const spaceRef = useRef(false);
+  useEffect(() => {
+    const set = (on: boolean) => {
+      spaceRef.current = on;
+      setSpaceHeld(on);
+    };
+    const down = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !isTypingTarget(e.target)) set(true);
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code === "Space") set(false);
+    };
+    const clear = () => set(false);
+    // Capture: the overlay editor stops propagation of keys it uses.
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", clear);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", clear);
+    };
+  }, []);
+  return { spaceHeld, spaceRef };
+}
+
+/** Plain wheel (and Shift+wheel) pans by the wheel delta; ctrl+wheel is
+ *  useWheelZoom's. A callback ref for the same reason as useWheelZoom. */
+export function useWheelPan(
+  onPan: (dx: number, dy: number) => void,
+): (el: HTMLElement | null) => void {
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return;
+      e.preventDefault();
+      const { dx, dy } = wheelPanDelta(e, el.clientHeight);
+      onPan(dx, dy);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [el, onPan]);
   return setEl;
 }

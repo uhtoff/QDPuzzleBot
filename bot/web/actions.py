@@ -4661,7 +4661,8 @@ async def create_mark(media_id):
     body = await request.get_json(silent=True) or {}
     try:
         mark = markup_service.create_mark(
-            media_id=media_id, mark=body.get("mark"), style=body.get("style"))
+            media_id=media_id, mark=body.get("mark"), style=body.get("style"),
+            hunt_id=ctx["hunt"]["id"])
     except MarkupRejected as exc:
         return jsonify({"error": str(exc)}), 400
     saved = web_data.mark_to_json(mark)
@@ -4716,9 +4717,12 @@ async def update_mark(media_id, mark_id):
     try:
         mark = markup_service.update_mark(
             mark_id=mark_id, media_id=media_id,
-            style=body.get("style"), text=body.get("text"), points=body.get("points"))
+            style=body.get("style"), text=body.get("text"), points=body.get("points"),
+            piece=body.get("piece"))
     except markup_service.MarkNotFound as exc:
         return jsonify({"error": str(exc)}), 404
+    except markup_service.MarkLocked as exc:
+        return jsonify({"error": str(exc)}), 409
     except MarkupRejected as exc:
         return jsonify({"error": str(exc)}), 400
     saved = web_data.mark_to_json(mark)
@@ -4742,6 +4746,8 @@ async def delete_mark(media_id, mark_id):
         markup_service.delete_mark(mark_id=mark_id, media_id=media_id)
     except markup_service.MarkNotFound as exc:
         return jsonify({"error": str(exc)}), 404
+    except markup_service.MarkLocked as exc:
+        return jsonify({"error": str(exc)}), 409
     _notify_markup(ctx["hunt"]["uid"], ctx["guild_snowflake"], media_id,
                    {"op": "delete", "mark_id": mark_id})
     # Erasing another member's ink was the one markup action that left no trail.

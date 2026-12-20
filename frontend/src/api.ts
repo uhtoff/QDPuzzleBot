@@ -1959,13 +1959,18 @@ export type CreateMarkVars = {
   pendingId: number;
 };
 
+/** The create-mark request on its own, for a caller whose media id is not known until after render. */
+export function createMarkRequest(mediaId: number, mark: MarkPayload, style: Partial<MarkStyle>, clientToken?: string) {
+  return apiSend<MediaMark>(`/api/media/${mediaId}/markup`, "POST",
+    clientToken === undefined ? { mark, style } : { mark, style, client_token: clientToken });
+}
+
 export function createMarkOptions(qc: QueryClient, mediaId: number) {
   const key = markupKey(mediaId);
   return {
     mutationKey: key,
     mutationFn: ({ mark, style, pendingId }: CreateMarkVars) =>
-      apiSend<MediaMark>(`/api/media/${mediaId}/markup`, "POST",
-        { mark, style, client_token: pendingToken(pendingId) }),
+      createMarkRequest(mediaId, mark, style, pendingToken(pendingId)),
     onMutate: async ({ mark, style, pendingId }: CreateMarkVars) => {
       qc.setQueryData<MarkCache>(key, (old) => withMark(old, pendingMark(mediaId, pendingId, mark, style)));
     },
@@ -1997,8 +2002,8 @@ export function updateMarkOptions(qc: QueryClient, mediaId: number) {
   const key = markupKey(mediaId);
   return {
     mutationKey: key,
-    mutationFn: ({ markId, style, text, points }: UpdateMarkVars) =>
-      apiSend<MediaMark>(`/api/media/${mediaId}/markup/${markId}`, "PATCH", { style, text, points }),
+    mutationFn: ({ markId, style, text, points, piece }: UpdateMarkVars) =>
+      apiSend<MediaMark>(`/api/media/${mediaId}/markup/${markId}`, "PATCH", { style, text, points, piece }),
     onMutate: async ({ markId, ...patch }: UpdateMarkVars) => {
       const before = qc.getQueryData<MarkCache>(key)?.find((m) => m.id === markId);
       qc.setQueryData<MarkCache>(key, (old) => patchMark(old, markId, patch));
@@ -2077,13 +2082,17 @@ export function useMediaInfo(mediaId: number | null) {
   });
 }
 
+/** The caption request on its own, for a caller whose media id is not known until after render. */
+export function updateCaptionRequest(mediaId: number, caption: string) {
+  return apiSend<MediaInfo>(`/api/media/${mediaId}`, "PATCH", { caption });
+}
+
 /** Set (or, with "", clear) a picture's caption. The drawer's image lists carry
  *  captions too, so those refetch. */
 export function useUpdateCaption(mediaId: number) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (caption: string) =>
-      apiSend<MediaInfo>(`/api/media/${mediaId}`, "PATCH", { caption }),
+    mutationFn: (caption: string) => updateCaptionRequest(mediaId, caption),
     onSuccess: (info) => {
       qc.setQueryData(["media-info", mediaId], info);
       qc.invalidateQueries({ queryKey: ["puzzle-images"] });

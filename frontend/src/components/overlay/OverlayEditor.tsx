@@ -3,13 +3,13 @@
  *  and adding images by paste, drop or file picker. State lives in
  *  overlayReducer; the layer list / panel render through `renderSidebar`,
  *  the modal's buttons through `renderToolbar`. Nothing here uploads. */
-import { Button, Center, FileButton, Group, Stack, Text } from "@mantine/core";
+import { Button, Center, FileButton, Group, Loader, Stack, Text } from "@mantine/core";
 import { useElementSize, useMergedRef } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconFocusCentered, IconPhotoPlus } from "@tabler/icons-react";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import { useWheelZoom } from "../../hooks/useZoomPan";
-import { zoomAt, type ViewTransform } from "../../lib/canvasMath";
+import { useSpaceHeld, useWheelPan, useWheelZoom } from "../../hooks/useZoomPan";
+import { clampFitZoom, isPanPress, zoomAt, type ViewTransform } from "../../lib/canvasMath";
 import {
   bgToCropSource, cropHandleAt, cropHandlePoints, dragCrop, sceneForCanvas, type CropHandle,
 } from "../../lib/overlay/crop";
@@ -73,7 +73,9 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   const [images, setImages] = useState<OverlayImages>(() => new Map());
   const [view, setView] = useState<ViewTransform>({ scale: 1, offset: { x: 0, y: 0 } });
   const [cursor, setCursor] = useState("default");
-  const [spaceHeld, setSpaceHeld] = useState(false);
+  /** The initial pictures are still being fetched and decoded. */
+  const [loadingInitial, setLoadingInitial] = useState(initial.length > 0);
+  const { spaceHeld, spaceRef } = useSpaceHeld();
   const [panning, setPanning] = useState(false);
 
   // Window/document listeners read these rather than re-subscribing per render.
@@ -94,7 +96,8 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       for (const source of imagesRef.current.values()) releaseSource(source);
     };
   }, []);
-  const spaceRef = useRef(false);
+  /** The scale the last fit() produced; zoom is limited relative to it. */
+  const fitScaleRef = useRef(1);
   /** Codes of held keys whose repeats make one undo step (arrows, + − [ ]). */
   const heldKeys = useRef(new Set<string>());
 
@@ -102,7 +105,6 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   const sizeNow = useRef({ w: 0, h: 0 });
   sizeNow.current = { w: width, h: height };
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
   const underRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<HTMLCanvasElement>(null);
   const chromeRef = useRef<HTMLCanvasElement>(null);
@@ -126,7 +128,11 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     lastClick.current = null; // the click chain is in screen px
     const bg = stateRef.current.scene.background;
     const { w, h } = sizeNow.current;
-    if (bg && w > 0 && h > 0) setView(fitView(bg, w, h, stateRef.current.scene.layers));
+    if (bg && w > 0 && h > 0) {
+      const v = fitView(bg, w, h, stateRef.current.scene.layers);
+      fitScaleRef.current = v.scale;
+      setView(v);
+    }
   }, []);
 
   // Fit once per background (first load, and after "Use as background").
@@ -141,7 +147,9 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   useEffect(() => {
     if (!bg || width <= 0 || height <= 0 || fittedFor.current === bg.id) return;
     fittedFor.current = bg.id;
-    setView(fitView(bg, width, height, state.scene.layers));
+    const fitted = fitView(bg, width, height, state.scene.layers);
+    fitScaleRef.current = fitted.scale;
+    setView(fitted);
   }, [bg, width, height]);
 
   /** Store a prepared source and add it to the scene (background if none yet). */
@@ -203,6 +211,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
         else notifyError(r.reason);
       });
       if (untouched) dispatch({ type: "markSaved" });
+      setLoadingInitial(false);
     })();
     return () => {
       cancelled = true;
@@ -252,26 +261,22 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   // ---- view: wheel zoom and scroll ----
   const zoom = useCallback((factor: number, ax: number, ay: number) => {
     lastClick.current = null; // the click chain is in screen px
-    setView((v) => zoomAt(v, factor, ax, ay));
+    setView((v) => {
+      const z = zoomAt(v, factor, ax, ay);
+      // Clamp relative to Fit, then re-anchor on the clamped scale.
+      const scale = clampFitZoom(z.scale, fitScaleRef.current);
+      return scale === z.scale ? z : zoomAt(v, scale / v.scale, ax, ay);
+    });
   }, []);
+  const zoomAboutCentre = (factor: number) => zoom(factor, width / 2, height / 2);
   const wheelZoomRef = useWheelZoom(zoom);
-  const containerRefs = useMergedRef(containerRef, sizeRef, wheelZoomRef, setContainerEl);
 
-  useEffect(() => {
-    if (!containerEl) return;
-    const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey) return; // useWheelZoom's
-      e.preventDefault();
-      lastClick.current = null; // the click chain is in screen px
-      const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? containerEl.clientHeight : 1;
-      // Some browsers already turn Shift+wheel into deltaX; take whichever is set.
-      const dx = (e.shiftKey ? e.deltaY || e.deltaX : e.deltaX) * k;
-      const dy = (e.shiftKey ? 0 : e.deltaY) * k;
-      setView((v) => ({ scale: v.scale, offset: { x: v.offset.x - dx, y: v.offset.y - dy } }));
-    };
-    containerEl.addEventListener("wheel", onWheel, { passive: false });
-    return () => containerEl.removeEventListener("wheel", onWheel);
-  }, [containerEl]);
+  const pan = useCallback((dx: number, dy: number) => {
+    lastClick.current = null; // the click chain is in screen px
+    setView((v) => ({ scale: v.scale, offset: { x: v.offset.x - dx, y: v.offset.y - dy } }));
+  }, []);
+  const wheelPanRef = useWheelPan(pan);
+  const containerRefs = useMergedRef(containerRef, sizeRef, wheelZoomRef, wheelPanRef);
 
   // ---- pointer ----
   const localPoint = (e: React.PointerEvent): Point => {
@@ -322,7 +327,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     e.currentTarget.focus({ preventScroll: true });
     if (drag.current) return;
     const p = localPoint(e);
-    if (e.button === 1 || (e.button === 0 && spaceRef.current)) {
+    if (isPanPress(e, spaceRef.current)) {
       e.preventDefault();
       lastClick.current = null;
       drag.current = { kind: "pan", pointerId: e.pointerId, from: p, start: viewRef.current };
@@ -491,10 +496,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       }
       if (e.altKey) return false;
       if (e.code === "Space") {
-        if (!spaceRef.current) {
-          spaceRef.current = true;
-          setSpaceHeld(true);
-        }
+        // useSpaceHeld tracks it; swallowed here so it does not scroll the modal.
         return true;
       }
       if (e.key === "Escape") {
@@ -575,10 +577,6 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
         e.stopPropagation();
       }
     };
-    const releaseSpace = () => {
-      spaceRef.current = false;
-      setSpaceHeld(false);
-    };
     /** Close a held key's gesture once no such key is held any more. */
     const releaseHeld = (code: string | null) => {
       if (heldKeys.current.size === 0) return;
@@ -587,11 +585,9 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       if (heldKeys.current.size === 0) dispatch({ type: "endGesture" });
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === "Space") releaseSpace();
       releaseHeld(e.code);
     };
     const onBlur = () => {
-      releaseSpace();
       releaseHeld(null);
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -621,6 +617,8 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
                   onClick={fit} disabled={!bg}>
             Fit (F)
           </Button>
+          <Button size="xs" variant="default" onClick={() => zoomAboutCentre(1.4)} disabled={!bg}>+</Button>
+          <Button size="xs" variant="default" onClick={() => zoomAboutCentre(1 / 1.4)} disabled={!bg}>−</Button>
           {renderToolbar?.(state, dispatch, images, fit)}
         </Group>
         <div
@@ -648,7 +646,14 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
           <canvas ref={chromeRef} style={CANVAS_STYLE} />
           {!bg && (
             <Center style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
-              <Text c="dimmed">Paste, drop or choose an image for the background</Text>
+              {loadingInitial ? (
+                <Group gap="xs">
+                  <Loader size="sm" />
+                  <Text c="dimmed">{initial.length === 1 ? "Loading the picture…" : `Loading ${initial.length} pictures…`}</Text>
+                </Group>
+              ) : (
+                <Text c="dimmed">Paste, drop or choose an image for the background</Text>
+              )}
             </Center>
           )}
         </div>

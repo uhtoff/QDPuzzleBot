@@ -43,7 +43,7 @@ async function renderSvg(id, { svg, w, h }) {
   await ctx.close();
   media.set(id, { buf, w, h });
 }
-const MEDIA = { grid: 1, sugar: 2, letters: 3, map: 4, sheet: 5, mark: 6, overlayBg: 7, overlayFg: 8 };
+const MEDIA = { grid: 1, sugar: 2, letters: 3, map: 4, sheet: 5, mark: 6, overlayBg: 7, overlayFg: 8, board: 9 };
 await renderSvg(MEDIA.grid, A.colourGridSvg());
 await renderSvg(MEDIA.sugar, A.spunSugarSvg());
 await renderSvg(MEDIA.letters, A.letterGridSvg());
@@ -52,6 +52,7 @@ await renderSvg(MEDIA.sheet, A.bigSheetSvg());
 await renderSvg(MEDIA.mark, A.carnivalMapSvg(900, 600));
 await renderSvg(MEDIA.overlayBg, A.carnivalMapSvg(900, 600));
 await renderSvg(MEDIA.overlayFg, A.letterGridSvg(900, 600));
+await renderSvg(MEDIA.board, { w: 900, h: 600, svg: '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="#dee2e6"/></svg>' });
 
 // ---- the mocked API --------------------------------------------------------
 const unmocked = new Set();
@@ -116,15 +117,17 @@ async function openPage(urlPath, { w = 1200, h = 780, scale = 2, loggedOut = fal
     try { for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v); } catch { /* ignore */ }
   }, storage);
   // What the Puzzle Chat content script (extension/src/dashboard.js) sets before the SPA mounts.
-  if (extension) await ctx.addInitScript(() => {
+  // The CURRENT release (extension/manifest.json), so no "Puzzle Chat x.y.z is available"
+  // banner sits on top of every picture and moves each time a version comes out.
+  if (extension) await ctx.addInitScript((version) => {
     const set = () => {
       const d = document.documentElement.dataset;
       d.puzzbotExtension = "1";
       d.puzzbotActions = "work openPuzzle openPage openRound closeSolved";
-      d.puzzbotVersion = "1.5.0";
+      d.puzzbotVersion = version;
     };
     if (document.documentElement) set(); else document.addEventListener("DOMContentLoaded", set);
-  });
+  }, EXTENSION_VERSION);
   const fxState = { loggedOut, ...state };
   await ctx.route("**/*", async (r) => {
     const req = r.request();
@@ -163,6 +166,8 @@ async function save(page, name, { clip, locator, pad = 16, full = false } = {}) 
   results.push(`${name}: ${kb} KB`);
   console.log(`saved ${name} (${kb} KB)`);
 }
+const EXTENSION_VERSION = JSON.parse(fs.readFileSync(
+  new URL("../../extension/manifest.json", import.meta.url), "utf8")).version;
 const wanted = (id) => only.length === 0 || only.includes(id);
 const waitBoard = async (page) => { await page.getByText("Midnight Carnival Hunt").first().waitFor(); await page.waitForTimeout(500); };
 
@@ -263,6 +268,65 @@ shots["10"] = async () => {
   await page.waitForTimeout(600);
   await scrollToTabs(page);
   await save(page, "10-minimeta-board.png");
+  await ctx.close();
+};
+
+// Fortune Teller's Cards (31) with a list of given answers, some sorted onto its minis:
+// [answer, the minis it is on, feeds nothing]. Minis: The Tower 311 ... The Hermit 315.
+const GIVEN = [
+  ["SEVEN SWORDS", []], ["CHARIOT", [311]], ["LIGHTNING", [311, 313]], ["FALLING STONE", [311]],
+  ["CRESCENT", [312]], ["TIDE", [312, 314]], ["LANTERN", []], ["NORTH", [313]], ["FORTUNE", [314]],
+  ["HOURGLASS", [], true], ["STAFF OF THE HERMIT", []], ["SPOKE", []], ["CANDLE", [315]], ["WISHING WELL", []],
+];
+const GIVEN_EXPECTED = { 311: [3, true], 312: [4, false], 313: [4, true], 314: [null, true], 315: [null, true] };
+function withGivenAnswers() {
+  const d = clone(fx.detail);
+  d.board.forEach((g) => g.puzzles.forEach((p) => {
+    if (p.id !== 31) return;
+    p.given_answers = GIVEN.map(([answer, placed_on, fn], i) => (
+      { id: 2000 + i, answer, position: i + 1, feeds_nothing: !!fn, placed_on: [...placed_on] }));
+    p.sheets = [...(p.sheets ?? []), { id: 520, name: "Matching", page_id: "77",
+      url: "https://docs.google.com/spreadsheets/d/carnival-31/edit#gid=77", manual: false, matching: true }];
+    for (const m of p.mini_puzzles) [m.given_expected, m.given_expected_confirmed] = GIVEN_EXPECTED[m.id];
+  }));
+  return d;
+}
+async function openFortuneDrawer(page) {
+  await waitBoard(page);
+  await rowOf(page, "Fortune Teller's Cards").getByLabel("Notes").click();
+  const drawer = page.getByRole("dialog").filter({ hasText: "Fortune Teller's Cards" }).first();
+  await drawer.waitFor();
+  await page.waitForTimeout(500);
+  return drawer;
+}
+
+shots["10b"] = async () => {
+  const { page, ctx } = await openPage(`/hunts/${HUNT_UID}`, { h: 1100, state: { detail: withGivenAnswers() } });
+  const drawer = await openFortuneDrawer(page);
+  const button = drawer.getByRole("button", { name: "Sort onto minis" });
+  await button.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  // The section: from its "Given answers (14)" divider to the buttons under the chips.
+  const top = await drawer.getByText(/^Given answers \(\d+\)$/).first().boundingBox();
+  const bottom = await button.boundingBox();
+  const side = await drawer.boundingBox();
+  await save(page, "10b-given-answers.png", { clip: {
+    x: side.x, y: top.y - 14, width: side.width, height: bottom.y + bottom.height + 16 - (top.y - 14) } });
+  await ctx.close();
+};
+
+shots["10c"] = async () => {
+  const { page, ctx } = await openPage(`/hunts/${HUNT_UID}`, { w: 1280, h: 900, state: { detail: withGivenAnswers() } });
+  const drawer = await openFortuneDrawer(page);
+  await drawer.getByRole("button", { name: "Sort onto minis" }).click();
+  const dlg = page.getByRole("dialog", { name: /^Matching: / });
+  await dlg.waitFor();
+  await page.getByTestId("given-matching-panel").waitFor();
+  await dlg.getByText("All", { exact: true }).click();
+  // An answer selected: the minis it can go on are offered, and the hint says what a tap does.
+  await page.getByTestId("given-answers-table").getByRole("button", { name: /LANTERN/ }).first().click();
+  await page.waitForTimeout(500);
+  await save(page, "10c-given-sorting.png", { locator: dlg, pad: 20 });
   await ctx.close();
 };
 
@@ -449,6 +513,37 @@ shots["12"] = async () => {
   await page.waitForTimeout(600);
   if (process.env.DEBUG) console.log(await page.evaluate(() => { return JSON.stringify([...document.querySelectorAll("img")].map((i) => { const r = i.getBoundingClientRect(); return [i.src.slice(-14), i.naturalWidth, Math.round(r.width), Math.round(r.height), i.parentElement.parentElement.style.transform]; })); }));
   await save(page, "12-markup.png");
+  await ctx.close();
+};
+
+// 27: a jigsaw board (a plain grey picture) in mark-up with four pieces, one selected.
+shots["27"] = async () => {
+  const piece = (id, media, cx, cy, w, ar, rot = 0, locked = false) =>
+    ({ id, media_id: MEDIA.board, kind: "piece", shape: { points: [[cx, cy]], media, w, ar, rot, locked }, style: {}, text: null });
+  const pieces = [
+    piece(1, MEDIA.grid, 0.27, 0.32, 0.30, 0.75, -4),
+    piece(2, MEDIA.sugar, 0.68, 0.27, 0.28, 0.6, 3, true),
+    piece(3, MEDIA.letters, 0.30, 0.74, 0.26, 0.75, 2),
+    piece(4, MEDIA.map, 0.70, 0.70, 0.30, 0.667, -2),
+  ];
+  const imgs = { 3: [
+    { id: 1, media_id: MEDIA.grid, media_url: "/api/media/1", source_region_id: null, position: 0, caption: "The colour grid as printed" },
+    { id: 3, media_id: MEDIA.board, media_url: "/api/media/9", source_region_id: null, position: 1, caption: "Jigsaw" },
+  ] };
+  const state = { images: imgs, captions: { 1: "The colour grid as printed", 9: "Jigsaw" }, marks: { [MEDIA.board]: pieces } };
+  const { page, ctx } = await openPage(`/hunts/${HUNT_UID}?puzzle=3`, { h: 900, state });
+  await page.getByText("Cotton Candy Colours").first().waitFor();
+  await page.waitForTimeout(800);
+  await page.getByTitle("Mark up").nth(1).click();
+  await page.waitForTimeout(1200);
+  await page.getByRole("button", { name: "Fit" }).click();
+  await page.getByRole("button", { name: "Move", exact: true }).last().click();
+  await page.waitForTimeout(600);
+  await page.mouse.move(745, 608);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForTimeout(800);
+  await save(page, "27-jigsaw-board.png");
   await ctx.close();
 };
 

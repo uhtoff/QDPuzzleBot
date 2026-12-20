@@ -381,13 +381,21 @@ export interface CanvasRegion {
   role: RegionRole | null;
 }
 
-export type MarkKind = "pen" | "line" | "text" | "stamp";
+export type MarkKind = "pen" | "line" | "text" | "stamp" | "piece";
+
+export type EmptyStyle = { [K in keyof MarkStyle]?: never };
 
 export interface MarkStyle {
   colour: string;
   width: number;
   opacity: number;
   arrow: boolean;
+}
+
+/** A mark that carries a pen style (every kind but a piece). */
+export type StyledMark = MediaMark & { style: MarkStyle };
+export function isStyledMark(m: MediaMark): m is StyledMark {
+  return m.kind !== "piece";
 }
 
 /** What a mark-up editor's "Post to Discord" posts into: an own puzzle image
@@ -402,8 +410,13 @@ export interface MediaMark {
   id: number;
   media_id: number;
   kind: MarkKind;
-  shape: { points: [number, number][]; size?: number; symbol?: string };
-  style: MarkStyle;
+  shape: {
+    points: [number, number][]; size?: number; symbol?: string;
+    /** A piece's own fields: its image, width, aspect ratio, rotation, lock. */
+    media?: number; w?: number; ar?: number; rot?: number; locked?: boolean;
+  };
+  /** Empty for a piece, which has no pen style. */
+  style: MarkStyle | EmptyStyle;
   text: string | null;
   /** The number of the change that last set this mark, per image and rising;
    *  of two copies, the higher is newer. Absent on a mark not yet saved. */

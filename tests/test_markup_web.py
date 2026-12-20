@@ -310,3 +310,74 @@ async def test_the_mark_list_says_which_change_it_is_current_to():
     assert before.headers["X-Markup-Seq"] == "1000"
     assert after.headers["X-Markup-Seq"] == "1002"
     assert await after.get_json() == [web_data.mark_to_json(_mark())]
+
+
+# --- piece marks ---
+
+async def test_creating_a_piece_passes_the_hunt_and_returns_empty_style(web):
+    app, service, ctx, _mdb, _cog, pub = web
+    service.create_mark.return_value = _mark(
+        kind="piece", style="{}", shape=json.dumps(
+            {"points": [[0.5, 0.5]], "media": 3, "w": 0.2, "ar": 1.5, "rot": 0, "locked": False}))
+    resp = await app.test_client().post("/api/media/7/markup", json={
+        "mark": {"kind": "piece", "points": [[0.5, 0.5]], "media": 3, "w": 0.2, "ar": 1.5,
+                 "rot": 0}})
+    assert resp.status_code == 201
+    body = await resp.get_json()
+    assert body["style"] == {} and body["kind"] == "piece"
+    assert service.create_mark.call_args.kwargs["hunt_id"] == ctx["hunt"]["id"]
+    pub.assert_called_once()
+
+
+async def test_a_piece_request_reads_the_piece_body_and_passes_it_on(web):
+    app, service, *_ = web
+    resp = await app.test_client().patch("/api/media/7/markup/9", json={
+        "points": [[0.4, 0.4]], "piece": {"w": 0.3, "rot": 15, "locked": True}})
+    assert resp.status_code == 200
+    kw = service.update_mark.call_args.kwargs
+    assert kw["piece"] == {"w": 0.3, "rot": 15, "locked": True}
+    assert kw["points"] == [[0.4, 0.4]]
+
+
+async def test_patching_a_locked_piece_is_a_409_with_no_push_and_no_audit(web):
+    from bot.core import markup as markup_service
+    app, service, _ctx, _mdb, _cog, pub = web
+    service.update_mark.side_effect = markup_service.MarkLocked("That piece is locked.")
+    with patch("bot.web.actions._audit", AsyncMock()) as audit:
+        resp = await app.test_client().patch("/api/media/7/markup/9",
+                                             json={"points": [[0.4, 0.4]]})
+    assert resp.status_code == 409
+    assert await resp.get_json() == {"error": "That piece is locked."}
+    pub.assert_not_called()
+    audit.assert_not_awaited()
+
+
+async def test_deleting_a_locked_piece_is_a_409_with_no_push_and_no_audit(web):
+    from bot.core import markup as markup_service
+    app, service, _ctx, _mdb, _cog, pub = web
+    service.delete_mark.side_effect = markup_service.MarkLocked("That piece is locked.")
+    with patch("bot.web.actions._audit", AsyncMock()) as audit:
+        resp = await app.test_client().delete("/api/media/7/markup/9")
+    assert resp.status_code == 409
+    assert await resp.get_json() == {"error": "That piece is locked."}
+    pub.assert_not_called()
+    audit.assert_not_awaited()
+
+
+async def test_unlocking_a_piece_is_a_200_and_is_pushed(web):
+    app, service, _ctx, _mdb, _cog, pub = web
+    resp = await app.test_client().patch("/api/media/7/markup/9",
+                                         json={"piece": {"locked": False}})
+    assert resp.status_code == 200
+    assert service.update_mark.call_args.kwargs["piece"] == {"locked": False}
+    pub.assert_called_once()
+
+
+async def test_a_piece_change_that_is_not_an_object_is_a_400(web):
+    from bot.core.markup_shape import MarkupRejected
+    app, service, *_ = web
+    service.update_mark.side_effect = MarkupRejected("A piece change must be an object.")
+    resp = await app.test_client().patch("/api/media/7/markup/9", json={"piece": "x"})
+    assert resp.status_code == 400
+    assert service.update_mark.call_args.kwargs["piece"] == "x"
+    assert await resp.get_json() == {"error": "A piece change must be an object."}

@@ -951,8 +951,8 @@ Rulings from the mock-up (user, 2026-12-11; approved for building):
   child's name stays a link to the drawer as well as the Notes icon.
 - Tagging and make-target are not in the ordinary drawer, so there was nothing to hide.
 
-**Built 2026-12-11** (4f9e5a78 server payload, f29e0dd6 dashboard and guide), on branch
-`one-kind-matching`; not yet on staging or tried on the test site. `?puzzle=<child id>` now
+**Built 2026-12-11** (c88af68f server payload, 77eb0a40 dashboard and guide), pushed to
+staging the same day and live since. `?puzzle=<child id>` now
 opens the child's drawer. Delete in a child's drawer calls the child's own nested route.
 Left as it was: an image posted to Discord from a child still links image-only
 (`_post_target` in `bot/web/api.py` sends no `puzzle` id for a child; it could now).

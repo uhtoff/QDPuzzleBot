@@ -445,6 +445,9 @@ If the hunt has one spreadsheet per puzzle, the puzzle's file moves to the hunt'
 **Solved** folder (its link stays the same). With Puzzle Chat, **Close solved tabs** on
 the board then shuts the tabs you no longer need.
 
+A [puzzle with minis](#puzzles-with-minis) takes its minis' sheets with it when it is
+solved, and solving a mini leaves its sheet beside its puzzle.
+
 ### More than one answer, and fixing mistakes
 
 Most puzzles have one answer and you never need this table.
@@ -964,6 +967,16 @@ Each mini gets its own sheet and a thread in the puzzle's Discord channel, and i
 goes on the puzzle's roll-up table as it is solved. A mini's own answers show only there
 and in its own answers box.
 
+**A puzzle and its minis stay together.** A mini's sheet is a tab right beside its puzzle's:
+the puzzle's own tab first, then its matching tab if it has [given answers](#given-answers),
+then the minis still unsolved, then the solved ones. Solving a mini turns its tab green and
+drops it to the end of that group of tabs; it does not go anywhere else. When the *puzzle*
+is solved, all of its tabs go together, the unsolved minis included, and they come back
+together if it is unsolved. So you never have to hunt for one of a puzzle's minis: they are
+wherever the puzzle is. (In a hunt with one spreadsheet per puzzle that is the puzzle's own
+file; in a tabs hunt with a solved-puzzles spreadsheet, the minis follow the puzzle there a
+few seconds after it moves.)
+
 **From the puzzle's drawer.** A puzzle's [drawer](#the-puzzle-drawer) has a **Minis** row:
 "2 of 5 solved" (or "No minis"), and **Add mini**, which asks for a name. Organisers with
 minis to remove also get **Delete all minis…**: type the puzzle's name to confirm. The
@@ -1009,6 +1022,8 @@ Images). They are not the puzzle's own answers: they never solve it or show in i
 Sorting them means putting each one on the mini it belongs to, so you can see which mini
 still needs answers.
 
+<img src="img/userguide/10b-given-answers.png" alt="The Given answers section of a puzzle's drawer" width="440">
+
 **Keeping the list.**
 
 - **add some:** click **Add given answers** (or **Add more** once there are some), paste
@@ -1019,14 +1034,16 @@ still needs answers.
 A mini has no given answers of its own: the section shows on the puzzle only.
 
 *From Discord:* `!add_given ARIEL, BAKER, CAROL` in the puzzle's channel (not a mini's
-thread); `!given` lists them; `!edit_given ARIEL = ARIEL B` or `!edit_given 3 = ARIEL B`
-changes one; `!remove_given ARIEL` or `!remove_given 2` removes one.
+thread); `!given` (or `!givens`) lists them; `!edit_given ARIEL = ARIEL B` or
+`!edit_given 3 = ARIEL B` changes one; `!remove_given ARIEL` or `!remove_given 2` removes one.
 
 **Sorting them onto the minis.** Once the puzzle has given answers and at least one mini, the section shows a **Sort onto minis**
 button. (With given answers but no minis it says *Add minis to sort these onto.* instead. On an archived hunt the button is not shown at all.) Click
 the button to open a **Matching: Puzzle name** window with two tables side by side: the given
 answers on the left, the minis on the right. On a phone the window fills the screen and the two
 tables are two tabs, **Answers** and **Minis**.
+
+![Sorting given answers onto minis: LANTERN is picked, and the minis it can go on are green](img/userguide/10c-given-sorting.png)
 
 At the top are two counts. **Still needed** adds up what the minis still need (a mini with too
 many does not take anything off it). **Unplaced** counts the given answers that are neither on a
@@ -1065,11 +1082,10 @@ go of the answer.
 Press Escape to let go of a selected answer; press it again, with nothing selected, to close the
 window.
 
-What you do shows on screen at once and is saved in the background. If the save fails, the row
-goes back as it was and a red message says why. If you tap very fast, the newest change may flicker
-for a moment before it settles; the end result is right. Every change reaches everyone else's open
-dashboard, and the sheet's matching tab follows a few seconds later; the window does not wait for
-it. Sorting a long list in a hurry is about the heaviest thing you can ask of the server, so go at
+What you do shows on screen at once and is saved in the background, and it stays put however fast
+you tap. If a save fails, the row goes back as it was and a red message says why. Every change
+reaches everyone else's open dashboard, and the sheet's matching tab and the minis' own tables
+follow a few seconds later; the window does not wait for them. Sorting a long list in a hurry is about the heaviest thing you can ask of the server, so go at
 a steady pace on a big hunt.
 
 The window has **Open matching tab** (the sheet's tab, in a new browser tab) and, for organisers,
@@ -1084,18 +1100,22 @@ The window has **Open matching tab** (the sheet's tab, in a new browser tab) and
 - `!feeds_nothing CAROL` says CAROL belongs on no mini; `!feeds_something CAROL` undoes that.
   If CAROL is also one of the puzzle's own answers, the bot asks which one you mean.
 - `!given` lists the answers and shows where each is placed.
+- If the same answer is on the list twice (you chose **Add all**), Discord cannot tell which
+  one you mean, since it names a given answer by its text. The bot says so and changes
+  nothing: place that one from the dashboard window, or take the extra off the list with
+  `!remove_given` and its number from `!given`.
 - In a mini's own thread, `!feeders 4` says how many given answers that mini expects
   (`!feeders 4?` for a guess, `!feeders clear` to forget it, `!feeders` to see where it
   stands). If you put more on it than a confirmed count, the bot warns you.
 
 Putting an answer on a mini sends no message and does not touch the puzzle itself; it only
-updates the puzzle's matching tab (below). Deleting a mini takes its given answers back off it;
+updates the puzzle's matching tab and that mini's own table (both below). Deleting a mini takes its given answers back off it;
 they stay on the list. The dashboard window and the Discord commands do the same thing and can be
 mixed freely.
 
 **The matching tab.** A puzzle that holds given answers gets its own sheet tab for sorting them,
-called **Matching (Puzzle name)**. It sits right after the puzzle's own tab, in the same file. You
-do not make it: it appears a few seconds after the first given answer is added, and the bot keeps
+called **Matching (Puzzle name)**. It sits right after the puzzle's own tab, before its minis'
+tabs, in the same spreadsheet. You do not make it: it appears a few seconds after the first given answer is added, and the bot keeps
 it up to date from then on. It has two tables, one above the other:
 
 - **Minis** (top): one row per mini. *Mini* is its name, a link to its tab; *Answer* is its answer
@@ -1128,8 +1148,36 @@ next change, without your notes.
 
 The bot updates the tab in the background, a few seconds after each change. If it ever looks out of
 date, make another change or ask an organiser to type `!rebuild_matching` in the puzzle's channel (or
-to click **Rebuild tab** in the puzzle's sorting window).
-If a table was deleted, delete the tab and it will be made again (notes typed on it are lost).
+to click **Rebuild tab** in the puzzle's sorting window). If something is in the way, the reply
+(a yellow message on the dashboard) says which table and what to do: usually to rename a table
+back to the name it gives, or to delete the tab so that it is made again (notes typed on it are
+lost). The same rebuild repairs the minis' own tables.
+
+**Each mini's own table.** The answers sorted onto a mini also appear on that mini's own tab, so
+whoever is working the mini has them in front of them. Under the header there is a small table:
+
+- **Answer**: each given answer placed on this mini, in the order of the puzzle's list;
+- **Length**: its letters, spaces not counted;
+- **Notes**: yours. A note stays beside its answer, and goes with it if the answer is taken off.
+
+The bot keeps it in step as answers are placed, moved and taken off, on the dashboard or in
+Discord. A new answer goes in at its place in the list, and what is below moves down; an answer on
+two minis is in both tables. The table stays when the mini has nothing on it.
+
+The table sits in a few columns of its own at the left of the tab, with your working space to the
+right of it, exactly as a meta's roll-up table does. The grey cells underneath it, in those
+columns, are the bot's: rows move up and down there as answers come and go, so keep your own work
+to the right. Please don't rename the table.
+
+A mini is given its table when its puzzle has given answers:
+
+- a mini made *after* the given answers were added has the table from the start;
+- a mini that already existed gets it when the first given answers are added. Its tab gains the
+  columns at the left at that moment, and whatever was already typed there moves four columns to
+  the right, formulas and all. It happens once. To avoid it, add the given answers before making
+  the minis.
+
+A puzzle with no given answers leaves its minis' tabs as they are.
 
 ---
 
@@ -1245,9 +1293,12 @@ The tools are what you would expect: **Pen**, **Line**, **Arrow**, **Highlight**
 - The **size** slider sets line thickness, text size, and how wide the eraser bites.
 - **Text**: click where you want it, type, then **Ctrl/⌘+Enter**.
 - You can draw in the blank margin around the picture, for notes beside it.
-- **Ctrl+scroll** zooms about the pointer (or use **+** and **−**), and **holding Ctrl**
-  turns any tool into a drag to pan — the **Pan** button does the same without the key.
-  **Fit** returns to the whole picture.
+- **Zoom and pan** work the same here and in the [overlay](#overlaying-images). **Ctrl+scroll**
+  (or a trackpad pinch) zooms about the pointer; so do the **+** and **−** buttons.
+  **Fit** (key **F**) returns to the whole picture. The plain scroll wheel pans, and
+  **Shift+scroll** pans sideways. To pan by dragging, hold **Space**, **Ctrl** or the
+  middle button while you drag; the **Pan** button does the same without a key. You can
+  zoom out to half of Fit and in to 8×.
 - **Erase** is a circle, shown around the pointer: it takes every mark it touches, and
   you can drag it across several. Make it bigger or smaller with the size slider.
 - **Undo** (**Ctrl/⌘+Z**) removes what you just drew, most recent first.
@@ -1274,6 +1325,54 @@ a clue, and never turns into one. Marks belong to the image you drew them on, so
 clue's picture does not appear on the puzzle's picture, even when the two came from the
 same sheet.
 
+### Jigsaw boards
+
+When a puzzle is several screenshots that have to be fitted together, build the jigsaw
+where the whole team can see it. Everyone sees the same board live, and anyone can come
+back later and carry on.
+
+**New jigsaw.** The **New jigsaw** button beside the puzzle's pictures asks for a board
+colour (white, light grey or dark grey) and which of the puzzle's pictures to start with
+(**Select all** ticks every one, including pictures from its evidence). **Create** makes a
+plain board, adds it to the puzzle's pictures captioned "Jigsaw", lays the pieces out in a
+grid on it, and opens it in mark-up.
+
+**Add pieces.** Any picture opened in mark-up *from a puzzle's pictures* (including
+evidence shown there) has an **Add pieces** button. Choose pictures (**Select all** ticks
+them all) and each becomes a piece on that picture. It is not offered when mark-up is
+opened from the hunt board or from the Evidence view. Add pieces keeps the pieces' sizes
+relative to each other and fits the batch to what is on screen, wherever you have zoomed to.
+
+**Pieces from your computer.** Both dialogs also have a **From your computer** box: **Choose
+files…**, **Choose a folder…** or **Choose a zip…** (or drop any of them onto the box). The
+pictures are listed in filename order (`piece2` before `piece10`), ticked, and used as pieces
+at their natural sizes relative to each other; they are *not* added to the puzzle's pictures.
+Anything that is not a picture, or is over the upload limit, is left out, and the ones that
+were refused are named once at the end. About 30 pieces at a time is comfortable.
+
+![A jigsaw board with four pieces, one selected](img/userguide/27-jigsaw-board.png)
+
+Clicking a see-through part of a piece (a transparent corner, say) reaches the piece beneath it.
+
+With the **Move** tool selected:
+
+- **Drag** a piece to move it.
+- The **corner** handles resize it, keeping its shape. The handle above it **rotates** it
+  (hold **Shift** for 15° steps).
+- Under a selected piece, **Lock** pins it where it is and **Remove** takes it off the
+  board.
+
+A **locked** piece cannot be moved, resized, rotated or removed by anyone until somebody
+unlocks it, so a piece you have fitted stays fitted. Pieces sit *under* lines, text and
+stamps, and the **Erase** tool never touches them. **Undo** removes pieces you added, but
+does not undo moving, resizing, rotating or locking. A piece keeps its picture stored even
+if the picture is later removed from the puzzle. If its picture can no longer be loaded,
+the piece shows "Image removed" and can still be removed. **Post to Discord** includes the
+pieces.
+
+One limit: a board's size is fixed when it is made. A jigsaw board used as a picture in
+the [overlay](#overlaying-images) shows with its pieces.
+
 ### Captions and posting to Discord
 
 **Captions.** A picture can carry a caption, written in the same Discord formatting as
@@ -1299,7 +1398,7 @@ If the puzzle already has pictures, it opens on a chooser showing the puzzle's o
 and then the images on its evidence: clues taken from this puzzle, and picture clues from
 other puzzles assigned to it (labelled "Evidence from …"). Pick one as the **background** and tick any others as
 **layers**; a picture with mark-up offers **Include mark-up** (ticked by default), which
-brings it in with its mark-up drawn on. **Skip** starts empty. Either way you can add more
+brings it in with its mark-up drawn on. **Select all** ticks every picture except the background. **Skip** starts empty. Either way you can add more
 at any time: **paste** (Ctrl/⌘+V), drop files onto the window, or use **Add images**. The
 first picture in is the background; every later one is a layer.
 
@@ -1323,8 +1422,13 @@ cropped:
 Keys, when you are not typing in a field: **arrows** nudge (with **Shift**, further),
 **+ / −** resize, **[ / ]** rotate, **0–9** set opacity (1 = 10% … 9 = 90%, 0 = 100%),
 **H** hides or shows, **Delete** removes the layer, **F** fits the view, **Ctrl/⌘+Z**
-undoes and **Ctrl/⌘+Shift+Z** redoes. **Ctrl+scroll** zooms and **Space+drag** pans.
-**Escape** leaves crop mode, then deselects.
+undoes and **Ctrl/⌘+Shift+Z** redoes. **Escape** leaves crop mode, then deselects.
+
+Zoom and pan work as they do in [mark-up](#marking-up-an-image): **Ctrl+scroll** or a
+trackpad pinch zooms about the pointer, the **+ / − / Fit** buttons do the same, the plain
+wheel pans (**Shift+wheel** sideways), and dragging with **Space** held, the middle button
+or **Ctrl** pans. You can zoom from half of Fit to 8×. With a layer selected, the **+** and
+**−** *keys* still resize the layer; the buttons zoom the view.
 
 **Jigsaws.** To piece several pictures together, park them anywhere: layers can sit off the
 background's edge, and **Fit** (**F**) zooms out far enough to show every visible piece.
@@ -1410,8 +1514,13 @@ New hunts give every puzzle its own Google spreadsheet. What goes where:
 
 The older arrangement, **tabs mode**, keeps the whole hunt in one spreadsheet with a tab
 per puzzle; an admin chooses it when creating the hunt. A tabs hunt can also have a second,
-**solved puzzles** spreadsheet that solved feeders' tabs move to, which keeps the main one
-fast. A hunt's mode can only be changed while it has no puzzles or groups.
+**solved puzzles** spreadsheet that solved puzzles' tabs move to, which keeps the main one
+fast. A puzzle's tabs are kept side by side there as everywhere: its own tab, its matching
+tab, then its minis. A solved mini stays beside its unsolved puzzle, and the whole group
+moves to the solved-puzzles spreadsheet only when the puzzle itself is solved (see
+[Puzzles with minis](#puzzles-with-minis)). A new puzzle's tab is never put in the middle
+of another puzzle's group. A hunt's mode can only be changed while it has no puzzles or
+groups.
 
 ### The top of a puzzle's sheet
 
@@ -1419,7 +1528,8 @@ The bot keeps a small header at the top of every puzzle sheet up to date:
 
 - **Compact header** (the default): cell A1 is the puzzle's name, linked to its page; A2
   its status, or its answer once solved; A3 a **Feeds:** line linking to the sheets of the
-  metas it feeds. A meta's sheet has its header in column B, and extra sheets carry A1 and
+  metas it feeds. A meta's sheet has its header in column B, as does a mini's once it has
+  [its own table](#given-answers) of given answers, and extra sheets carry A1 and
   A2 only (not tabs added by hand, which the bot never writes in).
 - **Full header:** the original labelled layout, with the **Feeds:** line under
   **Solution**.

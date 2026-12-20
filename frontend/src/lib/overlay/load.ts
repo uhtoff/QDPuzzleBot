@@ -192,6 +192,83 @@ export async function fetchBlob(url: string): Promise<Blob> {
   return r.blob();
 }
 
+/** The distinct media ids of the pieces among `marks`, in first-seen order. */
+export function pieceMediaIds(marks: MediaMark[]): number[] {
+  return [...new Set(marks.filter((m) => m.kind === "piece" && m.shape.media != null).map((m) => m.shape.media as number))];
+}
+
+/** Load each distinct piece source once, in parallel, with `loadOne`. A source
+ *  that fails to load is left out of the map (its piece is then not drawn)
+ *  rather than failing the whole flatten. The caller releases the sources. */
+export async function loadPiecesWith(
+  marks: MediaMark[],
+  loadOne: (id: number) => Promise<CanvasImageSource>,
+): Promise<Map<number, CanvasImageSource>> {
+  const out = new Map<number, CanvasImageSource>();
+  await Promise.all(pieceMediaIds(marks).map(async (id) => {
+    try {
+      out.set(id, await loadOne(id));
+    } catch { /* skipped: the piece is left out */ }
+  }));
+  return out;
+}
+
+/** The width each piece's source needs, by media id: the widest any of its
+ *  pieces is drawn (`w` is a fraction of the board), at `scale` times the
+ *  board's width, rounded up (at least 1). */
+export function pieceDecodeWidths(marks: MediaMark[], boardW: number, scale: number): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const m of marks) {
+    if (m.kind !== "piece" || m.shape.media == null) continue;
+    const need = Math.max(1, Math.ceil((m.shape.w ?? 0) * boardW * scale));
+    out.set(m.shape.media, Math.max(out.get(m.shape.media) ?? 0, need));
+  }
+  return out;
+}
+
+/** A PNG, JPEG or WebP's stored width from the head of its bytes, or null when
+ *  it can't be read (then the caller decodes at natural size). A JPEG's
+ *  orientation tag is not applied: a turned photo's stored width is its
+ *  displayed height, which only makes a decode slightly larger than needed. */
+export function sniffImageWidth(b: Uint8Array): number | null {
+  const u16 = (i: number) => (b[i] << 8) | b[i + 1];
+  const u32 = (i: number) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+  const ascii = (i: number, t: string) => [...t].every((c, k) => b[i + k] === c.charCodeAt(0));
+  if (b.length >= 24 && b[0] === 0x89 && ascii(1, "PNG")) return u32(16);
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const mk = b[i + 1];
+      if (mk === 0xff) { i++; continue; }
+      if (mk >= 0xc0 && mk <= 0xcf && mk !== 0xc4 && mk !== 0xc8 && mk !== 0xcc) return u16(i + 7);
+      i += 2 + u16(i + 2);
+    }
+    return null;
+  }
+  if (b.length >= 30 && ascii(0, "RIFF") && ascii(8, "WEBP")) {
+    if (ascii(12, "VP8X")) return 1 + (b[24] | (b[25] << 8) | (b[26] << 16));
+    if (ascii(12, "VP8L")) return 1 + (((b[22] << 8) | b[21]) & 0x3fff);
+    if (ascii(12, "VP8 ")) return ((b[27] << 8) | b[26]) & 0x3fff;
+  }
+  return null;
+}
+
+/** Decode `blob` no wider than `width` (never upscaled). Falls back to a
+ *  natural-size decode when its width can't be read from the head. */
+async function decodeAtMost(blob: Blob, width: number): Promise<ImageBitmap> {
+  const natural = sniffImageWidth(new Uint8Array(await blob.slice(0, 262144).arrayBuffer()));
+  if (natural == null || width >= natural) return createImageBitmap(blob);
+  return createImageBitmap(blob, { resizeWidth: width, resizeQuality: "high" });
+}
+
+/** Decode each piece's source (without its own mark-up) from the media API, at
+ *  the size it is drawn on a board `boardW` wide, flattened at `scale`. */
+export function loadPieceSources(marks: MediaMark[], boardW: number, scale = 1): Promise<Map<number, CanvasImageSource>> {
+  const widths = pieceDecodeWidths(marks, boardW, scale);
+  return loadPiecesWith(marks, async (id) => decodeAtMost(await fetchBlob(`/api/media/${id}`), widths.get(id) ?? 1));
+}
+
 /**
  * Decode an image and prepare the source the editor stores. With mark-up it
  * is flattened first (the snapshot grows to take in margin mark-up); a source
@@ -204,11 +281,18 @@ export async function loadSource(
   const bitmap = await createImageBitmap(blob);
   if (marks && marks.length > 0) {
     let k = 1;
-    const canvas = flattenMarkup(bitmap, marks, bitmap.width, bitmap.height, {
-      fontFamily: getComputedStyle(document.body).fontFamily,
-      scaleFor: (w, h) => (k = fitCanvasLimits(w, h).w / w),
-    });
-    bitmap.close();
+    const pieces = await loadPieceSources(marks, bitmap.width);
+    let canvas: HTMLCanvasElement;
+    try {
+      canvas = flattenMarkup(bitmap, marks, bitmap.width, bitmap.height, {
+        fontFamily: getComputedStyle(document.body).fontFamily,
+        scaleFor: (w, h) => (k = fitCanvasLimits(w, h).w / w),
+        pieces,
+      });
+    } finally {
+      for (const src of pieces.values()) releaseSource(src);
+      bitmap.close();
+    }
     return { source: canvas, w: canvas.width, h: canvas.height, reduced: k < 1 };
   }
   const lim = fitCanvasLimits(bitmap.width, bitmap.height);

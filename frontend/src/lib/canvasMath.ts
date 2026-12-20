@@ -6,6 +6,7 @@
  */
 
 import type { MediaMark } from "../types";
+import { pieceLocal } from "./pieces";
 
 /** Zoom limits. Below 0.02 a big sheet is a smudge; above 4 the tiles are
  *  being upscaled past their own resolution. */
@@ -146,6 +147,7 @@ export function markHit(
   imgW: number, imgH: number,
   cx: number, cy: number, r: number,
 ): boolean {
+  if (mark.kind === "piece") return false; // pieces are picked by topMarkAt, never erased
   if (mark.kind === "stamp") {
     // A stamp is a square glyph of side size*imgH centred on its point; its
     // circumscribed disc is a fair grab area for every symbol.
@@ -171,9 +173,19 @@ export function topMarkAt(
   marks: MediaMark[],
   imgW: number, imgH: number,
   cx: number, cy: number, r: number,
+  isSolid: (m: MediaMark, u: number, v: number) => boolean = () => true,
 ): MediaMark | null {
+  // Pieces paint beneath every other mark, so non-pieces are tried first, then
+  // pieces topmost-first (locked ones too: the editor selects but won't drag), skipping
+  // pixels isSolid says are see-through.
   for (let i = marks.length - 1; i >= 0; i--) {
     if (markHit(marks[i], imgW, imgH, cx, cy, r)) return marks[i];
+  }
+  for (let i = marks.length - 1; i >= 0; i--) {
+    if (marks[i].kind !== "piece") continue;
+    // A see-through part of a piece is not the piece: the click goes to what is beneath.
+    const uv = pieceLocal(marks[i], imgW, imgH, cx, cy);
+    if (uv && isSolid(marks[i], uv[0], uv[1])) return marks[i];
   }
   return null;
 }
@@ -197,4 +209,35 @@ export function clampMove(
 
 export function translatePoints(points: [number, number][], dx: number, dy: number): [number, number][] {
   return points.map(([x, y]) => [x + dx, y + dy]);
+}
+
+/** How far a wheel event pans, in screen px. Line and page modes are scaled to
+ *  px; Shift turns the vertical wheel into a horizontal pan (some browsers
+ *  already do that, so take whichever of deltaY / deltaX is set). */
+export function wheelPanDelta(
+  e: { deltaX: number; deltaY: number; deltaMode: number; shiftKey: boolean },
+  pageHeight: number,
+): { dx: number; dy: number } {
+  const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? pageHeight : 1;
+  const dx = (e.shiftKey ? e.deltaY || e.deltaX : e.deltaX) * k;
+  const dy = (e.shiftKey ? 0 : e.deltaY) * k;
+  return { dx, dy };
+}
+
+/** Whether a pointer press starts a pan: the middle button, or the left button
+ *  with Space held or Ctrl down. The same in both editors. */
+export function isPanPress(e: { button: number; ctrlKey: boolean }, spaceHeld: boolean): boolean {
+  return e.button === 1 || (e.button === 0 && (spaceHeld || e.ctrlKey));
+}
+
+/** Zoom limits relative to Fit: half of Fit out, eight times Fit in. */
+export function clampFitZoom(scale: number, fitScale: number): number {
+  return Math.min(8 * fitScale, Math.max(0.5 * fitScale, scale));
+}
+
+/** Whether keys aimed at this target are text being typed. */
+export function isTypingTarget(t: EventTarget | null): boolean {
+  if (!t) return false;
+  const el = t as { tagName?: string; isContentEditable?: boolean };
+  return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable === true;
 }

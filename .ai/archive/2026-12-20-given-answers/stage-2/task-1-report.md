@@ -1,0 +1,5 @@
+# Task 1 report
+Built PuzzleJsonDb.place_given / unplace_given / clear_given_placements / set_given_feeds_nothing (all scoped through puzzle_answers on puzzle_id and `given` = 1; check-first, no INSERT IGNORE) and TagGroupJsonDb.get_given_groups (uses is_mini_sql + mini_parent_sql). Tests: tests/test_given_placements_store.py (11, brief's 10 plus a refusal test that an own answer's existing placement is untouched). AGENTS.md Live-DB list re-flowed in two columns.
+RED: 11 failed (AttributeError). GREEN: 11 passed; with given_answers_store, answer_placements_store, given_sql_guard: 30 passed. ruff clean, basedpyright 0 errors.
+Mutation: removed the `given` = 1 scope from the ownership gate (_given_row, which place_given relies on); test_writers_refuse... and test_refusal_leaves... went red; restored from backup, green again.
+Concern: mutation targeted the shared gate rather than place_given's own statements (INSERT...SELECT also carries the scope). Each writer does a SELECT then a write (not atomic; autocommit by design).

@@ -25,7 +25,7 @@ import {
   UnstyledButton,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconLayersSubtract, IconMessage, IconPlus, IconTrash, IconVectorTriangle } from "@tabler/icons-react";
+import { IconLayersSubtract, IconMessage, IconPlus, IconPuzzle, IconTrash, IconVectorTriangle } from "@tabler/icons-react";
 import { DiscordMarkdown } from "./DiscordMarkdown";
 import type { EvidenceItem, PostTarget, PuzzleImage } from "../types";
 import { postDestination } from "../lib/postToDiscord";
@@ -40,8 +40,10 @@ import {
 } from "../api";
 import { imageFromClipboard, isTextEntryTarget, notifyError } from "../util";
 import { ARCHIVED_NOTICE, evidenceSourceLabel, resolveDeepLink, stripItems } from "../lib/stripItems";
+import { BoardThumb } from "./BoardThumb";
 import { ConfirmModal } from "./ConfirmModal";
 import { MarkupModal } from "./MarkupModal";
+import { NewJigsawModal } from "./NewJigsawModal";
 import { OverlayModal } from "./overlay/OverlayModal";
 import { pickerImages } from "../lib/overlay/pickerImages";
 
@@ -73,7 +75,9 @@ function EvidenceThumb({
   onOpen: (item: EvidenceItem) => void;
   onRemove: (item: EvidenceItem) => void;
 }) {
-  const thumb = (
+  const thumb = item.media_id != null && item.media_url ? (
+    <BoardThumb mediaId={item.media_id} src={item.media_url} alt={item.note} />
+  ) : (
     <Image src={item.media_url ?? undefined} alt={item.note} h={64} w={64} fit="cover" radius="sm" />
   );
   // A piece attached from another puzzle is that puzzle's evidence: it can be
@@ -147,9 +151,7 @@ function SortableThumb({
     opacity: isDragging ? 0.4 : 1,
   };
 
-  const thumb = (
-    <Image src={image.media_url} alt="" h={64} w={64} fit="cover" radius="sm" />
-  );
+  const thumb = <BoardThumb mediaId={image.media_id} src={image.media_url} />;
 
   return (
     <Box
@@ -228,8 +230,9 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceItem | null>(null);
   const [removeTarget, setRemoveTarget] = useState<PuzzleImage | null>(null);
   const [overlayOpen, setOverlayOpen] = useState(false);
+  const [jigsawOpen, setJigsawOpen] = useState(false);
 
-  const modalOpen = overlayOpen || markupMediaId != null;
+  const modalOpen = overlayOpen || jigsawOpen || markupMediaId != null;
   useEffect(() => {
     onModalOpenChange?.(modalOpen);
   }, [modalOpen, onModalOpenChange]);
@@ -242,6 +245,9 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
   );
   // The overlay's picker offers the same images as the strip: own, then evidence.
   const overlayImages = useMemo(() => pickerImages(images, evidenceItems, puzzleId), [images, evidenceItems, puzzleId]);
+  // Any other picture of the puzzle can be a jigsaw piece on the one being marked up.
+  const pieceSources = useMemo(
+    () => overlayImages.filter((im) => im.mediaId !== markupMediaId), [overlayImages, markupMediaId]);
 
   /** What the open editor posts as, derived from which strip item owns the
    *  media — so a deep-linked open gets it too. */
@@ -383,6 +389,19 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
             </FileButton>
           )}
           {editable && (
+            <Tooltip label="New jigsaw">
+              <ActionIcon
+                size={64}
+                variant="light"
+                radius="sm"
+                aria-label="New jigsaw"
+                onClick={() => setJigsawOpen(true)}
+              >
+                <IconPuzzle size={20} />
+              </ActionIcon>
+            </Tooltip>
+          )}
+          {editable && (
             <Tooltip label="Overlay">
               <ActionIcon
                 size={64}
@@ -404,7 +423,20 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
         onClose={() => setMarkupMediaId(null)}
         postTarget={postTarget}
         postDestination={postTarget ? postDestination(postTarget, true) : undefined}
+        pieceSources={pieceSources}
+        huntUid={uid}
       />
+
+      {editable && (
+        <NewJigsawModal
+          opened={jigsawOpen}
+          onClose={() => setJigsawOpen(false)}
+          puzzleId={puzzleId}
+          uid={uid}
+          images={overlayImages}
+          onCreated={setMarkupMediaId}
+        />
+      )}
 
       {editable && (
         <OverlayModal

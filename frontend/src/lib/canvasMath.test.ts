@@ -3,7 +3,7 @@
 // silently wrong -- an anchor that drifts a pixel per zoom step, a tile seam
 // that only opens at fractional scales -- and none of it needs a DOM to check.
 import { describe, expect, it } from "vitest";
-import { MARKUP_MARGIN, clampMove, clampScale, markHit, normPoint, polylineHitsCircle, tileRect, topMarkAt, translatePoints, zoomAt } from "./canvasMath";
+import { MARKUP_MARGIN, clampMove, clampScale, markHit, normPoint, polylineHitsCircle, tileRect, topMarkAt, translatePoints, zoomAt, wheelPanDelta, isPanPress, clampFitZoom, isTypingTarget } from "./canvasMath";
 import type { MediaMark } from "../types";
 
 describe("zoomAt", () => {
@@ -164,4 +164,45 @@ describe("clampMove / translatePoints", () => {
   it("translatePoints returns shifted copies", () => {
     expect(translatePoints([[0.1, 0.2]], 0.1, 0.3)).toEqual([[0.2, 0.5]]);
   });
+});
+
+describe("wheelPanDelta", () => {
+  const base = { deltaX: 0, deltaY: 0, deltaMode: 0, shiftKey: false };
+  it("passes pixel deltas through", () => {
+    expect(wheelPanDelta({ ...base, deltaX: 3, deltaY: 7 }, 500)).toEqual({ dx: 3, dy: 7 });
+  });
+  it("multiplies line-mode deltas by 16", () => {
+    expect(wheelPanDelta({ ...base, deltaMode: 1, deltaX: 1, deltaY: 2 }, 500)).toEqual({ dx: 16, dy: 32 });
+  });
+  it("scales page-mode deltas by the page height", () => {
+    expect(wheelPanDelta({ ...base, deltaMode: 2, deltaY: 1 }, 500)).toEqual({ dx: 0, dy: 500 });
+  });
+  it("turns Shift+deltaY into dx and zeroes dy", () => {
+    expect(wheelPanDelta({ ...base, shiftKey: true, deltaY: 40 }, 500)).toEqual({ dx: 40, dy: 0 });
+  });
+  it("uses deltaX when Shift is down and the browser already set it", () => {
+    expect(wheelPanDelta({ ...base, shiftKey: true, deltaX: 25, deltaY: 0 }, 500)).toEqual({ dx: 25, dy: 0 });
+  });
+});
+
+describe("isPanPress", () => {
+  it("is true for the middle button", () => expect(isPanPress({ button: 1, ctrlKey: false }, false)).toBe(true));
+  it("is false for a bare left press", () => expect(isPanPress({ button: 0, ctrlKey: false }, false)).toBe(false));
+  it("is true for left with Space held", () => expect(isPanPress({ button: 0, ctrlKey: false }, true)).toBe(true));
+  it("is true for left with Ctrl", () => expect(isPanPress({ button: 0, ctrlKey: true }, false)).toBe(true));
+  it("is false for right even with Ctrl", () => expect(isPanPress({ button: 2, ctrlKey: true }, false)).toBe(false));
+});
+
+describe("clampFitZoom", () => {
+  it("stops at half of Fit", () => expect(clampFitZoom(0.1, 1)).toBe(0.5));
+  it("stops at eight times Fit", () => expect(clampFitZoom(20, 2)).toBe(16));
+  it("leaves the middle alone", () => expect(clampFitZoom(3, 1)).toBe(3));
+});
+
+describe("isTypingTarget", () => {
+  it("is true for a textarea", () => expect(isTypingTarget({ tagName: "TEXTAREA" } as unknown as EventTarget)).toBe(true));
+  it("is true for an input", () => expect(isTypingTarget({ tagName: "INPUT" } as unknown as EventTarget)).toBe(true));
+  it("is true for contenteditable", () => expect(isTypingTarget({ isContentEditable: true } as unknown as EventTarget)).toBe(true));
+  it("is false for a div", () => expect(isTypingTarget({ tagName: "DIV" } as unknown as EventTarget)).toBe(false));
+  it("is false for null", () => expect(isTypingTarget(null)).toBe(false));
 });

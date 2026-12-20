@@ -435,6 +435,12 @@ class Puzzles(commands.Cog):
     @commands.Cog.listener()
     async def on_ready(self):
         print(f"{type(self).__name__} Cog ready.")
+        # Once per process (on_ready also fires on a reconnect). Scheduled, not
+        # awaited: it calls Sheets, and must not hold this listener up.
+        if not getattr(self, "_stranded_minis_checked", False):
+            self._stranded_minis_checked = True
+            self._stranded_minis_task = asyncio.get_running_loop().create_task(
+                self.service.sync_stranded_minis())
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel):

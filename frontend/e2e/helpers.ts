@@ -1,5 +1,6 @@
 // The test fixture (a fresh fake API per test, attached to the page) and the locators the
 // given-answers tests share. Locators go by role, label and text, as a person would.
+import zlib from "node:zlib";
 import { test as base, expect, type Locator, type Page } from "@playwright/test";
 import { FakeApi, HUNT_UID, ORIGIN } from "./fakeApi";
 
@@ -120,3 +121,67 @@ export const expectPanelOpen = (page: Page) =>
 /** The puzzle's drawer is open and usable (its Sort onto minis button takes a click). */
 export const expectDrawerOpen = (page: Page, name = "Fortune Teller's Cards") =>
   expectOpen(page, page.getByRole("dialog", { name, exact: true }), page.getByRole("button", { name: "Sort onto minis" }));
+
+// ---- a puzzle with one test picture, for the editor tests ----
+// White, 400x300, with one red 4x4 square at (300,100)-(304,104): the overlay editor draws
+// to canvases, so the square is how the test finds a picture point on screen there. A PNG,
+// not an SVG: the overlay decodes with createImageBitmap, which refuses SVG.
+export function png(w: number, h: number, red: { x: number; y: number; s: number },
+  bg: [number, number, number] = [0xff, 0xff, 0xff]): Buffer {
+  const raw = Buffer.alloc((w * 3 + 1) * h, 0xff);
+  for (let y = 0; y < h; y++) {
+    raw[y * (w * 3 + 1)] = 0; // filter: none
+    if (bg.some((c) => c !== 0xff)) for (let x = 0; x < w; x++) raw.set(bg, y * (w * 3 + 1) + 1 + x * 3);
+    for (let x = red.x; x < red.x + red.s && y >= red.y && y < red.y + red.s; x++) {
+      const i = y * (w * 3 + 1) + 1 + x * 3;
+      raw[i + 1] = 0;
+      raw[i + 2] = 0;
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlib.crc32(td));
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+export const PNG = png(400, 300, { x: 300, y: 100, s: 4 });
+export const MEDIA_ID = 9101;
+export const PUZZLE = "Duck Pond";
+
+export async function withImage(page: Page) {
+  await page.route(/\/api\/puzzles\/\d+\/images$/, (r) => r.fulfill({
+    json: [{ id: 1, media_id: MEDIA_ID, media_url: `/api/media/${MEDIA_ID}`, source_region_id: null, position: 0, caption: null }],
+  }));
+  await page.route(new RegExp(`/api/media/${MEDIA_ID}(/.*)?$`), (r) => {
+    const p = new URL(r.request().url()).pathname;
+    if (p.endsWith("/markup")) return r.fulfill({ json: [] });
+    if (p.endsWith("/info")) return r.fulfill({ json: { id: MEDIA_ID, caption: null } });
+    return r.fulfill({ contentType: "image/png", body: PNG });
+  });
+  await openBoard(page);
+  await openDrawer(page, PUZZLE);
+}
+
+/** Until the element stops moving: the modal's opening transition slides it, and a box
+ *  read mid-slide would be measured against a different layout from the zoom's. */
+export async function still(el: Locator) {
+  await expect.poll(() => el.evaluate((e) => new Promise<boolean>((done) => {
+    const a = e.getBoundingClientRect();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const b = e.getBoundingClientRect();
+      done(a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
+    }));
+  }))).toBe(true);
+}
+

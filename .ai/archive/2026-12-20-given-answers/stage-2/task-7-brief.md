@@ -1,0 +1,13 @@
+### Task 7: The checks script, docs, hand-test, gates
+
+**Files:**
+- Modify: `ops/subpuzzle/check-2a.sh`, `docs/commands.md`, `docs/user-guide.md`, `AGENTS.md`, `docs/PLANS.md`
+
+- [ ] **Step 1: `ops/subpuzzle/check-2a.sh`**: the "no subpuzzle tag" rule no longer reports a `Minimeta` group whose target puzzle is itself a mini (it holds a `subpuzzle` tag into another group). The other three rules, and the name / status / solve-time checks, still apply to it. Run the script's SQL against the local database by hand (read-only) and report the result; `tests/test_given_mini_group_lifecycle.py::test_group_checks_pass` reads the queries from the script so the two cannot drift.
+- [ ] **Step 2: `docs/commands.md`**: the mini forms of `!feeds`, `!feeds_only`, `!remove_from`, `!feeds_nothing`, `!feeds_something`; `!feeders` in a mini's thread; `!given` showing placements.
+- [ ] **Step 3: `docs/user-guide.md`**: extend "Given answers": sorting them onto minis from Discord, the expected count per mini, and that the sheet tab and the dashboard panel come in a later release. Build-check the guide (`node build-guide.mjs` from `frontend/`).
+- [ ] **Step 4: `AGENTS.md`**, under "Database & migrations": a mini can be the target puzzle of a hidden `Minimeta` group that holds only its parent's given answers (no members); placing a given answer adds no tag; such a group is made and deleted only under that mini's lock, and placing holds the parent's and its minis' locks in one acquisition.
+- [ ] **Step 5: `docs/PLANS.md`**: "Given answers, stage 2: to check on test", written from the code and marked as not run. Setup continues from the stage 1 script's end state or starts fresh: `!p Soup Test`, `!add_mini Split Pea`, `!add_mini Oxtail`, six given answers. Numbered checks with exact replies, the list of placements stated after each step, covering spec examples B (place), C (move), D (expected, over-fill), E (solve the mini: its row in the parent's roll-up table as for any mini, placements kept), H (delete the mini: answers unplaced, kept) and I (nothing in the hunt's Matching panel or Meta Matching tab), the both-kinds question, two people placing at once, and `ops/subpuzzle/check-2a.sh post` on test after the run (expect every "must be empty" query empty). Do first: the checks that rest on real Discord threads and locks.
+- [ ] **Step 6: Final gates**: full pytest, ruff, basedpyright, `npm test`, `npm run build`; report each result line and the skipped counts.
+- [ ] **Step 7: Commit** (`docs(answers): given answers stage 2: commands, guide, the hidden-group rule, hand-test script; checks allow a mini's group`)
+- [ ] **Step 8: Stop.** Report what was built, the gate results and the commit ids.

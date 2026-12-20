@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  controlKeyAction, cursorFor, keyScope, modifierAction, movedPastSlop, releaseClick, releaseSource, scaledCtx,
+  controlKeyAction, cursorFor, keyScope, loadPiecesWith, pieceDecodeWidths, pieceMediaIds, sniffImageWidth, modifierAction, movedPastSlop, releaseClick, releaseSource, scaledCtx,
   strayControlsFocus,
 } from "./load";
 
@@ -224,5 +224,78 @@ describe("releaseSource", () => {
     expect(closed).toBe(1);
     expect(bitmap.width).toBe(800); // a bitmap's size is read-only; close() frees it
     expect([canvas.width, canvas.height]).toEqual([0, 0]);
+  });
+});
+
+describe("piece sources for a flatten", () => {
+  const piece = (id: number, media: number) => ({
+    id, kind: "piece", style: {}, shape: { points: [[0.5, 0.5]], media, w: 0.2, ar: 1, rot: 0, locked: false },
+  }) as unknown as import("../../types").MediaMark;
+  const stroke = { id: 5, kind: "pen", style: {}, shape: { points: [[0, 0], [1, 1]] } } as unknown as import("../../types").MediaMark;
+
+  it("lists each piece's media once, ignoring strokes", () => {
+    expect(pieceMediaIds([piece(1, 11), stroke, piece(2, 22), piece(3, 11)])).toEqual([11, 22]);
+  });
+  it("maps each media id to its own source (a swap would show)", async () => {
+    const srcs: Record<number, CanvasImageSource> = {
+      11: { n: "A" } as unknown as CanvasImageSource, 22: { n: "B" } as unknown as CanvasImageSource,
+    };
+    const m = await loadPiecesWith([piece(1, 11), piece(2, 22)], async (id) => srcs[id]);
+    expect(m.size).toBe(2);
+    expect(m.get(11)).toBe(srcs[11]);
+    expect(m.get(22)).toBe(srcs[22]);
+  });
+  it("leaves out a source that fails to load", async () => {
+    const m = await loadPiecesWith([piece(1, 11), piece(2, 22)], async (id) => {
+      if (id === 11) throw new Error("x");
+      return {} as CanvasImageSource;
+    });
+    expect([...m.keys()]).toEqual([22]);
+  });
+});
+
+describe("piece decode widths", () => {
+  const piece = (id: number, media: number, w: number) => ({
+    id, kind: "piece", style: {}, shape: { points: [[0.5, 0.5]], media, w, ar: 1, rot: 0, locked: false },
+  }) as unknown as import("../../types").MediaMark;
+  const stroke = { id: 5, kind: "pen", style: {}, shape: { points: [[0, 0], [1, 1]] } } as unknown as import("../../types").MediaMark;
+
+  it("takes the widest piece of the same source", () => {
+    const m = pieceDecodeWidths([piece(1, 11, 0.2), piece(2, 11, 0.5), piece(3, 11, 0.3)], 1000, 1);
+    expect([...m]).toEqual([[11, 500]]);
+  });
+  it("gives each source its own entry, ignoring strokes", () => {
+    const m = pieceDecodeWidths([piece(1, 11, 0.2), stroke, piece(2, 22, 0.4)], 1000, 1);
+    expect(m.get(11)).toBe(200);
+    expect(m.get(22)).toBe(400);
+    expect(m.size).toBe(2);
+  });
+  it("applies the scale and rounds up", () => {
+    expect(pieceDecodeWidths([piece(1, 11, 0.333)], 1000, 0.5).get(11)).toBe(167);
+  });
+});
+
+describe("sniffImageWidth", () => {
+  it("reads a PNG's width", () => {
+    const b = new Uint8Array(24);
+    b.set([0x89, 0x50, 0x4e, 0x47]);
+    b.set([0, 0, 0x0f, 0xa0], 16); // 4000
+    expect(sniffImageWidth(b)).toBe(4000);
+  });
+  it("reads a JPEG's width past an APP segment", () => {
+    // SOI, APP1 (length 6, 4 data bytes), SOF0: len 17, precision, height 3000, width 4000
+    const b = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 6, 1, 2, 3, 4,
+      0xff, 0xc0, 0, 17, 8, 0x0b, 0xb8, 0x0f, 0xa0, 3, 0, 0, 0, 0, 0, 0, 0]);
+    expect(sniffImageWidth(b)).toBe(4000);
+  });
+  it("reads a lossy WebP's width", () => {
+    const b = new Uint8Array(30);
+    b.set([...("RIFF")].map((c) => c.charCodeAt(0)), 0);
+    b.set([...("WEBPVP8 ")].map((c) => c.charCodeAt(0)), 8);
+    b.set([0xa0, 0x0f], 26); // 4000
+    expect(sniffImageWidth(b)).toBe(4000);
+  });
+  it("is null for anything else", () => {
+    expect(sniffImageWidth(new Uint8Array(40))).toBeNull();
   });
 });

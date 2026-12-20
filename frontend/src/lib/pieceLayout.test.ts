@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+import { MARKUP_MARGIN } from "./canvasMath";
+import { PIECE_W, PIECE_W_MIN } from "./pieceEdit";
+import { layoutPieceBatch } from "./pieceLayout";
+
+const BW = 2000, BH = 1500;
+const whole = { left: 0, top: 0, right: 1, bottom: 1 };
+const rects = (sizes: { w: number; h: number }[], r: ReturnType<typeof layoutPieceBatch>) =>
+  sizes.map((s, i) => {
+    const w = r.widths[i] * BW, h = w * (s.h / s.w);
+    return { l: r.points[i][0] * BW - w / 2, t: r.points[i][1] * BH - h / 2, r: r.points[i][0] * BW + w / 2, b: r.points[i][1] * BH + h / 2 };
+  });
+const overlap = (a: { l: number; t: number; r: number; b: number }, b: { l: number; t: number; r: number; b: number }) =>
+  a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+
+describe("layoutPieceBatch", () => {
+  it("a NaN or zero-width view falls back to the board: every centre finite and near the board", () => {
+    const two = [{ w: 400, h: 300 }, { w: 800, h: 600 }];
+    const views = [
+      { left: NaN, top: NaN, right: NaN, bottom: NaN },
+      { left: 0.3, top: 0.2, right: 0.3, bottom: 0.8 },
+    ];
+    for (const v of views) {
+      const r = layoutPieceBatch(two, v, BW, BH);
+      r.widths.forEach((w) => expect(Number.isFinite(w)).toBe(true));
+      r.points.flat().forEach((n) => { expect(Number.isFinite(n)).toBe(true); expect(n).toBeGreaterThanOrEqual(-0.25); expect(n).toBeLessThanOrEqual(1.25); });
+    }
+  });
+  it("keeps the ratio between pieces: 400 and 800 wide come out 1:2, the widest at PIECE_W", () => {
+    const { widths } = layoutPieceBatch([{ w: 400, h: 300 }, { w: 800, h: 600 }], whole, BW, BH);
+    expect(widths[1] / widths[0]).toBeCloseTo(2, 2);
+    expect(widths[1]).toBeCloseTo(PIECE_W, 3);
+  });
+  it("one piece is PIECE_W and sits in the middle of the view", () => {
+    const r = layoutPieceBatch([{ w: 123, h: 50 }], { left: 0.2, top: 0.2, right: 0.6, bottom: 0.8 }, BW, BH);
+    expect(r.widths).toEqual([PIECE_W]);
+    expect(r.points).toEqual([[0.4, 0.5]]);
+  });
+  const similar = Array.from({ length: 30 }, (_, i) => ({ w: 800 + (i % 3) * 100, h: 600 }));
+  it("30 pieces: a usable size, ratios kept, inside the view, none overlapping, in order", () => {
+    const view = { left: 0.2, top: 0.2, right: 0.7, bottom: 0.7 };
+    const r = layoutPieceBatch(similar, view, BW, BH);
+    expect(Math.min(...r.widths)).toBeGreaterThan(0.03);
+    expect(Math.max(...r.widths)).toBeLessThanOrEqual(PIECE_W + 1e-9);
+    expect(r.widths[1] / r.widths[0]).toBeCloseTo(900 / 800, 2);
+    const rs = rects(similar, r);
+    rs.forEach((q) => {
+      expect(q.l).toBeGreaterThanOrEqual(view.left * BW - 1); expect(q.r).toBeLessThanOrEqual(view.right * BW + 1);
+      expect(q.t).toBeGreaterThanOrEqual(view.top * BH - 1); expect(q.b).toBeLessThanOrEqual(view.bottom * BH + 1);
+    });
+    for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) expect(overlap(rs[i], rs[j])).toBe(false);
+    // Row order: left to right, then down.
+    expect(r.points[1][0]).toBeGreaterThan(r.points[0][0]);
+    expect(r.points[6][1]).toBeGreaterThan(r.points[0][1]);
+    r.widths.forEach((w) => expect(w).toBeGreaterThan(PIECE_W_MIN));
+  });
+  it("a view wider than board plus margin keeps every centre within the margin", () => {
+    const r = layoutPieceBatch(similar, { left: -3, top: -2, right: 4, bottom: 3 }, BW, BH);
+    r.points.forEach(([x, y]) => {
+      expect(x).toBeGreaterThanOrEqual(-MARKUP_MARGIN); expect(x).toBeLessThanOrEqual(1 + MARKUP_MARGIN);
+      expect(y).toBeGreaterThanOrEqual(-MARKUP_MARGIN); expect(y).toBeLessThanOrEqual(1 + MARKUP_MARGIN);
+    });
+    const rs = rects(similar, r);
+    for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) expect(overlap(rs[i], rs[j])).toBe(false);
+  });
+  it("empty batch", () => expect(layoutPieceBatch([], whole, BW, BH)).toEqual({ widths: [], points: [] }));
+  it("a tall narrow view: height is the binding limit, the grid stays inside it", () => {
+    const tall = [{ w: 100, h: 800 }, { w: 100, h: 800 }, { w: 100, h: 800 }, { w: 100, h: 800 }];
+    const view = { left: 0.4, top: 0, right: 0.6, bottom: 1 };
+    const r = layoutPieceBatch(tall, view, BW, BH);
+    rects(tall, r).forEach((q) => {
+      expect(q.b).toBeLessThanOrEqual(view.bottom * BH + 1); expect(q.t).toBeGreaterThanOrEqual(view.top * BH - 1);
+      expect(q.l).toBeGreaterThanOrEqual(view.left * BW - 1); expect(q.r).toBeLessThanOrEqual(view.right * BW + 1);
+    });
+  });
+  it("a degenerate or inverted view falls back to the whole board", () => {
+    const sizes = [{ w: 400, h: 300 }, { w: 800, h: 600 }, { w: 500, h: 500 }];
+    const want = layoutPieceBatch(sizes, whole, BW, BH);
+    for (const v of [
+      { left: 0.5, top: 0.2, right: 0.51, bottom: 0.9 },
+      { left: 0.2, top: 0.5, right: 0.9, bottom: 0.52 },
+      { left: 0.8, top: 0.2, right: 0.3, bottom: 0.9 },
+      { left: 3, top: 3, right: 4, bottom: 4 },
+    ]) expect(layoutPieceBatch(sizes, v, BW, BH)).toEqual(want);
+  });
+  it("zero or negative sizes do not give NaN or Infinity", () => {
+    const r = layoutPieceBatch([{ w: 0, h: 0 }, { w: -5, h: 10 }, { w: 400, h: 300 }], whole, BW, BH);
+    [...r.widths, ...r.points.flat()].forEach((n) => expect(Number.isFinite(n)).toBe(true));
+    const z = layoutPieceBatch([{ w: 0, h: 0 }, { w: -1, h: -1 }], whole, BW, BH);
+    [...z.widths, ...z.points.flat()].forEach((n) => expect(Number.isFinite(n)).toBe(true));
+  });
+});

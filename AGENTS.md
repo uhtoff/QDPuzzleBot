@@ -300,7 +300,9 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   (`sync_minis_side`, scheduled after the commit by `_schedule_minis_side_after`, one mini's lock at a time,
   never awaited under a puzzle lock). The rule is the state, not the event: a mini moves whenever its side
   differs from its parent's, which also heals minis that crossed alone before this rule (at the next solve
-  or unsolve in that family). **A block is never split, and its order is: main tab, matching tab, unsolved
+  or unsolve in that family). When the bot starts, `sync_stranded_minis` (scheduled once from the Puzzles cog's `on_ready`) carries
+  home any mini left on the other side, because a restart mid-carry, which every push causes, would
+  otherwise strand it (`PuzzleJsonDb.get_stranded_mini_parents`). **A block is never split, and its order is: main tab, matching tab, unsolved
   minis, solved minis.** A new mini's tab is made by `mini_insert_index` in both kinds of hunt; a solved
   mini's goes to `mini_block_end_index`; and `compute_insert_index` anchors a new puzzle's tab after whole
   blocks (`_zone_tabs`: a mini's tabs and a matching tab count in their owner's zone, a solved mini still
@@ -379,6 +381,10 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   them, don't redefine.
 - `bot/cogs/puzzles.py` is a ~2,700-line god-cog and a contention magnet; keep edits
   focused and prefer moving logic into `bot/core/`.
+- **A stored picture's bytes never change** once its media row exists: every upload, crop or
+  re-encode makes a new media row/path. `/api/media/<id>` relies on this and is served
+  `Cache-Control: private, max-age=31536000, immutable` (tiles `max-age=86400, immutable`). If
+  bytes for an id ever had to change, the id must change too, or browsers keep the old picture for a year.
 - **The master sheet template** (`config.master_spreadsheet`) holds only the REFERENCE tab
   and the spreadsheet's named functions. Every tab the bot makes (puzzle, meta, extra,
   Meta Matching, Evidence) is built in code, and new spreadsheets are Drive copies of the

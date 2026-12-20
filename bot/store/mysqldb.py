@@ -1172,6 +1172,22 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         puzzles = self.construct_puzzles(rows)
         return puzzles[0] if puzzles else None
 
+    def get_stranded_mini_parents(self) -> list:
+        """[(hunt id, parent id)] of every puzzle that has a mini whose tab is in
+        the other spreadsheet from its own: tabs hunts only (neither has a file
+        of its own), hunts that have a solved spreadsheet and are not archived.
+        What sync_stranded_minis puts right when the bot starts. Oldest first."""
+        rows = self._fetch_all(
+            "SELECT DISTINCT p.hunt_id AS hunt_id, p.id AS parent_id"
+            f" FROM puzzles m JOIN puzzles p ON p.id = {mini_parent_sql('m')}"
+            " JOIN hunts h ON h.id = p.hunt_id"
+            " WHERE COALESCE(m.google_page_id, '') <> '' AND COALESCE(p.google_page_id, '') <> ''"
+            " AND COALESCE(m.google_sheet_id, '') = '' AND COALESCE(p.google_sheet_id, '') = ''"
+            " AND COALESCE(m.on_solved_sheet, 0) <> COALESCE(p.on_solved_sheet, 0)"
+            " AND COALESCE(h.solved_sheet_id, '') <> '' AND COALESCE(h.archived, 0) = 0"
+            " ORDER BY p.hunt_id ASC, p.id ASC")
+        return [(row['hunt_id'], row['parent_id']) for row in rows]
+
     def get_minis(self, parent_id: int):
         """The minis of *parent_id*: puzzles `subpuzzle`-tagged into any group that
         targets it."""
@@ -2139,9 +2155,9 @@ class MySQLMediaDb(_MySQLBaseDb):
     def get_orphaned(self, hunt_id: int, older_than) -> list:
         """The hunt's media rows nothing points at, created before `older_than`.
 
-        The four LEFT JOINs are every foreign key into `media` there is
-        (evidence items, canvases, puzzle images, region crops); a row is
-        orphaned exactly when all four miss. `older_than` is a naive UTC
+        The five LEFT JOINs are every foreign key into `media` there is
+        (evidence items, canvases, puzzle images, region crops, a piece's
+        source image); a row is orphaned exactly when all five miss. `older_than` is a naive UTC
         datetime, matching how created_at is stored — media_ingest creates the
         row before its caller attaches it to anything, so a sweep with no age
         floor would delete images mid-upload.
@@ -2152,9 +2168,10 @@ class MySQLMediaDb(_MySQLBaseDb):
             " LEFT JOIN hunt_canvases hc ON hc.media_id = m.id"
             " LEFT JOIN puzzle_images pi ON pi.media_id = m.id"
             " LEFT JOIN canvas_regions cr ON cr.crop_media_id = m.id"
+            " LEFT JOIN media_markup pm ON pm.piece_media_id = m.id"
             " WHERE m.hunt_id = %s AND m.created_at < %s"
             " AND ei.id IS NULL AND hc.id IS NULL"
-            " AND pi.id IS NULL AND cr.id IS NULL"
+            " AND pi.id IS NULL AND cr.id IS NULL AND pm.id IS NULL"
             " ORDER BY m.id",
             (hunt_id, older_than),
         )
@@ -2176,8 +2193,9 @@ class MySQLMediaDb(_MySQLBaseDb):
                 " AND NOT EXISTS (SELECT 1 FROM evidence_items ei WHERE ei.media_id = %s)"
                 " AND NOT EXISTS (SELECT 1 FROM hunt_canvases hc WHERE hc.media_id = %s)"
                 " AND NOT EXISTS (SELECT 1 FROM puzzle_images pi WHERE pi.media_id = %s)"
-                " AND NOT EXISTS (SELECT 1 FROM canvas_regions cr WHERE cr.crop_media_id = %s)",
-                (media_id, media_id, media_id, media_id, media_id),
+                " AND NOT EXISTS (SELECT 1 FROM canvas_regions cr WHERE cr.crop_media_id = %s)"
+                " AND NOT EXISTS (SELECT 1 FROM media_markup pm WHERE pm.piece_media_id = %s)",
+                (media_id, media_id, media_id, media_id, media_id, media_id),
             )
             return cursor.rowcount
         finally:
@@ -2399,15 +2417,15 @@ class MySQLMediaMarkupDb(_MySQLBaseDb):
     TABLE_NAME = 'media_markup'
 
     def create(self, media_id: int, kind: str, shape: str, style: str,
-               text=None) -> 'MediaMarkupData':
+               text=None, piece_media_id: Optional[int] = None) -> 'MediaMarkupData':
         now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
         cursor = self.mydb.dict_cursor()
         try:
             cursor.execute(
                 "INSERT INTO media_markup"
-                " (media_id, kind, shape, style, text, created_at)"
-                " VALUES (%s, %s, %s, %s, %s, %s)",
-                (media_id, kind, shape, style, text, now),
+                " (media_id, piece_media_id, kind, shape, style, text, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (media_id, piece_media_id, kind, shape, style, text, now),
             )
             new_id = cursor.lastrowid
         finally:
@@ -2415,6 +2433,7 @@ class MySQLMediaMarkupDb(_MySQLBaseDb):
         m = MediaMarkupData()
         m.id = new_id or 0
         m.media_id, m.kind, m.shape, m.style, m.text = media_id, kind, shape, style, text
+        m.piece_media_id = piece_media_id
         m.created_at = now.replace(tzinfo=datetime.timezone.utc)
         return m
 

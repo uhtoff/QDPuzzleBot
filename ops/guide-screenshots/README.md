@@ -5,7 +5,8 @@ data (the "Midnight Carnival Hunt" in `fixtures.mjs`). Nothing touches a server,
 
 **Dashboard** (`shoot.mjs`): the built SPA, served by Playwright request interception on
 `https://dashboard.example`, with every `/api` call answered from the fixtures and the page marked as
-having Puzzle Chat 1.5.0 installed (so the extension's buttons show).
+having the current Puzzle Chat installed (the version in `extension/manifest.json`, so the
+extension's buttons show and no update banner covers the top of the board).
 
     cd frontend && npx vite build --outDir /tmp/guide-dist --emptyOutDir   # not `npm run build` (prebuild hook)
     cd .. && DIST=/tmp/guide-dist node ops/guide-screenshots/shoot.mjs     # every shot

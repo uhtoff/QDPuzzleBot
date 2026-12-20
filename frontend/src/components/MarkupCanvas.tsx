@@ -1,25 +1,33 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ActionIcon, Box, Button, ColorSwatch, Group, Slider, Stack, Textarea, Tooltip } from "@mantine/core";
+import { ActionIcon, Box, Button, ColorSwatch, Group, Modal, Slider, Stack, Textarea, Tooltip } from "@mantine/core";
 import { useElementSize, useMergedRef } from "@mantine/hooks";
 import {
   IconArrowsMove, IconArrowUpRight, IconDeviceFloppy, IconEraser, IconHighlight, IconLine,
-  IconPencil, IconStar, IconTextSize, IconArrowBackUp, IconBrandDiscord,
+  IconPencil, IconStar, IconTextSize, IconArrowBackUp, IconBrandDiscord, IconPuzzle,
 } from "@tabler/icons-react";
-import type { MarkKind, MarkStyle, MediaMark, PostTarget } from "../types";
+import { isStyledMark, type MarkKind, type MarkStyle, type MediaMark, type PostTarget, type StyledMark } from "../types";
 import { useCreateMark, useDeleteMark, useMarkup, useMediaInfo, usePostImage, useUpdateMark } from "../api";
 import {
-  MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT, clampMove, markHit, normPoint,
+  MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT, clampMove, isPanPress, isTypingTarget as isTypingEl, markHit, normPoint,
   topMarkAt, translatePoints,
 } from "../lib/canvasMath";
 import { StampGlyph } from "./StampGlyph";
 import { STAMP_SYMBOLS, isStampSymbol, type StampSymbol } from "../lib/stamps";
 import { cycleIndex } from "../lib/cycleIndex";
-import { useWheelZoom } from "../hooks/useZoomPan";
+import { useSpaceHeld, useWheelPan, useWheelZoom } from "../hooks/useZoomPan";
 import { encodeSnapshot, flattenMarkup, snapshotScale } from "../lib/markupSnapshot";
 import { buildPostForm } from "../lib/postToDiscord";
 import { isPendingMark, nextPendingId, type MarkPayload } from "../lib/markupCache";
 import { notifyError, notifySuccess } from "../util";
 import { PostToDiscordModal } from "./PostToDiscordModal";
+import { pieceIsSolid } from "../lib/pieceAlpha";
+import { MarkupPieces } from "./MarkupPieces";
+import { PiecePicker } from "./PiecePicker";
+import { PieceSelection } from "./PieceSelection";
+import { usePieceEditor } from "../hooks/usePieceEditor";
+import { usePieceUploads } from "../hooks/usePieceUploads";
+import type { PickerImage } from "../lib/overlay/pickerImages";
+import { loadPieceSources, releaseSource } from "../lib/overlay/load";
 
 type Tool = "pen" | "line" | "arrow" | "highlighter" | "text" | "eraser" | "move" | "stamp" | null;
 
@@ -135,9 +143,17 @@ type Props = {
   postTarget?: PostTarget;
   /** Where that post lands, for the dialog ("the puzzle's channel"). */
   postDestination?: string;
+  /** The pictures that can be added as jigsaw pieces. Only a surface that knows the
+   *  puzzle passes it; without it there is no Add pieces. */
+  pieceSources?: PickerImage[];
+  /** The hunt the pictures belong to: with it, pieces can be added from the computer. */
+  huntUid?: string;
+  /** Told whether Escape is the editor's own just now (a piece selected, the piece
+   *  picker open), so the surface around it does not close on that Escape. */
+  onHoldEscape?: (held: boolean) => void;
 };
 
-export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination }: Props) {
+export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination, pieceSources, huntUid, onHoldEscape }: Props) {
   const marks = useMarkup(mediaId);
   const createMark = useCreateMark(mediaId);
   const deleteMark = useDeleteMark(mediaId);
@@ -265,7 +281,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     // zoomRef carries the current zoom instead, leaving setPan a pure function
     // of the previous pan.
     const z = zoomRef.current;
-    const next = Math.min(8, Math.max(1, z * factor));
+    const next = Math.min(8, Math.max(0.5, z * factor));
     zoomRef.current = next;
     setZoom(next);
     setPan((p) => ({
@@ -274,14 +290,42 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     }));
   }, []);
 
-  // Ctrl+wheel zooms about the cursor; a plain scroll still scrolls the modal.
+  // Ctrl+wheel zooms about the cursor; the plain wheel pans (see useWheelPan).
   // The hook hands back a callback ref so attachment follows the element rather
   // than this component's mount — see useWheelZoom.
   const wheelRef = useWheelZoom(zoomAt);
-  const frameRefs = useMergedRef(frameRef, frameSizeRef, wheelRef);
+  // Plain wheel pans, the same as in the overlay editor.
+  const panBy = useCallback((dx: number, dy: number) => {
+    setPan((p) => ({ x: p.x - dx, y: p.y - dy }));
+  }, []);
+  const wheelPanRef = useWheelPan(panBy);
+  const { spaceHeld, spaceRef } = useSpaceHeld();
+  // Space is the pan key here: it must neither click a focused toolbar button
+  // on keyup nor scroll the modal. Typing targets keep their own Space.
+  // Only inside this editor (its toolbar and canvas, or with nothing focused):
+  // dialogs opened over it (Post to Discord, Add pieces) are portalled out and
+  // keep Space-activation of their own buttons.
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const swallow = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || isTypingEl(e.target)) return;
+      const t = e.target as Node | null;
+      const inEditor = !t || t === document.body || t === document.documentElement
+        || !!rootRef.current?.contains(t);
+      if (inEditor) e.preventDefault();
+    };
+    window.addEventListener("keydown", swallow, true);
+    window.addEventListener("keyup", swallow, true);
+    return () => {
+      window.removeEventListener("keydown", swallow, true);
+      window.removeEventListener("keyup", swallow, true);
+    };
+  }, []);
+  const frameRefs = useMergedRef(frameRef, frameSizeRef, wheelRef, wheelPanRef);
 
   // The buttons anchor on the viewport centre, not (0,0): zooming about a
   // corner walks the image away from whatever is being looked at.
+  const fitView = useCallback(() => { zoomRef.current = 1; setZoom(1); setPan({ x: 0, y: 0 }); }, []);
   const zoomBy = (factor: number) => {
     const rect = frameRef.current?.getBoundingClientRect();
     zoomAt(factor, (rect?.width ?? 0) / 2, (rect?.height ?? 0) / 2);
@@ -311,6 +355,22 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     mine.current.push(entry);
     return { pendingId, saved: entry.saved };
   }, [createMark]);
+
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const uploadPieces = usePieceUploads(huntUid ?? "");
+  const [adding, setAdding] = useState(false);
+  const [addProgress, setAddProgress] = useState<{ done: number; total: number } | null>(null);
+  const pieces = usePieceEditor({
+    marks: marks.data ?? [], imgRef, frameRef, boardW: imgBox.w, boardH: imgBox.h, create, updateMark, deleteMark,
+    forget: (id) => { mine.current = mine.current.filter((e) => e.id !== id); },
+    escapeTaken: pickerOpen,
+  });
+  const { deselect: deselectPiece } = pieces;
+  // A piece stays selected only while the Move tool is out.
+  useEffect(() => { if (tool !== "move") deselectPiece(); }, [tool, deselectPiece]);
+  const holdEscape = pieces.selected != null || pickerOpen;
+  useEffect(() => { onHoldEscape?.(holdEscape); }, [holdEscape, onHoldEscape]);
+  useEffect(() => () => onHoldEscape?.(false), [onHoldEscape]);
 
   /** Returns the pending id the stroke is drawn under, or null if it was too
    *  short to be a mark. */
@@ -362,9 +422,10 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     // Ctrl is the "move the image" modifier throughout: ctrl+wheel zooms,
     // ctrl+drag pans, whatever tool is selected. Saves a round trip to the Pan
     // button between every stroke.
-    if (!tool || e.ctrlKey) {
+    if (!tool || isPanPress(e, spaceRef.current)) {
       const rect = frameRef.current?.getBoundingClientRect();
       if (!rect) return;
+      if (e.button === 1) e.preventDefault(); // no browser autoscroll
       panning.current = { sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
       (e.target as Element).setPointerCapture?.(e.pointerId);
       return;
@@ -379,9 +440,13 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       return;
     }
     if (tool === "move") {
+      // The selected piece's handles first: its rotate handle sits outside it.
+      if (pieces.pressHandle(e)) return;
       // Empty space does nothing: Move never creates a mark.
       const m = topMarkAt((marks.data ?? []).filter((x) => !isPendingMark(x)), imgBox.w, imgBox.h,
-        at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom);
+        at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom, pieceIsSolid);
+      if (m?.kind === "piece") { pieces.pressPiece(e, m); return; }
+      pieces.deselect();
       if (!m) return;
       moveDrag.current = { id: m.id, start: at, points: m.shape.points, dx: 0, dy: 0 };
       setMoving({ id: m.id, from: m.shape.points, dx: 0, dy: 0 });
@@ -423,6 +488,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       setEraserAt({ px: e.clientX - (frame?.left ?? 0), py: e.clientY - (frame?.top ?? 0) });
       if (erasing.current) { eraseAt(e); return; }
     }
+    if (pieces.move(e)) return;
     if (moveDrag.current) {
       const at = toNorm(e);
       if (!at) return;
@@ -457,6 +523,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const onPointerUp = () => {
     erasing.current = false;
     if (panning.current) { panning.current = null; return; }
+    if (pieces.release()) return;
     if (moveDrag.current) {
       const d = moveDrag.current;
       moveDrag.current = null;
@@ -485,6 +552,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const onPointerCancel = () => {
     panning.current = null;
     erasing.current = false;
+    pieces.cancel();
     if (moveDrag.current) { moveDrag.current = null; setMoving(null); }
     if (drawing.current) {
       drawing.current = false;
@@ -570,7 +638,14 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     const w = img.naturalWidth, h = img.naturalHeight;
     const fontFamily = textLayerRef.current
       ? getComputedStyle(textLayerRef.current).fontFamily : "sans-serif";
-    const canvas = flattenMarkup(img, marks.data ?? [], w, h, { fontFamily, scaleFor: snapshotScale });
+    const all = marks.data ?? [];
+    const pieces = await loadPieceSources(all, w, snapshotScale(w, h));
+    let canvas: HTMLCanvasElement;
+    try {
+      canvas = flattenMarkup(img, all, w, h, { fontFamily, scaleFor: snapshotScale, pieces });
+    } finally {
+      for (const src of pieces.values()) releaseSource(src);
+    }
     const enc = await encodeSnapshot(canvas);
     if ("error" in enc) throw enc;
     await postImage.mutateAsync(buildPostForm(enc.blob, enc.ext, content, postTarget));
@@ -594,6 +669,11 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget()) return;
+      if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        fitView();
+        return;
+      }
       const digit = Number(e.key);
       if (Number.isInteger(digit) && digit >= 1 && digit <= TOOLS.length
           && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -608,7 +688,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo]);
+  }, [undo, fitView]);
 
   /* Tab cycles the drawing colour, Shift+Tab goes back.
    *
@@ -644,7 +724,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   // See Task 7 for why the server does not send dimensions.
 
   return (
-    <Stack gap="xs" style={{ flex: 1, minHeight: 0 }}>
+    <Stack ref={rootRef} gap="xs" style={{ flex: 1, minHeight: 0 }}>
       <Group gap="xs">
         {TOOLS.map((t, i) => (
           <Tooltip key={t.tool} label={`${t.label} (${i + 1})`}>
@@ -677,7 +757,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
         <Button size="xs" variant="default" onClick={() => zoomBy(1.4)}>+</Button>
         <Button size="xs" variant="default" onClick={() => zoomBy(1 / 1.4)}>−</Button>
         <Button size="xs" variant="default"
-                onClick={() => { zoomRef.current = 1; setZoom(1); setPan({ x: 0, y: 0 }); }}>Fit</Button>
+                onClick={fitView}>Fit (F)</Button>
         {/* withShadow alone was too subtle to answer "which colour am I drawing
             in?" at a glance, which is the question the toolbar exists to answer.
             The ring is the actual indicator; the shadow just lifts it. */}
@@ -695,6 +775,14 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
         </Tooltip>
         <Slider w={90} min={WIDTH_MIN} max={WIDTH_MAX} step={0.001} value={width_}
                 onChange={setWidth} label={null} />
+        {pieceSources && (
+          <Tooltip label="Place other pictures on this one as jigsaw pieces">
+            <Button size="xs" variant="light" leftSection={<IconPuzzle size={14} />}
+                    onClick={() => setPickerOpen(true)}>
+              Add pieces
+            </Button>
+          </Tooltip>
+        )}
         {postTarget && (
           <Tooltip label="Post this image, with its marks, to Discord">
             <Button size="xs" variant="light" leftSection={<IconBrandDiscord size={14} />}
@@ -736,10 +824,11 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                  touchAction: "none",
                  // The eraser draws its own circular cursor below, so the
                  // system cursor gets out of the way.
-                 cursor: tool === null || ctrlHeld
+                 cursor: tool === null || ctrlHeld || spaceHeld
                    ? "grab" : tool === "eraser" ? "none"
-                   : tool === "move" ? (moving ? "grabbing" : "grab") : "crosshair" }}
+                   : tool === "move" ? (moving || pieces.dragging ? "grabbing" : "grab") : "crosshair" }}
         onPointerDown={onPointerDown}
+        onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
@@ -765,6 +854,10 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                       maxHeight: frameH ? frameH / marginScale : "70vh",
                       width: "auto", height: "auto", userSelect: "none" }} />
 
+        {/* Jigsaw pieces: over the picture, under every other mark. */}
+        <MarkupPieces marks={pieces.shown} boardW={imgBox.w} boardH={imgBox.h}
+                      selectedId={pieces.selected?.id ?? null} />
+
         {/* Normalised coordinates go straight in — the same payoff the region
             overlay gets from viewBox="0 0 1 1". The parent shrink-wraps the
             image, so inset:0 is exactly the image's rectangle. */}
@@ -780,7 +873,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
               </marker>
             ))}
           </defs>
-          {(marks.data ?? []).filter((m) => m.kind === "pen" || m.kind === "line").map((m) => (
+          {(marks.data ?? []).filter((m): m is StyledMark => isStyledMark(m) && (m.kind === "pen" || m.kind === "line")).map((m) => (
             <MarkShape key={m.id} mark={m} points={pointsOf(m)} />
           ))}
           {stroke.length > 1 && (
@@ -812,9 +905,9 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
               were made (as the snapshot draws them), so a number typed after a
               circle sits on top of it. Stamps anchor on their CENTRE, text on
               its top-left. */}
-          {(marks.data ?? []).filter((m) =>
+          {(marks.data ?? []).filter((m): m is StyledMark => isStyledMark(m) && (
             (m.kind === "text" && m.id !== editingId)
-            || (m.kind === "stamp" && isStampSymbol(m.shape.symbol))).map((m) => {
+            || (m.kind === "stamp" && isStampSymbol(m.shape.symbol)))).map((m) => {
             const [[x, y]] = pointsOf(m);
             if (m.kind === "stamp") {
               return (
@@ -852,6 +945,11 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
             );
           })}
         </div>
+        {tool === "move" && pieces.selected && imgBox.w > 0 && (
+          <PieceSelection mark={pieces.selected} boardW={imgBox.w} boardH={imgBox.h} zoom={zoom}
+                          imgRef={imgRef} frameRef={frameRef}
+                          onToggleLock={pieces.toggleLock} onRemove={pieces.remove} />
+        )}
        </div>
        </div>
 
@@ -911,6 +1009,23 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
         )}
       </Box>
 
+      {pieceSources && (
+        <Modal opened={pickerOpen} onClose={() => { if (!adding) setPickerOpen(false); }} title="Add pieces" size="xl"
+               closeOnClickOutside={!adding} closeOnEscape={!adding} withCloseButton={!adding}>
+          <PiecePicker images={pieceSources} onCancel={() => setPickerOpen(false)}
+                       fromComputer={huntUid != null} busy={adding} progress={addProgress}
+                       onAdd={(chosen, files) => {
+                         if (files.length === 0) { setPickerOpen(false); void pieces.addPieces(chosen); return; }
+                         // Files go up first, with the picker held open; then everything is placed together.
+                         setAdding(true);
+                         void uploadPieces(files, (done, total) => setAddProgress({ done, total }))
+                           .then((uploaded) => pieces.addPieces(chosen, uploaded))
+                           .catch((err) => notifyError(err))
+                           .finally(() => { setAdding(false); setAddProgress(null); setPickerOpen(false); });
+                       }} />
+        </Modal>
+      )}
+
       {postTarget && (
         <PostToDiscordModal
           opened={postOpen}
@@ -924,7 +1039,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   );
 }
 
-function MarkShape({ mark, points }: { mark: MediaMark; points: [number, number][] }) {
+function MarkShape({ mark, points }: { mark: StyledMark; points: [number, number][] }) {
   const { colour, width, opacity, arrow } = mark.style;
   // Erasing is hit-tested geometrically by the frame (polylineHitsCircle), not
   // by the browser against the painted stroke: the eraser is an area, and a

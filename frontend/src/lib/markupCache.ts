@@ -16,6 +16,12 @@ export type MarkPayload = {
   text?: string;
   size?: number;
   symbol?: string;
+  /** Piece marks only. */
+  media?: number;
+  w?: number;
+  ar?: number;
+  rot?: number;
+  locked?: boolean;
 };
 
 /** What a PATCH may change about a mark. */
@@ -23,6 +29,7 @@ export type MarkPatch = {
   style?: Partial<MarkStyle>;
   text?: string;
   points?: [number, number][];
+  piece?: { w?: number; rot?: number; locked?: boolean };
 };
 
 let lastPendingId = 0;
@@ -59,6 +66,13 @@ export function pendingMark(
   const shape: MediaMark["shape"] = { points: mark.points };
   if (mark.kind === "text" || mark.kind === "stamp") shape.size = mark.size;
   if (mark.kind === "stamp") shape.symbol = mark.symbol;
+  if (mark.kind === "piece") {
+    return {
+      id, media_id: mediaId, kind: "piece",
+      shape: { points: mark.points, media: mark.media, w: mark.w, ar: mark.ar, rot: mark.rot, locked: mark.locked },
+      style: {}, text: null,
+    };
+  }
   return {
     id, media_id: mediaId, kind: mark.kind, shape,
     style: fullStyle(style),
@@ -102,8 +116,10 @@ export function patchMark(list: MediaMark[] | undefined, id: number, patch: Mark
     if (m.id !== id) return m;
     return {
       ...m,
-      shape: patch.points ? { ...m.shape, points: patch.points } : m.shape,
-      style: patch.style ? fullStyle(patch.style, m.style) : m.style,
+      shape: patch.points || patch.piece
+        ? { ...m.shape, ...(patch.points ? { points: patch.points } : {}), ...(patch.piece ?? {}) }
+        : m.shape,
+      style: patch.style && m.kind !== "piece" ? fullStyle(patch.style, m.style as MarkStyle) : m.style,
       text: patch.text !== undefined ? patch.text.trim() : m.text,
     };
   });

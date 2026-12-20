@@ -162,3 +162,50 @@ describe("mergeFetched", () => {
     expect(out.map((m) => m.id)).toEqual([1, 3]);
   });
 });
+
+const piece = (id: number, over: Partial<NonNullable<MediaMark["shape"]>> = {}): MediaMark => ({
+  id, media_id: 7, kind: "piece",
+  shape: { points: [[0.5, 0.5]], media: 9, w: 0.2, ar: 1.5, rot: 0, locked: false, ...over },
+  style: {},
+  text: null,
+});
+
+describe("pieces", () => {
+  it("pendingMark carries the piece fields in shape and an empty style", () => {
+    const m = pendingMark(7, -1,
+      { kind: "piece", points: [[0.4, 0.6]], media: 9, w: 0.2, ar: 1.5, rot: 90, locked: false }, {});
+    expect(m.shape).toEqual({ points: [[0.4, 0.6]], media: 9, w: 0.2, ar: 1.5, rot: 90, locked: false });
+    expect(m.style).toEqual({});
+    expect(m.text).toBeNull();
+  });
+
+  it("patchMark locking a piece sets locked and leaves w alone", () => {
+    const out = patchMark([piece(1)], 1, { piece: { locked: true } });
+    expect(out[0].shape.locked).toBe(true);
+    expect(out[0].shape.w).toBe(0.2);
+    expect(out[0].shape.points).toEqual([[0.5, 0.5]]);
+  });
+
+  it("patchMark updates the piece's width and its points together", () => {
+    const out = patchMark([piece(1)], 1, { piece: { w: 0.3 }, points: [[0.1, 0.2]] });
+    expect(out[0].shape).toEqual({ points: [[0.1, 0.2]], media: 9, w: 0.3, ar: 1.5, rot: 0, locked: false });
+  });
+
+  it("patchMark changes only the targeted piece", () => {
+    const list = [piece(1), piece(2)];
+    const out = patchMark(list, 2, { piece: { rot: 180, locked: true } });
+    expect(out[0]).toEqual(piece(1));
+    expect(out[1].shape.rot).toBe(180);
+    expect(out[1].shape.locked).toBe(true);
+    expect(out[1].shape.w).toBe(0.2);
+  });
+
+  it("patchMark leaves a piece's empty style alone", () => {
+    expect(patchMark([piece(1)], 1, { piece: { w: 0.4 } })[0].style).toEqual({});
+  });
+
+  it("patchMark keeps a mark's shape object when the patch doesn't touch it", () => {
+    const list = [piece(1)];
+    expect(patchMark(list, 1, { text: "x" })[0].shape).toBe(list[0].shape);
+  });
+});

@@ -7,6 +7,8 @@ from typing import Optional
 class MediaMarkupData:
     id: int = 0
     media_id: int = 0
+    # Set only for kind 'piece': the source image the piece points at.
+    piece_media_id: Optional[int] = None
     # 'pen' | 'line' | 'text'
     kind: str = ""
     # JSON as written by markup_shape.parse_mark — the only thing that builds it.
