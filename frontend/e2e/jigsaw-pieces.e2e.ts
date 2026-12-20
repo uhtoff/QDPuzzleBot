@@ -1,0 +1,199 @@
+// Jigsaw pieces in the mark-up editor: Add pieces places the puzzle's other pictures on the one
+// being marked up; the Move tool drags, and a piece can be locked (drags and Remove refused,
+// the Eraser never takes it) and unlocked. The fake answers the markup routes as the server
+// does, pushing each write's "markup" event and refusing changes to a locked piece with a 409.
+import path from "node:path";
+import type { Locator, Page } from "@playwright/test";
+import { DUCK_POND, type FakeApi } from "./fakeApi";
+import { expect, expectOpen, openBoard, openDrawer, png, still, test, toasts } from "./helpers";
+
+const BOARD = 9201, WIDE = 9202, TALL = 9203;
+const SHOTS = path.resolve(process.cwd(), "../.superpowers/sdd/2026-12-20-jigsaw-boards/shots");
+
+test.use({ deviceScaleFactor: 2 });
+
+function seed(api: FakeApi) {
+  api.media.set(BOARD, png(400, 300, { x: 300, y: 100, s: 4 }, [0xf1, 0xf3, 0xf5]));
+  api.media.set(WIDE, png(200, 100, { x: 10, y: 10, s: 20 }, [0x74, 0xc0, 0xfc]));
+  api.media.set(TALL, png(100, 200, { x: 10, y: 10, s: 20 }, [0xff, 0xd4, 0x3b]));
+  api.puzzleImages.set(DUCK_POND, [BOARD, WIDE, TALL].map((media_id, i) => ({
+    id: 900 + i, media_id, media_url: `/api/media/${media_id}`, source_region_id: null, position: i, caption: null,
+  })));
+}
+
+const editor = (page: Page) => page.getByRole("dialog").filter({ has: page.locator(`img[src="/api/media/${BOARD}"][draggable=false]`) });
+const boardImg = (page: Page) => editor(page).locator(`img[src="/api/media/${BOARD}"][draggable=false]`).first();
+const pieceEl = (page: Page, id: number) => page.locator(`[data-piece="${id}"]`);
+
+async function openEditor(page: Page) {
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  await page.getByTitle("Mark up").first().click();
+  const img = boardImg(page);
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(400);
+  await still(img);
+}
+
+async function addBoth(page: Page, api: FakeApi, shot = false) {
+  await page.getByRole("button", { name: "Add pieces" }).click();
+  const picker = page.getByRole("dialog", { name: "Add pieces" });
+  await expect(picker.getByRole("checkbox", { name: "Puzzle image 2" })).toBeVisible();
+  // The picture being marked up is not offered.
+  await expect(picker.getByRole("checkbox", { name: "Puzzle image 1" })).toHaveCount(0);
+  await picker.getByRole("checkbox", { name: "Select all" }).check();
+  if (shot) await page.screenshot({ path: `${SHOTS}/task7-b-picker.png` });
+  await picker.getByRole("button", { name: "Add 2 pieces" }).click();
+  await expect.poll(() => api.marksOn(BOARD).length).toBe(2);
+  const [a, b] = api.marksOn(BOARD);
+  await expect(pieceEl(page, a.id)).toBeVisible();
+  await expect(pieceEl(page, b.id)).toBeVisible();
+  return [a, b];
+}
+
+/** Centre of a piece on screen. */
+async function centreOf(el: Locator) {
+  const r = (await el.boundingBox())!;
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+}
+
+async function drag(page: Page, from: { x: number; y: number }, dx: number, dy: number) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + dx / 2, from.y + dy / 2, { steps: 4 });
+  await page.mouse.move(from.x + dx, from.y + dy, { steps: 4 });
+  await page.mouse.up();
+}
+
+/** Where a stored centre is on screen, from the board image's box. */
+async function screenOf(page: Page, [x, y]: [number, number]) {
+  const r = (await boardImg(page).boundingBox())!;
+  return { x: r.x + x * r.width, y: r.y + y * r.height };
+}
+
+test("add, move, lock, erase over, unlock and remove pieces", async ({ page, api }) => {
+  seed(api);
+  await openEditor(page);
+  await page.screenshot({ path: `${SHOTS}/task7-a-toolbar.png`, clip: { x: 0, y: 0, width: 1280, height: 140 } });
+
+  const [a, b] = await addBoth(page, api, true);
+  // Each from its source's shape, the second offset from the first, both in the stored order picked.
+  expect([a.shape.media, b.shape.media]).toEqual([WIDE, TALL]);
+  expect([a.shape.ar, b.shape.ar]).toEqual([0.5, 2]);
+  expect([a.shape.w, b.shape.w, a.shape.rot, b.shape.rot, a.shape.locked, b.shape.locked]).toEqual([0.25, 0.25, 0, 0, false, false]);
+  expect(b.shape.points[0][0] - a.shape.points[0][0]).toBeCloseTo(0.03);
+  expect(b.shape.points[0][1] - a.shape.points[0][1]).toBeCloseTo(0.03);
+
+  // Move: drag the top piece; one PATCH, of its points.
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const before = api.mutations().length;
+  await drag(page, await centreOf(pieceEl(page, b.id)), 60, 40);
+  await expect.poll(() => api.mutations().length).toBe(before + 1);
+  const patch = api.mutations().at(-1)!;
+  expect(patch.method).toBe("PATCH");
+  expect(Object.keys(patch.body as object)).toEqual(["points"]);
+  const moved = api.marksOn(BOARD).find((m) => m.id === b.id)!.shape.points[0];
+  expect(moved[0]).toBeGreaterThan(b.shape.points[0][0]);
+  expect(moved[1]).toBeGreaterThan(b.shape.points[0][1]);
+  await page.screenshot({ path: `${SHOTS}/task7-c-selected.png` });
+
+  // It persists: a fresh page loads it where it was left.
+  await page.reload();
+  await openEditor(page);
+  const at = await screenOf(page, moved);
+  const c = await centreOf(pieceEl(page, b.id));
+  expect(Math.abs(c.x - at.x)).toBeLessThan(1);
+  expect(Math.abs(c.y - at.y)).toBeLessThan(1);
+
+  // Lock it: a badge, no handles; a drag selects it but moves nothing.
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await page.mouse.click(c.x, c.y);
+  await editor(page).getByRole("button", { name: "Lock", exact: true }).click();
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === b.id)!.shape.locked).toBe(true);
+  await expect(pieceEl(page, b.id).getByRole("img", { name: "Locked" })).toBeVisible();
+  await expect(editor(page).locator("[data-handle]")).toHaveCount(0);
+  await expect(editor(page).getByRole("button", { name: "Remove" })).toBeDisabled();
+  await editor(page).getByRole("button", { name: "Remove" }).locator("..").hover();
+  await expect(page.getByText("Unlock to remove")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/task7-d-locked.png` });
+  const n = api.mutations().length;
+  await drag(page, c, 80, 50);
+  expect(api.mutations().length).toBe(n);
+  expect(await centreOf(pieceEl(page, b.id))).toEqual(c);
+
+  // The Eraser sweeps straight over both pieces and takes neither.
+  await page.getByRole("button", { name: "Erase", exact: true }).click();
+  await page.mouse.move(c.x - 150, c.y);
+  await page.mouse.down();
+  await page.mouse.move(c.x + 150, c.y, { steps: 12 });
+  await page.mouse.up();
+  expect(api.mutations().length).toBe(n);
+  await expect(pieceEl(page, a.id)).toBeVisible();
+  await expect(pieceEl(page, b.id)).toBeVisible();
+
+  // Unlock, then Remove: gone, here and on the server.
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await page.mouse.click(c.x, c.y);
+  await editor(page).getByRole("button", { name: "Unlock" }).click();
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === b.id)!.shape.locked).toBe(false);
+  await editor(page).getByRole("button", { name: "Remove" }).click();
+  await expect(pieceEl(page, b.id)).toHaveCount(0);
+  await expect.poll(() => api.marksOn(BOARD).map((m) => m.id)).toEqual([a.id]);
+  expect(api.mutations().at(-1)!.method).toBe("DELETE");
+});
+
+test("a corner resizes and the rotate handle turns; Escape lets go of the piece, not the editor", async ({ page, api }) => {
+  seed(api);
+  await openEditor(page);
+  const [, b] = await addBoth(page, api);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const c = await centreOf(pieceEl(page, b.id));
+  await page.mouse.click(c.x, c.y);
+  const se = (await editor(page).locator("[data-handle=se]").boundingBox())!;
+  // Out along the diagonal, to half as far again from the centre: 1.5 times as wide.
+  const sx = se.x + se.width / 2, sy = se.y + se.height / 2;
+  await drag(page, { x: sx, y: sy }, (sx - c.x) / 2, (sy - c.y) / 2);
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === b.id)!.shape.w).toBeCloseTo(0.375, 2);
+  expect(Object.keys(api.mutations().at(-1)!.body as object)).toEqual(["piece"]);
+
+  const rot = (await editor(page).locator("[data-handle=rotate]").boundingBox())!;
+  const r = { x: rot.x + rot.width / 2, y: rot.y + rot.height / 2 };
+  // From straight above the centre to straight right of it: a quarter turn clockwise.
+  await page.mouse.move(r.x, r.y);
+  await page.mouse.down();
+  await page.mouse.move(c.x + (c.y - r.y), c.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === b.id)!.shape.rot).toBeCloseTo(90, 0);
+
+  await page.keyboard.press("Escape");
+  await expect(editor(page).getByRole("button", { name: "Lock", exact: true })).toHaveCount(0);
+  await expectOpen(page, editor(page), page.getByRole("button", { name: "Add pieces" }));
+});
+
+test("a refused move snaps the piece back with a toast", async ({ page, api }) => {
+  seed(api);
+  await openEditor(page);
+  const [, b] = await addBoth(page, api);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const start = await centreOf(pieceEl(page, b.id));
+  api.failNext("mark_edit", 409, { error: "That piece is locked." });
+  await drag(page, start, 70, 30);
+  await expect(toasts(page)).toHaveText("That piece is locked.");
+  await expect.poll(() => centreOf(pieceEl(page, b.id))).toEqual(start);
+  expect(api.marksOn(BOARD).find((m) => m.id === b.id)!.shape.points).toEqual(b.shape.points);
+});
+
+test("undoing a piece someone has since locked is refused once, and that undo is spent", async ({ page, api }) => {
+  seed(api);
+  await openEditor(page);
+  const [a, b] = await addBoth(page, api);
+  await api.changeMarkFromOutside(BOARD, b.id, (m) => { m.shape.locked = true; });
+  await expect(pieceEl(page, b.id).getByRole("img", { name: "Locked" })).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await expect(toasts(page)).toHaveText("That piece is locked.");
+  await expect(pieceEl(page, b.id)).toBeVisible();
+  // The next undo takes the piece before it.
+  await page.keyboard.press("Control+z");
+  await expect(pieceEl(page, a.id)).toHaveCount(0);
+  await expect.poll(() => api.marksOn(BOARD).map((m) => m.id)).toEqual([b.id]);
+  await expect(toasts(page)).toHaveCount(1);
+});

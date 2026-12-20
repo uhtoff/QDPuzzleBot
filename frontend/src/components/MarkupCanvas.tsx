@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ActionIcon, Box, Button, ColorSwatch, Group, Slider, Stack, Textarea, Tooltip } from "@mantine/core";
+import { ActionIcon, Box, Button, ColorSwatch, Group, Modal, Slider, Stack, Textarea, Tooltip } from "@mantine/core";
 import { useElementSize, useMergedRef } from "@mantine/hooks";
 import {
   IconArrowsMove, IconArrowUpRight, IconDeviceFloppy, IconEraser, IconHighlight, IconLine,
-  IconPencil, IconStar, IconTextSize, IconArrowBackUp, IconBrandDiscord,
+  IconPencil, IconStar, IconTextSize, IconArrowBackUp, IconBrandDiscord, IconPuzzle,
 } from "@tabler/icons-react";
 import { isStyledMark, type MarkKind, type MarkStyle, type MediaMark, type PostTarget, type StyledMark } from "../types";
 import { useCreateMark, useDeleteMark, useMarkup, useMediaInfo, usePostImage, useUpdateMark } from "../api";
@@ -20,6 +20,11 @@ import { buildPostForm } from "../lib/postToDiscord";
 import { isPendingMark, nextPendingId, type MarkPayload } from "../lib/markupCache";
 import { notifyError, notifySuccess } from "../util";
 import { PostToDiscordModal } from "./PostToDiscordModal";
+import { MarkupPieces } from "./MarkupPieces";
+import { PiecePicker } from "./PiecePicker";
+import { PieceSelection } from "./PieceSelection";
+import { usePieceEditor } from "../hooks/usePieceEditor";
+import type { PickerImage } from "../lib/overlay/pickerImages";
 
 type Tool = "pen" | "line" | "arrow" | "highlighter" | "text" | "eraser" | "move" | "stamp" | null;
 
@@ -135,9 +140,15 @@ type Props = {
   postTarget?: PostTarget;
   /** Where that post lands, for the dialog ("the puzzle's channel"). */
   postDestination?: string;
+  /** The pictures that can be added as jigsaw pieces. Only a surface that knows the
+   *  puzzle passes it; without it there is no Add pieces. */
+  pieceSources?: PickerImage[];
+  /** Told whether Escape is the editor's own just now (a piece selected, the piece
+   *  picker open), so the surface around it does not close on that Escape. */
+  onHoldEscape?: (held: boolean) => void;
 };
 
-export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination }: Props) {
+export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination, pieceSources, onHoldEscape }: Props) {
   const marks = useMarkup(mediaId);
   const createMark = useCreateMark(mediaId);
   const deleteMark = useDeleteMark(mediaId);
@@ -332,6 +343,19 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     return { pendingId, saved: entry.saved };
   }, [createMark]);
 
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pieces = usePieceEditor({
+    marks: marks.data ?? [], imgRef, frameRef, boardW: imgBox.w, boardH: imgBox.h, create, updateMark, deleteMark,
+    forget: (id) => { mine.current = mine.current.filter((e) => e.id !== id); },
+    escapeTaken: pickerOpen,
+  });
+  const { deselect: deselectPiece } = pieces;
+  // A piece stays selected only while the Move tool is out.
+  useEffect(() => { if (tool !== "move") deselectPiece(); }, [tool, deselectPiece]);
+  const holdEscape = pieces.selected != null || pickerOpen;
+  useEffect(() => { onHoldEscape?.(holdEscape); }, [holdEscape, onHoldEscape]);
+  useEffect(() => () => onHoldEscape?.(false), [onHoldEscape]);
+
   /** Returns the pending id the stroke is drawn under, or null if it was too
    *  short to be a mark. */
   const commitStroke = useCallback((points: [number, number][]) => {
@@ -400,9 +424,13 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       return;
     }
     if (tool === "move") {
+      // The selected piece's handles first: its rotate handle sits outside it.
+      if (pieces.pressHandle(e)) return;
       // Empty space does nothing: Move never creates a mark.
       const m = topMarkAt((marks.data ?? []).filter((x) => !isPendingMark(x)), imgBox.w, imgBox.h,
         at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom);
+      if (m?.kind === "piece") { pieces.pressPiece(e, m); return; }
+      pieces.deselect();
       if (!m) return;
       moveDrag.current = { id: m.id, start: at, points: m.shape.points, dx: 0, dy: 0 };
       setMoving({ id: m.id, from: m.shape.points, dx: 0, dy: 0 });
@@ -444,6 +472,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       setEraserAt({ px: e.clientX - (frame?.left ?? 0), py: e.clientY - (frame?.top ?? 0) });
       if (erasing.current) { eraseAt(e); return; }
     }
+    if (pieces.move(e)) return;
     if (moveDrag.current) {
       const at = toNorm(e);
       if (!at) return;
@@ -478,6 +507,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const onPointerUp = () => {
     erasing.current = false;
     if (panning.current) { panning.current = null; return; }
+    if (pieces.release()) return;
     if (moveDrag.current) {
       const d = moveDrag.current;
       moveDrag.current = null;
@@ -506,6 +536,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const onPointerCancel = () => {
     panning.current = null;
     erasing.current = false;
+    pieces.cancel();
     if (moveDrag.current) { moveDrag.current = null; setMoving(null); }
     if (drawing.current) {
       drawing.current = false;
@@ -721,6 +752,14 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
         </Tooltip>
         <Slider w={90} min={WIDTH_MIN} max={WIDTH_MAX} step={0.001} value={width_}
                 onChange={setWidth} label={null} />
+        {pieceSources && (
+          <Tooltip label="Place other pictures on this one as jigsaw pieces">
+            <Button size="xs" variant="light" leftSection={<IconPuzzle size={14} />}
+                    onClick={() => setPickerOpen(true)}>
+              Add pieces
+            </Button>
+          </Tooltip>
+        )}
         {postTarget && (
           <Tooltip label="Post this image, with its marks, to Discord">
             <Button size="xs" variant="light" leftSection={<IconBrandDiscord size={14} />}
@@ -764,7 +803,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                  // system cursor gets out of the way.
                  cursor: tool === null || ctrlHeld || spaceHeld
                    ? "grab" : tool === "eraser" ? "none"
-                   : tool === "move" ? (moving ? "grabbing" : "grab") : "crosshair" }}
+                   : tool === "move" ? (moving || pieces.dragging ? "grabbing" : "grab") : "crosshair" }}
         onPointerDown={onPointerDown}
         onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
         onPointerMove={onPointerMove}
@@ -791,6 +830,10 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                       maxWidth: frameW ? frameW / marginScale : "100%",
                       maxHeight: frameH ? frameH / marginScale : "70vh",
                       width: "auto", height: "auto", userSelect: "none" }} />
+
+        {/* Jigsaw pieces: over the picture, under every other mark. */}
+        <MarkupPieces marks={pieces.shown} boardW={imgBox.w} boardH={imgBox.h}
+                      selectedId={pieces.selected?.id ?? null} />
 
         {/* Normalised coordinates go straight in — the same payoff the region
             overlay gets from viewBox="0 0 1 1". The parent shrink-wraps the
@@ -879,6 +922,10 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
             );
           })}
         </div>
+        {tool === "move" && pieces.selected && imgBox.w > 0 && (
+          <PieceSelection mark={pieces.selected} boardW={imgBox.w} boardH={imgBox.h} zoom={zoom}
+                          onToggleLock={pieces.toggleLock} onRemove={pieces.remove} />
+        )}
        </div>
        </div>
 
@@ -937,6 +984,13 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
           </Box>
         )}
       </Box>
+
+      {pieceSources && (
+        <Modal opened={pickerOpen} onClose={() => setPickerOpen(false)} title="Add pieces" size="xl">
+          <PiecePicker images={pieceSources} onCancel={() => setPickerOpen(false)}
+                       onAdd={(chosen) => { setPickerOpen(false); void pieces.addPieces(chosen); }} />
+        </Modal>
+      )}
 
       {postTarget && (
         <PostToDiscordModal

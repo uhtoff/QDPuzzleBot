@@ -8,7 +8,7 @@ import path from "node:path";
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
 import { buildFixtures, FIXED_NOW, HUNT_UID, ORIGIN } from "../../ops/guide-screenshots/fixtures.mjs";
 import { givenKey } from "../src/lib/given";
-import type { EvidenceItem, GivenAnswer, HuntDetail, MiniPuzzle, Puzzle } from "../src/types";
+import type { EvidenceItem, GivenAnswer, HuntDetail, MediaMark, MiniPuzzle, Puzzle, PuzzleImage } from "../src/types";
 import { DIST } from "./global-setup";
 
 export { HUNT_UID, ORIGIN };
@@ -55,11 +55,12 @@ export const EVIDENCE: EvidenceItem[] = [
 ];
 
 /** The routes a test can fail or hold. */
-export type RouteKey = "placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence";
+export type RouteKey = "placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence"
+  | "mark_create" | "mark_edit" | "mark_delete";
 export interface Sent { method: string; path: string; body: unknown }
 interface Failure { status: number; body: unknown }
 interface Hold { key: RouteKey; arrived: Promise<void>; release: () => void; markArrived: () => void; gate: Promise<void> }
-type Reply = { status: number; body: unknown };
+type Reply = { status: number; body: unknown; headers?: Record<string, string>; png?: Buffer };
 
 const clone = <T>(o: T): T => JSON.parse(JSON.stringify(o)) as T;
 const json = (body: unknown, status = 200): Reply => ({ status, body });
@@ -84,6 +85,14 @@ export class FakeApi {
   private failures = new Map<RouteKey, Failure[]>();
   private holds: Hold[] = [];
   private ws: WebSocketRoute | null = null;
+  /** Each puzzle's image strip (GET /api/puzzles/<id>/images); none by default. */
+  readonly puzzleImages = new Map<number, PuzzleImage[]>();
+  /** Pictures served at /api/media/<id>, as PNG bytes. */
+  readonly media = new Map<number, Buffer>();
+  /** Each picture's marks, in stored order, with the server's per-picture change number. */
+  readonly marks = new Map<number, MediaMark[]>();
+  private markSeq = new Map<number, number>();
+  private nextMarkId = 60001;
 
   constructor() {
     const fx = buildFixtures();
@@ -144,6 +153,26 @@ export class FakeApi {
     this.ws.send(JSON.stringify({ type: "board", uid: HUNT_UID }));
   }
 
+  /** A picture's marks (a copy). */
+  marksOn(mediaId: number): MediaMark[] {
+    return clone(this.marks.get(mediaId) ?? []);
+  }
+  /** Change a mark the way another solver would (e.g. lock a piece), and push it as the server does. */
+  async changeMarkFromOutside(mediaId: number, markId: number, change: (m: MediaMark) => void) {
+    const m = (this.marks.get(mediaId) ?? []).find((x) => x.id === markId);
+    if (!m) throw new Error(`no mark ${markId}`);
+    change(m);
+    this.pushMarkup(mediaId, { op: "upsert", mark: clone(m) });
+  }
+  /** The "markup" event the server publishes after each write (actions._notify_markup):
+   *  numbered per picture, the change itself in the event. */
+  private pushMarkup(mediaId: number, change: Record<string, unknown>) {
+    const seq = (this.markSeq.get(mediaId) ?? 0) + 1;
+    this.markSeq.set(mediaId, seq);
+    if (change.mark) (change.mark as MediaMark).seq = seq;
+    this.ws?.send(JSON.stringify({ type: "markup", uid: HUNT_UID, media_id: mediaId, seq, ...change }));
+  }
+
   // ---- failures and holds ----------------------------------------------------------------------
 
   /** The next request to *key* fails with *status* (and *body*, e.g. `{error: "not_placed"}`). */
@@ -194,7 +223,9 @@ export class FakeApi {
     // `@pushes_board()`) before the route returns, so it reaches the page around the reply.
     const key = routeKey(req.method(), url.pathname);
     if (key && PUSHES_BOARD.has(key) && reply.status < 300 && this.ws) await this.pushBoard();
-    return r.fulfill({ status: reply.status, contentType: "application/json", body: JSON.stringify(reply.body) });
+    if (reply.png) return r.fulfill({ status: reply.status, contentType: "image/png", body: reply.png });
+    return r.fulfill({ status: reply.status, contentType: "application/json", headers: reply.headers,
+      body: JSON.stringify(reply.body) });
   }
 
   private async answer(method: string, p: string, body: Record<string, unknown> | null): Promise<Reply> {
@@ -226,11 +257,19 @@ export class FakeApi {
       if (p === "/api/guilds") return json({ guilds: fx.guilds });
       if (p === "/api/evidence") return json(clone(this.evidence));
       if (/^\/api\/hunts\/[^/]+\/canvases$/.test(p)) return json({ canvases: [] });
-      if (/^\/api\/puzzles\/\d+\/images$/.test(p)) return json([]);
+      if ((m = p.match(/^\/api\/puzzles\/(\d+)\/images$/))) return json(clone(this.puzzleImages.get(+m[1]) ?? []));
+      if ((m = p.match(/^\/api\/media\/(\d+)\/markup$/)) && this.media.has(+m[1])) {
+        return { status: 200, body: this.marksOn(+m[1]), headers: { "X-Markup-Seq": String(this.markSeq.get(+m[1]) ?? 0) } };
+      }
+      if ((m = p.match(/^\/api\/media\/(\d+)\/info$/)) && this.media.has(+m[1])) return json({ id: +m[1], caption: null });
+      if ((m = p.match(/^\/api\/media\/(\d+)$/)) && this.media.has(+m[1])) return { status: 200, body: null, png: this.media.get(+m[1]) };
       if (/^\/api\/channels\/\d+\/messages$/.test(p)) return json({ messages: [] });
       if (/^\/api\/rollups\/\d+\/answers$/.test(p)) return json({ mode: "round", answers: [] });
       if (/^\/api\/avatars\/\w+\.svg$/.test(p)) return { status: 404, body: {} };
       return null;
+    }
+    if ((m = p.match(/^\/api\/media\/(\d+)\/markup(?:\/(\d+))?$/)) && this.media.has(+m[1])) {
+      return this.markup(method, +m[1], m[2] == null ? null : +m[2], b);
     }
     if ((m = p.match(/^\/api\/puzzles\/(\d+)\/given\/(\d+)\/placement$/)) && method === "POST") {
       return this.place(+m[1], +m[2], b);
@@ -299,6 +338,49 @@ export class FakeApi {
     return null;
   }
 
+  /** create_mark / update_mark / delete_mark, for pieces (the kind these tests draw), with
+   *  the lock rule: a locked piece refuses a PATCH that does not unlock it, and a DELETE. */
+  private markup(method: string, mediaId: number, markId: number | null, b: Record<string, unknown>): Reply | null {
+    const list = this.marks.get(mediaId) ?? [];
+    this.marks.set(mediaId, list);
+    const LOCKED = { error: "That piece is locked." };
+    if (markId == null) {
+      if (method !== "POST") return null;
+      const mark = b.mark as Record<string, unknown> | undefined;
+      if (!mark || mark.kind !== "piece") return null; // only pieces are faked
+      const pts = mark.points as [number, number][];
+      if (typeof mark.media !== "number" || typeof mark.w !== "number" || typeof mark.ar !== "number"
+          || typeof mark.rot !== "number" || !Array.isArray(pts) || pts.length !== 1) {
+        return json({ error: "bad piece" }, 400);
+      }
+      const saved: MediaMark = {
+        id: this.nextMarkId++, media_id: mediaId, kind: "piece", text: null, style: {},
+        shape: { points: pts, media: mark.media, w: mark.w, ar: mark.ar, rot: mark.rot, locked: mark.locked === true },
+      };
+      list.push(saved);
+      const change: Record<string, unknown> = { op: "upsert", mark: clone(saved) };
+      if (typeof b.client_token === "string") change.client_token = b.client_token;
+      this.pushMarkup(mediaId, change);
+      return json(clone(saved), 201);
+    }
+    const at = list.findIndex((x) => x.id === markId);
+    if (at < 0) return json({ error: "That mark doesn't exist." }, 404);
+    const mark = list[at];
+    if (method === "DELETE") {
+      if (mark.kind === "piece" && mark.shape.locked) return json(LOCKED, 409);
+      list.splice(at, 1);
+      this.pushMarkup(mediaId, { op: "delete", mark_id: markId });
+      return json({ ok: true });
+    }
+    if (method !== "PATCH" || mark.kind !== "piece") return null;
+    const piece = (b.piece ?? {}) as { w?: number; rot?: number; locked?: boolean };
+    if (mark.shape.locked && piece.locked !== false) return json(LOCKED, 409);
+    if (b.points) mark.shape.points = b.points as [number, number][];
+    for (const k of ["w", "rot", "locked"] as const) if (piece[k] !== undefined) (mark.shape as Record<string, unknown>)[k] = piece[k];
+    this.pushMarkup(mediaId, { op: "upsert", mark: clone(mark) });
+    return json(clone(mark));
+  }
+
   private puzzleGiven(pid: number, id: number) {
     return (this.puzzle(pid).given_answers ?? []).find((a) => a.id === id);
   }
@@ -349,5 +431,7 @@ function routeKey(method: string, p: string): RouteKey | null {
   if (/\/given_matching\/rebuild$/.test(p)) return "rebuild";
   if (/\/given\/\d+$/.test(p)) return method === "DELETE" ? "remove" : "edit";
   if (/^\/api\/evidence\/\d+$/.test(p) && method === "PATCH") return "evidence";
+  if (/^\/api\/media\/\d+\/markup$/.test(p) && method === "POST") return "mark_create";
+  if (/^\/api\/media\/\d+\/markup\/\d+$/.test(p)) return method === "DELETE" ? "mark_delete" : "mark_edit";
   return null;
 }

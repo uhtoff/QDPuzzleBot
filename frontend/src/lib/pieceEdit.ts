@@ -1,0 +1,90 @@
+// Editing a jigsaw piece in mark-up: which handle a press lands on, what a drag
+// does to the piece, and what PATCH that makes. Board px are the editor's own
+// (unzoomed) image px; the overlay's Layer maths does the work (see pieces.ts).
+import { MARKUP_MARGIN, type ViewTransform } from "./canvasMath";
+import { dragLayer, handleAt, handlePoints, normalizeDeg } from "./overlay/geometry";
+import type { Point } from "./overlay/types";
+import { layerToPiece, pieceToLayer } from "./pieces";
+import type { MarkPatch } from "./markupCache";
+import type { MediaMark } from "../types";
+
+/** A new piece's width, as a fraction of the board's width. */
+export const PIECE_W = 0.25;
+/** How far each further new piece sits from the one before, so none stack exactly. */
+export const PIECE_OFFSET = 0.03;
+/** The width range the server accepts (bot/core/markup_shape.py). */
+export const PIECE_W_MIN = 0.005;
+export const PIECE_W_MAX = 2;
+
+/** What a press on a piece grabs. Pieces keep their shape, so there are no side handles. */
+export type PieceHandle = "body" | "nw" | "ne" | "se" | "sw" | "rotate";
+const CORNERS = ["nw", "ne", "se", "sw"] as const;
+
+const clampMargin = (v: number) => Math.min(1 + MARKUP_MARGIN, Math.max(-MARKUP_MARGIN, v));
+const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
+
+/** The handle (or the body) under a screen point; `view` maps board px to screen px. */
+export function pieceHandleAt(
+  m: MediaMark, boardW: number, boardH: number, view: ViewTransform, at: Point,
+): PieceHandle | null {
+  const h = handleAt(pieceToLayer(m, boardW, boardH), view, at);
+  if (h === null) return null;
+  // A side handle sits on the edge, so the press is on the piece: it moves it.
+  if (h === "n" || h === "e" || h === "s" || h === "w") return "body";
+  return h;
+}
+
+/** Where to draw the handles, in board px, for a board shown at `zoom` screen px per board px. */
+export function pieceHandleSpots(
+  m: MediaMark, boardW: number, boardH: number, zoom: number,
+): Record<Exclude<PieceHandle, "body">, Point> {
+  const hp = handlePoints(pieceToLayer(m, boardW, boardH), { scale: zoom, offset: { x: 0, y: 0 } });
+  const toBoard = (p: Point) => ({ x: p.x / zoom, y: p.y / zoom });
+  return {
+    nw: toBoard(hp.nw), ne: toBoard(hp.ne), se: toBoard(hp.se), sw: toBoard(hp.sw), rotate: toBoard(hp.rotate),
+  };
+}
+
+export type PieceGeometry = { points: [[number, number]]; w: number; rot: number };
+
+/** The piece after dragging `handle` from `from` to `to` (board px), kept inside what the
+ *  server accepts: centre within the margin, width in range, rotation in (-180, 180]. */
+export function dragPiece(
+  m: MediaMark, boardW: number, boardH: number, handle: PieceHandle, from: Point, to: Point, shift: boolean,
+): PieceGeometry {
+  const moved = layerToPiece(dragLayer(pieceToLayer(m, boardW, boardH), handle, from, to, { shift }), boardW, boardH);
+  const [[x, y]] = moved.points;
+  return {
+    points: [[clampMargin(x), clampMargin(y)]],
+    w: Math.min(PIECE_W_MAX, Math.max(PIECE_W_MIN, moved.w)),
+    rot: normalizeDeg(moved.rot),
+  };
+}
+
+/** The PATCH a finished drag makes: only what that handle changes, rounded as stored.
+ *  Null when nothing changed (a press that never moved). */
+export function piecePatch(m: MediaMark, handle: PieceHandle, g: PieceGeometry): MarkPatch | null {
+  if (handle === "body") {
+    const [[x, y]] = g.points;
+    const [[ox, oy]] = m.shape.points;
+    const p: [number, number] = [round(x, 4), round(y, 4)];
+    return p[0] === ox && p[1] === oy ? null : { points: [p] };
+  }
+  if (handle === "rotate") {
+    const rot = round(g.rot, 2);
+    return rot === (m.shape.rot ?? 0) ? null : { piece: { rot } };
+  }
+  if ((CORNERS as readonly string[]).includes(handle)) {
+    const w = round(g.w, 4);
+    return w === m.shape.w ? null : { piece: { w } };
+  }
+  return null;
+}
+
+/** Centres for `n` new pieces: the first at `centre`, each next one offset down and right. */
+export function newPiecePoints(centre: [number, number], n: number): [number, number][] {
+  return Array.from({ length: n }, (_, i) => [
+    round(clampMargin(centre[0] + i * PIECE_OFFSET), 4),
+    round(clampMargin(centre[1] + i * PIECE_OFFSET), 4),
+  ]);
+}

@@ -242,6 +242,9 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
   );
   // The overlay's picker offers the same images as the strip: own, then evidence.
   const overlayImages = useMemo(() => pickerImages(images, evidenceItems, puzzleId), [images, evidenceItems, puzzleId]);
+  // Any other picture of the puzzle can be a jigsaw piece on the one being marked up.
+  const pieceSources = useMemo(
+    () => overlayImages.filter((im) => im.mediaId !== markupMediaId), [overlayImages, markupMediaId]);
 
   /** What the open editor posts as, derived from which strip item owns the
    *  media — so a deep-linked open gets it too. */
@@ -404,6 +407,7 @@ export function PuzzleImages({ puzzleId, puzzleName, uid, editable, openMediaId 
         onClose={() => setMarkupMediaId(null)}
         postTarget={postTarget}
         postDestination={postTarget ? postDestination(postTarget, true) : undefined}
+        pieceSources={pieceSources}
       />
 
       {editable && (

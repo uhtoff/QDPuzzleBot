@@ -126,10 +126,12 @@ export const expectDrawerOpen = (page: Page, name = "Fortune Teller's Cards") =>
 // White, 400x300, with one red 4x4 square at (300,100)-(304,104): the overlay editor draws
 // to canvases, so the square is how the test finds a picture point on screen there. A PNG,
 // not an SVG: the overlay decodes with createImageBitmap, which refuses SVG.
-export function png(w: number, h: number, red: { x: number; y: number; s: number }): Buffer {
+export function png(w: number, h: number, red: { x: number; y: number; s: number },
+  bg: [number, number, number] = [0xff, 0xff, 0xff]): Buffer {
   const raw = Buffer.alloc((w * 3 + 1) * h, 0xff);
   for (let y = 0; y < h; y++) {
     raw[y * (w * 3 + 1)] = 0; // filter: none
+    if (bg.some((c) => c !== 0xff)) for (let x = 0; x < w; x++) raw.set(bg, y * (w * 3 + 1) + 1 + x * 3);
     for (let x = red.x; x < red.x + red.s && y >= red.y && y < red.y + red.s; x++) {
       const i = y * (w * 3 + 1) + 1 + x * 3;
       raw[i + 1] = 0;
