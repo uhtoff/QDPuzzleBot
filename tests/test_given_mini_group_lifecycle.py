@@ -326,8 +326,11 @@ def _normalised(calls, ids):
         if isinstance(v, int):
             return ids.get(v, v)
         if isinstance(v, str):
-            for raw, role in ids.items():
-                v = v.replace(str(raw), str(role))
+            # Whole numbers only, longest first: a small row id's digits can turn
+            # up inside a clock-seeded channel id, and a plain replace then
+            # mangled "<#9500717035>" into "<#9500717M>" in one setup only.
+            for raw, role in sorted(ids.items(), key=lambda kv: -len(str(kv[0]))):
+                v = re.sub(rf"(?<!\d){re.escape(str(raw))}(?!\d)", str(role), v)
             return v
         if isinstance(v, PuzzleData):
             return ("puzzle", ids.get(v.id, v.id))
