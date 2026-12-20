@@ -3,7 +3,7 @@
  *  and adding images by paste, drop or file picker. State lives in
  *  overlayReducer; the layer list / panel render through `renderSidebar`,
  *  the modal's buttons through `renderToolbar`. Nothing here uploads. */
-import { Button, Center, FileButton, Group, Stack, Text } from "@mantine/core";
+import { Button, Center, FileButton, Group, Loader, Stack, Text } from "@mantine/core";
 import { useElementSize, useMergedRef } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconFocusCentered, IconPhotoPlus } from "@tabler/icons-react";
@@ -73,6 +73,8 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
   const [images, setImages] = useState<OverlayImages>(() => new Map());
   const [view, setView] = useState<ViewTransform>({ scale: 1, offset: { x: 0, y: 0 } });
   const [cursor, setCursor] = useState("default");
+  /** The initial pictures are still being fetched and decoded. */
+  const [loadingInitial, setLoadingInitial] = useState(initial.length > 0);
   const { spaceHeld, spaceRef } = useSpaceHeld();
   const [panning, setPanning] = useState(false);
 
@@ -209,6 +211,7 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
         else notifyError(r.reason);
       });
       if (untouched) dispatch({ type: "markSaved" });
+      setLoadingInitial(false);
     })();
     return () => {
       cancelled = true;
@@ -643,7 +646,14 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
           <canvas ref={chromeRef} style={CANVAS_STYLE} />
           {!bg && (
             <Center style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
-              <Text c="dimmed">Paste, drop or choose an image for the background</Text>
+              {loadingInitial ? (
+                <Group gap="xs">
+                  <Loader size="sm" />
+                  <Text c="dimmed">{initial.length === 1 ? "Loading the picture…" : `Loading ${initial.length} pictures…`}</Text>
+                </Group>
+              ) : (
+                <Text c="dimmed">Paste, drop or choose an image for the background</Text>
+              )}
             </Center>
           )}
         </div>

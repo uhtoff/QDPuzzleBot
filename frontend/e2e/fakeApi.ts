@@ -84,6 +84,7 @@ export class FakeApi {
   boardPushes = 0;
   private failures = new Map<RouteKey, Failure[]>();
   private holds: Hold[] = [];
+  private mediaHolds = new Map<number, { markArrived: () => void; gate: Promise<void> }>();
   private ws: WebSocketRoute | null = null;
   /** Each puzzle's image strip (GET /api/puzzles/<id>/images); none by default. */
   readonly puzzleImages = new Map<number, PuzzleImage[]>();
@@ -205,6 +206,16 @@ export class FakeApi {
     return { arrived, release };
   }
 
+  /** The next GET of picture *id* waits until `release()`; `arrived` resolves when it is made. */
+  holdMedia(id: number): { arrived: Promise<void>; release: () => void } {
+    let markArrived!: () => void;
+    let release!: () => void;
+    const arrived = new Promise<void>((r) => { markArrived = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    this.mediaHolds.set(id, { markArrived, gate });
+    return { arrived, release };
+  }
+
   /** The requests that change something (everything but GET). */
   mutations(): Sent[] {
     return this.requests.filter((r) => r.method !== "GET");
@@ -230,6 +241,12 @@ export class FakeApi {
     let body: unknown = null;
     try { body = req.postData() ? JSON.parse(req.postData()!) : null; } catch { body = req.postData(); }
     this.requests.push({ method: req.method(), path: url.pathname, body });
+    const held = req.method() === "GET" ? this.mediaHolds.get(Number(/^\/api\/media\/(\d+)$/.exec(url.pathname)?.[1])) : undefined;
+    if (held) {
+      this.mediaHolds.delete(Number(/^\/api\/media\/(\d+)$/.exec(url.pathname)![1]));
+      held.markArrived();
+      await held.gate;
+    }
     const upload = req.method() === "POST" && url.pathname === `/api/hunts/${HUNT_UID}/media`;
     const reply = upload ? this.upload(req.postDataBuffer()) : await this.answer(req.method(), url.pathname, body as Record<string, unknown> | null);
     // As the server does: the service call publishes the board event (WebNotifier, via

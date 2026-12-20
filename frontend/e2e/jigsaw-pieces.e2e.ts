@@ -393,3 +393,27 @@ test("one piece failing to save does not drop the others", async ({ page, api })
   expect(api.marksOn(9900).map((m) => (m.shape as { media: number }).media)).toEqual([TALL, 9204]);
   await expect(toasts(page)).toHaveText("One piece couldn't be added to the board.");
 });
+
+// ---- Overlay loading --------------------------------------------------------------------------
+
+test("the overlay says it is loading the picture, not that nothing was chosen, until it arrives", async ({ page, api }) => {
+  api.media.set(WIDE, png(200, 100, { x: 10, y: 10, s: 20 }, [0x74, 0xc0, 0xfc]));
+  api.puzzleImages.set(DUCK_POND, [{
+    id: 900, media_id: WIDE, media_url: `/api/media/${WIDE}`, source_region_id: null, position: 0, caption: null,
+  }]);
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  await page.getByRole("button", { name: "Overlay" }).click();
+  const dialog = page.getByRole("dialog", { name: /overlay/i });
+  const start = dialog.getByRole("button", { name: "Start" });
+  await expect(start).toBeEnabled();
+  const held = api.holdMedia(WIDE);
+  await start.click();
+  await held.arrived;
+  await expect(dialog.getByText("Loading the picture…")).toBeVisible();
+  await expect(dialog.getByText("Paste, drop or choose an image for the background")).toHaveCount(0);
+  held.release();
+  await expect(dialog.getByText("Loading the picture…")).toHaveCount(0);
+  await expect(dialog.getByText("Paste, drop or choose an image for the background")).toHaveCount(0);
+  await expect(dialog.getByText("Puzzle image 1")).toBeVisible(); // the background is in the layer list
+});
