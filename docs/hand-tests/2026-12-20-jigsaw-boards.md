@@ -1,7 +1,8 @@
 # Hand-test: jigsaw boards
 
-**Status: not yet run.** Written from the spec and the code; the setup has never been
-executed. If a step misbehaves, suspect the script first.
+**Status: checks 1 to 15 run on test on 2026-12-22, all passed** (check 5's reload a day
+later was not reported either way). Check 16 was added that day and has not been run; if it
+misbehaves, suspect the script first.
 
 Spec: `docs/superpowers/specs/2026-12-20-jigsaw-boards-design.md`.
 
