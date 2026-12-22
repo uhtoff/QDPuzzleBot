@@ -53,6 +53,8 @@ import { GateHuntPanel } from "../components/GateHuntPanel";
 import { ManageSection } from "../components/ManageSection";
 import { useActivityFeed, type LiveActivity } from "../hooks/useActivityFeed";
 import { useVoiceFeed } from "../hooks/useVoiceFeed";
+import { setPresenceClaim } from "../hooks/activityStream";
+import { presenceClaim } from "../lib/presence";
 import { usePresenceFeed } from "../hooks/usePresenceFeed";
 import type { LivePresence } from "../lib/presence";
 import { useLingering } from "../hooks/useLingering";
@@ -223,6 +225,22 @@ const BoardByGroupView = memo(function BoardByGroupView({
     </Stack>
   );
 });
+
+/** Presence: an open drawer counts on its puzzle while this tab is the front tab. (Mark-up
+ *  opens from the drawer's strip, so it is the same puzzle and needs no claim of its own.) */
+function PresenceClaim({ channelId }: { channelId: string | null }) {
+  const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+  useEffect(() => {
+    const onChange = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+  useEffect(() => {
+    setPresenceClaim(presenceClaim({ visible, drawerChannelId: channelId }));
+  }, [visible, channelId]);
+  useEffect(() => () => setPresenceClaim([]), []);
+  return null;
+}
 
 export default function HuntBoard() {
   const { uid } = useParams();
@@ -679,6 +697,7 @@ export default function HuntBoard() {
         })()}
       </Box>
 
+      <PresenceClaim channelId={notesPuzzle?.channel_id ?? null} />
       <PuzzleDrawer puzzle={notesPuzzle} parent={notesParent} onOpenPuzzle={setNotesPuzzleId} detail={data} voice={voice} onClose={() => { setNotesPuzzleId(null); setDeepMediaId(null); }}
         openMediaId={deepMediaId}
         onMediaOpened={() => setDeepMediaId(null)}

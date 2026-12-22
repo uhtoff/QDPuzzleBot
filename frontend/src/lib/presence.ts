@@ -23,3 +23,21 @@ export function puzzlePresenceCount(
   const hit = p.channel_id ? live[p.channel_id] : undefined;
   return hit ?? p.presence_count ?? 0;
 }
+
+/**
+ * The puzzle text channels this dashboard tab claims presence on (the 👤 count).
+ * Only while the tab is the front tab of its window; a puzzle with no text channel
+ * claims nothing; the drawer's puzzle and a mark-up opened on it are one claim.
+ */
+export function presenceClaim(o: {
+  visible: boolean;
+  drawerChannelId: string | null | undefined;
+  markupChannelId?: string | null;
+}): string[] {
+  if (!o.visible) return [];
+  const out: string[] = [];
+  for (const id of [o.drawerChannelId, o.markupChannelId]) {
+    if (id && !out.includes(id)) out.push(id);
+  }
+  return out;
+}

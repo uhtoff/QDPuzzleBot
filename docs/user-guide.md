@@ -203,7 +203,7 @@ Each row shows the puzzle's status, answer and recent activity, and a set of ico
 | Green **✓** (*Mark solved*) | Opens the [solve window](#the-solve-window). On a solved puzzle it is a red icon (*Mark unsolved*) that opens the same window. |
 | **Notes** | Opens the [puzzle drawer](#the-puzzle-drawer). A small number counts its notes. |
 | Headphones | Someone is in the puzzle's voice channel (hover for how many). The row is tinted too. |
-| Person | How many teammates have this puzzle's sheet or puzzle page in front right now (hover for details). Counts only people using Puzzle Chat. |
+| Person | How many teammates have this puzzle's sheet or puzzle page in front right now, or its drawer open on the dashboard (hover for details). Sheet and page counts need Puzzle Chat; an open drawer counts without it, but only while that dashboard tab is the one in front. |
 
 On a wide screen you can change a puzzle's status straight from its row.
 

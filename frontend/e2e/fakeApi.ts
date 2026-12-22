@@ -86,6 +86,10 @@ export class FakeApi {
   private holds: Hold[] = [];
   private mediaHolds = new Map<number, { markArrived: () => void; gate: Promise<void> }>();
   private ws: WebSocketRoute | null = null;
+  /** Each presence claim the page sent on the activity socket, in order (`channels` of the frame). */
+  readonly presenceFrames: string[][] = [];
+  /** How many times the page has opened the activity socket. */
+  socketsOpened = 0;
   /** Each puzzle's image strip (GET /api/puzzles/<id>/images); none by default. */
   readonly puzzleImages = new Map<number, PuzzleImage[]>();
   /** Pictures served at /api/media/<id>, as PNG bytes. */
@@ -160,6 +164,14 @@ export class FakeApi {
     this.ws.send(JSON.stringify({ type: "board", uid: HUNT_UID }));
   }
 
+  /** Drop the activity socket from the server side, as a network blip would. */
+  async dropActivitySocket() {
+    if (!this.ws) throw new Error("the page has not opened the activity socket");
+    const ws = this.ws;
+    this.ws = null;
+    await ws.close({ code: 1006 });
+  }
+
   /** A picture's marks (a copy). */
   marksOn(mediaId: number): MediaMark[] {
     return clone(this.marks.get(mediaId) ?? []);
@@ -227,7 +239,16 @@ export class FakeApi {
 
   async attach(page: Page) {
     await page.context().route("**/*", (r) => this.serve(r));
-    await page.routeWebSocket(/\/api\/ws\/activity/, (ws) => { this.ws = ws; });
+    await page.routeWebSocket(/\/api\/ws\/activity/, (ws) => {
+      this.ws = ws;
+      this.socketsOpened++;
+      ws.onMessage((m) => {
+        try {
+          const f = JSON.parse(String(m));
+          if (f?.type === "presence") this.presenceFrames.push(f.channels);
+        } catch { /* not ours */ }
+      });
+    });
     await page.clock.setFixedTime(FIXED_NOW);
   }
 

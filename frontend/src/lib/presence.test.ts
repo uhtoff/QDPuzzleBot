@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyPresenceEvent, puzzlePresenceCount } from "./presence";
+import { applyPresenceEvent, presenceClaim, puzzlePresenceCount } from "./presence";
 import type { ActivityEvent } from "../types";
 
 const ev = (o: Partial<ActivityEvent>) => o as ActivityEvent;
@@ -47,5 +47,24 @@ describe("puzzlePresenceCount", () => {
   });
   it("a live 0 beats a payload 2", () => {
     expect(puzzlePresenceCount({ channel_id: "10", presence_count: 2 }, { "10": 0 })).toBe(0);
+  });
+});
+
+describe("presenceClaim", () => {
+  it("claims the drawer's channel while visible", () => {
+    expect(presenceClaim({ visible: true, drawerChannelId: "111" })).toEqual(["111"]);
+  });
+  it("claims nothing while hidden", () => {
+    expect(presenceClaim({ visible: false, drawerChannelId: "111", markupChannelId: "222" })).toEqual([]);
+  });
+  it("claims nothing for a puzzle without a text channel, or with nothing open", () => {
+    expect(presenceClaim({ visible: true, drawerChannelId: null })).toEqual([]);
+    expect(presenceClaim({ visible: true, drawerChannelId: undefined })).toEqual([]);
+  });
+  it("counts the drawer and a mark-up on the same puzzle once", () => {
+    expect(presenceClaim({ visible: true, drawerChannelId: "111", markupChannelId: "111" })).toEqual(["111"]);
+  });
+  it("claims both when they differ", () => {
+    expect(presenceClaim({ visible: true, drawerChannelId: "111", markupChannelId: "222" })).toEqual(["111", "222"]);
   });
 });
