@@ -2,6 +2,8 @@
 
 Date: 2026-12-13. Status: draft for approval.
 
+> **Superseded in part (2026-12-22):** an open puzzle drawer on the dashboard now counts — see `2026-12-22-dashboard-presence-design.md`.
+
 ## Why
 
 During a hunt, teammates want to know who is working where, so they can go straight to them.
