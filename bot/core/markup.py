@@ -101,7 +101,7 @@ def _piece_shape(existing) -> dict:
 
 
 def _update_piece(existing, points, piece):
-    """Move, resize, rotate, lock or unlock a piece; style and text never apply.
+    """Move, resize, rotate, lock, unlock or restack (z) a piece; style and text never apply.
 
     A locked piece accepts only a request that sets locked False (which may
     carry other changes too), so it can't be nudged by a stray drag.

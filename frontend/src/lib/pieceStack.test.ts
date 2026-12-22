@@ -27,6 +27,13 @@ describe("overlaps", () => {
     expect(overlaps(piece(1, 0.2, 0.2), piece(2, 0.8, 0.8), W, H)).toBe(false);
     expect(overlaps(piece(1, 0.5, 0.5), piece(2, 0.7, 0.5), W, H)).toBe(false); // edge to edge
   });
+  it("keeps width and height apart on a board that is not square", () => {
+    // On 2000 x 1000 a piece of w 0.2 and ar 1 is 400 x 400 px. 300 px apart vertically they overlap
+    // (0.3 x 1000); a width/height mix-up would size it 200 px and call them apart.
+    expect(overlaps(piece(1, 0.5, 0.5), piece(2, 0.5, 0.8), 2000, 1000)).toBe(true);
+    expect(overlaps(piece(1, 0.5, 0.5), piece(2, 0.5, 0.9), 2000, 1000)).toBe(false); // 400 px: touching
+    expect(overlaps(piece(1, 0.5, 0.5), piece(2, 0.8, 0.5), 2000, 1000)).toBe(false); // 600 px apart
+  });
   it("uses the rotated rectangle, not its unrotated box", () => {
     // A 45-degree diamond reaches 0.141 along the axes but only 0.1 along the diagonals.
     const a = piece(1, 0.5, 0.5, undefined, { rot: 45 });

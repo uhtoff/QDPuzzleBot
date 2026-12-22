@@ -162,20 +162,30 @@ export function usePieceEditor({
       { onError: (err) => notifyError(err) });
   };
 
-  /** Save a stacking action's z changes (usually one), optimistically (as Lock). */
+  /** Save a stacking action's z changes (usually one), optimistically (as Lock). A plan of several
+   *  saves shows at most one error toast, however many are refused. */
   const setZ = (plan: StackPlan | null) => {
     if (!selected || selected.shape.locked || plan == null) return;
+    let failed = 0, settled = 0, last: unknown = null;
     for (const { id, z } of plan) {
-      updateMark.mutate({ markId: id, piece: { z } }, { onError: (err) => notifyError(err) });
+      updateMark.mutate({ markId: id, piece: { z } }, {
+        onError: (err) => { failed++; last = err; },
+        onSettled: () => {
+          settled++;
+          if (settled < plan.length || failed === 0) return;
+          notifyError(plan.length === 1 ? last
+            : `Couldn't restack ${failed} ${failed === 1 ? "piece" : "pieces"} — the order may have changed; try again.`);
+        },
+      });
     }
   };
   /** The z each stacking button would save, or null where it is not available. */
-  const stack = selected && !selected.shape.locked ? {
+  const stack = useMemo(() => (selected && !selected.shape.locked ? {
     forward: zForward(shown, selected.id, boardW, boardH),
     backward: zBackward(shown, selected.id, boardW, boardH),
     front: zToFront(shown, selected.id),
     back: zToBack(shown, selected.id),
-  } : { forward: null, backward: null, front: null, back: null };
+  } : { forward: null, backward: null, front: null, back: null }), [shown, selected, boardW, boardH]);
 
   const remove = () => {
     if (!selected || selected.shape.locked) return;

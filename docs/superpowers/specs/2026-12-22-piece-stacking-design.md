@@ -41,3 +41,6 @@ Date: 2026-12-22. Status: approved by the user in conversation. Builds on
   nothing overlaps; To front/back; new pieces land on top.
 - Browser: two overlapping pieces — Forward on the lower puts it on top (its image is drawn
   after the other) and the click target follows; the change reaches a second tab via the push.
+
+When neighbours tie in z (for example on boards made before stacking), the unlocked pieces are
+renumbered around the locked ones, so a step still moves a piece exactly one place.
