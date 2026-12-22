@@ -1352,7 +1352,7 @@ were refused are named once at the end. About 30 pieces at a time is comfortable
 
 ![A jigsaw board with four pieces, one selected](img/userguide/27-jigsaw-board.png)
 
-Clicking a see-through part of a piece (a transparent corner, say) reaches the piece beneath it.
+Clicking a see-through part of a piece (a transparent corner, say) reaches the piece beneath it, when a piece is solid there; with nothing solid beneath, the click picks up the piece itself.
 
 With the **Move** tool selected:
 

@@ -177,17 +177,22 @@ export function topMarkAt(
 ): MediaMark | null {
   // Pieces paint beneath every other mark, so non-pieces are tried first, then
   // pieces topmost-first (locked ones too: the editor selects but won't drag), skipping
-  // pixels isSolid says are see-through.
+  // pixels isSolid says are see-through while a piece beneath is solid there.
   for (let i = marks.length - 1; i >= 0; i--) {
     if (markHit(marks[i], imgW, imgH, cx, cy, r)) return marks[i];
   }
+  // The topmost piece whose box holds the point: the answer when none is solid there, so
+  // a piece that is mostly see-through (thin lines, small letters) is still easy to pick up.
+  let boxed: MediaMark | null = null;
   for (let i = marks.length - 1; i >= 0; i--) {
     if (marks[i].kind !== "piece") continue;
-    // A see-through part of a piece is not the piece: the click goes to what is beneath.
+    // A see-through part of a piece gives way to a piece that is solid beneath it.
     const uv = pieceLocal(marks[i], imgW, imgH, cx, cy);
-    if (uv && isSolid(marks[i], uv[0], uv[1])) return marks[i];
+    if (!uv) continue;
+    if (isSolid(marks[i], uv[0], uv[1])) return marks[i];
+    boxed ??= marks[i];
   }
-  return null;
+  return boxed;
 }
 
 /** Shrink a move delta so every translated point stays inside

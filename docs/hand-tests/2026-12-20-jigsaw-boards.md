@@ -80,3 +80,8 @@ fakes.
       unchanged;
     - **Add images** again starts with nothing ticked; drop the zip from check 13 onto the box
       and the same ten are listed; **Cancel** adds nothing.
+17. Picking up a mostly see-through piece (rule changed 2026-12-22, not yet run on the real
+    server): on a board with a piece that is thin lines or small letters on a transparent
+    background, sitting alone, press **Move** and drag from a gap between the lines: the piece
+    moves. Then lay it over a solid piece and press on a gap: the solid piece beneath moves,
+    as in check 14.
