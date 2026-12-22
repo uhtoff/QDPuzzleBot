@@ -7649,12 +7649,18 @@ class Puzzles(commands.Cog):
         Usage: `!start_reminders`
         Example: `!start_reminders`
         Run in a channel of the hunt. Organisers/admins only. Stop it with `!stop_reminders`."""
-        channel = self.get_hunt_channel(ctx)
+        hunt = self.get_hunt(ctx)
+        channel = self.bot.get_channel(hunt.channel_id) if hunt is not None else None
+        if channel is None:
+            await ctx.send(
+                ":x: This channel isn't part of a hunt, so there's nowhere to post "
+                "reminders. Run `!start_reminders` in one of the hunt's channels.")
+            return
         self.reminder_index = 0
         guild_data = self.get_guild_data(ctx)
         self.reminder_help = self._reminder_help_message(
             getattr(guild_data, "website_url", "") or "",
-            self._overview_url(ctx, hunt=self.get_hunt(ctx), guild_data=guild_data))
+            self._overview_url(ctx, hunt=hunt, guild_data=guild_data))
         # NOTE: reminder_loop is a single tasks.Loop per cog instance, not
         # per-guild -- restarting it repoints every guild's reminders at
         # `channel`. Making it per-guild is a real design decision (a dict of

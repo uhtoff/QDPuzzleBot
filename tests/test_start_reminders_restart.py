@@ -25,7 +25,7 @@ from tests.conftest import make_cog, make_ctx
 
 def _cog(is_running):
     cog = make_cog()
-    cog.get_hunt_channel = MagicMock(return_value=MagicMock())
+    cog.bot = MagicMock()
     cog.reminder_loop = MagicMock()
     cog.reminder_loop.is_running.return_value = is_running
     guild_data = MagicMock()
@@ -47,7 +47,7 @@ async def test_start_reminders_restarts_when_already_running():
 
     await Puzzles.start_reminders.callback(cog, ctx)
 
-    cog.reminder_loop.restart.assert_called_once_with(cog.get_hunt_channel.return_value)
+    cog.reminder_loop.restart.assert_called_once_with(cog.bot.get_channel.return_value)
     cog.reminder_loop.start.assert_not_called()
     cog.reminder_loop.cancel.assert_not_called()
 
@@ -61,7 +61,7 @@ async def test_start_reminders_starts_when_not_running():
 
     await Puzzles.start_reminders.callback(cog, ctx)
 
-    cog.reminder_loop.start.assert_called_once_with(cog.get_hunt_channel.return_value)
+    cog.reminder_loop.start.assert_called_once_with(cog.bot.get_channel.return_value)
     cog.reminder_loop.restart.assert_not_called()
 
 
@@ -107,3 +107,30 @@ def test_each_tip_is_its_own_entry():
     """A missing comma once glued two tips into one."""
     assert not any("jog?Don't" in tip for tip in Puzzles.REMINDERS)
     assert not any("Duck Soup" in tip for tip in Puzzles.REMINDERS)
+
+
+@pytest.mark.asyncio
+async def test_start_reminders_outside_a_hunt_says_so_and_starts_nothing():
+    """It used to trip an assertion, which the user saw as "Something went wrong"."""
+    cog = _cog(is_running=False)
+    cog.get_hunt = lambda ctx: None
+    ctx = make_ctx()
+
+    await Puzzles.start_reminders.callback(cog, ctx)
+
+    assert "isn't part of a hunt" in ctx.send.await_args.args[0]
+    cog.reminder_loop.start.assert_not_called()
+    cog.reminder_loop.restart.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_start_reminders_with_the_hunt_channel_gone_says_so_and_starts_nothing():
+    cog = _cog(is_running=True)
+    cog.bot.get_channel.return_value = None
+    ctx = make_ctx()
+
+    await Puzzles.start_reminders.callback(cog, ctx)
+
+    assert "isn't part of a hunt" in ctx.send.await_args.args[0]
+    cog.reminder_loop.start.assert_not_called()
+    cog.reminder_loop.restart.assert_not_called()
