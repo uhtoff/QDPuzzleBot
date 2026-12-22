@@ -50,7 +50,7 @@ function PickerCard({
   return (
     <Card withBorder padding="xs" w={200}>
       <Stack gap={6}>
-        <Image src={image.url} alt={label} h={140} fit="contain" radius="sm" />
+        <Image src={image.url} alt={label} h={140} flex="none" fit="contain" radius="sm" />
         <Text size="sm" fw={500}>{label}</Text>
         {onBackground && <Radio label="Background" checked={isBackground} onChange={onBackground} />}
         <Checkbox label="Layer" checked={isLayer} disabled={isBackground}
