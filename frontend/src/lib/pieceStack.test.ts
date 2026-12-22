@@ -36,21 +36,24 @@ describe("overlaps", () => {
   });
 });
 
+/** The stack's ids, bottom first, after saving `plan`. */
+const after = (marks: MediaMark[], plan: { id: number; z: number }[] | null) => {
+  const z = new Map((plan ?? []).map((p) => [p.id, p.z]));
+  return ids(stackOrder(marks.map((m) => (z.has(m.id) ? { ...m, shape: { ...m.shape, z: z.get(m.id) } } : m))));
+};
+
 describe("zForward / zBackward", () => {
   // 1 at the bottom, 2 overlapping it, 3 far away, 4 overlapping both, all with z.
   const marks = [piece(1, 0.3, 0.3, 0), piece(2, 0.4, 0.3, 1), piece(3, 0.9, 0.9, 2), piece(4, 0.35, 0.35, 3)];
-  it("steps past the next overlapping piece, skipping ones elsewhere", () => {
-    expect(zForward(marks, 2, W, H)).toBe(4); // 3 is skipped; 4 is the top, so its z + 1
-    expect(zForward(marks, 1, W, H)).toBe(1.5); // between 2 (1) and the piece above it (3 at 2)
-  });
-  it("lands strictly between the neighbours so the order really changes", () => {
-    const z = zForward(marks, 1, W, H) as number;
-    const after = marks.map((m) => (m.id === 1 ? piece(1, 0.3, 0.3, z) : m));
-    expect(ids(stackOrder(after))).toEqual([2, 1, 3, 4]);
+  it("steps past the next overlapping piece, skipping ones elsewhere, with a single save", () => {
+    expect(zForward(marks, 2, W, H)).toEqual([{ id: 2, z: 4 }]); // 3 is skipped; 4 is the top
+    expect(zForward(marks, 1, W, H)).toEqual([{ id: 1, z: 1.5 }]); // between 2 and the piece above it
+    expect(after(marks, zForward(marks, 1, W, H))).toEqual([2, 1, 3, 4]);
   });
   it("goes backward the same way, mirrored", () => {
-    expect(zBackward(marks, 4, W, H)).toBe(0.5); // past 2 (z 1), 3 is not overlapped; between 2 and 1
-    expect(zBackward(marks, 2, W, H)).toBe(-1); // past 1, the bottom: its z - 1
+    expect(zBackward(marks, 4, W, H)).toEqual([{ id: 4, z: 0.5 }]);
+    expect(zBackward(marks, 2, W, H)).toEqual([{ id: 2, z: -1 }]);
+    expect(after(marks, zBackward(marks, 4, W, H))).toEqual([1, 4, 2, 3]);
   });
   it("is null when nothing overlaps in that direction", () => {
     expect(zForward(marks, 4, W, H)).toBeNull();
@@ -59,24 +62,60 @@ describe("zForward / zBackward", () => {
     expect(zBackward(marks, 3, W, H)).toBeNull();
     expect(zForward(marks, 99, W, H)).toBeNull();
   });
-  it("works on pieces with no z, past a tied group, changing only the one step", () => {
-    const legacy = [piece(1, 0.3, 0.3), piece(2, 0.35, 0.3), piece(3, 0.4, 0.3)];
-    const z = zForward(legacy, 1, W, H) as number; // past 2 only? 3 is tied with 2 at 0
-    expect(z).toBeGreaterThan(0);
-    const after = legacy.map((m) => (m.id === 1 ? piece(1, 0.3, 0.3, z) : m));
-    expect(ids(stackOrder(after)).indexOf(1)).toBeGreaterThan(ids(stackOrder(after)).indexOf(2));
+});
+
+describe("boards whose pieces tie (none has a z)", () => {
+  const legacy = () => [piece(1, 0.3, 0.3), piece(2, 0.32, 0.3), piece(3, 0.34, 0.3), piece(4, 0.36, 0.3)];
+  it("Forward on the bottom piece moves it exactly one place", () => {
+    const m = legacy();
+    expect(after(m, zForward(m, 1, W, H))).toEqual([2, 1, 3, 4]);
+    expect(after(m, zForward(m, 2, W, H))).toEqual([1, 3, 2, 4]);
+  });
+  it("Backward on the top piece moves it exactly one place", () => {
+    const m = legacy();
+    expect(after(m, zBackward(m, 4, W, H))).toEqual([1, 2, 4, 3]);
+  });
+  it("To front and To back put it past every piece", () => {
+    const m = legacy();
+    expect(after(m, zToFront(m, 1))).toEqual([2, 3, 4, 1]);
+    expect(after(m, zToBack(m, 4))).toEqual([4, 1, 2, 3]);
+  });
+  it("renumbers only around a locked piece, whose z is never saved", () => {
+    const m = legacy();
+    m[1] = piece(2, 0.32, 0.3, 0, { locked: true });
+    const plan = zForward(m, 1, W, H);
+    expect(after(m, plan)).toEqual([2, 1, 3, 4]);
+    expect(plan!.some((p) => p.id === 2)).toBe(false);
+    // And when the locked piece has a real z, the others are spread around it.
+    const n = [piece(1, 0.3, 0.3), piece(2, 0.32, 0.3, 5, { locked: true }), piece(3, 0.34, 0.3), piece(4, 0.36, 0.3, 9)];
+    const p2 = zForward(n, 3, W, H);
+    expect(after(n, p2)).toEqual([1, 2, 3, 4]); // stack was 1, 3, 2(locked, z 5), 4
+    expect(p2!.some((p) => p.id === 2)).toBe(false);
+  });
+  it("is unavailable when it would have to split two tied locked pieces", () => {
+    const m = [piece(1, 0.3, 0.3, undefined, { locked: true }), piece(2, 0.32, 0.3), piece(3, 0.34, 0.3, undefined, { locked: true }), piece(4, 0.36, 0.3)];
+    expect(zBackward(m, 4, W, H)).toBeNull(); // would have to sit between 1 and 3, both at z 0
+  });
+  it("works on a mixed board, some with z and some without", () => {
+    const m = [piece(1, 0.3, 0.3), piece(2, 0.32, 0.3, 2), piece(3, 0.34, 0.3), piece(4, 0.36, 0.3, 2)];
+    // stack: 1, 3 (z 0, stored order), then 2, 4 (z 2)
+    expect(ids(stackOrder(m))).toEqual([1, 3, 2, 4]);
+    expect(after(m, zForward(m, 1, W, H))).toEqual([3, 1, 2, 4]);
+    expect(after(m, zForward(m, 3, W, H))).toEqual([1, 2, 3, 4]);
+    expect(after(m, zBackward(m, 4, W, H))).toEqual([1, 3, 4, 2]);
   });
 });
 
 describe("zToFront / zToBack", () => {
   const marks = [piece(1, 0.1, 0.1, 0), piece(2, 0.8, 0.8, 4), piece(3, 0.5, 0.5, -2)];
   it("goes above or below every piece, overlapping or not", () => {
-    expect(zToFront(marks, 3)).toBe(5);
-    expect(zToBack(marks, 2)).toBe(-3);
+    expect(zToFront(marks, 3)).toEqual([{ id: 3, z: 5 }]);
+    expect(zToBack(marks, 2)).toEqual([{ id: 2, z: -3 }]);
   });
-  it("is null for the piece already on top or at the bottom", () => {
+  it("is null for the piece already on top or at the bottom, or locked", () => {
     expect(zToFront(marks, 2)).toBeNull();
     expect(zToBack(marks, 3)).toBeNull();
+    expect(zToFront([piece(1, 0.1, 0.1, 0, { locked: true }), piece(2, 0.8, 0.8, 4)], 1)).toBeNull();
   });
 });
 

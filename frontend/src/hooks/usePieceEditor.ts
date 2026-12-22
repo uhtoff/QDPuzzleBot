@@ -12,7 +12,7 @@ import {
   dragPiece, pieceHandleAt, piecePatch, type PieceGeometry, type PieceHandle,
 } from "../lib/pieceEdit";
 import { naturalSize } from "../lib/jigsawBoard";
-import { newPieceZs, zBackward, zForward, zToBack, zToFront } from "../lib/pieceStack";
+import { newPieceZs, type StackPlan, zBackward, zForward, zToBack, zToFront } from "../lib/pieceStack";
 import { layoutPieceBatch } from "../lib/pieceLayout";
 import type { MarkPayload } from "../lib/markupCache";
 import type { PickerImage } from "../lib/overlay/pickerImages";
@@ -162,10 +162,12 @@ export function usePieceEditor({
       { onError: (err) => notifyError(err) });
   };
 
-  /** Save a new stacking value for the selected piece, optimistically (as Lock). */
-  const setZ = (z: number | null) => {
-    if (!selected || selected.shape.locked || z == null) return;
-    updateMark.mutate({ markId: selected.id, piece: { z } }, { onError: (err) => notifyError(err) });
+  /** Save a stacking action's z changes (usually one), optimistically (as Lock). */
+  const setZ = (plan: StackPlan | null) => {
+    if (!selected || selected.shape.locked || plan == null) return;
+    for (const { id, z } of plan) {
+      updateMark.mutate({ markId: id, piece: { z } }, { onError: (err) => notifyError(err) });
+    }
   };
   /** The z each stacking button would save, or null where it is not available. */
   const stack = selected && !selected.shape.locked ? {

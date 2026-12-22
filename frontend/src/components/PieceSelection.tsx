@@ -10,6 +10,7 @@ import {
 import { HANDLE_PX, layerBounds } from "../lib/overlay/geometry";
 import { pieceHandleSpots, placePieceBar } from "../lib/pieceEdit";
 import { pieceToLayer } from "../lib/pieces";
+import type { StackPlan } from "../lib/pieceStack";
 import type { MediaMark } from "../types";
 
 type Props = {
@@ -23,9 +24,9 @@ type Props = {
   frameRef: RefObject<HTMLDivElement | null>;
   onToggleLock: () => void;
   onRemove: () => void;
-  /** The z each stacking button would save, or null where it is not available. */
-  stack: { forward: number | null; backward: number | null; front: number | null; back: number | null };
-  onSetZ: (z: number | null) => void;
+  /** What each stacking button would save, or null where it is not available. */
+  stack: Record<"forward" | "backward" | "front" | "back", StackPlan | null>;
+  onSetZ: (plan: StackPlan | null) => void;
 };
 
 const HANDLE_FILL = "var(--mantine-color-body)";

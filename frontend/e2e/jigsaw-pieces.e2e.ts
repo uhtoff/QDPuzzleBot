@@ -626,7 +626,7 @@ test("Forward puts an overlapping piece on top, the click target follows, and a 
     shape: { points: [[x, 0.5]] as [number, number][], media, w: 0.3, ar: 1, rot: 0, locked: false, ...over },
   });
   // 7001 and 7002 overlap; 7003 is far away on the right, above both.
-  api.marks.set(BOARD, [mk(7001, 0.3, WIDE), mk(7002, 0.4, TALL), mk(7003, 0.85, WIDE, { w: 0.1 })]);
+  api.marks.set(BOARD, [mk(7001, 0.3, WIDE, { z: 0 }), mk(7002, 0.4, TALL, { z: 1 }), mk(7003, 0.85, WIDE, { w: 0.1, z: 2 })]);
   await openEditor(page);
   await page.getByRole("button", { name: "Move", exact: true }).click();
   expect(await drawnAbove(page, 7002, 7001)).toBe(true);
@@ -644,8 +644,8 @@ test("Forward puts an overlapping piece on top, the click target follows, and a 
   await expect.poll(() => api.mutations().length).toBe(before + 1);
   const patch = api.mutations().at(-1)!;
   expect(patch.method).toBe("PATCH");
-  expect(patch.body).toEqual({ piece: { z: 1 } });
-  expect(api.marksOn(BOARD).find((m) => m.id === 7001)!.shape.z).toBe(1);
+  expect(patch.body).toEqual({ piece: { z: 1.5 } });
+  expect(api.marksOn(BOARD).find((m) => m.id === 7001)!.shape.z).toBe(1.5);
 
   // Drawn after the other, and the overlap now picks it.
   await expect.poll(() => drawnAbove(page, 7001, 7002)).toBe(true);
@@ -688,4 +688,25 @@ test("a locked piece's stacking buttons are disabled with a tooltip; other piece
   await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === 7002)!.shape.z).toBe(-1);
   expect(api.marksOn(BOARD).find((m) => m.id === 7001)!.shape.z).toBeUndefined();
   await expect.poll(() => drawnAbove(page, 7001, 7002)).toBe(true);
+});
+
+test("on a board made before stacking (no z anywhere), Forward moves a piece exactly one place", async ({ page, api }) => {
+  seed(api);
+  const mk = (id: number, x: number) => ({
+    id, media_id: BOARD, kind: "piece" as const, text: null, style: {},
+    shape: { points: [[x, 0.5]] as [number, number][], media: WIDE, w: 0.3, ar: 1, rot: 0, locked: false },
+  });
+  api.marks.set(BOARD, [mk(7001, 0.3), mk(7002, 0.35), mk(7003, 0.4), mk(7004, 0.45)]);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const box = (await pieceEl(page, 7001).boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.05, box.y + box.height / 2);
+  await expect(pieceEl(page, 7001)).toHaveAttribute("data-selected", "true");
+  await page.locator('[data-stack="forward"]').click();
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === 7001)!.shape.z).not.toBeUndefined();
+  // Above 7002 only: below 7003 and 7004, which it also overlaps.
+  await expect.poll(() => drawnAbove(page, 7001, 7002)).toBe(true);
+  expect(await drawnAbove(page, 7003, 7001)).toBe(true);
+  expect(await drawnAbove(page, 7004, 7001)).toBe(true);
+  expect(await drawnAbove(page, 7003, 7002)).toBe(true);
 });
