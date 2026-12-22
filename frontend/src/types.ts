@@ -414,6 +414,8 @@ export interface MediaMark {
     points: [number, number][]; size?: number; symbol?: string;
     /** A piece's own fields: its image, width, aspect ratio, rotation, lock. */
     media?: number; w?: number; ar?: number; rot?: number; locked?: boolean;
+    /** A piece's place in the stack among pieces (higher draws on top); absent = stored order. */
+    z?: number;
   };
   /** Empty for a piece, which has no pen style. */
   style: MarkStyle | EmptyStyle;

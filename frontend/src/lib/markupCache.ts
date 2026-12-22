@@ -22,6 +22,7 @@ export type MarkPayload = {
   ar?: number;
   rot?: number;
   locked?: boolean;
+  z?: number;
 };
 
 /** What a PATCH may change about a mark. */
@@ -29,7 +30,7 @@ export type MarkPatch = {
   style?: Partial<MarkStyle>;
   text?: string;
   points?: [number, number][];
-  piece?: { w?: number; rot?: number; locked?: boolean };
+  piece?: { w?: number; rot?: number; locked?: boolean; z?: number };
 };
 
 let lastPendingId = 0;
@@ -69,7 +70,8 @@ export function pendingMark(
   if (mark.kind === "piece") {
     return {
       id, media_id: mediaId, kind: "piece",
-      shape: { points: mark.points, media: mark.media, w: mark.w, ar: mark.ar, rot: mark.rot, locked: mark.locked },
+      shape: { points: mark.points, media: mark.media, w: mark.w, ar: mark.ar, rot: mark.rot, locked: mark.locked,
+        ...(mark.z != null ? { z: mark.z } : {}) },
       style: {}, text: null,
     };
   }

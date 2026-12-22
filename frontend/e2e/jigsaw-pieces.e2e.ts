@@ -610,3 +610,158 @@ test("a click on an upper piece's transparent part selects the piece beneath; on
   await expect(upper).toHaveAttribute("data-selected", "true");
   await expect(lower).not.toHaveAttribute("data-selected", "true");
 });
+
+// ---- Stacking: Forward / Backward / To front / To back -----------------------------------------
+
+/** Is piece `a` drawn after (above) piece `b` in the editor? */
+const drawnAbove = (page: Page, a: number, b: number) => page.evaluate(([x, y]) => {
+  const q = (id: number) => document.querySelector(`[data-piece="${id}"]:not([data-board-thumb] *)`)!;
+  return !!(q(y).compareDocumentPosition(q(x)) & Node.DOCUMENT_POSITION_FOLLOWING);
+}, [a, b]);
+
+test("Forward puts an overlapping piece on top, the click target follows, and a teammate's change arrives live", async ({ page, api }) => {
+  seed(api);
+  const mk = (id: number, x: number, media: number, over: Record<string, unknown> = {}) => ({
+    id, media_id: BOARD, kind: "piece" as const, text: null, style: {},
+    shape: { points: [[x, 0.5]] as [number, number][], media, w: 0.3, ar: 1, rot: 0, locked: false, ...over },
+  });
+  // 7001 and 7002 overlap; 7003 is far away on the right, above both.
+  api.marks.set(BOARD, [mk(7001, 0.3, WIDE, { z: 0 }), mk(7002, 0.4, TALL, { z: 1 }), mk(7003, 0.85, WIDE, { w: 0.1, z: 2 })]);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  expect(await drawnAbove(page, 7002, 7001)).toBe(true);
+
+  // Select the lower piece by its exposed left part. Backward is off (nothing under it
+  // overlaps), Forward is on.
+  const box = (await pieceEl(page, 7001).boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.1, box.y + box.height / 2);
+  await expect(pieceEl(page, 7001)).toHaveAttribute("data-selected", "true");
+  await expect(page.locator('[data-stack="backward"]')).toBeDisabled();
+  await expect(page.locator('[data-stack="forward"]')).toBeEnabled();
+
+  const before = api.mutations().length;
+  await page.locator('[data-stack="forward"]').click();
+  await expect.poll(() => api.mutations().length).toBe(before + 1);
+  const patch = api.mutations().at(-1)!;
+  expect(patch.method).toBe("PATCH");
+  expect(patch.body).toEqual({ piece: { z: 1.5 } });
+  expect(api.marksOn(BOARD).find((m) => m.id === 7001)!.shape.z).toBe(1.5);
+
+  // Drawn after the other, and the overlap now picks it.
+  await expect.poll(() => drawnAbove(page, 7001, 7002)).toBe(true);
+  const o = (await pieceEl(page, 7002).boundingBox())!, l = (await pieceEl(page, 7001).boundingBox())!;
+  const mid = { x: (Math.max(o.x, l.x) + Math.min(o.x + o.width, l.x + l.width)) / 2, y: l.y + l.height / 2 };
+  await page.keyboard.press("Escape");
+  await page.mouse.click(mid.x, mid.y);
+  await expect(pieceEl(page, 7001)).toHaveAttribute("data-selected", "true");
+
+  // A teammate's change (the fake pushes it as the server does) reorders this editor live.
+  await api.changeMarkFromOutside(BOARD, 7002, (m) => { m.shape.z = 5; });
+  await expect.poll(() => drawnAbove(page, 7002, 7001)).toBe(true);
+
+  // To front: past even the piece that overlaps nothing.
+  await page.locator('[data-stack="front"]').click();
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === 7001)!.shape.z).toBe(6);
+  await expect(page.locator('[data-stack="front"]')).toBeDisabled();
+});
+
+test("a locked piece's stacking buttons are disabled with a tooltip; other pieces can still go past it", async ({ page, api }) => {
+  seed(api);
+  const mk = (id: number, x: number, media: number, locked: boolean) => ({
+    id, media_id: BOARD, kind: "piece" as const, text: null, style: {},
+    shape: { points: [[x, 0.5]] as [number, number][], media, w: 0.3, ar: 1, rot: 0, locked },
+  });
+  api.marks.set(BOARD, [mk(7001, 0.3, WIDE, true), mk(7002, 0.4, TALL, false)]);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const box = (await pieceEl(page, 7001).boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.1, box.y + box.height / 2);
+  await expect(pieceEl(page, 7001)).toHaveAttribute("data-selected", "true");
+  for (const k of ["forward", "backward", "front", "back"]) await expect(page.locator(`[data-stack="${k}"]`)).toBeDisabled();
+  await page.locator('[data-stack="front"]').locator("xpath=..").hover();
+  await expect(page.getByRole("tooltip", { name: "Unlock to move it" })).toBeVisible();
+
+  // The unlocked piece above it can go below the locked one.
+  await page.mouse.click(box.x + box.width * 0.95, box.y + box.height / 2);
+  await expect(pieceEl(page, 7002)).toHaveAttribute("data-selected", "true");
+  await page.locator('[data-stack="backward"]').click();
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === 7002)!.shape.z).toBe(-1);
+  expect(api.marksOn(BOARD).find((m) => m.id === 7001)!.shape.z).toBeUndefined();
+  await expect.poll(() => drawnAbove(page, 7001, 7002)).toBe(true);
+});
+
+test("on a board made before stacking (no z anywhere), Forward moves a piece exactly one place", async ({ page, api }) => {
+  seed(api);
+  const mk = (id: number, x: number) => ({
+    id, media_id: BOARD, kind: "piece" as const, text: null, style: {},
+    shape: { points: [[x, 0.5]] as [number, number][], media: WIDE, w: 0.3, ar: 1, rot: 0, locked: false },
+  });
+  api.marks.set(BOARD, [mk(7001, 0.3), mk(7002, 0.35), mk(7003, 0.4), mk(7004, 0.45)]);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const box = (await pieceEl(page, 7001).boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.05, box.y + box.height / 2);
+  await expect(pieceEl(page, 7001)).toHaveAttribute("data-selected", "true");
+  await page.locator('[data-stack="forward"]').click();
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === 7001)!.shape.z).not.toBeUndefined();
+  // Above 7002 only: below 7003 and 7004, which it also overlaps.
+  await expect.poll(() => drawnAbove(page, 7001, 7002)).toBe(true);
+  expect(await drawnAbove(page, 7003, 7001)).toBe(true);
+  expect(await drawnAbove(page, 7004, 7001)).toBe(true);
+  expect(await drawnAbove(page, 7003, 7002)).toBe(true);
+});
+
+test("New jigsaw with \"Same width for all\" gives pieces of different widths one width", async ({ page, api }) => {
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  await page.getByRole("button", { name: "New jigsaw" }).click();
+  const dialog = page.getByRole("dialog", { name: "New jigsaw" });
+  await dialog.getByLabel("Piece files", { exact: true }).setInputFiles([upload("a.png", piecePng(100)), upload("b.png", piecePng(300))]);
+  await dialog.getByText("Same width for all", { exact: true }).click();
+  await dialog.getByRole("button", { name: "Create with 2 pieces" }).click();
+  await expect.poll(() => api.marksOn(9902).length).toBe(2);
+  const ws = api.marksOn(9902).map((m) => (m.shape as { w: number }).w);
+  expect(ws[0]).toBeGreaterThan(0);
+  expect(ws[0]).toBe(ws[1]);
+  // The widest picture's width (300 px) on the smallest board (2000 px wide), not the narrowest's (100 px: 0.05).
+  expect(ws[0]).toBeCloseTo(300 / 2000, 3);
+});
+
+test("Add pieces on a board that already has pieces keeps the board's scale", async ({ page, api }) => {
+  seed(api);
+  // WIDE is 200 px wide and sits at w 0.3: 0.3 of the board per 200 px. TALL is 100 px wide, so it comes
+  // in at 0.15 whatever the board's px size, not fitted to the view.
+  api.marks.set(BOARD, [{
+    id: 7101, media_id: BOARD, kind: "piece" as const, text: null, style: {},
+    shape: { points: [[0.5, 0.5]] as [number, number][], media: WIDE, w: 0.3, ar: 0.5, rot: 0, locked: false },
+  }]);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Add pieces" }).click();
+  const picker = page.getByRole("dialog", { name: "Add pieces" });
+  await picker.getByRole("checkbox", { name: "Puzzle image 3" }).check();
+  await picker.getByRole("button", { name: "Add 1 piece" }).click();
+  await expect.poll(() => api.marksOn(BOARD).length).toBe(2);
+  const added = api.marksOn(BOARD).find((m) => m.id !== 7101)!;
+  expect(added.shape.media).toBe(TALL);
+  expect(added.shape.w).toBeCloseTo(0.15, 3);
+});
+
+test("a stacking step whose saves are refused shows one toast for the lot", async ({ page, api }) => {
+  seed(api);
+  const mk = (id: number, x: number) => ({
+    id, media_id: BOARD, kind: "piece" as const, text: null, style: {},
+    shape: { points: [[x, 0.5]] as [number, number][], media: WIDE, w: 0.3, ar: 1, rot: 0, locked: false },
+  });
+  // Tied (no z): Forward renumbers the pieces, several saves in one step.
+  api.marks.set(BOARD, [mk(7001, 0.3), mk(7002, 0.35), mk(7003, 0.4), mk(7004, 0.45)]);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const box = (await pieceEl(page, 7001).boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.05, box.y + box.height / 2);
+  await expect(pieceEl(page, 7001)).toHaveAttribute("data-selected", "true");
+  api.failNext("mark_edit", 409, { error: "That piece is locked." });
+  api.failNext("mark_edit", 409, { error: "That piece is locked." });
+  await page.locator('[data-stack="forward"]').click();
+  await expect(toasts(page)).toHaveCount(1);
+  await expect(toasts(page)).toContainText("Couldn't restack 2 pieces");
+});

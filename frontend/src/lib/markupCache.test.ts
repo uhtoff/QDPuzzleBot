@@ -80,6 +80,12 @@ describe("list edits", () => {
     expect(withoutMark([mark(1), mark(2), mark(3)], 2).map((m) => m.id)).toEqual([1, 3]);
   });
 
+  it("patchMark merges a piece's z and keeps its other fields", () => {
+    const piece = { ...mark(1), kind: "piece" as const, shape: { points: [[0.5, 0.5]] as [number, number][], media: 4, w: 0.2, ar: 1, rot: 0, locked: false } };
+    const out = patchMark([piece], 1, { piece: { z: 3 } });
+    expect(out[0].shape).toEqual({ ...piece.shape, z: 3 });
+  });
+
   it("patchMark changes only the named mark, and only the parts given", () => {
     const out = patchMark([mark(1), mark(2)], 2, { points: [[0.5, 0.6], [0.7, 0.8]] });
     expect(out[0]).toEqual(mark(1));

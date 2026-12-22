@@ -12,7 +12,8 @@ import {
   dragPiece, pieceHandleAt, piecePatch, type PieceGeometry, type PieceHandle,
 } from "../lib/pieceEdit";
 import { naturalSize } from "../lib/jigsawBoard";
-import { layoutPieceBatch } from "../lib/pieceLayout";
+import { newPieceZs, type StackPlan, zBackward, zForward, zToBack, zToFront } from "../lib/pieceStack";
+import { boardScale, layoutPieceBatch, sameWidthSizes } from "../lib/pieceLayout";
 import type { MarkPayload } from "../lib/markupCache";
 import type { PickerImage } from "../lib/overlay/pickerImages";
 import type { useDeleteMark, useUpdateMark } from "../api";
@@ -161,6 +162,27 @@ export function usePieceEditor({
       { onError: (err) => notifyError(err) });
   };
 
+  /** Save a stacking action's z changes (usually one), optimistically (as Lock). A plan of several
+   *  saves shows at most one error toast, however many are refused. */
+  const setZ = (plan: StackPlan | null) => {
+    if (!selected || selected.shape.locked || plan == null) return;
+    // mutateAsync, not per-mutate callbacks: those run only for the last mutate call on the hook.
+    void Promise.allSettled(plan.map(({ id, z }) => updateMark.mutateAsync({ markId: id, piece: { z } })))
+      .then((results) => {
+        const failures = results.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
+        if (failures.length === 0) return;
+        notifyError(plan.length === 1 ? failures[0]
+          : `Couldn't restack ${failures.length} ${failures.length === 1 ? "piece" : "pieces"} — the order may have changed; try again.`);
+      });
+  };
+  /** The z each stacking button would save, or null where it is not available. */
+  const stack = useMemo(() => (selected && !selected.shape.locked ? {
+    forward: zForward(shown, selected.id, boardW, boardH),
+    backward: zBackward(shown, selected.id, boardW, boardH),
+    front: zToFront(shown, selected.id),
+    back: zToBack(shown, selected.id),
+  } : { forward: null, backward: null, front: null, back: null }), [shown, selected, boardW, boardH]);
+
   const remove = () => {
     if (!selected || selected.shape.locked) return;
     forget(selected.id);
@@ -171,7 +193,7 @@ export function usePieceEditor({
   /** One new piece per chosen picture of the puzzle and per picture already uploaded from the
    *  computer, in the middle of what is on screen. Each puzzle picture is loaded first for its
    *  shape; one that will not load is left out, with one toast. */
-  const addPieces = async (chosen: PickerImage[], uploaded: UploadedPiece[] = []) => {
+  const addPieces = async (chosen: PickerImage[], uploaded: UploadedPiece[] = [], sameWidth = false) => {
     const img = imgRef.current?.getBoundingClientRect();
     const frame = frameRef.current?.getBoundingClientRect();
     if (!img || !frame || chosen.length + uploaded.length === 0) return;
@@ -188,10 +210,18 @@ export function usePieceEditor({
     const fromPuzzle = chosen.flatMap((c, i) => (sizes[i] ? [{ mediaId: c.mediaId, s: sizes[i] as { w: number; h: number } }] : []));
     const ok = [...fromPuzzle, ...uploaded.map((u) => ({ mediaId: u.mediaId, s: u.size }))].map((o) => (
       { ...o, ar: Math.min(100, Math.max(0.01, Math.round((o.s.h / o.s.w) * 10000) / 10000)) }));
-    // Relative scale kept: one scale and a grid fitted to the view, inside the server's margin.
-    const { widths, points } = layoutPieceBatch(ok.map((o) => o.s), view, boardW, boardH);
+    // The board's scale so far, from the pieces already on it (their sources' natural widths).
+    const existing = marks.filter((m) => m.kind === "piece" && m.shape.media != null && m.shape.w != null);
+    const mediaIds = [...new Set(existing.map((m) => m.shape.media as number))];
+    const natural = new Map(await Promise.all(mediaIds.map(async (id) => [id, (await naturalSize(`/api/media/${id}`))?.w] as const)));
+    const scale = boardScale(existing.map((m) => ({ w: m.shape.w as number, naturalW: natural.get(m.shape.media as number) })), boardW);
+    // Relative scale kept: one scale (the board's if it has one, else fitted to the view), inside the server's margin.
+    const batch = ok.map((o) => o.s);
+    const { widths, points } = layoutPieceBatch(sameWidth ? sameWidthSizes(batch) : batch, view, boardW, boardH, scale);
+    const zs = newPieceZs(marks, ok.length);
     ok.forEach(({ mediaId, ar }, i) => {
-      create({ kind: "piece", points: [points[i]], media: mediaId, w: widths[i], ar, rot: 0, locked: false }, {});
+      create({ kind: "piece", points: [points[i]], media: mediaId, w: widths[i], ar, rot: 0, locked: false,
+               ...(zs[i] != null ? { z: zs[i] } : {}) }, {});
     });
     const skipped = chosen.length - fromPuzzle.length;
     if (skipped > 0) {
@@ -202,7 +232,7 @@ export function usePieceEditor({
   };
 
   return {
-    shown, selected, deselect, pressHandle, pressPiece, move, release, cancel, toggleLock, remove, addPieces,
+    shown, selected, deselect, pressHandle, pressPiece, move, release, cancel, toggleLock, remove, addPieces, stack, setZ,
     dragging: held,
   };
 }

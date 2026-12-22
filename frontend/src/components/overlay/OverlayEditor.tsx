@@ -1,9 +1,9 @@
 /** The overlay tool's editing surface: three stacked canvases (underlay,
  *  scene, chrome), the view (fit, zoom, pan), pointer and keyboard input,
- *  and adding images by paste, drop or file picker. State lives in
+ *  and adding images by paste, drop or the Add images picker. State lives in
  *  overlayReducer; the layer list / panel render through `renderSidebar`,
  *  the modal's buttons through `renderToolbar`. Nothing here uploads. */
-import { Button, Center, FileButton, Group, Loader, Stack, Text } from "@mantine/core";
+import { Button, Center, Group, Loader, Modal, Stack, Text } from "@mantine/core";
 import { useElementSize, useMergedRef } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconFocusCentered, IconPhotoPlus } from "@tabler/icons-react";
@@ -29,12 +29,16 @@ import type { Crop, Handle, Layer, Point } from "../../lib/overlay/types";
 import type { MediaMark } from "../../types";
 import { imageFromClipboard, notifyError } from "../../util";
 import { copyOverlay } from "./overlayExport";
+import type { PickerImage } from "../../lib/overlay/pickerImages";
+import { OverlayAddPicker, type OverlayAdd } from "./OverlayPicker";
 
 export type OverlayImages = Map<string, CanvasImageSource>;
 
 type Props = {
   /** `initial[0]` (if any) is the background. */
   initial: { id: string; label: string; url: string; marks?: MediaMark[] }[];
+  /** The puzzle's pictures, offered again by Add images. */
+  pictures: PickerImage[];
   onDirtyChange: (dirty: boolean) => void;
   renderSidebar: (s: OverlayState, dispatch: React.Dispatch<OverlayAction>, images: OverlayImages) => ReactNode;
   renderToolbar?: (
@@ -68,7 +72,8 @@ const toBg = (p: Point, v: ViewTransform): Point => ({
   y: (p.y - v.offset.y) / v.scale,
 });
 
-export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToolbar }: Props) {
+export function OverlayEditor({ initial, pictures, onDirtyChange, renderSidebar, renderToolbar }: Props) {
+  const [adding, setAdding] = useState(false);
   const [state, dispatch] = useReducer(overlayReducer, initialOverlayState);
   const [images, setImages] = useState<OverlayImages>(() => new Map());
   const [view, setView] = useState<ViewTransform>({ scale: 1, offset: { x: 0, y: 0 } });
@@ -191,6 +196,19 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       }
     }
   }, [addLoaded]);
+
+  /** From Add images: the puzzle's pictures first (fetched together, added in order), then
+   *  the files. Each is a new layer, so a picture already in the overlay can be added again. */
+  const addChosen = useCallback(async (chosen: OverlayAdd[], files: File[]) => {
+    const results = await Promise.allSettled(
+      chosen.map(async (im) => loadSource(await fetchBlob(im.url), im.marks)),
+    );
+    results.forEach((r, i) => {
+      if (r.status === "fulfilled") addLoaded(`added-${++counters.current.added}`, chosen[i].label, r.value);
+      else notifyError(r.reason);
+    });
+    await addFiles(files, false);
+  }, [addLoaded, addFiles]);
 
   // Initial images: load in parallel, add in the given order. Read once, on mount.
   useEffect(() => {
@@ -606,13 +624,9 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
     <Group align="stretch" gap="sm" wrap="nowrap" style={{ flex: 1, minHeight: 0 }}>
       <Stack gap="xs" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
         <Group gap="xs" {...{ [CONTROLS_ATTR]: "" }}>
-          <FileButton multiple accept="image/*" onChange={(files) => void addFiles(files, false)}>
-            {(props) => (
-              <Button {...props} size="xs" variant="light" leftSection={<IconPhotoPlus size={16} />}>
-                Add images
-              </Button>
-            )}
-          </FileButton>
+          <Button size="xs" variant="light" leftSection={<IconPhotoPlus size={16} />} onClick={() => setAdding(true)}>
+            Add images
+          </Button>
           <Button size="xs" variant="light" leftSection={<IconFocusCentered size={16} />}
                   onClick={fit} disabled={!bg}>
             Fit (F)
@@ -670,6 +684,13 @@ export function OverlayEditor({ initial, onDirtyChange, renderSidebar, renderToo
       >
         {renderSidebar(state, dispatch, images)}
       </div>
+      {/* Mounted per opening, so each starts with nothing ticked. */}
+      <Modal opened={adding} onClose={() => setAdding(false)} title="Add images" size="xl">
+        {adding && (
+          <OverlayAddPicker images={pictures} onCancel={() => setAdding(false)}
+                            onAdd={(chosen, files) => { setAdding(false); void addChosen(chosen, files); }} />
+        )}
+      </Modal>
     </Group>
   );
 }

@@ -62,6 +62,7 @@ for (const dpr of [1, 1.5]) {
         return null;
       });
       await expect.poll(red).not.toBeNull();
+      await still(area);
       const r0 = (await red())!;
       await ctrlWheel(page, r0.x, r0.y, -300);
       await expect.poll(async () => (await red())?.n ?? 0).toBeGreaterThan(r0.n * 1.5);

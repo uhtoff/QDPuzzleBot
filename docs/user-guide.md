@@ -203,7 +203,7 @@ Each row shows the puzzle's status, answer and recent activity, and a set of ico
 | Green **✓** (*Mark solved*) | Opens the [solve window](#the-solve-window). On a solved puzzle it is a red icon (*Mark unsolved*) that opens the same window. |
 | **Notes** | Opens the [puzzle drawer](#the-puzzle-drawer). A small number counts its notes. |
 | Headphones | Someone is in the puzzle's voice channel (hover for how many). The row is tinted too. |
-| Person | How many teammates have this puzzle's sheet or puzzle page in front right now (hover for details). Counts only people using Puzzle Chat. |
+| Person | How many teammates have this puzzle's sheet or puzzle page in front right now, or its drawer open on the dashboard (hover for details). Sheet and page counts need Puzzle Chat; an open drawer counts without it, but only while that dashboard tab is the one in front. |
 
 On a wide screen you can change a puzzle's status straight from its row.
 
@@ -1341,7 +1341,9 @@ grid on it, and opens it in mark-up.
 evidence shown there) has an **Add pieces** button. Choose pictures (**Select all** ticks
 them all) and each becomes a piece on that picture. It is not offered when mark-up is
 opened from the hunt board or from the Evidence view. Add pieces keeps the pieces' sizes
-relative to each other and fits the batch to what is on screen, wherever you have zoomed to.
+relative to each other. On a board that already has pieces, a new batch keeps the board's
+existing scale (the typical size of its pieces), so it may run past the screen: zoom out to see it all.
+On an empty board it fits the batch to what is on screen, wherever you have zoomed to.
 
 **Pieces from your computer.** Both dialogs also have a **From your computer** box: **Choose
 files…**, **Choose a folder…** or **Choose a zip…** (or drop any of them onto the box). The
@@ -1350,9 +1352,13 @@ at their natural sizes relative to each other; they are *not* added to the puzzl
 Anything that is not a picture, or is over the upload limit, is left out, and the ones that
 were refused are named once at the end. About 30 pieces at a time is comfortable.
 
+**Keep their sizes / Same width for all.** Both dialogs offer this choice (the default is
+**Keep their sizes**). **Same width for all** treats every picture in the batch as being as wide as the
+widest one, so differently-sized screenshots of the same thing become pieces of one width.
+
 ![A jigsaw board with four pieces, one selected](img/userguide/27-jigsaw-board.png)
 
-Clicking a see-through part of a piece (a transparent corner, say) reaches the piece beneath it.
+Clicking a see-through part of a piece (a transparent corner, say) reaches the piece beneath it, when a piece is solid there; with nothing solid beneath, the click picks up the piece itself.
 
 With the **Move** tool selected:
 
@@ -1361,6 +1367,9 @@ With the **Move** tool selected:
   (hold **Shift** for 15° steps).
 - Under a selected piece, **Lock** pins it where it is and **Remove** takes it off the
   board.
+- When pieces overlap, **Forward** and **Backward** (the chevron buttons beside Lock) move the
+  selected piece past the next piece it overlaps, and **To front** and **To back** put it above
+  or below every piece; a locked piece keeps its place.
 
 A **locked** piece cannot be moved, resized, rotated or removed by anyone until somebody
 unlocks it, so a piece you have fitted stays fitted. Pieces sit *under* lines, text and
@@ -1401,6 +1410,12 @@ other puzzles assigned to it (labelled "Evidence from …"). Pick one as the **b
 brings it in with its mark-up drawn on. **Select all** ticks every picture except the background. **Skip** starts empty. Either way you can add more
 at any time: **paste** (Ctrl/⌘+V), drop files onto the window, or use **Add images**. The
 first picture in is the background; every later one is a layer.
+
+**Add images** opens the same kind of chooser as a jigsaw's **Add pieces**: tick any of the
+puzzle's pictures to add as layers (one already in the overlay can be added again), and bring
+pictures **from your computer** as files, a folder or a zip, chosen or dropped onto the box.
+Pictures from your computer are listed in name order, each with a tick. They stay in the
+overlay only; nothing joins the puzzle until **Save to puzzle**.
 
 The background stays put. Each layer can be moved, resized, stretched, rotated, faded and
 cropped:

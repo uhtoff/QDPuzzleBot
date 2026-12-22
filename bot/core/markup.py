@@ -101,7 +101,7 @@ def _piece_shape(existing) -> dict:
 
 
 def _update_piece(existing, points, piece):
-    """Move, resize, rotate, lock or unlock a piece; style and text never apply.
+    """Move, resize, rotate, lock, unlock or restack (z) a piece; style and text never apply.
 
     A locked piece accepts only a request that sets locked False (which may
     carry other changes too), so it can't be nudged by a stray drag.
@@ -111,7 +111,7 @@ def _update_piece(existing, points, piece):
     if old.get("locked") and change.get("locked") is not False:
         raise MarkLocked("That piece is locked.")
     merged = {**old, "kind": PIECE}
-    for key in ("w", "rot", "locked"):
+    for key in ("w", "rot", "locked", "z"):
         if key in change:
             merged[key] = change[key]
     if points is not None:

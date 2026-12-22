@@ -44,8 +44,19 @@ describe("topMarkAt with see-through pieces", () => {
   it("with no sample (everything solid) picks the upper, as before", () => {
     expect(topMarkAt([lower, upper], 1000, 1000, 350, 350, 1)?.id).toBe(2);
   });
-  it("a click through the only piece's transparent part hits nothing", () => {
-    expect(topMarkAt([upper], 1000, 1000, 350, 350, 1, clearTopLeft)).toBeNull();
+  it("a click on the only piece's transparent part picks it: nothing is beneath to give way to", () => {
+    expect(topMarkAt([upper], 1000, 1000, 350, 350, 1, clearTopLeft)?.id).toBe(2);
+  });
+  it("where every piece under the click is see-through, picks the topmost of them", () => {
+    // Pieces 2 and 3 both clear in their top-left; 3 is above 2.
+    const clear = (m: MediaMark, u: number, v: number) => !(m.id !== 1 && u < 0.5 && v < 0.5);
+    const third = piece(3, 0.5, 0.5);
+    expect(topMarkAt([upper, third], 1000, 1000, 350, 350, 1, clear)?.id).toBe(3);
+    // A solid piece at the bottom of the same stack still wins over both.
+    expect(topMarkAt([lower, upper, third], 1000, 1000, 350, 350, 1, clear)?.id).toBe(1);
+  });
+  it("a click outside every piece's box hits nothing", () => {
+    expect(topMarkAt([piece(2, 0.25, 0.25)], 1000, 1000, 900, 900, 1, clearTopLeft)).toBeNull();
   });
   it("follows a rotated upper piece's own corner", () => {
     // Upper rotated 90deg about (500,500): its own top-left (u,v<.5) now sits at the

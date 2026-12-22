@@ -352,7 +352,6 @@ class Puzzles(commands.Cog):
     STATUSES = STATUSES
     PRIORITIES = PRIORITIES
     REMINDERS = [
-            "Welcome to Duck Soup - together we will be stronger as Quarantine Duckrypters - Souped Up!",
             "Don't forget that Mystery Hunt is a marathon, not a sprint.  Stand up, walk around, eat some fruit, grab a drink.  "
             "You could even consider having some sleep...",
             "PuzzleBot thinks you should have a drink and a break, you wouldn't want to disappoint PuzzleBot would you?",
@@ -364,7 +363,7 @@ class Puzzles(commands.Cog):
             "Look into their eyes, PuzzleBot has no soul, but they can see yours and it hasn't been well fed or rested enough.",
             "The answer to your hint request is that you would have already solved the puzzle by now if you had actually taken a break.",
             "PuzzleBot says to stay hydrated and sleep well. You wouldn't dare to disobey, would you?",
-            "PuzzleBot is concerned you might develop deep vein thromboses, so stand up, stretch, walk around...jog?"
+            "PuzzleBot is concerned you might develop deep vein thromboses, so stand up, stretch, walk around...jog?",
             "Don't worry there'll still be lots of puzzles left to solve even if you take a break before that meta is done.  Honestly."
         ]
 
@@ -374,6 +373,9 @@ class Puzzles(commands.Cog):
         from bot.core.notifier import CompositeNotifier, DiscordNotifier
         self.service = PuzzleService(self.bot, notifier=CompositeNotifier([DiscordNotifier(self.bot)]))
         self.reminder_index=0
+        # The help message the reminder loop posts, built by !start_reminders
+        # for its hunt (the loop itself has no ctx to build the links from).
+        self.reminder_help = self._reminder_help_message("", "")
         self.environment = {}
 
     def _refresh_environment(self, ctx, puzzle_id):
@@ -7618,12 +7620,26 @@ class Puzzles(commands.Cog):
         # Per-iteration context: the loop task's labels must not leak between runs.
         usage.set_current(guild=getattr(channel, "guild", None))
         if self.reminder_index % 2 == 0:
-            await channel.send("@everyone You can get some help on how to use PuzzleBot by referring to [Brillig's guide](https://docs.google.com/document/d/1hY-T2nMwHJLHiR-szsmG2F1ZWGIe88jyQpzKiXE1xLY/edit?usp=sharing) or with the `!help` command.  "
-                               "The most useful commands are `!p <puzzle_name>` to make a new puzzle, "
-                               "`!s <SOLUTION>` to solve one and "
-                               "`!info` to get info on the puzzle including a link to the sheet.  Don't forget to go to the overview website for our full hunt status.")
+            await channel.send(self.reminder_help)
         await channel.send("@here " + random.choice(reminders))
         self.reminder_index += 1
+
+    @staticmethod
+    def _reminder_help_message(website_url: str, overview_url: str) -> str:
+        """The help message the reminder loop posts every second run. The
+        guide and dashboard are links when the server has a dashboard address
+        (`<...>` keeps Discord from adding a preview to each); plain words
+        when it has none."""
+        base = (website_url or "").rstrip("/")
+        guide = f"[guide](<{base}/guide/>)" if base else "guide"
+        dashboard = f"[dashboard](<{overview_url}>)" if base and overview_url else "dashboard"
+        return (
+            f"@everyone New to PuzzleBot? The **{guide}** covers everything. "
+            f"Most of the hunt runs from the **{dashboard}**: make puzzles, enter answers "
+            "and see the whole hunt at a glance. Install **Puzzle Chat** to keep a puzzle's "
+            "chat beside its spreadsheet. In Discord: `!p <puzzle name>` makes a puzzle, "
+            "`!s <ANSWER>` solves one, `!info` shows a puzzle's links, and `!help` lists the rest."
+        )
 
     @commands.hybrid_command(description="Start the reminder loop (organisers only)",)
     @is_organiser()
@@ -7633,8 +7649,18 @@ class Puzzles(commands.Cog):
         Usage: `!start_reminders`
         Example: `!start_reminders`
         Run in a channel of the hunt. Organisers/admins only. Stop it with `!stop_reminders`."""
-        channel = self.get_hunt_channel(ctx)
+        hunt = self.get_hunt(ctx)
+        channel = self.bot.get_channel(hunt.channel_id) if hunt is not None else None
+        if channel is None:
+            await ctx.send(
+                ":x: This channel isn't part of a hunt, so there's nowhere to post "
+                "reminders. Run `!start_reminders` in one of the hunt's channels.")
+            return
         self.reminder_index = 0
+        guild_data = self.get_guild_data(ctx)
+        self.reminder_help = self._reminder_help_message(
+            getattr(guild_data, "website_url", "") or "",
+            self._overview_url(ctx, hunt=hunt, guild_data=guild_data))
         # NOTE: reminder_loop is a single tasks.Loop per cog instance, not
         # per-guild -- restarting it repoints every guild's reminders at
         # `channel`. Making it per-guild is a real design decision (a dict of

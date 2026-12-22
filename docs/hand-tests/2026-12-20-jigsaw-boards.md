@@ -1,7 +1,8 @@
 # Hand-test: jigsaw boards
 
-**Status: not yet run.** Written from the spec and the code; the setup has never been
-executed. If a step misbehaves, suspect the script first.
+**Status: checks 1 to 15 run on test on 2026-12-22, all passed** (check 5's reload a day
+later was not reported either way). Check 16 was added that day and has not been run; if it
+misbehaves, suspect the script first.
 
 Spec: `docs/superpowers/specs/2026-12-20-jigsaw-boards-design.md`.
 
@@ -69,3 +70,32 @@ fakes.
     small area, **Add pieces** with two pictures of clearly different sizes (say 400 and 800
     px wide). Both land inside what is on screen, none overlapping, and the larger is twice
     the width of the smaller. Fit to the whole board to confirm the ratio.
+16. Add images in the overlay (added 2026-12-22, not yet run on the real server; the e2e suite
+    covers files and a zip, not a folder or a drop). Open the **Overlay** on Plum Meta, choose
+    Screenshot 1 as the background, **Start**, then **Add images**:
+    - the dialog lists all four screenshots with a **Layer** tick and no **Background** choice;
+    - **Choose a folder…** with the folder from check 13 lists `piece1` ... `piece10` only, all
+      ticked; untick two; tick Screenshot 2; the button reads **Add 9 images**; click it;
+    - the layer list gains Screenshot 2 and the eight pieces, and Plum Meta's picture strip is
+      unchanged;
+    - **Add images** again starts with nothing ticked; drop the zip from check 13 onto the box
+      and the same ten are listed; **Cancel** adds nothing.
+17. Picking up a mostly see-through piece (rule changed 2026-12-22, not yet run on the real
+    server): on a board with a piece that is thin lines or small letters on a transparent
+    background, sitting alone, press **Move** and drag from a gap between the lines: the piece
+    moves. Then lay it over a solid piece and press on a gap: the solid piece beneath moves,
+    as in check 14.
+18. Stacking pieces (added 2026-12-22, not yet run on the real server): on a board put two
+    pieces so they overlap, with a third far away from both. Select the lower one with **Move**:
+    **Backward** is greyed, **Forward** is lit. Click **Forward**: it now covers the other, and
+    a click in the overlap selects it. Click **To back**: it goes under both. **Lock** it: all
+    four buttons grey out ("Unlock to move it" on hover). With a second window open on the same
+    board, each change shows there without a reload, and reloading keeps the order. In **Post to
+    Discord** the picture shows the same order.
+19. Same width for all (added 2026-12-22, not yet run on the real server): save six flag PNGs
+    of clearly different sizes (say from 120 to 1200 px wide). **New jigsaw**, **Choose
+    files…** with all six, choose **Same width for all**, **Create with 6 pieces**: the six
+    pieces are laid out in a grid and are all the same width on the board. Open **Add pieces** on
+    the board and add the same six again with the default **Keep their sizes**: they land at the
+    board's existing scale (about the size of the first six), larger flags clearly bigger
+    than smaller ones, running past the screen if need be.

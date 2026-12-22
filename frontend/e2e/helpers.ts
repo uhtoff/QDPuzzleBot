@@ -176,6 +176,12 @@ export async function withImage(page: Page) {
 /** Until the element stops moving: the modal's opening transition slides it, and a box
  *  read mid-slide would be measured against a different layout from the zoom's. */
 export async function still(el: Locator) {
+  // The fullScreen modal slides in (fade-down, translateY(-30px) -> 0) after a few still
+  // frames, which the stability check below would pass: wait for the slide to end first.
+  await expect.poll(() => el.evaluate((e) => {
+    const m = e.closest(".mantine-Modal-content");
+    return m ? getComputedStyle(m).transform : "none";
+  })).toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
   await expect.poll(() => el.evaluate((e) => new Promise<boolean>((done) => {
     const a = e.getBoundingClientRect();
     requestAnimationFrame(() => requestAnimationFrame(() => {

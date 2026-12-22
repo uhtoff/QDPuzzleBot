@@ -5,7 +5,7 @@
 import { isStyledMark, type MediaMark, type StyledMark } from "../types";
 import { MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT } from "./canvasMath";
 import { layerCorners } from "./overlay/geometry";
-import { pieceToLayer } from "./pieces";
+import { pieceToLayer, piecesUnder } from "./pieces";
 import { STAMP_GEOMETRY, isStampSymbol, resolvePaint } from "./stamps";
 
 export type SnapshotCtx = Pick<
@@ -227,7 +227,7 @@ function drawStamp(ctx: SnapshotCtx, m: StyledMark, imgW: number, imgH: number):
   ctx.restore();
 }
 
-/** Draw `img` at (0,0,imgW,imgH), then pieces (stored order, only those with a
+/** Draw `img` at (0,0,imgW,imgH), then pieces (stacking order, only those with a
  *  source in `pieces`), then all strokes, then all text and stamps. Strokes are
  *  drawn in normalised space under scale(imgW, imgH), exactly as the editor's
  *  viewBox="0 0 1 1" preserveAspectRatio="none" SVG scales them, so stroke
@@ -250,7 +250,7 @@ export function drawMarkup(
   pieces?: Map<number, CanvasImageSource>,
 ): void {
   ctx.drawImage(img, 0, 0, imgW, imgH);
-  if (pieces) for (const m of marks) if (!isStyledMark(m)) drawPiece(ctx, m, imgW, imgH, pieces);
+  if (pieces) for (const m of piecesUnder(marks)) drawPiece(ctx, m, imgW, imgH, pieces);
   ctx.save();
   ctx.scale(imgW, imgH);
   for (const m of marks) if (isStyledMark(m) && m.kind !== "text" && m.kind !== "stamp") drawStroke(ctx, m);

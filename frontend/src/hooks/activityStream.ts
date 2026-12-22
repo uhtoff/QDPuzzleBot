@@ -17,6 +17,24 @@ const handlers = new Set<Handler>();
 let ws: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let failedAttempts = 0;
+// This tab's presence claim (puzzle text channel ids) and what the CURRENT connection
+// was last told. A new connection starts empty server-side, so lastSent resets on open.
+let claim: string[] = [];
+let lastSent: string[] = [];
+
+function sendClaim() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;  // only the latest claim is kept
+  if (claim.length === lastSent.length && claim.every((c, i) => c === lastSent[i])) return;
+  ws.send(JSON.stringify({ type: "presence", channels: claim }));
+  lastSent = claim;
+}
+
+/** Claim presence on these puzzles (their text channel ids); [] withdraws it. Sent when it
+ *  changes and again after every reconnect; nothing is sent while not connected. */
+export function setPresenceClaim(channels: string[]) {
+  claim = channels;
+  sendClaim();
+}
 
 function connect() {
   reconnectTimer = null;
@@ -41,7 +59,7 @@ function connect() {
       return;
     }
   }
-  ws.onopen = () => { failedAttempts = 0; };
+  ws.onopen = () => { failedAttempts = 0; lastSent = []; sendClaim(); };
   ws.onmessage = (msg) => {
     let ev: ActivityEvent;
     try { ev = JSON.parse(msg.data); } catch { return; }

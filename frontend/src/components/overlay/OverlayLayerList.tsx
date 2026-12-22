@@ -113,7 +113,7 @@ function LayerRow({
     >
       <Group gap="xs" wrap="nowrap">
         <Thumb source={source} crop={crop} flipX={flipX} />
-        <Text size="sm" truncate style={{ flex: 1, minWidth: 0, opacity: visible ? 1 : 0.5 }}>
+        <Text size="sm" truncate data-overlay-layer-name style={{ flex: 1, minWidth: 0, opacity: visible ? 1 : 0.5 }}>
           {label}
         </Text>
         <EyeButton
@@ -168,7 +168,7 @@ export function OverlayLayerList({ state, dispatch, images }: Props) {
             <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
               <Group gap={4} wrap="nowrap">
                 <Badge size="xs" variant="light">Background</Badge>
-                <Text size="sm" truncate style={{ minWidth: 0, opacity: background.visible ? 1 : 0.5 }}>
+                <Text size="sm" truncate data-overlay-layer-name style={{ minWidth: 0, opacity: background.visible ? 1 : 0.5 }}>
                   {background.label}
                 </Text>
               </Group>

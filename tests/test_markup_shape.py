@@ -177,6 +177,27 @@ def test_a_malformed_piece_is_rejected(bad):
         parse_mark(_piece(**bad))
 
 
+def test_a_piece_z_round_trips_and_is_absent_when_not_given():
+    _, a, _ = parse_mark(_piece(z=2.5))
+    _, b, _ = parse_mark(_piece(z=-7))
+    _, c, _ = parse_mark(_piece())
+    assert (json.loads(a)["z"], json.loads(b)["z"]) == (2.5, -7)
+    assert "z" not in json.loads(c)
+
+
+@pytest.mark.parametrize("bad", [
+    float("nan"), float("inf"), 1e9 + 1, -1e9 - 1, True, "3",
+])
+def test_a_malformed_piece_z_is_rejected(bad):
+    with pytest.raises(MarkupRejected):
+        parse_mark(_piece(z=bad))
+
+
+def test_a_piece_z_at_the_limit_is_accepted():
+    assert json.loads(parse_mark(_piece(z=1e9))[1])["z"] == 1e9
+    assert json.loads(parse_mark(_piece(z=-1e9))[1])["z"] == -1e9
+
+
 def test_a_piece_without_media_is_rejected():
     p = _piece()
     del p["media"]

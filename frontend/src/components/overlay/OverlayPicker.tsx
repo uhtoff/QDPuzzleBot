@@ -1,11 +1,15 @@
 /** The overlay's first step when the puzzle has images (its own, or on its
  *  evidence): pick one as the background and tick any as layers. An image with mark-up offers
- *  "Include mark-up" (ticked by default), whichever role it gets. */
+ *  "Include mark-up" (ticked by default), whichever role it gets.
+ *
+ *  OverlayAddPicker is the same choice once the overlay is open (Add images): the puzzle's
+ *  pictures to tick as layers, and pictures from the computer. */
 import { Button, Card, Checkbox, Group, Image, Radio, ScrollArea, Stack, Text } from "@mantine/core";
 import { useCallback, useEffect, useState } from "react";
 import { useMarkup } from "../../api";
 import type { PickerImage } from "../../lib/overlay/pickerImages";
 import { allLayerIds, selectAllState } from "../../lib/overlay/selectAll";
+import { ComputerPicturesBox, useComputerPictures } from "../ComputerPictures";
 import type { MediaMark } from "../../types";
 
 export type OverlayStart = { id: string; label: string; url: string; marks?: MediaMark[] }[];
@@ -29,7 +33,8 @@ function PickerCard({
   isBackground: boolean;
   isLayer: boolean;
   include: boolean;
-  onBackground: () => void;
+  /** Left out where there is no background to choose (Add images). */
+  onBackground?: () => void;
   onLayer: (on: boolean) => void;
   onInclude: (on: boolean) => void;
   onMarkup: (key: string, info: MarkupInfo) => void;
@@ -47,7 +52,7 @@ function PickerCard({
       <Stack gap={6}>
         <Image src={image.url} alt={label} h={140} fit="contain" radius="sm" />
         <Text size="sm" fw={500}>{label}</Text>
-        <Radio label="Background" checked={isBackground} onChange={onBackground} />
+        {onBackground && <Radio label="Background" checked={isBackground} onChange={onBackground} />}
         <Checkbox label="Layer" checked={isLayer} disabled={isBackground}
                   onChange={(e) => onLayer(e.currentTarget.checked)} />
         {marks.length > 0 && (
@@ -136,6 +141,90 @@ export function OverlayPicker({ images, onStart, onSkip }: Props) {
         <Button variant="default" onClick={onSkip}>Skip</Button>
         <Button onClick={start} disabled={picked.length === 0 || waiting} loading={waiting && picked.length > 0}>
           Start
+        </Button>
+      </Group>
+    </Stack>
+  );
+}
+
+/** A picture chosen in Add images: one of the puzzle's, with its mark-up if that was kept. */
+export type OverlayAdd = { label: string; url: string; marks?: MediaMark[] };
+
+/** Add images, once the overlay is open: tick any of the puzzle's pictures as layers (a picture
+ *  already in the overlay can be added again), and choose or drop pictures from the computer.
+ *  The ticked pictures come first, in strip order, then the files in list order. */
+export function OverlayAddPicker({ images, onAdd, onCancel }: {
+  images: PickerImage[];
+  onAdd: (chosen: OverlayAdd[], files: File[]) => void;
+  onCancel: () => void;
+}) {
+  const [layerIds, setLayerIds] = useState<Set<string>>(() => new Set());
+  const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
+  const [markup, setMarkup] = useState<Map<string, MarkupInfo>>(() => new Map());
+  const computer = useComputerPictures();
+
+  const onMarkup = useCallback((id: string, info: MarkupInfo) => {
+    setMarkup((m) => new Map(m).set(id, info));
+  }, []);
+  const toggle = (set: Set<string>, id: string, on: boolean) => {
+    const next = new Set(set);
+    if (on) next.add(id);
+    else next.delete(id);
+    return next;
+  };
+
+  const picked = images.filter((im) => layerIds.has(im.key));
+  const waiting = picked.some((im) => !markup.get(im.key)?.settled);
+  const keys = images.map((im) => im.key);
+  const selectAll = selectAllState(keys, null, layerIds);
+  const count = picked.length + computer.chosenFiles.length;
+
+  const add = () => {
+    onAdd(picked.map((im) => {
+      const marks = markup.get(im.key)?.marks ?? [];
+      return { label: im.label, url: im.url, ...(marks.length > 0 && !excluded.has(im.key) ? { marks } : {}) };
+    }), computer.chosenFiles);
+  };
+
+  return (
+    <Stack style={{ minHeight: 0 }}>
+      <Text size="sm">
+        {images.length > 0
+          ? "Tick any of the puzzle's pictures to add as layers, or bring pictures from your computer."
+          : "Bring pictures from your computer to add as layers."}
+      </Text>
+      <ComputerPicturesBox
+        pictures={computer} busy={false} what="Image"
+        note="Or drop files, a folder or a zip here. They stay in this overlay; they are not added to the puzzle." />
+      {images.length > 0 && (
+        <Checkbox
+          label="Select all"
+          checked={selectAll === "all"}
+          indeterminate={selectAll === "some"}
+          onChange={(e) => setLayerIds(e.currentTarget.checked ? allLayerIds(keys, null) : new Set())}
+        />
+      )}
+      <ScrollArea.Autosize mah="50vh">
+        <Group gap="sm" align="flex-start">
+          {images.map((im) => (
+            <PickerCard
+              key={im.key}
+              image={im}
+              isBackground={false}
+              isLayer={layerIds.has(im.key)}
+              include={!excluded.has(im.key)}
+              onLayer={(on) => setLayerIds((s) => toggle(s, im.key, on))}
+              onInclude={(on) => setExcluded((s) => toggle(s, im.key, !on))}
+              onMarkup={onMarkup}
+            />
+          ))}
+        </Group>
+      </ScrollArea.Autosize>
+      <Group justify="flex-end">
+        <Button variant="default" onClick={onCancel}>Cancel</Button>
+        <Button onClick={add} disabled={count === 0 || waiting || computer.reading}
+                loading={waiting && picked.length > 0}>
+          {count === 0 ? "Add" : `Add ${count} ${count === 1 ? "image" : "images"}`}
         </Button>
       </Group>
     </Stack>

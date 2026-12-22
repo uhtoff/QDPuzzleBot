@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MARKUP_MARGIN } from "./canvasMath";
 import { PIECE_W, PIECE_W_MIN } from "./pieceEdit";
-import { layoutPieceBatch } from "./pieceLayout";
+import { boardScale, layoutPieceBatch, sameWidthSizes } from "./pieceLayout";
 
 const BW = 2000, BH = 1500;
 const whole = { left: 0, top: 0, right: 1, bottom: 1 };
@@ -89,4 +89,48 @@ describe("layoutPieceBatch", () => {
     const z = layoutPieceBatch([{ w: 0, h: 0 }, { w: -1, h: -1 }], whole, BW, BH);
     [...z.widths, ...z.points.flat()].forEach((n) => expect(Number.isFinite(n)).toBe(true));
   });
+});
+
+describe("boardScale and a batch at the board's scale", () => {
+  const BWX = 1000;
+  it("two pieces at scale 0.4 give a new 500 px picture w = 500 x 0.4 / boardW", () => {
+    // w x boardW / naturalW = 0.4 for both.
+    const k = boardScale([{ w: 0.2, naturalW: 500 }, { w: 0.4, naturalW: 1000 }], BWX);
+    expect(k).toBeCloseTo(0.4, 10);
+    const r = layoutPieceBatch([{ w: 500, h: 300 }], whole, BWX, 800, k);
+    expect(r.widths).toEqual([Math.round((500 * 0.4 / BWX) * 10000) / 10000]);
+  });
+  it("the median ignores one outlier", () => {
+    const k = boardScale([{ w: 0.2, naturalW: 500 }, { w: 0.2, naturalW: 500 }, { w: 1.5, naturalW: 100 }], BWX);
+    expect(k).toBeCloseTo(0.4, 10);
+  });
+  it("pieces with an unknown source size are left out; none known gives null", () => {
+    expect(boardScale([{ w: 0.2, naturalW: 500 }, { w: 0.9, naturalW: null }, { w: 0.9, naturalW: undefined }], BWX)).toBeCloseTo(0.4, 10);
+    expect(boardScale([{ w: 0.2, naturalW: null }], BWX)).toBeNull();
+    expect(boardScale([], BWX)).toBeNull();
+  });
+  it("no scale: the fit-to-view result is unchanged", () => {
+    const sizes = [{ w: 400, h: 300 }, { w: 800, h: 600 }];
+    const want = layoutPieceBatch(sizes, whole, BWX, 800);
+    expect(layoutPieceBatch(sizes, whole, BWX, 800, null)).toEqual(want);
+    expect(layoutPieceBatch(sizes, whole, BWX, 800, undefined)).toEqual(want);
+  });
+  it("a batch bigger than the view keeps the scale and starts in the view; centres stay in the margin", () => {
+    const sizes = Array.from({ length: 9 }, () => ({ w: 2000, h: 1500 }));
+    const view = { left: 0.1, top: 0.1, right: 0.3, bottom: 0.3 };
+    const r = layoutPieceBatch(sizes, view, BWX, 800, 0.4);
+    expect(new Set(r.widths).size).toBe(1);
+    expect(r.widths[0]).toBe(0.8);
+    expect(r.points[0][0]).toBeGreaterThanOrEqual(0.1);
+    expect(new Set(r.points.map(([x, y]) => `${x},${y}`)).size).toBe(9); // none on top of another point
+    for (const [x, y] of r.points) for (const v of [x, y]) { expect(v).toBeGreaterThanOrEqual(-0.25); expect(v).toBeLessThanOrEqual(1.25); }
+  });
+});
+
+describe("sameWidthSizes", () => {
+  it("gives every picture the widest width, height from its own aspect ratio, rounded", () => {
+    expect(sameWidthSizes([{ w: 721, h: 420 }, { w: 903, h: 527 }, { w: 1284, h: 750 }]))
+      .toEqual([{ w: 1284, h: 748 }, { w: 1284, h: 749 }, { w: 1284, h: 750 }]);
+  });
+  it("leaves an empty batch alone", () => expect(sameWidthSizes([])).toEqual([]));
 });
