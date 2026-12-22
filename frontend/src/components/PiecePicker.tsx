@@ -70,7 +70,7 @@ export function PiecePicker({ images, onAdd, onCancel, action, intro, fromComput
           {images.map((im) => (
             <Card key={im.key} withBorder padding="xs" w={180}>
               <Stack gap={6}>
-                <Image src={im.url} alt="" h={120} fit="contain" radius="sm" />
+                <Image src={im.url} alt="" h={120} flex="none" fit="contain" radius="sm" />
                 <Checkbox label={im.label} checked={ticked.has(im.key)}
                           onChange={(e) => tick(im.key, e.currentTarget.checked)} />
               </Stack>

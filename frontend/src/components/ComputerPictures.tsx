@@ -112,7 +112,7 @@ export function ComputerPicturesBox({ pictures, busy, what, note }: Props) {
               {picked.map((f) => (
                 <Card key={f.id} withBorder padding={6} w={110}>
                   <Stack gap={4}>
-                    <Image src={f.url} alt="" h={60} fit="contain" radius="sm" />
+                    <Image src={f.url} alt="" h={60} flex="none" fit="contain" radius="sm" />
                     <Checkbox size="xs" label={f.file.name} title={pathOf(f.file)} disabled={busy}
                               styles={{ label: { overflowWrap: "anywhere" } }}
                               checked={!off.has(f.id)}

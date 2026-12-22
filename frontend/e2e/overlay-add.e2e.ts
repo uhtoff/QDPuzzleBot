@@ -89,3 +89,19 @@ test("a picture already in the overlay can be added again, and Cancel adds nothi
   await adder(page).getByRole("button", { name: "Add 1 image" }).click();
   await expect(layerNames(page)).toHaveText(["Puzzle image 1", "Puzzle image 1"]);
 });
+
+test("a tall picture's card is no taller than a wide one's, in the first step and in Add images", async ({ page, api }) => {
+  seed(api);
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  await page.getByRole("button", { name: "Overlay", exact: true }).click();
+  // WIDE is 200x100 and TALL 100x200: left to their own shape in a card, TALL's preview is four times the height.
+  const heights = (dialog: ReturnType<typeof overlay>) => Promise.all([WIDE, TALL].map((id) =>
+    dialog.locator(`img[src="/api/media/${id}"]`).evaluate((el) => el.getBoundingClientRect().height)));
+  await expect(overlay(page).getByRole("button", { name: "Start" })).toBeEnabled();
+  expect(await heights(overlay(page))).toEqual([140, 140]);
+  await overlay(page).getByRole("button", { name: "Start" }).click();
+  await overlay(page).getByRole("button", { name: "Add images" }).click();
+  await expect(adder(page).getByRole("checkbox", { name: "Layer" })).toHaveCount(3);
+  expect(await heights(adder(page))).toEqual([140, 140]);
+});
