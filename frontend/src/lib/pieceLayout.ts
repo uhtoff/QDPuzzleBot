@@ -16,10 +16,27 @@ const round4 = (n: number) => Math.round(n * 10000) / 10000;
 /** The visible area as normalised board coordinates (0..1 is the board), any zoom. */
 export type Area = { left: number; top: number; right: number; bottom: number };
 
+/** The board's scale so far: the median, over pieces already on it, of board px per source px
+ *  (w x boardW / the source's natural width). Pieces whose source size is unknown are left out;
+ *  null when none is known, so the caller fits the batch to the view instead. */
+export function boardScale(
+  existing: { w: number; naturalW: number | null | undefined }[], boardW: number,
+): number | null {
+  const ks = existing
+    .filter((e) => e.naturalW != null && e.naturalW > 0 && e.w > 0)
+    .map((e) => e.w * boardW / (e.naturalW as number))
+    .sort((a, b) => a - b);
+  if (ks.length === 0 || !(boardW > 0)) return null;
+  const mid = Math.floor(ks.length / 2);
+  return ks.length % 2 ? ks[mid] : (ks[mid - 1] + ks[mid]) / 2;
+}
+
 /** `sizes` are natural px (only their ratios matter). Returns fraction-of-board widths and
  *  normalised centres, in order. `view` is clipped to the board plus margin first. */
 export function layoutPieceBatch(
   sizes: { w: number; h: number }[], view: Area, boardW: number, boardH: number,
+  /** Board px per natural px, to keep the board's existing scale; omitted, the batch is fitted to the view. */
+  scale?: number | null,
 ): { widths: number[]; points: [number, number][] } {
   if (sizes.length === 0) return { widths: [], points: [] };
   const lo = -MARKUP_MARGIN, hi = 1 + MARKUP_MARGIN;
@@ -35,9 +52,12 @@ export function layoutPieceBatch(
   const maxW = Math.max(...sizes.map((s) => s.w)), maxH = Math.max(...sizes.map((s) => s.h));
   const cellW = maxW * (1 + GAP), cellH = maxH * (1 + GAP);
   // One scale for all: the widest at most PIECE_W, the whole grid inside the area.
-  const k = Math.min(PIECE_W * boardW / maxW, areaW / (cols * cellW), areaH / (rows * cellH));
+  // With the board's scale given, that scale instead: the grid may pass the view (the user zooms out).
+  const k = scale != null && scale > 0 ? scale
+    : Math.min(PIECE_W * boardW / maxW, areaW / (cols * cellW), areaH / (rows * cellH));
   const gridW = cols * cellW * k, gridH = rows * cellH * k;
-  const x0 = a.left * boardW + (areaW - gridW) / 2, y0 = a.top * boardH + (areaH - gridH) / 2;
+  // Centred in the view; one too big for it starts at the view's top left.
+  const x0 = a.left * boardW + Math.max(0, (areaW - gridW) / 2), y0 = a.top * boardH + Math.max(0, (areaH - gridH) / 2);
   const clamp = (v: number) => Math.min(hi, Math.max(lo, v));
   return {
     widths: sizes.map((s) => Math.min(PIECE_W_MAX, Math.max(PIECE_W_MIN, round4(s.w * k / boardW)))),
