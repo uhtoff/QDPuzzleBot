@@ -54,22 +54,36 @@ export function layoutPieceBatch(
   // Sizes are floored so a zero or negative one cannot make the scale NaN or Infinity.
   sizes = sizes.map((s) => ({ w: Math.max(1, s.w), h: Math.max(1, s.h) }));
   const n = sizes.length;
-  const cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+  let cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
   const maxW = Math.max(...sizes.map((s) => s.w)), maxH = Math.max(...sizes.map((s) => s.h));
   const cellW = maxW * (1 + GAP), cellH = maxH * (1 + GAP);
   // One scale for all: the widest at most PIECE_W, the whole grid inside the area.
   // With the board's scale given, that scale instead: the grid may pass the view (the user zooms out).
   const k = scale != null && scale > 0 ? scale
     : Math.min(PIECE_W * boardW / maxW, areaW / (cols * cellW), areaH / (rows * cellH));
+  // At the board's scale a grid can be wider than the board plus margin: fewer columns, more rows.
+  if (scale != null && scale > 0) {
+    cols = Math.min(cols, Math.max(1, Math.floor((hi - lo) * boardW / (cellW * k))));
+    rows = Math.ceil(n / cols);
+  }
   const gridW = cols * cellW * k, gridH = rows * cellH * k;
   // Centred in the view; one too big for it starts at the view's top left.
   const x0 = a.left * boardW + Math.max(0, (areaW - gridW) / 2), y0 = a.top * boardH + Math.max(0, (areaH - gridH) / 2);
-  const clamp = (v: number) => Math.min(hi, Math.max(lo, v));
+  // Centres along one axis: pitch `p` from the first cell, kept inside lo..hi (px) by moving the
+  // start back and, if the run is still too long, packing the cells closer (overlapping, but apart),
+  // so no two centres land on the same clamped edge point.
+  const axis = (start: number, p: number, count: number, loPx: number, hiPx: number) => {
+    const first = Math.max(loPx, Math.min(hiPx - (count - 1) * p, start + p / 2));
+    const pitch = count > 1 ? Math.min(p, (hiPx - first) / (count - 1)) : p;
+    return (i: number) => Math.min(hiPx, Math.max(loPx, first + i * pitch));
+  };
+  const cx = axis(x0, cellW * k, cols, lo * boardW, hi * boardW);
+  const cy = axis(y0, cellH * k, rows, lo * boardH, hi * boardH);
   return {
     widths: sizes.map((s) => Math.min(PIECE_W_MAX, Math.max(PIECE_W_MIN, round4(s.w * k / boardW)))),
     points: sizes.map((_, i) => [
-      round4(clamp((x0 + (i % cols) * cellW * k + (cellW * k) / 2) / boardW)),
-      round4(clamp((y0 + Math.floor(i / cols) * cellH * k + (cellH * k) / 2) / boardH)),
+      round4(cx(i % cols) / boardW),
+      round4(cy(Math.floor(i / cols)) / boardH),
     ]),
   };
 }

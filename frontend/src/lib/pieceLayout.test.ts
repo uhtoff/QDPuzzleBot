@@ -122,6 +122,7 @@ describe("boardScale and a batch at the board's scale", () => {
     expect(new Set(r.widths).size).toBe(1);
     expect(r.widths[0]).toBe(0.8);
     expect(r.points[0][0]).toBeGreaterThanOrEqual(0.1);
+    expect(new Set(r.points.map(([x, y]) => `${x},${y}`)).size).toBe(9); // none on top of another point
     for (const [x, y] of r.points) for (const v of [x, y]) { expect(v).toBeGreaterThanOrEqual(-0.25); expect(v).toBeLessThanOrEqual(1.25); }
   });
 });

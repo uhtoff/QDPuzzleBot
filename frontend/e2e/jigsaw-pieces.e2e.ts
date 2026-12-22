@@ -723,4 +723,45 @@ test("New jigsaw with \"Same width for all\" gives pieces of different widths on
   const ws = api.marksOn(9902).map((m) => (m.shape as { w: number }).w);
   expect(ws[0]).toBeGreaterThan(0);
   expect(ws[0]).toBe(ws[1]);
+  // The widest picture's width (300 px) on the smallest board (2000 px wide), not the narrowest's (100 px: 0.05).
+  expect(ws[0]).toBeCloseTo(300 / 2000, 3);
+});
+
+test("Add pieces on a board that already has pieces keeps the board's scale", async ({ page, api }) => {
+  seed(api);
+  // WIDE is 200 px wide and sits at w 0.3: 0.3 of the board per 200 px. TALL is 100 px wide, so it comes
+  // in at 0.15 whatever the board's px size, not fitted to the view.
+  api.marks.set(BOARD, [{
+    id: 7101, media_id: BOARD, kind: "piece" as const, text: null, style: {},
+    shape: { points: [[0.5, 0.5]] as [number, number][], media: WIDE, w: 0.3, ar: 0.5, rot: 0, locked: false },
+  }]);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Add pieces" }).click();
+  const picker = page.getByRole("dialog", { name: "Add pieces" });
+  await picker.getByRole("checkbox", { name: "Puzzle image 3" }).check();
+  await picker.getByRole("button", { name: "Add 1 piece" }).click();
+  await expect.poll(() => api.marksOn(BOARD).length).toBe(2);
+  const added = api.marksOn(BOARD).find((m) => m.id !== 7101)!;
+  expect(added.shape.media).toBe(TALL);
+  expect(added.shape.w).toBeCloseTo(0.15, 3);
+});
+
+test("a stacking step whose saves are refused shows one toast for the lot", async ({ page, api }) => {
+  seed(api);
+  const mk = (id: number, x: number) => ({
+    id, media_id: BOARD, kind: "piece" as const, text: null, style: {},
+    shape: { points: [[x, 0.5]] as [number, number][], media: WIDE, w: 0.3, ar: 1, rot: 0, locked: false },
+  });
+  // Tied (no z): Forward renumbers the pieces, several saves in one step.
+  api.marks.set(BOARD, [mk(7001, 0.3), mk(7002, 0.35), mk(7003, 0.4), mk(7004, 0.45)]);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const box = (await pieceEl(page, 7001).boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.05, box.y + box.height / 2);
+  await expect(pieceEl(page, 7001)).toHaveAttribute("data-selected", "true");
+  api.failNext("mark_edit", 409, { error: "That piece is locked." });
+  api.failNext("mark_edit", 409, { error: "That piece is locked." });
+  await page.locator('[data-stack="forward"]').click();
+  await expect(toasts(page)).toHaveCount(1);
+  await expect(toasts(page)).toContainText("Couldn't restack 2 pieces");
 });

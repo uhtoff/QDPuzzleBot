@@ -166,18 +166,14 @@ export function usePieceEditor({
    *  saves shows at most one error toast, however many are refused. */
   const setZ = (plan: StackPlan | null) => {
     if (!selected || selected.shape.locked || plan == null) return;
-    let failed = 0, settled = 0, last: unknown = null;
-    for (const { id, z } of plan) {
-      updateMark.mutate({ markId: id, piece: { z } }, {
-        onError: (err) => { failed++; last = err; },
-        onSettled: () => {
-          settled++;
-          if (settled < plan.length || failed === 0) return;
-          notifyError(plan.length === 1 ? last
-            : `Couldn't restack ${failed} ${failed === 1 ? "piece" : "pieces"} — the order may have changed; try again.`);
-        },
+    // mutateAsync, not per-mutate callbacks: those run only for the last mutate call on the hook.
+    void Promise.allSettled(plan.map(({ id, z }) => updateMark.mutateAsync({ markId: id, piece: { z } })))
+      .then((results) => {
+        const failures = results.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
+        if (failures.length === 0) return;
+        notifyError(plan.length === 1 ? failures[0]
+          : `Couldn't restack ${failures.length} ${failures.length === 1 ? "piece" : "pieces"} — the order may have changed; try again.`);
       });
-    }
   };
   /** The z each stacking button would save, or null where it is not available. */
   const stack = useMemo(() => (selected && !selected.shape.locked ? {
