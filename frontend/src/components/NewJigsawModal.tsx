@@ -81,6 +81,7 @@ export function NewJigsawModal({ opened, onClose, puzzleId, uid, images, onCreat
           await createMarkRequest(media.id, {
             kind: "piece", points: [[Math.round(p.cx * 10000) / 10000, Math.round(p.cy * 10000) / 10000]],
             media: mediaId, w: Math.round(p.w * 10000) / 10000, ar, rot: 0, locked: false,
+            ...(i > 0 ? { z: i } : {}),
           }, {});
         } catch {
           failed++;

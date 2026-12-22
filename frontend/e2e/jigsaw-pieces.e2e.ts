@@ -610,3 +610,82 @@ test("a click on an upper piece's transparent part selects the piece beneath; on
   await expect(upper).toHaveAttribute("data-selected", "true");
   await expect(lower).not.toHaveAttribute("data-selected", "true");
 });
+
+// ---- Stacking: Forward / Backward / To front / To back -----------------------------------------
+
+/** Is piece `a` drawn after (above) piece `b` in the editor? */
+const drawnAbove = (page: Page, a: number, b: number) => page.evaluate(([x, y]) => {
+  const q = (id: number) => document.querySelector(`[data-piece="${id}"]:not([data-board-thumb] *)`)!;
+  return !!(q(y).compareDocumentPosition(q(x)) & Node.DOCUMENT_POSITION_FOLLOWING);
+}, [a, b]);
+
+test("Forward puts an overlapping piece on top, the click target follows, and a teammate's change arrives live", async ({ page, api }) => {
+  seed(api);
+  const mk = (id: number, x: number, media: number, over: Record<string, unknown> = {}) => ({
+    id, media_id: BOARD, kind: "piece" as const, text: null, style: {},
+    shape: { points: [[x, 0.5]] as [number, number][], media, w: 0.3, ar: 1, rot: 0, locked: false, ...over },
+  });
+  // 7001 and 7002 overlap; 7003 is far away on the right, above both.
+  api.marks.set(BOARD, [mk(7001, 0.3, WIDE), mk(7002, 0.4, TALL), mk(7003, 0.85, WIDE, { w: 0.1 })]);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  expect(await drawnAbove(page, 7002, 7001)).toBe(true);
+
+  // Select the lower piece by its exposed left part. Backward is off (nothing under it
+  // overlaps), Forward is on.
+  const box = (await pieceEl(page, 7001).boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.1, box.y + box.height / 2);
+  await expect(pieceEl(page, 7001)).toHaveAttribute("data-selected", "true");
+  await expect(page.locator('[data-stack="backward"]')).toBeDisabled();
+  await expect(page.locator('[data-stack="forward"]')).toBeEnabled();
+
+  const before = api.mutations().length;
+  await page.locator('[data-stack="forward"]').click();
+  await expect.poll(() => api.mutations().length).toBe(before + 1);
+  const patch = api.mutations().at(-1)!;
+  expect(patch.method).toBe("PATCH");
+  expect(patch.body).toEqual({ piece: { z: 1 } });
+  expect(api.marksOn(BOARD).find((m) => m.id === 7001)!.shape.z).toBe(1);
+
+  // Drawn after the other, and the overlap now picks it.
+  await expect.poll(() => drawnAbove(page, 7001, 7002)).toBe(true);
+  const o = (await pieceEl(page, 7002).boundingBox())!, l = (await pieceEl(page, 7001).boundingBox())!;
+  const mid = { x: (Math.max(o.x, l.x) + Math.min(o.x + o.width, l.x + l.width)) / 2, y: l.y + l.height / 2 };
+  await page.keyboard.press("Escape");
+  await page.mouse.click(mid.x, mid.y);
+  await expect(pieceEl(page, 7001)).toHaveAttribute("data-selected", "true");
+
+  // A teammate's change (the fake pushes it as the server does) reorders this editor live.
+  await api.changeMarkFromOutside(BOARD, 7002, (m) => { m.shape.z = 5; });
+  await expect.poll(() => drawnAbove(page, 7002, 7001)).toBe(true);
+
+  // To front: past even the piece that overlaps nothing.
+  await page.locator('[data-stack="front"]').click();
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === 7001)!.shape.z).toBe(6);
+  await expect(page.locator('[data-stack="front"]')).toBeDisabled();
+});
+
+test("a locked piece's stacking buttons are disabled with a tooltip; other pieces can still go past it", async ({ page, api }) => {
+  seed(api);
+  const mk = (id: number, x: number, media: number, locked: boolean) => ({
+    id, media_id: BOARD, kind: "piece" as const, text: null, style: {},
+    shape: { points: [[x, 0.5]] as [number, number][], media, w: 0.3, ar: 1, rot: 0, locked },
+  });
+  api.marks.set(BOARD, [mk(7001, 0.3, WIDE, true), mk(7002, 0.4, TALL, false)]);
+  await openEditor(page);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const box = (await pieceEl(page, 7001).boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.1, box.y + box.height / 2);
+  await expect(pieceEl(page, 7001)).toHaveAttribute("data-selected", "true");
+  for (const k of ["forward", "backward", "front", "back"]) await expect(page.locator(`[data-stack="${k}"]`)).toBeDisabled();
+  await page.locator('[data-stack="front"]').locator("xpath=..").hover();
+  await expect(page.getByRole("tooltip", { name: "Unlock to move it" })).toBeVisible();
+
+  // The unlocked piece above it can go below the locked one.
+  await page.mouse.click(box.x + box.width * 0.95, box.y + box.height / 2);
+  await expect(pieceEl(page, 7002)).toHaveAttribute("data-selected", "true");
+  await page.locator('[data-stack="backward"]').click();
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === 7002)!.shape.z).toBe(-1);
+  expect(api.marksOn(BOARD).find((m) => m.id === 7001)!.shape.z).toBeUndefined();
+  await expect.poll(() => drawnAbove(page, 7001, 7002)).toBe(true);
+});

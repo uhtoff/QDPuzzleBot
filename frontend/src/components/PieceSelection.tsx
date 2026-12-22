@@ -3,8 +3,10 @@
  *  the same size on screen; the handle hits are worked out by pieceHandleAt
  *  from the same geometry, so what is drawn is what a press grabs. */
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { Button, Group, Paper, Tooltip } from "@mantine/core";
-import { IconLock, IconLockOpen, IconTrash } from "@tabler/icons-react";
+import { ActionIcon, Button, Group, Paper, Tooltip } from "@mantine/core";
+import {
+  IconChevronDown, IconChevronsDown, IconChevronsUp, IconChevronUp, IconLock, IconLockOpen, IconTrash,
+} from "@tabler/icons-react";
 import { HANDLE_PX, layerBounds } from "../lib/overlay/geometry";
 import { pieceHandleSpots, placePieceBar } from "../lib/pieceEdit";
 import { pieceToLayer } from "../lib/pieces";
@@ -21,12 +23,15 @@ type Props = {
   frameRef: RefObject<HTMLDivElement | null>;
   onToggleLock: () => void;
   onRemove: () => void;
+  /** The z each stacking button would save, or null where it is not available. */
+  stack: { forward: number | null; backward: number | null; front: number | null; back: number | null };
+  onSetZ: (z: number | null) => void;
 };
 
 const HANDLE_FILL = "var(--mantine-color-body)";
 const HANDLE_LINE = "var(--mantine-color-blue-6)";
 
-export function PieceSelection({ mark, boardW, boardH, zoom, imgRef, frameRef, onToggleLock, onRemove }: Props) {
+export function PieceSelection({ mark, boardW, boardH, zoom, imgRef, frameRef, onToggleLock, onRemove, stack, onSetZ }: Props) {
   const barRef = useRef<HTMLDivElement>(null);
   /** The bar's top-left in board px, once measured; until then just below the piece. */
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
@@ -86,6 +91,22 @@ export function PieceSelection({ mark, boardW, boardH, zoom, imgRef, frameRef, o
                   onClick={onToggleLock}>
             {locked ? "Unlock" : "Lock"}
           </Button>
+          {([
+            ["Forward", "forward", <IconChevronUp size={16} key="f" />],
+            ["Backward", "backward", <IconChevronDown size={16} key="b" />],
+            ["To front", "front", <IconChevronsUp size={16} key="tf" />],
+            ["To back", "back", <IconChevronsDown size={16} key="tb" />],
+          ] as const).map(([label, key, icon]) => (
+            <Tooltip key={key} label={locked ? "Unlock to move it" : label}>
+              {/* A disabled button gets no pointer events, so the tooltip hangs on a wrapper. */}
+              <span style={{ display: "inline-block" }}>
+                <ActionIcon variant="light" size="md" aria-label={label} data-stack={key}
+                            disabled={locked || stack[key] == null} onClick={() => onSetZ(stack[key])}>
+                  {icon}
+                </ActionIcon>
+              </span>
+            </Tooltip>
+          ))}
           <Tooltip label="Unlock to remove" disabled={!locked}>
             {/* A disabled button gets no pointer events, so the tooltip hangs on a wrapper. */}
             <span style={{ display: "inline-block" }}>

@@ -12,6 +12,7 @@ import {
   dragPiece, pieceHandleAt, piecePatch, type PieceGeometry, type PieceHandle,
 } from "../lib/pieceEdit";
 import { naturalSize } from "../lib/jigsawBoard";
+import { newPieceZs, zBackward, zForward, zToBack, zToFront } from "../lib/pieceStack";
 import { layoutPieceBatch } from "../lib/pieceLayout";
 import type { MarkPayload } from "../lib/markupCache";
 import type { PickerImage } from "../lib/overlay/pickerImages";
@@ -161,6 +162,19 @@ export function usePieceEditor({
       { onError: (err) => notifyError(err) });
   };
 
+  /** Save a new stacking value for the selected piece, optimistically (as Lock). */
+  const setZ = (z: number | null) => {
+    if (!selected || selected.shape.locked || z == null) return;
+    updateMark.mutate({ markId: selected.id, piece: { z } }, { onError: (err) => notifyError(err) });
+  };
+  /** The z each stacking button would save, or null where it is not available. */
+  const stack = selected && !selected.shape.locked ? {
+    forward: zForward(shown, selected.id, boardW, boardH),
+    backward: zBackward(shown, selected.id, boardW, boardH),
+    front: zToFront(shown, selected.id),
+    back: zToBack(shown, selected.id),
+  } : { forward: null, backward: null, front: null, back: null };
+
   const remove = () => {
     if (!selected || selected.shape.locked) return;
     forget(selected.id);
@@ -190,8 +204,10 @@ export function usePieceEditor({
       { ...o, ar: Math.min(100, Math.max(0.01, Math.round((o.s.h / o.s.w) * 10000) / 10000)) }));
     // Relative scale kept: one scale and a grid fitted to the view, inside the server's margin.
     const { widths, points } = layoutPieceBatch(ok.map((o) => o.s), view, boardW, boardH);
+    const zs = newPieceZs(marks, ok.length);
     ok.forEach(({ mediaId, ar }, i) => {
-      create({ kind: "piece", points: [points[i]], media: mediaId, w: widths[i], ar, rot: 0, locked: false }, {});
+      create({ kind: "piece", points: [points[i]], media: mediaId, w: widths[i], ar, rot: 0, locked: false,
+               ...(zs[i] != null ? { z: zs[i] } : {}) }, {});
     });
     const skipped = chosen.length - fromPuzzle.length;
     if (skipped > 0) {
@@ -202,7 +218,7 @@ export function usePieceEditor({
   };
 
   return {
-    shown, selected, deselect, pressHandle, pressPiece, move, release, cancel, toggleLock, remove, addPieces,
+    shown, selected, deselect, pressHandle, pressPiece, move, release, cancel, toggleLock, remove, addPieces, stack, setZ,
     dragging: held,
   };
 }

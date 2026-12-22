@@ -1361,6 +1361,9 @@ With the **Move** tool selected:
   (hold **Shift** for 15° steps).
 - Under a selected piece, **Lock** pins it where it is and **Remove** takes it off the
   board.
+- When pieces overlap, **Forward** and **Backward** (the chevron buttons beside Lock) move the
+  selected piece past the next piece it overlaps, and **To front** and **To back** put it above
+  or below every piece; a locked piece keeps its place.
 
 A **locked** piece cannot be moved, resized, rotated or removed by anyone until somebody
 unlocks it, so a piece you have fitted stays fitted. Pieces sit *under* lines, text and

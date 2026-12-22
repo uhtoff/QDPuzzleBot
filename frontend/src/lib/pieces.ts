@@ -50,6 +50,15 @@ export function pieceHit(m: MediaMark, boardW: number, boardH: number, x: number
   return pieceLocal(m, boardW, boardH, x, y) !== null;
 }
 
-/** Pieces paint beneath the pen/text/stamp marks; stored order is kept. */
-export const piecesUnder = (marks: MediaMark[]): MediaMark[] => marks.filter((m) => m.kind === "piece");
+/** A piece's stacking value: its `z`, or 0 when it has none. */
+export const pieceZ = (m: MediaMark): number => m.shape.z ?? 0;
+
+/** Pieces paint beneath the pen/text/stamp marks, bottom first: ascending z, ties
+ *  (and pieces with no z) in stored order. Drawing, hit-testing and the snapshot all
+ *  use this one order. */
+export const piecesUnder = (marks: MediaMark[]): MediaMark[] =>
+  marks.filter((m) => m.kind === "piece")
+    .map((m, i) => ({ m, i }))
+    .sort((a, b) => pieceZ(a.m) - pieceZ(b.m) || a.i - b.i)
+    .map((o) => o.m);
 export const marksOver = (marks: MediaMark[]): MediaMark[] => marks.filter((m) => m.kind !== "piece");

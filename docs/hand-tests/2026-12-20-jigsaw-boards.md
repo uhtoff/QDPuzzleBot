@@ -85,3 +85,10 @@ fakes.
     background, sitting alone, press **Move** and drag from a gap between the lines: the piece
     moves. Then lay it over a solid piece and press on a gap: the solid piece beneath moves,
     as in check 14.
+18. Stacking pieces (added 2026-12-22, not yet run on the real server): on a board put two
+    pieces so they overlap, with a third far away from both. Select the lower one with **Move**:
+    **Backward** is greyed, **Forward** is lit. Click **Forward**: it now covers the other, and
+    a click in the overlap selects it. Click **To back**: it goes under both. **Lock** it: all
+    four buttons grey out ("Unlock to move it" on hover). With a second window open on the same
+    board, each change shows there without a reload, and reloading keeps the order. In **Post to
+    Discord** the picture shows the same order.

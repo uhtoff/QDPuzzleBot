@@ -447,9 +447,11 @@ export class FakeApi {
           || typeof mark.rot !== "number" || !Array.isArray(pts) || pts.length !== 1) {
         return json({ error: "bad piece" }, 400);
       }
+      if (mark.z !== undefined && !validZ(mark.z)) return json({ error: "Piece order is out of range." }, 400);
       const saved: MediaMark = {
         id: this.nextMarkId++, media_id: mediaId, kind: "piece", text: null, style: {},
-        shape: { points: pts, media: mark.media, w: mark.w, ar: mark.ar, rot: mark.rot, locked: mark.locked === true },
+        shape: { points: pts, media: mark.media, w: mark.w, ar: mark.ar, rot: mark.rot, locked: mark.locked === true,
+                ...(mark.z !== undefined ? { z: mark.z as number } : {}) },
       };
       list.push(saved);
       const change: Record<string, unknown> = { op: "upsert", mark: clone(saved) };
@@ -467,10 +469,11 @@ export class FakeApi {
       return json({ ok: true });
     }
     if (method !== "PATCH" || mark.kind !== "piece") return null;
-    const piece = (b.piece ?? {}) as { w?: number; rot?: number; locked?: boolean };
+    const piece = (b.piece ?? {}) as { w?: number; rot?: number; locked?: boolean; z?: number };
     if (mark.shape.locked && piece.locked !== false) return json(LOCKED, 409);
+    if (piece.z !== undefined && !validZ(piece.z)) return json({ error: "Piece order is out of range." }, 400);
     if (b.points) mark.shape.points = b.points as [number, number][];
-    for (const k of ["w", "rot", "locked"] as const) if (piece[k] !== undefined) (mark.shape as Record<string, unknown>)[k] = piece[k];
+    for (const k of ["w", "rot", "locked", "z"] as const) if (piece[k] !== undefined) (mark.shape as Record<string, unknown>)[k] = piece[k];
     this.pushMarkup(mediaId, { op: "upsert", mark: clone(mark) });
     return json(clone(mark));
   }
@@ -530,3 +533,6 @@ function routeKey(method: string, p: string): RouteKey | null {
   if (/^\/api\/media\/\d+\/markup\/\d+$/.test(p)) return method === "DELETE" ? "mark_delete" : "mark_edit";
   return null;
 }
+
+/** The server's rule for a piece's stacking value: a finite number, at most 1e9 either way. */
+const validZ = (z: unknown): boolean => typeof z === "number" && Number.isFinite(z) && Math.abs(z) <= 1e9;

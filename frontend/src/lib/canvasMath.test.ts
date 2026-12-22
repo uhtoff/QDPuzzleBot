@@ -133,6 +133,13 @@ describe("markHit / topMarkAt", () => {
     expect(topMarkAt([a, b], 1000, 500, 500, 250, 8)?.id).toBe(2);
     expect(topMarkAt([b, a], 1000, 500, 500, 250, 8)?.id).toBe(1);
   });
+  it("picks the piece with the higher z where pieces overlap, whatever the stored order", () => {
+    const pc = (id: number, z?: number) => mk(id, "piece", [[0.5, 0.5]], {
+      shape: { points: [[0.5, 0.5]], media: 5, w: 0.4, ar: 1, rot: 0, ...(z != null ? { z } : {}) },
+    } as Partial<MediaMark>);
+    expect(topMarkAt([pc(1, 3), pc(2, 1)], 1000, 500, 500, 250, 8)?.id).toBe(1);
+    expect(topMarkAt([pc(1), pc(2)], 1000, 500, 500, 250, 8)?.id).toBe(2); // no z: stored order
+  });
   it("returns null on a miss", () => {
     expect(topMarkAt([stroke], 1000, 500, 500, 50, 8)).toBeNull();
     expect(topMarkAt([], 1000, 500, 500, 50, 8)).toBeNull();

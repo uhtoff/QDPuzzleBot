@@ -948,7 +948,8 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
         {tool === "move" && pieces.selected && imgBox.w > 0 && (
           <PieceSelection mark={pieces.selected} boardW={imgBox.w} boardH={imgBox.h} zoom={zoom}
                           imgRef={imgRef} frameRef={frameRef}
-                          onToggleLock={pieces.toggleLock} onRemove={pieces.remove} />
+                          onToggleLock={pieces.toggleLock} onRemove={pieces.remove}
+                          stack={pieces.stack} onSetZ={pieces.setZ} />
         )}
        </div>
        </div>
