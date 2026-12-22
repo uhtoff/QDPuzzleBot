@@ -13,7 +13,7 @@ import {
 } from "../lib/pieceEdit";
 import { naturalSize } from "../lib/jigsawBoard";
 import { newPieceZs, type StackPlan, zBackward, zForward, zToBack, zToFront } from "../lib/pieceStack";
-import { boardScale, layoutPieceBatch } from "../lib/pieceLayout";
+import { boardScale, layoutPieceBatch, sameWidthSizes } from "../lib/pieceLayout";
 import type { MarkPayload } from "../lib/markupCache";
 import type { PickerImage } from "../lib/overlay/pickerImages";
 import type { useDeleteMark, useUpdateMark } from "../api";
@@ -187,7 +187,7 @@ export function usePieceEditor({
   /** One new piece per chosen picture of the puzzle and per picture already uploaded from the
    *  computer, in the middle of what is on screen. Each puzzle picture is loaded first for its
    *  shape; one that will not load is left out, with one toast. */
-  const addPieces = async (chosen: PickerImage[], uploaded: UploadedPiece[] = []) => {
+  const addPieces = async (chosen: PickerImage[], uploaded: UploadedPiece[] = [], sameWidth = false) => {
     const img = imgRef.current?.getBoundingClientRect();
     const frame = frameRef.current?.getBoundingClientRect();
     if (!img || !frame || chosen.length + uploaded.length === 0) return;
@@ -211,7 +211,7 @@ export function usePieceEditor({
     const scale = boardScale(existing.map((m) => ({ w: m.shape.w as number, naturalW: natural.get(m.shape.media as number) })), boardW);
     // Relative scale kept: one scale (the board's if it has one, else fitted to the view), inside the server's margin.
     const batch = ok.map((o) => o.s);
-    const { widths, points } = layoutPieceBatch(batch, view, boardW, boardH, scale);
+    const { widths, points } = layoutPieceBatch(sameWidth ? sameWidthSizes(batch) : batch, view, boardW, boardH, scale);
     const zs = newPieceZs(marks, ok.length);
     ok.forEach(({ mediaId, ar }, i) => {
       create({ kind: "piece", points: [points[i]], media: mediaId, w: widths[i], ar, rot: 0, locked: false,

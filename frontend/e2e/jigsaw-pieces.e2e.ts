@@ -710,3 +710,17 @@ test("on a board made before stacking (no z anywhere), Forward moves a piece exa
   expect(await drawnAbove(page, 7004, 7001)).toBe(true);
   expect(await drawnAbove(page, 7003, 7002)).toBe(true);
 });
+
+test("New jigsaw with \"Same width for all\" gives pieces of different widths one width", async ({ page, api }) => {
+  await openBoard(page);
+  await openDrawer(page, "Duck Pond");
+  await page.getByRole("button", { name: "New jigsaw" }).click();
+  const dialog = page.getByRole("dialog", { name: "New jigsaw" });
+  await dialog.getByLabel("Piece files", { exact: true }).setInputFiles([upload("a.png", piecePng(100)), upload("b.png", piecePng(300))]);
+  await dialog.getByText("Same width for all", { exact: true }).click();
+  await dialog.getByRole("button", { name: "Create with 2 pieces" }).click();
+  await expect.poll(() => api.marksOn(9902).length).toBe(2);
+  const ws = api.marksOn(9902).map((m) => (m.shape as { w: number }).w);
+  expect(ws[0]).toBeGreaterThan(0);
+  expect(ws[0]).toBe(ws[1]);
+});

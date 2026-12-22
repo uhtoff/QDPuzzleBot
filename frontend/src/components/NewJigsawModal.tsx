@@ -8,6 +8,7 @@ import { BOARD_COLOURS, boardLayout, naturalSize } from "../lib/jigsawBoard";
 import type { PickerImage } from "../lib/overlay/pickerImages";
 import { usePieceUploads } from "../hooks/usePieceUploads";
 import { notifyError } from "../util";
+import { sameWidthSizes } from "../lib/pieceLayout";
 import { PiecePicker } from "./PiecePicker";
 
 export const JIGSAW_CAPTION = "Jigsaw";
@@ -45,7 +46,7 @@ export function NewJigsawModal({ opened, onClose, puzzleId, uid, images, onCreat
   // A ref too: a second click before the re-render must not start a second board.
   const running = useRef(false);
 
-  const create = async (chosen: PickerImage[], files: File[]) => {
+  const create = async (chosen: PickerImage[], files: File[], sameWidth: boolean) => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
@@ -65,7 +66,7 @@ export function NewJigsawModal({ opened, onClose, puzzleId, uid, images, onCreat
       const ok = [...fromPuzzle, ...uploaded.map((u) => ({ mediaId: u.mediaId, s: u.size }))];
       // Files were chosen but none could be used: no empty board, the toast says why.
       if (files.length > 0 && ok.length === 0) return;
-      const { boardW, boardH, placed } = boardLayout(ok.map((o) => o.s));
+      const { boardW, boardH, placed } = boardLayout(sameWidth ? sameWidthSizes(ok.map((o) => o.s)) : ok.map((o) => o.s));
       const blob = await drawBoard(boardW, boardH, colour);
       const media = await upload(new File([blob], "jigsaw.png", { type: "image/png" }));
       boardId = media.id;
@@ -121,7 +122,7 @@ export function NewJigsawModal({ opened, onClose, puzzleId, uid, images, onCreat
             ))}
           </Group>
         </div>
-        <PiecePicker images={images} onAdd={(chosen, files) => void create(chosen, files)} onCancel={onClose}
+        <PiecePicker images={images} onAdd={(chosen, files, same) => void create(chosen, files, same)} onCancel={onClose}
                      fromComputer progress={progress}
                      intro="Tick the pictures to start on the board as jigsaw pieces."
                      action={{ label: (n) => (busy ? "Creating…" : n === 0 ? "Create" : `Create with ${n} ${n === 1 ? "piece" : "pieces"}`), allowEmpty: true, busy }} />

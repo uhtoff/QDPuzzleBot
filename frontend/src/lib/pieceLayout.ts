@@ -31,6 +31,12 @@ export function boardScale(
   return ks.length % 2 ? ks[mid] : (ks[mid - 1] + ks[mid]) / 2;
 }
 
+/** Every picture given the width of the widest (its height from its own aspect ratio, rounded). */
+export function sameWidthSizes(sizes: { w: number; h: number }[]): { w: number; h: number }[] {
+  const maxW = Math.max(...sizes.map((s) => s.w));
+  return sizes.map((s) => ({ w: maxW, h: Math.round(s.h * maxW / s.w) }));
+}
+
 /** `sizes` are natural px (only their ratios matter). Returns fraction-of-board widths and
  *  normalised centres, in order. `view` is clipped to the board plus margin first. */
 export function layoutPieceBatch(

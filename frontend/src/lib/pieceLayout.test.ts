@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MARKUP_MARGIN } from "./canvasMath";
 import { PIECE_W, PIECE_W_MIN } from "./pieceEdit";
-import { boardScale, layoutPieceBatch } from "./pieceLayout";
+import { boardScale, layoutPieceBatch, sameWidthSizes } from "./pieceLayout";
 
 const BW = 2000, BH = 1500;
 const whole = { left: 0, top: 0, right: 1, bottom: 1 };
@@ -124,4 +124,12 @@ describe("boardScale and a batch at the board's scale", () => {
     expect(r.points[0][0]).toBeGreaterThanOrEqual(0.1);
     for (const [x, y] of r.points) for (const v of [x, y]) { expect(v).toBeGreaterThanOrEqual(-0.25); expect(v).toBeLessThanOrEqual(1.25); }
   });
+});
+
+describe("sameWidthSizes", () => {
+  it("gives every picture the widest width, height from its own aspect ratio, rounded", () => {
+    expect(sameWidthSizes([{ w: 721, h: 420 }, { w: 903, h: 527 }, { w: 1284, h: 750 }]))
+      .toEqual([{ w: 1284, h: 748 }, { w: 1284, h: 749 }, { w: 1284, h: 750 }]);
+  });
+  it("leaves an empty batch alone", () => expect(sameWidthSizes([])).toEqual([]));
 });

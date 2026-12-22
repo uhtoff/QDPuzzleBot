@@ -1015,12 +1015,12 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                closeOnClickOutside={!adding} closeOnEscape={!adding} withCloseButton={!adding}>
           <PiecePicker images={pieceSources} onCancel={() => setPickerOpen(false)}
                        fromComputer={huntUid != null} busy={adding} progress={addProgress}
-                       onAdd={(chosen, files) => {
-                         if (files.length === 0) { setPickerOpen(false); void pieces.addPieces(chosen); return; }
+                       onAdd={(chosen, files, same) => {
+                         if (files.length === 0) { setPickerOpen(false); void pieces.addPieces(chosen, [], same); return; }
                          // Files go up first, with the picker held open; then everything is placed together.
                          setAdding(true);
                          void uploadPieces(files, (done, total) => setAddProgress({ done, total }))
-                           .then((uploaded) => pieces.addPieces(chosen, uploaded))
+                           .then((uploaded) => pieces.addPieces(chosen, uploaded, same))
                            .catch((err) => notifyError(err))
                            .finally(() => { setAdding(false); setAddProgress(null); setPickerOpen(false); });
                        }} />

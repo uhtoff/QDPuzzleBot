@@ -1,6 +1,6 @@
 /** Choose pictures to add as jigsaw pieces: a card per picture, each with a tick,
  *  and Select all. Every picture is a candidate (there is no background here). */
-import { Button, Card, Checkbox, Group, Image, ScrollArea, Stack, Text } from "@mantine/core";
+import { Button, Card, Checkbox, Group, Image, ScrollArea, SegmentedControl, Stack, Text } from "@mantine/core";
 import { useState } from "react";
 import { ComputerPicturesBox, useComputerPictures } from "./ComputerPictures";
 import type { PickerImage } from "../lib/overlay/pickerImages";
@@ -9,7 +9,7 @@ import { allLayerIds, selectAllState } from "../lib/overlay/selectAll";
 type Props = {
   images: PickerImage[];
   /** The ticked pictures, in list order, and the ticked files from the computer. */
-  onAdd: (chosen: PickerImage[], files: File[]) => void;
+  onAdd: (chosen: PickerImage[], files: File[], sameWidth: boolean) => void;
   onCancel: () => void;
   /** Make the list's action something other than "Add N pieces" (New jigsaw's Create). With
    *  `allowEmpty`, it can be pressed with nothing ticked, and with no pictures at all. */
@@ -35,6 +35,7 @@ export function PiecePicker({ images, onAdd, onCancel, action, intro, fromComput
     return next;
   });
 
+  const [sizing, setSizing] = useState<"keep" | "same">("keep");
   const computer = useComputerPictures();
   const { picked, reading, chosenFiles } = computer;
   const count = chosen.length + chosenFiles.length;
@@ -62,6 +63,8 @@ export function PiecePicker({ images, onAdd, onCancel, action, intro, fromComput
           note="Or drop files, a folder or a zip here. They are used as pieces only; they are not added to the puzzle." />
       )}
       {progress && <Text size="sm" role="status">Uploading {Math.min(progress.done + 1, progress.total)} of {progress.total}…</Text>}
+      <SegmentedControl aria-label="Piece sizes" value={sizing} onChange={(v) => setSizing(v as "keep" | "same")}
+                        disabled={busy} data={[{ value: "keep", label: "Keep their sizes" }, { value: "same", label: "Same width for all" }]} />
       <ScrollArea.Autosize mah="60vh">
         <Group gap="sm" align="flex-start">
           {images.map((im) => (
@@ -77,7 +80,7 @@ export function PiecePicker({ images, onAdd, onCancel, action, intro, fromComput
       </ScrollArea.Autosize>
       <Group justify="flex-end">
         <Button variant="default" disabled={busy} onClick={onCancel}>Cancel</Button>
-        <Button disabled={busy || reading || (!action?.allowEmpty && count === 0)} onClick={() => onAdd(chosen, chosenFiles)}>
+        <Button disabled={busy || reading || (!action?.allowEmpty && count === 0)} onClick={() => onAdd(chosen, chosenFiles, sizing === "same")}>
           {label}
         </Button>
       </Group>

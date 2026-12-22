@@ -92,3 +92,10 @@ fakes.
     four buttons grey out ("Unlock to move it" on hover). With a second window open on the same
     board, each change shows there without a reload, and reloading keeps the order. In **Post to
     Discord** the picture shows the same order.
+19. Same width for all (added 2026-12-22, not yet run on the real server): save six flag PNGs
+    of clearly different sizes (say from 120 to 1200 px wide). **New jigsaw**, **Choose
+    files…** with all six, choose **Same width for all**, **Create with 6 pieces**: the six
+    pieces are laid out in a grid and are all the same width on the board. Open **Add pieces** on
+    the board and add the same six again with the default **Keep their sizes**: they land at the
+    board's existing scale (about the size of the first six), larger flags clearly bigger
+    than smaller ones, running past the screen if need be.
