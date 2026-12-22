@@ -1402,6 +1402,12 @@ brings it in with its mark-up drawn on. **Select all** ticks every picture excep
 at any time: **paste** (Ctrl/⌘+V), drop files onto the window, or use **Add images**. The
 first picture in is the background; every later one is a layer.
 
+**Add images** opens the same kind of chooser as a jigsaw's **Add pieces**: tick any of the
+puzzle's pictures to add as layers (one already in the overlay can be added again), and bring
+pictures **from your computer** as files, a folder or a zip, chosen or dropped onto the box.
+Pictures from your computer are listed in name order, each with a tick. They stay in the
+overlay only; nothing joins the puzzle until **Save to puzzle**.
+
 The background stays put. Each layer can be moved, resized, stretched, rotated, faded and
 cropped:
 

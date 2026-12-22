@@ -133,6 +133,7 @@ function OverlaySession({ puzzleId, uid, images, onDirtyChange }: {
   return (
     <OverlayEditor
       initial={start}
+      pictures={images}
       onDirtyChange={onDirtyChange}
       renderToolbar={(s, dispatch, imgs) => (
         <OverlayToolbar state={s} dispatch={dispatch} images={imgs} puzzleId={puzzleId} uid={uid} />

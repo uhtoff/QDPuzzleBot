@@ -69,3 +69,13 @@ fakes.
     small area, **Add pieces** with two pictures of clearly different sizes (say 400 and 800
     px wide). Both land inside what is on screen, none overlapping, and the larger is twice
     the width of the smaller. Fit to the whole board to confirm the ratio.
+16. Add images in the overlay (added 2026-12-22, not yet run on the real server; the e2e suite
+    covers files and a zip, not a folder or a drop). Open the **Overlay** on Plum Meta, choose
+    Screenshot 1 as the background, **Start**, then **Add images**:
+    - the dialog lists all four screenshots with a **Layer** tick and no **Background** choice;
+    - **Choose a folder…** with the folder from check 13 lists `piece1` ... `piece10` only, all
+      ticked; untick two; tick Screenshot 2; the button reads **Add 9 images**; click it;
+    - the layer list gains Screenshot 2 and the eight pieces, and Plum Meta's picture strip is
+      unchanged;
+    - **Add images** again starts with nothing ticked; drop the zip from check 13 onto the box
+      and the same ten are listed; **Cancel** adds nothing.
