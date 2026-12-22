@@ -111,7 +111,7 @@ def _update_piece(existing, points, piece):
     if old.get("locked") and change.get("locked") is not False:
         raise MarkLocked("That piece is locked.")
     merged = {**old, "kind": PIECE}
-    for key in ("w", "rot", "locked"):
+    for key in ("w", "rot", "locked", "z"):
         if key in change:
             merged[key] = change[key]
     if points is not None:

@@ -231,6 +231,42 @@ def test_a_piece_is_resized_rotated_and_locked_through_piece(db):
     assert shape["points"] == [[0.5, 0.5]] and shape["media"] == 3
 
 
+def test_a_piece_z_is_set_through_piece_and_keeps_the_rest(db):
+    db.get_by_id.return_value = _piece_row()
+    markup.update_mark(mark_id=9, media_id=7, piece={"z": 4.5})
+    shape = json.loads(db.update.call_args.kwargs["shape"])
+    assert shape["z"] == 4.5 and shape["w"] == 0.2 and shape["points"] == [[0.5, 0.5]]
+
+
+def test_a_piece_z_survives_a_later_move(db):
+    row = _piece_row()
+    row.shape = json.dumps({**json.loads(row.shape), "z": 3})
+    db.get_by_id.return_value = row
+    markup.update_mark(mark_id=9, media_id=7, points=[[0.1, 0.2]])
+    assert json.loads(db.update.call_args.kwargs["shape"])["z"] == 3
+
+
+def test_a_bad_piece_z_is_rejected(db):
+    db.get_by_id.return_value = _piece_row()
+    with pytest.raises(MarkupRejected):
+        markup.update_mark(mark_id=9, media_id=7, piece={"z": 1e12})
+    db.update.assert_not_called()
+
+
+def test_a_locked_piece_cannot_change_its_z(db):
+    db.get_by_id.return_value = _piece_row(locked=True)
+    with pytest.raises(markup.MarkLocked):
+        markup.update_mark(mark_id=9, media_id=7, piece={"z": 5})
+    db.update.assert_not_called()
+
+
+def test_unlocking_a_piece_may_carry_a_z(db):
+    db.get_by_id.return_value = _piece_row(locked=True)
+    markup.update_mark(mark_id=9, media_id=7, piece={"locked": False, "z": 5})
+    shape = json.loads(db.update.call_args.kwargs["shape"])
+    assert (shape["locked"], shape["z"]) == (False, 5)
+
+
 def test_a_bad_piece_change_is_rejected(db):
     db.get_by_id.return_value = _piece_row()
     with pytest.raises(MarkupRejected):

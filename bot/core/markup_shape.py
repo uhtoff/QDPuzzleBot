@@ -130,11 +130,15 @@ def parse_mark(payload) -> tuple[str, str, str | None]:
         locked = payload.get("locked", False)
         if not isinstance(locked, bool):
             raise MarkupRejected("Locked must be true or false.")
-        return kind, json.dumps({
+        shape = {
             "points": points, "media": media,
             "w": _number(payload.get("w"), "Piece width", 0.005, 2.0),
             "ar": _number(payload.get("ar"), "Piece shape", 0.01, 100.0),
-            "rot": _rotation(payload.get("rot")), "locked": locked}), None
+            "rot": _rotation(payload.get("rot")), "locked": locked}
+        # Optional stacking order among pieces; absent means stored order.
+        if payload.get("z") is not None:
+            shape["z"] = _number(payload["z"], "Piece order", -1e9, 1e9)
+        return kind, json.dumps(shape), None
     if kind == STAMP:
         points = _points(payload.get("points"), 1, 1)
         size = _number(payload.get("size"), "Stamp size", 0.001, 1.0)

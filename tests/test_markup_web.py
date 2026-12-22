@@ -339,6 +339,13 @@ async def test_a_piece_request_reads_the_piece_body_and_passes_it_on(web):
     assert kw["points"] == [[0.4, 0.4]]
 
 
+async def test_a_piece_z_is_passed_on_to_the_service(web):
+    app, service, *_ = web
+    resp = await app.test_client().patch("/api/media/7/markup/9", json={"piece": {"z": 3.5}})
+    assert resp.status_code == 200
+    assert service.update_mark.call_args.kwargs["piece"] == {"z": 3.5}
+
+
 async def test_patching_a_locked_piece_is_a_409_with_no_push_and_no_audit(web):
     from bot.core import markup as markup_service
     app, service, _ctx, _mdb, _cog, pub = web
