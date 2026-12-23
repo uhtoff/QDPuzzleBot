@@ -67,8 +67,9 @@ const TEXT_MAX = 0.06;
  *  a circle on screen, so its reach cannot be measured in normalised units on a
  *  non-square image. The floor is well above the thinnest pen, because erasing
  *  is aiming at a stroke rather than drawing one and a hairline target is
- *  unusable. */
-const ERASER_MIN = 0.015;
+ *  unusable. Halved on 2026-12-23: at 0.015 the smallest eraser was too big to take
+ *  one stroke from between its neighbours. */
+const ERASER_MIN = 0.0075;
 const ERASER_MAX = 0.06;
 
 /** Slider position → eraser radius as a fraction of the image's height. */
