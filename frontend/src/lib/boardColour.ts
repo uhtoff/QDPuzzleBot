@@ -13,17 +13,19 @@ export function plainColour(data: ArrayLike<number>, tolerance = 2): string | nu
   return `#${[0, 1, 2].map((c) => data[c].toString(16).padStart(2, "0")).join("")}`;
 }
 
-const SAMPLE = 16;
+const SAMPLE = 64;
 
-/** The flat colour of a loaded, same-origin picture, or null: it is drawn small and every pixel
- *  compared, so a board of any size costs the same. Null too where there is no canvas. */
+/** The flat colour of a loaded, same-origin picture, or null: it is drawn small, smoothed so
+ *  that small detail (a line of text, a dot) still tints the pixels it falls in, and every pixel
+ *  compared. A board of any size costs the same. Null too where there is no canvas. */
 export function samplePlainColour(source: CanvasImageSource): string | null {
   try {
     const canvas = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(SAMPLE, SAMPLE)
       : Object.assign(document.createElement("canvas"), { width: SAMPLE, height: SAMPLE });
     const ctx = canvas.getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D | null;
     if (!ctx) return null;
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.drawImage(source, 0, 0, SAMPLE, SAMPLE);
     return plainColour(ctx.getImageData(0, 0, SAMPLE, SAMPLE).data);
   } catch {

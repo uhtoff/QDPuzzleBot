@@ -1378,6 +1378,15 @@ With the **Move** tool selected:
   Resizing, rotating and stacking are for one piece at a time. A plain click on one piece of
   the group selects just that piece; a click on empty board, or **Esc**, lets them all go.
 
+**The board grows to fit.** Drop a piece past the edge of the board and the board gets bigger
+on that side to hold it, with some spare room, so the next piece can go further still. Nothing
+on screen moves when it grows; press **Fit** (or **F**) to see the whole board again. Move the
+pieces back in and the board shrinks back, never smaller than it started. A board can reach
+about four times its own size in each direction. Lines, text and stamps still keep to the
+original picture and the band around it. On a picture that is not a plain board (a photo with
+pieces on it) the working area grows in the same way but the extra room is left grey.
+**Post to Discord**, **Copy** and the thumbnail on the puzzle show the grown board.
+
 A **locked** piece cannot be moved, resized, rotated or removed by anyone until somebody
 unlocks it, so a piece you have fitted stays fitted. Pieces sit *under* lines, text and
 stamps, and the **Erase** tool never touches them. **Undo** removes pieces you added, but

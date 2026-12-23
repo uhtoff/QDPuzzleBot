@@ -2,6 +2,11 @@
 
 Date: 2026-12-20. Status: design, awaiting approval.
 
+> **Partly superseded 2026-12-23:** "the board's size is fixed when it is made" no longer holds
+> on screen. The picture file is still fixed, but the board is drawn bigger to hold pieces put
+> past its edge and shrinks back when they return (user, 2026-12-23: grow by itself, shrink
+> back). See `frontend/src/lib/boardExtent.ts` and AGENTS.md "Jigsaw boards grow".
+
 Supersedes one non-goal of `2026-12-19-evidence-jigsaw-design.md` ("a blank-background mode
 for the overlay"): a plain background is now wanted, but it lives in mark-up as a jigsaw
 board, not in the overlay.

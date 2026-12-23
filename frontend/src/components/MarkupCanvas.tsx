@@ -24,7 +24,7 @@ import { pieceIsSolid } from "../lib/pieceAlpha";
 import { MarkupPieces } from "./MarkupPieces";
 import { PiecePicker } from "./PiecePicker";
 import { PieceGroupBar, PieceSelection } from "./PieceSelection";
-import { boardGrow, extentBox, fitZoom, NO_GROW, pieceLimits, sameGrow, type Grow } from "../lib/boardExtent";
+import { boardGrow, extentBox, fitZoom, NO_GROW, PIECE_MARGIN, pieceLimits, sameGrow, type Grow } from "../lib/boardExtent";
 import { samplePlainColour } from "../lib/boardColour";
 import { usePieceEditor } from "../hooks/usePieceEditor";
 import { usePieceUploads } from "../hooks/usePieceUploads";
@@ -486,8 +486,12 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       // The selected piece's handles first: its rotate handle sits outside it.
       if (pieces.pressHandle(e)) return;
       // Move never creates a mark: a drag on empty space is a box that selects pieces.
+      // Where the press really is, not held to the picture's own margin as `at` is: a piece
+      // can sit well beyond it, on the part of the board that has grown.
+      const rect = imgRef.current?.getBoundingClientRect();
+      const hit = (rect && normPoint(e.clientX, e.clientY, rect, PIECE_MARGIN)) ?? at;
       const m = topMarkAt((marks.data ?? []).filter((x) => !isPendingMark(x)), imgBox.w, imgBox.h,
-        at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom, pieceIsSolid);
+        hit[0] * imgBox.w, hit[1] * imgBox.h, MOVE_GRAB_PX / zoom, pieceIsSolid);
       if (m?.kind === "piece") { pieces.pressPiece(e, m); return; }
       if (!m) { pieces.pressBoard(e); return; }
       pieces.deselect();
@@ -861,6 +865,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
           image are the same rectangle, which is what makes toNorm correct. */}
       <Box
         ref={frameRefs}
+        data-markup-frame
         style={{ position: "relative", width: "100%", flex: 1, minHeight: 200,
                  overflow: "hidden", display: "flex",
                  alignItems: "center", justifyContent: "center",
@@ -894,7 +899,9 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
            looks as it did before and its edge stays visible against the
            shaded margin. */}
        <div style={{ position: "relative", display: "inline-block", lineHeight: 0,
-                     background: "var(--mantine-color-body)" }}>
+                     // A flat board's own colour, so no hairline of page shows where the
+                     // picture's edge meets the part of the board that has grown.
+                     background: boardColour ?? "var(--mantine-color-body)" }}>
         {/* The margin, out to wherever the board has grown: behind the picture (z-index -1 puts
             it under everything in flow here), reaching outside this box, which changes nothing
             in the layout, so a board that grows does not move what is on screen. */}

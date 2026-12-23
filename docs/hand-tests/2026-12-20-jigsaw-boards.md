@@ -115,3 +115,19 @@ fakes.
       up within a second or two with no pieces left behind;
     - A clicks **Remove** on a group with one locked piece in it: the others go and the locked
       one stays, for A and B.
+19. The board grows (added 2026-12-23, not yet run on the real server). On a **New jigsaw**
+    board (light grey) with a few wide, short pieces, A and B both in mark-up with **Move**:
+    - A drags a piece below the bottom edge and lets go: the grey board extends down under it
+      with spare room, the same colour with no line where the old edge was, and nothing A is
+      looking at moves; B sees the board grow without reloading;
+    - A drags another piece further down than the first could go, three or four times, building
+      a vertical stack; **Fit** shows the whole stack each time;
+    - A picks up a piece near the bottom of the stack (well below the original board) and
+      moves it: it moves (this failed in development until fixed);
+    - A closes and reopens the board: it opens showing the whole grown board;
+    - the puzzle's thumbnail shows the tall board with the stack on it;
+    - **Post to Discord**: the posted picture is the whole grown board, grey all the way
+      down, pieces in place (the export's colour fill is unit-tested only);
+    - A moves every piece back onto the original board: it shrinks back to its first size;
+    - on an ordinary screenshot with one piece dragged off its edge, the extra room is grey,
+      not white.
