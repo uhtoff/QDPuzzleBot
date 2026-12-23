@@ -24,6 +24,8 @@ import { pieceIsSolid } from "../lib/pieceAlpha";
 import { MarkupPieces } from "./MarkupPieces";
 import { PiecePicker } from "./PiecePicker";
 import { PieceGroupBar, PieceSelection } from "./PieceSelection";
+import { boardGrow, extentBox, fitZoom, NO_GROW, pieceLimits, sameGrow, type Grow } from "../lib/boardExtent";
+import { samplePlainColour } from "../lib/boardColour";
 import { usePieceEditor } from "../hooks/usePieceEditor";
 import { usePieceUploads } from "../hooks/usePieceUploads";
 import type { PickerImage } from "../lib/overlay/pickerImages";
@@ -247,6 +249,23 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
    *  caps (the margin then just overflows until the first measurement). */
   const marginScale = 1 + 2 * MARKUP_MARGIN;
 
+  /** How far the board is drawn beyond the picture, to hold the pieces put past its edge
+   *  (see boardExtent). It follows the saved marks, so it changes when a piece is dropped, not
+   *  while it is dragged; the same object is kept while the numbers are the same. */
+  const growNow = boardGrow(marks.data ?? [], imgW, imgH);
+  const growRef = useRef<Grow>(NO_GROW);
+  if (!sameGrow(growRef.current, growNow)) growRef.current = growNow;
+  const grow = growRef.current;
+  const pieceRange = useMemo(() => pieceLimits(grow), [grow]);
+  /** The board's own colour when it is one flat colour: the grown part is drawn in it. */
+  const [boardColour, setBoardColour] = useState<string | null>(null);
+  /** The zoom at which the whole (grown) board fits: Fit goes here, and zooming out stops at half of it. */
+  const fitZoomRef = useRef(1);
+  fitZoomRef.current = fitZoom(grow, imgW, imgH, frameW, frameH);
+  /** True from opening (and from Fit) until the user zooms or pans: while it is, the view is
+   *  re-fitted when the frame or the picture is measured afresh. Never when the board grows. */
+  const autoFit = useRef(true);
+
   /** Whether Ctrl is currently down, purely so the cursor advertises that a
    *  drag would pan. Window-level because the pointer may be nowhere near the
    *  frame when the key is pressed; the blur reset stops a held Ctrl sticking
@@ -281,7 +300,8 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     // zoomRef carries the current zoom instead, leaving setPan a pure function
     // of the previous pan.
     const z = zoomRef.current;
-    const next = Math.min(8, Math.max(0.5, z * factor));
+    autoFit.current = false;
+    const next = Math.min(8, Math.max(0.5 * fitZoomRef.current, z * factor));
     zoomRef.current = next;
     setZoom(next);
     setPan((p) => ({
@@ -296,6 +316,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const wheelRef = useWheelZoom(zoomAt);
   // Plain wheel pans, the same as in the overlay editor.
   const panBy = useCallback((dx: number, dy: number) => {
+    autoFit.current = false;
     setPan((p) => ({ x: p.x - dx, y: p.y - dy }));
   }, []);
   const wheelPanRef = useWheelPan(panBy);
@@ -325,7 +346,27 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
 
   // The buttons anchor on the viewport centre, not (0,0): zooming about a
   // corner walks the image away from whatever is being looked at.
-  const fitView = useCallback(() => { zoomRef.current = 1; setZoom(1); setPan({ x: 0, y: 0 }); }, []);
+  /** Show the whole board, grown part and margin included, centred. With nothing grown that is
+   *  zoom 1 with no pan, as the layout itself centres the picture and its margin. */
+  const fitView = useCallback(() => {
+    autoFit.current = true;
+    const g = growRef.current, z = fitZoomRef.current;
+    const img = imgRef.current;
+    const w = img?.offsetWidth ?? 0, h = img?.offsetHeight ?? 0;
+    const box = extentBox(g, w, h);
+    // In the margin box's own px the picture's top-left is at (w, h) x MARKUP_MARGIN, and the
+    // frame's centre is that box's centre (it is flex-centred): keep the extent's centre there.
+    const cx = w * MARKUP_MARGIN + box.x + box.w / 2, cy = h * MARKUP_MARGIN + box.y + box.h / 2;
+    zoomRef.current = z;
+    setZoom(z);
+    setPan({ x: (w * marginScale) / 2 - z * cx, y: (h * marginScale) / 2 - z * cy });
+  }, [marginScale]);
+  // The opening view, and again whenever the frame or the picture is measured afresh while the
+  // user has not moved it. Not when the board grows: a drop must not move the view.
+  const marksLoaded = marks.data !== undefined;
+  useEffect(() => {
+    if (autoFit.current && marksLoaded && imgW > 0 && frameW > 0) fitView();
+  }, [marksLoaded, imgW, imgH, frameW, frameH, fitView]);
   const zoomBy = (factor: number) => {
     const rect = frameRef.current?.getBoundingClientRect();
     zoomAt(factor, (rect?.width ?? 0) / 2, (rect?.height ?? 0) / 2);
@@ -363,7 +404,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const pieces = usePieceEditor({
     marks: marks.data ?? [], imgRef, frameRef, boardW: imgBox.w, boardH: imgBox.h, create, updateMark, deleteMark,
     forget: (id) => { mine.current = mine.current.filter((e) => e.id !== id); },
-    escapeTaken: pickerOpen,
+    escapeTaken: pickerOpen, limits: pieceRange,
   });
   const { deselect: deselectPiece } = pieces;
   const selectedPieceIds = useMemo(() => new Set(pieces.selection.map((m) => m.id)), [pieces.selection]);
@@ -427,6 +468,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       const rect = frameRef.current?.getBoundingClientRect();
       if (!rect) return;
       if (e.button === 1) e.preventDefault(); // no browser autoscroll
+      autoFit.current = false;
       panning.current = { sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
       (e.target as Element).setPointerCapture?.(e.pointerId);
       return;
@@ -845,7 +887,6 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                      padding: `${imgH * MARKUP_MARGIN}px ${imgW * MARKUP_MARGIN}px`,
                      // Scheme-aware: the app follows the OS light/dark setting.
                      background: "light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5))",
-                     outline: "1px dashed light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-2))",
                      transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                      // Nothing on the board is text to select (see onDragStart above).
                      transformOrigin: "0 0", userSelect: "none" }}>
@@ -854,7 +895,27 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
            shaded margin. */}
        <div style={{ position: "relative", display: "inline-block", lineHeight: 0,
                      background: "var(--mantine-color-body)" }}>
+        {/* The margin, out to wherever the board has grown: behind the picture (z-index -1 puts
+            it under everything in flow here), reaching outside this box, which changes nothing
+            in the layout, so a board that grows does not move what is on screen. */}
+        <div data-board-margin style={{
+          position: "absolute", zIndex: -1, pointerEvents: "none",
+          left: `${-(grow.l + MARKUP_MARGIN) * 100}%`, right: `${-(grow.r + MARKUP_MARGIN) * 100}%`,
+          top: `${-(grow.t + MARKUP_MARGIN) * 100}%`, bottom: `${-(grow.b + MARKUP_MARGIN) * 100}%`,
+          background: "light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5))",
+          outline: "1px dashed light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-2))",
+        }} />
+        {/* The grown board itself, in a flat board's own colour. A photo has no one colour, so
+            its extra room stays the margin's grey. */}
+        {grow !== NO_GROW && boardColour && (
+          <div data-board-grown style={{
+            position: "absolute", zIndex: -1, pointerEvents: "none", background: boardColour,
+            left: `${-grow.l * 100}%`, right: `${-grow.r * 100}%`,
+            top: `${-grow.t * 100}%`, bottom: `${-grow.b * 100}%`,
+          }} />
+        )}
         <img ref={imgRefs} src={`/api/media/${mediaId}`} alt={alt} draggable={false}
+             onLoad={(e) => setBoardColour(samplePlainColour(e.currentTarget))}
              style={{ display: "block",
                       maxWidth: frameW ? frameW / marginScale : "100%",
                       maxHeight: frameH ? frameH / marginScale : "70vh",

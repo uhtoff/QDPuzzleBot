@@ -64,6 +64,14 @@ describe("dragPiece", () => {
     const r = dragPiece(m, BW, BH, "body", { x: 500, y: 250 }, { x: 5000, y: -5000 }, false);
     expect(r.points[0]).toEqual([1 + MARKUP_MARGIN, -MARKUP_MARGIN]);
   });
+  it("on a grown board the body may go as far as the board's own limits, each side its own", () => {
+    // Grown 1.0 down and 0.5 left only.
+    const limits = { x0: -0.75, x1: 1.25, y0: -0.25, y1: 2.25 };
+    const far = dragPiece(m, BW, BH, "body", { x: 500, y: 250 }, { x: -5000, y: 5000 }, false, limits);
+    expect(far.points).toEqual([[-0.75, 2.25]]);
+    const other = dragPiece(m, BW, BH, "body", { x: 500, y: 250 }, { x: 5000, y: -5000 }, false, limits);
+    expect(other.points).toEqual([[1.25, -0.25]]);
+  });
   it("a corner scales the width about the centre, keeping the centre", () => {
     // Dragging the se corner from (600,300) to (700,350) doubles the distance from the centre.
     const r = dragPiece(m, BW, BH, "se", { x: 600, y: 300 }, { x: 700, y: 350 }, false);

@@ -1,7 +1,7 @@
 // Selecting several jigsaw pieces at once in mark-up, and moving them together: which pieces a
 // dragged box takes, how a group moves (one delta for all, so the layout is kept), and what the
 // group's Lock button does. Board px are the editor's own (unzoomed) image px.
-import { clampMove, MARKUP_MARGIN } from "./canvasMath";
+import { pieceLimits, type Limits } from "./boardExtent";
 import { layerBounds } from "./overlay/geometry";
 import type { PieceGeometry } from "./pieceEdit";
 import { piecesUnder, pieceToLayer } from "./pieces";
@@ -37,10 +37,15 @@ export function groupBounds(marks: MediaMark[], boardW: number, boardH: number):
 }
 
 /** Every piece of a group moved by one delta (fractions of the board). The DELTA is held back
- *  so that no centre leaves the server's margin: the group stops at the edge together and its
- *  layout is kept, where clamping each piece would squash it. */
-export function groupMove(starts: MediaMark[], dx: number, dy: number): Map<number, PieceGeometry> {
-  const [cx, cy] = clampMove(starts.map((m) => m.shape.points[0]), dx, dy, MARKUP_MARGIN);
+ *  so that no centre leaves `limits` (the board as it is now, plus its margin): the group stops
+ *  at the edge together and its layout is kept, where clamping each piece would squash it. */
+export function groupMove(
+  starts: MediaMark[], dx: number, dy: number, limits: Limits = pieceLimits(),
+): Map<number, PieceGeometry> {
+  const xs = starts.map((m) => m.shape.points[0][0]), ys = starts.map((m) => m.shape.points[0][1]);
+  const hold = (d: number, vals: number[], lo: number, hi: number) =>
+    Math.min(hi - Math.max(...vals), Math.max(lo - Math.min(...vals), d));
+  const cx = hold(dx, xs, limits.x0, limits.x1), cy = hold(dy, ys, limits.y0, limits.y1);
   return new Map(starts.map((m) => {
     const [x, y] = m.shape.points[0];
     return [m.id, { points: [[x + cx, y + cy]], w: m.shape.w ?? 0, rot: m.shape.rot ?? 0 }];

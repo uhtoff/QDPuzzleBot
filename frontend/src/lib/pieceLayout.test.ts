@@ -134,3 +134,19 @@ describe("sameWidthSizes", () => {
   });
   it("leaves an empty batch alone", () => expect(sameWidthSizes([])).toEqual([]));
 });
+
+describe("layoutPieceBatch on a grown board", () => {
+  it("lays pieces out in a view that lies in the grown part, where the plain margin would pull them back", () => {
+    // The view is the strip below the picture: y from 1.5 to 2.1. The board has grown 1.0 down.
+    const view = { left: 0.2, right: 0.8, top: 1.5, bottom: 2.1 };
+    const sizes = [{ w: 100, h: 100 }, { w: 100, h: 100 }];
+    const grown = layoutPieceBatch(sizes, view, 1000, 1000, null, { x0: -0.25, x1: 1.25, y0: -0.25, y1: 2.25 });
+    for (const [x, y] of grown.points) {
+      expect(x).toBeGreaterThan(0.2); expect(x).toBeLessThan(0.8);
+      expect(y).toBeGreaterThan(1.5); expect(y).toBeLessThan(2.1);
+    }
+    // Without the grown limits the same view is off the board plus margin, so the board is used.
+    const plain = layoutPieceBatch(sizes, view, 1000, 1000, null);
+    for (const [, y] of plain.points) expect(y).toBeLessThanOrEqual(1.25);
+  });
+});

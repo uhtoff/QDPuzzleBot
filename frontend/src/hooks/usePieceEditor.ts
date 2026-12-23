@@ -23,6 +23,7 @@ import type { PickerImage } from "../lib/overlay/pickerImages";
 import type { useDeleteMark, useUpdateMark } from "../api";
 import type { UploadedPiece } from "./usePieceUploads";
 import { boxBetween, groupLock, groupMove, piecesInBox, toggleSelected, type Box } from "../lib/pieceSelect";
+import type { Limits } from "../lib/boardExtent";
 import type { MarkStyle, MediaMark } from "../types";
 import { notifyError } from "../util";
 
@@ -44,6 +45,8 @@ type Args = {
   forget: (id: number) => void;
   /** Whether something else (the piece picker) owns Escape just now. */
   escapeTaken: boolean;
+  /** Where a piece's centre may go: the board as it is now (grown or not) plus its margin. */
+  limits: Limits;
 };
 
 /** `others` are the rest of a group being moved (unlocked, as they were at the press); `g` holds
@@ -59,7 +62,7 @@ const MARQUEE_SLOP_PX = 4;
 const plural = (n: number) => `${n} ${n === 1 ? "piece" : "pieces"}`;
 
 export function usePieceEditor({
-  marks, imgRef, frameRef, boardW, boardH, create, updateMark, deleteMark, forget, escapeTaken,
+  marks, imgRef, frameRef, boardW, boardH, create, updateMark, deleteMark, forget, escapeTaken, limits,
 }: Args) {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   /** The pieces mid-drag, as previewed. Cleared when their saves settle, not on release:
@@ -176,8 +179,8 @@ export function usePieceEditor({
     if (!v) return true;
     const to = toBoard(v, e);
     d.g = d.others.length > 0
-      ? groupMove([d.start, ...d.others], (to.x - d.from.x) / boardW, (to.y - d.from.y) / boardH)
-      : new Map([[d.id, dragPiece(d.start, boardW, boardH, d.handle, d.from, to, e.shiftKey)]]);
+      ? groupMove([d.start, ...d.others], (to.x - d.from.x) / boardW, (to.y - d.from.y) / boardH, limits)
+      : new Map([[d.id, dragPiece(d.start, boardW, boardH, d.handle, d.from, to, e.shiftKey, limits)]]);
     setLive(d.g);
     setHeld(true);
     return true;
@@ -295,7 +298,7 @@ export function usePieceEditor({
     const scale = boardScale(existing.map((m) => ({ w: m.shape.w as number, naturalW: natural.get(m.shape.media as number) })), boardW);
     // Relative scale kept: one scale (the board's if it has one, else fitted to the view), inside the server's margin.
     const batch = ok.map((o) => o.s);
-    const { widths, points } = layoutPieceBatch(sameWidth ? sameWidthSizes(batch) : batch, view, boardW, boardH, scale);
+    const { widths, points } = layoutPieceBatch(sameWidth ? sameWidthSizes(batch) : batch, view, boardW, boardH, scale, limits);
     const zs = newPieceZs(marks, ok.length);
     ok.forEach(({ mediaId, ar }, i) => {
       create({ kind: "piece", points: [points[i]], media: mediaId, w: widths[i], ar, rot: 0, locked: false,

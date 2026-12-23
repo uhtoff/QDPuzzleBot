@@ -92,3 +92,20 @@ describe("groupLock", () => {
     expect(groupLock([])).toBeNull();
   });
 });
+
+describe("groupMove on a grown board", () => {
+  it("lets the group travel to the grown board's limits, and holds it there together", () => {
+    const a = piece(1, 0.2, 0.3), b = piece(2, 0.6, 0.9);
+    // The board has grown 1.0 downwards and 0.5 to the left: limits y1 = 2.25, x0 = -0.75.
+    const limits = { x0: -0.75, x1: 1.25, y0: -0.25, y1: 2.25 };
+    const down = groupMove([a, b], 0, 5, limits);
+    expect(down.get(2)!.points[0][1]).toBeCloseTo(2.25);
+    expect(down.get(1)!.points[0][1]).toBeCloseTo(1.65);
+    const left = groupMove([a, b], -5, 0, limits);
+    expect(left.get(1)!.points[0][0]).toBeCloseTo(-0.75);
+    expect(left.get(2)!.points[0][0]).toBeCloseTo(-0.35);
+    // The sides that have not grown keep the picture's own margin.
+    const up = groupMove([a, b], 0, -5, limits);
+    expect(up.get(1)!.points[0][1]).toBeCloseTo(-0.25);
+  });
+});
