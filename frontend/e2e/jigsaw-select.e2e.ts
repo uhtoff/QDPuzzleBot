@@ -184,3 +184,18 @@ test("Lock all, a locked piece stays put when the group moves, Unlock all, and R
   expect(await selectedIds(page)).toEqual([c.id]);
   await expect(pieceEl(page, a.id)).toHaveCount(0);
 });
+
+test("a page selection lying over the board does not turn a piece drag into the browser's own drag", async ({ page, api }) => {
+  const [a] = await openWithThree(page, api);
+  // What a double-click near the board, or a Shift+click, can leave behind: a selection over the editor.
+  await editor(page).evaluate((el) => {
+    document.getSelection()!.selectAllChildren(el);
+    (window as unknown as { dragStarts: number }).dragStarts = 0;
+    document.addEventListener("dragstart", () => { (window as unknown as { dragStarts: number }).dragStarts += 1; }, true);
+  });
+  const before = api.mutations().length;
+  await drag(page, await centreOf(pieceEl(page, a.id)), 40, 30);
+  await expect.poll(() => api.mutations().length).toBe(before + 1);
+  expect(pointsOf(api, a.id)[0]).toBeGreaterThan(a.shape.points[0][0] + 0.01);
+  expect(await page.evaluate(() => (window as unknown as { dragStarts: number }).dragStarts)).toBe(0);
+});

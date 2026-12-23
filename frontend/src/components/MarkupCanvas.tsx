@@ -830,6 +830,10 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                    : tool === "move" ? (moving || pieces.dragging ? "grabbing" : "grab") : "crosshair" }}
         onPointerDown={onPointerDown}
         onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+        // Never the browser's own drag: with a page selection lying over the board (a
+        // double-click or a Shift+click leaves one), a press on it would drag a ghost of the
+        // whole selection and cancel the piece or ink drag under the pointer.
+        onDragStart={(e) => e.preventDefault()}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
@@ -843,7 +847,8 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                      background: "light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5))",
                      outline: "1px dashed light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-2))",
                      transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-                     transformOrigin: "0 0" }}>
+                     // Nothing on the board is text to select (see onDragStart above).
+                     transformOrigin: "0 0", userSelect: "none" }}>
        {/* The page background behind the image itself, so a transparent PNG
            looks as it did before and its edge stays visible against the
            shaded margin. */}
