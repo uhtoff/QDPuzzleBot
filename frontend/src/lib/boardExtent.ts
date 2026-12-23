@@ -8,9 +8,9 @@ import { layerBounds } from "./overlay/geometry";
 import { pieceToLayer } from "./pieces";
 import type { MediaMark } from "../types";
 
-/** How far outside the picture a piece's centre may sit, on each side. MUST match PIECE_MARGIN
+/** How far outside the picture a piece's centre may sit, on each side. MUST match MARK_REACH
  *  in bot/core/markup_shape.py, which refuses a centre beyond it. */
-export const PIECE_MARGIN = 4;
+export const MARK_REACH = 4;
 /** Spare board beyond the outermost piece on a side that has grown. */
 export const BOARD_PAD = 0.25;
 
@@ -22,7 +22,7 @@ export type Limits = { x0: number; x1: number; y0: number; y1: number };
 
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
 /** The board plus its margin never passes what the server accepts. */
-const MAX_GROW = PIECE_MARGIN - MARKUP_MARGIN;
+const MAX_GROW = MARK_REACH - MARKUP_MARGIN;
 
 /** The board's growth for these marks: on each side, as far as the furthest piece reaches past
  *  the picture, plus spare room; nothing on a side no piece passes. Only pieces count (ink keeps
@@ -47,7 +47,7 @@ export const sameGrow = (a: Grow, b: Grow): boolean => a.l === b.l && a.t === b.
 
 /** Where a piece's centre may go: anywhere on the board as it is now, plus the margin around
  *  it. Dropping a piece out there is what grows the board for the next move. */
-export function pieceLimits(grow: Grow = NO_GROW): Limits {
+export function boardLimits(grow: Grow = NO_GROW): Limits {
   return {
     x0: -(grow.l + MARKUP_MARGIN), x1: 1 + grow.r + MARKUP_MARGIN,
     y0: -(grow.t + MARKUP_MARGIN), y1: 1 + grow.b + MARKUP_MARGIN,

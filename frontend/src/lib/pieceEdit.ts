@@ -2,7 +2,7 @@
 // does to the piece, and what PATCH that makes. Board px are the editor's own
 // (unzoomed) image px; the overlay's Layer maths does the work (see pieces.ts).
 import type { ViewTransform } from "./canvasMath";
-import { pieceLimits, type Limits } from "./boardExtent";
+import { boardLimits, type Limits } from "./boardExtent";
 import { dragLayer, handleAt, handlePoints, normalizeDeg } from "./overlay/geometry";
 import type { Point } from "./overlay/types";
 import { layerToPiece, pieceToLayer } from "./pieces";
@@ -51,7 +51,7 @@ export type PieceGeometry = { points: [[number, number]]; w: number; rot: number
  *  range, rotation in (-180, 180]. */
 export function dragPiece(
   m: MediaMark, boardW: number, boardH: number, handle: PieceHandle, from: Point, to: Point, shift: boolean,
-  limits: Limits = pieceLimits(),
+  limits: Limits = boardLimits(),
 ): PieceGeometry {
   const moved = layerToPiece(dragLayer(pieceToLayer(m, boardW, boardH), handle, from, to, { shift }), boardW, boardH);
   const [[x, y]] = moved.points;

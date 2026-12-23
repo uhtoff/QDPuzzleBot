@@ -2,7 +2,7 @@
 // bigger than a small one), the widest at most today's single-piece size, laid out as a loose
 // grid (columns = ceil(sqrt(n)), as boardLayout does) fitted inside the visible area, which is
 // itself held inside the board plus the server's margin so every centre is accepted.
-import { pieceLimits, type Limits } from "./boardExtent";
+import { boardLimits, type Limits } from "./boardExtent";
 import { PIECE_W, PIECE_W_MAX, PIECE_W_MIN } from "./pieceEdit";
 
 /** Free space between cells, as a fraction of the biggest piece (as boardLayout's). */
@@ -44,7 +44,7 @@ export function layoutPieceBatch(
   /** Board px per natural px, to keep the board's existing scale; omitted, the batch is fitted to the view. */
   scale?: number | null,
   /** Where a centre may go: the board as it is now (grown or not) plus its margin. */
-  limits: Limits = pieceLimits(),
+  limits: Limits = boardLimits(),
 ): { widths: number[]; points: [number, number][] } {
   if (sizes.length === 0) return { widths: [], points: [] };
   const cx_ = (v: number) => Math.max(limits.x0, Math.min(limits.x1, v));

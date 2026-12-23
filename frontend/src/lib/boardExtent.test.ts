@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MediaMark } from "../types";
-import { boardGrow, extentBox, fitZoom, NO_GROW, pieceLimits } from "./boardExtent";
+import { boardGrow, extentBox, fitZoom, NO_GROW, boardLimits } from "./boardExtent";
 
 // Board 1000 x 500. A piece of w 0.2 is 200 px wide; ar is height / width.
 const W = 1000, H = 500;
@@ -43,15 +43,15 @@ describe("boardGrow", () => {
   });
 });
 
-describe("pieceLimits", () => {
+describe("boardLimits", () => {
   it("is the picture's own margin for a board that has not grown", () => {
-    expect(pieceLimits()).toEqual({ x0: -0.25, x1: 1.25, y0: -0.25, y1: 1.25 });
+    expect(boardLimits()).toEqual({ x0: -0.25, x1: 1.25, y0: -0.25, y1: 1.25 });
   });
   it("reaches a margin beyond each grown side, and no further on the others", () => {
-    expect(pieceLimits({ l: 0.4, t: 0, r: 0, b: 0.65 })).toEqual({ x0: -0.65, x1: 1.25, y0: -0.25, y1: 1.9 });
+    expect(boardLimits({ l: 0.4, t: 0, r: 0, b: 0.65 })).toEqual({ x0: -0.65, x1: 1.25, y0: -0.25, y1: 1.9 });
   });
   it("never passes what the server accepts", () => {
-    const lim = pieceLimits(boardGrow([piece(1, -4, 5), piece(2, 5, -4)], W, H));
+    const lim = boardLimits(boardGrow([piece(1, -4, 5), piece(2, 5, -4)], W, H));
     expect(lim).toEqual({ x0: -4, x1: 5, y0: -4, y1: 5 });
   });
 });

@@ -24,7 +24,7 @@ import { pieceIsSolid } from "../lib/pieceAlpha";
 import { MarkupPieces } from "./MarkupPieces";
 import { PiecePicker } from "./PiecePicker";
 import { PieceGroupBar, PieceSelection } from "./PieceSelection";
-import { boardGrow, extentBox, fitZoom, NO_GROW, PIECE_MARGIN, pieceLimits, sameGrow, type Grow } from "../lib/boardExtent";
+import { boardGrow, extentBox, fitZoom, NO_GROW, MARK_REACH, boardLimits, sameGrow, type Grow } from "../lib/boardExtent";
 import { samplePlainColour } from "../lib/boardColour";
 import { usePieceEditor } from "../hooks/usePieceEditor";
 import { usePieceUploads } from "../hooks/usePieceUploads";
@@ -257,7 +257,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const growRef = useRef<Grow>(NO_GROW);
   if (!sameGrow(growRef.current, growNow)) growRef.current = growNow;
   const grow = growRef.current;
-  const pieceRange = useMemo(() => pieceLimits(grow), [grow]);
+  const pieceRange = useMemo(() => boardLimits(grow), [grow]);
   /** The board's own colour when it is one flat colour: the grown part is drawn in it. */
   const [boardColour, setBoardColour] = useState<string | null>(null);
   /** The zoom at which the whole (grown) board fits: Fit goes here, and zooming out stops at half of it. */
@@ -490,7 +490,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       // Where the press really is, not held to the picture's own margin as `at` is: a piece
       // can sit well beyond it, on the part of the board that has grown.
       const rect = imgRef.current?.getBoundingClientRect();
-      const hit = (rect && normPoint(e.clientX, e.clientY, rect, PIECE_MARGIN)) ?? at;
+      const hit = (rect && normPoint(e.clientX, e.clientY, rect, MARK_REACH)) ?? at;
       const m = topMarkAt((marks.data ?? []).filter((x) => !isPendingMark(x)), imgBox.w, imgBox.h,
         hit[0] * imgBox.w, hit[1] * imgBox.h, MOVE_GRAB_PX / zoom, pieceIsSolid);
       if (m?.kind === "piece") { pieces.pressPiece(e, m); return; }

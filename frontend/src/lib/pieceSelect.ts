@@ -1,7 +1,7 @@
 // Selecting several jigsaw pieces at once in mark-up, and moving them together: which pieces a
 // dragged box takes, how a group moves (one delta for all, so the layout is kept), and what the
 // group's Lock button does. Board px are the editor's own (unzoomed) image px.
-import { pieceLimits, type Limits } from "./boardExtent";
+import { boardLimits, type Limits } from "./boardExtent";
 import { layerBounds } from "./overlay/geometry";
 import type { PieceGeometry } from "./pieceEdit";
 import { piecesUnder, pieceToLayer } from "./pieces";
@@ -40,7 +40,7 @@ export function groupBounds(marks: MediaMark[], boardW: number, boardH: number):
  *  so that no centre leaves `limits` (the board as it is now, plus its margin): the group stops
  *  at the edge together and its layout is kept, where clamping each piece would squash it. */
 export function groupMove(
-  starts: MediaMark[], dx: number, dy: number, limits: Limits = pieceLimits(),
+  starts: MediaMark[], dx: number, dy: number, limits: Limits = boardLimits(),
 ): Map<number, PieceGeometry> {
   const xs = starts.map((m) => m.shape.points[0][0]), ys = starts.map((m) => m.shape.points[0][1]);
   const hold = (d: number, vals: number[], lo: number, hi: number) =>

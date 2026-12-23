@@ -389,7 +389,7 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   shrinks back). The board's picture is never replaced. Where a piece reaches past the picture's
   edge the editor, the thumbnail and exports draw the board bigger on that side, in the board's
   own flat colour, and nothing about the size is stored: it follows from where the pieces are
-  (`frontend/src/lib/boardExtent.ts`). So a piece's centre may sit up to `PIECE_MARGIN` (4)
+  (`frontend/src/lib/boardExtent.ts`). So a piece's centre may sit up to `MARK_REACH` (4)
   board sizes outside the picture (`bot/core/markup_shape.py`, kept equal in `boardExtent.ts`),
   while ink, text and stamps keep `MARGIN` (0.25). In `MarkupCanvas` the grown area is painted
   outside the layout box on purpose, so growth never moves the view; anything that reads a

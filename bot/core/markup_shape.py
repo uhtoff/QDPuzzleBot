@@ -44,8 +44,8 @@ MARGIN = 0.25
 
 #: How far outside the image a jigsaw piece's centre may sit, on each side. A board grows
 #: (on screen and in exports) to hold the pieces put beyond its edge, up to this. MUST match
-#: PIECE_MARGIN in frontend/src/lib/boardExtent.ts, which holds a drag inside it.
-PIECE_MARGIN = 4.0
+#: MARK_REACH in frontend/src/lib/boardExtent.ts, which holds a drag inside it.
+MARK_REACH = 4.0
 
 _COLOUR = re.compile(r"#[0-9a-fA-F]{6}")  # used with fullmatch: "$" lets "\n" through
 
@@ -128,7 +128,7 @@ def parse_mark(payload) -> tuple[str, str, str | None]:
             raise MarkupRejected("A text box needs some text.")
         return kind, json.dumps({"points": points, "size": size}), text
     if kind == PIECE:
-        points = _points(payload.get("points"), 1, 1, PIECE_MARGIN)
+        points = _points(payload.get("points"), 1, 1, MARK_REACH)
         media = payload.get("media")
         if isinstance(media, bool) or not isinstance(media, int) or media < 1:
             raise MarkupRejected("A piece needs the picture it shows.")
