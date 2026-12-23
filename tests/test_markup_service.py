@@ -351,3 +351,17 @@ def test_a_piece_change_that_is_not_an_object_is_rejected(db, bad, kind):
     with pytest.raises(MarkupRejected, match="A piece change must be an object."):
         markup.update_mark(mark_id=9, media_id=7, piece=bad)
     db.update.assert_not_called()
+
+
+def test_a_piece_may_be_moved_well_outside_the_picture(db):
+    """The board grows to hold it: a move past the quarter-picture margin that ink keeps."""
+    db.get_by_id.return_value = _piece_row()
+    markup.update_mark(mark_id=9, media_id=7, points=[[3.5, -2.25]])
+    assert json.loads(db.update.call_args.kwargs["shape"])["points"] == [[3.5, -2.25]]
+
+
+def test_a_piece_moved_past_four_board_sizes_is_refused(db):
+    db.get_by_id.return_value = _piece_row()
+    with pytest.raises(MarkupRejected):
+        markup.update_mark(mark_id=9, media_id=7, points=[[0.5, 5.2]])
+    db.update.assert_not_called()

@@ -3,13 +3,14 @@
  *  the same size on screen; the handle hits are worked out by pieceHandleAt
  *  from the same geometry, so what is drawn is what a press grabs. */
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { ActionIcon, Button, Group, Paper, Tooltip } from "@mantine/core";
+import { ActionIcon, Button, Group, Paper, Text, Tooltip } from "@mantine/core";
 import {
   IconChevronDown, IconChevronsDown, IconChevronsUp, IconChevronUp, IconLock, IconLockOpen, IconTrash,
 } from "@tabler/icons-react";
 import { HANDLE_PX, layerBounds } from "../lib/overlay/geometry";
 import { pieceHandleSpots, placePieceBar } from "../lib/pieceEdit";
 import { pieceToLayer } from "../lib/pieces";
+import { groupBounds } from "../lib/pieceSelect";
 import type { StackPlan } from "../lib/pieceStack";
 import type { MediaMark } from "../types";
 
@@ -32,13 +33,18 @@ type Props = {
 const HANDLE_FILL = "var(--mantine-color-body)";
 const HANDLE_LINE = "var(--mantine-color-blue-6)";
 
-export function PieceSelection({ mark, boardW, boardH, zoom, imgRef, frameRef, onToggleLock, onRemove, stack, onSetZ }: Props) {
+type Bounds = { x: number; y: number; w: number; h: number };
+
+/** Where a bar under the box `b` (board px) goes: its ref, and its style inside the zoomed box.
+ *  Below the box (above it, or pinned inside the frame, when there is no room), at a constant
+ *  size on screen. */
+function useBarPlacement(
+  b: Bounds, boardW: number, zoom: number,
+  imgRef: RefObject<HTMLImageElement | null>, frameRef: RefObject<HTMLDivElement | null>,
+) {
   const barRef = useRef<HTMLDivElement>(null);
-  /** The bar's top-left in board px, once measured; until then just below the piece. */
+  /** The bar's top-left in board px, once measured; until then just below the box. */
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  const locked = !!mark.shape.locked;
-  const spots = pieceHandleSpots(mark, boardW, boardH, zoom);
-  const b = layerBounds(pieceToLayer(mark, boardW, boardH));
   // Measured after every render, so a pan, zoom or drag moves it in the same frame the transform
   // lands. It settles: the state only changes when the position does.
   useLayoutEffect(() => {
@@ -54,6 +60,56 @@ export function PieceSelection({ mark, boardW, boardH, zoom, imgRef, frameRef, o
     const x = (frame.left + p.left - img.left) / k, y = (frame.top + p.top - img.top) / k;
     setAt((o) => (o && Math.abs(o.x - x) < 0.01 && Math.abs(o.y - y) < 0.01 ? o : { x, y }));
   });
+  const style: React.CSSProperties = {
+    position: "absolute", left: at ? at.x : b.x + b.w / 2, top: at ? at.y : b.y + b.h + 10 / zoom,
+    transform: `scale(${1 / zoom})${at ? "" : " translateX(-50%)"}`, transformOrigin: "0 0",
+    lineHeight: "normal", pointerEvents: "auto", zIndex: 3, whiteSpace: "nowrap",
+  };
+  return { barRef, style };
+}
+
+/** The bar for several selected pieces: how many, and Lock / Unlock and Remove for all of
+ *  them. There are no handles: a group is moved by dragging any of its pieces. */
+export function PieceGroupBar({ marks, boardW, boardH, zoom, imgRef, frameRef, onToggleLock, onRemove }: {
+  marks: MediaMark[]; boardW: number; boardH: number; zoom: number;
+  imgRef: RefObject<HTMLImageElement | null>; frameRef: RefObject<HTMLDivElement | null>;
+  onToggleLock: () => void; onRemove: () => void;
+}) {
+  const b = groupBounds(marks, boardW, boardH) ?? { x: 0, y: 0, w: 0, h: 0 };
+  const { barRef, style } = useBarPlacement(b, boardW, zoom, imgRef, frameRef);
+  const allLocked = marks.every((m) => m.shape.locked);
+  const anyLocked = marks.some((m) => m.shape.locked);
+  return (
+    <Paper ref={barRef} shadow="sm" p={4} withBorder data-piece-group-bar
+           onPointerDown={(e) => e.stopPropagation()}
+           onDoubleClick={(e) => e.stopPropagation()}
+           style={style}>
+      <Group gap={6} wrap="nowrap">
+        <Text size="xs" fw={500} px={4}>{marks.length} pieces</Text>
+        <Button size="xs" variant="light"
+                leftSection={allLocked ? <IconLockOpen size={14} /> : <IconLock size={14} />}
+                onClick={onToggleLock}>
+          {allLocked ? "Unlock all" : "Lock all"}
+        </Button>
+        <Tooltip label={allLocked ? "Unlock to remove" : "The locked pieces stay"} disabled={!anyLocked}>
+          {/* A disabled button gets no pointer events, so the tooltip hangs on a wrapper. */}
+          <span style={{ display: "inline-block" }}>
+            <Button size="xs" variant="light" color="red" leftSection={<IconTrash size={14} />}
+                    disabled={allLocked} onClick={onRemove}>
+              Remove
+            </Button>
+          </span>
+        </Tooltip>
+      </Group>
+    </Paper>
+  );
+}
+
+export function PieceSelection({ mark, boardW, boardH, zoom, imgRef, frameRef, onToggleLock, onRemove, stack, onSetZ }: Props) {
+  const locked = !!mark.shape.locked;
+  const spots = pieceHandleSpots(mark, boardW, boardH, zoom);
+  const b = layerBounds(pieceToLayer(mark, boardW, boardH));
+  const { barRef, style: barStyle } = useBarPlacement(b, boardW, zoom, imgRef, frameRef);
   const side = (HANDLE_PX * 1.25) / zoom;
   const dot = (x: number, y: number, round: boolean, name: string) => (
     <div key={name} data-handle={name} style={{
@@ -81,11 +137,7 @@ export function PieceSelection({ mark, boardW, boardH, zoom, imgRef, frameRef, o
       <Paper ref={barRef} shadow="sm" p={4} withBorder
              onPointerDown={(e) => e.stopPropagation()}
              onDoubleClick={(e) => e.stopPropagation()}
-             style={{
-               position: "absolute", left: at ? at.x : b.x + b.w / 2, top: at ? at.y : b.y + b.h + 10 / zoom,
-               transform: `scale(${1 / zoom})${at ? "" : " translateX(-50%)"}`, transformOrigin: "0 0",
-               lineHeight: "normal", pointerEvents: "auto", zIndex: 3, whiteSpace: "nowrap",
-             }}>
+             style={barStyle}>
         <Group gap={4} wrap="nowrap">
           <Button size="xs" variant="light"
                   leftSection={locked ? <IconLockOpen size={14} /> : <IconLock size={14} />}

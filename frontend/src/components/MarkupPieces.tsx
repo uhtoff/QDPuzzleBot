@@ -17,10 +17,11 @@ type Props = {
   /** The board's size in the editor's own (unzoomed) px. */
   boardW: number;
   boardH: number;
-  selectedId: number | null;
+  /** The selected pieces: each is outlined. */
+  selectedIds: ReadonlySet<number>;
 };
 
-export function MarkupPieces({ marks, boardW, boardH, selectedId }: Props) {
+export function MarkupPieces({ marks, boardW, boardH, selectedIds }: Props) {
   /** Sources that failed to load, by media id: shown as a labelled box. */
   const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set());
   const onFailed = useCallback((media: number) => {
@@ -29,7 +30,7 @@ export function MarkupPieces({ marks, boardW, boardH, selectedId }: Props) {
   return (
     <>
       {piecesUnder(marks).map((m) => (
-        <PieceBox key={m.id} mark={m} boardW={boardW} boardH={boardH} selected={m.id === selectedId}
+        <PieceBox key={m.id} mark={m} boardW={boardW} boardH={boardH} selected={selectedIds.has(m.id)}
                   failed={failed.has(m.shape.media ?? 0)} onFailed={onFailed} />
       ))}
     </>

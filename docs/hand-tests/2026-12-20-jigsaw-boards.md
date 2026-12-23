@@ -99,3 +99,35 @@ fakes.
     the board and add the same six again with the default **Keep their sizes**: they land at the
     board's existing scale (about the size of the first six), larger flags clearly bigger
     than smaller ones, running past the screen if need be.
+18. Several pieces at once (added 2026-12-23, not yet run on the real server; the e2e suite
+    covers one browser, so the teammate's view is what to look at here). On a board with at
+    least five pieces, A and B both in mark-up with **Move**:
+    - A clicks one piece, then **Shift+clicks** two more: all three are outlined, the handles go,
+      and a bar under them reads "3 pieces" with **Lock all** and **Remove**;
+    - A drags one of the three: all three move together, keeping their layout, and B sees all
+      three land in their new places without reloading;
+    - A drags a box on empty board round two other pieces: those two are selected instead;
+      with **Shift** held, a second box adds to the selection;
+    - B locks one of A's selected pieces; A drags the group: the locked piece stays, the rest
+      move, and there is no error message;
+    - A clicks **Lock all**: B sees every badge appear; **Unlock all** clears them;
+    - A selects about 20 pieces with a box and drags them: they all move, and B's view catches
+      up within a second or two with no pieces left behind;
+    - A clicks **Remove** on a group with one locked piece in it: the others go and the locked
+      one stays, for A and B.
+19. The board grows (added 2026-12-23, not yet run on the real server). On a **New jigsaw**
+    board (light grey) with a few wide, short pieces, A and B both in mark-up with **Move**:
+    - A drags a piece below the bottom edge and lets go: the grey board extends down under it
+      with spare room, the same colour with no line where the old edge was, and nothing A is
+      looking at moves; B sees the board grow without reloading;
+    - A drags another piece further down than the first could go, three or four times, building
+      a vertical stack; **Fit** shows the whole stack each time;
+    - A picks up a piece near the bottom of the stack (well below the original board) and
+      moves it: it moves (this failed in development until fixed);
+    - A closes and reopens the board: it opens showing the whole grown board;
+    - the puzzle's thumbnail shows the tall board with the stack on it;
+    - **Post to Discord**: the posted picture is the whole grown board, grey all the way
+      down, pieces in place (the export's colour fill is unit-tested only);
+    - A moves every piece back onto the original board: it shrinks back to its first size;
+    - on an ordinary screenshot with one piece dragged off its edge, the extra room is grey,
+      not white.

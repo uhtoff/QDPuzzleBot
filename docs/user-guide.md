@@ -1370,6 +1370,22 @@ With the **Move** tool selected:
 - When pieces overlap, **Forward** and **Backward** (the chevron buttons beside Lock) move the
   selected piece past the next piece it overlaps, and **To front** and **To back** put it above
   or below every piece; a locked piece keeps its place.
+- **Several pieces at once:** **Shift+click** a piece to add it to the selection (or take
+  it out), or **drag a box** on empty board to select every piece it touches (hold **Shift**
+  to add to what is already selected). Drag any one of them and they all move together,
+  keeping their layout; locked ones stay where they are. Under the group, **Lock all** locks
+  them (**Unlock all** when every one is locked) and **Remove** takes off the unlocked ones.
+  Resizing, rotating and stacking are for one piece at a time. A plain click on one piece of
+  the group selects just that piece; a click on empty board, or **Esc**, lets them all go.
+
+**The board grows to fit.** Drop a piece past the edge of the board and the board gets bigger
+on that side to hold it, with some spare room, so the next piece can go further still. Nothing
+on screen moves when it grows; press **Fit** (or **F**) to see the whole board again. Move the
+pieces back in and the board shrinks back, never smaller than it started. A board can reach
+about four times its own size in each direction. Lines, text and stamps still keep to the
+original picture and the band around it. On a picture that is not a plain board (a photo with
+pieces on it) the working area grows in the same way but the extra room is left grey.
+**Post to Discord**, **Copy** and the thumbnail on the puzzle show the grown board.
 
 A **locked** piece cannot be moved, resized, rotated or removed by anyone until somebody
 unlocks it, so a piece you have fitted stays fitted. Pieces sit *under* lines, text and

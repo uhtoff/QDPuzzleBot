@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActionIcon, Box, Button, ColorSwatch, Group, Modal, Slider, Stack, Textarea, Tooltip } from "@mantine/core";
 import { useElementSize, useMergedRef } from "@mantine/hooks";
 import {
@@ -23,7 +23,9 @@ import { PostToDiscordModal } from "./PostToDiscordModal";
 import { pieceIsSolid } from "../lib/pieceAlpha";
 import { MarkupPieces } from "./MarkupPieces";
 import { PiecePicker } from "./PiecePicker";
-import { PieceSelection } from "./PieceSelection";
+import { PieceGroupBar, PieceSelection } from "./PieceSelection";
+import { boardGrow, extentBox, fitZoom, NO_GROW, PIECE_MARGIN, pieceLimits, sameGrow, type Grow } from "../lib/boardExtent";
+import { samplePlainColour } from "../lib/boardColour";
 import { usePieceEditor } from "../hooks/usePieceEditor";
 import { usePieceUploads } from "../hooks/usePieceUploads";
 import type { PickerImage } from "../lib/overlay/pickerImages";
@@ -247,6 +249,23 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
    *  caps (the margin then just overflows until the first measurement). */
   const marginScale = 1 + 2 * MARKUP_MARGIN;
 
+  /** How far the board is drawn beyond the picture, to hold the pieces put past its edge
+   *  (see boardExtent). It follows the saved marks, so it changes when a piece is dropped, not
+   *  while it is dragged; the same object is kept while the numbers are the same. */
+  const growNow = boardGrow(marks.data ?? [], imgW, imgH);
+  const growRef = useRef<Grow>(NO_GROW);
+  if (!sameGrow(growRef.current, growNow)) growRef.current = growNow;
+  const grow = growRef.current;
+  const pieceRange = useMemo(() => pieceLimits(grow), [grow]);
+  /** The board's own colour when it is one flat colour: the grown part is drawn in it. */
+  const [boardColour, setBoardColour] = useState<string | null>(null);
+  /** The zoom at which the whole (grown) board fits: Fit goes here, and zooming out stops at half of it. */
+  const fitZoomRef = useRef(1);
+  fitZoomRef.current = fitZoom(grow, imgW, imgH, frameW, frameH);
+  /** True from opening (and from Fit) until the user zooms or pans: while it is, the view is
+   *  re-fitted when the frame or the picture is measured afresh. Never when the board grows. */
+  const autoFit = useRef(true);
+
   /** Whether Ctrl is currently down, purely so the cursor advertises that a
    *  drag would pan. Window-level because the pointer may be nowhere near the
    *  frame when the key is pressed; the blur reset stops a held Ctrl sticking
@@ -281,7 +300,8 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     // zoomRef carries the current zoom instead, leaving setPan a pure function
     // of the previous pan.
     const z = zoomRef.current;
-    const next = Math.min(8, Math.max(0.5, z * factor));
+    autoFit.current = false;
+    const next = Math.min(8, Math.max(0.5 * fitZoomRef.current, z * factor));
     zoomRef.current = next;
     setZoom(next);
     setPan((p) => ({
@@ -296,6 +316,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const wheelRef = useWheelZoom(zoomAt);
   // Plain wheel pans, the same as in the overlay editor.
   const panBy = useCallback((dx: number, dy: number) => {
+    autoFit.current = false;
     setPan((p) => ({ x: p.x - dx, y: p.y - dy }));
   }, []);
   const wheelPanRef = useWheelPan(panBy);
@@ -325,7 +346,27 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
 
   // The buttons anchor on the viewport centre, not (0,0): zooming about a
   // corner walks the image away from whatever is being looked at.
-  const fitView = useCallback(() => { zoomRef.current = 1; setZoom(1); setPan({ x: 0, y: 0 }); }, []);
+  /** Show the whole board, grown part and margin included, centred. With nothing grown that is
+   *  zoom 1 with no pan, as the layout itself centres the picture and its margin. */
+  const fitView = useCallback(() => {
+    autoFit.current = true;
+    const g = growRef.current, z = fitZoomRef.current;
+    const img = imgRef.current;
+    const w = img?.offsetWidth ?? 0, h = img?.offsetHeight ?? 0;
+    const box = extentBox(g, w, h);
+    // In the margin box's own px the picture's top-left is at (w, h) x MARKUP_MARGIN, and the
+    // frame's centre is that box's centre (it is flex-centred): keep the extent's centre there.
+    const cx = w * MARKUP_MARGIN + box.x + box.w / 2, cy = h * MARKUP_MARGIN + box.y + box.h / 2;
+    zoomRef.current = z;
+    setZoom(z);
+    setPan({ x: (w * marginScale) / 2 - z * cx, y: (h * marginScale) / 2 - z * cy });
+  }, [marginScale]);
+  // The opening view, and again whenever the frame or the picture is measured afresh while the
+  // user has not moved it. Not when the board grows: a drop must not move the view.
+  const marksLoaded = marks.data !== undefined;
+  useEffect(() => {
+    if (autoFit.current && marksLoaded && imgW > 0 && frameW > 0) fitView();
+  }, [marksLoaded, imgW, imgH, frameW, frameH, fitView]);
   const zoomBy = (factor: number) => {
     const rect = frameRef.current?.getBoundingClientRect();
     zoomAt(factor, (rect?.width ?? 0) / 2, (rect?.height ?? 0) / 2);
@@ -363,12 +404,13 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const pieces = usePieceEditor({
     marks: marks.data ?? [], imgRef, frameRef, boardW: imgBox.w, boardH: imgBox.h, create, updateMark, deleteMark,
     forget: (id) => { mine.current = mine.current.filter((e) => e.id !== id); },
-    escapeTaken: pickerOpen,
+    escapeTaken: pickerOpen, limits: pieceRange,
   });
   const { deselect: deselectPiece } = pieces;
+  const selectedPieceIds = useMemo(() => new Set(pieces.selection.map((m) => m.id)), [pieces.selection]);
   // A piece stays selected only while the Move tool is out.
   useEffect(() => { if (tool !== "move") deselectPiece(); }, [tool, deselectPiece]);
-  const holdEscape = pieces.selected != null || pickerOpen;
+  const holdEscape = pieces.hasSelection || pickerOpen;
   useEffect(() => { onHoldEscape?.(holdEscape); }, [holdEscape, onHoldEscape]);
   useEffect(() => () => onHoldEscape?.(false), [onHoldEscape]);
 
@@ -426,6 +468,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       const rect = frameRef.current?.getBoundingClientRect();
       if (!rect) return;
       if (e.button === 1) e.preventDefault(); // no browser autoscroll
+      autoFit.current = false;
       panning.current = { sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
       (e.target as Element).setPointerCapture?.(e.pointerId);
       return;
@@ -442,12 +485,16 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     if (tool === "move") {
       // The selected piece's handles first: its rotate handle sits outside it.
       if (pieces.pressHandle(e)) return;
-      // Empty space does nothing: Move never creates a mark.
+      // Move never creates a mark: a drag on empty space is a box that selects pieces.
+      // Where the press really is, not held to the picture's own margin as `at` is: a piece
+      // can sit well beyond it, on the part of the board that has grown.
+      const rect = imgRef.current?.getBoundingClientRect();
+      const hit = (rect && normPoint(e.clientX, e.clientY, rect, PIECE_MARGIN)) ?? at;
       const m = topMarkAt((marks.data ?? []).filter((x) => !isPendingMark(x)), imgBox.w, imgBox.h,
-        at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom, pieceIsSolid);
+        hit[0] * imgBox.w, hit[1] * imgBox.h, MOVE_GRAB_PX / zoom, pieceIsSolid);
       if (m?.kind === "piece") { pieces.pressPiece(e, m); return; }
+      if (!m) { pieces.pressBoard(e); return; }
       pieces.deselect();
-      if (!m) return;
       moveDrag.current = { id: m.id, start: at, points: m.shape.points, dx: 0, dy: 0 };
       setMoving({ id: m.id, from: m.shape.points, dx: 0, dy: 0 });
       (e.target as Element).setPointerCapture?.(e.pointerId);
@@ -818,6 +865,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
           image are the same rectangle, which is what makes toNorm correct. */}
       <Box
         ref={frameRefs}
+        data-markup-frame
         style={{ position: "relative", width: "100%", flex: 1, minHeight: 200,
                  overflow: "hidden", display: "flex",
                  alignItems: "center", justifyContent: "center",
@@ -829,6 +877,10 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                    : tool === "move" ? (moving || pieces.dragging ? "grabbing" : "grab") : "crosshair" }}
         onPointerDown={onPointerDown}
         onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+        // Never the browser's own drag: with a page selection lying over the board (a
+        // double-click or a Shift+click leaves one), a press on it would drag a ghost of the
+        // whole selection and cancel the piece or ink drag under the pointer.
+        onDragStart={(e) => e.preventDefault()}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
@@ -840,15 +892,37 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                      padding: `${imgH * MARKUP_MARGIN}px ${imgW * MARKUP_MARGIN}px`,
                      // Scheme-aware: the app follows the OS light/dark setting.
                      background: "light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5))",
-                     outline: "1px dashed light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-2))",
                      transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-                     transformOrigin: "0 0" }}>
+                     // Nothing on the board is text to select (see onDragStart above).
+                     transformOrigin: "0 0", userSelect: "none" }}>
        {/* The page background behind the image itself, so a transparent PNG
            looks as it did before and its edge stays visible against the
            shaded margin. */}
        <div style={{ position: "relative", display: "inline-block", lineHeight: 0,
-                     background: "var(--mantine-color-body)" }}>
+                     // A flat board's own colour, so no hairline of page shows where the
+                     // picture's edge meets the part of the board that has grown.
+                     background: boardColour ?? "var(--mantine-color-body)" }}>
+        {/* The margin, out to wherever the board has grown: behind the picture (z-index -1 puts
+            it under everything in flow here), reaching outside this box, which changes nothing
+            in the layout, so a board that grows does not move what is on screen. */}
+        <div data-board-margin style={{
+          position: "absolute", zIndex: -1, pointerEvents: "none",
+          left: `${-(grow.l + MARKUP_MARGIN) * 100}%`, right: `${-(grow.r + MARKUP_MARGIN) * 100}%`,
+          top: `${-(grow.t + MARKUP_MARGIN) * 100}%`, bottom: `${-(grow.b + MARKUP_MARGIN) * 100}%`,
+          background: "light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5))",
+          outline: "1px dashed light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-2))",
+        }} />
+        {/* The grown board itself, in a flat board's own colour. A photo has no one colour, so
+            its extra room stays the margin's grey. */}
+        {grow !== NO_GROW && boardColour && (
+          <div data-board-grown style={{
+            position: "absolute", zIndex: -1, pointerEvents: "none", background: boardColour,
+            left: `${-grow.l * 100}%`, right: `${-grow.r * 100}%`,
+            top: `${-grow.t * 100}%`, bottom: `${-grow.b * 100}%`,
+          }} />
+        )}
         <img ref={imgRefs} src={`/api/media/${mediaId}`} alt={alt} draggable={false}
+             onLoad={(e) => setBoardColour(samplePlainColour(e.currentTarget))}
              style={{ display: "block",
                       maxWidth: frameW ? frameW / marginScale : "100%",
                       maxHeight: frameH ? frameH / marginScale : "70vh",
@@ -856,7 +930,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
 
         {/* Jigsaw pieces: over the picture, under every other mark. */}
         <MarkupPieces marks={pieces.shown} boardW={imgBox.w} boardH={imgBox.h}
-                      selectedId={pieces.selected?.id ?? null} />
+                      selectedIds={selectedPieceIds} />
 
         {/* Normalised coordinates go straight in — the same payoff the region
             overlay gets from viewBox="0 0 1 1". The parent shrink-wraps the
@@ -950,6 +1024,21 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                           imgRef={imgRef} frameRef={frameRef}
                           onToggleLock={pieces.toggleLock} onRemove={pieces.remove}
                           stack={pieces.stack} onSetZ={pieces.setZ} />
+        )}
+        {tool === "move" && pieces.selection.length > 1 && imgBox.w > 0 && (
+          <PieceGroupBar marks={pieces.selection} boardW={imgBox.w} boardH={imgBox.h} zoom={zoom}
+                         imgRef={imgRef} frameRef={frameRef}
+                         onToggleLock={pieces.toggleLock} onRemove={pieces.remove} />
+        )}
+        {/* The box being dragged on empty board to select pieces. */}
+        {pieces.marqueeBox && (
+          <div data-piece-marquee style={{
+            position: "absolute", left: pieces.marqueeBox.x, top: pieces.marqueeBox.y,
+            width: pieces.marqueeBox.w, height: pieces.marqueeBox.h, boxSizing: "border-box",
+            border: `${1.5 / zoom}px dashed var(--mantine-color-blue-6)`,
+            background: "color-mix(in srgb, var(--mantine-color-blue-5) 12%, transparent)",
+            pointerEvents: "none", zIndex: 3,
+          }} />
         )}
        </div>
        </div>

@@ -15,8 +15,8 @@ const pen = (id: number) =>
      shape: { points: [[0.1, 0.1], [0.2, 0.2]] } }) as unknown as MediaMark;
 
 const BW = 800, BH = 400;
-const render = (marks: MediaMark[], selectedId: number | null = null) =>
-  renderToStaticMarkup(<MarkupPieces marks={marks} boardW={BW} boardH={BH} selectedId={selectedId} />);
+const render = (marks: MediaMark[], selected: number[] = []) =>
+  renderToStaticMarkup(<MarkupPieces marks={marks} boardW={BW} boardH={BH} selectedIds={new Set(selected)} />);
 
 describe("MarkupPieces", () => {
   it("draws each piece as its source image, in stored order, sized and placed from the mark", () => {
@@ -42,8 +42,13 @@ describe("MarkupPieces", () => {
     expect(html.indexOf('aria-label="Locked"')).toBeLessThan(html.indexOf('src="/api/media/77"'));
   });
   it("the selected piece is outlined", () => {
-    expect(render([piece(1, 66, 0.3, 0.3, 0.2, 1, 0)], 1)).toContain("data-selected=\"true\"");
-    expect(render([piece(1, 66, 0.3, 0.3, 0.2, 1, 0)], null)).not.toContain("data-selected");
+    expect(render([piece(1, 66, 0.3, 0.3, 0.2, 1, 0)], [1])).toContain("data-selected=\"true\"");
+    expect(render([piece(1, 66, 0.3, 0.3, 0.2, 1, 0)], [])).not.toContain("data-selected");
+  });
+  it("every selected piece is outlined, and only those", () => {
+    const html = render([piece(1, 66, 0.3, 0.3, 0.2, 1, 0), piece(2, 67, 0.5, 0.3, 0.2, 1, 0), piece(3, 68, 0.7, 0.3, 0.2, 1, 0)], [1, 3]);
+    const selectedOf = (id: number) => new RegExp(`data-piece="${id}"[^>]*data-selected="true"`).test(html);
+    expect([1, 2, 3].map(selectedOf)).toEqual([true, false, true]);
   });
   it("a source that will not load is a labelled box, not a broken image", () => {
     const html = renderToStaticMarkup(

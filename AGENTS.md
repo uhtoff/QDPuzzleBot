@@ -385,6 +385,15 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   re-encode makes a new media row/path. `/api/media/<id>` relies on this and is served
   `Cache-Control: private, max-age=31536000, immutable` (tiles `max-age=86400, immutable`). If
   bytes for an id ever had to change, the id must change too, or browsers keep the old picture for a year.
+- **Jigsaw boards grow, but only as drawn** (user, 2026-12-23: the board grows by itself and
+  shrinks back). The board's picture is never replaced. Where a piece reaches past the picture's
+  edge the editor, the thumbnail and exports draw the board bigger on that side, in the board's
+  own flat colour, and nothing about the size is stored: it follows from where the pieces are
+  (`frontend/src/lib/boardExtent.ts`). So a piece's centre may sit up to `PIECE_MARGIN` (4)
+  board sizes outside the picture (`bot/core/markup_shape.py`, kept equal in `boardExtent.ts`),
+  while ink, text and stamps keep `MARGIN` (0.25). In `MarkupCanvas` the grown area is painted
+  outside the layout box on purpose, so growth never moves the view; anything that reads a
+  press for pieces must not use the margin-clamped `toNorm` point.
 - **The master sheet template** (`config.master_spreadsheet`) holds only the REFERENCE tab
   and the spreadsheet's named functions. Every tab the bot makes (puzzle, meta, extra,
   Meta Matching, Evidence) is built in code, and new spreadsheets are Drive copies of the

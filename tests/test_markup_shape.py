@@ -212,3 +212,29 @@ def test_a_piece_without_media_is_rejected():
 def test_a_pieces_rotation_is_stored_within_minus_180_to_180(given, stored):
     _, shape, _ = parse_mark(_piece(rot=given))
     assert json.loads(shape)["rot"] == stored
+
+
+# --- a piece may sit well outside the picture (the board grows to hold it) ---
+
+def test_a_piece_centre_may_sit_up_to_four_board_sizes_outside_the_picture():
+    _, shape, _ = parse_mark(_piece(points=[[-4, 5]]))
+    assert json.loads(shape)["points"] == [[-4, 5]]
+    _, shape, _ = parse_mark(_piece(points=[[5, -4]]))
+    assert json.loads(shape)["points"] == [[5, -4]]
+
+
+@pytest.mark.parametrize("point", [[-4.01, 0.5], [0.5, -4.01], [5.01, 0.5], [0.5, 5.01]])
+def test_a_piece_centre_further_out_than_that_is_refused(point):
+    with pytest.raises(MarkupRejected):
+        parse_mark(_piece(points=[point]))
+
+
+@pytest.mark.parametrize("kind_payload", [
+    {"kind": "pen", "points": [[0.5, 0.5], [0.5, 1.3]]},
+    {"kind": "text", "points": [[1.3, 0.5]], "size": 0.05, "text": "x"},
+    {"kind": "stamp", "points": [[0.5, -0.3]], "size": 0.05, "symbol": "tick"},
+])
+def test_the_wider_range_is_for_pieces_only(kind_payload):
+    """Ink, text and stamps keep the quarter-picture margin."""
+    with pytest.raises(MarkupRejected):
+        parse_mark(kind_payload)

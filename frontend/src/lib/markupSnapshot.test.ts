@@ -30,7 +30,7 @@ function fakeCtx() {
     lineTo: rec("lineTo"), closePath: rec("closePath"), stroke: rec("stroke"),
     fill: rec("fill"), fillText: rec("fillText"), scale: rec("scale"),
     translate: rec("translate"), rotate: rec("rotate"),
-    arc: rec("arc"), rect: rec("rect"),
+    arc: rec("arc"), rect: rec("rect"), fillRect: rec("fillRect"),
     measureText: (t: string) => ({ width: t.length * 10 }) as TextMetrics,
   };
   return { ctx: ctx as unknown as SnapshotCtx, calls };
@@ -249,6 +249,31 @@ describe("flattenInto", () => {
     expect([capped.canvas.width, capped.canvas.height]).toEqual([4096, 1024]);
     const full = run(8000, 2000, () => 1, undefined, false);
     expect([full.canvas.width, full.canvas.height]).toEqual([8000, 2000]);
+  });
+
+  it("with a board colour, paints the whole grown area in it before the picture", () => {
+    const drawn = fakeCtx();
+    const img = {} as CanvasImageSource;
+    const text = mark({ kind: "text", text: "hello", shape: { points: [[1.1, 0.2]], size: 0.05 } });
+    flattenInto(() => ({ canvas: {}, ctx: drawn.ctx }), fakeCtx().ctx, img, [text], 1000, 500,
+      { fontFamily: "Arial", scaleFor: () => 1, fill: "#d9d9d9" });
+    const b = snapshotBounds(fakeCtx().ctx, [text], 1000, 500,
+      { rightEdge: 1 + MARKUP_MARGIN, fontFamily: "Arial", lineHeight: TEXT_LINE_HEIGHT });
+    const ops = drawn.calls.map((c) => c.op);
+    const fillAt = ops.indexOf("fillRect");
+    expect(drawn.calls[fillAt].args).toEqual([b.x, b.y, b.w, b.h]);
+    expect(drawn.calls[fillAt].state.fillStyle).toBe("#d9d9d9");
+    expect(fillAt).toBeGreaterThan(ops.indexOf("translate"));
+    expect(fillAt).toBeLessThan(ops.indexOf("drawImage"));
+  });
+
+  it("paints nothing when there is no board colour, or nothing reaches past the picture", () => {
+    const { calls } = run(1000, 500, () => 1); // a note in the margin, no colour
+    expect(calls.some((c) => c.op === "fillRect")).toBe(false);
+    const inside = fakeCtx();
+    flattenInto(() => ({ canvas: {}, ctx: inside.ctx }), fakeCtx().ctx, {} as CanvasImageSource, [], 1000, 500,
+      { fontFamily: "Arial", scaleFor: () => 1, fill: "#d9d9d9" });
+    expect(inside.calls.some((c) => c.op === "fillRect")).toBe(false);
   });
 
   it("throws when either context is unavailable", () => {

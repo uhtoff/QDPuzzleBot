@@ -4,6 +4,7 @@
  *  exception and takes a real canvas). */
 import { isStyledMark, type MediaMark, type StyledMark } from "../types";
 import { MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT } from "./canvasMath";
+import { samplePlainColour } from "./boardColour";
 import { layerCorners } from "./overlay/geometry";
 import { pieceToLayer, piecesUnder } from "./pieces";
 import { STAMP_GEOMETRY, isStampSymbol, resolvePaint } from "./stamps";
@@ -11,7 +12,7 @@ import { STAMP_GEOMETRY, isStampSymbol, resolvePaint } from "./stamps";
 export type SnapshotCtx = Pick<
   CanvasRenderingContext2D,
   | "drawImage" | "save" | "restore" | "scale" | "translate" | "rotate"
-  | "beginPath" | "moveTo" | "lineTo" | "closePath" | "arc" | "rect" | "stroke" | "fill" | "fillText"
+  | "beginPath" | "moveTo" | "lineTo" | "closePath" | "arc" | "rect" | "stroke" | "fill" | "fillText" | "fillRect"
   | "measureText" | "fillStyle" | "strokeStyle" | "lineWidth" | "lineCap" | "lineJoin"
   | "globalAlpha" | "font" | "textBaseline" | "textAlign"
 >;
@@ -269,6 +270,10 @@ export type FlattenOpts = {
   scaleFor: (w: number, h: number) => number;
   /** Decoded piece sources by media id; a piece with no entry is not drawn. */
   pieces?: Map<number, CanvasImageSource>;
+  /** A flat board's own colour: everything outside the picture (where pieces or notes reach
+   *  past its edge) is painted in it, so the grown board is one board. Without it that area
+   *  is left clear. */
+  fill?: string | null;
 };
 
 /** Pure core of flattenMarkup: canvas creation is injected so it runs without
@@ -295,12 +300,17 @@ export function flattenInto<C>(
   if (!ctx) throw new Error("Canvas isn't available in this browser.");
   ctx.scale(s, s);
   ctx.translate(-b.x, -b.y);
+  if (opts.fill && (b.x < 0 || b.y < 0 || b.w > imgW || b.h > imgH)) {
+    ctx.fillStyle = opts.fill;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+  }
   drawMarkup(ctx, img, marks, imgW, imgH, textOpts, opts.pieces);
   return canvas;
 }
 
 /** Renders `img` and its marks (margin notes included) onto a fresh canvas,
- *  at natural size times `opts.scaleFor`. Throws if canvas is unavailable. */
+ *  at natural size times `opts.scaleFor`. Throws if canvas is unavailable. A picture that is
+ *  one flat colour (a jigsaw board) is extended in that colour unless `opts.fill` says otherwise. */
 export function flattenMarkup(
   img: CanvasImageSource,
   marks: MediaMark[],
@@ -316,7 +326,7 @@ export function flattenMarkup(
       return { canvas, ctx: canvas.getContext("2d") };
     },
     document.createElement("canvas").getContext("2d"),
-    img, marks, imgW, imgH, opts,
+    img, marks, imgW, imgH, opts.fill !== undefined ? opts : { ...opts, fill: samplePlainColour(img) },
   );
 }
 

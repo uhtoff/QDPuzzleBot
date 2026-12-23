@@ -42,6 +42,11 @@ MAX_TEXT = 500
 #: frontend/src/lib/canvasMath.ts — the editor clamps to the same bounds.
 MARGIN = 0.25
 
+#: How far outside the image a jigsaw piece's centre may sit, on each side. A board grows
+#: (on screen and in exports) to hold the pieces put beyond its edge, up to this. MUST match
+#: PIECE_MARGIN in frontend/src/lib/boardExtent.ts, which holds a drag inside it.
+PIECE_MARGIN = 4.0
+
 _COLOUR = re.compile(r"#[0-9a-fA-F]{6}")  # used with fullmatch: "$" lets "\n" through
 
 
@@ -58,17 +63,17 @@ def _float(value, message):
         raise MarkupRejected(message) from None
 
 
-def _coord(value):
-    """One normalised coordinate as a float in 0-1.
+def _coord(value, margin=MARGIN):
+    """One normalised coordinate as a float in 0-1, or up to `margin` outside it.
 
     bool is excluded explicitly: it is a subclass of int, so a plain numeric
     check would accept True and place a mark at the image's far corner.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise MarkupRejected("Coordinates must be numbers.")
-    out = _float(value, f"Coordinates must be between {-MARGIN} and {1 + MARGIN}.")
-    if not (-MARGIN <= out <= 1.0 + MARGIN):
-        raise MarkupRejected(f"Coordinates must be between {-MARGIN} and {1 + MARGIN}.")
+    out = _float(value, f"Coordinates must be between {-margin} and {1 + margin}.")
+    if not (-margin <= out <= 1.0 + margin):
+        raise MarkupRejected(f"Coordinates must be between {-margin} and {1 + margin}.")
     return out
 
 
@@ -81,14 +86,14 @@ def _number(value, name, low, high):
     return out
 
 
-def _points(raw, least, most):
+def _points(raw, least, most, margin=MARGIN):
     if not isinstance(raw, list) or not (least <= len(raw) <= most):
         raise MarkupRejected("That mark has the wrong number of points.")
     out = []
     for point in raw:
         if not isinstance(point, (list, tuple)) or len(point) != 2:
             raise MarkupRejected("Each point needs an x and a y.")
-        out.append([_coord(point[0]), _coord(point[1])])
+        out.append([_coord(point[0], margin), _coord(point[1], margin)])
     return out
 
 
@@ -123,7 +128,7 @@ def parse_mark(payload) -> tuple[str, str, str | None]:
             raise MarkupRejected("A text box needs some text.")
         return kind, json.dumps({"points": points, "size": size}), text
     if kind == PIECE:
-        points = _points(payload.get("points"), 1, 1)
+        points = _points(payload.get("points"), 1, 1, PIECE_MARGIN)
         media = payload.get("media")
         if isinstance(media, bool) or not isinstance(media, int) or media < 1:
             raise MarkupRejected("A piece needs the picture it shows.")

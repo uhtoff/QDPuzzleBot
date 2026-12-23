@@ -1,7 +1,8 @@
 // Editing a jigsaw piece in mark-up: which handle a press lands on, what a drag
 // does to the piece, and what PATCH that makes. Board px are the editor's own
 // (unzoomed) image px; the overlay's Layer maths does the work (see pieces.ts).
-import { MARKUP_MARGIN, type ViewTransform } from "./canvasMath";
+import type { ViewTransform } from "./canvasMath";
+import { pieceLimits, type Limits } from "./boardExtent";
 import { dragLayer, handleAt, handlePoints, normalizeDeg } from "./overlay/geometry";
 import type { Point } from "./overlay/types";
 import { layerToPiece, pieceToLayer } from "./pieces";
@@ -18,7 +19,7 @@ export const PIECE_W_MAX = 2;
 export type PieceHandle = "body" | "nw" | "ne" | "se" | "sw" | "rotate";
 const CORNERS = ["nw", "ne", "se", "sw"] as const;
 
-const clampMargin = (v: number) => Math.min(1 + MARKUP_MARGIN, Math.max(-MARKUP_MARGIN, v));
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
 
 /** The handle (or the body) under a screen point; `view` maps board px to screen px. */
@@ -46,14 +47,16 @@ export function pieceHandleSpots(
 export type PieceGeometry = { points: [[number, number]]; w: number; rot: number };
 
 /** The piece after dragging `handle` from `from` to `to` (board px), kept inside what the
- *  server accepts: centre within the margin, width in range, rotation in (-180, 180]. */
+ *  server accepts: centre within `limits` (the board as it is now, plus its margin), width in
+ *  range, rotation in (-180, 180]. */
 export function dragPiece(
   m: MediaMark, boardW: number, boardH: number, handle: PieceHandle, from: Point, to: Point, shift: boolean,
+  limits: Limits = pieceLimits(),
 ): PieceGeometry {
   const moved = layerToPiece(dragLayer(pieceToLayer(m, boardW, boardH), handle, from, to, { shift }), boardW, boardH);
   const [[x, y]] = moved.points;
   return {
-    points: [[clampMargin(x), clampMargin(y)]],
+    points: [[clamp(x, limits.x0, limits.x1), clamp(y, limits.y0, limits.y1)]],
     w: Math.min(PIECE_W_MAX, Math.max(PIECE_W_MIN, moved.w)),
     rot: normalizeDeg(moved.rot),
   };

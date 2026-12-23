@@ -2,7 +2,7 @@
 // bigger than a small one), the widest at most today's single-piece size, laid out as a loose
 // grid (columns = ceil(sqrt(n)), as boardLayout does) fitted inside the visible area, which is
 // itself held inside the board plus the server's margin so every centre is accepted.
-import { MARKUP_MARGIN } from "./canvasMath";
+import { pieceLimits, type Limits } from "./boardExtent";
 import { PIECE_W, PIECE_W_MAX, PIECE_W_MIN } from "./pieceEdit";
 
 /** Free space between cells, as a fraction of the biggest piece (as boardLayout's). */
@@ -43,11 +43,13 @@ export function layoutPieceBatch(
   sizes: { w: number; h: number }[], view: Area, boardW: number, boardH: number,
   /** Board px per natural px, to keep the board's existing scale; omitted, the batch is fitted to the view. */
   scale?: number | null,
+  /** Where a centre may go: the board as it is now (grown or not) plus its margin. */
+  limits: Limits = pieceLimits(),
 ): { widths: number[]; points: [number, number][] } {
   if (sizes.length === 0) return { widths: [], points: [] };
-  const lo = -MARKUP_MARGIN, hi = 1 + MARKUP_MARGIN;
-  const c = (v: number) => Math.max(lo, Math.min(hi, v));
-  let a = { left: c(view.left), right: c(view.right), top: c(view.top), bottom: c(view.bottom) };
+  const cx_ = (v: number) => Math.max(limits.x0, Math.min(limits.x1, v));
+  const cy_ = (v: number) => Math.max(limits.y0, Math.min(limits.y1, v));
+  let a = { left: cx_(view.left), right: cx_(view.right), top: cy_(view.top), bottom: cy_(view.bottom) };
   // A sliver, an inverted or a wholly off-board view is no place to lay pieces: use the board.
   if (!(a.right - a.left >= MIN_VIEW) || !(a.bottom - a.top >= MIN_VIEW)) a = { left: 0, top: 0, right: 1, bottom: 1 };
   const areaW = (a.right - a.left) * boardW, areaH = (a.bottom - a.top) * boardH;
@@ -63,7 +65,7 @@ export function layoutPieceBatch(
     : Math.min(PIECE_W * boardW / maxW, areaW / (cols * cellW), areaH / (rows * cellH));
   // At the board's scale a grid can be wider than the board plus margin: fewer columns, more rows.
   if (scale != null && scale > 0) {
-    cols = Math.min(cols, Math.max(1, Math.floor((hi - lo) * boardW / (cellW * k))));
+    cols = Math.min(cols, Math.max(1, Math.floor((limits.x1 - limits.x0) * boardW / (cellW * k))));
     rows = Math.ceil(n / cols);
   }
   const gridW = cols * cellW * k, gridH = rows * cellH * k;
@@ -77,8 +79,8 @@ export function layoutPieceBatch(
     const pitch = count > 1 ? Math.min(p, (hiPx - first) / (count - 1)) : p;
     return (i: number) => Math.min(hiPx, Math.max(loPx, first + i * pitch));
   };
-  const cx = axis(x0, cellW * k, cols, lo * boardW, hi * boardW);
-  const cy = axis(y0, cellH * k, rows, lo * boardH, hi * boardH);
+  const cx = axis(x0, cellW * k, cols, limits.x0 * boardW, limits.x1 * boardW);
+  const cy = axis(y0, cellH * k, rows, limits.y0 * boardH, limits.y1 * boardH);
   return {
     widths: sizes.map((s) => Math.min(PIECE_W_MAX, Math.max(PIECE_W_MIN, round4(s.w * k / boardW)))),
     points: sizes.map((_, i) => [
