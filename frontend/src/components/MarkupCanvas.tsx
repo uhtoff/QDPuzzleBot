@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActionIcon, Box, Button, ColorSwatch, Group, Modal, Slider, Stack, Textarea, Tooltip } from "@mantine/core";
 import { useElementSize, useMergedRef } from "@mantine/hooks";
 import {
@@ -23,7 +23,7 @@ import { PostToDiscordModal } from "./PostToDiscordModal";
 import { pieceIsSolid } from "../lib/pieceAlpha";
 import { MarkupPieces } from "./MarkupPieces";
 import { PiecePicker } from "./PiecePicker";
-import { PieceSelection } from "./PieceSelection";
+import { PieceGroupBar, PieceSelection } from "./PieceSelection";
 import { usePieceEditor } from "../hooks/usePieceEditor";
 import { usePieceUploads } from "../hooks/usePieceUploads";
 import type { PickerImage } from "../lib/overlay/pickerImages";
@@ -366,9 +366,10 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     escapeTaken: pickerOpen,
   });
   const { deselect: deselectPiece } = pieces;
+  const selectedPieceIds = useMemo(() => new Set(pieces.selection.map((m) => m.id)), [pieces.selection]);
   // A piece stays selected only while the Move tool is out.
   useEffect(() => { if (tool !== "move") deselectPiece(); }, [tool, deselectPiece]);
-  const holdEscape = pieces.selected != null || pickerOpen;
+  const holdEscape = pieces.hasSelection || pickerOpen;
   useEffect(() => { onHoldEscape?.(holdEscape); }, [holdEscape, onHoldEscape]);
   useEffect(() => () => onHoldEscape?.(false), [onHoldEscape]);
 
@@ -442,12 +443,12 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     if (tool === "move") {
       // The selected piece's handles first: its rotate handle sits outside it.
       if (pieces.pressHandle(e)) return;
-      // Empty space does nothing: Move never creates a mark.
+      // Move never creates a mark: a drag on empty space is a box that selects pieces.
       const m = topMarkAt((marks.data ?? []).filter((x) => !isPendingMark(x)), imgBox.w, imgBox.h,
         at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom, pieceIsSolid);
       if (m?.kind === "piece") { pieces.pressPiece(e, m); return; }
+      if (!m) { pieces.pressBoard(e); return; }
       pieces.deselect();
-      if (!m) return;
       moveDrag.current = { id: m.id, start: at, points: m.shape.points, dx: 0, dy: 0 };
       setMoving({ id: m.id, from: m.shape.points, dx: 0, dy: 0 });
       (e.target as Element).setPointerCapture?.(e.pointerId);
@@ -856,7 +857,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
 
         {/* Jigsaw pieces: over the picture, under every other mark. */}
         <MarkupPieces marks={pieces.shown} boardW={imgBox.w} boardH={imgBox.h}
-                      selectedId={pieces.selected?.id ?? null} />
+                      selectedIds={selectedPieceIds} />
 
         {/* Normalised coordinates go straight in — the same payoff the region
             overlay gets from viewBox="0 0 1 1". The parent shrink-wraps the
@@ -950,6 +951,21 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                           imgRef={imgRef} frameRef={frameRef}
                           onToggleLock={pieces.toggleLock} onRemove={pieces.remove}
                           stack={pieces.stack} onSetZ={pieces.setZ} />
+        )}
+        {tool === "move" && pieces.selection.length > 1 && imgBox.w > 0 && (
+          <PieceGroupBar marks={pieces.selection} boardW={imgBox.w} boardH={imgBox.h} zoom={zoom}
+                         imgRef={imgRef} frameRef={frameRef}
+                         onToggleLock={pieces.toggleLock} onRemove={pieces.remove} />
+        )}
+        {/* The box being dragged on empty board to select pieces. */}
+        {pieces.marqueeBox && (
+          <div data-piece-marquee style={{
+            position: "absolute", left: pieces.marqueeBox.x, top: pieces.marqueeBox.y,
+            width: pieces.marqueeBox.w, height: pieces.marqueeBox.h, boxSizing: "border-box",
+            border: `${1.5 / zoom}px dashed var(--mantine-color-blue-6)`,
+            background: "color-mix(in srgb, var(--mantine-color-blue-5) 12%, transparent)",
+            pointerEvents: "none", zIndex: 3,
+          }} />
         )}
        </div>
        </div>

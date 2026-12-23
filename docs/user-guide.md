@@ -1370,6 +1370,13 @@ With the **Move** tool selected:
 - When pieces overlap, **Forward** and **Backward** (the chevron buttons beside Lock) move the
   selected piece past the next piece it overlaps, and **To front** and **To back** put it above
   or below every piece; a locked piece keeps its place.
+- **Several pieces at once:** **Shift+click** a piece to add it to the selection (or take
+  it out), or **drag a box** on empty board to select every piece it touches (hold **Shift**
+  to add to what is already selected). Drag any one of them and they all move together,
+  keeping their layout; locked ones stay where they are. Under the group, **Lock all** locks
+  them (**Unlock all** when every one is locked) and **Remove** takes off the unlocked ones.
+  Resizing, rotating and stacking are for one piece at a time. A plain click on one piece of
+  the group selects just that piece; a click on empty board, or **Esc**, lets them all go.
 
 A **locked** piece cannot be moved, resized, rotated or removed by anyone until somebody
 unlocks it, so a piece you have fitted stays fitted. Pieces sit *under* lines, text and

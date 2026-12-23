@@ -99,3 +99,19 @@ fakes.
     the board and add the same six again with the default **Keep their sizes**: they land at the
     board's existing scale (about the size of the first six), larger flags clearly bigger
     than smaller ones, running past the screen if need be.
+18. Several pieces at once (added 2026-12-23, not yet run on the real server; the e2e suite
+    covers one browser, so the teammate's view is what to look at here). On a board with at
+    least five pieces, A and B both in mark-up with **Move**:
+    - A clicks one piece, then **Shift+clicks** two more: all three are outlined, the handles go,
+      and a bar under them reads "3 pieces" with **Lock all** and **Remove**;
+    - A drags one of the three: all three move together, keeping their layout, and B sees all
+      three land in their new places without reloading;
+    - A drags a box on empty board round two other pieces: those two are selected instead;
+      with **Shift** held, a second box adds to the selection;
+    - B locks one of A's selected pieces; A drags the group: the locked piece stays, the rest
+      move, and there is no error message;
+    - A clicks **Lock all**: B sees every badge appear; **Unlock all** clears them;
+    - A selects about 20 pieces with a box and drags them: they all move, and B's view catches
+      up within a second or two with no pieces left behind;
+    - A clicks **Remove** on a group with one locked piece in it: the others go and the locked
+      one stays, for A and B.

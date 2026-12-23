@@ -9,6 +9,8 @@ import { piecesUnder } from "../lib/pieces";
 import type { MediaMark } from "../types";
 import { MarkupPieces } from "./MarkupPieces";
 
+const NONE_SELECTED: ReadonlySet<number> = new Set();
+
 export const THUMB = 64;
 
 export function BoardThumb({ mediaId, src, alt = "" }: { mediaId: number; src: string; alt?: string }) {
@@ -42,7 +44,7 @@ export function BoardThumbView({ src, marks, natural: given = null, alt = "" }: 
         overflow: "hidden",
       }}>
         <img src={src} alt={alt} style={{ display: "block", width: "100%", height: "100%" }} />
-        <MarkupPieces marks={pieces} boardW={bw} boardH={bh} selectedId={null} />
+        <MarkupPieces marks={pieces} boardW={bw} boardH={bh} selectedIds={NONE_SELECTED} />
       </div>
     </Box>
   );
