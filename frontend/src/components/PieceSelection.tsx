@@ -10,7 +10,7 @@ import {
 import { HANDLE_PX, layerBounds } from "../lib/overlay/geometry";
 import { pieceHandleSpots, placePieceBar } from "../lib/pieceEdit";
 import { pieceToLayer } from "../lib/pieces";
-import { groupBounds } from "../lib/pieceSelect";
+import { groupBounds, groupLabel } from "../lib/pieceSelect";
 import type { StackPlan } from "../lib/pieceStack";
 import type { MediaMark } from "../types";
 
@@ -68,8 +68,9 @@ function useBarPlacement(
   return { barRef, style };
 }
 
-/** The bar for several selected pieces: how many, and Lock / Unlock and Remove for all of
- *  them. There are no handles: a group is moved by dragging any of its pieces. */
+/** The bar for a selected group (pieces, and ink, text and stamps): what it holds, Lock / Unlock
+ *  for its pieces, and Remove for all of it. There are no handles: a group is moved by dragging
+ *  any of its members. */
 export function PieceGroupBar({ marks, boardW, boardH, zoom, imgRef, frameRef, onToggleLock, onRemove }: {
   marks: MediaMark[]; boardW: number; boardH: number; zoom: number;
   imgRef: RefObject<HTMLImageElement | null>; frameRef: RefObject<HTMLDivElement | null>;
@@ -77,7 +78,10 @@ export function PieceGroupBar({ marks, boardW, boardH, zoom, imgRef, frameRef, o
 }) {
   const b = groupBounds(marks, boardW, boardH) ?? { x: 0, y: 0, w: 0, h: 0 };
   const { barRef, style } = useBarPlacement(b, boardW, zoom, imgRef, frameRef);
+  const pieces = marks.filter((m) => m.kind === "piece");
+  /** Whether nothing here can be removed: every member is a locked piece. */
   const allLocked = marks.every((m) => m.shape.locked);
+  const piecesLocked = pieces.length > 0 && pieces.every((m) => m.shape.locked);
   const anyLocked = marks.some((m) => m.shape.locked);
   return (
     <Paper ref={barRef} shadow="sm" p={4} withBorder data-piece-group-bar
@@ -85,12 +89,15 @@ export function PieceGroupBar({ marks, boardW, boardH, zoom, imgRef, frameRef, o
            onDoubleClick={(e) => e.stopPropagation()}
            style={style}>
       <Group gap={6} wrap="nowrap">
-        <Text size="xs" fw={500} px={4}>{marks.length} pieces</Text>
-        <Button size="xs" variant="light"
-                leftSection={allLocked ? <IconLockOpen size={14} /> : <IconLock size={14} />}
-                onClick={onToggleLock}>
-          {allLocked ? "Unlock all" : "Lock all"}
-        </Button>
+        <Text size="xs" fw={500} px={4}>{groupLabel(marks)}</Text>
+        {/* Only pieces lock, so a group of ink alone has no lock button. */}
+        {pieces.length > 0 && (
+          <Button size="xs" variant="light"
+                  leftSection={piecesLocked ? <IconLockOpen size={14} /> : <IconLock size={14} />}
+                  onClick={onToggleLock}>
+            {piecesLocked ? "Unlock all" : "Lock all"}
+          </Button>
+        )}
         <Tooltip label={allLocked ? "Unlock to remove" : "The locked pieces stay"} disabled={!anyLocked}>
           {/* A disabled button gets no pointer events, so the tooltip hangs on a wrapper. */}
           <span style={{ display: "inline-block" }}>

@@ -131,3 +131,20 @@ fakes.
     - A moves every piece back onto the original board: it shrinks back to its first size;
     - on an ordinary screenshot with one piece dragged off its edge, the extra room is grey,
       not white.
+20. Marks with pieces (added 2026-12-23, not yet run on the real server). On a jigsaw board
+    with a few pieces, A and B both in mark-up:
+    - A draws a line and types a text on one piece, then with **Move** drags a box round the
+      piece: the piece, the line and the text are all outlined and the bar reads
+      "1 piece, 2 marks";
+    - A drags the piece: line and text go with it, exactly in place on the piece, and B sees
+      all three land without reloading;
+    - A drags the group down past the board's edge, twice: the board grows and the marks stay
+      on the piece;
+    - on the grown part, A draws a line, types a text, places a stamp and erases the line: all
+      work as they do on the original board, and B sees each;
+    - A **Shift+clicks** two lines: the bar reads "2 marks" with **Remove** and no lock button;
+      **Remove** deletes both for A and B;
+    - A moves every piece back onto the original board, leaving a text on the grown part: the
+      board stays grown just far enough to keep that text; erase the text and it shrinks back;
+    - an older picture with notes in its margin (made before this change) looks as it did:
+      same line breaks, same margin.

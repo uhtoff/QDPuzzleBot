@@ -389,11 +389,16 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   shrinks back). The board's picture is never replaced. Where a piece reaches past the picture's
   edge the editor, the thumbnail and exports draw the board bigger on that side, in the board's
   own flat colour, and nothing about the size is stored: it follows from where the pieces are
-  (`frontend/src/lib/boardExtent.ts`). So a piece's centre may sit up to `MARK_REACH` (4)
-  board sizes outside the picture (`bot/core/markup_shape.py`, kept equal in `boardExtent.ts`),
-  while ink, text and stamps keep `MARGIN` (0.25). In `MarkupCanvas` the grown area is painted
-  outside the layout box on purpose, so growth never moves the view; anything that reads a
-  press for pieces must not use the margin-clamped `toNorm` point.
+  (`frontend/src/lib/boardExtent.ts`). So any mark's coordinates may sit up to `MARK_REACH` (4)
+  board sizes outside the picture (`bot/core/markup_shape.py`, kept equal in `boardExtent.ts`).
+  Only pieces grow the board; ink, text and stamps may go anywhere on it and in its band, and
+  the board stays big enough to keep them in that band (user, 2026-12-23: marks go wherever
+  pieces can). `MARGIN` (0.25) is now only the width of the band. In `MarkupCanvas` the grown
+  area is painted outside the layout box on purpose, so growth never moves the view; `toNorm`
+  holds a point to the board's current limits, so a hit test must use the unclamped point.
+- **A mark-up selection holds any kind of mark** (pieces, ink, text, stamps): Shift+click or a
+  box, moved by one delta (`frontend/src/lib/pieceSelect.ts`, `usePieceEditor`). Only pieces
+  lock; handles and stacking are single-piece.
 - **The master sheet template** (`config.master_spreadsheet`) holds only the REFERENCE tab
   and the spreadsheet's named functions. Every tab the bot makes (puzzle, meta, extra,
   Meta Matching, Evidence) is built in code, and new spreadsheets are Drive copies of the

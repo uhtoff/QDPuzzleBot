@@ -73,6 +73,8 @@ const TEXT_MAX = 0.06;
  *  one stroke from between its neighbours. */
 const ERASER_MIN = 0.0075;
 const ERASER_MAX = 0.06;
+/** Round a selected text or stamp mark (a selected stroke gets a dashed box in the SVG). */
+const SELECTED_OUTLINE = "1.5px dashed var(--mantine-color-blue-5)";
 
 /** Slider position → eraser radius as a fraction of the image's height. */
 function eraserRadiusFor(width: number): number {
@@ -420,7 +422,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     w: 1 + grow.l + grow.r + 2 * MARKUP_MARGIN, h: 1 + grow.t + grow.b + 2 * MARKUP_MARGIN,
   };
   const { deselect: deselectPiece } = pieces;
-  const selectedPieceIds = useMemo(() => new Set(pieces.selection.map((m) => m.id)), [pieces.selection]);
+  const selectedMarkIds = useMemo(() => new Set(pieces.selection.map((m) => m.id)), [pieces.selection]);
   // A piece stays selected only while the Move tool is out.
   useEffect(() => { if (tool !== "move") deselectPiece(); }, [tool, deselectPiece]);
   const holdEscape = pieces.hasSelection || pickerOpen;
@@ -505,7 +507,8 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       const hit = (rect && normPoint(e.clientX, e.clientY, rect, MARK_REACH)) ?? at;
       const m = topMarkAt((marks.data ?? []).filter((x) => !isPendingMark(x)), imgBox.w, imgBox.h,
         hit[0] * imgBox.w, hit[1] * imgBox.h, MOVE_GRAB_PX / zoom, pieceIsSolid);
-      if (m?.kind === "piece") { pieces.pressPiece(e, m); return; }
+      // Pieces, a Shift+click on anything, and a press on one of several selected marks.
+      if (m && pieces.pressMark(e, m)) return;
       if (!m) { pieces.pressBoard(e); return; }
       pieces.deselect();
       moveDrag.current = { id: m.id, start: at, points: m.shape.points, dx: 0, dy: 0 };
@@ -655,7 +658,9 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
 
   /** A mark's points, shifted by the drag preview if it is the one being moved. */
   const pointsOf = (m: MediaMark): [number, number][] =>
-    moving && moving.id === m.id ? translatePoints(moving.from, moving.dx, moving.dy) : m.shape.points;
+    moving && moving.id === m.id ? translatePoints(moving.from, moving.dx, moving.dy)
+      // Moved as one of a selected group: the group's preview.
+      : pieces.live?.get(m.id)?.points ?? m.shape.points;
 
   /** Double-clicking a text mark (Move tool) opens its editor where a new one
    *  would open for a click on the mark's anchor, so the text does not jump. */
@@ -943,7 +948,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
 
         {/* Jigsaw pieces: over the picture, under every other mark. */}
         <MarkupPieces marks={pieces.shown} boardW={imgBox.w} boardH={imgBox.h}
-                      selectedIds={selectedPieceIds} />
+                      selectedIds={selectedMarkIds} />
 
         {/* Normalised coordinates go straight in — the same payoff the region
             overlay gets from viewBox="0 0 1 1". The parent shrink-wraps the
@@ -963,6 +968,19 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
           {(marks.data ?? []).filter((m): m is StyledMark => isStyledMark(m) && (m.kind === "pen" || m.kind === "line")).map((m) => (
             <MarkShape key={m.id} mark={m} points={pointsOf(m)} />
           ))}
+          {/* A selected stroke: a dashed box round its points (text and stamps are outlined on
+              their own elements below). */}
+          {pieces.selection.filter((m) => m.kind === "pen" || m.kind === "line").map((m) => {
+            const pts = pointsOf(m);
+            const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+            const x = Math.min(...xs), y = Math.min(...ys);
+            return (
+              <rect key={`sel-${m.id}`} data-mark-selected={m.id} x={x} y={y}
+                    width={Math.max(...xs) - x} height={Math.max(...ys) - y}
+                    fill="none" stroke="var(--mantine-color-blue-5)" strokeWidth={1.5}
+                    strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+            );
+          })}
           {stroke.length > 1 && (
             <polyline points={stroke.map(([x, y]) => `${x},${y}`).join(" ")}
                       fill="none" stroke={colour}
@@ -998,12 +1016,13 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
             const [[x, y]] = pointsOf(m);
             if (m.kind === "stamp") {
               return (
-                <div key={m.id}
+                <div key={m.id} data-mark-selected={selectedMarkIds.has(m.id) ? m.id : undefined}
                      style={{
                        position: "absolute",
                        left: `${((x + textBox.l) / textBox.w) * 100}%`,
                        top: `${((y + textBox.t) / textBox.h) * 100}%`,
                        transform: "translate(-50%, -50%)", pointerEvents: "none",
+                       outline: selectedMarkIds.has(m.id) ? SELECTED_OUTLINE : undefined,
                      }}>
                   <StampGlyph symbol={m.shape.symbol as StampSymbol} colour={m.style.colour}
                               opacity={m.style.opacity} size={(m.shape.size ?? 0) * imgBox.h} />
@@ -1013,6 +1032,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
             return (
               <div
                 key={m.id}
+                data-mark-selected={selectedMarkIds.has(m.id) ? m.id : undefined}
                 style={{
                   position: "absolute",
                   left: `${((x + textBox.l) / textBox.w) * 100}%`,
@@ -1022,6 +1042,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                   fontSize: (m.shape.size ?? TEXT_DEFAULT_SIZE) * (imgBox.h || 0),
                   color: m.style.colour, opacity: m.style.opacity,
                   whiteSpace: "pre-wrap", userSelect: "none",
+                  outline: selectedMarkIds.has(m.id) ? SELECTED_OUTLINE : undefined,
                   // Erasing text goes through the frame's circle hit-test too,
                   // so this layer stays transparent to the pointer.
                   pointerEvents: "none",
@@ -1038,7 +1059,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                           onToggleLock={pieces.toggleLock} onRemove={pieces.remove}
                           stack={pieces.stack} onSetZ={pieces.setZ} />
         )}
-        {tool === "move" && pieces.selection.length > 1 && imgBox.w > 0 && (
+        {tool === "move" && (pieces.selection.length > 1 || (pieces.selection.length === 1 && !pieces.selected)) && imgBox.w > 0 && (
           <PieceGroupBar marks={pieces.selection} boardW={imgBox.w} boardH={imgBox.h} zoom={zoom}
                          imgRef={imgRef} frameRef={frameRef}
                          onToggleLock={pieces.toggleLock} onRemove={pieces.remove} />

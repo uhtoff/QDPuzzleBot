@@ -441,7 +441,25 @@ export class FakeApi {
     if (markId == null) {
       if (method !== "POST") return null;
       const mark = b.mark as Record<string, unknown> | undefined;
-      if (!mark || mark.kind !== "piece") return null; // only pieces are faked
+      if (!mark) return null;
+      // Ink, text and stamps: stored as the server stores them (bot/core/markup.py), the shape
+      // holding the points and, for text and stamps, the size (and a stamp's symbol).
+      if (mark.kind !== "piece") {
+        const ipts = mark.points as [number, number][];
+        if (!Array.isArray(ipts) || ipts.length < 1) return json({ error: "bad mark" }, 400);
+        const inked: MediaMark = {
+          id: this.nextMarkId++, media_id: mediaId, kind: mark.kind as MediaMark["kind"],
+          text: typeof mark.text === "string" ? mark.text : null,
+          style: (b.style ?? {}) as MediaMark["style"],
+          shape: { points: ipts, ...(mark.size !== undefined ? { size: mark.size as number } : {}),
+                  ...(mark.symbol !== undefined ? { symbol: mark.symbol as string } : {}) },
+        } as MediaMark;
+        list.push(inked);
+        const made: Record<string, unknown> = { op: "upsert", mark: clone(inked) };
+        if (typeof b.client_token === "string") made.client_token = b.client_token;
+        this.pushMarkup(mediaId, made);
+        return json(clone(inked), 201);
+      }
       const pts = mark.points as [number, number][];
       if (typeof mark.media !== "number" || typeof mark.w !== "number" || typeof mark.ar !== "number"
           || typeof mark.rot !== "number" || !Array.isArray(pts) || pts.length !== 1) {
@@ -468,7 +486,15 @@ export class FakeApi {
       this.pushMarkup(mediaId, { op: "delete", mark_id: markId });
       return json({ ok: true });
     }
-    if (method !== "PATCH" || mark.kind !== "piece") return null;
+    if (method !== "PATCH") return null;
+    if (mark.kind !== "piece") {
+      // A move (points), a restyle or an edited text, as update_mark takes them.
+      if (b.points) mark.shape.points = b.points as [number, number][];
+      if (b.style) mark.style = { ...mark.style, ...(b.style as object) } as MediaMark["style"];
+      if (typeof b.text === "string") mark.text = b.text;
+      this.pushMarkup(mediaId, { op: "upsert", mark: clone(mark) });
+      return json(clone(mark));
+    }
     const piece = (b.piece ?? {}) as { w?: number; rot?: number; locked?: boolean; z?: number };
     if (mark.shape.locked && piece.locked !== false) return json(LOCKED, 409);
     if (piece.z !== undefined && !validZ(piece.z)) return json({ error: "Piece order is out of range." }, 400);
