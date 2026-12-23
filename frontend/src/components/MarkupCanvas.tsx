@@ -8,7 +8,7 @@ import {
 import { isStyledMark, type MarkKind, type MarkStyle, type MediaMark, type PostTarget, type StyledMark } from "../types";
 import { useCreateMark, useDeleteMark, useMarkup, useMediaInfo, usePostImage, useUpdateMark } from "../api";
 import {
-  MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT, clampMove, isPanPress, isTypingTarget as isTypingEl, markHit, normPoint,
+  MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT, isPanPress, isTypingTarget as isTypingEl, markHit, normPoint,
   topMarkAt, translatePoints,
 } from "../lib/canvasMath";
 import { StampGlyph } from "./StampGlyph";
@@ -24,7 +24,9 @@ import { pieceIsSolid } from "../lib/pieceAlpha";
 import { MarkupPieces } from "./MarkupPieces";
 import { PiecePicker } from "./PiecePicker";
 import { PieceGroupBar, PieceSelection } from "./PieceSelection";
-import { boardGrow, extentBox, fitZoom, NO_GROW, MARK_REACH, boardLimits, sameGrow, type Grow } from "../lib/boardExtent";
+import {
+  boardGrow, boardLimits, extentBox, fitZoom, holdMove, MARK_REACH, NO_GROW, normIn, sameGrow, type Grow,
+} from "../lib/boardExtent";
 import { samplePlainColour } from "../lib/boardColour";
 import { usePieceEditor } from "../hooks/usePieceEditor";
 import { usePieceUploads } from "../hooks/usePieceUploads";
@@ -257,7 +259,10 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const growRef = useRef<Grow>(NO_GROW);
   if (!sameGrow(growRef.current, growNow)) growRef.current = growNow;
   const grow = growRef.current;
-  const pieceRange = useMemo(() => boardLimits(grow), [grow]);
+  /** Where a mark may be put: the board as it is now plus its band. */
+  const boardRange = useMemo(() => boardLimits(grow), [grow]);
+  const boardRangeRef = useRef(boardRange);
+  boardRangeRef.current = boardRange;
   /** The board's own colour when it is one flat colour: the grown part is drawn in it. */
   const [boardColour, setBoardColour] = useState<string | null>(null);
   /** The zoom at which the whole (grown) board fits: Fit goes here, and zooming out stops at half of it. */
@@ -373,12 +378,13 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     zoomAt(factor, (rect?.width ?? 0) / 2, (rect?.height ?? 0) / 2);
   };
 
-  /** Pointer position as normalised image coordinates. getBoundingClientRect
-   *  already reflects any CSS transform, so this stays correct at every zoom. */
+  /** Pointer position as normalised image coordinates, held inside the board as it is now
+   *  plus its band. getBoundingClientRect already reflects any CSS transform, so this stays
+   *  correct at every zoom. */
   const toNorm = useCallback((e: React.PointerEvent): [number, number] | null => {
     const rect = imgRef.current?.getBoundingClientRect();
     if (!rect) return null;
-    return normPoint(e.clientX, e.clientY, rect, MARKUP_MARGIN);
+    return normIn(e.clientX, e.clientY, rect, boardRangeRef.current);
   }, []);
 
   /** Save a new mark. It is on screen at once (under a pending id) and saved
@@ -405,8 +411,14 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
   const pieces = usePieceEditor({
     marks: marks.data ?? [], imgRef, frameRef, boardW: imgBox.w, boardH: imgBox.h, create, updateMark, deleteMark,
     forget: (id) => { mine.current = mine.current.filter((e) => e.id !== id); },
-    escapeTaken: pickerOpen, limits: pieceRange,
+    escapeTaken: pickerOpen, limits: boardRange,
   });
+  /** The text layer's box, in fractions of the picture: how far it starts left of and above
+   *  the picture, and its whole width and height (the grown board plus its band). */
+  const textBox = {
+    l: grow.l + MARKUP_MARGIN, t: grow.t + MARKUP_MARGIN,
+    w: 1 + grow.l + grow.r + 2 * MARKUP_MARGIN, h: 1 + grow.t + grow.b + 2 * MARKUP_MARGIN,
+  };
   const { deselect: deselectPiece } = pieces;
   const selectedPieceIds = useMemo(() => new Set(pieces.selection.map((m) => m.id)), [pieces.selection]);
   // A piece stays selected only while the Move tool is out.
@@ -541,7 +553,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
       const at = toNorm(e);
       if (!at) return;
       const d = moveDrag.current;
-      [d.dx, d.dy] = clampMove(d.points, at[0] - d.start[0], at[1] - d.start[1], MARKUP_MARGIN);
+      [d.dx, d.dy] = holdMove(d.points, at[0] - d.start[0], at[1] - d.start[1], boardRange);
       setMoving({ id: d.id, from: d.points, dx: d.dx, dy: d.dy });
       return;
     }
@@ -652,7 +664,7 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
     const img = imgRef.current?.getBoundingClientRect();
     const frame = frameRef.current?.getBoundingClientRect();
     if (!img || !frame || !imgBox.w || !imgBox.h) return;
-    const at = normPoint(e.clientX, e.clientY, img, MARKUP_MARGIN);
+    const at = normIn(e.clientX, e.clientY, img, boardRange);
     if (!at) return;
     const texts = (marks.data ?? []).filter((m) => m.kind === "text" && !isPendingMark(m));
     const m = topMarkAt(texts, imgBox.w, imgBox.h, at[0] * imgBox.w, at[1] * imgBox.h, MOVE_GRAB_PX / zoom);
@@ -967,14 +979,14 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
             aspect ratio. This layer sits in the same shrink-wrapped box, so it
             still lines up with the image and still scales with the zoom
             transform, while the type stays the shape it was drawn as. */}
-        {/* The text layer spans the image PLUS its margin (negative insets are
+        {/* The text layer spans the board as it is now PLUS its margin (negative insets are
             percentages of the image box), so a text mark wraps at the margin's
             right edge rather than the image's — one placed in the right margin
             would otherwise get a negative width and break after every word. */}
         <div ref={textLayerRef}
              style={{ position: "absolute", pointerEvents: "none",
-                      left: `${-MARKUP_MARGIN * 100}%`, right: `${-MARKUP_MARGIN * 100}%`,
-                      top: `${-MARKUP_MARGIN * 100}%`, bottom: `${-MARKUP_MARGIN * 100}%`,
+                      left: `${-textBox.l * 100}%`, right: `${-(grow.r + MARKUP_MARGIN) * 100}%`,
+                      top: `${-textBox.t * 100}%`, bottom: `${-(grow.b + MARKUP_MARGIN) * 100}%`,
                       lineHeight: TEXT_LINE_HEIGHT }}>
           {/* Text and stamps share this layer and are drawn in the order they
               were made (as the snapshot draws them), so a number typed after a
@@ -989,8 +1001,8 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                 <div key={m.id}
                      style={{
                        position: "absolute",
-                       left: `${((x + MARKUP_MARGIN) / marginScale) * 100}%`,
-                       top: `${((y + MARKUP_MARGIN) / marginScale) * 100}%`,
+                       left: `${((x + textBox.l) / textBox.w) * 100}%`,
+                       top: `${((y + textBox.t) / textBox.h) * 100}%`,
                        transform: "translate(-50%, -50%)", pointerEvents: "none",
                      }}>
                   <StampGlyph symbol={m.shape.symbol as StampSymbol} colour={m.style.colour}
@@ -1003,8 +1015,8 @@ export function MarkupCanvas({ mediaId, alt, onSave, postTarget, postDestination
                 key={m.id}
                 style={{
                   position: "absolute",
-                  left: `${((x + MARKUP_MARGIN) / marginScale) * 100}%`,
-                  top: `${((y + MARKUP_MARGIN) / marginScale) * 100}%`,
+                  left: `${((x + textBox.l) / textBox.w) * 100}%`,
+                  top: `${((y + textBox.t) / textBox.h) * 100}%`,
                   // Font size is stored normalised against the image's height,
                   // so ink scales with the picture rather than the viewport.
                   fontSize: (m.shape.size ?? TEXT_DEFAULT_SIZE) * (imgBox.h || 0),

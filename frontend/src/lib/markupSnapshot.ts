@@ -5,6 +5,7 @@
 import { isStyledMark, type MediaMark, type StyledMark } from "../types";
 import { MARKUP_MARGIN, TEXT_DEFAULT_SIZE, TEXT_LINE_HEIGHT } from "./canvasMath";
 import { samplePlainColour } from "./boardColour";
+import { boardGrow } from "./boardExtent";
 import { layerCorners } from "./overlay/geometry";
 import { pieceToLayer, piecesUnder } from "./pieces";
 import { STAMP_GEOMETRY, isStampSymbol, resolvePaint } from "./stamps";
@@ -289,7 +290,9 @@ export function flattenInto<C>(
   opts: FlattenOpts,
 ): C {
   const textOpts: TextOpts = {
-    rightEdge: 1 + MARKUP_MARGIN,
+    // Text wraps where it does in the editor: at the right edge of the band round the board,
+    // however far the board has grown.
+    rightEdge: 1 + boardGrow(marks, imgW, imgH).r + MARKUP_MARGIN,
     lineHeight: TEXT_LINE_HEIGHT,
     fontFamily: opts.fontFamily,
   };
