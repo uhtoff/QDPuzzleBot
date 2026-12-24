@@ -46,6 +46,7 @@ import { PuzzleRowActionButtons, PuzzleRowActions } from "./PuzzleRowActions";
 import { formatStatus, notifyError, relativeTime, sortPuzzles, statusColor } from "../util";
 import { trackInToast } from "../lib/progressToast";
 import { extensionSupports, openRound } from "../lib/extension";
+import { ownSheetUrls } from "../lib/sheetMode";
 import { groupTarget } from "../lib/groupTarget";
 import { greyedAnswerIds, isRealGroup } from "../lib/placements";
 import { latestActivity } from "../lib/sparkline";
@@ -449,17 +450,14 @@ export const BoardGroup = memo(function BoardGroup({
           </ActionIcon>
         )}
         {/* Extension: open every puzzle sheet of this round as a named tab group */}
-        {extensionSupports("openRound") && detail.hunt.sheet_mode === "files" && group.puzzles.some((p) => p.sheet_url) && (
+        {extensionSupports("openRound") && ownSheetUrls(group.puzzles, detail.hunt).length > 0 && (
           <ActionIcon
             variant="subtle"
             color="blue"
             mr="sm"
             onClick={(e) => {
               e.stopPropagation();
-              openRound(
-                group.name,
-                group.puzzles.flatMap((p) => (p.sheet_url ? [p.sheet_url] : [])),
-              );
+              openRound(group.name, ownSheetUrls(group.puzzles, detail.hunt));
             }}
             data-tip="Open group as a tab group"
             aria-label="Open group as a tab group"
