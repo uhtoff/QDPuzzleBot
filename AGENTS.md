@@ -325,16 +325,23 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
 - **One spreadsheet often holds several groups** (user, 2026-12-24). Once groups have files, a file shared by
   two or more groups is the ordinary case, not an edge. Do not name a file by one group in copy or in code,
   and do not assume every tab in a file belongs to the same group.
-- **Moving a tab** (sheet engine stage 3, migration 088). `PuzzleService.move_block(hunt, puzzle, to_kind,
+- **Moving a tab** (sheet engine stage 3, migrations 088 and 089). `PuzzleService.move_block(hunt, puzzle, to_kind,
   to_sheet_id)` moves a puzzle's tab with its block (extras, subpuzzles' tabs, and every other tab when leaving
   a file of its own) to the hunt's spreadsheet, a file of its own, or (stage 4) a group's file. The order is the
   point: copy every tab (`PuzzlesGsheet.copy_tab`), save the new ids, record, then stub and delete the originals;
-  a copy that fails removes the copies and changes nothing. The caller holds the puzzle's and its subpuzzles'
+  a copy or a save that fails removes the copies and changes nothing. **Clearing the old place is a job the
+  worker finishes** (user, 2026-12-24): the `stub` row lists the original tabs still to remove (`old_pages`,
+  with `clear_at` for when to try), `_clear_old_place` is the one routine that writes the stub and deletes
+  them, `move_block` runs it and the worker runs it again within a minute if it did not finish (a failure, a
+  restart). The stub goes in before the originals come out, and **a file is deleted only by a row whose
+  `old_pages` is empty**. Do not add a second way to remove originals. The caller holds the puzzle's and its subpuzzles'
   locks (`puzzles_lock(with_minis_lock_ids(id))`) and runs `after_block_move` after releasing them. Each move
   writes a done `sheet_moves` row per puzzle (kind `move`; `from_kind` says how the old address is matched) and
   a pending `stub` row; the worker's `apply_due_stub` removes the stub after an hour (`stub_minutes` in
-  `config.json` shortens it), deleting an old own file whole unless a puzzle names it again. Moving back inside
-  the hour reuses the old own file. `data.find_moved_sheet` answers an old address with the puzzle's current
+  `config.json` shortens it), deleting an old own file whole unless a puzzle names it again (then only the stub
+  tab goes). Moving back inside the hour reuses the old own file, once it is clear, and removes the stub at
+  once. A `sheet_moves` row outlives its puzzle (`puzzle_id` goes NULL, migration 089), so a stub is still
+  removed when its puzzle is deleted; the worker reads a stub row again under the lock before working it. `data.find_moved_sheet` answers an old address with the puzzle's current
   place (`/api/puzzles/by-sheet?moved=1`, opt-in so older extensions are unchanged), and the `sheet_moved` push
   (`Notifier.sheet_moved`) makes extension 1.8+ look its open tabs up again and navigate them. Unsolve records
   an `unsolve` row when it brings a tab back. Reconcile expects a standing stub (`_pending_stub_places`): it is

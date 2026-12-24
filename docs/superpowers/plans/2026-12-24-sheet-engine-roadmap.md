@@ -12,7 +12,7 @@ names that stage settles.
 | 0 | Built, on `staging` (0a879674). Hand test not run: `docs/hand-tests/2026-12-24-solve-delay.md`. |
 | 1 | Built, on `staging` and pushed (2026-12-24); 087's counts matched on test. No hand test (nothing a user can see changes). |
 | 2 | Built, on `staging` and pushed (4418d5e5), as described under stage 2 below. No hand test for the same reason; the mixed hunt is covered by `tests/test_mixed_hunt_sheets.py`. |
-| 3 | Built on branch `sheet-engine`, not merged or pushed: waiting on 088's pre-flight. Hand test not run: `docs/hand-tests/2026-12-24-move-a-tab.md`. Extension 1.8.0 is in the tree, not released. |
+| 3 | On staging and pushed (3b015cc4). The fixes from its review (the old place is cleared by the worker, migration 089) are on branch `sheet-engine`, not pushed: waiting on 089's pre-flight. Hand test not run: `docs/hand-tests/2026-12-24-move-a-tab.md`. Extension 1.8.0 is in the tree, not released. |
 | 4 to 6 | Not started. |
 
 Say group, target puzzle and tag in every plan, never round or meta.

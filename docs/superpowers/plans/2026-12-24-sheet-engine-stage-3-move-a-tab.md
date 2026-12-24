@@ -10,6 +10,8 @@
 
 **As built (2026-12-24), where it differs from the tasks below:** into a shared file the block is appended at the end, not placed at the new-puzzle index; the lookup reply carries `moved_to` (the tab of the puzzle asked about, a subpuzzle's own tab included) beside `moved`; reconcile also leaves a standing stub tab out of its orphan list; there is no lookup of every tab on reconnect.
 
+**After the review (2026-12-24, migration 089):** the task text below for the old place is superseded. The rule, agreed with the user: the stub row records the original tab ids; clearing the old place is a job the worker finishes on its next tick, not at the hour; a file is only deleted once its old tabs are known to be gone. One routine (`_clear_old_place`) does it for `move_block` and the worker. Also from the review: a `sheet_moves` row outlives its puzzle; only tabs that were copied are re-pointed; a save that fails puts the old ids back (reason `not_saved`); a 400 from a tab delete is no longer read as "already gone"; `after_block_move` refreshes the puzzle's matching tab.
+
 **Spec:** `docs/superpowers/specs/2026-12-24-sheet-engine-design.md`, sections "Moving a tab", "The stub", "Sending on", "The worker" and the edge cases "Unsolving after the tab has moved" and "Undoing a move inside the stub's hour". Roadmap: `docs/superpowers/plans/2026-12-24-sheet-engine-roadmap.md`, stage 3.
 
 ## Global Constraints
