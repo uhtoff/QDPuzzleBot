@@ -38,7 +38,8 @@ from bot.core import hub_channel, role_gate, template_link, usage
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_store import MediaRejected
 from bot.core.media_tiling import schedule_tiling
-from bot.core.sheet_location import (additional_sheet_location, drive_folder_link,
+from bot.core.sheet_location import (FILE_HUNT, FILE_OWN, additional_sheet_location,
+                                      drive_folder_link,
                                       hunt_sheet_location, in_own_file, new_sheets_get_own_file,
                                       puzzle_location, spreadsheet_link)
 
@@ -2217,6 +2218,49 @@ class Puzzles(commands.Cog):
         await self.service.add_sheet(hunt, puzzle, name, added_by=ctx.author.display_name)
         await self.info(ctx, update=True)
         return None
+
+    _MOVE_SHEET_REFUSALS = {
+        "mini": "A subpuzzle's sheet moves with its parent's. Run this in the parent's channel.",
+        "solved": "Solved puzzles can't be moved yet.",
+        "on_solved_sheet": "Solved puzzles can't be moved yet.",
+        "no_sheet": "This puzzle has no sheet to move.",
+        "no_folder": ("This hunt has no Drive folder, so a puzzle can't have a file of "
+                      "its own."),
+        "already_there": "Its sheet is already there.",
+        "sheets_error": "Google Sheets failed part-way. Nothing has changed; try again.",
+    }
+
+    @commands.command(hidden=True)
+    @is_admin()
+    async def move_sheet_test(self, ctx, where: str = ""):
+        """*TEMPORARY, admins only: move this puzzle's sheet to test the move.*
+
+        Usage: `!move_sheet_test hunt` or `!move_sheet_test own`
+        `hunt` moves this puzzle's tab, its extra sheets and its subpuzzles' tabs
+        into the hunt's own spreadsheet; `own` moves them into a file of the
+        puzzle's own. The old place keeps a "Moved" note for an hour. Sheet
+        engine stage 3: this drives the move before any real control exists,
+        and stage 4 replaces it. Not for use in a real hunt."""
+        where = where.strip().lower()
+        puzzle = self.get_puzzle(ctx)
+        if puzzle is None:
+            return await ctx.send(":x: Run this in a puzzle's channel.")
+        if where not in (FILE_HUNT, FILE_OWN):
+            return await ctx.send(":x: Say where: `!move_sheet_test hunt` or "
+                                  "`!move_sheet_test own`.")
+        # The puzzle's lock and every subpuzzle's, in one acquisition: their
+        # tabs move with it (locks.with_minis_lock_ids).
+        async with self._relock_puzzle(ctx, puzzle.id, with_minis=True) as fresh:
+            if fresh is None:
+                return await ctx.send(":x: That puzzle has gone.")
+            hunt = self.get_hunt(ctx)
+            result = await self.service.move_block(hunt, fresh, where)
+        if not result["ok"]:
+            return await ctx.send(":x: " + self._MOVE_SHEET_REFUSALS.get(
+                result["reason"], f"Not moved ({result['reason']})."))
+        # After the locks are released: the follow-ups take their own.
+        await self.service.after_block_move(hunt, fresh)
+        return await ctx.send(f":white_check_mark: Moved. The sheet is now at {result['url']}")
 
     @commands.command(aliases=['delete_sheet'])
     @is_organiser()

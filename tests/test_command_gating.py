@@ -107,6 +107,7 @@ EXPECTED = [
     ("debug_puzzle_channel", "admin"),
     ("delete_hunt", "admin"),
     ("hunt", "admin"),
+    ("move_sheet_test", "admin"),      # Temporary (sheet engine stage 3); stage 4 removes it
     ("hunt_complete", "admin"),
     ("hunt_not_complete", "admin"),
     ("invite_player", "admin"),
