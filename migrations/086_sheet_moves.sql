@@ -12,6 +12,13 @@
 --   done_at / cancelled_at         both NULL = still pending.
 -- Rows go with their puzzle and their hunt (ON DELETE CASCADE).
 --
+-- COLLATE was added to this file on 2026-12-24, after it had been applied on test
+-- (MariaDB 10.11, whose default for utf8mb4 is already utf8mb4_general_ci). Check with:
+--   SELECT column_name, collation_name FROM information_schema.columns
+--   WHERE table_schema = DATABASE() AND table_name = 'sheet_moves' AND collation_name IS NOT NULL;
+-- Anything other than utf8mb4_general_ci is put right by:
+--   ALTER TABLE sheet_moves CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+--
 -- Not re-runnable: a second apply fails loudly on the existing table.
 --
 -- PRE-FLIGHT (test and live, before the push): expect 0 rows.
@@ -41,4 +48,4 @@ CREATE TABLE `sheet_moves` (
     REFERENCES `hunts` (`id`) ON DELETE CASCADE,
   CONSTRAINT `SheetMovesPuzzleID` FOREIGN KEY (`puzzle_id`)
     REFERENCES `puzzles` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

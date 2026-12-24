@@ -64,7 +64,9 @@ async def test_a_missing_hunt_is_not_synced():
 
 
 @pytest.mark.parametrize("method", ["create_puzzle", "delete_puzzle", "set_sheet_mode",
-                                    "reconcile", "create_hunt_solved_sheet"])
+                                    "reconcile", "create_hunt_solved_sheet",
+                                    # these delete a puzzle's own file without delete_puzzle:
+                                    "delete_round", "convert_to_type"])
 def test_everything_that_makes_or_removes_a_spreadsheet_syncs(method):
     assert getattr(getattr(PuzzleService, method), "__syncs_sheet_files__", False) is True
 
@@ -117,3 +119,32 @@ async def test_create_hunt_syncs_the_hunt_it_made():
         await PuzzleService(bot).create_hunt(guild, name="H", url="https://h/", start_timestamp=0)
 
     assert seen == [(55, 1)]
+
+
+def test_the_decorator_refuses_a_method_with_no_hunt_to_sync():
+    """Otherwise it would never sync, silently, and the marker would still be set."""
+    with pytest.raises(TypeError, match="hunt"):
+        @syncs_sheet_files()
+        async def no_hunt(self, guild, puzzle):
+            return None
+
+
+async def test_sync_all_logs_what_it_changed(caplog):
+    import logging
+    with patch(f"{SERVICE}.SheetFilesDb") as files:
+        files.live_hunt_ids.return_value = [1, 2]
+        files.sync_hunt.side_effect = [(2, 0), (0, 1)]
+        with caplog.at_level(logging.INFO, logger="bot.core.puzzle_service"):
+            await _service().sync_all_sheet_files()
+    assert any("added 2" in r.getMessage() and "removed 1" in r.getMessage()
+               for r in caplog.records)
+
+
+async def test_sync_all_is_quiet_when_nothing_was_out_of_step(caplog):
+    import logging
+    with patch(f"{SERVICE}.SheetFilesDb") as files:
+        files.live_hunt_ids.return_value = [1]
+        files.sync_hunt.side_effect = [(0, 0)]
+        with caplog.at_level(logging.INFO, logger="bot.core.puzzle_service"):
+            await _service().sync_all_sheet_files()
+    assert not [r for r in caplog.records if "sheet_files" in r.getMessage()]

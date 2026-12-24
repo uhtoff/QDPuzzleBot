@@ -248,6 +248,9 @@ def syncs_sheet_files(hunt: str = "hunt"):
     not after any other exception."""
     def decorator(fn):
         sig = inspect.signature(fn)
+        if hunt not in sig.parameters:
+            # It would never sync, silently, with the marker still set.
+            raise TypeError(f"@syncs_sheet_files: {fn.__name__} has no {hunt!r} parameter")
 
         @functools.wraps(fn)
         async def wrapper(*args, **kwargs):
@@ -2271,6 +2274,7 @@ class PuzzleService:
                 puzzle, **self._header_links_kw(self._header_links(hunt, puzzle)))
 
     @pushes_board(matching=True)
+    @syncs_sheet_files()      # converting a target away can delete its own file
     async def convert_to_type(self, guild, hunt, puzzle, new_type):
         """Convert *puzzle* into a group of *new_type*.
 
@@ -3547,16 +3551,22 @@ class PuzzleService:
         (SheetFilesDb.sync_hunt), so a sync missed by a restart or a failed
         write does not last. One hunt at a time, off the event loop; one hunt
         failing does not stop the rest. Never raises. Returns hunts synced."""
-        done = 0
+        done = added = removed = 0
         try:
             for hunt_id in await asyncio.to_thread(SheetFilesDb.live_hunt_ids):
                 try:
-                    await asyncio.to_thread(SheetFilesDb.sync_hunt, hunt_id)
+                    plus, minus = await asyncio.to_thread(SheetFilesDb.sync_hunt, hunt_id)
+                    added, removed = added + plus, removed + minus
                     done += 1
                 except Exception:
                     logger.exception("start-up: sheet_files sync failed for hunt %s", hunt_id)
         except Exception:
             logger.exception("start-up: the sheet_files sync failed")
+        if added or removed:
+            # Nothing to put right is the normal case; anything else means a
+            # path changed a spreadsheet without syncing (find it and decorate it).
+            logger.info("start-up: sheet_files was out of step: added %d, removed %d "
+                        "row(s) across %d hunt(s)", added, removed, done)
         return done
 
     async def sync_stranded_minis(self) -> int:
@@ -4191,6 +4201,7 @@ class PuzzleService:
         return None
 
     @pushes_board(matching=True)
+    @syncs_sheet_files()      # deletes its puzzles' files itself, not through delete_puzzle
     async def delete_round(self, guild, hunt, tag_group, keep_puzzles=True):
         """Delete a group's Discord category (including its solved-divider channel)
         and the group DB record. Per-puzzle/channel failures are isolated: one

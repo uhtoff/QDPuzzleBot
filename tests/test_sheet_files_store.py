@@ -181,3 +181,55 @@ def test_live_hunt_ids_leaves_archived_hunts_out(world):
     ids = SheetFilesDb.live_hunt_ids()
 
     assert live in ids and old not in ids
+
+
+def test_a_file_that_changes_kind_is_recorded_under_its_new_kind(world):
+    """A puzzle's own file that the hunt then names as its solved spreadsheet:
+    the row must become 'solved', not stay 'own' behind an ignored insert."""
+    h = world.hunt("H87")
+    world.puzzle(h, "a", "A87")
+    SheetFilesDb.sync_hunt(h)
+    assert _kinds(h) == {"H87": "hunt", "A87": "own"}
+    _exec("UPDATE hunts SET solved_sheet_id = 'A87' WHERE id = %s", (h,))
+
+    assert SheetFilesDb.sync_hunt(h) == (1, 1)
+
+    assert _kinds(h) == {"H87": "hunt", "A87": "solved"}
+
+
+def test_the_migrations_backfill_makes_the_rows_a_sync_would(world):
+    """087's three INSERTs, run again for hunts made after it, leave exactly the
+    rows sync_hunt wants: a sync straight afterwards changes nothing."""
+    import pathlib
+
+    from migrate import split_statements
+    h1 = world.hunt("H87", "S87")
+    h2 = world.hunt("SAME87", "SAME87")           # solved == main
+    world.puzzle(h1, "a", "A87")
+    world.puzzle(h1, "mini of a", "A87")
+    world.puzzle(h1, "on the hunt sheet", "H87")
+    world.puzzle(h1, "on the solved sheet", "S87")
+    world.puzzle(h1, "no file")
+    world.puzzle(h2, "b", "B87")
+    sql = pathlib.Path("migrations/087_sheet_files.sql").read_text()
+    inserts = [s for s in split_statements(sql) if s.upper().startswith("INSERT")]
+    assert len(inserts) == 3
+
+    for statement in inserts:
+        _exec(statement)
+
+    assert _kinds(h1) == {"H87": "hunt", "S87": "solved", "A87": "own"}
+    assert _kinds(h2) == {"SAME87": "hunt", "B87": "own"}
+    assert SheetFilesDb.sync_hunt(h1) == (0, 0)
+    assert SheetFilesDb.sync_hunt(h2) == (0, 0)
+
+
+def test_the_table_collates_as_the_columns_it_is_joined_to():
+    cur = mydb.cursor()
+    cur.execute(
+        "SELECT table_name, collation_name FROM information_schema.columns "
+        "WHERE table_schema = DATABASE() AND ((table_name = 'sheet_files' AND column_name = 'spreadsheet_id') "
+        "OR (table_name = 'puzzles' AND column_name = 'google_sheet_id'))")
+    found = {str(t): str(c) for t, c in cur.fetchall()}
+    cur.close()
+    assert found["sheet_files"] == found["puzzles"]
