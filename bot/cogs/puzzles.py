@@ -2228,6 +2228,7 @@ class Puzzles(commands.Cog):
                       "its own."),
         "already_there": "Its sheet is already there.",
         "sheets_error": "Google Sheets failed part-way. Nothing has changed; try again.",
+        "not_saved": "The move could not be saved. Nothing has changed; try again.",
     }
 
     @commands.command(hidden=True)
