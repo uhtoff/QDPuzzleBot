@@ -1,7 +1,7 @@
 # One sheet engine: tabs, files and groups as defaults
 
 **Date:** 2026-12-24
-**Status:** Draft for the user's approval.
+**Status:** Approved by the user 2026-12-24.
 **Builds on:** `2026-12-13-group-files-sheet-mode-design.md`. Its rules 1 to 9 are settled and
 are not repeated here; this document says how they are built, and what changes around them.
 Where the two disagree, this one wins.
