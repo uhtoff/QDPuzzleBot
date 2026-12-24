@@ -1,6 +1,8 @@
 # Group files: a sheet mode between files and tabs
 
 **Date:** 2026-12-13
+**Continued in:** `2026-12-24-sheet-engine-design.md`, which says how these rules are built
+(one engine, modes as defaults) and wins where the two disagree. Rules 1 to 9 here stand.
 **Status:** Brainstorm in progress, not approved. The rules below are the user's rulings so
 far; the scenarios under "Still to work through" haven't been discussed yet.
 
