@@ -16,7 +16,7 @@ from mysql.connector import pooling
 from mysql.connector.errors import PoolError
 
 from bot.core import placements as pl
-from bot.core import sheet_presence, voice_presence
+from bot.core import sheet_location, sheet_presence, voice_presence
 from bot.core.voice import voice_url
 from bot.core.activity_sparkline import hunt_full_chat, squash
 from bot.core.matching import classify_meta
@@ -422,6 +422,16 @@ async def find_puzzle_by_sheet(spreadsheet_id, gid):
         f"ORDER BY {is_mini_sql('p')}, p.id LIMIT 1",
         (spreadsheet_id,),
     )
+    if match is not None and await sheet_file_kind(
+            match["hunt_id"], spreadsheet_id) == sheet_location.FILE_GROUP:
+        # A group's file holds several puzzles: the spreadsheet names none of
+        # them, the tab does (a tab that is nobody's, or no tab in the address,
+        # matches nothing).
+        match = None if gid is None else await fetch_one(
+            f"SELECT {cols} FROM puzzles p WHERE p.google_sheet_id = %s "
+            f"AND p.hunt_id = %s AND p.google_page_id = %s ORDER BY {is_mini_sql('p')}, p.id LIMIT 1",
+            (spreadsheet_id, match["hunt_id"], str(gid)))
+        return await _with_parent_and_hunt(match)
     if match is None and gid is not None:
         candidates = await fetch_all(
             f"SELECT {cols}, h.google_sheet_id AS h_sheet, h.solved_sheet_id AS h_solved "
@@ -448,9 +458,22 @@ _CHAT_LOOKUP_COLS = ("p.id, p.name, p.url, p.channel_id, p.solved, "
                      "p.google_sheet_id, p.google_page_id, p.on_solved_sheet")
 
 
+async def sheet_file_kind(hunt_id, spreadsheet_id):
+    """sheet_files.kind for a spreadsheet in a hunt, or None when it has no row."""
+    if not spreadsheet_id:
+        return None
+    row = await fetch_one(
+        "SELECT kind FROM sheet_files WHERE hunt_id = %s AND spreadsheet_id = %s",
+        (hunt_id, spreadsheet_id))
+    return None if row is None else row["kind"]
+
+
 async def _with_parent_and_hunt(match):
-    """``{"puzzle", "hunt"}`` for a matched puzzle row, a mini resolved to its
-    parent minimeta (its chat lives there); None if anything is missing."""
+    """``{"puzzle", "hunt", "file_kind"}`` for a matched puzzle row, a mini
+    resolved to its parent minimeta (its chat lives there); None if anything is
+    missing. ``file_kind`` is the kind of spreadsheet the puzzle's tab is in
+    (``sheet_location.file_kind``), which the extension's matching rule is
+    picked from."""
     if match is None:
         return None
     if match["mini_of"] is not None:
@@ -466,7 +489,13 @@ async def _with_parent_and_hunt(match):
     )
     if hunt is None:
         return None
-    return {"puzzle": match, "hunt": hunt}
+    recorded = await sheet_file_kind(hunt["id"], match["google_sheet_id"])
+    kind = sheet_location.file_kind(
+        _hunt_sheets_view(hunt),
+        SimpleNamespace(google_sheet_id=match["google_sheet_id"],
+                        on_solved_sheet=bool(match["on_solved_sheet"])),
+        recorded)
+    return {"puzzle": match, "hunt": hunt, "file_kind": kind}
 
 
 async def find_puzzle_by_id(puzzle_id):

@@ -26,7 +26,8 @@ from .auth import (
 from bot.core import sheet_presence
 from bot.core import channel_relay, drive_sharing, page_match, role_gate, role_panel, usage
 from bot.store import HuntJsonDb, MultiTeamDb
-from bot.core.sheet_location import drive_folder_link, puzzle_location, spreadsheet_link
+from bot.core.sheet_location import (drive_folder_link, file_kind, lookup_sheet_mode,
+                                      puzzle_location, spreadsheet_link)
 from bot.utils import config
 from bot.utils.urls import sep_or_default, url_is_guess
 from bot.core.role_gate import organiser_gate_active
@@ -510,7 +511,14 @@ async def _puzzle_chat_reply(user, found):
             "page_url": puzzle.get("url") or None,
             "hunt_uid": hunt["uid"],
             "hunt_archived": bool(hunt["archived"]),
-            "sheet_mode": hunt.get("sheet_mode") or "tabs",
+            # How the extension matches a browser tab to THIS puzzle, not the
+            # hunt's mode: "files" when its spreadsheet holds only this puzzle,
+            # "tabs" when it shares one (sheet_location.lookup_sheet_mode). So a
+            # hunt holding both kinds needs no extension change.
+            "sheet_mode": lookup_sheet_mode(found.get("file_kind") or file_kind(
+                data._hunt_sheets_view(hunt), SimpleNamespace(
+                    google_sheet_id=puzzle["google_sheet_id"],
+                    on_solved_sheet=bool(puzzle["on_solved_sheet"])))),
             # The extension's Close solved may close the last tab of the solved
             # spreadsheet, never of the hunt's live one (tabs hunts).
             "on_solved_sheet": bool(puzzle["on_solved_sheet"]),

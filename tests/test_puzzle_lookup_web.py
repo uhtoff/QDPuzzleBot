@@ -46,7 +46,12 @@ async def test_lookup_returns_visible_puzzle_and_bridge_flag():
             "discord_url": "https://discord.com/channels/777/555",
             "sheet_url": body["puzzle"]["sheet_url"],
             "page_url": "https://hunt.example/puzzles/cube", "hunt_uid": "huntuid1",
-            "hunt_archived": False, "sheet_mode": "files", "on_solved_sheet": False}
+            # "tabs", where this said "files" until stage 2 (2026-12-24): the
+            # fixture's puzzle is a tab of the hunt's spreadsheet LIVE (no file
+            # of its own, and its sheet_url below is on LIVE), and sheet_mode is
+            # now this puzzle's answer, not the hunt's mode. The "files" answer
+            # is pinned in test_the_lookup_says_how_to_match_this_puzzles_tab.
+            "hunt_archived": False, "sheet_mode": "tabs", "on_solved_sheet": False}
         assert "LIVE" in body["puzzle"]["sheet_url"] and "gid=123" in body["puzzle"]["sheet_url"]
         c.lookup.assert_awaited_once_with("LIVE", 123)
 
@@ -265,3 +270,36 @@ async def test_find_hunts_by_sheet_matches_the_hunt_spreadsheet_only():
     assert "google_sheet_id = %s" in where and "solved_sheet_id" not in where
     assert "ORDER BY id DESC" in where and "LIMIT" not in where
     assert "channel_id" in sql and params == ("LIVE",)
+
+
+# --- sheet_mode is one puzzle's answer, not the hunt's (sheet engine stage 2) ---
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hunt_mode,sheet_id,file_kind,expected", [
+    ("files", "CUBEFILE", "own", "files"),      # a file of its own: match the spreadsheet
+    ("tabs", "CUBEFILE", "own", "files"),       # ... whatever the hunt's mode says
+    ("files", "PLUMFILE", "group", "tabs"),     # a group's file: match the tab too
+    ("files", "", "hunt", "tabs"),              # a tab of the hunt's spreadsheet in a files hunt
+    ("tabs", "", "hunt", "tabs"),
+    ("tabs", "", "solved", "tabs"),
+])
+async def test_the_lookup_says_how_to_match_this_puzzles_tab(hunt_mode, sheet_id, file_kind, expected):
+    hunt = {**HUNT, "sheet_mode": hunt_mode}
+    puzzle = {**PUZZLE, "google_sheet_id": sheet_id}
+    app = make_web_app("api")
+    lookup = AsyncMock(return_value={"puzzle": puzzle, "hunt": hunt, "file_kind": file_kind})
+    patches = [
+        patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+        patch("bot.web.api.data.find_puzzle_by_sheet", lookup),
+        patch("bot.web.api.data.get_guilds_map", AsyncMock(return_value={7: {"guild_snowflake": 777}})),
+        patch("bot.web.api.resolve_membership", AsyncMock(return_value=({777}, {}))),
+        patch("bot.web.api.hunt_visible", lambda *a: True),
+    ]
+    start_patches(patches)
+    try:
+        resp = await app.test_client().get("/api/puzzles/by-sheet?spreadsheet=X&gid=123")
+        body = await resp.get_json()
+    finally:
+        stop_patches(patches)
+    assert resp.status_code == 200
+    assert body["puzzle"]["sheet_mode"] == expected
