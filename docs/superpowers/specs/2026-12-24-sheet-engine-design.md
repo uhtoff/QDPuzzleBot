@@ -38,6 +38,10 @@ as collecting one group's sheets into a single file in a files hunt.
 - **One file often holds several groups** (user, 2026-12-24: "will not be uncommon"). A
   group's file is not one group's alone. Anything that names a file by a single group, or
   assumes every tab in a file belongs to one group, is wrong for the ordinary case.
+  A shared file is named after all its groups (user, 2026-12-24). Examples: two groups,
+  "In Sideshow Alley and Big Top's file"; five groups, in the drawer "In Sideshow Alley,
+  Big Top and 3 more's file" (the user chose this over listing all five), with the full
+  list in the file's own panel.
 
 ## Goals
 
