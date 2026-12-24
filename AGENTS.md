@@ -293,6 +293,16 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   `!rebuild_matching` is the one awaiting caller and therefore has no `with_puzzle_mutex`. Making
   the tab blocks other commands on that puzzle for a few seconds, once per puzzle. It is listed
   among the deliberate lock-order exceptions in the `bot/core/locks.py` docstring.
+- **Ask the puzzle's file, not the hunt's mode** (sheet engine stage 2, 2026-12-24). `hunt.sheet_mode` is
+  only the default for where a NEW sheet goes; a hunt can hold tabs of its own spreadsheet and puzzles with
+  files. How one puzzle's sheet behaves is asked through `bot/core/sheet_location.py`: `in_own_file(hunt,
+  puzzle)` (its tab is in a file that is not the hunt's spreadsheet: it names one, or it has no sheet at all
+  in a hunt whose new puzzles get files), `file_kind(...)` (`hunt` / `solved` / `own` / `group`),
+  `lookup_sheet_mode(kind)` (what the extension is told for that one puzzle) and `new_sheets_get_own_file(hunt)`
+  (the mode's default, for creation only). Do not add a `hunt.sheet_mode == "files"` test outside hunt
+  creation, `set_sheet_mode` and `delete_hunt`. A test that wants "a files-hunt puzzle with no file" gives it
+  no file id AND no tab id; with a tab id it is a tab of the hunt's spreadsheet. `tests/test_mixed_hunt_sheets.py`
+  pins the mixed hunt.
 - **`sheet_files`** (sheet engine stage 1, migration 087): one row per spreadsheet a hunt has, with its
   kind. Three kinds are DERIVED from existing columns and must not be written by hand: `hunt`
   (`hunts.google_sheet_id`), `solved` (`hunts.solved_sheet_id`), `own` (a puzzle's own file,

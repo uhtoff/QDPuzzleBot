@@ -10,8 +10,9 @@ names that stage settles.
 | Stage | State (2026-12-24) |
 |---|---|
 | 0 | Built, on `staging` (0a879674). Hand test not run: `docs/hand-tests/2026-12-24-solve-delay.md`. |
-| 1 | Built on branch `sheet-engine`. Nothing a user can see changes, so it has no hand test. |
-| 2 to 6 | Not started. |
+| 1 | Built, on local `staging` (4fa65835), not pushed: waiting on 087's pre-flight. No hand test (nothing a user can see changes). |
+| 2 | Built on branch `sheet-engine`, as described under stage 2 below. No hand test for the same reason; the mixed hunt is covered by `tests/test_mixed_hunt_sheets.py`. |
+| 3 to 6 | Not started. |
 
 Say group, target puzzle and tag in every plan, never round or meta.
 
@@ -59,6 +60,25 @@ moved to stage 4, where their first reader is.
   suite is green with the tests unchanged.
 
 ## Stage 2: mode checks become file questions
+
+**As built (2026-12-24), without a separate task plan** (the list below was the plan):
+
+- The seam is `bot/core/sheet_location.py`: `in_own_file`, `file_kind`, `lookup_sheet_mode`,
+  `new_sheets_get_own_file`.
+- Converted: solve and unsolve placement, the solve delay, minis beside their parent,
+  rename, `create_mini`, reconcile's per-puzzle check, the puzzle welcome, Drive sharing,
+  the sheet-edit poll, the by-sheet lookup and its reply, the board's group button.
+- Five helpers renamed, one commit each (user approved 2026-12-24).
+- **Not done here, and where it went:**
+  - Reconcile is dispatched per puzzle but is still two checks (`_reconcile_tabs`,
+    `_reconcile_own_file`), not one pass over `sheet_files`. A third check for a group's
+    file arrives in stage 4; fold the three into one pass then.
+  - `delete_hunt` still chooses folder or spreadsheets by the mode. It moves to "what the
+    hunt has" in stage 6, with the mid-hunt switch that first makes the two differ.
+  - `create_hunt_solved_sheet`'s refusal in a files hunt stays a mode rule (the design
+    keeps the solved spreadsheet a tabs-hunt setting).
+- Still keyed on the mode on purpose (creation defaults): `create_puzzle`,
+  `create_puzzle_spreadsheet`, the hunt welcome's label, `create_hunt`, `set_sheet_mode`.
 
 - One seam (extend `bot/core/sheet_location.py` or a sibling) answering, for a puzzle: its
   file, the file's kind, how a browser tab is matched, what solving does, where a new tab
