@@ -1909,6 +1909,80 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
                   (self._utc(due_at), move_id))
 
 
+class MySQLSheetFileDb(_MySQLBaseDb):
+    """The spreadsheets the bot manages for a hunt (sheet_files, migration 087).
+
+    Three kinds are DERIVED from columns that already exist, and sync_hunt makes
+    the rows match them: 'hunt' (hunts.google_sheet_id), 'solved'
+    (hunts.solved_sheet_id) and 'own' (a puzzle's own file,
+    puzzles.google_sheet_id; minis share their parent's). A 'group' row (a
+    group's file, a later stage) is not derived from anything: sync_hunt never
+    adds, changes or removes one, and a spreadsheet that has one is never also
+    recorded as a puzzle's own file.
+    """
+    TABLE_NAME = 'sheet_files'
+    HUNT, SOLVED, OWN, GROUP = "hunt", "solved", "own", "group"
+
+    def _desired(self, hunt_id) -> dict:
+        """{spreadsheet_id: kind} as the hunt's and its puzzles' columns say."""
+        hunt = self._fetch_one(
+            "SELECT google_sheet_id, solved_sheet_id FROM hunts WHERE id = %s", (hunt_id,))
+        if hunt is None:
+            return {}
+        desired = {}
+        for row in self._fetch_all(
+                "SELECT DISTINCT google_sheet_id FROM puzzles "
+                "WHERE hunt_id = %s AND google_sheet_id <> ''", (hunt_id,)):
+            desired[row["google_sheet_id"]] = self.OWN
+        # The hunt's own two win over a puzzle recorded on them, main over solved.
+        if hunt["solved_sheet_id"]:
+            desired[hunt["solved_sheet_id"]] = self.SOLVED
+        if hunt["google_sheet_id"]:
+            desired[hunt["google_sheet_id"]] = self.HUNT
+        return desired
+
+    def sync_hunt(self, hunt_id) -> tuple:
+        """Make *hunt_id*'s derived rows match its columns. Safe to repeat.
+        Returns (rows added, rows removed)."""
+        desired = self._desired(hunt_id)
+        existing = {r["spreadsheet_id"]: r for r in self._fetch_all(
+            "SELECT id, spreadsheet_id, kind FROM sheet_files WHERE hunt_id = %s", (hunt_id,))}
+        added = removed = 0
+        for spreadsheet_id, row in existing.items():
+            if row["kind"] == self.GROUP:
+                continue
+            if desired.get(spreadsheet_id) != row["kind"]:
+                self._exec("DELETE FROM sheet_files WHERE id = %s", (row["id"],))
+                removed += 1
+        for spreadsheet_id, kind in desired.items():
+            row = existing.get(spreadsheet_id)
+            if row is not None and (row["kind"] == self.GROUP or row["kind"] == kind):
+                continue
+            self._exec(
+                "INSERT IGNORE INTO sheet_files (hunt_id, spreadsheet_id, kind) VALUES (%s, %s, %s)",
+                (hunt_id, spreadsheet_id, kind))
+            added += 1
+        return added, removed
+
+    def kind_of(self, hunt_id, spreadsheet_id):
+        """The kind of *spreadsheet_id* in *hunt_id*, or None if it has no row."""
+        if not spreadsheet_id:
+            return None
+        row = self._fetch_one(
+            "SELECT kind FROM sheet_files WHERE hunt_id = %s AND spreadsheet_id = %s",
+            (hunt_id, spreadsheet_id))
+        return None if row is None else row["kind"]
+
+    def for_hunt(self, hunt_id) -> list:
+        return self._fetch_all(
+            "SELECT spreadsheet_id, kind FROM sheet_files WHERE hunt_id = %s ORDER BY id",
+            (hunt_id,))
+
+    def live_hunt_ids(self) -> list:
+        return [r["id"] for r in self._fetch_all(
+            "SELECT id FROM hunts WHERE COALESCE(archived, 0) = 0 ORDER BY id")]
+
+
 _UNSET: Any = object()  # sentinel: "argument not provided" (distinct from None)
 
 
