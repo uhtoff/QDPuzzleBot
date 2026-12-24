@@ -422,8 +422,13 @@ async def find_puzzle_by_sheet(spreadsheet_id, gid):
         f"ORDER BY {is_mini_sql('p')}, p.id LIMIT 1",
         (spreadsheet_id,),
     )
-    if match is not None and await sheet_file_kind(
-            match["hunt_id"], spreadsheet_id) == sheet_location.FILE_GROUP:
+    if match is None:
+        recorded = None
+    else:
+        # Read once, here, and handed on: this runs for every tab looked up.
+        recorded = await sheet_file_kind(match["hunt_id"], spreadsheet_id)
+    if recorded == sheet_location.FILE_GROUP:
+        assert match is not None
         # A group's file holds several puzzles: the spreadsheet names none of
         # them, the tab does (a tab that is nobody's, or no tab in the address,
         # matches nothing).
@@ -431,7 +436,9 @@ async def find_puzzle_by_sheet(spreadsheet_id, gid):
             f"SELECT {cols} FROM puzzles p WHERE p.google_sheet_id = %s "
             f"AND p.hunt_id = %s AND p.google_page_id = %s ORDER BY {is_mini_sql('p')}, p.id LIMIT 1",
             (spreadsheet_id, match["hunt_id"], str(gid)))
-        return await _with_parent_and_hunt(match)
+        return await _with_parent_and_hunt(match, recorded=recorded)
+    if match is not None:
+        return await _with_parent_and_hunt(match, recorded=recorded)
     if match is None and gid is not None:
         candidates = await fetch_all(
             f"SELECT {cols}, h.google_sheet_id AS h_sheet, h.solved_sheet_id AS h_solved "
@@ -468,7 +475,10 @@ async def sheet_file_kind(hunt_id, spreadsheet_id):
     return None if row is None else row["kind"]
 
 
-async def _with_parent_and_hunt(match):
+_NOT_READ = object()
+
+
+async def _with_parent_and_hunt(match, recorded=_NOT_READ):
     """``{"puzzle", "hunt", "file_kind"}`` for a matched puzzle row, a mini
     resolved to its parent minimeta (its chat lives there); None if anything is
     missing. ``file_kind`` is the kind of spreadsheet the puzzle's tab is in
@@ -489,12 +499,20 @@ async def _with_parent_and_hunt(match):
     )
     if hunt is None:
         return None
-    recorded = await sheet_file_kind(hunt["id"], match["google_sheet_id"])
+    known: "str | None"
+    if isinstance(recorded, str) or recorded is None:
+        known = recorded
+    elif match["google_sheet_id"]:
+        # Not read by the caller. A mini was resolved to its parent above; they
+        # share the one file.
+        known = await sheet_file_kind(hunt["id"], match["google_sheet_id"])
+    else:
+        known = None        # a tab of the hunt's spreadsheet: nothing to read
     kind = sheet_location.file_kind(
         _hunt_sheets_view(hunt),
         SimpleNamespace(google_sheet_id=match["google_sheet_id"],
                         on_solved_sheet=bool(match["on_solved_sheet"])),
-        recorded)
+        known)
     return {"puzzle": match, "hunt": hunt, "file_kind": kind}
 
 

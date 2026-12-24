@@ -922,6 +922,41 @@ async def test_tabs_mini_goes_beside_its_parent_and_has_no_file_id():
     assert gsheet.create_puzzle_spreadsheet.await_args.kwargs["index"] == 3
 
 
+async def test_a_mini_of_a_tab_parent_in_a_files_mode_hunt_is_made_as_a_tab():
+    """The mixed hunt (sheet engine stage 2): the hunt's mode gives NEW puzzles
+    files, but this parent is a tab of the hunt's spreadsheet from before. Its
+    mini goes beside it, as a tab; the sheet code must not be told to make (or
+    demand) a file. The real cog refuses a mini with no file id when it is
+    handed a files-mode hunt, so the hunt is withheld from that call."""
+    from bot.cogs.puzzles_gsheet import GoogleSheets
+    svc, gsheet, guild, hunt, minimeta = _files_mini_setup()      # hunt: mode "files"
+    minimeta.google_sheet_id = ""
+    minimeta.google_page_id = "500"
+    gsheet.mini_insert_index = AsyncMock(return_value=3)
+    with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as tgdb:
+        tgdb.get_by_attr.return_value.expected_feeding_answers = None
+        mini = await svc.create_mini(guild, hunt, minimeta, "Tiny")
+    assert mini.google_sheet_id == ""
+    call = gsheet.create_puzzle_spreadsheet.await_args
+    assert call.kwargs["index"] == 3
+    # What the service passed must not trip the real cog's refusal.
+    real = GoogleSheets.__new__(GoogleSheets)
+    real.add_new_puzzle_sheet = AsyncMock()
+    real.update_puzzle_info = AsyncMock()
+    await GoogleSheets.create_puzzle_spreadsheet(real, *call.args, **call.kwargs)
+    real.add_new_puzzle_sheet.assert_awaited_once()
+
+
+async def test_a_files_hunt_mini_is_still_handed_the_hunt():
+    svc, gsheet, guild, hunt, minimeta = _files_mini_setup()
+    with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as tgdb:
+        tgdb.get_by_attr.return_value.expected_feeding_answers = None
+        await svc.create_mini(guild, hunt, minimeta, "Tiny")
+    assert gsheet.create_puzzle_spreadsheet.await_args.kwargs["hunt"] is hunt
+
+
 async def test_tabs_mini_of_a_parent_on_the_solved_spreadsheet_is_made_live_then_sent_after_it():
     svc, gsheet, guild, _hunt, minimeta = _files_mini_setup()
     hunt = make_hunt(id=10)

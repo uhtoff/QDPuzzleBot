@@ -94,6 +94,20 @@ def test_find_puzzle_by_sheet_against_the_real_schema():
         assert _find("T2GROUP", 999) is None           # a tab that is nobody's
         assert _find("T2GROUP", None) is None          # no tab in the address
         assert by_id(feeder)["file_kind"] == "group"
+        # One sheet_files read per lookup of a filed puzzle, not two (this runs
+        # on every tab the extension looks up).
+        from unittest.mock import patch as _patch
+        real = data.sheet_file_kind
+        seen = []
+
+        async def counted(hunt_id, spreadsheet_id):
+            seen.append(spreadsheet_id)
+            return await real(hunt_id, spreadsheet_id)
+        with _patch("bot.web.data.sheet_file_kind", counted):
+            assert _id(_find("T2OWNFILE", None)) == own_file
+            assert _id(_find("T2GROUP", 701)) == feeder
+            assert _id(_find("T2LIVE", 500)) == on_live
+        assert seen == ["T2OWNFILE", "T2GROUP"]
         # The same spreadsheet id recorded as a group's file in ANOTHER hunt
         # changes nothing here: an own file is still matched on the file alone.
         _exec("INSERT INTO sheet_files (hunt_id, spreadsheet_id, kind) VALUES (%s, 'T2OWNFILE', 'group')",

@@ -105,6 +105,11 @@ def test_hunt_share_targets_go_by_what_the_hunt_has_not_its_mode():
     foldered = make_hunt(google_sheet_id="LIVE1", solved_sheet_id="")
     foldered.sheet_mode, foldered.drive_folder_id = "tabs", "F1"
     assert drive_sharing.hunt_share_targets(foldered) == ["F1"]
+    # A solved spreadsheet kept from the hunt's tabs days is not in the folder:
+    # sharing the folder does not share it, so it is shared too.
+    both = make_hunt(google_sheet_id="LIVE1", solved_sheet_id="SOLVED1")
+    both.sheet_mode, both.drive_folder_id = "files", "F1"
+    assert drive_sharing.hunt_share_targets(both) == ["F1", "SOLVED1"]
 
 
 def test_hunt_share_targets_tabs_mode_includes_solved_when_present():
@@ -153,7 +158,9 @@ async def test_ensure_user_hunt_shared_shares_once_then_cache_hits():
     gsheet = MagicMock()
     gsheet.share_user_writer = AsyncMock(return_value="PERM1")
     bot = _make_bot(gsheet)
-    hunt = make_hunt(id=10, google_sheet_id="S10")
+    # solved_sheet_id="": a files hunt has no solved spreadsheet (make_hunt's
+    # default has one, and since stage 2 a hunt that has both shares both).
+    hunt = make_hunt(id=10, google_sheet_id="S10", solved_sheet_id="")
     hunt.sheet_mode = "files"
     hunt.drive_folder_id = "FOLD10"
 

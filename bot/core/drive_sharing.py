@@ -153,7 +153,10 @@ def hunt_share_targets(hunt: Any) -> list[str]:
     # spreadsheets in it, so sharing the folder shares them all.
     folder_id = _hunt_field(hunt, "drive_folder_id", "") or ""
     if folder_id:
-        return [str(folder_id)]
+        # A solved spreadsheet is a tabs hunt's, made outside any folder: a hunt
+        # that has both (one that left tabs mode) shares it as well.
+        solved_id = _hunt_field(hunt, "solved_sheet_id", "") or ""
+        return [str(folder_id), *([str(solved_id)] if solved_id else [])]
     targets: list[str] = []
     for key in ("google_sheet_id", "solved_sheet_id"):
         fid = _hunt_field(hunt, key, "") or ""

@@ -5880,8 +5880,15 @@ class PuzzleService:
                 existing = PuzzleJsonDb.get_all_from_hunt(hunt.id)
                 insert_idx = await gsheet_cog.compute_insert_index(  # minis are regular
                     False, existing, spreadsheet_id=gsheet_cog.spreadsheet_of(mini))
+            # The sheet code makes a mini's tab where its file id says, but it
+            # reads a files-mode hunt as "this mini must have a file". A mini of
+            # a parent that is a tab of the hunt's spreadsheet has none, rightly,
+            # so in that one case (a hunt holding both kinds) the hunt is
+            # withheld and the tab is made as in a tabs hunt.
+            tab_in_files_mode = (not files_mode
+                                 and sheet_location.new_sheets_get_own_file(hunt))
             await gsheet_cog.create_puzzle_spreadsheet(
-                mini, index=insert_idx, hunt=hunt,
+                mini, index=insert_idx, hunt=None if tab_in_files_mode else hunt,
                 **self._header_links_kw(self._links_to_safe(hunt, [minimeta])))
 
         PuzzleJsonDb.commit(mini)
