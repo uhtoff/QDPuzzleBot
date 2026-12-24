@@ -1843,6 +1843,70 @@ class MySQLPuzzleActivityDb(_MySQLBaseDb):
         return [(r["id"], r["drive_folder_id"], r["guild_snowflake"],
                  usage.hunt_row_label(r)) for r in rows]
 
+class MySQLSheetMoveDb(_MySQLBaseDb):
+    """Tab moves the bot makes later, or has made (sheet_moves, migration 086).
+
+    A row is PENDING while done_at and cancelled_at are both NULL. Times are
+    stored as naive UTC; an aware datetime is converted on the way in. Each
+    method is one or two plain statements, safe to call from a worker thread.
+    """
+    TABLE_NAME = 'sheet_moves'
+    _PENDING = "done_at IS NULL AND cancelled_at IS NULL"
+
+    @staticmethod
+    def _utc(at):
+        if at.tzinfo is not None:
+            return at.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        return at
+
+    def _run(self, sql, params=()):
+        """Execute a write and return (lastrowid, rowcount)."""
+        cursor = self.mydb.dict_cursor()
+        try:
+            cursor.execute(sql, params)
+            return cursor.lastrowid, cursor.rowcount
+        finally:
+            cursor.close()
+
+    def schedule(self, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, due_at) -> int:
+        """Ask for *puzzle_id*'s tab to be moved at *due_at*. A pending move of
+        the same kind for that puzzle is cancelled first, so a puzzle never has
+        two. Returns the new row's id."""
+        due_at = self._utc(due_at)
+        self.cancel_pending(puzzle_id, kind, due_at)
+        move_id, _ = self._run(
+            "INSERT INTO sheet_moves (hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, due_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (hunt_id, puzzle_id, kind, from_sheet_id or "", str(from_page_id or ""), due_at))
+        return int(move_id)
+
+    def cancel_pending(self, puzzle_id, kind, at) -> int:
+        """Cancel *puzzle_id*'s pending moves of *kind*. Returns how many."""
+        _, count = self._run(
+            f"UPDATE sheet_moves SET cancelled_at = %s WHERE puzzle_id = %s AND kind = %s AND {self._PENDING}",
+            (self._utc(at), puzzle_id, kind))
+        return int(count)
+
+    def due(self, now, limit: int = 20) -> list:
+        """Pending moves whose time has come, oldest first."""
+        return self._fetch_all(
+            "SELECT id, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, due_at, attempts "
+            f"FROM sheet_moves WHERE {self._PENDING} AND due_at <= %s ORDER BY due_at, id LIMIT %s",
+            (self._utc(now), int(limit)))
+
+    def mark_done(self, move_id, to_sheet_id, to_page_id, at) -> None:
+        self._run("UPDATE sheet_moves SET done_at = %s, to_sheet_id = %s, to_page_id = %s WHERE id = %s",
+                  (self._utc(at), to_sheet_id or "", str(to_page_id or ""), move_id))
+
+    def mark_cancelled(self, move_id, at) -> None:
+        self._run("UPDATE sheet_moves SET cancelled_at = %s WHERE id = %s", (self._utc(at), move_id))
+
+    def retry_at(self, move_id, due_at) -> None:
+        """A try failed: do it again at *due_at*, and count the attempt."""
+        self._run("UPDATE sheet_moves SET due_at = %s, attempts = attempts + 1 WHERE id = %s",
+                  (self._utc(due_at), move_id))
+
+
 _UNSET: Any = object()  # sentinel: "argument not provided" (distinct from None)
 
 

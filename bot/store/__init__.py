@@ -35,7 +35,7 @@ from .media_data import MediaData
 from .canvas_data import CanvasRegionData, HuntCanvasData
 from .markup_data import MediaMarkupData
 from .puzzle_image_data import PuzzleImageData
-from .mysqldb import MySQLPuzzleJsonDb, MySQLGuildSettingsDb, MySQLTagGroupJsonDb, MySQLHuntJsonDb, MySQLAdditionalSheetsDb, MySQLChannelActivityDb, MySQLRollupJsonDb, MySQLEvidenceDb, MySQLTagGroupCategoryDb, MySQLHuntCategoryDb, MySQLMessageDb, MySQLMediaDb, MySQLHuntCanvasDb, MySQLCanvasRegionDb, MySQLMediaMarkupDb, MySQLPuzzleImageDb, MySQLHuntInviteDb, MySQLHuntAccessLogDb, MySQLMultiTeamDb, MySQLPuzzleActivityDb, MySQLGoogleLinkDb, MySQLDriveShareDb
+from .mysqldb import MySQLPuzzleJsonDb, MySQLGuildSettingsDb, MySQLTagGroupJsonDb, MySQLHuntJsonDb, MySQLAdditionalSheetsDb, MySQLChannelActivityDb, MySQLRollupJsonDb, MySQLEvidenceDb, MySQLTagGroupCategoryDb, MySQLHuntCategoryDb, MySQLMessageDb, MySQLMediaDb, MySQLHuntCanvasDb, MySQLCanvasRegionDb, MySQLMediaMarkupDb, MySQLPuzzleImageDb, MySQLHuntInviteDb, MySQLHuntAccessLogDb, MySQLMultiTeamDb, MySQLPuzzleActivityDb, MySQLSheetMoveDb, MySQLGoogleLinkDb, MySQLDriveShareDb
 
 from bot.utils import config
 from bot.core import metrics
@@ -249,6 +249,8 @@ if config.storage == 'mysql':
     # asyncio.to_thread calls; per-thread connections keep it apart from the drain.
     sheet_activity_conn = mydb
     SheetActivityDb = MySQLPuzzleActivityDb(mydb=sheet_activity_conn)
+    # Delayed tab moves (bot/cogs/sheet_moves.py's worker, and solve/unsolve).
+    SheetMovesDb = MySQLSheetMoveDb(mydb=mydb)
     # The bridge worker writes on a background thread (asyncio.to_thread).
     message_db_conn = mydb
     MessageDb = MySQLMessageDb(mydb=message_db_conn)
