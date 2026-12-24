@@ -293,6 +293,15 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   `!rebuild_matching` is the one awaiting caller and therefore has no `with_puzzle_mutex`. Making
   the tab blocks other commands on that puzzle for a few seconds, once per puzzle. It is listed
   among the deliberate lock-order exceptions in the `bot/core/locks.py` docstring.
+- **`sheet_files`** (sheet engine stage 1, migration 087): one row per spreadsheet a hunt has, with its
+  kind. Three kinds are DERIVED from existing columns and must not be written by hand: `hunt`
+  (`hunts.google_sheet_id`), `solved` (`hunts.solved_sheet_id`), `own` (a puzzle's own file,
+  `puzzles.google_sheet_id`; minis share their parent's). `SheetFilesDb.sync_hunt` makes the rows match,
+  and `@syncs_sheet_files()` runs it after `create_puzzle`, `delete_puzzle`, `set_sheet_mode`, `reconcile`
+  and `create_hunt_solved_sheet` (`create_hunt` calls `_sync_sheet_files` itself); `sync_all_sheet_files`
+  runs once at start-up. A new service method that makes or removes a spreadsheet takes the decorator.
+  A `group` row (a group's file, from stage 4) is authoritative: the sync never touches one. Nothing reads
+  the table for behaviour until stage 2. The same `tests/conftest.py` guard covers `SheetFilesDb`.
 - **The solve delay** (user, 2026-12-24; sheet engine stage 0, `docs/superpowers/specs/2026-12-24-sheet-engine-design.md`).
   A solve that would change the sheet's link waits 15 minutes: a puzzle whose tab is in the hunt's spreadsheet,
   in a hunt with a solved spreadsheet (`_defers_solve_move`). The solve writes the tab where it is

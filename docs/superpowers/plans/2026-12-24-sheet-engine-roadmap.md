@@ -5,8 +5,13 @@ which builds on `docs/superpowers/specs/2026-12-13-group-files-sheet-mode-design
 
 Seven stages. Each is working software on its own and lands separately on `staging`. Each
 gets its own task plan, written when the stage before it has landed, because it builds on
-names that stage settles. Only stage 0 has a task plan so far:
-`2026-12-24-sheet-engine-stage-0-solve-delay.md`.
+names that stage settles.
+
+| Stage | State (2026-12-24) |
+|---|---|
+| 0 | Built, on `staging` (0a879674). Hand test not run: `docs/hand-tests/2026-12-24-solve-delay.md`. |
+| 1 | Built on branch `sheet-engine`. Nothing a user can see changes, so it has no hand test. |
+| 2 to 6 | Not started. |
 
 Say group, target puzzle and tag in every plan, never round or meta.
 
@@ -36,6 +41,11 @@ Leaves for later stages: `SheetMovesDb`, the worker loop in `bot/cogs/sheet_move
 record of where each solve-moved tab was and went.
 
 ## Stage 1: the table of files
+
+Plan: `2026-12-24-sheet-engine-stage-1-sheet-files.md`. As built, the rows for `hunt`,
+`solved` and `own` are derived from existing columns by `SheetFilesDb.sync_hunt`, not
+written at each call site. The forming group, the folder state and the group's file column
+moved to stage 4, where their first reader is.
 
 - Migration: `sheet_files` (hunt, spreadsheet id, kind `hunt`/`solved`/`own`/`group`,
   forming group, folder state), plus the group's file column on `tag_group`.
@@ -84,6 +94,8 @@ record of where each solve-moved tab was and went.
 
 - "Move sheet into <group>", "Collect this group's sheets", Fold carrying sheets, "Give
   this puzzle its own file again". Drawer and group-menu controls, and bang commands.
+- Migration: `sheet_files` gains the forming group and whether the file sits in the Solved
+  folder; `tag_group` gains its file. (Deferred from stage 1.)
 - An `own` file becomes a `group` file when a group is collected into it.
 - A new puzzle made in a group that has a file goes into that file, in every mode.
 - The per-file solve rules for a `group` file, and the rule 6a block order.
