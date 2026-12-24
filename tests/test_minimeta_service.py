@@ -886,6 +886,9 @@ async def test_files_mini_goes_into_the_minimetas_file_at_the_mini_index():
 @pytest.mark.asyncio
 async def test_files_mini_with_no_minimeta_file_is_refused_before_any_side_effect():
     svc, gsheet, guild, hunt, minimeta = _files_mini_setup(minimeta_file="")
+    # Stage 2 (2026-12-24): a puzzle is a missing FILE when it has no sheet at all (no
+    # file id and no tab); with a tab it is a tab of the hunt's spreadsheet, in any mode.
+    minimeta.google_page_id = ""
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb"):
         with pytest.raises(RuntimeError, match="parent_sheet_missing"):

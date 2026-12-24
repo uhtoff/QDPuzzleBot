@@ -302,6 +302,12 @@ class World:
         self.parent.google_page_id = "500"
         self.parent.on_solved_sheet = parent_on_solved
         self.minis = [_mini(11, "511", minis_on_solved[0]), _mini(12, "512", minis_on_solved[1])]
+        if files:
+            # As a real files hunt is: the parent has a file and its minis are
+            # tabs in it. (Stage 2, 2026-12-24: what is left alone is decided
+            # from where each mini's tab is, not from the hunt's mode.)
+            for p in (self.parent, *self.minis):
+                p.google_sheet_id = "SOUPFILE"
         self.commits = []
 
     def db(self):

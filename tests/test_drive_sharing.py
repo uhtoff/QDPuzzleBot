@@ -88,10 +88,23 @@ def test_hunt_share_targets_files_mode_prefers_folder():
 
 
 def test_hunt_share_targets_files_mode_fallback_without_folder():
-    h = make_hunt(google_sheet_id="REF1")
+    # A files hunt has no solved spreadsheet (make_hunt's default has one).
+    h = make_hunt(google_sheet_id="REF1", solved_sheet_id="")
     h.sheet_mode = "files"
     h.drive_folder_id = ""
     assert drive_sharing.hunt_share_targets(h) == ["REF1"]
+
+
+def test_hunt_share_targets_go_by_what_the_hunt_has_not_its_mode():
+    """Stage 2 (2026-12-24). A hunt with a folder shares the folder; one without
+    shares its spreadsheets, the solved one included, whatever its mode says
+    (a hunt switched from tabs keeps its solved spreadsheet)."""
+    kept = make_hunt(google_sheet_id="LIVE1", solved_sheet_id="SOLVED1")
+    kept.sheet_mode, kept.drive_folder_id = "files", ""
+    assert drive_sharing.hunt_share_targets(kept) == ["LIVE1", "SOLVED1"]
+    foldered = make_hunt(google_sheet_id="LIVE1", solved_sheet_id="")
+    foldered.sheet_mode, foldered.drive_folder_id = "tabs", "F1"
+    assert drive_sharing.hunt_share_targets(foldered) == ["F1"]
 
 
 def test_hunt_share_targets_tabs_mode_includes_solved_when_present():

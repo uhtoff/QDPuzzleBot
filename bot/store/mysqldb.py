@@ -1833,13 +1833,13 @@ class MySQLPuzzleActivityDb(_MySQLBaseDb):
 
     def hunts_with_folders(self):
         """(hunt_id, drive_folder_id, guild_snowflake, hunt_uid) for every live
-        files-mode hunt. The last two ride along for metric attribution (one query)."""
+        hunt that has a Drive folder (whatever its mode: the folder is where
+        puzzles' own files are). The last two ride along for metric attribution (one query)."""
         rows = self._fetch_all(
             "SELECT hunts.id, hunts.drive_folder_id, hunts.uid, "
             "guilds.guild_id AS guild_snowflake FROM hunts "
             "LEFT JOIN guilds ON hunts.guild_id = guilds.id "
-            "WHERE hunts.sheet_mode = 'files' AND hunts.archived = 0 "
-            "AND hunts.drive_folder_id <> ''")
+            "WHERE hunts.archived = 0 AND hunts.drive_folder_id <> ''")
         return [(r["id"], r["drive_folder_id"], r["guild_snowflake"],
                  usage.hunt_row_label(r)) for r in rows]
 

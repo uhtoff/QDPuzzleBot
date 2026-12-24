@@ -27,7 +27,7 @@ from bot.core.answers import (
 )
 from bot.core.given import GivenOnMini
 from bot.store.answer_data import AnswerData
-from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, sheet_moves, voice
+from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, sheet_location, sheet_moves, voice
 from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
     place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
@@ -639,11 +639,13 @@ class PuzzleService:
         return cog
 
     @staticmethod
-    def _own_file_kw(hunt) -> dict:
-        """{"hunt": hunt} for a files-mode hunt, else {}: the solve/unsolve
-        placement dispatch passes the hunt (its Drive folders) to the cog only
-        in files mode, so a tab hunt's cog calls keep their exact shape."""
-        if hunt is not None and getattr(hunt, "sheet_mode", "tabs") == "files":
+    def _own_file_kw(hunt, puzzle) -> dict:
+        """{"hunt": hunt} when *puzzle*'s sheet is in a file of its own (or its
+        parent's), else {}: the solve/unsolve placement dispatch passes the hunt
+        (its Drive folders) to the cog only then, so the cog calls for a tab of
+        the hunt's spreadsheet keep their exact shape. Decided by the puzzle's
+        file, never the hunt's mode (sheet_location.in_own_file)."""
+        if hunt is not None and sheet_location.in_own_file(hunt, puzzle):
             return {"hunt": hunt}
         return {}
 
@@ -907,12 +909,12 @@ class PuzzleService:
                 existing = PuzzleJsonDb.get_all_from_hunt(hunt.id)
                 minimeta = next((p for p in existing if puzzle.mini_of
                                  and p.id == puzzle.mini_of), None)
-                if hunt.sheet_mode == "files" and minimeta is not None:
+                if minimeta is not None and sheet_location.in_own_file(hunt, minimeta):
                     # A mini's tab in its minimeta's file: the creation rule.
                     insert_idx = await gsheet_cog.mini_insert_index(
                         minimeta, [p for p in existing if p.id != puzzle.id
                                    and p.mini_of == minimeta.id])
-                elif hunt.sheet_mode == "files" and puzzle.google_sheet_id:
+                elif puzzle.google_sheet_id:
                     insert_idx = 0   # its own file: the puzzle's tab comes first
                 else:
                     insert_idx = await gsheet_cog.compute_insert_index(
@@ -1109,12 +1111,18 @@ class PuzzleService:
         hunt_category_ids = self._hunt_category_ids(hunt, rounds)
         reserved_channel_ids = self._reserved_channel_ids(guild, hunt, puzzles, rounds)
 
-        files = getattr(hunt, "sheet_mode", "tabs") == "files"
+        # Each puzzle is checked by where its sheet is, not by the hunt's mode:
+        # a file of its own against the hunt's Drive folders, a tab of the
+        # hunt's spreadsheet against that spreadsheet's tabs. A hunt can hold
+        # both. The folders are listed whenever anything could be in them (the
+        # mode gives new puzzles files, or some puzzle has one), the tabs
+        # whenever some puzzle is a tab.
+        filed = {p.id for p in puzzles if sheet_location.in_own_file(hunt, p)}
         files_check = None
         present_ids = None
-        if files:
+        if filed or sheet_location.new_sheets_get_own_file(hunt):
             files_check = await self._folder_snapshot(hunt, puzzles, report)
-        else:
+        if len(filed) < len(puzzles) or not sheet_location.new_sheets_get_own_file(hunt):
             try:
                 present_ids = await self._fetch_present_tab_ids(hunt)
             except Exception:  # noqa: BLE001
@@ -1132,7 +1140,7 @@ class PuzzleService:
                         hunt_category_ids=hunt_category_ids,
                         reserved_channel_ids=reserved_channel_ids):
                     report.actions.append(action)
-                if files:
+                if puzzle.id in filed:
                     if files_check is not None:
                         report.actions.extend(await self._reconcile_own_file(
                             hunt, puzzle, puzzles, files_check, apply=apply))
@@ -3212,7 +3220,7 @@ class PuzzleService:
                     # Files hunt: the cog needs the hunt's folders. Passed only
                     # then, so a tab hunt's call keeps its old shape.
                     await gsheet_cog.move_puzzle_to_solved_sheet(
-                        puzzle, **self._own_file_kw(hunt))
+                        puzzle, **self._own_file_kw(hunt, puzzle))
             except Exception:
                 logger.exception("solve: failed to archive spreadsheet for puzzle %s", puzzle.id)
                 failed_puzzle_ids.append(puzzle.id)
@@ -3262,7 +3270,7 @@ class PuzzleService:
         hunt's spreadsheet and the hunt has a solved spreadsheet to send it to.
         Not a files hunt (the file moves folder, same link), not a mini (it
         stays beside its parent), not a tab that is already across."""
-        return (not self._own_file_kw(hunt)
+        return (not sheet_location.in_own_file(hunt, puzzle)
                 and bool(getattr(hunt, "solved_sheet_id", ""))
                 and puzzle.mini_of is None
                 and not puzzle.on_solved_sheet)
@@ -3431,7 +3439,7 @@ class PuzzleService:
         written on its tab where it is: the tab does not cross to the solved
         spreadsheet on its own, it goes with its parent's (sync_minis_side). A
         files hunt already keeps a mini in its parent's file."""
-        return puzzle.mini_of is not None and not self._own_file_kw(hunt)
+        return puzzle.mini_of is not None and not sheet_location.in_own_file(hunt, puzzle)
 
     async def _mini_block_index(self, gsheet_cog, mini, *, solved: bool) -> dict:
         """`index=` for a mini's tab within its parent's block, as a keyword dict:
@@ -3454,8 +3462,8 @@ class PuzzleService:
     def _schedule_minis_side_after(self, hunt, puzzle) -> None:
         """A solve or unsolve of *puzzle* is committed: put its minis' tabs (or,
         for a mini, its own and its siblings') on the parent's side."""
-        if self._own_file_kw(hunt):
-            return
+        if sheet_location.in_own_file(hunt, puzzle):
+            return      # a file of its own: its minis' tabs are in it, always
         if puzzle.mini_of is not None:
             self.schedule_minis_side(hunt, puzzle.mini_of)
         elif puzzle.is_minimeta or TagGroupJsonDb.get_minimeta_group(puzzle.id) is not None:
@@ -3498,7 +3506,7 @@ class PuzzleService:
         moved: list = []
         try:
             gsheet_cog = self._gsheet_cog(hunt)
-            if gsheet_cog is None or self._own_file_kw(hunt):
+            if gsheet_cog is None:
                 return moved
             # Unsolved minis first, so the solved ones end after them on the
             # side they arrive at (the order within a block).
@@ -3508,7 +3516,9 @@ class PuzzleService:
                         parent = PuzzleJsonDb.get_by_attr(id=parent_id)
                         fresh = PuzzleJsonDb.get_by_attr(id=mini.id)
                         if (parent is None or fresh is None or fresh.mini_of != parent_id
-                                or not fresh.google_page_id):
+                                or not fresh.google_page_id
+                                # In its parent's file: nothing ever crosses.
+                                or sheet_location.in_own_file(hunt, fresh)):
                             continue
                         to_solved = bool(parent.on_solved_sheet)
                         tabs = [fresh, *[s for s in fresh.additional_sheets
@@ -3637,8 +3647,8 @@ class PuzzleService:
         self._cancel_solve_move(puzzle)
         moved_from = (puzzle.google_page_id, puzzle.on_solved_sheet)
         gsheet_cog = self._gsheet_cog(hunt)
-        if gsheet_cog is not None and self._own_file_kw(hunt):
-            # Files hunt: an own file keeps its tabs in place (the file moves
+        if gsheet_cog is not None and self._own_file_kw(hunt, puzzle):
+            # A file of its own: it keeps its tabs in place (the file moves
             # back), so no index; a mini goes back before the first solved mini
             # in its minimeta's file, by the creation rule (this mini excluded:
             # its tab is still at the solved end).
@@ -5581,8 +5591,7 @@ class PuzzleService:
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             await gsheet_cog.update_puzzle(puzzle, True)
-            if self._own_file_kw(hunt) and puzzle.google_sheet_id \
-                    and not puzzle.mini_of:
+            if puzzle.google_sheet_id and not puzzle.mini_of:
                 # Files hunt: a puzzle's own file is named after it (a mini's
                 # tab is in its minimeta's file -- the tab rename above is all).
                 # Best-effort: the id and link are unchanged, so a stale file
@@ -5830,7 +5839,9 @@ class PuzzleService:
             raise RuntimeError("mini_of_a_mini")
         if self.mini_name_taken(minimeta.id, name):
             raise RuntimeError("mini_exists")
-        files_mode = hunt.sheet_mode == "files"
+        # The mini's tab goes where its parent's is: in the parent's file when
+        # it has one (or should have: a files hunt whose copy failed).
+        files_mode = sheet_location.in_own_file(hunt, minimeta)
         if files_mode and not minimeta.google_sheet_id:
             raise RuntimeError("parent_sheet_missing")
 
@@ -6297,7 +6308,7 @@ class PuzzleService:
             # A files hunt's puzzle gets its own file (created inline, before the
             # channel, so a failure fails the create): no tab order to fit into.
             insert_idx = None
-            if hunt.sheet_mode != "files":
+            if not sheet_location.new_sheets_get_own_file(hunt):
                 existing = PuzzleJsonDb.get_all_from_hunt(hunt.id)
                 insert_idx = await gsheet_cog.compute_insert_index(
                     new_puzzle.is_target, existing,

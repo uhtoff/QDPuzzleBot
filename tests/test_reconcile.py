@@ -1200,7 +1200,9 @@ def test_a_failed_folder_listing_is_a_failure_not_a_wave_of_file_creates():
 
 
 def test_a_missing_file_is_reported_file_create_without_touching_drive():
-    no_id = _own("NoId", 1, "")
+    # Stage 2 (2026-12-24): a puzzle is a missing FILE when it has no sheet at all (no
+    # file id and no tab); with a tab it is a tab of the hunt's spreadsheet, in any mode.
+    no_id = _own("NoId", 1, "", page="")
     gone = _own("Gone", 2, "GONE")
     gcog = _files_gcog({"FOLDER": [], "SOLVED": []}, {"REF": []})
     gcog.create_puzzle_file = AsyncMock()
@@ -1214,7 +1216,9 @@ def test_a_missing_file_is_reported_file_create_without_touching_drive():
 def test_apply_creates_a_missing_file_in_the_folder_for_its_solved_state():
     """Two puzzles so the folder choice is a mapping: unsolved -> hunt folder,
     solved -> Solved (no follow-up move needed)."""
-    open_ = _own("Open", 1, "")
+    # Stage 2 (2026-12-24): a puzzle is a missing FILE when it has no sheet at all (no
+    # file id and no tab); with a tab it is a tab of the hunt's spreadsheet, in any mode.
+    open_ = _own("Open", 1, "", page="")
     done = _own("Done", 2, "GONE", solved=True)
     gcog = _files_gcog({"FOLDER": [], "SOLVED": []}, {"REF": []})
 

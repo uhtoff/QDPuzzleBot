@@ -17,7 +17,7 @@ from bot.store import PuzzleData
 from bot.cogs.sheet_layout import COMPACT_EXTRA_GEOMETRY, COMPACT_GEOMETRY, HeaderGeometry
 from bot.core.constants import HEADER_COMPACT, HEADER_FULL
 from bot.core.matching import HUNT_LAYOUT, MatchingLayout
-from bot.core.sheet_location import Link, spreadsheet_for
+from bot.core.sheet_location import Link, in_own_file, new_sheets_get_own_file, spreadsheet_for
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
     contribution_table_name, page_table_renames, select_table,
@@ -837,11 +837,14 @@ class GoogleSheets(commands.Cog):
 
     @staticmethod
     def _own_file_placement(puzzle_data, hunt) -> tuple[bool, bool]:
-        """Solve/unsolve placement dispatch: (files, own_file). Files hunt
-        only when the caller passes one whose sheet_mode is "files"; own_file is
-        a puzzle with its own spreadsheet (targets and minimetas included) --
-        a mini (subpuzzle tag, mini_of) lives in its minimeta's file instead."""
-        files = hunt is not None and getattr(hunt, "sheet_mode", "tabs") == "files"
+        """Solve/unsolve placement dispatch: (files, own_file). `files`: the
+        puzzle's sheet is in a file that is not the hunt's spreadsheet -- the
+        caller passes the hunt for those (PuzzleService._own_file_kw), and it is
+        decided by the puzzle's file, not the hunt's mode (in_own_file).
+        own_file is a puzzle with its own spreadsheet (targets and minimetas
+        included) -- a mini (subpuzzle tag, mini_of) lives in its minimeta's
+        file instead."""
+        files = hunt is not None and in_own_file(hunt, puzzle_data)
         if files and not puzzle_data.google_sheet_id:
             # No file (its copy failed): there is nothing to address, and the
             # location rule would otherwise fall back to the reference sheet.
@@ -1397,7 +1400,7 @@ class GoogleSheets(commands.Cog):
         file (create_puzzle_file); a mini (subpuzzle tag, mini_of) gets a tab in its
         minimeta's file, which the caller has set as its google_sheet_id --
         without one it is refused before any call (parent_sheet_missing)."""
-        if hunt is not None and getattr(hunt, "sheet_mode", "tabs") == "files":
+        if hunt is not None and new_sheets_get_own_file(hunt):
             if not puzzle_data.mini_of:
                 await self.create_puzzle_file(puzzle_data, hunt.drive_folder_id,
                                               header_links=header_links)

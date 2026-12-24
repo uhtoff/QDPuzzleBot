@@ -39,7 +39,8 @@ from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_store import MediaRejected
 from bot.core.media_tiling import schedule_tiling
 from bot.core.sheet_location import (additional_sheet_location, drive_folder_link,
-                                      hunt_sheet_location, puzzle_location, spreadsheet_link)
+                                      hunt_sheet_location, in_own_file, new_sheets_get_own_file,
+                                      puzzle_location, spreadsheet_link)
 
 # Alias for the ctx-free channel adapter (M3.5).
 import bot.core.discord_channels as _channels
@@ -5045,7 +5046,7 @@ class Puzzles(commands.Cog):
         if times:
             lines.append(" · ".join(times))
 
-        files_mode = hunt.sheet_mode == "files"
+        files_mode = new_sheets_get_own_file(hunt)
         sheet_label = "Reference sheet" if files_mode else "Google Sheet"
         # Without website_url the dashboard link would be relative (unclickable).
         links = [f"[Dashboard]({dashboard})"] if self._is_absolute(dashboard) else []
@@ -5123,7 +5124,7 @@ class Puzzles(commands.Cog):
             spreadsheet_url = urls.spreadsheet_url(self.get_puzzle_sheet(ctx, puzzle, hunt),
                                                    puzzle.google_page_id)
             links.append(f"[Google Sheet]({spreadsheet_url})")
-        if hunt.sheet_mode == "files":
+        if in_own_file(hunt, puzzle):
             # The puzzle's link above is its own file; the hunt-wide one is here.
             links.append(f"[Reference sheet]({spreadsheet_link(hunt.google_sheet_id)})")
         if _voice_id(puzzle):
