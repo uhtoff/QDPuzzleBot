@@ -836,7 +836,7 @@ class GoogleSheets(commands.Cog):
         return out
 
     @staticmethod
-    def _files_placement(puzzle_data, hunt) -> tuple[bool, bool]:
+    def _own_file_placement(puzzle_data, hunt) -> tuple[bool, bool]:
         """Solve/unsolve placement dispatch: (files, own_file). Files hunt
         only when the caller passes one whose sheet_mode is "files"; own_file is
         a puzzle with its own spreadsheet (targets and minimetas included) --
@@ -873,7 +873,7 @@ class GoogleSheets(commands.Cog):
         an own file keeps its tabs where they are and moves back to the hunt
         folder; a mini's tab moves to `restore_index` in its minimeta's file
         (no move when None)."""
-        files, own_file = self._files_placement(puzzle_data, hunt)
+        files, own_file = self._own_file_placement(puzzle_data, hunt)
         if puzzle_data.on_solved_sheet:
             puzzle_data.on_solved_sheet = False
             puzzle_data.google_page_id = await self.move_puzzle_sheet(False, puzzle_data.google_page_id,
@@ -983,7 +983,7 @@ class GoogleSheets(commands.Cog):
         changes and google_page_id / on_solved_sheet are untouched; the caller
         has scheduled the crossing (sheet_moves, the solve delay) and
         move_tabs_to_side makes it."""
-        files, own_file = self._files_placement(puzzle_data, hunt)
+        files, own_file = self._own_file_placement(puzzle_data, hunt)
         live = self.spreadsheet_of(puzzle_data) if files else self.get_spreadsheet_id()
         offset = self._header_shift(puzzle_data, puzzle_data.google_page_id)
         requests = []
