@@ -1424,9 +1424,10 @@ async def _ws_event_visible(event, user_id, membership, roles_by_guild):
     kind = event.get("type")
     if kind == "activity":
         return await _activity_event_visible(event, user_id, event["guild_id"])
-    if kind in ("board", "markup"):
+    if kind in ("board", "markup", "sheet_moved"):
         # "markup" names a hunt the same way "board" does, plus the media id
         # whose marks changed; whoever may see the hunt may see its ink.
+        # "sheet_moved" names the hunt and the puzzles whose sheets moved.
         return await _board_event_visible(event, membership, roles_by_guild)
     if kind in ("message", "message_edit", "message_delete", "voice", "presence"):
         # Live channels only (archived channels emit no events); the live

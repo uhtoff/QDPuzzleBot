@@ -70,3 +70,46 @@ async def test_web_notifier_other_methods_are_noops():
     n = WebNotifier()
     assert await n.welcome(guild=None, hunt=None, tag_group=None, puzzle=None, channel=None) is None
     assert await n.refresh_info(guild=None, hunt=None, puzzle=None) is None
+
+
+# --- sheet_moved (sheet engine stage 3) ----------------------------------------
+
+@pytest.mark.asyncio
+async def test_web_notifier_sheet_moved_names_the_hunt_and_the_puzzles():
+    from bot.web.notifier import WebNotifier
+    hunt = _hunt(uid="HUNT1", guild_id=42)
+    with patch("bot.web.notifier.data.get_guilds_map",
+               new=AsyncMock(return_value=_guilds_map(row_id=42, snowflake=987654321))), \
+         patch("bot.web.events.publish") as pub:
+        await WebNotifier().sheet_moved(hunt, [3, 1])
+    pub.assert_called_once_with({"type": "sheet_moved", "uid": "HUNT1",
+                                 "guild_id": 987654321, "puzzles": [3, 1]})
+
+
+@pytest.mark.asyncio
+async def test_web_notifier_sheet_moved_with_no_puzzles_publishes_nothing():
+    from bot.web.notifier import WebNotifier
+    with patch("bot.web.events.publish") as pub:
+        await WebNotifier().sheet_moved(_hunt(), [])
+    pub.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_web_notifier_sheet_moved_never_raises_when_publish_fails():
+    from bot.web.notifier import WebNotifier
+    with patch("bot.web.notifier.data.get_guilds_map",
+               new=AsyncMock(return_value=_guilds_map())), \
+         patch("bot.web.events.publish", side_effect=RuntimeError("boom")):
+        await WebNotifier().sheet_moved(_hunt(), [1])
+
+
+@pytest.mark.asyncio
+async def test_composite_notifier_forwards_sheet_moved_to_every_sink():
+    from bot.core.notifier import CompositeNotifier, NullNotifier
+    a, b = NullNotifier(), NullNotifier()
+    a.sheet_moved = AsyncMock()
+    b.sheet_moved = AsyncMock()
+    hunt = _hunt()
+    await CompositeNotifier([a, b]).sheet_moved(hunt, [1, 2])
+    a.sheet_moved.assert_awaited_once_with(hunt, [1, 2])
+    b.sheet_moved.assert_awaited_once_with(hunt, [1, 2])

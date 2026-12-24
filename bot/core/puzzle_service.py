@@ -3432,6 +3432,264 @@ class PuzzleService:
                 await self.notifier.refresh_info(guild, hunt, puzzle)
         await step("pin", pin)
 
+    # -- Moving a tab between spreadsheets (sheet engine stage 3) ----------------
+    #
+    # One primitive for every move that is not a solve move: a puzzle's tab, with
+    # its block, from the spreadsheet it is in to another. Google Sheets cannot
+    # move a tab between spreadsheets, so it is copy, re-point, then delete, and
+    # every tab gets a new id. The old place keeps a stub for an hour (a pending
+    # sheet_moves row the worker removes), and a done row per puzzle says where
+    # its old address went (the by-sheet lookup reads those).
+
+    async def move_block(self, hunt, puzzle, to_kind: str, to_sheet_id: "str | None" = None,
+                         *, now=None) -> dict:
+        """Move *puzzle*'s tab and its block to another spreadsheet.
+
+        *to_kind* is a sheet_location FILE_ kind: FILE_HUNT (the hunt's own
+        spreadsheet), FILE_OWN (a file of the puzzle's own: the one it left
+        inside the last hour if its stub is still there, else a new one), or
+        FILE_GROUP with *to_sheet_id* (a group's file; stage 4 is its caller).
+
+        The block is the puzzle's main tab, its extra sheets, and each
+        subpuzzle's main tab and extras. Leaving a file of its own, every other
+        tab in the file goes too (a solver's, not yet recorded).
+
+        Returns {"ok": True, "moved": [puzzle ids], "url": the new link}, or
+        {"ok": False, "reason": ...} having changed nothing: "mini" (it moves
+        with its parent), "solved" and "on_solved_sheet" (stage 4's rules),
+        "no_sheet", "no_folder", "already_there", "sheets_error" (a copy failed;
+        the copies made were removed).
+
+        The caller holds the locks of with_minis_lock_ids(puzzle.id), and runs
+        after_block_move once it has released them. This takes no lock.
+
+        ORDER MATTERS, for a restart between any two steps:
+          1. copy every tab; nothing is saved until all have landed
+          2. save the new ids (the database must never name a tab that is gone)
+          3. record the moves and the stub row (the worker then knows there is
+             an old place to clear, whatever happens next)
+          4. write the stub and delete the originals, last
+        A failure in step 4 is logged and left; the move has happened."""
+        now = now or datetime.datetime.now(tz=pytz.UTC)
+
+        def refuse(reason):
+            return {"ok": False, "reason": reason}
+        if puzzle.mini_of is not None:
+            return refuse("mini")
+        if puzzle.solved:
+            return refuse("solved")
+        if puzzle.on_solved_sheet:
+            return refuse("on_solved_sheet")
+        if not puzzle.google_page_id:
+            return refuse("no_sheet")
+        from_id = puzzle.google_sheet_id or hunt.google_sheet_id or ""
+        from_kind = sheet_location.file_kind(
+            hunt, puzzle, SheetFilesDb.kind_of(hunt.id, puzzle.google_sheet_id))
+        own = sheet_location.FILE_OWN
+        to_id = ""
+        if to_kind == sheet_location.FILE_HUNT:
+            to_id = hunt.google_sheet_id or ""
+        elif to_kind == own:
+            if from_kind == own:
+                return refuse("already_there")
+            if not hunt.drive_folder_id:
+                return refuse("no_folder")
+        elif to_kind == sheet_location.FILE_GROUP:
+            to_id = to_sheet_id or ""
+        else:
+            raise ValueError(f"move_block: unknown destination kind {to_kind!r}")
+        if to_kind != own and (not to_id or to_id == from_id):
+            return refuse("already_there" if to_id else "no_sheet")
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None or not from_id:
+            return refuse("no_sheet")
+
+        # A stub of this puzzle's still standing in the destination: the move is
+        # an undo. Its own old file is reused (the original link works again);
+        # in a shared file the stub tab simply goes. One whose stub tab was never
+        # written still holds the old tabs, so it is not reused.
+        stubs = SheetMovesDb.pending_stubs(puzzle.id)
+        if to_kind == own:
+            undone = next((s for s in stubs if s["from_kind"] == own and s["from_page_id"]), None)
+            if undone is not None:
+                to_id = undone["from_sheet_id"]
+        else:
+            undone = next((s for s in stubs if s["from_kind"] != own
+                           and s["from_sheet_id"] == to_id), None)
+
+        minis = list(PuzzleJsonDb.get_minis(puzzle.id) or [])
+        owners = [puzzle, *minis]
+        try:
+            source = (await gsheet_cog.sheet_list(from_id))["sheets"]
+        except Exception:
+            logger.exception("move_block: could not read %s for puzzle %s", from_id, puzzle.id)
+            return refuse("sheets_error")
+        titles = {str(s["properties"]["sheetId"]): s["properties"]["title"] for s in source}
+        main_page = str(puzzle.google_page_id)
+        if main_page not in titles:
+            return refuse("no_sheet")
+        # Main tab first, so tab names are taken in a stable order.
+        block: list = []
+        for owner in owners:
+            block.append((owner, str(owner.google_page_id or "")))
+            block.extend((extra, str(extra.google_page_id or ""))
+                         for extra in owner.additional_sheets)
+        recorded = {page for _, page in block}
+        if from_kind == own:
+            block.extend((None, page) for page in titles if page not in recorded)
+        for obj, page in block:
+            if page and page not in titles:
+                logger.warning("move_block: tab %s of puzzle %s is not in %s; left behind",
+                               page, puzzle.id, from_id)
+        block = [(obj, page) for obj, page in block if page in titles]
+
+        # 1. Copy.
+        template = None
+        copies: list = []            # (object or None, old page, new page)
+        try:
+            if to_kind == own and undone is None:
+                to_id, template = await gsheet_cog.new_empty_file(
+                    puzzle.name, hunt.drive_folder_id)
+            for position, (obj, page) in enumerate(block):
+                new_page = await gsheet_cog.copy_tab(
+                    page, titles[page], from_id, to_id,
+                    index=position if to_kind == own else None)
+                copies.append((obj, page, new_page))
+        except Exception:
+            logger.exception("move_block: puzzle %s did not finish copying to %s; undoing",
+                             puzzle.id, to_id)
+            try:
+                if template is not None:
+                    await gsheet_cog.delete_file(to_id)
+                else:
+                    for _, _, new_page in copies:
+                        await gsheet_cog.delete_sheet_tab(new_page, to_id)
+            except Exception:
+                logger.exception("move_block: could not remove the copies of puzzle %s "
+                                 "from %s", puzzle.id, to_id)
+            return refuse("sheets_error")
+
+        # 2. Re-point and save.
+        stored = "" if to_kind == sheet_location.FILE_HUNT else to_id
+        old_main = {owner.id: str(owner.google_page_id or "") for owner in owners}
+        landed = {id(obj) for obj, _, _ in copies if obj is not None}
+        for obj, _, new_page in copies:
+            if obj is not None:
+                obj.google_page_id = str(new_page)
+        for owner in owners:
+            owner.google_sheet_id = stored
+            for extra in owner.additional_sheets:
+                extra.google_sheet_id = stored
+        for owner in owners:
+            PuzzleJsonDb.commit(owner)
+            for extra in owner.additional_sheets:
+                SheetsJsonDb.commit(extra)
+        _sync_sheet_files(hunt)
+        new_url = sheet_location.puzzle_location(hunt, puzzle).url
+        gone_at = now + sheet_moves.stub_life()
+
+        # 3. Record.
+        stub_id = None
+        try:
+            for owner in owners:
+                if id(owner) in landed:
+                    SheetMovesDb.record_done(
+                        hunt.id, owner.id, sheet_moves.MOVE, from_id, old_main[owner.id],
+                        from_kind, to_id, str(owner.google_page_id), now)
+            stub_id = SheetMovesDb.schedule(
+                hunt.id, puzzle.id, sheet_moves.STUB, from_id, "", gone_at,
+                from_kind=from_kind, replace=False)
+        except Exception:
+            logger.exception("move_block: could not record the move of puzzle %s", puzzle.id)
+
+        # 4. The old place: a stub, then the originals go.
+        originals = [page for _, page, _ in copies]
+        stub_page = None
+        try:
+            if from_kind == own:
+                stub_page = await gsheet_cog.write_stub_tab(
+                    from_id, "Moved", puzzle.name, new_url, gone_at, index=0)
+            else:
+                at = next((s["properties"].get("index") for s in source
+                           if str(s["properties"]["sheetId"]) == main_page), None)
+                stub_page = await gsheet_cog.write_stub_tab(
+                    from_id, f"Moved: {puzzle.name}", puzzle.name, new_url, gone_at, index=at)
+            if stub_id is not None:
+                SheetMovesDb.set_from_page(stub_id, stub_page)
+        except Exception:
+            logger.exception("move_block: no stub left in %s for puzzle %s", from_id, puzzle.id)
+        try:
+            # A spreadsheet cannot be emptied: a file of its own with no stub
+            # keeps its old tabs until the worker deletes the file.
+            if stub_page is not None or from_kind != own:
+                await gsheet_cog.delete_tabs(from_id, originals)
+        except Exception:
+            logger.exception("move_block: old tabs of puzzle %s are still in %s",
+                             puzzle.id, from_id)
+
+        # The new place: drop what was only holding it open.
+        try:
+            if template is not None:
+                await gsheet_cog.finish_empty_file(to_id, template)
+            if undone is not None:
+                if undone["from_page_id"]:
+                    await gsheet_cog.delete_tabs(to_id, [undone["from_page_id"]])
+                SheetMovesDb.mark_cancelled(undone["id"], now)
+        except Exception:
+            logger.exception("move_block: could not tidy %s after moving puzzle %s in",
+                             to_id, puzzle.id)
+        return {"ok": True, "moved": [owner.id for owner in owners], "url": new_url}
+
+    async def after_block_move(self, hunt, puzzle) -> None:
+        """move_block has given *puzzle*'s tabs, and its subpuzzles', new
+        addresses: bring everything that links to them up to date, then tell
+        the chat extension which puzzles' open tabs to send on. Call it AFTER
+        releasing the locks. Best effort, each step on its own; never raises."""
+        async def step(what, run):
+            try:
+                result = run()
+                if asyncio.iscoroutine(result):
+                    await result
+            except Exception:
+                logger.exception("after move of puzzle %s: %s failed", puzzle.id, what)
+
+        minis: list = []
+
+        async def read_minis():
+            minis.extend(PuzzleJsonDb.get_minis(puzzle.id) or [])
+        await step("minis", read_minis)
+        block = [puzzle, *minis]
+        seen: set = set()
+        for owner in block:
+            for tag in list(owner.tags or []):
+                if tag in seen:
+                    continue
+                seen.add(tag)
+
+                async def refresh(tag=tag):
+                    group = TagGroupJsonDb.get_by_attr(id=tag)
+                    if group is not None:
+                        await self.refresh_target(hunt, group)
+                await step(f"roll-up of group {tag}", refresh)
+        if minis:
+            await step("parent roll-up", lambda: self.refresh_parent_rollup(hunt, puzzle))
+
+        async def links():
+            feeders = self._feeders_of(puzzle)
+            if feeders:
+                await self.refresh_header_links(hunt, feeders)
+        await step("feeders' links", links)
+        await step("board", lambda: self.notifier.board_changed(hunt))
+
+        async def pins():
+            guild = voice._guild_for_hunt(self.bot, hunt)
+            if guild is not None:
+                for owner in block:
+                    await self.notifier.refresh_info(guild, hunt, owner)
+        await step("pins", pins)
+        await step("open tabs", lambda: self.notifier.sheet_moved(
+            hunt, [owner.id for owner in block]))
+
     # -- A mini's tabs stay with its parent's (tabs hunts) ----------------------
 
     def _mini_marks_in_place(self, hunt, puzzle) -> bool:

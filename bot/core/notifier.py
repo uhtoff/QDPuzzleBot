@@ -56,6 +56,12 @@ class Notifier(abc.ABC):
     async def board_changed(self, hunt) -> None:
         """Notify that the board state has changed for this hunt (Phase B)."""
 
+    async def sheet_moved(self, hunt, puzzle_ids) -> None:
+        """Tell open browser tabs that these puzzles' sheets have a new address
+        (sheet engine stage 3): the chat extension looks each one up again and
+        is sent on. Not abstract: only the web sink has anyone to tell."""
+        return None
+
     @abc.abstractmethod
     async def feeder_answer_changed(self, guild, puzzle, targets, kind, old, new, *,
                                     answer: "Optional[str]" = None) -> None:
@@ -421,6 +427,10 @@ class CompositeNotifier(Notifier):
     async def board_changed(self, hunt=None) -> None:
         for n in self._notifiers:
             await n.board_changed(hunt)
+
+    async def sheet_moved(self, hunt, puzzle_ids) -> None:
+        for n in self._notifiers:
+            await n.sheet_moved(hunt, puzzle_ids)
 
     async def feeder_answer_changed(self, guild, puzzle, targets, kind, old, new, *,
                                     answer=None) -> None:
