@@ -40,8 +40,10 @@ describe("voiceRowBg", () => {
   it("tints indigo only for an unsolved puzzle with someone in voice", () => {
     expect(voiceRowBg(false, 2)).toBe("var(--mantine-color-indigo-light)");
     expect(voiceRowBg(false, 0)).toBeUndefined();
-    expect(voiceRowBg(true, 2)).toBe("var(--mantine-color-green-light)");
-    expect(voiceRowBg(true, 0)).toBe("var(--mantine-color-green-light)");
+    // A solved row has no background since the board's design pass (2026-12-24): its
+    // dimmed name marks it. Voice does not tint it either, as it did not before.
+    expect(voiceRowBg(true, 2)).toBeUndefined();
+    expect(voiceRowBg(true, 0)).toBeUndefined();
   });
 });
 

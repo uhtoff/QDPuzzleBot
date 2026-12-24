@@ -57,7 +57,7 @@ import { puzzleVoiceCount, voiceCreateNotices, type LiveVoice } from "../lib/voi
 import { TypedConfirmModal } from "./TypedConfirmModal";
 import { AddMiniForm } from "./MiniPuzzlePanel";
 import { minisRow } from "../lib/minisRow";
-import { formatPriority, formatStatus, notifyError, showSheetWarning } from "../util";
+import { formatPriority, formatStatus, notifyError, priorityBadgeProps, showSheetWarning, statusBadgeProps } from "../util";
 import { trackInToast } from "../lib/progressToast";
 
 interface Props {
@@ -401,8 +401,8 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
             </Stack>
           ) : (
             <Group gap="xs">
-              {puzzle.status && <Badge variant="light">{formatStatus(puzzle.status)}</Badge>}
-              {puzzle.priority && <Badge variant="dot">{formatPriority(puzzle.priority)}</Badge>}
+              {puzzle.status && <Badge {...statusBadgeProps(puzzle.status)}>{formatStatus(puzzle.status)}</Badge>}
+              {puzzle.priority && <Badge {...priorityBadgeProps(puzzle.priority)}>{formatPriority(puzzle.priority)}</Badge>}
               {puzzle.puzzle_type && <Text size="sm">{puzzle.puzzle_type}</Text>}
             </Group>
           )}

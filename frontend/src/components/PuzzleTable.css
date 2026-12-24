@@ -6,3 +6,24 @@
 tr.puzzle-row-striped {
   background-color: var(--table-striped-color);
 }
+
+/* A solved puzzle steps back: its name is dimmed, and its answer (bold, in the
+   answer face) is what the row is read for. */
+tr[data-solved] .puzzle-name {
+  color: var(--mantine-color-dimmed);
+}
+
+/* Row and group buttons are grey at rest. One that solves, unsolves or deletes
+   shows what it does in colour only when pointed at or focused. Two classes
+   and an attribute, to sit above Mantine's own hover rule. */
+.mantine-ActionIcon-root.row-act[data-tone="green"]:hover,
+.mantine-ActionIcon-root.row-act[data-tone="green"]:focus-visible {
+  color: var(--mantine-color-green-light-color);
+  background-color: var(--mantine-color-green-light);
+}
+
+.mantine-ActionIcon-root.row-act[data-tone="red"]:hover,
+.mantine-ActionIcon-root.row-act[data-tone="red"]:focus-visible {
+  color: var(--mantine-color-red-light-color);
+  background-color: var(--mantine-color-red-light);
+}

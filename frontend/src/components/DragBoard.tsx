@@ -48,7 +48,7 @@ import {
   type RetagMode,
   ApiError,
 } from "../api";
-import { formatStatus, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
+import { formatStatus, notifyError, showSheetWarning, sortPuzzles, statusBadgeProps } from "../util";
 import { trackInToast } from "../lib/progressToast";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
@@ -385,7 +385,7 @@ const PuzzleCard = memo(function PuzzleCard({
       ) : (
         <Group gap={4} mt={4}>
           {puzzle.status && (
-            <Badge size="xs" variant="light" color={statusColor(puzzle.status)}>
+            <Badge size="xs" {...statusBadgeProps(puzzle.status)}>
               {formatStatus(puzzle.status)}
             </Badge>
           )}

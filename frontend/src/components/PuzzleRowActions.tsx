@@ -54,7 +54,9 @@ export const PuzzleRowActionButtons = memo(function PuzzleRowActionButtons({
         {editable && !p.solved && (
           <ActionIcon
             variant="subtle"
-            color="green"
+            color="gray"
+            className="row-act"
+            data-tone="green"
             onClick={() => onSolve(p)}
             data-tip="Mark solved"
             aria-label="Solve"
@@ -65,7 +67,9 @@ export const PuzzleRowActionButtons = memo(function PuzzleRowActionButtons({
         {editable && p.solved && (
           <ActionIcon
             variant="subtle"
-            color="red"
+            color="gray"
+            className="row-act"
+            data-tone="red"
             onClick={() => onUnsolve(p)}
             data-tip="Mark unsolved"
             aria-label="Unsolve"
@@ -87,7 +91,7 @@ export const PuzzleRowActionButtons = memo(function PuzzleRowActionButtons({
         {sheetUrl && puzzleUrl && extensionSupports("openPuzzle") && (
           <ActionIcon
             variant="subtle"
-            color="blue"
+            color="gray"
             onClick={() => openPuzzle(p.name, sheetUrl, puzzleUrl)}
             data-tip="Open puzzle as a tab group"
             aria-label="Open puzzle as a tab group"
@@ -97,7 +101,7 @@ export const PuzzleRowActionButtons = memo(function PuzzleRowActionButtons({
         )}
         {/* zIndex: Mantine's default (200) is above the fixed page header (100),
             so a row scrolled under the header showed its count over it. */}
-        <Indicator label={p.notes.length} size={16} disabled={p.notes.length === 0} color="blue" zIndex={1}>
+        <Indicator label={p.notes.length} size={16} disabled={p.notes.length === 0} color="var(--mantine-color-dimmed)" styles={{ indicator: { color: "var(--mantine-color-body)" } }} zIndex={1}>
           <ActionIcon
             variant="subtle"
             color="gray"

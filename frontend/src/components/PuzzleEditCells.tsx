@@ -24,7 +24,7 @@ import type { Puzzle } from "../types";
 import { ApiError, useEditAnswer, useRemoveAnswer, useSetExpectedAnswers, useSolvePuzzle, useUnsolvePuzzle, type SolveMode } from "../api";
 import { COMPLETE_MARK, SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, solveShortfall, wouldReopenOnRemove } from "../lib/answers";
 import { sendSolve, type ShortPrompt, type SolveDraft } from "../lib/solveSend";
-import { notifyError, showSheetWarning, priorityColor, statusColor, formatStatus, formatPriority } from "../util";
+import { notifyError, showSheetWarning, priorityBadgeProps, statusBadgeProps, formatStatus, formatPriority } from "../util";
 
 // Stored (lowercase) values -- these go to the API verbatim. The Title Case a
 // user sees is produced by formatStatus/formatPriority at render. Sending the
@@ -61,8 +61,7 @@ export const StatusCell = memo(function StatusCell({
   const [opened, setOpened] = useState(defaultOpened);
   const badge = (
     <Badge
-      variant="light"
-      color={statusColor(value)}
+      {...statusBadgeProps(value)}
       style={{ cursor: "pointer" }}
       onClick={!opened ? () => setOpened(true) : undefined}
     >
@@ -103,8 +102,7 @@ export const PriorityCell = memo(function PriorityCell({
   const [opened, setOpened] = useState(defaultOpened);
   const badge = (
     <Badge
-      variant="dot"
-      color={priorityColor(value)}
+      {...priorityBadgeProps(value)}
       style={{ cursor: "pointer" }}
       onClick={!opened ? () => setOpened(true) : undefined}
     >

@@ -33,9 +33,10 @@ export function huntVoiceCount(uid: string, payloadCount: number, live: LiveVoic
   return live.hunts[uid] ?? payloadCount ?? 0;
 }
 
-/** Row background: solved green wins; otherwise indigo when someone is in voice. */
+/** Row background: indigo when someone is in voice on an unsolved puzzle. A solved
+ *  row has none (it is marked by its dimmed name, see PuzzleTable.css). */
 export function voiceRowBg(solved: boolean, count: number): string | undefined {
-  if (solved) return "var(--mantine-color-green-light)";
+  if (solved) return undefined;
   return count > 0 ? "var(--mantine-color-indigo-light)" : undefined;
 }
 

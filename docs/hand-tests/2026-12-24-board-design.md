@@ -39,3 +39,22 @@ reach.
    lines; nothing is cut off and the page does not scroll sideways.
 8. On a phone, open the same hunt. The hunt info wraps onto a few lines, the copy buttons
    work, and **Hunt working sheets** opens within the screen's width.
+
+## Step 2: quieter rows
+
+Use a hunt with at least one solved puzzle, one Stuck or In Progress, one Unstarted, and one
+puzzle with a note and a second sheet (so both count chips show).
+
+9. On **By group**, the row icons are grey; the play button (**Work on this puzzle**, shown
+   when Puzzle Chat is installed) is the only one in blue.
+10. Point at **Mark solved**: it turns green. Point at **Mark unsolved** on a solved row,
+    and at a group's bin: each turns red. Tab to them with the keyboard: the same colours
+    show with the focus ring.
+11. A solved row has no green background. Its name is grey and its answer is bold.
+12. Status reads "In Progress", "Needs Extraction", "Stuck", "Solved" in pills, and
+    "Unstarted" as plain grey text. Click "Unstarted": the status menu still opens.
+13. On **All puzzles**, "Medium" priority is plain grey text and still opens its menu;
+    High and Low keep their dots.
+14. Switch the browser or system to dark. The count chips on the sheet and notes icons are
+    readable, and so are the grey icons.
+15. On a phone, every row button is visible without pointing at anything.
