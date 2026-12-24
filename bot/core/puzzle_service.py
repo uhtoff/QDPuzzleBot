@@ -1013,7 +1013,7 @@ class PuzzleService:
         return {"found": found, "present": present, "missing": missing,
                 "elsewhere": elsewhere, "unknown": unknown}
 
-    async def _reconcile_puzzle_file(self, hunt, puzzle, puzzles, check, *, apply):
+    async def _reconcile_own_file(self, hunt, puzzle, puzzles, check, *, apply):
         """Files mode, one puzzle (the dispatch point for reconcile's file
         checks). A puzzle with its own file: no file id or one in neither
         folder -> file_create (apply: a new file in the folder for its solved
@@ -1134,7 +1134,7 @@ class PuzzleService:
                     report.actions.append(action)
                 if files:
                     if files_check is not None:
-                        report.actions.extend(await self._reconcile_puzzle_file(
+                        report.actions.extend(await self._reconcile_own_file(
                             hunt, puzzle, puzzles, files_check, apply=apply))
                 else:
                     for action in await self._reconcile_tabs(
