@@ -443,6 +443,10 @@ class Puzzles(commands.Cog):
             self._stranded_minis_checked = True
             self._stranded_minis_task = asyncio.get_running_loop().create_task(
                 self.service.sync_stranded_minis())
+            # sheet_files is derived from the hunts' and puzzles' columns: put
+            # right anything a restart or a failed write left out of step.
+            self._sheet_files_task = asyncio.get_running_loop().create_task(
+                self.service.sync_all_sheet_files())
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel):

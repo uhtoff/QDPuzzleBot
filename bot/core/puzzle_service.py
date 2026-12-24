@@ -20,7 +20,7 @@ import discord
 import pytz
 from googleapiclient.errors import HttpError
 
-from bot.store import SUBPUZZLE_EDGE, PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb, SheetMovesDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
+from bot.store import SUBPUZZLE_EDGE, PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb, SheetMovesDb, SheetFilesDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
 from bot.core.answers import (
     AnswerCountShort, normalize_answer, record_add, record_change, record_edit, record_partial, record_remove,
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
@@ -220,6 +220,46 @@ def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=No
         setattr(wrapper, "_pushes_board", True)  # read via getattr by the board-push tests
         return wrapper
 
+    return decorator
+
+
+def _sync_sheet_files(hunt) -> None:
+    """Make sheet_files match *hunt*'s spreadsheets (SheetFilesDb.sync_hunt): the
+    hunt's own, its solved one and each puzzle's own file. Called after anything
+    that makes or removes one. Never raises: the table is derived, the action
+    that triggered this is already applied, and the start-up pass
+    (sync_all_sheet_files) puts a missed sync right."""
+    hunt_id = getattr(hunt, "id", None)
+    if not hunt_id:
+        return
+    try:
+        SheetFilesDb.sync_hunt(hunt_id)
+    except Exception:
+        logger.exception("sheet_files: could not sync hunt %s", hunt_id)
+
+
+def syncs_sheet_files(hunt: str = "hunt"):
+    """Decorator for a PuzzleService coroutine that can make or remove one of a
+    hunt's spreadsheets: afterwards, bring sheet_files back in step
+    (_sync_sheet_files) for the HuntData in the parameter named *hunt*.
+
+    As @pushes_board: it runs when the method returns normally OR raises
+    SheetRefreshError (the change was applied, only a sheet refresh failed), and
+    not after any other exception."""
+    def decorator(fn):
+        sig = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        async def wrapper(*args, **kwargs):
+            try:
+                result = await fn(*args, **kwargs)
+            except SheetRefreshError:
+                _sync_sheet_files(sig.bind(*args, **kwargs).arguments.get(hunt))
+                raise
+            _sync_sheet_files(sig.bind(*args, **kwargs).arguments.get(hunt))
+            return result
+        wrapper.__syncs_sheet_files__ = True  # type: ignore[attr-defined]
+        return wrapper
     return decorator
 
 
@@ -1053,6 +1093,7 @@ class PuzzleService:
                                                       present_ids=present))
         return actions
 
+    @syncs_sheet_files()
     async def reconcile(self, guild, hunt, *, apply):
         """Make Discord + Sheets match the DB for an entire hunt. Returns a
         ReconcileReport. Never deletes — orphans are only collected. Each puzzle is
@@ -3501,6 +3542,23 @@ class PuzzleService:
             logger.exception("minis of puzzle %s: sync_minis_side failed", parent_id)
         return moved
 
+    async def sync_all_sheet_files(self) -> int:
+        """When the bot starts: bring sheet_files in step for every live hunt
+        (SheetFilesDb.sync_hunt), so a sync missed by a restart or a failed
+        write does not last. One hunt at a time, off the event loop; one hunt
+        failing does not stop the rest. Never raises. Returns hunts synced."""
+        done = 0
+        try:
+            for hunt_id in await asyncio.to_thread(SheetFilesDb.live_hunt_ids):
+                try:
+                    await asyncio.to_thread(SheetFilesDb.sync_hunt, hunt_id)
+                    done += 1
+                except Exception:
+                    logger.exception("start-up: sheet_files sync failed for hunt %s", hunt_id)
+        except Exception:
+            logger.exception("start-up: the sheet_files sync failed")
+        return done
+
     async def sync_stranded_minis(self) -> int:
         """When the bot starts: carry home every mini whose tab is in the other
         spreadsheet from its parent's. sync_minis_side runs as a background task
@@ -3941,6 +3999,7 @@ class PuzzleService:
             return False
 
     @pushes_board(matching=_not_a_mini)
+    @syncs_sheet_files()
     async def delete_puzzle(self, guild, hunt, puzzle, *, refresh_parent=True,
                             clue_targets=None):
         """Delete a puzzle: sheet tab, DB record, Discord channel, then refresh any
@@ -5911,6 +5970,7 @@ class PuzzleService:
         sheet_id = sheets[index - 1].id
         await self.remove_sheet(hunt, puzzle, sheet_id)
 
+    @syncs_sheet_files()
     async def create_hunt_solved_sheet(self, hunt) -> str:
         """Create the hunt's solved-puzzles spreadsheet and record it (C7).
 
@@ -6133,6 +6193,7 @@ class PuzzleService:
         return None
 
     @pushes_board(matching=True)
+    @syncs_sheet_files()
     async def create_puzzle(self, guild, hunt, round_data, name, is_meta=False, notifier=None,
                             on_channel_clash="suffix"):
         """Create a new puzzle: DB row + Google sheet + Discord channel.
@@ -7903,6 +7964,7 @@ class PuzzleService:
         overwrites = self._gating_overwrites(guild, team_role)
         return await self._apply_gating_overwrites(guild, hunt, overwrites)
 
+    @syncs_sheet_files()
     async def set_sheet_mode(self, hunt, mode: str, *, guild_parent_id: str | None) -> None:
         """Switch a hunt between "tabs" and "files" sheet mode.
 
@@ -8172,6 +8234,7 @@ class PuzzleService:
             new_hunt.solved_sheet_id = solved_sheet_id
 
         HuntJsonDb.commit(new_hunt)
+        _sync_sheet_files(new_hunt)
         # Voice (best-effort): an explicit choice wins; else the guild toggle is
         # the default for new hunts.
         try:

@@ -116,7 +116,12 @@ async def test_the_check_is_scheduled_once_however_often_the_bot_reconnects():
     cog = Puzzles.__new__(Puzzles)
     cog.service = MagicMock()
     cog.service.sync_stranded_minis = AsyncMock(return_value=0)
+    # on_ready also schedules the sheet_files start-up sync (sheet engine stage
+    # 1), under the same once-per-process rule.
+    cog.service.sync_all_sheet_files = AsyncMock(return_value=0)
     await Puzzles.on_ready(cog)
     await Puzzles.on_ready(cog)          # a gateway reconnect fires it again
     await cog._stranded_minis_task
+    await cog._sheet_files_task
     cog.service.sync_stranded_minis.assert_awaited_once()
+    cog.service.sync_all_sheet_files.assert_awaited_once()
