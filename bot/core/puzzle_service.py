@@ -932,7 +932,7 @@ class PuzzleService:
             return hunt.solved_folder_id
         return hunt.drive_folder_id
 
-    async def _files_snapshot(self, hunt, puzzles, report):
+    async def _folder_snapshot(self, hunt, puzzles, report):
         """Files mode's one pass of reads for reconcile(): each of the hunt's two
         folders listed once (an empty folder id is never listed -- Drive would
         read it as the service account's root), then one read of each
@@ -1113,7 +1113,7 @@ class PuzzleService:
         files_check = None
         present_ids = None
         if files:
-            files_check = await self._files_snapshot(hunt, puzzles, report)
+            files_check = await self._folder_snapshot(hunt, puzzles, report)
         else:
             try:
                 present_ids = await self._fetch_present_tab_ids(hunt)
