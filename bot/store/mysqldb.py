@@ -695,7 +695,24 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
     GENERATED_UNIQUE_FIELDS = ('group_code',)
     # Written only by set_expected_feeding_answers, so a stale TagGroupData saved
     # whole can't revert them.
-    SPECIAL_ATTR = ['expected_feeding_answers', 'expected_feeding_answers_confirmed']
+    SPECIAL_ATTR = ['expected_feeding_answers', 'expected_feeding_answers_confirmed',
+                    'google_sheet_id']
+
+    def set_file(self, tag_group_id, spreadsheet_id) -> None:
+        """Record (or clear, with '') the spreadsheet that is this group's file
+        (migration 090). Its own UPDATE (see SPECIAL_ATTR)."""
+        self._exec("UPDATE `tag_group` SET `google_sheet_id` = %s WHERE `id` = %s",
+                   (spreadsheet_id or "", tag_group_id))
+
+    def groups_of_file(self, hunt_id, spreadsheet_id) -> List[TagGroupData]:
+        """The groups of *hunt_id* whose file is *spreadsheet_id*, oldest first.
+        One file often holds several."""
+        if not spreadsheet_id:
+            return []
+        rows = self._fetch_all(
+            f"SELECT * FROM `{self.TABLE_NAME}` WHERE hunt_id = %s AND google_sheet_id = %s "
+            "AND COALESCE(`type`, '') <> 'Minimeta' ORDER BY id", (hunt_id, spreadsheet_id))
+        return [TagGroupData.import_dict(row) for row in rows]
 
     def set_expected_feeding_answers(self, tag_group_id, count, confirmed):
         """Set a meta's expected feeding-answer count (None = unknown) and whether
@@ -982,7 +999,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
     # saved whole must not clear it, or its voice channel is never cleaned up).
     SPECIAL_ATTR = ['tags', 'additional_sheets', 'tag_edges', 'is_target', 'is_minimeta',
                     'voice_channel_id', 'answers', 'answers_dirty', 'given_answers', 'mini_of',
-                    'mini_group_id', 'given_ready']
+                    'mini_group_id', 'given_ready', 'shared_file', 'sheet_moved_once']
 
     def construct_puzzle(self, row):
         return self.construct_puzzles([row])[0]
@@ -1005,6 +1022,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         self._hydrate_is_target(puzzles)
         self._hydrate_is_minimeta(puzzles)
         self._hydrate_mini_of(puzzles)
+        self._hydrate_shared_file(puzzles)
         self._hydrate_answers(puzzles)
         return puzzles
 
@@ -1275,6 +1293,30 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         for row in rows:
             by_id[row['puzzle_id']].additional_sheets.append(
                 MySQLAdditionalSheetsDb._sheet_from_row(row, every_attr=True))
+
+    def _hydrate_shared_file(self, puzzles):
+        """Derive shared_file: True iff the spreadsheet the puzzle names is a
+        group's file (a sheet_files row of kind 'group' in its hunt). No query
+        at all when no puzzle in the batch names a spreadsheet (every tabs
+        hunt)."""
+        named = {(p.hunt_id, p.google_sheet_id) for p in puzzles if p.google_sheet_id}
+        if not named:
+            return
+        ids = sorted({sheet_id for _, sheet_id in named})
+        rows = self._fetch_all(
+            "SELECT hunt_id, spreadsheet_id FROM sheet_files WHERE kind = 'group'"
+            f" AND spreadsheet_id IN ({self._placeholders(len(ids))})", tuple(ids))
+        shared = {(row['hunt_id'], row['spreadsheet_id']) for row in rows}
+        for puzzle in puzzles:
+            puzzle.shared_file = bool(puzzle.google_sheet_id) and (
+                puzzle.hunt_id, puzzle.google_sheet_id) in shared
+
+    def mark_sheet_moved_once(self, puzzle_id, moved: bool = True) -> None:
+        """Record that a puzzle's sheet has been moved (migration 090), or
+        clear it (its last feed tag was removed, so it may move again). The
+        only writer: commit() skips the column (SPECIAL_ATTR)."""
+        self._exec("UPDATE `puzzles` SET `sheet_moved_once` = %s WHERE `id` = %s",
+                   (1 if moved else 0, puzzle_id))
 
     def _hydrate_is_target(self, puzzles):
         """Derive is-target: True iff some tag_group targets this puzzle.
@@ -1988,6 +2030,17 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
         self._run("UPDATE sheet_moves SET due_at = %s, attempts = attempts + 1 WHERE id = %s",
                   (self._utc(due_at), move_id))
 
+    def rekind_from(self, hunt_id, spreadsheet_id, old_kind, new_kind) -> int:
+        """Every row of *hunt_id* that left *spreadsheet_id* recorded as
+        *old_kind* now says *new_kind*. A puzzle's own file that becomes a
+        group's file: its old addresses are matched on spreadsheet AND tab from
+        then on, and no stub row can take the whole file. Returns how many."""
+        _, count = self._run(
+            "UPDATE sheet_moves SET from_kind = %s "
+            "WHERE hunt_id = %s AND from_sheet_id = %s AND from_kind = %s",
+            (new_kind, hunt_id, spreadsheet_id, old_kind))
+        return int(count)
+
 
 class MySQLSheetFileDb(_MySQLBaseDb):
     """The spreadsheets the bot manages for a hunt (sheet_files, migration 087).
@@ -2057,6 +2110,73 @@ class MySQLSheetFileDb(_MySQLBaseDb):
         return self._fetch_all(
             "SELECT spreadsheet_id, kind FROM sheet_files WHERE hunt_id = %s ORDER BY id",
             (hunt_id,))
+
+    # -- A group's file (stage 4, migration 090) --------------------------------
+
+    def row_of(self, hunt_id, spreadsheet_id):
+        """The whole row for *spreadsheet_id* in *hunt_id*, or None."""
+        if not spreadsheet_id:
+            return None
+        return self._fetch_one(
+            "SELECT id, hunt_id, spreadsheet_id, kind, forming_group_id, in_solved_folder, "
+            "last_edit_at FROM sheet_files WHERE hunt_id = %s AND spreadsheet_id = %s",
+            (hunt_id, spreadsheet_id))
+
+    def group_files(self, hunt_id) -> list:
+        """Every group's file of *hunt_id*, as row_of rows, oldest first."""
+        return self._fetch_all(
+            "SELECT id, hunt_id, spreadsheet_id, kind, forming_group_id, in_solved_folder, "
+            "last_edit_at FROM sheet_files WHERE hunt_id = %s AND kind = 'group' ORDER BY id",
+            (hunt_id,))
+
+    def make_group(self, hunt_id, spreadsheet_id, forming_group_id, in_solved_folder) -> None:
+        """*spreadsheet_id* is a group's file from now on, formed by
+        *forming_group_id*: its row (a puzzle's 'own' file until now, or none)
+        becomes kind 'group'. A row that is already a group's file is left as
+        it is, forming group included."""
+        self._exec(
+            "INSERT INTO sheet_files (hunt_id, spreadsheet_id, kind, forming_group_id, "
+            "in_solved_folder) VALUES (%s, %s, 'group', %s, %s) "
+            "ON DUPLICATE KEY UPDATE "
+            "forming_group_id = IF(kind = 'group', forming_group_id, VALUES(forming_group_id)), "
+            "in_solved_folder = IF(kind = 'group', in_solved_folder, VALUES(in_solved_folder)), "
+            "kind = 'group'",
+            (hunt_id, spreadsheet_id, forming_group_id, 1 if in_solved_folder else 0))
+
+    def set_forming_group(self, hunt_id, spreadsheet_id, group_id) -> None:
+        self._exec("UPDATE sheet_files SET forming_group_id = %s "
+                   "WHERE hunt_id = %s AND spreadsheet_id = %s AND kind = 'group'",
+                   (group_id, hunt_id, spreadsheet_id))
+
+    def set_in_solved_folder(self, hunt_id, spreadsheet_id, in_solved: bool) -> None:
+        self._exec("UPDATE sheet_files SET in_solved_folder = %s "
+                   "WHERE hunt_id = %s AND spreadsheet_id = %s AND kind = 'group'",
+                   (1 if in_solved else 0, hunt_id, spreadsheet_id))
+
+    def drop_group(self, hunt_id, spreadsheet_id) -> None:
+        """Forget a group's file nobody names any more. The spreadsheet itself
+        is not touched. sync_hunt then records it again as a puzzle's own file
+        if a puzzle still names it."""
+        self._exec("DELETE FROM sheet_files WHERE hunt_id = %s AND spreadsheet_id = %s "
+                   "AND kind = 'group'", (hunt_id, spreadsheet_id))
+
+    def mark_edited(self, spreadsheet_id, at) -> bool:
+        """A person edited *spreadsheet_id* at *at*: if it is a group's file,
+        record it and return True (the edit is the file's, not one puzzle's).
+        False for anything else. Never moves the time backwards."""
+        if not spreadsheet_id:
+            return False
+        if at.tzinfo is not None:
+            at = at.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        row = self._fetch_one(
+            "SELECT 1 FROM sheet_files WHERE spreadsheet_id = %s AND kind = 'group' LIMIT 1",
+            (spreadsheet_id,))
+        if row is None:
+            return False
+        self._exec("UPDATE sheet_files SET last_edit_at = %s WHERE spreadsheet_id = %s "
+                   "AND kind = 'group' AND (last_edit_at IS NULL OR last_edit_at < %s)",
+                   (at, spreadsheet_id, at))
+        return True
 
     def live_hunt_ids(self) -> list:
         return [r["id"] for r in self._fetch_all(
