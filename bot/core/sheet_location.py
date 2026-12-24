@@ -46,6 +46,57 @@ def spreadsheet_for(obj, live_id: str, solved_id: str) -> str:
     return live_id
 
 
+# --- Questions asked of a puzzle's FILE (sheet engine stage 2) -----------------
+#
+# A hunt's sheet mode is only the DEFAULT for where a new sheet goes. How one
+# puzzle's sheet behaves -- what solving does to it, how a browser tab is
+# matched to it, how reconcile checks it -- is decided by the file its tab is
+# in, so a hunt can hold both kinds (docs/superpowers/specs/
+# 2026-12-24-sheet-engine-design.md). Ask these; do not test hunt.sheet_mode.
+
+# The kinds of spreadsheet (sheet_files.kind).
+FILE_HUNT, FILE_SOLVED, FILE_OWN, FILE_GROUP = "hunt", "solved", "own", "group"
+
+
+def new_sheets_get_own_file(hunt) -> bool:
+    """The mode's default: does a NEW puzzle here get a file of its own (a
+    files hunt), rather than a tab in the hunt's spreadsheet? The one question
+    that is the hunt's to answer."""
+    return hunt is not None and getattr(hunt, "sheet_mode", "tabs") == "files"
+
+
+def in_own_file(hunt, puzzle) -> bool:
+    """Is *puzzle*'s sheet in a file that is not the hunt's spreadsheet: its
+    own, its parent's (a mini), or a group's? True whenever it names one
+    (google_sheet_id), in any mode. A puzzle with no sheet at all (no file id,
+    no tab) is treated as what a new puzzle would be, so a failed file copy in
+    a files hunt is still seen as a missing FILE."""
+    if getattr(puzzle, "google_sheet_id", ""):
+        return True
+    return new_sheets_get_own_file(hunt) and not getattr(puzzle, "google_page_id", "")
+
+
+def file_kind(hunt, puzzle, recorded: "str | None" = None) -> str:
+    """The kind of spreadsheet *puzzle*'s tab is in. *recorded* is the file's
+    sheet_files.kind when the caller has looked it up (SheetFilesDb.kind_of):
+    only that can tell a group's file from a puzzle's own, so without it a
+    named file reads as 'own'."""
+    if getattr(puzzle, "google_sheet_id", ""):
+        return FILE_GROUP if recorded == FILE_GROUP else FILE_OWN
+    if getattr(puzzle, "on_solved_sheet", False) and getattr(hunt, "solved_sheet_id", ""):
+        return FILE_SOLVED
+    return FILE_HUNT
+
+
+def lookup_sheet_mode(kind: str) -> str:
+    """The `sheet_mode` the chat extension is told for ONE puzzle: "files" when
+    its spreadsheet holds only that puzzle (match a browser tab on the
+    spreadsheet alone), "tabs" when it shares one (match on the spreadsheet and
+    the tab). The extension picks its fold and Close solved rule from this, so a
+    hunt with both kinds needs no extension change."""
+    return "files" if kind == FILE_OWN else "tabs"
+
+
 def puzzle_location(hunt, puzzle) -> SheetLocation:
     return SheetLocation(
         spreadsheet_for(puzzle, hunt.google_sheet_id, hunt.solved_sheet_id), puzzle.google_page_id)
