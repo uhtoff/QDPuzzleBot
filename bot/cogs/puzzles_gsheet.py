@@ -832,6 +832,74 @@ class GoogleSheets(commands.Cog):
             logger.exception("could not remove the copy %s of tab %s after a failed move",
                              copy_id, original)
 
+    # --- What a move leaves behind, and what it moves into (stage 3) ---------
+
+    @staticmethod
+    def _stub_cell_requests(page_id, puzzle_name: str, new_url: str, gone_at) -> list:
+        """The stub's three cells, A1:A3: what moved, a link to its new place,
+        and when the stub goes (UTC: the team is spread across time zones).
+        Rich text, never a formula, so a name that looks like one is shown as
+        written."""
+        when = gone_at.astimezone(datetime.timezone.utc) if gone_at.tzinfo else gone_at
+
+        def text(value, link=None):
+            cell: dict[str, Any] = {"userEnteredValue": {"stringValue": value}}
+            if link:
+                cell["textFormatRuns"] = [{"startIndex": 0, "format": {"link": {"uri": link}}}]
+            return {"values": [cell]}
+        return [{"updateCells": {
+            "rows": [text(f"{puzzle_name} has moved."),
+                     text("Open it in its new place", new_url),
+                     text(f"This tab will be removed at {when:%H:%M} UTC.")],
+            "fields": "userEnteredValue,textFormatRuns",
+            "range": {"sheetId": page_id, "startRowIndex": 0, "endRowIndex": 3,
+                      "startColumnIndex": 0, "endColumnIndex": 1}}}]
+
+    async def write_stub_tab(self, spreadsheet_id: str, title: str, puzzle_name: str,
+                             new_url: str, gone_at, *, index: int | None = None) -> int:
+        """Leave a stub in *spreadsheet_id*: a new tab titled *title* (made
+        unique there) saying *puzzle_name* has moved, with a link to *new_url*.
+        Returns the stub's page id. A stub that could not be filled in is
+        removed again, so a failure leaves no blank tab."""
+        sheets = (await self.sheet_list(spreadsheet_id))["sheets"]
+        name = self._unique_name(title, [s["properties"]["title"] for s in sheets])
+        page_id = await self.create_blank_tab(spreadsheet_id, name, index)
+        try:
+            await self.batch_update(
+                {"requests": self._stub_cell_requests(page_id, puzzle_name, new_url, gone_at)},
+                spreadsheet_id=spreadsheet_id)
+        except Exception:
+            await self._remove_copy(page_id, spreadsheet_id, "stub")
+            raise
+        return page_id
+
+    async def new_empty_file(self, name: str, folder_id: str) -> tuple[str, list[dict]]:
+        """A template copy named *name* in *folder_id*, for tabs to be moved
+        into: (its id, its template tabs). A spreadsheet cannot be empty, so the
+        template tabs stay until the caller has put a real tab in and calls
+        finish_empty_file. A failure here deletes the copy."""
+        new_id = await self.copy_template(name, folder_id)
+        try:
+            return new_id, await self.template_tabs()
+        except Exception:
+            try:
+                await self.delete_file(new_id)
+            except Exception:
+                logger.exception("new_empty_file: could not delete the copy %s", new_id)
+            raise
+
+    async def finish_empty_file(self, file_id: str, tabs: list[dict]) -> None:
+        """Trim a new_empty_file copy once it holds a real tab: the same trim a
+        new puzzle's file gets (_template_trim_requests)."""
+        await self.batch_update({"requests": self._template_trim_requests(tabs)},
+                                spreadsheet_id=file_id)
+
+    async def delete_tabs(self, spreadsheet_id: str, page_ids) -> None:
+        """Delete several tabs of one spreadsheet in one batch."""
+        requests = [{"deleteSheet": {"sheetId": int(p)}} for p in page_ids]
+        if requests:
+            await self.batch_update({"requests": requests}, spreadsheet_id=spreadsheet_id)
+
     @staticmethod
     def _moved_table_renames(dest_sheets, old_page, new_page) -> list:
         """The updateTables that rename a moved tab's page-derived bot Tables
