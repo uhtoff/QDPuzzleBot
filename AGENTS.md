@@ -322,6 +322,9 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   folder keeps its link and is not delayed. `solve_move_delay_minutes` in `config.json` shortens the wait on
   the test site. `tests/conftest.py` keeps the service's `SheetMovesDb` off the real database in every test
   (`make_hunt()` is a hunt that defers); patch `bot.core.puzzle_service.SheetMovesDb` to assert on it.
+- **One spreadsheet often holds several groups** (user, 2026-12-24). Once groups have files, a file shared by
+  two or more groups is the ordinary case, not an edge. Do not name a file by one group in copy or in code,
+  and do not assume every tab in a file belongs to the same group.
 - **Moving a tab** (sheet engine stage 3, migration 088). `PuzzleService.move_block(hunt, puzzle, to_kind,
   to_sheet_id)` moves a puzzle's tab with its block (extras, subpuzzles' tabs, and every other tab when leaving
   a file of its own) to the hunt's spreadsheet, a file of its own, or (stage 4) a group's file. The order is the
