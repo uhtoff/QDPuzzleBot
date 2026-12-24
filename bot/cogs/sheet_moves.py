@@ -1,10 +1,11 @@
 """The worker for tab moves that wait (sheet engine stage 0).
 
-Once a minute, work through the sheet_moves rows that are due. Today there is
-one kind: a solved puzzle's tab going to the hunt's solved spreadsheet 15
-minutes after the solve (bot/core/sheet_moves.py; PuzzleService.
-apply_due_solve_move). Later stages add kinds; a kind this version does not
-know is left alone for the version that does.
+Once a minute, work through the sheet_moves rows that are due. Two kinds: a
+solved puzzle's tab going to the hunt's solved spreadsheet 15 minutes after the
+solve (bot/core/sheet_moves.py; PuzzleService.apply_due_solve_move), and a stub
+left where a tab used to be, removed an hour after the move (stage 3;
+PuzzleService.apply_due_stub). A kind this version does not know is left alone
+for the version that does.
 
 The rows are saved, so a restart loses nothing (every push restarts the bot):
 the first tick after the bot is ready is the start-up run. Each row is worked
@@ -58,10 +59,15 @@ class SheetMoves(commands.Cog):
         rows = await asyncio.to_thread(SheetMovesDb.due, now)
         worked = 0
         for row in rows:
-            if row.get("kind") != sheet_moves.SOLVE:
+            kind = row.get("kind")
+            if kind not in (sheet_moves.SOLVE, sheet_moves.STUB):
                 continue
             worked += 1
             try:
+                if kind == sheet_moves.STUB:
+                    async with puzzle_lock(row["puzzle_id"]):
+                        await service.apply_due_stub(row, now)
+                    continue
                 async with puzzle_lock(row["puzzle_id"]):
                     moved = await service.apply_due_solve_move(row, now)
                 if moved is not None:

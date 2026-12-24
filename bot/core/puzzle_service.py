@@ -970,6 +970,12 @@ class PuzzleService:
 
         known = {p.google_sheet_id for p in puzzles if p.google_sheet_id}
         known.update({hunt.google_sheet_id, hunt.solved_folder_id})
+        # A file a puzzle moved out of inside the last hour holds its stub until
+        # the worker deletes it (sheet engine stage 3): expected, not stray.
+        try:
+            known.update(self._pending_stub_places(hunt)[0])
+        except Exception:  # noqa: BLE001
+            logger.exception("reconcile: could not read the hunt's pending stubs")
         for file_id, (name, _folder) in found.items():
             if file_id not in known:
                 report.add_stray_file(file_id, name)
@@ -1301,6 +1307,13 @@ class PuzzleService:
         for sheet in loose:
             if sheet.google_page_id:
                 valid.add(str(sheet.google_page_id))
+        # A stub left by a move in the last hour is the worker's to remove. As
+        # with the loose sheets: if they cannot be read, scan nothing.
+        try:
+            valid.update(self._pending_stub_places(hunt)[1])
+        except Exception:  # noqa: BLE001
+            logger.exception("reconcile: could not read pending stubs for orphan scan")
+            return
         # Bot-managed structural tabs tracked on the hunt are never orphans.
         for page_id in (getattr(hunt, "unassigned_sheet_page_id", None),
                         getattr(hunt, "matching_sheet_page_id", None),
@@ -3639,6 +3652,77 @@ class PuzzleService:
             logger.exception("move_block: could not tidy %s after moving puzzle %s in",
                              to_id, puzzle.id)
         return {"ok": True, "moved": [owner.id for owner in owners], "url": new_url}
+
+    @staticmethod
+    def _pending_stub_places(hunt) -> tuple:
+        """(files, tabs) holding a stub of *hunt*'s that has not been removed
+        yet: the ids of old own files, and the page ids of stub tabs in shared
+        files. Reconcile expects both. Raises if the store cannot be read."""
+        files, tabs = set(), set()
+        for row in SheetMovesDb.pending_stubs_in_hunt(hunt.id) or []:
+            if row["from_kind"] == sheet_location.FILE_OWN:
+                files.add(row["from_sheet_id"])
+            elif row["from_page_id"]:
+                tabs.add(str(row["from_page_id"]))
+        return files, tabs
+
+    async def apply_due_stub(self, row, now) -> None:
+        """A stub's hour is up: remove it. *row* is its due sheet_moves row.
+
+        The caller holds puzzle_lock(row["puzzle_id"]); this takes no lock.
+        A stub in a file of the puzzle's own (from_kind "own") takes the whole
+        file with it; anywhere else only the stub tab goes. Everything is
+        decided again from the database as it is now: a file that a puzzle
+        names again, or that is the hunt's own or solved spreadsheet, is never
+        deleted (the row is cancelled). Already gone counts as done. Any other
+        failure leaves the row pending, due again after sheet_moves.retry_gap,
+        and cancelled after MAX_ATTEMPTS. Never raises."""
+        move_id = row["id"]
+        try:
+            hunt = HuntJsonDb.get_by_attr(id=row["hunt_id"])
+            sheet_id = row.get("from_sheet_id") or ""
+            page_id = str(row.get("from_page_id") or "")
+            whole_file = row.get("from_kind") == sheet_location.FILE_OWN
+            if hunt is None or not sheet_id:
+                SheetMovesDb.mark_cancelled(move_id, now)
+                return
+            if whole_file and (
+                    sheet_id in (hunt.google_sheet_id, hunt.solved_sheet_id)
+                    or PuzzleJsonDb.get_by_attr(google_sheet_id=sheet_id) is not None):
+                logger.warning("stub %s: %s is in use again; not deleted", move_id, sheet_id)
+                SheetMovesDb.mark_cancelled(move_id, now)
+                return
+            if not whole_file and not page_id:
+                # The stub tab was never written: nothing of ours to remove.
+                SheetMovesDb.mark_done(move_id, "", "", now)
+                return
+            gsheet_cog = self._gsheet_cog(hunt)
+            try:
+                if gsheet_cog is None:
+                    raise RuntimeError("no Sheets cog")
+                if whole_file:
+                    await gsheet_cog.delete_file(sheet_id)      # a 404 is fine there
+                else:
+                    await gsheet_cog.delete_sheet_tab(page_id, sheet_id)
+            except Exception as error:
+                gone = (isinstance(error, HttpError)
+                        and getattr(error.resp, "status", None) in (400, 404))
+                if not gone:
+                    attempts = int(row.get("attempts") or 0)
+                    if attempts + 1 >= sheet_moves.MAX_ATTEMPTS:
+                        logger.error("stub %s: giving up after %s tries; %s %s is still there",
+                                     move_id, sheet_moves.MAX_ATTEMPTS, sheet_id, page_id)
+                        SheetMovesDb.mark_cancelled(move_id, now)
+                    else:
+                        logger.exception("stub %s: could not be removed; will try again",
+                                         move_id)
+                        SheetMovesDb.retry_at(move_id, now + sheet_moves.retry_gap(attempts))
+                    return
+            SheetMovesDb.mark_done(move_id, "", "", now)
+            if whole_file:
+                _sync_sheet_files(hunt)
+        except Exception:
+            logger.exception("stub %s: failed", move_id)
 
     async def after_block_move(self, hunt, puzzle) -> None:
         """move_block has given *puzzle*'s tabs, and its subpuzzles', new

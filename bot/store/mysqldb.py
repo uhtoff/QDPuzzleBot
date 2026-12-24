@@ -1910,6 +1910,12 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
             f"due_at, attempts FROM sheet_moves WHERE puzzle_id = %s AND kind = 'stub' "
             f"AND {self._PENDING} ORDER BY id DESC", (puzzle_id,))
 
+    def pending_stubs_in_hunt(self, hunt_id) -> list:
+        """Every stub still in place in *hunt_id* (reconcile expects them)."""
+        return self._fetch_all(
+            "SELECT id, puzzle_id, from_sheet_id, from_page_id, from_kind FROM sheet_moves "
+            f"WHERE hunt_id = %s AND kind = 'stub' AND {self._PENDING} ORDER BY id", (hunt_id,))
+
     def set_from_page(self, move_id, page_id) -> None:
         """Save a stub's tab id, known only once the tab has been written."""
         self._run("UPDATE sheet_moves SET from_page_id = %s WHERE id = %s",

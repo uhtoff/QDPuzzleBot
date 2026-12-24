@@ -204,3 +204,15 @@ def test_set_from_page_changes_only_that_row(puzzles):
     SheetMovesDb.set_from_page(first, 77)
     assert _full(first)[4] == "77"
     assert _full(second)[4] == ""
+
+
+def test_pending_stubs_in_hunt_lists_every_standing_stub(puzzles):
+    hunt_id, pid, other = puzzles
+    a = SheetMovesDb.schedule(hunt_id, pid, "stub", "A", "1", T0, from_kind="own", replace=False)
+    b = SheetMovesDb.schedule(hunt_id, other, "stub", "B", "2", T0, replace=False)
+    gone = SheetMovesDb.schedule(hunt_id, other, "stub", "C", "3", T0, replace=False)
+    SheetMovesDb.mark_done(gone, "", "", T0)
+    SheetMovesDb.schedule(hunt_id, pid, "solve", "LIVE", "9", T0)
+    mine = [(r["id"], r["from_sheet_id"], r["from_page_id"], r["from_kind"])
+            for r in SheetMovesDb.pending_stubs_in_hunt(hunt_id) if r["puzzle_id"] in (pid, other)]
+    assert mine == [(a, "A", "1", "own"), (b, "B", "2", "")]

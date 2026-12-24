@@ -367,7 +367,7 @@ async def test_no_follow_up_when_nothing_moved():
 
 
 async def test_an_unknown_kind_is_left_alone():
-    cog, service, db, seen = _worker(_rows(1, kind="stub"))
+    cog, service, db, seen = _worker(_rows(1, kind="a_later_kind"))
     with patch("bot.cogs.sheet_moves.SheetMovesDb", db):
         assert await cog.run_once(NOW) == 0
 

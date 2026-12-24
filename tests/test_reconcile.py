@@ -1502,3 +1502,49 @@ def test_orphan_scan_spares_a_metaless_groups_chat_channel():
         report = asyncio.run(svc.reconcile(guild, _hunt(), apply=False))
     assert (222, "stray") in report.orphan_channels
     assert 333 not in [cid for cid, _ in report.orphan_channels]
+
+
+# --- a stub left by a move in the last hour (sheet engine stage 3) -------------
+
+def test_reconcile_expects_a_pending_stub_file():
+    """A puzzle moved out of its own file less than an hour ago: the old file
+    still sits in the folder, holding the stub, until the worker deletes it.
+    Without the stub row the same file is stray."""
+    puzzles, folders, tabs = _healthy_files_hunt()
+    folders["FOLDER"].append(("OLDOWN", "Hall"))
+    loose = [SimpleNamespace(google_page_id="500")]
+    with patch.object(ps, "SheetMovesDb") as moves:
+        moves.pending_stubs_in_hunt.return_value = [
+            {"from_sheet_id": "OLDOWN", "from_page_id": "900", "from_kind": "own"}]
+        report, _ = _run_files(_files_gcog(folders, tabs), puzzles, apply=False, loose=loose)
+    assert report.stray_files == []
+    with patch.object(ps, "SheetMovesDb") as moves:
+        moves.pending_stubs_in_hunt.return_value = []
+        report, _ = _run_files(_files_gcog(folders, tabs), puzzles, apply=False, loose=loose)
+    assert report.stray_files == [("OLDOWN", "Hall")]
+
+
+def test_reconcile_does_not_offer_a_pending_stub_tab_for_deletion():
+    puzzles, folders, tabs = _healthy_files_hunt()
+    tabs["REF"].append((777, "Moved: Hall"))
+    loose = [SimpleNamespace(google_page_id="500")]
+    with patch.object(ps, "SheetMovesDb") as moves:
+        moves.pending_stubs_in_hunt.return_value = [
+            {"from_sheet_id": "REF", "from_page_id": "777", "from_kind": "hunt"}]
+        report, _ = _run_files(_files_gcog(folders, tabs), puzzles, apply=False, loose=loose)
+    assert report.orphan_tabs == []
+    with patch.object(ps, "SheetMovesDb") as moves:
+        moves.pending_stubs_in_hunt.return_value = []
+        report, _ = _run_files(_files_gcog(folders, tabs), puzzles, apply=False, loose=loose)
+    assert report.orphan_tabs == [(777, "Moved: Hall")]
+
+
+def test_reconcile_scans_no_tabs_when_the_stubs_cannot_be_read():
+    """An unread exclusion would offer a stub tab to `apply orphans`."""
+    puzzles, folders, tabs = _healthy_files_hunt()
+    tabs["REF"].append((777, "Moved: Hall"))
+    with patch.object(ps, "SheetMovesDb") as moves:
+        moves.pending_stubs_in_hunt.side_effect = RuntimeError("db down")
+        report, _ = _run_files(_files_gcog(folders, tabs), puzzles, apply=False,
+                               loose=[SimpleNamespace(google_page_id="500")])
+    assert report.orphan_tabs == []
