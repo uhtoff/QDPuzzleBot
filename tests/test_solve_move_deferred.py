@@ -89,3 +89,202 @@ def test_a_nonsense_delay_falls_back_to_15_minutes():
     for bad in ("soon", -3, True):
         with patch.object(sheet_moves.config, "solve_move_delay_minutes", bad, create=True):
             assert sheet_moves.solve_move_delay() == datetime.timedelta(minutes=15)
+
+
+# --- the service: solve defers and records, unsolve cancels -------------------
+
+from unittest.mock import ANY, MagicMock  # noqa: E402
+
+import pytest  # noqa: E402
+
+from bot.core.errors import SheetRefreshError  # noqa: E402
+from tests.conftest import make_hunt  # noqa: E402
+
+SERVICE = "bot.core.puzzle_service"
+
+
+def _service(order=None):
+    """A PuzzleService over a mocked Sheets cog. *order* collects the names of
+    the calls whose sequence a test reads."""
+    from bot.core.puzzle_service import PuzzleService
+
+    order = [] if order is None else order
+    cog = MagicMock()
+    cog.move_puzzle_to_solved_sheet = AsyncMock()
+    cog.mark_solved_in_place = AsyncMock()
+    cog.compute_insert_index = AsyncMock(return_value=3)
+    cog.restore_puzzle_from_solved_sheet = AsyncMock(
+        side_effect=lambda *a, **k: order.append("restore"))
+    bot = MagicMock()
+    bot.get_cog.return_value = cog
+    svc = PuzzleService(bot)
+    svc.notifier = MagicMock(board_changed=AsyncMock())
+    svc.refresh_target = AsyncMock()
+    svc.refresh_parent_rollup = AsyncMock()
+    return svc, cog
+
+
+def _patched():
+    """Patch the DAOs the solve path reads; returns (patches, moves) started."""
+    names = ("PuzzleJsonDb", "TagGroupJsonDb", "SheetsJsonDb", "SheetMovesDb")
+    patchers = [patch(f"{SERVICE}.{n}") for n in names]
+    mocks = [p.start() for p in patchers]
+    puzzle_db, group_db = mocks[0], mocks[1]
+    puzzle_db.get_all_from_hunt.return_value = []
+    puzzle_db.get_by_attr.return_value = None
+    group_db.get_by_attr.return_value = None
+    group_db.get_minimeta_group.return_value = None
+    return patchers, mocks[3]
+
+
+@pytest.fixture
+def moves():
+    patchers, moves = _patched()
+    try:
+        yield moves
+    finally:
+        for p in patchers:
+            p.stop()
+
+
+def _solvable(**kw):
+    p = make_puzzle(id=1, name="Kid", **kw)
+    p.google_page_id = "111"
+    p.on_solved_sheet = False
+    p.additional_sheets = []
+    return p
+
+
+async def test_solve_in_a_tabs_hunt_with_a_solved_sheet_defers_and_records(moves):
+    svc, cog = _service()
+    hunt, kid = make_hunt(), _solvable()
+
+    assert await svc.solve(None, hunt, kid, "ANSWER") is True
+
+    cog.move_puzzle_to_solved_sheet.assert_awaited_once_with(kid, defer_move=True)
+    hunt_id, pid, kind, sheet, page, due = moves.schedule.call_args.args
+    assert (hunt_id, pid, kind, sheet, page) == (hunt.id, 1, "solve", "SHEET1", "111")
+    assert due - kid.solve_time == datetime.timedelta(minutes=15)
+    moves.schedule.assert_called_once()
+
+
+async def test_no_solved_sheet_means_no_deferral(moves):
+    svc, cog = _service()
+    kid = _solvable()
+
+    await svc.solve(None, make_hunt(solved_sheet_id=""), kid, "ANSWER")
+
+    cog.move_puzzle_to_solved_sheet.assert_awaited_once_with(kid)
+    moves.schedule.assert_not_called()
+
+
+async def test_a_files_hunt_is_untouched(moves):
+    svc, cog = _service()
+    hunt, kid = make_hunt(sheet_mode="files", solved_sheet_id=""), _solvable()
+    kid.google_sheet_id = "KIDFILE"
+
+    await svc.solve(None, hunt, kid, "ANSWER")
+
+    cog.move_puzzle_to_solved_sheet.assert_awaited_once_with(kid, hunt=hunt)
+    moves.schedule.assert_not_called()
+
+
+async def test_a_mini_is_untouched(moves):
+    svc, cog = _service()
+    mini = _solvable(mini_of=7)
+
+    await svc.solve(None, make_hunt(), mini, "ANSWER")
+
+    cog.mark_solved_in_place.assert_awaited_once()
+    cog.move_puzzle_to_solved_sheet.assert_not_awaited()
+    moves.schedule.assert_not_called()
+
+
+async def test_a_tab_already_on_the_solved_spreadsheet_is_not_deferred_again(moves):
+    svc, cog = _service()
+    kid = _solvable(solved=True, solution="FIRST")
+    kid.on_solved_sheet = True
+
+    await svc.solve(None, make_hunt(), kid, "SECOND")
+
+    cog.move_puzzle_to_solved_sheet.assert_awaited_once_with(kid)
+    moves.schedule.assert_not_called()
+
+
+async def test_a_failed_in_place_write_schedules_nothing(moves):
+    svc, cog = _service()
+    cog.move_puzzle_to_solved_sheet.side_effect = RuntimeError("quota")
+    kid = _solvable()
+
+    with pytest.raises(SheetRefreshError) as exc:
+        await svc.solve(None, make_hunt(), kid, "ANSWER")
+
+    assert exc.value.failed_puzzle_ids == [1]
+    moves.schedule.assert_not_called()
+
+
+async def test_a_failed_schedule_does_not_fail_the_solve(moves):
+    svc, cog = _service()
+    moves.schedule.side_effect = RuntimeError("db down")
+    kid = _solvable()
+
+    assert await svc.solve(None, make_hunt(), kid, "ANSWER") is True
+    svc.refresh_target.assert_not_awaited()      # no tags; and nothing else was skipped
+    svc.notifier.board_changed.assert_awaited_once()
+
+
+async def test_unsolve_cancels_the_pending_move_before_restoring(moves):
+    order = []
+    svc, cog = _service(order)
+    moves.cancel_pending.side_effect = lambda *a: order.append("cancel")
+    kid = _solvable(solved=True, solution="ANSWER")
+
+    await svc.unsolve(None, make_hunt(), kid)
+
+    assert order == ["cancel", "restore"]
+    moves.cancel_pending.assert_called_once_with(1, "solve", ANY)
+
+
+async def test_unsolve_in_a_files_hunt_cancels_too(moves):
+    svc, cog = _service()
+    hunt, kid = make_hunt(sheet_mode="files", solved_sheet_id=""), _solvable(solved=True, solution="A")
+    kid.google_sheet_id = "KIDFILE"
+
+    await svc.unsolve(None, hunt, kid)
+
+    moves.cancel_pending.assert_called_once_with(1, "solve", ANY)
+
+
+async def test_a_failed_cancel_does_not_fail_the_unsolve(moves):
+    svc, cog = _service()
+    moves.cancel_pending.side_effect = RuntimeError("db down")
+    kid = _solvable(solved=True, solution="ANSWER")
+
+    await svc.unsolve(None, make_hunt(), kid)
+
+    cog.restore_puzzle_from_solved_sheet.assert_awaited_once()
+
+
+async def test_solving_again_schedules_again(moves):
+    svc, cog = _service()
+    hunt, kid = make_hunt(), _solvable()
+
+    await svc.solve(None, hunt, kid, "ANSWER")
+    await svc.unsolve(None, hunt, kid)
+    await svc.solve(None, hunt, kid, "ANSWER")
+
+    assert moves.schedule.call_count == 2
+    assert moves.cancel_pending.call_count == 1
+
+
+def test_the_delay_is_only_for_a_tab_of_the_hunt_spreadsheet_that_has_somewhere_to_go():
+    """The rule itself, case by case (solve reaches it only for a non-mini)."""
+    svc, _ = _service()
+    tabs, files = make_hunt(), make_hunt(sheet_mode="files", solved_sheet_id="")
+    assert svc._defers_solve_move(tabs, _solvable()) is True
+    assert svc._defers_solve_move(make_hunt(solved_sheet_id=""), _solvable()) is False
+    assert svc._defers_solve_move(files, _solvable()) is False
+    assert svc._defers_solve_move(tabs, _solvable(mini_of=7)) is False
+    across = _solvable()
+    across.on_solved_sheet = True
+    assert svc._defers_solve_move(tabs, across) is False

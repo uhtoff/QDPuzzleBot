@@ -571,7 +571,11 @@ async def test_solving_a_mini_in_a_tabs_hunt_marks_it_in_place_and_then_checks_i
     svc.schedule_minis_side.assert_called_once_with(hunt, 1)
 
 
-async def test_solving_the_parent_moves_its_own_tabs_as_before_and_schedules_its_minis():
+async def test_solving_the_parent_writes_its_own_tabs_and_schedules_its_minis():
+    # Since the solve delay (2026-12-24) the parent's tabs are written where they
+    # are (defer_move=True) and cross 15 minutes later; the minis are scheduled
+    # now (nothing to carry yet) and again after the crossing
+    # (tests/test_solve_move_worker.py::test_after_a_move_the_minis_and_links_follow).
     g = _placement_cog()
     svc = _solve_service(g)
     parent = make_puzzle(id=1, name="Soup Test")
@@ -582,7 +586,7 @@ async def test_solving_the_parent_moves_its_own_tabs_as_before_and_schedules_its
             patch("bot.core.puzzle_service.SheetsJsonDb"):
         gdb.get_minimeta_group.return_value = None
         await svc.solve(None, hunt, parent, "PLUM")
-    g.move_puzzle_to_solved_sheet.assert_awaited_once_with(parent)
+    g.move_puzzle_to_solved_sheet.assert_awaited_once_with(parent, defer_move=True)
     g.mark_solved_in_place.assert_not_awaited()
     svc.schedule_minis_side.assert_called_once_with(hunt, 1)
 

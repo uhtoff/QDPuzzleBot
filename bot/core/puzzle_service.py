@@ -20,14 +20,14 @@ import discord
 import pytz
 from googleapiclient.errors import HttpError
 
-from bot.store import SUBPUZZLE_EDGE, PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
+from bot.store import SUBPUZZLE_EDGE, PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb, SheetMovesDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
 from bot.core.answers import (
     AnswerCountShort, normalize_answer, record_add, record_change, record_edit, record_partial, record_remove,
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
 )
 from bot.core.given import GivenOnMini
 from bot.store.answer_data import AnswerData
-from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, voice
+from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, sheet_moves, voice
 from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
     place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
@@ -3157,6 +3157,12 @@ class PuzzleService:
                     # after the minis still unsolved.
                     await gsheet_cog.mark_solved_in_place(
                         puzzle, **await self._mini_block_index(gsheet_cog, puzzle, solved=True))
+                elif self._defers_solve_move(hunt, puzzle):
+                    # The solve delay: everything is written on the tab where
+                    # it is, and it crosses to the solved spreadsheet later
+                    # (bot/cogs/sheet_moves.py), so its link works meanwhile.
+                    await gsheet_cog.move_puzzle_to_solved_sheet(puzzle, defer_move=True)
+                    self._schedule_solve_move(hunt, puzzle)
                 else:
                     # Files hunt: the cog needs the hunt's folders. Passed only
                     # then, so a tab hunt's call keeps its old shape.
@@ -3196,6 +3202,170 @@ class PuzzleService:
 
         await self._refresh_links_to_moved(hunt, puzzle, moved_from)
         return failed_group_ids, failed_puzzle_ids
+
+    # -- The solve delay (sheet engine stage 0) ---------------------------------
+    #
+    # A solved tab that would cross to the solved spreadsheet changes its link,
+    # and people are often still in it. So the solve writes on the tab where it
+    # is and records a move in sheet_moves, due solve_move_delay() later; the
+    # worker (bot/cogs/sheet_moves.py) carries it across, and an unsolve before
+    # then cancels it. A file moving to the Solved folder keeps its link and is
+    # not delayed.
+
+    def _defers_solve_move(self, hunt, puzzle) -> bool:
+        """Does solving *puzzle* change its sheet's link? Its tab is in the
+        hunt's spreadsheet and the hunt has a solved spreadsheet to send it to.
+        Not a files hunt (the file moves folder, same link), not a mini (it
+        stays beside its parent), not a tab that is already across."""
+        return (not self._files_hunt_kw(hunt)
+                and bool(getattr(hunt, "solved_sheet_id", ""))
+                and puzzle.mini_of is None
+                and not puzzle.on_solved_sheet)
+
+    def _schedule_solve_move(self, hunt, puzzle) -> None:
+        """Record *puzzle*'s delayed move to the solved spreadsheet. Never
+        raises: the solve is already applied, and a move that was not recorded
+        leaves the tab, green, on the live spreadsheet (logged)."""
+        try:
+            solved_at = puzzle.solve_time or datetime.datetime.now(tz=pytz.UTC)
+            SheetMovesDb.schedule(
+                hunt.id, puzzle.id, sheet_moves.SOLVE, hunt.google_sheet_id or "",
+                str(puzzle.google_page_id or ""), solved_at + sheet_moves.solve_move_delay())
+        except Exception:
+            logger.exception("solve: could not schedule the move of puzzle %s to the "
+                             "solved spreadsheet; its tab stays on the live one", puzzle.id)
+
+    def _cancel_solve_move(self, puzzle) -> None:
+        """An unsolve: the tab must not cross later. Never raises (the worker
+        also refuses to move a puzzle that is no longer solved)."""
+        try:
+            SheetMovesDb.cancel_pending(puzzle.id, sheet_moves.SOLVE,
+                                        datetime.datetime.now(tz=pytz.UTC))
+        except Exception:
+            logger.exception("unsolve: could not cancel the pending move of puzzle %s",
+                             puzzle.id)
+
+    async def apply_due_solve_move(self, row, now):
+        """Carry a solved puzzle's tabs to the solved spreadsheet: *row* is its
+        due sheet_moves row (SheetMovesDb.due), *now* the time to record.
+
+        The caller holds puzzle_lock(row["puzzle_id"]) (the worker,
+        bot/cogs/sheet_moves.py); this takes no lock. Everything is decided
+        again here from the puzzle as it is now, so a row that no longer applies
+        (puzzle or hunt gone, hunt archived, unsolved since, no solved
+        spreadsheet, not a tab of the hunt's spreadsheet) is cancelled and a
+        puzzle already across is closed as done, both without a Sheets call.
+
+        Whatever landed is committed even when a later tab failed. A failure
+        leaves the row pending, due again after sheet_moves.retry_gap; after
+        MAX_ATTEMPTS it is cancelled. Returns the puzzle when any of its tabs
+        moved (the caller then runs after_solve_move, outside the lock), else
+        None. Never raises."""
+        move_id = row["id"]
+        try:
+            puzzle = PuzzleJsonDb.get_by_attr(id=row["puzzle_id"])
+            hunt = HuntJsonDb.get_by_attr(id=row["hunt_id"])
+            if (puzzle is None or hunt is None or getattr(hunt, "archived", False)
+                    or not puzzle.solved or not hunt.solved_sheet_id
+                    or puzzle.google_sheet_id or puzzle.mini_of is not None
+                    or not puzzle.google_page_id):
+                SheetMovesDb.mark_cancelled(move_id, now)
+                return None
+            tabs = [puzzle, *[s for s in puzzle.additional_sheets
+                              if len(str(s.google_page_id or "")) > 0]]
+
+            def across():
+                return all(bool(t.on_solved_sheet) for t in tabs)
+            if across():
+                SheetMovesDb.mark_done(move_id, hunt.solved_sheet_id,
+                                       str(puzzle.google_page_id), now)
+                return None
+            gsheet_cog = self._gsheet_cog(hunt)
+            before = [(t.google_page_id, bool(t.on_solved_sheet)) for t in tabs]
+            failed = gsheet_cog is None
+            if gsheet_cog is not None:
+                try:
+                    await gsheet_cog.move_tabs_to_side(puzzle, True)
+                except Exception:
+                    logger.exception("solve move %s: puzzle %s did not finish moving to "
+                                     "the solved spreadsheet", move_id, puzzle.id)
+                    failed = True
+                finally:
+                    # Each move sets its tab's new id as it lands: save what
+                    # landed even when a later one failed (as sync_minis_side).
+                    PuzzleJsonDb.commit(puzzle)
+                    for sheet in puzzle.additional_sheets:
+                        SheetsJsonDb.commit(sheet)
+            moved = before != [(t.google_page_id, bool(t.on_solved_sheet)) for t in tabs]
+            try:
+                if not failed and across():
+                    SheetMovesDb.mark_done(move_id, hunt.solved_sheet_id,
+                                           str(puzzle.google_page_id), now)
+                elif int(row.get("attempts") or 0) + 1 >= sheet_moves.MAX_ATTEMPTS:
+                    logger.error("solve move %s: giving up on puzzle %s after %s tries; "
+                                 "tabs still on the live spreadsheet stay there",
+                                 move_id, puzzle.id, sheet_moves.MAX_ATTEMPTS)
+                    SheetMovesDb.mark_cancelled(move_id, now)
+                else:
+                    SheetMovesDb.retry_at(
+                        move_id, now + sheet_moves.retry_gap(int(row.get("attempts") or 0)))
+            except Exception:
+                logger.exception("solve move %s: could not record the outcome", move_id)
+            return puzzle if moved else None
+        except Exception:
+            logger.exception("solve move %s: failed", move_id)
+            return None
+
+    async def after_solve_move(self, puzzle) -> None:
+        """A delayed solve move has given *puzzle*'s tabs new page ids on the
+        solved spreadsheet: bring everything that links to them up to date. The
+        same follow-ups a solve ran when it moved the tab itself (_enter_solved),
+        plus the board and the pin, which carry the sheet link. Call it AFTER
+        releasing the puzzle's lock: it schedules sync_minis_side, which takes
+        the minis' locks. Best effort, each step on its own; never raises."""
+        try:
+            hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
+        except Exception:
+            logger.exception("after solve move: no hunt for puzzle %s", puzzle.id)
+            return
+        if hunt is None:
+            return
+
+        async def step(what, run):
+            try:
+                result = run()
+                if asyncio.iscoroutine(result):
+                    await result
+            except Exception:
+                logger.exception("after solve move of puzzle %s: %s failed", puzzle.id, what)
+
+        await step("matching tab", lambda: self._schedule_own_matching_after_move(hunt, puzzle))
+        await step("minis", lambda: self._schedule_minis_side_after(hunt, puzzle))
+        for tag in list(puzzle.tags or []):
+            async def refresh(tag=tag):
+                group = TagGroupJsonDb.get_by_attr(id=tag)
+                if group is not None:
+                    await self.refresh_target(hunt, group)
+            await step(f"roll-up of group {tag}", refresh)
+        if puzzle.mini_of is not None:
+            async def parent_rollup():
+                parent = PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
+                if parent is not None:
+                    await self.refresh_parent_rollup(hunt, parent)
+            await step("parent roll-up", parent_rollup)
+
+        async def links():
+            feeders = self._feeders_of(puzzle)
+            if feeders:
+                await self.refresh_header_links(hunt, feeders)
+        await step("feeders' links", links)
+        await step("board", lambda: self.notifier.board_changed(hunt))
+
+        async def pin():
+            guild = voice._guild_for_hunt(self.bot, hunt)
+            if guild is not None:
+                await self.notifier.refresh_info(guild, hunt, puzzle)
+        await step("pin", pin)
 
     # -- A mini's tabs stay with its parent's (tabs hunts) ----------------------
 
@@ -3384,6 +3554,7 @@ class PuzzleService:
         where unsolve announces. Returns (failed_group_ids, failed_puzzle_ids).
         """
         failed_puzzle_ids = []
+        self._cancel_solve_move(puzzle)
         moved_from = (puzzle.google_page_id, puzzle.on_solved_sheet)
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None and self._files_hunt_kw(hunt):

@@ -15,6 +15,9 @@ SOLVE = "solve"
 SOLVE_MOVE_DELAY = datetime.timedelta(minutes=15)
 _RETRY_STEP = datetime.timedelta(minutes=5)
 _RETRY_CAP = datetime.timedelta(minutes=60)
+# A move that has failed this many times is given up (cancelled, logged): its tab
+# has most likely been deleted by hand, and nothing will ever make it movable.
+MAX_ATTEMPTS = 12
 
 
 def solve_move_delay() -> datetime.timedelta:

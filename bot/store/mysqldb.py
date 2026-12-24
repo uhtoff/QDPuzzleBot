@@ -1860,11 +1860,13 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
         return at
 
     def _run(self, sql, params=()):
-        """Execute a write and return (lastrowid, rowcount)."""
-        cursor = self.mydb.dict_cursor()
+        """Execute a write and return (lastrowid, rowcount). rowcount counts
+        rows CHANGED, which is what every caller here wants: each UPDATE sets a
+        column that was NULL, or always differs."""
+        cursor = self.mydb.cursor()
         try:
             cursor.execute(sql, params)
-            return cursor.lastrowid, cursor.rowcount
+            return int(cursor.lastrowid or 0), int(cursor.rowcount or 0)
         finally:
             cursor.close()
 

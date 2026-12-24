@@ -294,6 +294,21 @@ def _service_with_cog():
     return svc, gsheet
 
 
+async def _run_due_solve_move(svc, hunt, puzzle):
+    """What the worker (bot/cogs/sheet_moves.py) does when a solved puzzle's
+    delayed move comes due: the crossing, then the follow-ups."""
+    import datetime
+    now = datetime.datetime(2026, 12, 24, 14, 15)
+    row = {"id": 1, "hunt_id": hunt.id, "puzzle_id": puzzle.id, "kind": "solve", "attempts": 0}
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
+            patch("bot.core.puzzle_service.SheetsJsonDb"), \
+            patch("bot.core.puzzle_service.voice._guild_for_hunt", return_value=None):
+        hdb.get_by_attr.side_effect = lambda **kw: hunt
+        moved = await svc.apply_due_solve_move(row, now)
+        assert moved is puzzle
+        await svc.after_solve_move(moved)
+
+
 def _offsets(gsheet):
     """{page_id: offset} from every write_header_links call."""
     return {loc.page_id: offset
@@ -617,12 +632,18 @@ async def test_a_minimetas_move_rewrites_its_minis_links_to_the_new_tab(action):
     svc.notifier = MagicMock()
     svc.notifier.board_changed = AsyncMock()
 
-    async def move(p):
+    async def move(p, to_solved=True, index=None):
         p.google_page_id, p.on_solved_sheet = 999, True
+        return True
 
     async def restore(p, restore_index=None):
         p.google_page_id, p.on_solved_sheet = 888, False
-    gsheet.move_puzzle_to_solved_sheet = AsyncMock(side_effect=move)
+    # Since the solve delay (2026-12-24) the solve writes the tab where it is
+    # and the tab crosses when its sheet_moves row comes due: the crossing is
+    # move_tabs_to_side, run by apply_due_solve_move, and the links are
+    # rewritten by after_solve_move. Same assertion as before, on that path.
+    gsheet.move_puzzle_to_solved_sheet = AsyncMock()
+    gsheet.move_tabs_to_side = AsyncMock(side_effect=move)
     gsheet.restore_puzzle_from_solved_sheet = AsyncMock(side_effect=restore)
     gsheet.compute_insert_index = AsyncMock(return_value=0)
     gsheet.mini_insert_index = AsyncMock(return_value=0)   # a mini's tab goes beside its parent
@@ -633,6 +654,8 @@ async def test_a_minimetas_move_rewrites_its_minis_links_to_the_new_tab(action):
         mpdb.get_all_from_hunt.return_value = [minimeta, mini]
         if action == "solve":
             await svc.solve(None, hunt, minimeta, "ANSWER")
+            assert _written(gsheet) == {}          # nothing has moved yet
+            await _run_due_solve_move(svc, hunt, minimeta)
             expected = _url("ARCHIVE1", 999)
         else:
             await svc.unsolve(None, hunt, minimeta)
@@ -655,12 +678,18 @@ async def test_a_target_puzzles_move_rewrites_its_feeders_links_to_the_new_tab(a
     svc.notifier.board_changed = AsyncMock()
     svc.refresh_target = AsyncMock()
 
-    async def move(p):
+    async def move(p, to_solved=True, index=None):
         p.google_page_id, p.on_solved_sheet = 999, True
+        return True
 
     async def restore(p, restore_index=None):
         p.google_page_id, p.on_solved_sheet = 888, False
-    gsheet.move_puzzle_to_solved_sheet = AsyncMock(side_effect=move)
+    # Since the solve delay (2026-12-24) the solve writes the tab where it is
+    # and the tab crosses when its sheet_moves row comes due: the crossing is
+    # move_tabs_to_side, run by apply_due_solve_move, and the links are
+    # rewritten by after_solve_move. Same assertion as before, on that path.
+    gsheet.move_puzzle_to_solved_sheet = AsyncMock()
+    gsheet.move_tabs_to_side = AsyncMock(side_effect=move)
     gsheet.restore_puzzle_from_solved_sheet = AsyncMock(side_effect=restore)
     gsheet.compute_insert_index = AsyncMock(return_value=0)
     gsheet.mini_insert_index = AsyncMock(return_value=0)   # a mini's tab goes beside its parent
@@ -671,6 +700,8 @@ async def test_a_target_puzzles_move_rewrites_its_feeders_links_to_the_new_tab(a
         mpdb.get_all_from_hunt.return_value = [meta, f1, pooled]
         if action == "solve":
             await svc.solve(None, hunt, meta, "ANSWER")
+            assert _written(gsheet) == {}          # nothing has moved yet
+            await _run_due_solve_move(svc, hunt, meta)
             expected = _url("ARCHIVE1", 999)
         else:
             await svc.unsolve(None, hunt, meta)

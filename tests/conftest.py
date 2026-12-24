@@ -10,6 +10,24 @@ from bot.store.tag_group_data import TagGroupData
 
 
 @pytest.fixture(autouse=True)
+def _no_real_sheet_moves(monkeypatch):
+    """Keep the service's SheetMovesDb off the real database in every test.
+
+    make_hunt() is a tabs hunt with a solved spreadsheet, so every mocked solve
+    schedules a delayed tab move and every unsolve cancels one (sheet engine
+    stage 0). Unpatched, those would write real sheet_moves rows from tests that
+    mock everything else. A test that cares patches
+    bot.core.puzzle_service.SheetMovesDb itself; the store's own live-DB tests
+    import bot.store.SheetMovesDb directly and are not affected."""
+    try:
+        import bot.core.puzzle_service as service
+    except Exception:           # a test that never loads the service needs no guard
+        return
+    if hasattr(service, "SheetMovesDb"):
+        monkeypatch.setattr(service, "SheetMovesDb", MagicMock(name="SheetMovesDb"))
+
+
+@pytest.fixture(autouse=True)
 def _fresh_lock_registries(monkeypatch):
     """Empty the module-level asyncio lock registries, and replace the two
     single module-level locks, before every test.
