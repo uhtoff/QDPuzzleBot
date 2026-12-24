@@ -767,39 +767,70 @@ class GoogleSheets(commands.Cog):
         """
         spreadsheet_to = self.get_solved_sheet_id() if to_solved else self.get_spreadsheet_id()
         spreadsheet_from = self.get_spreadsheet_id() if to_solved else self.get_solved_sheet_id()
+        new_sheet_id = await self.copy_tab(page, tab_name, spreadsheet_from, spreadsheet_to,
+                                           keep_copy_on_failure=not undo_copy_on_failure)
+        try:
+            await self.delete_sheet(page, spreadsheet_from)
+        except Exception:
+            if undo_copy_on_failure:
+                await self._remove_copy(new_sheet_id, spreadsheet_to, page)
+            raise
+        return new_sheet_id
+
+    async def copy_tab(self, page, tab_name, from_id: str | None, to_id: str | None, *,
+                       index: int | None = None, keep_copy_on_failure: bool = False):
+        """Copy tab *page* of spreadsheet *from_id* into *to_id*: the step every
+        tab move is built on (sheet engine stage 3). Returns the copy's page id.
+
+        The copy gets a free name in the destination starting from *tab_name*,
+        its page-derived bot Tables are renamed for its new page id
+        (_moved_table_renames), and with *index* it is placed there. One read of
+        the destination and one batch.
+
+        The ORIGINAL IS NEVER TOUCHED. Google Sheets cannot move a tab between
+        spreadsheets, so a move is this and a delete; the delete is the caller's,
+        and goes last, after everything that names the tab has been re-pointed
+        (see move_puzzle_sheet for why).
+
+        A failure after the copy removes the copy, best effort, and re-raises,
+        so the caller is back at "the original only". *keep_copy_on_failure*
+        leaves it instead, for a person to look at (a solve or unsolve, which
+        tries once)."""
         copy_req = get_sheet().sheets().copyTo(
-            spreadsheetId=spreadsheet_from,
+            spreadsheetId=from_id,
             sheetId=page,
-            body={"destinationSpreadsheetId": spreadsheet_to}
+            body={"destinationSpreadsheetId": to_id}
         )
         copied = await execute_with_retry(copy_req, on_retry=self._notify_retry)
         new_sheet_id = copied['sheetId']
         try:
             # One read of the destination serves both the free tab name and the
             # copied tab's Tables.
-            dest_sheets = (await self.sheet_list(spreadsheet_to))["sheets"]
+            dest_sheets = (await self.sheet_list(to_id))["sheets"]
             unique_title = self._unique_name(
                 tab_name, [s["properties"]["title"] for s in dest_sheets])
-            bu_req = get_sheet().batchUpdate(
-                spreadsheetId=spreadsheet_to,
-                body={
-                    "requests": [
-                        self.set_sheet_name(unique_title, new_sheet_id),
-                        *self._moved_table_renames(dest_sheets, page, new_sheet_id),
-                    ]
-                },
-            )
+            requests = [
+                self.set_sheet_name(unique_title, new_sheet_id),
+                *self._moved_table_renames(dest_sheets, page, new_sheet_id),
+            ]
+            if index is not None:
+                requests.append(self.move_sheet_to_index(new_sheet_id, index))
+            bu_req = get_sheet().batchUpdate(spreadsheetId=to_id, body={"requests": requests})
             await execute_with_retry(bu_req, on_retry=self._notify_retry)
-            await self.delete_sheet(page, spreadsheet_from)
         except Exception:
-            if undo_copy_on_failure:
-                try:
-                    await self.delete_sheet_tab(new_sheet_id, spreadsheet_to)
-                except Exception:
-                    logger.exception("move_puzzle_sheet: could not remove the copy %s of "
-                                     "tab %s after a failed move", new_sheet_id, page)
+            if not keep_copy_on_failure:
+                await self._remove_copy(new_sheet_id, to_id, page)
             raise
         return new_sheet_id
+
+    async def _remove_copy(self, copy_id, spreadsheet_id, original) -> None:
+        """Delete a tab copy after a failed move. Never raises: the caller is
+        already re-raising the failure that matters."""
+        try:
+            await self.delete_sheet_tab(copy_id, spreadsheet_id)
+        except Exception:
+            logger.exception("could not remove the copy %s of tab %s after a failed move",
+                             copy_id, original)
 
     @staticmethod
     def _moved_table_renames(dest_sheets, old_page, new_page) -> list:
