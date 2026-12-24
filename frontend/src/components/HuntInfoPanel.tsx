@@ -1,6 +1,9 @@
-import { ActionIcon, Anchor, Box, Button, Group, Stack, Text, TextInput } from "@mantine/core";
-import { useState } from "react";
+import { ActionIcon, Anchor, Box, Button, CopyButton, Group, Popover, Stack, Text, TextInput } from "@mantine/core";
+import { useEffect, useState } from "react";
 import {
+  IconCheck,
+  IconChevronDown,
+  IconCopy,
   IconExternalLink,
   IconEye,
   IconEyeOff,
@@ -10,6 +13,7 @@ import {
 import type { HuntSheet } from "../types";
 import { useAddHuntSheet, useRemoveHuntSheet } from "../api";
 import { notifyError } from "../util";
+import { formatRemaining, huntClock } from "../lib/huntClock";
 
 interface HuntInfoPanelProps {
   uid: string;
@@ -30,6 +34,137 @@ interface HuntInfoPanelProps {
   password: string;
 }
 
+/** A short, locale-aware day and time with no seconds: "Sat 5 Dec, 18:00". */
+function shortWhen(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleString(undefined, {
+    weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+  });
+}
+
+/** The time now, refreshed twice a minute so the countdown keeps up. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
+  return now;
+}
+
+function InfoLink({ href, label, tip }: { href: string; label: string; tip?: string }) {
+  return (
+    <Anchor href={href} target="_blank" size="sm" data-tip={tip}>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap" }}>
+        <IconExternalLink size={14} />
+        {label}
+      </span>
+    </Anchor>
+  );
+}
+
+function CopyIcon({ value, what }: { value: string; what: string }) {
+  return (
+    <CopyButton value={value} timeout={1500}>
+      {({ copied, copy }) => (
+        <ActionIcon
+          variant="subtle"
+          color={copied ? "green" : "gray"}
+          size="sm"
+          onClick={copy}
+          data-tip={copied ? "Copied" : `Copy ${what}`}
+          aria-label={`Copy ${what}`}
+        >
+          {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+        </ActionIcon>
+      )}
+    </CopyButton>
+  );
+}
+
+interface HuntSheetsListProps {
+  uid: string;
+  hunt_sheets: HuntSheet[];
+  editable: boolean;
+  canManage: boolean;
+}
+
+/** The hunt's working sheets, with the box to add one: what the panel's
+ *  "Hunt working sheets" button opens. */
+export function HuntSheetsList({ uid, hunt_sheets, editable, canManage }: HuntSheetsListProps) {
+  const [sheetName, setSheetName] = useState("");
+  const addHuntSheet = useAddHuntSheet(uid);
+  const removeHuntSheet = useRemoveHuntSheet(uid);
+
+  function submitSheet() {
+    // The name is optional — the service falls back to "Sheet for <hunt>",
+    // mirroring !add_sheet with no argument.
+    addHuntSheet.mutate(
+      { name: sheetName.trim() },
+      { onSuccess: () => setSheetName(""), onError: notifyError },
+    );
+  }
+
+  return (
+    <Stack gap={4}>
+      {hunt_sheets.length === 0 && (
+        <Text size="sm" c="dimmed">None yet.</Text>
+      )}
+      {hunt_sheets.map((s) => {
+        const sheetUrl = s.url;
+        return (
+          <Group key={s.id} gap={6} wrap="nowrap">
+            <IconExternalLink size={14} style={{ flexShrink: 0 }} />
+            <Box style={{ flex: 1, minWidth: 0 }}>
+              {sheetUrl ? (
+                <Anchor href={sheetUrl} target="_blank" size="sm" lineClamp={1}
+                        title={s.name}>
+                  {s.name}
+                </Anchor>
+              ) : (
+                <Text size="sm" lineClamp={1} title={s.name}>{s.name}</Text>
+              )}
+            </Box>
+            {editable && canManage && (
+              <ActionIcon
+                variant="subtle"
+                color="red"
+                onClick={() =>
+                  removeHuntSheet.mutate({ sheetId: s.id }, { onError: notifyError })
+                }
+                loading={removeHuntSheet.isPending}
+                aria-label={`Remove hunt sheet ${s.name}`}
+              >
+                <IconTrash size={14} />
+              </ActionIcon>
+            )}
+          </Group>
+        );
+      })}
+      {editable && (
+        <Group gap="xs" wrap="nowrap">
+          <TextInput
+            size="xs"
+            placeholder="New hunt sheet name (optional)"
+            value={sheetName}
+            onChange={(e) => setSheetName(e.currentTarget.value)}
+            onKeyDown={(e) => e.key === "Enter" && submitSheet()}
+            style={{ flex: 1 }}
+          />
+          <Button
+            size="xs"
+            variant="light"
+            leftSection={<IconPlus size={14} />}
+            onClick={submitSheet}
+            loading={addHuntSheet.isPending}
+          >
+            Add
+          </Button>
+        </Group>
+      )}
+    </Stack>
+  );
+}
+
 export function HuntInfoPanel({
   uid,
   url,
@@ -45,184 +180,98 @@ export function HuntInfoPanel({
   password,
 }: HuntInfoPanelProps) {
   const [revealPassword, setRevealPassword] = useState(false);
-  const [sheetName, setSheetName] = useState("");
-  const addHuntSheet = useAddHuntSheet(uid);
-  const removeHuntSheet = useRemoveHuntSheet(uid);
+  const now = useNow();
+  const clock = huntClock(start_timestamp, end_timestamp, now);
+  const hasStart = start_timestamp != null && start_timestamp > 0;
+  // Both times in full, for anyone who wants more than the next one.
+  const clockTip = [
+    hasStart ? `Start: ${new Date(start_timestamp * 1000).toLocaleString()}` : null,
+    end_timestamp != null ? `End: ${new Date(end_timestamp * 1000).toLocaleString()}` : "No end date",
+  ].filter(Boolean).join("\n");
 
-  function submitSheet() {
-    // The name is optional — the service falls back to "Sheet for <hunt>",
-    // mirroring !add_sheet with no argument.
-    addHuntSheet.mutate(
-      { name: sheetName.trim() },
-      { onSuccess: () => setSheetName(""), onError: notifyError },
-    );
-  }
+  const nothingSet = !url && !hasStart && !sheet_url && !solved_sheet_url && !username && !password
+    && hunt_sheets.length === 0;
 
-  const startTimeStr =
-    start_timestamp != null && start_timestamp > 0
-      ? new Date(start_timestamp * 1000).toLocaleString()
-      : null;
-  const endTimeStr =
-    end_timestamp != null ? new Date(end_timestamp * 1000).toLocaleString() : "No end date";
-
+  // One line under the hunt's name. Everything here is read once or reached for
+  // now and then, so it stays out of the board's way: links first, then the
+  // shared login, then the clock.
   return (
-    <Stack gap="sm">
-      {url && (
-        <Group gap={6}>
-          <IconExternalLink size={14} />
-          <Text size="sm">
-            Website:{" "}
-            <Anchor href={url} target="_blank" inherit>
-              {url}
-            </Anchor>
-          </Text>
-        </Group>
-      )}
-
-      {startTimeStr && (
-        <Text size="sm">Start time: {startTimeStr}</Text>
-      )}
-      <Text size="sm">End time: {endTimeStr}</Text>
-
-      {sheet_url && (
-        <Group gap={6}>
-          <IconExternalLink size={14} />
-          <Text size="sm">
-            Google Sheet:{" "}
-            <Anchor href={sheet_url} target="_blank" inherit>
-              Open sheet
-            </Anchor>
-          </Text>
-        </Group>
-      )}
-
-      {solved_sheet_url && (
-        <Group gap={6}>
-          <IconExternalLink size={14} />
-          <Text size="sm">
-            Solved puzzles sheet:{" "}
-            <Anchor href={solved_sheet_url} target="_blank" inherit>
-              Open sheet
-            </Anchor>
-          </Text>
-        </Group>
-      )}
-
+    <Group gap="lg" wrap="wrap" align="center" style={{ rowGap: 4 }}>
+      {url && <InfoLink href={url} label="Hunt website" tip={url} />}
+      {sheet_url && <InfoLink href={sheet_url} label="Google Sheet" />}
+      {solved_sheet_url && <InfoLink href={solved_sheet_url} label="Solved puzzles sheet" />}
       {drive_folder_url && (
-        <Group gap={6}>
-          <IconExternalLink size={14} />
-          <Text size="sm">
-            Drive folder (every puzzle's sheet):{" "}
-            <Anchor href={drive_folder_url} target="_blank" inherit>
-              Open folder
-            </Anchor>
-          </Text>
-        </Group>
+        <InfoLink href={drive_folder_url} label="Drive folder" tip="Every puzzle's sheet" />
       )}
 
       {/* The hunt's own working sheets — somewhere to pick at something found in
           the hunt's alt text before anyone knows which puzzle it belongs to.
-          Sits with the sheet links because that is what it is: another sheet for
-          this hunt. Mirrors the puzzle drawer's Sheets section, and is the web
-          equivalent of !add_sheet in the hunt's general channel. */}
+          Mirrors the puzzle drawer's Sheets section, and is the web equivalent
+          of !add_sheet in the hunt's general channel. */}
       {(hunt_sheets.length > 0 || editable) && (
-        <Stack gap={4}>
-          <Text size="sm" fw={500}>Hunt working sheets</Text>
-          {hunt_sheets.length === 0 && (
-            <Text size="sm" c="dimmed">None yet.</Text>
-          )}
-          {hunt_sheets.map((s) => {
-            const sheetUrl = s.url;
-            return (
-              <Group key={s.id} gap={6} wrap="nowrap">
-                <IconExternalLink size={14} style={{ flexShrink: 0 }} />
-                {/* A fixed flex BASIS, not flex:1. flex:1 stretched every name to
-                    the panel edge, which lined the bins up but parked them a long
-                    way from the names they belong to. A basis keeps the bin next
-                    to the name while still aligning the bins down the column,
-                    because every row reserves the same width — and `1` for
-                    shrink means they stay aligned on a narrow viewport too.
+        // trapFocus: the list holds links and a text box, and Escape closes a
+        // popover only while the focus is inside it.
+        <Popover position="bottom-start" withArrow shadow="md" width={340} trapFocus>
+          <Popover.Target>
+            <Button
+              variant="subtle"
+              size="compact-sm"
+              fw={400}
+              // Its own padding would otherwise read as a wider gap than the links have.
+              mx={-8}
+              rightSection={<IconChevronDown size={14} />}
+            >
+              Hunt working sheets ({hunt_sheets.length})
+            </Button>
+          </Popover.Target>
+          <Popover.Dropdown>
+            <HuntSheetsList uid={uid} hunt_sheets={hunt_sheets} editable={editable} canManage={canManage} />
+          </Popover.Dropdown>
+        </Popover>
+      )}
 
-                    The puzzle drawer's Sheets section keeps flex:1 ON PURPOSE and
-                    should NOT be "made consistent" with this: the drawer is a
-                    narrow panel on the right, so stretching leaves the bin beside
-                    the name anyway. This block is page-wide, which is the only
-                    reason it needs a basis. The "mirrors the drawer" note above is
-                    about structure, not about layout constraints. */}
-                <Box style={{ flex: "0 1 260px", minWidth: 0 }}>
-                  {sheetUrl ? (
-                    <Anchor href={sheetUrl} target="_blank" size="sm" lineClamp={1}
-                            title={s.name}>
-                      {s.name}
-                    </Anchor>
-                  ) : (
-                    <Text size="sm" lineClamp={1} title={s.name}>{s.name}</Text>
-                  )}
-                </Box>
-                {editable && canManage && (
-                  <ActionIcon
-                    variant="subtle"
-                    color="red"
-                    onClick={() =>
-                      removeHuntSheet.mutate({ sheetId: s.id }, { onError: notifyError })
-                    }
-                    loading={removeHuntSheet.isPending}
-                    aria-label={`Remove hunt sheet ${s.name}`}
-                  >
-                    <IconTrash size={14} />
-                  </ActionIcon>
-                )}
-              </Group>
-            );
-          })}
-          {editable && (
-            <Group gap="xs" wrap="nowrap">
-              <TextInput
-                size="xs"
-                placeholder="New hunt sheet name (optional)"
-                value={sheetName}
-                onChange={(e) => setSheetName(e.currentTarget.value)}
-                onKeyDown={(e) => e.key === "Enter" && submitSheet()}
-                style={{ flex: 1, maxWidth: 320 }}
-              />
-              <Button
-                size="xs"
-                variant="light"
-                leftSection={<IconPlus size={14} />}
-                onClick={submitSheet}
-                loading={addHuntSheet.isPending}
-              >
-                Add
-              </Button>
+      {(username || password) && (
+        <Group gap={6} wrap="nowrap">
+          <Text size="sm" c="dimmed">Login</Text>
+          {username && (
+            <Group gap={2} wrap="nowrap">
+              <Text size="sm" ff="monospace">{username}</Text>
+              <CopyIcon value={username} what="username" />
             </Group>
           )}
-        </Stack>
-      )}
-
-      {username && (
-        <Text size="sm">Username: {username}</Text>
-      )}
-
-      {password && (
-        <Group gap={6}>
-          <Text size="sm" style={{ flex: 1, wordBreak: "break-all" }}>
-            Password: {revealPassword ? password : "••••••••"}
-          </Text>
-          <Button
-            variant="subtle"
-            size="xs"
-            onClick={() => setRevealPassword((v) => !v)}
-            leftSection={revealPassword ? <IconEyeOff size={14} /> : <IconEye size={14} />}
-          >
-            {revealPassword ? "Hide" : "Show"}
-          </Button>
+          {password && (
+            <Group gap={2} wrap="nowrap">
+              {revealPassword
+                ? <Text size="sm" ff="monospace" style={{ wordBreak: "break-all" }}>{password}</Text>
+                : <Text size="sm">••••••••</Text>}
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                size="sm"
+                onClick={() => setRevealPassword((v) => !v)}
+                data-tip={revealPassword ? "Hide password" : "Show password"}
+                aria-label={revealPassword ? "Hide password" : "Show password"}
+              >
+                {revealPassword ? <IconEyeOff size={14} /> : <IconEye size={14} />}
+              </ActionIcon>
+              <CopyIcon value={password} what="password" />
+            </Group>
+          )}
         </Group>
       )}
 
-      {!url && !startTimeStr && !sheet_url && !solved_sheet_url && !username && !password
-        && hunt_sheets.length === 0
-        && <Text size="sm" c="dimmed">No hunt settings configured yet.</Text>
-      }
-    </Stack>
+      <Text size="sm" data-tip={clockTip}>
+        {clock.kind === "open" && "No end date"}
+        {clock.kind === "ended" && `Ended ${shortWhen(clock.at)}`}
+        {(clock.kind === "starts" || clock.kind === "ends") && (
+          <>
+            {clock.kind === "starts" ? "Starts" : "Ends"} {shortWhen(clock.at)}{" "}
+            <Text span c="dimmed" inherit>(in {formatRemaining(clock.remainingMs)})</Text>
+          </>
+        )}
+      </Text>
+
+      {nothingSet && <Text size="sm" c="dimmed">No hunt settings configured yet.</Text>}
+    </Group>
   );
 }

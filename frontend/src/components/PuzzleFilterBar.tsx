@@ -15,9 +15,11 @@ interface Props {
   total: number;
   /** Extra view-specific controls, placed before the count. */
   children?: ReactNode;
+  /** A view-specific control for the far end of the row. */
+  end?: ReactNode;
 }
 
-export function PuzzleFilterBar({ puzzles, filter, onChange, shown, total, children }: Props) {
+export function PuzzleFilterBar({ puzzles, filter, onChange, shown, total, children, end }: Props) {
   // Filter VALUES stay the stored strings (that is what the rows are matched
   // against); only the label is title-cased.
   const statusOptions = useMemo(
@@ -32,59 +34,65 @@ export function PuzzleFilterBar({ puzzles, filter, onChange, shown, total, child
   const set = (patch: Partial<PuzzleFilter>) => onChange({ ...filter, ...patch });
 
   return (
-    <Group mb="md" align="flex-end" wrap="wrap">
+    // One row on a laptop. The controls name themselves in their placeholders, so
+    // no row of labels sits above them; each keeps its name for screen readers.
+    <Group mb="xs" gap="sm" align="center" wrap="wrap">
       <TextInput
-        label="Search"
+        aria-label="Search"
         placeholder="Name, solution, group…"
         leftSection={<IconSearch size={16} />}
         value={filter.search}
         onChange={(e) => set({ search: e.currentTarget.value })}
-        w={240}
+        w={215}
       />
       <MultiSelect
-        label="Status"
+        aria-label="Status"
+        placeholder={filter.statuses.length ? undefined : "Status"}
         data={statusOptions}
         value={filter.statuses}
         onChange={(statuses) => set({ statuses })}
         clearable
-        w={180}
+        w={165}
       />
       <MultiSelect
-        label="Priority"
+        aria-label="Priority"
+        placeholder={filter.priorities.length ? undefined : "Priority"}
         data={priorityOptions}
         value={filter.priorities}
         onChange={(priorities) => set({ priorities })}
         clearable
-        w={150}
+        w={125}
       />
       <MultiSelect
-        label="Type"
+        aria-label="Type"
+        placeholder={filter.types.length ? undefined : "Type"}
         data={typeOptions}
         value={filter.types}
         onChange={(types) => set({ types })}
         clearable
-        w={180}
+        w={140}
       />
       <Checkbox
         label="Hide solved"
         checked={filter.hideSolved}
         onChange={(e) => set({ hideSolved: e.currentTarget.checked })}
-        mb={8}
       />
-      <Button
-        variant="subtle"
-        size="xs"
-        mb={6}
-        leftSection={<IconFilterOff size={14} />}
-        disabled={!filterActive(filter)}
-        onClick={() => onChange(EMPTY_FILTER)}
-      >
-        Reset filters
-      </Button>
+      {/* Offered only when there is something to reset. */}
+      {filterActive(filter) && (
+        <Button
+          variant="subtle"
+          size="compact-xs"
+          leftSection={<IconFilterOff size={14} />}
+          onClick={() => onChange(EMPTY_FILTER)}
+        >
+          Reset filters
+        </Button>
+      )}
       {children}
-      <Text c="dimmed" size="sm" mb={8}>
+      <Text c="dimmed" size="sm">
         {shown} / {total}
       </Text>
+      {end && <div style={{ marginLeft: "auto" }}>{end}</div>}
     </Group>
   );
 }

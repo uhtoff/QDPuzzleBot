@@ -438,7 +438,6 @@ export const PuzzleTable = memo(function PuzzleTable({
             label="Debug tags"
             checked={debugEdges}
             onChange={(e) => setDebugEdges(e.currentTarget.checked)}
-            mb={8}
           />
         )}
         <PuzzleSortControls sort={sort} onChange={onSortChange} />

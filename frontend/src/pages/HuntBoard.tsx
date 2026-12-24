@@ -183,17 +183,17 @@ const BoardByGroupView = memo(function BoardByGroupView({
         onChange={onChangeFilter}
         shown={filtering ? shownCount : allPuzzles.length}
         total={allPuzzles.length}
+        end={
+          <Anchor component="button" type="button" size="sm" onClick={() => onOpenGroupsChange([])}>
+            Collapse all
+          </Anchor>
+        }
       >
         <PuzzleSortControls picker sort={sort} onChange={onSortChange} />
       </PuzzleFilterBar>
       {filtering && boardGroups.length === 0 && (
         <Text c="dimmed" size="sm">No puzzles match.</Text>
       )}
-      <Group justify="flex-end">
-        <Anchor component="button" type="button" size="sm" onClick={() => onOpenGroupsChange([])}>
-          Collapse all
-        </Anchor>
-      </Group>
       <Accordion
         variant="separated"
         multiple
@@ -503,14 +503,14 @@ export default function HuntBoard() {
     <ChannelNamesContext.Provider value={channelNames}>
     <Stack gap="md">
       <ExtensionUpdateNotice />
-      <Group justify="space-between" align="flex-start">
+      <Group justify="space-between" align="center">
         <div>
-          <Anchor component={Link} to="/" size="sm">
-            <Group gap={4}>
-              <IconArrowLeft size={14} /> All hunts
-            </Group>
-          </Anchor>
-          <Group gap="sm" mt={4}>
+          <Group gap="sm" style={{ rowGap: 2 }}>
+            <Anchor component={Link} to="/" size="sm">
+              <Group gap={4} wrap="nowrap">
+                <IconArrowLeft size={14} /> All hunts
+              </Group>
+            </Anchor>
             <Title order={3}>
               <Anchor href={data.hunt.url} target="_blank" inherit>
                 {data.hunt.name}
