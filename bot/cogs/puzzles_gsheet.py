@@ -950,7 +950,8 @@ class GoogleSheets(commands.Cog):
         for spreadsheet_id, reqs in by_sheet.items():
             await self.batch_update({'requests': reqs}, spreadsheet_id=spreadsheet_id)
 
-    async def move_puzzle_to_solved_sheet(self, puzzle_data: PuzzleData, *, hunt=None):
+    async def move_puzzle_to_solved_sheet(self, puzzle_data: PuzzleData, *, hunt=None,
+                                          defer_move: bool = False):
         """Solve placement (the dispatch point). Tabs: the in-place solve batch
         (solution, "Solved", green cell, tab to the end, green tab) runs on the
         live spreadsheet, then the tabs move to the solved spreadsheet. Files
@@ -958,7 +959,13 @@ class GoogleSheets(commands.Cog):
         spreadsheet; a puzzle with its own file (targets and minimetas
         included) keeps its tabs in place and the FILE moves to the hunt's
         Solved folder -- same id, same link, on_solved_sheet stays False; a
-        mini's tab goes to the end of its minimeta's file, with no Drive call."""
+        mini's tab goes to the end of its minimeta's file, with no Drive call.
+
+        `defer_move` (tabs only; ignored in a files hunt): run the in-place
+        batch and stop. No tab crosses to the solved spreadsheet, so no link
+        changes and google_page_id / on_solved_sheet are untouched; the caller
+        has scheduled the crossing (sheet_moves, the solve delay) and
+        move_tabs_to_side makes it."""
         files, own_file = self._files_placement(puzzle_data, hunt)
         live = self.spreadsheet_of(puzzle_data) if files else self.get_spreadsheet_id()
         offset = self._header_shift(puzzle_data, puzzle_data.google_page_id)
@@ -995,6 +1002,8 @@ class GoogleSheets(commands.Cog):
             if own_file and hunt is not None:
                 await self._move_puzzle_file(puzzle_data, hunt.solved_folder_id,
                                              hunt.drive_folder_id)
+            return
+        if defer_move:
             return
         for sheet in puzzle_data.additional_sheets:
             # Guarded on a real page id, as the in-place loop above already is --

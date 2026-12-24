@@ -37,6 +37,10 @@ class Config:
         self.puzzle_cell_name = self.config.get("puzzle_cell_name", None)
         self.puzzle_cell_solution = self.config.get("puzzle_cell_solution", None)
         self.puzzle_cell_progress = self.config.get("puzzle_cell_progress", None)
+        # Optional: minutes a solved tab waits before moving to the solved
+        # spreadsheet (bot/core/sheet_moves.py; default 15). The test site sets a
+        # short one for hand-testing.
+        self.solve_move_delay_minutes = self.config.get("solve_move_delay_minutes", None)
         self.storage = self.config.get("storage", default_config.get("storage"))
         if self.storage == "mysql":
             self.mysql_username = self.config.get("mysql_username", None)
