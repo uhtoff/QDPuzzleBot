@@ -26,7 +26,7 @@ def _poll(folders, sheets):
     # No Puzzles cog: these tests cover the activity marks, not the tab sync.
     bot.get_cog.side_effect = lambda name: sheets if name == "GoogleSheets" else None
     db = MagicMock()
-    db.files_hunt_folders.return_value = folders
+    db.hunts_with_folders.return_value = folders
     cog = SheetActivity(bot)
     with patch("bot.cogs.sheet_activity.SheetActivityDb", db):
         asyncio.run(cog.poll_once(NOW))
@@ -77,7 +77,7 @@ def test_missing_gsheet_cog_skips_the_tick():
     bot = MagicMock()
     bot.get_cog.return_value = None
     db = MagicMock()
-    db.files_hunt_folders.return_value = [(1, "F1", 111, "u1")]
+    db.hunts_with_folders.return_value = [(1, "F1", 111, "u1")]
     with patch("bot.cogs.sheet_activity.SheetActivityDb", db):
         asyncio.run(SheetActivity(bot).poll_once(NOW))
     db.mark_sheet_edited.assert_not_called()

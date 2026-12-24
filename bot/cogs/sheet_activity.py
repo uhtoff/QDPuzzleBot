@@ -57,7 +57,7 @@ class SheetActivity(commands.Cog):
         sheets = self.bot.get_cog("GoogleSheets")
         if sheets is None:
             return
-        folders = await asyncio.to_thread(SheetActivityDb.files_hunt_folders)
+        folders = await asyncio.to_thread(SheetActivityDb.hunts_with_folders)
         for hunt_id, folder_id, guild_snowflake, hunt_uid in folders:
             with usage.usage_context(guild=guild_snowflake, hunt=hunt_uid):
                 try:

@@ -1831,7 +1831,7 @@ class MySQLPuzzleActivityDb(_MySQLBaseDb):
             return
         self._bump("google_sheet_id", google_sheet_id, at, "sheet_edited = 1", "sheet_edit")
 
-    def files_hunt_folders(self):
+    def hunts_with_folders(self):
         """(hunt_id, drive_folder_id, guild_snowflake, hunt_uid) for every live
         files-mode hunt. The last two ride along for metric attribution (one query)."""
         rows = self._fetch_all(

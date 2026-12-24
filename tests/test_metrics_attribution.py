@@ -111,7 +111,7 @@ def test_sheet_activity_iteration_labels_each_hunt():
 
     bot = MagicMock(); bot.get_cog.return_value = Sheets()
     db = MagicMock()
-    db.files_hunt_folders.return_value = [(1, "F1", 111, "uid1"), (2, "F2", 222, "uid2")]
+    db.hunts_with_folders.return_value = [(1, "F1", 111, "uid1"), (2, "F2", 222, "uid2")]
     cog = SheetActivity(bot)
     now = datetime.datetime(2026, 11, 1, tzinfo=datetime.timezone.utc)
     with patch("bot.cogs.sheet_activity.SheetActivityDb", db):
@@ -204,4 +204,4 @@ def test_files_hunt_folders_labels_empty_uid_by_row_id():
         {"id": 5, "drive_folder_id": "F5", "uid": "abc", "guild_snowflake": 222},
     ]
     with patch.object(PuzzleActivityDb, "_fetch_all", return_value=rows):
-        assert db.files_hunt_folders() == [(4, "F4", 111, "id:4"), (5, "F5", 222, "abc")]
+        assert db.hunts_with_folders() == [(4, "F4", 111, "id:4"), (5, "F5", 222, "abc")]
