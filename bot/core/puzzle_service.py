@@ -639,7 +639,7 @@ class PuzzleService:
         return cog
 
     @staticmethod
-    def _files_hunt_kw(hunt) -> dict:
+    def _own_file_kw(hunt) -> dict:
         """{"hunt": hunt} for a files-mode hunt, else {}: the solve/unsolve
         placement dispatch passes the hunt (its Drive folders) to the cog only
         in files mode, so a tab hunt's cog calls keep their exact shape."""
@@ -3212,7 +3212,7 @@ class PuzzleService:
                     # Files hunt: the cog needs the hunt's folders. Passed only
                     # then, so a tab hunt's call keeps its old shape.
                     await gsheet_cog.move_puzzle_to_solved_sheet(
-                        puzzle, **self._files_hunt_kw(hunt))
+                        puzzle, **self._own_file_kw(hunt))
             except Exception:
                 logger.exception("solve: failed to archive spreadsheet for puzzle %s", puzzle.id)
                 failed_puzzle_ids.append(puzzle.id)
@@ -3262,7 +3262,7 @@ class PuzzleService:
         hunt's spreadsheet and the hunt has a solved spreadsheet to send it to.
         Not a files hunt (the file moves folder, same link), not a mini (it
         stays beside its parent), not a tab that is already across."""
-        return (not self._files_hunt_kw(hunt)
+        return (not self._own_file_kw(hunt)
                 and bool(getattr(hunt, "solved_sheet_id", ""))
                 and puzzle.mini_of is None
                 and not puzzle.on_solved_sheet)
@@ -3431,7 +3431,7 @@ class PuzzleService:
         written on its tab where it is: the tab does not cross to the solved
         spreadsheet on its own, it goes with its parent's (sync_minis_side). A
         files hunt already keeps a mini in its parent's file."""
-        return puzzle.mini_of is not None and not self._files_hunt_kw(hunt)
+        return puzzle.mini_of is not None and not self._own_file_kw(hunt)
 
     async def _mini_block_index(self, gsheet_cog, mini, *, solved: bool) -> dict:
         """`index=` for a mini's tab within its parent's block, as a keyword dict:
@@ -3454,7 +3454,7 @@ class PuzzleService:
     def _schedule_minis_side_after(self, hunt, puzzle) -> None:
         """A solve or unsolve of *puzzle* is committed: put its minis' tabs (or,
         for a mini, its own and its siblings') on the parent's side."""
-        if self._files_hunt_kw(hunt):
+        if self._own_file_kw(hunt):
             return
         if puzzle.mini_of is not None:
             self.schedule_minis_side(hunt, puzzle.mini_of)
@@ -3498,7 +3498,7 @@ class PuzzleService:
         moved: list = []
         try:
             gsheet_cog = self._gsheet_cog(hunt)
-            if gsheet_cog is None or self._files_hunt_kw(hunt):
+            if gsheet_cog is None or self._own_file_kw(hunt):
                 return moved
             # Unsolved minis first, so the solved ones end after them on the
             # side they arrive at (the order within a block).
@@ -3637,7 +3637,7 @@ class PuzzleService:
         self._cancel_solve_move(puzzle)
         moved_from = (puzzle.google_page_id, puzzle.on_solved_sheet)
         gsheet_cog = self._gsheet_cog(hunt)
-        if gsheet_cog is not None and self._files_hunt_kw(hunt):
+        if gsheet_cog is not None and self._own_file_kw(hunt):
             # Files hunt: an own file keeps its tabs in place (the file moves
             # back), so no index; a mini goes back before the first solved mini
             # in its minimeta's file, by the creation rule (this mini excluded:
@@ -5581,7 +5581,7 @@ class PuzzleService:
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             await gsheet_cog.update_puzzle(puzzle, True)
-            if self._files_hunt_kw(hunt) and puzzle.google_sheet_id \
+            if self._own_file_kw(hunt) and puzzle.google_sheet_id \
                     and not puzzle.mini_of:
                 # Files hunt: a puzzle's own file is named after it (a mini's
                 # tab is in its minimeta's file -- the tab rename above is all).
