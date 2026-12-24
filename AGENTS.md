@@ -322,6 +322,21 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   folder keeps its link and is not delayed. `solve_move_delay_minutes` in `config.json` shortens the wait on
   the test site. `tests/conftest.py` keeps the service's `SheetMovesDb` off the real database in every test
   (`make_hunt()` is a hunt that defers); patch `bot.core.puzzle_service.SheetMovesDb` to assert on it.
+- **Moving a tab** (sheet engine stage 3, migration 088). `PuzzleService.move_block(hunt, puzzle, to_kind,
+  to_sheet_id)` moves a puzzle's tab with its block (extras, subpuzzles' tabs, and every other tab when leaving
+  a file of its own) to the hunt's spreadsheet, a file of its own, or (stage 4) a group's file. The order is the
+  point: copy every tab (`PuzzlesGsheet.copy_tab`), save the new ids, record, then stub and delete the originals;
+  a copy that fails removes the copies and changes nothing. The caller holds the puzzle's and its subpuzzles'
+  locks (`puzzles_lock(with_minis_lock_ids(id))`) and runs `after_block_move` after releasing them. Each move
+  writes a done `sheet_moves` row per puzzle (kind `move`; `from_kind` says how the old address is matched) and
+  a pending `stub` row; the worker's `apply_due_stub` removes the stub after an hour (`stub_minutes` in
+  `config.json` shortens it), deleting an old own file whole unless a puzzle names it again. Moving back inside
+  the hour reuses the old own file. `data.find_moved_sheet` answers an old address with the puzzle's current
+  place (`/api/puzzles/by-sheet?moved=1`, opt-in so older extensions are unchanged), and the `sheet_moved` push
+  (`Notifier.sheet_moved`) makes extension 1.8+ look its open tabs up again and navigate them. Unsolve records
+  an `unsolve` row when it brings a tab back. Reconcile expects a standing stub (`_pending_stub_places`): it is
+  neither a stray file nor an orphan tab. The only way in is the temporary admin command `!move_sheet_test
+  hunt|own`; stage 4 replaces it. Solved puzzles are refused until stage 4.
 - **A puzzle and its minis stay together** (user, 2026-12-20), in a tabs hunt as in a files hunt's one
   file. A mini's tab lives in whichever spreadsheet its parent's tab is in. So in a tabs hunt a mini's solve
   or unsolve is written on its tab where it is (`mark_solved_in_place` / `mark_unsolved_in_place`, chosen

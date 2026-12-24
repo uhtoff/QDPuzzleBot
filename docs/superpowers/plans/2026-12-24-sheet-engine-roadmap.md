@@ -10,9 +10,10 @@ names that stage settles.
 | Stage | State (2026-12-24) |
 |---|---|
 | 0 | Built, on `staging` (0a879674). Hand test not run: `docs/hand-tests/2026-12-24-solve-delay.md`. |
-| 1 | Built, on local `staging` (4fa65835), not pushed: waiting on 087's pre-flight. No hand test (nothing a user can see changes). |
-| 2 | Built on branch `sheet-engine`, as described under stage 2 below. No hand test for the same reason; the mixed hunt is covered by `tests/test_mixed_hunt_sheets.py`. |
-| 3 to 6 | Not started. |
+| 1 | Built, on `staging` and pushed (2026-12-24); 087's counts matched on test. No hand test (nothing a user can see changes). |
+| 2 | Built, on `staging` and pushed (4418d5e5), as described under stage 2 below. No hand test for the same reason; the mixed hunt is covered by `tests/test_mixed_hunt_sheets.py`. |
+| 3 | Built on branch `sheet-engine`, not merged or pushed: waiting on 088's pre-flight. Hand test not run: `docs/hand-tests/2026-12-24-move-a-tab.md`. Extension 1.8.0 is in the tree, not released. |
+| 4 to 6 | Not started. |
 
 Say group, target puzzle and tag in every plan, never round or meta.
 
@@ -109,6 +110,18 @@ moved to stage 4, where their first reader is.
 - No control uses the primitive yet; tests and a temporary admin-only command drive it.
 - Done when: the hand test moves a tab both ways on the test site, with and without the
   new extension.
+
+**As built (2026-12-24).** Plan: `2026-12-24-sheet-engine-stage-3-move-a-tab.md`; its
+"Decisions made here" list is the builder's calls. What stage 4 inherits:
+
+- `move_block` already takes a group's file (`FILE_GROUP` with the spreadsheet id). It
+  refuses solved puzzles; stage 4 lifts that with the per-file solve rules.
+- Into a shared file the block is appended at the end. Rule 6a's block order is stage 4's.
+- No file-level lock: collecting a group moves its members one at a time.
+- `!move_sheet_test` is deleted in stage 4, with its line in `tests/test_command_gating.py`.
+- A stub is a `sheet_moves` row of kind `stub`, not extra columns.
+- Not sent on: a subpuzzle's tab crossing with its solved parent (`sync_minis_side`).
+- A browser offline during a move is sent on only when the tab is next reloaded.
 
 ## Stage 4: the deliberate moves
 

@@ -8,6 +8,8 @@
 
 **Tech Stack:** Python 3.12, discord.py, Quart, MariaDB/MySQL, Google Sheets and Drive APIs, pytest. Extension: plain JS (MV3), vitest.
 
+**As built (2026-12-24), where it differs from the tasks below:** into a shared file the block is appended at the end, not placed at the new-puzzle index; the lookup reply carries `moved_to` (the tab of the puzzle asked about, a subpuzzle's own tab included) beside `moved`; reconcile also leaves a standing stub tab out of its orphan list; there is no lookup of every tab on reconnect.
+
 **Spec:** `docs/superpowers/specs/2026-12-24-sheet-engine-design.md`, sections "Moving a tab", "The stub", "Sending on", "The worker" and the edge cases "Unsolving after the tab has moved" and "Undoing a move inside the stub's hour". Roadmap: `docs/superpowers/plans/2026-12-24-sheet-engine-roadmap.md`, stage 3.
 
 ## Global Constraints
@@ -31,7 +33,7 @@
 6. **The stub's hour** is `sheet_moves.STUB_LIFE` (60 minutes). `stub_minutes` in `config.json` overrides it, as `solve_move_delay_minutes` does the solve delay.
 7. **Undo** is a move back: moving to `own` while the puzzle has a pending stub in its old own file reuses that file; moving into a shared file that holds the puzzle's pending stub removes that stub tab. Either way the stub row is cancelled. The place just left gets its own stub.
 8. **The "moved" answer is opt-in** (`&moved=1`), as `hunt_sheets=1` is, so older extensions keep getting what they get now.
-9. **How the extension knows to look again:** a `sheet_moved` push naming the puzzles, and one fresh lookup of each open sheet tab when its socket reconnects. It navigates only if the browser tab is still on the address the lookup was made for.
+9. **How the extension knows to look again:** a `sheet_moved` push naming the puzzles. It navigates only if the browser tab is still on the address the lookup was made for. (As built: no fresh lookup of every tab on reconnect. Every push restarts the bot, so every browser would look up every sheet tab at once; a browser offline during a move is sent on when the tab is next reloaded.)
 10. **No file-level lock.** The edge holds the puzzle's lock and its subpuzzles' (`with_minis_lock_ids`, `puzzles_lock`). Two moves into one file at once can only clash on a tab name, which fails the rename, undoes the copy and is retried by hand.
 11. **Not sent on:** a subpuzzle's tab that crosses to the solved spreadsheet with its solved parent (`sync_minis_side`) is not recorded. Its browser tab stays where it is.
 12. **Extension version 1.8.0.**
