@@ -16,7 +16,7 @@ from mysql.connector import pooling
 from mysql.connector.errors import PoolError
 
 from bot.core import placements as pl
-from bot.core import sheet_location, sheet_presence, voice_presence
+from bot.core import sheet_location, sheet_moves, sheet_presence, voice_presence
 from bot.core.voice import voice_url
 from bot.core.activity_sparkline import hunt_full_chat, squash
 from bot.core.matching import classify_meta
@@ -523,6 +523,49 @@ async def find_puzzle_by_id(puzzle_id):
     match = await fetch_one(
         f"SELECT {_CHAT_LOOKUP_COLS} FROM puzzles p WHERE p.id = %s", (puzzle_id,))
     return await _with_parent_and_hunt(match)
+
+
+async def find_moved_sheet(spreadsheet_id, gid):
+    """Where the tab at an OLD address went (sheet engine stage 3), for an
+    address ``find_puzzle_by_sheet`` finds nothing at. That function's shape plus
+    ``moved_to``, the link to the tab's current place; None when no tab ever
+    left this address, or its puzzle is here again or has no sheet now.
+
+    Read from the done sheet_moves rows that record a tab leaving (solve,
+    unsolve, move): an old file of a puzzle's own is matched on the spreadsheet
+    alone, a shared file on spreadsheet and tab. An exact tab match wins, then
+    the newest move, then the first puzzle recorded in it (the parent, ahead of
+    its subpuzzles). The puzzle is then read as it is NOW, so the answer is its
+    current place however often it has moved since. ``moved_to`` names the tab
+    of the puzzle that was asked about, a subpuzzle's own tab included, though
+    its chat is its parent's. Visibility is the caller's job."""
+    if not spreadsheet_id:
+        return None
+    page = "" if gid is None else str(gid)
+    kinds = sheet_moves.ADDRESS_KINDS
+    row = await fetch_one(
+        "SELECT m.puzzle_id FROM sheet_moves m WHERE m.from_sheet_id = %s "
+        f"AND m.done_at IS NOT NULL AND m.kind IN ({', '.join(['%s'] * len(kinds))}) "
+        "AND (m.from_page_id = %s OR m.from_kind = %s) "
+        "ORDER BY (m.from_page_id = %s) DESC, m.done_at DESC, m.id ASC LIMIT 1",
+        (spreadsheet_id, *kinds, page, sheet_location.FILE_OWN, page))
+    if row is None:
+        return None
+    asked = await fetch_one(
+        f"SELECT {_CHAT_LOOKUP_COLS} FROM puzzles p WHERE p.id = %s", (row["puzzle_id"],))
+    found = await _with_parent_and_hunt(asked)
+    if asked is None or found is None:
+        return None
+    now = puzzle_location(_hunt_sheets_view(found["hunt"]), SimpleNamespace(
+        google_sheet_id=asked["google_sheet_id"],
+        on_solved_sheet=bool(asked["on_solved_sheet"]),
+        google_page_id=asked["google_page_id"]))
+    if now.url is None:
+        return None
+    if now.spreadsheet_id == spreadsheet_id and (
+            asked["google_sheet_id"] or str(now.page_id) == page):
+        return None         # it is here again: not an old address
+    return {**found, "moved_to": now.url}
 
 
 def _eligible_group_ids(puz, group_info=None):

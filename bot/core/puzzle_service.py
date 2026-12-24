@@ -3444,6 +3444,8 @@ class PuzzleService:
             if guild is not None:
                 await self.notifier.refresh_info(guild, hunt, puzzle)
         await step("pin", pin)
+        # Tabs still open on the old address are sent on (stage 3).
+        await step("open tabs", lambda: self.notifier.sheet_moved(hunt, [puzzle.id]))
 
     # -- Moving a tab between spreadsheets (sheet engine stage 3) ----------------
     #
@@ -3979,6 +3981,26 @@ class PuzzleService:
         if puzzle.mini_of is None and self._wants_given_matching(puzzle):
             self.schedule_given_matching(hunt, puzzle.id)
 
+    async def _record_brought_back(self, hunt, puzzle, moved_from) -> None:
+        """An unsolve has brought *puzzle*'s tab back from the solved
+        spreadsheet (*moved_from* is its (page id, on_solved_sheet) before):
+        record where it was, so the old address is answered with the new one
+        (data.find_moved_sheet), and tell open browsers. Nothing when the tab
+        did not cross (an unsolve inside the solve delay, or a failed restore).
+        Never raises: the unsolve is already saved."""
+        old_page, was_across = moved_from
+        if (not was_across or puzzle.on_solved_sheet or not old_page
+                or str(puzzle.google_page_id or "") in ("", str(old_page))):
+            return
+        try:
+            SheetMovesDb.record_done(
+                hunt.id, puzzle.id, sheet_moves.UNSOLVE, hunt.solved_sheet_id or "",
+                str(old_page), "", hunt.google_sheet_id or "", str(puzzle.google_page_id),
+                datetime.datetime.now(tz=pytz.UTC))
+            await self.notifier.sheet_moved(hunt, [puzzle.id])
+        except Exception:
+            logger.exception("unsolve: could not record where puzzle %s's tab was", puzzle.id)
+
     async def _leave_solved(self, guild, hunt, puzzle, after_commit=None):
         """Side effects of leaving the solved state: restore the sheet, commit,
         refresh the metas, unarchive a mini thread, undo a round solve.
@@ -4045,6 +4067,7 @@ class PuzzleService:
             await after_commit()
 
         await self._refresh_links_to_moved(hunt, puzzle, moved_from)
+        await self._record_brought_back(hunt, puzzle, moved_from)
 
         # Refresh metas so the unsolved answer disappears from the meta sheet.
         # Collected and reported at the end, exactly as solve does (M27): these

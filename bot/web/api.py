@@ -452,6 +452,15 @@ async def puzzle_by_sheet():
         return not_found
     gid = request.args.get("gid", type=int)  # non-integer -> None (absent)
     found = await data.find_puzzle_by_sheet(spreadsheet, gid)
+    moved_to = None
+    if found is None and request.args.get("moved") == "1":
+        # Opt-in (extension 1.8+): an address a tab has left is answered with
+        # the puzzle and where its tab is now, so the extension can send the
+        # browser tab on. Tried before the hunt-sheet fallback: an old tab of
+        # the hunt's own spreadsheet would otherwise answer with the general
+        # chat. Older copies omit the flag and get what they always did.
+        found = await data.find_moved_sheet(spreadsheet, gid)
+        moved_to = None if found is None else found["moved_to"]
     if found is None and request.args.get("hunt_sheets") == "1":
         # Opt-in (extension 1.3+): the hunt's own spreadsheet on a tab that is no
         # puzzle's (Reference, Meta Matching) answers with the hunt's general
@@ -469,7 +478,7 @@ async def puzzle_by_sheet():
         await _maybe_schedule_hunt_share(int(user["id"]), hunt)
         return _hunt_chat_reply(hunt, guilds_map.get(hunt["guild_id"], {}).get("guild_snowflake"),
                                 hunt_sheet=True)
-    return await _puzzle_chat_reply(user, found)
+    return await _puzzle_chat_reply(user, found, moved_to=moved_to)
 
 
 @api_bp.route("/puzzles/<int:puzzle_id>/chat")
@@ -482,9 +491,11 @@ async def puzzle_chat(puzzle_id):
     return await _puzzle_chat_reply(user, await data.find_puzzle_by_id(puzzle_id))
 
 
-async def _puzzle_chat_reply(user, found):
+async def _puzzle_chat_reply(user, found, *, moved_to=None):
     """The extension's puzzle-chat reply for a lookup result, or the 404 shared
-    by unknown and hidden puzzles (don't reveal which)."""
+    by unknown and hidden puzzles (don't reveal which). *moved_to*: the address
+    asked for is an old one, and this is the link to the tab's current place
+    (top-level ``moved`` and ``moved_to``)."""
     not_found = (jsonify({"error": "not_found_or_forbidden"}), 404)
     if found is None:
         return not_found
@@ -524,6 +535,7 @@ async def _puzzle_chat_reply(user, found):
             "on_solved_sheet": bool(puzzle["on_solved_sheet"]),
         },
         "bridge_enabled": bool(config.web_bridge_enabled),
+        **({"moved": True, "moved_to": moved_to} if moved_to else {}),
     })
 
 
