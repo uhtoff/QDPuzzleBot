@@ -6,6 +6,7 @@ holds the numbers: how long a solve move waits, and how long a failed one waits
 before it is tried again. Pure: no Discord or Google imports.
 """
 import datetime
+import json
 
 from bot.utils import config
 
@@ -19,6 +20,8 @@ MOVE = "move"
 ADDRESS_KINDS = (SOLVE, UNSOLVE, MOVE)
 # The note left in the old place by a move that is not a solve move. Pending
 # until the worker removes it; its from_sheet_id / from_page_id name the stub.
+# The same row carries the old place's unfinished work: old_pages, the original
+# tabs still to remove (see old_pages below).
 STUB = "stub"
 
 SOLVE_MOVE_DELAY = datetime.timedelta(minutes=15)
@@ -58,3 +61,32 @@ def retry_gap(attempts: int) -> datetime.timedelta:
     5 minutes, then 10, 15, ... up to an hour. A quota error is not then hit
     again every minute, and a move that can never work costs one call an hour."""
     return min(_RETRY_STEP * (max(int(attempts), 0) + 1), _RETRY_CAP)
+
+
+def old_pages(row) -> list:
+    """The original tab ids a stub row still has to remove from its
+    spreadsheet, as strings; [] once the old place is clear (and for a row
+    written before migration 089). Stored as a JSON list; a list is taken as it
+    is, and anything unreadable counts as nothing to remove."""
+    raw = row.get("old_pages")
+    if isinstance(raw, (str, bytes)):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [str(page) for page in raw if str(page)]
+
+
+def _naive_utc(at: datetime.datetime) -> datetime.datetime:
+    if at.tzinfo is not None:
+        return at.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    return at
+
+
+def hour_is_up(row, now: datetime.datetime) -> bool:
+    """Whether a stub row's own time has come (its due_at, stored as naive
+    UTC), as opposed to its being worked only to clear its old tabs."""
+    due_at = row.get("due_at")
+    return due_at is None or _naive_utc(due_at) <= _naive_utc(now)

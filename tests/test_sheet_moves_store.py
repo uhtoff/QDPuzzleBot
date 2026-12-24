@@ -120,11 +120,20 @@ def test_a_timezone_aware_time_is_stored_as_utc(puzzles):
     assert _row(move_id)[0] == T0 + MIN15
 
 
-def test_deleting_the_puzzle_deletes_its_rows(puzzles):
+def test_a_row_outlives_its_puzzle_with_no_puzzle_named(puzzles):
+    """Migration 089 (was: the row went with the puzzle). A stub left by a move
+    has to be removed even when its puzzle is deleted inside the hour, so the
+    row stays, pending and due, with puzzle_id NULL."""
     hunt_id, pid, _ = puzzles
-    move_id = SheetMovesDb.schedule(hunt_id, pid, "solve", "LIVE", "111", T0)
-    _exec("DELETE FROM puzzles WHERE id = %s", (pid,))
-    assert _row(move_id) is None
+    move_id = SheetMovesDb.schedule(hunt_id, pid, "stub", "OLD", "500", T0, from_kind="own")
+    try:
+        _exec("DELETE FROM puzzles WHERE id = %s", (pid,))
+        row = SheetMovesDb.get(move_id)
+        assert row is not None
+        assert (row["puzzle_id"], row["done_at"], row["cancelled_at"]) == (None, None, None)
+        assert move_id in [r["id"] for r in SheetMovesDb.due(T0, limit=1000)]
+    finally:
+        _exec("DELETE FROM sheet_moves WHERE id = %s", (move_id,))
 
 
 # --- stage 3: where a tab left from, done records, stubs -----------------------
@@ -216,3 +225,65 @@ def test_pending_stubs_in_hunt_lists_every_standing_stub(puzzles):
     mine = [(r["id"], r["from_sheet_id"], r["from_page_id"], r["from_kind"])
             for r in SheetMovesDb.pending_stubs_in_hunt(hunt_id) if r["puzzle_id"] in (pid, other)]
     assert mine == [(a, "A", "1", "own"), (b, "B", "2", "")]
+
+
+# --- migration 089: the old place's unfinished work ----------------------------
+
+HOUR = datetime.timedelta(minutes=60)
+
+
+def test_a_stub_with_old_tabs_is_due_at_once_and_one_without_only_at_its_hour(puzzles):
+    hunt_id, pid, other = puzzles
+    waiting = SheetMovesDb.schedule(hunt_id, pid, "stub", "OLD", "", T0 + HOUR, replace=False,
+                                    from_kind="hunt", old_pages=["11", 12], clear_at=T0)
+    clear = SheetMovesDb.schedule(hunt_id, other, "stub", "OLD", "500", T0 + HOUR,
+                                  replace=False)
+    assert _due_ids(T0 - MIN15, pid, other) == []
+    assert _due_ids(T0, pid, other) == [waiting]
+    assert _due_ids(T0 + HOUR, pid, other) == [waiting, clear]
+    row = SheetMovesDb.get(waiting)
+    assert (row["old_pages"], row["clear_at"], row["due_at"]) == (
+        '["11", "12"]', T0, T0 + HOUR)
+    due = next(r for r in SheetMovesDb.due(T0, limit=1000) if r["id"] == waiting)
+    assert (due["old_pages"], due["clear_at"]) == ('["11", "12"]', T0)
+    assert SheetMovesDb.pending_stubs(pid)[0]["old_pages"] == '["11", "12"]'
+    assert [r["old_pages"] for r in SheetMovesDb.pending_stubs_in_hunt(hunt_id)
+            if r["id"] == waiting] == ['["11", "12"]']
+    assert SheetMovesDb.get(clear)["old_pages"] is None
+
+
+def test_cleared_leaves_only_the_stub_to_remove_at_its_hour(puzzles):
+    hunt_id, pid, _ = puzzles
+    move_id = SheetMovesDb.schedule(hunt_id, pid, "stub", "OLD", "", T0 + HOUR, replace=False,
+                                    old_pages=["11"], clear_at=T0)
+    SheetMovesDb.retry_clear_at(move_id, T0 + MIN15)
+    SheetMovesDb.cleared(move_id, 500)
+    row = SheetMovesDb.get(move_id)
+    assert (row["from_page_id"], row["old_pages"], row["clear_at"], row["attempts"],
+            row["due_at"], row["done_at"]) == ("500", None, None, 0, T0 + HOUR, None)
+    assert _due_ids(T0 + MIN15, pid) == []
+    assert _due_ids(T0 + HOUR, pid) == [move_id]
+
+
+def test_retry_clear_at_waits_and_counts_without_moving_the_hour(puzzles):
+    hunt_id, pid, _ = puzzles
+    move_id = SheetMovesDb.schedule(hunt_id, pid, "stub", "OLD", "", T0 + HOUR, replace=False,
+                                    old_pages=["11"], clear_at=T0)
+    SheetMovesDb.retry_clear_at(move_id, T0 + MIN15)
+    row = SheetMovesDb.get(move_id)
+    assert (row["clear_at"], row["attempts"], row["due_at"]) == (T0 + MIN15, 1, T0 + HOUR)
+    assert _due_ids(T0, pid) == []
+    assert _due_ids(T0 + MIN15, pid) == [move_id]
+
+
+def test_bring_forward_makes_a_stub_due_now(puzzles):
+    hunt_id, pid, _ = puzzles
+    move_id = SheetMovesDb.schedule(hunt_id, pid, "stub", "OLD", "500", T0 + HOUR,
+                                    replace=False)
+    SheetMovesDb.bring_forward(move_id, T0)
+    assert _due_ids(T0, pid) == [move_id]
+    assert SheetMovesDb.get(move_id)["attempts"] == 0
+
+
+def test_get_of_a_row_that_is_not_there():
+    assert SheetMovesDb.get(0) is None

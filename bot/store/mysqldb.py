@@ -1844,8 +1844,12 @@ class MySQLPuzzleActivityDb(_MySQLBaseDb):
                  usage.hunt_row_label(r)) for r in rows]
 
 class MySQLSheetMoveDb(_MySQLBaseDb):
-    """Tab moves the bot makes later, or has made (sheet_moves, migrations 086
-    and 088), and the stubs left behind by a move.
+    """Tab moves the bot makes later, or has made (sheet_moves, migrations 086,
+    088 and 089), and the stubs left behind by a move.
+
+    A stub row also carries the old place's unfinished work: old_pages (a JSON
+    list of the original tab ids still to remove) and clear_at (when to try
+    next). Both are NULL once the old tabs are known to be gone.
 
     A row is PENDING while done_at and cancelled_at are both NULL. Times are
     stored as naive UTC; an aware datetime is converted on the way in. Each
@@ -1872,21 +1876,53 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
             cursor.close()
 
     def schedule(self, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, due_at, *,
-                 from_kind: str = "", replace: bool = True) -> int:
+                 from_kind: str = "", replace: bool = True, old_pages=None,
+                 clear_at=None) -> int:
         """Ask for *puzzle_id*'s tab to be moved at *due_at* (or, for a stub,
         removed then). A pending row of the same kind for that puzzle is
         cancelled first, so a puzzle never has two; *replace* False keeps it (a
         puzzle moved twice inside the hour has two stubs). *from_kind* is the
-        sheet_files kind of the spreadsheet named. Returns the new row's id."""
+        sheet_files kind of the spreadsheet named. A stub names the original
+        tabs still to remove from its spreadsheet (*old_pages*) and when to
+        try (*clear_at*). Returns the new row's id."""
         due_at = self._utc(due_at)
         if replace:
             self.cancel_pending(puzzle_id, kind, due_at)
+        pages = [str(p) for p in old_pages or []]
         move_id, _ = self._run(
             "INSERT INTO sheet_moves (hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, "
-            "from_kind, due_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            "from_kind, old_pages, due_at, clear_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (hunt_id, puzzle_id, kind, from_sheet_id or "", str(from_page_id or ""),
-             from_kind or "", due_at))
+             from_kind or "", json.dumps(pages) if pages else None, due_at,
+             self._utc(clear_at) if pages and clear_at is not None else None))
         return int(move_id)
+
+    def get(self, move_id):
+        """One row as it is now, or None: the worker reads a stub again once it
+        holds the puzzle's lock, since the row it was handed may be stale."""
+        return self._fetch_one(
+            "SELECT id, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, from_kind, "
+            "old_pages, due_at, clear_at, attempts, done_at, cancelled_at "
+            "FROM sheet_moves WHERE id = %s", (move_id,))
+
+    def cleared(self, move_id, stub_page_id) -> None:
+        """A stub's old tabs are known to be gone: nothing is left to remove but
+        the stub itself (*stub_page_id*, '' when none was written). The count
+        of failed tries starts again for that."""
+        self._run("UPDATE sheet_moves SET from_page_id = %s, old_pages = NULL, clear_at = NULL, "
+                  "attempts = 0 WHERE id = %s", (str(stub_page_id or ""), move_id))
+
+    def retry_clear_at(self, move_id, clear_at) -> None:
+        """Removing a stub's old tabs failed: try again at *clear_at*, and
+        count the attempt."""
+        self._run("UPDATE sheet_moves SET clear_at = %s, attempts = attempts + 1 WHERE id = %s",
+                  (self._utc(clear_at), move_id))
+
+    def bring_forward(self, move_id, due_at) -> None:
+        """Make a pending row due at *due_at* (a stub in a place its puzzle
+        has come back to is removed now, not when its hour is up)."""
+        self._run("UPDATE sheet_moves SET due_at = %s WHERE id = %s",
+                  (self._utc(due_at), move_id))
 
     def record_done(self, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, from_kind,
                     to_sheet_id, to_page_id, at) -> int:
@@ -1907,13 +1943,14 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
         """*puzzle_id*'s stubs that are still in place, newest first."""
         return self._fetch_all(
             "SELECT id, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, from_kind, "
-            f"due_at, attempts FROM sheet_moves WHERE puzzle_id = %s AND kind = 'stub' "
+            f"old_pages, due_at, clear_at, attempts FROM sheet_moves WHERE puzzle_id = %s AND kind = 'stub' "
             f"AND {self._PENDING} ORDER BY id DESC", (puzzle_id,))
 
     def pending_stubs_in_hunt(self, hunt_id) -> list:
         """Every stub still in place in *hunt_id* (reconcile expects them)."""
         return self._fetch_all(
-            "SELECT id, puzzle_id, from_sheet_id, from_page_id, from_kind FROM sheet_moves "
+            "SELECT id, puzzle_id, from_sheet_id, from_page_id, from_kind, old_pages "
+            "FROM sheet_moves "
             f"WHERE hunt_id = %s AND kind = 'stub' AND {self._PENDING} ORDER BY id", (hunt_id,))
 
     def set_from_page(self, move_id, page_id) -> None:
@@ -1929,12 +1966,15 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
         return int(count)
 
     def due(self, now, limit: int = 20) -> list:
-        """Pending moves whose time has come, oldest first."""
+        """Pending moves whose time has come, oldest first. A stub is also due
+        while it has old tabs to remove and the time to try has come."""
+        now = self._utc(now)
         return self._fetch_all(
             "SELECT id, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, from_kind, "
-            f"due_at, attempts FROM sheet_moves WHERE {self._PENDING} AND due_at <= %s "
-            "ORDER BY due_at, id LIMIT %s",
-            (self._utc(now), int(limit)))
+            f"old_pages, due_at, clear_at, attempts FROM sheet_moves WHERE {self._PENDING} "
+            "AND (due_at <= %s OR clear_at <= %s) "
+            "ORDER BY LEAST(due_at, COALESCE(clear_at, due_at)), id LIMIT %s",
+            (now, now, int(limit)))
 
     def mark_done(self, move_id, to_sheet_id, to_page_id, at) -> None:
         self._run("UPDATE sheet_moves SET done_at = %s, to_sheet_id = %s, to_page_id = %s WHERE id = %s",

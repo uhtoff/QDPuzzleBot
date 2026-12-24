@@ -545,6 +545,7 @@ async def find_moved_sheet(spreadsheet_id, gid):
     kinds = sheet_moves.ADDRESS_KINDS
     row = await fetch_one(
         "SELECT m.puzzle_id FROM sheet_moves m WHERE m.from_sheet_id = %s "
+        "AND m.puzzle_id IS NOT NULL "      # a deleted puzzle's rows stay (migration 089)
         f"AND m.done_at IS NOT NULL AND m.kind IN ({', '.join(['%s'] * len(kinds))}) "
         "AND (m.from_page_id = %s OR m.from_kind = %s) "
         "ORDER BY (m.from_page_id = %s) DESC, m.done_at DESC, m.id ASC LIMIT 1",

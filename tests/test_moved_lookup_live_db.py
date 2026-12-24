@@ -143,3 +143,16 @@ def test_a_puzzle_with_no_sheet_now_is_no_answer(world):
 
 def test_no_spreadsheet_is_no_answer(world):
     assert _find("", 5) is None
+
+
+def test_a_deleted_puzzles_rows_do_not_hide_a_living_puzzles(world):
+    """Rows outlive their puzzle since migration 089 (puzzle_id NULL). Kid's is
+    the newer move from this file, and would win the match if it counted."""
+    w = world
+    _now_at(w["Hall"], "", "1011")
+    _moved(w, "Hall", "M3OWN", "11", "own", at=T0)
+    _moved(w, "Kid", "M3OWN", "31", "own", at=T0 + datetime.timedelta(minutes=5))
+    _exec("DELETE FROM puzzles WHERE id = %s", (w["Kid"],))
+    found = _find("M3OWN", None)
+    assert found["puzzle"]["id"] == w["Hall"]
+    assert found["moved_to"] == _url("M3HUNT", "1011")
