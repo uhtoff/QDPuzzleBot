@@ -1,4 +1,5 @@
 import { gidSwitchUrl, parseSheetUrl, sheetKeyOf } from "./lib/sheetUrl.js";
+import { movedTarget, tabsOfPuzzles } from "./lib/movedTab.js";
 import { pickLinkTab } from "./lib/linkTabs.js";
 import { createRegistry } from "./lib/registry.js";
 import { foldDuplicate } from "./lib/foldTab.js";
@@ -701,8 +702,22 @@ async function lookup(tabId, parsed, windowId, page = false) {
     if (registry.setWindow(tabId, windowId)) persist();
     return true;
   }
-  const res = await apiGet(bySheetPath(parsed));
+  // A tab's own lookup asks where a moved sheet went; a hunt page's remembered sheet does not
+  // (that tab is not on the sheet, so there is nothing to send on).
+  const res = await apiGet(bySheetPath(parsed, { moved: !page }));
   if (!lookupGen.isCurrent(tabId, token)) return false;
+  if (!page && res.moved === true) {
+    // The sheet has left this address: send the tab on if it is still here. It is not
+    // registered: its own update event looks the new address up.
+    registry.delete(tabId);
+    failures.delete(tabId);
+    failedFor.delete(tabId);
+    persist();
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    const url = movedTarget({ res, asked: parsed, currentUrl: tab?.url });
+    if (url) await chrome.tabs.update(tabId, { url }).catch((e) => console.warn("send on failed", e));
+    return true;
+  }
   if (res.authRequired) {
     registry.delete(tabId);
     failures.set(tabId, "auth");
@@ -719,6 +734,19 @@ async function lookup(tabId, parsed, windowId, page = false) {
   }
   persist();
   return true;
+}
+
+// These puzzles' sheets have a new address (a `sheet_moved` push): look their open tabs up
+// again, which sends on any still at the old one. Their entries are dropped first, or the
+// cached answer would stand.
+async function sheetsMoved(puzzleIds) {
+  await ready;
+  for (const tabId of tabsOfPuzzles(registry.entries(), puzzleIds)) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) continue;
+    registry.delete(tabId);
+    await refreshTab(tab).catch((e) => console.warn("sheet_moved refresh failed", e));
+  }
 }
 
 // A hunt board on the dashboard shows that hunt's general channel. Same contract as
@@ -1978,7 +2006,8 @@ async function doConnect() {
       if (ev.type === "message") handleMessage(ev);
     } else if (ev && ev.type === "board" && ev.uid) {
       keyRefresher.changed();
-      boardChanged(ev.uid);
+      boardChanged(ev.uid);    } else if (ev && ev.type === "sheet_moved") {
+      sheetsMoved(ev.puzzles);
     }
   };
   ws.onclose = () => {
