@@ -733,8 +733,16 @@ class GoogleSheets(commands.Cog):
             return
         await self.delete_sheet(puzzle_data.google_page_id, self.spreadsheet_of(puzzle_data))
 
-    async def move_puzzle_sheet(self, to_solved, page, tab_name):
+    async def move_puzzle_sheet(self, to_solved, page, tab_name, *,
+                                undo_copy_on_failure: bool = False):
         """Move a tab between the live and solved spreadsheets. Returns the new page id.
+
+        `undo_copy_on_failure`: for a caller that will TRY AGAIN (the delayed
+        solve move, bot/cogs/sheet_moves.py). A failure after the copy then
+        deletes that copy from the destination, best effort, before re-raising,
+        so a retry starts from "the original only" and failed tries do not pile
+        up stray copies. Off by default: a solve or unsolve tries once, and its
+        stray copy is left for a person to look at, as below.
 
         ORDER MATTERS: copy, rename, THEN delete the original (M19). The delete is
         the only destructive step and the only one whose failure cannot be undone,
@@ -766,22 +774,31 @@ class GoogleSheets(commands.Cog):
         )
         copied = await execute_with_retry(copy_req, on_retry=self._notify_retry)
         new_sheet_id = copied['sheetId']
-        # One read of the destination serves both the free tab name and the
-        # copied tab's Tables.
-        dest_sheets = (await self.sheet_list(spreadsheet_to))["sheets"]
-        unique_title = self._unique_name(
-            tab_name, [s["properties"]["title"] for s in dest_sheets])
-        bu_req = get_sheet().batchUpdate(
-            spreadsheetId=spreadsheet_to,
-            body={
-                "requests": [
-                    self.set_sheet_name(unique_title, new_sheet_id),
-                    *self._moved_table_renames(dest_sheets, page, new_sheet_id),
-                ]
-            },
-        )
-        await execute_with_retry(bu_req, on_retry=self._notify_retry)
-        await self.delete_sheet(page, spreadsheet_from)
+        try:
+            # One read of the destination serves both the free tab name and the
+            # copied tab's Tables.
+            dest_sheets = (await self.sheet_list(spreadsheet_to))["sheets"]
+            unique_title = self._unique_name(
+                tab_name, [s["properties"]["title"] for s in dest_sheets])
+            bu_req = get_sheet().batchUpdate(
+                spreadsheetId=spreadsheet_to,
+                body={
+                    "requests": [
+                        self.set_sheet_name(unique_title, new_sheet_id),
+                        *self._moved_table_renames(dest_sheets, page, new_sheet_id),
+                    ]
+                },
+            )
+            await execute_with_retry(bu_req, on_retry=self._notify_retry)
+            await self.delete_sheet(page, spreadsheet_from)
+        except Exception:
+            if undo_copy_on_failure:
+                try:
+                    await self.delete_sheet_tab(new_sheet_id, spreadsheet_to)
+                except Exception:
+                    logger.exception("move_puzzle_sheet: could not remove the copy %s of "
+                                     "tab %s after a failed move", new_sheet_id, page)
+            raise
         return new_sheet_id
 
     @staticmethod
@@ -1062,7 +1079,8 @@ class GoogleSheets(commands.Cog):
                                   self.revert_tab_colour, index)
 
     async def move_tabs_to_side(self, puzzle_data: PuzzleData, to_solved: bool,
-                                index=None) -> bool:
+                                index=None, *, repeatable: bool = False,
+                                on_landed=None) -> bool:
         """Carry *puzzle_data*'s own tab and its extras to the solved spreadsheet
         (*to_solved*) or back to the live one, changing nothing on them: no
         header write, no colour. Only tabs on the other side move, each under
@@ -1070,9 +1088,20 @@ class GoogleSheets(commands.Cog):
         on the live spreadsheet the main tab goes to *index* when given. Sets
         google_page_id and on_solved_sheet on the objects as each move lands;
         the caller commits them, whether or not this raises. True when anything
-        moved; False with no solved spreadsheet."""
+        moved; False with no solved spreadsheet.
+
+        For a move that is retried (the delayed solve move): `repeatable` makes
+        each tab's move clean up after a failure (move_puzzle_sheet's
+        undo_copy_on_failure), and `on_landed(tab)` is called as each tab
+        lands, with its new id and flag set, so the caller can save it at once
+        rather than after the last one."""
         if not self.get_solved_sheet_id():
             return False
+        move_kw = {"undo_copy_on_failure": True} if repeatable else {}
+
+        def landed(tab):
+            if on_landed is not None:
+                on_landed(tab)
         source = self.get_spreadsheet_id() if to_solved else self.get_solved_sheet_id()
         moved = False
         back = []           # extras now on the live spreadsheet, to place by the main tab
@@ -1081,7 +1110,7 @@ class GoogleSheets(commands.Cog):
                 try:
                     name = await self.get_page_name_by_id(sheet.google_page_id, source)
                     sheet.google_page_id = await self.move_puzzle_sheet(
-                        to_solved, sheet.google_page_id, name)
+                        to_solved, sheet.google_page_id, name, **move_kw)
                 except Exception:
                     # An extra whose tab has gone must not keep the main tab from
                     # following its parent: it is left as it was, and logged.
@@ -1089,6 +1118,7 @@ class GoogleSheets(commands.Cog):
                                      "not move", sheet.id, puzzle_data.id)
                     continue
                 sheet.on_solved_sheet = to_solved
+                landed(sheet)
                 moved = True
                 back.append(sheet.google_page_id)
         if puzzle_data.google_page_id and bool(puzzle_data.on_solved_sheet) != to_solved:
@@ -1096,8 +1126,9 @@ class GoogleSheets(commands.Cog):
             name = (await self.get_page_name_by_id(puzzle_data.google_page_id, source)
                     or puzzle_data.name)
             puzzle_data.google_page_id = await self.move_puzzle_sheet(
-                to_solved, puzzle_data.google_page_id, name)
+                to_solved, puzzle_data.google_page_id, name, **move_kw)
             puzzle_data.on_solved_sheet = to_solved
+            landed(puzzle_data)
             moved = True
             if not to_solved and index is not None:
                 # Each lands at *index* in turn, so the main tab, sent last, ends

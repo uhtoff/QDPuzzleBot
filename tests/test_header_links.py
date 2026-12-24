@@ -632,7 +632,7 @@ async def test_a_minimetas_move_rewrites_its_minis_links_to_the_new_tab(action):
     svc.notifier = MagicMock()
     svc.notifier.board_changed = AsyncMock()
 
-    async def move(p, to_solved=True, index=None):
+    async def move(p, to_solved=True, index=None, **kw):
         p.google_page_id, p.on_solved_sheet = 999, True
         return True
 
@@ -678,7 +678,7 @@ async def test_a_target_puzzles_move_rewrites_its_feeders_links_to_the_new_tab(a
     svc.notifier.board_changed = AsyncMock()
     svc.refresh_target = AsyncMock()
 
-    async def move(p, to_solved=True, index=None):
+    async def move(p, to_solved=True, index=None, **kw):
         p.google_page_id, p.on_solved_sheet = 999, True
         return True
 

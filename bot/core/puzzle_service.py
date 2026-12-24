@@ -3283,16 +3283,28 @@ class PuzzleService:
             gsheet_cog = self._gsheet_cog(hunt)
             before = [(t.google_page_id, bool(t.on_solved_sheet)) for t in tabs]
             failed = gsheet_cog is None
+
+            def save(tab):
+                # A tab has landed under a new page id and its original is
+                # deleted: save it now, not after the last tab, so a restart in
+                # between cannot leave the database naming a tab that is gone.
+                if tab is puzzle:
+                    PuzzleJsonDb.commit(puzzle)
+                else:
+                    SheetsJsonDb.commit(tab)
             if gsheet_cog is not None:
                 try:
-                    await gsheet_cog.move_tabs_to_side(puzzle, True)
+                    # repeatable: this move is tried again after a failure, so a
+                    # failed try removes its own copy from the solved spreadsheet.
+                    await gsheet_cog.move_tabs_to_side(puzzle, True, repeatable=True,
+                                                       on_landed=save)
                 except Exception:
                     logger.exception("solve move %s: puzzle %s did not finish moving to "
                                      "the solved spreadsheet", move_id, puzzle.id)
                     failed = True
                 finally:
-                    # Each move sets its tab's new id as it lands: save what
-                    # landed even when a later one failed (as sync_minis_side).
+                    # Belt and braces: every tab again, whatever happened above
+                    # (as sync_minis_side).
                     PuzzleJsonDb.commit(puzzle)
                     for sheet in puzzle.additional_sheets:
                         SheetsJsonDb.commit(sheet)

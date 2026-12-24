@@ -634,3 +634,50 @@ async def test_unsolving_a_mini_in_a_tabs_hunt_clears_it_in_place():
     g.mark_unsolved_in_place.assert_awaited_once_with(mini)
     g.restore_puzzle_from_solved_sheet.assert_not_awaited()
     svc.schedule_minis_side.assert_called_once_with(hunt, 1)
+
+
+# --- move_tabs_to_side for a move that is retried (the solve delay) ------------
+
+async def test_each_tab_is_handed_to_on_landed_as_it_lands_and_the_move_is_repeatable():
+    cog = _cog()
+    _batches(cog)
+    cog.get_page_name_by_id = AsyncMock(return_value="Notes")
+    seen = []
+
+    async def move(to_solved, page, name, **kw):
+        seen.append(("move", page, kw))
+        return {"912": "922", "511": "911"}[page]
+    cog.move_puzzle_sheet = move
+    extra = _extra("912")
+    mini = _mini(extras=[extra])
+
+    def landed(tab):
+        seen.append(("landed", tab.google_page_id, bool(tab.on_solved_sheet)))
+
+    assert await cog.move_tabs_to_side(mini, True, repeatable=True, on_landed=landed) is True
+
+    assert seen == [
+        ("move", "912", {"undo_copy_on_failure": True}), ("landed", "922", True),
+        ("move", "511", {"undo_copy_on_failure": True}), ("landed", "911", True),
+    ]
+
+
+async def test_a_tab_that_landed_is_reported_before_a_later_one_fails():
+    cog = _cog()
+    _batches(cog)
+    cog.get_page_name_by_id = AsyncMock(return_value="Notes")
+
+    async def move(to_solved, page, name, **kw):
+        if page == "511":
+            raise RuntimeError("quota")
+        return "922"
+    cog.move_puzzle_sheet = move
+    mini = _mini(extras=[_extra("912")])
+    landed = []
+
+    try:
+        await cog.move_tabs_to_side(mini, True, repeatable=True, on_landed=landed.append)
+    except RuntimeError:
+        pass
+
+    assert [t.google_page_id for t in landed] == ["922"]

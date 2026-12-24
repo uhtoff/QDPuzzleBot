@@ -10,7 +10,7 @@ Hunt 10: spreadsheets "SHEET1" (live) and "ARCHIVE1" (solved). Puzzle Kid
 """
 import datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -37,11 +37,13 @@ def _kid(solved=True, extra_across=False):
 def _lands(main="911", extra="922"):
     """move_tabs_to_side as the real one behaves: each tab not yet across gets
     its new page id and flag, extras first."""
-    async def move(puzzle, to_solved, index=None):
+    async def move(puzzle, to_solved, index=None, *, repeatable=False, on_landed=None):
         for sheet in puzzle.additional_sheets:
             if not sheet.on_solved_sheet:
                 sheet.google_page_id, sheet.on_solved_sheet = extra, True
+                on_landed(sheet)
         puzzle.google_page_id, puzzle.on_solved_sheet = main, True
+        on_landed(puzzle)
         return True
     return AsyncMock(side_effect=move)
 
@@ -85,12 +87,14 @@ async def test_a_due_move_carries_the_tabs_and_closes_the_row():
     with _World(kid) as w:
         moved = await w.svc.apply_due_solve_move(ROW, NOW)
 
-        w.cog.move_tabs_to_side.assert_awaited_once_with(kid, True)
+        # A move that may be tried again: it cleans up after a failure.
+        w.cog.move_tabs_to_side.assert_awaited_once_with(
+            kid, True, repeatable=True, on_landed=ANY)
         assert moved is kid
         assert (kid.google_page_id, kid.on_solved_sheet) == ("911", True)
         w.moves.mark_done.assert_called_once_with(77, "ARCHIVE1", "911", NOW)
-        w.pdb.commit.assert_called_once_with(kid)
-        w.sdb.commit.assert_called_once_with(extra)
+        w.pdb.commit.assert_called_with(kid)
+        w.sdb.commit.assert_called_with(extra)
         w.moves.retry_at.assert_not_called()
         w.moves.mark_cancelled.assert_not_called()
 
@@ -134,18 +138,24 @@ async def test_already_across_is_closed_as_done_with_no_sheets_call():
 async def test_a_failed_move_saves_what_landed_and_backs_off():
     kid, extra = _kid()
 
-    async def half(puzzle, to_solved, index=None):
-        extra.google_page_id, extra.on_solved_sheet = "922", True     # the extra lands
-        raise RuntimeError("quota")                                   # the main tab does not
+    saved_when_the_main_tab_failed = []
 
     with _World(kid) as w:
+        async def half(puzzle, to_solved, index=None, *, repeatable=False, on_landed=None):
+            extra.google_page_id, extra.on_solved_sheet = "922", True     # the extra lands
+            on_landed(extra)
+            # Saved at once, not after the last tab: a restart from here on must
+            # not leave the database naming the extra's deleted original.
+            saved_when_the_main_tab_failed.extend(c.args[0] for c in w.sdb.commit.call_args_list)
+            raise RuntimeError("quota")                                   # the main tab does not
+
         w.cog.move_tabs_to_side = AsyncMock(side_effect=half)
 
         moved = await w.svc.apply_due_solve_move({**ROW, "attempts": 2}, NOW)
 
         assert moved is kid                      # something moved: its links need refreshing
-        w.sdb.commit.assert_called_once_with(extra)
-        w.pdb.commit.assert_called_once_with(kid)
+        assert saved_when_the_main_tab_failed == [extra]
+        w.pdb.commit.assert_called_with(kid)
         w.moves.retry_at.assert_called_once_with(77, NOW + datetime.timedelta(minutes=15))
         w.moves.mark_done.assert_not_called()
 
@@ -166,7 +176,7 @@ async def test_an_extra_left_behind_keeps_the_row_open():
     main tab still crosses. The row stays pending so the extra is tried again."""
     kid, extra = _kid()
 
-    async def main_only(puzzle, to_solved, index=None):
+    async def main_only(puzzle, to_solved, index=None, **kw):
         puzzle.google_page_id, puzzle.on_solved_sheet = "911", True
         return True
 
@@ -184,7 +194,8 @@ async def test_the_next_attempt_finishes_a_half_done_move():
     with _World(kid) as w:
         assert await w.svc.apply_due_solve_move({**ROW, "attempts": 1}, NOW) is kid
 
-        w.cog.move_tabs_to_side.assert_awaited_once_with(kid, True)
+        w.cog.move_tabs_to_side.assert_awaited_once_with(
+            kid, True, repeatable=True, on_landed=ANY)
         assert extra.google_page_id == "922"     # not moved a second time
         w.moves.mark_done.assert_called_once_with(77, "ARCHIVE1", "911", NOW)
 
