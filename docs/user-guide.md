@@ -974,8 +974,8 @@ drops it to the end of that group of tabs; it does not go anywhere else. When th
 is solved, all of its tabs go together, the unsolved minis included, and they come back
 together if it is unsolved. So you never have to hunt for one of a puzzle's minis: they are
 wherever the puzzle is. (In a hunt with one spreadsheet per puzzle that is the puzzle's own
-file; in a tabs hunt with a solved-puzzles spreadsheet, the minis follow the puzzle there a
-few seconds after it moves.)
+file; in a tabs hunt with a solved-puzzles spreadsheet, the puzzle moves there 15 minutes
+after it is solved, and the minis follow a few seconds after it moves.)
 
 **From the puzzle's drawer.** A puzzle's [drawer](#the-puzzle-drawer) has a **Minis** row:
 "2 of 5 solved" (or "No minis"), and **Add mini**, which asks for a name. Organisers with
@@ -1547,7 +1547,11 @@ New hunts give every puzzle its own Google spreadsheet. What goes where:
 The older arrangement, **tabs mode**, keeps the whole hunt in one spreadsheet with a tab
 per puzzle; an admin chooses it when creating the hunt. A tabs hunt can also have a second,
 **solved puzzles** spreadsheet that solved puzzles' tabs move to, which keeps the main one
-fast. A puzzle's tabs are kept side by side there as everywhere: its own tab, its matching
+fast. A solved puzzle's tab turns green and goes to the end of the main spreadsheet straight
+away, and moves to the solved-puzzles spreadsheet **15 minutes later**, so anyone still
+working in it keeps a working link for that time. The move gives the tab a new link; the
+dashboard and the pinned message in the puzzle's channel always have the current one.
+Unsolving the puzzle before the 15 minutes are up cancels the move. A puzzle's tabs are kept side by side there as everywhere: its own tab, its matching
 tab, then its minis. A solved mini stays beside its unsolved puzzle, and the whole group
 moves to the solved-puzzles spreadsheet only when the puzzle itself is solved (see
 [Puzzles with minis](#puzzles-with-minis)). A new puzzle's tab is never put in the middle

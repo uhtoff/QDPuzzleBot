@@ -293,6 +293,16 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   `!rebuild_matching` is the one awaiting caller and therefore has no `with_puzzle_mutex`. Making
   the tab blocks other commands on that puzzle for a few seconds, once per puzzle. It is listed
   among the deliberate lock-order exceptions in the `bot/core/locks.py` docstring.
+- **The solve delay** (user, 2026-12-24; sheet engine stage 0, `docs/superpowers/specs/2026-12-24-sheet-engine-design.md`).
+  A solve that would change the sheet's link waits 15 minutes: a puzzle whose tab is in the hunt's spreadsheet,
+  in a hunt with a solved spreadsheet (`_defers_solve_move`). The solve writes the tab where it is
+  (`move_puzzle_to_solved_sheet(..., defer_move=True)`) and records a `sheet_moves` row (migration 086,
+  `SheetMovesDb`); the worker `bot/cogs/sheet_moves.py` ticks once a minute, and under the puzzle's lock calls
+  `apply_due_solve_move`, then `after_solve_move` outside it (roll-ups, feeders' links, minis, board, pin).
+  Unsolve cancels the row. Rows are saved because every push restarts the bot. A file moving to the Solved
+  folder keeps its link and is not delayed. `solve_move_delay_minutes` in `config.json` shortens the wait on
+  the test site. `tests/conftest.py` keeps the service's `SheetMovesDb` off the real database in every test
+  (`make_hunt()` is a hunt that defers); patch `bot.core.puzzle_service.SheetMovesDb` to assert on it.
 - **A puzzle and its minis stay together** (user, 2026-12-20), in a tabs hunt as in a files hunt's one
   file. A mini's tab lives in whichever spreadsheet its parent's tab is in. So in a tabs hunt a mini's solve
   or unsolve is written on its tab where it is (`mark_solved_in_place` / `mark_unsolved_in_place`, chosen
