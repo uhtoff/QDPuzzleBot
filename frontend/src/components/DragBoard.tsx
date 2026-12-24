@@ -1,3 +1,4 @@
+import "./PuzzleTable.css";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   DndContext,
@@ -209,11 +210,12 @@ const PuzzleCard = memo(function PuzzleCard({
       withBorder
       padding="xs"
       radius="sm"
+      data-solved={puzzle.solved || undefined}
+      data-open={!puzzle.solved || undefined}
       style={{
         transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
         opacity: isDragging ? 0.4 : isPending ? 0.5 : 1,
         cursor: "grab",
-        backgroundColor: puzzle.solved ? "var(--mantine-color-green-light)" : undefined,
         borderLeft: kind ? `4px solid ${kindAccentVar(kind)}` : undefined,
       }}
       {...listeners}
@@ -231,7 +233,7 @@ const PuzzleCard = memo(function PuzzleCard({
               {metaCount} groups
             </Badge>
           )}
-          <Text size="sm" fw={puzzle.is_meta ? 600 : 400} lineClamp={1}>
+          <Text className="puzzle-name" size="sm" fw={puzzle.is_meta ? 600 : 400} lineClamp={1}>
             {puzzle.name}
           </Text>
         </Group>
@@ -379,7 +381,7 @@ const PuzzleCard = memo(function PuzzleCard({
         )}
       </Group>
       {puzzle.solved && puzzle.solution && puzzle.answers.length < 2 ? (
-        <Text size="xs" ff="monospace" c="green" mt={2}>
+        <Text size="xs" ff="monospace" fw={600} mt={2}>
           {puzzle.solution}
         </Text>
       ) : (
@@ -514,7 +516,6 @@ const Column = memo(function Column({
         outlineOffset: -2,
         opacity: convertingTo !== undefined ? 0.6 : isUnassigned && !isOver ? 0.85 : 1,
         borderLeft: kind ? `4px solid ${kindAccentVar(kind)}` : undefined,
-        backgroundColor: group.target_solved ? "var(--mantine-color-green-light)" : undefined,
       }}
     >
       <Group justify="space-between" mb="xs">

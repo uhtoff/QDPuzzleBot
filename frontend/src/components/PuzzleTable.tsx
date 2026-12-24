@@ -266,6 +266,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
         bg={voiceRowBg(p.solved, voiceCount)}
         className={striped ? "puzzle-row-striped" : undefined}
         data-solved={p.solved || undefined}
+        data-open={!p.solved || undefined}
       >
         <Table.Td>
           <PuzzleLinks puzzle={p} onOpenChat={onOpenChat} />

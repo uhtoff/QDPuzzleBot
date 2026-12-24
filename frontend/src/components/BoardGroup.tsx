@@ -162,6 +162,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
         bg={voiceRowBg(p.solved, voiceCount)}
         className={striped ? "puzzle-row-striped" : undefined}
         data-solved={p.solved || undefined}
+        data-open={!p.solved || undefined}
       >
         {/* Kind strip — both layouts */}
         <Table.Td w={4} p={0} style={{ backgroundColor: rowKind ? kindAccentVar(rowKind) : undefined }} />
@@ -408,10 +409,10 @@ export const BoardGroup = memo(function BoardGroup({
       <Box style={{ display: "flex", alignItems: "center" }}>
         <Accordion.Control
           style={{ flex: 1 }}
-          styles={solvedAll ? { control: { backgroundColor: "var(--mantine-color-green-light)" } } : undefined}
+          data-solved-group={solvedAll || undefined}
         >
           <Group gap="sm">
-            <Text fw={600}>{group.name}</Text>
+            <Text className="puzzle-name" fw={600}>{group.name}</Text>
             {group.group_code && (
               <Badge variant="light" color="grape" size="sm">
                 {group.group_code}

@@ -440,6 +440,32 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   Others edit a shared copy; export it with `--id`/`--out`, diff against the record,
   and put a reviewed copy live by pointing `master_spreadsheet` at it.
 
+## Dashboard look: what a colour means
+
+Settled with the user from before/after pictures (2026-12-24). The board is read for hours, so a
+colour on it has to mean something about a puzzle; the chrome has none of its own.
+
+- **Blue: this still needs doing, or this does something.** A puzzle that is not solved has a light
+  blue background, on a board row and on an Arrange card (`tr[data-open]` in `PuzzleTable.css`). A
+  light button with no colour of its own is blue, and so is "Work on this puzzle" (`theme.ts`).
+- **Solved: no background, a grey name, a bold answer.** The same on a row, an Arrange card and a
+  solved group's heading. Not a green background: at full strength that was the loudest thing on
+  the board, and with none at all solved and unsolved looked too alike (user).
+- **People in voice: the row's own stronger, more violet tint** (`--puzzle-voice-wash`). It has to
+  show among the blue rows; the user asked for it to stay.
+- **Status, kind and priority keep their colours** (green solved, yellow working, red stuck; grape
+  target, orange capstone). "Unstarted" and "Medium", where every puzzle starts, are plain grey
+  text (`lib/badgeStyle.ts`).
+- **Everything else is ink:** links (underlined), filled and subtle buttons, ticks, row icons. A row
+  button that solves, unsolves or deletes shows green or red only when pointed at or focused. Row
+  buttons are never hidden behind hover or a menu: Mark solved is the board's most used action,
+  and a phone has no hover.
+- **Type** is Atkinson Hyperlegible Next, with its Mono for answers, served from
+  `frontend/src/fonts/` (no font host, no npm package).
+- Ink is a Mantine virtual colour over two ramps tuned by index (`theme.ts` says which places
+  Mantine reads). Do not reach for `primaryShade` or `autoContrast` to adjust it: the first moves
+  every colour's shade, the second cannot read a virtual colour.
+
 ## Hunt sites, teams and page matching: what we deliberately do not guard against
 
 Read this before "fixing" a cross-hunt or cross-site case in the extension's page matching

@@ -512,7 +512,7 @@ export default function HuntBoard() {
               </Group>
             </Anchor>
             <Title order={3}>
-              <Anchor href={data.hunt.url} target="_blank" inherit>
+              <Anchor href={data.hunt.url} target="_blank" inherit underline="hover">
                 {data.hunt.name}
               </Anchor>
             </Title>

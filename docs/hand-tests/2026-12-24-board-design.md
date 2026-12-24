@@ -58,3 +58,22 @@ puzzle with a note and a second sheet (so both count chips show).
 14. Switch the browser or system to dark. The count chips on the sheet and notes icons are
     readable, and so are the grey icons.
 15. On a phone, every row button is visible without pointing at anything.
+
+## Step 3: the theme
+
+Use the same hunt, with someone sitting in a puzzle's voice channel for check 17.
+
+16. Text is in the new face (a slashed zero in "10/21" is the quick tell) and answers are in
+    its mono. Reload with the network tab open: the font files come from the dashboard's own
+    address, none from another host.
+17. Unsolved rows are light blue. The row with someone in voice is a stronger, more violet
+    blue and is easy to pick out among them. Solved rows have no background.
+18. Point at an unsolved row: it still highlights.
+19. On **Arrange**, unsolved cards are light blue and solved cards are plain with a grey name
+    and a bold answer.
+20. Links are underlined and not blue. **New puzzle**, **Add**, and the drawer's **Work on
+    this puzzle** are blue; **New hunt** on the hunt list is dark grey.
+21. Open a picture in the mark-up tool, add a text mark, and export it. The text in the
+    export matches what was on screen, in the new face. Open a picture that already had text
+    marks: they are where they were.
+22. Switch to dark and repeat 17 and 20.

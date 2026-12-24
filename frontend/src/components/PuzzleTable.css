@@ -7,9 +7,31 @@ tr.puzzle-row-striped {
   background-color: var(--table-striped-color);
 }
 
-/* A solved puzzle steps back: its name is dimmed, and its answer (bold, in the
-   answer face) is what the row is read for. */
-tr[data-solved] .puzzle-name {
+/* Blue is for what still needs doing. A puzzle that is not solved has a light blue
+   background, on a board row and on an Arrange card; a row with people in voice has
+   a stronger, more violet one (lib/voice.ts sets it inline), so it shows among them.
+   `tr[data-open]` weighs the same as the stripe rule above and comes after it, so it
+   replaces the stripe, and it stays below Mantine's row hover. */
+:root {
+  --puzzle-open-wash: color-mix(in srgb, var(--mantine-color-blue-6) 8%, transparent);
+  --puzzle-voice-wash: color-mix(in srgb, var(--mantine-color-indigo-6) 26%, transparent);
+}
+
+[data-mantine-color-scheme="dark"] {
+  --puzzle-open-wash: color-mix(in srgb, var(--mantine-color-blue-6) 13%, transparent);
+  --puzzle-voice-wash: color-mix(in srgb, var(--mantine-color-indigo-5) 42%, transparent);
+}
+
+tr[data-open],
+.mantine-Card-root[data-open] {
+  background-color: var(--puzzle-open-wash);
+}
+
+/* A solved puzzle steps back, the same way on a board row, an Arrange card and a
+   solved group's heading: no background, its name dimmed, and its answer (bold, in
+   the answer face) what it is read for. */
+[data-solved] .puzzle-name,
+[data-solved-group] .puzzle-name {
   color: var(--mantine-color-dimmed);
 }
 

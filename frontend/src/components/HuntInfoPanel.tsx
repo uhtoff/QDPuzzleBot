@@ -53,11 +53,9 @@ function useNow(): number {
 
 function InfoLink({ href, label, tip }: { href: string; label: string; tip?: string }) {
   return (
-    <Anchor href={href} target="_blank" size="sm" data-tip={tip}>
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap" }}>
-        <IconExternalLink size={14} />
-        {label}
-      </span>
+    <Anchor href={href} target="_blank" size="sm" data-tip={tip} style={{ whiteSpace: "nowrap" }}>
+      <IconExternalLink size={14} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+      {label}
     </Anchor>
   );
 }

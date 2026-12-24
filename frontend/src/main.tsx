@@ -8,13 +8,15 @@ import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { TipLayer } from "./components/TipLayer";
 import { queryClient } from "./queryClient";
+import { theme } from "./theme";
 
 import "@mantine/core/styles.css";
 import "@mantine/notifications/styles.css";
+import "./fonts/fonts.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <MantineProvider defaultColorScheme="auto">
+    <MantineProvider theme={theme} defaultColorScheme="auto">
       <Notifications />
       <TipLayer />
       <QueryClientProvider client={queryClient}>

@@ -1,6 +1,8 @@
-// R. The board's rows keep colour for state. Row buttons are grey until pointed at; a
-// solved row is marked by its dimmed name, not a background. In the fake's open group,
-// The Midway: Guess Your Weight is Stuck, Duck Pond is open, Ring Toss is solved.
+// R. The board's rows keep colour for state. Row buttons are grey until pointed at. An
+// unsolved row is light blue, and a row with people in voice has its own stronger tint; a
+// solved row has no background and a dimmed name. In the fake's open group, The Midway:
+// Guess Your Weight is Stuck, Duck Pond and Strongman's Bell are open, Cotton Candy Colours
+// has two people in voice, Ring Toss and Hall of Mirrors are solved.
 import type { Locator, Page } from "@playwright/test";
 import { expect, openBoard, test } from "./helpers";
 
@@ -29,12 +31,52 @@ test.describe("R. board rows", () => {
     await expect(unsolve).toHaveCSS("color", red);
   });
 
-  test("a solved row has a dimmed name and no green background", async ({ page }) => {
+  test("an unsolved row is light blue; a solved row has a dimmed name and no such background", async ({ page }) => {
     await openBoard(page);
+    // Neighbouring rows, so one is striped and one is not: the blue replaces the stripe.
+    const blue = await css(row(page, "Duck Pond"), "backgroundColor");
+    await expect(row(page, "Guess Your Weight")).toHaveCSS("background-color", blue);
+    await expect(row(page, "Strongman's Bell")).toHaveCSS("background-color", blue);
+    await expect(row(page, "Ring Toss")).not.toHaveCSS("background-color", blue);
+    await expect(row(page, "Hall of Mirrors")).not.toHaveCSS("background-color", blue);
+    const greenWash = await css(pill(page, "Ring Toss", "Solved"), "backgroundColor");
+    await expect(row(page, "Ring Toss")).not.toHaveCSS("background-color", greenWash);
+
     const dimmed = await css(page.getByText("3/7 feeders solved"), "color");
     await expect(row(page, "Ring Toss").getByText("Ring Toss", { exact: true })).toHaveCSS("color", dimmed);
     await expect(row(page, "Duck Pond").getByText("Duck Pond", { exact: true })).not.toHaveCSS("color", dimmed);
-    const greenWash = await css(pill(page, "Ring Toss", "Solved"), "backgroundColor");
-    await expect(row(page, "Ring Toss")).not.toHaveCSS("background-color", greenWash);
+  });
+
+  test("a row with people in voice has its own tint among the blue rows", async ({ page }) => {
+    await openBoard(page);
+    const blue = await css(row(page, "Duck Pond"), "backgroundColor");
+    const voice = row(page, "Cotton Candy Colours");
+    await expect(voice.getByText("2", { exact: true }).first()).toBeVisible();
+    await expect(voice).not.toHaveCSS("background-color", blue);
+    await expect(voice).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  });
+
+  test("pointing at an unsolved row still highlights it", async ({ page }) => {
+    await openBoard(page);
+    const duck = row(page, "Duck Pond");
+    const blue = await css(duck, "backgroundColor");
+    await duck.getByText("Duck Pond", { exact: true }).hover();
+    await expect(duck).not.toHaveCSS("background-color", blue);
+  });
+
+  test("names are set in the dashboard's own face and answers in its mono", async ({ page }) => {
+    await openBoard(page);
+    await page.evaluate(() => document.fonts.ready);
+    const loaded = await page.evaluate(() => {
+      const families: string[] = [];
+      document.fonts.forEach((f) => { if (f.status === "loaded") families.push(f.family.replace(/['"]/g, "")); });
+      return families;
+    });
+    expect(loaded).toContain("Atkinson Hyperlegible Next Variable");
+    expect(loaded).toContain("Atkinson Hyperlegible Mono Variable");
+    await expect(row(page, "Duck Pond").getByText("Duck Pond", { exact: true }))
+      .toHaveCSS("font-family", /^"?Atkinson Hyperlegible Next Variable/);
+    await expect(row(page, "Ring Toss").getByText("HOOPLA", { exact: true }))
+      .toHaveCSS("font-family", /^"?Atkinson Hyperlegible Mono Variable/);
   });
 });

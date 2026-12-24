@@ -37,11 +37,13 @@ describe("counts", () => {
 });
 
 describe("voiceRowBg", () => {
-  it("tints indigo only for an unsolved puzzle with someone in voice", () => {
-    expect(voiceRowBg(false, 2)).toBe("var(--mantine-color-indigo-light)");
+  it("gives the voice tint only to an unsolved puzzle with someone in voice", () => {
+    // The tint is the board's own (PuzzleTable.css): stronger than the light blue every
+    // unsolved row has since the design pass of 2026-12-24, so it still shows among them.
+    expect(voiceRowBg(false, 2)).toBe("var(--puzzle-voice-wash)");
     expect(voiceRowBg(false, 0)).toBeUndefined();
-    // A solved row has no background since the board's design pass (2026-12-24): its
-    // dimmed name marks it. Voice does not tint it either, as it did not before.
+    // A solved row has no background: its dimmed name marks it. Voice does not tint it
+    // either, as it did not before.
     expect(voiceRowBg(true, 2)).toBeUndefined();
     expect(voiceRowBg(true, 0)).toBeUndefined();
   });
