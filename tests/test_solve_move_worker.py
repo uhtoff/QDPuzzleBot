@@ -275,3 +275,123 @@ async def test_after_a_move_with_the_hunt_gone_does_nothing_and_does_not_raise()
         w.hdb.get_by_attr.side_effect = lambda **kw: None
         await w.svc.after_solve_move(kid)
         w.svc.notifier.board_changed.assert_not_awaited()
+
+
+# --- the worker cog (bot/cogs/sheet_moves.py) ------------------------------------
+
+from bot.cogs.sheet_moves import SheetMoves  # noqa: E402
+from bot.core import locks  # noqa: E402
+
+
+def _worker(rows, *, apply=None, puzzles_cog=True):
+    """The cog over a fake store and a fake service. Returns (cog, service, db,
+    seen): *seen* records, per service call, whether the row's puzzle lock was
+    held at that moment."""
+    seen = {"apply": [], "after": []}
+    service = MagicMock()
+
+    async def default_apply(row, now):
+        seen["apply"].append((row["puzzle_id"], locks._PUZZLE_LOCKS[row["puzzle_id"]].locked()))
+        return SimpleNamespace(id=row["puzzle_id"])
+
+    async def after(puzzle):
+        seen["after"].append((puzzle.id, locks._PUZZLE_LOCKS[puzzle.id].locked()))
+
+    service.apply_due_solve_move = AsyncMock(side_effect=apply or default_apply)
+    service.after_solve_move = AsyncMock(side_effect=after)
+    bot = MagicMock()
+    bot.get_cog.side_effect = lambda name: (
+        SimpleNamespace(service=service) if name == "Puzzles" and puzzles_cog else None)
+    db = MagicMock()
+    db.due.return_value = rows
+    return SheetMoves(bot), service, db, seen
+
+
+def _rows(*puzzle_ids, kind="solve"):
+    return [{**ROW, "id": 70 + n, "puzzle_id": pid, "kind": kind}
+            for n, pid in enumerate(puzzle_ids)]
+
+
+async def test_run_once_works_each_due_row_under_that_puzzles_lock():
+    cog, service, db, seen = _worker(_rows(1, 2))
+    with patch("bot.cogs.sheet_moves.SheetMovesDb", db):
+        assert await cog.run_once(NOW) == 2
+
+    db.due.assert_called_once_with(NOW)
+    assert seen["apply"] == [(1, True), (2, True)]        # held while the tabs move
+    assert seen["after"] == [(1, False), (2, False)]      # released before the follow-ups
+
+
+async def test_a_row_that_raises_does_not_stop_the_next():
+    async def apply(row, now):
+        if row["puzzle_id"] == 1:
+            raise RuntimeError("boom")
+        return SimpleNamespace(id=row["puzzle_id"])
+
+    cog, service, db, seen = _worker(_rows(1, 2), apply=apply)
+    with patch("bot.cogs.sheet_moves.SheetMovesDb", db):
+        assert await cog.run_once(NOW) == 2
+
+    assert [c.args[0].id for c in service.after_solve_move.await_args_list] == [2]
+
+
+async def test_a_failing_follow_up_does_not_stop_the_next_row():
+    cog, service, db, seen = _worker(_rows(1, 2))
+    service.after_solve_move = AsyncMock(side_effect=[RuntimeError("boom"), None])
+    with patch("bot.cogs.sheet_moves.SheetMovesDb", db):
+        assert await cog.run_once(NOW) == 2
+
+    assert service.apply_due_solve_move.await_count == 2
+
+
+async def test_no_follow_up_when_nothing_moved():
+    async def apply(row, now):
+        return None
+
+    cog, service, db, seen = _worker(_rows(1), apply=apply)
+    with patch("bot.cogs.sheet_moves.SheetMovesDb", db):
+        assert await cog.run_once(NOW) == 1
+
+    service.after_solve_move.assert_not_awaited()
+
+
+async def test_an_unknown_kind_is_left_alone():
+    cog, service, db, seen = _worker(_rows(1, kind="stub"))
+    with patch("bot.cogs.sheet_moves.SheetMovesDb", db):
+        assert await cog.run_once(NOW) == 0
+
+    service.apply_due_solve_move.assert_not_awaited()
+    db.mark_done.assert_not_called()
+    db.mark_cancelled.assert_not_called()
+
+
+async def test_nothing_due_makes_no_service_call():
+    cog, service, db, seen = _worker([])
+    with patch("bot.cogs.sheet_moves.SheetMovesDb", db):
+        assert await cog.run_once(NOW) == 0
+
+    service.apply_due_solve_move.assert_not_awaited()
+
+
+async def test_no_puzzles_cog_is_a_quiet_no_op():
+    cog, service, db, seen = _worker(_rows(1), puzzles_cog=False)
+    with patch("bot.cogs.sheet_moves.SheetMovesDb", db):
+        assert await cog.run_once(NOW) == 0
+
+    db.due.assert_not_called()
+
+
+async def test_a_store_that_is_down_does_not_raise_out_of_the_tick():
+    cog, service, db, seen = _worker(_rows(1))
+    db.due.side_effect = RuntimeError("db down")
+    with patch("bot.cogs.sheet_moves.SheetMovesDb", db), \
+            patch("bot.cogs.sheet_moves.datetime") as dt:
+        dt.datetime.now.return_value = NOW
+        await cog.tick.coro(cog)                 # the loop body itself
+
+
+def test_the_file_is_a_loadable_extension():
+    import inspect
+
+    import bot.cogs.sheet_moves as module
+    assert inspect.iscoroutinefunction(module.setup)
