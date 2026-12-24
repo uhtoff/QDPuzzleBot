@@ -41,6 +41,7 @@ class Config:
         # spreadsheet (bot/core/sheet_moves.py; default 15). The test site sets a
         # short one for hand-testing.
         self.solve_move_delay_minutes = self.config.get("solve_move_delay_minutes", None)
+        self.stub_minutes = self.config.get("stub_minutes", None)
         self.storage = self.config.get("storage", default_config.get("storage"))
         if self.storage == "mysql":
             self.mysql_username = self.config.get("mysql_username", None)

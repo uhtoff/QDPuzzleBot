@@ -1844,7 +1844,8 @@ class MySQLPuzzleActivityDb(_MySQLBaseDb):
                  usage.hunt_row_label(r)) for r in rows]
 
 class MySQLSheetMoveDb(_MySQLBaseDb):
-    """Tab moves the bot makes later, or has made (sheet_moves, migration 086).
+    """Tab moves the bot makes later, or has made (sheet_moves, migrations 086
+    and 088), and the stubs left behind by a move.
 
     A row is PENDING while done_at and cancelled_at are both NULL. Times are
     stored as naive UTC; an aware datetime is converted on the way in. Each
@@ -1870,17 +1871,49 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
         finally:
             cursor.close()
 
-    def schedule(self, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, due_at) -> int:
-        """Ask for *puzzle_id*'s tab to be moved at *due_at*. A pending move of
-        the same kind for that puzzle is cancelled first, so a puzzle never has
-        two. Returns the new row's id."""
+    def schedule(self, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, due_at, *,
+                 from_kind: str = "", replace: bool = True) -> int:
+        """Ask for *puzzle_id*'s tab to be moved at *due_at* (or, for a stub,
+        removed then). A pending row of the same kind for that puzzle is
+        cancelled first, so a puzzle never has two; *replace* False keeps it (a
+        puzzle moved twice inside the hour has two stubs). *from_kind* is the
+        sheet_files kind of the spreadsheet named. Returns the new row's id."""
         due_at = self._utc(due_at)
-        self.cancel_pending(puzzle_id, kind, due_at)
+        if replace:
+            self.cancel_pending(puzzle_id, kind, due_at)
         move_id, _ = self._run(
-            "INSERT INTO sheet_moves (hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, due_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s)",
-            (hunt_id, puzzle_id, kind, from_sheet_id or "", str(from_page_id or ""), due_at))
+            "INSERT INTO sheet_moves (hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, "
+            "from_kind, due_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (hunt_id, puzzle_id, kind, from_sheet_id or "", str(from_page_id or ""),
+             from_kind or "", due_at))
         return int(move_id)
+
+    def record_done(self, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, from_kind,
+                    to_sheet_id, to_page_id, at) -> int:
+        """Record a move that has already happened: where *puzzle_id*'s tab was
+        and where it went. Never pending, so never due, and it cancels nothing.
+        The by-sheet lookup reads these to answer an old address. Returns the
+        new row's id."""
+        at = self._utc(at)
+        move_id, _ = self._run(
+            "INSERT INTO sheet_moves (hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, "
+            "from_kind, to_sheet_id, to_page_id, due_at, done_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (hunt_id, puzzle_id, kind, from_sheet_id or "", str(from_page_id or ""),
+             from_kind or "", to_sheet_id or "", str(to_page_id or ""), at, at))
+        return int(move_id)
+
+    def pending_stubs(self, puzzle_id) -> list:
+        """*puzzle_id*'s stubs that are still in place, newest first."""
+        return self._fetch_all(
+            "SELECT id, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, from_kind, "
+            f"due_at, attempts FROM sheet_moves WHERE puzzle_id = %s AND kind = 'stub' "
+            f"AND {self._PENDING} ORDER BY id DESC", (puzzle_id,))
+
+    def set_from_page(self, move_id, page_id) -> None:
+        """Save a stub's tab id, known only once the tab has been written."""
+        self._run("UPDATE sheet_moves SET from_page_id = %s WHERE id = %s",
+                  (str(page_id or ""), move_id))
 
     def cancel_pending(self, puzzle_id, kind, at) -> int:
         """Cancel *puzzle_id*'s pending moves of *kind*. Returns how many."""
@@ -1892,8 +1925,9 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
     def due(self, now, limit: int = 20) -> list:
         """Pending moves whose time has come, oldest first."""
         return self._fetch_all(
-            "SELECT id, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, due_at, attempts "
-            f"FROM sheet_moves WHERE {self._PENDING} AND due_at <= %s ORDER BY due_at, id LIMIT %s",
+            "SELECT id, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, from_kind, "
+            f"due_at, attempts FROM sheet_moves WHERE {self._PENDING} AND due_at <= %s "
+            "ORDER BY due_at, id LIMIT %s",
             (self._utc(now), int(limit)))
 
     def mark_done(self, move_id, to_sheet_id, to_page_id, at) -> None:

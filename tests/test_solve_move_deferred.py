@@ -288,3 +288,24 @@ def test_the_delay_is_only_for_a_tab_of_the_hunt_spreadsheet_that_has_somewhere_
     across = _solvable()
     across.on_solved_sheet = True
     assert svc._defers_solve_move(tabs, across) is False
+
+
+def test_stub_life_defaults_to_an_hour():
+    with patch.object(sheet_moves.config, "stub_minutes", None, create=True):
+        assert sheet_moves.stub_life() == datetime.timedelta(minutes=60)
+
+
+def test_stub_life_honours_the_config_key():
+    with patch.object(sheet_moves.config, "stub_minutes", 2, create=True):
+        assert sheet_moves.stub_life() == datetime.timedelta(minutes=2)
+
+
+def test_stub_life_ignores_anything_that_is_not_minutes():
+    for bad in (True, -1, "x"):
+        with patch.object(sheet_moves.config, "stub_minutes", bad, create=True):
+            assert sheet_moves.stub_life() == datetime.timedelta(minutes=60)
+
+
+def test_address_kinds_are_the_moves_that_leave_an_old_address():
+    assert sheet_moves.ADDRESS_KINDS == ("solve", "unsolve", "move")
+    assert sheet_moves.STUB == "stub"

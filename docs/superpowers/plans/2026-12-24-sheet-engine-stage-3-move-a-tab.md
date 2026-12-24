@@ -67,11 +67,11 @@
 **Files:**
 - Create: `migrations/088_sheet_moves_from_kind.sql`
 - Modify: `bot/store/mysqldb.py` (`MySQLSheetMoveDb`), `bot/core/sheet_moves.py`, `bot/utils/config.py`
-- Test: `tests/test_sheet_moves_store.py`, `tests/test_sheet_moves.py` (the existing file for `bot/core/sheet_moves.py`; create it if stage 0 put those tests elsewhere, and say where)
+- Test: `tests/test_sheet_moves_store.py`, `tests/test_solve_move_deferred.py` (where stage 0 put the tests of `bot/core/sheet_moves.py`)
 
 **Interfaces:**
 - Produces: `sheet_moves.MOVE = "move"`, `UNSOLVE = "unsolve"`, `STUB = "stub"`, `ADDRESS_KINDS = (SOLVE, UNSOLVE, MOVE)`, `stub_life() -> timedelta`.
-- Produces: `SheetMovesDb.record_done(hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, from_kind, to_sheet_id, to_page_id, at) -> int`; `SheetMovesDb.schedule(..., due_at, from_kind="") -> int`; `SheetMovesDb.pending_stubs(puzzle_id) -> list[dict]` (rows of kind `stub`, neither done nor cancelled, newest first); `SheetMovesDb.set_from_page(move_id, page_id) -> None` (the stub tab's id, known only once the tab is written).
+- Produces: `SheetMovesDb.record_done(hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, from_kind, to_sheet_id, to_page_id, at) -> int`; `SheetMovesDb.schedule(..., due_at, *, from_kind="", replace=True) -> int` (`replace=False` for a stub: a puzzle moved twice inside the hour has two); `SheetMovesDb.pending_stubs(puzzle_id) -> list[dict]` (rows of kind `stub`, neither done nor cancelled, newest first); `SheetMovesDb.set_from_page(move_id, page_id) -> None` (the stub tab's id, known only once the tab is written).
 
 - [ ] **Step 1: Write the migration.**
 

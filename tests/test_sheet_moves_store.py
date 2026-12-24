@@ -125,3 +125,82 @@ def test_deleting_the_puzzle_deletes_its_rows(puzzles):
     move_id = SheetMovesDb.schedule(hunt_id, pid, "solve", "LIVE", "111", T0)
     _exec("DELETE FROM puzzles WHERE id = %s", (pid,))
     assert _row(move_id) is None
+
+
+# --- stage 3: where a tab left from, done records, stubs -----------------------
+
+def _full(move_id):
+    cur = mydb.cursor()
+    cur.execute("SELECT hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, from_kind, "
+                "to_sheet_id, to_page_id, done_at FROM sheet_moves WHERE id = %s", (move_id,))
+    row = cur.fetchone()
+    cur.close()
+    return None if row is None else tuple(row)
+
+
+def test_record_done_is_never_due(puzzles):
+    hunt_id, pid, _ = puzzles
+    SheetMovesDb.record_done(hunt_id, pid, "move", "OLD", "111", "own", "NEW", "222", T0)
+    assert _due_ids(T0 + datetime.timedelta(days=1), pid) == []
+
+
+def test_record_done_keeps_from_kind_and_addresses(puzzles):
+    hunt_id, pid, _ = puzzles
+    move_id = SheetMovesDb.record_done(hunt_id, pid, "move", "OLD", 111, "own", "NEW", 222, T0)
+    assert _full(move_id) == (hunt_id, pid, "move", "OLD", "111", "own", "NEW", "222", T0)
+
+
+def test_record_done_does_not_cancel_a_pending_move(puzzles):
+    hunt_id, pid, _ = puzzles
+    pending = SheetMovesDb.schedule(hunt_id, pid, "move", "A", "1", T0)
+    SheetMovesDb.record_done(hunt_id, pid, "move", "OLD", "111", "", "NEW", "222", T0)
+    assert _due_ids(T0, pid) == [pending]
+
+
+def test_schedule_stores_from_kind(puzzles):
+    hunt_id, pid, other = puzzles
+    with_kind = SheetMovesDb.schedule(hunt_id, pid, "stub", "OLD", "", T0, from_kind="own")
+    without = SheetMovesDb.schedule(hunt_id, other, "solve", "LIVE", "5", T0)
+    assert _full(with_kind)[5] == "own"
+    assert _full(without)[5] == ""
+    row = next(r for r in SheetMovesDb.due(T0, limit=1000) if r["id"] == with_kind)
+    assert row["from_kind"] == "own"
+
+
+def test_schedule_can_keep_an_earlier_pending_row(puzzles):
+    """A puzzle may have two stubs at once (two moves inside the hour)."""
+    hunt_id, pid, _ = puzzles
+    first = SheetMovesDb.schedule(hunt_id, pid, "stub", "A", "1", T0, replace=False)
+    second = SheetMovesDb.schedule(hunt_id, pid, "stub", "B", "2", T0, replace=False)
+    assert _due_ids(T0, pid) == [first, second]
+
+
+def test_pending_stubs_lists_only_live_stub_rows(puzzles):
+    hunt_id, pid, other = puzzles
+    gone = SheetMovesDb.schedule(hunt_id, pid, "stub", "A", "1", T0, replace=False)
+    SheetMovesDb.mark_cancelled(gone, T0)
+    done = SheetMovesDb.schedule(hunt_id, pid, "stub", "C", "3", T0, replace=False)
+    SheetMovesDb.mark_done(done, "", "", T0)
+    live = SheetMovesDb.schedule(hunt_id, pid, "stub", "B", "2", T0, from_kind="own",
+                                 replace=False)
+    SheetMovesDb.schedule(hunt_id, pid, "solve", "LIVE", "9", T0)
+    SheetMovesDb.schedule(hunt_id, other, "stub", "D", "4", T0, replace=False)
+    rows = SheetMovesDb.pending_stubs(pid)
+    assert [(r["id"], r["from_sheet_id"], r["from_page_id"], r["from_kind"]) for r in rows] == [
+        (live, "B", "2", "own")]
+
+
+def test_pending_stubs_newest_first(puzzles):
+    hunt_id, pid, _ = puzzles
+    first = SheetMovesDb.schedule(hunt_id, pid, "stub", "A", "1", T0, replace=False)
+    second = SheetMovesDb.schedule(hunt_id, pid, "stub", "B", "2", T0, replace=False)
+    assert [r["id"] for r in SheetMovesDb.pending_stubs(pid)] == [second, first]
+
+
+def test_set_from_page_changes_only_that_row(puzzles):
+    hunt_id, pid, _ = puzzles
+    first = SheetMovesDb.schedule(hunt_id, pid, "stub", "A", "", T0, replace=False)
+    second = SheetMovesDb.schedule(hunt_id, pid, "stub", "B", "", T0, replace=False)
+    SheetMovesDb.set_from_page(first, 77)
+    assert _full(first)[4] == "77"
+    assert _full(second)[4] == ""
