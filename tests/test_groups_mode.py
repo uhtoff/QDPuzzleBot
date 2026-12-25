@@ -428,7 +428,7 @@ async def test_a_file_a_puzzle_is_still_in_stays():
 @pytest.mark.asyncio
 async def test_an_empty_file_with_notes_standing_goes_when_their_hour_is_up():
     svc, hunt = _service(), _hunt()
-    cog = MagicMock(delete_file=AsyncMock())
+    cog = MagicMock(delete_file=AsyncMock(), trash_file=AsyncMock())
     svc._gsheet_cog = MagicMock(return_value=cog)
     g, p, f, m = _retire_world()
     with g as gdb, p as pdb, f as files, m as moves:
@@ -444,15 +444,20 @@ async def test_an_empty_file_with_notes_standing_goes_when_their_hour_is_up():
         # Review 2026-12-25: the first of these rows to come due takes the
         # whole file, so every note is made to wait for the LAST one's hour.
         assert moves.bring_forward.call_args_list == [call(1, late), call(2, late)]
-        # Its notes' rows become a file's: the worker then takes the whole file.
-        moves.rekind_from.assert_called_once_with(10, PLUM, "group", "own")
+        # Its notes' rows are marked as a retired file's: the worker then takes
+        # the whole file, to the bin. Not "own" (review 2026-12-25): an "own"
+        # row is matched on the spreadsheet alone, which sent a browser tab on
+        # any other tab of this file to whichever puzzle left it last, and let
+        # the file be reused as one puzzle's own.
+        moves.rekind_from.assert_called_once_with(10, PLUM, "group", "retired")
     cog.delete_file.assert_not_awaited()
+    cog.trash_file.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_an_empty_file_with_no_note_is_deleted_at_once():
+async def test_an_empty_file_with_no_note_goes_to_the_bin_at_once():
     svc, hunt = _service(), _hunt()
-    cog = MagicMock(delete_file=AsyncMock())
+    cog = MagicMock(delete_file=AsyncMock(), trash_file=AsyncMock())
     svc._gsheet_cog = MagicMock(return_value=cog)
     g, p, f, m = _retire_world()
     with g as gdb, p as pdb, f as files, m as moves, \
@@ -463,7 +468,10 @@ async def test_an_empty_file_with_no_note_is_deleted_at_once():
         assert await svc.retire_group_file(hunt, PLUM) == "deleted"
         files.drop_group.assert_called_once_with(10, PLUM)
         sharing.forget_file.assert_called_once_with(PLUM)
-    cog.delete_file.assert_awaited_once_with(PLUM)
+    # The bin, never a permanent delete (user, 2026-12-25): the group's notes
+    # tab and tabs added by hand are in it.
+    cog.trash_file.assert_awaited_once_with(PLUM)
+    cog.delete_file.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -478,7 +486,7 @@ async def test_the_hunts_own_spreadsheet_is_never_retired():
 @pytest.mark.asyncio
 async def test_a_group_deleted_with_all_its_puzzles_takes_its_file_in_one_call():
     svc, hunt, plum = _service(), _hunt(), _plum()
-    cog = MagicMock(delete_file=AsyncMock())
+    cog = MagicMock(delete_file=AsyncMock(), trash_file=AsyncMock())
     svc._gsheet_cog = MagicMock(return_value=cog)
     members = [_puzzle(id=100, file=PLUM, shared=True), _puzzle(id=1, file=PLUM, shared=True)]
     with patch(f"{SERVICE}.TagGroupJsonDb") as gdb, patch(f"{SERVICE}.PuzzleJsonDb") as pdb, \
@@ -487,15 +495,17 @@ async def test_a_group_deleted_with_all_its_puzzles_takes_its_file_in_one_call()
         pdb.get_all_from_hunt.return_value = [*members, _puzzle(id=9, file="OWN9")]
 
         assert await svc._delete_whole_group_file(hunt, plum, PLUM, {100, 1}) is True
-        cog.delete_file.assert_awaited_once_with(PLUM)
+        cog.trash_file.assert_awaited_once_with(PLUM)       # the bin (user, 2026-12-25)
+        cog.delete_file.assert_not_awaited()
         files.drop_group.assert_called_once_with(10, PLUM)
 
         # One puzzle in the file is being kept: its tab is still there.
-        cog.delete_file.reset_mock()
+        cog.trash_file.reset_mock()
         assert await svc._delete_whole_group_file(hunt, plum, PLUM, {100}) is False
         # Another group names the file too.
         gdb.groups_of_file.return_value = [plum, make_round(id=8)]
         assert await svc._delete_whole_group_file(hunt, plum, PLUM, {100, 1}) is False
+        cog.trash_file.assert_not_awaited()
         cog.delete_file.assert_not_awaited()
 
 

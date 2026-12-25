@@ -417,6 +417,21 @@ async def test_an_old_own_file_that_is_not_clear_yet_is_not_reused(stub):
         w.moves.mark_cancelled.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_a_retired_groups_file_is_never_reused_as_a_puzzles_own():
+    """The puzzle's note stands in a deleted group's file, which is on its way
+    to the bin with other puzzles' notes and the group's own tabs in it
+    (review 2026-12-25). "A file of its own" is a new file, not that one."""
+    with _World(in_file="", source_tabs=HUNT_TABS) as w:
+        w.moves.pending_stubs.return_value = [
+            {"id": 60, "puzzle_id": 1, "from_sheet_id": "OLDGROUP", "from_page_id": "500",
+             "from_kind": "retired"}]
+        await w.to_own()
+        w.cog.new_empty_file.assert_awaited_once()
+        assert w.hall.google_sheet_id != "OLDGROUP"
+        w.moves.bring_forward.assert_not_called()
+
+
 def _stubs_in_hunt_and_elsewhere(w):
     w.tabs_in["HUNT"] = [(1, "Reference"), (777, "Moved: Hall")]
     w.moves.pending_stubs.return_value = [

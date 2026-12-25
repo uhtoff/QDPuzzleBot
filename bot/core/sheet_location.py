@@ -56,6 +56,13 @@ def spreadsheet_for(obj, live_id: str, solved_id: str) -> str:
 
 # The kinds of spreadsheet (sheet_files.kind).
 FILE_HUNT, FILE_SOLVED, FILE_OWN, FILE_GROUP = "hunt", "solved", "own", "group"
+# Not a kind of file a puzzle can be in: what a sheet_moves row's from_kind says
+# once the group's file the tab left has been RETIRED (its group deleted, and
+# nothing of any puzzle's left in it). The worker then takes the whole file,
+# to the bin, when the last note's hour is up. Unlike FILE_OWN, an old address
+# in it is still matched on spreadsheet AND tab, and the file is never reused
+# as a puzzle's own.
+FILE_RETIRED = "retired"
 
 
 # The sheet modes (hunts.sheet_mode). A mode is only a set of DEFAULTS for what

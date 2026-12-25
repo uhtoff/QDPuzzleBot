@@ -398,8 +398,16 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   decide again from the puzzle once the locks are held: never await one under a puzzle lock. A puzzle made in a
   group's file is marked as moved once. Rule 1's offer (a file of its own for a group that shares one) is
   `sheet_ops.group_own_file`, asked after `!extract_target_to_category` and by a tick box in the Extract dialog;
-  it is never automatic. Deleting a group with all its puzzles deletes its file in one call
-  (`_delete_whole_group_file`). Two rulings (user, 2026-12-25): **a puzzle stays in a group's file while it
+  it is never automatic. Deleting a group with all its puzzles removes its file in one call
+  (`_delete_whole_group_file`). **A group's file is never deleted for good: it goes to Drive's bin**
+  (`GoogleSheets.trash_file`; user, 2026-12-25), from all three places that remove one
+  (`_delete_whole_group_file`, `retire_group_file`, the worker), because the group's notes tab and tabs added by
+  hand are in it. A puzzle's own old file is still deleted (`delete_file`): every tab left with the puzzle. A
+  retired file's `sheet_moves` rows say `from_kind = "retired"` (`sheet_location.FILE_RETIRED`, a row's kind
+  only, never a file's): the worker takes the whole file when the last note's hour is up, a deleted puzzle's
+  row does not take it early, its old addresses are still matched on spreadsheet AND tab
+  (`data.find_moved_sheet` matches only `own` on the spreadsheet alone), and `move_block` never reuses it as a
+  puzzle's own file. Do not re-kind such rows `own`. Two rulings (user, 2026-12-25): **a puzzle stays in a group's file while it
   still has ANY tag into a group of that file** (`_still_in_a_group_of_its_file`; so losing a feed tag onto
   another group, or a group's feeders being flipped to informs, moves nothing), and only an untag that removes
   a feed tag can send a sheet back at all; and **converting a group's target back to a puzzle is deleting the

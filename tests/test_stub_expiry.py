@@ -55,7 +55,8 @@ class _World:
         self.tabs_in = {
             "HUNT": [(1, "Reference"), (11, "Hall"), (12, "Notes"), (777, "Moved: Hall")],
             "OLDOWN": [(11, "Hall"), (12, "Notes"), (500, "Moved")]}
-        self.cog = MagicMock(delete_file=AsyncMock(), delete_sheet_tab=AsyncMock(),
+        self.cog = MagicMock(delete_file=AsyncMock(), trash_file=AsyncMock(),
+                             delete_sheet_tab=AsyncMock(),
                              delete_tabs=AsyncMock(),
                              write_stub_tab=AsyncMock(return_value=900))
         self.cog.sheet_list = AsyncMock(side_effect=lambda sid: _sheets(self.tabs_in[sid]))
@@ -81,6 +82,7 @@ class _World:
 
     def nothing_deleted(self):
         self.cog.delete_file.assert_not_awaited()
+        self.cog.trash_file.assert_not_awaited()
         self.cog.delete_sheet_tab.assert_not_awaited()
         self.cog.delete_tabs.assert_not_awaited()
 
@@ -289,6 +291,64 @@ async def test_a_deleted_puzzles_old_file_goes_at_once():
         w.moves.mark_done.assert_called_once_with(80, "", "", NOW)
 
 
+# --- a retired group's file (review 2026-12-25) --------------------------------
+#
+# A group was deleted and nothing of any puzzle's is left in its file: its notes'
+# rows say "retired", and the worker takes the whole file when the hour is up.
+# To the BIN: the group's notes tab and tabs added by hand are in it.
+
+RETIRED_ROW = {**FILE_ROW, "id": 82, "from_sheet_id": "OLDGROUP", "from_page_id": "600",
+               "from_kind": "retired"}
+
+
+async def test_a_retired_groups_file_goes_to_the_bin_not_for_good():
+    with _World() as w, patch(f"{SERVICE}.drive_sharing") as sharing:
+        w.tabs_in["OLDGROUP"] = [(600, "Moved: Hall"), (601, "Plum notes"), (602, "grid scratch")]
+        await w.svc.apply_due_stub(RETIRED_ROW, NOW)
+        w.cog.trash_file.assert_awaited_once_with("OLDGROUP")
+        w.cog.delete_file.assert_not_awaited()
+        w.cog.delete_sheet_tab.assert_not_awaited()
+        sharing.forget_file.assert_called_once_with("OLDGROUP")
+        w.moves.mark_done.assert_called_once_with(82, "", "", NOW)
+
+
+async def test_a_puzzles_own_old_file_is_still_deleted_not_binned():
+    """Only a group's file goes to the bin: a puzzle's old own file holds
+    nothing but its note, every tab having gone with the puzzle."""
+    with _World() as w:
+        await w.svc.apply_due_stub(FILE_ROW, NOW)
+        w.cog.delete_file.assert_awaited_once_with("OLDOWN")
+        w.cog.trash_file.assert_not_awaited()
+
+
+async def test_a_retired_file_waits_for_its_hour_though_the_notes_puzzle_was_deleted():
+    """It holds several puzzles' notes, all waiting for the last one's hour:
+    one of those puzzles being deleted does not take the others' early. (A
+    deleted puzzle's OWN old file does go at once: the test above this block.)"""
+    with _World() as w:
+        await w.svc.apply_due_stub({**RETIRED_ROW, "puzzle_id": None, "due_at": LATER}, NOW)
+        w.nothing_deleted()
+        w.left_pending()
+
+
+async def test_a_retired_file_a_puzzle_names_again_loses_only_the_note():
+    with _World() as w:
+        w.tabs_in["OLDGROUP"] = [(600, "Moved: Hall"), (601, "Plum notes")]
+        w.named = SimpleNamespace(id=9)
+        await w.svc.apply_due_stub(RETIRED_ROW, NOW)
+        w.cog.trash_file.assert_not_awaited()
+        w.cog.delete_file.assert_not_awaited()
+        w.cog.delete_sheet_tab.assert_awaited_once_with("600", "OLDGROUP")
+
+
+@pytest.mark.parametrize("sheet", ["HUNT", "SOLVEDSHEET"])
+async def test_the_hunts_own_spreadsheets_are_never_binned_as_a_retired_file(sheet):
+    with _World() as w:
+        await w.svc.apply_due_stub({**RETIRED_ROW, "from_sheet_id": sheet}, NOW)
+        w.nothing_deleted()
+        w.moves.mark_cancelled.assert_called_once_with(82, NOW)
+
+
 # --- the worker ----------------------------------------------------------------
 
 async def test_the_worker_removes_a_due_stub_under_its_puzzles_lock():
@@ -360,7 +420,10 @@ def test_pending_stub_places_sorts_files_from_tabs():
              "old_pages": '["11", "12"]'},
             {"from_sheet_id": "OLDOWN2", "from_page_id": "", "from_kind": "own",
              "old_pages": '["31"]'},
+            # A retired group's file, waiting for its notes' hour: a whole file
+            # that is expected, as an old own file is (not a stray one).
+            {"from_sheet_id": "OLDGROUP", "from_page_id": "600", "from_kind": "retired"},
         ]
         assert w.svc._pending_stub_places(w.hunt) == (
-            {"OLDOWN", "OLDOWN2"}, {"777", "11", "12"})
+            {"OLDOWN", "OLDOWN2", "OLDGROUP"}, {"777", "11", "12"})
         w.moves.pending_stubs_in_hunt.assert_called_once_with(10)

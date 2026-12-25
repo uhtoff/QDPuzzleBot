@@ -86,6 +86,24 @@ def test_old_tab_in_a_shared_file_needs_its_gid(world):
     assert _find("M3ELSEWHERE", 11) is None
 
 
+def test_a_retired_groups_file_is_matched_on_its_tabs_never_on_the_file_alone(world):
+    """Two puzzles left a group's file, which was then retired (its rows
+    re-kinded, review 2026-12-25). Each old tab still finds its own puzzle; a
+    tab nobody recorded (a note, the group's notes tab, one added by hand)
+    finds NOTHING. Re-kinded "own" it found whichever puzzle left last, and a
+    browser tab sitting on a note was sent to that puzzle's sheet."""
+    w = world
+    _now_at(w["Hall"], "M3HALLFILE", "1011")
+    _now_at(w["Kid"], "M3KIDFILE", "1031")
+    _moved(w, "Hall", "M3GROUP", "11", "group")
+    _moved(w, "Kid", "M3GROUP", "31", "group", at=T0 + datetime.timedelta(minutes=5))
+    assert SheetMovesDb.rekind_from(w["hunt"], "M3GROUP", "group", "retired") == 2
+    assert _find("M3GROUP", 11)["moved_to"] == _url("M3HALLFILE", "1011")
+    assert _find("M3GROUP", 31)["moved_to"] == _url("M3KIDFILE", "1031")
+    assert _find("M3GROUP", 600) is None
+    assert _find("M3GROUP", None) is None
+
+
 def test_moved_lookup_answers_current_place_after_several_moves(world):
     w = world
     hour = datetime.timedelta(hours=1)

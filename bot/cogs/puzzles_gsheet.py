@@ -1438,6 +1438,26 @@ class GoogleSheets(commands.Cog):
                 return
             raise
 
+    async def trash_file(self, file_id: str) -> None:
+        """Put a Drive file in the bin; an already-gone file (404) is fine,
+        anything else raises. For a GROUP's file, which can hold work nobody
+        recorded (the group's notes tab, a tab a solver added by hand): unlike
+        delete_file this can be undone for 30 days, and the file still opens
+        by its link until Drive empties the bin. It leaves the hunt's folder
+        listing at once (list_folder asks for trashed=false)."""
+        try:
+            await execute_with_retry(
+                get_drive().files().update(fileId=file_id, body={"trashed": True}),
+                on_retry=self._notify_retry,
+            )
+        except HttpError as e:
+            if getattr(e.resp, "status", None) == 404:
+                logger.info("trash_file: %s already gone", file_id)
+                return
+            raise
+        logger.info("trash_file: %s is in the bin (it still opens at %s for 30 days)",
+                    file_id, f"https://docs.google.com/spreadsheets/d/{file_id}")
+
     async def list_folder(self, folder_id: str) -> list[dict]:
         """Non-trashed children of a folder as [{id, name, mimeType}], all pages."""
         items: list[dict] = []

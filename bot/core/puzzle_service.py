@@ -2286,9 +2286,12 @@ class PuzzleService:
         group still names it, the file stays and the oldest of them is the one
         that formed it ("kept"). If puzzles' tabs are still in it, it stays
         ("in_use"), and with ONE puzzle left it is that puzzle's own file again
-        ("own_again"). Otherwise the file goes: at once when no note is standing
-        in it ("deleted"), else when the last note's hour is up, by re-kinding
-        its rows so the worker takes the whole file ("with_notes"). Never
+        ("own_again"). Otherwise the file goes TO THE BIN (trash_file, never a
+        permanent delete: the group's notes tab and tabs added by hand are in
+        it, and it can be put back for 30 days): at once when no note is
+        standing in it ("deleted"), else when the last note's hour is up, by
+        re-kinding its rows FILE_RETIRED so the worker takes the whole file
+        ("with_notes"). The caller holds the file's lock (sheet_ops). Never
         raises."""
         try:
             if not file_id or file_id in (hunt.google_sheet_id, hunt.solved_sheet_id):
@@ -2320,12 +2323,12 @@ class PuzzleService:
                 for r in notes:
                     SheetMovesDb.bring_forward(r["id"], last)
             SheetMovesDb.rekind_from(hunt.id, file_id, sheet_location.FILE_GROUP,
-                                     sheet_location.FILE_OWN)
+                                     sheet_location.FILE_RETIRED)
             if notes:
                 return "with_notes"
             gsheet_cog = self._gsheet_cog(hunt)
             if gsheet_cog is not None:
-                await gsheet_cog.delete_file(file_id)
+                await gsheet_cog.trash_file(file_id)
                 drive_sharing.forget_file(file_id)
             return "deleted"
         except Exception:
@@ -4306,7 +4309,7 @@ class PuzzleService:
         Raises if the store cannot be read."""
         files, tabs = set(), set()
         for row in SheetMovesDb.pending_stubs_in_hunt(hunt.id) or []:
-            if row["from_kind"] == sheet_location.FILE_OWN:
+            if row["from_kind"] in (sheet_location.FILE_OWN, sheet_location.FILE_RETIRED):
                 files.add(row["from_sheet_id"])
                 continue
             if row["from_page_id"]:
@@ -4335,8 +4338,10 @@ class PuzzleService:
            it does not wait for the hour.
         2. When the hour is up, or the puzzle is gone, or it has moved back
            in: remove the stub. A stub in a file of the puzzle's own (from_kind
-           "own") takes the whole file with it; anywhere else only the stub
-           tab goes.
+           "own") takes the whole file with it, deleted; so does one in a
+           retired group's file (from_kind "retired"), which goes to the bin
+           instead, because more than notes may be in it; anywhere else only
+           the stub tab goes.
 
         A file is deleted only after step 1 has finished. Everything is decided
         again from the database as it is now: the hunt's own and solved
@@ -4347,11 +4352,13 @@ class PuzzleService:
         row cancelled in step 1 leaves the file where it is."""
         move_id = row["id"]
         sheet_id = row.get("from_sheet_id") or ""
-        own_file = row.get("from_kind") == sheet_location.FILE_OWN
+        retired = row.get("from_kind") == sheet_location.FILE_RETIRED
+        # Does this row take the whole file with it, once nothing names it?
+        takes_file = retired or row.get("from_kind") == sheet_location.FILE_OWN
         if not sheet_id:
             SheetMovesDb.mark_cancelled(move_id, now)
             return
-        if own_file and sheet_id in (hunt.google_sheet_id, hunt.solved_sheet_id):
+        if takes_file and sheet_id in (hunt.google_sheet_id, hunt.solved_sheet_id):
             logger.warning("stub %s: %s is the hunt's own; not deleted", move_id, sheet_id)
             SheetMovesDb.mark_cancelled(move_id, now)
             return
@@ -4383,16 +4390,22 @@ class PuzzleService:
 
         # A puzzle names it again, or it has become a group's file since (its
         # rows are re-kinded then; this is the belt to those braces).
-        in_use = own_file and (
+        in_use = takes_file and (
             PuzzleJsonDb.get_by_attr(google_sheet_id=sheet_id) is not None
             or SheetFilesDb.kind_of(hunt.id, sheet_id) == sheet_location.FILE_GROUP)
-        if not (sheet_moves.hour_is_up(row, now) or puzzle is None or in_use):
+        # A retired file holds several puzzles' notes: one of those puzzles
+        # being deleted does not take the others' notes early.
+        gone = puzzle is None and not retired
+        if not (sheet_moves.hour_is_up(row, now) or gone or in_use):
             return
-        whole_file = own_file and not in_use
+        whole_file = takes_file and not in_use
         try:
             if gsheet_cog is None:
                 raise RuntimeError("no Sheets cog")
-            if whole_file:
+            if whole_file and retired:
+                await gsheet_cog.trash_file(sheet_id)           # a 404 is fine there
+                drive_sharing.forget_file(sheet_id)
+            elif whole_file:
                 await gsheet_cog.delete_file(sheet_id)          # a 404 is fine there
             elif page_id:
                 await self._remove_stub_tab(gsheet_cog, sheet_id, page_id)
@@ -5974,10 +5987,12 @@ class PuzzleService:
         return failed_channels
 
     async def _delete_whole_group_file(self, hunt, tag_group, file_id, deleted_ids) -> bool:
-        """Delete *tag_group*'s file outright when its deletion leaves nothing
+        """Remove *tag_group*'s file whole when its deletion leaves nothing
         in it: no other group names it, and every puzzle whose tab is in it is
-        in *deleted_ids*. True when the file was deleted. A failure is logged
-        and False (the tabs are then removed one by one, as far as they can be)."""
+        in *deleted_ids*. To the bin, not a permanent delete: the group's notes
+        tab and tabs added by hand go with it. True when the file has gone. A
+        failure is logged and False (the tabs are then removed one by one, as
+        far as they can be)."""
         try:
             if file_id in (hunt.google_sheet_id, hunt.solved_sheet_id):
                 return False
@@ -5989,7 +6004,7 @@ class PuzzleService:
             gsheet_cog = self._gsheet_cog(hunt)
             if gsheet_cog is None:
                 return False
-            await gsheet_cog.delete_file(file_id)
+            await gsheet_cog.trash_file(file_id)
             SheetFilesDb.drop_group(hunt.id, file_id)
             drive_sharing.forget_file(file_id)
             return True

@@ -73,7 +73,8 @@ file of its own" reads as written: check 0 turns it off. Checks 17 to 21 turn it
 12. **Deleting a group (rule 8).** Delete Big Top, keeping its puzzles. Big Top Meta goes
     with it. Each kept puzzle that fed only Big Top gets a file of its own and its channel
     goes to general. Big Top's file is gone from the folder once the "Moved" notes' three
-    minutes are up. Hall, which still feeds Plum, stays in Plum's file.
+    minutes are up (to Drive's bin: see check 27). Hall, which still feeds Plum, stays in
+    Plum's file.
 12a. **Converting a target back to a puzzle (agreed 2026-12-25).** In a group with a file
     and two feeders, run `!convert_to_puzzle` in the target's channel. The group goes; each
     feeder gets a file of its own, as in check 12; the old target's link is unchanged and
@@ -118,7 +119,7 @@ file of its own" reads as written: check 0 turns it off. Checks 17 to 21 turn it
 24. **A plain group's file.** `!g Loose Ends`. The by-group board shows a Group file link
     at once; the spreadsheet has one tab, "Loose Ends". `!p Odd` in Loose Ends is a tab
     after it. Remove Odd from the group: its sheet goes back to the Reference spreadsheet.
-    Delete Loose Ends with nothing in it: its spreadsheet is deleted.
+    Delete Loose Ends with nothing in it: its spreadsheet goes to Drive's bin (check 27).
 25. **A promoted tab in the hunt's spreadsheet goes left.** With two or three ordinary
     tabs after the targets in the Reference spreadsheet, `!convert_to_meta` on the last of
     them: its tab moves along the tab bar to sit just after the other targets' tabs; its
@@ -132,3 +133,31 @@ file of its own" reads as written: check 0 turns it off. Checks 17 to 21 turn it
     file of its own straight away.
 16. **A files hunt is unchanged.** In a files hunt, moving a puzzle onto a target moves its
     channel and not its sheet, and forming a group gives it no Group file link.
+
+## Added 2026-12-25, after the review (none of these has been run; the suite only mocks them)
+
+Do 27 first: it rests on what Google Drive does with a binned file, which no test can show.
+
+27. **A deleted group's spreadsheet goes to the bin, not for good.** Before check 12 (or
+    with a new group): type a line in a tab you add by hand to Big Top's file, and keep its
+    link. Delete Big Top keeping its puzzles and wait out the notes' three minutes. The file
+    is gone from the hunt's Drive folder; its old link STILL opens, with your line in it
+    (Drive keeps a binned file for 30 days). `discord.log` has a line
+    `trash_file: <id> is in the bin`. Repeat with check 24's empty plain group: the same,
+    at once. If the link does not open, say so: the bin is then no use to solvers and the
+    rule needs another look.
+28. **Several sheets arriving in one file.** In a groups hunt make five ungrouped puzzles,
+    one of them with an extra sheet (`!add_sheet`), then move all five onto Plum as fast as
+    you can (drag them one after another in Arrange). Watch Plum's file: the tabs arrive
+    one puzzle at a time, each puzzle's tabs side by side, all before the solved ones. No
+    tab of one puzzle sits inside another's.
+29. **A note in a file on its way out sends nobody anywhere.** With Puzzle Chat 1.8, during
+    check 12's three minutes, open one of the "Moved" notes in Big Top's old file in a
+    browser tab and leave it. The tab stays where it is (it used to be sent to the sheet of
+    whichever puzzle had left last). A browser tab still open on a puzzle's OLD tab address
+    there is sent to that puzzle's new sheet, as before.
+30. **Deleting a group while its sheets are being collected.** Start Collect on a group of
+    six or more from the dashboard and delete the group (keeping its puzzles) while it
+    runs. The summary in the hunt's general channel lists the rest as not moved ("That
+    group has gone."), and no sheet is in a file that then disappears.
+
