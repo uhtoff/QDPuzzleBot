@@ -2029,12 +2029,17 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
 
     def due(self, now, limit: int = 20) -> list:
         """Pending moves whose time has come, oldest first. A stub is also due
-        while it has old tabs to remove and the time to try has come."""
+        while it has old tabs to remove and the time to try has come, and at
+        once when its puzzle has been deleted (nobody is left to send on, so
+        the note does not wait out its hour). Not a retired file's note, which
+        waits with the others in that file; and after a failed try a deleted
+        puzzle's note waits for its retry time like any other."""
         now = self._utc(now)
         return self._fetch_all(
             "SELECT id, hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, from_kind, "
             f"old_pages, due_at, clear_at, attempts FROM sheet_moves WHERE {self._PENDING} "
-            "AND (due_at <= %s OR clear_at <= %s) "
+            "AND (due_at <= %s OR clear_at <= %s OR (kind = 'stub' AND puzzle_id IS NULL "
+            "AND from_kind <> 'retired' AND attempts = 0)) "
             "ORDER BY LEAST(due_at, COALESCE(clear_at, due_at)), id LIMIT %s",
             (now, now, int(limit)))
 

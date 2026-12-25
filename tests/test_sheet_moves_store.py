@@ -308,3 +308,25 @@ def test_overdue_in_hunt_lists_pending_rows_past_their_time(puzzles):
     assert not_yet not in ids and done not in ids
     assert SheetMovesDb.overdue_in_hunt(hunt_id, T0 - MIN15) == [] or all(
         r["puzzle_id"] not in (pid, other) for r in SheetMovesDb.overdue_in_hunt(hunt_id, T0 - MIN15))
+
+
+def test_a_deleted_puzzles_stub_is_due_at_once_but_not_a_retired_files(puzzles):
+    """Hand-test 2026-12-25, check C11: the worker removes a deleted puzzle's
+    note without waiting for its hour, so the row has to reach the worker."""
+    hunt_id, pid, other = puzzles
+    own = SheetMovesDb.schedule(hunt_id, pid, "stub", "OLDFILE", "500", T0 + HOUR,
+                                replace=False, from_kind="own")
+    retired = SheetMovesDb.schedule(hunt_id, other, "stub", "GROUPFILE", "600", T0 + HOUR,
+                                    replace=False, from_kind="retired")
+    try:
+        assert [r["id"] for r in SheetMovesDb.due(T0, limit=1000) if r["id"] in (own, retired)] == []
+        _exec("DELETE FROM puzzles WHERE id IN (%s, %s)", (pid, other))
+        assert SheetMovesDb.get(own)["puzzle_id"] is None
+        assert [r["id"] for r in SheetMovesDb.due(T0, limit=1000) if r["id"] in (own, retired)] == [own]
+        # A failed try waits for its retry time, not the next tick.
+        SheetMovesDb.retry_at(own, T0 + MIN15)
+        assert [r["id"] for r in SheetMovesDb.due(T0, limit=1000) if r["id"] in (own, retired)] == []
+        assert [r["id"] for r in SheetMovesDb.due(T0 + MIN15, limit=1000)
+                if r["id"] in (own, retired)] == [own]
+    finally:
+        _exec("DELETE FROM sheet_moves WHERE id IN (%s, %s)", (own, retired))
