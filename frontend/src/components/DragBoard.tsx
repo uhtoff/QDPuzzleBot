@@ -393,7 +393,8 @@ const PuzzleCard = memo(function PuzzleCard({
             </Badge>
           )}
           {answerProgress(puzzle) && (
-            <Badge size="xs" variant="outline" color="gray" miw="max-content">
+            // Not in capitals: "2 OF 2" reads oddly (user, 2026-12-25). Kind badges keep theirs.
+            <Badge size="xs" variant="outline" color="gray" miw="max-content" tt="none">
               {answerProgress(puzzle)}
             </Badge>
           )}

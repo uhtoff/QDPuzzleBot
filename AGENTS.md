@@ -456,6 +456,9 @@ colour on it has to mean something about a puzzle; the chrome has none of its ow
 - **Status, kind and priority keep their colours** (green solved, yellow working, red stuck; grape
   target, orange capstone). "Unstarted" and "Medium", where every puzzle starts, are plain grey
   text (`lib/badgeStyle.ts`).
+- **Capitals:** kind badges (META, CAPSTONE, MINIMETA) keep theirs; status, priority and an
+  answer count ("2 of 2") are written as they are said (user, 2026-12-25). No badge's words are
+  ever cut short to fit.
 - **Everything else is ink:** links (underlined), filled and subtle buttons, ticks, row icons. A row
   button that solves, unsolves or deletes shows green or red only when pointed at or focused. Row
   buttons are never hidden behind hover or a menu: Mark solved is the board's most used action,

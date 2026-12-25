@@ -104,5 +104,8 @@ test.describe("R. board rows", () => {
       nodes.filter((n) => n.scrollWidth > n.clientWidth).map((n) => n.textContent));
     expect(cut).toEqual([]);
     expect(await page.locator(".mantine-Badge-label:visible", { hasText: "2 groups" }).count()).toBeGreaterThan(1);
+    // The answer count is written as it is said, "2 of 2"; the badges beside it keep their capitals.
+    await expect(label(page, "2 of 2")).toHaveCSS("text-transform", "none");
+    await expect(label(page, "2 groups")).toHaveCSS("text-transform", "uppercase");
   });
 });
