@@ -38,7 +38,7 @@ from bot.core import hub_channel, role_gate, template_link, usage
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_store import MediaRejected
 from bot.core.media_tiling import schedule_tiling
-from bot.core.sheet_location import (additional_sheet_location,
+from bot.core.sheet_location import (SHEET_MODES, additional_sheet_location,
                                       drive_folder_link,
                                       hunt_sheet_location, in_own_file, new_sheets_get_own_file,
                                       puzzle_location, spreadsheet_link)
@@ -307,9 +307,10 @@ def with_puzzle_mutex(*, wait: bool = True):
 
 SHEET_MODE_REFUSALS = {
     "sheet_mode_locked": "The sheet mode can only be changed while the hunt has no puzzles or groups",
-    "files_mode_no_solved_sheet": "This hunt uses one spreadsheet per puzzle, so it has no solved puzzles sheet",
+    "files_mode_no_solved_sheet": ("A solved puzzles sheet can only be turned on while the hunt's "
+                                   "sheet mode is `tabs`"),
     "gsheet_unavailable": "Google Sheets is not available right now",
-    "bad_sheet_mode": "Sheet mode must be `tabs` or `files`",
+    "bad_sheet_mode": "Sheet mode must be `tabs`, `files` or `groups`",
 }
 
 
@@ -1120,13 +1121,15 @@ class Puzzles(commands.Cog):
     @is_admin()
     @with_hunt_sheet_mutex()
     async def sheet_mode(self, ctx, mode: Optional[str] = None):
-        """*Show or switch how the hunt's Google sheets are laid out (admin only).*
+        """*Show or change how the hunt's new Google sheets are laid out (admin only).*
 
-        Usage: `!sheet_mode [tabs|files]`
-        Example: `!sheet_mode files`
+        Usage: `!sheet_mode [tabs|files|groups]`
+        Example: `!sheet_mode groups`
         `tabs` keeps one spreadsheet with a tab per puzzle; `files` gives each puzzle its
-        own spreadsheet in a Drive folder. With no argument, shows the current mode.
-        Switching works only while the hunt has no puzzles or groups.
+        own spreadsheet in a Drive folder; `groups` gives each group one spreadsheet, with
+        its puzzles as tabs. With no argument, shows the current mode.
+        It can be changed at any time. The mode only decides what happens next: every
+        sheet that already exists stays where it is, with the same link.
         Run in the main Hunt channel. Admins/mods only."""
         if self.get_channel_type(ctx) != "Hunt":
             await ctx.send(":x: This command must be done from the main Hunt channel")
@@ -1137,8 +1140,8 @@ class Puzzles(commands.Cog):
             await ctx.send(f"This hunt uses sheet mode **{hunt.sheet_mode}**.")
             return
         mode = mode.lower()
-        if mode not in ("tabs", "files"):
-            await ctx.send(":x: Sheet mode must be `tabs` or `files`")
+        if mode not in SHEET_MODES:
+            await ctx.send(":x: Sheet mode must be `tabs`, `files` or `groups`")
             return
         settings = GuildSettingsDb.get(ctx.guild.id)
         parent_id = (getattr(settings, "drive_parent_id", "") or None)
@@ -1147,7 +1150,8 @@ class Puzzles(commands.Cog):
         except RuntimeError as exc:
             await ctx.send(f":x: {SHEET_MODE_REFUSALS.get(str(exc), 'Could not change the sheet mode')}")
             return
-        await ctx.send(f":white_check_mark: This hunt now uses sheet mode **{mode}**")
+        await ctx.send(f":white_check_mark: This hunt now uses sheet mode **{mode}**. "
+                       f"Sheets that already exist stay where they are.")
         # Re-pin the welcome: files mode adds the Drive folder link, tabs drops it.
         await self.service.notifier.refresh_info(ctx.guild, hunt)
 

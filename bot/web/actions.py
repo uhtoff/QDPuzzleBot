@@ -2134,8 +2134,9 @@ async def post_hunt_solved_sheet(uid):
 @actions_bp.route("/hunts/<uid>/sheet-mode", methods=["PATCH"])
 @login_required
 async def patch_hunt_sheet_mode(uid):
-    """Switch the hunt between "tabs" and "files" sheet mode (only while it has no
-    puzzles or groups). Admin only, like the solved-sheet route."""
+    """Change the hunt's sheet mode: "tabs", "files" or "groups". Allowed at any
+    time: with puzzles in the hunt nothing that exists moves. Admin only, like
+    the solved-sheet route."""
     ctx, _hunt_obj, _cog, _guild, err = await _route_ctx(
         _visible_hunt_by_uid(uid), need_cog=False)
     if err:
@@ -2147,7 +2148,7 @@ async def patch_hunt_sheet_mode(uid):
 
     body = await request.get_json(silent=True) or {}
     mode = body.get("sheet_mode")
-    if mode not in ("tabs", "files"):
+    if mode not in SHEET_MODES:
         return jsonify({"error": "bad_sheet_mode"}), 400
 
     from bot.store import HuntJsonDb

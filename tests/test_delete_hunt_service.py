@@ -273,6 +273,30 @@ async def test_delete_hunt_files_mode_deletes_the_folder_not_spreadsheets():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["tabs", "groups"])
+async def test_delete_hunt_goes_by_what_the_hunt_has_not_its_mode(mode):
+    """A hunt whose mode changed mid-hunt (stage 6): it is in tabs mode now but
+    HAS a folder, with its spreadsheets and its solved one inside. The folder
+    goes, and with it everything; nothing is deleted one by one."""
+    svc, guild, hunt = _delete_service(), _delete_guild(), _delete_hunt_obj()
+    hunt.sheet_mode = mode
+    hunt.drive_folder_id = "FOLDER"
+    hunt.solved_sheet_id = "SOLVEDSS"
+    gsheet = MagicMock()
+    gsheet.delete_file = AsyncMock()
+    gsheet.delete_hunt_spreadsheet = AsyncMock()
+    with patch("bot.core.puzzle_service.HuntJsonDb"), \
+         patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch.object(svc, "_gsheet_cog", return_value=gsheet):
+        pdb.get_all_from_hunt.return_value = []
+        rdb.get_all.return_value = []
+        await svc.delete_hunt(guild, hunt)
+    gsheet.delete_file.assert_awaited_once_with("FOLDER")
+    gsheet.delete_hunt_spreadsheet.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_delete_hunt_files_mode_drive_failure_does_not_block_teardown():
     svc, guild, hunt = _delete_service(), _delete_guild(), _delete_hunt_obj()
     hunt.sheet_mode = "files"

@@ -9134,27 +9134,38 @@ class PuzzleService:
 
     @syncs_sheet_files()
     async def set_sheet_mode(self, hunt, mode: str, *, guild_parent_id: str | None) -> None:
-        """Switch a hunt between "tabs" and "files" sheet mode.
+        """Change a hunt's sheet mode: "tabs", "files" or "groups".
 
-        Allowed only while the hunt has no puzzle and no tag group. Raises
-        RuntimeError("bad_sheet_mode"), ("sheet_mode_locked") or
-        ("gsheet_unavailable"). The same mode is a no-op. Lock-free: callers hold
-        hunt_sheet_lock at the edge, like create_hunt_solved_sheet.
+        Allowed at any time (user, 2026-12-24). A mode is only the default for
+        what happens NEXT, so with puzzles or groups in the hunt nothing that
+        exists changes: no sheet moves, is renamed or is deleted, and every
+        link stays as it is (_set_mode_in_place). Raises
+        RuntimeError("bad_sheet_mode") or ("gsheet_unavailable"). The same mode
+        is a no-op. Lock-free: callers hold hunt_sheet_lock at the edge, like
+        create_hunt_solved_sheet.
 
-        tabs -> files: make the hunt folder (under ``guild_parent_id``) and its
-        Solved subfolder, MOVE the existing hunt spreadsheet in and rename it
-        "<hunt> Reference", drop an (empty) solved spreadsheet. files -> tabs:
-        move the reference spreadsheet back out to ``guild_parent_id`` (the Drive
-        root when None), rename it to the hunt name, delete both folders.
-        Spreadsheets created without a parent sit in the service account's root,
-        addressed by Drive's "root" alias.
+        An EMPTY hunt (no puzzle, no group) is also tidied, as it always was.
+        tabs -> files or groups: make the hunt folder (under
+        ``guild_parent_id``) and its Solved subfolder, MOVE the existing hunt
+        spreadsheet in and rename it "<hunt> Reference", drop an (empty) solved
+        spreadsheet. files or groups -> tabs: move the reference spreadsheet
+        back out to ``guild_parent_id`` (the Drive root when None), rename it to
+        the hunt name, delete both folders. Spreadsheets created without a
+        parent sit in the service account's root, addressed by Drive's "root"
+        alias.
         """
-        if mode not in ("tabs", "files"):
+        if mode not in sheet_location.SHEET_MODES:
             raise RuntimeError("bad_sheet_mode")
         if mode == hunt.sheet_mode:
             return
-        if PuzzleJsonDb.get_all_from_hunt(hunt.id) or TagGroupJsonDb.get_all(hunt.id):
-            raise RuntimeError("sheet_mode_locked")
+        wants_folder = sheet_location.mode_uses_folder(mode)
+        occupied = bool(PuzzleJsonDb.get_all_from_hunt(hunt.id)
+                        or TagGroupJsonDb.get_all(hunt.id))
+        if occupied or wants_folder == bool(hunt.drive_folder_id):
+            # Mid-hunt, or between two modes that keep the same things (files
+            # and groups): only the defaults change.
+            await self._set_mode_in_place(hunt, mode, guild_parent_id)
+            return
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
             raise RuntimeError("gsheet_unavailable")
@@ -9185,9 +9196,9 @@ class PuzzleService:
             await gsheet_cog.move_file(sid, ",".join(prev), folder)
             in_created["v"] = False
 
-        old_name = hunt.name if mode == "files" else f"{hunt.name} Reference"
+        old_name = hunt.name if wants_folder else f"{hunt.name} Reference"
         try:
-            if mode == "files":
+            if wants_folder:
                 folder = await self._create_hunt_folder(
                     gsheet_cog, hunt.name, guild_parent_id or None)
                 undo.append(lambda: delete_created(folder))
@@ -9219,7 +9230,7 @@ class PuzzleService:
             await self._run_undo(undo)
             raise
         # Committed: what remains is best-effort cleanup, logged, never raised.
-        leftovers = [old_solved] if mode == "files" else old_folders
+        leftovers = [old_solved] if wants_folder else old_folders
         for file_id in leftovers:
             if file_id:
                 try:
@@ -9230,6 +9241,59 @@ class PuzzleService:
                     logger.exception("set_sheet_mode: could not delete %s", file_id)
                 else:
                     drive_sharing.forget_file(file_id)
+        drive_sharing.schedule_preshare_hunt(self.bot, hunt)
+
+    async def _set_mode_in_place(self, hunt, mode, guild_parent_id) -> None:
+        """The mid-hunt switch: change the defaults and nothing else. Every
+        sheet stays where it is and keeps its link; a solved spreadsheet the
+        hunt has keeps taking the tabs of the hunt's spreadsheet when they are
+        solved; nothing is renamed or deleted.
+
+        A hunt that has never had a Drive folder gets one, with its Solved
+        folder, the first time a mode needs it (the switch away from tabs).
+        The hunt's own spreadsheet, and its solved one, are then moved INTO
+        that folder: a file moved between folders keeps its link, and it keeps
+        true what sharing and delete_hunt rely on, that a hunt with a folder
+        has everything in it. Switching back to tabs leaves the folder and its
+        files alone. A failure before the commit undoes what was made."""
+        snapshot = (hunt.sheet_mode, hunt.drive_folder_id, hunt.solved_folder_id)
+        undo: list = []
+        try:
+            if sheet_location.mode_uses_folder(mode) and not hunt.drive_folder_id:
+                gsheet_cog = self._gsheet_cog(hunt)
+                if gsheet_cog is None:
+                    raise RuntimeError("gsheet_unavailable")
+                folder = await self._create_hunt_folder(
+                    gsheet_cog, hunt.name, guild_parent_id or None)
+                moved_in: list = []     # spreadsheets now inside the new folder
+
+                async def remove_folder():
+                    # Deleting a Drive folder deletes what is in it.
+                    if moved_in:
+                        logger.error("set_sheet_mode: not deleting folder %s -- a "
+                                     "spreadsheet may still be inside it", folder)
+                        return
+                    await gsheet_cog.delete_file(folder)
+                undo.append(remove_folder)
+                solved_folder = await gsheet_cog.create_folder("Solved", folder)
+                for sheet_id in (hunt.google_sheet_id, hunt.solved_sheet_id):
+                    if not sheet_id:
+                        continue
+                    moved_in.append(sheet_id)       # before the call: a failed move is ambiguous
+                    prev = await gsheet_cog.move_file(sheet_id, folder)
+
+                    async def move_back(sheet_id=sheet_id, prev=prev):
+                        if prev:
+                            await gsheet_cog.move_file(sheet_id, ",".join(prev), folder)
+                            moved_in.remove(sheet_id)
+                    undo.append(move_back)      # undone newest first: before remove_folder
+                hunt.drive_folder_id, hunt.solved_folder_id = folder, solved_folder
+            hunt.sheet_mode = mode
+            HuntJsonDb.commit(hunt)
+        except BaseException:
+            hunt.sheet_mode, hunt.drive_folder_id, hunt.solved_folder_id = snapshot
+            await self._run_undo(undo)
+            raise
         drive_sharing.schedule_preshare_hunt(self.bot, hunt)
 
     @staticmethod
@@ -9515,7 +9579,9 @@ class PuzzleService:
         survivors: list[str] = []
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
-            if sheet_location.new_sheets_get_own_file(hunt) and hunt.drive_folder_id:
+            # By what the hunt HAS, not its mode (it may have changed mid-hunt):
+            # a hunt with a Drive folder keeps every spreadsheet in it.
+            if hunt.drive_folder_id:
                 # Deleting an owned folder takes its descendants (reference, puzzle
                 # files, Solved/) with it. Tolerant like delete_hunt_spreadsheet:
                 # a Drive failure is logged and the teardown carries on.
@@ -9528,7 +9594,7 @@ class PuzzleService:
             elif hunt.google_sheet_id:
                 if not await gsheet_cog.delete_hunt_spreadsheet(hunt.google_sheet_id):
                     survivors.append(hunt.google_sheet_id)
-            if not sheet_location.new_sheets_get_own_file(hunt) and hunt.solved_sheet_id:
+            if not hunt.drive_folder_id and hunt.solved_sheet_id:
                 if not await gsheet_cog.delete_hunt_spreadsheet(hunt.solved_sheet_id):
                     survivors.append(hunt.solved_sheet_id)
         # A file that outlives the hunt keeps its named Drive permissions, and
