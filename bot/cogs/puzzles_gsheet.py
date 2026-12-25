@@ -607,7 +607,8 @@ class GoogleSheets(commands.Cog):
         tabs of `spreadsheet_id` (None -> live: where a tab hunt's new puzzle
         and unsolved puzzles are).
 
-        Target puzzles land after the last unsolved-target tab.
+        Target puzzles land after the last unsolved-target tab; the first
+        target lands before the first unsolved-regular tab.
         Regular puzzles land after the last unsolved-regular tab (or the last
         target, if no regulars exist). Falls back to INITIAL_OFFSET when
         no unsolved puzzle tabs exist yet, or to the end of a spreadsheet with
@@ -616,6 +617,7 @@ class GoogleSheets(commands.Cog):
         target_ids, regular_ids = self._zone_tabs(puzzles, spreadsheet_id)
         last_target_idx = None
         last_regular_idx = None
+        first_regular_idx = None
         sheets = (await self.sheet_list(spreadsheet_id))["sheets"]
         # Sheets refuses an index past the last tab ("The new sheet index is too
         # high"), and a spreadsheet copied from today's master has fewer than
@@ -633,8 +635,17 @@ class GoogleSheets(commands.Cog):
             elif sid in regular_ids:
                 if last_regular_idx is None or idx > last_regular_idx:
                     last_regular_idx = idx
+                if first_regular_idx is None or idx < first_regular_idx:
+                    first_regular_idx = idx
         if is_target:
-            return (last_target_idx + 1) if last_target_idx is not None else fallback
+            if last_target_idx is not None:
+                return last_target_idx + 1
+            # The first target: before the ordinary puzzles' tabs, wherever
+            # they start. INITIAL_OFFSET alone put it among them once four or
+            # so puzzles existed (today's master has fewer tabs than that).
+            if first_regular_idx is not None:
+                return min(first_regular_idx, fallback)
+            return fallback
         if last_regular_idx is not None:
             return last_regular_idx + 1
         if last_target_idx is not None:

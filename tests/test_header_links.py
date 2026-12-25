@@ -647,6 +647,9 @@ async def test_a_minimetas_move_rewrites_its_minis_links_to_the_new_tab(action):
     gsheet.restore_puzzle_from_solved_sheet = AsyncMock(side_effect=restore)
     gsheet.compute_insert_index = AsyncMock(return_value=0)
     gsheet.mini_insert_index = AsyncMock(return_value=0)   # a mini's tab goes beside its parent
+    # Since 2026-12-25 a deferred solve also sends the minis' tabs to the end
+    # with their parent's: one more awaited cog call, nothing this test reads.
+    gsheet.move_tabs_to_index = AsyncMock()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mtdb:
         _wire(mpdb, mtdb, {40: minimeta, 41: mini}, {})

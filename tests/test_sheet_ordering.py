@@ -347,3 +347,27 @@ async def test_puzzle_sheet_index_fallback_keeps_index_plus_one_in_range(tab_cou
     p = make_puzzle(name="Not a tab")
     with patch.object(cog, "sheet_list", new=AsyncMock(return_value={"sheets": sheets})):
         assert await cog.get_puzzle_sheet_index(p) == expected
+
+
+# The first target of a hunt goes before the ordinary puzzles' tabs, not at
+# INITIAL_OFFSET among them (hand-test 2026-12-25, check B14).
+
+async def test_the_first_target_goes_before_the_first_regular_tab():
+    cog = make_sheets_cog()
+    regulars = [_make_puzzle_with_sheet(page_id=200 + i, is_target=False, solved=False)
+                for i in range(6)]
+    # Three template tabs, then six ordinary puzzles at 3..8.
+    sheets = [_sheet_entry(i, i) for i in range(3)] + [
+        _sheet_entry(200 + i, 3 + i) for i in range(6)]
+    with patch.object(cog, "sheet_list", new=AsyncMock(return_value={"sheets": sheets})):
+        idx = await cog.compute_insert_index(is_target=True, puzzles=regulars)
+    assert idx == 3     # INITIAL_OFFSET (7) would put it between the fourth and fifth
+
+
+async def test_a_solved_regular_at_the_end_does_not_pull_the_first_target_right():
+    cog = make_sheets_cog()
+    solved = _make_puzzle_with_sheet(page_id=300, is_target=False, solved=True)
+    sheets = [_sheet_entry(i, i) for i in range(3)] + [_sheet_entry(300, 3)]
+    with patch.object(cog, "sheet_list", new=AsyncMock(return_value={"sheets": sheets})):
+        idx = await cog.compute_insert_index(is_target=True, puzzles=[solved])
+    assert idx == 4     # nothing to anchor on: the end, as before

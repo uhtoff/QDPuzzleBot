@@ -3784,6 +3784,12 @@ class PuzzleService:
                     # (bot/cogs/sheet_moves.py), so its link works meanwhile.
                     await gsheet_cog.move_puzzle_to_solved_sheet(puzzle, defer_move=True)
                     self._schedule_solve_move(hunt, puzzle)
+                    # Its subpuzzles' tabs go to the end with it, so the block
+                    # stays together while it waits (as in a group's file).
+                    followers = self._block_followers(puzzle)
+                    if followers:
+                        await gsheet_cog.move_tabs_to_index(
+                            gsheet_cog.spreadsheet_of(puzzle), followers)
                 else:
                     # Files hunt: the cog needs the hunt's folders. Passed only
                     # then, so a tab hunt's call keeps its old shape.
@@ -5214,6 +5220,15 @@ class PuzzleService:
                         puzzle.is_target, existing)
                     await gsheet_cog.restore_puzzle_from_solved_sheet(
                         puzzle, restore_index=restore_idx)
+                    # Unsolved inside the solve delay: its subpuzzles' tabs
+                    # went to the end with it and come back with it. (After
+                    # the crossing they are carried by sync_minis_side.)
+                    followers = [] if moved_from[1] else self._block_followers(puzzle)
+                    if followers:
+                        own = 1 + sum(1 for s in puzzle.additional_sheets or []
+                                      if s.google_page_id)
+                        await gsheet_cog.move_tabs_to_index(
+                            gsheet_cog.spreadsheet_of(puzzle), followers, restore_idx + own)
             except Exception:
                 # As the files branch: a failed restore (e.g. a Sheets quota
                 # 429) is badged, not fatal -- the DB state below is still

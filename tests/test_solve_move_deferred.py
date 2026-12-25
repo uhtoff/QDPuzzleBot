@@ -309,3 +309,58 @@ def test_stub_life_ignores_anything_that_is_not_minutes():
 def test_address_kinds_are_the_moves_that_leave_an_old_address():
     assert sheet_moves.ADDRESS_KINDS == ("solve", "unsolve", "move")
     assert sheet_moves.STUB == "stub"
+
+
+# -- A puzzle's subpuzzles wait with it (hand-test 2026-12-25, check B7) --------
+
+def _minis(*pairs):
+    """Subpuzzles of puzzle 1 as (id, page id), in the hunt's spreadsheet."""
+    out = []
+    for mini_id, page in pairs:
+        m = make_puzzle(id=mini_id, name=f"Mini {mini_id}", mini_of=1)
+        m.google_page_id, m.google_sheet_id, m.additional_sheets = page, "", []
+        out.append(m)
+    return out
+
+
+async def test_a_deferred_solve_takes_the_subpuzzles_tabs_to_the_end_with_it(moves):
+    import bot.core.puzzle_service as ps
+    svc, cog = _service()
+    cog.move_tabs_to_index = AsyncMock()
+    cog.spreadsheet_of = MagicMock(return_value="LIVE")
+    ps.PuzzleJsonDb.get_minis.return_value = _minis((12, "222"), (11, "333"))
+    plots = _solvable()
+    plots.google_sheet_id = ""
+
+    await svc.solve(None, make_hunt(), plots, "ANSWER")
+
+    # Both, in id order, to the end (no index): after the parent's own tab.
+    cog.move_tabs_to_index.assert_awaited_once_with("LIVE", ["333", "222"])
+
+
+async def test_unsolving_inside_the_delay_brings_the_subpuzzles_tabs_back_after_it(moves):
+    import bot.core.puzzle_service as ps
+    svc, cog = _service()                       # compute_insert_index -> 3
+    cog.move_tabs_to_index = AsyncMock()
+    cog.spreadsheet_of = MagicMock(return_value="LIVE")
+    ps.PuzzleJsonDb.get_minis.return_value = _minis((11, "333"), (12, "222"))
+    plots = _solvable(solved=True, solution="ANSWER")
+    plots.google_sheet_id = ""
+
+    await svc.unsolve(None, make_hunt(), plots)
+
+    cog.move_tabs_to_index.assert_awaited_once_with("LIVE", ["333", "222"], 4)
+
+
+async def test_unsolving_after_the_crossing_leaves_the_subpuzzles_to_the_side_sync(moves):
+    import bot.core.puzzle_service as ps
+    svc, cog = _service()
+    cog.move_tabs_to_index = AsyncMock()
+    ps.PuzzleJsonDb.get_minis.return_value = _minis((11, "333"))
+    plots = _solvable(solved=True, solution="ANSWER")
+    plots.google_sheet_id = ""
+    plots.on_solved_sheet = True
+
+    await svc.unsolve(None, make_hunt(), plots)
+
+    cog.move_tabs_to_index.assert_not_awaited()
