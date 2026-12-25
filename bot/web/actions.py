@@ -3193,10 +3193,13 @@ async def collect_group_sheets(tag_group_id):
             result = {"ok": False, "reason": "error"}
         channel = guild.get_channel(hunt_obj.channel_id) \
             if guild is not None and hunt_obj.channel_id else None
-        if channel is not None:
+        # A hunt's general channel is a text channel; anything else cannot be
+        # posted to.
+        send = getattr(channel, "send", None)
+        if send is not None:
             try:
-                await channel.send(_collect_summary(result),
-                                   allowed_mentions=discord.AllowedMentions.none())
+                await send(_collect_summary(result),
+                           allowed_mentions=discord.AllowedMentions.none())
             except Exception:
                 logger.exception("collect-sheets: could not post the summary for group %s",
                                  tag_group_id)
