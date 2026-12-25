@@ -598,8 +598,8 @@ colour on it has to mean something about a puzzle; the chrome has none of its ow
   target, orange capstone). "Unstarted" and "Medium", where every puzzle starts, are plain grey
   text (`lib/badgeStyle.ts`).
 - **Capitals:** kind badges (META, CAPSTONE, MINIMETA) keep theirs; status, priority, an
-  answer count ("2 of 2") and a dialog's count ("5 links will change") are written as they are
-  said (user, 2026-12-25). No badge's words are ever cut short to fit, and nor is a choice in a
+  answer count ("2 of 2"), "2 groups" on an Arrange card and a dialog's count ("5 links will
+  change") are written as they are said (user, 2026-12-25). No badge's words are ever cut short to fit, and nor is a choice in a
   closed select: where a label can be long, use `WrapSelect`, whose box is a button that wraps.
   A dialog's bullet list takes `POINTS` (`GroupFile.tsx`): Mantine's plain `List` runs a long
   item past the dialog's edge.

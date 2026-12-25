@@ -231,6 +231,7 @@ const PuzzleCard = memo(function PuzzleCard({
               color="orange"
               variant="light"
               miw="max-content"
+              tt="none"
               title={`In ${metaCount} groups — dragging moves it and removes it from the others`}
             >
               {metaCount} groups
