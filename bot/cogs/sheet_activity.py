@@ -88,6 +88,10 @@ class SheetActivity(commands.Cog):
         owner = await asyncio.to_thread(PuzzleJsonDb.get_file_owner, file_id)
         if owner is None or owner.hunt_id != hunt_id:
             return  # e.g. the hunt's reference spreadsheet
+        if owner.shared_file is True:
+            # A group's file: a tab a solver adds there is the group's, not
+            # any one puzzle's extra sheet (13 December rule 7).
+            return
         # A mini's !add_sheet holds only the mini's lock but makes its tab in
         # this file, so the minis' locks are held too.
         minis = await asyncio.to_thread(PuzzleJsonDb.get_minis, owner.id)

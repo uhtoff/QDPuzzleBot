@@ -486,3 +486,93 @@ async def test_after_block_move_refreshes_the_puzzles_own_matching_tab():
         with patch.object(w.svc, "_schedule_own_matching_after_move") as matching:
             await w.svc.after_block_move(w.hunt, w.hall)
         matching.assert_called_once_with(w.hunt, w.hall)
+
+
+# --- into and out of a group's file (stage 4) -----------------------------------
+
+GROUP_TABS = [(100, "Plum Meta"), (41, "Kid"), (51, "Done"), (52, "Done notes")]
+
+
+def _done_in_group():
+    done = make_puzzle(id=5, name="Done", solved=True)
+    done.google_sheet_id, done.google_page_id, done.shared_file = "PLUM", "51", True
+    done.additional_sheets = [AdditionalSheetData(
+        id=9, puzzle_id=5, puzzle_name="Done notes", google_page_id="52",
+        google_sheet_id="PLUM")]
+    return done
+
+
+@pytest.mark.asyncio
+async def test_into_a_group_file_the_block_lands_before_the_solved_tabs():
+    with _World() as w:
+        w.tabs_in["PLUM"] = GROUP_TABS
+        w.pdb.get_all_from_hunt.return_value = [w.hall, *w.minis, _done_in_group()]
+        result = await w.svc.move_block(w.hunt, w.hall, "group", "PLUM", now=NOW)
+
+        assert result["ok"] is True
+        # Done's tabs start at index 2: Hall's five tabs take 2, 3, 4, 5, 6 in order.
+        assert [(c.args[0], c.args[3], c.kwargs["index"])
+                for c in w.cog.copy_tab.await_args_list] == [
+            ("11", "PLUM", 2), ("12", "PLUM", 3), ("21", "PLUM", 4), ("31", "PLUM", 5),
+            ("99", "PLUM", 6)]
+        assert [(o.google_sheet_id, o.shared_file) for o in (w.hall, *w.minis)] == [
+            ("PLUM", True)] * 3
+        assert w.moves.record_done.call_args_list[0] == call(
+            10, 1, "move", "OWN", "11", "own", "PLUM", "1011", NOW)
+        w.cog.new_empty_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_into_a_group_file_with_nothing_solved_the_block_is_appended():
+    with _World() as w:
+        w.tabs_in["PLUM"] = GROUP_TABS[:2]
+        w.pdb.get_all_from_hunt.return_value = [w.hall, *w.minis]
+        await w.svc.move_block(w.hunt, w.hall, "group", "PLUM", now=NOW)
+        assert {c.kwargs["index"] for c in w.cog.copy_tab.await_args_list} == {None}
+
+
+@pytest.mark.asyncio
+async def test_a_solved_puzzle_is_collected_into_a_group_file_at_the_end():
+    with _World() as w:
+        w.hall.solved = True
+        w.tabs_in["PLUM"] = GROUP_TABS
+        result = await w.svc.move_block(w.hunt, w.hall, "group", "PLUM", now=NOW)
+
+        assert result["ok"] is True
+        assert {c.kwargs["index"] for c in w.cog.copy_tab.await_args_list} == {None}
+        # Nothing reads the file to find a place among the open tabs.
+        w.pdb.get_all_from_hunt.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_file, kind, to_kind, to_id", [
+    ("PLUM", "group", "own", None),         # out of a group's file
+    ("PLUM", "group", "group", "OTHER"),    # from one group's file to another
+    ("", None, "group", "PLUM"),            # a tab of the hunt's spreadsheet
+])
+async def test_a_solved_puzzle_moves_nowhere_else(in_file, kind, to_kind, to_id):
+    with _World(in_file=in_file, source_tabs=OWN_TABS) as w:
+        w.files.kind_of.side_effect = lambda hunt_id, sid: kind if sid else None
+        w.hall.solved = True
+        assert await w.svc.move_block(w.hunt, w.hall, to_kind, to_id, now=NOW) == {
+            "ok": False, "reason": "solved"}
+        w.untouched()
+
+
+@pytest.mark.asyncio
+async def test_leaving_a_group_file_takes_only_the_block_and_is_no_longer_shared():
+    tabs = [(100, "Plum Meta"), *OWN_TABS]
+    with _World(in_file="PLUM", source_tabs=tabs) as w:
+        w.files.kind_of.side_effect = lambda hunt_id, sid: "group" if sid == "PLUM" else None
+        for owner in (w.hall, *w.minis):
+            owner.shared_file = True
+        result = await w.to_own()
+
+        assert result["ok"] is True
+        # Scratch (99) and Plum Meta (100) are not Hall's: they stay.
+        assert [c.args[0] for c in w.cog.copy_tab.await_args_list] == ["11", "12", "21", "31"]
+        w.cog.delete_tabs.assert_awaited_once_with("PLUM", ["11", "12", "21", "31"])
+        assert w.cog.write_stub_tab.await_args.args[:2] == ("PLUM", "Moved: Hall")
+        assert [(o.google_sheet_id, o.shared_file) for o in (w.hall, *w.minis)] == [
+            ("NEWFILE", False)] * 3
+        assert w.moves.schedule.call_args.kwargs["from_kind"] == "group"

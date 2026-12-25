@@ -160,6 +160,9 @@ _UNSTORED_SETTING_KEYS = {
         "header_layout": "It's fixed when the puzzle is created, from the hunt's "
                          "`header_style` (`!update_settings header_style full|compact`); "
                          "an existing tab isn't converted.",
+        "shared_file": "It's worked out from where the puzzle's sheet is; use "
+                       "`!move_sheet_to` / `!own_file`.",
+        "sheet_moved_once": "The bot sets it when a puzzle's sheet is moved; it isn't a setting.",
     },
     HuntData: {
         "voice_channel_id": "The bot manages voice channels: use `!voice` (`!vc`) and "
@@ -175,6 +178,8 @@ _UNSTORED_SETTING_KEYS = {
     TagGroupData: {
         "expected_feeding_answers": "Use `!feeders N` (or `N?`, or `clear`).",
         "expected_feeding_answers_confirmed": "Use `!feeders N` (or `N?`, or `clear`).",
+        "google_sheet_id": "A group's file is set by `!collect_sheets` / `!move_sheet_to`, "
+                           "not by hand.",
     },
 }
 

@@ -76,13 +76,34 @@ def in_own_file(hunt, puzzle) -> bool:
     return new_sheets_get_own_file(hunt) and not getattr(puzzle, "google_page_id", "")
 
 
+def has_own_file(puzzle) -> bool:
+    """Is the spreadsheet *puzzle* names ITS OWN: one it may delete, rename and
+    move between the hunt's folders? It names one, it is not a subpuzzle (whose
+    tab is in its parent's file) and the file is not a group's (shared_file,
+    read at load). Ask this before any whole-file operation; a bare
+    ``google_sheet_id`` test takes a group's file with one puzzle."""
+    return (bool(getattr(puzzle, "google_sheet_id", ""))
+            and not getattr(puzzle, "mini_of", None)
+            and getattr(puzzle, "shared_file", False) is not True)
+
+
+def in_group_file(puzzle) -> bool:
+    """Is *puzzle*'s tab in a group's file (its own tab, or its parent's block
+    there)? The file then behaves as a shared one: solving moves a tab, not the
+    file, and a browser tab is matched on spreadsheet and tab."""
+    return (bool(getattr(puzzle, "google_sheet_id", ""))
+            and getattr(puzzle, "shared_file", False) is True)
+
+
 def file_kind(hunt, puzzle, recorded: "str | None" = None) -> str:
     """The kind of spreadsheet *puzzle*'s tab is in. *recorded* is the file's
-    sheet_files.kind when the caller has looked it up (SheetFilesDb.kind_of):
-    only that can tell a group's file from a puzzle's own, so without it a
-    named file reads as 'own'."""
+    sheet_files.kind when the caller has looked it up (SheetFilesDb.kind_of);
+    without it the puzzle's own shared_file flag (read at load) tells a group's
+    file from a puzzle's own."""
     if getattr(puzzle, "google_sheet_id", ""):
-        return FILE_GROUP if recorded == FILE_GROUP else FILE_OWN
+        if recorded == FILE_GROUP or (recorded is None and in_group_file(puzzle)):
+            return FILE_GROUP
+        return FILE_OWN
     if getattr(puzzle, "on_solved_sheet", False) and getattr(hunt, "solved_sheet_id", ""):
         return FILE_SOLVED
     return FILE_HUNT

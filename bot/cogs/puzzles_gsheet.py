@@ -17,7 +17,8 @@ from bot.store import PuzzleData
 from bot.cogs.sheet_layout import COMPACT_EXTRA_GEOMETRY, COMPACT_GEOMETRY, HeaderGeometry
 from bot.core.constants import HEADER_COMPACT, HEADER_FULL
 from bot.core.matching import HUNT_LAYOUT, MatchingLayout
-from bot.core.sheet_location import Link, in_own_file, new_sheets_get_own_file, spreadsheet_for
+from bot.core.sheet_location import (Link, has_own_file, in_group_file, in_own_file,
+                                     new_sheets_get_own_file, spreadsheet_for)
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
     contribution_table_name, page_table_renames, select_table,
@@ -584,6 +585,22 @@ class GoogleSheets(commands.Cog):
             end_index = len((await self.sheet_list(spreadsheet_id)).get('sheets', []))
         return self._sheet_props_request(sheet_id, 'index', end_index)
 
+    async def move_tabs_to_index(self, spreadsheet_id: str, page_ids, index=None) -> None:
+        """Move tabs within one spreadsheet, keeping their order: to the end
+        (*index* None), or so that the first lands at *index* and the rest
+        follow it. One batch (and one read, for the end). For tabs that are to
+        the RIGHT of *index* now (a block coming back from the solved end):
+        each is sent to *index* in reverse, so the first, sent last, ends there."""
+        pages = [page for page in page_ids if page not in (None, "")]
+        if not pages:
+            return
+        if index is None:
+            end = len((await self.sheet_list(spreadsheet_id)).get('sheets', []))
+            requests = [self.move_sheet_to_index(page, end) for page in pages]
+        else:
+            requests = [self.move_sheet_to_index(page, index) for page in reversed(pages)]
+        await self.batch_update({'requests': requests}, spreadsheet_id=spreadsheet_id)
+
     async def compute_insert_index(self, is_target: bool, puzzles,
                                    spreadsheet_id: str | None = None) -> int:
         """Return the correct tab insertion index for a new puzzle, among the
@@ -659,7 +676,7 @@ class GoogleSheets(commands.Cog):
     def change_tab_colour(self, colour, sheet_id):
         return self._sheet_props_request(sheet_id, 'tabColor', {colour: 1})
 
-    async def add_new_puzzle_sheet(self, puzzle: PuzzleData, index = INITIAL_OFFSET,
+    async def add_new_puzzle_sheet(self, puzzle: PuzzleData, index: "int | None" = INITIAL_OFFSET,
                                    header_links=None):
         # A mini made ready for given answers (its creator set given_ready) gets
         # the target layout from the start, so nothing on its tab ever moves.
@@ -715,12 +732,13 @@ class GoogleSheets(commands.Cog):
         await self.update_puzzle_info(puzzle_data, update_name)
 
     async def delete_puzzle_spreadsheet(self, puzzle_data: PuzzleData):
-        """Delete a puzzle's sheet. A puzzle with its own file (files mode: a
-        file id and no parent) loses the whole file; anything else -- a tab
-        puzzle, or a mini, whose file id is its minimeta's -- loses only its
-        tab, in the spreadsheet the location rule names. Decided from the row,
-        so a mini can never take its minimeta's file with it."""
-        if puzzle_data.google_sheet_id and not puzzle_data.mini_of:
+        """Delete a puzzle's sheet. A puzzle with its own file (has_own_file: a
+        file id, no parent, not a group's file) loses the whole file; anything
+        else -- a tab puzzle, a mini, whose file id is its minimeta's, or a
+        puzzle in a group's file -- loses only its tab, in the spreadsheet the
+        location rule names. Decided from the row, so a mini can never take its
+        minimeta's file with it, nor any puzzle a group's."""
+        if has_own_file(puzzle_data):
             if puzzle_data.google_sheet_id in (self.get_spreadsheet_id(),
                                                self.get_solved_sheet_id()):
                 # Never take a hunt-level spreadsheet (the reference or solved
@@ -942,13 +960,15 @@ class GoogleSheets(commands.Cog):
         decided by the puzzle's file, not the hunt's mode (in_own_file).
         own_file is a puzzle with its own spreadsheet (targets and minimetas
         included) -- a mini (subpuzzle tag, mini_of) lives in its minimeta's
-        file instead."""
+        file instead, and a puzzle in a group's file (in_group_file) shares it."""
         files = hunt is not None and in_own_file(hunt, puzzle_data)
         if files and not puzzle_data.google_sheet_id:
             # No file (its copy failed): there is nothing to address, and the
             # location rule would otherwise fall back to the reference sheet.
             raise RuntimeError("puzzle_sheet_missing")
-        return files, files and not puzzle_data.mini_of
+        # A puzzle in a group's file is placed as a tab among others: its tab
+        # moves, the file does not (the service settles the file's folder).
+        return files, files and not puzzle_data.mini_of and not in_group_file(puzzle_data)
 
     async def _move_puzzle_file(self, puzzle_data, to_folder, from_folder) -> None:
         """Files mode: move a solved/unsolved puzzle's file between the hunt's
@@ -1500,13 +1520,19 @@ class GoogleSheets(commands.Cog):
         minimeta's file, which the caller has set as its google_sheet_id --
         without one it is refused before any call (parent_sheet_missing)."""
         if hunt is not None and new_sheets_get_own_file(hunt):
-            if not puzzle_data.mini_of:
+            # A puzzle made in a group that has a file already names it (the
+            # caller set google_sheet_id): it gets a tab there, as a mini does.
+            if not puzzle_data.mini_of and not puzzle_data.google_sheet_id:
                 await self.create_puzzle_file(puzzle_data, hunt.drive_folder_id,
                                               header_links=header_links)
                 return
             if not puzzle_data.google_sheet_id:
                 raise RuntimeError("parent_sheet_missing")
-        puzzle_index = index if index is not None else self.INITIAL_OFFSET
+        puzzle_index: "int | None" = index if index is not None else self.INITIAL_OFFSET
+        if index is None and in_group_file(puzzle_data) and not puzzle_data.mini_of:
+            # A group's file with no solved puzzle's tabs yet: the end (an
+            # addSheet with no index appends).
+            puzzle_index = None
         # Forwarded only when given, so the no-links call keeps its old shape.
         extra = {"header_links": header_links} if header_links else {}
         page_before = puzzle_data.google_page_id
