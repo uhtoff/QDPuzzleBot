@@ -4072,6 +4072,18 @@ async def create_meta(uid):
     if group_type not in TYPE_DEFAULTS and group_type not in GROUP_TYPE_INPUT_ALIASES:
         return jsonify({"error": "bad_type"}), 400
 
+    # Optional: the group whose spreadsheet the new target's sheet goes into
+    # (as `!mp Name sheet=<group>`). Absent or null: a sheet of its own.
+    sheet_group = None
+    if body.get("sheet_tag_group_id") is not None:
+        from bot.store import TagGroupJsonDb
+        try:
+            sheet_group = TagGroupJsonDb.get_by_attr(id=int(body["sheet_tag_group_id"]))
+        except (TypeError, ValueError):
+            sheet_group = None
+        if sheet_group is None or sheet_group.hunt_id != hunt_obj.id:
+            return jsonify({"error": "bad_sheet_group"}), 400
+
     # create_tag_group's notifier needs the bot object itself, not just the guild.
     bot = bot_app().bot
     try:
@@ -4088,6 +4100,7 @@ async def create_meta(uid):
                 notifier=DiscordNotifier(bot),
                 meta_puzzle_name=meta_puzzle_name,
                 round_type=stored_type,
+                sheet_group=sheet_group,
             )
         # Post-create: some types override the column's source_mode default.
         source_mode = default_source_mode_for(stored_type)

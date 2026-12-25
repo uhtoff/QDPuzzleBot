@@ -1563,16 +1563,27 @@ A third arrangement sits between the two: **one spreadsheet per group**, with ea
 group's puzzles a tab in it. It gives a short tab bar holding just that group's puzzles, and
 ordinary formulas between a target puzzle and the puzzles that feed it.
 
-- A group gets its spreadsheet when it is made: its target puzzle's own file becomes the
-  group's file, with the same link. A target made inside another group's category shares
-  that group's spreadsheet, so a cluster of groups can be one file.
+- A group gets its spreadsheet when it is made. A group with a target puzzle: the target
+  gets a spreadsheet of its own, which is the group's file. A group with no target gets a
+  spreadsheet with one tab, a notes tab named after the group, which stays first.
+- When you make a group with a target you can put the target's sheet in **another group's
+  spreadsheet** instead, so a cluster of groups is one file: in the dashboard's new-group
+  dialog, **Its target puzzle's sheet**; from Discord, `!mp Big Top sheet=Plum`. The new
+  group still gets its own Discord category.
+- Making an existing puzzle a target leaves its sheet where it is. If it is in a group's
+  spreadsheet, the new group shares that spreadsheet.
+- In a spreadsheet that holds several groups, the target puzzles' tabs are kept together
+  at the far left.
 - A puzzle made in a group is a tab in the group's file. A puzzle made outside any group is
   a tab in the hunt's **Reference spreadsheet**, beside the other puzzles still waiting for
   a group. An admin can change that in the hunt's **Manage** view (Sheets, **Puzzles with
   no group share the Reference spreadsheet**) so that each gets a spreadsheet of its own
   instead; from Discord, `!update_settings shared_unassigned_sheet off`.
 - If a puzzle that is a tab in the Reference spreadsheet is made a group's target, its tab
-  moves into a file of its own, which becomes the group's file. Its link changes that once.
+  stays there, and puzzles made in that group join it in the Reference spreadsheet. To give
+  the group a spreadsheet of its own, use **Extract to own category…** (or
+  `!extract_target_to_category`) and accept the offer: the target's tab moves into a new
+  file and its link changes that once.
 - The first time a puzzle with no group is **moved** onto a target (Move to meta, or
   dragged onto a group in Arrange), its sheet becomes a tab in that group's file, and **its
   link changes that one time**. After that it stays put, whatever it is tagged onto later.

@@ -2127,14 +2127,14 @@ class MySQLSheetFileDb(_MySQLBaseDb):
             return None
         return self._fetch_one(
             "SELECT id, hunt_id, spreadsheet_id, kind, forming_group_id, in_solved_folder, "
-            "last_edit_at FROM sheet_files WHERE hunt_id = %s AND spreadsheet_id = %s",
+            "last_edit_at, notes_page_id FROM sheet_files WHERE hunt_id = %s AND spreadsheet_id = %s",
             (hunt_id, spreadsheet_id))
 
     def group_files(self, hunt_id) -> list:
         """Every group's file of *hunt_id*, as row_of rows, oldest first."""
         return self._fetch_all(
             "SELECT id, hunt_id, spreadsheet_id, kind, forming_group_id, in_solved_folder, "
-            "last_edit_at FROM sheet_files WHERE hunt_id = %s AND kind = 'group' ORDER BY id",
+            "last_edit_at, notes_page_id FROM sheet_files WHERE hunt_id = %s AND kind = 'group' ORDER BY id",
             (hunt_id,))
 
     def make_group(self, hunt_id, spreadsheet_id, forming_group_id, in_solved_folder) -> None:
@@ -2150,6 +2150,13 @@ class MySQLSheetFileDb(_MySQLBaseDb):
             "in_solved_folder = IF(kind = 'group', in_solved_folder, VALUES(in_solved_folder)), "
             "kind = 'group'",
             (hunt_id, spreadsheet_id, forming_group_id, 1 if in_solved_folder else 0))
+
+    def set_notes_page(self, hunt_id, spreadsheet_id, page_id) -> None:
+        """Record a group file's notes tab (migration 092): the tab a plain
+        group's file is made with, which stays first."""
+        self._exec("UPDATE sheet_files SET notes_page_id = %s "
+                   "WHERE hunt_id = %s AND spreadsheet_id = %s AND kind = 'group'",
+                   (str(page_id or ""), hunt_id, spreadsheet_id))
 
     def set_forming_group(self, hunt_id, spreadsheet_id, group_id) -> None:
         self._exec("UPDATE sheet_files SET forming_group_id = %s "

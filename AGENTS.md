@@ -422,6 +422,16 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   **Target puzzles sit together at the far left of a shared file** (`_group_file_target_index`,
   `_targets_to_the_left` on promotion, and wherever a target's block is placed); other unsolved puzzles go
   before the solved ones, as before.
+- **The sheet choice for a new target** (user, 2026-12-25): `create_tag_group(..., sheet_group=)` makes the new
+  target's sheet a tab in that group's spreadsheet (`!mp Name sheet=<group>`, split off by
+  `split_sheet_option`; `sheet_tag_group_id` on `POST /hunts/<uid>/metas`; a select in the new-group dialog).
+  Default: a sheet of its own. **Sharing a sheet says nothing about Discord**: the new group always gets its
+  own category.
+- **A plain group has a file too** (user, 2026-12-25; migration 092): a group with no target gets a new
+  spreadsheet with one tab, a notes tab named after the group, recorded in `sheet_files.notes_page_id`, which
+  stays first (`_make_plain_group_file`, reached through `ensure_group_file`). Made when the group is made in
+  a groups hunt, and on demand by collect or a move anywhere with a Drive folder. Its members have no feed
+  tag, so taking a puzzle out of a group altogether also asks the return question (`untag_from`).
 - **The mode can be changed at any time, and nothing moves when it is** (user, 2026-12-24; stage 6).
   `set_sheet_mode` takes any of the three modes whatever the hunt holds; the old `sheet_mode_locked` refusal is
   gone. With a puzzle or a group in the hunt it is `_set_mode_in_place`: only the defaults change, nothing is

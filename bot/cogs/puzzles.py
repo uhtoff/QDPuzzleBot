@@ -314,6 +314,26 @@ SHEET_MODE_REFUSALS = {
 }
 
 
+# `!mp Name sheet=<group>`: the group whose spreadsheet the new target's sheet
+# goes into, for the length of that one command (read by _create_one_group, so
+# a single create and a list of names both get it). None: a sheet of its own.
+_NEW_TARGET_SHEET_GROUP: "contextvars.ContextVar" = contextvars.ContextVar(
+    "new_target_sheet_group", default=None)
+
+
+def split_sheet_option(arg: str) -> "tuple[str, str | None]":
+    """`Big Top sheet=Plum` -> ("Big Top", "Plum"); no option -> (arg, None).
+    The option is the LAST ` sheet=` in the text and runs to its end (a group
+    name may have spaces; quotes around it are dropped), so it goes after the
+    name or the list of names. A bare `sheet=` gives ""."""
+    lowered = arg.lower()
+    at = max(lowered.rfind(" sheet="), 0 if lowered.startswith("sheet=") else -1)
+    if at < 0:
+        return arg, None
+    start = at + (len(" sheet=") if lowered[at] == " " else len("sheet="))
+    return arg[:at].rstrip(), arg[start:].strip().strip('"').strip()
+
+
 def with_hunt_sheet_mutex():
     """Serialize a sheet command that has NO puzzle in context, on its hunt.
 
@@ -3678,6 +3698,10 @@ class Puzzles(commands.Cog):
                 ":exclamation: Category creation failed — server may be full or "
                 "the category already exists."
             )
+        elif code == "no_group_file":
+            await ctx.send(
+                ":x: The group named after `sheet=` has no spreadsheet to share, and "
+                "can't have one. Nothing was created.")
         return new_round, puzzle    # (None, None) when it failed: the error was sent above
 
     # Why a group in a list was not created, by create_tag_group's refusal code.
@@ -3687,6 +3711,7 @@ class Puzzles(commands.Cog):
         "no_category_space": "its category could not be created (server full?)",
         "category_exists": "its category already exists",
         "no_space": "not enough room on the server",
+        "no_group_file": "the group named after `sheet=` has no spreadsheet to share",
     }
 
     async def _create_one_group(self, ctx, hunt, round_name, input_label, group_type):
@@ -3709,6 +3734,7 @@ class Puzzles(commands.Cog):
                     notifier=notifier,
                     meta_puzzle_name=meta_puzzle_name,
                     round_type=group_type,
+                    sheet_group=_NEW_TARGET_SHEET_GROUP.get(),
                 )
             # Post-create: some types override the column's source_mode default.
             source_mode = default_source_mode_for(group_type)
@@ -3804,11 +3830,29 @@ class Puzzles(commands.Cog):
         Organisers/admins only — creating a group is gated like renaming, deleting
         and converting one. Adding a puzzle (`!p`) stays open to everyone.
         Several at once: `!mp Alpha, Beta, Gamma` shows the list back and asks
-        before creating them (or the whole line as one name)."""
+        before creating them (or the whole line as one name).
+        A new target gets a spreadsheet of its own. To make it a tab in another
+        group's spreadsheet instead, end with `sheet=<group code or name>`:
+        `!mp Big Top sheet=Plum` (with a list, every one of them goes there). It
+        still gets its own Discord category. Not for a group with no target."""
 
         if self.get_channel_type(ctx) != "Hunt":
             await ctx.channel.send(":x: This command must be done from the main Hunt channel")
             return
+
+        arg, sheet_ref = split_sheet_option(arg)
+        sheet_group = None
+        if sheet_ref is not None:
+            if not arg:
+                return await ctx.send(":x: Give the new group's name before `sheet=`.")
+            if ctx.invoked_with.casefold() in ("new_group", "group", "g"):
+                return await ctx.send(
+                    ":x: `sheet=` is for a group with a target puzzle (`!mp`, `!cs`, `!ra`, "
+                    "`!r`). A group with no target gets a spreadsheet of its own.")
+            sheet_group = await self.resolve_target_group(ctx, sheet_ref)
+            if sheet_group is None:
+                return None     # resolve_target_group already replied
+        _NEW_TARGET_SHEET_GROUP.set(sheet_group)
 
         # A list checks the room for each group as it goes, and says so up front.
         if not split_names(arg).is_list and await self.check_available_space(ctx,5,1) is False:

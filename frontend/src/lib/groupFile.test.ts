@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { BoardGroup, Puzzle } from "../types";
-import { fileLabel, groupCanHaveFile, inFileOf, moveTargets, sheetsFoldCarries, sheetsToCollect } from "./groupFile";
+import {
+  fileLabel,
+  groupCanHaveFile,
+  inFileOf,
+  moveTargets,
+  sheetChoicesForNewTarget,
+  sheetsFoldCarries,
+  sheetsToCollect,
+} from "./groupFile";
 
 type Place = Puzzle["sheet_file"];
 const own = (file: string): Place => ({ kind: "own", file_id: file, groups: [] });
@@ -101,6 +109,34 @@ describe("groupCanHaveFile", () => {
     expect(groupCanHaveFile(group(7, [puzzle(100, tab)]))).toBe(false);
     expect(groupCanHaveFile(group(7, [puzzle(2, own("OWN2"))]))).toBe(false); // no target on the board
     expect(groupCanHaveFile(group(7, [], { file_url: "URL" }))).toBe(true);
+  });
+});
+
+describe("a plain group", () => {
+  it("can have a file of its own wherever the hunt has a folder", () => {
+    const plain = group(7, [puzzle(2, own("OWN2"))], { target_puzzle_id: 0 });
+    expect(groupCanHaveFile(plain, true)).toBe(true);
+    expect(groupCanHaveFile(plain, false)).toBe(false);
+  });
+});
+
+describe("sheetChoicesForNewTarget", () => {
+  it("lists each group's file once, named after every group in it", () => {
+    const board = [
+      group(7, [], { name: "Sideshow Alley", file_url: "SHARED", file_groups: ["Sideshow Alley", "Big Top"] }),
+      group(8, [], { name: "Big Top", file_url: "SHARED", file_groups: ["Sideshow Alley", "Big Top"] }),
+      group(9, [], { name: "Plum", file_url: "PLUMURL", file_groups: ["Plum"] }),
+      group(10, [], { name: "No file" }),
+      group(0, [], { name: "Unassigned Feeders", file_url: "X", bucket: "unassigned" }),
+    ];
+    expect(sheetChoicesForNewTarget(board)).toEqual([
+      { groupId: 7, label: "In Sideshow Alley and Big Top's file" },
+      { groupId: 9, label: "In Plum's file" },
+    ]);
+  });
+
+  it("offers nothing when no group has a file", () => {
+    expect(sheetChoicesForNewTarget([group(7, [])])).toEqual([]);
   });
 });
 

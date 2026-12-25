@@ -5,6 +5,7 @@ import { useDisclosure } from "@mantine/hooks";
 import { IconPlus } from "@tabler/icons-react";
 import type { HuntDetail } from "../types";
 import { useCreateMeta, useCreatePuzzle, type MetaType } from "../api";
+import { sheetChoicesForNewTarget } from "../lib/groupFile";
 import { notifyError } from "../util";
 import { useChannelClashPrompt } from "./ChannelClashPrompt";
 import { NameListField } from "./NameListField";
@@ -61,6 +62,13 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
   const [metaCode, setMetaCode] = useState<string | null>(metaOptions[0]?.value ?? UNASSIGNED);
   const [metaName, setMetaName] = useState("");
   const [metaType, setMetaType] = useState<MetaType>(DEFAULT_CREATE_TYPE);
+  // Where a new TARGET puzzle's sheet goes: a spreadsheet of its own (the
+  // default), or a tab in another group's. A group with no target has no
+  // target sheet to place, so the choice is not offered for it.
+  const sheetChoices = useMemo(() => sheetChoicesForNewTarget(detail.board), [detail.board]);
+  const [sheetGroup, setSheetGroup] = useState<string>("own");
+  const offersSheetChoice = metaType !== "Group" && sheetChoices.length > 0;
+  const chosenSheetGroup = offersSheetChoice && sheetGroup !== "own" ? Number(sheetGroup) : null;
   // "Add several at once": the name box holds one name per line.
   const [puzzleSeveral, setPuzzleSeveral] = useState(false);
   const [metaSeveral, setMetaSeveral] = useState(false);
@@ -130,12 +138,12 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
     void makePuzzle(name, code);
   }
 
-  async function makeGroup(name: string, type: MetaType) {
+  async function makeGroup(name: string, type: MetaType, sheetTagGroupId: number | null) {
     const id = `create-group-${Date.now()}-${Math.random()}`;
     notifications.show({ id, loading: true, message: `Making group "${name}"…`,
                          autoClose: false, withCloseButton: false });
     try {
-      await createMeta.mutateAsync({ name, type });
+      await createMeta.mutateAsync({ name, type, sheetTagGroupId });
       notifications.update({ id, loading: false, color: "green", message: `Created group "${name}"`,
                              autoClose: 4000, withCloseButton: true });
     } catch (err) {
@@ -149,12 +157,13 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
       const wanted = metaPlan.wanted;
       if (!wanted.length || metaPlan.tooMany) return;
       const type = metaType;
+      const sheetTagGroupId = chosenSheetGroup;
       setMetaName("");
       setMetaSeveral(false);
       meta.close();
       void trackInToast({
         pending: `Making ${wanted.length} groups…`,
-        run: () => createEach(wanted, (name) => createMeta.mutateAsync({ name, type })),
+        run: () => createEach(wanted, (name) => createMeta.mutateAsync({ name, type, sheetTagGroupId })),
         done: (result) => listSummary("group", result),
         failed: (reason) => reason,
       });
@@ -164,7 +173,7 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
     if (!name) return;
     setMetaName("");
     meta.close();
-    void makeGroup(name, metaType);
+    void makeGroup(name, metaType, chosenSheetGroup);
   }
 
   return (
@@ -232,6 +241,20 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
             onChange={(v) => setMetaType((v as MetaType) ?? DEFAULT_CREATE_TYPE)}
             allowDeselect={false}
           />
+          {offersSheetChoice && (
+            <Select
+              label="Its target puzzle's sheet"
+              description="Sharing a spreadsheet keeps a cluster of groups in one file. The new group still gets its own Discord category."
+              data={[
+                { value: "own", label: "A spreadsheet of its own" },
+                ...sheetChoices.map((c) => ({ value: String(c.groupId), label: c.label })),
+              ]}
+              value={sheetGroup}
+              onChange={(v) => setSheetGroup(v ?? "own")}
+              allowDeselect={false}
+              comboboxProps={{ withinPortal: true }}
+            />
+          )}
           <Button color="grape" onClick={submitMeta}
             disabled={metaSeveral ? !metaPlan.wanted.length || metaPlan.tooMany : !metaName.trim()}>
             {createLabel("group", metaPlan.wanted.length, metaSeveral)}

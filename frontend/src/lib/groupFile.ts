@@ -43,9 +43,14 @@ export function sheetsToCollect(group: BoardGroup): Puzzle[] {
   });
 }
 
-/** Can this group have a file at all? Its target puzzle must be in a file, not a tab of the hunt's spreadsheet. */
-export function groupCanHaveFile(group: BoardGroup): boolean {
+/**
+ * Can this group have a file at all? One with a target: its target puzzle must be in a file,
+ * not a tab of the hunt's spreadsheet. A plain group (no target) gets a new file of its own,
+ * which needs the hunt to have a Drive folder.
+ */
+export function groupCanHaveFile(group: BoardGroup, hasFolder = true): boolean {
   if (group.file_url) return true;
+  if (!group.target_puzzle_id) return hasFolder;
   const target = group.puzzles.find((p) => p.id === group.target_puzzle_id);
   return target?.sheet_file != null && target.sheet_file.kind !== "hunt";
 }
@@ -63,6 +68,23 @@ export function sheetsFoldCarries(group: BoardGroup, destination: BoardGroup, mo
     if (p.sheet_file.kind === "own") return true;
     return movePlaced && !p.solved;
   });
+}
+
+/**
+ * The spreadsheets a NEW target puzzle's sheet can be made in instead of a file of its own:
+ * one entry per group's file (a file shared by several groups is listed once, named after all
+ * of them), with the id of one group that names it to send to the server.
+ */
+export function sheetChoicesForNewTarget(board: BoardGroup[]): { groupId: number; label: string }[] {
+  const seen = new Set<string>();
+  const out: { groupId: number; label: string }[] = [];
+  for (const g of board) {
+    if (!g.file_url || g.bucket != null || seen.has(g.file_url)) continue;
+    seen.add(g.file_url);
+    const names = g.file_groups && g.file_groups.length > 0 ? g.file_groups : [g.name];
+    out.push({ groupId: g.tag_group_id, label: `In ${fileLabel(names, false)}` });
+  }
+  return out;
 }
 
 /** The groups a puzzle's sheet can be moved into: the ones it is tagged into, other than a group it is the target of. */

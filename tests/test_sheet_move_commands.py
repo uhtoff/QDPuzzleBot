@@ -139,3 +139,18 @@ async def test_collect_with_no_group_named_uses_the_channels_group_or_asks_for_o
     cog, ctx, *_ = _setup(group=None)
     await cog_module.Puzzles.collect_sheets.callback(cog, ctx, group="")
     assert "Say which group" in _said(ctx)
+
+
+# --- `!mp Name sheet=<group>` (user, 2026-12-25) ---------------------------------
+
+@pytest.mark.parametrize("arg, expected", [
+    ("Big Top", ("Big Top", None)),
+    ("Big Top sheet=Plum", ("Big Top", "Plum")),
+    ("Big Top SHEET=Plum Round", ("Big Top", "Plum Round")),
+    ('A, B, C sheet="The Shell Game"', ("A, B, C", "The Shell Game")),
+    ("Spreadsheet=fun", ("Spreadsheet=fun", None)),          # part of a name, not the option
+    ("Big Top sheet=", ("Big Top", "")),
+    ("sheet=Plum", ("", "Plum")),
+])
+def test_the_sheet_option_is_split_off_the_end(arg, expected):
+    assert cog_module.split_sheet_option(arg) == expected

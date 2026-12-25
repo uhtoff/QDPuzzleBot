@@ -468,7 +468,8 @@ async def test_a_group_that_has_a_file_keeps_it():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change, reason", [
-    (lambda t, g: setattr(g, "target_puzzle_id", 0), "group_no_target"),
+    # (A group with NO target is no longer refused: it gets a new file of its
+    # own, tests/test_groups_mode.py. One whose target has gone still is.)
     (lambda t, g: setattr(g, "target_puzzle_id", 999), "group_no_target"),
     (lambda t, g: setattr(t, "google_sheet_id", ""), "target_not_in_a_file"),
     (lambda t, g: setattr(t, "mini_of", 5), "target_not_in_a_file"),

@@ -59,6 +59,7 @@ SHEET_MOVE_REFUSALS = {
         "That group's target puzzle is a tab in the hunt's spreadsheet, not a file, "
         "so the group can't have a file."),
     "no_group_file": "That group has no file.",
+    "bad_sheet_group": "That group isn't in this hunt.",
     "group_target": (
         "This puzzle is its group's target: the group's file is the one it is in, "
         "so it stays there."),

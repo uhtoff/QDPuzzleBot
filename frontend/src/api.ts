@@ -172,6 +172,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "That puzzle is already another group's target, and a puzzle can only be the target of one group.";
     case "is_mini":
       return "That puzzle is a mini, so it can't be a group's target.";
+    case "no_group_file":
+      return "That group has no spreadsheet to share, so nothing was created.";
     case "bad_type":
       return "That isn't a type a group's target can be.";
     case "type_needed":
@@ -1152,10 +1154,16 @@ export type MetaType = "Metapuzzle" | "Group" | "Capstone" | "Runaround" | "Roun
 export function useCreateMeta(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ name, type }: { name: string; type?: MetaType }) =>
+    mutationFn: ({ name, type, sheetTagGroupId }: {
+      name: string;
+      type?: MetaType;
+      /** The group whose spreadsheet the new target's sheet goes into; absent: its own. */
+      sheetTagGroupId?: number | null;
+    }) =>
       apiSend<{ ok: boolean; group_code: string }>(`/api/hunts/${uid}/metas`, "POST", {
         name,
         ...(type ? { type } : {}),
+        ...(sheetTagGroupId != null ? { sheet_tag_group_id: sheetTagGroupId } : {}),
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });

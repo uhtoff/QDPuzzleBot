@@ -120,14 +120,22 @@ async def test_a_refused_move_runs_no_follow_ups():
 
 
 @pytest.mark.asyncio
-async def test_a_group_with_no_target_or_no_group_is_refused_before_any_lock():
+async def test_a_group_that_has_gone_is_refused_before_any_lock():
     with _World() as w:
-        w.group.target_puzzle_id = 0
-        assert await sheet_ops.move_into_group(w.service, w.hunt, 1, 7) == {
-            "ok": False, "reason": "group_no_target"}
         assert await sheet_ops.move_into_group(w.service, w.hunt, 1, 999) == {
             "ok": False, "reason": "no_group"}
         assert w.log == []
+
+
+@pytest.mark.asyncio
+async def test_a_plain_groups_file_is_made_with_no_target_lock_to_take():
+    """A group with no target used to be refused here. It now gets a file of
+    its own (user, 2026-12-25); there is no target whose lock could guard it."""
+    with _World() as w:
+        w.group.target_puzzle_id = 0
+        result = await sheet_ops.move_into_group(w.service, w.hunt, 1, 7)
+        assert result["ok"] is True and result["file_made"] is True
+        assert w.log == [("ensure", []), ("move 1", [1, 2, 3]), ("after 1", [])]
 
 
 @pytest.mark.asyncio

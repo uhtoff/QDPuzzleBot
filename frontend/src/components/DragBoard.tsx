@@ -436,6 +436,7 @@ const Column = memo(function Column({
   onExtractCategory,
   onFoldCategory,
   onCollectSheets,
+  hasFolder,
   onDeleteGroup,
 }: {
   group: BoardGroup;
@@ -459,6 +460,8 @@ const Column = memo(function Column({
   onExtractCategory: (group: BoardGroup) => void;
   onFoldCategory: (group: BoardGroup) => void;
   onCollectSheets: (group: BoardGroup) => void;
+  /** The hunt has a Drive folder (without one no group can have a file). */
+  hasFolder: boolean;
   onDeleteGroup: (group: BoardGroup) => void;
 }) {
   // The Unassigned and Feeds Nothing buckets are drop targets too (not real
@@ -606,7 +609,7 @@ const Column = memo(function Column({
                       <Menu.Divider />
                       {/* Only where the group can have a file: its target is in one
                           (never in a hunt whose puzzles are all tabs). */}
-                      {groupCanHaveFile(group) && (
+                      {groupCanHaveFile(group, hasFolder) && (
                         <>
                           <Menu.Label>Sheets</Menu.Label>
                           <Menu.Item
@@ -1379,6 +1382,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
                 onExtractCategory={setExtractTarget}
                 onFoldCategory={setFoldTarget}
                 onCollectSheets={setCollectTarget}
+                hasFolder={detail.hunt.drive_folder_url != null}
                 onDeleteGroup={onDeleteGroup}
               />
             ))}

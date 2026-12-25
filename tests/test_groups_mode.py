@@ -588,16 +588,18 @@ async def test_only_an_untag_that_takes_a_feed_tag_away_can_send_a_sheet_back():
     """A puzzle that only informs its group, in the group's file, lost its
     place when ANY other tag of its was removed."""
     svc, hunt = _service(), _hunt()
-    pool = make_round(id=30, name="Pool", target_puzzle_id=0)
     hall = _puzzle(file=PLUM, shared=True)
     hall.add_edge(7, "informs")
-    hall.add_edge(30, "none")
-    scheduled = await _untag(svc, hunt, hall, pool, None)
+    hall.add_edge(7, "feeds")
+    # Taking away one KIND of tag that is not the feed tag: nothing to decide.
+    scheduled = await _untag(svc, hunt, hall, _plum(), "informs")
     scheduled.assert_not_called()
 
-    hall.add_edge(7, "feeds")
     scheduled = await _untag(svc, hunt, hall, _plum(), "feeds")
     scheduled.assert_called_once_with(hunt, hall)
+    # (Taking a puzzle out of a group altogether also asks the question, since
+    # a plain group's members have no feed tag: the answer then comes from
+    # what is left, _still_in_a_group_of_its_file. See the plain-group tests.)
 
 
 @pytest.mark.asyncio
@@ -919,3 +921,183 @@ def test_only_a_group_whose_target_is_an_unsolved_tab_of_the_hunts_sheet_is_offe
         assert PuzzleService.target_is_a_hunt_tab(no_folder, _plum(file="")) is False
         pdb.get_by_attr.return_value = _puzzle(id=100, file="OWN100", is_target=True)
         assert PuzzleService.target_is_a_hunt_tab(hunt, _plum(file="")) is False   # in a file
+
+
+# --- a plain group gets a spreadsheet of its own (user, 2026-12-25) -------------
+
+def _plain(file=""):
+    g = make_round(id=30, name="Loose Ends", target_puzzle_id=0)
+    g.google_sheet_id = file
+    return g
+
+
+def _file_cog():
+    cog = MagicMock()
+    cog.new_empty_file = AsyncMock(return_value=("NEWGROUPFILE", [{"sheetId": 1}]))
+    cog.create_blank_tab = AsyncMock(return_value=4242)
+    cog.finish_empty_file = AsyncMock()
+    cog.delete_file = AsyncMock()
+    return cog
+
+
+@pytest.mark.asyncio
+async def test_a_plain_groups_file_is_made_with_a_notes_tab_named_after_the_group():
+    svc, hunt, plain = _service(), _hunt(), _plain()
+    cog = _file_cog()
+    svc._gsheet_cog = MagicMock(return_value=cog)
+    with patch(f"{SERVICE}.SheetFilesDb") as files, patch(f"{SERVICE}.TagGroupJsonDb") as gdb, \
+            patch(f"{SERVICE}.PuzzleJsonDb"):
+        result = await svc.ensure_group_file(hunt, plain)
+
+        assert result == {"ok": True, "file_id": "NEWGROUPFILE", "made": True, "joined": False}
+        cog.new_empty_file.assert_awaited_once_with("Loose Ends", "FOLDER")
+        # The notes tab first (a spreadsheet cannot be empty), THEN the
+        # template's own tabs are removed.
+        cog.create_blank_tab.assert_awaited_once_with("NEWGROUPFILE", "Loose Ends", 0)
+        cog.finish_empty_file.assert_awaited_once_with("NEWGROUPFILE", [{"sheetId": 1}])
+        files.make_group.assert_called_once_with(10, "NEWGROUPFILE", 30, False)
+        files.set_notes_page.assert_called_once_with(10, "NEWGROUPFILE", 4242)
+        gdb.set_file.assert_called_once_with(30, "NEWGROUPFILE")
+    assert plain.google_sheet_id == "NEWGROUPFILE"
+
+
+@pytest.mark.asyncio
+async def test_a_plain_groups_file_that_cannot_be_finished_is_not_left_behind():
+    svc, hunt, plain = _service(), _hunt(), _plain()
+    cog = _file_cog()
+    cog.create_blank_tab.side_effect = RuntimeError("Sheets 500")
+    svc._gsheet_cog = MagicMock(return_value=cog)
+    with patch(f"{SERVICE}.SheetFilesDb") as files, patch(f"{SERVICE}.TagGroupJsonDb") as gdb, \
+            patch(f"{SERVICE}.PuzzleJsonDb"):
+        assert await svc.ensure_group_file(hunt, plain) == {"ok": False, "reason": "sheets_error"}
+        cog.delete_file.assert_awaited_once_with("NEWGROUPFILE")
+        files.make_group.assert_not_called()
+        gdb.set_file.assert_not_called()
+    assert plain.google_sheet_id == ""
+
+
+@pytest.mark.asyncio
+async def test_a_plain_group_in_a_hunt_with_no_folder_can_have_no_file():
+    svc, plain = _service(), _plain()
+    hunt = _hunt()
+    hunt.drive_folder_id = ""
+    with patch(f"{SERVICE}.PuzzleJsonDb"):
+        assert await svc.ensure_group_file(hunt, plain) == {"ok": False, "reason": "no_folder"}
+
+
+@pytest.mark.asyncio
+async def test_a_plain_group_gets_its_file_when_made_in_a_groups_hunt_only():
+    svc, plain = _service(), _plain()
+    svc.ensure_group_file = AsyncMock(return_value={"ok": True})
+    await svc._group_formed_without_target(_hunt("files"), plain)
+    svc.ensure_group_file.assert_not_awaited()
+    hunt = _hunt("groups")
+    await svc._group_formed_without_target(hunt, plain)
+    svc.ensure_group_file.assert_awaited_once_with(hunt, plain)
+    # A file that could not be made does not fail the group.
+    svc.ensure_group_file = AsyncMock(side_effect=RuntimeError("Drive 500"))
+    await svc._group_formed_without_target(hunt, plain)
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_placed_to_the_left_of_a_groups_notes_tab():
+    """A target added to a plain group's spreadsheet goes after the notes tab,
+    which stays first."""
+    svc, hunt = _service(), _hunt()
+    cog = MagicMock()
+    cog.sheet_list = AsyncMock(return_value={"sheets": [
+        {"properties": {"sheetId": 4242, "title": "Loose Ends", "index": 0}},
+        {"properties": {"sheetId": 11, "title": "Hall", "index": 1}}]})
+    with patch(f"{SERVICE}.SheetFilesDb") as files, patch(f"{SERVICE}.PuzzleJsonDb") as pdb:
+        pdb.get_all_from_hunt.return_value = []
+        files.row_of.return_value = {"notes_page_id": "4242"}
+        assert await svc._group_file_target_index(cog, hunt, "NEWGROUPFILE") == 1
+        files.row_of.return_value = {"notes_page_id": ""}
+        assert await svc._group_file_target_index(cog, hunt, "NEWGROUPFILE") == 0
+
+
+@pytest.mark.asyncio
+async def test_leaving_a_plain_group_sends_the_sheet_back_as_losing_a_feed_tag_does():
+    """Its members have no feed tag to lose: taking a puzzle out of the group
+    altogether is what schedules the return. Removing one KIND of tag that is
+    not a feed tag (an informs tag, the group kept) does not."""
+    svc, hunt, plain = _service(), _hunt(), _plain(file="NEWGROUPFILE")
+    hall = _puzzle(file="NEWGROUPFILE", shared=True)
+    hall.add_edge(30, "none")
+    scheduled = await _untag(svc, hunt, hall, plain, None)
+    scheduled.assert_called_once_with(hunt, hall)
+
+    hall.add_edge(30, "informs")
+    scheduled = await _untag(svc, hunt, hall, plain, "informs")
+    scheduled.assert_not_called()
+
+
+# --- the sheet choice for a new target (user, 2026-12-25) -----------------------
+
+async def _make_group(svc, hunt, sheet_group, ensure):
+    svc.ensure_group_file = AsyncMock(side_effect=ensure)
+    svc._group_gained_target = AsyncMock()
+    target = make_puzzle(id=200, name="Big Top", is_target=True)
+    svc.create_puzzle = AsyncMock(return_value=target)
+    guild = MagicMock()
+    template = MagicMock(id=hunt.category_id, position=1)
+    new_category = MagicMock(id=777, channels=[])
+    new_category.edit = AsyncMock()
+    template.clone = AsyncMock(return_value=new_category)
+    guild.categories = [template]
+    with patch(f"{SERVICE}.TagGroupJsonDb") as gdb, patch(f"{SERVICE}.PuzzleJsonDb") as pdb, \
+            patch(f"{SERVICE}.get_or_create_channel", AsyncMock(return_value=(MagicMock(), True))), \
+            patch(f"{SERVICE}.discord.utils.get",
+                  side_effect=lambda items, **kw: template if kw.get("id") == hunt.category_id else None):
+        gdb.check_duplicates_in_hunt.return_value = False
+        pdb.check_duplicates_in_hunt.return_value = False
+        gdb.commit.side_effect = lambda g: setattr(g, "id", 8)
+        group, puzzle = await svc.create_tag_group.__wrapped__(
+            svc, guild, hunt, "Big Top", sheet_group=sheet_group)
+    return group, puzzle
+
+
+@pytest.mark.asyncio
+async def test_a_new_target_asked_into_another_groups_sheet_is_made_there_and_shares_it():
+    svc, plum = _service(), _plum()
+    hunt = _hunt("files")                       # asked by name: any mode
+    hunt.category_id = 500
+
+    async def ensure(h, group):
+        if group is plum:
+            return {"ok": True, "file_id": PLUM, "made": False, "joined": False}
+        group.google_sheet_id = PLUM
+        return {"ok": True, "file_id": PLUM, "made": False, "joined": True}
+    group, _ = await _make_group(svc, hunt, plum, ensure)
+
+    assert svc.create_puzzle.await_args.kwargs["sheet_file"] == PLUM
+    assert svc.create_puzzle.await_args.kwargs["is_meta"] is True
+    # The new group is given the file by name, not left to the mode's default.
+    assert [c.args[1] for c in svc.ensure_group_file.await_args_list] == [plum, group]
+    svc._group_gained_target.assert_not_awaited()
+    assert group.google_sheet_id == PLUM
+
+
+@pytest.mark.asyncio
+async def test_a_new_target_gets_a_sheet_of_its_own_by_default():
+    svc = _service()
+    hunt = _hunt("groups")
+    hunt.category_id = 500
+    group, _ = await _make_group(svc, hunt, None, AsyncMock())
+
+    assert svc.create_puzzle.await_args.kwargs["sheet_file"] == ""
+    svc.ensure_group_file.assert_not_awaited()
+    svc._group_gained_target.assert_awaited_once_with(hunt, group)
+
+
+@pytest.mark.asyncio
+async def test_asking_for_a_group_that_can_have_no_sheet_creates_nothing():
+    svc, plum = _service(), _plum(file="")
+    hunt = _hunt("files")
+    hunt.category_id = 500
+
+    async def ensure(h, group):
+        return {"ok": False, "reason": "target_not_in_a_file"}
+    with pytest.raises(RuntimeError, match="no_group_file"):
+        await _make_group(svc, hunt, plum, ensure)
+    svc.create_puzzle.assert_not_awaited()

@@ -100,9 +100,25 @@ file of its own" reads as written: check 0 turns it off. Checks 17 to 21 turn it
     minutes, and an open browser tab on it is sent on.
 19. **Back to the Reference spreadsheet.** Remove Waiting's tag. Its sheet is a tab in the
     Reference spreadsheet again (inside the three minutes the "Moved" tab goes at once).
-20. **Promoting a tab.** In Also's channel, `!convert_to_meta`. Within a few seconds Also's
-    tab has moved into a file of its own, its link has changed, and Also's group has a
-    Group file link to that file. A puzzle then made in Also's group is a tab there.
+20. **Promoting a tab leaves it where it is.** In Also's channel, `!convert_to_meta`.
+    Also's tab is still in the Reference spreadsheet, with the same link, and Also's group
+    has no Group file link. `!p Follower` in Also's group is a tab in the Reference
+    spreadsheet too. Then `!extract_target_to_category` in Also's channel and accept the
+    offer: Also's tab moves into a file of its own, its link changes, and the group has a
+    Group file link to it. Follower stays where it is until collected.
+22. **Choosing the sheet for a new target.** `!mp Big Top sheet=Plum`: Big Top's target is
+    a tab in Plum's spreadsheet, directly after Plum's target at the far left, and Big Top
+    has its own Discord category. The Group file tooltip on either group names both. On
+    the dashboard, the new-group dialog offers **Its target puzzle's sheet** with "A
+    spreadsheet of its own" (chosen) and one entry per group's file; it is not offered
+    for the type "Group".
+23. **Targets keep left.** In Plum's spreadsheet, convert an ordinary puzzle whose tab is
+    among the others to a target (`!convert_to_meta`, keeping it in Plum's category). Its
+    tab moves to sit with the other targets at the far left; its link is unchanged.
+24. **A plain group's file.** `!g Loose Ends`. The by-group board shows a Group file link
+    at once; the spreadsheet has one tab, "Loose Ends". `!p Odd` in Loose Ends is a tab
+    after it. Remove Odd from the group: its sheet goes back to the Reference spreadsheet.
+    Delete Loose Ends with nothing in it: its spreadsheet is deleted.
 21. **Solving a tab in the Reference spreadsheet.** `!p Quick`, solve it: its tab goes green
     and to the end of the Reference spreadsheet. A new target made with `!mp` still gets a
     file of its own straight away.

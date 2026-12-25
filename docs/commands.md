@@ -90,7 +90,7 @@ Two things the table can't show:
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!new_group` | `!group`, `!g` | `name` | Hunt channel | organisers/admins | Create a group (no meta puzzle). Every group-creating alias takes a list: `!mp Alpha, Beta` shows it back and asks before creating them, as `!p` does. |
+| `!new_group` | `!group`, `!g` | `name` | Hunt channel | organisers/admins | Create a group (no meta puzzle). Every group-creating alias takes a list: `!mp Alpha, Beta` shows it back and asks before creating them, as `!p` does. A group with a target (`!mp`, `!cs`, `!ra`, `!r`) can end with `sheet=<group code or name>` to make the new target's sheet a tab in that group's spreadsheet instead of a spreadsheet of its own (`!mp Big Top sheet=Plum`; with a list, all of them); it still gets its own Discord category. In a `groups` hunt a group with no target gets a spreadsheet of its own, with a notes tab named after it. |
 | `!r` | | `name` | Hunt channel | organisers/admins | Create a group with a meta puzzle named `name - meta`. |
 | `!metapuzzle` | `!mp` | `name` | Hunt channel | organisers/admins | Create a metapuzzle. |
 | `!capstone` | `!cs` | `name` | Hunt channel | organisers/admins | Create a capstone. |

@@ -208,5 +208,12 @@ default): in a groups hunt a puzzle with no group is a tab in the hunt's Referen
 spreadsheet, not a file of its own. This reverses the 13 December ruling against a shared
 Unassigned file (rule 3), at the user's request, as a per-hunt setting.
 
+**Further rulings (user, 2026-12-25), all built:** promoting a puzzle leaves its tab where
+it is (a tab of the Reference spreadsheet is not moved out; a file of its own is an offer);
+target puzzles are kept at the far left of a shared file; a new target's sheet can be made
+in another group's spreadsheet (`sheet=`, default its own) while its category stays its own;
+a plain group gets a file with a notes tab (migration 092); reconcile and a fold place
+channels in one request per category.
+
 Making `groups` the default for new hunts is not in this roadmap. It is a separate decision
 after a real hunt has run on it.

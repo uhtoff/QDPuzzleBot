@@ -2000,7 +2000,11 @@ class PuzzleService:
             raise ValueError("cannot remove the last tag from a metapuzzle")
         fed_before = self._feeds_target_ids(puzzle)
         # Does this untag take a FEED tag away? Only that can send a sheet back.
-        lost_feed = edge in (None, "feeds") and puzzle.has_edge(group.id, "feeds")
+        # Or take it out of the group altogether (a plain group's members
+        # have no feed tag to lose)? Either way the rule itself is decided
+        # from what is left (_schedule_sheet_return): it stays while it still
+        # feeds something or still has a tag into a group of its file.
+        lost_feed = edge is None or (edge == "feeds" and puzzle.has_edge(group.id, "feeds"))
         if edge == "feeds" or (edge is None and puzzle.has_edge(group.id, "feeds")):
             unplace_all(puzzle, group.id)
         if edge is None:
@@ -2057,6 +2061,20 @@ class PuzzleService:
             result = await self.ensure_group_file(hunt, tag_group)
             if result["ok"]:
                 await self._targets_to_the_left(hunt, tag_group)
+        except Exception:
+            logger.exception("could not give group %s its file", getattr(tag_group, "id", "?"))
+
+    async def _group_formed_without_target(self, hunt, tag_group) -> None:
+        """A plain group has been made: in a groups hunt it gets a spreadsheet
+        of its own at once (_make_plain_group_file), so its puzzles are tabs
+        there from the first. Never raises."""
+        if not sheet_location.groups_get_files(hunt):
+            return
+        try:
+            result = await self.ensure_group_file(hunt, tag_group)
+            if not result["ok"]:
+                logger.warning("group %s was made without a file (%s)",
+                               getattr(tag_group, "id", "?"), result["reason"])
         except Exception:
             logger.exception("could not give group %s its file", getattr(tag_group, "id", "?"))
 
@@ -4430,6 +4448,10 @@ class PuzzleService:
         target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
                   if group.target_puzzle_id else None)
         if target is None:
+            if not group.target_puzzle_id:
+                # A plain group has no target whose file could be its own: it
+                # gets a new one, with a notes tab (user, 2026-12-25).
+                return await self._make_plain_group_file(hunt, group)
             return refuse("group_no_target")
         file_id = target.google_sheet_id or ""
         if (not file_id or target.mini_of is not None
@@ -4604,6 +4626,39 @@ class PuzzleService:
         except Exception:
             logger.exception("fold: could not settle the file of group %s", meta.id)
 
+    async def _make_plain_group_file(self, hunt, group) -> dict:
+        """A new spreadsheet for a group that has no target puzzle, named after
+        the group, in the hunt's folder. A spreadsheet cannot be empty, so it
+        is made with ONE tab: a notes tab named after the group, which is the
+        group's own and stays first (sheet_files.notes_page_id). The group's
+        puzzles then become tabs after it. Returns ensure_group_file's shape:
+        {"ok": True, "file_id", "made": True, "joined": False}, or a refusal
+        ("no_folder": the hunt has no Drive folder; "sheets_error": the file
+        could not be made, and nothing is left behind)."""
+        if not hunt.drive_folder_id:
+            return {"ok": False, "reason": "no_folder"}
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None:
+            return {"ok": False, "reason": "sheets_error"}
+        file_id = ""
+        try:
+            file_id, template = await gsheet_cog.new_empty_file(group.name, hunt.drive_folder_id)
+            notes_page = await gsheet_cog.create_blank_tab(file_id, group.name, 0)
+            await gsheet_cog.finish_empty_file(file_id, template)
+        except Exception:
+            logger.exception("could not make a file for group %s", group.id)
+            if file_id:
+                try:
+                    await gsheet_cog.delete_file(file_id)
+                except Exception:
+                    logger.exception("could not delete the half-made file %s", file_id)
+            return {"ok": False, "reason": "sheets_error"}
+        SheetFilesDb.make_group(hunt.id, file_id, group.id, False)
+        SheetFilesDb.set_notes_page(hunt.id, file_id, notes_page)
+        TagGroupJsonDb.set_file(group.id, file_id)
+        group.google_sheet_id = file_id
+        return {"ok": True, "file_id": file_id, "made": True, "joined": False}
+
     @staticmethod
     def _block_followers(puzzle) -> list:
         """The page ids that follow *puzzle*'s own tab and extras in its block:
@@ -4669,6 +4724,14 @@ class PuzzleService:
             target_pages.update(str(s.google_page_id) for s in puzzle.additional_sheets or []
                                 if s.google_page_id)
             target_pages.update(self._block_followers(puzzle))
+        # A plain group's file begins with its notes tab, which stays first.
+        try:
+            row = SheetFilesDb.row_of(hunt.id, file_id)
+            notes_page = str(row.get("notes_page_id") or "") if isinstance(row, dict) else ""
+        except Exception:
+            notes_page = ""
+        if notes_page:
+            target_pages.add(notes_page)
         last = -1
         for sheet in (await gsheet_cog.sheet_list(file_id))["sheets"]:
             props = sheet["properties"]
@@ -7672,7 +7735,7 @@ class PuzzleService:
     @pushes_board(matching=True)
     @syncs_sheet_files()
     async def create_puzzle(self, guild, hunt, round_data, name, is_meta=False, notifier=None,
-                            on_channel_clash="suffix"):
+                            on_channel_clash="suffix", sheet_file=""):
         """Create a new puzzle: DB row + Google sheet + Discord channel.
 
         Mirrors the old cog path but calls *discord_channels* module functions
@@ -7765,7 +7828,14 @@ class PuzzleService:
             insert_idx = None
             shares_hunt_sheet = False
             group_file = getattr(round_data, "google_sheet_id", "") if round_data is not None else ""
-            if isinstance(group_file, str) and group_file and not is_meta:
+            if sheet_file:
+                # A new target asked into another group's spreadsheet
+                # (create_tag_group's sheet_group): a tab there, with the
+                # targets at the far left.
+                new_puzzle.google_sheet_id = sheet_file
+                new_puzzle.shared_file = True
+                insert_idx = await self._group_file_target_index(gsheet_cog, hunt, sheet_file)
+            elif isinstance(group_file, str) and group_file and not is_meta:
                 # A puzzle made in a group that has a file is a tab there, in
                 # every mode: before the solved puzzles' tabs.
                 new_puzzle.google_sheet_id = group_file
@@ -7884,7 +7954,8 @@ class PuzzleService:
 
     @pushes_board(matching=True)
     async def create_tag_group(self, guild, hunt, name, notifier=None,
-                               meta_puzzle_name=None, round_type="Metapuzzle"):
+                               meta_puzzle_name=None, round_type="Metapuzzle",
+                               sheet_group=None):
         """Create a new metapuzzle/round: category clone + group row + optional meta puzzle.
 
         Returns (TagGroupData, PuzzleData) when ``meta_puzzle_name`` is not False,
@@ -7893,9 +7964,22 @@ class PuzzleService:
         ``meta_puzzle_name``: name for the meta puzzle. Defaults to group ``name``.
         Pass a string to override it.  Pass ``False`` to skip (no meta / Group).
         ``round_type`` lets callers specify group classification.
+        ``sheet_group`` (a TagGroupData; user, 2026-12-25): the new target
+        puzzle's sheet is a TAB in that group's spreadsheet, with the targets
+        at its far left, and the new group shares that file. Default (None):
+        the target gets a sheet of its own. Either way the new group keeps a
+        Discord category of its own: sharing a sheet says nothing about
+        categories. Raises RuntimeError("no_group_file") when that group has
+        no spreadsheet and cannot have one, before anything is created.
         """
         mp_name = meta_puzzle_name if isinstance(meta_puzzle_name, str) else name
         create_meta = meta_puzzle_name is not False
+        sheet_file = ""
+        if sheet_group is not None and create_meta:
+            shared = await self.ensure_group_file(hunt, sheet_group)
+            if not shared["ok"]:
+                raise RuntimeError("no_group_file")
+            sheet_file = shared["file_id"]
         if TagGroupJsonDb.check_duplicates_in_hunt(name, hunt):
             raise RuntimeError("round_exists")
         if create_meta and PuzzleJsonDb.check_duplicates_in_hunt(mp_name, hunt.id):
@@ -7961,6 +8045,10 @@ class PuzzleService:
             TagGroupJsonDb.commit(new_round)
 
             if is_group:
+                # Its own spreadsheet, in a groups hunt (user, 2026-12-25).
+                # Best-effort: a group with no file is still a group, and
+                # `!collect_sheets` makes the file later.
+                await self._group_formed_without_target(hunt, new_round)
                 # Group: no meta puzzle — but post a welcome.
                 if notifier is not None:
                     await notifier.welcome(
@@ -7975,11 +8063,16 @@ class PuzzleService:
             if create_meta:
                 puzzle = await self.create_puzzle(
                     guild, hunt, new_round, mp_name, is_meta=True, notifier=notifier,
+                    sheet_file=sheet_file,
                 )
                 new_round.target_puzzle_id = puzzle.id
 
             TagGroupJsonDb.commit(new_round)
-            if new_round.target_puzzle_id:
+            if new_round.target_puzzle_id and sheet_file:
+                # Asked for by name, so in any mode: the new group shares the
+                # file its target was made in.
+                await self.ensure_group_file(hunt, new_round)
+            elif new_round.target_puzzle_id:
                 await self._group_gained_target(hunt, new_round)
 
             return new_round, puzzle
