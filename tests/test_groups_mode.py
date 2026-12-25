@@ -833,25 +833,21 @@ async def test_a_tab_of_the_hunts_spreadsheet_follows_its_first_move_into_the_gr
 
 
 @pytest.mark.asyncio
-async def test_a_group_whose_target_is_a_tab_has_its_file_formed_in_the_background():
-    """An ungrouped puzzle, a tab in the hunt's spreadsheet, is promoted to a
-    target: its tab must move to a file of its own for the group to have one."""
+async def test_a_promoted_tab_stays_in_the_file_it_is_in():
+    """User, 2026-12-25: promoting a puzzle leaves its tab where it is. A tab
+    of the hunt's spreadsheet is not moved to a file of its own for it; that
+    is an offer someone accepts (sheet_ops.group_own_file)."""
     svc, hunt, plum = _service(), _hunt(shared=True), _plum(file="")
     svc.ensure_group_file = AsyncMock(
         return_value={"ok": False, "reason": "target_not_in_a_file"})
-    form = AsyncMock(return_value={"ok": True})
-    with patch.object(sheet_ops, "form_group_file", form):
-        await svc._group_gained_target(hunt, plum)
-        await _settle()
-    form.assert_awaited_once_with(svc, hunt, 7)
-
-    # Any other refusal (no target) forms nothing.
-    form.reset_mock()
-    svc.ensure_group_file.return_value = {"ok": False, "reason": "group_no_target"}
+    svc._targets_to_the_left = AsyncMock()
+    form = AsyncMock()
     with patch.object(sheet_ops, "form_group_file", form):
         await svc._group_gained_target(hunt, plum)
         await _settle()
     form.assert_not_awaited()
+    svc._targets_to_the_left.assert_not_awaited()
+    svc.move_block.assert_not_awaited()
 
 
 def _form_world(target, group):
@@ -905,3 +901,21 @@ async def test_forming_does_nothing_for_a_group_that_already_has_a_file():
         for p in patchers:
             p.stop()
     svc.move_block.assert_not_awaited()
+
+
+def test_only_a_group_whose_target_is_an_unsolved_tab_of_the_hunts_sheet_is_offered_a_file():
+    from bot.core.puzzle_service import PuzzleService
+    hunt = _hunt(shared=True)
+    tab = _puzzle(id=100, file="", is_target=True)
+    with patch(f"{SERVICE}.PuzzleJsonDb") as pdb:
+        pdb.get_by_attr.return_value = tab
+        assert PuzzleService.target_is_a_hunt_tab(hunt, _plum(file="")) is True
+        assert PuzzleService.target_is_a_hunt_tab(hunt, _plum()) is False          # has a file
+        tab.solved = True
+        assert PuzzleService.target_is_a_hunt_tab(hunt, _plum(file="")) is False   # solved: stays
+        tab.solved = False
+        no_folder = _hunt(shared=True)
+        no_folder.drive_folder_id = ""
+        assert PuzzleService.target_is_a_hunt_tab(no_folder, _plum(file="")) is False
+        pdb.get_by_attr.return_value = _puzzle(id=100, file="OWN100", is_target=True)
+        assert PuzzleService.target_is_a_hunt_tab(hunt, _plum(file="")) is False   # in a file

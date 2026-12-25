@@ -436,3 +436,14 @@ async def test_a_file_the_folded_group_formed_passes_to_the_next_group_in_it():
 
         files.set_forming_group.assert_called_once_with(10, "SPIESFILE", 12)
         files.drop_group.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_group_with_no_file_asked_for_its_own_has_one_formed_from_its_targets_tab():
+    with _World() as w:                       # Plum has no file
+        formed = AsyncMock(return_value={"ok": True, "url": "U", "moved": [100]})
+        with patch.object(sheet_ops, "form_group_file", formed):
+            result = await sheet_ops.group_own_file(w.service, w.hunt, 7)
+        assert result["ok"] is True
+        formed.assert_awaited_once_with(w.service, w.hunt, 7)
+        w.service.give_group_own_file.assert_not_called()

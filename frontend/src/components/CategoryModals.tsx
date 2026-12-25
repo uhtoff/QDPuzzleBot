@@ -47,11 +47,16 @@ export function ExtractCategoryModal({
   // Its sheet is in a file it shares with other groups: it can have a file of
   // its own too. Only when asked, because its link changes.
   const sharing = (group.file_groups ?? []).filter((name) => name !== group.name);
+  // Or it has no file at all: its target was promoted where it was, a tab in
+  // the hunt's spreadsheet, and stays there unless asked.
+  const target = group.puzzles.find((pz) => pz.id === group.target_puzzle_id);
+  const targetIsHuntTab = !group.file_url && target?.sheet_file?.kind === "hunt" && !target.solved;
+  const canOwnFile = sharing.length > 0 || targetIsHuntTab;
   const [ownFile, setOwnFile] = useState(false);
 
   // Closes on confirm; a toast follows the move (lib/progressToast).
   function confirm() {
-    const wantFile = ownFile && sharing.length > 0;
+    const wantFile = ownFile && canOwnFile;
     onClose();
     void trackInToast({
       pending: `Moving "${group.name}" into its own category…`,
@@ -115,12 +120,16 @@ export function ExtractCategoryModal({
                   No category slots are free on this server, so this can't be done right now.
                 </Alert>
               )}
-              {sharing.length > 0 && (
+              {canOwnFile && (
                 <Checkbox
                   size="sm"
                   checked={ownFile}
                   onChange={(e) => setOwnFile(e.currentTarget.checked)}
-                  label={`Give it a spreadsheet of its own too. Its sheet is in a file it shares with ${sharing.join(", ")}: its target puzzle's tab moves into a new file and its link changes.`}
+                  label={`Give it a spreadsheet of its own too. Its sheet is ${
+                    sharing.length > 0
+                      ? `in a file it shares with ${sharing.join(", ")}`
+                      : "a tab in the hunt's spreadsheet"
+                  }: its target puzzle's tab moves into a new file and its link changes.`}
                 />
               )}
             </>

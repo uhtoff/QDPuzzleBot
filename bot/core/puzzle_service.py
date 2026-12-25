@@ -876,25 +876,52 @@ class PuzzleService:
         category failing is recorded and the rest are still placed."""
         for category, items in (placements or {}).values():
             try:
-                async with category_layout.layout_lock:
-                    placed = {ch.id for ch, _ in items}
-                    staying = sorted((ch for ch in category.text_channels if ch.id not in placed),
-                                     key=category_layout._sibling_order)
-                    unsolved = [ch for ch, solved in items if not solved]
-                    solved = [ch for ch, solved in items if solved]
-                    line = next((i for i, ch in enumerate(staying)
-                                 if ch.name == SOLVE_DIVIDER), None)
-                    if line is None:
-                        ordered = staying + unsolved + solved
-                    else:
-                        ordered = staying[:line] + unsolved + staying[line:] + solved
-                    await category_layout.apply_category_order(
-                        guild, category, ordered, reason="reconcile")
+                await PuzzleService._place_channels_together(
+                    guild, category, items, reason="reconcile")
             except Exception as error:  # noqa: BLE001
                 logger.exception("reconcile: could not place the channels of category %s",
                                  getattr(category, "id", "?"))
                 report.add_failure(
                     f"channels of {getattr(category, 'name', None) or 'a category'}", error)
+
+    @staticmethod
+    async def _place_channels_together(guild, category, items, *, reason) -> None:
+        """Put *items* ([(channel, solved)]) into *category* in ONE bulk update
+        (category_layout.apply_category_order): unsolved ones just above the
+        solved line, solved ones at the end, all at the end when there is no
+        line; every other channel of the category keeps its order. Computed
+        once, from the channels as they are before anything moves. Raises when
+        the request fails; nothing has moved then."""
+        if not items:
+            return
+        async with category_layout.layout_lock:
+            placed = {ch.id for ch, _ in items}
+            staying = sorted((ch for ch in category.text_channels if ch.id not in placed),
+                             key=category_layout._sibling_order)
+            unsolved = [ch for ch, solved in items if not solved]
+            solved = [ch for ch, solved in items if solved]
+            line = next((i for i, ch in enumerate(staying) if ch.name == SOLVE_DIVIDER), None)
+            if line is None:
+                ordered = staying + unsolved + solved
+            else:
+                ordered = staying[:line] + unsolved + staying[line:] + solved
+            await category_layout.apply_category_order(guild, category, ordered, reason=reason)
+
+    # How long to wait for channels just moved by a bulk update to show in the
+    # guild cache under their new category (the CHANNEL_UPDATE events normally
+    # arrive within milliseconds).
+    _MOVE_WAIT_TRIES = 30
+    _MOVE_WAIT_DELAY = 0.1
+
+    @classmethod
+    async def _wait_until_in_category(cls, category, channels) -> None:
+        """Wait, briefly, until the cache shows every one of *channels* in
+        *category*. Returns either way: the caller then reads the cache, and
+        treats a channel it still shows elsewhere as not moved."""
+        for _ in range(cls._MOVE_WAIT_TRIES):
+            if all(getattr(ch, "category_id", None) == category.id for ch in channels):
+                return
+            await asyncio.sleep(cls._MOVE_WAIT_DELAY)
 
     @staticmethod
     def _wrong_side_of_solve_divider(category, channel, solved):
@@ -2022,17 +2049,47 @@ class PuzzleService:
         if not sheet_location.groups_get_files(hunt):
             return
         try:
+            # A target that is a tab of the hunt's spreadsheet (an ungrouped
+            # puzzle promoted, in a hunt that keeps those together) STAYS
+            # there (user, 2026-12-25): its group then has no file, and its new
+            # puzzles go where ungrouped ones do, beside it. A file of its own
+            # is an offer someone accepts (sheet_ops.group_own_file).
             result = await self.ensure_group_file(hunt, tag_group)
-            if not result["ok"] and result["reason"] == "target_not_in_a_file":
-                # Its target is a tab of the hunt's spreadsheet (an ungrouped
-                # puzzle promoted, in a hunt that keeps those together): the
-                # tab moves into a file of its own, which becomes the group's.
-                # That needs the target's subpuzzles' locks too: scheduled.
-                self._spawn_sheet_task(
-                    sheet_ops.form_group_file(self, hunt, tag_group.id),
-                    f"the file of new group {tag_group.id}")
+            if result["ok"]:
+                await self._targets_to_the_left(hunt, tag_group)
         except Exception:
             logger.exception("could not give group %s its file", getattr(tag_group, "id", "?"))
+
+    async def _targets_to_the_left(self, hunt, tag_group) -> None:
+        """In a file that holds several groups, the target puzzles' tabs stay
+        together at the far left (user, 2026-12-25), as targets do in a tabs
+        hunt. *tag_group* has just gained its target: if that tab is among the
+        other puzzles of the group's file, it moves, with its block, to just
+        after the last target's. A target already on the left (the one whose
+        own file this was) is not touched. Its link does not change. Never
+        raises."""
+        try:
+            target = (PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+                      if tag_group.target_puzzle_id else None)
+            gsheet_cog = self._gsheet_cog(hunt)
+            if (target is None or gsheet_cog is None or target.solved
+                    or not sheet_location.in_group_file(target)):
+                return
+            positions: dict = {}
+            index = await self._group_file_target_index(
+                gsheet_cog, hunt, target.google_sheet_id, exclude_id=target.id,
+                positions=positions)
+            here = positions.get(str(target.google_page_id))
+            if here is None or here <= index:
+                return                      # already at (or left of) its place
+            block = [str(target.google_page_id),
+                     *[str(s.google_page_id) for s in target.additional_sheets or []
+                       if s.google_page_id],
+                     *self._block_followers(target)]
+            await gsheet_cog.move_tabs_to_index(target.google_sheet_id, block, index)
+        except Exception:
+            logger.exception("could not move the target of group %s to the left of its file",
+                             getattr(tag_group, "id", "?"))
 
     def _spawn_sheet_task(self, coro, what) -> None:
         """Run a sheet_ops coroutine in the background; never raises. Without a
@@ -2198,6 +2255,22 @@ class PuzzleService:
         if not isinstance(file_id, str) or not file_id:
             return []
         return [g for g in TagGroupJsonDb.groups_of_file(hunt.id, file_id) if g.id != group.id]
+
+    @staticmethod
+    def target_is_a_hunt_tab(hunt, group) -> bool:
+        """Is *group* without a file because its target puzzle's tab is in the
+        hunt's own spreadsheet (a puzzle promoted where it was, which stays
+        there by default)? Then the group can be OFFERED a file of its own:
+        the target's tab moves into a new file, which becomes the group's
+        (sheet_ops.group_own_file). Not without a Drive folder, nor for a
+        solved target (a solved puzzle's sheet does not move)."""
+        if getattr(group, "google_sheet_id", "") or not getattr(hunt, "drive_folder_id", ""):
+            return False
+        target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+                  if getattr(group, "target_puzzle_id", 0) else None)
+        return (target is not None and target.mini_of is None and not target.solved
+                and bool(target.google_page_id) and not target.google_sheet_id
+                and not target.on_solved_sheet)
 
     async def give_group_own_file(self, hunt, group, *, target=None, now=None) -> dict:
         """Rule 1's offer, accepted: *group*'s target puzzle was promoted as
@@ -3980,7 +4053,7 @@ class PuzzleService:
             # a file with none solved: the end). The hunt's spreadsheet: the end.
             first = 0 if to_kind == own else None
             if to_kind == sheet_location.FILE_GROUP and not puzzle.solved:
-                first = await self._group_file_open_index(gsheet_cog, hunt, to_id)
+                first = await self._group_file_index_for(gsheet_cog, hunt, to_id, puzzle)
             for position, (obj, page) in enumerate(block):
                 new_page = await gsheet_cog.copy_tab(
                     page, titles[page], from_id, to_id,
@@ -4578,6 +4651,43 @@ class PuzzleService:
                 first = props["index"]
         return first
 
+    async def _group_file_target_index(self, gsheet_cog, hunt, file_id, *, exclude_id=None,
+                                       positions=None) -> int:
+        """Where a TARGET puzzle's block goes in a group's file: just after the
+        last tab of the unsolved target puzzles already there (their own tabs,
+        extras and subpuzzles' tabs), so the targets sit together at the far
+        left; 0 when the file has none. *exclude_id* leaves one puzzle out
+        (the one being placed). One read of the file; *positions*, a dict, is
+        filled with {tab id: index} from it."""
+        target_pages: set = set()
+        for puzzle in PuzzleJsonDb.get_all_from_hunt(hunt.id):
+            if (puzzle.google_sheet_id != file_id or puzzle.mini_of is not None
+                    or not puzzle.is_target or puzzle.solved or puzzle.id == exclude_id):
+                continue
+            if puzzle.google_page_id:
+                target_pages.add(str(puzzle.google_page_id))
+            target_pages.update(str(s.google_page_id) for s in puzzle.additional_sheets or []
+                                if s.google_page_id)
+            target_pages.update(self._block_followers(puzzle))
+        last = -1
+        for sheet in (await gsheet_cog.sheet_list(file_id))["sheets"]:
+            props = sheet["properties"]
+            if positions is not None:
+                positions[str(props["sheetId"])] = props["index"]
+            if str(props["sheetId"]) in target_pages and props["index"] > last:
+                last = props["index"]
+        return last + 1
+
+    async def _group_file_index_for(self, gsheet_cog, hunt, file_id, puzzle, *, positions=None):
+        """Where *puzzle*'s unsolved block goes in a group's file: a target's
+        with the targets at the far left (_group_file_target_index), any other
+        puzzle's before the first solved puzzle's tabs (None: the end)."""
+        if getattr(puzzle, "is_target", False):
+            return await self._group_file_target_index(
+                gsheet_cog, hunt, file_id, exclude_id=puzzle.id, positions=positions)
+        return await self._group_file_open_index(
+            gsheet_cog, hunt, file_id, exclude_id=puzzle.id, positions=positions)
+
     async def _solve_in_group_file(self, gsheet_cog, hunt, puzzle) -> None:
         """Solve placement in a group's file (13 December rules 6 and 6a). A
         subpuzzle's tab goes green and stays in its parent's block. Any other
@@ -4601,8 +4711,8 @@ class PuzzleService:
             await gsheet_cog.mark_unsolved_in_place(puzzle)
             return
         positions: dict = {}
-        index = await self._group_file_open_index(
-            gsheet_cog, hunt, puzzle.google_sheet_id, exclude_id=puzzle.id, positions=positions)
+        index = await self._group_file_index_for(
+            gsheet_cog, hunt, puzzle.google_sheet_id, puzzle, positions=positions)
         here = positions.get(str(puzzle.google_page_id))
         if index is not None and here is not None and here < index:
             # It was solved before every other solved puzzle, so its block
@@ -6743,6 +6853,8 @@ class PuzzleService:
         """Fold *meta* into *destination*'s category, reverting meta to channel-home.
 
         Raises RuntimeError("no_target_puzzle") if meta's target is missing,
+        "discord_error" if the one request that moves the channels failed
+        (nothing has changed then),
         "bad_destination" if the destination has no category, or "would_overflow"
         if placing the channels would push the destination past the soft cap and not
         *force*. Returns *destination*."""
@@ -6764,7 +6876,38 @@ class PuzzleService:
 
         keep_ids = set()
         owned_ids = {c.id for c in owned}
-        for channel, puzzle in moves:
+        # When everything fits in the destination's one category, the channels
+        # go in together, in ONE request. A loop of single moves scatters them
+        # either side of the solved line (each makes discord.py renumber every
+        # text channel in the server from a stale cache; user, 2026-12-25).
+        together = (not category_layout.is_split(destination, TagGroupCategoryDb)
+                    and category_layout.puzzle_count(dest_primary) + len(moves)
+                    <= category_layout.CATEGORY_SOFT_LIMIT)
+        if together:
+            items = [(channel, bool(getattr(puzzle, "solved", False)))
+                     for channel, puzzle in moves
+                     if getattr(channel, "category_id", None) != dest_primary.id]
+            try:
+                await self._place_channels_together(
+                    guild, dest_primary, items, reason="consolidate_to")
+            except Exception as error:
+                # One request, so nothing has moved: stop here, with the
+                # group's category and everything in it as they were.
+                logger.exception("consolidate_to: could not place the channels of group %s "
+                                 "in category %s", meta.id, dest_primary.id)
+                raise RuntimeError("discord_error") from error
+            await self._wait_until_in_category(dest_primary, [ch for ch, _ in items])
+            for channel, _puzzle in moves:
+                # A channel the cache still shows in a category that is about
+                # to be deleted is kept, whatever the request said.
+                if getattr(channel, "category_id", None) in owned_ids:
+                    keep_ids.add(channel.id)
+                    logger.warning(
+                        "consolidate_to: channel %s not relocated out of the source; "
+                        "leaving it in place", getattr(channel, "id", "?"))
+        # Otherwise the destination is split, or will have to split to take
+        # them: each channel is placed by the layout's own rules, one at a time.
+        for channel, puzzle in ([] if together else moves):
             solved = getattr(puzzle, "solved", False)
             if getattr(puzzle, "is_target", False):
                 moved = await self._place_channel_in_category(dest_primary, channel, solved)

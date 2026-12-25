@@ -4470,12 +4470,15 @@ class Puzzles(commands.Cog):
         # is still in a file it shares with another group, OFFER to give it a
         # file of its own too. Never automatic: its link would change.
         sharing = [g.name for g in self.service.groups_sharing_file(hunt, meta)]
-        if not sharing:
+        in_hunt_sheet = not sharing and self.service.target_is_a_hunt_tab(hunt, meta) is True
+        if not sharing and not in_hunt_sheet:
             return None
+        where = (f"is in a spreadsheet it shares with {', '.join(sharing)}" if sharing
+                 else "is a tab in the hunt's own spreadsheet")
         if not await self._confirm_destructive(
                 ctx,
-                f"**{meta.name}**'s sheet is in a spreadsheet it shares with "
-                f"{', '.join(sharing)}. Give **{meta.name}** a spreadsheet of its own too?\n\n"
+                f"**{meta.name}**'s sheet {where}. "
+                f"Give **{meta.name}** a spreadsheet of its own too?\n\n"
                 f"Its target puzzle's tab moves into a new file and **its link changes**. "
                 f"The group's other puzzles stay where they are (`!collect_sheets` brings "
                 f"them over).",

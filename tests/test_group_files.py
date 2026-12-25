@@ -751,3 +751,86 @@ def test_a_groups_file_no_group_names_is_still_shown_as_a_shared_file():
     row = {"google_sheet_id": "ORPHAN", "google_page_id": "11", "in_group_file": 1}
     assert data.sheet_file_payload(row) == {"kind": "group", "file_id": "ORPHAN", "groups": []}
     assert data.sheet_file_payload({**row, "in_group_file": 0})["kind"] == "own"
+
+
+# --- targets at the far left of a shared file (user, 2026-12-25) ----------------
+
+@pytest.mark.asyncio
+async def test_the_target_place_is_just_after_the_last_unsolved_targets_tabs():
+    with _World() as w:
+        # Plum Meta (100) is the only target, at index 0.
+        assert await w.svc._group_file_target_index(w.cog, w.hunt, PLUM) == 1
+        assert await w.svc._group_file_target_index(w.cog, w.hunt, PLUM, exclude_id=100) == 0
+        # Hall becomes a target too: its block (11, 12, 21, 31) is at 1 to 4.
+        w.by_id(1).is_target = True
+        assert await w.svc._group_file_target_index(w.cog, w.hunt, PLUM) == 5
+        # A SOLVED target's tabs are at the end with the solved ones: not counted.
+        w.by_id(5).is_target = True
+        assert await w.svc._group_file_target_index(w.cog, w.hunt, PLUM) == 5
+
+
+@pytest.mark.asyncio
+async def test_a_puzzle_promoted_among_the_others_moves_to_the_targets_side():
+    """Kid (tab 41, index 5) becomes Big Top's target in Plum's file: its tab
+    goes to index 1, just after Plum Meta. Same spreadsheet, same link."""
+    with _World() as w:
+        kid = w.by_id(4)
+        kid.is_target = True
+        big_top = make_round(id=8, name="Big Top", target_puzzle_id=4)
+        big_top.google_sheet_id = PLUM
+
+        await w.svc._targets_to_the_left(w.hunt, big_top)
+
+        w.cog.move_tabs_to_index.assert_awaited_once_with(PLUM, ["41"], 1)
+
+
+@pytest.mark.asyncio
+async def test_a_promoted_puzzle_takes_its_extras_and_subpuzzles_with_it():
+    with _World() as w:
+        w.cog.sheet_list.return_value = {"sheets": [
+            _sheet(100, "Plum Meta", 0), _sheet(41, "Kid", 1), _sheet(11, "Hall", 2),
+            _sheet(12, "Hall notes", 3), _sheet(21, "Left", 4), _sheet(31, "Right", 5)]}
+        hall = w.by_id(1)
+        hall.is_target = True
+        group = make_round(id=8, target_puzzle_id=1)
+        group.google_sheet_id = PLUM
+
+        await w.svc._targets_to_the_left(w.hunt, group)
+
+        w.cog.move_tabs_to_index.assert_awaited_once_with(PLUM, ["11", "12", "21", "31"], 1)
+
+
+@pytest.mark.asyncio
+async def test_a_target_already_on_the_left_or_not_in_a_group_file_is_not_moved():
+    with _World() as w:
+        plum = make_round(id=7, target_puzzle_id=100)
+        plum.google_sheet_id = PLUM
+        await w.svc._targets_to_the_left(w.hunt, plum)            # Plum Meta, index 0
+
+        tab = make_puzzle(id=60, is_target=True)                  # a tab of the hunt's spreadsheet
+        tab.google_sheet_id, tab.google_page_id = "", "600"
+        w.puzzles.append(tab)
+        await w.svc._targets_to_the_left(w.hunt, make_round(id=9, target_puzzle_id=60))
+
+        solved = w.by_id(5)                                       # solved: it stays at the end
+        solved.is_target = True
+        await w.svc._targets_to_the_left(w.hunt, make_round(id=10, target_puzzle_id=5))
+
+        w.cog.move_tabs_to_index.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unsolving_a_target_brings_it_back_to_the_targets_side_not_before_the_solved():
+    with _World() as w:
+        kid = w.by_id(4)
+        kid.is_target, kid.solved = True, True
+        w.cog.sheet_list.return_value = {"sheets": [
+            _sheet(100, "Plum Meta", 0), _sheet(11, "Hall", 1), _sheet(12, "Hall notes", 2),
+            _sheet(21, "Left", 3), _sheet(31, "Right", 4), _sheet(51, "Done", 5),
+            _sheet(52, "Done notes", 6), _sheet(41, "Kid", 7)]}
+
+        await w.svc._unsolve_in_group_file(w.cog, w.hunt, kid)
+
+        # After Plum Meta (index 1), not before Done (index 5).
+        w.cog.restore_puzzle_from_solved_sheet.assert_awaited_once_with(
+            kid, restore_index=1, hunt=w.hunt)

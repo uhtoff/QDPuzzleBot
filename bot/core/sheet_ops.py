@@ -224,14 +224,19 @@ async def after_group_deleted(service, hunt, file_id, puzzle_ids) -> dict:
 
 
 async def group_own_file(service, hunt, group_id) -> dict:
-    """13 December rule 1's offer, accepted: give a group that shares another
-    group's file a file of its own, by moving its target puzzle's tab into a
-    new one. Returns move_block's result."""
+    """13 December rule 1's offer, accepted: give a group a file of its own,
+    by moving its target puzzle's tab into a new one. For a group that shares
+    another group's file, and for one with no file because its target is a tab
+    of the hunt's spreadsheet. Returns move_block's result."""
     group = TagGroupJsonDb.get_by_attr(id=group_id)
     if group is None or group.hunt_id != hunt.id:
         return _refuse("no_group")
     if not group.target_puzzle_id:
         return _refuse("group_no_target")
+    if not group.google_sheet_id:
+        # No file at all: its target is a tab of the hunt's spreadsheet. The
+        # tab moves into a file of its own, which becomes the group's.
+        return await form_group_file(service, hunt, group_id)
 
     async def move(target):
         fresh = TagGroupJsonDb.get_by_attr(id=group_id)
@@ -245,10 +250,11 @@ async def group_own_file(service, hunt, group_id) -> dict:
 
 
 async def form_group_file(service, hunt, group_id) -> dict:
-    """13 December rule 1 for a group whose target puzzle is a TAB of the
-    hunt's spreadsheet (a groups hunt that keeps ungrouped puzzles together):
-    the target's tab, with its block, moves into a file of its own, and that
-    file becomes the group's. Its link changes this once. Decided again under
+    """A file for a group whose target puzzle is a TAB of the hunt's
+    spreadsheet (promoted where it was; it stays there unless someone asks
+    for this): the target's tab, with its block, moves into a file of its own,
+    and that file becomes the group's. Its link changes this once. Never
+    automatic: reached through group_own_file, an offer someone accepted. Decided again under
     the locks; a group that has a file by then, or a target that is in a file,
     needs nothing moved. Never raises."""
     try:

@@ -412,8 +412,16 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   records what needs placing and `_apply_channel_placements` applies one bulk order per category
   (`category_layout.apply_category_order`). Never a loop of `channel.edit(position=...)`: each one makes
   discord.py renumber every text channel in the server from a stale cache, and channels land either side of
-  the solved line at random. `_place_channel_in_category` still does single moves for its other callers
-  (a fold's channels among them): the same hazard, not yet changed.
+  the solved line at random. A fold does the same when everything fits in the destination's one category
+  (`_place_channels_together`, then `_wait_until_in_category` before reading the cache); if that one request
+  fails it raises `discord_error` with nothing changed. Only a fold into a split or about-to-split destination
+  still places channels one at a time.
+- **A promoted tab stays in the file it is in** (user, 2026-12-25): making a puzzle a target never moves its
+  sheet. In a group's file the new group joins that file; a tab of the hunt's spreadsheet stays there and its
+  group has no file (a file of its own is an OFFER: `sheet_ops.group_own_file`, after an extract).
+  **Target puzzles sit together at the far left of a shared file** (`_group_file_target_index`,
+  `_targets_to_the_left` on promotion, and wherever a target's block is placed); other unsolved puzzles go
+  before the solved ones, as before.
 - **The mode can be changed at any time, and nothing moves when it is** (user, 2026-12-24; stage 6).
   `set_sheet_mode` takes any of the three modes whatever the hunt holds; the old `sheet_mode_locked` refusal is
   gone. With a puzzle or a group in the hunt it is `_set_mode_in_place`: only the defaults change, nothing is

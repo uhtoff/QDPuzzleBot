@@ -580,3 +580,23 @@ async def test_leaving_a_group_file_takes_only_the_block_and_is_no_longer_shared
         assert [(o.google_sheet_id, o.shared_file) for o in (w.hall, *w.minis)] == [
             ("NEWFILE", False)] * 3
         assert w.moves.schedule.call_args.kwargs["from_kind"] == "group"
+
+
+@pytest.mark.asyncio
+async def test_a_target_moved_into_a_group_file_lands_with_the_targets_at_the_left():
+    """User, 2026-12-25: in a file with several target puzzles they stay
+    together at the far left. Plum Meta is at index 0, so Hall's block starts
+    at 1, ahead of Kid, not just before the solved tabs."""
+    with _World() as w:
+        w.tabs_in["PLUM"] = GROUP_TABS
+        w.hall.is_target = True
+        plum_meta = make_puzzle(id=100, name="Plum Meta", is_target=True)
+        plum_meta.google_sheet_id, plum_meta.google_page_id = "PLUM", "100"
+        plum_meta.additional_sheets = []
+        w.pdb.get_all_from_hunt.return_value = [w.hall, *w.minis, plum_meta, _done_in_group()]
+        w.pdb.get_minis.side_effect = lambda pid: w.minis if pid == 1 else []
+
+        result = await w.svc.move_block(w.hunt, w.hall, "group", "PLUM", now=NOW)
+
+        assert result["ok"] is True
+        assert [c.kwargs["index"] for c in w.cog.copy_tab.await_args_list] == [1, 2, 3, 4, 5]

@@ -3057,7 +3057,9 @@ async def extract_category(tag_group_id):
     # category: it comes back beside the success.
     own_file = None
     body = await request.get_json(silent=True) or {}
-    if body.get("own_file") is True and cog.service.groups_sharing_file(hunt_obj, meta):
+    if body.get("own_file") is True and (
+            cog.service.groups_sharing_file(hunt_obj, meta)
+            or cog.service.target_is_a_hunt_tab(hunt_obj, meta) is True):
         from bot.core import sheet_ops
         from bot.core.refusals import sheet_move_refusal
 
