@@ -3146,7 +3146,8 @@ async def consolidate_category(tag_group_id):
 def _sheet_move_refused(result):
     from bot.core.refusals import sheet_move_refusal
     return jsonify({"error": result["reason"],
-                    "message": sheet_move_refusal(result["reason"])}), 400
+                    "message": sheet_move_refusal(result["reason"]),
+                    "file_made": bool(result.get("file_made"))}), 400
 
 
 @actions_bp.route("/puzzles/<int:puzzle_id>/sheet/move", methods=["POST"])

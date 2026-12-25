@@ -35,7 +35,11 @@ export function sheetsToCollect(group: BoardGroup): Puzzle[] {
   return group.puzzles.filter((p) => {
     if (p.id === group.target_puzzle_id || !p.sheet_file || p.on_solved_sheet) return false;
     if (inFileOf(p, group.tag_group_id)) return false;
-    return !(targetFile && p.sheet_file.file_id === targetFile);
+    if (targetFile && p.sheet_file.file_id === targetFile) return false;
+    // A solved puzzle moves only out of a file of its own.
+    if (p.solved && p.sheet_file.kind !== "own") return false;
+    // Another group's target, in that group's file, stays there.
+    return !p.rounds.some((r) => r.is_target_of && inFileOf(p, r.id));
   });
 }
 

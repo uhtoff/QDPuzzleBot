@@ -10,7 +10,8 @@ The automatic moves are SCHEDULED: these tests patch bot.core.sheet_ops' runs
 on the service module and read what was scheduled.
 """
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+import datetime
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
@@ -422,10 +423,16 @@ async def test_an_empty_file_with_notes_standing_goes_when_their_hour_is_up():
     with g as gdb, p as pdb, f as files, m as moves:
         gdb.groups_of_file.return_value = []
         pdb.get_by_attr.return_value = None
+        early, late = datetime.datetime(2026, 12, 25, 12, 10), datetime.datetime(2026, 12, 25, 13, 0)
         moves.pending_stubs_in_hunt.return_value = [
-            {"from_sheet_id": PLUM}, {"from_sheet_id": "ELSEWHERE"}]
+            {"id": 1, "from_sheet_id": PLUM, "due_at": early},
+            {"id": 2, "from_sheet_id": PLUM, "due_at": late},
+            {"id": 3, "from_sheet_id": "ELSEWHERE", "due_at": early}]
         assert await svc.retire_group_file(hunt, PLUM) == "with_notes"
         files.drop_group.assert_called_once_with(10, PLUM)
+        # Review 2026-12-25: the first of these rows to come due takes the
+        # whole file, so every note is made to wait for the LAST one's hour.
+        assert moves.bring_forward.call_args_list == [call(1, late), call(2, late)]
         # Its notes' rows become a file's: the worker then takes the whole file.
         moves.rekind_from.assert_called_once_with(10, PLUM, "group", "own")
     cog.delete_file.assert_not_awaited()
@@ -551,3 +558,111 @@ def test_a_puzzle_made_in_a_groups_file_is_marked_as_placed():
     mark = source.index("self._mark_sheet_moved(new_puzzle)")
     assert source.index("if sheet_location.in_group_file(new_puzzle):") < mark
     assert commit < mark                       # it needs its id first
+
+
+# --- review 2026-12-25 ----------------------------------------------------------
+
+async def _untag(svc, hunt, puzzle, group, edge):
+    svc._schedule_sheet_return = MagicMock()
+    svc._refresh_host_target_glyphs = AsyncMock()
+    with patch(f"{SERVICE}.HuntJsonDb") as hdb, patch(f"{SERVICE}.PuzzleJsonDb"), \
+            patch(f"{SERVICE}.TagGroupJsonDb"), patch(f"{SERVICE}.unplace_all"):
+        hdb.get_by_attr.return_value = hunt
+        await svc.untag_from.__wrapped__(svc, puzzle, group, edge=edge)
+    return svc._schedule_sheet_return
+
+
+@pytest.mark.asyncio
+async def test_only_an_untag_that_takes_a_feed_tag_away_can_send_a_sheet_back():
+    """A puzzle that only informs its group, in the group's file, lost its
+    place when ANY other tag of its was removed."""
+    svc, hunt = _service(), _hunt()
+    pool = make_round(id=30, name="Pool", target_puzzle_id=0)
+    hall = _puzzle(file=PLUM, shared=True)
+    hall.add_edge(7, "informs")
+    hall.add_edge(30, "none")
+    scheduled = await _untag(svc, hunt, hall, pool, None)
+    scheduled.assert_not_called()
+
+    hall.add_edge(7, "feeds")
+    scheduled = await _untag(svc, hunt, hall, _plum(), "feeds")
+    scheduled.assert_called_once_with(hunt, hall)
+
+
+@pytest.mark.asyncio
+async def test_a_solved_sheet_made_in_a_hunt_that_has_a_folder_goes_into_it():
+    """A hunt switched back to tabs keeps its folder, and delete_hunt deletes
+    by the folder: a solved spreadsheet left outside it would never be deleted."""
+    svc = _service()
+    cog = MagicMock(create_solved_sheet=AsyncMock(return_value="NEWSOLVED"), move_file=AsyncMock())
+    svc._gsheet_cog = MagicMock(return_value=cog)
+    hunt = _hunt("tabs")
+    with patch(f"{SERVICE}.HuntJsonDb"), patch(f"{SERVICE}.drive_sharing"):
+        await svc.create_hunt_solved_sheet(hunt)
+        cog.move_file.assert_awaited_once_with("NEWSOLVED", "FOLDER")
+
+        cog.move_file.reset_mock()
+        plain = _hunt("tabs")
+        plain.drive_folder_id = ""
+        await svc.create_hunt_solved_sheet(plain)
+        cog.move_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_another_groups_target_stays_in_that_groups_file():
+    """M1 is G1's target, in G1's file, and feeds Plum. Collecting or moving
+    into Plum's file must not take it: G1's file is G1's because M1 is in it."""
+    svc, hunt, plum = _service(), _hunt(), _plum()
+    m1 = _puzzle(id=50, file="G1FILE", shared=True, is_target=True)
+    g1 = make_round(id=9, name="G1", target_puzzle_id=50)
+    with patch(f"{SERVICE}.TagGroupJsonDb") as gdb, patch(f"{SERVICE}.PuzzleJsonDb") as pdb:
+        gdb.groups_of_file.side_effect = lambda hunt_id, file_id: [g1] if file_id == "G1FILE" else []
+        assert svc.sheet_move_precheck(hunt, m1) == "group_target"
+        assert await svc.move_sheet_into_group(hunt, m1, plum) == {
+            "ok": False, "reason": "group_target"}
+        svc.move_block.assert_not_awaited()
+        # A fold moving the folded group's OWN target says so, and it goes.
+        assert (await svc.move_sheet_into_group(hunt, m1, plum, anchor_ok=True))["ok"] is True
+
+        own = _puzzle(id=2, file="OWN2")
+        solved_own = _puzzle(id=3, file="OWN3", solved=True)
+        solved_tab = _puzzle(id=4, file="", solved=True)
+        solved_elsewhere = _puzzle(id=5, file="G1FILE", shared=True, solved=True)
+        pdb.get_by_attr.return_value = _puzzle(id=100, file=PLUM, shared=True)
+        pdb.get_all_from_tag_group.return_value = [m1, own, solved_own, solved_tab,
+                                                   solved_elsewhere]
+        # Not M1 (an anchor), and of the solved ones only the one in its own file.
+        assert [p.id for p in svc.collect_candidates(hunt, plum)] == [2, 3]
+
+
+def test_the_precheck_names_what_can_be_told_from_the_puzzle_alone():
+    svc, hunt = _service(), _hunt()
+    with patch(f"{SERVICE}.TagGroupJsonDb") as gdb:
+        gdb.groups_of_file.return_value = []
+        assert svc.sheet_move_precheck(hunt, _puzzle()) is None
+        assert svc.sheet_move_precheck(hunt, _puzzle(solved=True)) is None     # own file: collectable
+        assert svc.sheet_move_precheck(hunt, _puzzle(mini_of=9)) == "mini"
+        assert svc.sheet_move_precheck(hunt, _puzzle(file="", solved=True)) == "solved"
+        across = _puzzle(file="")
+        across.on_solved_sheet = True
+        assert svc.sheet_move_precheck(hunt, across) == "on_solved_sheet"
+        bare = _puzzle()
+        bare.google_page_id = ""
+        assert svc.sheet_move_precheck(hunt, bare) == "no_sheet"
+
+
+@pytest.mark.asyncio
+async def test_the_groups_own_file_move_uses_the_puzzle_the_caller_loaded():
+    """after_block_move is given that same object: a second copy loaded inside
+    kept the OLD address, and the pin was refreshed with a link to a note."""
+    svc, hunt = _service(), _hunt()
+    svc.retire_group_file = AsyncMock()
+    big_top = make_round(id=8, target_puzzle_id=200)
+    big_top.google_sheet_id = PLUM
+    loaded = _puzzle(id=200, file=PLUM, shared=True)
+    with patch(f"{SERVICE}.TagGroupJsonDb") as gdb, patch(f"{SERVICE}.PuzzleJsonDb") as pdb, \
+            patch(f"{SERVICE}.SheetFilesDb"), patch(f"{SERVICE}.SheetMovesDb"):
+        gdb.groups_of_file.return_value = [_plum(), big_top]
+        await svc.give_group_own_file(hunt, big_top, target=loaded)
+        pdb.get_by_attr.assert_not_called()
+    assert svc.move_block.await_args.args[1] is loaded

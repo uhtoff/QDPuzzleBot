@@ -1991,7 +1991,7 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
     def pending_stubs_in_hunt(self, hunt_id) -> list:
         """Every stub still in place in *hunt_id* (reconcile expects them)."""
         return self._fetch_all(
-            "SELECT id, puzzle_id, from_sheet_id, from_page_id, from_kind, old_pages "
+            "SELECT id, puzzle_id, from_sheet_id, from_page_id, from_kind, old_pages, due_at "
             "FROM sheet_moves "
             f"WHERE hunt_id = %s AND kind = 'stub' AND {self._PENDING} ORDER BY id", (hunt_id,))
 

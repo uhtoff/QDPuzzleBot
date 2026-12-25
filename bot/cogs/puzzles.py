@@ -2262,7 +2262,10 @@ class Puzzles(commands.Cog):
         async with ctx.typing():
             result = await sheet_ops.move_into_group(self.service, hunt, puzzle.id, dest.id)
         if not result["ok"]:
-            return await ctx.send(":x: " + sheet_move_refusal(result["reason"]))
+            made = (f" (**{dest.name}** had no file; its target puzzle's file is now the "
+                    f"group's file, so new puzzles made in it are tabs there.)"
+                    if result.get("file_made") else "")
+            return await ctx.send(":x: " + sheet_move_refusal(result["reason"]) + made)
         made = (f" **{dest.name}** had no file, so its target puzzle's file is now the "
                 f"group's file." if result.get("file_made") else "")
         return await ctx.send(

@@ -70,6 +70,24 @@ describe("sheetsToCollect", () => {
     expect(sheetsToCollect(g).map((p) => p.id)).toEqual([2, 3, 4, 8]);
   });
 
+  it("leaves out a solved puzzle that is not in a file of its own, and another group's target", () => {
+    const anchor = puzzle(9, inGroup("G1FILE", 12), {
+      rounds: [{ id: 12, name: "G1", edges: ["target"], is_target_of: true }] as Puzzle["rounds"],
+    });
+    const g = group(
+      7,
+      [
+        puzzle(100, inGroup("PLUM", 7)),
+        puzzle(2, own("OWN2"), { solved: true }), // from its own file: it can move
+        puzzle(3, tab, { solved: true }), // a solved tab of the hunt's spreadsheet cannot
+        puzzle(4, inGroup("OTHER", 9), { solved: true }),
+        anchor, // G1's target, in G1's file: it stays there
+      ],
+      { file_url: "URL" },
+    );
+    expect(sheetsToCollect(g).map((p) => p.id)).toEqual([2]);
+  });
+
   it("before the group has a file, counts from its target's own file", () => {
     const g = group(7, [puzzle(100, own("OWN100")), puzzle(2, own("OWN2")), puzzle(3, own("OWN100"))]);
     expect(sheetsToCollect(g).map((p) => p.id)).toEqual([2]);

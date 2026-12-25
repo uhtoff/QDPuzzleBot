@@ -30,6 +30,7 @@ class _World:
         self.puzzles = {pid: make_puzzle(id=pid, name=name) for pid, name in
                         ((1, "Hall"), (4, "Kid"), (5, "Done"), (100, "Plum Meta"))}
         self.log = []          # (what, locks held at that moment)
+        self.moved_with = []   # keyword arguments of each move
         self.results = {}      # puzzle id -> move result (default: ok)
         self.service = MagicMock()
 
@@ -39,7 +40,10 @@ class _World:
             return {"ok": True, "file_id": "PLUMFILE", "made": True, "joined": False}
         self.service.ensure_group_file = AsyncMock(side_effect=ensure)
 
-        async def move(hunt, puzzle, group=None):
+        self.service.sheet_move_precheck = MagicMock(return_value=None)
+
+        async def move(hunt, puzzle, group=None, **kw):
+            self.moved_with.append(kw)
             self.log.append((f"move {puzzle.id}", _held()))
             result = self.results.get(puzzle.id, {"ok": True, "url": "U", "moved": [puzzle.id]})
             if isinstance(result, Exception):
@@ -81,6 +85,20 @@ async def test_move_into_group_makes_the_file_under_the_targets_lock_then_moves(
                          ("after 1", [])]            # the follow-ups hold none
         w.service.move_sheet_into_group.assert_awaited_once_with(
             w.hunt, w.puzzles[1], w.group)
+
+
+@pytest.mark.asyncio
+async def test_a_move_that_can_be_refused_from_the_puzzle_alone_makes_no_group_file():
+    """Review 2026-12-25: making a group's file is permanent (new puzzles in the
+    group then go there). A subpuzzle's move was never going to happen, so it
+    must not be the cause of one."""
+    with _World() as w:
+        w.service.sheet_move_precheck = MagicMock(return_value="mini")
+        assert await sheet_ops.move_into_group(w.service, w.hunt, 1, 7) == {
+            "ok": False, "reason": "mini"}
+        w.service.ensure_group_file.assert_not_awaited()
+        w.service.move_sheet_into_group.assert_not_awaited()
+        assert w.log == []
 
 
 @pytest.mark.asyncio
@@ -311,8 +329,10 @@ async def test_a_fold_moves_each_candidate_then_settles_under_the_targets_lock()
                          ("move 4", [4]), ("after 4", []),
                          ("settle", [100])]
         assert w.service.fold_sheet_candidates.call_args.kwargs == {"move_placed": True}
-        # Into the DESTINATION's file.
+        # Into the DESTINATION's file. Only the folded group's own target may
+        # leave a file it anchors (neither of these two is it).
         assert w.service.move_sheet_into_group.await_args.args[2] is w.group
+        assert w.moved_with == [{"anchor_ok": False}, {"anchor_ok": False}]
         w.service.notifier.board_changed.assert_awaited_once()
 
 

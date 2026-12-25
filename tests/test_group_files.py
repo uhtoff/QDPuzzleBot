@@ -722,3 +722,23 @@ async def test_a_note_that_is_the_last_tab_of_a_file_is_left_there():
                                               _sheet(500, "Moved: Hall", 1)]}
     await PuzzleService._remove_stub_tab(cog, PLUM, "500")
     cog.delete_sheet_tab.assert_awaited_once_with("500", PLUM)
+
+
+@pytest.mark.asyncio
+async def test_unsolving_the_first_solved_puzzle_moves_nothing():
+    """Review 2026-12-25. Hall was solved before Done, so its block already sits
+    just before Done's tabs. Moving a tab to an index on its right lands one
+    short: Hall's subpuzzles ended up after Done."""
+    with _World() as w:
+        hall = w.by_id(1)
+        hall.solved = True
+        w.cog.sheet_list.return_value = {"sheets": [
+            _sheet(100, "Plum Meta", 0), _sheet(41, "Kid", 1), _sheet(11, "Hall", 2),
+            _sheet(12, "Hall notes", 3), _sheet(21, "Left", 4), _sheet(31, "Right", 5),
+            _sheet(51, "Done", 6), _sheet(52, "Done notes", 7)]}
+
+        await w.svc._unsolve_in_group_file(w.cog, w.hunt, hall)
+
+        w.cog.restore_puzzle_from_solved_sheet.assert_awaited_once_with(
+            hall, restore_index=None, hunt=w.hunt)
+        w.cog.move_tabs_to_index.assert_not_awaited()

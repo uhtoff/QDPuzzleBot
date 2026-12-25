@@ -376,3 +376,19 @@ async def test_files_to_tabs_forgets_share_records_only_for_deleted_folders():
          patch("bot.core.puzzle_service.drive_sharing.schedule_preshare_hunt"):
         await _switch(hunt, "tabs", cog)
     forget.assert_called_once_with("SOLVEDF")
+
+
+@pytest.mark.asyncio
+async def test_an_emptied_hunt_going_back_to_tabs_takes_its_solved_sheet_out_of_the_folder():
+    """Review 2026-12-25. A mid-hunt switch moves the solved spreadsheet INTO
+    the folder; this path then deleted the folder with it inside, leaving the
+    hunt naming a spreadsheet that was gone."""
+    hunt, cog = _hunt("files"), _cog()
+    hunt.solved_sheet_id = "SOLVEDSS"
+    await _switch(hunt, "tabs", cog)
+
+    assert cog.move_file.await_args_list == [call("SS", "PARENT", "FOLDER"),
+                                             call("SOLVEDSS", "PARENT", "FOLDER")]
+    assert hunt.solved_sheet_id == "SOLVEDSS"
+    # The folders go only after both spreadsheets are out.
+    assert [c.args[0] for c in cog.delete_file.await_args_list] == ["SOLVEDF", "FOLDER"]

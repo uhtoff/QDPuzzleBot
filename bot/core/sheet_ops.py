@@ -70,6 +70,15 @@ async def move_into_group(service, hunt, puzzle_id, group_id) -> dict:
     """"Move sheet into <group>": one puzzle's sheet into the group's file. If
     the group has no file, its target puzzle's own file becomes it first.
     Returns move_block's result, with "group" (its name) and "file_made"."""
+    # What can be told from the puzzle alone is refused BEFORE the group's
+    # file is made: making it is permanent (new puzzles in the group then go
+    # there), and a move that was never going to happen must not cause it.
+    early = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+    if early is None or early.hunt_id != hunt.id:
+        return _refuse("no_puzzle")
+    reason = service.sheet_move_precheck(hunt, early)
+    if reason is not None:
+        return _refuse(reason)
     group, ensured = await _group_with_file(service, hunt, group_id)
     if not ensured["ok"]:
         return ensured
@@ -137,11 +146,13 @@ async def fold_sheets(service, hunt, meta_id, destination_id, *, move_placed=Fal
            "moved": [], "failed": []}
     if not dest.google_sheet_id:
         return out
+    folded_target = meta.target_puzzle_id
     for candidate in service.fold_sheet_candidates(hunt, meta, dest, move_placed=move_placed):
         try:
             _, result = await _move_one(
                 service, hunt, candidate.id,
-                lambda puzzle: service.move_sheet_into_group(hunt, puzzle, dest))
+                lambda puzzle: service.move_sheet_into_group(
+                    hunt, puzzle, dest, anchor_ok=puzzle.id == folded_target))
         except Exception:
             logger.exception("fold: puzzle %s of group %s failed", candidate.id, meta.id)
             result = _refuse("error")
@@ -222,10 +233,12 @@ async def group_own_file(service, hunt, group_id) -> dict:
     if not group.target_puzzle_id:
         return _refuse("group_no_target")
 
-    async def move(_target):
+    async def move(target):
         fresh = TagGroupJsonDb.get_by_attr(id=group_id)
         if fresh is None:
             return _refuse("no_group")
-        return await service.give_group_own_file(hunt, fresh)
+        # The puzzle loaded under the lock is the one that is moved, so the
+        # follow-ups (_move_one) see its new address.
+        return await service.give_group_own_file(hunt, fresh, target=target)
     _, result = await _move_one(service, hunt, group.target_puzzle_id, move)
     return result
