@@ -1,3 +1,4 @@
+import { canHaveSolvedSheet, type SheetMode } from "./sheetMode";
 import { localToTs, tsToLocal } from "../util";
 
 export interface SetupForm {
@@ -12,7 +13,7 @@ export interface SetupForm {
   username: string;
   password: string;
   createSolvedSheet: boolean;
-  filesMode: boolean;
+  sheetMode: SheetMode;
   sendInvites: boolean;
   multiTeam: boolean;
 }
@@ -27,7 +28,7 @@ export interface SetupPayload {
   username?: string;
   password?: string;
   create_solved_sheet?: boolean;
-  sheet_mode: "files" | "tabs";
+  sheet_mode: SheetMode;
   send_invites: boolean;
   multi_team?: true;
 }
@@ -43,7 +44,7 @@ export const emptySetupForm = (offsetMinutes: number): SetupForm => ({
   username: "",
   password: "",
   createSolvedSheet: false,
-  filesMode: true,
+  sheetMode: "files",
   sendInvites: false,
   multiTeam: false,
 });
@@ -57,8 +58,8 @@ export function buildPayload(form: SetupForm): SetupPayload {
     hunt_name: form.huntName.trim(),
     hunt_url: form.huntUrl.trim(),
     send_invites: form.sendInvites === true,
-    // Sent either way: the server defaults to files, so a tabs hunt must say so.
-    sheet_mode: form.filesMode ? "files" : "tabs",
+    // Sent either way: the server defaults to files, so any other mode must say so.
+    sheet_mode: form.sheetMode,
   };
   const ts = form.startLocal ? localToTs(form.startLocal, form.startOffsetMinutes) : null;
   if (ts != null) payload.start_timestamp = ts;
@@ -68,8 +69,8 @@ export function buildPayload(form: SetupForm): SetupPayload {
   if (username) payload.username = username;
   const password = form.password.trim();
   if (password) payload.password = password;
-  // A files hunt has no solved spreadsheet, so the two never go out together.
-  if (!form.filesMode && form.createSolvedSheet) payload.create_solved_sheet = true;
+  // Only a tabs hunt has a solved spreadsheet, so the two never go out together otherwise.
+  if (canHaveSolvedSheet(form.sheetMode) && form.createSolvedSheet) payload.create_solved_sheet = true;
   if (form.multiTeam) payload.multi_team = true;
   return payload;
 }

@@ -42,7 +42,7 @@ describe("buildPayload", () => {
         username: " u ",
         password: "p",
         createSolvedSheet: true,
-        filesMode: false,
+        sheetMode: "tabs",
         sendInvites: true,
       }),
     );
@@ -63,9 +63,15 @@ describe("buildPayload", () => {
   });
 
   it("sends tabs explicitly (the server defaults to files) with the solved sheet", () => {
-    const tabs = buildPayload(filled({ filesMode: false, createSolvedSheet: true }));
+    const tabs = buildPayload(filled({ sheetMode: "tabs", createSolvedSheet: true }));
     expect(tabs.sheet_mode).toBe("tabs");
     expect(tabs.create_solved_sheet).toBe(true);
+  });
+
+  it("sends groups, and drops the solved-sheet option as files does", () => {
+    const groups = buildPayload(filled({ sheetMode: "groups", createSolvedSheet: true }));
+    expect(groups.sheet_mode).toBe("groups");
+    expect(groups).not.toHaveProperty("create_solved_sheet");
   });
 
   it("converts the start time using the chosen offset", () => {

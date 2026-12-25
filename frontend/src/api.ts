@@ -147,9 +147,9 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
     case "sheet_mode_locked":
       return "This hunt already has puzzles or groups, so its sheet mode can't be changed.";
     case "files_mode_no_solved_sheet":
-      return "Hunts with one spreadsheet per puzzle don't use a solved spreadsheet.";
+      return "A solved spreadsheet can only be turned on while the hunt's sheet mode is tabs.";
     case "bad_sheet_mode":
-      return "Sheet mode must be tabs or files.";
+      return "Sheet mode must be tabs, files or groups.";
     case "sheet_mode_failed":
       return "Couldn't change the sheet mode, so nothing was changed — try again shortly.";
     case "solved_no_sheets":
@@ -1645,8 +1645,8 @@ export function useCreateSolvedSheet(uid: string) {
 export function useSetSheetMode(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (sheet_mode: "tabs" | "files") =>
-      apiSend<{ ok: boolean; sheet_mode: "tabs" | "files" }>(
+    mutationFn: (sheet_mode: "tabs" | "files" | "groups") =>
+      apiSend<{ ok: boolean; sheet_mode: "tabs" | "files" | "groups" }>(
         `/api/hunts/${uid}/sheet-mode`, "PATCH", { sheet_mode }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
@@ -1710,7 +1710,7 @@ export interface CreateHuntPayload {
   username?: string;
   password?: string;
   create_solved_sheet?: boolean;
-  sheet_mode?: "tabs" | "files";
+  sheet_mode?: "tabs" | "files" | "groups";
   header_style?: "full" | "compact";
   voice_per_puzzle?: boolean;
   // Set on the second attempt after the backend asks to confirm reusing an

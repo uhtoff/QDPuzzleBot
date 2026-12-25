@@ -275,7 +275,7 @@ export interface HuntDetail {
     guild_snowflake: string | null;
     sheet_url: string | null;
     solved_sheet_url: string | null;
-    sheet_mode: "tabs" | "files";
+    sheet_mode: "tabs" | "files" | "groups";
     /** The hunt's Drive folder (files mode); null for a tab hunt. */
     drive_folder_url: string | null;
     /** The hunt's general text channel, for naming Discord links in notes. */

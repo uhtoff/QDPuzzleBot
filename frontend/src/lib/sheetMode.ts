@@ -1,11 +1,38 @@
+/** A hunt's sheet mode: only the default for where NEW sheets go. */
+export type SheetMode = "tabs" | "files" | "groups";
+
 /**
- * May the hunt's sheet mode (one spreadsheet per puzzle / tabs) still be switched?
- * Mirrors the server (PuzzleService.set_sheet_mode, "sheet_mode_locked"): only while
- * the hunt has no puzzles AND no groups of any type. `groupCount` counts real groups,
- * not the Unassigned Feeders / Feeds Nothing buckets.
+ * The three modes as a form offers them, most used first. The mode can be
+ * changed at any time (the server takes any of the three, whatever the hunt
+ * holds): sheets that already exist stay where they are.
  */
-export function canSwitchSheetMode(puzzleCount: number, groupCount: number): boolean {
-  return puzzleCount === 0 && groupCount === 0;
+export const SHEET_MODE_OPTIONS: { value: SheetMode; label: string; description: string }[] = [
+  {
+    value: "files",
+    label: "One spreadsheet per puzzle",
+    description: "A Drive folder holds a spreadsheet for each puzzle.",
+  },
+  {
+    value: "groups",
+    label: "One spreadsheet per group",
+    description:
+      "Each group's puzzles are tabs in one spreadsheet. A puzzle with no group has its own until it is moved onto one.",
+  },
+  {
+    value: "tabs",
+    label: "Tabs in one spreadsheet",
+    description: "One spreadsheet for the whole hunt, with a tab per puzzle.",
+  },
+];
+
+/** The label of a mode, as the forms and the Manage view show it. */
+export function sheetModeLabel(mode: SheetMode): string {
+  return SHEET_MODE_OPTIONS.find((o) => o.value === mode)?.label ?? mode;
+}
+
+/** A solved-puzzles spreadsheet can only be asked for, or turned on, in a tabs hunt. */
+export function canHaveSolvedSheet(mode: SheetMode): boolean {
+  return mode === "tabs";
 }
 
 /** The spreadsheet id in a Google Sheets link, or null. */

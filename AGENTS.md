@@ -393,6 +393,17 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   `sheet_ops.group_own_file`, asked after `!extract_target_to_category` and by a tick box in the Extract dialog;
   it is never automatic. Deleting a group with all its puzzles deletes its file in one call
   (`_delete_whole_group_file`).
+- **The mode can be changed at any time, and nothing moves when it is** (user, 2026-12-24; stage 6).
+  `set_sheet_mode` takes any of the three modes whatever the hunt holds; the old `sheet_mode_locked` refusal is
+  gone. With a puzzle or a group in the hunt it is `_set_mode_in_place`: only the defaults change, nothing is
+  renamed or deleted, and a solved spreadsheet the hunt has keeps taking the hunt spreadsheet's tabs. A hunt
+  that has never had a Drive folder gets one on its first switch away from tabs, and its own two spreadsheets
+  are moved INTO it (a move keeps a link), which keeps true what sharing and `delete_hunt` rely on: **a hunt
+  with a folder has everything in it**. Both go by `hunt.drive_folder_id`, not by the mode. An empty hunt is
+  still tidied (renamed to "<hunt> Reference", folders deleted on the way back). So after a switch a hunt holds
+  both kinds of sheet, which is what stage 2's file questions are for: never decide how an EXISTING sheet
+  behaves from `hunt.sheet_mode`. The dashboard offers the mode as `SheetModeSelect` (create form, team-server
+  setup, Manage); `lib/sheetMode.ts` has the three options.
 - **A puzzle and its minis stay together** (user, 2026-12-20), in a tabs hunt as in a files hunt's one
   file. A mini's tab lives in whichever spreadsheet its parent's tab is in. So in a tabs hunt a mini's solve
   or unsolve is written on its tab where it is (`mark_solved_in_place` / `mark_unsolved_in_place`, chosen

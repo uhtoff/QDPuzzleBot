@@ -1555,8 +1555,64 @@ Unsolving the puzzle before the 15 minutes are up cancels the move. A puzzle's t
 tab, then its minis. A solved mini stays beside its unsolved puzzle, and the whole group
 moves to the solved-puzzles spreadsheet only when the puzzle itself is solved (see
 [Puzzles with minis](#puzzles-with-minis)). A new puzzle's tab is never put in the middle
-of another puzzle's group. A hunt's mode can only be changed while it has no puzzles or
-groups.
+of another puzzle's group.
+
+### Groups mode: one spreadsheet per group
+
+A third arrangement sits between the two: **one spreadsheet per group**, with each of the
+group's puzzles a tab in it. It gives a short tab bar holding just that group's puzzles, and
+ordinary formulas between a target puzzle and the puzzles that feed it.
+
+- A group gets its spreadsheet when it is made: its target puzzle's own file becomes the
+  group's file, with the same link. A target made inside another group's category shares
+  that group's spreadsheet, so a cluster of groups can be one file.
+- A puzzle made in a group is a tab in the group's file. A puzzle made outside any group has
+  a file of its own.
+- The first time a puzzle with its own file is **moved** onto a target (Move to meta, or
+  dragged onto a group in Arrange), its sheet becomes a tab in that group's file, and **its
+  link changes that one time**. After that it stays put, whatever it is tagged onto later.
+  Adding a tag without moving the puzzle, or an informs tag, moves nothing.
+- Removing a puzzle's last feed tag sends its sheet back to a file of its own. So does
+  deleting its group and keeping its puzzles.
+- A solved puzzle's tab turns green and goes to the end of its file. A puzzle and its minis
+  stay together: solving a mini turns its tab green where it is, and the whole set goes to
+  the end when the puzzle itself is solved.
+- The file moves to the **Solved** folder when every group in it has a solved target
+  puzzle, and back if one is unsolved. Its link does not change.
+- Reference, Meta Matching and Evidence stay in the hunt's Reference spreadsheet.
+
+### Moving a sheet on purpose
+
+In any hunt that has a Drive folder, an organiser can move sheets by hand:
+
+- **Move sheet into a group's file…**, in a puzzle's drawer under Sheets
+  (`!move_sheet_to <group>`): that puzzle's sheet, with its extra sheets and its minis'
+  tabs, becomes tabs in the group's spreadsheet. If the group has no spreadsheet yet, its
+  target puzzle's own file becomes it.
+- **Collect this group's sheets…**, in a group's `⋮` menu in Arrange
+  (`!collect_sheets`): every puzzle in the group, solved ones included. It says how many
+  links will change before it starts, moves them one at a time, and posts a summary in the
+  hunt's general channel. New puzzles made in that group are tabs there from then on.
+- **Give it its own file again…**, in the drawer (`!own_file`): undoes a move. It then stays
+  in its own file. A group's target puzzle stays in its group's file.
+- **Fold into another category…** carries sheets too when the group you fold into has a
+  spreadsheet of its own; the dialog says how many.
+
+Whenever a sheet moves, its link changes. The dashboard and the pinned message in the
+puzzle's channel have the new link at once; the old place keeps a **Moved** note with the
+new link for an hour (after that an old file is deleted); and anyone with Puzzle Chat has an
+open tab sent on to the new place. A bookmark to the old link is sent on too, as long as
+Puzzle Chat is installed. The puzzle drawer says where each sheet is: "In a file of its
+own", "In Plum's file", or "A tab in the hunt's spreadsheet".
+
+### Changing the mode
+
+An admin can change a hunt's mode at any time, in the hunt's **Manage** view (Sheets, **New
+sheets**) or with `!sheet_mode tabs|files|groups`. The mode only decides what happens next:
+every sheet that already exists stays where it is, with the same link. A tabs hunt switched
+to one of the other modes keeps its puzzles as tabs, and they keep going to the
+solved-puzzles spreadsheet if it has one. A solved-puzzles spreadsheet can only be turned on
+while the mode is tabs.
 
 ### The top of a puzzle's sheet
 
@@ -2032,15 +2088,17 @@ Click **New hunt** on the dashboard's front page and fill in the **Discord serve
 - **Header style**: compact (the default) or the original labelled header on each
   puzzle's sheet.
 - Under **Advanced**: a **Team role name** to hide the hunt from everyone without that
-  role, the hunt site's **Shared username** and **Shared password**, and **One
-  spreadsheet per puzzle** (on by default; turn it off for one spreadsheet with a tab per
-  puzzle, which then offers **Move solved feeders to their own sheet**).
+  role, the hunt site's **Shared username** and **Shared password**, and **Spreadsheets**:
+  one spreadsheet per puzzle (the default), one per group, or tabs in one spreadsheet
+  (which then offers **Move solved feeders to their own sheet**). See
+  [Google Sheets](#google-sheets). It can be changed later.
 
 The bot creates the hunt's category and main channel in Discord, its Drive folder and its
 Reference spreadsheet.
 
 *From Discord:* `!hunt Hunt Name:https://hunt.example` in the bot channel. Append
-`, RoleName` to gate it to a team role, then any of `, tabs` (a single spreadsheet),
+`, RoleName` to gate it to a team role, then any of `, tabs` (a single spreadsheet) or
+`, groups` (one spreadsheet per group),
 `, voice` (a voice channel per puzzle) and `, full` (the labelled sheet header); the role
 name comes first, the keywords after it. Then, in the new hunt's channel, `!set_start
 TIMESTAMP` (and `!set_end TIMESTAMP` if the hunt has an end; hunts default to none) and

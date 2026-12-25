@@ -15,7 +15,7 @@ names that stage settles.
 | 3 | On staging and pushed (3b015cc4). The fixes from its review (the old place is cleared by the worker, migration 089) are on branch `sheet-engine`, not pushed: waiting on 089's pre-flight. Hand test not run: `docs/hand-tests/2026-12-24-move-a-tab.md`. Extension 1.8.0 is in the tree, not released. |
 | 4 | Built on branch `sheet-engine` (2026-12-25), not merged or pushed: waits with stage 3's fixes on the 089 pre-flight, and 090's. Hand test not run: `docs/hand-tests/2026-12-25-group-files.md`. |
 | 5 | Built on branch `sheet-engine` (2026-12-25), not merged or pushed. No migration. Hand test not run: `docs/hand-tests/2026-12-25-groups-mode.md`. |
-| 6 | Not started. |
+| 6 | Built on branch `sheet-engine` (2026-12-25), not merged or pushed. No migration. Hand test not run: `docs/hand-tests/2026-12-25-mode-choice.md`. The guide's pictures of the create form and the Manage view have not been regenerated. |
 
 Say group, target puzzle and tag in every plan, never round or meta.
 
@@ -184,6 +184,21 @@ moved to stage 4, where their first reader is.
 - The solved-spreadsheet option can be turned on only while the mode is `tabs`.
 - User guide and `docs/commands.md`.
 - Done when: design acceptance 7 passes.
+
+**As built (2026-12-25), without a separate task plan** (the list above was the plan):
+
+- The three-way choice is one `SheetModeSelect` on the create form, the team-server setup
+  page and the Manage view; `!hunt` and `!setup_server` take a trailing `, groups`.
+- The mid-hunt switch is `PuzzleService._set_mode_in_place`. One thing differs from the
+  design's wording: when a hunt gets its first folder, its own spreadsheet and its solved
+  spreadsheet are MOVED INTO the folder (their links do not change), so that "a hunt with a
+  folder has everything in it" stays true. The design had them shared separately instead.
+- An empty hunt is still tidied on a switch between tabs and a folder mode, as before.
+- `delete_hunt` and Drive sharing go by whether the hunt has a folder, not by its mode.
+- A group whose target is a tab of the hunt's spreadsheet (possible after a switch) still
+  cannot have a file: the design's "a new file, with the offer to move the target's tab" is
+  not built. `!collect_sheets` and the dialog say so.
+- Not done: regenerating the guide's screenshots; reconcile as one pass over `sheet_files`.
 
 Making `groups` the default for new hunts is not in this roadmap. It is a separate decision
 after a real hunt has run on it.

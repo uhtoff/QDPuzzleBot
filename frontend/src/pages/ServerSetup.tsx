@@ -33,6 +33,8 @@ import {
 } from "../lib/setupForm";
 import type { SetupResult, SetupStatus } from "../types";
 import { UTC_OFFSET_OPTIONS, browserOffsetMinutes } from "../util";
+import { SheetModeSelect } from "../components/SheetModeSelect";
+import { canHaveSolvedSheet } from "../lib/sheetMode";
 
 function initialForm(status: SetupStatus): SetupForm {
   const form = emptySetupForm(browserOffsetMinutes());
@@ -261,14 +263,12 @@ export function SetupFormView({
             onChange={(e) => set("password", e.currentTarget.value)}
             disabled={reusing}
           />
-          <Switch
-            label="One spreadsheet per puzzle"
-            description="A Drive folder holds a spreadsheet for each puzzle."
-            checked={form.filesMode}
-            onChange={(e) => set("filesMode", e.currentTarget.checked)}
+          <SheetModeSelect
+            value={form.sheetMode}
+            onChange={(mode) => set("sheetMode", mode)}
             disabled={reusing}
           />
-          {!form.filesMode && (
+          {canHaveSolvedSheet(form.sheetMode) && (
             <Switch
               label="Create a solved-puzzle sheet"
               checked={form.createSolvedSheet}
