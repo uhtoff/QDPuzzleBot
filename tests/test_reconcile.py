@@ -570,6 +570,21 @@ def test_reconcile_collects_orphan_channel():
     assert (111, "tide") not in [(c, n) for c, n in report.orphan_channels]
 
 
+def test_a_group_promoted_in_place_is_not_a_broken_category():
+    """!convert_to_meta keeping the category stores the target's CHANNEL id as
+    the group's category_id (hand-test 2026-12-25, check B15). A group whose
+    category really is missing is still flagged beside it."""
+    guild = _guild_with(channels=[], categories=[])
+    svc = _service()
+    p = _puzzle(channel_id=111, channel_name="riser", google_page_id="1", tags=[])
+    groups = [SimpleNamespace(id=10, category_id=111, target_puzzle_id=p.id, group_code="INPLACE"),
+              SimpleNamespace(id=11, category_id=500, target_puzzle_id=None, group_code="GONE")]
+    with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
+         patch.object(ps.TagGroupJsonDb, "get_all", return_value=groups):
+        report = asyncio.run(svc.reconcile(guild, _hunt(), apply=False))
+    assert [a.target for a in report.actions if a.kind == "round_category_broken"] == ["GONE"]
+
+
 def test_reconcile_flags_broken_round_category():
     guild = _guild_with(channels=[], categories=[])  # category 500 not present
     svc = _service()
@@ -1345,6 +1360,23 @@ def test_a_misnamed_file_is_renamed_to_the_puzzle_name():
     gcog = _files_gcog({"FOLDER": [("FA", "Old name")]}, {"REF": []})
     _run_files(gcog, [a], apply=True)
     gcog.rename_file.assert_awaited_once_with("FA", "Tide")
+
+
+def test_the_solved_spreadsheet_in_the_folder_is_not_a_stray():
+    """A tabs hunt switched to files keeps its solved spreadsheet, inside the
+    hunt's folder (hand-test 2026-12-25, check B22)."""
+    a = _own("A", 1, "FA")
+    folders = {"FOLDER": [("FA", "A"), ("REF", "Hunt"), ("ARC", "Hunt Archive"),
+                          ("SOLVED", "Solved", _FOLDER_MIME), ("STRAY1", "notes")]}
+    gcog = _files_gcog(folders, {"REF": []})
+    report, _ = _run_files(gcog, [a], apply=False, hunt=_files_hunt_with_archive())
+    assert report.stray_files == [("STRAY1", "notes")]
+
+
+def _files_hunt_with_archive():
+    hunt = _files_hunt()
+    hunt.solved_sheet_id = "ARC"
+    return hunt
 
 
 def test_a_stray_file_is_reported_and_never_deleted():

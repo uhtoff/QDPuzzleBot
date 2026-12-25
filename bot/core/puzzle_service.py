@@ -1065,7 +1065,10 @@ class PuzzleService:
             return None
 
         known = {p.google_sheet_id for p in puzzles if p.google_sheet_id}
-        known.update({hunt.google_sheet_id, hunt.solved_folder_id})
+        # The solved spreadsheet too: a tabs hunt switched to files keeps it,
+        # inside the hunt's folder.
+        known.update({hunt.google_sheet_id, hunt.solved_folder_id,
+                      getattr(hunt, "solved_sheet_id", None)})
         # A group's file is the hunt's even while no puzzle's row names it.
         try:
             known.update(r["spreadsheet_id"] for r in SheetFilesDb.group_files(hunt.id) or [])
@@ -1357,7 +1360,13 @@ class PuzzleService:
         await self._reconcile_group_file_folders(hunt, files_check, report, apply=apply)
         self._report_overdue_sheet_moves(hunt, puzzles, report)
 
+        channel_ids = {p.channel_id for p in puzzles if p.channel_id}
         for tag_group in rounds:
+            # A group promoted in place (!convert_to_meta keeping its category)
+            # holds its target's CHANNEL id here, by design: not a category,
+            # and not broken.
+            if tag_group.category_id in channel_ids:
+                continue
             if tag_group.category_id and discord.utils.get(
                     guild.categories, id=tag_group.category_id) is None:
                 report.add("round_category_broken",
