@@ -106,7 +106,7 @@ async def test_a_group_with_no_target_or_no_group_is_refused_before_any_lock():
     with _World() as w:
         w.group.target_puzzle_id = 0
         assert await sheet_ops.move_into_group(w.service, w.hunt, 1, 7) == {
-            "ok": False, "reason": "no_target"}
+            "ok": False, "reason": "group_no_target"}
         assert await sheet_ops.move_into_group(w.service, w.hunt, 1, 999) == {
             "ok": False, "reason": "no_group"}
         assert w.log == []

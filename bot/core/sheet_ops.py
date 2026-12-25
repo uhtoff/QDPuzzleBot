@@ -36,7 +36,7 @@ async def _group_with_file(service, hunt, group_id) -> tuple:
         return group, {"ok": True, "file_id": group.google_sheet_id, "made": False,
                        "joined": False}
     if not group.target_puzzle_id:
-        return group, _refuse("no_target")
+        return group, _refuse("group_no_target")
     async with puzzle_lock(group.target_puzzle_id):
         # Read again under the lock: another run may have just made the file.
         group = TagGroupJsonDb.get_by_attr(id=group_id)

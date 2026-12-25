@@ -28,6 +28,8 @@ import {
   Transition,
 } from "@mantine/core";
 import { IconCheck, IconDotsVertical, IconX } from "@tabler/icons-react";
+import { CollectSheetsModal } from "./GroupFile";
+import { groupCanHaveFile, sheetsToCollect } from "../lib/groupFile";
 import { notifications } from "@mantine/notifications";
 import type { BoardGroup, HuntDetail, Puzzle } from "../types";
 import {
@@ -433,6 +435,7 @@ const Column = memo(function Column({
   onConvertGroupToFeeder,
   onExtractCategory,
   onFoldCategory,
+  onCollectSheets,
   onDeleteGroup,
 }: {
   group: BoardGroup;
@@ -455,6 +458,7 @@ const Column = memo(function Column({
   onConvertGroupToFeeder: (group: BoardGroup) => void;
   onExtractCategory: (group: BoardGroup) => void;
   onFoldCategory: (group: BoardGroup) => void;
+  onCollectSheets: (group: BoardGroup) => void;
   onDeleteGroup: (group: BoardGroup) => void;
 }) {
   // The Unassigned and Feeds Nothing buckets are drop targets too (not real
@@ -600,6 +604,23 @@ const Column = memo(function Column({
                         Convert to feeder (keep puzzle)…
                       </Menu.Item>
                       <Menu.Divider />
+                      {/* Only where the group can have a file: its target is in one
+                          (never in a hunt whose puzzles are all tabs). */}
+                      {groupCanHaveFile(group) && (
+                        <>
+                          <Menu.Label>Sheets</Menu.Label>
+                          <Menu.Item
+                            disabled={sheetsToCollect(group).length === 0}
+                            onClick={() => {
+                              setMenuOpen(false);
+                              onCollectSheets(group);
+                            }}
+                          >
+                            Collect this group's sheets…
+                          </Menu.Item>
+                          <Menu.Divider />
+                        </>
+                      )}
                       <Menu.Label>Discord category</Menu.Label>
                       {group.own_category ? (
                         <Menu.Item
@@ -793,6 +814,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   // Arrange-menu Discord category actions (null = dialog closed).
   const [extractTarget, setExtractTarget] = useState<BoardGroup | null>(null);
   const [foldTarget, setFoldTarget] = useState<BoardGroup | null>(null);
+  const [collectTarget, setCollectTarget] = useState<BoardGroup | null>(null);
   // A fold the server refused as overflowing: its dialog reopens asking "Fold anyway".
   const [foldOverflow, setFoldOverflow] = useState<{ groupId: number; destination: string } | null>(null);
   const [deleteAllPuzzles, setDeleteAllPuzzles] = useState(false);
@@ -1356,6 +1378,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
                 onConvertGroupToFeeder={onConvertGroupToFeeder}
                 onExtractCategory={setExtractTarget}
                 onFoldCategory={setFoldTarget}
+                onCollectSheets={setCollectTarget}
                 onDeleteGroup={onDeleteGroup}
               />
             ))}
@@ -1553,6 +1576,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
           <ExtractCategoryModal group={group} opened={opened} uid={uid} onClose={() => setExtractTarget(null)} />
         )}
       </Lingering>
+      <CollectSheetsModal group={collectTarget} uid={uid} onClose={() => setCollectTarget(null)} />
       <Lingering value={foldTarget}>
         {(group, opened) => (
           <FoldCategoryModal

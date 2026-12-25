@@ -54,7 +54,7 @@ SHEET_MOVE_REFUSALS = {
     "not_saved": "The move could not be saved. Nothing has changed; try again.",
     "no_group": "That group has gone.",
     "no_puzzle": "That puzzle has gone.",
-    "no_target": "That group has no target puzzle, so it can't have a file.",
+    "group_no_target": "That group has no target puzzle, so it can't have a file.",
     "target_not_in_a_file": (
         "That group's target puzzle is a tab in the hunt's spreadsheet, not a file, "
         "so the group can't have a file."),

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Group, List, Loader, Modal, Select, Stack, Text } from "@mantine/core";
+import { Alert, Button, Checkbox, Group, List, Loader, Modal, Select, Stack, Text } from "@mantine/core";
 import {
   ApiError,
   useConsolidateCategory,
@@ -9,6 +9,7 @@ import {
 import type { BoardGroup } from "../types";
 import { trackInToast } from "../lib/progressToast";
 import { isRealGroup } from "../lib/placements";
+import { sheetsFoldCarries } from "../lib/groupFile";
 
 /**
  * Arrange-view dialogs that give a meta its own Discord category, or fold it
@@ -148,6 +149,12 @@ export function FoldCategoryModal({
     .filter((g) => g.tag_group_id !== group.tag_group_id && isRealGroup(g) && g.group_code)
     .map((g) => ({ value: String(g.tag_group_id), label: g.name }));
   const destName = options.find((o) => o.value === destination)?.label;
+  // Where the destination group has a file, the fold carries sheets into it.
+  const [movePlaced, setMovePlaced] = useState(false);
+  const destGroup = groups.find((g) => String(g.tag_group_id) === destination) ?? null;
+  const carried = destGroup ? sheetsFoldCarries(group, destGroup, movePlaced) : [];
+  const placedToo = destGroup ? sheetsFoldCarries(group, destGroup, true).length : 0;
+  const placedElsewhere = destGroup ? placedToo - sheetsFoldCarries(group, destGroup, false).length : 0;
 
   // Closes on confirm; a toast follows the fold (lib/progressToast). Only the
   // server knows whether the destination overflows, so that refusal reopens
@@ -161,8 +168,20 @@ export function FoldCategoryModal({
     void trackInToast({
       pending: `Folding "${group.name}" into "${into}"'s category…`,
       run: () =>
-        fold.mutateAsync({ tagGroupId: group.tag_group_id, destinationTagGroupId: Number(dest), force }),
-      done: (data) => ({ message: `Folded "${group.name}" into "${data.destination_name}"'s category.` }),
+        fold.mutateAsync({
+          tagGroupId: group.tag_group_id,
+          destinationTagGroupId: Number(dest),
+          force,
+          movePlacedSheets: movePlaced,
+        }),
+      done: (data) => ({
+        message:
+          `Folded "${group.name}" into "${data.destination_name}"'s category.` +
+          (data.sheets > 0
+            ? ` ${data.sheets} sheet${data.sheets === 1 ? " is" : "s are"} moving into its file; ` +
+              "the summary is posted in the hunt's general channel."
+            : ""),
+      }),
       failed: (reason, e) => {
         if (e instanceof ApiError && e.slug === "would_overflow") {
           onOverflow(dest);
@@ -178,9 +197,8 @@ export function FoldCategoryModal({
       <Stack gap="sm">
         <Text size="sm">
           This deletes <b>{group.name}</b>'s own Discord category and moves all of its channels
-          into the category of the group you pick. The group itself, its puzzles and its
-          spreadsheets are unchanged — only where the channels sit in Discord. It frees one of the
-          server's category slots.
+          into the category of the group you pick. The group itself and its puzzles are unchanged,
+          only where the channels sit in Discord. It frees one of the server's category slots.
         </Text>
         <Select
           label="Fold into"
@@ -192,6 +210,35 @@ export function FoldCategoryModal({
           nothingFoundMessage="No other groups"
           comboboxProps={{ withinPortal: true }}
         />
+        {destGroup?.file_url && (carried.length > 0 || placedElsewhere > 0) && (
+          <Alert color="orange" title="Sheets move too">
+            <Stack gap={6}>
+              <Text size="sm">
+                <b>{destName}</b> has a spreadsheet of its own, so{" "}
+                {carried.length > 0 ? (
+                  <>
+                    <b>
+                      {carried.length} sheet{carried.length === 1 ? "" : "s"}
+                    </b>{" "}
+                    of {group.name} become{carried.length === 1 ? "s a tab" : " tabs"} in it and{" "}
+                    {carried.length === 1 ? "its link changes" : "their links change"}.
+                  </>
+                ) : (
+                  <>no sheet moves unless you tick the box below.</>
+                )}{" "}
+                Each old place keeps a "Moved" note for an hour.
+              </Text>
+              {placedElsewhere > 0 && (
+                <Checkbox
+                  size="xs"
+                  checked={movePlaced}
+                  onChange={(e) => setMovePlaced(e.currentTarget.checked)}
+                  label={`Also move the ${placedElsewhere} sheet${placedElsewhere === 1 ? "" : "s"} already in another file (${placedElsewhere === 1 ? "its link changes" : "their links change"} too)`}
+                />
+              )}
+            </Stack>
+          </Alert>
+        )}
         {overflowWarned && destName && (
           <Alert color="orange">
             <b>{destName}</b>'s category would go over its size limit, so it will split into an

@@ -197,6 +197,14 @@ export interface Puzzle {
   activity: PuzzleActivity | null;
   rounds: PuzzleTagGroup[];
   sheets: AdditionalSheet[];
+  /** Which spreadsheet this puzzle's tab is in: a file of its own, a group's
+   *  file (with EVERY group whose file it is, oldest first: one file often holds
+   *  several), or the hunt's own spreadsheet. Null when it has no sheet. */
+  sheet_file?: {
+    kind: "own" | "group" | "hunt";
+    file_id: string;
+    groups: { id: number; name: string }[];
+  } | null;
   mini_puzzles: MiniPuzzle[];
   rollup_stale?: boolean;
   rollup_error?: string | null;
@@ -238,6 +246,11 @@ export interface BoardGroup {
   /** A target group with a Discord category of its own (false for a meta made
    *  in place, and for target-less groups). Drives Extract vs Fold in Arrange. */
   own_category?: boolean;
+  /** The group's file: its link, when a person last edited it, and the names
+   *  of every group whose file it is (this one included), oldest first. */
+  file_url?: string | null;
+  file_edit_at?: string | null;
+  file_groups?: string[];
   /** The group's home is a Discord category (false for a meta made in place,
    *  whose home is its target's channel). Says whether a delete takes one. */
   has_category?: boolean;

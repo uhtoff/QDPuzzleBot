@@ -4026,7 +4026,7 @@ class PuzzleService:
         (nothing moves, its link is unchanged); a file that is already a
         group's (the target was promoted inside another group's file) is
         JOINED. Returns {"ok": True, "file_id", "made", "joined"}, or
-        {"ok": False, "reason"}: "no_target" (the group has no target puzzle),
+        {"ok": False, "reason"}: "group_no_target" (the group has no target puzzle),
         "target_not_in_a_file" (its tab is in the hunt's spreadsheet, or it is
         a subpuzzle in its parent's file).
 
@@ -4042,7 +4042,7 @@ class PuzzleService:
         target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
                   if group.target_puzzle_id else None)
         if target is None:
-            return refuse("no_target")
+            return refuse("group_no_target")
         file_id = target.google_sheet_id or ""
         if (not file_id or target.mini_of is not None
                 or file_id in (hunt.google_sheet_id, hunt.solved_sheet_id)):

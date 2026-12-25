@@ -285,7 +285,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
         ? `Taking back \`${d.answer}\` leaves ${d.have} of ${d.expected} answers, so this puzzle reopens: its channel and sheet go back to unsolved.`
         : "Taking back that answer reopens this puzzle — confirm to go ahead.";
     default:
-      return d.error || `${status}`;
+      // A refusal the server has already put into words (the sheet moves do).
+      return d.message || d.error || `${status}`;
   }
 }
 
@@ -633,14 +634,54 @@ export function useConsolidateCategory(uid: string) {
       tagGroupId,
       destinationTagGroupId,
       force,
+      movePlacedSheets = false,
     }: {
       tagGroupId: number;
       destinationTagGroupId: number;
       force: boolean;
+      /** Also move tabs that are already in another group's file (their links change). */
+      movePlacedSheets?: boolean;
     }) =>
-      apiSend<{ ok: boolean; destination_name: string }>(
+      apiSend<{ ok: boolean; destination_name: string; sheets: number }>(
         `/api/tag_groups/${tagGroupId}/consolidate`, "POST",
-        { destination_tag_group_id: destinationTagGroupId, force },
+        { destination_tag_group_id: destinationTagGroupId, force, move_placed_sheets: movePlacedSheets },
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+// --- The deliberate sheet moves (sheet engine stage 4) -----------------------
+
+/** Move a puzzle's sheet into a group's file. Its link changes. */
+export function useMoveSheet(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ puzzleId, tagGroupId }: { puzzleId: number; tagGroupId: number }) =>
+      apiSend<{ ok: boolean; url: string | null; group: string | null; file_made: boolean }>(
+        `/api/puzzles/${puzzleId}/sheet/move`, "POST", { tag_group_id: tagGroupId },
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** Give a puzzle a file of its own again. Its link changes. */
+export function useOwnFile(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (puzzleId: number) =>
+      apiSend<{ ok: boolean; url: string | null }>(`/api/puzzles/${puzzleId}/sheet/own`, "POST"),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** Collect a group's sheets into its file. The server replies at once and does
+ *  the work in the background: the board follows each sheet as it lands. */
+export function useCollectSheets(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (tagGroupId: number) =>
+      apiSend<{ ok: boolean; started: boolean; sheets: number; group: string }>(
+        `/api/tag_groups/${tagGroupId}/collect-sheets`, "POST",
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });

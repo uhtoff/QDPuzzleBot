@@ -468,8 +468,8 @@ async def test_a_group_that_has_a_file_keeps_it():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change, reason", [
-    (lambda t, g: setattr(g, "target_puzzle_id", 0), "no_target"),
-    (lambda t, g: setattr(g, "target_puzzle_id", 999), "no_target"),
+    (lambda t, g: setattr(g, "target_puzzle_id", 0), "group_no_target"),
+    (lambda t, g: setattr(g, "target_puzzle_id", 999), "group_no_target"),
     (lambda t, g: setattr(t, "google_sheet_id", ""), "target_not_in_a_file"),
     (lambda t, g: setattr(t, "mini_of", 5), "target_not_in_a_file"),
     (lambda t, g: setattr(t, "google_sheet_id", "REF"), "target_not_in_a_file"),

@@ -50,6 +50,7 @@ import { ConfirmModal } from "./ConfirmModal";
 import { DiscordMarkdown } from "./DiscordMarkdown";
 import { useChannelClashPrompt } from "./ChannelClashPrompt";
 import { GivenAnswersSection } from "./GivenAnswersSection";
+import { SheetPlaceSection } from "./GroupFile";
 import { GivenMatchingPanel } from "./GivenMatchingPanel";
 import { PuzzleImages } from "./PuzzleImages";
 import { PuzzleVoiceControl } from "./PuzzleVoiceControl";
@@ -487,6 +488,15 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
 
           <Divider label="Sheets" labelPosition="left" />
           <Stack gap="xs">
+            {!parent && (
+              <SheetPlaceSection
+                key={`place-${puzzle.id}`}
+                puzzle={puzzle}
+                uid={uid}
+                editable={editable && canManage}
+                hasFolder={detail.hunt.drive_folder_url != null}
+              />
+            )}
             {puzzle.sheets.length === 0 && (
               <Text c="dimmed" size="sm">
                 No additional sheets.
