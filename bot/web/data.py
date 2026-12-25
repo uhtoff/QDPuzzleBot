@@ -650,13 +650,18 @@ def _puzzle_payload(row, guild_snowflake, hunt_view):
 
 def sheet_file_payload(row):
     """Which spreadsheet a puzzle's tab is in, for the drawer: ``{"kind":
-    "own"}`` in a file it names, ``{"kind": "hunt"}`` for a tab of the hunt's
-    spreadsheet, None when it has no sheet. ``file_id`` is the spreadsheet it
+    "own"}`` in a file it names (``"group"`` when that file is recorded as a
+    group's), ``{"kind": "hunt"}`` for a tab of the hunt's spreadsheet, None
+    when it has no sheet. ``file_id`` is the spreadsheet it
     names. attach_group_files turns "own" into "group" where that spreadsheet is
     a group's file, and fills ``groups``."""
     file_id = row.get("google_sheet_id") or ""
     if file_id:
-        return {"kind": "own", "file_id": file_id, "groups": []}
+        # A group's file even when no group names it any more (its group was
+        # deleted in a hunt that leaves the tabs where they are): the puzzle
+        # shares it, and can be given a file of its own.
+        kind = "group" if row.get("in_group_file") else "own"
+        return {"kind": kind, "file_id": file_id, "groups": []}
     if row.get("google_page_id"):
         return {"kind": "hunt", "file_id": "", "groups": []}
     return None
@@ -694,6 +699,9 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "puzzles.google_page_id, puzzles.google_sheet_id, "
         "EXISTS(SELECT 1 FROM tag_group mt WHERE mt.target_puzzle_id = puzzles.id "
         "AND COALESCE(mt.type, '') <> 'Minimeta') AS is_target, "
+        "EXISTS(SELECT 1 FROM sheet_files sf WHERE sf.hunt_id = puzzles.hunt_id "
+        "AND sf.spreadsheet_id = puzzles.google_sheet_id AND sf.kind = 'group' "
+        "AND puzzles.google_sheet_id <> '') AS in_group_file, "
         "puzzles.status, puzzles.solved, puzzles.on_solved_sheet, puzzles.solution, "
         "puzzles.priority, puzzles.puzzle_type, puzzles.notes, "
         "puzzles.expected_answers, puzzles.expected_answers_confirmed, puzzles.feeds_nothing, "

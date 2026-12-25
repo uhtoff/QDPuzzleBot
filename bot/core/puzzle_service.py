@@ -2012,7 +2012,8 @@ class PuzzleService:
             if (not sheet_location.groups_get_files(hunt)
                     or not sheet_location.in_group_file(puzzle)
                     or puzzle.is_target or puzzle.mini_of is not None
-                    or self._has_feed_tag(puzzle)):
+                    or self._has_feed_tag(puzzle)
+                    or self._still_in_a_group_of_its_file(hunt, puzzle)):
                 return
             self._spawn_sheet_task(
                 sheet_ops.return_to_own_file(self, hunt, puzzle.id),
@@ -2024,6 +2025,16 @@ class PuzzleService:
     @staticmethod
     def _has_feed_tag(puzzle) -> bool:
         return any(puzzle.has_edge(gid, "feeds") for gid in list(puzzle.tags or []))
+
+    @staticmethod
+    def _still_in_a_group_of_its_file(hunt, puzzle) -> bool:
+        """Is *puzzle* still tagged, with ANY tag, into a group whose file is
+        the one its tab is in? Then its sheet stays there (user, 2026-12-25):
+        a puzzle that informs Plum, in Plum's file, keeps its place when the
+        feed tag it had onto another group is removed. As its channel does."""
+        tags = set(puzzle.tags or [])
+        return any(g.id in tags
+                   for g in TagGroupJsonDb.groups_of_file(hunt.id, puzzle.google_sheet_id))
 
     async def follow_first_feed(self, hunt, puzzle, group, *, now=None) -> dict:
         """The automatic move of rule 3, decided from *puzzle* as it is now
@@ -2039,12 +2050,15 @@ class PuzzleService:
     async def return_sheet_to_own_file(self, hunt, puzzle, *, now=None) -> dict:
         """The automatic move of rules 8 and 9, decided from *puzzle* as it is
         now (same locks): out of a group's file into a file of its own, when
-        it feeds nothing any more. It may then move again on its next first
-        feed, so the "moved once" flag is cleared. A puzzle that still feeds
-        something, is a target, or is not in a group's file stays
-        ("not_needed"); a solved one stays too (move_block refuses it)."""
+        it feeds nothing any more AND is no longer tagged into any group of
+        that file. It may then move again on its next first feed, so the
+        "moved once" flag is cleared. A puzzle that still feeds something, is
+        still tagged (with any tag) into a group whose file it is in, is a
+        target, or is not in a group's file stays ("not_needed"); a solved one
+        stays too (move_block refuses it)."""
         if (not sheet_location.groups_get_files(hunt) or puzzle.is_target
-                or not sheet_location.in_group_file(puzzle) or self._has_feed_tag(puzzle)):
+                or not sheet_location.in_group_file(puzzle) or self._has_feed_tag(puzzle)
+                or self._still_in_a_group_of_its_file(hunt, puzzle)):
             return {"ok": False, "reason": "not_needed"}
         result = await self.move_block(hunt, puzzle, sheet_location.FILE_OWN, now=now)
         if result["ok"]:
@@ -2058,8 +2072,9 @@ class PuzzleService:
     async def retire_group_file(self, hunt, file_id) -> str:
         """A group that named *file_id* has been deleted (rule 8). If another
         group still names it, the file stays and the oldest of them is the one
-        that formed it ("kept"). If a puzzle's tab is still in it, it stays
-        ("in_use"). Otherwise the file goes: at once when no note is standing
+        that formed it ("kept"). If puzzles' tabs are still in it, it stays
+        ("in_use"), and with ONE puzzle left it is that puzzle's own file again
+        ("own_again"). Otherwise the file goes: at once when no note is standing
         in it ("deleted"), else when the last note's hour is up, by re-kinding
         its rows so the worker takes the whole file ("with_notes"). Never
         raises."""
@@ -2074,6 +2089,14 @@ class PuzzleService:
                 await self._settle_group_file_folder(hunt, file_id)
                 return "kept"
             if PuzzleJsonDb.get_by_attr(google_sheet_id=file_id) is not None:
+                owners = {p.id for p in PuzzleJsonDb.get_all_from_hunt(hunt.id)
+                          if p.google_sheet_id == file_id and p.mini_of is None}
+                if len(owners) == 1:
+                    # One puzzle is left in it (a target converted back to a
+                    # puzzle, say): the file is that puzzle's own again.
+                    SheetFilesDb.drop_group(hunt.id, file_id)
+                    _sync_sheet_files(hunt)
+                    return "own_again"
                 return "in_use"
             notes = [r for r in SheetMovesDb.pending_stubs_in_hunt(hunt.id) or []
                      if r["from_sheet_id"] == file_id]
@@ -5015,7 +5038,22 @@ class PuzzleService:
             # every tag into it, and a mini whose tag went with no new one
             # written has no parent and is found by nothing.
             self._rehome_minis(hunt, puzzle, minis, hidden=True)
+            # Read before the delete takes the tags: its members, for rule 8.
+            group_file = getattr(target_group, "google_sheet_id", "") or ""
+            members = ([p.id for p in PuzzleJsonDb.get_all_from_tag_group(target_group.id)
+                        if p.id != puzzle.id]
+                       if isinstance(group_file, str) and group_file
+                       and sheet_location.groups_get_files(hunt) else [])
             TagGroupJsonDb.delete(target_group.id)
+            if members or (isinstance(group_file, str) and group_file
+                           and sheet_location.groups_get_files(hunt)):
+                # The group is gone, as if deleted keeping its puzzles (user,
+                # 2026-12-25): each member left feeding nothing goes back to a
+                # file of its own, and the file is this puzzle's own again once
+                # only its tabs are left. Scheduled: the edge holds their locks.
+                self._spawn_sheet_task(
+                    sheet_ops.after_group_deleted(self, hunt, group_file, members),
+                    f"the sheets of group {target_group.id}, converted to a puzzle")
             # Drop every edge to the deleted group (normally just the 'target'
             # self-edge), not just puzzle.tags — leaving one in tag_edges makes the
             # next commit's tag-sync try to INSERT a row against the tag_group we

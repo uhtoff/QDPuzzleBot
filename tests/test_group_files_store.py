@@ -239,3 +239,20 @@ def test_the_board_query_gives_each_group_its_file_its_last_edit_and_who_shares_
             by_id[none]["file_groups"]) == ("", None, None, [])
     # One row per group: the join to sheet_files must not multiply them.
     assert len(by_id) == 3
+
+
+def test_the_puzzle_query_marks_a_tab_in_a_groups_file_even_when_no_group_names_it(world):
+    import asyncio
+
+    from bot.web import data
+    h = world.hunt()
+    orphan = world.puzzle(h, "left behind", "ORPHAN90")
+    own = world.puzzle(h, "own", "OWN90Q")
+    _exec("UPDATE puzzles SET google_page_id = '11' WHERE id IN (%s, %s)", (orphan, own))
+    SheetFilesDb.make_group(h, "ORPHAN90", 12345, False)       # its group has since gone
+
+    hunt = {"id": h, "google_sheet_id": "HUNT90-0", "solved_sheet_id": ""}
+    by_id = {p["id"]: p for p in asyncio.run(data.get_hunt_puzzles(hunt, None))}
+
+    assert by_id[orphan]["sheet_file"] == {"kind": "group", "file_id": "ORPHAN90", "groups": []}
+    assert by_id[own]["sheet_file"] == {"kind": "own", "file_id": "OWN90Q", "groups": []}

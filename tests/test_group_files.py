@@ -742,3 +742,12 @@ async def test_unsolving_the_first_solved_puzzle_moves_nothing():
         w.cog.restore_puzzle_from_solved_sheet.assert_awaited_once_with(
             hall, restore_index=None, hunt=w.hunt)
         w.cog.move_tabs_to_index.assert_not_awaited()
+
+
+def test_a_groups_file_no_group_names_is_still_shown_as_a_shared_file():
+    """Its group was deleted in a hunt that leaves the tabs where they are: the
+    drawer must not say "a file of its own", and it offers the way out."""
+    from bot.web import data
+    row = {"google_sheet_id": "ORPHAN", "google_page_id": "11", "in_group_file": 1}
+    assert data.sheet_file_payload(row) == {"kind": "group", "file_id": "ORPHAN", "groups": []}
+    assert data.sheet_file_payload({**row, "in_group_file": 0})["kind"] == "own"

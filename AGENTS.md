@@ -392,7 +392,13 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   group's file is marked as moved once. Rule 1's offer (a file of its own for a group that shares one) is
   `sheet_ops.group_own_file`, asked after `!extract_target_to_category` and by a tick box in the Extract dialog;
   it is never automatic. Deleting a group with all its puzzles deletes its file in one call
-  (`_delete_whole_group_file`).
+  (`_delete_whole_group_file`). Two rulings (user, 2026-12-25): **a puzzle stays in a group's file while it
+  still has ANY tag into a group of that file** (`_still_in_a_group_of_its_file`; so losing a feed tag onto
+  another group, or a group's feeders being flipped to informs, moves nothing), and only an untag that removes
+  a feed tag can send a sheet back at all; and **converting a group's target back to a puzzle is deleting the
+  group**: `convert_to_puzzle` schedules the same `after_group_deleted`, and a file with one puzzle left in it
+  is that puzzle's own again (`retire_group_file` returns `own_again`). Another group's target never leaves
+  that group's file by a move, a collect or a fold (`_anchors_its_file`).
 - **The mode can be changed at any time, and nothing moves when it is** (user, 2026-12-24; stage 6).
   `set_sheet_mode` takes any of the three modes whatever the hunt holds; the old `sheet_mode_locked` refusal is
   gone. With a puzzle or a group in the hunt it is `_set_mode_in_place`: only the defaults change, nothing is

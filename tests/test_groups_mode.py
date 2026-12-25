@@ -50,6 +50,14 @@ def _plum(file=PLUM):
     return plum
 
 
+@pytest.fixture(autouse=True)
+def _no_groups_name_any_file(monkeypatch):
+    """The return rule asks which groups name the puzzle's file. Unless a test
+    says otherwise, none does (and the question never reaches the database)."""
+    import bot.core.puzzle_service as service
+    monkeypatch.setattr(service.TagGroupJsonDb, "groups_of_file", MagicMock(return_value=[]))
+
+
 async def _settle():
     """Let scheduled tasks run."""
     for _ in range(3):
@@ -666,3 +674,104 @@ async def test_the_groups_own_file_move_uses_the_puzzle_the_caller_loaded():
         await svc.give_group_own_file(hunt, big_top, target=loaded)
         pdb.get_by_attr.assert_not_called()
     assert svc.move_block.await_args.args[1] is loaded
+
+
+# --- agreed 2026-12-25: it stays while it is still tagged into a group of its file ---
+
+@pytest.mark.asyncio
+async def test_it_stays_while_it_still_has_any_tag_into_a_group_of_its_file():
+    """Hint informs Plum and is a tab in Plum's file. Its feed tag onto Big Top
+    is removed: nothing about its place in Plum changed, so its sheet stays."""
+    import bot.core.puzzle_service as service
+    svc, hunt = _service(), _hunt()
+    hint = _puzzle(file=PLUM, shared=True)
+    hint.add_edge(7, "informs")
+    back = AsyncMock()
+    service.TagGroupJsonDb.groups_of_file.return_value = [_plum()]
+    with patch.object(sheet_ops, "return_to_own_file", back):
+        svc._schedule_sheet_return(hunt, hint)
+        await _settle()
+    back.assert_not_awaited()
+    # And decided the same way once the locks are held.
+    assert await svc.return_sheet_to_own_file(hunt, hint) == {"ok": False, "reason": "not_needed"}
+    svc.move_block.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_tag_into_a_group_of_some_other_file_does_not_keep_it():
+    """It is in Plum's file but tagged only into Big Top, whose file is another."""
+    import bot.core.puzzle_service as service
+    svc, hunt = _service(), _hunt()
+    hint = _puzzle(file=PLUM, shared=True)
+    hint.add_edge(8, "informs")
+    service.TagGroupJsonDb.groups_of_file.return_value = [_plum()]      # only Plum (7) names it
+    with patch(f"{SERVICE}.PuzzleJsonDb"):
+        result = await svc.return_sheet_to_own_file(hunt, hint)
+    assert result["ok"] is True
+    svc.move_block.assert_awaited_once_with(hunt, hint, "own", now=None)
+
+
+# --- agreed 2026-12-25: converting a target back to a puzzle is deleting its group ---
+
+async def _convert(mode):
+    from bot.core.puzzle_service import PuzzleService
+    bot = MagicMock()
+    bot.get_cog.return_value = None
+    svc = PuzzleService(bot)
+    svc.safe_rename = AsyncMock()
+    svc._spawn_sheet_task = MagicMock()
+    hunt = _hunt(mode)
+    meta = make_puzzle(id=100, is_target=True, channel_id=901, tags=[7])
+    hall, kid = make_puzzle(id=1, name="Hall"), make_puzzle(id=4, name="Kid")
+    plum = _plum()
+    after = MagicMock(return_value="CORO")
+    with patch(f"{SERVICE}.PuzzleJsonDb") as pdb, patch(f"{SERVICE}.TagGroupJsonDb") as gdb, \
+            patch(f"{SERVICE}.TagGroupCategoryDb"), \
+            patch(f"{SERVICE}.category_layout.is_split", return_value=False), \
+            patch.object(sheet_ops, "after_group_deleted", after):
+        gdb.get_by_attr.return_value = plum
+        pdb.get_all_from_tag_group.return_value = [meta, hall, kid]
+        pdb.get_minis.return_value = []
+        await svc.convert_to_puzzle(MagicMock(), hunt, meta)
+    return svc, hunt, after
+
+
+@pytest.mark.asyncio
+async def test_converting_a_groups_target_back_sends_its_members_home_in_a_groups_hunt():
+    svc, hunt, after = await _convert("groups")
+    # The group's file and its members other than the puzzle itself, as when a
+    # group is deleted keeping its puzzles.
+    after.assert_called_once_with(svc, hunt, PLUM, [1, 4])
+    svc._spawn_sheet_task.assert_called_once()
+    assert svc._spawn_sheet_task.call_args.args[0] == "CORO"
+
+
+@pytest.mark.asyncio
+async def test_converting_a_groups_target_back_moves_no_sheet_in_a_files_hunt():
+    svc, _hunt_obj, after = await _convert("files")
+    after.assert_not_called()
+    svc._spawn_sheet_task.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_file_with_one_puzzle_left_is_that_puzzles_own_again():
+    """Plum Meta was converted back to a puzzle and its feeders have gone to
+    files of their own: what is left is Plum Meta's own file, as it began."""
+    svc, hunt = _service(), _hunt()
+    g, p, f, m = _retire_world()
+    left = _puzzle(id=100, file=PLUM, shared=True)
+    its_mini = _puzzle(id=101, file=PLUM, shared=True, mini_of=100)
+    with g as gdb, p as pdb, f as files, m as moves:
+        gdb.groups_of_file.return_value = []
+        pdb.get_by_attr.return_value = left
+        pdb.get_all_from_hunt.return_value = [left, its_mini, _puzzle(id=9, file="OWN9")]
+        assert await svc.retire_group_file(hunt, PLUM) == "own_again"
+        files.drop_group.assert_called_once_with(10, PLUM)
+        files.sync_hunt.assert_called_once_with(10)       # it is recorded as 'own' again
+        moves.rekind_from.assert_not_called()             # its notes stay tab notes
+
+        # Two puzzles still in it: it stays a shared file.
+        files.drop_group.reset_mock()
+        pdb.get_all_from_hunt.return_value = [left, _puzzle(id=5, file=PLUM, shared=True)]
+        assert await svc.retire_group_file(hunt, PLUM) == "in_use"
+        files.drop_group.assert_not_called()

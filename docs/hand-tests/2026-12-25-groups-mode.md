@@ -67,6 +67,14 @@ role. Extension 1.8.0 loaded unpacked.
     with it. Each kept puzzle that fed only Big Top gets a file of its own and its channel
     goes to general. Big Top's file is gone from the folder once the "Moved" notes' three
     minutes are up. Hall, which still feeds Plum, stays in Plum's file.
+12a. **Converting a target back to a puzzle (agreed 2026-12-25).** In a group with a file
+    and two feeders, run `!convert_to_puzzle` in the target's channel. The group goes; each
+    feeder gets a file of its own, as in check 12; the old target's link is unchanged and
+    its drawer says "In a file of its own" once the feeders have left.
+12b. **Staying while still tagged (agreed 2026-12-25).** `!p Hint` in Plum, then make it
+    inform Plum and also feed another group. Remove the feed tag: Hint's sheet stays in
+    Plum's file. Remove the informs tag too: nothing more happens (no feed tag was
+    removed). Use **Give it its own file again…** to move it out by hand.
 13. **A shared file outlives one group.** Delete Kid's group from check 9 (before the
     extract, or make another joined group for this). Plum's file and its tabs stay.
 14. **The Shell Game cluster.** In the Ditto Hunt's shape: make "The Shell Game" (own
