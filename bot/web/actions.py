@@ -2015,6 +2015,8 @@ async def post_hunt_complete(uid):
 
 # Strong references to in-flight archive tasks, so they aren't garbage-collected.
 _ARCHIVE_TASKS: set = set()
+# Running collect-sheets tasks, held so they are not garbage-collected mid-run.
+_SHEET_TASKS: set = set()
 
 
 @actions_bp.route("/hunts/<uid>/archive-to-hub", methods=["POST"])
@@ -3084,6 +3086,128 @@ async def consolidate_category(tag_group_id):
     await _audit("consolidate_to", hunt_uid=ctx["hunt"]["uid"],
                  detail=f"tag_group_id={tag_group_id} destination={dest.id} force={force}")
     return jsonify({"ok": True, "destination_name": dest.name})
+
+
+# --- The deliberate sheet moves (organiser only; sheet engine stage 4) --------
+#
+# Dashboard twins of !move_sheet_to, !own_file and !collect_sheets. The locked
+# runs are bot/core/sheet_ops.py, the same functions the bang commands call, so
+# a control and its command hold the same puzzle locks. These routes hold none.
+
+def _sheet_move_refused(result):
+    from bot.core.refusals import sheet_move_refusal
+    return jsonify({"error": result["reason"],
+                    "message": sheet_move_refusal(result["reason"])}), 400
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/sheet/move", methods=["POST"])
+@login_required
+async def move_sheet_into_group(puzzle_id):
+    """Move this puzzle's sheet into a group's file (mirrors !move_sheet_to).
+    Body {"tag_group_id": int}. Its link changes; the reply carries the new one.
+    Refusals come back as 400 slugs with a sentence in `message`."""
+    ctx, hunt_obj, cog, _guild, err = await _route_ctx(
+        _visible_hunt_for_puzzle(puzzle_id), tier="organiser")
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+    body = await request.get_json(silent=True) or {}
+    try:
+        group_id = int(body.get("tag_group_id") or 0)
+    except (TypeError, ValueError):
+        group_id = 0
+    if not group_id:
+        return jsonify({"error": "bad_group"}), 400
+
+    from bot.core import sheet_ops
+
+    result = await sheet_ops.move_into_group(cog.service, hunt_obj, puzzle_id, group_id)
+    if not result["ok"]:
+        return _sheet_move_refused(result)
+    await _audit("move_sheet_to", hunt_uid=ctx["hunt"]["uid"],
+                 detail=f"puzzle_id={puzzle_id} tag_group_id={group_id}")
+    return jsonify({"ok": True, "url": result.get("url"), "group": result.get("group"),
+                    "file_made": bool(result.get("file_made"))})
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/sheet/own", methods=["POST"])
+@login_required
+async def give_sheet_own_file(puzzle_id):
+    """Give this puzzle a file of its own again (mirrors !own_file)."""
+    ctx, hunt_obj, cog, _guild, err = await _route_ctx(
+        _visible_hunt_for_puzzle(puzzle_id), tier="organiser")
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    from bot.core import sheet_ops
+
+    result = await sheet_ops.own_file_again(cog.service, hunt_obj, puzzle_id)
+    if not result["ok"]:
+        return _sheet_move_refused(result)
+    await _audit("own_file", hunt_uid=ctx["hunt"]["uid"], detail=f"puzzle_id={puzzle_id}")
+    return jsonify({"ok": True, "url": result.get("url")})
+
+
+def _collect_summary(result) -> str:
+    """What a finished collect says in the hunt's general channel."""
+    from bot.core.refusals import sheet_move_refusal
+    if not result["ok"]:
+        return f":x: The group's sheets were not collected. {sheet_move_refusal(result['reason'])}"
+    n = len(result["moved"])
+    lines = [f":white_check_mark: Collected {n} sheet{'s' if n != 1 else ''} into "
+             f"**{result['group']}**'s file: {result['file_url']}"]
+    lines.extend(f":warning: **{f['name']}** was not moved. {sheet_move_refusal(f['reason'])}"
+                 for f in result["failed"])
+    return "\n".join(lines)
+
+
+@actions_bp.route("/tag_groups/<int:tag_group_id>/collect-sheets", methods=["POST"])
+@login_required
+async def collect_group_sheets(tag_group_id):
+    """Put every puzzle of this group into the group's one spreadsheet (mirrors
+    !collect_sheets). A group of thirty takes minutes, so it runs in the
+    background: this replies 202 with how many sheets will move, the board
+    follows each one as it lands, and the summary (with anything that did not
+    move) is posted in the hunt's general channel. Running it again picks up
+    whatever a restart left behind."""
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(
+        _visible_hunt_for_tag_group(tag_group_id), tier="organiser")
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    from bot.core import sheet_ops
+    from bot.store import TagGroupJsonDb
+
+    group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+    if group is None:
+        return jsonify({"error": "round_not_found"}), 404
+    count = len(cog.service.collect_candidates(hunt_obj, group))
+
+    async def _run():
+        try:
+            result = await sheet_ops.collect_group(cog.service, hunt_obj, tag_group_id)
+        except Exception:
+            logger.exception("collect-sheets: group %s failed", tag_group_id)
+            result = {"ok": False, "reason": "error"}
+        channel = guild.get_channel(hunt_obj.channel_id) \
+            if guild is not None and hunt_obj.channel_id else None
+        if channel is not None:
+            try:
+                await channel.send(_collect_summary(result),
+                                   allowed_mentions=discord.AllowedMentions.none())
+            except Exception:
+                logger.exception("collect-sheets: could not post the summary for group %s",
+                                 tag_group_id)
+
+    task = asyncio.create_task(_run())
+    _SHEET_TASKS.add(task)
+    task.add_done_callback(_SHEET_TASKS.discard)
+    await _audit("collect_sheets", hunt_uid=ctx["hunt"]["uid"],
+                 detail=f"tag_group_id={tag_group_id} sheets={count}")
+    return jsonify({"ok": True, "started": True, "sheets": count,
+                    "group": group.name}), 202
 
 
 # --- Guild settings (admin only) ---------------------------------------------

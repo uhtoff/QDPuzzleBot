@@ -38,7 +38,7 @@ from bot.core import hub_channel, role_gate, template_link, usage
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_store import MediaRejected
 from bot.core.media_tiling import schedule_tiling
-from bot.core.sheet_location import (FILE_HUNT, FILE_OWN, additional_sheet_location,
+from bot.core.sheet_location import (additional_sheet_location,
                                       drive_folder_link,
                                       hunt_sheet_location, in_own_file, new_sheets_get_own_file,
                                       puzzle_location, spreadsheet_link)
@@ -47,7 +47,8 @@ from bot.core.sheet_location import (FILE_HUNT, FILE_OWN, additional_sheet_locat
 import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
 from bot.core import matching
-from bot.core.refusals import MINI_REFUSALS, below_minis_message
+from bot.core.refusals import MINI_REFUSALS, below_minis_message, sheet_move_refusal
+from bot.core import sheet_ops
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
 
 logger = logging.getLogger(__name__)
@@ -2224,49 +2225,114 @@ class Puzzles(commands.Cog):
         await self.info(ctx, update=True)
         return None
 
-    _MOVE_SHEET_REFUSALS = {
-        "mini": "A subpuzzle's sheet moves with its parent's. Run this in the parent's channel.",
-        "solved": "Solved puzzles can't be moved yet.",
-        "on_solved_sheet": "Solved puzzles can't be moved yet.",
-        "no_sheet": "This puzzle has no sheet to move.",
-        "no_folder": ("This hunt has no Drive folder, so a puzzle can't have a file of "
-                      "its own."),
-        "already_there": "Its sheet is already there.",
-        "sheets_error": "Google Sheets failed part-way. Nothing has changed; try again.",
-        "not_saved": "The move could not be saved. Nothing has changed; try again.",
-    }
+    # -- The deliberate sheet moves (sheet engine stage 4) -----------------------
+    #
+    # No with_puzzle_mutex on these: bot/core/sheet_ops.py takes the locks (the
+    # same ones the dashboard routes take, through the same functions).
 
-    @commands.command(hidden=True)
-    @is_admin()
-    async def move_sheet_test(self, ctx, where: str = ""):
-        """*TEMPORARY, admins only: move this puzzle's sheet to test the move.*
+    @commands.command()
+    @is_organiser()
+    async def move_sheet_to(self, ctx, *, group: str = ""):
+        """*Move this puzzle's sheet into a group's file.*
 
-        Usage: `!move_sheet_test hunt` or `!move_sheet_test own`
-        `hunt` moves this puzzle's tab, its extra sheets and its subpuzzles' tabs
-        into the hunt's own spreadsheet; `own` moves them into a file of the
-        puzzle's own. The old place keeps a "Moved" note for an hour. Sheet
-        engine stage 3: this drives the move before any real control exists,
-        and stage 4 replaces it. Not for use in a real hunt."""
-        where = where.strip().lower()
+        Usage: `!move_sheet_to <group code or name>`
+        Example: `!move_sheet_to Plum`
+        Run in a puzzle's channel. Its tab, its extra sheets and its
+        subpuzzles' tabs become tabs in the group's spreadsheet, and **its link
+        changes**. The old place keeps a "Moved" note with the new link for an
+        hour, and anyone with Puzzle Chat has their open tab sent on. If the
+        group has no file yet, its target puzzle's own file becomes the group's
+        file (that link does not change). Organisers/admins only.
+        Dashboard: **Move sheet into a group's file…** in the puzzle's drawer."""
         puzzle = self.get_puzzle(ctx)
-        if puzzle is None:
+        hunt = self.get_hunt(ctx)
+        if puzzle is None or hunt is None:
             return await ctx.send(":x: Run this in a puzzle's channel.")
-        if where not in (FILE_HUNT, FILE_OWN):
-            return await ctx.send(":x: Say where: `!move_sheet_test hunt` or "
-                                  "`!move_sheet_test own`.")
-        # The puzzle's lock and every subpuzzle's, in one acquisition: their
-        # tabs move with it (locks.with_minis_lock_ids).
-        async with self._relock_puzzle(ctx, puzzle.id, with_minis=True) as fresh:
-            if fresh is None:
-                return await ctx.send(":x: That puzzle has gone.")
-            hunt = self.get_hunt(ctx)
-            result = await self.service.move_block(hunt, fresh, where)
+        dest = await self.resolve_target_group(ctx, group)
+        if dest is None:
+            return None  # resolve_target_group already replied
+        async with ctx.typing():
+            result = await sheet_ops.move_into_group(self.service, hunt, puzzle.id, dest.id)
         if not result["ok"]:
-            return await ctx.send(":x: " + self._MOVE_SHEET_REFUSALS.get(
-                result["reason"], f"Not moved ({result['reason']})."))
-        # After the locks are released: the follow-ups take their own.
-        await self.service.after_block_move(hunt, fresh)
-        return await ctx.send(f":white_check_mark: Moved. The sheet is now at {result['url']}")
+            return await ctx.send(":x: " + sheet_move_refusal(result["reason"]))
+        made = (f" **{dest.name}** had no file, so its target puzzle's file is now the "
+                f"group's file." if result.get("file_made") else "")
+        return await ctx.send(
+            f":white_check_mark: Moved into **{dest.name}**'s file.{made} "
+            f"The sheet is now at {result['url']}")
+
+    @commands.command()
+    @is_organiser()
+    async def own_file(self, ctx):
+        """*Give this puzzle a spreadsheet of its own again.*
+
+        Usage: `!own_file`
+        Run in a puzzle's channel. Undoes a move into a group's file: its tab,
+        its extra sheets and its subpuzzles' tabs go into a file of its own,
+        and **its link changes**. Inside an hour of the move it goes back to
+        the file it left, so the old link works again. It then stays in its own
+        file whatever it is tagged onto. Organisers/admins only.
+        Dashboard: **Give it its own file again…** in the puzzle's drawer."""
+        puzzle = self.get_puzzle(ctx)
+        hunt = self.get_hunt(ctx)
+        if puzzle is None or hunt is None:
+            return await ctx.send(":x: Run this in a puzzle's channel.")
+        async with ctx.typing():
+            result = await sheet_ops.own_file_again(self.service, hunt, puzzle.id)
+        if not result["ok"]:
+            return await ctx.send(":x: " + sheet_move_refusal(result["reason"]))
+        return await ctx.send(
+            f":white_check_mark: It has its own file again. The sheet is now at {result['url']}")
+
+    @commands.command()
+    @is_organiser()
+    async def collect_sheets(self, ctx, *, group: str = ""):
+        """*Put every puzzle of a group into the group's one spreadsheet.*
+
+        Usage: `!collect_sheets [group code or name]`
+        Example: `!collect_sheets Plum`
+        With no group, run it in one of the group's channels. Every puzzle
+        tagged into the group becomes a tab in the group's file, solved ones
+        included (green, at the end), and **each of those links changes**; the
+        bot says how many and asks first. If the group has no file, its target
+        puzzle's own file becomes it (that link does not change). New puzzles
+        made in the group are tabs there from then on. Organisers/admins only.
+        Dashboard: **Collect this group's sheets…** in the group's menu."""
+        hunt = self.get_hunt(ctx)
+        if hunt is None:
+            return await ctx.send(":x: Run this in a hunt's channel.")
+        dest = (await self.resolve_target_group(ctx, group) if group.strip()
+                else self.get_tag_group(ctx))
+        if dest is None:
+            if not group.strip():
+                await ctx.send(":x: Say which group: `!collect_sheets <group code or name>`.")
+            return None
+        moving = self.service.collect_candidates(hunt, dest)
+        if not moving:
+            return await ctx.send(
+                f":information_source: Every sheet of **{dest.name}** is already in its file.")
+        names = ", ".join(p.name for p in moving[:15]) + ("…" if len(moving) > 15 else "")
+        n = len(moving)
+        if not await self._confirm_destructive(
+                ctx,
+                f"Collect **{dest.name}**'s sheets into one spreadsheet?\n\n"
+                f"**{n} link{'s' if n != 1 else ''} will change**: {names}\n\n"
+                f"Each old place keeps a \"Moved\" note with the new link for an hour, and "
+                f"anyone with Puzzle Chat has their open tabs sent on.",
+                sheets_deleted=False, confirm_label=f"Collect {n} sheet{'s' if n != 1 else ''}",
+                title="⚠️ Confirm: links will change",
+                timeout_msg=":hourglass: Confirmation timed out. Nothing was moved."):
+            return await ctx.send(":x: Nothing was moved.")
+        async with ctx.typing():
+            result = await sheet_ops.collect_group(self.service, hunt, dest.id)
+        if not result["ok"]:
+            return await ctx.send(":x: " + sheet_move_refusal(result["reason"]))
+        lines = [f":white_check_mark: Collected {len(result['moved'])} sheet"
+                 f"{'s' if len(result['moved']) != 1 else ''} into **{dest.name}**'s file: "
+                 f"{result['file_url']}"]
+        lines.extend(f":warning: **{f['name']}** was not moved. {sheet_move_refusal(f['reason'])}"
+                     for f in result["failed"])
+        return await ctx.send("\n".join(lines))
 
     @commands.command(aliases=['delete_sheet'])
     @is_organiser()

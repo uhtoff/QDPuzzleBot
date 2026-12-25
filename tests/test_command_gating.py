@@ -107,7 +107,6 @@ EXPECTED = [
     ("debug_puzzle_channel", "admin"),
     ("delete_hunt", "admin"),
     ("hunt", "admin"),
-    ("move_sheet_test", "admin"),      # Temporary (sheet engine stage 3); stage 4 removes it
     ("hunt_complete", "admin"),
     ("hunt_not_complete", "admin"),
     ("invite_player", "admin"),
@@ -132,6 +131,9 @@ EXPECTED = [
 
     # --- Organisers/admins ---
     ("absorb_category", "organiser"),  # D1: was admin
+    ("collect_sheets", "organiser"),   # sheet engine stage 4
+    ("move_sheet_to", "organiser"),
+    ("own_file", "organiser"),
     ("backfill_glyphs", "organiser"),  # D3
     ("consolidate_to", "organiser"),   # D3 dropped Manage Channels, tier unchanged
     ("convert_to_capstone", "organiser"),
