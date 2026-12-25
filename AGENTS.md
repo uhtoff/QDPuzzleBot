@@ -407,8 +407,7 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   column is read only in a groups hunt. A new TARGET always gets a file of its own (it is its group's). A tab
   promoted to a target has its file formed in the background (`sheet_ops.form_group_file`: the tab moves to a
   file of its own, which becomes the group's; its link changes once). Rules 8 and 9 send a sheet back to
-  `ungrouped_kind(hunt)`, so `return_sheet_to_own_file` / `sheet_ops.return_to_own_file` now also return a tab
-  to the hunt's spreadsheet: the names are stale, and renaming them is the user's to approve.
+  `ungrouped_kind(hunt)` (`return_sheet_to_ungrouped`, scheduled as `sheet_ops.return_to_ungrouped`).
 - **Reconcile places channels in one request per category** (user, 2026-12-25): the whole-hunt reconcile
   records what needs placing and `_apply_channel_placements` applies one bulk order per category
   (`category_layout.apply_category_order`). Never a loop of `channel.edit(position=...)`: each one makes

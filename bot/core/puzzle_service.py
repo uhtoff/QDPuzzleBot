@@ -2083,7 +2083,7 @@ class PuzzleService:
                     or self._still_in_a_group_of_its_file(hunt, puzzle)):
                 return
             self._spawn_sheet_task(
-                sheet_ops.return_to_own_file(self, hunt, puzzle.id),
+                sheet_ops.return_to_ungrouped(self, hunt, puzzle.id),
                 f"the sheet of puzzle {puzzle.id} returning to its own file")
         except Exception:
             logger.exception("could not schedule the sheet of puzzle %s to return to a "
@@ -2114,7 +2114,7 @@ class PuzzleService:
             return {"ok": False, "reason": "not_needed"}
         return await self.move_sheet_into_group(hunt, puzzle, group, now=now)
 
-    async def return_sheet_to_own_file(self, hunt, puzzle, *, now=None) -> dict:
+    async def return_sheet_to_ungrouped(self, hunt, puzzle, *, now=None) -> dict:
         """The automatic move of rules 8 and 9, decided from *puzzle* as it is
         now (same locks): out of a group's file into a file of its own, when
         it feeds nothing any more AND is no longer tagged into any group of

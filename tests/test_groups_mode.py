@@ -145,7 +145,7 @@ async def test_a_files_hunt_schedules_nothing(mode):
     follow, back = AsyncMock(), AsyncMock()
     with patch(f"{SERVICE}.HuntJsonDb") as hdb, \
             patch.object(sheet_ops, "follow_channel", follow), \
-            patch.object(sheet_ops, "return_to_own_file", back):
+            patch.object(sheet_ops, "return_to_ungrouped", back):
         hdb.get_by_attr.return_value = hunt
         svc._schedule_sheet_follow(_puzzle(), plum)
         svc._schedule_sheet_return(hunt, in_file)
@@ -293,7 +293,7 @@ async def test_losing_the_last_feed_tag_schedules_the_return():
     svc, hunt = _service(), _hunt()
     hall = _puzzle(file=PLUM, shared=True)
     back = AsyncMock(return_value={"ok": True})
-    with patch.object(sheet_ops, "return_to_own_file", back):
+    with patch.object(sheet_ops, "return_to_ungrouped", back):
         svc._schedule_sheet_return(hunt, hall)
         await _settle()
     back.assert_awaited_once_with(svc, hunt, 1)
@@ -311,7 +311,7 @@ async def test_no_return_is_scheduled_for(change):
     hall = _puzzle(file=PLUM, shared=True)
     change(hall)
     back = AsyncMock()
-    with patch.object(sheet_ops, "return_to_own_file", back):
+    with patch.object(sheet_ops, "return_to_ungrouped", back):
         svc._schedule_sheet_return(hunt, hall)
         await _settle()
     back.assert_not_awaited()
@@ -323,7 +323,7 @@ async def test_an_informs_tag_left_behind_does_not_keep_it_in_the_file():
     hall = _puzzle(file=PLUM, shared=True)
     hall.add_edge(7, "informs")
     back = AsyncMock(return_value={"ok": True})
-    with patch.object(sheet_ops, "return_to_own_file", back):
+    with patch.object(sheet_ops, "return_to_ungrouped", back):
         svc._schedule_sheet_return(hunt, hall)
         await _settle()
     back.assert_awaited_once()
@@ -335,7 +335,7 @@ async def test_the_return_gives_it_a_file_of_its_own_and_lets_it_move_again():
     hall = _puzzle(file=PLUM, shared=True)
     hall.sheet_moved_once = True
     with patch(f"{SERVICE}.PuzzleJsonDb") as pdb:
-        result = await svc.return_sheet_to_own_file(hunt, hall)
+        result = await svc.return_sheet_to_ungrouped(hunt, hall)
     assert result["ok"] is True
     svc.move_block.assert_awaited_once_with(hunt, hall, "own", now=None)
     pdb.mark_sheet_moved_once.assert_called_once_with(1, False)
@@ -351,7 +351,7 @@ async def test_a_solved_puzzle_is_not_sent_back():
     done = _puzzle(file=PLUM, shared=True, solved=True)
     done.sheet_moved_once = True
     with patch(f"{SERVICE}.PuzzleJsonDb") as pdb:
-        assert await svc.return_sheet_to_own_file(hunt, done) == {
+        assert await svc.return_sheet_to_ungrouped(hunt, done) == {
             "ok": False, "reason": "solved"}
         pdb.mark_sheet_moved_once.assert_not_called()
     assert done.sheet_moved_once is True
@@ -362,7 +362,7 @@ async def test_the_return_does_nothing_once_it_feeds_something_again():
     svc, hunt = _service(), _hunt()
     hall = _puzzle(file=PLUM, shared=True)
     hall.add_edge(8, "feeds")
-    assert await svc.return_sheet_to_own_file(hunt, hall) == {
+    assert await svc.return_sheet_to_ungrouped(hunt, hall) == {
         "ok": False, "reason": "not_needed"}
     svc.move_block.assert_not_awaited()
 
@@ -383,7 +383,7 @@ async def test_after_a_group_is_deleted_each_kept_puzzle_returns_then_the_file_i
         return "with_notes"
     svc.retire_group_file = AsyncMock(side_effect=retire)
     svc.notifier.board_changed = AsyncMock()
-    with patch.object(sheet_ops, "return_to_own_file", back):
+    with patch.object(sheet_ops, "return_to_ungrouped", back):
         result = await sheet_ops.after_group_deleted(svc, hunt, PLUM, [1, 2, 3])
 
     assert order == [("return", 1), ("return", 2), ("return", 3), ("retire", PLUM)]
@@ -691,12 +691,12 @@ async def test_it_stays_while_it_still_has_any_tag_into_a_group_of_its_file():
     hint.add_edge(7, "informs")
     back = AsyncMock()
     service.TagGroupJsonDb.groups_of_file.return_value = [_plum()]
-    with patch.object(sheet_ops, "return_to_own_file", back):
+    with patch.object(sheet_ops, "return_to_ungrouped", back):
         svc._schedule_sheet_return(hunt, hint)
         await _settle()
     back.assert_not_awaited()
     # And decided the same way once the locks are held.
-    assert await svc.return_sheet_to_own_file(hunt, hint) == {"ok": False, "reason": "not_needed"}
+    assert await svc.return_sheet_to_ungrouped(hunt, hint) == {"ok": False, "reason": "not_needed"}
     svc.move_block.assert_not_awaited()
 
 
@@ -709,7 +709,7 @@ async def test_a_tag_into_a_group_of_some_other_file_does_not_keep_it():
     hint.add_edge(8, "informs")
     service.TagGroupJsonDb.groups_of_file.return_value = [_plum()]      # only Plum (7) names it
     with patch(f"{SERVICE}.PuzzleJsonDb"):
-        result = await svc.return_sheet_to_own_file(hunt, hint)
+        result = await svc.return_sheet_to_ungrouped(hunt, hint)
     assert result["ok"] is True
     svc.move_block.assert_awaited_once_with(hunt, hint, "own", now=None)
 
@@ -815,7 +815,7 @@ async def test_the_return_goes_to_the_hunts_spreadsheet_when_ungrouped_ones_shar
     svc, hunt = _service(), _hunt(shared=True)
     hall = _puzzle(file=PLUM, shared=True)
     with patch(f"{SERVICE}.PuzzleJsonDb") as pdb:
-        result = await svc.return_sheet_to_own_file(hunt, hall)
+        result = await svc.return_sheet_to_ungrouped(hunt, hall)
     assert result["ok"] is True
     svc.move_block.assert_awaited_once_with(hunt, hall, "hunt", now=None)
     pdb.mark_sheet_moved_once.assert_called_once_with(1, False)

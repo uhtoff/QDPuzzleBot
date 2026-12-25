@@ -194,13 +194,13 @@ async def follow_channel(service, hunt, puzzle_id, group_id) -> dict:
         return _refuse("error")
 
 
-async def return_to_own_file(service, hunt, puzzle_id) -> dict:
+async def return_to_ungrouped(service, hunt, puzzle_id) -> dict:
     """13 December rule 9: a puzzle's last feed tag has gone, so its sheet
     goes back to a file of its own."""
     try:
         _, result = await _move_one(
             service, hunt, puzzle_id,
-            lambda puzzle: service.return_sheet_to_own_file(hunt, puzzle))
+            lambda puzzle: service.return_sheet_to_ungrouped(hunt, puzzle))
         return result
     except Exception:
         logger.exception("sheet of puzzle %s did not return to a file of its own", puzzle_id)
@@ -215,7 +215,7 @@ async def after_group_deleted(service, hunt, file_id, puzzle_ids) -> dict:
     became of the file}."""
     moved = []
     for puzzle_id in puzzle_ids:
-        result = await return_to_own_file(service, hunt, puzzle_id)
+        result = await return_to_ungrouped(service, hunt, puzzle_id)
         if result["ok"]:
             moved.append(puzzle_id)
     outcome = await service.retire_group_file(hunt, file_id)
