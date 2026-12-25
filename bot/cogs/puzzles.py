@@ -47,7 +47,8 @@ from bot.core.sheet_location import (additional_sheet_location,
 import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
 from bot.core import matching
-from bot.core.refusals import MINI_REFUSALS, below_minis_message, sheet_move_refusal
+from bot.core.refusals import (MINI_REFUSALS, below_minis_message, fold_sheets_summary,
+                                sheet_move_refusal)
 from bot.core import sheet_ops
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
 
@@ -4460,12 +4461,16 @@ class Puzzles(commands.Cog):
         description="Fold this meta back into another category (frees a category slot)")
     @app_commands.autocomplete(destination=group_code_autocomplete)
     @is_organiser()
-    async def consolidate_to(self, ctx, destination: str):
+    async def consolidate_to(self, ctx, destination: str, sheets: str = ""):
         """*Fold this meta into <destination>'s category, freeing this meta's category.*
 
-        Usage: `!consolidate_to <destination-code>`
+        Usage: `!consolidate_to <destination-code> [sheets]`
         Run in the meta's own target-puzzle channel. Organisers/admins only.
         Not done lightly: it deletes this meta's category and moves its puzzles.
+        If the destination group has a spreadsheet of its own, this meta's
+        puzzles that are in files of their own become tabs in it, and their
+        links change. Add `sheets` to move tabs that are already in another
+        group's file too.
         Dashboard: "Fold into another category…" in the meta's menu in Arrange."""
         hunt = self.get_hunt(ctx)
         meta = self.get_tag_group(ctx)
@@ -4499,6 +4504,13 @@ class Puzzles(commands.Cog):
                 return await ctx.send(f":x: Couldn't consolidate ({exc}).")
         await ctx.send(
             f":white_check_mark: Consolidated **{meta.name}** into **{dest.name}**.")
+        # The sheets follow, where the destination has a file (rule 5). After
+        # the channels, and holding no lock: sheet_ops takes each puzzle's.
+        carried = await sheet_ops.fold_sheets(
+            self.service, hunt, meta.id, dest.id,
+            move_placed=sheets.strip().lower() == "sheets")
+        if carried.get("moved") or carried.get("failed"):
+            await ctx.send(fold_sheets_summary(carried))
 
     @commands.hybrid_command(
         description="Convert metapuzzle back to feeder",

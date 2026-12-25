@@ -28,6 +28,17 @@ def _no_real_sheet_moves(monkeypatch):
     for name in ("SheetMovesDb", "SheetFilesDb"):
         if hasattr(service, name):
             monkeypatch.setattr(service, name, MagicMock(name=name))
+    # bot/core/sheet_ops.py (stage 4) reads groups and puzzles itself, and a
+    # fold calls it from commands whose tests mock everything else: with these
+    # in place it finds no group and moves nothing. Its own tests patch them.
+    try:
+        import bot.core.sheet_ops as ops
+    except Exception:
+        return
+    for name in ("PuzzleJsonDb", "TagGroupJsonDb"):
+        store = MagicMock(name=name)
+        store.get_by_attr.return_value = None
+        monkeypatch.setattr(ops, name, store)
 
 
 @pytest.fixture(autouse=True)

@@ -4117,6 +4117,67 @@ class PuzzleService:
                 and p.google_page_id and not p.on_solved_sheet
                 and not (file_id and p.google_sheet_id == file_id)]
 
+    def fold_sheet_candidates(self, hunt, meta, destination, *, move_placed=False) -> list:
+        """The puzzles whose sheets folding *meta* into *destination* carries
+        into the destination's file (13 December rule 5). None unless the
+        destination HAS a file: a fold never makes one. By default only the
+        puzzles of *meta* (its target and everything tagged into it) that are
+        in files of their own; *move_placed* also takes the ones already
+        placed somewhere else (another group's file, or a tab of the hunt's
+        spreadsheet), whose links then change too. Never a subpuzzle (it moves
+        with its parent), a tab on the solved spreadsheet, or a puzzle already
+        in the destination's file. A solved puzzle only from a file of its own."""
+        file_id = destination.google_sheet_id
+        if not file_id:
+            return []
+        members = {p.id: p for p in PuzzleJsonDb.get_all_from_tag_group(meta.id)}
+        target = (PuzzleJsonDb.get_by_attr(id=meta.target_puzzle_id)
+                  if meta.target_puzzle_id else None)
+        if target is not None:
+            members.setdefault(target.id, target)
+        out = []
+        for puzzle in members.values():
+            if (puzzle.mini_of is not None or not puzzle.google_page_id
+                    or puzzle.on_solved_sheet or puzzle.google_sheet_id == file_id):
+                continue
+            own = sheet_location.has_own_file(puzzle)
+            if own or (move_placed and not puzzle.solved):
+                out.append(puzzle)
+        return out
+
+    async def settle_folded_group_file(self, hunt, meta, destination) -> None:
+        """After a fold has carried sheets: if *meta*'s target is now in the
+        destination's file, that file is *meta*'s file too (a new puzzle made
+        in *meta* goes where its target is). A file *meta* had before, that no
+        group and no puzzle names any more, is forgotten (its spreadsheet stays
+        in Drive; reconcile lists it as a stray file), and one it merely formed
+        passes to the next group naming it. The caller holds the target's
+        lock. Never raises."""
+        try:
+            file_id = destination.google_sheet_id
+            target = (PuzzleJsonDb.get_by_attr(id=meta.target_puzzle_id)
+                      if meta.target_puzzle_id else None)
+            if not file_id or target is None or target.google_sheet_id != file_id:
+                return
+            old = meta.google_sheet_id
+            if old == file_id:
+                return
+            TagGroupJsonDb.set_file(meta.id, file_id)
+            meta.google_sheet_id = file_id
+            if old:
+                still = TagGroupJsonDb.groups_of_file(hunt.id, old)
+                if still:
+                    row = SheetFilesDb.row_of(hunt.id, old)
+                    if row and row.get("forming_group_id") == meta.id:
+                        SheetFilesDb.set_forming_group(hunt.id, old, still[0].id)
+                elif PuzzleJsonDb.get_by_attr(google_sheet_id=old) is None:
+                    logger.warning("group file %s of hunt %s is named by nobody after a "
+                                   "fold; left in Drive", old, hunt.id)
+                    SheetFilesDb.drop_group(hunt.id, old)
+            await self._settle_group_file_folder(hunt, file_id)
+        except Exception:
+            logger.exception("fold: could not settle the file of group %s", meta.id)
+
     @staticmethod
     def _block_followers(puzzle) -> list:
         """The page ids that follow *puzzle*'s own tab and extras in its block:

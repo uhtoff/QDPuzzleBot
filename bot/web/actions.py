@@ -3064,6 +3064,7 @@ async def consolidate_category(tag_group_id):
     except (TypeError, ValueError):
         dest_id = 0
     force = bool(body.get("force", False))
+    move_placed = bool(body.get("move_placed_sheets", False))
 
     from bot.store import TagGroupJsonDb
 
@@ -3085,7 +3086,37 @@ async def consolidate_category(tag_group_id):
 
     await _audit("consolidate_to", hunt_uid=ctx["hunt"]["uid"],
                  detail=f"tag_group_id={tag_group_id} destination={dest.id} force={force}")
-    return jsonify({"ok": True, "destination_name": dest.name})
+    # The sheets follow where the destination has a file (13 December rule 5).
+    # In the background, as collect-sheets: a big group takes minutes. The
+    # summary goes to the hunt's general channel.
+    sheets = len(cog.service.fold_sheet_candidates(
+        hunt_obj, meta, dest, move_placed=move_placed))
+    if sheets:
+        from bot.core import sheet_ops
+        from bot.core.refusals import fold_sheets_summary
+
+        async def _run():
+            try:
+                result = await sheet_ops.fold_sheets(
+                    cog.service, hunt_obj, tag_group_id, dest.id, move_placed=move_placed)
+            except Exception:
+                logger.exception("consolidate: carrying sheets of group %s failed",
+                                 tag_group_id)
+                result = {"ok": False, "reason": "error"}
+            send = getattr(guild.get_channel(hunt_obj.channel_id)
+                           if guild is not None and hunt_obj.channel_id else None,
+                           "send", None)
+            text = fold_sheets_summary(result)
+            if send is not None and text:
+                try:
+                    await send(text, allowed_mentions=discord.AllowedMentions.none())
+                except Exception:
+                    logger.exception("consolidate: could not post the sheets summary")
+
+        task = asyncio.create_task(_run())
+        _SHEET_TASKS.add(task)
+        task.add_done_callback(_SHEET_TASKS.discard)
+    return jsonify({"ok": True, "destination_name": dest.name, "sheets": sheets})
 
 
 # --- The deliberate sheet moves (organiser only; sheet engine stage 4) --------

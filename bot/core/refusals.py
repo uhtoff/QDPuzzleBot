@@ -69,3 +69,19 @@ SHEET_MOVE_REFUSALS = {
 def sheet_move_refusal(reason: str) -> str:
     """The sentence for a sheet-move refusal code."""
     return SHEET_MOVE_REFUSALS.get(reason, f"Not moved ({reason}).")
+
+
+def fold_sheets_summary(result: dict) -> str:
+    """What is said once a fold has carried sheets into the destination
+    group's file (bot/core/sheet_ops.fold_sheets)."""
+    if not result.get("ok"):
+        return f":x: The sheets were not moved. {sheet_move_refusal(result['reason'])}"
+    n = len(result["moved"])
+    lines = []
+    if n:
+        lines.append(f":card_index_dividers: Moved {n} sheet{'s' if n != 1 else ''} into "
+                     f"**{result['group']}**'s file ({'their links have' if n != 1 else 'its link has'} "
+                     f"changed): {result['file_url']}")
+    lines.extend(f":warning: **{f['name']}**'s sheet was not moved. "
+                 f"{sheet_move_refusal(f['reason'])}" for f in result["failed"])
+    return "\n".join(lines)

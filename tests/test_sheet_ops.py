@@ -272,3 +272,147 @@ def test_collect_candidates_are_the_members_not_yet_in_the_file():
         assert [p.id for p in svc.collect_candidates(hunt, plum)] == [2, 3, 8]
         plum.google_sheet_id = "PLUMFILE"
         assert [p.id for p in svc.collect_candidates(hunt, plum)] == [2, 3, 8]
+
+
+# --- a fold carries sheets ------------------------------------------------------
+
+class _FoldWorld(_World):
+    """Spies (group 9, target 100... here Plum Meta stands in as its target)
+    folds into Plum (7), which has a file."""
+
+    def __init__(self, dest_file="PLUMFILE"):
+        super().__init__(group_file=dest_file)
+        self.meta = make_round(id=9, name="Spies", target_puzzle_id=100)
+        self.service.fold_sheet_candidates = MagicMock(
+            side_effect=lambda hunt, meta, dest, move_placed=False:
+            [self.puzzles[p] for p in (1, 4)])
+
+        async def settle(hunt, meta, dest):
+            self.log.append(("settle", _held()))
+        self.service.settle_folded_group_file = AsyncMock(side_effect=settle)
+
+    def __enter__(self):
+        super().__enter__()
+        import bot.core.sheet_ops as ops
+        ops.TagGroupJsonDb.get_by_attr.side_effect = lambda **kw: {
+            7: self.group, 9: self.meta}.get(kw.get("id"))
+        return self
+
+
+@pytest.mark.asyncio
+async def test_a_fold_moves_each_candidate_then_settles_under_the_targets_lock():
+    with _FoldWorld() as w:
+        result = await sheet_ops.fold_sheets(w.service, w.hunt, 9, 7, move_placed=True)
+
+        assert result == {"ok": True, "group": "Plum",
+                          "file_url": "https://docs.google.com/spreadsheets/d/PLUMFILE",
+                          "moved": ["Hall", "Kid"], "failed": []}
+        assert w.log == [("move 1", [1, 2, 3]), ("after 1", []),
+                         ("move 4", [4]), ("after 4", []),
+                         ("settle", [100])]
+        assert w.service.fold_sheet_candidates.call_args.kwargs == {"move_placed": True}
+        # Into the DESTINATION's file.
+        assert w.service.move_sheet_into_group.await_args.args[2] is w.group
+        w.service.notifier.board_changed.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_fold_into_a_group_with_no_file_moves_nothing_and_makes_no_file():
+    with _FoldWorld(dest_file="") as w:
+        result = await sheet_ops.fold_sheets(w.service, w.hunt, 9, 7)
+        assert (result["ok"], result["moved"], result["failed"]) == (True, [], [])
+        assert w.log == []
+        w.service.ensure_group_file.assert_not_awaited()
+        w.service.fold_sheet_candidates.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_fold_carries_on_past_a_failure_and_still_settles():
+    with _FoldWorld() as w:
+        w.results[1] = {"ok": False, "reason": "sheets_error"}
+        result = await sheet_ops.fold_sheets(w.service, w.hunt, 9, 7)
+        assert result["moved"] == ["Kid"]
+        assert result["failed"] == [{"name": "Hall", "reason": "sheets_error"}]
+        assert w.log[-1] == ("settle", [100])
+
+
+def test_fold_candidates_default_to_files_of_their_own():
+    svc, hunt = _service(), make_hunt()
+    spies = make_round(id=9, target_puzzle_id=100)
+    plum = make_round(id=7, target_puzzle_id=200)
+    plum.google_sheet_id = "PLUMFILE"
+    target = _in("OWN100", id=100, shared=False)
+    own = _in("OWN2", id=2, shared=False)
+    own_solved = _in("OWN3", id=3, shared=False, solved=True)
+    placed = _in("OTHERFILE", id=4)                       # in another group's file
+    placed_solved = _in("OTHERFILE", id=5, solved=True)
+    there = _in("PLUMFILE", id=6)
+    mini = _in("OWN2", id=8, shared=False, mini_of=2)
+    tab = _in("", id=10, shared=False)                    # a tab of the hunt's spreadsheet
+    with patch(f"{SERVICE}.PuzzleJsonDb") as pdb:
+        pdb.get_by_attr.return_value = target
+        pdb.get_all_from_tag_group.return_value = [
+            own, own_solved, placed, placed_solved, there, mini, tab]
+
+        assert [p.id for p in svc.fold_sheet_candidates(hunt, spies, plum)] == [2, 3, 100]
+        # Asked to move placed tabs too: the unsolved ones elsewhere join them.
+        assert [p.id for p in svc.fold_sheet_candidates(
+            hunt, spies, plum, move_placed=True)] == [2, 3, 4, 10, 100]
+        plum.google_sheet_id = ""
+        assert svc.fold_sheet_candidates(hunt, spies, plum, move_placed=True) == []
+
+
+@pytest.mark.asyncio
+async def test_a_folded_group_whose_target_moved_takes_the_destinations_file():
+    svc, hunt = _service(), make_hunt()
+    svc._settle_group_file_folder = AsyncMock()
+    spies = make_round(id=9, target_puzzle_id=100)
+    spies.google_sheet_id = "SPIESFILE"
+    plum = make_round(id=7)
+    plum.google_sheet_id = "PLUMFILE"
+    with patch(f"{SERVICE}.PuzzleJsonDb") as pdb, patch(f"{SERVICE}.TagGroupJsonDb") as gdb, \
+            patch(f"{SERVICE}.SheetFilesDb") as files:
+        pdb.get_by_attr.side_effect = lambda **kw: (
+            _in("PLUMFILE", id=100) if kw.get("id") == 100 else None)
+        gdb.groups_of_file.return_value = []          # nobody names SPIESFILE now
+
+        await svc.settle_folded_group_file(hunt, spies, plum)
+
+        gdb.set_file.assert_called_once_with(9, "PLUMFILE")
+        files.drop_group.assert_called_once_with(10, "SPIESFILE")
+        svc._settle_group_file_folder.assert_awaited_once_with(hunt, "PLUMFILE")
+
+
+@pytest.mark.asyncio
+async def test_a_folded_group_whose_target_stayed_keeps_its_own_file():
+    svc, hunt = _service(), make_hunt()
+    spies = make_round(id=9, target_puzzle_id=100)
+    spies.google_sheet_id = "SPIESFILE"
+    plum = make_round(id=7)
+    plum.google_sheet_id = "PLUMFILE"
+    with patch(f"{SERVICE}.PuzzleJsonDb") as pdb, patch(f"{SERVICE}.TagGroupJsonDb") as gdb, \
+            patch(f"{SERVICE}.SheetFilesDb") as files:
+        pdb.get_by_attr.return_value = _in("SPIESFILE", id=100)
+        await svc.settle_folded_group_file(hunt, spies, plum)
+        gdb.set_file.assert_not_called()
+        files.drop_group.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_file_the_folded_group_formed_passes_to_the_next_group_in_it():
+    svc, hunt = _service(), make_hunt()
+    svc._settle_group_file_folder = AsyncMock()
+    spies = make_round(id=9, target_puzzle_id=100)
+    spies.google_sheet_id = "SPIESFILE"
+    plum = make_round(id=7)
+    plum.google_sheet_id = "PLUMFILE"
+    with patch(f"{SERVICE}.PuzzleJsonDb") as pdb, patch(f"{SERVICE}.TagGroupJsonDb") as gdb, \
+            patch(f"{SERVICE}.SheetFilesDb") as files:
+        pdb.get_by_attr.return_value = _in("PLUMFILE", id=100)
+        gdb.groups_of_file.return_value = [make_round(id=12)]
+        files.row_of.return_value = {"forming_group_id": 9}
+
+        await svc.settle_folded_group_file(hunt, spies, plum)
+
+        files.set_forming_group.assert_called_once_with(10, "SPIESFILE", 12)
+        files.drop_group.assert_not_called()

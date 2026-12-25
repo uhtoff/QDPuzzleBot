@@ -118,3 +118,42 @@ async def collect_group(service, hunt, group_id) -> dict:
             "file_url": sheet_location.spreadsheet_link(group.google_sheet_id),
             "file_made": bool(ensured.get("made") or ensured.get("joined")),
             "moved": moved, "failed": failed}
+
+
+async def fold_sheets(service, hunt, meta_id, destination_id, *, move_placed=False) -> dict:
+    """The sheet half of "Fold into another category" / !consolidate_to, run
+    AFTER the channels have moved (holding no lock): where the destination
+    group has a file, the folded group's puzzles that are in files of their own
+    become tabs in it (13 December rule 5). *move_placed* also moves tabs
+    already placed elsewhere. A destination with no file moves nothing: a fold
+    never makes one. Returns {"ok": True, "group", "file_url", "moved": [names],
+    "failed": [{"name", "reason"}]}; "moved" is empty when nothing applied."""
+    meta = TagGroupJsonDb.get_by_attr(id=meta_id)
+    dest = TagGroupJsonDb.get_by_attr(id=destination_id)
+    if meta is None or dest is None or meta.hunt_id != hunt.id or dest.hunt_id != hunt.id:
+        return _refuse("no_group")
+    out = {"ok": True, "group": dest.name,
+           "file_url": sheet_location.spreadsheet_link(dest.google_sheet_id),
+           "moved": [], "failed": []}
+    if not dest.google_sheet_id:
+        return out
+    for candidate in service.fold_sheet_candidates(hunt, meta, dest, move_placed=move_placed):
+        try:
+            _, result = await _move_one(
+                service, hunt, candidate.id,
+                lambda puzzle: service.move_sheet_into_group(hunt, puzzle, dest))
+        except Exception:
+            logger.exception("fold: puzzle %s of group %s failed", candidate.id, meta.id)
+            result = _refuse("error")
+        if result["ok"]:
+            out["moved"].append(candidate.name)
+        elif result["reason"] != "already_there":
+            out["failed"].append({"name": candidate.name, "reason": result["reason"]})
+    if meta.target_puzzle_id:
+        async with puzzle_lock(meta.target_puzzle_id):
+            meta = TagGroupJsonDb.get_by_attr(id=meta_id)
+            if meta is not None:
+                await service.settle_folded_group_file(hunt, meta, dest)
+    if out["moved"]:
+        await _board(service, hunt)
+    return out
