@@ -348,8 +348,34 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   place (`/api/puzzles/by-sheet?moved=1`, opt-in so older extensions are unchanged), and the `sheet_moved` push
   (`Notifier.sheet_moved`) makes extension 1.8+ look its open tabs up again and navigate them. Unsolve records
   an `unsolve` row when it brings a tab back. Reconcile expects a standing stub (`_pending_stub_places`): it is
-  neither a stray file nor an orphan tab. The only way in is the temporary admin command `!move_sheet_test
-  hunt|own`; stage 4 replaces it. Solved puzzles are refused until stage 4.
+  neither a stray file nor an orphan tab. Its callers are the three deliberate moves (below). A solved puzzle
+  moves only when its group is collected (out of a file of its own, into the group's).
+- **A group's file** (sheet engine stage 4, migration 090). A group records its file
+  (`tag_group.google_sheet_id`, written only by `TagGroupJsonDb.set_file`); the file's `sheet_files` row is kind
+  `group`, with the group that formed it and whether it is in the Solved folder. **A group's file is the
+  spreadsheet its target puzzle's tab is in** (`PuzzleService.ensure_group_file`): the target's own file becomes
+  it, link unchanged, or the group joins a group's file its target is already in. One file often holds several
+  groups. **A puzzle in one does not own the file.** `PuzzleData.shared_file` is read at load, and anything that
+  would delete, rename or move a whole file asks `sheet_location.has_own_file(puzzle)`, never
+  `puzzle.google_sheet_id and not puzzle.mini_of` (that test takes a group's file with one puzzle). In a group's
+  file: a solve sends the puzzle's tab, extras and subpuzzles' tabs to the end together, a subpuzzle's solve
+  greens its tab in place (`_solve_in_group_file`); an unsolved block sits before the solved puzzles' tabs
+  (`_group_file_open_index`); the file goes to the Solved folder once EVERY group naming it has a solved target
+  (`_settle_group_file_folder`); a new puzzle made in a group that has a file is a tab there, in every mode;
+  reconcile checks the puzzle's tab and never renames, moves or recreates the file for it; the Drive edit poll
+  marks the file (`SheetFilesDb.mark_edited`), not its puzzles, and does not adopt its tabs as extra sheets.
+  Becoming a group's file re-kinds its recorded old addresses (`SheetMovesDb.rekind_from`), so they are matched
+  on spreadsheet and tab and no stub row can delete the file.
+- **The deliberate moves** (stage 4): `!move_sheet_to <group>`, `!own_file`, `!collect_sheets [group]`, and
+  their dashboard controls (drawer, group menu). Both edges call **`bot/core/sheet_ops.py`**, which TAKES the
+  locks, so call it holding none and put no `with_puzzle_mutex` on a command that uses it: the group's file is
+  made under its target's lock, then each puzzle moves under its own and its subpuzzles', one at a time, and
+  `after_block_move` runs after release. A deliberate move sets `puzzles.sheet_moved_once`
+  (`PuzzleJsonDb.mark_sheet_moved_once`). Collecting from the dashboard, and the sheet half of a fold, run in the
+  background and post their summary in the hunt's general channel (a group of thirty takes minutes). A fold
+  (`!consolidate_to`, the Fold dialog) carries the folded group's own-file puzzles into the destination's file
+  when it has one, never makes a file, and moves already-placed tabs only when asked. Refusal sentences are
+  `refusals.SHEET_MOVE_REFUSALS`. `tests/conftest.py` keeps `sheet_ops`' stores off the real database.
 - **A puzzle and its minis stay together** (user, 2026-12-20), in a tabs hunt as in a files hunt's one
   file. A mini's tab lives in whichever spreadsheet its parent's tab is in. So in a tabs hunt a mini's solve
   or unsolve is written on its tab where it is (`mark_solved_in_place` / `mark_unsolved_in_place`, chosen

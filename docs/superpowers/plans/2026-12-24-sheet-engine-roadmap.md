@@ -13,7 +13,8 @@ names that stage settles.
 | 1 | Built, on `staging` and pushed (2026-12-24); 087's counts matched on test. No hand test (nothing a user can see changes). |
 | 2 | Built, on `staging` and pushed (4418d5e5), as described under stage 2 below. No hand test for the same reason; the mixed hunt is covered by `tests/test_mixed_hunt_sheets.py`. |
 | 3 | On staging and pushed (3b015cc4). The fixes from its review (the old place is cleared by the worker, migration 089) are on branch `sheet-engine`, not pushed: waiting on 089's pre-flight. Hand test not run: `docs/hand-tests/2026-12-24-move-a-tab.md`. Extension 1.8.0 is in the tree, not released. |
-| 4 to 6 | Not started. |
+| 4 | Built on branch `sheet-engine` (2026-12-25), not merged or pushed: waits with stage 3's fixes on the 089 pre-flight, and 090's. Hand test not run: `docs/hand-tests/2026-12-25-group-files.md`. |
+| 5 to 6 | Not started. |
 
 Say group, target puzzle and tag in every plan, never round or meta.
 
@@ -135,6 +136,22 @@ moved to stage 4, where their first reader is.
 - The "moved once" flag on the puzzle.
 - Sheet-edit activity for a group's file, after a mock-up.
 - Done when: design acceptance 3 passes in a files hunt on the test site.
+
+**As built (2026-12-25).** Plan: `2026-12-25-sheet-engine-stage-4-deliberate-moves.md`; its
+"Decisions made here" list is the builder's calls. What stage 5 inherits:
+
+- `ensure_group_file` only ever uses the file the target's tab is in. A NEW file for a group
+  (rule 1's "own thing" for a target that is a tab somewhere else) is not built.
+- `puzzles.sheet_moved_once` is set by every deliberate move; nothing reads it yet.
+- Reconcile has three per-puzzle checks (tab, own file, group's file) and a folder check per
+  group's file. Folding them into one pass over `sheet_files` is still not done.
+- A group's file that every tab has left and no group names loses its `sheet_files` row and
+  stays in Drive (reconcile lists it as a stray file). Nothing deletes it.
+- Not built: a dashboard control or command to move a tab into the HUNT's spreadsheet (the
+  temporary `!move_sheet_test hunt` went with the command). Nothing in the design asks for one.
+- The Fold dialog's sheets notice and its tick box were not in the approved mock-up.
+- Sheet-edit activity for a group's file is the "edited … ago" text beside the Group file
+  link, as in the mock-up; there is no per-group sparkline.
 
 ## Stage 5: the `groups` defaults
 
