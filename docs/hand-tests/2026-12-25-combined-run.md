@@ -1,7 +1,9 @@
 # Hand-test: one combined run (sheet engine, mode choice, board design)
 
-**Status: not run. This order and its shared setup have not been run either**, so if a step
-misbehaves, suspect this script before the code.
+**Status: Parts 0, A, B and C run on test on 2026-12-25** (B6, B7, B11, B14, B15, B22, C11,
+C31 and C36 failed; see Part R for what was fixed and what to re-run; B9 was not ticked, and
+B10 passing implies it). **Parts D to Z and Part R have not been run**, and their order and
+setup have not been run either, so if a step there misbehaves, suspect this script first.
 
 This folds six scripts into one pass with one config change, one extension load and five
 hunts. The originals stay as the reference for what each check is for:
@@ -107,6 +109,24 @@ The tick-list page reads this file's ids (A1, B3 …). Keep the ids when editing
 - [ ] **C34** Make a new target "Fig Meta": Fig has a Group file link at once. `!p Seed` in Fig is a tab there. Make a new ungrouped puzzle and move it onto Fig: its sheet follows.
 - [ ] **C35** Start **Collect this group's sheets…** on Pear and delete Pear (keeping its puzzles) while it runs. The summary in the general channel lists the rest as not moved ("That group has gone."), and no sheet is in a file that then disappears.
 - [ ] **C36** `!reconcile` reports no new drift.
+
+## Part R: Re-checks after the first run's fixes
+
+Parts A to C were run on 2026-12-25. Nine checks failed; seven were bugs, fixed in
+`923cfc96`, `729ef06c` and `35e32aa5` (on test). These lines re-run them. R9 and R10 wait for
+the extension fix (the browser tab following a tab that leaves a shared spreadsheet), which
+is not built yet.
+
+- [ ] **R1** In HT Tabs, `!reconcile`: no `round_category_broken` and no stray "HT Tabs Archive". (was B15, B22)
+- [ ] **R2** In HT Files, `!reconcile`: no `round_category_broken`; the only stray file is "Big Top Meta" (expected). If `channel_reorder` shows again, note which puzzles are solved in that category. (was C31, C36)
+- [ ] **R3** In HT Groups, after D2: `!p Gone`, move it onto Plum (its sheet follows and its old file holds the "Moved" note), then delete Gone straight away. Its old file has left the Drive folder inside about a minute, not three. (was C11)
+- [ ] **R4** {do} Make a tabs hunt "HT Tabs 2" with the solved sheet ticked. `!p One, Two, Three, Four, Plots, Pair`. Add minis "Plot A" and "Plot B" to Plots and "Pair A" to Pair. Open Two's sheet in the browser with the extension.
+- [ ] **R5** Make a target puzzle "Left Meta": its tab is before One's, not among the puzzles. `!convert_to_meta` in Four's channel: Four's tab moves to just after Left Meta's. (was B14)
+- [ ] **R6** `!solve X` in Plots's channel: Plots, Plot A and Plot B all go to the end of the main spreadsheet together. Two minutes later all three are in the solved spreadsheet. (was B7)
+- [ ] **R7** `!solve X` in Pair's channel, then `!unsolve` inside two minutes: Pair and Pair A come back together, before the solved tabs.
+- [ ] **R8** `!reconcile` in HT Tabs 2 reports no drift.
+- [ ] **R9** Not built yet. `!solve X` in Two's channel: two minutes later the browser tab open on Two follows it to the solved spreadsheet. (was B6)
+- [ ] **R10** Not built yet. `!unsolve` in Two's channel: the tab comes back at once and the browser tab follows it back. (was B11)
 
 ## Part D: HT Groups (a groups hunt)
 
@@ -216,7 +236,7 @@ Full wording in `2026-12-20-jigsaw-boards.md`. Two browsers, A and B, on one boa
 ## Part Z: Afterwards
 
 - [ ] **Z1** Delete HT Tabs: its folder goes with the hunt's spreadsheet, the solved spreadsheet and the puzzle files in it; nothing is left in Drive.
-- [ ] **Z2** {do} Delete HT Files, HT Groups, HT Cmd and HT Empty.
+- [ ] **Z2** {do} Delete HT Files, HT Groups, HT Cmd, HT Empty and HT Tabs 2.
 - [ ] **Z3** {do} Remove `stub_minutes` and `solve_move_delay_minutes` from `config.json` on test and restart the bot.
 
 ## If something is wrong
