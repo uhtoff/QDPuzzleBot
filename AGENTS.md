@@ -582,9 +582,12 @@ colour on it has to mean something about a puzzle; the chrome has none of its ow
 - **Status, kind and priority keep their colours** (green solved, yellow working, red stuck; grape
   target, orange capstone). "Unstarted" and "Medium", where every puzzle starts, are plain grey
   text (`lib/badgeStyle.ts`).
-- **Capitals:** kind badges (META, CAPSTONE, MINIMETA) keep theirs; status, priority and an
-  answer count ("2 of 2") are written as they are said (user, 2026-12-25). No badge's words are
-  ever cut short to fit.
+- **Capitals:** kind badges (META, CAPSTONE, MINIMETA) keep theirs; status, priority, an
+  answer count ("2 of 2") and a dialog's count ("5 links will change") are written as they are
+  said (user, 2026-12-25). No badge's words are ever cut short to fit, and nor is a choice in a
+  closed select: where a label can be long, use `WrapSelect`, whose box is a button that wraps.
+  A dialog's bullet list takes `POINTS` (`GroupFile.tsx`): Mantine's plain `List` runs a long
+  item past the dialog's edge.
 - **Everything else is ink:** links (underlined), filled and subtle buttons, ticks, row icons. A row
   button that solves, unsolves or deletes shows green or red only when pointed at or focused. Row
   buttons are never hidden behind hover or a menu: Mark solved is the board's most used action,
@@ -609,6 +612,8 @@ The user's own list (2026-12-24), to get the puzzles higher up a phone screen. B
 - No progress bar: "10/21 solved" is text at the end of the clock's line. No voice badge beside the
   hunt's name (so no link to the hunt's voice channel there; people on a phone join from Discord).
 - The hunt site's login opens from a **Login** button on the links' row (`HuntInfoPanel` `compact`).
+- A group's heading shows its file as an icon, like the heading's other buttons, with no "Group file"
+  words and no edit time (`GroupFileLink` `compact`): with them the name wraps and the code is cut.
 
 And wherever the view tabs give way to the view picker (below Mantine's `md`): **New puzzle** and
 **New group** are one **New** menu beside the picker (`CreateControls` `merged`).

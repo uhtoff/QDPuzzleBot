@@ -3,7 +3,7 @@
 // in a file of its own. The Midway (group 11, target puzzle 101) has seven other members.
 import type { Page } from "@playwright/test";
 import { DUCK_POND } from "./fakeApi";
-import { expect, openBoard, openDrawer, test } from "./helpers";
+import { expect, openBoard, openDrawer, still, test } from "./helpers";
 
 const MIDWAY_GROUP = 11;
 const drawer = (page: Page, name: string) => page.getByRole("dialog", { name, exact: true });
@@ -114,5 +114,101 @@ test.describe("G. a group's file", () => {
     await expect.poll(() => group.puzzles.every((p) => p.sheet_file?.kind === "group")).toBe(true);
     await page.getByLabel("Group actions").first().click();
     await expect(page.getByRole("menuitem", { name: "Collect this group's sheets…" })).toBeDisabled();
+  });
+
+  // ---- the look (2026-12-25): nothing cut short, nothing past an edge --------------------------
+
+  const FILE = "https://docs.google.com/spreadsheets/d/file-101";
+  const FIVE = ["The Midway", "The Big Top", "The Ringmaster's Secret", "The Ferris Wheel", "The Carousel"];
+  /** The Midway has a file, shared by five groups. */
+  function giveMidwayAFile(api: { detail: { board: { tag_group_id: number; file_url?: string | null; file_groups?: string[]; file_edit_at?: string | null }[] } }) {
+    const midway = api.detail.board.find((g) => g.tag_group_id === MIDWAY_GROUP)!;
+    midway.file_url = FILE;
+    midway.file_groups = FIVE;
+    midway.file_edit_at = new Date().toISOString();
+  }
+  const whole = (el: import("@playwright/test").Locator) => el.evaluate((node) => node.scrollWidth <= node.clientWidth);
+
+  test("the Collect dialog's points stay inside it, and its count is written as it is said", async ({ page }) => {
+    await openBoard(page);
+    await page.getByText("Arrange", { exact: true }).first().click();
+    await page.getByLabel("Group actions").first().click();
+    await page.getByRole("menuitem", { name: "Collect this group's sheets…" }).click();
+    const dialog = page.getByRole("dialog", { name: /^Collect .*'s sheets$/ });
+    await still(dialog);
+    const items = dialog.getByRole("listitem");
+    expect(await items.count()).toBeGreaterThan(3);
+    // Each point's text, against the right edge of the paragraph above the list.
+    const edge = (await dialog.getByText(/^Puts every puzzle in/).boundingBox())!;
+    const past = await items.evaluateAll((nodes, right) => nodes
+      .map((n) => (n.firstElementChild ?? n).getBoundingClientRect().right)
+      .filter((r) => r > right + 0.5), edge.x + edge.width);
+    expect(past).toEqual([]);
+    await expect(dialog.locator(".mantine-Badge-label", { hasText: "will change" })).toHaveCSS("text-transform", "none");
+  });
+
+  /** The button, with nothing of it clipped: not its label, and not the button by the drawer. */
+  async function shownWhole(button: import("@playwright/test").Locator) {
+    await expect(button).toBeVisible();
+    return button.evaluate((node) => {
+      const inside = (el: Element | null) => !el || el.scrollWidth <= el.clientWidth;
+      const body = node.closest(".mantine-Drawer-body")!.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      const label = node.querySelector(".mantine-Button-label")!;
+      return inside(node) && inside(node.querySelector(".mantine-Button-inner")) && inside(label)
+        && label.getBoundingClientRect().right <= box.right && box.right <= body.right + 0.5;
+    });
+  }
+  const DUCK = (api: { detail: { board: { puzzles: { id: number; sheet_file?: unknown }[] }[] } }, place: unknown) => {
+    for (const g of api.detail.board) for (const p of g.puzzles) if (p.id === DUCK_POND) p.sheet_file = place;
+  };
+
+  test("the drawer's move button shows its whole label beside the longest line", async ({ page, api }) => {
+    DUCK(api, { kind: "hunt", file_id: "", groups: [] });
+    await openBoard(page);
+    await openDrawer(page, "Duck Pond");
+    await expect(drawer(page, "Duck Pond").getByText("A tab in the hunt's spreadsheet")).toBeVisible();
+    expect(await shownWhole(moveButton(page))).toBe(true);
+  });
+
+  test("on a phone a group's heading keeps its name and code whole beside the file link @phone", async ({ page, api }) => {
+    giveMidwayAFile(api);
+    await openBoard(page);
+    const heading = page.locator(".mantine-Accordion-item", { hasText: "feeders solved" }).first();
+    const link = heading.getByRole("link", { name: "Group file" });
+    await expect(link).toHaveAttribute("href", FILE);
+    // The icon alone: its words would take the room the name and code need.
+    await expect(link).toHaveText("");
+    expect(await whole(heading.locator(".mantine-Badge-label").first())).toBe(true);
+    const last = (await heading.getByRole("button", { name: "Delete group" }).boundingBox())!;
+    const card = (await heading.boundingBox())!;
+    expect(last.x + last.width).toBeLessThanOrEqual(card.x + card.width);
+  });
+
+  test("the drawer's own-file button shows its whole label on a phone @phone", async ({ page, api }) => {
+    giveMidwayAFile(api);
+    DUCK(api, { kind: "group", file_id: "file-101", groups: FIVE.map((name, i) => ({ id: MIDWAY_GROUP + i, name })) });
+    await openBoard(page);
+    await openDrawer(page, "Duck Pond");
+    await expect(drawer(page, "Duck Pond").getByText("In The Midway, The Big Top and 3 more's file")).toBeVisible();
+    expect(await shownWhole(backButton(page))).toBe(true);
+  });
+
+  test("a new target's sheet choice is shown whole however many groups share the file @phone", async ({ page, api }) => {
+    giveMidwayAFile(api);
+    await openBoard(page);
+    await page.getByRole("button", { name: "New" }).click();
+    await page.getByRole("menuitem", { name: "Group" }).click();
+    const dialog = page.getByRole("dialog", { name: "New group" });
+    await dialog.getByRole("textbox", { name: "Type" }).click();
+    await page.getByRole("option", { name: /Metapuzzle/ }).first().click();
+    const choice = dialog.getByLabel("Its target puzzle's sheet");
+    await expect(choice).toHaveText("A spreadsheet of its own");
+    await choice.click();
+    await page.getByRole("option", { name: /The Ringmaster/ }).click();
+    const label = "In The Midway, The Big Top, The Ringmaster's Secret, The Ferris Wheel and The Carousel's file";
+    await expect(choice).toHaveText(label);
+    // A button, not a one-line input: the label wraps, so nothing is hidden.
+    expect(await choice.evaluate((node) => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
   });
 });

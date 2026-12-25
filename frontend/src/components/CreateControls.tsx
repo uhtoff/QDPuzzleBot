@@ -6,6 +6,7 @@ import { IconChevronDown, IconPlus } from "@tabler/icons-react";
 import type { HuntDetail } from "../types";
 import { useCreateMeta, useCreatePuzzle, type MetaType } from "../api";
 import { sheetChoicesForNewTarget } from "../lib/groupFile";
+import { WrapSelect } from "./WrapSelect";
 import { notifyError } from "../util";
 import { useChannelClashPrompt } from "./ChannelClashPrompt";
 import { NameListField } from "./NameListField";
@@ -265,7 +266,7 @@ export function CreateControls({ detail, uid, merged = false }: CreateControlsPr
             allowDeselect={false}
           />
           {offersSheetChoice && (
-            <Select
+            <WrapSelect
               label="Its target puzzle's sheet"
               description="Sharing a spreadsheet keeps a cluster of groups in one file. The new group still gets its own Discord category."
               data={[
@@ -273,9 +274,7 @@ export function CreateControls({ detail, uid, merged = false }: CreateControlsPr
                 ...sheetChoices.map((c) => ({ value: String(c.groupId), label: c.label })),
               ]}
               value={sheetGroup}
-              onChange={(v) => setSheetGroup(v ?? "own")}
-              allowDeselect={false}
-              comboboxProps={{ withinPortal: true }}
+              onChange={setSheetGroup}
             />
           )}
           <Button color="grape" onClick={submitMeta}

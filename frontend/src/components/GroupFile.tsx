@@ -2,13 +2,23 @@
 // The rules are in lib/groupFile.ts; the server's twins are !move_sheet_to,
 // !own_file and !collect_sheets.
 import { useState } from "react";
-import { Anchor, Badge, Button, Group, List, Modal, Select, Stack, Text, Tooltip } from "@mantine/core";
+import { ActionIcon, Anchor, Badge, Button, Group, List, Modal, Select, Stack, Text, Tooltip } from "@mantine/core";
 import { IconFileSpreadsheet } from "@tabler/icons-react";
 import { useCollectSheets, useMoveSheet, useOwnFile } from "../api";
 import { fileLabel, groupCanHaveFile, moveTargets, sheetsToCollect } from "../lib/groupFile";
 import { trackInToast } from "../lib/progressToast";
 import type { BoardGroup, Puzzle } from "../types";
 import { relativeTime } from "../util";
+
+// Mantine's List puts the bullet inside the item and lets the text take the full
+// width beside it, so a long item runs past the dialog's edge. With the bullet in
+// the list's own padding the text has exactly the width that is left.
+const POINTS = {
+  size: "sm",
+  spacing: 4,
+  withPadding: true,
+  styles: { root: { listStylePosition: "outside" } },
+} as const;
 
 function plural(n: number, one: string): string {
   return `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -76,7 +86,7 @@ export function SheetPlaceSection({
 
   return (
     <>
-      <Group justify="space-between" wrap="nowrap" gap="xs">
+      <Group justify="space-between" gap="xs">
         <Group gap={6} wrap="nowrap">
           <IconFileSpreadsheet size={16} />
           {place.kind === "group" ? (
@@ -115,7 +125,7 @@ export function SheetPlaceSection({
           ) : (
             <Text size="sm">Into <b>{chosen?.name}</b>'s file.</Text>
           )}
-          <List size="sm" spacing={4}>
+          <List {...POINTS}>
             <List.Item><b>Its link will change.</b> Discord and this dashboard get the new link at once.</List.Item>
             <List.Item>
               {place.kind === "own"
@@ -135,7 +145,7 @@ export function SheetPlaceSection({
 
       <Modal opened={backOpen} onClose={() => setBackOpen(false)} title={`Own file again: ${puzzle.name}`} centered>
         <Stack gap="sm">
-          <List size="sm" spacing={4}>
+          <List {...POINTS}>
             <List.Item><b>Its link will change.</b> Discord and this dashboard get the new link at once.</List.Item>
             <List.Item>The group's file keeps a "Moved" tab with the new link for an hour.</List.Item>
             <List.Item>It stays in its own file from now on, whatever it is tagged onto.</List.Item>
@@ -205,13 +215,13 @@ export function CollectSheetsModal({
               have a file.
             </Text>
           )}
-          <Badge color="orange" variant="light" size="lg">
+          <Badge color="orange" variant="light" size="lg" tt="none">
             {plural(n, "link")} will change
           </Badge>
           <Text size="sm" c="dimmed" lineClamp={2}>
             {moving.map((p) => p.name).join(", ")}
           </Text>
-          <List size="sm" spacing={4}>
+          <List {...POINTS}>
             <List.Item>Each old file keeps a "Moved" note with the new link for an hour, then it is deleted.</List.Item>
             <List.Item>Anyone with Puzzle Chat has their open tabs sent on.</List.Item>
             <List.Item>New puzzles made in {group.name} become tabs there too.</List.Item>
@@ -232,14 +242,34 @@ export function CollectSheetsModal({
   );
 }
 
-/** By-group board header: the group's file, and when anyone last typed in it. */
-export function GroupFileLink({ group }: { group: BoardGroup }) {
+/** By-group board header: the group's file, and when anyone last typed in it.
+ *  *compact* (a phone): the icon alone, the size of the heading's other buttons,
+ *  so the group's name and code keep the room. */
+export function GroupFileLink({ group, compact = false }: { group: BoardGroup; compact?: boolean }) {
   if (!group.file_url) return null;
   const names = group.file_groups ?? [];
+  const tip = names.length > 1 ? `${fileLabel(names, false)}` : "This group's spreadsheet";
+  if (compact) {
+    return (
+      <ActionIcon
+        component="a"
+        href={group.file_url}
+        target="_blank"
+        variant="subtle"
+        color="gray"
+        mr="sm"
+        onClick={(e) => e.stopPropagation()}
+        data-tip={tip}
+        aria-label="Group file"
+      >
+        <IconFileSpreadsheet size={16} />
+      </ActionIcon>
+    );
+  }
   return (
     <Group gap={4} wrap="nowrap" mr="sm" onClick={(e) => e.stopPropagation()}>
-      <IconFileSpreadsheet size={16} color="var(--mantine-color-green-7)" />
-      <Tooltip label={names.length > 1 ? `${fileLabel(names, false)}` : "This group's spreadsheet"} withArrow>
+      <IconFileSpreadsheet size={16} />
+      <Tooltip label={tip} withArrow>
         <Anchor href={group.file_url} target="_blank" size="sm">
           Group file
         </Anchor>

@@ -452,7 +452,7 @@ export const BoardGroup = memo(function BoardGroup({
             <IconRefresh size={16} />
           </ActionIcon>
         )}
-        <GroupFileLink group={group} />
+        <GroupFileLink group={group} compact={isNarrow} />
         {/* Extension: open every puzzle sheet of this round as a named tab group */}
         {extensionSupports("openRound") && ownSheetUrls(group.puzzles, detail.hunt).length > 0 && (
           <ActionIcon
