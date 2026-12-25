@@ -27,7 +27,7 @@ Discord if you prefer: those are collected on one page,
 3. **Open your hunt** from the front page and find a puzzle nobody has started.
 4. **Click the puzzle's *Work on this puzzle* icon.** Its sheet opens with the chat beside
    it. (Without the extension, click the **Spreadsheet** icon instead.)
-5. **Got the answer?** Click the green **✓** on the puzzle's row, type it, press **Solve**.
+5. **Got the answer?** Click the **✓** on the puzzle's row, type it, press **Solve**.
 
 That is a whole hunt for most people. The rest of this guide is for when you want more.
 
@@ -41,7 +41,7 @@ The whole thing, start to finish, for whoever is keeping the hunt in order:
 3. Anyone clicks **New puzzle** for each one and picks its group under
    **Meta**. Each gets a sheet and a Discord channel straight away.
 4. **People solve.** Status, notes and chat keep everyone in step; answers go in through
-   the green **✓**.
+   the **✓**.
 5. **The group's shape becomes clear.** The meta appears, or one of the puzzles turns out
    to *be* the meta. An organiser changes the group to match: its type, or which puzzle is
    its meta. Nothing is lost, and the answers already in are gathered onto the meta's
@@ -138,9 +138,21 @@ an item was shared" when a hunt is shared with you. Neither needs any action.
 
 ### On a phone
 
-The dashboard works on a phone: the row of views becomes a dropdown, each puzzle's name
-and answer sit above its icons and buttons, and the wider tables scroll sideways. The
-menu icon at the top left has the **User guide** and **Privacy** links. Puzzle Chat needs
+The dashboard works on a phone, laid out to get the puzzles as high up the screen as it
+can:
+
+- The row of views becomes a dropdown, with one **New** button beside it: tap it for
+  **Puzzle** or **Group**.
+- The hunt site's shared login opens from **Login**, beside the links to the hunt website
+  and the Drive folder.
+- The search box stays in view. Status, Priority, Type, **Hide solved** and the sort open
+  from **Filter and sort**; a number on that button, such as *(2)*, says how many are set.
+- "N/M solved" is at the end of the line that says when the hunt ends. The progress bar
+  and the hunt's headphones badge are left off; join voice from Discord.
+- Each puzzle's name and answer sit above its icons and buttons, and the wider tables
+  scroll sideways.
+
+The menu icon at the top left has the **User guide** and **Privacy** links. Puzzle Chat needs
 a desktop browser (Chrome, or Firefox 140 or later), as does the image
 [Overlay](#overlaying-images) tool.
 
@@ -160,11 +172,15 @@ live as people work.
 - On the right, **N/M solved** and a progress bar.
 - A headphones badge beside the name shows how many people are in the hunt's voice
   channel; click it to join them.
-- The **hunt info panel** has the hunt website, start and end times, the hunt's shared
-  login (**Show** reveals the password), and links to the hunt's spreadsheet or, when each
-  puzzle has its own spreadsheet, the **Drive folder** that holds them all. **Hunt working
-  sheets** at the bottom is for scratch sheets that belong to no puzzle: type a name
-  (optional) and click **Add**.
+- The **hunt info line** under the name has, in order:
+  - **Hunt website**, and a link to the hunt's spreadsheet or, when each puzzle has its
+    own spreadsheet, the **Drive folder** that holds them all.
+  - **Hunt working sheets**, with a count. Click it for the scratch sheets that belong to
+    no puzzle; to add one, type a name (optional) and click **Add**.
+  - **Login**: the hunt site's shared username and password. The two-squares button beside
+    each copies it; the eye shows the password.
+  - When the hunt ends and how long is left, or when it starts if it has not yet. Hover it
+    for both times in full.
 - A bar switches between the board's **views**: **By group**, **All puzzles**,
   **Evidence**, **Matching**, and **Canvas** when the hunt uses one. Organisers see
   **Arrange** and **Manage** as well (Arrange takes the place of Matching for them). On a
@@ -176,8 +192,10 @@ live as people work.
 
 The default view groups puzzles under their meta, mirroring the Discord categories. Each
 group's header shows its code, its answer once solved, and how many feeders are solved.
-Solved rows go green and sink; solved groups fold away (click a header to fold or unfold
-any group, or **Collapse all**; your choices are remembered for that hunt). Puzzles that
+A puzzle that is not solved yet has a light blue row. A solved one has a plain row, a grey
+name and its answer in bold, and sinks to the bottom of its group; solved groups fold away
+(click a header to fold or unfold any group, or **Collapse all** at the end of the filter
+row; your choices are remembered for that hunt). Puzzles that
 aren't in a group yet are under **Unassigned Feeders**, and answers that feed no meta are
 under **Feeds Nothing**.
 
@@ -200,12 +218,14 @@ Each row shows the puzzle's status, answer and recent activity, and a set of ico
 | **Puzzle page** | Opens the puzzle on the hunt site. |
 | **Work on this puzzle** | With Puzzle Chat: goes to the puzzle's sheet (opening it if needed) with its chat beside it. |
 | **Open puzzle as a tab group** | With Puzzle Chat: opens the sheet and the puzzle page together in a tab group named after the puzzle. |
-| Green **✓** (*Mark solved*) | Opens the [solve window](#the-solve-window). On a solved puzzle it is a red icon (*Mark unsolved*) that opens the same window. |
+| **✓** (*Mark solved*) | Opens the [solve window](#the-solve-window). It turns green when you point at it. On a solved puzzle it is an **✕** (*Mark unsolved*) that turns red and opens the same window. |
 | **Notes** | Opens the [puzzle drawer](#the-puzzle-drawer). A small number counts its notes. |
-| Headphones | Someone is in the puzzle's voice channel (hover for how many). The row is tinted too. |
+| Headphones | Someone is in the puzzle's voice channel (hover for how many). The row is a deeper, more violet blue than the other unsolved rows. |
 | Person | How many teammates have this puzzle's sheet or puzzle page in front right now, or its drawer open on the dashboard (hover for details). Sheet and page counts need Puzzle Chat; an open drawer counts without it, but only while that dashboard tab is the one in front. |
 
-On a wide screen you can change a puzzle's status straight from its row.
+The icons are grey, apart from **Work on this puzzle**, which is blue. On a wide screen you
+can change a puzzle's status straight from its row: click it. "Unstarted" is plain grey
+text and the other statuses are coloured pills, but both are clickable.
 
 ### All puzzles — search and filter
 
@@ -224,16 +244,18 @@ its own name or answer, and a group whose name matches shows all of its puzzles.
 
 The status, priority, type and hide-solved settings are remembered for each hunt in your
 browser, so they survive a reload; the search box starts empty each time. **Reset filters**
-clears them all.
+appears beside them once any is set, and clears them all.
 
 **Sorting.** On **All puzzles**, click a heading (Puzzle, Solution, Len, Status, Priority,
 Type or Activity) to sort by it; click again to reverse it, and a third time to go back to the
 usual order. Activity sorts the most recently active puzzles first (reverse it to find the
-quiet ones) and keeps re-sorting as chat and sheet edits come in. On **By group**, pick a column under **Sort by** and use the button beside it to
+quiet ones) and keeps re-sorting as chat and sheet edits come in. On **By group**, pick a column
+in the box that says **Sort: usual order**, and use the button that appears beside it to
 reverse it: puzzles are sorted within each group, and the group's target puzzle stays on
 top. Sorting only reorders what the filters leave, and solved puzzles are sorted like any
 other (tick **Hide solved** to drop them). Puzzles with nothing in that column, such as no
-answer yet, always go last. **Reset sort** returns to the usual order. Each view remembers
+answer yet, always go last. **Reset sort**, which appears while a sort is set, returns to
+the usual order. Each view remembers
 its own sort for each hunt in your browser.
 
 Sorting by a name skips a leading "The", "A" or "An": *The Withered Lover* sorts under W.
@@ -365,7 +387,8 @@ Each hunt has one voice channel, and any puzzle can have its own.
   voice channel in Discord; if it has none yet, **Create voice channel** makes one. An
   admin can instead have every new puzzle get one automatically.
 - **See who's talking:** a headphones badge on a puzzle's row (and beside the hunt's name,
-  for the hunt's own channel) counts the people in voice. The drawer says "N in voice".
+  for the hunt's own channel, except on a phone) counts the people in voice. The drawer
+  says "N in voice".
 - **When a puzzle is solved,** its voice channel closes 15 minutes later. Anyone still in
   it is mentioned in the puzzle's text channel, then moved to the hunt's voice channel 15
   seconds after that. Unsolving the puzzle in that time keeps the channel.
@@ -401,7 +424,7 @@ five minutes, marked *manually added*. Those have no remove button: rename or de
 in Google Sheets and the list follows.
 
 Sheets that belong to no puzzle (something found in the hunt's alt text before you know
-which puzzle it is for) go under **Hunt working sheets** in the hunt info panel at the top
+which puzzle it is for) go under **Hunt working sheets**, in the hunt info line at the top
 of the board.
 
 *From Discord:* `!add_sheet grid-copy` in the puzzle's channel (anywhere else in the hunt
@@ -420,7 +443,7 @@ save), and delete a puzzle from its card's `⋮` menu in **Arrange**. See
 
 ### The solve window
 
-Click the green **✓** (*Mark solved*) on the puzzle's row, or **Mark solved** in its
+Click the **✓** (*Mark solved*) on the puzzle's row, or **Mark solved** in its
 drawer. The solve window shows each recorded answer as a chip and one **Answer** box with
 **Solve**, **Partial** and **Add answer** buttons (hover one to see what it does). Type
 the answer and press **Solve**, or just press Enter.
