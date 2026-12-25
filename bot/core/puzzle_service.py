@@ -2022,7 +2022,15 @@ class PuzzleService:
         if not sheet_location.groups_get_files(hunt):
             return
         try:
-            await self.ensure_group_file(hunt, tag_group)
+            result = await self.ensure_group_file(hunt, tag_group)
+            if not result["ok"] and result["reason"] == "target_not_in_a_file":
+                # Its target is a tab of the hunt's spreadsheet (an ungrouped
+                # puzzle promoted, in a hunt that keeps those together): the
+                # tab moves into a file of its own, which becomes the group's.
+                # That needs the target's subpuzzles' locks too: scheduled.
+                self._spawn_sheet_task(
+                    sheet_ops.form_group_file(self, hunt, tag_group.id),
+                    f"the file of new group {tag_group.id}")
         except Exception:
             logger.exception("could not give group %s its file", getattr(tag_group, "id", "?"))
 
@@ -2119,7 +2127,9 @@ class PuzzleService:
                 or not sheet_location.in_group_file(puzzle) or self._has_feed_tag(puzzle)
                 or self._still_in_a_group_of_its_file(hunt, puzzle)):
             return {"ok": False, "reason": "not_needed"}
-        result = await self.move_block(hunt, puzzle, sheet_location.FILE_OWN, now=now)
+        # Back to where an ungrouped puzzle lives in this hunt: a file of its
+        # own, or a tab in the hunt's spreadsheet with the other ungrouped ones.
+        result = await self.move_block(hunt, puzzle, sheet_location.ungrouped_kind(hunt), now=now)
         if result["ok"]:
             try:
                 PuzzleJsonDb.mark_sheet_moved_once(puzzle.id, False)
@@ -7610,6 +7620,7 @@ class PuzzleService:
             # A files hunt's puzzle gets its own file (created inline, before the
             # channel, so a failure fails the create): no tab order to fit into.
             insert_idx = None
+            shares_hunt_sheet = False
             group_file = getattr(round_data, "google_sheet_id", "") if round_data is not None else ""
             if isinstance(group_file, str) and group_file and not is_meta:
                 # A puzzle made in a group that has a file is a tab there, in
@@ -7617,7 +7628,12 @@ class PuzzleService:
                 new_puzzle.google_sheet_id = group_file
                 new_puzzle.shared_file = True
                 insert_idx = await self._group_file_open_index(gsheet_cog, hunt, group_file)
-            elif not sheet_location.new_sheets_get_own_file(hunt):
+            elif (not sheet_location.new_sheets_get_own_file(hunt)
+                  or (shares_hunt_sheet := not is_meta
+                      and sheet_location.ungrouped_share_hunt_sheet(hunt))):
+                # A tab in the hunt's spreadsheet: every puzzle of a tabs hunt,
+                # and in a groups hunt a puzzle with no group's file to go to,
+                # when the hunt keeps those together.
                 existing = PuzzleJsonDb.get_all_from_hunt(hunt.id)
                 insert_idx = await gsheet_cog.compute_insert_index(
                     new_puzzle.is_target, existing,
@@ -7629,8 +7645,9 @@ class PuzzleService:
                     and default_edge_for_group(round_data) == "feeds":
                 header_links = self._links_to_safe(
                     hunt, None, fed_group_ids=[round_data.id])
+            # With no hunt the cog makes a tab (its tabs path), not a file.
             await gsheet_cog.create_puzzle_spreadsheet(
-                new_puzzle, index=insert_idx, hunt=hunt,
+                new_puzzle, index=insert_idx, hunt=None if shares_hunt_sheet else hunt,
                 **self._header_links_kw(header_links))
 
         PuzzleJsonDb.commit(new_puzzle)

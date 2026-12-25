@@ -87,6 +87,24 @@ def groups_get_files(hunt) -> bool:
     return hunt is not None and getattr(hunt, "sheet_mode", MODE_TABS) == MODE_GROUPS
 
 
+def ungrouped_share_hunt_sheet(hunt) -> bool:
+    """In a `groups` hunt, is a puzzle with no group's file to go to a TAB in
+    the hunt's own (Reference) spreadsheet, beside the other ungrouped puzzles,
+    rather than a file of its own? The hunt's setting (shared by default; user,
+    2026-12-25), and a `groups` default only: a tabs hunt keeps every puzzle as
+    a tab anyway and a files hunt gives every puzzle a file. Either way the
+    sheet moves into its target's file on its first move. A new TARGET puzzle
+    always gets a file of its own: that file is its group's."""
+    return groups_get_files(hunt) and getattr(hunt, "shared_unassigned_sheet", True) is not False
+
+
+def ungrouped_kind(hunt) -> str:
+    """The kind of place (a FILE_ kind) an ungrouped puzzle's sheet lives in,
+    and goes back to when it leaves a group's file: the hunt's spreadsheet, or
+    a file of its own."""
+    return FILE_HUNT if ungrouped_share_hunt_sheet(hunt) else FILE_OWN
+
+
 def in_own_file(hunt, puzzle) -> bool:
     """Is *puzzle*'s sheet in a file that is not the hunt's spreadsheet: its
     own, its parent's (a mini), or a group's? True whenever it names one
@@ -95,6 +113,8 @@ def in_own_file(hunt, puzzle) -> bool:
     a files hunt is still seen as a missing FILE."""
     if getattr(puzzle, "google_sheet_id", ""):
         return True
+    if ungrouped_share_hunt_sheet(hunt) and not getattr(puzzle, "is_target", False):
+        return False        # what a new ungrouped puzzle here would be: a tab
     return new_sheets_get_own_file(hunt) and not getattr(puzzle, "google_page_id", "")
 
 

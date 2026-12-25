@@ -256,3 +256,20 @@ def test_the_puzzle_query_marks_a_tab_in_a_groups_file_even_when_no_group_names_
 
     assert by_id[orphan]["sheet_file"] == {"kind": "group", "file_id": "ORPHAN90", "groups": []}
     assert by_id[own]["sheet_file"] == {"kind": "own", "file_id": "OWN90Q", "groups": []}
+
+
+def test_shared_unassigned_sheet_defaults_on_is_set_and_survives_a_whole_commit(world):
+    from bot.store import HuntJsonDb
+    h = world.hunt()
+    stale = HuntJsonDb.get_by_attr(id=h)
+    assert stale.shared_unassigned_sheet is True          # the column's default
+
+    HuntJsonDb.set_shared_unassigned_sheet(h, False)
+    assert HuntJsonDb.get_by_attr(id=h).shared_unassigned_sheet is False
+
+    stale.url = "https://example.com/changed"             # a copy read before, saved whole
+    HuntJsonDb.commit(stale)
+    assert HuntJsonDb.get_by_attr(id=h).shared_unassigned_sheet is False
+
+    HuntJsonDb.set_shared_unassigned_sheet(h, True)
+    assert HuntJsonDb.get_by_attr(id=h).shared_unassigned_sheet is True

@@ -208,7 +208,7 @@ async def get_hunt_by_uid(uid):
         "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, start_time, solve_time, "
         "start_timestamp, end_timestamp, username, password, url_sep, puzzle_prefix, "
         "voice_channel_id, voice_per_puzzle, header_style, canvas_enabled, channel_id, "
-        "team_name "
+        "team_name, shared_unassigned_sheet "
         "FROM hunts WHERE uid = %s",
         (uid,),
     )

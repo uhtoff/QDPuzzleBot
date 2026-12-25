@@ -4936,6 +4936,26 @@ class Puzzles(commands.Cog):
             await ctx.send(f":white_check_mark: Updated `{setting_key}={new}` from old value: "
                            f"`{old_flag}`")
             return
+        if isinstance(settings, HuntData) and setting_key == "shared_unassigned_sheet":
+            # Narrow-setter column like voice_per_puzzle: the generic commit skips it.
+            choice = setting_value.strip().lower()
+            if choice not in ("true", "1", "on", "false", "0", "off"):
+                await ctx.send(f":x: Cannot set `{setting_key}={setting_value}`, needs "
+                               f"on/off (or true/false, 1/0).")
+                return
+            new = choice in ("true", "1", "on")
+            old_flag = bool(settings.shared_unassigned_sheet)
+            await asyncio.to_thread(HuntJsonDb.set_shared_unassigned_sheet, settings.id, new)
+            settings.shared_unassigned_sheet = new
+            await self.service.notifier.board_changed(settings)
+            where = ("are tabs in the hunt's Reference spreadsheet" if new
+                     else "each get a spreadsheet of their own")
+            note = ("" if settings.sheet_mode == "groups"
+                    else " (It only applies while the sheet mode is `groups`.)")
+            await ctx.send(f":white_check_mark: Updated `{setting_key}={new}` from old value: "
+                           f"`{old_flag}`. New puzzles with no group {where}; sheets that "
+                           f"already exist stay where they are.{note}")
+            return
         if isinstance(settings, HuntData) and setting_key == "header_style":
             # Narrow-setter column like voice_per_puzzle: the generic commit skips it.
             choice = setting_value.strip().lower()

@@ -50,6 +50,8 @@ interface AdminSettingsPanelProps {
   multiTeam: { name: string; completed: boolean; archived: boolean; team: string | null } | null;
   hasSolvedSheet: boolean;
   sheetMode: SheetMode;
+  /** A groups hunt: ungrouped puzzles share the hunt's Reference spreadsheet. */
+  sharedUnassignedSheet: boolean;
   puzzleCount: number;
   voicePerPuzzle: boolean;
   headerStyle: "full" | "compact";
@@ -114,6 +116,7 @@ export function AdminSettingsPanel({
   multiTeam,
   hasSolvedSheet,
   sheetMode,
+  sharedUnassignedSheet,
   puzzleCount,
   voicePerPuzzle,
   headerStyle,
@@ -308,6 +311,22 @@ export function AdminSettingsPanel({
     });
   }, [sheetMode, modeMut]);
 
+  const handleSharedUnassigned = useCallback((shared: boolean) => {
+    settingsMut.mutate({ shared_unassigned_sheet: shared }, {
+      onSuccess: () => {
+        notifications.show({
+          message: shared
+            ? "New puzzles with no group are now tabs in the Reference spreadsheet. Sheets that already exist stay where they are."
+            : "New puzzles with no group now get a spreadsheet each. Sheets that already exist stay where they are.",
+          color: "green",
+        });
+      },
+      onError: (e) => {
+        notifications.show({ message: (e as Error).message, color: "red" });
+      },
+    });
+  }, [settingsMut]);
+
   const handleVoiceCleanup = useCallback(() => {
     setVoiceCleanupOpen(false);
     voiceCleanupMut.mutate(undefined, {
@@ -478,6 +497,16 @@ export function AdminSettingsPanel({
             onChange={handleSheetMode}
             disabled={modeMut.isPending}
           />
+
+          {sheetMode === "groups" && (
+            <Switch
+              label="Puzzles with no group share the Reference spreadsheet"
+              description="On: a puzzle made outside any group is a tab in the hunt's Reference spreadsheet. Off: it gets a spreadsheet of its own. Either way its sheet moves into a group's file the first time it is moved onto one."
+              checked={sharedUnassignedSheet}
+              onChange={(e) => handleSharedUnassigned(e.currentTarget.checked)}
+              disabled={settingsMut.isPending}
+            />
+          )}
 
           {canHaveSolvedSheet(sheetMode) && !hasSolvedSheet && (
             <Group>

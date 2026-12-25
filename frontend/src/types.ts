@@ -295,6 +295,9 @@ export interface HuntDetail {
     voice_url: string | null;
     voice_count: number;
     voice_per_puzzle: boolean;
+    /** In a groups hunt: a puzzle with no group is a tab in the hunt's Reference
+     *  spreadsheet (true, the default) or gets a spreadsheet of its own. */
+    shared_unassigned_sheet?: boolean;
     header_style: "full" | "compact";
     /** Whether the Canvas view is shown (organisers toggle it; new hunts start off). */
     canvas_enabled: boolean;

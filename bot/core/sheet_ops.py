@@ -242,3 +242,46 @@ async def group_own_file(service, hunt, group_id) -> dict:
         return await service.give_group_own_file(hunt, fresh, target=target)
     _, result = await _move_one(service, hunt, group.target_puzzle_id, move)
     return result
+
+
+async def form_group_file(service, hunt, group_id) -> dict:
+    """13 December rule 1 for a group whose target puzzle is a TAB of the
+    hunt's spreadsheet (a groups hunt that keeps ungrouped puzzles together):
+    the target's tab, with its block, moves into a file of its own, and that
+    file becomes the group's. Its link changes this once. Decided again under
+    the locks; a group that has a file by then, or a target that is in a file,
+    needs nothing moved. Never raises."""
+    try:
+        group = TagGroupJsonDb.get_by_attr(id=group_id)
+        if group is None or group.hunt_id != hunt.id:
+            return _refuse("no_group")
+        if group.google_sheet_id:
+            return _refuse("not_needed")
+        if not group.target_puzzle_id:
+            return _refuse("group_no_target")
+
+        async def move(target):
+            fresh = TagGroupJsonDb.get_by_attr(id=group_id)
+            if fresh is None:
+                return _refuse("no_group")
+            if fresh.google_sheet_id:
+                return _refuse("not_needed")
+            if target.google_sheet_id:
+                # In a file after all: that file is the group's, nothing moves.
+                ensured = await service.ensure_group_file(hunt, fresh)
+                return _refuse("not_needed") if ensured["ok"] else ensured
+            result = await service.move_block(hunt, target, sheet_location.FILE_OWN)
+            if result["ok"]:
+                ensured = await service.ensure_group_file(hunt, fresh)
+                if not ensured["ok"]:
+                    logger.error("group %s: its target moved to a file of its own but the "
+                                 "file could not be made the group's (%s)",
+                                 group_id, ensured["reason"])
+            return result
+        _, result = await _move_one(service, hunt, group.target_puzzle_id, move)
+        if result["ok"]:
+            await _board(service, hunt)
+        return result
+    except Exception:
+        logger.exception("group %s did not get its file", group_id)
+        return _refuse("error")

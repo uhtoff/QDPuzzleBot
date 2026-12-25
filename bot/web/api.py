@@ -432,6 +432,10 @@ async def hunt_detail(uid):
             "puzzle_prefix": hunt.get("puzzle_prefix") or "puzzle",
             **data.voice_fields(guild_snowflake, hunt.get("voice_channel_id")),
             "voice_per_puzzle": bool(hunt.get("voice_per_puzzle")),
+            # In a groups hunt: ungrouped puzzles share the hunt's spreadsheet
+            # (the default) or get a file each.
+            "shared_unassigned_sheet": hunt.get("shared_unassigned_sheet") is None
+            or bool(hunt.get("shared_unassigned_sheet")),
             "header_style": hunt.get("header_style") or "full",
             "canvas_enabled": bool(hunt.get("canvas_enabled")),
         },

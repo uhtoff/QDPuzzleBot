@@ -200,5 +200,13 @@ moved to stage 4, where their first reader is.
   not built. `!collect_sheets` and the dialog say so.
 - Not done: regenerating the guide's screenshots; reconcile as one pass over `sheet_files`.
 
+**After the review and the user's rulings (2026-12-25):** ten review findings, all fixed
+(390ea89d, 83c333bf). A puzzle stays in a group's file while it still has any tag into a
+group of that file; converting a group's target back to a puzzle is treated as deleting the
+group. **New, not in the design:** `hunts.shared_unassigned_sheet` (migration 091, on by
+default): in a groups hunt a puzzle with no group is a tab in the hunt's Reference
+spreadsheet, not a file of its own. This reverses the 13 December ruling against a shared
+Unassigned file (rule 3), at the user's request, as a per-hunt setting.
+
 Making `groups` the default for new hunts is not in this roadmap. It is a separate decision
 after a real hunt has run on it.

@@ -248,6 +248,7 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
     # awaited Sheets calls, when a stale commit from the other tab's refresh (or
     # any command) is most likely to land on top (review 2026-11-29, M3).
     SPECIAL_ATTR = ['voice_channel_id', 'voice_per_puzzle', 'header_style', 'canvas_enabled',
+                    'shared_unassigned_sheet',
                     'matching_sheet_page_id', 'matching_metas_table_id',
                     'matching_feeders_table_id', 'evidence_sheet_page_id', 'evidence_table_id']
     def get_by_attr(self,**kwargs):
@@ -446,6 +447,13 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
         """Set the per-puzzle voice channel toggle. Its own UPDATE (see above)."""
         self._exec("UPDATE `hunts` SET `voice_per_puzzle` = %s WHERE `id` = %s",
                    (1 if on else 0, hunt_id))
+
+    def set_shared_unassigned_sheet(self, hunt_id, shared) -> None:
+        """Set where a `groups` hunt keeps the sheets of puzzles with no group
+        (migration 091): together in the hunt's spreadsheet, or a file each.
+        Its own UPDATE (see above)."""
+        self._exec("UPDATE `hunts` SET `shared_unassigned_sheet` = %s WHERE `id` = %s",
+                   (1 if shared else 0, hunt_id))
 
     def set_header_style(self, hunt_id, style):
         """Set the hunt's puzzle-sheet header style. Its own UPDATE (see above)."""

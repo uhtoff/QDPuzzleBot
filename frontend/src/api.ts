@@ -1505,6 +1505,8 @@ export interface HuntSettingsPatch {
   puzzle_prefix?: string;
   header_style?: "full" | "compact";
   voice_per_puzzle?: boolean;
+  /** A groups hunt: ungrouped puzzles share the hunt's spreadsheet (or get a file each). */
+  shared_unassigned_sheet?: boolean;
 }
 
 export function useCreatePuzzleVoice(uid: string) {

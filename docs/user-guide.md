@@ -1566,14 +1566,21 @@ ordinary formulas between a target puzzle and the puzzles that feed it.
 - A group gets its spreadsheet when it is made: its target puzzle's own file becomes the
   group's file, with the same link. A target made inside another group's category shares
   that group's spreadsheet, so a cluster of groups can be one file.
-- A puzzle made in a group is a tab in the group's file. A puzzle made outside any group has
-  a file of its own.
-- The first time a puzzle with its own file is **moved** onto a target (Move to meta, or
+- A puzzle made in a group is a tab in the group's file. A puzzle made outside any group is
+  a tab in the hunt's **Reference spreadsheet**, beside the other puzzles still waiting for
+  a group. An admin can change that in the hunt's **Manage** view (Sheets, **Puzzles with
+  no group share the Reference spreadsheet**) so that each gets a spreadsheet of its own
+  instead; from Discord, `!update_settings shared_unassigned_sheet off`.
+- If a puzzle that is a tab in the Reference spreadsheet is made a group's target, its tab
+  moves into a file of its own, which becomes the group's file. Its link changes that once.
+- The first time a puzzle with no group is **moved** onto a target (Move to meta, or
   dragged onto a group in Arrange), its sheet becomes a tab in that group's file, and **its
   link changes that one time**. After that it stays put, whatever it is tagged onto later.
   Adding a tag without moving the puzzle, or an informs tag, moves nothing.
-- Removing a puzzle's last feed tag sends its sheet back to a file of its own. So does
-  deleting its group and keeping its puzzles.
+- Removing a puzzle's last feed tag sends its sheet back to where puzzles with no group
+  live (the Reference spreadsheet, or a file of its own), unless it still has another tag
+  into a group of the file it is in. So does deleting its group and keeping its puzzles,
+  or converting the group's target back to an ordinary puzzle.
 - A solved puzzle's tab turns green and goes to the end of its file. A puzzle and its minis
   stay together: solving a mini turns its tab green where it is, and the whole set goes to
   the end when the puzzle itself is solved.

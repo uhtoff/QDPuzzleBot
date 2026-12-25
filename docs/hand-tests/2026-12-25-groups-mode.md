@@ -27,8 +27,15 @@ role. Extension 1.8.0 loaded unpacked.
 2. `!hunt Groups Test:https://example.com, groups`. Check the hunt has a Drive folder with a
    Solved folder in it, and a Reference spreadsheet (as a files hunt has).
 
+The hunt's default (user, 2026-12-25) is that puzzles with no group **share the Reference
+spreadsheet**. Checks 1 to 16 are written for the other setting, a file each, so that "a
+file of its own" reads as written: check 0 turns it off. Checks 17 to 21 turn it back on.
+
 ## Checks, in order
 
+0. In the hunt's Manage view, Sheets, turn **Puzzles with no group share the Reference
+   spreadsheet** off (or `!update_settings shared_unassigned_sheet off` in the hunt's
+   channel). The toast says sheets that already exist stay where they are.
 1. **An ungrouped puzzle has its own file.** `!p Hall` and `!p Loose` in the hunt's general
    channel. Each gets a file of its own. Open Hall's sheet and keep the tab open.
 2. **A group gets its file when it is formed (rule 1, "own thing").** Make a target puzzle
@@ -83,5 +90,21 @@ role. Extension 1.8.0 loaded unpacked.
     tooltip lists all nine groups; the file moves to Solved only when all nine are solved.
     Make "Shell Run" as its own thing: it has a separate file.
 15. `!reconcile` reports no drift at each point.
+17. **Sharing the Reference spreadsheet (the default).** Turn the setting from check 0 back
+    on. Hall, Loose and every other sheet stay exactly where they are. `!p Waiting` and
+    `!p Also` in the general channel: each is a **tab in the Reference spreadsheet**, after
+    REFERENCE, Meta Matching and Evidence. Their drawers say "A tab in the hunt's
+    spreadsheet".
+18. **First move from the Reference spreadsheet.** Move Waiting onto Plum. Its tab is now
+    in Plum's file, the Reference spreadsheet shows a "Moved: Waiting" tab for three
+    minutes, and an open browser tab on it is sent on.
+19. **Back to the Reference spreadsheet.** Remove Waiting's tag. Its sheet is a tab in the
+    Reference spreadsheet again (inside the three minutes the "Moved" tab goes at once).
+20. **Promoting a tab.** In Also's channel, `!convert_to_meta`. Within a few seconds Also's
+    tab has moved into a file of its own, its link has changed, and Also's group has a
+    Group file link to that file. A puzzle then made in Also's group is a tab there.
+21. **Solving a tab in the Reference spreadsheet.** `!p Quick`, solve it: its tab goes green
+    and to the end of the Reference spreadsheet. A new target made with `!mp` still gets a
+    file of its own straight away.
 16. **A files hunt is unchanged.** In a files hunt, moving a puzzle onto a target moves its
     channel and not its sheet, and forming a group gives it no Group file link.

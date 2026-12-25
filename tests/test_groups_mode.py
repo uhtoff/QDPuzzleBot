@@ -23,9 +23,12 @@ SERVICE = "bot.core.puzzle_service"
 PLUM = "PLUMFILE"
 
 
-def _hunt(mode="groups"):
+def _hunt(mode="groups", shared=False):
+    """*shared*: ungrouped puzzles are tabs in the hunt's spreadsheet (the
+    hunt's default). Off here unless a test is about it, so that "back to a
+    file of its own" reads as written."""
     return make_hunt(sheet_mode=mode, solved_sheet_id="", drive_folder_id="FOLDER",
-                     solved_folder_id="SOLVEDFOLDER")
+                     solved_folder_id="SOLVEDFOLDER", shared_unassigned_sheet=shared)
 
 
 def _service(hunt=None):
@@ -775,3 +778,130 @@ async def test_a_file_with_one_puzzle_left_is_that_puzzles_own_again():
         pdb.get_all_from_hunt.return_value = [left, _puzzle(id=5, file=PLUM, shared=True)]
         assert await svc.retire_group_file(hunt, PLUM) == "in_use"
         files.drop_group.assert_not_called()
+
+
+# --- ungrouped puzzles together in the hunt's spreadsheet (user, 2026-12-25) ---
+
+def test_the_setting_is_a_groups_default_and_on_unless_turned_off():
+    assert loc.ungrouped_share_hunt_sheet(_hunt("groups", shared=True)) is True
+    assert loc.ungrouped_share_hunt_sheet(_hunt("groups", shared=False)) is False
+    # A files or tabs hunt is not changed by it, whatever it says.
+    assert loc.ungrouped_share_hunt_sheet(_hunt("files", shared=True)) is False
+    assert loc.ungrouped_share_hunt_sheet(_hunt("tabs", shared=True)) is False
+    assert loc.ungrouped_share_hunt_sheet(None) is False
+    assert (loc.ungrouped_kind(_hunt(shared=True)), loc.ungrouped_kind(_hunt(shared=False))) == (
+        "hunt", "own")
+    # A hunt record read before the column existed: the default, shared.
+    from bot.store.hunt_data import HuntData
+    assert HuntData.import_dict({"sheet_mode": "groups"}).shared_unassigned_sheet is True
+    assert HuntData.import_dict({"shared_unassigned_sheet": 0}).shared_unassigned_sheet is False
+    assert HuntData.import_dict({"shared_unassigned_sheet": 1}).shared_unassigned_sheet is True
+
+
+def test_a_puzzle_with_no_sheet_reads_as_a_tab_when_ungrouped_ones_share():
+    """So reconcile recreates its TAB, not a file. A target is the exception:
+    its sheet is always a file (its group's)."""
+    shared, each = _hunt(shared=True), _hunt(shared=False)
+    bare = make_puzzle(id=1)
+    bare.google_sheet_id, bare.google_page_id = "", ""
+    assert loc.in_own_file(shared, bare) is False
+    assert loc.in_own_file(each, bare) is True
+    bare.is_target = True
+    assert loc.in_own_file(shared, bare) is True
+
+
+@pytest.mark.asyncio
+async def test_the_return_goes_to_the_hunts_spreadsheet_when_ungrouped_ones_share():
+    svc, hunt = _service(), _hunt(shared=True)
+    hall = _puzzle(file=PLUM, shared=True)
+    with patch(f"{SERVICE}.PuzzleJsonDb") as pdb:
+        result = await svc.return_sheet_to_own_file(hunt, hall)
+    assert result["ok"] is True
+    svc.move_block.assert_awaited_once_with(hunt, hall, "hunt", now=None)
+    pdb.mark_sheet_moved_once.assert_called_once_with(1, False)
+
+
+@pytest.mark.asyncio
+async def test_a_tab_of_the_hunts_spreadsheet_follows_its_first_move_into_the_groups_file():
+    svc, hunt, plum = _service(), _hunt(shared=True), _plum()
+    hall = _puzzle(file="")                     # a tab in the hunt's spreadsheet
+    hall.add_edge(7, "feeds")
+    with patch(f"{SERVICE}.PuzzleJsonDb"):
+        result = await svc.follow_first_feed(hunt, hall, plum)
+    assert result["ok"] is True
+    svc.move_block.assert_awaited_once_with(hunt, hall, "group", PLUM, now=None)
+
+
+@pytest.mark.asyncio
+async def test_a_group_whose_target_is_a_tab_has_its_file_formed_in_the_background():
+    """An ungrouped puzzle, a tab in the hunt's spreadsheet, is promoted to a
+    target: its tab must move to a file of its own for the group to have one."""
+    svc, hunt, plum = _service(), _hunt(shared=True), _plum(file="")
+    svc.ensure_group_file = AsyncMock(
+        return_value={"ok": False, "reason": "target_not_in_a_file"})
+    form = AsyncMock(return_value={"ok": True})
+    with patch.object(sheet_ops, "form_group_file", form):
+        await svc._group_gained_target(hunt, plum)
+        await _settle()
+    form.assert_awaited_once_with(svc, hunt, 7)
+
+    # Any other refusal (no target) forms nothing.
+    form.reset_mock()
+    svc.ensure_group_file.return_value = {"ok": False, "reason": "group_no_target"}
+    with patch.object(sheet_ops, "form_group_file", form):
+        await svc._group_gained_target(hunt, plum)
+        await _settle()
+    form.assert_not_awaited()
+
+
+def _form_world(target, group):
+    svc = MagicMock()
+    svc.notifier.board_changed = AsyncMock()
+    svc.after_block_move = AsyncMock()
+
+    async def moved(hunt, puzzle, kind):
+        puzzle.google_sheet_id = "NEWOWN"
+        return {"ok": True, "url": "U", "moved": [puzzle.id]}
+    svc.move_block = AsyncMock(side_effect=moved)
+
+    async def ensure(hunt, g):
+        g.google_sheet_id = target.google_sheet_id
+        return {"ok": True, "file_id": target.google_sheet_id, "made": True, "joined": False}
+    svc.ensure_group_file = AsyncMock(side_effect=ensure)
+    patchers = [patch("bot.core.sheet_ops.PuzzleJsonDb"), patch("bot.core.sheet_ops.TagGroupJsonDb"),
+                patch("bot.core.sheet_ops.with_minis_lock_ids", side_effect=lambda pid: {pid})]
+    pdb, gdb, _ = [p.start() for p in patchers]
+    pdb.get_by_attr.return_value = target
+    gdb.get_by_attr.return_value = group
+    return svc, patchers
+
+
+@pytest.mark.asyncio
+async def test_forming_a_groups_file_moves_the_targets_tab_out_then_names_the_file():
+    hunt, plum = _hunt(shared=True), _plum(file="")
+    target = _puzzle(id=100, file="", is_target=True)
+    svc, patchers = _form_world(target, plum)
+    try:
+        result = await sheet_ops.form_group_file(svc, hunt, 7)
+    finally:
+        for p in patchers:
+            p.stop()
+
+    assert result["ok"] is True
+    svc.move_block.assert_awaited_once_with(hunt, target, "own")
+    svc.ensure_group_file.assert_awaited_once_with(hunt, plum)
+    assert plum.google_sheet_id == "NEWOWN"
+    svc.after_block_move.assert_awaited_once_with(hunt, target)     # its link changed
+
+
+@pytest.mark.asyncio
+async def test_forming_does_nothing_for_a_group_that_already_has_a_file():
+    hunt, plum = _hunt(shared=True), _plum()
+    svc, patchers = _form_world(_puzzle(id=100, file=PLUM, shared=True), plum)
+    try:
+        assert await sheet_ops.form_group_file(svc, hunt, 7) == {
+            "ok": False, "reason": "not_needed"}
+    finally:
+        for p in patchers:
+            p.stop()
+    svc.move_block.assert_not_awaited()

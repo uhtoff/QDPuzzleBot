@@ -1790,7 +1790,7 @@ async def create_hunt():
 # --- Hunt settings (admin only) --------------------------------------------
 
 _SETTINGS_KEYS = {"url", "start_timestamp", "end_timestamp", "username", "password", "url_sep", "puzzle_prefix",
-                  "voice_per_puzzle", "header_style", "team_name"}
+                  "voice_per_puzzle", "header_style", "team_name", "shared_unassigned_sheet"}
 
 
 @actions_bp.route("/hunts/<uid>/settings", methods=["PATCH"])
@@ -1829,6 +1829,10 @@ async def patch_hunt_settings(uid):
     voice_on = body.pop("voice_per_puzzle", None)
     if "voice_per_puzzle" in request_keys and not isinstance(voice_on, bool):
         return jsonify({"error": "bad_value", "field": "voice_per_puzzle"}), 400
+    # shared_unassigned_sheet likewise (where a groups hunt keeps ungrouped puzzles).
+    shared_sheet = body.pop("shared_unassigned_sheet", None)
+    if "shared_unassigned_sheet" in request_keys and not isinstance(shared_sheet, bool):
+        return jsonify({"error": "bad_value", "field": "shared_unassigned_sheet"}), 400
     # header_style likewise: its own narrow UPDATE, after the generic commit.
     style = body.pop("header_style", None)
     if "header_style" in request_keys and style not in HEADER_STYLES:
@@ -1853,6 +1857,9 @@ async def patch_hunt_settings(uid):
     if style is not None:
         hunt_obj.header_style = style
         HuntJsonDb.set_header_style(hunt_obj.id, style)
+    if shared_sheet is not None:
+        hunt_obj.shared_unassigned_sheet = shared_sheet
+        HuntJsonDb.set_shared_unassigned_sheet(hunt_obj.id, shared_sheet)
     guild = bot_app().bot.get_guild(int(ctx["guild_snowflake"])) if ctx["guild_snowflake"] else None
     if guild is not None:
         await cog.service.notifier.refresh_info(guild, hunt_obj)

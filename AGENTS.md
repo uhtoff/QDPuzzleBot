@@ -399,6 +399,22 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   group**: `convert_to_puzzle` schedules the same `after_group_deleted`, and a file with one puzzle left in it
   is that puzzle's own again (`retire_group_file` returns `own_again`). Another group's target never leaves
   that group's file by a move, a collect or a fold (`_anchors_its_file`).
+- **Where an ungrouped puzzle lives in a groups hunt** (user, 2026-12-25; migration 091):
+  `hunts.shared_unassigned_sheet`, on by default, written only by `HuntJsonDb.set_shared_unassigned_sheet`
+  (Manage switch, `!update_settings shared_unassigned_sheet on|off`). On: a puzzle with no group's file to go
+  to is a TAB in the hunt's own (Reference) spreadsheet; off: a file of its own. Ask
+  `sheet_location.ungrouped_share_hunt_sheet(hunt)` / `ungrouped_kind(hunt)`, which also check the mode: the
+  column is read only in a groups hunt. A new TARGET always gets a file of its own (it is its group's). A tab
+  promoted to a target has its file formed in the background (`sheet_ops.form_group_file`: the tab moves to a
+  file of its own, which becomes the group's; its link changes once). Rules 8 and 9 send a sheet back to
+  `ungrouped_kind(hunt)`, so `return_sheet_to_own_file` / `sheet_ops.return_to_own_file` now also return a tab
+  to the hunt's spreadsheet: the names are stale, and renaming them is the user's to approve.
+- **Reconcile places channels in one request per category** (user, 2026-12-25): the whole-hunt reconcile
+  records what needs placing and `_apply_channel_placements` applies one bulk order per category
+  (`category_layout.apply_category_order`). Never a loop of `channel.edit(position=...)`: each one makes
+  discord.py renumber every text channel in the server from a stale cache, and channels land either side of
+  the solved line at random. `_place_channel_in_category` still does single moves for its other callers
+  (a fold's channels among them): the same hazard, not yet changed.
 - **The mode can be changed at any time, and nothing moves when it is** (user, 2026-12-24; stage 6).
   `set_sheet_mode` takes any of the three modes whatever the hunt holds; the old `sheet_mode_locked` refusal is
   gone. With a puzzle or a group in the hunt it is `_set_mode_in_place`: only the defaults change, nothing is
