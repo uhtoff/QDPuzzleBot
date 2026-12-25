@@ -380,7 +380,11 @@ async def test_one_copy_that_will_not_go_does_not_keep_the_rest():
 @pytest.mark.asyncio
 async def test_undo_to_own_reuses_the_stub_file():
     with _World(in_file="", source_tabs=HUNT_TABS) as w:
-        w.tabs_in["OLDOWN"] = [(500, "Moved")]
+        # What the old file holds when its stub comes to be removed: the stub
+        # and the tabs just copied back in. (Stage 4: a note that is a file's
+        # ONLY tab is left there, so the fake has to show the copies, as Sheets
+        # would. The assertions below are unchanged.)
+        w.tabs_in["OLDOWN"] = [(500, "Moved"), (1011, "Hall")]
         w.moves.pending_stubs.return_value = [
             {"id": 60, "puzzle_id": 1, "from_sheet_id": "OLDOWN", "from_page_id": "500",
              "from_kind": "own"}]

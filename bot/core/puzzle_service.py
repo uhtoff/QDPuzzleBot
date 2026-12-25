@@ -3947,8 +3947,15 @@ class PuzzleService:
             if getattr(error.resp, "status", None) == 404:
                 return
             raise
-        if str(page_id) in {str(s["properties"]["sheetId"]) for s in listing}:
-            await gsheet_cog.delete_sheet_tab(page_id, sheet_id)
+        if str(page_id) not in {str(s["properties"]["sheetId"]) for s in listing}:
+            return
+        if len(listing) <= 1:
+            # The note is the last tab of a file every puzzle has left (a
+            # group's file nobody names any more). A spreadsheet cannot be
+            # emptied, and the file is not deleted: a solver's own tabs may
+            # have been in it. The note stays.
+            return
+        await gsheet_cog.delete_sheet_tab(page_id, sheet_id)
 
     async def after_block_move(self, hunt, puzzle) -> None:
         """move_block has given *puzzle*'s tabs, and its subpuzzles', new

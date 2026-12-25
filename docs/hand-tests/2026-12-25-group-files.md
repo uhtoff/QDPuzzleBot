@@ -80,9 +80,13 @@ tests only mock.
     tabs stay.
 12. **Fold.** Give Big Top its own category if it has none, then fold it into Plum
     (Arrange, Big Top's `⋮`, **Fold into another category…**, pick Plum). The dialog
-    says how many sheets become tabs in Plum's file. Confirm. Big Top's puzzles in files
-    of their own are tabs in Plum's file; the general channel gets the summary. The
-    board's Group file tooltip on either group names both: "Plum and Big Top's file".
+    says Plum has a spreadsheet of its own and how many of Big Top's sheets become tabs
+    in it (Clown, in a file of its own), and offers a tick box for the one already in
+    another file (Big Top Meta, in Big Top's own group file after check 10). Tick it and
+    confirm. Clown and Big Top Meta are tabs in Plum's file; the general channel gets the
+    summary. The Group file tooltip on either group names both: "Plum and Big Top's
+    file". Big Top's old file stays in Drive holding only its "Moved" note (`!reconcile`
+    lists it as a stray file): that is expected.
 13. **Two groups, one file.** With Plum Meta solved and Big Top Meta unsolved, the file is
     in the hunt folder. Solve Big Top Meta: now it moves to Solved.
 14. **Edits.** Type in any tab of Plum's file and wait up to ten minutes. The by-group

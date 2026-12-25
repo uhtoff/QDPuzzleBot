@@ -705,3 +705,20 @@ def test_a_board_group_carries_its_file_and_every_group_in_it():
         "URL", "2026-12-25T10:00:00+00:00", ["Sideshow Alley", "Big Top"])
     assert (board[9]["file_url"], board[9]["file_edit_at"], board[9]["file_groups"]) == (
         None, None, [])
+
+
+@pytest.mark.asyncio
+async def test_a_note_that_is_the_last_tab_of_a_file_is_left_there():
+    """A spreadsheet cannot be emptied: the note in a group's file every tab has
+    left is not deleted (and the delete is not retried twelve times)."""
+    from bot.core.puzzle_service import PuzzleService
+    cog = MagicMock()
+    cog.delete_sheet_tab = AsyncMock()
+    cog.sheet_list = AsyncMock(return_value={"sheets": [_sheet(500, "Moved: Hall", 0)]})
+    await PuzzleService._remove_stub_tab(cog, PLUM, "500")
+    cog.delete_sheet_tab.assert_not_awaited()
+
+    cog.sheet_list.return_value = {"sheets": [_sheet(100, "Plum Meta", 0),
+                                              _sheet(500, "Moved: Hall", 1)]}
+    await PuzzleService._remove_stub_tab(cog, PLUM, "500")
+    cog.delete_sheet_tab.assert_awaited_once_with("500", PLUM)
