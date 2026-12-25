@@ -215,5 +215,18 @@ in another group's spreadsheet (`sheet=`, default its own) while its category st
 a plain group gets a file with a notes tab (migration 092); reconcile and a fold place
 channels in one request per category.
 
+**Gaps closed 2026-12-25:** a tab promoted in the hunt's own spreadsheet moves to sit with
+the targets; a fold placing channels singly waits for the cache between moves; a group's file
+made for a move that fails is taken back; the worker reads a solve row again under the lock;
+the unassigned setting is on the create form; reconcile reports overdue sheet moves.
+**Still open, on purpose:** reconcile's sheet checks are still per puzzle, by the kind of file
+its tab is in, not one pass over `sheet_files` (the checks would be the same, and reading every
+own file's tabs costs a Sheets read per puzzle); the unassigned setting is not on the
+team-server setup page (that page passes no per-hunt options through, the voice setting
+included); the other deferred findings of the stage 0 and stage 3 reviews (a restart between
+closing a row and its follow-ups; a failed in-place solve write schedules no move; an answer
+added to a solved puzzle does not restart the wait; the puzzle lock is held through a Sheets
+backoff; `sheet_moves.created_at` is server-local time).
+
 Making `groups` the default for new hunts is not in this roadmap. It is a separate decision
 after a real hunt has run on it.

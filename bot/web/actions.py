@@ -1643,7 +1643,7 @@ async def require_admin(guild_snowflake):
 _CREATE_HUNT_REQUIRED = {"guild_id", "name", "url", "start_timestamp"}
 _CREATE_HUNT_OPTIONAL = {"end_timestamp", "username", "password", "role_name", "create_solved_sheet",
                          "confirm_existing_role", "sheet_mode", "voice_per_puzzle",
-                         "header_style", "team_name"}
+                         "header_style", "team_name", "shared_unassigned_sheet"}
 
 
 def _bad_team_name(value) -> bool:
@@ -1701,6 +1701,8 @@ async def create_hunt():
         return jsonify({"error": "bad_sheet_mode"}), 400
     if "voice_per_puzzle" in body and not isinstance(body["voice_per_puzzle"], bool):
         return jsonify({"error": "bad_value", "field": "voice_per_puzzle"}), 400
+    if "shared_unassigned_sheet" in body and not isinstance(body["shared_unassigned_sheet"], bool):
+        return jsonify({"error": "bad_value", "field": "shared_unassigned_sheet"}), 400
     if "header_style" in body and body["header_style"] not in HEADER_STYLES:
         return jsonify({"error": "bad_header_style"}), 400
     if _bad_team_name(body.get("team_name")):

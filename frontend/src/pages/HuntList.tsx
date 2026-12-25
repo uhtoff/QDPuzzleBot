@@ -6,6 +6,7 @@ import {
   Card,
   Center,
   Checkbox,
+  Switch,
   Collapse,
   Divider,
   Group,
@@ -141,6 +142,8 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
   const [createSolvedSheet, setCreateSolvedSheet] = useState(false);
   const [sheetMode, setSheetMode] = useState<SheetMode>("files");
   const [voicePerPuzzle, setVoicePerPuzzle] = useState(false);
+  // A groups hunt only: ungrouped puzzles share the Reference spreadsheet (the default).
+  const [sharedUnassigned, setSharedUnassigned] = useState(true);
   const [headerStyle, setHeaderStyle] = useState<"full" | "compact">("compact");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [confirmRole, setConfirmRole] = useState<{ message: string; payload: CreateHuntPayload } | null>(null);
@@ -222,6 +225,7 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
     payload.sheet_mode = sheetMode;
     if (canHaveSolvedSheet(sheetMode) && createSolvedSheet) payload.create_solved_sheet = true;
     payload.voice_per_puzzle = voicePerPuzzle;
+    if (sheetMode === "groups" && !sharedUnassigned) payload.shared_unassigned_sheet = false;
     payload.header_style = headerStyle;
 
     submit(payload);
@@ -321,6 +325,14 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
               onChange={(e) => setPassword(e.currentTarget.value)}
             />
             <SheetModeSelect value={sheetMode} onChange={setSheetMode} />
+            {sheetMode === "groups" && (
+              <Switch
+                label="Puzzles with no group share the Reference spreadsheet"
+                description="Off: each gets a spreadsheet of its own. Either way its sheet moves into a group's file the first time it is moved onto one. Can be changed later in Manage."
+                checked={sharedUnassigned}
+                onChange={(e) => setSharedUnassigned(e.currentTarget.checked)}
+              />
+            )}
           </Stack>
         </Collapse>
 

@@ -87,10 +87,20 @@ async def move_into_group(service, hunt, puzzle_id, group_id) -> dict:
     _, result = await _move_one(
         service, hunt, puzzle_id,
         lambda puzzle: service.move_sheet_into_group(hunt, puzzle, group))
-    if ensured.get("made") or ensured.get("joined"):
-        result["file_made"] = True
-        if not result["ok"]:
+    if ensured.get("made") and not result["ok"]:
+        # The file was made only for this move, and the move did not happen:
+        # take it back, so the refusal's "nothing has changed" is true and new
+        # puzzles in the group do not start going into it.
+        if group.target_puzzle_id:
+            async with puzzle_lock(group.target_puzzle_id):
+                undone = await service.undo_group_file(hunt, group)
+        else:
+            undone = await service.undo_group_file(hunt, group)
+        if not undone:
+            result["file_made"] = True
             await _board(service, hunt)       # the group has a file now, even so
+    elif ensured.get("made") or ensured.get("joined"):
+        result["file_made"] = True
     result["group"] = group.name
     return result
 

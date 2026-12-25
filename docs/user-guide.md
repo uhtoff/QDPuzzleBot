@@ -2108,8 +2108,10 @@ Click **New hunt** on the dashboard's front page and fill in the **Discord serve
 - Under **Advanced**: a **Team role name** to hide the hunt from everyone without that
   role, the hunt site's **Shared username** and **Shared password**, and **Spreadsheets**:
   one spreadsheet per puzzle (the default), one per group, or tabs in one spreadsheet
-  (which then offers **Move solved feeders to their own sheet**). See
-  [Google Sheets](#google-sheets). It can be changed later.
+  (which then offers **Move solved feeders to their own sheet**). With one per group, a
+  switch chooses whether puzzles with no group share the Reference spreadsheet (the
+  default) or get a spreadsheet each. See [Google Sheets](#google-sheets). Both can be
+  changed later.
 
 The bot creates the hunt's category and main channel in Discord, its Drive folder and its
 Reference spreadsheet.

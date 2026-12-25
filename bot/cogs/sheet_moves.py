@@ -80,8 +80,15 @@ class SheetMoves(commands.Cog):
                     # Its puzzle was deleted: there is no tab to move.
                     await asyncio.to_thread(SheetMovesDb.mark_cancelled, row["id"], now)
                     continue
+                moved = None
                 async with puzzle_lock(row["puzzle_id"]):
-                    moved = await service.apply_due_solve_move(row, now)
+                    # Read again under the lock, as a stub row is: an unsolve
+                    # may have cancelled this row while we waited for it, and a
+                    # solve since then has a row of its own with its own wait.
+                    fresh = await asyncio.to_thread(SheetMovesDb.get, row["id"])
+                    if (fresh is not None and fresh.get("done_at") is None
+                            and fresh.get("cancelled_at") is None):
+                        moved = await service.apply_due_solve_move(fresh, now)
                 if moved is not None:
                     await service.after_solve_move(moved)
             except Exception:

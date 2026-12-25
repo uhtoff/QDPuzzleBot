@@ -455,3 +455,38 @@ async def test_a_group_with_no_file_asked_for_its_own_has_one_formed_from_its_ta
         assert result["ok"] is True
         formed.assert_awaited_once_with(w.service, w.hunt, 7)
         w.service.give_group_own_file.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_file_made_for_a_move_that_fails_is_taken_back_under_the_targets_lock():
+    with _World() as w:
+        w.results[1] = {"ok": False, "reason": "sheets_error"}
+
+        async def undo(hunt, group):
+            w.log.append(("undo", _held()))
+            return True
+        w.service.undo_group_file = AsyncMock(side_effect=undo)
+        result = await sheet_ops.move_into_group(w.service, w.hunt, 1, 7)
+
+        assert (result["ok"], result["reason"]) == (False, "sheets_error")
+        assert "file_made" not in result              # "nothing has changed" is true
+        assert w.log == [("ensure", [100]), ("move 1", [1, 2, 3]), ("undo", [100])]
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_could_not_be_taken_back_is_reported():
+    with _World() as w:
+        w.results[1] = {"ok": False, "reason": "sheets_error"}
+        w.service.undo_group_file = AsyncMock(return_value=False)
+        result = await sheet_ops.move_into_group(w.service, w.hunt, 1, 7)
+        assert result["file_made"] is True
+        w.service.notifier.board_changed.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_file_the_group_already_had_is_never_taken_back():
+    with _World(group_file="PLUMFILE") as w:
+        w.results[4] = {"ok": False, "reason": "sheets_error"}
+        w.service.undo_group_file = AsyncMock()
+        await sheet_ops.move_into_group(w.service, w.hunt, 4, 7)
+        w.service.undo_group_file.assert_not_awaited()

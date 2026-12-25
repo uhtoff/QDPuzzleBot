@@ -398,3 +398,21 @@ async def test_web_sheet_mode_route_takes_groups(web):
     assert resp.status_code == 200
     assert (await resp.get_json()) == {"ok": True, "sheet_mode": "groups"}
     assert web.cog.service.set_sheet_mode.await_args.args[1] == "groups"
+
+
+# ---------------------------------------- where ungrouped puzzles go (091)
+
+@pytest.mark.asyncio
+async def test_web_create_hunt_forwards_shared_unassigned_sheet(web):
+    resp = await web.client.post("/api/hunts", json=_body(
+        sheet_mode="groups", shared_unassigned_sheet=False))
+    assert resp.status_code == 200
+    kwargs = web.cog.service.create_hunt.call_args.kwargs
+    assert kwargs["shared_unassigned_sheet"] is False and kwargs["sheet_mode"] == "groups"
+
+
+@pytest.mark.asyncio
+async def test_web_create_hunt_rejects_a_non_boolean_shared_unassigned_sheet(web):
+    resp = await web.client.post("/api/hunts", json=_body(shared_unassigned_sheet="no"))
+    assert resp.status_code == 400
+    assert (await resp.get_json()) == {"error": "bad_value", "field": "shared_unassigned_sheet"}

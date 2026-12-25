@@ -355,3 +355,43 @@ async def test_a_channel_already_in_the_destination_is_left_where_it_is(env):
         calls = _together_world(env, mcl, mpdb)
         await svc.consolidate_to(guild, hunt, meta, dest, force=False)
     assert calls == [(env["dest_cat"], [env["target_ch"]], "consolidate_to")]
+
+
+async def test_a_fold_placing_channels_one_at_a_time_waits_for_the_cache_between_moves(env):
+    """Into a destination that has to split, channels are still placed singly.
+    Each single move renumbers every text channel in the server from the cache,
+    so the next one waits until the cache shows the last (2026-12-25)."""
+    svc, guild, hunt, meta, dest = (env[k] for k in ("svc", "guild", "hunt", "meta", "dest"))
+    env["target_ch"].category_id = env["feeder_ch"].category_id = 900
+    waits = []
+
+    async def waited(channel, category_id):
+        waits.append((channel.id, category_id))
+    svc._wait_until_left = AsyncMock(side_effect=waited)
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb"), \
+         patch("bot.core.puzzle_service.solve_divider_position", return_value=False), \
+         patch("bot.core.puzzle_service.category_layout") as mcl:
+        mcl.layout_lock = asyncio.Lock()
+        mcl._category_by_id.side_effect = lambda g, cid: {900: env["owned_cat"], 800: env["dest_cat"]}.get(cid)
+        mcl.is_split.return_value = False
+        mcl.primary_category.side_effect = lambda g, grp: env["owned_cat"] if grp is meta else env["dest_cat"]
+        mcl.puzzle_count.return_value = 48             # full: one at a time
+        mcl.CATEGORY_SOFT_LIMIT = 48
+        mcl.move_channel_to_owner = AsyncMock(return_value=False)   # the feeder's move fails
+        mcl.delete_group_categories = AsyncMock(return_value=False)
+        mpdb.get_by_attr.side_effect = lambda **kw: (
+            env["target"] if kw.get("id") == 1 or kw.get("channel_id") == 801
+            else env["feeder"] if kw.get("channel_id") == 802 else None)
+        await svc.consolidate_to(guild, hunt, meta, dest, force=True)
+    # Waited for after the target's move, which worked; not after the one that failed.
+    assert waits == [(801, 900)]
+
+
+async def test_waiting_for_a_move_gives_up_quietly(env):
+    channel = MagicMock()
+    channel.category_id = 900
+    await PuzzleService._wait_until_left(channel, 900)      # never leaves: returns anyway
+    await PuzzleService._wait_until_left(channel, None)     # nothing to wait for
+    channel.category_id = 800
+    await PuzzleService._wait_until_left(channel, 900)

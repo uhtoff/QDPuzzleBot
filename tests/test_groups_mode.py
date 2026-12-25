@@ -848,8 +848,104 @@ async def test_a_promoted_tab_stays_in_the_file_it_is_in():
         await svc._group_gained_target(hunt, plum)
         await _settle()
     form.assert_not_awaited()
-    svc._targets_to_the_left.assert_not_awaited()
     svc.move_block.assert_not_awaited()
+    # It is only moved along its own tab bar, to sit with the other targets.
+    svc._targets_to_the_left.assert_awaited_once_with(hunt, plum)
+
+
+@pytest.mark.asyncio
+async def test_a_tab_promoted_in_the_hunts_spreadsheet_goes_to_sit_with_the_targets():
+    """A NEW target's tab is made after the last unsolved target's; a puzzle
+    promoted where it was used to stay among the ordinary tabs. In every mode."""
+    svc, hunt = _service(), _hunt("tabs")
+    cog = MagicMock()
+    cog.spreadsheet_of = lambda obj: "HUNTSHEET"
+    cog.compute_insert_index = AsyncMock(return_value=4)
+    cog.move_tabs_to_index = AsyncMock()
+    cog.sheet_list = AsyncMock(return_value={"sheets": [
+        {"properties": {"sheetId": n, "title": str(n), "index": i}}
+        for i, n in enumerate([1, 2, 3, 900, 901, 600, 601, 602])]})
+    svc._gsheet_cog = MagicMock(return_value=cog)
+    target = _puzzle(id=60, file="", is_target=True)
+    target.google_page_id = "600"
+    from bot.store.puzzle_data import AdditionalSheetData
+    target.additional_sheets = [AdditionalSheetData(id=7, puzzle_id=60, google_page_id="601")]
+    mini = _puzzle(id=61, file="", mini_of=60)
+    mini.google_page_id, mini.additional_sheets = "602", []
+    other = _puzzle(id=9, file="")
+    group = make_round(id=12, target_puzzle_id=60)
+    with patch(f"{SERVICE}.PuzzleJsonDb") as pdb:
+        pdb.get_by_attr.return_value = target
+        pdb.get_all_from_hunt.return_value = [target, other]
+        pdb.get_minis.return_value = [mini]
+
+        await svc._targets_to_the_left(hunt, group)
+
+        # Its place is worked out among the OTHER puzzles' tabs.
+        assert cog.compute_insert_index.await_args.args == (True, [other])
+        # The tab, its extra sheet and its subpuzzle's tab, together.
+        cog.move_tabs_to_index.assert_awaited_once_with("HUNTSHEET", ["600", "601", "602"], 4)
+
+        # Already at or left of its place, or on the solved spreadsheet: not moved.
+        cog.move_tabs_to_index.reset_mock()
+        cog.compute_insert_index.return_value = 5
+        await svc._targets_to_the_left(hunt, group)
+        target.on_solved_sheet = True
+        cog.compute_insert_index.return_value = 0
+        await svc._targets_to_the_left(hunt, group)
+        cog.move_tabs_to_index.assert_not_awaited()
+
+
+# --- a group's file made for a move that then failed is taken back ---------------
+
+@pytest.mark.asyncio
+async def test_a_file_made_for_a_failed_move_is_the_targets_own_again():
+    svc, hunt, plum = _service(), _hunt("files"), _plum()
+    target = _puzzle(id=100, file=PLUM, shared=True, is_target=True)
+    with patch(f"{SERVICE}.TagGroupJsonDb") as gdb, patch(f"{SERVICE}.PuzzleJsonDb") as pdb, \
+            patch(f"{SERVICE}.SheetFilesDb") as files, patch(f"{SERVICE}.SheetMovesDb") as moves:
+        gdb.groups_of_file.return_value = [plum]
+        pdb.get_all_from_hunt.return_value = [target, _puzzle(id=9, file="OWN9")]
+
+        assert await svc.undo_group_file(hunt, plum) is True
+
+        gdb.set_file.assert_called_once_with(7, "")
+        files.drop_group.assert_called_once_with(10, PLUM)
+        moves.rekind_from.assert_called_once_with(10, PLUM, "group", "own")
+        files.sync_hunt.assert_called_once_with(10)
+    assert plum.google_sheet_id == ""
+
+
+@pytest.mark.asyncio
+async def test_a_file_something_else_has_arrived_in_is_not_taken_back():
+    svc, hunt, plum = _service(), _hunt("files"), _plum()
+    target = _puzzle(id=100, file=PLUM, shared=True, is_target=True)
+    with patch(f"{SERVICE}.TagGroupJsonDb") as gdb, patch(f"{SERVICE}.PuzzleJsonDb") as pdb, \
+            patch(f"{SERVICE}.SheetFilesDb") as files:
+        gdb.groups_of_file.return_value = [plum]
+        pdb.get_all_from_hunt.return_value = [target, _puzzle(id=4, file=PLUM, shared=True)]
+        assert await svc.undo_group_file(hunt, plum) is False      # another puzzle's tab
+        gdb.groups_of_file.return_value = [plum, make_round(id=8)]
+        pdb.get_all_from_hunt.return_value = [target]
+        assert await svc.undo_group_file(hunt, plum) is False      # another group names it
+        gdb.set_file.assert_not_called()
+        files.drop_group.assert_not_called()
+    assert plum.google_sheet_id == PLUM
+
+
+@pytest.mark.asyncio
+async def test_a_plain_groups_new_file_made_for_a_failed_move_is_deleted():
+    svc, hunt, plain = _service(), _hunt("files"), _plain(file="NEWGROUPFILE")
+    cog = _file_cog()
+    svc._gsheet_cog = MagicMock(return_value=cog)
+    with patch(f"{SERVICE}.TagGroupJsonDb") as gdb, patch(f"{SERVICE}.PuzzleJsonDb") as pdb, \
+            patch(f"{SERVICE}.SheetFilesDb") as files, patch(f"{SERVICE}.SheetMovesDb") as moves:
+        gdb.groups_of_file.return_value = [plain]
+        pdb.get_all_from_hunt.return_value = []
+        assert await svc.undo_group_file(hunt, plain) is True
+        cog.delete_file.assert_awaited_once_with("NEWGROUPFILE")
+        files.drop_group.assert_called_once_with(10, "NEWGROUPFILE")
+        moves.rekind_from.assert_not_called()
 
 
 def _form_world(target, group):

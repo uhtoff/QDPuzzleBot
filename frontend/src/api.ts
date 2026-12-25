@@ -1723,6 +1723,8 @@ export interface CreateHuntPayload {
   sheet_mode?: "tabs" | "files" | "groups";
   header_style?: "full" | "compact";
   voice_per_puzzle?: boolean;
+  /** A groups hunt: false gives each ungrouped puzzle a spreadsheet of its own. */
+  shared_unassigned_sheet?: boolean;
   // Set on the second attempt after the backend asks to confirm reusing an
   // existing role (needs_confirm: "existing_role").
   confirm_existing_role?: boolean;

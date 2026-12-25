@@ -923,6 +923,17 @@ class PuzzleService:
                 return
             await asyncio.sleep(cls._MOVE_WAIT_DELAY)
 
+    @classmethod
+    async def _wait_until_left(cls, channel, category_id) -> None:
+        """Wait, briefly, until the cache shows *channel* out of the category
+        it was in (*category_id*). Returns either way."""
+        if category_id is None:
+            return
+        for _ in range(cls._MOVE_WAIT_TRIES):
+            if getattr(channel, "category_id", None) != category_id:
+                return
+            await asyncio.sleep(cls._MOVE_WAIT_DELAY)
+
     @staticmethod
     def _wrong_side_of_solve_divider(category, channel, solved):
         """True when *channel* sits on the wrong side of *category*'s solved line:
@@ -1219,6 +1230,33 @@ class PuzzleService:
         return await self._reconcile_tabs(hunt, puzzle, apply=apply,
                                           present_ids={file_id: group_tabs[file_id]})
 
+    # A move the worker should have made this long ago is worth a line in the
+    # report (it ticks once a minute, and a failed try waits at least five).
+    _OVERDUE_AFTER = datetime.timedelta(minutes=10)
+
+    @classmethod
+    def _report_overdue_sheet_moves(cls, hunt, puzzles, report, now=None) -> None:
+        """Anything in sheet_moves that should have happened and has not: a
+        solved tab still waiting to cross to the solved spreadsheet, a "Moved"
+        note or old tabs still to be removed. Reported, never acted on: the
+        worker keeps trying by itself, and a row it has given up on is no
+        longer pending. Never raises."""
+        try:
+            now = now or datetime.datetime.now(tz=pytz.UTC)
+            rows = SheetMovesDb.overdue_in_hunt(hunt.id, now - cls._OVERDUE_AFTER) or []
+            names = {p.id: p.name for p in puzzles}
+            what = {sheet_moves.SOLVE: "its solved tab has not moved to the solved spreadsheet",
+                    sheet_moves.STUB: "its old place has not been cleared"}
+            for row in rows:
+                tries = int(row.get("attempts") or 0)
+                report.add_failure(
+                    f"sheet move ({names.get(row.get('puzzle_id'), 'a deleted puzzle')})",
+                    f"{what.get(row.get('kind'), 'a sheet move is overdue')}"
+                    f" ({tries} failed {'try' if tries == 1 else 'tries'}); "
+                    f"the bot keeps trying")
+        except Exception:  # noqa: BLE001
+            logger.exception("reconcile: could not read overdue sheet moves")
+
     async def _reconcile_group_file_folders(self, hunt, files_check, report, *, apply) -> None:
         """Each group's file is in the folder sheet_files says it is in (the
         Solved folder once every group in it has a solved target). Only a file
@@ -1317,6 +1355,7 @@ class PuzzleService:
 
         await self._apply_channel_placements(guild, placements, report)
         await self._reconcile_group_file_folders(hunt, files_check, report, apply=apply)
+        self._report_overdue_sheet_moves(hunt, puzzles, report)
 
         for tag_group in rounds:
             if tag_group.category_id and discord.utils.get(
@@ -2050,19 +2089,43 @@ class PuzzleService:
         thing"), or the group joins the file its target's tab is already in
         (promoted in place). Nobody is asked: the file follows where the
         target is. The caller holds the target's lock. Never raises."""
-        if not sheet_location.groups_get_files(hunt):
-            return
         try:
-            # A target that is a tab of the hunt's spreadsheet (an ungrouped
-            # puzzle promoted, in a hunt that keeps those together) STAYS
-            # there (user, 2026-12-25): its group then has no file, and its new
-            # puzzles go where ungrouped ones do, beside it. A file of its own
-            # is an offer someone accepts (sheet_ops.group_own_file).
-            result = await self.ensure_group_file(hunt, tag_group)
-            if result["ok"]:
-                await self._targets_to_the_left(hunt, tag_group)
+            if sheet_location.groups_get_files(hunt):
+                # A target that is a tab of the hunt's spreadsheet (an
+                # ungrouped puzzle promoted, in a hunt that keeps those
+                # together) STAYS there (user, 2026-12-25): its group then has
+                # no file, and its new puzzles go where ungrouped ones do,
+                # beside it. A file of its own is an offer someone accepts
+                # (sheet_ops.group_own_file).
+                await self.ensure_group_file(hunt, tag_group)
         except Exception:
             logger.exception("could not give group %s its file", getattr(tag_group, "id", "?"))
+        # In every mode: wherever the new target's tab is, it goes to sit with
+        # the other targets at the far left of its spreadsheet.
+        await self._targets_to_the_left(hunt, tag_group)
+
+    async def _hunt_tab_target_to_the_left(self, gsheet_cog, hunt, target) -> None:
+        """The same for a target whose tab is in the HUNT's spreadsheet (a tabs
+        hunt, or the Reference spreadsheet where ungrouped puzzles share it):
+        a NEW target's tab is made after the last unsolved target's
+        (compute_insert_index), and a puzzle promoted where it was now goes
+        there too. Only leftwards, and not a tab on the solved spreadsheet."""
+        if target.on_solved_sheet:
+            return
+        spreadsheet = gsheet_cog.spreadsheet_of(target)
+        others = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.id != target.id]
+        index = await gsheet_cog.compute_insert_index(True, others, spreadsheet_id=spreadsheet)
+        # By the tab's id, not its title (a title can be shared or changed).
+        here = next((sheet["properties"]["index"]
+                     for sheet in (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+                     if str(sheet["properties"]["sheetId"]) == str(target.google_page_id)), None)
+        if here is None or here <= index:
+            return
+        block = [str(target.google_page_id),
+                 *[str(s.google_page_id) for s in target.additional_sheets or []
+                   if s.google_page_id and not s.on_solved_sheet],
+                 *self._block_followers(target)]
+        await gsheet_cog.move_tabs_to_index(spreadsheet, block, index)
 
     async def _group_formed_without_target(self, hunt, tag_group) -> None:
         """A plain group has been made: in a groups hunt it gets a spreadsheet
@@ -2091,8 +2154,13 @@ class PuzzleService:
                       if tag_group.target_puzzle_id else None)
             gsheet_cog = self._gsheet_cog(hunt)
             if (target is None or gsheet_cog is None or target.solved
-                    or not sheet_location.in_group_file(target)):
+                    or target.mini_of is not None or not target.google_page_id):
                 return
+            if not target.google_sheet_id:
+                await self._hunt_tab_target_to_the_left(gsheet_cog, hunt, target)
+                return
+            if not sheet_location.in_group_file(target):
+                return                      # a file of its own: nothing to sit beside
             positions: dict = {}
             index = await self._group_file_target_index(
                 gsheet_cog, hunt, target.google_sheet_id, exclude_id=target.id,
@@ -4626,6 +4694,39 @@ class PuzzleService:
         except Exception:
             logger.exception("fold: could not settle the file of group %s", meta.id)
 
+    async def undo_group_file(self, hunt, group) -> bool:
+        """Take back a group's file that was MADE (not joined) a moment ago for
+        a move that then failed: the group has no file again, and the
+        spreadsheet is what it was (its target puzzle's own file again; a
+        plain group's brand-new file is deleted). Only while nothing else has
+        arrived in it: with another puzzle's tab in the file, or another group
+        naming it, it stays and False is returned. The caller holds the
+        target's lock when the group has one. Never raises."""
+        try:
+            file_id = group.google_sheet_id
+            if not file_id or len(TagGroupJsonDb.groups_of_file(hunt.id, file_id)) != 1:
+                return False
+            inside = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id)
+                      if p.google_sheet_id == file_id and p.mini_of is None]
+            if any(p.id != group.target_puzzle_id for p in inside):
+                return False
+            TagGroupJsonDb.set_file(group.id, "")
+            group.google_sheet_id = ""
+            SheetFilesDb.drop_group(hunt.id, file_id)
+            if group.target_puzzle_id:
+                SheetMovesDb.rekind_from(hunt.id, file_id, sheet_location.FILE_GROUP,
+                                         sheet_location.FILE_OWN)
+                _sync_sheet_files(hunt)
+            else:
+                gsheet_cog = self._gsheet_cog(hunt)
+                if gsheet_cog is not None:
+                    await gsheet_cog.delete_file(file_id)
+            return True
+        except Exception:
+            logger.exception("could not take back the file made for group %s",
+                             getattr(group, "id", "?"))
+            return False
+
     async def _make_plain_group_file(self, hunt, group) -> dict:
         """A new spreadsheet for a group that has no target puzzle, named after
         the group, in the hunt's folder. A spreadsheet cannot be empty, so it
@@ -6972,11 +7073,17 @@ class PuzzleService:
         # them: each channel is placed by the layout's own rules, one at a time.
         for channel, puzzle in ([] if together else moves):
             solved = getattr(puzzle, "solved", False)
+            was_in = getattr(channel, "category_id", None)
             if getattr(puzzle, "is_target", False):
                 moved = await self._place_channel_in_category(dest_primary, channel, solved)
             else:
                 moved = await category_layout.move_channel_to_owner(
                     guild, destination, TagGroupCategoryDb, channel, solved)
+            if moved:
+                # Each single move renumbers every text channel in the server
+                # from the cache: wait until the cache shows THIS move before
+                # the next one is worked out from it.
+                await self._wait_until_left(channel, was_in)
             if not moved or getattr(channel, "category_id", None) in owned_ids:
                 keep_ids.add(channel.id)
                 logger.warning(
@@ -9767,7 +9874,8 @@ class PuzzleService:
                           create_solved_sheet=False,
                           guild_id=0, creator=None, confirm_existing_role=False,
                           sheet_mode="files", voice_per_puzzle=None,
-                          header_style=DEFAULT_HEADER_STYLE, team_name=None):
+                          header_style=DEFAULT_HEADER_STYLE, team_name=None,
+                          shared_unassigned_sheet=None):
         """Create a hunt: Discord category/channels + Google Sheet + DB row.
 
         ``team_name`` is stored cleaned (bot.core.team_name); one too long raises
@@ -9907,6 +10015,16 @@ class PuzzleService:
                 new_hunt.voice_per_puzzle = True
         except Exception:
             logger.exception("create_hunt: could not default voice_per_puzzle for %s", name)
+        # Where a groups hunt keeps puzzles with no group: together in its
+        # Reference spreadsheet (the column's default) unless asked otherwise.
+        # A narrow-setter column, so set after the row exists.
+        if shared_unassigned_sheet is False:
+            try:
+                HuntJsonDb.set_shared_unassigned_sheet(new_hunt.id, False)
+                new_hunt.shared_unassigned_sheet = False
+            except Exception:
+                logger.exception("create_hunt: could not turn off shared_unassigned_sheet "
+                                 "for %s", name)
         try:
             HuntJsonDb.set_header_style(new_hunt.id, header_style)
             new_hunt.header_style = header_style

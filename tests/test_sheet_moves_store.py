@@ -287,3 +287,24 @@ def test_bring_forward_makes_a_stub_due_now(puzzles):
 
 def test_get_of_a_row_that_is_not_there():
     assert SheetMovesDb.get(0) is None
+
+
+def test_overdue_in_hunt_lists_pending_rows_past_their_time(puzzles):
+    hunt_id, pid, other = puzzles
+    late = SheetMovesDb.schedule(hunt_id, pid, "solve", "LIVE", "111", T0)
+    clearing = SheetMovesDb.schedule(hunt_id, other, "stub", "F", "", T0 + 4 * MIN15,
+                                     replace=False, old_pages=["9"], clear_at=T0)
+    not_yet = SheetMovesDb.schedule(hunt_id, other, "stub", "G", "", T0 + 4 * MIN15,
+                                    replace=False)
+    done = SheetMovesDb.record_done(hunt_id, pid, "move", "A", "1", "own", "B", "2", T0)
+    cancelled = SheetMovesDb.schedule(hunt_id, other, "solve", "LIVE", "222", T0)
+    SheetMovesDb.mark_cancelled(cancelled, T0)
+
+    ids = [r["id"] for r in SheetMovesDb.overdue_in_hunt(hunt_id, T0 + MIN15)
+           if r["puzzle_id"] in (pid, other)]
+    # The solve past its time, and the stub whose old tabs are past THEIR time
+    # though its hour is not up. Not the one not yet due, nor done or cancelled.
+    assert ids == [late, clearing]
+    assert not_yet not in ids and done not in ids
+    assert SheetMovesDb.overdue_in_hunt(hunt_id, T0 - MIN15) == [] or all(
+        r["puzzle_id"] not in (pid, other) for r in SheetMovesDb.overdue_in_hunt(hunt_id, T0 - MIN15))

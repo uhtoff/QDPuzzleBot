@@ -119,6 +119,14 @@ file of its own" reads as written: check 0 turns it off. Checks 17 to 21 turn it
     at once; the spreadsheet has one tab, "Loose Ends". `!p Odd` in Loose Ends is a tab
     after it. Remove Odd from the group: its sheet goes back to the Reference spreadsheet.
     Delete Loose Ends with nothing in it: its spreadsheet is deleted.
+25. **A promoted tab in the hunt's spreadsheet goes left.** With two or three ordinary
+    tabs after the targets in the Reference spreadsheet, `!convert_to_meta` on the last of
+    them: its tab moves along the tab bar to sit just after the other targets' tabs; its
+    link is unchanged. The same in a tabs hunt.
+26. **A refused move leaves no file behind.** In a files hunt, in a group with no file,
+    solve a member that is a tab of nothing but its own file, then
+    `!move_sheet_to <group>` in a SUBPUZZLE's channel: refused, and the group still has no
+    Group file link.
 21. **Solving a tab in the Reference spreadsheet.** `!p Quick`, solve it: its tab goes green
     and to the end of the Reference spreadsheet. A new target made with `!mp` still gets a
     file of its own straight away.

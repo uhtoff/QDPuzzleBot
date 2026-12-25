@@ -414,13 +414,14 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   discord.py renumber every text channel in the server from a stale cache, and channels land either side of
   the solved line at random. A fold does the same when everything fits in the destination's one category
   (`_place_channels_together`, then `_wait_until_in_category` before reading the cache); if that one request
-  fails it raises `discord_error` with nothing changed. Only a fold into a split or about-to-split destination
-  still places channels one at a time.
+  fails it raises `discord_error` with nothing changed. A fold into a split or about-to-split destination still places channels one
+  at a time, but waits for the cache to show each move before the next (`_wait_until_left`).
 - **A promoted tab stays in the file it is in** (user, 2026-12-25): making a puzzle a target never moves its
   sheet. In a group's file the new group joins that file; a tab of the hunt's spreadsheet stays there and its
   group has no file (a file of its own is an OFFER: `sheet_ops.group_own_file`, after an extract).
-  **Target puzzles sit together at the far left of a shared file** (`_group_file_target_index`,
-  `_targets_to_the_left` on promotion, and wherever a target's block is placed); other unsolved puzzles go
+  **Target puzzles sit together at the far left of their spreadsheet** (`_group_file_target_index`,
+  `_targets_to_the_left` on promotion, and wherever a target's block is placed). On promotion that holds for
+  a tab of the hunt's own spreadsheet too, in every mode (`_hunt_tab_target_to_the_left`); other unsolved puzzles go
   before the solved ones, as before.
 - **The sheet choice for a new target** (user, 2026-12-25): `create_tag_group(..., sheet_group=)` makes the new
   target's sheet a tab in that group's spreadsheet (`!mp Name sheet=<group>`, split off by
@@ -432,6 +433,10 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   stays first (`_make_plain_group_file`, reached through `ensure_group_file`). Made when the group is made in
   a groups hunt, and on demand by collect or a move anywhere with a Drive folder. Its members have no feed
   tag, so taking a puzzle out of a group altogether also asks the return question (`untag_from`).
+- **A group's file made only for a move that then fails is taken back** (`undo_group_file`, from
+  `sheet_ops.move_into_group`), unless something else has arrived in it. The worker reads a SOLVE row again
+  under the puzzle's lock, as it does a stub row. Reconcile reports pending `sheet_moves` rows more than ten
+  minutes overdue (`_report_overdue_sheet_moves`); it never acts on them.
 - **The mode can be changed at any time, and nothing moves when it is** (user, 2026-12-24; stage 6).
   `set_sheet_mode` takes any of the three modes whatever the hunt holds; the old `sheet_mode_locked` refusal is
   gone. With a puzzle or a group in the hunt it is `_set_mode_in_place`: only the defaults change, nothing is

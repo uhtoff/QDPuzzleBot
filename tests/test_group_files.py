@@ -835,3 +835,44 @@ async def test_unsolving_a_target_brings_it_back_to_the_targets_side_not_before_
         # After Plum Meta (index 1), not before Done (index 5).
         w.cog.restore_puzzle_from_solved_sheet.assert_awaited_once_with(
             kid, restore_index=1, hunt=w.hunt)
+
+
+# --- reconcile reports what the sheet-move worker has not managed ---------------
+
+def test_reconcile_reports_overdue_sheet_moves_and_only_reports_them():
+    import datetime
+
+    from bot.core.puzzle_service import PuzzleService
+    from bot.core.reconcile import ReconcileReport
+    now = datetime.datetime(2026, 12, 25, 12, 0, tzinfo=datetime.timezone.utc)
+    hunt = _files_hunt()
+    kid, hall = make_puzzle(id=4, name="Kid"), make_puzzle(id=1, name="Hall")
+    report = ReconcileReport()
+    with patch(f"{SERVICE}.SheetMovesDb") as moves:
+        moves.overdue_in_hunt.return_value = [
+            {"id": 1, "puzzle_id": 4, "kind": "solve", "attempts": 3},
+            {"id": 2, "puzzle_id": 1, "kind": "stub", "attempts": 1},
+            {"id": 3, "puzzle_id": None, "kind": "stub", "attempts": 0}]
+        PuzzleService._report_overdue_sheet_moves(hunt, [kid, hall], report, now=now)
+
+        # Ten minutes' grace: the worker ticks once a minute.
+        moves.overdue_in_hunt.assert_called_once_with(10, now - datetime.timedelta(minutes=10))
+        assert not [c for c in moves.mock_calls if c[0] != "overdue_in_hunt"]   # nothing written
+    assert report.failures == [
+        ("sheet move (Kid)",
+         "its solved tab has not moved to the solved spreadsheet (3 failed tries); the bot keeps trying"),
+        ("sheet move (Hall)",
+         "its old place has not been cleared (1 failed try); the bot keeps trying"),
+        ("sheet move (a deleted puzzle)",
+         "its old place has not been cleared (0 failed tries); the bot keeps trying")]
+    assert report.actions == []
+
+
+def test_a_reconcile_that_cannot_read_the_moves_still_finishes():
+    from bot.core.puzzle_service import PuzzleService
+    from bot.core.reconcile import ReconcileReport
+    report = ReconcileReport()
+    with patch(f"{SERVICE}.SheetMovesDb") as moves:
+        moves.overdue_in_hunt.side_effect = RuntimeError("db down")
+        PuzzleService._report_overdue_sheet_moves(_files_hunt(), [], report)
+    assert report.failures == []

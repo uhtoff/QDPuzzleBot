@@ -2003,6 +2003,18 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
             "FROM sheet_moves "
             f"WHERE hunt_id = %s AND kind = 'stub' AND {self._PENDING} ORDER BY id", (hunt_id,))
 
+    def overdue_in_hunt(self, hunt_id, before) -> list:
+        """Pending rows of *hunt_id* whose time came before *before* and that
+        are still not done: a delayed solve move, or a note or old tabs still
+        to remove, that the worker has not managed. Oldest first. Reconcile
+        reports these."""
+        before = self._utc(before)
+        return self._fetch_all(
+            "SELECT id, puzzle_id, kind, from_sheet_id, due_at, clear_at, attempts "
+            f"FROM sheet_moves WHERE hunt_id = %s AND {self._PENDING} "
+            "AND LEAST(due_at, COALESCE(clear_at, due_at)) <= %s ORDER BY id",
+            (hunt_id, before))
+
     def set_from_page(self, move_id, page_id) -> None:
         """Save a stub's tab id, known only once the tab has been written."""
         self._run("UPDATE sheet_moves SET from_page_id = %s WHERE id = %s",
