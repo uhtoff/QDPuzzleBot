@@ -113,9 +113,9 @@ The tick-list page reads this file's ids (A1, B3 …). Keep the ids when editing
 ## Part R: Re-checks after the first run's fixes
 
 Parts A to C were run on 2026-12-25. Nine checks failed; seven were bugs, fixed in
-`923cfc96`, `729ef06c` and `35e32aa5` (on test). These lines re-run them. R9 and R10 wait for
-the extension fix (the browser tab following a tab that leaves a shared spreadsheet), which
-is not built yet.
+`923cfc96`, `729ef06c` and `35e32aa5` (on test). These lines re-run them. R9 and R10 check
+the extension fix (`d1660c22`: the browser tab following a tab that leaves a shared
+spreadsheet), which needs both the push and the rebuilt extension.
 
 - [ ] **R1** In HT Tabs, `!reconcile`: no `round_category_broken` and no stray "HT Tabs Archive". (was B15, B22)
 - [ ] **R2** In HT Files, `!reconcile`: no `round_category_broken`; the only stray file is "Big Top Meta" (expected). If `channel_reorder` shows again, note which puzzles are solved in that category. (was C31, C36)
@@ -125,8 +125,9 @@ is not built yet.
 - [ ] **R6** `!solve X` in Plots's channel: Plots, Plot A and Plot B all go to the end of the main spreadsheet together. Two minutes later all three are in the solved spreadsheet. (was B7)
 - [ ] **R7** `!solve X` in Pair's channel, then `!unsolve` inside two minutes: Pair and Pair A come back together, before the solved tabs.
 - [ ] **R8** `!reconcile` in HT Tabs 2 reports no drift.
-- [ ] **R9** Not built yet. `!solve X` in Two's channel: two minutes later the browser tab open on Two follows it to the solved spreadsheet. (was B6)
-- [ ] **R10** Not built yet. `!unsolve` in Two's channel: the tab comes back at once and the browser tab follows it back. (was B11)
+- [ ] **R8.1** {do} Once `d1660c22` is on test: fetch and unpack the rebuilt 1.8.0 extension over the test folder, reload it on `chrome://extensions`, and reload the browser tab open on Two's sheet.
+- [ ] **R9** `!solve X` in Two's channel: two minutes later the browser tab open on Two follows it to the solved spreadsheet. (was B6)
+- [ ] **R10** `!unsolve` in Two's channel: the tab comes back at once and the browser tab follows it back. (was B11)
 
 ## Part D: HT Groups (a groups hunt)
 
