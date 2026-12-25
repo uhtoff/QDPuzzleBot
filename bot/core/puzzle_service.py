@@ -3980,6 +3980,11 @@ class PuzzleService:
             except Exception:
                 logger.exception("after solve move of puzzle %s: %s failed", puzzle.id, what)
 
+        # First, before the slow link and roll-up work: tabs still open on the
+        # old address are sent on (stage 3). Google Sheets hops an open browser
+        # tab to a neighbour the moment its tab is deleted, and the extension
+        # only follows a tab that left the old address in the last few seconds.
+        await step("open tabs", lambda: self.notifier.sheet_moved(hunt, [puzzle.id]))
         await step("matching tab", lambda: self._schedule_own_matching_after_move(hunt, puzzle))
         await step("minis", lambda: self._schedule_minis_side_after(hunt, puzzle))
         for tag in list(puzzle.tags or []):
@@ -4007,8 +4012,6 @@ class PuzzleService:
             if guild is not None:
                 await self.notifier.refresh_info(guild, hunt, puzzle)
         await step("pin", pin)
-        # Tabs still open on the old address are sent on (stage 3).
-        await step("open tabs", lambda: self.notifier.sheet_moved(hunt, [puzzle.id]))
 
     # -- Moving a tab between spreadsheets (sheet engine stage 3) ----------------
     #
@@ -4471,6 +4474,10 @@ class PuzzleService:
             minis.extend(PuzzleJsonDb.get_minis(puzzle.id) or [])
         await step("minis", read_minis)
         block = [puzzle, *minis]
+        # First, before the slow work (see after_solve_move): send on the tabs
+        # still open on the old addresses.
+        await step("open tabs", lambda: self.notifier.sheet_moved(
+            hunt, [owner.id for owner in block]))
         # Its matching tab moved with it: a refresh in flight may have written
         # to the old page (as after a solve move).
         await step("matching tab", lambda: self._schedule_own_matching_after_move(hunt, puzzle))
@@ -4502,8 +4509,6 @@ class PuzzleService:
                 for owner in block:
                     await self.notifier.refresh_info(guild, hunt, owner)
         await step("pins", pins)
-        await step("open tabs", lambda: self.notifier.sheet_moved(
-            hunt, [owner.id for owner in block]))
 
     # -- A mini's tabs stay with its parent's (tabs hunts) ----------------------
 
@@ -5247,8 +5252,10 @@ class PuzzleService:
         if after_commit is not None:
             await after_commit()
 
-        await self._refresh_links_to_moved(hunt, puzzle, moved_from)
+        # Recorded and pushed first: the extension follows a browser tab only
+        # in the few seconds after its tab left (see after_solve_move).
         await self._record_brought_back(hunt, puzzle, moved_from)
+        await self._refresh_links_to_moved(hunt, puzzle, moved_from)
 
         # Refresh metas so the unsolved answer disappears from the meta sheet.
         # Collected and reported at the end, exactly as solve does (M27): these

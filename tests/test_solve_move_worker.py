@@ -433,3 +433,20 @@ async def test_a_solve_row_that_has_gone_is_not_worked():
         await cog.run_once(NOW)
     service.apply_due_solve_move.assert_not_awaited()
     service.after_solve_move.assert_not_awaited()
+
+
+async def test_open_tabs_are_told_before_the_slow_follow_ups():
+    """Hand-test 2026-12-25 (B6): Sheets hops an open browser tab off a deleted
+    tab at once, and the extension follows only for a few seconds after."""
+    kid, _ = _kid()
+    order = []
+    with _World(kid) as w, patch(f"{SERVICE}.voice._guild_for_hunt", return_value="GUILD"):
+        _linked_world(w, kid)
+        w.svc.notifier.sheet_moved = AsyncMock(side_effect=lambda *a: order.append("open tabs"))
+        w.svc.refresh_target = AsyncMock(side_effect=lambda *a: order.append("roll-up"))
+        w.svc.refresh_header_links = AsyncMock(side_effect=lambda *a: order.append("links"))
+
+        await w.svc.after_solve_move(kid)
+
+    assert order == ["open tabs", "roll-up", "links"]
+    w.svc.notifier.sheet_moved.assert_awaited_once_with(w.hunt, [1])

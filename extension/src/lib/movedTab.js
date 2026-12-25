@@ -28,3 +28,58 @@ export function tabsOfPuzzles(entries, puzzleIds) {
     .filter(([, e]) => !!e && !e.page && !e.drawer && e.hunt_sheet !== true && !!e.spreadsheetId && ids.has(e.id))
     .map(([tabId]) => tabId);
 }
+
+// --- A tab that left a SHARED spreadsheet (hand-test 2026-12-25) ---------------------------
+//
+// When the bot deletes a puzzle's tab from a spreadsheet other puzzles share (a solve move in
+// a tabs hunt, an unsolve bringing it back, a sheet leaving a group's file), Google Sheets
+// itself hops every browser tab showing it to a neighbouring tab, and the address changes
+// with it. The `sheet_moved` push arrives a moment later, by which time the browser tab is
+// registered to the neighbour's puzzle and nothing names the one that moved. So each tab
+// remembers the puzzle address it last left WITHIN the same spreadsheet, for a short while.
+
+// How long a left address is good for. The push follows the deletion within a second or two;
+// someone who clicked away from the puzzle's tab inside this window and then sees it move is
+// taken back to it, which is the one wrong case this trades for.
+export const LEFT_WINDOW_MS = 10000;
+
+// What to remember when a tab's page changes: the puzzle address it just left, or null. Only
+// a puzzle's own sheet tab (as tabsOfPuzzles), and only for a change of tab inside the same
+// spreadsheet: leaving for another file or site is the person's own doing.
+export function leftAddress(entry, nowParsed, at) {
+  if (!entry || entry.page || entry.drawer || entry.hunt_sheet === true) return null;
+  if (!entry.spreadsheetId || entry.id == null || !nowParsed) return null;
+  if (nowParsed.spreadsheetId !== entry.spreadsheetId) return null;
+  if ((nowParsed.gid ?? null) === (entry.gid ?? null)) return null;
+  return { spreadsheetId: entry.spreadsheetId, gid: entry.gid ?? null, id: entry.id, at };
+}
+
+// The old addresses to ask about for a `sheet_moved` push: [tabId, {spreadsheetId, gid}] for
+// each tab registered to one of the puzzles, and each tab that left one of them inside the
+// window. A tab is listed once; its registered address wins.
+export function movedAddresses({ entries, left, puzzleIds, now, windowMs = LEFT_WINDOW_MS }) {
+  const ids = new Set(Array.isArray(puzzleIds) ? puzzleIds : []);
+  const out = new Map();
+  for (const tabId of tabsOfPuzzles(entries, puzzleIds)) {
+    const e = entries.find(([id]) => id === tabId)[1];
+    out.set(tabId, { spreadsheetId: e.spreadsheetId, gid: e.gid ?? null });
+  }
+  for (const [tabId, l] of left) {
+    if (out.has(tabId) || !l || !ids.has(l.id)) continue;
+    if (!(now - l.at >= 0 && now - l.at <= windowMs)) continue;
+    out.set(tabId, { spreadsheetId: l.spreadsheetId, gid: l.gid ?? null });
+  }
+  return [...out];
+}
+
+// As movedTarget, for an address asked about after a push: the tab need only still be in
+// the SAME SPREADSHEET as the address (Sheets may already have hopped it to another tab).
+export function movedTargetAfterHop({ res, asked, currentUrl }) {
+  if (!res || res.moved !== true || typeof res.moved_to !== "string") return null;
+  const target = parseSheetUrl(res.moved_to);
+  const now = parseSheetUrl(currentUrl ?? "");
+  if (!target || !now || !asked) return null;
+  if (now.spreadsheetId !== asked.spreadsheetId) return null;
+  if (target.spreadsheetId === now.spreadsheetId && (target.gid ?? null) === (now.gid ?? null)) return null;
+  return res.moved_to;
+}

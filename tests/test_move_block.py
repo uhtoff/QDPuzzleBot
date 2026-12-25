@@ -615,3 +615,17 @@ async def test_a_target_moved_into_a_group_file_lands_with_the_targets_at_the_le
 
         assert result["ok"] is True
         assert [c.kwargs["index"] for c in w.cog.copy_tab.await_args_list] == [1, 2, 3, 4, 5]
+
+
+@pytest.mark.asyncio
+async def test_after_block_move_tells_open_tabs_before_the_roll_ups():
+    with _World() as w:
+        w.hall.tags = [7]
+        w.gdb.get_by_attr.side_effect = lambda **kw: MagicMock(id=7) if kw.get("id") == 7 else None
+        order = []
+        w.svc.notifier.sheet_moved = AsyncMock(side_effect=lambda *a: order.append("open tabs"))
+        with patch.object(w.svc, "refresh_target",
+                          new=AsyncMock(side_effect=lambda *a: order.append("roll-up"))), \
+             patch.object(w.svc, "refresh_parent_rollup", new=AsyncMock()):
+            await w.svc.after_block_move(w.hunt, w.hall)
+    assert order == ["open tabs", "roll-up"]

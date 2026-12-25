@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { movedTarget, tabsOfPuzzles } from "../src/lib/movedTab.js";
+import { LEFT_WINDOW_MS, leftAddress, movedAddresses, movedTarget, movedTargetAfterHop, tabsOfPuzzles } from "../src/lib/movedTab.js";
 
 const OLD = "https://docs.google.com/spreadsheets/d/OLD/edit#gid=11";
 const NEW = "https://docs.google.com/spreadsheets/d/NEW/edit#gid=1011";
@@ -59,5 +59,56 @@ describe("tabsOfPuzzles", () => {
   it("is empty for no puzzles or a malformed list", () => {
     expect(tabsOfPuzzles(entries, [])).toEqual([]);
     expect(tabsOfPuzzles(entries, undefined)).toEqual([]);
+  });
+});
+
+describe("a tab that left a shared spreadsheet", () => {
+  const SHEET = (gid) => `https://docs.google.com/spreadsheets/d/LIVE/edit#gid=${gid}`;
+  const kid = { id: 7, spreadsheetId: "LIVE", gid: 11 };
+
+  it("remembers the puzzle address a tab left inside the same spreadsheet", () => {
+    expect(leftAddress(kid, { spreadsheetId: "LIVE", gid: 12 }, 1000)).toEqual({ spreadsheetId: "LIVE", gid: 11, id: 7, at: 1000 });
+  });
+  it("remembers nothing for the same tab, another file, a non-sheet page, or a tab that is no puzzle's", () => {
+    expect(leftAddress(kid, { spreadsheetId: "LIVE", gid: 11 }, 1)).toBeNull();
+    expect(leftAddress(kid, { spreadsheetId: "OTHER", gid: 12 }, 1)).toBeNull();
+    expect(leftAddress(kid, null, 1)).toBeNull();
+    expect(leftAddress(undefined, { spreadsheetId: "LIVE", gid: 12 }, 1)).toBeNull();
+    for (const flag of [{ page: true }, { drawer: true }, { hunt_sheet: true }]) {
+      expect(leftAddress({ ...kid, ...flag }, { spreadsheetId: "LIVE", gid: 12 }, 1)).toBeNull();
+    }
+  });
+
+  it("lists the registered tabs and the tabs that left inside the window, each once", () => {
+    const entries = [[1, kid], [2, { id: 8, spreadsheetId: "LIVE", gid: 12 }], [3, { id: 8, spreadsheetId: "LIVE", gid: 12 }]];
+    const left = new Map([
+      [1, { spreadsheetId: "LIVE", gid: 99, id: 7, at: 5000 }],   // registered wins
+      [2, { spreadsheetId: "LIVE", gid: 11, id: 7, at: 5000 }],   // hopped off Kid's tab just now
+      [3, { spreadsheetId: "LIVE", gid: 11, id: 7, at: 1000 }],   // left it too long ago
+      [4, { spreadsheetId: "LIVE", gid: 13, id: 9, at: 5000 }],   // another puzzle
+    ]);
+    expect(movedAddresses({ entries, left, puzzleIds: [7], now: 6000, windowMs: 2000 })).toEqual([
+      [1, { spreadsheetId: "LIVE", gid: 11 }],
+      [2, { spreadsheetId: "LIVE", gid: 11 }],
+    ]);
+  });
+  it("uses a ten second window unless told otherwise", () => {
+    const left = new Map([[2, { spreadsheetId: "LIVE", gid: 11, id: 7, at: 0 }]]);
+    expect(movedAddresses({ entries: [], left, puzzleIds: [7], now: LEFT_WINDOW_MS })).toHaveLength(1);
+    expect(movedAddresses({ entries: [], left, puzzleIds: [7], now: LEFT_WINDOW_MS + 1 })).toEqual([]);
+  });
+
+  const res = { moved: true, moved_to: "https://docs.google.com/spreadsheets/d/SOLVED/edit#gid=500" };
+  const asked = { spreadsheetId: "LIVE", gid: 11 };
+  it("sends on a tab that Sheets has already hopped to a neighbour", () => {
+    expect(movedTargetAfterHop({ res, asked, currentUrl: SHEET(12) })).toBe(res.moved_to);
+    expect(movedTargetAfterHop({ res, asked, currentUrl: SHEET(11) })).toBe(res.moved_to);
+  });
+  it("leaves a tab that has gone to another file, is already there, or was not moved", () => {
+    expect(movedTargetAfterHop({ res, asked, currentUrl: "https://docs.google.com/spreadsheets/d/OTHER/edit#gid=12" })).toBeNull();
+    expect(movedTargetAfterHop({ res, asked, currentUrl: "https://example.com/" })).toBeNull();
+    const back = { moved: true, moved_to: SHEET(12) };
+    expect(movedTargetAfterHop({ res: back, asked, currentUrl: SHEET(12) })).toBeNull();
+    expect(movedTargetAfterHop({ res: { puzzle: {} }, asked, currentUrl: SHEET(12) })).toBeNull();
   });
 });

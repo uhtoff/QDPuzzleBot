@@ -1,5 +1,5 @@
 import { gidSwitchUrl, parseSheetUrl, sheetKeyOf } from "./lib/sheetUrl.js";
-import { movedTarget, tabsOfPuzzles } from "./lib/movedTab.js";
+import { leftAddress, movedAddresses, movedTarget, movedTargetAfterHop, tabsOfPuzzles } from "./lib/movedTab.js";
 import { pickLinkTab } from "./lib/linkTabs.js";
 import { createRegistry } from "./lib/registry.js";
 import { foldDuplicate } from "./lib/foldTab.js";
@@ -739,13 +739,29 @@ async function lookup(tabId, parsed, windowId, page = false) {
 // These puzzles' sheets have a new address (a `sheet_moved` push): look their open tabs up
 // again, which sends on any still at the old one. Their entries are dropped first, or the
 // cached answer would stand.
+//
+// A tab in a spreadsheet other puzzles share may already have been hopped to a neighbouring
+// tab by Sheets itself (lib/movedTab.js), so the OLD address is asked about, taken from the
+// tab's entry or from where it was a few seconds ago (leftAddresses), and the tab is sent on
+// if it is still in that spreadsheet.
+const leftAddresses = new Map(); // tabId -> the puzzle address it last left, same spreadsheet
 async function sheetsMoved(puzzleIds) {
   await ready;
-  for (const tabId of tabsOfPuzzles(registry.entries(), puzzleIds)) {
+  const registered = new Set(tabsOfPuzzles(registry.entries(), puzzleIds));
+  const asks = movedAddresses({ entries: registry.entries(), left: leftAddresses, puzzleIds, now: Date.now() });
+  for (const [tabId, asked] of asks) {
+    leftAddresses.delete(tabId);
+    const res = await apiGet(bySheetPath(asked, { moved: true })).catch(() => null);
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab) continue;
-    registry.delete(tabId);
-    await refreshTab(tab).catch((e) => console.warn("sheet_moved refresh failed", e));
+    if (registered.has(tabId)) registry.delete(tabId);
+    const url = movedTargetAfterHop({ res, asked, currentUrl: tab.url });
+    if (url) {
+      debugLog("moved.follow", { tabId, ...logUrl(url) });
+      await chrome.tabs.update(tabId, { url }).catch((e) => console.warn("send on failed", e));
+    } else if (registered.has(tabId)) {
+      await refreshTab(tab).catch((e) => console.warn("sheet_moved refresh failed", e));
+    }
   }
 }
 
@@ -910,6 +926,9 @@ function selectHunt(uid, fromWindowId = null) {
 async function refreshTab(tab, only, { redraw = false } = {}) {
   await ready;
   const tabId = tab.id;
+  // Before the entry is dropped: the puzzle address this tab is leaving, inside one spreadsheet.
+  const leaving = leftAddress(registry.get(tabId), parseSheetUrl(tab.url ?? ""), Date.now());
+  if (leaving) leftAddresses.set(tabId, leaving);
   if (invalidateOnNavigate({ tab, registry, failures, failedFor, lookupGen, ports, peeks, post: safePost })) persist();
   const sheet = parseSheetUrl(tab.url ?? "");
   // A hunt page the extension opened shows its puzzle's chat. Its URL is unreadable while it
@@ -1235,6 +1254,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   lookupGen.drop(tabId); // synchronous: before any in-flight lookup can resolve
   arrivals.removed(tabId);
   onTabUpdated.removed(tabId);
+  leftAddresses.delete(tabId);
   await ready;
   registry.delete(tabId);
   pageTabs.remove(tabId);

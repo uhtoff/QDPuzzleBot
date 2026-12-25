@@ -122,3 +122,14 @@ async def test_a_delayed_solve_move_tells_open_browsers():
         pdb.get_minis.return_value = []
         await svc.after_solve_move(kid)
     svc.notifier.sheet_moved.assert_awaited_once_with(hunt, [1])
+
+
+async def test_the_push_goes_before_the_links_are_rewritten():
+    async def restore(puzzle, **kw):
+        puzzle.google_page_id, puzzle.on_solved_sheet = "32", False
+    svc, hunt, kid = _world(restore), make_hunt(), _kid(on_solved=True)
+    order = []
+    svc.notifier.sheet_moved = AsyncMock(side_effect=lambda *a: order.append("open tabs"))
+    svc._refresh_links_to_moved = AsyncMock(side_effect=lambda *a: order.append("links"))
+    await _unsolve(svc, hunt, kid)
+    assert order == ["open tabs", "links"]
