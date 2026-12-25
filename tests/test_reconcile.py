@@ -1548,3 +1548,109 @@ def test_reconcile_scans_no_tabs_when_the_stubs_cannot_be_read():
         report, _ = _run_files(_files_gcog(folders, tabs), puzzles, apply=False,
                                loose=[SimpleNamespace(google_page_id="500")])
     assert report.orphan_tabs == []
+
+
+# --------------------------------------------------------------------------
+# Several channels placed in one run (user, 2026-12-25): one request per category
+# --------------------------------------------------------------------------
+
+def _chan(cid, name, position, category):
+    return SimpleNamespace(id=cid, name=name, position=position, category=category,
+                           mention=f"<#{cid}>", edit=AsyncMock())
+
+
+def _text_category(*names_positions, cid=500):
+    """_divided_category whose channels are text channels, as the placement
+    reads the category's text_channels."""
+    cat = _divided_category(*names_positions, cid=cid)
+    for ch in cat.channels:
+        ch.type = discord.ChannelType.text
+    return cat
+
+
+def _run_placements(placements):
+    report = ReconcileReport()
+    guild = MagicMock()
+    with patch.object(ps.category_layout, "apply_category_order", AsyncMock()) as order:
+        asyncio.run(ps.PuzzleService._apply_channel_placements(guild, placements, report))
+    return order, report, guild
+
+
+def test_a_whole_hunt_reconcile_records_placements_and_moves_nothing_itself():
+    """With several channels to place, a loop of single moves scattered them
+    either side of the solved line: each move makes discord.py renumber every
+    text channel in the server from a cache the last move has not reached."""
+    cat = _divided_category(("open", 10), (ps.SOLVE_DIVIDER, 11), ("done", 12))
+    elsewhere = _category(600)
+    tide = _chan(999, "tide", 40, elsewhere)
+    elsewhere.channels = [tide]
+    guild = _guild_with(channels=list(cat.channels) + [tide], categories=[cat, elsewhere])
+    p = _puzzle(channel_id=999, channel_name="tide", tags=[10], solved=True)
+    placements: dict = {}
+    with patch.object(ps.TagGroupJsonDb, "get_by_attr",
+                      return_value=SimpleNamespace(id=10, category_id=500)):
+        actions = asyncio.run(_service()._reconcile_channel(
+            guild, _hunt(), p, None, apply=True, placements=placements))
+
+    assert [a.kind for a in actions] == ["channel_move"]
+    tide.edit.assert_not_awaited()
+    assert placements == {500: (cat, [(tide, True)])}
+
+
+def test_placements_go_in_one_request_per_category_either_side_of_the_line():
+    cat = _text_category(("general", 1), ("open", 2), (ps.SOLVE_DIVIDER, 3), ("done", 4))
+    general, open_, line, done = cat.channels
+    elsewhere = _category(600)
+    a, b = _chan(801, "a", 40, elsewhere), _chan(802, "b", 41, elsewhere)
+    c, d = _chan(803, "c", 42, elsewhere), _chan(804, "d", 43, elsewhere)
+
+    order, report, guild = _run_placements(
+        {500: (cat, [(a, False), (c, True), (b, False), (d, True)])})
+
+    # Unsolved just above the line, solved at the end, each in the order found;
+    # what was already there keeps its order.
+    order.assert_awaited_once_with(
+        guild, cat, [general, open_, a, b, line, done, c, d], reason="reconcile")
+    for ch in (a, b, c, d):
+        ch.edit.assert_not_awaited()
+    assert report.failures == []
+
+
+def test_a_channel_on_the_wrong_side_in_its_own_category_is_taken_out_and_put_back():
+    cat = _text_category(("stuck", 1), ("open", 2), (ps.SOLVE_DIVIDER, 3), ("late", 4))
+    stuck, open_, line, late = cat.channels      # stuck is solved, late is unsolved
+
+    order, _, guild = _run_placements({500: (cat, [(stuck, True), (late, False)])})
+
+    order.assert_awaited_once_with(guild, cat, [open_, late, line, stuck], reason="reconcile")
+
+
+def test_a_category_with_no_line_takes_them_all_at_the_end():
+    cat = _text_category(("general", 1), ("open", 2))
+    a, b = _chan(801, "a", 40, None), _chan(802, "b", 41, None)
+
+    order, _, guild = _run_placements({500: (cat, [(b, True), (a, False)])})
+
+    order.assert_awaited_once_with(guild, cat, [*cat.channels, a, b], reason="reconcile")
+
+
+def test_one_category_failing_is_recorded_and_the_next_is_still_placed():
+    first = _text_category((ps.SOLVE_DIVIDER, 1), cid=500)
+    second = _text_category((ps.SOLVE_DIVIDER, 1), cid=501)
+    first.name, second.name = "Plum", "Big Top"
+    a, b = _chan(801, "a", 40, None), _chan(802, "b", 41, None)
+    report = ReconcileReport()
+    guild = MagicMock()
+    order = AsyncMock(side_effect=[RuntimeError("Discord 500"), None])
+    with patch.object(ps.category_layout, "apply_category_order", order):
+        asyncio.run(ps.PuzzleService._apply_channel_placements(
+            guild, {500: (first, [(a, False)]), 501: (second, [(b, False)])}, report))
+
+    assert order.await_count == 2
+    assert [name for name, _ in report.failures] == ["channels of Plum"]
+
+
+def test_a_report_only_reconcile_places_nothing():
+    order, report, _ = _run_placements(None)
+    order.assert_not_awaited()
+    assert report.failures == []

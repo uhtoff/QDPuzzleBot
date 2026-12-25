@@ -747,7 +747,7 @@ class PuzzleService:
         return category_layout._home_category(guild, home_group), home_group
 
     async def _reconcile_channel(self, guild, hunt, puzzle, report, *, apply, hunt_category_ids=(),
-                                 reserved_channel_ids=frozenset()):
+                                 reserved_channel_ids=frozenset(), placements=None):
         """Make the puzzle's Discord channel match the DB. Returns the list of
         actions taken/needed. Resolution order: keep+fix existing > relink named >
         create. Welcome is reposted ONLY when a brand-new channel is created.
@@ -757,7 +757,23 @@ class PuzzleService:
         hunt (or a different puzzle) in the same guild can't be hijacked.
         ``reserved_channel_ids`` (channels already in use: other puzzles', the
         hunt's general channel, group chat channels) are never relinked, and a
-        recreate never lands on one of them by name — it takes a ``-N`` name."""
+        recreate never lands on one of them by name — it takes a ``-N`` name.
+
+        ``placements`` (a dict, from a whole-hunt reconcile): a channel that
+        has to be put in its category, or on the other side of the solved
+        line, is NOT moved here. It is recorded as {category id: (category,
+        [(channel, solved)])} and the caller places each category's channels
+        in one request (_apply_channel_placements). A loop of single moves
+        scatters them: see category_layout.apply_category_order."""
+        async def place(channel) -> bool:
+            if category is None:
+                return False
+            if placements is not None:
+                placements.setdefault(category.id, (category, []))[1].append(
+                    (channel, bool(puzzle.solved)))
+                return True
+            return await self._place_channel_in_category(category, channel, bool(puzzle.solved))
+
         # Mini-puzzles live as threads inside their minimeta's channel (see
         # create_mini) and carry no tag but the hidden `subpuzzle` one. Reconcile has no
         # thread-creation path, so a mini here would be wrongly promoted to a
@@ -783,8 +799,7 @@ class PuzzleService:
                     detail = "-> below the solved line" if puzzle.solved else "-> above the solved line"
                 if kind is not None:
                     actions.append(ReconcileAction(kind, puzzle.name, detail))
-                    if apply and not await self._place_channel_in_category(
-                            category, live, bool(puzzle.solved)):
+                    if apply and not await place(live):
                         raise RuntimeError(f"could not place channel {live.id}")
             if live.name != want_name:
                 actions.append(ReconcileAction("channel_rename", puzzle.name,
@@ -809,8 +824,7 @@ class PuzzleService:
                 if category is not None and (
                         getattr(existing, "category", None) is not category
                         or self._wrong_side_of_solve_divider(category, existing, puzzle.solved)):
-                    if not await self._place_channel_in_category(
-                            category, existing, bool(puzzle.solved)):
+                    if not await place(existing):
                         raise RuntimeError(f"could not place channel {existing.id}")
                 puzzle.channel_id = existing.id
                 puzzle.channel_name = existing.name
@@ -829,9 +843,12 @@ class PuzzleService:
                 guild=guild, category=category, channel_name=want_name, channel_type="text",
             )
             if created and category is not None:
-                divider = solve_divider_position(category)
-                if divider is not False:
-                    await text_channel.edit(position=divider)
+                if placements is not None:
+                    await place(text_channel)
+                else:
+                    divider = solve_divider_position(category)
+                    if divider is not False:
+                        await text_channel.edit(position=divider)
             puzzle.channel_id = text_channel.id
             puzzle.channel_name = text_channel.name
             puzzle.channel_mention = text_channel.mention
@@ -841,6 +858,43 @@ class PuzzleService:
                     guild, hunt, tag_group=home_group, puzzle=puzzle, channel=text_channel,
                 )
         return actions
+
+    @staticmethod
+    async def _apply_channel_placements(guild, placements, report) -> None:
+        """Put the channels a reconcile found out of place into their
+        categories: ONE bulk update per category, computed once from the
+        channels as they are before anything moves. Unsolved ones go just
+        above the solved line, solved ones to the end; a category with no line
+        takes them all at the end. Everything else in the category keeps its
+        order.
+
+        Not a loop of channel.edit(position=...): each of those makes
+        discord.py renumber every text channel in the server from its cache,
+        which has not caught up with the move before, so with several channels
+        to place they landed on either side of the line at random (user,
+        2026-12-25; the same fault tidy_category had on 2026-11-23). One
+        category failing is recorded and the rest are still placed."""
+        for category, items in (placements or {}).values():
+            try:
+                async with category_layout.layout_lock:
+                    placed = {ch.id for ch, _ in items}
+                    staying = sorted((ch for ch in category.text_channels if ch.id not in placed),
+                                     key=category_layout._sibling_order)
+                    unsolved = [ch for ch, solved in items if not solved]
+                    solved = [ch for ch, solved in items if solved]
+                    line = next((i for i, ch in enumerate(staying)
+                                 if ch.name == SOLVE_DIVIDER), None)
+                    if line is None:
+                        ordered = staying + unsolved + solved
+                    else:
+                        ordered = staying[:line] + unsolved + staying[line:] + solved
+                    await category_layout.apply_category_order(
+                        guild, category, ordered, reason="reconcile")
+            except Exception as error:  # noqa: BLE001
+                logger.exception("reconcile: could not place the channels of category %s",
+                                 getattr(category, "id", "?"))
+                report.add_failure(
+                    f"channels of {getattr(category, 'name', None) or 'a category'}", error)
 
     @staticmethod
     def _wrong_side_of_solve_divider(category, channel, solved):
@@ -1208,12 +1262,16 @@ class PuzzleService:
                 present_ids = None
 
         group_tabs: dict = {}    # {group file id: its tab ids, or None when unreadable}
+        # Channels to put in place, by category: placed together after the
+        # loop, one request per category (_apply_channel_placements).
+        placements: "dict | None" = {} if apply else None
         for puzzle in puzzles:
             try:
                 for action in await self._reconcile_channel(
                         guild, hunt, puzzle, report, apply=apply,
                         hunt_category_ids=hunt_category_ids,
-                        reserved_channel_ids=reserved_channel_ids):
+                        reserved_channel_ids=reserved_channel_ids,
+                        placements=placements):
                     report.actions.append(action)
                 if sheet_location.in_group_file(puzzle):
                     report.actions.extend(await self._reconcile_group_file(
@@ -1230,6 +1288,7 @@ class PuzzleService:
                 logger.exception("reconcile: failed for puzzle %s", puzzle.name)
                 report.add_failure(puzzle.name, error)
 
+        await self._apply_channel_placements(guild, placements, report)
         await self._reconcile_group_file_folders(hunt, files_check, report, apply=apply)
 
         for tag_group in rounds:
