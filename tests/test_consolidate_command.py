@@ -86,3 +86,47 @@ async def test_consolidate_overflow_cancelled_does_not_force():
 
     assert cog.service.consolidate_to.await_count == 1
     ctx.send.assert_awaited()
+
+
+# --- the target's lock, as the dashboard's fold holds it (review 2026-12-25) ---
+
+async def test_the_fold_runs_under_the_targets_lock_and_nothing_else_does(monkeypatch):
+    """!consolidate_to holds the target puzzle's lock for each service call, as
+    the dashboard route does, and for nothing else: not the overflow question
+    (a person may take minutes) and not fold_sheets, which takes that puzzle's
+    lock itself and would wait on it for ever."""
+    from bot.cogs import puzzles as cog_module
+    from bot.core.locks import _PUZZLE_LOCKS
+
+    meta = _meta(); hunt = MagicMock()
+    target = MagicMock(); target.id = 1
+    dest = TagGroupData(name="round-a"); dest.id = 20
+    cog, ctx = _cog_and_ctx(meta, hunt, target, dest)
+    held = {"fold": [], "question": [], "sheets": [], "other": []}
+
+    async def fold(*_a, force=False, **_k):
+        held["fold"].append(_PUZZLE_LOCKS[1].locked())
+        held["other"].append(_PUZZLE_LOCKS[20].locked())
+        if not force:
+            raise RuntimeError("would_overflow")
+        return dest
+
+    async def question(*_a, **_k):
+        held["question"].append(_PUZZLE_LOCKS[1].locked())
+        return True
+
+    async def sheets(*_a, **_k):
+        held["sheets"].append(_PUZZLE_LOCKS[1].locked())
+        return {"ok": True, "moved": [], "failed": []}
+
+    cog.service.consolidate_to = fold
+    cog._confirm_destructive = question
+    monkeypatch.setattr(cog_module.sheet_ops, "fold_sheets", sheets)
+
+    await Puzzles.consolidate_to.callback(cog, ctx, "ROUNDA")
+
+    assert held["fold"] == [True, True]          # both tries, the forced one too
+    assert held["other"] == [False, False]       # the target's lock, not another puzzle's
+    assert held["question"] == [False]
+    assert held["sheets"] == [False]
+    assert not _PUZZLE_LOCKS[1].locked()         # released at the end

@@ -4564,8 +4564,13 @@ class Puzzles(commands.Cog):
             return  # resolve_target_group already replied
         if dest.id == meta.id:
             return await ctx.send(":x: Can't consolidate a meta into itself.")
+        # The target's lock, as the dashboard's fold holds it (bot/web/actions.py
+        # consolidate_category): taken for each service call only, so it is
+        # never held across the question below nor into fold_sheets, which
+        # takes this puzzle's lock itself.
         try:
-            await self.service.consolidate_to(ctx.guild, hunt, meta, dest, force=False)
+            async with puzzles_lock([meta.target_puzzle_id]):
+                await self.service.consolidate_to(ctx.guild, hunt, meta, dest, force=False)
         except RuntimeError as exc:
             if str(exc) == "would_overflow":
                 if not await self._confirm_destructive(
@@ -4577,7 +4582,9 @@ class Puzzles(commands.Cog):
                         confirm_label="Confirm consolidate"):
                     return await ctx.send(":x: Consolidation cancelled.")
                 try:
-                    await self.service.consolidate_to(ctx.guild, hunt, meta, dest, force=True)
+                    async with puzzles_lock([meta.target_puzzle_id]):
+                        await self.service.consolidate_to(
+                            ctx.guild, hunt, meta, dest, force=True)
                 except RuntimeError as exc2:
                     return await ctx.send(f":x: Couldn't consolidate ({exc2}).")
             else:
