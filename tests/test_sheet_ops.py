@@ -1,0 +1,274 @@
+"""The deliberate sheet moves as both edges run them (bot/core/sheet_ops.py),
+and the three service methods under them (sheet engine stage 4).
+
+Plum (group 7) has target Plum Meta (100) and members Hall (1, with subpuzzles
+2 and 3), Kid (4) and Done (5). What matters here is WHICH locks are held WHEN:
+the group's file is made under the target's lock, each puzzle moves under its
+own and its subpuzzles', and the follow-ups run with none held.
+"""
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from bot.core import locks, sheet_ops
+from tests.conftest import make_hunt, make_puzzle, make_round
+
+OPS = "bot.core.sheet_ops"
+SERVICE = "bot.core.puzzle_service"
+MINIS = {1: {1, 2, 3}}
+
+
+def _held():
+    return sorted(pid for pid, lock in locks._PUZZLE_LOCKS.items() if lock.locked())
+
+
+class _World:
+    def __init__(self, group_file=""):
+        self.hunt = make_hunt(sheet_mode="files", drive_folder_id="FOLDER")
+        self.group = make_round(id=7, name="Plum", target_puzzle_id=100)
+        self.group.google_sheet_id = group_file
+        self.puzzles = {pid: make_puzzle(id=pid, name=name) for pid, name in
+                        ((1, "Hall"), (4, "Kid"), (5, "Done"), (100, "Plum Meta"))}
+        self.log = []          # (what, locks held at that moment)
+        self.results = {}      # puzzle id -> move result (default: ok)
+        self.service = MagicMock()
+
+        async def ensure(hunt, group):
+            self.log.append(("ensure", _held()))
+            group.google_sheet_id = "PLUMFILE"
+            return {"ok": True, "file_id": "PLUMFILE", "made": True, "joined": False}
+        self.service.ensure_group_file = AsyncMock(side_effect=ensure)
+
+        async def move(hunt, puzzle, group=None):
+            self.log.append((f"move {puzzle.id}", _held()))
+            result = self.results.get(puzzle.id, {"ok": True, "url": "U", "moved": [puzzle.id]})
+            if isinstance(result, Exception):
+                raise result
+            return dict(result)
+        self.service.move_sheet_into_group = AsyncMock(side_effect=move)
+        self.service.give_own_file = AsyncMock(side_effect=move)
+
+        async def after(hunt, puzzle):
+            self.log.append((f"after {puzzle.id}", _held()))
+        self.service.after_block_move = AsyncMock(side_effect=after)
+        self.service.notifier.board_changed = AsyncMock()
+        self.service.collect_candidates = MagicMock(
+            side_effect=lambda hunt, group: [self.puzzles[p] for p in (1, 4, 5)])
+        self._patchers = [patch(f"{OPS}.PuzzleJsonDb"), patch(f"{OPS}.TagGroupJsonDb"),
+                          patch(f"{OPS}.with_minis_lock_ids",
+                                side_effect=lambda pid: MINIS.get(pid, {pid}))]
+
+    def __enter__(self):
+        pdb, gdb, _ = [p.start() for p in self._patchers]
+        pdb.get_by_attr.side_effect = lambda **kw: self.puzzles.get(kw.get("id"))
+        gdb.get_by_attr.side_effect = lambda **kw: self.group if kw.get("id") == 7 else None
+        return self
+
+    def __exit__(self, *exc):
+        for p in self._patchers:
+            p.stop()
+
+
+@pytest.mark.asyncio
+async def test_move_into_group_makes_the_file_under_the_targets_lock_then_moves():
+    with _World() as w:
+        result = await sheet_ops.move_into_group(w.service, w.hunt, 1, 7)
+
+        assert result == {"ok": True, "url": "U", "moved": [1], "file_made": True,
+                          "group": "Plum"}
+        assert w.log == [("ensure", [100]),          # the target's lock, alone
+                         ("move 1", [1, 2, 3]),      # the puzzle's and its subpuzzles'
+                         ("after 1", [])]            # the follow-ups hold none
+        w.service.move_sheet_into_group.assert_awaited_once_with(
+            w.hunt, w.puzzles[1], w.group)
+
+
+@pytest.mark.asyncio
+async def test_a_group_that_has_a_file_takes_no_target_lock():
+    with _World(group_file="PLUMFILE") as w:
+        result = await sheet_ops.move_into_group(w.service, w.hunt, 4, 7)
+        assert "file_made" not in result
+        assert w.log == [("move 4", [4]), ("after 4", [])]
+        w.service.ensure_group_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_move_runs_no_follow_ups():
+    with _World(group_file="PLUMFILE") as w:
+        w.results[4] = {"ok": False, "reason": "already_there"}
+        result = await sheet_ops.move_into_group(w.service, w.hunt, 4, 7)
+        assert (result["ok"], result["reason"]) == (False, "already_there")
+        w.service.after_block_move.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_group_with_no_target_or_no_group_is_refused_before_any_lock():
+    with _World() as w:
+        w.group.target_puzzle_id = 0
+        assert await sheet_ops.move_into_group(w.service, w.hunt, 1, 7) == {
+            "ok": False, "reason": "no_target"}
+        assert await sheet_ops.move_into_group(w.service, w.hunt, 1, 999) == {
+            "ok": False, "reason": "no_group"}
+        assert w.log == []
+
+
+@pytest.mark.asyncio
+async def test_a_refused_file_stops_the_move():
+    with _World() as w:
+        w.service.ensure_group_file = AsyncMock(
+            return_value={"ok": False, "reason": "target_not_in_a_file"})
+        assert await sheet_ops.collect_group(w.service, w.hunt, 7) == {
+            "ok": False, "reason": "target_not_in_a_file"}
+        w.service.move_sheet_into_group.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_puzzle_that_has_gone_is_refused():
+    with _World(group_file="PLUMFILE") as w:
+        assert await sheet_ops.own_file_again(w.service, w.hunt, 77) == {
+            "ok": False, "reason": "no_puzzle"}
+
+
+@pytest.mark.asyncio
+async def test_own_file_again_holds_the_puzzles_and_subpuzzles_locks():
+    with _World() as w:
+        result = await sheet_ops.own_file_again(w.service, w.hunt, 1)
+        assert result["ok"] is True
+        assert w.log == [("move 1", [1, 2, 3]), ("after 1", [])]
+        w.service.give_own_file.assert_awaited_once_with(w.hunt, w.puzzles[1])
+
+
+@pytest.mark.asyncio
+async def test_collect_moves_each_member_under_its_own_locks_one_at_a_time():
+    with _World() as w:
+        result = await sheet_ops.collect_group(w.service, w.hunt, 7)
+
+        assert result == {"ok": True, "group": "Plum",
+                          "file_url": "https://docs.google.com/spreadsheets/d/PLUMFILE",
+                          "file_made": True, "moved": ["Hall", "Kid", "Done"], "failed": []}
+        assert w.log == [("ensure", [100]),
+                         ("move 1", [1, 2, 3]), ("after 1", []),
+                         ("move 4", [4]), ("after 4", []),
+                         ("move 5", [5]), ("after 5", [])]
+        w.service.notifier.board_changed.assert_awaited_once_with(w.hunt)
+
+
+@pytest.mark.asyncio
+async def test_collect_carries_on_past_a_failure():
+    """One member's move fails, another's raises: the third still moves, and
+    the reply names the two that did not."""
+    with _World() as w:
+        w.results[1] = {"ok": False, "reason": "sheets_error"}
+        w.results[4] = RuntimeError("boom")
+        result = await sheet_ops.collect_group(w.service, w.hunt, 7)
+
+        assert result["moved"] == ["Done"]
+        assert result["failed"] == [{"name": "Hall", "reason": "sheets_error"},
+                                    {"name": "Kid", "reason": "error"}]
+        assert [what for what, _ in w.log if what.startswith("after")] == ["after 5"]
+        assert _held() == []                      # nothing left locked by the raise
+
+
+@pytest.mark.asyncio
+async def test_collect_does_not_report_a_member_that_was_already_there():
+    with _World(group_file="PLUMFILE") as w:
+        w.results[4] = {"ok": False, "reason": "already_there"}
+        result = await sheet_ops.collect_group(w.service, w.hunt, 7)
+        assert (result["moved"], result["failed"]) == (["Hall", "Done"], [])
+
+
+# --- the service methods --------------------------------------------------------
+
+def _service():
+    from bot.core.puzzle_service import PuzzleService
+    svc = PuzzleService(MagicMock())
+    svc.move_block = AsyncMock(return_value={"ok": True, "url": "U", "moved": [1]})
+    return svc
+
+
+def _in(file_id, id=1, shared=True, **kw):
+    p = make_puzzle(id=id, **kw)
+    p.google_sheet_id, p.google_page_id, p.shared_file = file_id, str(id * 10), shared
+    p.on_solved_sheet = False
+    return p
+
+
+@pytest.mark.asyncio
+async def test_move_sheet_into_group_moves_into_its_file_and_marks_the_puzzle():
+    svc, hunt = _service(), make_hunt()
+    plum = make_round(id=7)
+    plum.google_sheet_id = "PLUMFILE"
+    hall = _in("OWN", shared=False)
+    with patch(f"{SERVICE}.PuzzleJsonDb") as pdb:
+        result = await svc.move_sheet_into_group(hunt, hall, plum)
+
+    assert result["ok"] is True
+    svc.move_block.assert_awaited_once_with(hunt, hall, "group", "PLUMFILE", now=None)
+    pdb.mark_sheet_moved_once.assert_called_once_with(1)
+    assert hall.sheet_moved_once is True
+
+
+@pytest.mark.asyncio
+async def test_a_refused_move_does_not_mark_the_puzzle_as_moved():
+    svc, hunt = _service(), make_hunt()
+    svc.move_block.return_value = {"ok": False, "reason": "sheets_error"}
+    plum = make_round(id=7)
+    plum.google_sheet_id = "PLUMFILE"
+    with patch(f"{SERVICE}.PuzzleJsonDb") as pdb:
+        await svc.move_sheet_into_group(hunt, _in("OWN", shared=False), plum)
+        pdb.mark_sheet_moved_once.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_moving_into_a_group_with_no_file_is_refused():
+    svc = _service()
+    assert await svc.move_sheet_into_group(make_hunt(), _in("OWN"), make_round(id=7)) == {
+        "ok": False, "reason": "no_group_file"}
+    svc.move_block.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_give_own_file_moves_to_a_file_of_its_own_and_marks_it():
+    svc, hunt = _service(), make_hunt()
+    hall = _in("PLUMFILE")
+    with patch(f"{SERVICE}.PuzzleJsonDb") as pdb, patch(f"{SERVICE}.TagGroupJsonDb") as gdb:
+        gdb.groups_of_file.return_value = [make_round(id=7, target_puzzle_id=100)]
+        result = await svc.give_own_file(hunt, hall)
+
+    assert result["ok"] is True
+    svc.move_block.assert_awaited_once_with(hunt, hall, "own", now=None)
+    pdb.mark_sheet_moved_once.assert_called_once_with(1)
+
+
+@pytest.mark.asyncio
+async def test_a_groups_target_stays_in_its_groups_file():
+    svc, hunt = _service(), make_hunt()
+    meta = _in("PLUMFILE", id=100)
+    with patch(f"{SERVICE}.PuzzleJsonDb"), patch(f"{SERVICE}.TagGroupJsonDb") as gdb:
+        gdb.groups_of_file.return_value = [make_round(id=7, target_puzzle_id=100)]
+        assert await svc.give_own_file(hunt, meta) == {"ok": False, "reason": "group_target"}
+    svc.move_block.assert_not_awaited()
+
+
+def test_collect_candidates_are_the_members_not_yet_in_the_file():
+    svc, hunt = _service(), make_hunt()
+    plum = make_round(id=7, target_puzzle_id=100)
+    meta = _in("PLUMFILE", id=100, shared=False)
+    here = _in("PLUMFILE", id=1)
+    own = _in("OWN2", id=2, shared=False)
+    solved = _in("OWN3", id=3, shared=False, solved=True)
+    mini = _in("OWN2", id=4, shared=False, mini_of=2)
+    no_tab = _in("", id=5, shared=False)
+    no_tab.google_page_id = ""
+    across = _in("", id=6, shared=False)
+    across.on_solved_sheet = True
+    tab = _in("", id=8, shared=False)            # a tab of the hunt's spreadsheet
+    with patch(f"{SERVICE}.PuzzleJsonDb") as pdb:
+        pdb.get_by_attr.return_value = meta
+        pdb.get_all_from_tag_group.return_value = [
+            meta, here, own, solved, mini, no_tab, across, tab]
+
+        # Before the group has a file: "its file" is its target's.
+        assert [p.id for p in svc.collect_candidates(hunt, plum)] == [2, 3, 8]
+        plum.google_sheet_id = "PLUMFILE"
+        assert [p.id for p in svc.collect_candidates(hunt, plum)] == [2, 3, 8]

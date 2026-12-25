@@ -1,0 +1,120 @@
+"""The deliberate sheet moves, as both edges run them (sheet engine stage 4).
+
+An EDGE module: these functions TAKE locks, so call them holding none. The bang
+commands (bot/cogs/puzzles.py) and the dashboard routes (bot/web/actions.py) both
+come through here, so a command and its control hold the same locks in the same
+order. PuzzleService itself takes none.
+
+The order, for every move:
+  1. the group's file is made or joined under its TARGET puzzle's lock
+     (PuzzleService.ensure_group_file), which is then released;
+  2. each puzzle moves under its own lock and its subpuzzles'
+     (locks.with_minis_lock_ids), one puzzle at a time;
+  3. PuzzleService.after_block_move runs after that puzzle's locks are released.
+Never one acquisition inside another (see the H5 note in bot/core/locks.py).
+"""
+import logging
+
+from bot.core import sheet_location
+from bot.core.locks import puzzle_lock, puzzles_lock, with_minis_lock_ids
+from bot.store import PuzzleJsonDb, TagGroupJsonDb
+
+logger = logging.getLogger(__name__)
+
+
+def _refuse(reason: str) -> dict:
+    return {"ok": False, "reason": reason}
+
+
+async def _group_with_file(service, hunt, group_id) -> tuple:
+    """(group, result): the group as it is now with its file made or joined.
+    result is ensure_group_file's, or a refusal ("no_group": it has gone)."""
+    group = TagGroupJsonDb.get_by_attr(id=group_id)
+    if group is None or group.hunt_id != hunt.id:
+        return None, _refuse("no_group")
+    if group.google_sheet_id:
+        return group, {"ok": True, "file_id": group.google_sheet_id, "made": False,
+                       "joined": False}
+    if not group.target_puzzle_id:
+        return group, _refuse("no_target")
+    async with puzzle_lock(group.target_puzzle_id):
+        # Read again under the lock: another run may have just made the file.
+        group = TagGroupJsonDb.get_by_attr(id=group_id)
+        if group is None:
+            return None, _refuse("no_group")
+        result = await service.ensure_group_file(hunt, group)
+    return group, result
+
+
+async def _board(service, hunt) -> None:
+    try:
+        await service.notifier.board_changed(hunt)
+    except Exception:
+        logger.exception("sheet move: board push failed for hunt %s", hunt.id)
+
+
+async def _move_one(service, hunt, puzzle_id, move) -> tuple:
+    """Run *move(puzzle)* under the puzzle's lock and its subpuzzles', then the
+    follow-ups once they are released. Returns (puzzle or None, result)."""
+    async with puzzles_lock(with_minis_lock_ids(puzzle_id)):
+        puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+        if puzzle is None or puzzle.hunt_id != hunt.id:
+            return None, _refuse("no_puzzle")
+        result = await move(puzzle)
+    if result["ok"]:
+        await service.after_block_move(hunt, puzzle)
+    return puzzle, result
+
+
+async def move_into_group(service, hunt, puzzle_id, group_id) -> dict:
+    """"Move sheet into <group>": one puzzle's sheet into the group's file. If
+    the group has no file, its target puzzle's own file becomes it first.
+    Returns move_block's result, with "group" (its name) and "file_made"."""
+    group, ensured = await _group_with_file(service, hunt, group_id)
+    if not ensured["ok"]:
+        return ensured
+    _, result = await _move_one(
+        service, hunt, puzzle_id,
+        lambda puzzle: service.move_sheet_into_group(hunt, puzzle, group))
+    if ensured.get("made") or ensured.get("joined"):
+        result["file_made"] = True
+        if not result["ok"]:
+            await _board(service, hunt)       # the group has a file now, even so
+    result["group"] = group.name
+    return result
+
+
+async def own_file_again(service, hunt, puzzle_id) -> dict:
+    """"Give this puzzle its own file again". Returns move_block's result."""
+    _, result = await _move_one(
+        service, hunt, puzzle_id, lambda puzzle: service.give_own_file(hunt, puzzle))
+    return result
+
+
+async def collect_group(service, hunt, group_id) -> dict:
+    """"Collect this group's sheets": every member's sheet into the group's
+    file, one puzzle at a time. One that fails does not stop the rest. Returns
+    {"ok": True, "group", "file_url", "file_made", "moved": [names],
+    "failed": [{"name", "reason"}]}, or a refusal when the group can have no
+    file."""
+    group, ensured = await _group_with_file(service, hunt, group_id)
+    if not ensured["ok"]:
+        return ensured
+    moved, failed = [], []
+    for candidate in service.collect_candidates(hunt, group):
+        try:
+            _, result = await _move_one(
+                service, hunt, candidate.id,
+                lambda puzzle: service.move_sheet_into_group(hunt, puzzle, group))
+        except Exception:
+            logger.exception("collect: puzzle %s of group %s failed", candidate.id, group.id)
+            result = _refuse("error")
+        if result["ok"]:
+            moved.append(candidate.name)
+        elif result["reason"] != "already_there":
+            failed.append({"name": candidate.name, "reason": result["reason"]})
+    await _board(service, hunt)
+    return {"ok": True, "group": group.name,
+            "file_url": sheet_location.spreadsheet_link(group.google_sheet_id),
+            "file_made": bool(ensured.get("made") or ensured.get("joined")),
+            "moved": moved, "failed": failed}

@@ -4060,6 +4060,63 @@ class PuzzleService:
             await self._settle_group_file_folder(hunt, file_id)
         return {"ok": True, "file_id": file_id, "made": not joined, "joined": joined}
 
+    # The three deliberate moves. Each is move_block plus the "moved once"
+    # flag; the locked runs both edges share are in bot/core/sheet_ops.py.
+
+    @staticmethod
+    def _mark_sheet_moved(puzzle) -> None:
+        """A puzzle's sheet has been moved on purpose: a later move-tag leaves
+        it where it is (the design's "moves once"). Never raises."""
+        try:
+            PuzzleJsonDb.mark_sheet_moved_once(puzzle.id)
+            puzzle.sheet_moved_once = True
+        except Exception:
+            logger.exception("could not record that puzzle %s's sheet has moved", puzzle.id)
+
+    async def move_sheet_into_group(self, hunt, puzzle, group, *, now=None) -> dict:
+        """Move *puzzle*'s tab and its block into *group*'s file ("Move sheet
+        into <group>"). The group must have a file already (ensure_group_file,
+        run first under the target's lock): "no_group_file" otherwise. Returns
+        move_block's result. The caller holds the locks of
+        with_minis_lock_ids(puzzle.id) and runs after_block_move after."""
+        if not group.google_sheet_id:
+            return {"ok": False, "reason": "no_group_file"}
+        result = await self.move_block(hunt, puzzle, sheet_location.FILE_GROUP,
+                                       group.google_sheet_id, now=now)
+        if result["ok"]:
+            self._mark_sheet_moved(puzzle)
+        return result
+
+    async def give_own_file(self, hunt, puzzle, *, now=None) -> dict:
+        """Move *puzzle*'s tab and its block into a file of its own again ("Give
+        this puzzle its own file again"). It stays there from then on, whatever
+        it is tagged onto. A group's target stays in its group's file
+        ("group_target"): the file is the group's because the target is in it.
+        Returns move_block's result. Same locks as move_sheet_into_group."""
+        if sheet_location.in_group_file(puzzle) and any(
+                g.target_puzzle_id == puzzle.id
+                for g in TagGroupJsonDb.groups_of_file(hunt.id, puzzle.google_sheet_id)):
+            return {"ok": False, "reason": "group_target"}
+        result = await self.move_block(hunt, puzzle, sheet_location.FILE_OWN, now=now)
+        if result["ok"]:
+            self._mark_sheet_moved(puzzle)
+        return result
+
+    def collect_candidates(self, hunt, group) -> list:
+        """The puzzles whose sheets "Collect this group's sheets" would move:
+        every puzzle tagged into *group* whose tab is not in the group's file
+        already. Not the target (the file is where its tab is), not a
+        subpuzzle (it moves with its parent), and not a puzzle with no tab or
+        one on the solved spreadsheet. Before the group has a file, "the
+        group's file" is its target's. Solved puzzles are included."""
+        target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+                  if group.target_puzzle_id else None)
+        file_id = group.google_sheet_id or (target.google_sheet_id if target else "")
+        return [p for p in PuzzleJsonDb.get_all_from_tag_group(group.id)
+                if p.id != group.target_puzzle_id and p.mini_of is None
+                and p.google_page_id and not p.on_solved_sheet
+                and not (file_id and p.google_sheet_id == file_id)]
+
     @staticmethod
     def _block_followers(puzzle) -> list:
         """The page ids that follow *puzzle*'s own tab and extras in its block:
