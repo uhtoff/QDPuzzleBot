@@ -460,6 +460,11 @@ colour on it has to mean something about a puzzle; the chrome has none of its ow
   button that solves, unsolves or deletes shows green or red only when pointed at or focused. Row
   buttons are never hidden behind hover or a menu: Mark solved is the board's most used action,
   and a phone has no hover.
+- **The hunt list's cards use the same two colours:** a running hunt is light blue, an old one
+  plain with a grey name. A card shows the board's own solved count (`data.get_hunt_progress`,
+  one grouped query for the visible hunts: the list is re-fetched whenever any board changes,
+  so keep whatever it asks for that cheap) and what comes next (`huntCardWhen`). It does not
+  repeat the server's name, which heads its section, nor say "Archived" under "Old hunts".
 - **Type** is Atkinson Hyperlegible Next, with its Mono for answers, served from
   `frontend/src/fonts/` (no font host, no npm package).
 - Ink is a Mantine virtual colour over two ramps tuned by index (`theme.ts` says which places

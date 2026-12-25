@@ -137,11 +137,12 @@ async def list_hunts():
     guilds_map = await data.get_guilds_map()
     hunts = await data.get_all_hunts()
 
+    visible = [h for h in hunts if hunt_visible(h, membership, roles_by_guild, guilds_map)]
+    # Counted only for the hunts this person can see: a hidden hunt's size is not theirs to learn.
+    progress = await data.get_hunt_progress([h["id"] for h in visible])
     active, archived = [], []
-    for hunt in hunts:
-        if not hunt_visible(hunt, membership, roles_by_guild, guilds_map):
-            continue
-        payload = data.hunt_to_json(hunt, guilds_map)
+    for hunt in visible:
+        payload = data.hunt_to_json(hunt, guilds_map, progress.get(hunt["id"], (0, 0)))
         (archived if hunt["archived"] else active).append(payload)
     return jsonify({"active": active, "archived": archived})
 

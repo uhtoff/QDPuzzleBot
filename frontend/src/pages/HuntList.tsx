@@ -11,6 +11,7 @@ import {
   Group,
   Loader,
   Modal,
+  Progress,
   Select,
   SimpleGrid,
   Stack,
@@ -31,9 +32,17 @@ import { EndTimeInput, endTimeError } from "../components/EndTimeInput";
 import { useViewAs } from "../context/ViewAsContext";
 import { useActivityFeed } from "../hooks/useActivityFeed";
 import type { HuntSummary } from "../types";
+import { huntCardWhen } from "../lib/huntClock";
+import "../components/PuzzleTable.css";
 import { UTC_OFFSET_OPTIONS, browserOffsetMinutes, localToTs } from "../util";
 
+// A card answers "which hunt, how far along, and when". The server's name is the heading
+// of the section the card sits in, so it is not repeated here, and nor is "Archived" under
+// "Old hunts". A running hunt is light blue and an old one plain with a grey name: the
+// board's own colours for what still needs doing and what is done (PuzzleTable.css).
 function HuntCard({ hunt }: { hunt: HuntSummary }) {
+  const when = huntCardWhen(hunt, Date.now());
+  const counted = hunt.total > 0;
   return (
     <Card
       component={Link}
@@ -42,21 +51,30 @@ function HuntCard({ hunt }: { hunt: HuntSummary }) {
       padding="lg"
       radius="md"
       withBorder
+      data-open={!hunt.archived || undefined}
+      data-solved={hunt.archived || undefined}
     >
-      <Group justify="space-between" wrap="nowrap">
-        <Text fw={600} truncate>
+      <Group justify="space-between" wrap="nowrap" align="baseline">
+        <Text className="puzzle-name" fw={600} truncate>
           {hunt.name}
         </Text>
-        {hunt.archived && <Badge color="gray" variant="light">Archived</Badge>}
+        {counted && (
+          <Text size="sm" style={{ whiteSpace: "nowrap" }}>
+            {hunt.solved}/{hunt.total} solved
+          </Text>
+        )}
       </Group>
       {hunt.team_name && (
-        <Text c="dimmed" size="sm" mt={4} truncate>
+        <Text c="dimmed" size="sm" mt={2} truncate>
           {hunt.team_name}
         </Text>
       )}
-      {hunt.guild_name && (
-        <Text c="dimmed" size="sm" mt={4}>
-          {hunt.guild_name}
+      {counted && !hunt.archived && (
+        <Progress value={(hunt.solved / hunt.total) * 100} color="green" size="sm" mt="sm" aria-label="Solved" />
+      )}
+      {when && (
+        <Text c="dimmed" size="sm" mt="sm">
+          {when}
         </Text>
       )}
     </Card>

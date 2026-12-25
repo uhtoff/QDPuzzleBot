@@ -147,9 +147,30 @@ async def get_all_hunts():
     return await fetch_all(
         "SELECT id, uid, name, url, guild_id, role_id, archived, "
         "google_sheet_id, solved_sheet_id, start_time, solve_time, "
-        "url_sep, puzzle_prefix, team_name "
+        "start_timestamp, end_timestamp, url_sep, puzzle_prefix, team_name "
         "FROM hunts"
     )
+
+
+async def get_hunt_progress(hunt_ids: list[int]) -> dict[int, tuple[int, int]]:
+    """``{hunt_id: (solved, total)}`` for the hunt list's cards.
+
+    The board's own count (the detail payload's ``summary``): a hunt's puzzles other
+    than minis, and those of them that are solved. A hunt with no puzzles is absent;
+    ``{}`` for no hunts. One grouped query, however many hunts: the hunt list is
+    re-fetched whenever any board changes."""
+    if not hunt_ids:
+        return {}
+    marks = ", ".join(["%s"] * len(hunt_ids))
+    rows = await fetch_all(
+        "SELECT hunt_id, COUNT(*) AS total, "
+        "SUM(CASE WHEN solved THEN 1 ELSE 0 END) AS solved FROM puzzles "
+        f"WHERE hunt_id IN ({marks}) AND NOT {is_mini_sql('puzzles')} "
+        "GROUP BY hunt_id",
+        tuple(hunt_ids),
+    )
+    # SUM comes back as a Decimal: plain ints, so the JSON carries numbers.
+    return {r["hunt_id"]: (int(r["solved"] or 0), int(r["total"])) for r in rows}
 
 
 async def get_puzzle_urls_for_hunts(hunt_ids: list[int]) -> list[dict]:
@@ -381,8 +402,11 @@ def voice_fields(guild_snowflake, voice_channel_id):
     }
 
 
-def hunt_to_json(hunt, guilds_map):
+def hunt_to_json(hunt, guilds_map, progress: tuple[int, int] = (0, 0)):
+    """One hunt for the hunt list. *progress* is its ``(solved, total)`` from
+    `get_hunt_progress`; a hunt with no puzzles yet has none, and reads 0 of 0."""
     guild = guilds_map.get(hunt["guild_id"], {})
+    solved, total = progress
     return {
         "uid": hunt["uid"],
         "name": hunt["name"],
@@ -393,6 +417,11 @@ def hunt_to_json(hunt, guilds_map):
         "team_name": hunt.get("team_name"),
         "start_time": _iso(hunt.get("start_time")),
         "solve_time": _iso(hunt.get("solve_time")),
+        "solved": solved,
+        "total": total,
+        # When the hunt starts and ends, as set on it (Unix seconds; None = not set).
+        "start_timestamp": hunt.get("start_timestamp"),
+        "end_timestamp": hunt.get("end_timestamp"),
     }
 
 

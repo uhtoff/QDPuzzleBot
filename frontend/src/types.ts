@@ -88,6 +88,12 @@ export interface HuntSummary {
   team_name: string | null;
   start_time: string | null;
   solve_time: string | null;
+  /** How many of the hunt's puzzles are solved, and how many it has: the board's own count. */
+  solved: number;
+  total: number;
+  /** When the hunt starts and ends (Unix seconds), as set on the hunt; null = not set. */
+  start_timestamp: number | null;
+  end_timestamp: number | null;
 }
 
 export interface HuntList {

@@ -109,8 +109,12 @@ check you're on the team; there's no separate password.
 
 ### Your hunts
 
-The front page lists active hunts by server. Click a hunt to open its board. Finished hunts
-move to a folded **Old hunts** list underneath, where their boards and chat stay readable.
+The front page lists active hunts by server. Each hunt's card shows how many of its puzzles
+are solved, with a bar, and what comes next for it ("Ends Sat 5 Dec, 18:00 (in 1d 18h)", or
+when it starts). A team name set on the hunt shows under its name. Click a card to open the
+hunt's board. Finished hunts move to a folded **Old hunts** list underneath, where their
+boards and chat stay readable; their cards show the final count and the month the hunt was
+held.
 Admins also get a **New hunt** button here.
 
 ![Hunt list](img/userguide/02-hunt-list.png)

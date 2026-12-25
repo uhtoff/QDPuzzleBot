@@ -14,7 +14,7 @@ import type { HuntSheet } from "../types";
 import { useAddHuntSheet, useRemoveHuntSheet } from "../api";
 import { notifyError } from "../util";
 import { formatRemaining, huntClock } from "../lib/huntClock";
-import { shortDateTime } from "../lib/when";
+import { shortDateTime, shortDayTime } from "../lib/when";
 
 interface HuntInfoPanelProps {
   uid: string;
@@ -39,13 +39,6 @@ interface HuntInfoPanelProps {
   /** "10/21 solved", shown on the clock's line when compact (the page's progress bar
    *  is not drawn at that width). */
   solvedText?: string;
-}
-
-/** A short, locale-aware day and time with no seconds: "Sat 5 Dec, 18:00". */
-function shortWhen(seconds: number): string {
-  return new Date(seconds * 1000).toLocaleString(undefined, {
-    weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
-  });
 }
 
 /** The time now, refreshed twice a minute so the countdown keeps up. */
@@ -286,10 +279,10 @@ export function HuntInfoPanel({
   const clockText = (
     <Text size="sm" data-tip={clockTip}>
       {clock.kind === "open" && "No end date"}
-      {clock.kind === "ended" && `Ended ${shortWhen(clock.at)}`}
+      {clock.kind === "ended" && `Ended ${shortDayTime(clock.at * 1000)}`}
       {(clock.kind === "starts" || clock.kind === "ends") && (
         <>
-          {clock.kind === "starts" ? "Starts" : "Ends"} {shortWhen(clock.at)}{" "}
+          {clock.kind === "starts" ? "Starts" : "Ends"} {shortDayTime(clock.at * 1000)}{" "}
           <Text span c="dimmed" inherit>(in {formatRemaining(clock.remainingMs)})</Text>
         </>
       )}

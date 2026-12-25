@@ -1,5 +1,6 @@
 // What the hunt's one-line clock says: the next thing that happens to the hunt
 // (it starts, it ends) and how far off that is.
+import { monthYear, shortDayTime } from "./when";
 
 export type HuntClock =
   | { kind: "starts" | "ends"; at: number; remainingMs: number }
@@ -26,4 +27,22 @@ export function formatRemaining(ms: number): string {
   if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
   if (hours > 0) return m > 0 ? `${hours}h ${m}m` : `${hours}h`;
   return `${m}m`;
+}
+
+/** What a hunt list card says about when: a running hunt's next moment, as on its board
+ *  ("Ends Sat 5 Dec, 18:00 (in 1d 18h)"), or the month an old hunt was held. Null for a
+ *  running hunt with nothing coming (no end set), and for an old one with no date at all. */
+export function huntCardWhen(
+  hunt: { archived: boolean; start_timestamp: number | null; end_timestamp: number | null; start_time: string | null },
+  nowMs: number,
+): string | null {
+  if (hunt.archived) {
+    // The start set on the hunt; failing that, when its row was made.
+    const held = hunt.start_timestamp ? hunt.start_timestamp * 1000 : hunt.start_time;
+    return held ? monthYear(held) : null;
+  }
+  const clock = huntClock(hunt.start_timestamp, hunt.end_timestamp, nowMs);
+  if (clock.kind === "open") return null;
+  if (clock.kind === "ended") return `Ended ${shortDayTime(clock.at * 1000)}`;
+  return `${clock.kind === "starts" ? "Starts" : "Ends"} ${shortDayTime(clock.at * 1000)} (in ${formatRemaining(clock.remainingMs)})`;
 }

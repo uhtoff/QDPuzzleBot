@@ -94,3 +94,19 @@ On a real phone (the automated tests use a desktop browser at phone width, with 
     a line. Set a status and a sort: the button reads "Filter and sort (2)". Tap it again:
     they fold away and the count stays.
 27. Turn the phone sideways. Nothing is cut off and the page does not scroll sideways.
+
+## The hunt list's cards
+
+On the test dashboard's front page, with at least one running hunt that has an end time
+and some solved puzzles, and one old hunt.
+
+28. A running hunt's card shows "n/m solved" with a green bar, and the same numbers as the
+    top of its own board. Solve a puzzle on the board in another tab: the card's count goes
+    up without a reload.
+29. The card's line about when matches the board's ("Ends …" and the time left). A running
+    hunt with no end time has no such line.
+30. The server's name is the heading above the cards and is not on them. A hunt with a team
+    name shows it under the hunt's name.
+31. Running hunts are light blue. Open **Old hunts**: those cards are plain with a grey
+    name, show their final count and the month the hunt was held, and have no bar and no
+    "Archived" label.
