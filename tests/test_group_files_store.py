@@ -215,3 +215,27 @@ def test_rekind_from_changes_only_that_spreadsheet_and_kind(world):
         return _one("SELECT from_kind FROM sheet_moves WHERE id = %s", (move_id,))[0]
     assert [kind(m) for m in (mine, stub, other_file, other_kind)] == [
         "group", "group", "own", ""]
+
+
+def test_the_board_query_gives_each_group_its_file_its_last_edit_and_who_shares_it(world):
+    import asyncio
+
+    from bot.web import data
+    h = world.hunt()
+    first, second, none = world.group(h, "Alley"), world.group(h, "Big Top"), world.group(h, "Bare")
+    for g in (first, second):
+        TagGroupJsonDb.set_file(g, "SHARED90")
+    SheetFilesDb.make_group(h, "SHARED90", first, False)
+    SheetFilesDb.mark_edited("SHARED90", T0)
+
+    by_id = {g["id"]: g for g in asyncio.run(data.get_all_tag_groups(h))}
+
+    for g in (first, second):
+        assert by_id[g]["file_id"] == "SHARED90"
+        assert by_id[g]["file_url"] == "https://docs.google.com/spreadsheets/d/SHARED90"
+        assert by_id[g]["file_edit_at"].startswith("2026-12-25T10:00:00")
+        assert by_id[g]["file_groups"] == ["Alley", "Big Top"]
+    assert (by_id[none]["file_id"], by_id[none]["file_url"], by_id[none]["file_edit_at"],
+            by_id[none]["file_groups"]) == ("", None, None, [])
+    # One row per group: the join to sheet_files must not multiply them.
+    assert len(by_id) == 3

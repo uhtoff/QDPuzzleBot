@@ -21,7 +21,7 @@ import logging
 from discord.ext import commands, tasks
 
 from bot.core import usage
-from bot.store import SheetActivityDb
+from bot.store import SheetActivityDb, SheetFilesDb
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,12 @@ class SheetActivity(commands.Cog):
                         if (f.get("lastModifyingUser") or {}).get("me"):
                             continue  # the bot's own edit
                         edited_at = datetime.datetime.fromisoformat(f["modifiedTime"])
+                        # A group's file: the edit is the file's, shown against
+                        # the group, not against every puzzle with a tab in it
+                        # (Drive reports edits per file). Its tabs are not any
+                        # one puzzle's extra sheets either (rule 7).
+                        if await asyncio.to_thread(SheetFilesDb.mark_edited, f["id"], edited_at):
+                            continue
                         await asyncio.to_thread(
                             SheetActivityDb.mark_sheet_edited, f["id"], edited_at)
                         if puzzles is None:

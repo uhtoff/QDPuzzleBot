@@ -206,6 +206,7 @@ _EXPECTED = {'board': [{'activity': None,
                         'is_target_of': True,
                         'name': 'WmRound',
                         'target_puzzle_id': 'L'}],
+            'sheet_file': None,
             'sheet_page': None,
             'sheet_url': None,
             'sheets': [],
@@ -323,6 +324,7 @@ _EXPECTED = {'board': [{'activity': None,
                         'is_target_of': False,
                         'name': 'WmRound',
                         'target_puzzle_id': 'L'}],
+            'sheet_file': None,
             'sheet_page': None,
             'sheet_url': None,
             'sheets': [],
@@ -338,6 +340,10 @@ _EXPECTED = {'board': [{'activity': None,
             'voice_url': None}],
  'groups': [{'expected_feeding_answers': None,
              'expected_feeding_answers_confirmed': True,
+             'file_edit_at': None,
+             'file_groups': [],
+             'file_id': '',
+             'file_url': None,
              'group_code': None,
              'has_category': True,
              'id': 'R',
@@ -387,7 +393,11 @@ def _everything(s, hunt):
 
 def test_the_payloads_are_what_the_column_reading_code_returned():
     """The board, groups list, page-key rows and url list equal, as whole structures,
-    what the pre-2a code returned for the same hunt (pasted above), from the tags alone."""
+    what the pre-2a code returned for the same hunt (pasted above), from the tags alone.
+
+    Sheet engine stage 4 ADDED keys to the snapshot and changed none: `sheet_file`
+    on each top-level puzzle (None: these have no sheet) and the four `file_*`
+    keys on a group (empty: it has no file)."""
     ids = []
     try:
         s = _build(ids, rich=True)

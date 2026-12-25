@@ -22,7 +22,8 @@ from bot.core.activity_sparkline import hunt_full_chat, squash
 from bot.core.matching import classify_meta
 from bot.store import is_mini_sql, mini_parent_sql
 from bot.core.sheet_location import (
-    additional_sheet_location, hunt_sheet_location, puzzle_location, spreadsheet_for)
+    additional_sheet_location, hunt_sheet_location, puzzle_location, spreadsheet_for,
+    spreadsheet_link)
 
 from bot.utils import config
 
@@ -647,6 +648,39 @@ def _puzzle_payload(row, guild_snowflake, hunt_view):
     }
 
 
+def sheet_file_payload(row):
+    """Which spreadsheet a puzzle's tab is in, for the drawer: ``{"kind":
+    "own"}`` in a file it names, ``{"kind": "hunt"}`` for a tab of the hunt's
+    spreadsheet, None when it has no sheet. ``file_id`` is the spreadsheet it
+    names. attach_group_files turns "own" into "group" where that spreadsheet is
+    a group's file, and fills ``groups``."""
+    file_id = row.get("google_sheet_id") or ""
+    if file_id:
+        return {"kind": "own", "file_id": file_id, "groups": []}
+    if row.get("google_page_id"):
+        return {"kind": "hunt", "file_id": "", "groups": []}
+    return None
+
+
+def attach_group_files(puzzles, all_groups):
+    """Mark each puzzle whose spreadsheet is a group's file: ``sheet_file``
+    becomes ``{"kind": "group", "groups": [{"id", "name"}, ...]}`` with EVERY
+    group whose file it is, oldest first (one file often holds several).
+    ``all_groups`` is get_all_tag_groups' list, which is in id order. Mutates
+    and returns ``puzzles``. No query: both lists are already in hand."""
+    by_file = {}
+    for group in all_groups or []:
+        if group.get("file_id"):
+            by_file.setdefault(group["file_id"], []).append(
+                {"id": group["id"], "name": group["name"]})
+    for puzzle in puzzles:
+        place = puzzle.get("sheet_file")
+        if place and place.get("file_id") in by_file:
+            place["kind"] = "group"
+            place["groups"] = by_file[place["file_id"]]
+    return puzzles
+
+
 async def get_hunt_puzzles(hunt, guild_snowflake):
     """Flat list of every puzzle in the hunt, each with its rounds and last activity.
 
@@ -685,6 +719,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         puz = puzzles.get(pid)
         if puz is None:
             puz = _puzzle_payload(row, guild_snowflake, hunt_view)
+            puz["sheet_file"] = sheet_file_payload(row)
             # Answers the puzzle hands out (migration 081); top-level puzzles only,
             # and never part of `answers`.
             puz["given_answers"] = []
@@ -993,13 +1028,28 @@ async def get_all_tag_groups(hunt_id):
     rows = await fetch_all(
         "SELECT tg.id, tg.name, tg.group_code, tg.type, tg.target_puzzle_id, "
         "tg.category_id, tg.expected_feeding_answers, "
-        "tg.expected_feeding_answers_confirmed, tp.channel_id AS target_channel_id "
+        "tg.expected_feeding_answers_confirmed, tp.channel_id AS target_channel_id, "
+        "tg.google_sheet_id, sf.last_edit_at AS file_edit_at "
         "FROM tag_group tg LEFT JOIN puzzles tp ON tp.id = tg.target_puzzle_id "
+        "LEFT JOIN sheet_files sf ON sf.hunt_id = tg.hunt_id "
+        "AND sf.spreadsheet_id = tg.google_sheet_id AND sf.kind = 'group' "
+        "AND tg.google_sheet_id <> '' "
         "WHERE tg.hunt_id = %s AND COALESCE(tg.type, '') <> 'Minimeta' ORDER BY tg.id ASC",
         (hunt_id,),
     )
+    # Every group naming each file, oldest first: one file often holds several.
+    sharing = {}
+    for r in rows:
+        if r.get("google_sheet_id"):
+            sharing.setdefault(r["google_sheet_id"], []).append(r["name"])
     return [
         {
+            # The group's file (sheet engine stage 4): its link, when a person
+            # last edited it, and every group it is the file of.
+            "file_id": r.get("google_sheet_id") or "",
+            "file_url": spreadsheet_link(r.get("google_sheet_id")),
+            "file_edit_at": _iso(r.get("file_edit_at")) if r.get("google_sheet_id") else None,
+            "file_groups": sharing.get(r.get("google_sheet_id"), []),
             "id": r["id"], "name": r["name"], "group_code": r["group_code"],
             "type": r["type"], "target_puzzle_id": r["target_puzzle_id"],
             "own_category": has_own_category(
@@ -1098,6 +1148,9 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
                 "target_puzzle_id": group_info.get(tag_group_id, {}).get("target_puzzle_id") or 0,
                 "own_category": bool(group_info.get(tag_group_id, {}).get("own_category")),
                 "has_category": bool(group_info.get(tag_group_id, {}).get("has_category")),
+                "file_url": group_info.get(tag_group_id, {}).get("file_url"),
+                "file_edit_at": group_info.get(tag_group_id, {}).get("file_edit_at"),
+                "file_groups": group_info.get(tag_group_id, {}).get("file_groups") or [],
                 "expected_feeding_answers": group_info.get(
                     tag_group_id, {}).get("expected_feeding_answers"),
                 "expected_feeding_answers_confirmed": bool(group_info.get(

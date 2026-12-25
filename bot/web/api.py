@@ -364,6 +364,8 @@ async def hunt_detail(uid):
     rollups = await data.get_rollups_by_tag_group(hunt["id"])
     all_groups = await data.get_all_tag_groups(hunt["id"])
     hunt_sheets = await data.get_hunt_sheets(hunt)
+    # Before the board is built: its groups hold these same puzzle dicts.
+    data.attach_group_files(puzzles, all_groups)
     board = data.build_board(puzzles, rollups, all_groups)
     solved = sum(1 for p in puzzles if p["solved"])
     # Archived hunts are read-only even for organisers.

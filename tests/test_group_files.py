@@ -658,3 +658,50 @@ async def test_a_group_file_in_the_wrong_folder_is_moved_only_on_apply(apply):
             w.cog.move_file.assert_awaited_once_with(PLUM, "SOLVEDFOLDER", "FOLDER")
         else:
             w.cog.move_file.assert_not_awaited()
+
+
+# --- what the dashboard is told -------------------------------------------------
+
+def test_the_drawer_line_says_which_kind_of_file_and_every_group_sharing_it():
+    from bot.web import data
+    puzzles = [
+        {"id": 1, "sheet_file": data.sheet_file_payload(
+            {"google_sheet_id": "SHARED", "google_page_id": "11"})},
+        {"id": 2, "sheet_file": data.sheet_file_payload(
+            {"google_sheet_id": "OWN2", "google_page_id": "21"})},
+        {"id": 3, "sheet_file": data.sheet_file_payload(
+            {"google_sheet_id": "", "google_page_id": "31"})},
+        {"id": 4, "sheet_file": data.sheet_file_payload(
+            {"google_sheet_id": "", "google_page_id": ""})},
+    ]
+    groups = [{"id": 7, "name": "Sideshow Alley", "file_id": "SHARED"},
+              {"id": 8, "name": "Big Top", "file_id": "SHARED"},
+              {"id": 9, "name": "No file", "file_id": ""}]
+
+    data.attach_group_files(puzzles, groups)
+
+    assert puzzles[0]["sheet_file"] == {
+        "kind": "group", "file_id": "SHARED",
+        "groups": [{"id": 7, "name": "Sideshow Alley"}, {"id": 8, "name": "Big Top"}]}
+    assert puzzles[1]["sheet_file"] == {"kind": "own", "file_id": "OWN2", "groups": []}
+    assert puzzles[2]["sheet_file"] == {"kind": "hunt", "file_id": "", "groups": []}
+    assert puzzles[3]["sheet_file"] is None
+
+
+def test_a_board_group_carries_its_file_and_every_group_in_it():
+    from bot.web import data
+    all_groups = [
+        {"id": 7, "name": "Sideshow Alley", "group_code": "AAAAAA", "type": "Metapuzzle",
+         "target_puzzle_id": 100, "file_id": "SHARED", "file_url": "URL",
+         "file_edit_at": "2026-12-25T10:00:00+00:00",
+         "file_groups": ["Sideshow Alley", "Big Top"]},
+        {"id": 9, "name": "No file", "group_code": "BBBBBB", "type": "Metapuzzle",
+         "target_puzzle_id": 0, "file_id": "", "file_url": None, "file_edit_at": None,
+         "file_groups": []},
+    ]
+    board = {g["tag_group_id"]: g for g in data.build_board([], {}, all_groups)}
+
+    assert (board[7]["file_url"], board[7]["file_edit_at"], board[7]["file_groups"]) == (
+        "URL", "2026-12-25T10:00:00+00:00", ["Sideshow Alley", "Big Top"])
+    assert (board[9]["file_url"], board[9]["file_edit_at"], board[9]["file_groups"]) == (
+        None, None, [])
