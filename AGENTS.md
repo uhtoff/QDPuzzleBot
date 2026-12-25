@@ -370,7 +370,14 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   their dashboard controls (drawer, group menu). Both edges call **`bot/core/sheet_ops.py`**, which TAKES the
   locks, so call it holding none and put no `with_puzzle_mutex` on a command that uses it: the group's file is
   made under its target's lock, then each puzzle moves under its own and its subpuzzles', one at a time, and
-  `after_block_move` runs after release. A deliberate move sets `puzzles.sheet_moved_once`
+  `after_block_move` runs after release. **One tab at a time into a shared spreadsheet** (review 2026-12-25):
+  a move into a group's file or the hunt's own holds `locks.sheet_file_lock(<that spreadsheet>)`, taken BEFORE
+  the puzzle's lock (`_move_one(..., into=)`), because the automatic moves are separate background runs and a
+  few feed tags in quick succession started several at once, landing in each other's blocks. Only `sheet_ops`
+  takes it, never under a puzzle lock; retiring or taking back a group's file holds it too. A move into a
+  group's file reads the group again under the locks (`_into_group`) and is refused (`no_group`) when the
+  group has gone or names another file: a Collect or fold works for minutes on a group it read at the start.
+  A new puzzle's tab made in a group's file (`create_puzzle`) does not take this lock. A deliberate move sets `puzzles.sheet_moved_once`
   (`PuzzleJsonDb.mark_sheet_moved_once`). Collecting from the dashboard, and the sheet half of a fold, run in the
   background and post their summary in the hunt's general channel (a group of thirty takes minutes). A fold
   (`!consolidate_to`, the Fold dialog) carries the folded group's own-file puzzles into the destination's file

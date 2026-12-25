@@ -6,6 +6,7 @@ Plum (group 7) has target Plum Meta (100) and members Hall (1, with subpuzzles
 the group's file is made under the target's lock, each puzzle moves under its
 own and its subpuzzles', and the follow-ups run with none held.
 """
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -490,3 +491,171 @@ async def test_a_file_the_group_already_had_is_never_taken_back():
         w.service.undo_group_file = AsyncMock()
         await sheet_ops.move_into_group(w.service, w.hunt, 4, 7)
         w.service.undo_group_file.assert_not_awaited()
+
+
+# --- one tab at a time into a shared file (review 2026-12-25) ------------------
+#
+# The automatic moves of a groups hunt are separate background runs, each under
+# its OWN puzzle's lock, so nothing stopped two of them copying tabs into one
+# file at once and landing in each other's blocks.
+
+def _slow_moves(world, order, ticks=5):
+    """Make each move take a few turns of the loop, recording where it starts
+    and ends, so two that overlap show as start, start, end, end."""
+    async def move(hunt, puzzle, group=None, **kw):
+        order.append(("start", puzzle.id))
+        for _ in range(ticks):
+            await asyncio.sleep(0)
+        order.append(("end", puzzle.id))
+        return {"ok": True, "url": "U", "moved": [puzzle.id]}
+    for name in ("move_sheet_into_group", "follow_first_feed", "give_own_file",
+                 "return_sheet_to_ungrouped"):
+        setattr(world.service, name, AsyncMock(side_effect=move))
+
+
+@pytest.mark.asyncio
+async def test_two_moves_into_one_file_run_one_after_the_other():
+    order = []
+    with _World(group_file="PLUMFILE") as w:
+        _slow_moves(w, order)
+        await asyncio.gather(sheet_ops.follow_channel(w.service, w.hunt, 1, 7),
+                             sheet_ops.follow_channel(w.service, w.hunt, 4, 7),
+                             sheet_ops.move_into_group(w.service, w.hunt, 5, 7))
+    assert [what for what, _ in order] == ["start", "end"] * 3
+    assert sorted(pid for what, pid in order if what == "start") == [1, 4, 5]
+
+
+@pytest.mark.asyncio
+async def test_moves_into_files_of_their_own_do_not_wait_for_each_other():
+    """The lock is the DESTINATION's: two puzzles each getting a new file share
+    nothing, and must not be queued behind one another."""
+    order = []
+    with _World(group_file="PLUMFILE") as w:
+        _slow_moves(w, order)
+        await asyncio.gather(sheet_ops.own_file_again(w.service, w.hunt, 1),
+                             sheet_ops.own_file_again(w.service, w.hunt, 4))
+    assert [what for what, _ in order] == ["start", "start", "end", "end"]
+
+
+@pytest.mark.asyncio
+async def test_puzzles_returning_to_the_hunts_spreadsheet_go_one_at_a_time():
+    order = []
+    with _World(group_file="PLUMFILE") as w:
+        w.hunt.sheet_mode = "groups"
+        w.hunt.shared_unassigned_sheet = True
+        w.hunt.google_sheet_id = "HUNTSHEET"
+        _slow_moves(w, order)
+        await asyncio.gather(sheet_ops.return_to_ungrouped(w.service, w.hunt, 1),
+                             sheet_ops.return_to_ungrouped(w.service, w.hunt, 4))
+    assert [what for what, _ in order] == ["start", "end", "start", "end"]
+
+
+@pytest.mark.asyncio
+async def test_a_run_waiting_for_the_file_holds_no_puzzle_lock():
+    """The file's lock is taken FIRST: a puzzle queued behind a long Collect
+    stays free for commands until its turn comes."""
+    with _World(group_file="PLUMFILE") as w:
+        seen = {}
+
+        async def move(hunt, puzzle, group=None, **kw):
+            seen["file locked"] = locks._SHEET_FILE_LOCKS["PLUMFILE"].locked()
+            seen["puzzles held"] = _held()
+            return {"ok": True, "url": "U", "moved": [puzzle.id]}
+        w.service.follow_first_feed = AsyncMock(side_effect=move)
+
+        async def after(hunt, puzzle):
+            seen["file locked after"] = locks._SHEET_FILE_LOCKS["PLUMFILE"].locked()
+        w.service.after_block_move = AsyncMock(side_effect=after)
+
+        async with locks.sheet_file_lock("PLUMFILE"):          # someone else's move
+            run = asyncio.ensure_future(sheet_ops.follow_channel(w.service, w.hunt, 4, 7))
+            for _ in range(10):
+                await asyncio.sleep(0)
+            assert _held() == []                               # queued, holding nothing
+            w.service.follow_first_feed.assert_not_awaited()
+        await run
+    assert seen == {"file locked": True, "puzzles held": [4], "file locked after": False}
+
+
+@pytest.mark.asyncio
+async def test_a_group_deleted_while_its_sheets_are_collected_takes_no_more():
+    """Collect reads its group once and then works for minutes. Each move
+    reads it again: after the group has gone, nothing more goes into its file."""
+    with _World(group_file="PLUMFILE") as w:
+        async def move(hunt, puzzle, group=None, **kw):
+            w.gone = True                  # deleted by someone else, after the first move
+            return {"ok": True, "url": "U", "moved": [puzzle.id]}
+        w.service.move_sheet_into_group = AsyncMock(side_effect=move)
+        w.gone = False
+        sheet_ops.TagGroupJsonDb.get_by_attr.side_effect = (
+            lambda **kw: None if w.gone else (w.group if kw.get("id") == 7 else None))
+        result = await sheet_ops.collect_group(w.service, w.hunt, 7)
+    assert w.service.move_sheet_into_group.await_count == 1
+    assert result["moved"] == ["Hall"]
+    assert result["failed"] == [{"name": "Kid", "reason": "no_group"},
+                                {"name": "Done", "reason": "no_group"}]
+
+
+@pytest.mark.asyncio
+async def test_a_group_that_names_another_file_by_now_is_not_moved_into():
+    with _World(group_file="PLUMFILE") as w:
+        other = make_round(id=7, name="Plum", target_puzzle_id=100)
+        other.google_sheet_id = "ELSEWHERE"
+        calls = {"n": 0}
+
+        def read(**kw):
+            calls["n"] += 1
+            return w.group if calls["n"] == 1 else other      # changed after the first read
+        sheet_ops.TagGroupJsonDb.get_by_attr.side_effect = read
+        result = await sheet_ops.move_into_group(w.service, w.hunt, 1, 7)
+    assert result["ok"] is False and result["reason"] == "no_group"
+    w.service.move_sheet_into_group.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_move_is_given_the_group_as_it_is_now():
+    with _World(group_file="PLUMFILE") as w:
+        fresh = make_round(id=7, name="Plum", target_puzzle_id=100)
+        fresh.google_sheet_id = "PLUMFILE"
+        calls = {"n": 0}
+
+        def read(**kw):
+            calls["n"] += 1
+            return w.group if calls["n"] == 1 else fresh
+        sheet_ops.TagGroupJsonDb.get_by_attr.side_effect = read
+        await sheet_ops.move_into_group(w.service, w.hunt, 1, 7)
+    assert w.service.move_sheet_into_group.await_args.args[2] is fresh
+
+
+@pytest.mark.asyncio
+async def test_a_groups_file_is_retired_under_its_lock():
+    """Retiring may delete the file: it waits for a move into it to finish."""
+    with _World(group_file="PLUMFILE") as w:
+        seen = []
+
+        async def retire(hunt, file_id):
+            seen.append(locks._SHEET_FILE_LOCKS[file_id].locked())
+            return "deleted"
+        w.service.retire_group_file = AsyncMock(side_effect=retire)
+        async with locks.sheet_file_lock("PLUMFILE"):          # a move into it, in flight
+            run = asyncio.ensure_future(
+                sheet_ops.after_group_deleted(w.service, w.hunt, "PLUMFILE", []))
+            for _ in range(10):
+                await asyncio.sleep(0)
+            w.service.retire_group_file.assert_not_awaited()
+        await run
+    assert seen == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_file_made_for_a_failed_move_is_taken_back_under_its_lock():
+    with _World() as w:
+        w.results[1] = {"ok": False, "reason": "sheets_error"}
+        seen = []
+
+        async def undo(hunt, group):
+            seen.append(locks._SHEET_FILE_LOCKS["PLUMFILE"].locked())
+            return True
+        w.service.undo_group_file = AsyncMock(side_effect=undo)
+        await sheet_ops.move_into_group(w.service, w.hunt, 1, 7)
+    assert seen == [True]

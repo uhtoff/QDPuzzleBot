@@ -11,12 +11,20 @@ The order, for every move:
   2. each puzzle moves under its own lock and its subpuzzles'
      (locks.with_minis_lock_ids), one puzzle at a time;
   3. PuzzleService.after_block_move runs after that puzzle's locks are released.
-Never one acquisition inside another (see the H5 note in bot/core/locks.py).
+Never one puzzle acquisition inside another (see the H5 note in bot/core/locks.py).
+
+A move INTO a shared spreadsheet (a group's file, the hunt's own) also holds
+that spreadsheet's lock (locks.sheet_file_lock), taken BEFORE the puzzle's, so
+the moves into one file run one at a time however they were started: these
+runs are separate tasks, and a few feed tags made in quick succession start a
+few at once. A move into a group's file reads the group again once it holds
+both (_into_group): a Collect or a fold takes minutes, and its group may have
+been deleted, or have another file, by the time a puzzle's turn comes.
 """
 import logging
 
 from bot.core import sheet_location
-from bot.core.locks import puzzle_lock, puzzles_lock, with_minis_lock_ids
+from bot.core.locks import puzzle_lock, puzzles_lock, sheet_file_lock, with_minis_lock_ids
 from bot.store import PuzzleJsonDb, TagGroupJsonDb
 
 logger = logging.getLogger(__name__)
@@ -55,17 +63,35 @@ async def _board(service, hunt) -> None:
         logger.exception("sheet move: board push failed for hunt %s", hunt.id)
 
 
-async def _move_one(service, hunt, puzzle_id, move) -> tuple:
+async def _move_one(service, hunt, puzzle_id, move, *, into=None) -> tuple:
     """Run *move(puzzle)* under the puzzle's lock and its subpuzzles', then the
-    follow-ups once they are released. Returns (puzzle or None, result)."""
-    async with puzzles_lock(with_minis_lock_ids(puzzle_id)):
-        puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
-        if puzzle is None or puzzle.hunt_id != hunt.id:
-            return None, _refuse("no_puzzle")
-        result = await move(puzzle)
+    follow-ups once they are released. *into*: the shared spreadsheet the tab
+    is going into (a group's file, the hunt's own); its lock is taken first
+    and held around the move, so one tab at a time arrives there. Leave it out
+    for a move into a brand-new file. Returns (puzzle or None, result)."""
+    async with sheet_file_lock(into):
+        async with puzzles_lock(with_minis_lock_ids(puzzle_id)):
+            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+            if puzzle is None or puzzle.hunt_id != hunt.id:
+                return None, _refuse("no_puzzle")
+            result = await move(puzzle)
     if result["ok"]:
         await service.after_block_move(hunt, puzzle)
     return puzzle, result
+
+
+def _into_group(hunt, group_id, file_id, move):
+    """A move for _move_one that goes into a group's file: *move(puzzle,
+    group)* with the group as it is NOW, read once the locks are held. Refused
+    ("no_group") when the group has gone, or no longer names *file_id*, the
+    file whose lock is held: nothing is moved into a file on the word of a
+    group read minutes ago."""
+    async def run(puzzle):
+        group = TagGroupJsonDb.get_by_attr(id=group_id)
+        if group is None or group.hunt_id != hunt.id or group.google_sheet_id != file_id:
+            return _refuse("no_group")
+        return await move(puzzle, group)
+    return run
 
 
 async def move_into_group(service, hunt, puzzle_id, group_id) -> dict:
@@ -84,18 +110,23 @@ async def move_into_group(service, hunt, puzzle_id, group_id) -> dict:
     group, ensured = await _group_with_file(service, hunt, group_id)
     if not ensured["ok"]:
         return ensured
+    file_id = group.google_sheet_id
     _, result = await _move_one(
         service, hunt, puzzle_id,
-        lambda puzzle: service.move_sheet_into_group(hunt, puzzle, group))
+        _into_group(hunt, group_id, file_id,
+                    lambda puzzle, now: service.move_sheet_into_group(hunt, puzzle, now)),
+        into=file_id)
     if ensured.get("made") and not result["ok"]:
         # The file was made only for this move, and the move did not happen:
         # take it back, so the refusal's "nothing has changed" is true and new
-        # puzzles in the group do not start going into it.
-        if group.target_puzzle_id:
-            async with puzzle_lock(group.target_puzzle_id):
+        # puzzles in the group do not start going into it. Under the file's
+        # lock: taking a plain group's file back deletes it.
+        async with sheet_file_lock(file_id):
+            if group.target_puzzle_id:
+                async with puzzle_lock(group.target_puzzle_id):
+                    undone = await service.undo_group_file(hunt, group)
+            else:
                 undone = await service.undo_group_file(hunt, group)
-        else:
-            undone = await service.undo_group_file(hunt, group)
         if not undone:
             result["file_made"] = True
             await _board(service, hunt)       # the group has a file now, even so
@@ -122,11 +153,12 @@ async def collect_group(service, hunt, group_id) -> dict:
     if not ensured["ok"]:
         return ensured
     moved, failed = [], []
+    file_id = group.google_sheet_id
+    into = _into_group(hunt, group_id, file_id,
+                       lambda puzzle, now: service.move_sheet_into_group(hunt, puzzle, now))
     for candidate in service.collect_candidates(hunt, group):
         try:
-            _, result = await _move_one(
-                service, hunt, candidate.id,
-                lambda puzzle: service.move_sheet_into_group(hunt, puzzle, group))
+            _, result = await _move_one(service, hunt, candidate.id, into, into=file_id)
         except Exception:
             logger.exception("collect: puzzle %s of group %s failed", candidate.id, group.id)
             result = _refuse("error")
@@ -159,12 +191,13 @@ async def fold_sheets(service, hunt, meta_id, destination_id, *, move_placed=Fal
     if not dest.google_sheet_id:
         return out
     folded_target = meta.target_puzzle_id
+    file_id = dest.google_sheet_id
+    into = _into_group(hunt, destination_id, file_id,
+                       lambda puzzle, now: service.move_sheet_into_group(
+                           hunt, puzzle, now, anchor_ok=puzzle.id == folded_target))
     for candidate in service.fold_sheet_candidates(hunt, meta, dest, move_placed=move_placed):
         try:
-            _, result = await _move_one(
-                service, hunt, candidate.id,
-                lambda puzzle: service.move_sheet_into_group(
-                    hunt, puzzle, dest, anchor_ok=puzzle.id == folded_target))
+            _, result = await _move_one(service, hunt, candidate.id, into, into=file_id)
         except Exception:
             logger.exception("fold: puzzle %s of group %s failed", candidate.id, meta.id)
             result = _refuse("error")
@@ -196,9 +229,12 @@ async def follow_channel(service, hunt, puzzle_id, group_id) -> dict:
         group, ensured = await _group_with_file(service, hunt, group_id)
         if not ensured["ok"]:
             return ensured
+        file_id = group.google_sheet_id
         _, result = await _move_one(
             service, hunt, puzzle_id,
-            lambda puzzle: service.follow_first_feed(hunt, puzzle, group))
+            _into_group(hunt, group_id, file_id,
+                        lambda puzzle, now: service.follow_first_feed(hunt, puzzle, now)),
+            into=file_id)
         return result
     except Exception:
         logger.exception("sheet of puzzle %s did not follow its channel into group %s",
@@ -210,9 +246,13 @@ async def return_to_ungrouped(service, hunt, puzzle_id) -> dict:
     """13 December rule 9: a puzzle's last feed tag has gone, so its sheet
     goes back to a file of its own."""
     try:
+        # Back into the hunt's own spreadsheet, where ungrouped puzzles share
+        # it: one at a time there too. A file of its own is new: no lock.
+        shared = (hunt.google_sheet_id
+                  if sheet_location.ungrouped_kind(hunt) == sheet_location.FILE_HUNT else None)
         _, result = await _move_one(
             service, hunt, puzzle_id,
-            lambda puzzle: service.return_sheet_to_ungrouped(hunt, puzzle))
+            lambda puzzle: service.return_sheet_to_ungrouped(hunt, puzzle), into=shared)
         return result
     except Exception:
         logger.exception("sheet of puzzle %s did not return to a file of its own", puzzle_id)
@@ -230,7 +270,11 @@ async def after_group_deleted(service, hunt, file_id, puzzle_ids) -> dict:
         result = await return_to_ungrouped(service, hunt, puzzle_id)
         if result["ok"]:
             moved.append(puzzle_id)
-    outcome = await service.retire_group_file(hunt, file_id)
+    # Under the file's lock: this may delete it, and a move into it that was
+    # already queued must either land first (the file then stays, in use) or
+    # find its group gone and move nothing.
+    async with sheet_file_lock(file_id):
+        outcome = await service.retire_group_file(hunt, file_id)
     await _board(service, hunt)
     return {"moved": moved, "file": outcome}
 
